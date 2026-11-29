@@ -49,13 +49,6 @@ struct RootView: View {
             }
         }
         .task { await session.bootstrap() }
-        // Adjust: the floating indicator at the bottom center — running · done · error.
-        // At the root, so that it stays above every page after the sheet closes.
-        .overlay(alignment: .bottom) {
-            AdjustToast()
-                .padding(.horizontal, 16)
-                .padding(.bottom, 74)
-        }
     }
 }
 

@@ -32,7 +32,7 @@ export const COST_ORIGIN = Object.freeze(["reported", "inquired", "estimated"]);
  * The roles of the one-off calls (runOnce), booked with `source = 'once'` and `agent_id = <role>`; plus the two sources
  * that booked before (`retrieval`, `outer_loop`). Every runOnce call site of the server names exactly one of these roles
  * (guard server/backend/test/once-consumption.test.js). Web and iOS carry one label per role (bound). `categorization`,
- * `extraction` and `second_look` are historical: their call sites are gone, the roles remain for the old rows in
+ * `extraction`, `second_look` and `adjust` are historical: their call sites are gone, the roles remain for the old rows in
  * `usage_events`.
  */
 export const ONCE_ROLES = Object.freeze([

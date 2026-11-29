@@ -1260,11 +1260,25 @@ export function ChatPane({
         if (!selectionInMessages()) setSelMenu(null);
       });
     };
+    // Moving an end of the standing selection (shift-click, shift + arrow keys, the native handles on a touch screen) changes it
+    // without a new mouseup: follow it, otherwise "Reply" and "Copy" would take the old text and the menu would hang at the old
+    // place. A selection that collapsed or left the history closes the menu.
+    const onChange = () => {
+      const found = selectionInMessages();
+      setSelMenu((cur) => {
+        if (!found) return null;
+        const same = cur && cur.text === found.text && cur.rect.top === found.rect.top && cur.rect.left === found.rect.left
+          && cur.rect.width === found.rect.width && cur.rect.height === found.rect.height;
+        return same ? cur : found;
+      });
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("mousedown", onDown);
+    document.addEventListener("selectionchange", onChange);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mousedown", onDown);
+      document.removeEventListener("selectionchange", onChange);
     };
     // selectionInMessages only reads refs: the dependency on selMenu is enough.
     // eslint-disable-next-line react-hooks/exhaustive-deps

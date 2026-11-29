@@ -1,11 +1,11 @@
 // The start gate at the SPAWN layer and the error path of a subagent: "from 99 % no new turn" used to be checked only in doRun —
-// but `runOnce` has about twenty callers (verdicts, titles, target gate, compaction, `adjust`), and none passed there. runOnce
+// but `runOnce` has about twenty callers (verdicts, titles, target gate, compaction), and none passed there. runOnce
 // asks the hook `gateVerdictHook` BEFORE the connector; an intercepted call throws `limits.gateLimitText(window)`. The turn's
 // release is an ARGUMENT (`release`) that doRun gives only to its own trailing jobs (title, curator) — the verdicts AFTER the
 // turn ask the gate themselves, and "Start anyway" passes `overruled` through the verdict chain up to the next turn.
 //
 // Every test here ENTERS the path where the finding arose — not the composer path that credit-gate.test.js already drives many
-// times: runOnce without a chat, `adjust`, a workflow's node turn, a oneshot IN THE MIDDLE of a turn (title), the target verdict
+// times: runOnce without a chat, a workflow's node turn, a oneshot IN THE MIDDLE of a turn (title), the target verdict
 // AFTER the turn and the own subagent whose CLI dies at the limit (foreground and background).
 //
 // ── Why a file of its own, and why the order of the tests is not arbitrary ──────────────────
@@ -203,7 +203,6 @@ if (!isChat) {
     else if (/overarching target/i.test(prompt)) { kind = "target"; result = JSON.stringify({ achieved: true, note: "goal achieved" }); }
     else if (/ONE condition in a workflow/i.test(prompt)) { kind = "turnout"; result = JSON.stringify({ yes: true, note: "test default" }); }
     else if (/work step is DONE/i.test(prompt)) { kind = "gate"; result = JSON.stringify({ done: true, note: "" }); }
-    else if (/rephrase a given text/i.test(prompt)) { kind = "adjust"; result = "REPHRASED"; }
     else if (prompt.includes("<chat>")) {
       kind = "title";
       const marker = env.CBASE_TEST_TITLE_MARKER || "";
@@ -467,30 +466,6 @@ test("runOnce without a chat: the start gate throws the limit wording — gate o
     assert.equal(await runOnce("Say OK", { ...opts, model: "codex::gpt-5.6-sol" }), "Codex title", "Codex was gated at the spawn layer");
     assert.equal(oneshots().filter((o) => o.kind === "codex").length, 1);
   }, { codex: true });
-});
-
-// ── adjust ───────────────────────────────────────────────────────────────────────────────────
-// `POST /api/adjust` is a oneshot without a chat and without a parking path: at the gate the user should see the limit message
-// ("honest, not secret") — no empty success, no silent run on credit.
-test("adjust at the gate: HTTP error with the limit wording, no empty success — gate off runs", async () => {
-  await withServer(async ({ base, oneshots }) => {
-    seedFresh();
-    await gateOn(base);
-    const body = JSON.stringify({ text: "The test system is up.", prompt: "More formal" });
-    const error = await json(`${base}/api/adjust`, { method: "POST", body }).then(() => null, (e) => e);
-    assert.ok(error, "adjust answered success at the gate");
-    assert.equal(error.status, 502);
-    assert.match(error.body.error, /credit gate/, `the user does not see the reason: ${error.body.error}`);
-    assert.equal(limits.detectLimitHit({ stderr: error.body.error }).hit, true);
-    assert.equal(oneshots().length, 0, "the CLI ran despite the gate");
-    // An instruction that delivered nothing is NOT remembered (route: remember only after success).
-    assert.deepEqual((await json(`${base}/api/adjust/prompts`)).items, []);
-
-    await gateOn(base, false);
-    const ok = await json(`${base}/api/adjust`, { method: "POST", body });
-    assert.equal(ok.fresh, "REPHRASED");
-    assert.deepEqual(oneshots().map((o) => o.kind), ["adjust"]);
-  });
 });
 
 // ── A workflow's node turn ───────────────────────────────────────────────────────────────────

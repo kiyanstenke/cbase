@@ -81,9 +81,8 @@ struct ApprovalCardView: View {
                             .chatFont(.fixed(11.5), design: .monospaced)
                             .foregroundStyle(.secondary)
                             .frame(minWidth: 64, alignment: .leading)
-                        // A text value carries the text marker: a long press marks it, the menu offers "Adjust" —
-                        // bring the agent's message into your own tone without leaving the card. JSON stays
-                        // monospace without a marker.
+                        // A text value carries the text marker: a long press marks it, the menu offers Reply and
+                        // Copy. JSON stays monospace without a marker.
                         if Self.isScalar(value) {
                             ChatHighlightableText(source: Self.short(value), markdown: false, fontSize: 12.5)
                                 .fixedSize(horizontal: false, vertical: true)

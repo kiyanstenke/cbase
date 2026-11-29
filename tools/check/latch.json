@@ -39,7 +39,6 @@
     "agents-types.test.js",
     "agent-type-mcp.test.js",
     "provider-migration.test.js",
-    "adjust.test.js",
     "archive-store.test.js",
     "archive.test.js",
     "artifacts-api.test.js",

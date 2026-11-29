@@ -1,10 +1,9 @@
 // Routes: settings. Each function takes ctx = { req, res, url, p, m } and returns NEXT when it is not responsible;
 // any other return value means "answered". Call order: ROUTES in server.js.
 // Functions: settingsRoutes (ui-lang, agent-models, auto-continue, credit-gate, chat-auto-archive, agent-hooks, permission-rules,
-// web-search, tts/*, playwright-headless) · adjustRoutes · autocompactNotifyRoutes.
+// web-search, tts/*, playwright-headless) · autocompactNotifyRoutes.
 
 import fs from "node:fs";
-import { runOnce } from "../claude.js";
 import { isProviderId, resolveModelRef } from "../providers/index.js";
 import { effortSavable } from "../workflows.js";
 import * as limits from "../limits.js";
@@ -12,14 +11,12 @@ import * as store from "../store.js";
 import { T, getUiLang, getUiZone, setUiLang, setUiZone, zoneValid } from "../i18n.js";
 import * as notifications from "../notify.js";
 import * as autocompact from "../autocompact.js";
-import * as adjust from "../adjust.js";
-import { AGENT_MODEL_DEFAULTS, AGENT_MODEL_KEYS, agentEffortSetting, agentRunFor, agentModelFor, agentModelSetting, agentRow } from "./agent-models.js";
+import { AGENT_MODEL_DEFAULTS, AGENT_MODEL_KEYS, agentEffortSetting, agentModelFor, agentModelSetting, agentRow } from "./agent-models.js";
 import { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, creditGateOn } from "../runs/limit-gate.js";
 import { HOOK_EVENTS, loadAgentHooks } from "../toolchain/profiles.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
 import { TTS_DEFAULT_BASE, TTS_DEFAULT_MODEL, TTS_DEFAULT_VOICE, loadTtsConfig, plainForSpeech, ttsCachePath } from "./tts.js";
 import { WEB_SEARCH_PROVIDERS, loadPermissionRules, loadWebSearchConfig, savePermissionRules } from "../runs/permissions.js";
-import { sandboxed } from "../runs/sandboxing.js";
 
 import { autoContinueView, cancelAutoContinue, fireAutoContinue } from "../runs/auto-continue.js";
 import { playwrightHeadless } from "../toolchain/playwright.js";
@@ -28,7 +25,6 @@ import { SIZES, SIZE_DEFAULT, size, setSize } from "../dynworkflows/size.js";
 import { wakeGateWaiting } from "../dynworkflows/parking.js";
 import { autoArchiveSetting, setAutoArchive } from "../chats/auto-archive.js";
 import { saverOn, setSaver } from "../runs/saver.js";
-import { onceBooking } from "../runs/booking.js";
 
 /**
  * What an app agent REALLY runs with — the `effective` of `GET/PUT /api/agent-models`, computed by the SAME functions
@@ -352,68 +348,6 @@ export async function settingsRoutes(ctx) {
       if (p === "/api/playwright-headless" && m === "PUT") {
         await readBody(req);
         return send(res, 200, { ok: true, headless: playwrightHeadless() });
-      }
-  return NEXT;
-}
-
-export async function adjustRoutes(ctx) {
-  const { req, res, url, p, m } = ctx;
-      // ── Adjust: rephrase selected text following an instruction ──────────────
-      // Web and iOS select text (approval card, history), ask for an instruction and put the
-      // result on the clipboard. The instructions are remembered — with a title,
-      // editable, the last 20. Model: app agent "adjust" (Settings → Models).
-      if (p === "/api/adjust/prompts" && m === "GET") {
-        return send(res, 200, { items: adjust.loadPrompts(store.getSetting), max: adjust.MAX_PROMPTS });
-      }
-      const adjustMatch = p.match(/^\/api\/adjust\/prompts\/([^/]+)$/);
-      if (adjustMatch && m === "PATCH") {
-        const b = await readBody(req);
-        let r;
-        try { r = adjust.refreshPrompt(adjust.loadPrompts(store.getSetting), adjustMatch[1], { title: b?.title, prompt: b?.prompt }); }
-        catch (e) { return send(res, 400, { error: String(e?.message || e) }); }
-        if (!r) return send(res, 404, { error: T("Instruction not found") });
-        adjust.savePrompts(store.setSetting, r.items);
-        return send(res, 200, r.entry);
-      }
-      if (adjustMatch && m === "DELETE") {
-        const rest = adjust.removePrompt(adjust.loadPrompts(store.getSetting), adjustMatch[1]);
-        if (!rest) return send(res, 404, { error: T("Instruction not found") });
-        adjust.savePrompts(store.setSetting, rest);
-        return send(res, 200, { ok: true, items: rest });
-      }
-      if (p === "/api/adjust" && m === "POST") {
-        const b = await readBody(req);
-        const text = String(b?.text ?? "");
-        if (!text.trim()) return send(res, 400, { error: T("text missing") });
-        if (text.length > adjust.TEXT_MAX) return send(res, 400, { error: T`Text too long (max ${adjust.TEXT_MAX} characters)` });
-        const items = adjust.loadPrompts(store.getSetting);
-        const promptId = String(b?.promptId || "");
-        let prompt = "";
-        if (promptId) {
-          const e = items.find((i) => i.id === promptId);
-          if (!e) return send(res, 404, { error: T("Instruction not found") });
-          prompt = e.prompt;
-        } else {
-          prompt = String(b?.prompt ?? "").trim();
-          if (!prompt) return send(res, 400, { error: T("Instruction missing") });
-          if (prompt.length > adjust.PROMPT_MAX) return send(res, 400, { error: T("Instruction too long") });
-        }
-        const { model: model, effort } = agentRunFor("adjust");
-        let fresh = "";
-        try {
-          const out = await runOnce(adjust.adjustPrompt({ text, instruction: prompt }), {
-            timeoutMs: Number(process.env.CBASE_ADJUST_TIMEOUT_MS) || 90_000, model: model, effort, atConsumption: onceBooking("adjust"), ...sandboxed(),
-          });
-          fresh = adjust.resultSanitize(out);
-        } catch (e) {
-          return send(res, 502, { error: T`Adjusting failed: ${String(e?.message || e).slice(0, 300)}`, model });
-        }
-        if (!fresh) return send(res, 502, { error: T("The model returned no text."), model });
-        // Remembered only AFTER success: an instruction that delivered nothing does not belong
-        // in the list — next time it would appear there as proven.
-        const { items: list, entry } = adjust.rememberPrompt(items, { id: promptId, prompt, title: String(b?.title || "") });
-        adjust.savePrompts(store.setSetting, list);
-        return send(res, 200, { fresh, model, promptId: entry.id, title: entry.title });
       }
   return NEXT;
 }

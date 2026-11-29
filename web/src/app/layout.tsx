@@ -5,7 +5,6 @@ import { PromptProvider } from "@/components/Prompts";
 import { BootSplash } from "@/components/BootSplash";
 import { RouteTransition } from "@/components/RouteTransition";
 import { ServiceToasts } from "@/components/ServiceToasts";
-import { AdjustSelection, AdjustToast } from "@/components/TextAdjust";
 import { TextSizeHint } from "@/components/TextSize";
 import { GatewayGate } from "@/lib/gateway";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
@@ -61,8 +60,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               </div>
             </div>
             <ServiceToasts />
-            <AdjustSelection />
-            <AdjustToast />
           </GatewayGate>
         </PromptProvider>
       </body>

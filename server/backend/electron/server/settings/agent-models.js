@@ -23,16 +23,13 @@ const GOAL_CHECK_MODEL = process.env.CBASE_GOAL_MODEL || "claude-haiku-4-5-20251
 // `agent_model_<key>`, value JSON {provider, model}; empty = auto = the defaults).
 // agentModelFor returns the model string for runOnce — for a user choice in the form
 // "provider::model", which the runOnce dispatch understands (no provider parameter needed).
-const AGENT_MODEL_KEYS = ["title", "goal", "workflow", "compact", "curator", "classify", "services", "channel_status", "adjust"];
+const AGENT_MODEL_KEYS = ["title", "goal", "workflow", "compact", "curator", "classify", "services", "channel_status"];
 // Auto defaults per task ("" = dynamic: compact takes the chat model, classification the provider default).
 const AGENT_MODEL_DEFAULTS = {
   title: TITLE_MODEL, goal: GOAL_CHECK_MODEL, workflow: GOAL_CHECK_MODEL, compact: "", curator: CURATOR_MODEL, classify: "", services: SERVICES_SCAN_MODEL,
   // Summary on demand, for ANY reader of a chat — a reading task over a few thousand characters,
   // the cheap model is enough.
   channel_status: TITLE_MODEL,
-  // Adjust: rephrase selected text following a user instruction
-  // (approval card → select text → "Adjust") — a short text, one call per adjustment.
-  adjust: TITLE_MODEL,
 };
 // The settings row `agent_model_<key>` as an object — `{}` when nothing (readable) is in it. Besides provider+model
 // it carries the effort LEVEL (`effort`), and each half may stand alone: a level with an "auto" model is a choice,
@@ -64,7 +61,7 @@ function agentEffortSetting(key) {
 /**
  * The run description of an app agent: model AND effort level. This is how the level travels through the wrappers
  * around `runOnce` (claude.js) — as its own field next to `model`, never inside the model reference: the model string
- * is read as a NAME in several places (the 502 response of adjust, the start gate …), and each of those readers would
+ * is read as a NAME in several places (the start gate …), and each of those readers would
  * have to strip a level again. A forgotten field instead falls back to the default level — visible and covered
  * (server/backend/test/oneshot-level.test.js).
  * @param {string} key

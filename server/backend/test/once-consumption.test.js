@@ -1,5 +1,5 @@
 // Guard: EVERY one-off call books its consumption. Before, only retrieval (communication/retrieval.js) and the outer loop booked;
-// title, target, compaction, categorization, extraction, second look, workflow verdicts, adjust, the context and project oneshots and
+// title, target, compaction, categorization, extraction, second look, workflow verdicts, the context and project oneshots and
 // service detection consumed invisibly, so a whole part of the quota was missing from the usage view.
 //
 // The guard reads SOURCE TEXT: every call site `runOnce(` under electron/server/ (except the definition and the dispatch
@@ -33,9 +33,10 @@ const BOOKER = { bookRetrieval: "retrieval" };
 // Roles without a runOnce site, with the reason. The three roles of the filing chain are HISTORICAL: their sites went away with
 // intake/, the contract keeps them for the old rows in `usage_events`, otherwise booked consumption would show without a label.
 const HISTORICAL = "historical: the site went away with intake/, the role stays for old rows in usage_events";
+const ADJUST_GONE = "historical: \"Adjust\" (rephrase marked text) is gone, the role stays for old rows in usage_events";
 const WITHOUT_PLACE = {
   outer_loop: "the outer loop runs an agent core, not runOnce; booked through the booking in runs/agents.js",
-  categorization: HISTORICAL, extraction: HISTORICAL, second_look: HISTORICAL,
+  categorization: HISTORICAL, extraction: HISTORICAL, second_look: HISTORICAL, adjust: ADJUST_GONE,
 };
 
 function jsFiles(dir) {
@@ -121,8 +122,8 @@ function allPlaces() {
 test("every runOnce site under electron/server/ books with a role of the contract", () => {
   const places = allPlaces();
   console.log(`[once-consumption] ${places.length} sites: ${places.map((s) => `${s.file}:${s.row}=${s.role || "?"}`).join(", ")}`);
-  // 12 sites: compactConversation (claude.js) calls runOnce at ONE site (the retry after a deadline goes through the same wrapper).
-  assert.ok(places.length >= 12, `too few sites found (${places.length}); does the analysis still read?`);
+  // 11 sites (the twelfth, adjust, is gone): compactConversation (claude.js) calls runOnce at ONE site (the retry after a deadline goes through the same wrapper).
+  assert.ok(places.length >= 11, `too few sites found (${places.length}); does the analysis still read?`);
   const findings = places.filter((s) => s.finding).map((s) => `${s.file}:${s.row} ${s.finding}`);
   assert.deepEqual(findings, [], findings.join("\n"));
 });

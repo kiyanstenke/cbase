@@ -35,8 +35,7 @@ struct AgentModelSettingsView: View {
         ("curator", "Context curator", "Routes dumpster drops into projects and merges project context."),
         ("classify", "Context classification", "Assigns dropped snippets to a category (title, summary, tags). Auto = the active provider's default model."),
         ("services", "Service scan", "Inventories a project's stack (services, ports) on creation or re-scan."),
-        ("channel_status", "Summary on request", "Summarises a chat freshly on request — for any reader that reads it via cbase_agents_list (summarize). One call per request, sandboxed."),
-        ("adjust", "Adjust text", "Rephrases selected text according to your instruction (“Adjust” on an approval card) and puts the result on the clipboard. One short call per adjustment, sandboxed — a fast model is enough.")
+        ("channel_status", "Summary on request", "Summarises a chat freshly on request — for any reader that reads it via cbase_agents_list (summarize). One call per request, sandboxed.")
     ]
 
     /// The page's order: by the OCCASION on which the task arises — the same four groups with the same keys as on the web.
@@ -50,7 +49,7 @@ struct AgentModelSettingsView: View {
     /// calls. A missing English entry is therefore NOT noticed there — the English version simply shows German. The entry
     /// belongs by hand into `Kit/LocDEMobile.swift`.
     private static let groups: [(title: String, keys: [String])] = [
-        (title: "Chat side tasks", keys: ["title", "goal", "compact", "adjust", "channel_status"]),
+        (title: "Chat side tasks", keys: ["title", "goal", "compact", "channel_status"]),
         (title: "Projects & context", keys: ["curator", "classify", "services"]),
         (title: "Workflows", keys: ["workflow"]),
     ]

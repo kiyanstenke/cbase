@@ -6,6 +6,20 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Changed
+
+- A marked text in the iOS chat now has a handle at each end. Dragging a handle moves that end word by word, also across
+  messages; the other end stays put and the Reply/Copy menu follows.
+- On the web, the selection menu in the chat follows a selection whose ends are moved by shift-click, the keyboard or the
+  handles of a touch screen, so Reply and Copy take the current text.
+
+### Removed
+
+- "Adjust" (rephrasing marked text after an instruction, with the result on the clipboard) is gone from web, iOS and
+  server: the marker menu offers Reply and Copy, the routes `/api/adjust` and `/api/adjust/prompts` are removed, and so is
+  the `adjust` app agent. Stored instructions and the agent's model choice are deleted at the next start; past usage
+  stays visible under "Adjust".
+
 ## [0.4.0] - 2026-11-29
 
 ### Added

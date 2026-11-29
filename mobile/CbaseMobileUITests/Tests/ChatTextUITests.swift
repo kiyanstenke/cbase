@@ -62,6 +62,52 @@ final class ChatTextUITests: CbaseUITestBase {
         attach(app, "Quote above the composer after Reply")
     }
 
+    // After release the standing highlight carries two handles. Dragging the END handle moves the end word by word while the
+    // start stays; the menu is still there afterwards and "Reply" quotes the new selection. Counter-test: no handles
+    // (`layoutHandles` not called from `publishRetainedPlacement`) => red at "handle"; a drag that does not move the edge
+    // (`moveHandleDrag` empty) => red at "last word".
+    func testMarkerEndHandleMovesTheEnd() throws {
+        let server = try requireFixture()
+        XCTAssertTrue(
+            setFixtureHistory(server, count: 1, markdown: true),
+            "The fixture gateway did not accept the markdown probe"
+        )
+        defer { _ = setFixtureHistory(server, count: 0) }
+
+        let app = launchApp(server: server)
+        try openFirstChat(app)
+
+        let paragraph = app.staticTexts["Wichtig: die Warteschlange nicht leeren."]
+        XCTAssertTrue(paragraph.waitForExistence(timeout: 25), "The paragraph is missing in the history")
+        paragraph.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).press(forDuration: 1.0)
+        XCTAssertTrue(app.buttons["chat-selection-ask"].waitForExistence(timeout: 5), "The marker menu did not appear")
+
+        let end = app.otherElements["chat-selection-handle-end"]
+        XCTAssertTrue(end.waitForExistence(timeout: 5), "The end handle is missing on the standing highlight")
+        XCTAssertTrue(app.otherElements["chat-selection-handle-start"].exists, "The start handle is missing on the standing highlight")
+        attach(app, "Standing highlight with handles")
+
+        // Drag the end handle to the last word of the paragraph (same line, its right end).
+        let target = paragraph.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5))
+        let from = end.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+        let dy = paragraph.frame.midY - end.frame.maxY
+        from.press(forDuration: 0.1, thenDragTo: target.withOffset(CGVector(dx: 0, dy: -dy)))
+
+        let ask = app.buttons["chat-selection-ask"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "The menu is gone after the handle drag")
+        attach(app, "After dragging the end handle")
+        ask.tap()
+        let quote = app.staticTexts["chat-quote-0"]
+        XCTAssertTrue(quote.waitForExistence(timeout: 5), "The quote card is missing")
+        XCTAssertTrue(quote.label.contains("Wichtig"), "The start moved — instead: \"\(quote.label)\"")
+        // The end reached the paragraph's last word: the quote is the whole paragraph, at most without its final full stop.
+        let whole = paragraph.label
+        XCTAssertTrue(
+            whole.hasPrefix(quote.label) && quote.label.count >= whole.count - 1,
+            "The end did not follow the handle to the last word — instead: \"\(quote.label)\""
+        )
+    }
+
     // Dragging AFTER the long press extends the selection live under the finger — also across
     // block boundaries (intermediate blocks whole, the target block up to the word under the
     // finger; unselectable lines such as tables are skipped).

@@ -34,6 +34,7 @@ by the domain folders — here are only rows.
 | Instructions for agents (sections per workspace/project) | `instructions.js` |
 | Outer loop: agents, takeover, activation, runs, notes with FTS | `outer-loop.js` |
 | Removal of the old channel tables, channel cards and channel-woken runs at every start (idempotent) | `channels-removed.js` |
+| Removal of the stored "Adjust" instructions and the model choice of its app agent at every start (idempotent) | `adjust-removed.js` |
 | Scheduled: jobs (`scheduled_jobs`), job runs (`scheduled_runs`) | `scheduled.js` |
 | Timeline (append-only) | `timeline.js` |
 | Account, usage events (`usage_events`: source, agent, cost and its origin), provider access (the one row `openrouter` in `providers`), model migration | `account.js`, `provider.js`, `model-migration.js` |

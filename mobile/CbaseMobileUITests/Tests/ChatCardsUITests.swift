@@ -1,15 +1,12 @@
-// Chat-card UI tests: the approval card (adjust at the marker, approve, reject) and the agent message cards.
+// Chat-card UI tests: the approval card (marker menu, approve, reject) and the agent message cards.
 // A class of its own so that `ChatRowsUITests` stays under the 2,000-line guard.
 import XCTest
 
 final class ChatCardsUITests: CbaseUITestBase {
-    // ── Adjust: marker on the approval card → "Adjust" → sheet → clipboard ──
-    // Against the fixture: the card's text value carries the text marker, the marker menu offers
-    // "Adjust", the sheet shows the marked text, a new instruction runs (toast at the bottom
-    // "finished"), the new text lands on the clipboard, the instruction is remembered and runs
-    // the second time via "Adjust with this". The only iOS test for adjusting; the decision on the
-    // card is covered by the two tests below. `reset-run` clears the remembered instructions.
-    func testAdjustAtMarkerOnTheApprovalCard() throws {
+    // ── Marker menu on the approval card ──
+    // Against the fixture: the card's text value carries the text marker, and its menu offers exactly Reply and Copy — the
+    // former third entry "Adjust" is gone. Counter-test: an "Adjust" button back in `ChatSelectionMenuOverlay` => red.
+    func testMarkerMenuOnTheApprovalCardOffersReplyAndCopy() throws {
         let server = try requireFixture()
         XCTAssertNotNil(fixturePost(server + "/fixture/approval", body: [:]), "The fixture did not seed an approval")
         defer { _ = fixturePost(server + "/fixture/approval", body: ["off": true]) }
@@ -20,65 +17,11 @@ final class ChatCardsUITests: CbaseUITestBase {
         let value = app.staticTexts["Testsystem steht — bitte morgen abnehmen."]
         XCTAssertTrue(value.waitForExistence(timeout: 10), "The card's text value is missing")
 
-        // A long press on the text value sets the marker; the menu offers "Adjust".
         value.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).press(forDuration: 1.0)
-        let adjust = app.buttons["chat-selection-adjust"]
-        XCTAssertTrue(adjust.waitForExistence(timeout: 5), "The marker menu does not offer 'Adjust'")
+        XCTAssertTrue(app.buttons["chat-selection-copy"].waitForExistence(timeout: 5), "The marker menu did not appear")
+        XCTAssertTrue(app.buttons["chat-selection-ask"].exists, "The marker menu does not offer 'Reply'")
+        XCTAssertFalse(app.buttons["chat-selection-adjust"].exists, "The marker menu still offers 'Adjust'")
         attach(app, "Marker menu on the approval card")
-        adjust.tap()
-
-        let field = app.textViews["adjust-instruction"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10), "The 'Instructions for adjusting' sheet did not open")
-        // Which word the marker starts under the finger is the marker test's business — here it
-        // matters that the sheet shows EXACTLY the selection and the run works with it.
-        let shown = app.staticTexts["adjust-text"].label.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cardValue = "Testsystem steht — bitte morgen abnehmen."
-        XCTAssertTrue(!shown.isEmpty && cardValue.contains(shown), "The sheet does not show the marked text: '\(shown)'")
-        // The fixture answers "jo, " + lower case without a final full stop.
-        var expected = "jo, " + shown.lowercased()
-        if expected.hasSuffix(".") { expected.removeLast() }
-        field.tap()
-        field.typeText("Casual, like Maintainer")
-        let goButton = app.buttons["adjust-go"]
-        XCTAssertTrue(scrollUntilHittable(app, goButton), "'Adjust' is not reachable in the sheet")
-        goButton.tap()
-
-        XCTAssertTrue(app.staticTexts["adjust-toast-finished"].waitForExistence(timeout: 15), "The bar at the bottom does not report 'finished'")
-        attach(app, "Toast after adjusting")
-        XCTAssertTrue(
-            waitForFixture(timeout: 10) {
-                let l = fixtureJSON(server + "/fixture/adjust")?["last"] as? [String: Any]
-                return (l?["prompt"] as? String) == "Casual, like Maintainer" && ((l?["text"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == shown && (l?["n"] as? Int) == 1
-            },
-            "The call did not reach the server the way the sheet showed it"
-        )
-        // The test runner cannot read the clipboard itself (iOS: "Operation not authorized",
-        // and every attempt costs seconds). What is measured is the text the toast shows —
-        // the same value the app puts on the clipboard.
-        let fresh = app.staticTexts["adjust-toast-new"]
-        XCTAssertTrue(fresh.waitForExistence(timeout: 5), "The toast does not show the new text")
-        XCTAssertEqual(fresh.label, expected, "The toast does not show the adjusted text")
-
-        // Second pass: the remembered instruction is in the sheet and runs via "Adjust with this".
-        XCTAssertTrue(value.waitForExistence(timeout: 10), "The card's text value is gone after the sheet")
-        value.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).press(forDuration: 1.0)
-        XCTAssertTrue(adjust.waitForExistence(timeout: 5), "The marker menu did not appear the second time")
-        adjust.tap()
-        let title = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'adjust-entry-title-'")).firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 10), "The remembered instruction is missing in the sheet")
-        XCTAssertEqual(title.label, "Casual, like Maintainer", "The default title is the instruction itself")
-        let withIt = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'adjust-with-it-'")).firstMatch
-        XCTAssertTrue(scrollUntilHittable(app, withIt), "'Adjust with this' is not reachable")
-        withIt.tap()
-        XCTAssertTrue(
-            waitForFixture(timeout: 15) {
-                let l = fixtureJSON(server + "/fixture/adjust")?["last"] as? [String: Any]
-                return (l?["n"] as? Int) == 2 && (l?["prompt"] as? String) == "Casual, like Maintainer"
-            },
-            "The second call did not run with the remembered instruction"
-        )
-        XCTAssertEqual((fixtureJSON(server + "/fixture/adjust")?["prompts"] as? [[String: Any]])?.count, 1, "The same instruction is still ONE entry")
-        XCTAssertTrue(app.staticTexts["adjust-toast-finished"].waitForExistence(timeout: 15), "The second pass does not report 'finished'")
     }
 
     // ── Decision on the approval card ──

@@ -766,23 +766,8 @@ let LocDEMobile: [String: String] = [
     // Internal tasks on the models page
     "Summary on request": "Zusammenfassung auf Abruf",
     "Summarises a chat freshly on request — for any reader that reads it via cbase_agents_list (summarize). One call per request, sandboxed.": "Fasst einen Chat auf Abruf frisch zusammen — für jeden Leser, der ihn über cbase_agents_list liest (summarize). Ein Aufruf je Abruf, abgeschottet.",
-    "Adjust text": "Text anpassen",
-    "Rephrases selected text according to your instruction (“Adjust” on an approval card) and puts the result on the clipboard. One short call per adjustment, sandboxed — a fast model is enough.": "Formuliert markierten Text nach deiner Anweisung um („Anpassen“ an einer Freigabe-Karte) und legt das Ergebnis in die Zwischenablage. Ein kurzer Aufruf je Anpassung, abgeschottet — ein schnelles Modell genügt.",
     // Adjust: rephrase selected text
     "Adjust": "Anpassen",
-    "Instructions for adjusting": "Anweisungen zum Anpassen",
-    "Selected text": "Markierter Text",
-    "The selected text is rephrased according to your instruction; the result is then on the clipboard.": "Der markierte Text wird nach deiner Anweisung umformuliert; das Ergebnis liegt danach in der Zwischenablage.",
-    "New instruction": "Neue Anweisung",
-    "How should the text sound? e.g. “Casual and short, the way I write in Teams — informal, no period at the end”": "Wie soll der Text klingen? z. B. „Locker und kurz, wie ich in Teams schreibe — duzen, kein Punkt am Ende“",
-    "Title to recognize it later (optional)": "Titel zur Wiedererkennung (optional)",
-    "Recently used": "Zuletzt verwendet",
-    "No instruction remembered yet — the first one appears here after the first adjustment.": "Noch keine Anweisung gemerkt — die erste steht nach dem ersten Anpassen hier.",
-    "Adjust with this": "Damit anpassen",
-    "Edit instruction": "Anweisung bearbeiten",
-    "Adjusting text …": "Text wird angepasst …",
-    "Adjusted — on the clipboard": "Angepasst — in der Zwischenablage",
-    "Adjusting failed: {error}": "Anpassen fehlgeschlagen: {error}",
     // Auto-compact cap
     "No later than": "Spätestens bei",
     "“No later than” is an absolute cap in tokens, independent of the share above; compaction happens at whichever point comes first. With both set to “Off”, nothing is compacted automatically. Both marks can be overridden per chat.": "„Spätestens bei“ ist ein absoluter Deckel in Token, unabhängig vom Anteil darüber; verdichtet wird beim früheren der beiden Punkte. Stehen beide auf „Aus“, wird nicht automatisch verdichtet. Beide Marken sind je Chat überstimmbar.",
@@ -1014,4 +999,6 @@ let LocDEMobile: [String: String] = [
     "The server at {address} no longer supports this version of cbase. Update cbase from the App Store, then connect again.": "Der Server unter {address} unterstützt diese Version von cbase nicht mehr. Aktualisiere cbase im App Store und verbinde dich dann erneut.",
     "Open the App Store": "App Store öffnen",
     "This server runs an older cbase; some features may be unavailable.": "Auf diesem Server läuft ein älteres cbase; manche Funktionen sind womöglich nicht verfügbar.",
+    "Start of selection": "Anfang der Markierung",
+    "End of selection": "Ende der Markierung",
 ]

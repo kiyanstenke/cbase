@@ -47,6 +47,7 @@ export { slugifyTitle } from "./store/_util.js";
 // entry says "AFTER x", a trigger, index or backfill reads what x creates.
 import { registerSchema } from "./store/schema.js";
 import { removeChannels } from "./store/channels-removed.js";
+import { removeAdjust } from "./store/adjust-removed.js";
 import { initArchiveReasonSchema, initArchiveSchema, initChatJobSchema, initChatInstanceSchema, initEffortOwnSchema, initUpstreamSchema, initTargetPauseSchema, migrateUltraToMax } from "./store/chats.js";
 import { initActiveRunConsumptionSchema, initAnnouncementsSchema, initHintSchema } from "./store/runs.js";
 import { initSubagentsSchema } from "./store/subagents.js";
@@ -76,6 +77,8 @@ import { initInstructionsSchema } from "./store/instructions.js";
 // and "manager-mode-default". A store creates no managing table.
 // Channels are gone: the step removes their tables, cards and woken runs from an older store (store/channels-removed.js).
 registerSchema("channels-removed", removeChannels);
+// "Adjust" is gone: the step removes its remembered instructions and the model choice of its app agent (store/adjust-removed.js).
+registerSchema("adjust-removed", removeAdjust);
 // Archive: column `archived_at` on chat and folder, three triggers.
 // LAST: the triggers name chats.folder_id and chat_folders; db.js creates both tables.
 registerSchema("chat-archive", initArchiveSchema);

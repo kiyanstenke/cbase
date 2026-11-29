@@ -225,3 +225,24 @@ test("channels removed: tables, channel cards and channel-woken runs and queue e
     check("second start");
   });
 });
+
+// ── Adjust removed (store/adjust-removed.js) ─────────────────────────────────
+// An older store carries the remembered "Adjust" instructions and the model choice of its app agent. The schema step removes
+// exactly these two settings at EVERY start, idempotent; other settings (another app agent's choice) stay.
+// Counter-test: without the line `registerSchema("adjust-removed", …)` in store.js => red at "the instructions".
+test("adjust removed: its instructions and app-agent choice go at start, other settings stay; idempotent", () => {
+  withStore((dir) => {
+    store.setSetting("adjust.prompts", JSON.stringify([{ id: "p1", title: "Tone", prompt: "My tone" }]));
+    store.setSetting("agent_model_adjust", JSON.stringify({ provider: "claude", model: "claude-sonnet-5" }));
+    store.setSetting("agent_model_title", JSON.stringify({ provider: "claude", model: "claude-sonnet-5" }));
+    const check = (round) => {
+      assert.equal(store.getSetting("adjust.prompts", null), null, `${round}: the instructions are gone`);
+      assert.equal(store.getSetting("agent_model_adjust", null), null, `${round}: the app-agent choice is gone`);
+      assert.ok(store.getSetting("agent_model_title", null), `${round}: another app agent keeps its choice`);
+    };
+    store.initStore(dir);
+    check("first start");
+    store.initStore(dir);
+    check("second start");
+  });
+});

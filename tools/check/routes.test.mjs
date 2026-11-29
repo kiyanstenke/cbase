@@ -226,6 +226,7 @@ const NEW_SINCE_SPLIT = [
 ];
 // Routes of the monolith REMOVED since the split — each with its reason. The tree no longer carries them.
 const GONE_SINCE_SPLIT = [
+  "/api/adjust/prompts", // "Adjust" (rephrase marked text) is gone — store/adjust-removed.js clears its stored instructions
   "/api/workspaces/{ws}/channels", // channels between chats are gone — a message goes straight to `chat:<id>` (communication/target-chat.js)
   "/api/miro", // whiteboard teardown: the Miro access only served the board export (settings/routes.js)
   "/api/workspaces/{ws}/whiteboards", // the boards per workspace (whiteboards/routes.js, file gone)

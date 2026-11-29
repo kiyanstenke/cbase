@@ -1,6 +1,6 @@
 // The level for oneshots and app agents.
 //
-// Before, NO oneshot got a level: verdicts, completion gate, categorization, extraction, compaction, adjust and the special chats
+// Before, NO oneshot got a level: verdicts, completion gate, categorization, extraction, compaction and the special chats
 // thought with whatever happened to be in the CLI's configuration file. Now:
 //   - every app-agent key carries, in ITS settings row (`agent_model_<key>`), a level next to the model ("" = the provider's
 //     default level);
@@ -248,43 +248,26 @@ async function withServer(fn) {
 
 test("PUT /api/agent-models: level in the same row, each half only when stated, unknown 400", async () => {
   await withServer(async ({ api }) => {
-    let r = await api("/api/agent-models", "PUT", { key: "adjust", effort: "high" });
+    let r = await api("/api/agent-models", "PUT", { key: "goal", effort: "high" });
     assert.equal(r.status, 200);
     assert.equal(r.body.effort, "high", "a level alone (model Auto) is a choice");
     assert.equal(r.body.value, null, "and no model");
-    assert.deepEqual(JSON.parse(store.getSetting("agent_model_adjust", "")), { effort: "high" }, "the same settings row");
-    r = await api("/api/agent-models", "PUT", { key: "adjust", provider: "claude", model: "claude-sonnet-5" });
+    assert.deepEqual(JSON.parse(store.getSetting("agent_model_goal", "")), { effort: "high" }, "the same settings row");
+    r = await api("/api/agent-models", "PUT", { key: "goal", provider: "claude", model: "claude-sonnet-5" });
     assert.equal(r.body.effort, "high", "a model change leaves the level standing");
     assert.deepEqual(r.body.value, { provider: "claude", model: "claude-sonnet-5" });
-    r = await api("/api/agent-models", "PUT", { key: "adjust", effort: "" });
+    r = await api("/api/agent-models", "PUT", { key: "goal", effort: "" });
     assert.equal(r.body.effort, "", "\"\" means default");
     assert.deepEqual(r.body.value, { provider: "claude", model: "claude-sonnet-5" }, "and leaves the model standing");
-    assert.equal((await api("/api/agent-models", "PUT", { key: "adjust", effort: "turbo" })).status, 400, "no level => 400");
-    assert.equal((await api("/api/agent-models", "PUT", { key: "adjust", effort: "ultra" })).status, 400, "not the old sixth either");
-    assert.equal((await api("/api/agent-models", "PUT", { key: "adjust" })).status, 400, "a body without a statement changes nothing");
-    assert.deepEqual(JSON.parse(store.getSetting("agent_model_adjust", "")), { provider: "claude", model: "claude-sonnet-5" });
+    assert.equal((await api("/api/agent-models", "PUT", { key: "goal", effort: "turbo" })).status, 400, "no level => 400");
+    assert.equal((await api("/api/agent-models", "PUT", { key: "goal", effort: "ultra" })).status, 400, "not the old sixth either");
+    assert.equal((await api("/api/agent-models", "PUT", { key: "goal" })).status, 400, "a body without a statement changes nothing");
+    assert.deepEqual(JSON.parse(store.getSetting("agent_model_goal", "")), { provider: "claude", model: "claude-sonnet-5" });
     const g = (await api("/api/agent-models")).body;
-    assert.equal(g.efforts.adjust, "");
-    assert.deepEqual(g.effective.adjust, { provider: "claude", model: "claude-sonnet-5" });
+    assert.equal(g.efforts.goal, "");
+    assert.deepEqual(g.effective.goal, { provider: "claude", model: "claude-sonnet-5" });
     assert.deepEqual(g.effective.title, { provider: "claude", model: "claude-haiku-4-5-20251001" }, "auto title: the fixed Haiku");
     assert.deepEqual(Object.keys(g.efforts).sort(), Object.keys(g.agents).sort(), "every key has a level entry");
-  });
-});
-
-test("Adjust spawns with the level of its app agent; without a choice with the default, on Haiku without", async () => {
-  await withServer(async ({ api }) => {
-    await withSpy(async (calls) => {
-      await api("/api/agent-models", "PUT", { key: "adjust", provider: "claude", model: "claude-sonnet-5", effort: "max" });
-      assert.equal((await api("/api/adjust", "POST", { text: "Hello", prompt: "shorter" })).status, 200);
-      assert.equal(calls.at(-1).effort, "max");
-      await api("/api/agent-models", "PUT", { key: "adjust", effort: "" });
-      await api("/api/adjust", "POST", { text: "Hello", prompt: "shorter" });
-      assert.equal(calls.at(-1).effort, effortStandard("claude"), "default => the default level of the provider");
-      await api("/api/agent-models", "PUT", { key: "adjust", provider: "", model: "", effort: "high" });
-      await api("/api/adjust", "POST", { text: "Hello", prompt: "shorter" });
-      assert.equal(calls.at(-1).model, "claude-haiku-4-5-20251001", "Auto = the fixed Haiku");
-      assert.equal(calls.at(-1).effort, "", "Haiku carries no levels => none");
-    });
   });
 });
 

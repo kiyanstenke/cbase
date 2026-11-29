@@ -82,10 +82,10 @@ function iosCatalog() {
 }
 
 // Lower bound instead of a fixed number: it does not age when a 14th app agent is added, but catches the case "regex
-// matches but finds only two entries", the silent death of every source-text measurement. Today there are 9, and the
+// matches but finds only two entries", the silent death of every source-text measurement. Today there are 8, and the
 // bound stands EXACTLY on it: a lower bound with air below it lets the loss of an agent pass silently. Whoever
 // removes an agent on purpose lowers the number in the same step; that is the point of the red test.
-const AT_LEAST = 9;
+const AT_LEAST = 8;
 
 test("app agents: the three catalogs carry the same keys", () => {
   const web = webCatalog();

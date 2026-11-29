@@ -932,11 +932,6 @@ const autocompactDoc = () => ({
   percent: S.autocompactPercent, stages: AUTOCOMPACT_STAGES,
   maxTokens: S.autocompactMax, maxStages: AUTOCOMPACT_MAX_STAGES,
 });
-// Adjust: remembered instructions and the last call (for the test).
-S.adjustPrompts = [];
-S.adjustSeq = 0;
-S.adjustLast = null;
-S.adjustCounter = 0;
 // A registered device (Notifications → Devices, `GET /api/push/status`): seeded at module start — `SettingsUITests/
 // testNotificationSettingsAndPerChatOverride` looks for "iPhone · sandbox".
 S.pushDevices = [
@@ -1078,8 +1073,8 @@ const defaultLevelOf = (id) => S.defaultLevel[id] || DEFAULT_LEVEL_PREFILL[id] |
 /// server: Haiku for the cheap one-shots (no levels ⇒ no choice), Sonnet for curator and services scan, otherwise the active provider
 /// (codex/Sol).
 // The four `manager_*` are gone — as in settings/agent-models.js.
-const AGENT_MODEL_KEYS = ["title", "goal", "workflow", "compact", "curator", "classify", "services", "channel_status", "adjust"];
-const AGENT_HAIKU = new Set(["title", "goal", "workflow", "channel_status", "adjust"]);
+const AGENT_MODEL_KEYS = ["title", "goal", "workflow", "compact", "curator", "classify", "services", "channel_status"];
+const AGENT_HAIKU = new Set(["title", "goal", "workflow", "channel_status"]);
 const AGENT_SONNET = new Set(["curator", "services"]);
 S.agentModels = {};
 S.agentModelsPut = {};

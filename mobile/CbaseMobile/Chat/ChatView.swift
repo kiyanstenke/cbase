@@ -31,8 +31,6 @@ struct MobileChatView: View {
     @State private var textSelection: ChatTextSelection?
     /// Position of the standing selection (the menu follows it while scrolling) — see ChatSelectionTracker.
     @ObservedObject private var selectionTracker = ChatSelectionTracker.shared
-    /// "Adjust" on the marker: the selected text goes into the sheet, presented from here.
-    @State private var adjustRequest: AdjustRequest?
     // Tapped chat image (attachment/capture) full screen — presented OUTSIDE the inverted list, for the same reason as the
     // message dialog.
     @State private var viewerImage: ViewerImage?
@@ -152,10 +150,6 @@ struct MobileChatView: View {
             }
             .cbSheet(.half)
         }
-        .sheet(item: $adjustRequest) { request in
-            AdjustSheet(text: request.text, client: model.client)
-                .cbSheet(.whole)
-        }
         .confirmationDialog(L("Message"), isPresented: $showingMessageActions, titleVisibility: .visible) {
             Button(L("Copy message")) {
                 UIPasteboard.general.string = messageActionText
@@ -175,8 +169,7 @@ struct MobileChatView: View {
                     rect: rect,
                     // Archived has no "Reply": it would write into an input that is not there.
                     onAsk: model.archived ? nil : { askAboutSelection() },
-                    onCopy: { copySelection() },
-                    onAdjust: { adjustSelection() }
+                    onCopy: { copySelection() }
                 )
             }
         }
@@ -683,14 +676,6 @@ struct MobileChatView: View {
     private func dismissTextSelection() {
         textSelection?.clear()
         textSelection = nil
-    }
-
-    /// "Adjust" on the marker: the excerpt into the sheet — the result is in the clipboard afterwards.
-    private func adjustSelection() {
-        guard let selection = textSelection else { return }
-        let text = selection.text
-        dismissTextSelection()
-        adjustRequest = AdjustRequest(text: text)
     }
 
     /// "Copy" on the marker: ONLY the selected excerpt into the clipboard.

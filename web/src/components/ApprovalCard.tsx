@@ -116,7 +116,7 @@ export function ApprovalCard({ card, onDecide }: {
     : null;
 
   return (
-    <div data-approval={card.requestId} data-adjust-scope data-open={card.open && !e ? "1" : undefined} className={CARD}>
+    <div data-approval={card.requestId} data-open={card.open && !e ? "1" : undefined} className={CARD}>
       <div className={CARDS_HEADER}>
         <ShieldIcon />
         <span className="font-medium text-fg">{card.open && !e ? t("Approval required") : t("Approve##noun")}</span>

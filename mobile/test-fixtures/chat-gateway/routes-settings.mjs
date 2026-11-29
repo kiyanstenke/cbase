@@ -1,4 +1,4 @@
-// Settings routes of the fixture gateway: gw/info (with the server-api variants and the recorded client header), account self-deletion, push, adjust, autocompact, TTS, web search, permission rules, auto-continue, credit gate, hooks, GitLab accounts, notify, env, logout, health.
+// Settings routes of the fixture gateway: gw/info (with the server-api variants and the recorded client header), account self-deletion, push, autocompact, TTS, web search, permission rules, auto-continue, credit gate, hooks, GitLab accounts, notify, env, logout, health.
 import { S, json, body, defaultLevelOf, AGENT_MODEL_KEYS, agentEffective, autocompactDoc, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, TTS_VOICES, WEB_SEARCH_PROVIDERS, autoContinueList, limitEvent, CREDIT_GATE_THRESHOLD, HOOK_EVENTS, gitlabCheck, NOTIFY_KINDS, NOTIFY_CHAT_KINDS, NOTIFY_SCHEDULE_KINDS, SERVICES_HOST_GATEWAY, NEXT } from "./state.mjs";
 
 // The stages of the size guideline, as the real server delivers them (dynworkflows/size.js SIZES).
@@ -234,47 +234,6 @@ export async function routesSettings(ctx) {
         devices: S.pushDevices.map((d) => ({ environment: d.environment, status: 200, reason: "", ok: true })),
         reason: "",
       });
-    }
-    // Adjust: reword marked text after an instruction — the answer is a fixed transformation ("jo, " + lower case), so the
-    // test recognises the result on the clipboard. The instructions are remembered as on the real server (most recently
-    // used first, same text = same entry, title changeable).
-    if (path === "/api/adjust/prompts" && method === "GET") {
-      return json(res, 200, { items: S.adjustPrompts.slice().sort((a, b) => b.used - a.used), max: 20 });
-    }
-    const adjustPromptMatch = path.match(/^\/api\/adjust\/prompts\/([^/]+)$/);
-    if (adjustPromptMatch && method === "PATCH") {
-      const b = await body(req);
-      const e = S.adjustPrompts.find((x) => x.id === adjustPromptMatch[1]);
-      if (!e) return json(res, 404, { error: "Instruction not found" });
-      if (typeof b.title === "string") e.title = b.title.trim() || e.prompt.slice(0, 40);
-      if (typeof b.prompt === "string") { if (!b.prompt.trim()) return json(res, 400, { error: "prompt empty" }); e.prompt = b.prompt.trim(); }
-      return json(res, 200, e);
-    }
-    if (adjustPromptMatch && method === "DELETE") {
-      const prior = S.adjustPrompts.length;
-      S.adjustPrompts = S.adjustPrompts.filter((x) => x.id !== adjustPromptMatch[1]);
-      if (S.adjustPrompts.length === prior) return json(res, 404, { error: "Instruction not found" });
-      return json(res, 200, { ok: true, items: S.adjustPrompts });
-    }
-    if (path === "/api/adjust" && method === "POST") {
-      const b = await body(req);
-      const text = String(b.text || "");
-      if (!text.trim()) return json(res, 400, { error: "text missing" });
-      let e = null;
-      if (b.promptId) {
-        e = S.adjustPrompts.find((x) => x.id === b.promptId);
-        if (!e) return json(res, 404, { error: "Instruction not found" });
-      } else {
-        const prompt = String(b.prompt || "").trim();
-        if (!prompt) return json(res, 400, { error: "Instruction missing" });
-        e = S.adjustPrompts.find((x) => x.prompt === prompt);
-        if (!e) { e = { id: `anp-${++S.adjustSeq}`, title: "", prompt, used: 0, created: Date.now() }; S.adjustPrompts.push(e); }
-        if (typeof b.title === "string" && b.title.trim()) e.title = b.title.trim();
-        if (!e.title) e.title = prompt.length > 40 ? prompt.slice(0, 39).trimEnd() + "…" : prompt;
-      }
-      e.used = Math.max(Date.now(), ...S.adjustPrompts.map((x) => x.used + 1));
-      S.adjustLast = { text, prompt: e.prompt, promptId: e.id, n: ++S.adjustCounter };
-      return json(res, 200, { fresh: "jo, " + text.trim().toLowerCase().replace(/\.$/, ""), model: "fixture-adjuster", promptId: e.id, title: e.title });
     }
     // App agents: model AND level per key in ONE row, each half only if announced — as in settings/routes.js. `efforts`
     // ("" = default) and `effective` are the two maps the page reads.

@@ -45,11 +45,6 @@ export async function routesFixture(ctx) {
       }
       return json(res, 200, { ok: true });
     }
-    // The remembered instructions and the last call of "Adjust". Both reset with `reset-run` (an instruction is never
-    // seeded BEFORE the app starts).
-    if (path === "/fixture/adjust" && method === "GET") {
-      return json(res, 200, { prompts: S.adjustPrompts, last: S.adjustLast });
-    }
     // Start and end marker of a dynamic workflow. `history: true` seeds the history (seeds.mjs
     // workflowMarkersHistory), `live: "start"|"end"` sends the marker of a SECOND run as a harness event
     // (nested under `marker`, like the server).
@@ -584,10 +579,6 @@ export async function routesFixture(ctx) {
       S.portConflicts = false;
       S.portConflictsError = false;
       S.portConflictsRetrievals = 0;
-      // The remembered "Adjust" instructions likewise.
-      S.adjustPrompts = [];
-      S.adjustLast = null;
-      S.adjustCounter = 0;
       S.pagesSkills = defaultPagesSkills();
       S.skillsHidden = new Set();
       S.skillsCalls = [];

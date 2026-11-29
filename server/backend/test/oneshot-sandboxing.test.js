@@ -147,7 +147,7 @@ export const KNOWN = [
   ["workflows/driver.js", "verdictOneshot"],
   ["claude.js", "compactConversation"], ["claude.js", "classifyContext"], ["claude.js", "classifyProjectDump"],
   ["claude.js", "mergeProjectContext"], ["claude.js", "routeDumpToProject"], ["claude.js", "curateContext"],
-  ["settings/routes.js", "adjustRoutes"], ["communication/retrieval.js", "summaryOnDemand"],
+  ["communication/retrieval.js", "summaryOnDemand"],
 ];
 
 // ── (A) The reader (copy from in-project-start-places.test.js: views, matching, parts) ─────────────────────────────────────

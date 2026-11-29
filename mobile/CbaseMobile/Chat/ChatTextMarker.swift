@@ -6,7 +6,9 @@ import UIKit
 // System selection stays disabled in the mirrored timeline — instead there is a marker of our own: a long press on the
 // TEXT of a message puts a blue highlight under the word at the finger, dragging extends it word by word, and on release
 // the view reports selection + rectangle (window coordinates) outward via the environment. The menu ("Reply / Copy") is
-// shown by the chat root OUTSIDE the scroll view — same pattern as image viewer and copy dialog.
+// shown by the chat root OUTSIDE the scroll view — same pattern as image viewer and copy dialog. After release the standing
+// highlight carries two handles (`MarkerHandleView`): dragging one moves that end word by word, also across messages, while
+// the other end stays put and the menu follows.
 //
 // Implemented as a UITextView (TextKit 1): only that gives character geometry (point → index, selection → rectangle).
 // Editing/system selection stay OFF — their loupe and handles would be wrong in the mirrored coordinate space;
@@ -202,6 +204,11 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
     /// running when it checks). The drawer gesture (`HorizontalPanReader`) checks the flag too: as soon as the marker owns
     /// the touch, sideways dragging extends the highlight instead of opening the drawer.
     @MainActor private(set) static var markerSessionActive = false
+    /// A finger rests on a selection handle. Set on touch-down, before any recognizer decides — the drawer's pan asks
+    /// `ownsTouch` in its `shouldBegin` and would otherwise take a sideways handle drag for itself.
+    @MainActor fileprivate(set) static var handleTouched = false
+    /// The marker owns the current touch: a session runs, or a handle is held.
+    @MainActor static var ownsTouch: Bool { markerSessionActive || handleTouched }
 
     /// All marker texts in the window, held weakly — the anchor has to find its neighbours so the selection can grow across
     /// block and message boundaries.
@@ -221,6 +228,14 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
     /// simulator does not show it because the synthetic finger covers nothing). The chip shows the end of the selection
     /// live above the touch.
     @MainActor private static var peekChip: MarkerPeekChip?
+    /// The two handles of the standing highlight (start, end), hung on the window like the chip.
+    @MainActor private static var handles: (start: MarkerHandleView, end: MarkerHandleView)?
+    /// A handle drag in progress: which edge moves, and the view that carries the FIXED edge (it is the session's anchor, its
+    /// `markerAnchorRange` is the empty range at the fixed edge).
+    @MainActor private static var handleDrag: (edge: MarkerHandleView.Edge, anchor: MarkerTextUIView)?
+    /// From the finger to the moving edge of the text: the knob hangs below (end) or above (start) the line, the finger on
+    /// it is not on the text — without this offset the edge would jump one line on the first move.
+    @MainActor private static var handleOffset: CGPoint = .zero
 
     var onHighlight: ((ChatTextSelection) -> Void)?
 
@@ -688,6 +703,9 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
             }
             marks.append((self, NSRange(location: 0, length: anchor.upperBound), selfIndex))
         }
+        // A handle drag anchors at an EMPTY range at the fixed edge — if that edge is the very start or end of its block, the
+        // anchor's own share is empty and must drop out (and be cleared), not stand as a stale highlight.
+        marks.removeAll { $0.range.length == 0 }
         marks.sort { $0.index < $1.index }
         Self.trace("update self=\(selfIndex) target=\(targetIndex) marks=\(marks.map { "\($0.index):\($0.range)" }.joined(separator: " "))")
 
@@ -703,6 +721,13 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
         Self.involved = views
         Self.focus = target
         updatePeek(at: globalPoint, target: target)
+        if Self.handleDrag?.anchor === self {
+            // The handles move with the edges, and the menu stays open and follows the moving edge.
+            Self.layoutHandles(Self.involved, visibleArea: timelineScroll.map { $0.convert($0.bounds, to: nil) })
+            if let range = target.markerHighlightedRange, range.upperBound <= target.textStorage.length {
+                ChatSelectionTracker.shared.placement = .at(target.windowRect(of: range))
+            }
+        }
         // The tick accompanies the growth of the selection — but throttled. With auto-scrolling at the edge it grows in EVERY
         // frame, and unthrottled that would be up to 120 tick signals per second: the accompaniment would become a constant
         // buzz.
@@ -724,7 +749,10 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
         // Fetch ONLY the end of the selection. Previously the whole highlighted range was copied per finger movement (a
         // whole block is quickly thousands of characters) and cut to 80 afterwards — part of the lag in long messages.
         let tailLength = min(80, range.length)
-        let tail = NSRange(location: range.upperBound - tailLength, length: tailLength)
+        // Dragging the START handle grows the selection at its front — then the head is what the thumb covers.
+        let tail = Self.handleDrag?.edge == .start
+            ? NSRange(location: range.location, length: tailLength)
+            : NSRange(location: range.upperBound - tailLength, length: tailLength)
         let text = (target.textStorage.string as NSString).substring(with: tail)
         let chip = Self.peekChip ?? MarkerPeekChip()
         Self.peekChip = chip
@@ -741,7 +769,8 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
         }
         let focus = Self.focus
         endSession(clearing: false)
-        guard !marked.isEmpty else { return }
+        // Nothing marked (a handle drag can shrink to nothing only in theory): close menu and handles.
+        guard !marked.isEmpty else { Self.dropRetained(); return }
         let text = marked
             .map { (($0.view.textStorage.string as NSString)).substring(with: $0.range) }
             .joined(separator: "\n")
@@ -782,6 +811,7 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
         let rect = windowRect(of: range)
         let visible = timelineScroll?.convert(timelineScroll!.bounds, to: nil)
         Self.trace("retain publish rect=\(rect) visible=\(visible.map(String.init(describing:)) ?? "nil")")
+        Self.layoutHandles(Self.retained, visibleArea: visible)
         if let visible, rect.maxY < visible.minY + 4 || rect.minY > visible.maxY - 4 {
             ChatSelectionTracker.shared.placement = .hidden
             return
@@ -799,6 +829,7 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
     /// selection (menu action, tap into the text, new session).
     @MainActor static func dropRetained() {
         trace("dropRetained retained=\(retained.count)")
+        removeHandles()
         guard !retained.isEmpty || retainedAnchor != nil else {
             if ChatSelectionTracker.shared.placement != .gone {
                 ChatSelectionTracker.shared.placement = .gone
@@ -895,7 +926,107 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
         Self.peekChip = nil
         markerAnchorRange = nil
         Self.markerSessionActive = false
+        Self.handleDrag = nil
+        if clearing { Self.removeHandles() }
         suspendCompeting(false)
+    }
+
+    // ── Handles: move an edge of the standing highlight ──────────────────────
+    //
+    // A handle drag is a marker session like the long press — same distribution across blocks, edge scrolling, chip and
+    // haptics — only its anchor is the FIXED edge as an empty range (`updateSession` takes min/max of anchor and the word
+    // under the finger, so the moving edge snaps to words and may even pass the fixed one). Release reports the new
+    // selection the usual way (`finishSession`), and the highlight stands again with its handles.
+
+    /// The caret at an edge of this view's range, in window coordinates: a zero-width rectangle of the line's height,
+    /// before the first character (start) or after the last one (end).
+    private func caretRect(of range: NSRange, edge: MarkerHandleView.Edge) -> CGRect? {
+        guard range.length > 0, range.upperBound <= textStorage.length else { return nil }
+        let index = edge == .start ? range.location : range.upperBound - 1
+        let glyphs = layoutManager.glyphRange(forCharacterRange: NSRange(location: index, length: 1), actualCharacterRange: nil)
+        let char = layoutManager.boundingRect(forGlyphRange: glyphs, in: textContainer)
+        let line = layoutManager.lineFragmentUsedRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+        let x = edge == .start ? char.minX : char.maxX
+        return convert(CGRect(x: x, y: line.minY, width: 0, height: line.height), to: nil)
+    }
+
+    /// Place both handles at the edges of the highlight spread over `views` (document order). A handle whose view left the
+    /// window or whose edge lies outside the visible timeline is hidden; without any highlight both go.
+    @MainActor private static func layoutHandles(_ views: [MarkerTextUIView], visibleArea: CGRect?) {
+        let first = views.first(where: { $0.markerHighlightedRange != nil })
+        let last = views.last(where: { $0.markerHighlightedRange != nil })
+        guard let first, let last, let window = first.window ?? last.window else {
+            removeHandles()
+            return
+        }
+        // The handles hang in the view that holds the timeline, not on the window: so they move with the chat when the drawer
+        // slides it aside and stay under whatever covers the chat (drawer, sheets) instead of floating above it.
+        let host = (first.timelineScroll ?? first.ancestorScroll())?.superview ?? window
+        let pair = handles ?? (MarkerHandleView(edge: .start), MarkerHandleView(edge: .end))
+        handles = pair
+        func place(_ handle: MarkerHandleView, _ view: MarkerTextUIView) {
+            guard view.window != nil, let range = view.markerHighlightedRange,
+                  let caret = view.caretRect(of: range, edge: handle.edge) else {
+                handle.isHidden = true
+                return
+            }
+            let outside = visibleArea.map { caret.maxY < $0.minY + 2 || caret.minY > $0.maxY - 2 } ?? false
+            handle.place(caret: caret, in: host)
+            handle.isHidden = outside
+        }
+        place(pair.start, first)
+        place(pair.end, last)
+    }
+
+    @MainActor private static func removeHandles() {
+        handles?.start.removeFromSuperview()
+        handles?.end.removeFromSuperview()
+        handles = nil
+    }
+
+    /// Finger down on a handle: hand the standing highlight over to a session anchored at the OTHER edge.
+    @MainActor fileprivate static func beginHandleDrag(_ edge: MarkerHandleView.Edge, finger: CGPoint) -> Bool {
+        guard !markerSessionActive, handleDrag == nil else { return false }
+        let views = retained.filter { $0.window != nil && $0.markerHighlightedRange != nil }
+        guard let first = views.first, let last = views.last,
+              let startRange = first.markerHighlightedRange, let endRange = last.markerHighlightedRange,
+              let moving = (edge == .end ? last : first).caretRect(of: edge == .end ? endRange : startRange, edge: edge)
+        else { return false }
+        let anchor = edge == .end ? first : last
+        let fixed = edge == .end ? startRange.location : endRange.upperBound
+        handleOffset = CGPoint(x: moving.midX - finger.x, y: moving.midY - finger.y)
+        // Standing → session: the highlights stay, only the tracking of the standing one ends. The menu is NOT closed
+        // (placement stays `.at`) — it follows the moving edge.
+        retainedAnchor?.stopRetainedTracking()
+        involved = views
+        retained = []
+        retainedAnchor = nil
+        handleDrag = (edge, anchor)
+        anchor.beginHandleSession(fixedAt: fixed)
+        return true
+    }
+
+    @MainActor fileprivate static func moveHandleDrag(finger: CGPoint) {
+        guard let anchor = handleDrag?.anchor, anchor.markerAnchorRange != nil else { return }
+        anchor.updateSession(at: CGPoint(x: finger.x + handleOffset.x, y: finger.y + handleOffset.y), notify: true)
+    }
+
+    @MainActor fileprivate static func endHandleDrag() {
+        guard let anchor = handleDrag?.anchor, anchor.markerAnchorRange != nil else {
+            handleDrag = nil
+            return
+        }
+        // Release and cancellation alike keep what is marked — a cancelled drag is no reason to lose the selection.
+        anchor.finishSession()
+    }
+
+    private func beginHandleSession(fixedAt location: Int) {
+        Self.markerSessionActive = true
+        markerAnchorRange = NSRange(location: location, length: 0)
+        suspendCompeting(true)
+        Self.rebuildSessionLayout()
+        selectionTick.prepare()
+        Self.trace("handle session: anchor fixed at \(location)")
     }
 
     /// With a chosen accent colour (Settings → Appearance) the marker highlights in it, without a choice in the default accent
@@ -1109,6 +1240,106 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
     }
 }
 
+/// A handle of the standing highlight: a bar along the line at the edge with a round knob — above the start, below the end,
+/// as the system's selection draws them. The touch area is wider than the drawing (44 pt), the drag runs through
+/// `MarkerTextUIView.beginHandleDrag` / `moveHandleDrag` / `endHandleDrag`.
+final class MarkerHandleView: UIView {
+    enum Edge { case start, end }
+
+    let edge: Edge
+    private let bar = UIView()
+    private let knob = UIView()
+    private static let knobSize: CGFloat = 11
+    private static let touchWidth: CGFloat = 44
+
+    init(edge: Edge) {
+        self.edge = edge
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        isAccessibilityElement = true
+        accessibilityIdentifier = edge == .start ? "chat-selection-handle-start" : "chat-selection-handle-end"
+        accessibilityLabel = edge == .start ? L("Start of selection") : L("End of selection")
+        knob.layer.cornerRadius = Self.knobSize / 2
+        addSubview(bar)
+        addSubview(knob)
+        tintColorChanged()
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(drag(_:)))
+        // Immediately on touch, and the finger may travel anywhere — the handle IS the drag.
+        press.minimumPressDuration = 0
+        press.allowableMovement = .greatestFiniteMagnitude
+        addGestureRecognizer(press)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The handle in the accent colour, fully opaque (the highlight itself is the same colour at 32 %).
+    private func tintColorChanged() {
+        let color = AccentColor.dynamic(AccentStore.shared.hex) ?? AccentColor.defaultDynamic()
+        bar.backgroundColor = color
+        knob.backgroundColor = color
+    }
+
+    /// Put the handle at the caret (window coordinates, zero width, line height) inside `host`.
+    func place(caret: CGRect, in host: UIView) {
+        if superview !== host { host.addSubview(self) }
+        tintColorChanged()
+        let knob = Self.knobSize
+        frame = host.convert(CGRect(
+            x: caret.midX - Self.touchWidth / 2,
+            y: caret.minY - (edge == .start ? knob : 0),
+            width: Self.touchWidth,
+            height: caret.height + knob
+        ), from: nil)
+        let barTop: CGFloat = edge == .start ? knob : 0
+        bar.frame = CGRect(x: Self.touchWidth / 2 - 1, y: barTop, width: 2, height: caret.height)
+        self.knob.frame = CGRect(
+            x: Self.touchWidth / 2 - knob / 2,
+            y: edge == .start ? 0 : caret.height,
+            width: knob, height: knob
+        )
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        MarkerTextUIView.handleTouched = true
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        MarkerTextUIView.handleTouched = false
+        super.touchesEnded(touches, with: event)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        MarkerTextUIView.handleTouched = false
+        super.touchesCancelled(touches, with: event)
+    }
+
+    override func removeFromSuperview() {
+        MarkerTextUIView.handleTouched = false
+        super.removeFromSuperview()
+    }
+
+    @objc private func drag(_ recognizer: UILongPressGestureRecognizer) {
+        let finger = recognizer.location(in: nil)
+        switch recognizer.state {
+        case .began:
+            if !MarkerTextUIView.beginHandleDrag(edge, finger: finger) {
+                // No standing highlight behind it any more — the handle is stale.
+                recognizer.isEnabled = false
+                recognizer.isEnabled = true
+            }
+        case .changed:
+            MarkerTextUIView.moveHandleDrag(finger: finger)
+        case .ended, .cancelled, .failed:
+            MarkerTextUIView.handleTouched = false
+            MarkerTextUIView.endHandleDrag()
+        default:
+            break
+        }
+    }
+}
+
 /// Preview chip of the text marker: floats above the finger and shows the end of the selection live (see
 /// `MarkerTextUIView.peekChip` — the thumb covers the highlighted part itself). Deliberately no accessibility element:
 /// VoiceOver and UI tests keep seeing only the message text.
@@ -1304,9 +1535,6 @@ struct ChatSelectionMenuOverlay: View {
     /// is no input, and the text would land invisibly in the draft.
     let onAsk: (() -> Void)?
     let onCopy: () -> Void
-    /// "Adjust": have the selection reworded according to an instruction — the root opens the sheet, the result lands in the
-    /// clipboard. Without a receiver the entry is missing.
-    var onAdjust: (() -> Void)? = nil
 
     @State private var menuSize = CGSize(width: 240, height: 44)
 
@@ -1329,10 +1557,6 @@ struct ChatSelectionMenuOverlay: View {
                 Divider().frame(height: 24)
             }
             button(L("Copy"), icon: "doc.on.doc", id: "copy", action: onCopy)
-            if let onAdjust {
-                Divider().frame(height: 24)
-                button(L("Adjust"), icon: "wand.and.stars", id: "adjust", action: onAdjust)
-            }
         }
         .background(CbColor.surface, in: Capsule())
         .overlay(Capsule().strokeBorder(CbColor.edge))

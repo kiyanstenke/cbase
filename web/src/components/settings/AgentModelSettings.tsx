@@ -47,7 +47,6 @@ const AGENTS: { key: string; label: string; desc: string }[] = [
   { key: "classify", label: "Context classification", desc: "Assigns dropped snippets to a category (title, summary, tags). Auto = the active provider's default model." },
   { key: "services", label: "Service scan", desc: "Inventories a project's stack (services, ports) on creation or re-scan." },
   { key: "channel_status", label: "Summary on request", desc: "Summarises a chat freshly on request — for any reader that reads it via cbase_agents_list (summarize). One call per request, sandboxed." },
-  { key: "adjust", label: "Adjust text", desc: "Rephrases selected text according to your instruction (“Adjust” on an approval card) and puts the result on the clipboard. One short call per adjustment, sandboxed — a fast model is enough." },
 ];
 
 // The order of the page: by the OCCASION at which the task arises. It points to the keys above and does NOT carry the entries
@@ -55,7 +54,7 @@ const AGENTS: { key: string; label: string; desc: string }[] = [
 // everything unassigned stands at the bottom in a group of its own (see `rest`).
 const GROUPS: { title: string; keys: string[] }[] = [
   // `channel_status` used to be in the group "Manager" — it stayed when the four `manager_*` fell away.
-  { title: "Chat side tasks", keys: ["title", "goal", "compact", "adjust", "channel_status"] },
+  { title: "Chat side tasks", keys: ["title", "goal", "compact", "channel_status"] },
   { title: "Projects & context", keys: ["curator", "classify", "services"] },
   { title: "Workflows", keys: ["workflow"] },
 ];

@@ -1450,7 +1450,8 @@ struct HorizontalPanReader: UIViewRepresentable {
             // If the text marker owns the touch (long press on message text, session running), sideways dragging belongs to it too: it
             // extends the marking within the line instead of opening the drawer. UIKit asks `shouldBegin` only once per touch; the no holds
             // until lift-off.
-            if MarkerTextUIView.markerSessionActive {
+            // A finger on a selection handle counts the same: the drag moves an end of the marking.
+            if MarkerTextUIView.ownsTouch {
                 MarkerTextUIView.trace("panShouldBegin -> false (Marker-Sitzung)")
                 return false
             }

@@ -31,7 +31,7 @@ import { requestBegin, requestEnd, startLoopWatch } from "./runtime/loop-watch.j
 import { SCHEDULED_CHECK_MS, scheduledAtStart, scheduledTick } from "./scheduled/tick.js";
 import { accountRoutes, codexRoutes } from "./account/routes.js";
 import { activeRunsGateRoute, activeRunsRoute } from "./runs/routes.js";
-import { adjustRoutes, autocompactNotifyRoutes, settingsRoutes } from "./settings/routes.js";
+import { autocompactNotifyRoutes, settingsRoutes } from "./settings/routes.js";
 import { broadcast, eventStreamRoute, setRunState, sse } from "./runtime/sse.js";
 import { chatCreateRoute, chatFolderRoutes, chatListRoute, chatRoutes } from "./chats/routes.js";
 import { devtoolRoutes, vscodeTunnelRoutes } from "./devtools/routes.js";
@@ -885,7 +885,6 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     serviceGlobalRoutes,
     projectRoutes,
     servicePortRoutes,
-    adjustRoutes,
     autocompactNotifyRoutes,
     serviceEventRoutes,
     vscodeTunnelRoutes,

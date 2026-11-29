@@ -8,7 +8,6 @@ export * from "./api/workflows.js";
 export * from "./api/workspace.js";
 export * from "./api/git.js";
 export * from "./api/devtools.js";
-export * from "./api/adjust.js";
 export * from "./api/archive.js";
 export * from "./api/communication.js";
 export * from "./api/outerloop.js";

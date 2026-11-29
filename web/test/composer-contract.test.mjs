@@ -478,6 +478,16 @@ test("ChatStage: the stage lives only in ChatStage.tsx — no identifier, no bui
   assert.ok(!/&&\s*\(?\s*$/.test(beforeCall.trimEnd()) && !/\?\s*\(?\s*$/.test(beforeCall.trimEnd()), "the call does not stand behind a condition");
 });
 
+// The selection menu follows a moved end of the selection (shift-click, shift + arrow keys, native touch handles) — none of them
+// sends a new mouseup. Counter-test: the `selectionchange` listener dropped from the escape effect in ChatPane => red.
+test("ChatPane: the selection menu follows selectionchange and closes when the selection collapses", () => {
+  const effect = pane.slice(pane.indexOf("const onKey = (e: KeyboardEvent) =>"), pane.indexOf("}, [selMenu]);"));
+  assert.ok(effect.includes('document.addEventListener("selectionchange", onChange);'), "the menu effect listens to selectionchange");
+  assert.ok(effect.includes('document.removeEventListener("selectionchange", onChange);'), "and lets go of it again");
+  const onChange = effect.slice(effect.indexOf("const onChange = () =>"), effect.indexOf('window.addEventListener("keydown"'));
+  assert.ok(onChange.includes("selectionInMessages()") && onChange.includes("if (!found) return null;"), "re-read the selection; gone => menu closed");
+});
+
 test("ChatStage: drop target, approval cards and limit strip are wired to the handlers from ChatPane", () => {
   // Drop target (sabotage "drop target without addFiles"): the root div of the stage accepts files and hands them to addFiles
   // from ChatPane (upload + chip in the composer) — with preventDefault and resetting the drop flag.
