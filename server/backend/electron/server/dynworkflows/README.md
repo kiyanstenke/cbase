@@ -16,7 +16,7 @@ skip/restart, messages to workflow agents and the ultracode reminders.
 | `run.js` | The run: `startDynWorkflow` (tool, opt-in, card or start), `savedWorkflow`, `stopDynWorkflow`, `skipDynAgent`/`restartDynAgent`, `decideApproval`, `dynTree`/`dynTrees`, the hooks `dynWorkflowsChatClosed`, `dynWorkflowsOpen`, `dynWorkflowsAtStart`, `dynWorkflowsAtServerEnd`, `dynWorkflowsRestartGrace` (`DYN_RESUME_CAP` = 2), `interruptIfServerEnds` (the run freezes at the first touch with the server's OWN end, its core stays open until `close`); start and end marker (`MARKER_ROLE`), the global event (`GLOBAL_EVENT`), completion notice and output file. |
 | `journal.js` | The key chain `v2:` (`key`, `chainOptions` = the baseline's calculation, `normOptions` = cbase addition) in TWO chain kinds: "branches" (`CHAIN_KIND_NEW`: `branchKey` for fork/slot/join, `replacedKey`) and "linear" (the fallback for old journals); `chainKindOf` (the ONE place for "missing ⇒ linear"), `ChainKindError`; `createChain` → `{ kind, further, fork }` (resume prefix; with substitute options a call also hits under the key of a retired predecessor of its model, `../providers/retired.js:predecessorOf`), `createPlayback` (cache hits in the old completion order), `servedFromTheJournal` (the same calculation as a prediction over `n`, for the tree), `newRunId`/`newTaskId`, `RUN_ID_PATTERN` `^wf_[a-z0-9-]{6,}$`. A leaf (only `node:crypto`). |
 | `model.js` | `resolveAgentModel(raw, chat)`: the resolver of its OWN for `agent({model})` — Claude aliases (`CLAUDE_ALIASES`) always mean Claude, `provider::model`, unique catalog id; unknown ⇒ `ModelError` with the selection, before anything starts. |
-| `frame.js` | The frame of a workflow agent: system addition `WORKFLOW_AGENT_FRAME` ("your last text is literally the return value"), provenance frame `framedJob` (computed job, relay of the human request up to `RELAIS_MAX` 4000 characters), `sanitizeResult` (invisible characters, tag and frame patterns). A leaf. Pin-sync "workflow-agent-frame". |
+| `frame.js` | The frame of a workflow agent: system addition `WORKFLOW_AGENT_FRAME` ("your last text is literally the return value"), provenance frame `framedJob` (only the computed job; the human's message of the turn is not relayed), `sanitizeResult` (invisible characters, tag and frame patterns). A leaf. Pin-sync "workflow-agent-frame". |
 | `approval.js` | Opt-in and approval card: `carriesKeyword` (detector for "ultracode" like the binary), `keywordInTurn`, `graphStep`, `nodeOpens`, `createCard`/`readCard`/`openCard`/`readJob`/`writeRuling`; roles `workflow_approval` and `workflow_approval_ruling`. Pin-sync "workflow-keyword". |
 | `structured.js` | StructuredOutput: `checkSchema` (before the start), `openOutput` (reference per `agent()`), `takeOutput` (ajv check on the messenger's way back), `FOLLOW_UP`, `FAILED_ATTEMPTS_MAX` = 5, `withoutResultText`. A leaf except for ajv and the name leaf of the MCP tree. |
 | `cap.js` | Concurrency: `runCap()` (default `RUN_CAP_DEFAULT` = 8), `userCap()`/`setUserCap(n)`, `runSlots(runId)` (slots under both caps and at the storage gate, ONE queue), `storageCandidates()` (the source "dyn-workflows" of the arbiter `../workflows/storage-queue.js`), `createStagger()` (prompt-cache staggering), `capStatus()`. A leaf except for `store.js` and the two leaves of the storage gate. |
@@ -206,7 +206,7 @@ from `store/dynworkflow-runs.js`, never through this folder).
 ## Opt-in and approval card
 
 A start runs freely when (a) the chat is in ultracode mode — in a graph run also through its run settings —, (b) the
-human input of THIS turn carries "ultracode" (only the ONE reading `runs/human-input.js`; channel, schedule, event,
+human input of THIS turn carries "ultracode" (only the ONE reading `runs/human-input.js`; agent message, schedule, event,
 completion notice never count), or (c) the node text of the graph step the chat stands at carries the word
 (`nodeOpens`, the same detector). Otherwise: the **approval card** (name, description, phases from `meta`), the tool
 answers 202, nothing runs. The job (script, `args`, call block, request, predecessor, budget) lies in
@@ -297,7 +297,7 @@ If the human writes "+500k" in their message, the turn gets a HARD upper bound f
 run and all dynamic workflows this turn starts. In the script: `budget.total` (null without a statement),
 `budget.spent()`, `budget.remaining()`.
 
-- **Detection** (`budget.js`): ONLY the ONE reading of the turn's human input; channel, schedule, event and completion
+- **Detection** (`budget.js`): ONLY the ONE reading of the turn's human input; agent message, schedule, event and completion
   notice never set one. Spellings: "+500k" as a word of its own and "use 2M tokens"/"spend 500k tokens". Several
   statements: the last wins. Through the approval card the budget travels along in the job.
 - **Counting**: one pot per turn = output of the main run in this turn (`runs/turn-output.js`) + output of every
@@ -420,7 +420,7 @@ from `server/backend/Dockerfile`: when it moves, the test is red until the new v
   `store/ultracode-reminder.js`) and the tools (`../../mcp/tools/dynworkflows.js`, locks in
   `../../mcp/visibility.js`) live in their own places.
 - The holding of a graph step at card or workflow: `workflows/gates.js` (`dynApprovalDecided`),
-  `channels/delivery.js`.
+  `communication/input-holds.js`.
 - The UI. **Web**: `components/chat/DynWorkflowTree.tsx` + `lib/dyn-tree.ts`, `chat/WorkflowApprovalCard.tsx` +
   `lib/workflow-approval.ts`, `lib/workflow-marker.ts`, `workflow/DynWorkflowsPane.tsx` + `lib/dyn-library.ts`,
   `settings/UsageSettings.tsx`, `lib/active-runs.ts` + `pills/ActiveRunsPill.tsx`. **iOS**: `Chat/DynTree.swift`,

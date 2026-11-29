@@ -36,7 +36,6 @@ import { probeDelayMs } from "../limits.js";
 import { effortFallback, effortSavable } from "../workflows.js";
 import { predecessorOf } from "../providers/retired.js";
 import { tokenSum, tokenParts } from "../providers/connectors/consumption.js";
-import { humanInput } from "../runs/human-input.js";
 import { openAgents, setParkWakeup, cleanUpWorktreesInRuntimeFolder } from "../runs/agents.js";
 import { removeAsRoot } from "../projectbox/cleanUp.js";
 import { autoContinueEnabled } from "../runs/limit-gate.js";
@@ -330,10 +329,6 @@ export function startDynWorkflow(chat, b = {}, { readAloud = null } = {}) {
     if (e instanceof MetaError || e instanceof ScriptError) return errorText(400, "script", e.message);
     throw e;
   }
-  // The human cause: the message the human typed into the running turn — it reaches every workflow agent as a relay
-  // before the computed job (frame.js). Without a turn or without human input there is none.
-  const human = humanInput(chat.id);
-  const request = Array.isArray(human) && human.length ? human[human.length - 1] : null;
   // Opt-in: the ultracode mode OR the keyword in the human input of THIS turn OR the keyword in the node text of the
   // graph step the chat stands at — the mode from a graph run's run settings arrives through the chat. Otherwise the
   // approval card: nothing starts, the tool returns at once, the human decides (decideApproval); a graph step holds at
@@ -345,7 +340,7 @@ export function startDynWorkflow(chat, b = {}, { readAloud = null } = {}) {
   // and is shared by all its runs. It travels along through the card (the ruling comes after the turn).
   const budget = budgetOfTheTurn(chat.id);
   if (!chat.ultracode && !keywordInTurn(chat.id) && !nodeOpens(chat.id)) {
-    const { requestId, card } = createCard(chat.id, { script, meta, args, callId: b.callId, request, resumeOf: before?.runId || "", budget });
+    const { requestId, card } = createCard(chat.id, { script, meta, args, callId: b.callId, resumeOf: before?.runId || "", budget });
     // The job's location leads out of the runtime folder (approval.js): no card, nothing started.
     if (!card) {
       return errorText(409, "location", T("The request behind the approval card cannot be stored (the output folder leads outside the runtime folder) — no card, nothing started."));
@@ -358,11 +353,11 @@ export function startDynWorkflow(chat, b = {}, { readAloud = null } = {}) {
       },
     };
   }
-  return startChecked(chat, { script, meta, args, callId: b.callId, request, before, budget });
+  return startChecked(chat, { script, meta, args, callId: b.callId, before, budget });
 }
 
 // The start of a checked script with opt-in: store the script, create the run, `los()` for the caller.
-function startChecked(chat, { script, meta, args, callId, request, before = null, budget = null }) {
+function startChecked(chat, { script, meta, args, callId, before = null, budget = null }) {
   // The instance of its core is fixed from here on — that of the starting turn, otherwise the chat's; a resume
   // (`resumeFromRunId`, also through the card) takes its predecessor's if that carries one: it is the same workflow,
   // and the restart that gave it up would have continued it there. If the chat creates or removes a copy in the
@@ -396,7 +391,7 @@ function startChecked(chat, { script, meta, args, callId, request, before = null
   if (pot.total !== null) store.dynRunBudgetStatus(runId, pot.consumed());
   // An interrupted predecessor is thereby superseded — otherwise the next restart would resume it a second time.
   if (before?.status === "interrupted") store.abandonDynRun(before.runId, `resumed as ${runId}`);
-  const run2 = newRun({ runId, taskId, chatId: chat.id, name, scriptPath, outputPath, callId, request, pot, instanceIdentifier });
+  const run2 = newRun({ runId, taskId, chatId: chat.id, name, scriptPath, outputPath, callId, pot, instanceIdentifier });
   // The graph step it starts in: only ITS workflow holds the step — a workflow from an earlier human message does not
   // (it has no marker or that of another step). Also through the card: the step waits at it, so the ruling still falls
   // within it.
@@ -462,8 +457,8 @@ function resultWrite(filePath, result) {
 // `instanceIdentifier`: the core's instance — an identifier `<project>/<instance>` (pinned), `null` (begun without an
 // instance: no core in a project container) or `undefined` (the chat's current one: only after a restart for a run
 // without a stored identifier).
-function newRun({ runId, taskId, chatId, name, scriptPath, outputPath, callId, request = null, resumed = false, pot = potFor(), instanceIdentifier = undefined }) {
-  return { runId, taskId, chatId, name, scriptPath, outputPath, callId: String(callId || ""), request, resumed, instanceIdentifier,
+function newRun({ runId, taskId, chatId, name, scriptPath, outputPath, callId, resumed = false, pot = potFor(), instanceIdentifier = undefined }) {
+  return { runId, taskId, chatId, name, scriptPath, outputPath, callId: String(callId || ""), resumed, instanceIdentifier,
     // Budget and size warning: the turn's pot, the agent() calls, the ended agents and their tokens.
     pot, scheduled: 0, finished: 0, tokens: 0, warning: false,
     // Open background work (runs/background.js): since when, and in which graph step it started.
@@ -800,7 +795,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
     }
     journal({ kind: "launched", n, key, label, phase: ph, prompt, opts, provider: target.provider, model: target.model, effort, ...kindField2, ...kindField });
     unanswered++;
-    const job = framedJob(prompt, run2.request);
+    const job = framedJob(prompt);
     try { store.writeDynAgentRow(runId, n, "job", { text: job }); } catch (e) { console.error("[dynworkflow] transcript:", e?.message || e); }
     // This agent()'s entry for parking and slot (see onImage/slotTake).
     // `skipped` is set ONLY by the "skip" action (skipDynAgent) — the marker in the journal follows it, not the
@@ -1202,7 +1197,7 @@ export function decideApproval(chatId, b = {}, { beforeRuling = null } = {}) {
     }
   }
   beforeRuling?.(requestId);
-  const r = startChecked(chat, { script: job.script, meta, args: job.args, callId: job.callId, request: job.request, before, budget: job.budget ?? null });
+  const r = startChecked(chat, { script: job.script, meta, args: job.args, callId: job.callId, before, budget: job.budget ?? null });
   if (!r.go) return r; // the location leads out (409): the card stays open
   const { runId, taskId, scriptPath } = r.body;
   const ruling = writeRuling(chatId, { requestId, decision: "accepted", runId, taskId });

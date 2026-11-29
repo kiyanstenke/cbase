@@ -3,7 +3,7 @@
 // TWO WAYS WITHOUT A MODE SWITCH. The chat's ultracode mode opens every start. Besides that:
 //   - the KEYWORD: if an input the human typed in THIS turn carries "ultracode", the agent may start in this turn.
 //     Only the ONE reading of the human input is consulted (runs/human-input.js) — across bundles and injection;
-//     channel, schedule, event and completion notice never count (a workflow result containing the word does not open
+//     agent message, schedule, event and completion notice never count (a workflow result containing the word does not open
 //     the next turn).
 //   - the APPROVAL CARD: without opt-in the tool returns at once with "waiting for approval", and the chat shows a card
 //     with name, description and phases from `meta`. It is modelled on the question (runs/ask.js: non-blocking, the
@@ -13,7 +13,7 @@
 // `{ requestId, name, description, phases, at, graph? }` — `graph` = `{ runId, step }` of the graph step it was
 // created in) and `workflow_approval_ruling` (the ruling, JSON `{ requestId, decision: "accepted"|"rejected", runId?,
 // taskId?, at }`). A card is open as long as the history holds no ruling for its requestId — it survives reload and
-// restart and keeps no turn open. What the start needs (script, args, call block, the human's request) lives next to it
+// restart and keeps no turn open. What the start needs (script, args, call block) lives next to it
 // in a file in the chat's output location; the card itself carries only what the human sees. Live, the same two shapes
 // travel as harness events (nested under `card` and `ruling`, like `workflow_marker`). Read by web
 // lib/workflow-approval.ts and iOS Chat/WorkflowApproval.swift.
@@ -127,10 +127,10 @@ const rowRead = (text) => { try { return JSON.parse(text); } catch { return null
  * @returns {{ requestId: string|null, card: Object|null }} — both `null` when the job's location leads out of the
  *   runtime folder (see below)
  */
-export function createCard(chatId, { script, meta, args, callId, request, resumeOf = "", budget = null }) {
+export function createCard(chatId, { script, meta, args, callId, resumeOf = "", budget = null }) {
   const requestId = crypto.randomUUID();
   const file = jobFile(chatId, requestId);
-  const content = JSON.stringify({ script, ...(args === undefined ? {} : { args }), callId: String(callId || ""), request: request ?? null, ...(resumeOf ? { resumeOf } : {}),
+  const content = JSON.stringify({ script, ...(args === undefined ? {} : { args }), callId: String(callId || ""), ...(resumeOf ? { resumeOf } : {}),
     // The budget of the turn that produced the card: the ruling comes later, the pot stays the turn's.
     ...(budget?.total ? { budget: { total: budget.total, turnId: budget.turnId || "" } } : {}) });
   // Inside the runtime folder through the descriptor (runs/runtime-write.js): a symlink
@@ -182,7 +182,7 @@ export function readCard(chatId, requestId) {
 
 /**
  * The oldest OPEN card of the graph step this chat stands at NOW (`{ requestId, name, description, phases }`), or
- * `null` — also without an open graph run. Read by the graph's hold points (workflows/gates.js, channels/delivery.js)
+ * `null` — also without an open graph run. Read by the graph's hold points (workflows/gates.js, communication/input-holds.js)
  * — they ask the question role and would not see the card role otherwise — and by the run view of a background run
  * (it shows what the human approves, hence `description` and `phases`). Bound to run AND step number (the `graph`
  * marker from createCard): a card that stayed open from before the run, comes from a cancelled run or arrived with a

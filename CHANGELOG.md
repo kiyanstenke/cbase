@@ -39,6 +39,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- Agents of a dynamic workflow no longer receive the human's last message of the turn ahead of their job. That message
+  outranked the job, so a workflow started in a turn where the human had only asked a side question had every agent
+  answer the question instead of doing the agreed work. Each agent now gets only the job the script computed.
 - When an agent starts a dynamic workflow or a graph workflow in the background, the start answer now tells it how to write to
   the running agents (`cbase_agent_send` to `wf:<runId>:<n>` or `graph:<startId>`). Agents used to stop and restart a workflow
   to change one instruction, or claimed its agents could not be reached.

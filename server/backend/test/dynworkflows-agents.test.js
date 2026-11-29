@@ -25,7 +25,7 @@ import { readJsonl } from "./jsonl.mjs";
 import { GAP, withGapsModel } from "./gaps-model.mjs";
 import { newRunId, newTaskId, normOptions, key as keyName } from "../electron/server/dynworkflows/journal.js";
 import { migrateRetiredModels } from "../electron/server/account/model-migration.js";
-import { FRAME_JOB, FRAME_USER, indent } from "../electron/server/dynworkflows/frame.js";
+import { FRAME_JOB, indent } from "../electron/server/dynworkflows/frame.js";
 import { WORKFLOW_AGENT_REJECTION, lockedForWorkflowAgent } from "../electron/mcp/visibility.js";
 import { pendingPermissions } from "../electron/server/runs/approvals.js";
 import * as store from "../electron/server/store.js";
@@ -241,7 +241,7 @@ test("tools, approval, todos, artifacts: the set of the chat minus delegation/wo
   }, { claude });
 });
 
-test("frame: system addition of the workflow agent instead of the subagent frame, task in the origin frame (on a human cause the request first); an instruction-shaped result arrives sanitised at the script", async () => {
+test("frame: system addition of the workflow agent instead of the subagent frame, task in the origin frame (the human's message is never relayed); an instruction-shaped result arrives sanitised at the script", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, chat, root } = ctx;
     await json(`${base}/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ model: "claude-opus-5-5", ultracode: true }) });
@@ -265,10 +265,11 @@ test("frame: system addition of the workflow agent instead of the subagent frame
     assert.match(sys, /WORKFLOW AGENT of cbase/);
     assert.match(sys, /VERBATIM as a string to the calling script/);
     assert.doesNotMatch(sys, /SUBAGENT of cbase|do NOT delegate|report BRIEFLY/);
-    // Origin frame: the request of the human first, then the computed task, every line indented.
+    // Origin frame: only the computed task, every line indented — the human's message of the turn is not relayed.
     const job = read(root, "sub-text-s");
     const prompt = `S {TAG:s} {ANSWER:${b64("```json\n{\"a\":1}\n```")}}`;
-    assert.equal(job, `${FRAME_USER}\n${indent(message)}\n\n${FRAME_JOB}\n${indent(prompt)}`);
+    assert.equal(job, `${FRAME_JOB}\n${indent(prompt)}`);
+    assert.equal(job.includes("WF[r]"), false, "the human's message stays out of the job");
     // Sanitising: the code block falls away, instruction-shaped patterns are defused.
     assert.equal(end.returnValue.s, "{\"a\":1}");
     const t = end.returnValue.t;
