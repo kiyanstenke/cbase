@@ -17,7 +17,6 @@ import type { GraphRequest, GraphRunsStatus } from "@/lib/graph-runs";
 import { useBackgroundTasks } from "@/components/chat/chatBackgroundTasks";
 import { artifactDirPath, artifactKey, ArtifactTree, type ChatArtifact } from "@/components/ArtifactBrowser";
 import { OutputsWindow, OutputsFolder } from "@/components/chat/OutputsFolder";
-import { ChannelIcon, ChannelSidebar, useChannelStatus } from "@/components/ChannelSidebar";
 import { GitSidebar, type DiffDisplay } from "@/components/GitSidebar";
 import { draftChat, openDiffTab, type DiffSource, type TabTarget } from "@/lib/chat-tabs";
 import { TerminalsPane, terminalScope } from "@/components/TerminalsPane";
@@ -50,13 +49,13 @@ import { artifactNameFromTitle } from "@/components/chat/ChatCatalog";
 // width global in localStorage). A click on the active icon closes the panel; Ctrl+` / Cmd+Shift+B / Cmd+Shift+G toggle
 // terminal, browser and git (lib/chat-bar.ts computes that; here it is only called). The panel head is 32 px: title in
 // capitals, actions on the right, NO close button. Six sections: `GitSidebar`, the artifact tree with upload, drop and
-// text-artifact form, `ChannelSidebar`, `AgentBar`, `TerminalsPane` (variant "bar", own PTYs per chat) and `BrowserPane`
+// text-artifact form, `AgentBar`, `TerminalsPane` (variant "bar", own PTYs per chat) and `BrowserPane`
 // (the scope's own browser or an agent browser of this chat as a spectator).
 //
 // What lives here: the state ONLY the bar sets and reads: the expanded folders of the tree (`openArtifactDirs`), upload and
 // drop (`artifactUploading`, `artifactDragOver`), the text-artifact form (`textDraft*`) with the handlers
 // `toggleArtifactDir`, `revealArtifact` (only from `uploadArtifacts`), `uploadArtifacts`, `saveTextArtifact`; plus the
-// channel status (`useChannelStatus`: unread as a badge on the icon) and the counter `runningAgents`, which comes from the
+// counter `runningAgents`, which comes from the
 // SAME list the agents section shows; also the panel width, the git state (`useGitState`, ONE poller per scope: the icon's
 // badge and the git panel read the same tree) and the browser choice.
 //
@@ -109,7 +108,7 @@ export type ChatRightSidebarProps = {
   t: (key: string, params?: Record<string, string | number>) => string;
   activeId: string | null;
   chatInstance: string | null; // binding of the open chat (`chats.instance`, null = main); the git choice's signature carries it (lib/bar-instance.ts)
-  wsId: string; // workspace: channel bar, channel status, terminal and browser without a project
+  wsId: string; // workspace: terminal and browser without a project
   focusProjectId: string | null; // entered project: git section and own browser; without a chat AND without focus the rail is 0 px wide
   focusProject: Project | null;
   activeProject: Project | undefined; // project of the open chat (git section if no project is entered; cwd of its terminal)
@@ -137,7 +136,7 @@ export type ChatRightSidebarProps = {
   waitMonitors: ReadonlyArray<BackgroundItem>; // running monitors of the run; "Running" section
   waitWakeupAt: number; // the scheduled continuation (ScheduleWakeup/CronCreate) in ms, 0 = none; "Running" section
   waitWakeup: { reason: string; prompt: string }; // its reason; title of the card
-  archived: boolean; // archive: terminal without a shell, artifacts without upload/paste, channels without handles
+  archived: boolean; // archive: terminal without a shell, artifacts without upload/paste
   // Terminal or browser as a tab in the main area (the ... menu of the tab bar, chat/chatTabs.ts): while one is in front, the
   // bar draws the SAME section via a portal into the stage's place and shows only a hint at its own place. A chat's
   // terminal thus never appears twice (two xterms on the same PTY would fight over its size); browser choice and copy logic stay here.
@@ -208,9 +207,6 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
   const [textDraftOpen, setTextDraftOpen] = useState(false);
   const [textDraftTitle, setTextDraftTitle] = useState("");
   const [textDraftBody, setTextDraftBody] = useState("");
-  // Channels of the open chat: unread as a badge on the icon, also with the panel closed; otherwise one would never see that
-  // the other chat wrote something.
-  const channelStatus = useChannelStatus(activeId, wsId);
   // The counter on the icon comes from the SAME list the section shows: execution and description side must give the same
   // answer. Counting the event list PLUS every agent block without a result counted a foreground agent twice: `onStart`
   // reports EVERY living subagent, also the one whose call block is still open. ONE hook computes the "Background Tasks"
@@ -622,7 +618,6 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     // The project's timeline, without a badge (a state, no cause).
     timeline: { label: t("Timeline"), icon: TIMELINE_SYMBOL(18), badge: 0 },
     artifacts: { label: t("Artifacts"), icon: ArtifactIcon, badge: artifacts.length },
-    channels: { label: t("Channels"), icon: <ChannelIcon size={18} />, badge: channelStatus.unread },
     agents: { label: t("Background tasks"), icon: BackgroundTasksIcon, badge: bg.running },
     terminal: { label: t("Terminal"), icon: TerminalIcon, badge: 0 },
     browser: { label: t("Browser"), icon: BrowserIcon, badge: 0 },
@@ -659,7 +654,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
       data-chat-bar-open={rightSidebarOpen ? "1" : "0"}
       data-chat-bar-section={rightSidebarTab}
       inert={!present}
-      aria-label={t("Git, agenda, artifacts, channels, background tasks, terminal and browser")}
+      aria-label={t("Git, agenda, artifacts, background tasks, terminal and browser")}
       className={`flex shrink-0 justify-end overflow-hidden ${present ? "rounded-[12px] border border-frame-edge bg-bg" : ""} ${transition ? "transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]" : ""}`}
       style={{ width: present ? total + CARDS_EDGE : 0 }}
     >
@@ -726,11 +721,6 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
               {gitProjectId
                 ? <Timeline key={`timeline:${gitProjectId}`} projectId={gitProjectId} workspaceId={wsId} compact onEverything={() => showProjectTimeline({ workspaceId: wsId, projectId: gitProjectId })} />
                 : <EmptyHint>{t("This chat is not assigned to a project — the timeline belongs to a project.")}</EmptyHint>}
-            </>
-          ) : rightSidebarTab === "channels" ? (
-            <>
-              <Header title={t("Channels")} />
-              <ChannelSidebar key={`channels:${activeId ?? ""}`} workspaceId={wsId} chatId={activeId} onlyRead={archived} />
             </>
           ) : rightSidebarTab === "agents" ? (
             <>
@@ -915,7 +905,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
               {...(key === "agents" ? { "data-agent-rail": "" } : {})}
               aria-pressed={active}
               // `aria-label` replaces the content, so the badge's count belongs in the name; otherwise a screen reader hears
-              // "Channels", never the three unread.
+              // "Artifacts", never the three new ones.
               aria-label={badge ? `${tip} · ${a.badge}` : tip}
               title={tip}
               onClick={() => toggle(key)}
@@ -926,7 +916,6 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
               {badge && (
                 <span
                   data-bar-badge={key}
-                  {...(key === "channels" ? { "data-channel-pill-unread": "" } : {})}
                   {...(a.foreign ? { "data-bar-badge-foreign": "1" } : {})}
                   aria-hidden
                   className={`absolute right-0.5 top-0.5 grid min-w-3.5 place-items-center rounded-full px-0.5 text-[9px] font-semibold leading-[14px] ${a.foreign ? "bg-warn text-bg" : "bg-accent text-white"}`}

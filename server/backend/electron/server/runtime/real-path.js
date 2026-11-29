@@ -1,6 +1,6 @@
 // The REAL location of a path. A leaf with node:* only.
 //
-// WHY. The loop engine's file tools (providers/tool-runtime.js) and the channel files (channels/messages.js) run in the
+// WHY. The loop engine's file tools (providers/tool-runtime.js) run in the
 // BACKEND, i.e. in B — also for a converted project whose Bash runs in the project container. A symlink the agent creates
 // there (`ln -s /home/agent/workspace/neighbour/.env secret`) points nowhere in the container (the neighbour is not mounted),
 // but in B to the real file of the neighbouring project. `path.resolve` does not see that: by its wording the path lies in
@@ -89,8 +89,8 @@
 // anchored at the runtime folder. Guards: server/backend/test/runtime-write.test.js, runtime-write-guard.test.js.
 //
 // ONLY WITH AN INSTANCE: callers ask here only for a converted project. Without an instance the literal check stays.
-// Guards: server/backend/test/tool-runtime.test.js, channel.test.js, engine-in-project.test.js, projectbox-services.test.js,
-// projectbox-git.test.js, inProject.test.js; strict and locked: tool-runtime-copy.test.js, channel-copy.test.js,
+// Guards: server/backend/test/tool-runtime.test.js, engine-in-project.test.js, projectbox-services.test.js,
+// projectbox-git.test.js, inProject.test.js; strict and locked: tool-runtime-copy.test.js,
 // memory-copy.test.js.
 import fs from "node:fs";
 import path from "node:path";

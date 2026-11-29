@@ -131,8 +131,8 @@ function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers
   // (profile or depth) and workflow agent ⇒ "no". Written only if it says something: a permission ≠ "no" AND cbase_agent_send
   // in the set — if the marker is missing, the MCP server reads "no" (and every file without both stays byte-identical,
   // golden-runs.test.js).
-  // Also: a run of the role "special" (app-agent chats) reaches only its own subagents with the tool — no wf:, no channel:
-  // (sender.js WRITES_CHANNEL). Depth and workflow marker do not distinguish it from the coding main agent at the MCP server;
+  // Also: a run of the role "special" (app-agent chats) reaches only its own subagents with the tool — no wf:, no chat:
+  // (sender.js WRITES_AGENTS). Depth and workflow marker do not distinguish it from the coding main agent at the MCP server;
   // the marker CBASE_ONLY_SUBAGENTS does. Only for "special" with cbase_agent_send in the set and only with a chat row — every
   // other file stays byte-identical.
   const sendVisible = Array.isArray(tools) ? tools.includes("cbase_agent_send") : !toolset;

@@ -9,7 +9,7 @@
 //   env        environment variables BEFORE the server start (ticks that would otherwise interfere; see server.mjs)
 //   seed(ctx)  creates what the trigger needs and returns { chats: [ids whose stream is opened],
 //              known: { id -> placeholder } } - the placeholders make the recording readable (<chat-2>, <job-1>,
-//              <channel-1>) instead of <id-N>. ctx: base, post, json, waitFor, waitForIdle, marker, waitForMarker,
+//              <workflow-1>) instead of <id-N>. ctx: base, post, json, waitFor, waitForIdle, marker, waitForMarker,
 //              wsPath, root (see withStreamServer)
 //   run(ctx)   trigger -> wait until the scenario is over; ctx additionally `ws`, `chats` (streams per chat id),
 //              `global` (the global stream), `seed` (the return of seed). May return { known } for ids that only
@@ -17,7 +17,7 @@
 //   quiet(ctx) optional: what is still awaited after `run` and the idle state (bell, run end in the global stream)
 //
 // Every scenario takes its seed and the shape of the fake CLI from the green backend test that already drives the path:
-// chat-stream-join (run), ask-card (question), auto-continue (limit), channel.test.js (channel), workflow-engine-e2e
+// chat-stream-join (run), ask-card (question), auto-continue (limit), communication-chat (chat-message), workflow-engine-e2e
 // (workflow), native-agent-e2e (subagent), scheduled-run and scheduled-run-end (schedule, schedule-limit),
 // autocompact.test.js second test (targetGate).
 //
@@ -135,40 +135,35 @@ export const SCENARIOS = [
     quiet: ({ global, seed }) => global.waitFor((e) => e.type === "notice" && e.notice?.kind === "limit" && e.notice?.chatId === seed.chats[0], { seq: 2, what: "second limit notification" }),
   },
   {
-    name: "channel",
-    purpose: "Channel delivery coding↔coding (run end → hook \"ende\" → consumer \"channel-delivery\"): message #2 of the counterpart arrives WHILE the coding chat is working on message #1 - it is delivered only after that run ends (second turn); the coding chat's answer through cbase_agent_send (kanal:<id>) wakes the second coding chat (occasion channel).",
+    name: "chat-message",
+    role: "chat_message",
+    purpose: "A message between two coding chats (communication/target-chat.js): the first chat's agent sends cbase_agent_send to chat:<id> through the real MCP server during its turn - the idle second chat runs a turn with it (cause \"message\") and replies to chat:<first>, which starts a second turn of the first chat; each sender gets its message_out card.",
     env: TICKS_FROM,
     async seed(ctx) {
       const ws = await newWorkspace(ctx, "Golden");
-      // Two ordinary coding chats (as channel.test.js `paar`).
-      const opposite = await newChat(ctx, ws, "Auftrag Kasse");
-      const coding = await newChat(ctx, ws, "Kasse umbauen");
-      const channel = await ctx.post(`/api/workspaces/${ws.id}/channels`, { name: "Kasse-Umbau", participants: [opposite.id, coding.id] });
-      return { ws, chats: [coding.id, opposite.id], known: { [opposite.id]: "<chat-2>", [channel.id]: "<channel-1>" }, channel, oppositeId: opposite.id, codingId: coding.id };
+      const first = await newChat(ctx, ws, "Kasse umbauen");
+      const other = await newChat(ctx, ws, "Zahlungsfluss");
+      return { ws, chats: [first.id, other.id], known: {}, firstId: first.id, otherId: other.id };
     },
-    async run({ post, chats, global, seed, marker, waitForMarker }) {
-      const { channel, oppositeId, codingId } = seed;
-      const coding = chats[codingId];
-      const opposite = chats[oppositeId];
-      await post(`/api/channels/${channel.id}/messages`, { chatId: oppositeId, text: "Bitte zuerst den Zahlungsfluss prüfen, dann die Kasse." });
-      await coding.waitFor(isHarness("run_started"), { what: "run_started (1) in the coding chat" });
-      // The fake CLI holds turn 1 open - now message #2, which is NOT delivered in the open turn.
-      await waitForMarker("channel-turn-1");
-      await post(`/api/channels/${channel.id}/messages`, { chatId: oppositeId, text: "Und bitte den Stand melden, sobald der Zahlungsfluss geprüft ist." });
-      marker("channel-free-1");
-      await runDone(chats, codingId, 1, "run_done (1) in the coding chat");
-      // After the run end the consumer "channel-delivery" delivers message #2 - the second turn. Without the "ende" hook
-      // firing it would stay and the deadline would expire here (sabotage probe).
-      await coding.waitFor(isHarness("run_started"), { seq: 2, what: "run_started (2) in the coding chat - the delivery after the run end" });
-      // The coding chat answers through the channel, the counterpart is woken and runs to its end - ONLY then does the recorder
-      // release the coding turn (fixed order of the two run ends).
-      await opposite.waitFor(isHarness("run_started"), { what: "run_started in the counterpart" });
-      await runDone(chats, oppositeId, 1, "run_done in the counterpart");
-      await global.waitFor(isRunEnd(oppositeId), { what: "run false (counterpart)" });
-      marker("opposite-finished");
-      await runDone(chats, codingId, 2, "run_done (2) in the coding chat");
+    async run({ post, chats, global, seed, marker }) {
+      const { firstId, otherId } = seed;
+      await post(`/api/chats/${firstId}/message`, { text: `Bitte frag den Chat chat:${otherId}, wie weit der Zahlungsfluss ist.` });
+      await chats[firstId].waitFor(isHarness("message_out"), { what: "message_out in the first chat (its card of the question)" });
+      // The question starts a turn of the idle second chat - without the delivery the deadline expires here.
+      await chats[otherId].waitFor(isHarness("run_started"), { what: "run_started in the second chat (the question arrived)" });
+      marker("other-started");
+      await runDone(chats, firstId, 1, "run_done (1) in the first chat");
+      await global.waitFor(isRunEnd(firstId), { what: "run false (1, first)" });
+      marker("first-finished");
+      // The reply to chat:<first> starts a turn of the now idle first chat.
+      await chats[otherId].waitFor(isHarness("message_out"), { what: "message_out in the second chat (its card of the reply)" });
+      await chats[firstId].waitFor(isHarness("run_started"), { seq: 2, what: "run_started (2) in the first chat - the reply arrived" });
+      await runDone(chats, firstId, 2, "run_done (2) in the first chat");
+      await global.waitFor(isRunEnd(firstId), { seq: 2, what: "run false (2, first)" });
+      marker("first-turn-2");
+      await runDone(chats, otherId, 1, "run_done in the second chat");
     },
-    quiet: ({ global, seed }) => global.waitFor(isRunEnd(seed.codingId), { seq: 2, what: "run false (2, coding)" }),
+    quiet: ({ global, seed }) => global.waitFor(isRunEnd(seed.otherId), { what: "run false (second)" }),
   },
   {
     name: "workflow",

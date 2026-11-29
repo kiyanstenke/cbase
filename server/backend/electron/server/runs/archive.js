@@ -5,9 +5,9 @@
 // The rule that hangs here: NOTHING EVER RUNS IN THE ARCHIVE. Open work prevents archiving (the routes check
 // `openWork`, 409 with the reasons), and every run start fetches its chat back — at ONE place, in doRun right after
 // `running.add` and BEFORE the credit gate: a run parked there is open work (wait row) and does not belong in the
-// archive. So the rule holds by construction, also for paths nobody knows yet. EXCEPTION: the causes "channel" and
-// "message" do NOT fetch back — no agent fetches a chat from the archive; their delivery stops beforehand
-// (channels/delivery.js deliverChannel).
+// archive. So the rule holds by construction, also for paths nobody knows yet. EXCEPTION: the cause "message" does
+// NOT fetch back — no agent fetches a chat from the archive; its sender is refused beforehand
+// (communication/target-chat.js).
 //
 // Imports only leaves and the hub WITHOUT the five core modules of runs (auto-continue/do-run/limit-gate/post-run/
 // queue) — `import-direction.test.js` holds that (cycle guard) — and no domain.
@@ -19,7 +19,6 @@ import { CAUSES, compacting, pendingRunInputs, running, targetCheck } from "./st
 import { openAskOf } from "./ask.js";
 import { pendingPermissions } from "./approvals.js";
 import { backgroundWork } from "./background.js";
-import { fireHooks } from "./hooks.js";
 
 // The copy of a chat's stack, while it is WORKING — being built or being cleared away from the fetch step on (not
 // while merely marked for removal: nothing runs there) —, is open work: the chat goes to the archive only afterwards.
@@ -169,9 +168,6 @@ function deleteLock(open, { workspace = false } = {}) {
  * The archive's ONE broadcast to every window and every device. Sent from exactly three places: the PUT routes
  * (`reason: "user"`; archiving ONE chat goes via chats/archive.js), the auto-archive ticker via the same path
  * (`reason: "auto"`) and `fetchBack` (`reason: "work"`, with `cause`).
- * If something comes BACK, the hook kind "chatRestored" `{ chatId }` fires per chat — both paths (PUT routes,
- * fetchBack) go through this report. Subscriber: the channel delivery that the archive hold held back
- * (channels/delivery.js) — the system note at the sender promises it for exactly this moment.
  */
 function reportArchive({ workspaceId = "", kind = "normal", chatIds = [], folderIds = [], archived, reason, cause }) {
   broadcast({
@@ -181,7 +177,6 @@ function reportArchive({ workspaceId = "", kind = "normal", chatIds = [], folder
     chatIds, folderIds, archived: Boolean(archived), reason,
     ...(cause ? { cause } : {}),
   });
-  if (!archived) for (const chatId of chatIds) fireHooks("chatRestored", { chatId });
   if (archived && archiveObserver && chatIds.length) {
     try { archiveObserver([...chatIds]); } catch (e) { console.error("[archive] observer:", e?.message || e); }
   }
@@ -196,10 +191,9 @@ function reportArchive({ workspaceId = "", kind = "normal", chatIds = [], folder
  * leave the chat in `running` forever. An error of the data layer only costs the fetch-back (the run itself would
  * then fail at the same database), and it is in the log.
  */
-// No AGENT fetches a chat from the archive — neither via a channel (cause "channel") nor with an agent message
-// ("message"). The delivery stops beforehand (channels/delivery.js, archive hold); if such a run arrives anyway, the
-// chat stays in the archive.
-const NOT_FETCHED_BACK = new Set(["channel", "message"]);
+// No AGENT fetches a chat from the archive with a message ("message"). The sender is refused beforehand
+// (communication/target-chat.js); if such a run arrives anyway, the chat stays in the archive.
+const NOT_FETCHED_BACK = new Set(["message"]);
 /**
  * The catcher (pattern of runs/only-readable.js): if work with a cause from NOT_FETCHED_BACK arrives at a chat that —
  * fresh from the DB — is archived, NOTHING runs (nothing ever runs in the archive). The deliveries stop beforehand;

@@ -2,10 +2,10 @@
 // write, and the shape of the response; resolution and delivery (running node turn or the run's noted-messages store) are
 // workflow logic (workflows/graph-message.js).
 //
-// Who may: the main agent of the parent chat (role in WRITES_CHANNEL, without ofProfile, without workflow marker).
+// Who may: the main agent of the parent chat (role in WRITES_AGENTS, without ofProfile, without workflow marker).
 // Subagents, workflow agents and special chats ⇒ 403. The human never arrives here: send.js refuses `from: "human"` to
 // every target except subagent and `wf:` with 400. No return channel to the sender: what the node agent makes of it is in
-// its result; it can reply through a channel.
+// its result; it can reply with cbase_agent_send to chat:<parent chat>.
 //
 // `graph:<startId>:<agentId|label>`: a LIVING subagent of the child chat while the run is open — resolved in the child chat
 // (runs/agents.js resolveAgent, without "own children only": the sender is not their parent agent; ambiguous 400 with
@@ -14,7 +14,7 @@
 // subagent. The start id (`gs-<uuid>`) carries no colon — the first one separates.
 
 import { T } from "../i18n.js";
-import { WRITES_CHANNEL as WRITES_GRAPH } from "./sender.js";
+import { WRITES_AGENTS as WRITES_GRAPH } from "./sender.js";
 import { graphResponseText, graphTarget, messageToChildSubagent, messageFromParent } from "../workflows/graph-message.js";
 import { resolveAgent, agentsOf } from "../runs/agents.js";
 import { subagentHelper, FOREIGN_INSTANCE } from "./target-subagent.js";

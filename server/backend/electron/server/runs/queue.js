@@ -1,8 +1,7 @@
 // A chat's queue: queued messages (enqueueRunInput, cancelRunInput), delivery to the run (deliverUserPrompt,
 // injectNextRunInput, takeNextRunInput), bundling from the head (headerBundle — stays `export function`, server.js
 // re-exports it for the tests) and "steer" (controlActive, controlNow).
-// No domain is imported here: the human involvement in the channels subscribes to the hook "beforeDeliver"
-// (registered in server.js), and `waitForRunEnd` lives in runs/state.js.
+// No domain is imported here; `waitForRunEnd` lives in runs/state.js.
 
 import crypto from "node:crypto";
 import * as store from "../store.js";
@@ -25,7 +24,7 @@ import { bypassedCard, bypassedSet } from "./ask.js";
 import { depositHint, hintFence, withHints } from "./hints.js";
 
 
-// `controllable`: only what the USER queued may be taken along by "steer". An event or channel entry carries a
+// `controllable`: only what the USER queued may be taken along by "steer". An event entry carries a
 // different toolset (see deliverUserPrompt) and does not belong in a user turn — the UI counts its button by this
 // field, otherwise "Steer (3)" would promise more than the server sends.
 const publicPendingInputs = (chatId) => (pendingRunInputs.get(chatId) || []).map((x) => ({
@@ -46,7 +45,7 @@ const systemNotice = (x) => (x?.cause || "user") === "agent" || x?.cause === "me
 // "space in front" is no kind (bound in web/test/agents-message-binding.test.mjs).
 const markerDisarmed = (s) => (isCompletionNotice(s) || isMessage(s) ? ` ${s}` : s);
 // Is an entry held while a card for the human is open in the chat? The domain side knows the answer (which causes,
-// which cards — channels/delivery.js, registered in server.js); runs/ does not import it (import guard), the same
+// which cards — communication/input-holds.js, registered in server.js); runs/ does not import it (import guard), the same
 // setter pattern as elsewhere. Unset holds nothing. Asked at the three places where a queued entry goes into a turn:
 // injectNextRunInput (at the `result` and in the wait phase), takeNextRunInput (follow-up run) and injectEntry (tool
 // boundary). A held entry stays in the queue; what lies behind it (the human's answer) passes it.
@@ -92,9 +91,9 @@ function enqueueRunInput(chatId, entry) {
 }
 // Hand a user contribution to a chat: if a turn is running it is queued (and injected at once in an open monitor wait
 // phase); otherwise it starts a new run. ONE place for both paths, so the semantics do not drift apart.
-// `cause`: where the turn comes from — "user" (default), "event", "schedule" (job run), "channel", "agent"
-// (completion notice), "message".
-// `silent`: the caller has already written the message into the history as a row of its own (channel card) — then NO
+// `cause`: where the turn comes from — "user" (default), "event", "schedule" (job run), "agent" (completion notice),
+// "message" (an agent's or another chat's message, runs/message-marker.js).
+// `silent`: the caller has already written the message into the history as a row of its own — then NO
 // user row and no user_message event is created, neither now nor at a later injection/takeover from the queue.
 // `causeSpecified`: the cause as the CALLER named it — never filled in. The run goes on by `cause` (missing ⇒ "user");
 // the turn's human input reads only the specified one (runs/human-input.js).
@@ -103,8 +102,10 @@ function enqueueRunInput(chatId, entry) {
 // without one carries no field.
 // `toolLimit`: the input may go INTO the running turn — with Claude at the next tool boundary, like the completion
 // notice (cause "agent"); otherwise (Codex, loop engine) it stays queued and goes into the same process at the
-// `result`. Only for the cause "message" and only where the caller says so — the message to the node agent of a graph
-// run (workflows/graph-message.js). A message to an ordinary chat comes after its turn.
+// `result`. Only for the cause "message" and only where the caller says so — a message to another chat
+// (communication/target-chat.js), to the node agent of a graph run (workflows/graph-message.js), to the main agent.
+// A "message" to a chat whose WORKFLOW waits at its gate for the human starts nothing: it waits in the queue (answer
+// `afterGate`) and goes after the human's answer — never as the answer, never as a turn next to the waiting gate.
 // `human`: accepted only with cause "schedule", otherwise silently ignored — the text a human wrote for this
 // occurrence (occurrence message plus the job's instructions, scheduled/run.js). It travels in the entry and in the
 // turn's input; runs/human-input.js reads it as "scheduled".
@@ -112,22 +113,22 @@ function enqueueRunInput(chatId, entry) {
 // run end (scheduled/run.js) assign the turn to its run through it instead of guessing "the oldest open one".
 function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: causeSpecified, silent = false, announcement = null, toolLimit = false, human = null, scheduledRun = null }) {
   // A read-only chat accepts nothing — no user row, no entry, no turn, no hook. The routes answer 409 beforehand
-  // (chats/routes.js); the machine paths arrive here (channel, wake call, copy, …).
+  // (chats/routes.js); the machine paths arrive here (agent message, wake call, copy, …).
   if (onlyReadable(chat)) return { ok: false, queued: false, injected: false, onlyReadable: true, error: onlyReadableText() };
   // A manager chat likewise (runs/manager-lock.js) — with the same marker `onlyReadable` (the communication paths
   // answer 409 to it) and one of its own.
   if (managerLocked(chat)) return { ok: false, queued: false, injected: false, onlyReadable: true, managerLocked: true, error: managerLockText() };
   const cause = causeSpecified === undefined ? "user" : causeSpecified;
   const id = chat.id;
-  // An agent (channel, message) does not bring a chat back from the archive — write nothing, queue nothing, no turn.
+  // An agent (message) does not bring a chat back from the archive — write nothing, queue nothing, no turn.
   // The deliveries stop earlier; this is the second safeguard at the shared place.
   if (staysInArchive(id, cause)) {
     return { ok: false, queued: false, injected: false, archived: true, error: T("The chat is archived — no agent brings it back.") };
   }
-  // A SILENT agent message already has its row in the history — true only for the channel card (whose display is the
-  // channel sentence). A silent entry whose display is the message itself would never appear: a programming error.
+  // A SILENT agent message would have its row in the history already — a silent entry whose display is the message
+  // itself would never appear: a programming error.
   if (silent && cause === "message" && isMessage(display)) {
-    throw new Error("deliverUserPrompt: an agent message (cause \"message\") is silent only with a card of its own (channel) — its row in the history was missing here");
+    throw new Error("deliverUserPrompt: an agent message (cause \"message\") is never silent — its row in the history would be missing");
   }
   if (cause === "user") { prompt = markerDisarmed(prompt); display = markerDisarmed(display); }
   const checkedAnnouncement = announcementForm(announcement);
@@ -135,11 +136,6 @@ function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: c
   const withDetails = checkedAnnouncement ? { announcement: checkedAnnouncement } : {};
   if (cause === "schedule" && typeof human === "string" && human) withDetails.human = human;
   if (cause === "schedule" && Number.isInteger(scheduledRun) && scheduledRun > 0) withDetails.scheduledRun = scheduledRun;
-  // Hook "beforeDeliver": the message is here, nothing is decided yet — for EVERY cause, at this place, synchronously
-  // (no subscriber waits). Subscriber today: the human involvement in the channels (a user message in a participant
-  // chat resets the cap counter of its channels). The condition `cause === "user"` is in the subscriber — it controls
-  // nothing in runs/.
-  fireHooks("beforeDeliver", { chat, cause });
   // During compaction there is nothing to inject into (no child process) — the message waits in the same queue and is
   // started as soon as the summary is done.
   if (compacting.has(id)) {
@@ -148,7 +144,7 @@ function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: c
     return { ok: true, queued: true, injected: false, position, compacting: true, queue: publicPendingInputs(id), entryId: entry.id };
   }
   // "Parked is like running": a chat with a run wait row (at the time limit or the credit gate) takes new input into
-  // the queue, not into the row. The row is ONE per chat — otherwise every further cause (schedule, channel, wake
+  // the queue, not into the row. The row is ONE per chat — otherwise every further cause (schedule, message, wake
   // call, answer to a question) would replace the user's parked prompt, which would vanish without ever having run.
   // The second message waits behind the first and runs after it, bundled by the rules of headerBundle; the finally of
   // the continuation drains the queue. To get rid of the parked continuation there is "Cancel" on the strip (DELETE) —
@@ -160,19 +156,26 @@ function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: c
   // follow-up run if the driver decides on an end or a wait (auto-continue.js drainQueue). The answer is as for a
   // running turn: queued, without a field of its own.
   const decides = workflowDecides.has(id);
+  // A message to a chat whose workflow waits at its gate: queued, nothing starts — after the human's answer the workflow
+  // goes on and the queue follows it (auto-continue.js drainQueue; workflows/graph-message.js putBackMessage keeps it
+  // from answering the gate).
+  if (cause === "message" && !running.has(id) && !parked && !decides && store.getWorkflowRun(id)?.status === "waiting") {
+    const entry = { id: crypto.randomUUID(), prompt, display, attachments: attachments || [], cause, causeSpecified, silent, ...withDetails };
+    const position = enqueueRunInput(id, entry);
+    return { ok: true, queued: true, injected: false, afterGate: true, position, queue: publicPendingInputs(id), entryId: entry.id };
+  }
   if (running.has(id) || parked || decides) {
     const entry = { id: crypto.randomUUID(), prompt, display, attachments: attachments || [], cause, causeSpecified, silent, ...withDetails };
     const position = enqueueRunInput(id, entry);
     // An EVENT is not injected into a running turn: the running turn carries the toolset of its own cause, and an
-    // event turn must never get that. It waits and becomes a follow-up run of its own. A channel message reaches a
-    // Coding chat at the next turn transition like any user message — there is no toolset per cause there.
+    // event turn must never get that. It waits and becomes a follow-up run of its own.
     // A PARKED chat has no process anything could be injected into (`running` is empty, `runWaiting` all the more):
     // then the entry waits, and the answer says `parked`.
     if (parked && !running.has(id)) {
       return { ok: true, queued: true, injected: false, parked: true, position, queue: publicPendingInputs(id), entryId: entry.id };
     }
     if (!running.has(id)) return { ok: true, queued: true, injected: false, position, queue: publicPendingInputs(id), entryId: entry.id };
-    // An event never goes into the running turn; completion notice, channel and message do.
+    // An event never goes into the running turn; completion notice and message do.
     const injectable = cause !== "event";
     // A completion notice does not wait for the wait phase: with Claude a message that goes to stdin mid-turn arrives
     // at the next tool boundary (it stands in the next model request behind the tool result, ONE result). Codex and the
@@ -226,7 +229,7 @@ function injectEntry(chatId, entry) {
   if (held(chatId, entry)) return false;
   const child = runChildren.get(chatId);
   if (typeof child?.cbaseInject !== "function") return false;
-  // Not typed by the human (completion notice, event, channel …) ⇒ marked as such for the CLI (providers/connectors/claude.js).
+  // Not typed by the human (completion notice, event, message …) ⇒ marked as such for the CLI (providers/connectors/claude.js).
   const synthetic = humanFrom([inputOf(entry)]).length === 0;
   if (!child.cbaseInject(withHints(cardsFence(chatId, [entry]), entry.prompt), { synthetic })) return false;
   const queue = pendingRunInputs.get(chatId) || [];
@@ -270,7 +273,7 @@ function cancelRunInput(chatId, entryId) {
 //
 // Two rules, and both are conditions, not preferences:
 //
-//  1. ONLY `cause: "user"`. Event, schedule and channel each carry a toolset of their own (see deliverUserPrompt and
+//  1. ONLY `cause: "user"`. Event and schedule each carry a toolset of their own (see deliverUserPrompt and
 //     doRun) — bundled into a shared turn, one of them would get the other's tools. If such an entry is in front, it
 //     goes alone.
 //  2. ONLY CONTIGUOUS from the head. controlNow may filter the user entries out of the whole queue — that is an
@@ -406,7 +409,7 @@ const controlActive = new Set();
 // The order is not arbitrary, every step stops a fault:
 //  1. TAKE OUT BEFORE THE STOP. Otherwise the finally of doRun rescues the oldest entry as a follow-up run of its own
 //     (takeNextRunInput) — the user would get a run with ONE message and then a second with the rest.
-//  2. The marker `controlActive` also stops the same path for what STAYS: a channel entry would start a run there
+//  2. The marker `controlActive` also stops the same path for what STAYS: an event entry would start a run there
 //     while we are still waiting for the run end.
 //  3. Only `cause: "user"` is taken along. Everything else carries a toolset of its own and stays in the queue — it is
 //     injected into the new run as into any other.

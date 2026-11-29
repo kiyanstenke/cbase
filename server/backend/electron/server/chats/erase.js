@@ -42,7 +42,6 @@ import { cleanUpChatRuntime } from "../runs/runtime-location.js";
 import { removeAsRoot } from "../projectbox/cleanUp.js";
 import { pendingRunInputs } from "../runs/state.js";
 import { agentWorktreeEntries, cleanUpAgentsWorktrees, closeAgentsOfTheChat } from "../runs/agents.js";
-import { channelParticipantsDeleted } from "../channels/delivery.js";
 import { newCollection, cleanUpSessions, collectChat, collectSubagents, sessionsBeforeDeletion } from "./sessions.js";
 
 // ── Three parts ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -54,17 +53,15 @@ import { newCollection, cleanUpSessions, collectChat, collectSubagents, sessions
 //      artifacts, last the sessions (after ALL rows). Never throws.
 
 /**
- * Close chats: channels closed, rows gone, everything on disk and in the process gone.
+ * Close chats: rows gone, everything on disk and in the process gone.
  *
- * @param {Object[]} chats  the chats that fall — read BEFORE deleting: closing their channels writes a note with their
- *                          name to the remaining participants, which only works while the row exists.
+ * @param {Object[]} chats  the chats that fall — read BEFORE deleting.
  * @param {() => (string[]|void)} [deleteRows]  the store deletion; default: `store.deleteChat` per chat. If it returns
  *                          ids (workspace deletion), cleanup covers those too — the store knows what fell.
  * @returns {string[]}      the ids that were cleaned up
  */
 export function closeChats(chats, deleteRows = null) {
   const all = withChildren(chats);
-  for (const chat of all) channelParticipantsDeleted(chat); // close its channels before it is gone
   const leftovers = rowsTheChats(all, chats.length, { deleteRows, perChat: closeAgentsOfTheChat });
   cleanUpChatFiles(leftovers);
   return leftovers.ids;
@@ -79,8 +76,7 @@ function worktreeEntriesSafe(id) {
 }
 
 /**
- * Part 2: only the rows of the chats and their child chats. Catches no exception and writes no file; it does NOT close
- * channels (`closeChats` does).
+ * Part 2: only the rows of the chats and their child chats. Catches no exception and writes no file.
  * @returns {{ ids: string[], sessions: Map<string, { worktrees: Set<string> }>, worktrees: Map<string, Array> }}  for part 3
  */
 function rowsTheChats(all, countNamed, { deleteRows = null, perChat = null } = {}) {

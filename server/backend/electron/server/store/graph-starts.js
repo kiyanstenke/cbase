@@ -56,11 +56,11 @@ function initGraphStartSchema() {
   // instance and never switches mid-run (runs/instance.js instanceForChat). After the copy is cleared away it is ''
   // again (graphStartsInstanceBack, stacks/inset.js).
   try { db.exec("ALTER TABLE graph_starts ADD COLUMN instance TEXT NOT NULL DEFAULT ''"); } catch { /* column already exists */ }
-  // THE EARMARK STORE of a graph run in the background. A message to the node agent (`graph:<startId>`, a channel
-  // message to the child chat, a leftover entry of the queue) while NO node turn is running lies here and goes out
+  // THE EARMARK STORE of a graph run in the background. A message to the node agent (`graph:<startId>`, a reply of
+  // another chat to the child chat, a leftover entry of the queue) while NO node turn is running lies here and goes out
   // with the job of the next node turn (workflows/graph-message.js withEarmarked) — persisted so that it survives a
   // restart. A SEPARATE table, not a column on graph_starts: the golden fixtures record every column of every
-  // non-empty table (see head). `prompt` is the finished, fenced text (runs/message-marker.js or the channel prompt);
+  // non-empty table (see head). `prompt` is the finished, fenced text (runs/message-marker.js);
   // the row in the history of the child chat already stands when it lands here. `status`: earmarked · delivered ·
   // expired (the run ended before the next node turn).
   db.exec(`
@@ -76,13 +76,12 @@ function initGraphStartSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_graph_messages_child ON graph_messages(child_chat_id, status);
   `);
-  // The SENDER of a message — `of_chat_id` (the parent chat for `graph:`, a chat from the queue) or `channel_id` (a
-  // channel message to the child chat). If the run ends before a node turn takes it along, it stands on `expired`,
-  // and the sender gets exactly one note (workflows/graph-background.js letExpire). The index by `start_id`: reading
+  // The SENDER of a message — `of_chat_id` (the parent chat for `graph:`, the replying chat, a chat from the queue). An
+  // older store still carries the column `channel_id` from the time of channels; nothing writes or reads it. If the run
+  // ends before a node turn takes it along, it stands on `expired`, and the sender gets exactly one note (workflows/graph-background.js letExpire). The index by `start_id`: reading
   // happens per RUN, not per child chat (a second workflow started by hand in the child chat would otherwise get the
   // leftovers of the first).
   try { db.exec("ALTER TABLE graph_messages ADD COLUMN of_chat_id TEXT NOT NULL DEFAULT ''"); } catch { /* column already exists */ }
-  try { db.exec("ALTER TABLE graph_messages ADD COLUMN channel_id TEXT NOT NULL DEFAULT ''"); } catch { /* column already exists */ }
   db.exec("CREATE INDEX IF NOT EXISTS idx_graph_messages_start ON graph_messages(start_id, status)");
 }
 
@@ -284,16 +283,16 @@ function deleteGraphStartsFor(chatId) {
 // ── Earmark store ────────────────────────────────────────────────────────────────────────────────────────────────────
 const mapGraphMessage = (r) => (r ? {
   id: r.id, startId: r.start_id, childChatId: r.child_chat_id, source: r.source, prompt: r.prompt, status: r.status,
-  ofChatId: r.of_chat_id || "", channelId: r.channel_id || "",
+  ofChatId: r.of_chat_id || "",
   createdAt: r.created_at, deliveredAt: r.delivered_at ?? null,
 } : null);
 
-/** Earmark a message. Mandatory: id, startId, childChatId, prompt. The sender (`ofChatId` | `channelId`) is optional. */
-function earmarkGraphMessage({ id, startId, childChatId, source = "", prompt, ofChatId = "", channelId = "", createdAt = Date.now() }) {
+/** Earmark a message. Mandatory: id, startId, childChatId, prompt. The sender (`ofChatId`) is optional. */
+function earmarkGraphMessage({ id, startId, childChatId, source = "", prompt, ofChatId = "", createdAt = Date.now() }) {
   if (!id || !startId || !childChatId || !prompt) throw new Error("earmarkGraphMessage: id, startId, childChatId and prompt are mandatory");
-  db.prepare(`INSERT INTO graph_messages (id, start_id, child_chat_id, source, prompt, status, of_chat_id, channel_id, created_at)
-              VALUES (?, ?, ?, ?, ?, 'earmarked', ?, ?, ?)`)
-    .run(String(id), String(startId), String(childChatId), String(source || ""), String(prompt), String(ofChatId || ""), String(channelId || ""), createdAt);
+  db.prepare(`INSERT INTO graph_messages (id, start_id, child_chat_id, source, prompt, status, of_chat_id, created_at)
+              VALUES (?, ?, ?, ?, ?, 'earmarked', ?, ?)`)
+    .run(String(id), String(startId), String(childChatId), String(source || ""), String(prompt), String(ofChatId || ""), createdAt);
   return mapGraphMessage(db.prepare("SELECT * FROM graph_messages WHERE id = ?").get(String(id)));
 }
 

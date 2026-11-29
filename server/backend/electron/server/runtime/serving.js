@@ -15,10 +15,9 @@
 // Images in an `<img>` and videos in a `<video>` are not affected by the header; an SVG in an `<img>` never runs a script, so
 // the artifact preview stays as it is.
 //
-// Users: chats/routes.js (artifact and context download, chat attachment `GET /api/chats/:id/attachments/:file`) and
-// channels/routes.js (channel file). Chat attachment and channel file get their type from `attachmentMime` (runtime/http.js),
-// which knows `.svg` → `image/svg+xml`: an agent in the project container writes into the attachment folder (runtime folder,
-// mounted rw), and sendToChannel copies from there.
+// Users: chats/routes.js (artifact and context download, chat attachment `GET /api/chats/:id/attachments/:file`). The chat attachment
+// gets its type from `attachmentMime` (runtime/http.js), which knows `.svg` → `image/svg+xml`: an agent in the project
+// container writes into the attachment folder (runtime folder, mounted rw).
 // NOT the same class: runtime/http.js `serveDownload` and devtools/code-route.js type only via `imageMime` (files.js, no SVG),
 // everything else as octet-stream, and set nosniff themselves. Whoever allows an active type there uses THIS leaf, not a
 // second list.

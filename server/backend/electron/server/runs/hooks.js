@@ -3,7 +3,7 @@
 // fireHooks) and switches (registerSwitch, turnout) — plus the guard of the registration list (registerEmpty), the
 // proof seam observeHooks, resetHooks for tests and the counter openHooks (quiet computation).
 //
-// This module is a LEAF: not a single import — none from a domain (workflows/, projects/, channels/, …), none from
+// This module is a LEAF: not a single import — none from a domain (workflows/, projects/, communication/, …), none from
 // the root modules and none from server.js. That is why it exists: if `runs/` (the hub of the run) imported names of
 // the domain side, every domain would drag the hub behind it on load and the hub all domains. Here the direction
 // turns: the domain side registers, `runs/` only asks.
@@ -23,14 +23,14 @@
 //
 // Why the registration list is ONE place in server.js and no module registers itself on load: the order of the
 // completion hooks is a promise, not a coincidence — curating (the project curator, projects/context.js), auto
-// title, workflow gate, target gate, scheduled end (scheduled/run.js), event "end" (channel delivery, outer loop),
+// title, workflow gate, target gate, scheduled end (scheduled/run.js), event "end" (outer loop, scheduled end),
 // follow-up run. It is taken over from the code order in do-run.js, not justified; whether one stage depends on
 // another is not measured — the golden runs (hooks.jsonl) hold it. It does NOT run as one firing: curating, auto
 // title and workflow gate only after `run_done` of a clean turn, the scheduled end in the finally before the
 // broadcast, "end" after that and only without follow-up run and workflow, the target gate (internal to runs) after
 // "end" and after the compaction. Compaction, "end" and target gate only run once no background work is open
-// (runs/background.js); if some is still open, only "turnEnd" fires in the place of "end" (the channel delivery to
-// the chat). So there is a hook kind of its own per point in time (HOOK_KINDS, below), and the registration order
+// (runs/background.js); if some is still open, only "turnEnd" fires in the place of "end" (the outer loop's
+// trigger after the turn). So there is a hook kind of its own per point in time (HOOK_KINDS, below), and the registration order
 // holds WITHIN a kind; which kind fires when is said by the comment at the list in server.js. If every module
 // registered itself on load, the order would be the import order — a property of the import graph nobody reads and
 // that a new import elsewhere would silently shift; and a module that a test loads without server.js would hang
@@ -106,8 +106,6 @@
 // The hook kinds in the order in which a run reaches them (see header and the comment at the registration list in
 // server.js); the permission kinds fire DURING the turn, the restart kinds from the 2.5 s timer after boot
 // (server.js → runs/resume.js).
-//   beforeDeliver       a message is handed to the chat (runs/queue.js deliverUserPrompt) — BEFORE the decision
-//                       whether it is queued, injected or started as a run, for EVERY cause. payload { chat, cause }
 //   afterRun            the turn ended cleanly (code 0), after `run_done`. payload { chat, text, resultText,
 //                       runStart, approval, parkedAfterOk, workflowRunning }
 //   afterRunFailed      the turn was aborted (aborted, code 0) or failed with exit ≠ 0 without the limit having
@@ -150,14 +148,11 @@
 //                       chats/erase.js → runs/agents.js closeAgentsOfTheChat and fires there, BEFORE the chat's
 //                       cores: the domain side closes what belongs to it in this chat (dynamic workflows).
 //                       payload { chatId }
-//   chatRestored        a chat comes out of the archive — PER AFFECTED CHAT, fired in runs/archive.js reportArchive
-//                       (PUT routes and fetchBack), AFTER the write. The domain side delivers what it held back for
-//                       the archive (channel buffer). payload { chatId }
 //   serverEnd           the process is to end (SIGTERM/SIGINT at server/backend/headless.js): runs/server-end.js
 //                       endServer fires it ONCE and waits — with a product cap —, BEFORE the connections close and
 //                       server.close triggers the server-end subscribers. Fired ONLY there, never in the `close`
 //                       event: the golden scenarios and every test that closes a server get no new line. payload {}
-export const HOOK_KINDS = Object.freeze(["beforeDeliver", "afterRun", "afterRunFailed", "turnStart", "beforeRunBroadcast", "end", "turnEnd", "afterLimitCancel", "inputDismissed", "afterCompactResume", "beforePermission", "afterPermission", "restartGrace", "restartGraceWorkflows", "restartGraceAbandoned", "chatClosed", "chatRestored", "serverEnd"]);
+export const HOOK_KINDS = Object.freeze(["afterRun", "afterRunFailed", "turnStart", "beforeRunBroadcast", "end", "turnEnd", "afterLimitCancel", "inputDismissed", "afterCompactResume", "beforePermission", "afterPermission", "restartGrace", "restartGraceWorkflows", "restartGraceAbandoned", "chatClosed", "serverEnd"]);
 export const SWITCHES_KINDS = Object.freeze(["verdict", "followUpRun", "hold"]);
 
 // The registers themselves. All three are MUTATED, never rebound (the same rule as for the maps in state.js):

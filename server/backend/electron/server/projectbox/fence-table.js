@@ -32,7 +32,7 @@
 // child pin — is the identifier of the token; this includes the child chats of its graph workflows and a chat from which a
 // live run is pinned in it: fence.js chatInScope/chatInstance), `:chatInProject` = a chat of its project whatever the
 // instance (pure read rows with `readInProject` only; writing checks the instance too), `:service` = a service of its
-// project, `:channel` = a channel with a chat of its project, `:browser` = a browser of its project. All other names
+// project, `:browser` = a browser of its project. All other names
 // (`:entry`, `:slug`, `:key`, …) are FREE: they are in `FREE_PARAMETER`, and a name in neither list turns the guard red.
 // Only as query or enforce: `instance` = the identifier "<projectId>/<instance>" of this instance (namespace of the port
 // list; also the instance of log, start and stop of a service).
@@ -45,9 +45,9 @@ export const FREE_PARAMETER = Object.freeze(["entry", "slug", "key", "start", "f
 
 const Z = (family, methods, pattern, rule, rest = {}) => Object.freeze({ family, methods: Object.freeze([].concat(methods)), pattern, rule, ...rest });
 const MCP = { mcp: true };
-// Reason of the four rows that the old read/send tools used to carry (chat list, read chat, runs, channel send): the routes
-// stay for the UI, the rows for an agent with Bash.
-const COMMUNICATION_OLD = "no MCP tool any more: chats, histories, runs and channels are read by cbase_agents_list via “chat-communication”, writing into a channel is cbase_agent_send via “chat-agent-send” — the row keeps its limit for a call made with Bash";
+// Reason of the three rows that the old read tools used to carry (chat list, read chat, runs): the routes stay for the UI,
+// the rows for an agent with Bash.
+const COMMUNICATION_OLD = "no MCP tool any more: chats, histories and runs are read by cbase_agents_list via “chat-communication” — the row keeps its limit for a call made with Bash";
 // The coding MCP airlock: the wrapper mcp/airlock.js calls the backend itself (no `api(` from mcp/lib.js), with the token of
 // the instance for the fence and the run token for the route.
 const AIRLOCK = "the wrapper of a coding MCP server (mcp/airlock.js): no MCP tool, but the path of every call to a coding MCP server; the route checks the run token and whether the server is in the chat's set NOW";
@@ -218,7 +218,7 @@ export const FENCE_TABLE = Object.freeze([
   // `:chat` demands a chat of THIS instance (fence.js PARAMETER.chat = chatInstance): through the run routes of a chat
   // (subagent, monitor, wakeup, workflow, capture …) a token starts and controls only in its own instance. At the project
   // level (`:chatInProject`) only the pure read rows with `readInProject` remain.
-  // "chats", "chat-history", "channel-send" and "active-runs" are called by no MCP tool any more (the tool pair goes through
+  // "chats", "chat-history" and "active-runs" are called by no MCP tool any more (the tool pair goes through
   // "chat-communication" and "chat-agent-send"). They STAY with their limit (`withoutMcp: COMMUNICATION_OLD`): an agent with
   // Bash in the project container that calls one of them itself gets the same verdict as before — dropping them would have
   // turned "filtered/allowed" into a 403 without the spec deciding it.
@@ -233,8 +233,7 @@ export const FENCE_TABLE = Object.freeze([
     readInProject: "the history from the database of B — every chat of the project is readable, no file and no process of an instance", withoutMcp: COMMUNICATION_OLD }),
   Z("chat-agent", "POST", "/api/chats/:chat/agent", "allowed", MCP),
   // cbase_agent_send: the sender is the chat in the path (`:chat`, this instance). The body names the target (`to`): an own
-  // subagent as before (the route checks its instance), `channel:<id>` like "channel-send" (the sender is a participant),
-  // `chat:<id>` ANY chat of the workspace across project and instance borders (the route checks workspace and readability,
+  // subagent as before (the route checks its instance), `chat:<id>` ANY chat of the workspace across project and instance borders (the route checks workspace and readability,
   // communication/target-chat.js) — BODY.agentSendInScope.
   Z("chat-agent-send", "POST", "/api/chats/:chat/agent/send", "allowed", { body: "agentSendInScope", ...MCP }),
   // The body: `from: "human"` (button of the UI) never from a project network — the same holds in "chat-agent-send"
@@ -245,11 +244,8 @@ export const FENCE_TABLE = Object.freeze([
   // cbase_agents_list: the reader is the chat in the path (`:chat`, this instance); the target is in the query. Overview, list,
   // search and read (`?chatId`, also tool outputs) go across project and instance borders within the workspace: the limit is
   // solely the predicate of the route (communication/visibility.js readableReason — same workspace, readable); `?projectId`
-  // only filters. `?channelId` stays a channel with a chat of the project (the reader is a participant). The old row
-  // "chat-history" stays at the project level.
-  Z("chat-communication", "GET", "/api/chats/:chat/communication", "allowed", {
-    query: { channelId: "channel" },
-    ...MCP }),
+  // only filters. The old row "chat-history" stays at the project level.
+  Z("chat-communication", "GET", "/api/chats/:chat/communication", "allowed", MCP),
   // cbase_chat_analysis: an outer-loop run WITH tools runs where its chat is, so in the project container — it reads only the
   // observed chat (`:chat`, this instance). Run, agent and chat are checked by the route (outerloop/analysis.js checkRunMarker,
   // else 403).
@@ -290,9 +286,6 @@ export const FENCE_TABLE = Object.freeze([
   // Coding MCP airlock: start, list, call and JSON-RPC of a coding MCP server — the chat in the path is that of the run token
   // (toolchain/airlock-routes.js checks both); from a project container only the runs of this instance.
   Z("chat-mcp-airlock", ["GET", "POST"], "/api/chats/:chat/mcp-airlock/**", "allowed", { withoutMcp: AIRLOCK }),
-  // The channel list of a chat (GET /api/chats/:id/channels[/:channel]).
-  Z("chat-channels", "GET", "/api/chats/:chat/channels/**", "allowed", { withoutMcp: COMMUNICATION_OLD }),
-  Z("channel-send", "POST", "/api/channels/:channel/messages", "allowed", { body: "senderOfTheProject", withoutMcp: COMMUNICATION_OLD }),
   Z("active-runs", "GET", "/api/active-runs", "filtered", { filter: "activeRuns", withoutMcp: COMMUNICATION_OLD }),
 
   // ── language service: only files under the project folder (after realpath) ─────────────────────

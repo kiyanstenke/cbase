@@ -9,7 +9,7 @@
 //     `function runInstance(`). The resolution layer itself (runs/instance.js) is in the table with its three calls:
 //     `instanceForChat` is the ONE place that decides "main or copy". The pattern of `instanceForLocation` stays in CALLS — a return
 //     without an entry is red (D).
-// (B) CONNECTIONS. The places that hang on `instanceOfChat`/`instanceForChat` (do-run, agents, runtime-limit, routes, messages,
+// (B) CONNECTIONS. The places that hang on `instanceOfChat`/`instanceForChat` (do-run, agents, runtime-limit, routes,
 //     devtools/routes, graph-start, dynworkflows/run, queue) and the setters in server.js carry their call — whoever takes one
 //     back turns red.
 // (C) RESOLUTION (pure, with the setters): main without a source; the copy of the chat; the copy of an EARLIER project rests; a
@@ -19,8 +19,7 @@
 //     per call the same value as a TypeScript CallExpression counter; a derailment of withoutComments turns red.
 // (D) The built-in counter-test (sabotage in memory): one finding per rule of the table and per connection.
 //
-// Counter-test map (one sabotage each on the real tree, the whole file run): channels/messages.js resolves channelSituation via
-// instanceForProject(chat.projectId) again => (A), (B), (D) red; runs/agents.js core without turn resolves via the location again
+// Counter-test map (one sabotage each on the real tree, the whole file run): runs/agents.js core without turn resolves via the location again
 // => (A), (B), (D) red; runs/runtime-limit.js instanceOfTheChat via the project => (A), (B), (D) red; runs/instance.js binding
 // without a row falls back to main => (C5) red, no project comparison => (C3) red, the project comparison in
 // turnInstanceDifferent dropped => (C7) red; stacks/creation.js with a `instanceForProject(pid)` beside
@@ -250,7 +249,6 @@ export const CONNECTIONS = [
   { file: "server/runs/agents.js", pattern: "instanceOfChat(now)", purpose: "repoCandidates: the instance of the chat" },
   { file: "server/runs/runtime-limit.js", pattern: "instanceOfChat(chat)", purpose: "the boundary of a read path in the name of a chat" },
   { file: "server/runs/routes.js", pattern: "instanceOfChat(id, location2)", purpose: "attachments to the location of the run" },
-  { file: "server/channels/messages.js", pattern: "instanceOfChat(chat)", purpose: "channelSituation without origin" },
   { file: "server/devtools/routes.js", pattern: "instanceOfChat(String(chatId), { projectId: ctx.proj.id })", purpose: "terminal of the chat bar and browser tab with ?chat" },
   // From a project network the token decides the instance, never the chat — the places that write into or read from an instance
   // take it from the fence. Whoever takes one back writes into main with the token of a copy.
@@ -259,8 +257,6 @@ export const CONNECTIONS = [
   { file: "server/devtools/routes.js", pattern: "return ctx.fence.instance;", purpose: "the target instance of a token route is the one of the token" },
   { file: "server/devtools/routes.js", pattern: "ctx.fence.chatReason(String(chatId))", purpose: "a ?chat is checked against the instance of the token" },
   { file: "server/devtools/routes.js", pattern: "if (ctx.fence && instanceIsCopy(ctx.fence.instance))", purpose: "the language service gives the token of a copy nothing from main" },
-  { file: "server/channels/messages.js", pattern: "const inst = instanceFromIdentifier(String(origin));", purpose: "channelSituation resolves the origin through the IDENTIFIER of the token" },
-  { file: "server/channels/routes.js", pattern: "origin: ctx.fence?.identifier || null", purpose: "the channel files resolve in the instance of the token" },
   // The pin of a background start is first the instance of the STARTING TURN, only without it (or with a turn in another project)
   // the binding of the chat — and the repo check asks the same one.
   { file: "server/workflows/graph-start.js", pattern: "const inTurn = turnIdentifier(chat.id);", purpose: "the background start pins first the instance of the starting turn" },
@@ -467,7 +463,7 @@ test("(D) built-in counter-test: a place back, a new one without an entry, an en
   assert.ok(checkConnections(back).some((b) => b.startsWith("server/runs/do-run.js")));
 
   // A new place in a file without an entry, in one with an entry (other count), and per call kind.
-  for (const [file, call] of [["server/channels/routes.js", "store.projectInstance(p, \"haupt\")"], ["server/runs/queue.js", "instanceForLocation(x)"], ["server/runs/agents.js", "runInstance(p)"], ["server/runs/do-run.js", "store.instanceFor(p)"], ["server/stacks/creation.js", "instanceForProject(p)"]]) {
+  for (const [file, call] of [["server/runs/archive.js", "store.projectInstance(p, \"haupt\")"], ["server/runs/queue.js", "instanceForLocation(x)"], ["server/runs/agents.js", "runInstance(p)"], ["server/runs/do-run.js", "store.instanceFor(p)"], ["server/stacks/creation.js", "instanceForProject(p)"]]) {
     const fresh = { ...real, [file]: `${real[file]}\nfunction sabotage() { return ${call}; }\n` };
     assert.ok(checkTable(fresh).length > 0, `${file}: ${call} stays green`);
   }

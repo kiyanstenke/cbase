@@ -239,7 +239,7 @@ test("counter-test 4: the multi-line brace import is read - otherwise every long
 
 // ── The hub `runs/` ──────────────────────────────────────────────────────────────
 // No file in `runs/` except `routes.js` imports a BUSINESS DOMAIN (the folders of the coding side: workflows, projects,
-// channels, dynworkflows, projectbox, stacks, outerloop, scheduled) or one of the ROOT BUSINESS MODULES
+// dynworkflows, projectbox, stacks, outerloop, scheduled) or one of the ROOT BUSINESS MODULES
 // (`workflows.js`). Cross-cutting stays allowed: runtime/, store/, providers/, account/, settings/, toolchain/ and the root
 // files that are no business module (claude.js, i18n.js, cron.js, ...). The hub asks the register (`runs/hooks.js`, a leaf
 // without imports) - whoever needs something from the business side registers it in server.js. `routes.js` is the named
@@ -255,7 +255,7 @@ test("counter-test 4: the multi-line brace import is read - otherwise every long
 // `scheduled` - the scheduled jobs in coding: runs/ reads the job of a chat through the store (system-prompt.js, do-run.js),
 // the plain text of the rhythm through a setter from server.js, the run end through hook consumers; never through an import.
 // The dropped managing folders and root modules are held by the guard "Teardown" below.
-const BUSINESS_DOMAINS_HUB = new Set(["workflows", "projects", "channels", "dynworkflows", "projectbox", "stacks", "outerloop", "scheduled"]);
+const BUSINESS_DOMAINS_HUB = new Set(["workflows", "projects", "dynworkflows", "projectbox", "stacks", "outerloop", "scheduled"]);
 const ROOT_DOMAIN_MODULES = new Set(["workflows.js"]);
 const RULE_HUB = "runs/ imports no business domain and no root business module (except routes.js)";
 const RULE_RUNTIME_HUB = "runtime/ imports nothing from runs/ (hub-free)";
@@ -321,8 +321,8 @@ test("hub: runs/ is domain-free except routes.js (the exception is printed), run
 
 test("counter-test 5: a business import in runs/ fails - domain folder like root business module; routes.js and leaves do not", () => {
   // (The dropped managing folders and root modules used to stand here - their import falls under the guard "Teardown".)
-  assert.deepEqual(hubViolations([file("runs/ask.js", 'import { deliverChannel } from "../channels/delivery.js";')]),
-    [`runs/ask.js: ${RULE_HUB} — ../channels/delivery.js`]);
+  assert.deepEqual(hubViolations([file("runs/ask.js", 'import { createProject } from "../projects/create.js";')]),
+    [`runs/ask.js: ${RULE_HUB} — ../projects/create.js`]);
   assert.deepEqual(hubViolations([file("runs/resume.js", 'import * as wf from "../workflows.js";', 'import { driveWorkflow } from "../workflows/driver.js";')]),
     [`runs/resume.js: ${RULE_HUB} — ../workflows.js`, `runs/resume.js: ${RULE_HUB} — ../workflows/driver.js`]);
   assert.deepEqual(hubViolations([file("runs/do-run.js", 'import { startScript } from "../dynworkflows/sandbox.js";')]),
@@ -521,8 +521,8 @@ test("teardown: nobody imports the dropped folders and root modules, and none st
 });
 
 test("counter-test teardown: an import fails - static, dynamic, as re-export, on a root, into the void; a file in the folder fails too", () => {
-  assert.deepEqual(teardownViolations([file("channels/delivery.js", 'import { deliverToChat } from "../managing/proposal-ops.js";')]),
-    [`channels/delivery.js: ${RULE_TEARDOWN} — ../managing/proposal-ops.js`]);
+  assert.deepEqual(teardownViolations([file("communication/target-chat.js", 'import { deliverToChat } from "../managing/proposal-ops.js";')]),
+    [`communication/target-chat.js: ${RULE_TEARDOWN} — ../managing/proposal-ops.js`]);
   assert.deepEqual(teardownViolations([file("runs/do-run.js", 'const m = await import("../administrator.js");')]),
     [`runs/do-run.js: ${RULE_TEARDOWN} — ../administrator.js`]);
   assert.deepEqual(teardownViolations([file("server.js", 'export { TOOL_CATALOG } from "./manager.js";')]),
@@ -662,13 +662,6 @@ const CYCLES_ALLOWED = [
     files: ["runs/auto-continue.js", "runs/do-run.js", "runs/limit-gate.js", "runs/post-run.js", "runs/queue.js"],
     reason: "DURATION-EXCEPTION: the mutually recursive turn machine. `do-run` calls `post-run`, `post-run` the follow-up run, `queue` enqueues, `limit-gate` parks, `auto-continue` wakes - 16 edges in both directions. Resolving it would mean rebuilding the turn, not tidying up.",
     followUpJob: "- (stays; given and undisputed)",
-  },
-  // Used to be ONE four-cycle via `delivery.js` -> a managing module; since the delivery lies in channels/deliver.js it has
-  // split into pairs.
-  {
-    files: ["channels/delivery.js", "channels/messages.js"],
-    reason: "`delivery.js` fetches files and origin text from `messages.js` (stageChannelFiles, channelOriginText), `messages.js` writes cards and delivers via `delivery.js` (channelCard, channelCapReached, deliverChannel) - intake and delivery of the same channel.",
-    followUpJob: "- (stays; a pair inside one folder)",
   },
 ];
 

@@ -287,7 +287,7 @@ export const CHATS_DELETED = "cbase-chats-deleted";
  * Does `openTarget` open a chat that is NOT in the list as an archived one? Only if it is archived, of kind "normal" and belongs to
  * THIS workspace, and, where `project` is set, to this project. Only the stored PRESELECTION checks the project (there the list is already
  * filtered to the project); the address (`?chat=`) and the event `cbase-open-chat` also open an ACTIVE chat in any project, and an
- * archived one must not be treated more strictly there (the channel bar jumped into the void).
+ * archived one must not be treated more strictly there (a jump from another chat landed in the void).
  */
 export function archiveTargetMatches(
   c: { archivedAt?: number | null; kind?: string | null; workspaceId?: string | null; projectId?: string | null } | null | undefined,

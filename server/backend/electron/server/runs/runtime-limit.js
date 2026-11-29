@@ -19,7 +19,7 @@
 //                         (runtime/fileAccess.js), otherwise like readInRuntimeFolder. What the copy does not have
 //                         is "not found" — never a file from the main.
 // areaInB(inst, roots)    THE area in B for the roots of a reader/writer of an instance (file tools of the loop
-// areaOfTheInstance(inst) engine, channel files, code view, the readers below) — ONE computation. Without a copy
+// areaOfTheInstance(inst) engine, code view, the readers below) — ONE computation. Without a copy
 // locksOfTheCopy(inst)    `realRoots(roots, anchors)`. For a COPY strict (a root without an anchor does not count —
 //                         otherwise its project folder would enter the area by realpath in B as the MAIN's folder)
 //                         and locked (no real location below the realpath of its project folder, not even via a
@@ -33,8 +33,8 @@
 //                         runtime folder `p` lies in) via the checked descriptor: the real location must lie in the
 //                         project folder or the runtime folder of THIS instance. Without an instance
 //                         `fs.readFileSync(p, encoding)` or `null` (the caller opens as usual) — byte-identical.
-// Guards: server/backend/test/tool-runtime.test.js, channel.test.js, engine-in-project.test.js; for the copy
-// tool-runtime-copy.test.js, channel-copy.test.js, memory-copy.test.js.
+// Guards: server/backend/test/tool-runtime.test.js, engine-in-project.test.js; for the copy
+// tool-runtime-copy.test.js, memory-copy.test.js.
 import fs from "node:fs";
 import path from "node:path";
 import { DIRS } from "../app-state.js";
@@ -107,7 +107,7 @@ export function locksOfTheCopy(inst) {
 
 /**
  * The area in B that a reader or writer checks for `roots` of an instance — the ONE computation for the file tools
- * of the loop engine (providers/tool-runtime.js), the channel files (channels/messages.js), the code view
+ * of the loop engine (providers/tool-runtime.js), the code view
  * (devtools/code-route.js) and the readers in the runtime folder (below). Without a copy:
  * `realRoots(roots, anchorOfTheInstance(inst))`. For a COPY STRICT and LOCKED (runtime/real-path.js): a root
  * without a trusted anchor (the project folder — for the copy it lives in its container) does not count, instead of

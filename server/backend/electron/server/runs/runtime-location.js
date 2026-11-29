@@ -35,7 +35,7 @@
 //
 // WHO TAKES WHICH LOCATION. A turn fixes its location at its start and passes it on; a subagent core remembers the
 // location under which it was opened (runs/agents.js) and cleans up exactly there at its end — a project switch in
-// the middle of its life moves nothing from under its feet. Whoever needs a path without a turn (upload, channel
+// the middle of its life moves nothing from under its feet. Whoever needs a path without a turn (upload, agent
 // delivery, display) asks `locationForChat` and gets the location of the CURRENT project.
 //
 // PROJECT SWITCH: `bringAlongChat(chat, { backgroundAlive })` at the start of a turn moves the chat's files from
@@ -561,7 +561,7 @@ export function bringAlongChat(chat, { backgroundAlive = () => false, location =
 
 /**
  * The silent hint after a move: which old absolute paths (attachments, outputs, scratch) now lie elsewhere — the
- * completion notices (`outputFile`) and channel messages in the history still name the old ones. "" ⇒ nothing to say.
+ * completion notices (`outputFile`) in the history still name the old ones. "" ⇒ nothing to say.
  */
 export function relocationHint(result) {
   const visible = (result?.relocated || []).filter((u) => u.field === "attachments" || u.field === "outputs" || u.field === "scratch");
@@ -569,7 +569,7 @@ export function relocationHint(result) {
   const rows = visible.map((u) => `- ${u.from} → ${u.destination}`);
   return [
     "This chat has switched projects; its files have moved to the runtime folder of the new project.",
-    "Absolute paths in the history so far (e.g. the output file of a completion notice or the files of a channel message) that begin with one of the old paths now lie under the new one:",
+    "Absolute paths in the history so far (e.g. the output file of a completion notice) that begin with one of the old paths now lie under the new one:",
     ...rows,
   ].join("\n");
 }
@@ -603,8 +603,8 @@ export function afterRelocation(chat, filePath) {
 // more file access than before as long as the file lies at the current location. Whoever WRITES writes to the
 // current location (attachmentLocation, outputLocationIn).
 // The consumers: engine transcript and image attachments of the turn (system-prompt.js, do-run.js), attachment GET
-// (chats/routes.js), `/message` (runs/routes.js), the manual start of a workflow (workflows/routes.js), channel
-// attachments and read roots (channels/messages.js), `--add-dir` (do-run.js), the task of an approval card
+// (chats/routes.js), `/message` (runs/routes.js), the manual start of a workflow (workflows/routes.js), `--add-dir`
+// (do-run.js), the task of an approval card
 // (dynworkflows/approval.js).
 
 // Search the path `rel` under the chat folder `field` (attachments | outputs): at the current location, otherwise at

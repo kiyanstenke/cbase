@@ -56,9 +56,6 @@ struct MobileChatView: View {
     @State private var agendaSheet = false
     /// The timeline of this chat's project (header button `chat-timeline-button`, Chat/ProjectTimelineSheet.swift) — only with a project.
     @State private var timelineSheet = false
-    /// The chat's channels (⋯ → "Channels", `ChatChannelsSheet` in Chat/ChannelPane.swift) and their unread messages (on the ⋯).
-    @State private var channelsSheet = false
-    @State private var channelsUnread = 0
     // Cells of the UIKit list do NOT inherit SwiftUI's environment — so the effective colour scheme is read and handed to
     // the list as `overrideUserInterfaceStyle`, otherwise the rows would ignore the app's theme switch.
     @Environment(\.colorScheme) private var colorScheme
@@ -277,7 +274,7 @@ struct MobileChatView: View {
         .task(id: state.agentJump?.id) { await agentJumpLead() }
         // Write the draft at once, otherwise only the model's 300 ms throttle carries it.
         .onDisappear { model.flushDraft(); model.stopListening() }
-        // Run ended → the git state may have changed (the agent writes files) and so may the channels. The task list is not
+        // Run ended → the git state may have changed (the agent writes files). The task list is not
         // reloaded here: the coding agent reads it only.
         .onChange(of: model.busy) {
             // The chat stream is the most reliable source for THIS chat: on connecting it says whether a turn really runs.
@@ -383,8 +380,7 @@ struct MobileChatView: View {
                 .id("\(projectId)|\(model.isDraft ? "" : model.chat.id)")
             }
 
-            // The project timeline — the chat is the origin, not the scope; without a project none. A button in the place of
-            // the channels button; the channels live in the ⋯. Without a project the place stays empty — the bar knows that
+            // The project timeline — the chat is the origin, not the scope; without a project none. Without a project the place stays empty — the bar knows that
             // already (git only with a repository, goal only with a goal). Identifier NOT "chat-timeline" (that was the menu
             // entry): the timeline carries it (`ChatTimelineStage`), and an always visible button of the same name would fall
             // into the UI tests' query.
@@ -443,48 +439,15 @@ struct MobileChatView: View {
                     Task { await model.loadArtifacts() }
                 }
                 .disabled(model.isDraft)
-                // Channels: this chat's conversations with another coding chat — list, log and control actions. In the ⋯ (the
-                // place in the bar carries the timeline). Same condition as the button: not in a draft; in the archive
-                // read-only (`onlyRead` on the sheet).
-                if state.client != nil, !model.isDraft {
-                    Button {
-                        channelsSheet = true
-                    } label: {
-                        Label(L("Channels"), systemImage: "arrow.left.arrow.right")
-                        if channelsUnread > 0 {
-                            Text(L("{n} unread", ["n": channelsUnread]))
-                        }
-                    }
-                    .accessibilityIdentifier("chat-channels")
-                }
                 if model.archived {
                     archiveMenu
                 } else {
                     activeMenu
                 }
             } label: {
-                // The unread channel messages show on the ⋯ — they are an occasion, not a stock.
                 HeaderSymbol(systemImage: "ellipsis")
-                    .overlay(alignment: .topTrailing) {
-                        if channelsUnread > 0 { HeaderCount(n: channelsUnread) }
-                    }
             }
             .accessibilityIdentifier("chat-menu")
-            .accessibilityValue(channelsUnread > 0 ? L("{n} unread", ["n": channelsUnread]) : "")
-            .background {
-                if let client = state.client, !model.isDraft {
-                    ChatChannelsSheet(
-                        client: client,
-                        workspaceId: model.workspace.id,
-                        chatId: model.chat.id,
-                        open: $channelsSheet,
-                        unread: $channelsUnread,
-                        refresh: runsFinished,
-                        onlyRead: model.archived
-                    )
-                    .id(model.chat.id)
-                }
-            }
         }
     }
 

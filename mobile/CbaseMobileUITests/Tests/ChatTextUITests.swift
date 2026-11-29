@@ -800,8 +800,8 @@ final class ChatTextUITests: CbaseUITestBase {
     // ── Markdown table under a CHOSEN card font ─────────
     /// The test above seeds the table as an ordinary answer — i.e. on the path where NOBODY has
     /// chosen a font above the table. The two places where the repair must also take hold look
-    /// different, though: the info row in the history (`ChatComponents.swift`) and the channel
-    /// card (`ChannelPane.swift`) explicitly set `.chatFont(.subheadline)` plus
+    /// different, though: the info row in the history (`ChatComponents.swift`) and the agent
+    /// message card (`AgentMessageCard.swift`) explicitly set `.chatFont(.subheadline)` plus
     /// `chatMarkdownBaseSize 15` on their `MarkdownView`. There the data cell inherits the card's
     /// 15 while the header keeps its own 16.
     ///
@@ -809,16 +809,16 @@ final class ChatTextUITests: CbaseUITestBase {
     /// in the card LARGER (16 against 15). Both are right, and both break the same way — if the
     /// header loses its choice, it stands at cell size and the gap is zero.
     ///
-    /// The channel card is taken and not the info row, after checking both: an info row arises
+    /// The agent message card is taken and not the info row, after checking both: an info row arises
     /// exclusively in `ChatViewModel.pushInfo` — from a slash command (`/help`, `/model`,
     /// `/cost`, …) or from the `note` field of a rejected `/compact` answer. The slash commands'
     /// texts are fixed in the source and are no tables, and the fixture gateway has no
     /// `/compact` route at all. A table could only be got in there by an invented detour. The
-    /// channel card on the other hand carries free markdown of the channel, which the fixture
-    /// can seed (`POST /fixture/channel { text }`). Both render the SAME `MarkdownTable` under
+    /// sender's card of an agent message (`message_out`) on the other hand carries free markdown,
+    /// which the fixture can seed (`POST /fixture/message-out { text }`). Both render the SAME `MarkdownTable` under
     /// the same pairing of `.chatFont(.subheadline)` and `chatMarkdownBaseSize 15`; what holds
     /// here holds there.
-    func testMarkdownTableHeaderStaysAlsoInTheChannelCardSetApart() throws {
+    func testMarkdownTableHeaderStaysAlsoInTheAgentMessageCardSetApart() throws {
         let server = try requireFixture()
         // Different words than in the test above: if both tables stood in one run each,
         // `staticTexts["Dienst"]` would be ambiguous. And short words so that the card stays
@@ -828,32 +828,32 @@ final class ChatTextUITests: CbaseUITestBase {
             "| --- | --- |",
             "| Cashdesk | open |",
         ].joined(separator: "\n")
-        // Order: first clear a channel left standing, then seed.
-        XCTAssertNotNil(fixturePost(server + "/fixture/channel", body: ["off": true]),
+        // Order: first clear a seed left standing, then seed.
+        XCTAssertNotNil(fixturePost(server + "/fixture/message-out", body: ["off": true]),
                         "The fixture gateway did not accept the reset")
-        XCTAssertNotNil(fixturePost(server + "/fixture/channel", body: ["text": table]),
-                        "The fixture gateway did not accept the channel seed")
-        defer { _ = fixturePost(server + "/fixture/channel", body: ["off": true]) }
+        XCTAssertNotNil(fixturePost(server + "/fixture/message-out", body: ["text": table]),
+                        "The fixture gateway did not accept the message seed")
+        defer { _ = fixturePost(server + "/fixture/message-out", body: ["off": true]) }
 
         var app = launchApp(server: server)
         try openFirstChat(app)
         XCTAssertTrue(
-            app.descendants(matching: .any)["chat-channel-card"].firstMatch.waitForExistence(timeout: 25),
-            "The channel card is missing in the coding chat's history"
+            app.descendants(matching: .any)["chat-agent-message-out"].firstMatch.waitForExistence(timeout: 25),
+            "The sender's card is missing in the coding chat's history"
         )
         let (headerNormal, cellNormal) = tableCellsHeights(app, header: "Module", cell: "Cashdesk")
-        attach(app, "Channel card with table at Normal")
+        attach(app, "Sender's card with table at Normal")
 
         // The step via the launch arguments, as in the test above: the way through the settings
         // led over a swipe across the table, and that scrolls itself.
         app = launchApp(server: server, launchArguments: ["-cbase.mobile.textSize", "veryLarge"])
         try openFirstChat(app)
         XCTAssertTrue(
-            app.descendants(matching: .any)["chat-channel-card"].firstMatch.waitForExistence(timeout: 25),
-            "The channel card is missing after the restart with a larger text size"
+            app.descendants(matching: .any)["chat-agent-message-out"].firstMatch.waitForExistence(timeout: 25),
+            "The sender's card is missing after the restart with a larger text size"
         )
         let (headerLarge, cellLarge) = tableCellsHeights(app, header: "Module", cell: "Cashdesk")
-        attach(app, "Channel card with table at Extra large")
+        attach(app, "Sender's card with table at Extra large")
 
         let measurements = "Normal: header \(headerNormal) / cell \(cellNormal) — "
             + "Extra large: header \(headerLarge) / cell \(cellLarge)"

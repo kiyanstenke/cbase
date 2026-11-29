@@ -80,7 +80,7 @@ struct NotificationsView: View {
         }
     }
 
-    /// A question or review whose card is already closed (answered, answered via a channel,
+    /// A question or review whose card is already closed (answered or
     /// dismissed) — it stays as history but no longer asks for anything.
     private func answered(_ event: ServiceEvent) -> Bool {
         event.resolved && (event.kind == "question" || event.kind == "review")

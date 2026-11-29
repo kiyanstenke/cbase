@@ -1227,7 +1227,7 @@ struct ChatHighlightableText: View {
     @Environment(\.chatTextHighlight) private var highlight
     /// The running-text size of this environment — and the ONLY way it arrives here. The marker branch below builds a UIKit
     /// text; that cannot inherit a SwiftUI font, not even one a container explicitly chose. Whoever overrides the font of a
-    /// `MarkdownView` must therefore set THIS value too — see the call sites at the info row and the channel card.
+    /// `MarkdownView` must therefore set THIS value too — see the call sites at the info row and the agent message card.
     @Environment(\.chatMarkdownBaseSize) private var baseSize
     @Environment(\.chatMarkdownSecondaryText) private var secondaryText
     /// Text size (Settings → Appearance, for the whole app): the UIKit branch cannot inherit it from SwiftUI and therefore

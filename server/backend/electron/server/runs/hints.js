@@ -2,7 +2,7 @@
 //
 // When THIS path rather than delivery: when a chat's agent should learn something WITHOUT being woken — orphaned
 // subagents after a restart, "stopped by the human" sent to a subagent, the human stop of a dynamic workflow.
-// Delivery (channel, queue, wake causes) always starts or queues a turn in the end; a hint never does either. It
+// Delivery (message, queue, wake causes) always starts or queues a turn in the end; a hint never does either. It
 // lives in `chat_hints` (store/runs.js, survives restarts), and the NEXT turn — whatever its cause and at every
 // provider — carries all open hints once, in order of arrival, fenced BEFORE its input. Afterwards they are consumed
 // (`hintsConsumed`, in the finally of doRun).

@@ -101,8 +101,8 @@ extension TimelineItem {
             return ask != nil
         case .capture:
             return capture != nil
-        case .channel:
-            return channel != nil
+        case .messageOut:
+            return outgoing != nil
         case .message:
             return message != nil
         case .approval:

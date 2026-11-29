@@ -1,7 +1,7 @@
 // The jump "row in chat" (timeline per project): a click on the finding of a timeline event opens ITS chat and scrolls the history to the
 // row (message id of the log, the same `row` as in `cbase_chat_analysis`).
 //
-// The flow: `openChatRow` stores the request and opens the chat via `cbase-open-chat`, the SAME way as the bell, channel bar and the agent
+// The flow: `openChatRow` stores the request and opens the chat via `cbase-open-chat`, the SAME way as the bell, the agent message card and the agent
 // jump (ChatPane opens via `openTarget`, the page switches the tab to "Chats"). The stage (components/chat/chatRowsJump.ts, called in
 // ChatStage) waits until the chat is open and loaded and scrolls to the bubble that carries the row: every bubble built from the log
 // knows its FIRST log row (lib/bubbles-key.ts `rowOfTheBubble`, in the DOM as `data-row` on the `Contained` wrapper); the row lies in the last

@@ -31,7 +31,7 @@ extension ChatViewModel {
     }
 
     /// History and stream start TOGETHER. Running `loadInitial` first and the stream AFTER would lose whatever
-    /// happens in between (turn end, a message from another device, completion notice, channel …) until the
+    /// happens in between (turn end, a message from another device, completion notice, agent message …) until the
     /// next open, because the first `connected` never reconciled. Now EVERY `connected` reconciles against the own state
     /// (`ChatViewModel+Reconcile.swift`); for that it waits for the fetch started here.
     func start() async {

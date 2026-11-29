@@ -49,8 +49,8 @@
 //
 // COUNTER-TESTS: (3) is built into this file; in addition one guard removed each in the working tree —
 // `if (!writeInRuntimeFolder(rec.outputFile, text)) {` -> `{` in providers/agent-runtime.js => (2) red with two lines; the line
-// `if (copyInRuntimeFolder(src, dst, { onlyIfMissing: true })) continue;` in channels/messages.js deleted => (2) red ("the guard
-// ... is not before it").
+// `try { if (copyInRuntimeFolder(src, dst, { times: true })) return; } catch { return; }` in browser-profiles.js deleted => (2) red
+// ("the guard ... is not before it").
 //
 // Run:  CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/runtime-write-guard.test.js
 import assert from "node:assert/strict";
@@ -70,7 +70,6 @@ const BEFORE_REPAIR = {
   "browser-profiles.js": beforeFn("function copyFileAtomic(src, dst) {", 'const tmp = dst + ".cbase-tmp";', "fs.mkdirSync(path.dirname(dst), { recursive: true });", "fs.copyFileSync(src, tmp);"),
   "browsers.js": beforeFn("function scheduleSaveTabs(s, urls) {", "try { fs.writeFileSync(tabsFile(s), JSON.stringify({ urls })); } catch {}"),
   "captures.js": beforeFn("function writeManifest(m) {", "fs.writeFileSync(manifestPath(m.chatId, m.id), JSON.stringify(m, null, 2));"),
-  "channels/messages.js": beforeFn("function stageChannelFiles(src, dst, target) {", "fs.mkdirSync(target, { recursive: true });", "fs.copyFileSync(src, dst);"),
   "chats/routes.js": beforeFn("function captureKeyOf(dir) {", "fs.mkdirSync(dir, { recursive: true });"),
   "dynworkflows/approval.js": beforeFn("function createCard(file, card) {", "fs.mkdirSync(path.dirname(file), { recursive: true });", "fs.writeFileSync(file, JSON.stringify(card));"),
   "dynworkflows/run.js": beforeFn("async function startChecked(folder) {", "fs.mkdirSync(folder, { recursive: true });"),
@@ -90,7 +89,7 @@ const SHEET = "runs/runtime-write.js";
 
 // The files that write into a runtime folder (see the head of runtime-write.test.js).
 const REQUIRED = [
-  "browser-profiles.js", "browsers.js", "captures.js", "channels/messages.js", "chats/routes.js", "dynworkflows/approval.js",
+  "browser-profiles.js", "browsers.js", "captures.js", "chats/routes.js", "dynworkflows/approval.js",
   "dynworkflows/run.js", "projectbox/cli-home.js", "projectbox/instance.js", "providers/agent-runtime.js", "runs/agents.js", "runs/outputs.js", "runs/runtime-location.js",
   "runs/session-transfer.js", "toolchain/mcp-config.js", "toolchain/playwright.js", "workflows/graph-background.js",
   "workflows/graph-start.js",
@@ -136,12 +135,6 @@ const ALLOWED = [
   { file: "captures.js", fn: "doFinalize", kind: "own-tmp",
     rows: ["try { fs.rmSync(rec.framesDir, { recursive: true, force: true }); } catch {}"],
     reason: "ditto; ffmpeg writes the video there and the sheet brings it to its place" },
-  { file: "channels/messages.js", fn: "depositChannelFiles", kind: "b-location",
-    rows: ["fs.mkdirSync(dir, { recursive: true });", "fs.writeFileSync(path.join(dir, file), d.data);", "else fs.copyFileSync(d.src, path.join(dir, file));"],
-    reason: "`DIRS.channelFiles/<channel>` — data folder of B, in no container; the source `d.src` is read within the area of an instance or in the runtime folder by `channelSourceCopy` via the descriptor, `copyFileSync` only with neither (old path)" },
-  { file: "channels/messages.js", fn: "stageChannelFiles", kind: "g2-branch", behind: "if (copyInRuntimeFolder(src, dst, { onlyIfMissing: true })) continue;",
-    rows: ["fs.mkdirSync(target, { recursive: true });", "fs.copyFileSync(src, dst);"],
-    reason: "attachments of a chat without a runtime folder (old path)" },
   { file: "dynworkflows/approval.js", fn: "writeRuling", kind: "individual",
     rows: ["try { fs.rmSync(jobFileExisting(chatId, ruling.requestId), { force: true }); }"],
     reason: "`<requestId>.json` (random UUID), not recursive: a link at that place fails by itself; through a swapped intermediate folder it would only hit a file of this name in B — which does not exist" },
@@ -418,7 +411,7 @@ test("built-in sabotage: every rule goes red", () => {
     "fs.promises.writeFile": () => including("captures.js", (t) => `${t}\nasync function fresh(dir) {\n  await fs.promises.writeFile(dir, "");\n}\n`),
     "Import from node:fs/promises": () => including("captures.js", (t) => `import { writeFile } from "node:fs/promises";\n${t}`),
     "named write import from node:fs": () => including("captures.js", (t) => `import { copyFileSync } from "node:fs";\n${t}`),
-    "the guard before an old-path branch is missing": () => including("channels/messages.js", (t) => t.replace("        if (copyInRuntimeFolder(src, dst, { onlyIfMissing: true })) continue;\n", "")),
+    "the guard before an old-path branch is missing": () => including("browser-profiles.js", (t) => t.replace("  try { if (copyInRuntimeFolder(src, dst, { times: true })) return; } catch { return; }\n", "")),
     "helper function (over) called before the guard": () => including("runs/runtime-location.js", (t) => t.replace("function move(from, to) {\n", "function move(from, to) {\n  rename(from, to);\n")),
     "helper function (over) called elsewhere": () => including("runs/runtime-location.js", (t) => `${t}\nexport function foreign(a, b) {\n  rename(a, b);\n}\n`),
     "guard before a helper function (over) removed": () => including("projectbox/cli-home.js", (t) => t.replace("if (!writeInRuntimeFolder(target, text, { mode: 0o600 })) {", "{")),

@@ -9,8 +9,7 @@
 // tool that takes a level in future falls under the guard by itself; `cbase_agent` MUST carry one so that the search does not
 // come up empty.
 //
-// Counter-tests: `max` removed from EFFORT_LEVELS => red; a sixth level only in EFFORT_LEVELS => red; the enumeration removed
-// from channels.js => red. "ultracode" appended to cbase_agent.effort => red, a level left out => red, the enumeration removed
+// Counter-tests: `max` removed from EFFORT_LEVELS => red; a sixth level only in EFFORT_LEVELS => red. "ultracode" appended to cbase_agent.effort => red, a level left out => red, the enumeration removed
 // from mcp/tools/agents.js => red.
 // Copy tools (one sabotage each in stacks.js, the whole file run; without sabotage all green, each sabotage red):
 //   stacks.js: base only text                               => schema guard red
@@ -101,13 +100,13 @@ test("schema guard: every effort enumeration in tools/list is the level order; c
 // The properties of the two foreground tools: `wait_ms` is gone; a foreground agent switches to the background by itself after
 // 240 s (providers/agent-runtime.js FOREGROUND_DEFAULT_MS), and the description says exactly that. A new field (such as
 // `effort`/`repo`) updates this list; it is the place where a schema field is wanted and named.
-// Counter-test: `wait_ms` back in the schema of cbase_agent => red.
+// Counter-test: `wait_ms` back in the schema of cbase_agent => red; a `files` field back in cbase_agent_send => red.
 const AGENT_FIELDS = {
   // `effort` (level per subagent, enumeration see above) and `repo` (which repo a worktree branches).
   cbase_agent: ["description", "prompt", "subagent_type", "model", "run_in_background", "tools", "skills", "effort", "isolation", "repo", "name"],
-  // No `run_in_background`: a finished agent ALWAYS continues in the background. `to` is the target (subagent, channel:<id>,
-  // chat:<id> ...), `agentId` stays an alias, `files` as with the channel send.
-  cbase_agent_send: ["to", "agentId", "message", "files"],
+  // No `run_in_background`: a finished agent ALWAYS continues in the background. `to` is the target (subagent, wf:, graph:,
+  // chat:<id> ...), `agentId` stays an alias. No `files`: a message carries text only (communication/target-chat.js).
+  cbase_agent_send: ["to", "agentId", "message"],
 };
 
 // Since the main agent never waits (server/providers/agent-wait.js) this holds for a subagent that delegates itself (depth >= 1);

@@ -24,6 +24,18 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   step and the counter instead of the whole agenda. Together this cuts what a long agenda costs per read and per check
   from tens of thousands of tokens to a few hundred.
 - An agenda holds up to 500 active items (was 200); the archive does not count.
+- A message from one chat to another (`cbase_agent_send` to `chat:<id>`) goes straight into the other chat: with Claude
+  into its running turn at the next tool step, otherwise as a turn of its own. An open question card or review in the
+  other chat stays open and waits for the human; only a workflow chat waiting at its gate takes the message after the
+  answer. The sending chat shows a "Message to …" card, the receiving one a "Message from …" card, each with a jump to
+  the other chat. A message carries text only, and an archived chat refuses it.
+
+### Removed
+
+- Channels between chats: the channel sidebar (web) and channel pane (iOS), channel cards in the history, the
+  `channel:<id>` address and the `files` field of `cbase_agent_send`, the view `channel` of `cbase_agents_list`, and the
+  routes `/api/channels/…`, `/api/chats/:id/channels` and `/api/workspaces/:id/channels`. Existing channels, their
+  messages and cards are deleted on the first start. An older iOS app shows an error in its channel pane.
 
 ### Fixed
 

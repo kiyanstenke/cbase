@@ -197,7 +197,7 @@ The seven folders follow the place where the user OPENS a view; each has a `READ
 | Folder | Place in the app | What lives there |
 |---|---|---|
 | `Shell/` | the shell | `CbaseMobileApp`, `RootView`, `AppShell` (stays ONE file), drawers, `CategoryContent`, the Apps/Profile tabs, push |
-| `Chat/` | Coding → Chats | the whole chat family: `ChatView`, the stage, composer, markers, cards, `ChatViewModel` + its `+<Topic>` extensions, channels, approval card |
+| `Chat/` | Coding → Chats | the whole chat family: `ChatView`, the stage, composer, markers, cards, `ChatViewModel` + its `+<Topic>` extensions, agent message cards, approval card |
 | `Workflows/` | Coding → Workflows | `WorkflowsPane`, `WorkflowCanvasEditor`, `WorkflowSurface`, `WorkflowGeometry`, the dynamic-workflow library |
 | `Code/` | Coding, other categories | code, git, debug, terminal, browser, projects, MCP, context, credentials, agents, scheduled, overview |
 | `Settings/` | settings | `SettingsView` (the list) + one file per page |

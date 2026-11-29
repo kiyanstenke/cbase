@@ -2,18 +2,16 @@
 // The sender is the chat in the path, the mark `ofProfile` comes (as from the MCP server) in the body.
 //
 // What is checked is the allowlist per target: every manager chat (agent, administrator, pipeline, subagent inside) gets 409 before
-// any check (the lock of the kind "manager") and no channel arises; a subagent 403; `channel:<id>` only a participant; paused =>
-// stored and delivered after resuming; closed => rejected without a new channel; the coding main agent is free (silent
-// channel); graph: unknown run 404; wf: unknown run 404; `from` missing => 400; foreign workspace => 403.
+// any check (the lock of the kind "manager"); a subagent and a workflow agent 403; `channel:<id>` is gone (400 with the way that
+// remains, chat:<id>); the coding main agent is free (straight into the target, communication/target-chat.js); graph: unknown run
+// 404; wf: unknown run 404; `from` missing => 400; foreign workspace => 403.
 //
 // Counter-tests (which sabotage turns which test red):
 //   chats/routes.js: the line of the manager lock removed          => (1) red (403/200 instead of 409)
-//   send.js: check `role === "subagent"` on the channel removed    => (5) red
-//   send.js: `workflowAgent` not passed to senderOf                => (5b) red (the route dropped it => role coding, channel 200)
+//   send.js: `workflowAgent` not passed to senderOf                => (5b) red (the route dropped it => role coding, chat: 200)
+//   send.js: the `channel` refusal removed                         => (5c) red (not 400)
 //   send.js: requirement `from` removed                            => (8) red
-//   target-channel.js: participant check removed                   => (4) red (sendToChannel throws 409 instead of 403)
 //   visibility.js: workspace check removed                         => (9) red
-//   target-chat.js: only `commonChannel` again (the newest)        => (10) red
 //   send.js: ambiguity again with resolveAgent(..., {}) without instance check => (11) red (foreign agentId in the 400)
 
 import assert from "node:assert/strict";
@@ -25,7 +23,7 @@ import test from "node:test";
 import * as store from "../electron/server/store.js";
 import { sendMessage } from "../electron/server/communication/send.js";
 import { fakeClaude, withAgentsServer } from "./agent-harness.mjs";
-import { json, makeChat, makeWorkspace, ok, withServer } from "./server-harness.mjs";
+import { json, makeChat, makeWorkspace, withServer } from "./server-harness.mjs";
 
 const send = (base, chatId, body) => json(`${base}/api/chats/${chatId}/agent/send`, { method: "POST", body: JSON.stringify(body) });
 
@@ -43,15 +41,12 @@ async function situation(base, wsPath) {
   store.updateChat(pipe.id, { specialRole: "pipeline" });
   return { ws, a, b, mgr, verw, pipe };
 }
-const channel = (base, wsId, participants, creator) =>
-  ok(`${base}/api/workspaces/${wsId}/channels`, { method: "POST", body: JSON.stringify({ name: "K", participants, creatorChatId: creator, cap: 0 }) });
 
 // A manager chat - manager agent, administrator, pipeline - is read-only (runs/manager-lock.js); its send route answers 409
-// before any check, no item and no channel arises.
-test("send route: allowlist per target - a subagent 403; every manager chat (agent, administrator, pipeline, subagent inside) 409 without a channel", async () => {
+// before any check, nothing arrives anywhere.
+test("send route: allowlist per target - a subagent 403; every manager chat (agent, administrator, pipeline, subagent inside) 409", async () => {
   await withServer(async ({ base, wsPath, waitForQuiet }) => {
-    const { ws, a, b, mgr, verw, pipe } = await situation(base, wsPath);
-    const channels = store.listChannels(ws.id).length;
+    const { a, b, mgr, verw, pipe } = await situation(base, wsPath);
 
     // (1) Administrator, pipeline and manager agent: the lock.
     for (const special of [verw, pipe, mgr]) {
@@ -59,7 +54,7 @@ test("send route: allowlist per target - a subagent 403; every manager chat (age
       assert.equal(r.status, 409, `${special.specialRole || special.id}: ${JSON.stringify(r.body)}`);
       assert.equal(r.body.managerLocked, true);
     }
-    assert.equal(store.listChannels(ws.id).length, channels, "no channel through a manager chat");
+    assert.equal(store.listMessages(a.id).length, 0, "nothing arrived from a manager chat");
 
     // (2) A subagent writes to no other chat - in a coding chat 403, in a manager chat the lock applies first.
     const rs = await send(base, a.id, { to: `chat:${b.id}`, message: "Hello", from: "agent", ofProfile: `${a.id}-agent-x1` });
@@ -70,54 +65,30 @@ test("send route: allowlist per target - a subagent 403; every manager chat (age
   });
 });
 
-test("send route: channel:<id> only for participants, paused => stored and delivered after resuming, closed => rejected without a new channel", async () => {
+test("send route: sender marks and the gone channel - a workflow agent writes to no chat and no wf:, channel:<id> is 400 for every sender", async () => {
   await withServer(async ({ base, wsPath, waitForQuiet }) => {
-    const { ws, a, b, mgr } = await situation(base, wsPath);
-    const c = await makeChat(base, ws.id);
-    const k = await channel(base, ws.id, [a.id, b.id], a.id);
-
-    // (4) A non-participant => 403.
-    const r4 = await send(base, c.id, { to: `channel:${k.id}`, message: "Hello", from: "agent" });
-    assert.equal(r4.status, 403, JSON.stringify(r4.body));
-    // (5) A subagent of the participant => 403 (it leads only its own children).
-    const r5 = await send(base, a.id, { to: `channel:${k.id}`, message: "Hello", from: "agent", ofProfile: `${a.id}-agent-x1` });
-    assert.equal(r5.status, 403, JSON.stringify(r5.body));
-    // (5b) The workflow mark of the MCP server makes the sender a workflow agent - even without a profile: no channel, no wf:, and
-    // the rejection says who it is.
-    const r5b = await send(base, a.id, { to: `channel:${k.id}`, message: "Hello", from: "agent", workflowAgent: "wf-agent-1" });
+    const { a, b, mgr } = await situation(base, wsPath);
+    // (5b) The workflow mark of the MCP server makes the sender a workflow agent - even without a profile: no chat:, no wf:.
+    const r5b = await send(base, a.id, { to: `chat:${b.id}`, message: "MARKER-WF", from: "agent", workflowAgent: "wf-agent-1" });
     assert.equal(r5b.status, 403, JSON.stringify(r5b.body));
-    assert.match(r5b.body.error, /Agent eines Workflows schreibt in keinen Kanal/);
-    const r5c = await send(base, a.id, { to: "wf:run-1:1", message: "Hello", from: "agent", workflowAgent: "wf-agent-1" });
-    assert.equal(r5c.status, 403, JSON.stringify(r5c.body));
-    assert.equal(store.getChannel(k.id).lastSeq, 0, "nothing in the channel");
-
-    // (6) Paused => "paused - will be delivered after the channel resumes"; B sees nothing until the human resumes.
-    await ok(`${base}/api/channels/${k.id}/pause`, { method: "POST", body: JSON.stringify({ reason: "test" }) });
-    const r6 = await send(base, a.id, { to: `channel:${k.id}`, message: "MARKER-PAUSE", from: "agent" });
-    assert.equal(r6.status, 200, JSON.stringify(r6.body));
-    assert.equal(r6.body.state, "paused");
-    assert.match(r6.body.text, /pausiert — wird nach dem Fortsetzen zugestellt/);
-    const inHistory = async () => (await ok(`${base}/api/chats/${b.id}/log`)).some((z) => z.role === "channel" && String(z.text).includes("MARKER-PAUSE"));
-    assert.equal(await inHistory(), false, "paused: not delivered");
-    await ok(`${base}/api/channels/${k.id}/resume`, { method: "POST", body: JSON.stringify({}) });
+    const r5w = await send(base, a.id, { to: "wf:run-1:1", message: "Hello", from: "agent", workflowAgent: "wf-agent-1" });
+    assert.equal(r5w.status, 403, JSON.stringify(r5w.body));
+    // (5c) channel:<id> - gone: 400 with the way that remains, for the main agent and a subagent alike; a manager chat gets its lock.
+    for (const extra of [{}, { ofProfile: `${a.id}-agent-x1` }]) {
+      const r = await send(base, a.id, { to: "channel:k1", message: "MARKER-CHANNEL", from: "agent", ...extra });
+      assert.equal(r.status, 400, JSON.stringify(r.body));
+      assert.match(r.body.error, /chat:<id>/);
+    }
+    assert.equal((await send(base, mgr.id, { to: "channel:k1", message: "x", from: "agent" })).status, 409);
     await waitForQuiet();
-    assert.equal(await inHistory(), true, "delivered after resuming");
-
-    // (7) Closed => rejected, and NO new channel arises.
-    await ok(`${base}/api/channels/${k.id}/close`, { method: "POST", body: JSON.stringify({ reason: "test" }) });
-    const count = store.listChannels(ws.id).length;
-    const r7 = await send(base, a.id, { to: `channel:${k.id}`, message: "Hello", from: "agent" });
-    assert.equal(r7.status, 409, JSON.stringify(r7.body));
-    assert.equal(r7.body.state, "denied");
-    assert.match(r7.body.error, /abgewiesen: Kanal closed/);
-    assert.equal(store.listChannels(ws.id).length, count, "no new channel");
-    // A manager chat does not reach it (the lock, 409 before the participant check).
-    assert.equal((await send(base, mgr.id, { to: `channel:${k.id}`, message: "x", from: "agent" })).status, 409);
-    await waitForQuiet();
+    for (const m of ["MARKER-WF", "MARKER-CHANNEL"]) {
+      assert.ok(!store.listMessages(b.id).some((z) => z.text.includes(m)), `nothing arrived: ${m}`);
+      assert.ok(!store.listMessages(a.id).some((z) => z.role === "message_out" && z.text.includes(m)), `no sender card: ${m}`);
+    }
   });
 });
 
-test("send route: coding main agent to chat:<id> free through a silent channel, graph: unknown 404, `from` missing => 400, foreign workspace => 403", async () => {
+test("send route: coding main agent to chat:<id> free and straight into the target, graph: unknown 404, `from` missing => 400, foreign workspace => 403", async () => {
   await withServer(async ({ base, wsPath, root, waitForQuiet }) => {
     const { a, b } = await situation(base, wsPath);
     // (8) Without `from` it is no statement - also to a subagent.
@@ -126,10 +97,11 @@ test("send route: coding main agent to chat:<id> free through a silent channel, 
       assert.equal(r.status, 400, JSON.stringify(r.body));
       assert.match(r.body.error, /from (required|erforderlich)/);
     }
-    // The coding main agent: free - a silent channel (the channel table in detail: communication-chat.test.js).
+    // The coding main agent: free - straight into the target (in detail: communication-chat.test.js).
     const rc = await send(base, a.id, { to: `chat:${b.id}`, message: "Hello", from: "agent" });
     assert.equal(rc.status, 200, JSON.stringify(rc.body));
-    assert.equal(store.getChannel(rc.body.channelId)?.cap, 0);
+    assert.equal(rc.body.state, "delivered", JSON.stringify(rc.body));
+    assert.equal(rc.body.channelId, undefined, "no connection object");
     await waitForQuiet();
     // graph: exists (communication-graph.test.js): an unknown run is 404. The sender is the coding chat (a manager chat would get
     // the lock first, 409).

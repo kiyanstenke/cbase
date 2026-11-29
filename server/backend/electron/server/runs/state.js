@@ -50,7 +50,7 @@ const RUN_STREAM_MAX = 200_000;
 // restart in that time would lose it without a trace. The map stays the truth in the process, the table its image.
 const pendingRunInputs = new Map(); // chatId -> [{id,prompt,display,attachments,cause,silent}]
 // The ONE write site of the image: call AFTER every mutation of the map for this chat (queue, take over, inject,
-// discard, steer, channel re-bundling). No write-ahead — the table follows the map, never the other way round; and
+// discard, steer). No write-ahead — the table follows the map, never the other way round; and
 // a write error holds up no turn: it only costs the restart safety of this one state, and that is in the log.
 function persistRunInputs(chatId) {
   try { store.replaceRunInputs(chatId, pendingRunInputs.get(chatId) || []); }
@@ -123,7 +123,7 @@ function targetCheckOff(chatId) {
 // (switch, list, cap), both without a turn, the run is on "running". A message in this window would otherwise
 // start a turn of its own at once; the driver would come back to `running`, and the gate afterwards would take the
 // answer to the message for the result of the NEXT step, whose task never went out — the run would end "done" with
-// a step silently skipped (channel messages likewise).
+// a step silently skipped.
 // While the count stands, the chat is BUSY: a delivery is queued (queue.js deliverUserPrompt), the end of work does
 // not start the queue (do-run.js), steer and /compact answer 409. Set by workflows/ (gates.js workflowGateAfterRun,
 // driver.js driveWorkflow — both call each other nested, hence COUNTED like targetCheck); pure state, `runs/` does
@@ -145,9 +145,8 @@ function workflowDecidesOff(chatId) {
 }
 
 // The causes of a run (`doRun(chat, text, { cause })`): "user" (composer, task, continuation), "event" (wake call),
-// "schedule" (the occurrence of a scheduled job), "channel" (a channel message wakes the participant — in a coding
-// chat like any message), "agent" (a subagent's completion notice — a system notice, never bundled with user
-// messages, resets no channel cap, never counts as human input), "message" (an agent's message to another run in
+// "schedule" (the occurrence of a scheduled job), "agent" (a subagent's completion notice — a system notice, never
+// bundled with user messages, never counts as human input), "message" (an agent's or another chat's message in
 // the form of runs/message-marker.js — never human input, answers no card and no gate; to a graph child chat it
 // goes via workflows/ into the running node turn or into the run's pending store, never as a turn of its own). An
 // unknown cause becomes "user" — at all three read sites in runs/ (do-run.js entry, limit-gate.js wait row,
@@ -156,7 +155,7 @@ function workflowDecidesOff(chatId) {
 // runs/resume.js, and importing the set from a domain would close an import cycle.
 // "wakeup": the continuation that the chat's wakeup delivers (runs/wakeup.js) — a system notice like the completion
 // notice, never human input; it never goes into the middle of a turn.
-const CAUSES = new Set(["user", "event", "schedule", "channel", "agent", "message", "wakeup"]);
+const CAUSES = new Set(["user", "event", "schedule", "agent", "message", "wakeup"]);
 const causeFromRunKind = (kind) => {
   const a = String(kind || "").startsWith("chat:") ? String(kind).slice(5) : "user";
   return CAUSES.has(a) ? a : "user";

@@ -1251,7 +1251,7 @@ final class ChatComposerUITests: CbaseUITestBase {
     /// (`state.reportArchive`). Reading the event (`AppState.handleGlobalEvent`: `chatIds`, `kind`) thus needed
     /// no test; an `event["chatId"]` instead of `chatIds` stayed green everywhere. Here the fixture sends the event
     /// without any action of the app: archived ⇒ the bar replaces the input; a run fetches it back
-    /// (`reason: "work"`, `cause: "channel"` — the way on which `fetchBack` reaches an open iPhone) ⇒ the
+    /// (`reason: "work"`, `cause: "message"` — the way on which `fetchBack` reaches an open iPhone) ⇒ the
     /// input is back.
     func testArchiveEventOfOneOtherClientsTogglesTheBar() throws {
         let server = try requireFixture()
@@ -1280,9 +1280,9 @@ final class ChatComposerUITests: CbaseUITestBase {
         XCTAssertTrue(waitUntilGone(input, timeout: 6), "The input still stands beside the bar")
         attach(app, "Archived by another client")
 
-        // ── A run fetches it back (channel message to the archived chat) ──
+        // ── A run fetches it back (an agent message to the archived chat) ──
         XCTAssertNotNil(fixturePost(server + "/fixture/archive", body: [
-            "event": ["chatIds": [chatA], "archived": false, "kind": "normal", "reason": "work", "cause": "channel"],
+            "event": ["chatIds": [chatA], "archived": false, "kind": "normal", "reason": "work", "cause": "message"],
         ]))
         XCTAssertTrue(input.waitForExistence(timeout: 10),
                       "The fetch-back by a run (reason 'work') does not reach the open chat")

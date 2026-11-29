@@ -46,7 +46,7 @@ const AGENTS: { key: string; label: string; desc: string }[] = [
   { key: "curator", label: "Context curator", desc: "Routes dumpster drops into projects and merges project context." },
   { key: "classify", label: "Context classification", desc: "Assigns dropped snippets to a category (title, summary, tags). Auto = the active provider's default model." },
   { key: "services", label: "Service scan", desc: "Inventories a project's stack (services, ports) on creation or re-scan." },
-  { key: "channel_status", label: "Summary on request", desc: "Summarises a chat freshly on request — for any reader that reads it via cbase_agents_list (summarize), not just over channels. One call per request, sandboxed." },
+  { key: "channel_status", label: "Summary on request", desc: "Summarises a chat freshly on request — for any reader that reads it via cbase_agents_list (summarize). One call per request, sandboxed." },
   { key: "adjust", label: "Adjust text", desc: "Rephrases selected text according to your instruction (“Adjust” on an approval card) and puts the result on the clipboard. One short call per adjustment, sandboxed — a fast model is enough." },
 ];
 

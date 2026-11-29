@@ -7,14 +7,11 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 import { startServer } from "../electron/server/server.js";
 import { supplyFile, send, serveDownload, serveRanged } from "../electron/server/runtime/http.js";
 import { zipDirectory } from "../electron/server/zip.js";
-import * as store from "../electron/server/store.js";
-import { DIRS } from "../electron/server/app-state.js";
 
 // A ZIP is NOT checked with the product's own reader — that would be circular. Instead Python's `zipfile` reads it (independent
 // implementation, `testzip()` recomputes every CRC); without Python `unzip -t` steps in. Without both the test fails loudly, not silently.
@@ -470,7 +467,7 @@ test("abort: an aborted download destroys its read stream (and so closes the des
 // ══ The same defects at the routes ═══════════════════════════════════════════════════════════════════════════════════════════════
 // The open-failure and abort fixes were first only in runtime/http.js. Six routes still wrote the 200 head first and then attached
 // `fs.createReadStream(path).pipe(res)` WITHOUT an error listener: chats/routes.js (folder context, chat attachment, artifact),
-// channels/routes.js (channel file) and others. A read error (EACCES, EISDIR) was again a stream error without listener — without
+// the channel file (the channels are gone since) and others. A read error (EACCES, EISDIR) was again a stream error without listener — without
 // a catcher the process end (attachment with mode 000 => SIGABRT of the server), in B the response hung; an aborted download left
 // stream and descriptor open. Now all go through `supplyFile` (runtime/http.js).
 // COUNTER-TESTS (each red): mode 000 and folder => "EACCES"/"EISDIR" as uncaught exception in the test process instead of 403/400; the
@@ -498,7 +495,7 @@ const rawPost = async (url, bytes) => {
   return JSON.parse(text);
 };
 
-// The file routes, each with a file in it. `opensSelf`: the route opens the file only in supplyFile (attachment, channel); artifact and
+// The file routes, each with a file in it. `opensSelf`: the route opens the file only in supplyFile (attachment); artifact and
 // folder context read it whole beforehand (artifacts.js artifactMeta, for the checksum) and answer on mode 000 or a folder already
 // there — for them the abort carries the path.
 async function fileRoutes({ base, root, wsId }) {
@@ -508,11 +505,6 @@ async function fileRoutes({ base, root, wsId }) {
   await rawPost(`${base}/api/chats/${chat.id}/artifacts/upload?path=report.txt`, content);
   const folder = await jsonPost(`${base}/api/chat-folders`, { workspaceId: wsId, name: "Folder A1" });
   await rawPost(`${base}/api/chat-folders/${folder.id}/context/upload?path=context.md`, content);
-  // The channel file through the store (its way in needs a channel with a message — only the serving is measured here).
-  const channel = store.createChannel({ id: randomUUID(), workspaceId: wsId, name: "A1" });
-  const channelFile = path.join(DIRS.channelFiles, channel.id, "channel.txt");
-  fs.mkdirSync(path.dirname(channelFile), { recursive: true });
-  fs.writeFileSync(channelFile, content);
   const data = path.join(root, "data-root");
   return {
     content,
@@ -520,7 +512,6 @@ async function fileRoutes({ base, root, wsId }) {
       { name: "Chat attachment", url: `${base}/api/chats/${chat.id}/attachments/${encodeURIComponent(attachment.file)}`, file: findFile(data, attachment.file), opensSelf: true },
       { name: "Artifact", url: `${base}/api/chats/${chat.id}/artifacts/download?path=report.txt`, file: findFile(data, "report.txt"), opensSelf: false },
       { name: "Folder context", url: `${base}/api/chat-folders/${folder.id}/context/download?path=context.md`, file: findFile(data, "context.md"), opensSelf: false },
-      { name: "Channel file", url: `${base}/api/channels/${channel.id}/files/channel.txt`, file: channelFile, opensSelf: true },
     ],
   };
 }
@@ -528,7 +519,7 @@ async function fileRoutes({ base, root, wsId }) {
 test("file routes: open BEFORE the head — without read permission 403, a folder 400, the server lives", async () => {
   await withServer(async (ctx) => {
     const { content, routes } = await fileRoutes(ctx);
-    assert.deepEqual(routes.map((r) => r.name), ["Chat attachment", "Artifact", "Folder context", "Channel file"]);
+    assert.deepEqual(routes.map((r) => r.name), ["Chat attachment", "Artifact", "Folder context"]);
     for (const r of routes) {
       assert.ok(r.file && fs.existsSync(r.file), `${r.name}: file found on disk (${r.file})`);
       // The ordinary path: the bytes.
@@ -547,7 +538,7 @@ test("file routes: open BEFORE the head — without read permission 403, a folde
         try { assert.equal(await onlyStatus(r.url), 400, `${r.name}: a folder is not a file`); }
         finally { fs.rmdirSync(r.file); fs.writeFileSync(r.file, content); }
       }
-      // The length from the opened descriptor (attachment and channel file used to go without, chunked).
+      // The length from the opened descriptor (the attachment used to go without, chunked).
       assert.equal(length, String(Buffer.byteLength(content)), `${r.name}: Content-Length`);
     }
     assert.equal((await fetch(`${ctx.base}/api/health`)).status, 200, "the server keeps answering afterwards");

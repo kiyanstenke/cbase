@@ -18,7 +18,7 @@
 // same. As in the baseline, an off-and-on-again between two turns reports nothing (last reported is "on").
 //
 // A "user turn" is a turn with human input — read through the ONE reading (runs/human-input.js humanFrom): completion
-// notices, channel, schedule and event turns do not count and get nothing. The counter lives in the database
+// notices, agent message, schedule and event turns do not count and get nothing. The counter lives in the database
 // (store/ultracode-reminder.js) and survives a restart.
 //
 // THE GUIDE (dynworkflows/guide.md, the cbase revision of the skill "workflow-authoring") travels with the full

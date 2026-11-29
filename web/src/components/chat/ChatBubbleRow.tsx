@@ -6,7 +6,6 @@ import { AssistantBlocks } from "@/components/AssistantBlocks";
 import { LimitRow } from "@/components/LimitStrip";
 import { type AskAnswer, AskCard } from "@/components/AskCard";
 import { CaptureCard } from "@/components/CaptureCard";
-import { ChannelCard } from "@/components/ChannelCard";
 import { AgentMessageCard } from "@/components/chat/AgentMessageCard";
 import { ApprovalCard } from "@/components/ApprovalCard";
 import { WorkflowApprovalCard } from "@/components/chat/WorkflowApprovalCard";
@@ -293,15 +292,14 @@ const BubbleRow = memo(function BubbleRow({
                   answers={b.ask.answers ?? null}
                   answerable={b.ask.answerable}
                   onSubmit={(answers) => onAnswerAsk(b.ask!.requestId, answers)}
-                  answeredVia={b.ask.overChannel ? t("via channel “{name}” from {sender}", { name: b.ask.overChannel.name, sender: b.ask.overChannel.sender }) : null}
                 />
               ) : null
-            ) : b.role === "channel" ? (
-              /* Message from a channel between chats. */
-              b.channel ? <ChannelCard card={b.channel} /> : null
             ) : b.role === "message" ? (
               /* Message from an agent: a card instead of a user bubble. */
               b.message ? <AgentMessageCard message={b.message} /> : null
+            ) : b.role === "message_out" ? (
+              /* This chat's agent wrote to another chat: the sender's card. */
+              b.outgoing ? <AgentMessageCard outgoing={b.outgoing} /> : null
             ) : b.role === "approval" ? (
               /* Tool approval with its decision. An OPEN card that currently stands as the transient approval card
                  above the input field is not shown a second time here; after a reload (permReqs empty) the

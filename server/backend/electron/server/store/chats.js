@@ -287,7 +287,7 @@ export function clearSessionsForProvider(providerId) {
 }
 // ── Messages ─────────────────────────────────────────────────────────────────
 // `cause`: the cause of the turn this user row opens (runs/queue.js). A cause outside the full-text search (event,
-// channel, agent, …) takes the row out of the index in the same transaction (store/chat-search.js
+// message, agent, …) takes the row out of the index in the same transaction (store/chat-search.js
 // exemptChatSearch) — otherwise a system text would be there as if the human had written it.
 export function addMessage(chatId, role, text, ts = Date.now(), attachments = null, cause = undefined) {
   const write = () => db.prepare("INSERT INTO messages (chat_id, role, text, created_at, attachments) VALUES (?, ?, ?, ?, ?)")
@@ -504,7 +504,7 @@ function initTargetPauseSchema() {
  * The auto-archive candidates: Coding chats without special role, no child chat of a graph workflow, active, NOT
  * pinned, with at least one message, and their last activity is before `limit` (ms):
  *   max(MAX(messages.created_at), chats.created_at, chats.restored_at) < limit.
- * EVERY role counts (agent, channel, schedule too); `chats.created_at` keeps a fork (old history, new row) and
+ * EVERY role counts (agent, message, schedule too); `chats.created_at` keeps a fork (old history, new row) and
  * `restored_at` a just restored chat out of the next tick. `updated_at` does NOT count: it rises on rename and
  * pin, and "no new message" is what the setting promises. The kind rule is a prefilter in SQL here; the truth
  * stays in `chats/genus.js`, which the pass asks again per candidate.

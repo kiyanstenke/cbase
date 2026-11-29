@@ -120,7 +120,7 @@ blocks in `mobile/CbaseMobile/Kit/` (`CbKit.swift`, `CbGlass.swift`, `CbRows.swi
 
 | | |
 |---|---|
-| Backend | `server/backend/electron/server/` — `server.js` (dispatcher, `ROUTES`, hook registrations), `store.js` (facade over `store/`), topic folders (`runs/`, `chats/`, `workflows/`, `dynworkflows/`, `channels/`, `projects/`, `workspaces/`, `projectbox/`, `toolchain/`, `providers/`, `gitView/`, `lsp/`, …), each with a README (terms, the three questions, what does not belong there). A route function is `export async function <name>Routes(ctx)` ending in `return NEXT;`. MCP tools in `server/backend/electron/mcp/tools/`. |
+| Backend | `server/backend/electron/server/` — `server.js` (dispatcher, `ROUTES`, hook registrations), `store.js` (facade over `store/`), topic folders (`runs/`, `chats/`, `workflows/`, `dynworkflows/`, `communication/`, `projects/`, `workspaces/`, `projectbox/`, `toolchain/`, `providers/`, `gitView/`, `lsp/`, …), each with a README (terms, the three questions, what does not belong there). A route function is `export async function <name>Routes(ctx)` ending in `return NEXT;`. MCP tools in `server/backend/electron/mcp/tools/`. |
 | Backend tests | `server/backend/test/` — harnesses `server-harness.mjs`, `agent-harness.mjs`, `golden-harness.mjs`; `quiet.mjs` for waiting |
 | Web | `web/src/components/` (folders with READMEs, `components/README.md` is the map), pages in `web/src/app/`, API facade `web/src/lib/api.ts` over `web/src/lib/api/` |
 | iOS | `mobile/CbaseMobile/` (folders `Shell/ Chat/ Workflows/ Code/ Settings/ Models/ Kit/`, README per folder), UI tests in `mobile/CbaseMobileUITests/` |

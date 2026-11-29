@@ -111,7 +111,7 @@ struct ChatAutoArchiveSection: View {
 
             CbSettingRow(
                 title: L("After days without a new message"),
-                hint: L("Every message resets the clock — including one from an agent, a channel or a scheduled task. 1 to 365 days are allowed.")
+                hint: L("Every message resets the clock — including one from an agent or a scheduled task. 1 to 365 days are allowed.")
             ) {
                 if let s = snapshot {
                     HStack(spacing: 8) {

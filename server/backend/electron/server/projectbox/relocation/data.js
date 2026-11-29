@@ -715,7 +715,7 @@ function fingerprint(root, cap = STATUS_CAP) {
 
 // Copy the entries of a copy list; per copied entry the state BEFORE the copy (`fingerprint`) with its time goes into the
 // journal (`copies.<kind>[].beforeCopy`) — step 15 leaves a flat entry that changed afterwards. That also covers an attachment
-// that the upload route, a channel (channels/messages.js), a capture (captures.js) or a graph start
+// that the upload route, a capture (captures.js) or a graph start
 // (workflows/graph-start.js) stores flat AFTER step 13 — until `converted_at` the attachment location points there —,
 // which would otherwise fall in step 15 with the whole folder. A NEW file that stays flat this way (it is missing at the
 // target) is brought along by the next turn of the chat (runs/runtime-location.js bringAlongChat); until then the readers
@@ -1046,7 +1046,7 @@ export async function cleanUpAfterStart(ctx) {
       if (PROFILE_FIELDS.has(c.field) && await profileLockAlive(c.from)) { report.stays.push({ ...who, path: c.from, reason: "in-use" }); continue; }
       // An entry that changed since the copy — a Chromium kept writing flat after step 13 (its lock is dead by now), an
       // attachment was added flat (the upload route writes to the flat attachment location until `converted_at`, likewise
-      // channel, capture and graph start) — the copy at the target is older; it stays. Without a state (an older journal,
+      // capture and graph start) — the copy at the target is older; it stays. Without a state (an older journal,
       // above the cap, unreadable) that is unknown, and it stays too. "Stays" means: this step does not delete it — what
       // bringing along does with it later is the limit noted at `fingerprint`.
       const prior = typeof c.beforeCopy?.fingerprint === "string" ? c.beforeCopy.fingerprint : null;

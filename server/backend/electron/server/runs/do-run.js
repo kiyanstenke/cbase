@@ -123,13 +123,13 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   // A chat that is only readable begins no turn (runs/only-readable.js) — the catch for every path without its own check.
   if (onlyReadable(chat)) { clearAwayOnlyReadable(chat.id); return; }
   if (managerLocked(chat)) return; // no turn of a manager chat (runs/manager-lock.js), on any path — the catch
-  if (staysInArchive(chat.id, cause)) return; // channel/message to an archived chat — no turn (runs/archive.js)
+  if (staysInArchive(chat.id, cause)) return; // a message to an archived chat — no turn (runs/archive.js)
   running.add(chat.id);
   fetchBack(chat.id, { cause }); // archive: every run fetches its chat back — BEFORE the gate, never throws
   const turnSince = Math.min(Number.isFinite(turnBegin) && turnBegin > 0 ? turnBegin : Date.now(), Number.isFinite(parentSince) && parentSince > 0 ? parentSince : Infinity);
   pinTurn(chat.id, { projectId: chat.projectId }); // the turn runs in the project of its chat row (runs/instance.js)
   if (!CAUSES.has(cause)) cause = "user";
-  // Credit gate: the one place where all RUNS converge (composer, schedule, channel, workflow driver, auto-resume …) —
+  // Credit gate: the one place where all RUNS converge (composer, schedule, message, workflow driver, auto-resume …) —
   // and the only one where cause, chat and provider are fixed at once. Oneshots check at the spawn layer; subagents
   // are asked by their core before every start (runs/agents.js).
   //
@@ -144,7 +144,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   //
   // BEFORE it, in the same expression, the per-project lock (runs/limit-gate.js projectLockHolds): synchronous, same
   // return, same cleanup — a locked turn waits in the waiting row or ends visibly at once on an error. HERE and not in
-  // the run start: drivers, gates, target gate and app agents call doRun directly, past the composer, channel,
+  // the run start: drivers, gates, target gate and app agents call doRun directly, past the composer, messages,
   // auto-continue and resume paths. Without an instance row and ops marker it answers `false`.
   // If the turn does not get past the gate — held OR thrown (it lies BEFORE the try) —, limit-gate.js
   // clearAwayGateWithoutTurn clears what it carried until then; a throw then continues to the caller. BEFORE that: the
@@ -1560,14 +1560,14 @@ function workEnd(chat, chatNow, u) {
   // If the graph workflow decides now without a turn (afterRun has just triggered its gate synchronously — state.js
   // workflowDecides), its end starts the queue (auto-continue.js).
   const queuedFollowup = autoCompact || controlActive.has(chat.id) || parkedContinue || workflowDecides.has(chat.id) ? null : takeNextRunInput(chat.id);
-  // Event "end" (hook; subscribers channel delivery and outer loop): only real end states. In the middle of a
+  // Event "end" (hook; subscribers outer loop and scheduled end): only real end states. In the middle of a
   // workflow and before a queue follow-up turn starting at once the loop is silent. WHEN "end" is, the run decides,
   // not the subscriber.
   if (!queuedFollowup) {
     const flowNow = store.getWorkflowRun(chat.id);
     if (!store.workflowOpen(flowNow)) {
-      // With open background work only what belongs to the TURN: "turnEnd" (the delivery of waiting channel messages
-      // to this chat — it is free). What hangs on "end" waits for the turn after which nothing is open any more.
+      // With open background work only what belongs to the TURN: "turnEnd" (the outer loop's
+      // trigger after the turn). What hangs on "end" waits for the turn after which nothing is open any more.
       if (backgroundOpen) fireHooks("turnEnd", { chat });
       else fireHooks("end", { chat, lastResponse: u.lastResponse, error: u.error, parked: u.parked, durationS: Math.max(1, Math.round((Date.now() - u.runBegin) / 1000)) });
     }

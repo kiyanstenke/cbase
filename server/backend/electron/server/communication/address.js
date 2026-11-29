@@ -4,7 +4,8 @@
 //   wf:<runId>:<n>   an agent of a running dynamic workflow; wf:<runId>:<label> by label (also one not started yet);
 //                    wf:<runId> every agent the script starts from now on
 //   graph:<startId>  the node agent of a graph workflow in the background
-//   channel:<id>     a channel in which the sender is a participant
+//   channel:<id>     gone with channels — read only so that it never counts as a subagent named "channel:…"; send.js
+//                    refuses it (400, "write to chat:<id>")
 //   chat:<id>        another chat of the workspace
 //   outerloop:<id>   an outer-loop agent — the sender address of its cards; as a TARGET send.js refuses it (400: an outer-loop
 //                    agent accepts no messages). It is read so that it never counts as a subagent named "outerloop:…".

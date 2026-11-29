@@ -16,7 +16,7 @@
 //   (`archiveEventImmediately`, `bundler` in lib/archive.ts, 300 ms like `afterRunTimer` in ChatPane). If it concerns the
 //   open one, it acts immediately (bar, composer).
 // - `openTarget(id, list, way?)`: every route that opens by id (`?chat=`, the saved preselection, the event
-//   `cbase-open-chat` from bell, channel bar, workflow runs and the archive view) also opens an archived chat: same
+//   `cbase-open-chat` from bell, agent message cards, workflow runs and the archive view) also opens an archived chat: same
 //   workspace, kind `normal` (`archiveTargetMatches` in lib/archive.ts). Only the preselection checks the project (address
 //   and event also open an ACTIVE chat in any project). The metadata stand BEFORE switching (`setMeta` before `open`):
 //   otherwise the composer with its draft would show for one fetch, and an Enter would run into the write lock. The same

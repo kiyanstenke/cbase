@@ -85,3 +85,49 @@ struct InboundAgentMessage: Hashable, Sendable {
     /// `CompletionNotice.queue`, BEFORE the completion notice. Like `messageQueue` on the web.
     static func queue(_ text: String) -> String? { card(text)?.header }
 }
+
+extension InboundAgentMessage {
+    /// The chat behind the reply address `chat:<id>` — the target of the card's jump; `nil` for any other address (graph,
+    /// loop …). Like `chatOfAddress` on the web.
+    var senderChatId: String? {
+        guard address.hasPrefix("chat:") else { return nil }
+        let id = String(address.dropFirst("chat:".count))
+        return id.isEmpty ? nil : id
+    }
+}
+
+/// The SENDER's side of agent communication: when this chat's agent writes to another chat (`cbase_agent_send` to
+/// `chat:<id>`), the sender's history gets a row `role: "message_out"` whose text is JSON
+/// `{ "to": { "chatId", "name" }, "text", "at" }`; live it comes as the SSE event `message_out` with the same object under
+/// `card`. A card "Message to <name>" with a jump to the target, never a user bubble, closes no question. The SAME rule as
+/// `readMessageOut` in web/src/lib/agents-message.ts (bound in web/test/agents-message-binding.test.mjs):
+///   1. Anything that is no JSON object: `nil` (the row shows nothing).
+///   2. `text` must be a string, else `nil`. `to.chatId` and `to.name` are strings or empty; `at` a number (not a bool) or 0.
+struct OutgoingAgentMessage: Hashable, Sendable {
+    /// The target chat's id: the jump. Empty ⇒ no jump.
+    var toChatId: String
+    /// The target chat's title at send time: data, not translated.
+    var toName: String
+    /// The text as sent.
+    var text: String
+    /// When it was sent (ms), 0 if unknown.
+    var at: Double
+
+    static let role = "message_out"
+
+    /// The card from the row text (or the re-encoded SSE card); `nil` if it cannot be read.
+    static func read(_ json: String) -> OutgoingAgentMessage? {
+        guard let data = json.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) as? [String: Any],
+              let text = object["text"] as? String else { return nil }
+        let to = object["to"] as? [String: Any] ?? [:]
+        var at: Double = 0
+        if let n = object["at"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue.isFinite { at = n.doubleValue }
+        return OutgoingAgentMessage(toChatId: to["chatId"] as? String ?? "", toName: to["name"] as? String ?? "", text: text, at: at)
+    }
+
+    /// The card's heading, already translated. Like `outgoingHeader` on the web.
+    var header: String {
+        toName.isEmpty ? L("Message to another chat") : L("Message to {name}", ["name": toName])
+    }
+}

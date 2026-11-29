@@ -24,7 +24,7 @@ import {
   addError as addErrorPure, applyClear as applyClearPure, buildBubbles, markAskAnswered as markAskAnsweredPure,
   markApprovalDecided as markApprovalDecidedPure, reduceChatEvent, streamAfterEvent,
 } from "@/components/chat/chatBubbles";
-import type { AskBubble, Bubble, QueuedMessage, ReducerCtx } from "@/components/chat/chatBubbles";
+import type { Bubble, QueuedMessage, ReducerCtx } from "@/components/chat/chatBubbles";
 import { PERM_MODES, PROVIDER_SWITCH_NOWARN, RIGHT_SIDEBAR_OPEN_KEY, RIGHT_SIDEBAR_TAB_KEY, STATUS_WORDS, artifactUrl, contextWindowFor, fmtTokens } from "@/components/chat/ChatCatalog";
 import type { RightSidebarTab } from "@/components/chat/ChatCatalog";
 import { ChatComposer, type ChatComposerHandle } from "@/components/chat/ChatComposer";
@@ -585,8 +585,8 @@ export function ChatPane({
     setCtxTokens(0);
     setBubbles((prev) => applyClearPure(prev, at));
   }
-  const markAskAnswered = (requestId: string, answers: AskAnswer[], overChannel: AskBubble["overChannel"] = null) =>
-    setBubbles((prev) => markAskAnsweredPure(prev, requestId, answers, overChannel));
+  const markAskAnswered = (requestId: string, answers: AskAnswer[]) =>
+    setBubbles((prev) => markAskAnsweredPure(prev, requestId, answers));
   function markApprovalDecided(requestId: string, ruling: ApprovalRuling | null) {
     setBubbles((prev) => markApprovalDecidedPure(prev, requestId, ruling));
   }
@@ -716,8 +716,8 @@ export function ChatPane({
         setStreamingText(false);
       } else if (evt.subtype === "ask_resolved") {
         // Also answered by ANOTHER client (phone): follow along with the card (markAskAnswered → reducer).
-      } else if (evt.subtype === "channel_message") {
-        // Message from a channel (sent or received) → card in the history (pushChannel → reducer).
+      } else if (evt.subtype === "message_out") {
+        // This chat's agent wrote to another chat → the sender's card in the history (pushOutgoing → reducer).
         if (evt.card) setStreamingText(false);
       } else if (evt.subtype === "capture_message") {
         // Capture of an agent (shown at turn end) → card in the history (pushCapture → reducer).
@@ -726,7 +726,7 @@ export function ChatPane({
         setQueued(Array.isArray(evt.queued) ? evt.queued : []);
       } else if (evt.subtype === "message_injected") {
         setQueued(Array.isArray(evt.queued) ? evt.queued : []);
-        // "Channel phantom": a silent delivery creates no user bubble (startInjectedTurn → reducer, same condition).
+        // A silent delivery creates no user bubble (startInjectedTurn → reducer, same condition).
         if (evt.silent !== true) setStreamingText(false);
       } else if (evt.subtype === "user_message") {
         // appendUserMessage → reducer.
@@ -1849,8 +1849,8 @@ export function ChatPane({
       </ChatStage>
       </div>
 
-      {/* Right bar (chat/ChatRightSidebar.tsx): activity bar + draggable panel with seven sections (Git, Agenda, Artifacts,
-          Channels, Agents, Terminal, Browser) as ONE flex rail. Section and open state stay here (useAutoCollapse and onAgentOpen
+      {/* Right bar (chat/ChatRightSidebar.tsx): activity bar + draggable panel with its sections (Git, Agenda, Timeline,
+          Artifacts, Agents, Terminal, Browser) as ONE flex rail. Section and open state stay here (useAutoCollapse and onAgentOpen
           touch them), as do the artifact list and the selection (open(), loadArtifacts and the ArtifactModal below); the bar holds
           only what it alone sets and reads (the width too). */}
       <ChatRightSidebar

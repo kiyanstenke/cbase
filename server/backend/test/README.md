@@ -9,7 +9,7 @@ CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_SWEEP_MS=2000 \
 CBASE_AGENT_STALL_MS=3600000 CBASE_EMBED_OFFLINE=1 CBASE_UI_LANG=de CBASE_OPENROUTER_OFFLINE=1 CBASE_DYNWF_SECTION_MS=5000 \
 CBASE_DYNWF_RUN_CAP=16 CBASE_DYNWF_USER_CAP=8 CBASE_DYNWF_STAGGER_MS=0 CBASE_DYNWF_STALL_MS=3600000 \
 CBASE_MAIN_AGENT_WAIT_MS=3600000 \
-  node --test --test-reporter=tap server/backend/test/channel.test.js   # one file alone, with the gate's knobs
+  node --test --test-reporter=tap server/backend/test/communication-chat.test.js   # one file alone, with the gate's knobs
 ```
 
 Never run a bare `node --test` over the whole folder: more than a hundred files, each with a real server and fake-CLI children,
@@ -175,7 +175,7 @@ What the knobs do:
   it counts in `/api/runs/active` (`projectInstances`), and `withAgentsServer` waits for quiet at the end - without deadline, so
   forever. A halt belongs cleaned up in `finally`, a closed gate of a fake sequence opened.
 - **Test doubles read prompt wordings.** `web/test/streams/fake-cli.cjs`, the fakes in `agent-harness.mjs` and single tests recognise
-  roles and values by words of the prompt (`/Channel id: .../`, `"[Goal gate]"` ...). Whoever changes a text to the model greps for
+  roles and values by words of the prompt (`/work step is DONE/`, `"[Goal gate]"` ...). Whoever changes a text to the model greps for
   its key words in these files and updates the double, then runs the matching golden scenario
   (`node server/backend/test/golden-harness.mjs --only <name>`).
 

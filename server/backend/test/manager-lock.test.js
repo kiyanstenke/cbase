@@ -1,5 +1,5 @@
 // The lock of the kind "manager": a manager chat (only in a store from before the removal of Managing) is permanently read-only
-// (runs/manager-lock.js). This file holds EVERY path, each with a counter-test on a coding chat (or coding folder, coding channel,
+// (runs/manager-lock.js). This file holds EVERY path, each with a counter-test on a coding chat (or coding folder,
 // coding skill) that takes the SAME path in the same server and gets through — without it "the manager chat did not run" would
 // prove nothing.
 //
@@ -13,17 +13,14 @@
 //       modelMigrationCandidates, migrateRoleLevelsLater), the auto-archive and the outer loop. And the follow-up start of dynamic
 //       workflows and graph starts: HERE a run of a manager chat is given up or discarded instead of continued — one write exactly
 //       once, afterwards the fingerprint stands.
-//   (3) Frozen channels (channels/freeze.js): a channel with a manager participant accepts no message, delivers nothing (not in the
-//       follow-up start either), changes no status, writes no system note, counts no human involvement and stays when its coding
-//       participant is deleted; a NEW channel with a manager chat is 409.
-//   (4) Lists: a manager chat — a special chat too — stays unarchived in the DB and appears in NO list of the clients
+//   (3) Lists: a manager chat — a special chat too — stays unarchived in the DB and appears in NO list of the clients
 //       and agents: not in the chat list (every archive page), not in the overview and the search of cbase_agents_list; the view
 //       "chat" is 403. A coding chat as control. (The dock of the app agents — /api/agent-chats — is gone; the route is 404.)
-//   (5) The follow-up start of the subagents (runs/agents.js reportOrphaned): a subagent of a manager chat STAYS — a parked one is
+//   (4) The follow-up start of the subagents (runs/agents.js reportOrphaned): a subagent of a manager chat STAYS — a parked one is
 //       not adopted into a core without a turn, a running one is not orphaned, no hint; its rows in `subagents` and `chat_hints`
 //       are byte-equal, and the idle gate (/api/runs/active `agents`) does not count it. A coding chat as control: its parked one
 //       is adopted (lives, is in the gate), its running one is orphaned with a hint.
-//   (6) The restart of a PARKED chat and the workflow runs (runs/resume.js): for a manager chat with active_runs AND run wait row no
+//   (5) The restart of a PARKED chat and the workflow runs (runs/resume.js): for a manager chat with active_runs AND run wait row no
 //       row falls and no wait row advances; its workflow run is not driven (stays `running`, even without a workflow). The
 //       controls: a coding chat with the same rows (active_runs gone, wait row made due, the continuation runs) and one with a run
 //       without workflow (driven ⇒ `failed`).
@@ -31,11 +28,10 @@
 // COUNTER-TESTS (each sabotage changes one place in the server, run the section): the lock line in chats/routes.js chatRoutes ⇒
 // (1) red (/message 202); the check in
 // queue.js deliverUserPrompt ⇒ (2) red; the quiet line in runs/routes.js openWork ⇒ (2) hangs (quiet — open queue 1); the line in
-// channels/delivery.js deliverChannel ⇒ (3) red (true); the one in setChannelStatus ⇒ (3) red (no throw); the line in
 // dynworkflows/run.js dynWorkflowsRestartGrace ⇒ (2) red at (k), the one in workflows/graph-start.js ⇒ (2) red at (l);
-// store/chats.js listAgentChats with the old filter `kind != 'normal'` ⇒ (4) red; both `managerLocked` lines in runs/agents.js ⇒
-// (5) red (the parked manager subagent was in `agents`, the rows deviated); one of the two `managerLocked` lines in the filters of
-// resumeInterruptedWork each ⇒ (6) red (the active_runs row of the manager chat was gone, or its workflow run `failed`).
+// store/chats.js listAgentChats with the old filter `kind != 'normal'` ⇒ (3) red; both `managerLocked` lines in runs/agents.js ⇒
+// (4) red (the parked manager subagent was in `agents`, the rows deviated); one of the two `managerLocked` lines in the filters of
+// resumeInterruptedWork each ⇒ (5) red (the active_runs row of the manager chat was gone, or its workflow run `failed`).
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -52,8 +48,6 @@ import { resumeInterruptedWork } from "../electron/server/runs/resume.js";
 import { pendingRunInputs, persistRunInputs, running } from "../electron/server/runs/state.js";
 import { ROLES_AFTER_MARKER, migrateRoleLevelsLater } from "../electron/server/chats/auto-gone.js";
 import { areaMatches } from "../electron/server/outerloop/activation.js";
-import { channelHumanInvolved, channelRestartGrace, setChannelStatus, channelSystemNote, deliverChannel } from "../electron/server/channels/delivery.js";
-import { channelFrozen } from "../electron/server/channels/freeze.js";
 import { dynWorkflowsRestartGrace } from "../electron/server/dynworkflows/run.js";
 import { newRunId, newTaskId } from "../electron/server/dynworkflows/journal.js";
 import { graphStartsRestartGrace } from "../electron/server/workflows/graph-start.js";
@@ -210,7 +204,7 @@ test("(2) start paths without a route: no turn of a manager chat (delivery, queu
       assert.equal(run.some((l) => l.resume === "s-old-manager"), false, `${way}: the manager chat's session started`);
     };
 
-    // (a) Machine delivery (channel, wake-up call, schedule, copy …): nothing written, nothing queued, no turn.
+    // (a) Machine delivery (agent message, wake-up call, schedule, copy …): nothing written, nothing queued, no turn.
     const delivery = deliverUserPrompt(m, { prompt: "Wake-up a", display: "Wake-up a", cause: "event" });
     assert.deepEqual(delivery, { ok: false, queued: false, injected: false, onlyReadable: true, managerLocked: true, error: LOCK.error });
     assert.equal(pendingRunInputs.has(m.id), false, "(a) nothing queued");
@@ -308,79 +302,7 @@ test("(2) start paths without a route: no turn of a manager chat (delivery, queu
   }, { claude });
 });
 
-// Sabotages (3): `if (channelFrozen(channel.id)) throw …` in the channel send path ⇒ red at "message" (the route has a line of
-// its own before it — both removed ⇒ 201); the line in channels/delivery.js deliverChannel ⇒ red (true); in setChannelStatus ⇒
-// red (no throw); in channelHumanInvolved ⇒ red (counter 0); in channels/lifecycle.js the channel creation ⇒ red at "new channel
-// with manager chat" (201). The line in the participant-deleted path removed ALONE stays green: then setChannelStatus throws on
-// closing and the catch there swallows it — it is the duplication that saves the log entry.
-test("(3) frozen channels: a channel with a manager participant accepts nothing, delivers nothing, changes no status, counts no involvement and stays when its coding participant is deleted; a new one with a manager chat is 409 — a coding channel takes every path", async () => {
-  await withAgentsServer(async (ctx) => {
-    const { base, ws, root } = ctx;
-    const m = managerChat(ws);
-    const c1 = await codingChat(ctx, "Rebuild till");
-    const c2 = await codingChat(ctx, "Warehouse A");
-    const c3 = await codingChat(ctx, "Warehouse B");
-    // The legacy: an open channel manager ↔ coding with a message the coding chat does not have yet (cursor 0).
-    const old = store.createChannel({ id: crypto.randomUUID(), workspaceId: ws.id, name: "Till-rebuild", creatorChatId: m.id });
-    store.addChannelParticipants(old.id, { chatId: m.id });
-    store.addChannelParticipants(old.id, { chatId: c1.id });
-    store.addChannelMessage({ channelId: old.id, senderChatId: m.id, text: "Please rebuild the till." });
-    store.updateChannel(old.id, { agentsSinceHuman: 3 });
-    const snapshot = () => { const k = store.getChannel(old.id); return [k.status, k.lastSeq, k.agentsSinceHuman, k.pauseReason]; };
-    const prior = snapshot();
-    assert.equal(channelFrozen(old.id), true);
-    // The counter-test: a channel between two coding chats, via the route.
-    const free = await json(`${base}/api/workspaces/${ws.id}/channels`, { method: "POST", body: JSON.stringify({ name: "Warehouse", participants: [c2.id, c3.id] }) });
-    assert.equal(channelFrozen(free.id), false);
-
-    // Creating with a manager chat: 409, no channel.
-    const count = () => store.listChannels(ws.id).length;
-    const n = count();
-    const fresh = await raw(`${base}/api/workspaces/${ws.id}/channels`, { method: "POST", body: JSON.stringify({ name: "Fresh", participants: [m.id, c2.id] }) });
-    assert.deepEqual([fresh.status, fresh.body], [409, LOCK], "new channel with manager chat");
-    assert.equal(count(), n, "no channel created");
-
-    // Every writing route on the frozen channel 409; reading stays.
-    for (const [method, sub, body] of [
-      ["POST", "/messages", { chatId: c1.id, text: "Done?" }], ["PATCH", "", { name: "Renamed" }], ["POST", "/pause", {}],
-      ["POST", "/resume", {}], ["POST", "/close", {}], ["POST", "/open", {}], ["POST", "/read", { seq: 1 }],
-    ]) {
-      const r = await raw(`${base}/api/channels/${old.id}${sub}`, { method, body: JSON.stringify(body) });
-      assert.deepEqual([r.status, r.body], [409, LOCK], `${method} ${sub || "/"}`);
-    }
-    assert.equal((await raw(`${base}/api/channels/${old.id}`)).status, 200, "GET stays");
-    assert.deepEqual(snapshot(), prior, "nothing changed on the channel");
-    assert.equal(store.getChannel(old.id).name, "Till-rebuild");
-
-    // Delivery, follow-up start, status change, system note, human involvement — at the functions.
-    assert.equal(deliverChannel(old.id, c1.id), false, "deliverChannel");
-    channelRestartGrace();
-    assert.equal(running.has(c1.id), false, "the follow-up start starts no turn from the frozen channel");
-    assert.throws(() => setChannelStatus(store.getChannel(old.id), "paused"), (e) => e.managerLocked === true && e.status === 409);
-    assert.throws(() => channelSystemNote(store.getChannel(old.id), "pause", "x"), (e) => e.managerLocked === true);
-    channelHumanInvolved(c1.id);
-    assert.deepEqual(snapshot(), prior, "no system note, no counter reset");
-    assert.equal(store.getChannelParticipants(old.id, c1.id).cursor, 0, "the coding chat's cursor stands");
-    // Counter-test: in the coding channel the involvement resets the counter, and a message delivers (a turn runs).
-    store.updateChannel(free.id, { agentsSinceHuman: 3 });
-    channelHumanInvolved(c2.id);
-    assert.equal(store.getChannel(free.id).agentsSinceHuman, 0, "counter-test: involvement counts in the coding channel");
-    assert.equal((await raw(`${base}/api/channels/${free.id}/messages`, { method: "POST", body: JSON.stringify({ chatId: c2.id, text: "Count warehouse." }) })).status, 201);
-    await ctx.waitForQuiet();
-    assert.equal(runs(root).some((l) => l.text.includes("Count warehouse.")), true, "counter-test: delivered, a turn ran");
-    assert.equal(runs(root).length, 1, "and only this one");
-
-    // Delete the coding participant: the frozen channel stays as it is; the coding channel closes.
-    const messagesPrior = store.listChannelMessages(old.id).length;
-    assert.equal((await raw(`${base}/api/chats/${c1.id}`, { method: "DELETE" })).status, 200);
-    assert.equal(store.getChannel(old.id).status, "open", "the frozen channel stays open");
-    assert.equal(store.listChannelMessages(old.id).length, messagesPrior, "no system note");
-    assert.equal((await raw(`${base}/api/chats/${c3.id}`, { method: "DELETE" })).status, 200);
-    assert.equal(store.getChannel(free.id).status, "closed", "counter-test: the coding channel closes");
-  }, { claude });
-});
-
-test("(4) lists: a manager chat (a special chat too) is in no list — chat list, overview and search of the agents; the view \"chat\" is 403", async () => {
+test("(3) lists: a manager chat (a special chat too) is in no list — chat list, overview and search of the agents; the view \"chat\" is 403", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, ws } = ctx;
     const m = managerChat(ws, { title: "Till manager" });
@@ -414,7 +336,7 @@ test("(4) lists: a manager chat (a special chat too) is in no list — chat list
   }, { claude });
 });
 
-test("(5) follow-up start of the subagents: the subagent of a manager chat stays (not adopted, not orphaned, no hint, not in the idle gate) — that of a coding chat is adopted or orphaned", async () => {
+test("(4) follow-up start of the subagents: the subagent of a manager chat stays (not adopted, not orphaned, no hint, not in the idle gate) — that of a coding chat is adopted or orphaned", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, ws, root } = ctx;
     const control = ctx.chat;
@@ -450,7 +372,7 @@ test("(5) follow-up start of the subagents: the subagent of a manager chat stays
   }, { claude });
 });
 
-test("(6) restart: the active_runs and run wait row of a parked manager chat stay untouched, its workflow run is not driven — the coding controls take both paths", async () => {
+test("(5) restart: the active_runs and run wait row of a parked manager chat stay untouched, its workflow run is not driven — the coding controls take both paths", async () => {
   await withAgentsServer(async (ctx) => {
     const { ws } = ctx;
     const control = ctx.chat;

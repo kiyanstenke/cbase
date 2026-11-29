@@ -1,5 +1,5 @@
 // Fixture routes: /fixture/state, seed switches, /api/workspaces, second workspace, code tab (files), one-shot switches, ask, artifacts getter, /fixture/reset-run, download getter.
-import { S, json, body, framePng, dynWorkflowsDefault, dynLibrarySeed, channelSeed, channelId, APPROVAL_REQUEST_ID, APPROVAL_INPUT, workspace, workspace2, workspaceId2, workspaceId, projectId, fileTree, fileByPath, fixturePng, chatId, chatEvent, clearRun, defaultPagesSkills, extraChats, NOTIFY_KINDS, resetSettings, archiveEmpty, globalEvent, globalStreams, chatStreams, servicesProject2, NEXT } from "./state.mjs";
+import { S, json, body, framePng, dynWorkflowsDefault, dynLibrarySeed, APPROVAL_REQUEST_ID, APPROVAL_INPUT, workspace, workspace2, workspaceId2, workspaceId, projectId, fileTree, fileByPath, fixturePng, chatId, chatEvent, clearRun, defaultPagesSkills, extraChats, NOTIFY_KINDS, resetSettings, archiveEmpty, globalEvent, globalStreams, chatStreams, servicesProject2, NEXT, messageSeed } from "./state.mjs";
 import { dynTreeSeed, mainHistory } from "./seeds.mjs";
 import { resetAccountDelete, resetChatAutoArchive, resetServerApi } from "./routes-settings.mjs";
 import { resetAttachmentUploads, resetAgendaTree } from "./routes-chat.mjs";
@@ -12,18 +12,13 @@ export async function routesFixture(ctx) {
     if (path === "/fixture/state" && method === "GET") {
       return json(res, 200, { chatCreateCount: S.chatCreateCount, lastChatPatch: S.lastChatPatch, lastChatCreate: S.lastChatCreate });
     }
-    if (path === "/fixture/channel" && method === "POST") {
+    if (path === "/fixture/message-out" && method === "POST") {
+      // Agent messages between the main chat and "Zahlungs-Bug im Checkout" (state.mjs `messageRows`). `text` sets the SENDER's
+      // card: where the card's content itself is under test — it renders Markdown in a font it chose explicitly, a different
+      // render path than an ordinary reply. That card is the LAST row, at the very bottom of the reversed history, so in view.
       const request = await body(req);
-      S.channelSeed = request.off !== true;
-      S.channel = S.channelSeed ? channelSeed() : null;
-      // Custom text for the NEWEST message (`text`). Needed where the card's content itself is
-      // under test — the channel card renders Markdown in a font it chose explicitly, which is a
-      // different render path than an ordinary reply. The LAST message is set because it sits
-      // at the very bottom of the reversed history and is therefore in view without scrolling.
-      if (S.channel && typeof request.text === "string" && request.text) {
-        S.channel.messages[S.channel.messages.length - 1].text = request.text;
-      }
-      return json(res, 200, { channelId: S.channelSeed ? channelId : null });
+      S.messageSeed = request.off === true ? null : messageSeed(request.text);
+      return json(res, 200, { seeded: S.messageSeed !== null });
     }
     if (path === "/fixture/approval" && method === "POST") {
       const request = await body(req);

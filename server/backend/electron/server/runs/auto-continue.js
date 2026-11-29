@@ -142,7 +142,7 @@ function startFollowUpRun(chatId, next) {
 // (workflows/gates.js, workflows/driver.js) and the early return of the compaction (post-run.js compactChatContext).
 // A chat is occupied by a turn, a compaction, an open workflow decision (state.js workflowDecides) and a run wait row
 // ("parked is like running" — its continuation drains the queue). If the workflow waits for the human (question, cap,
-// review), a USER message in front is its answer (switch "followUpRun"); a channel, event or agent row in front
+// review), a USER message in front is its answer (switch "followUpRun"); a message, event or agent row in front
 // stays — it answers no question of the human, and as a turn it would bypass the waiting run. It goes with the run's
 // next turn (at the `result`) or after the answer.
 function drainQueue(chatId) {
@@ -548,7 +548,7 @@ async function fireAutoContinueInner(chatId, { manual = false, anyway = false, e
     if (!stillPresent || stillPresent.updatedAt !== row.updatedAt || stillPresent.createdAt !== row.createdAt) {
       return { ok: false, reason: "gone" };
     }
-    // And the chat may be running by now (the queue started after the discard, a channel delivered): the same rule
+    // And the chat may be running by now (the queue started after the discard, a message arrived): the same rule
     // as above, by kind.
     const meanwhile = runningAlready();
     if (meanwhile) return meanwhile;
@@ -755,7 +755,7 @@ function sweepAutoContinues() {
 // the restart itself started it — otherwise the entry would stand there forever, visible as "1 queued" in a chat
 // that does nothing. So it is started exactly where nobody takes over anymore, and the conditions are the same as at
 // the handover places in operation:
-//   · `running`: resumeInterruptedWork restarted the run (active_runs) or a channel delivered — the run end takes
+//   · `running`: resumeInterruptedWork restarted the run (active_runs) or a message started one — the run end takes
 //     over, as in operation.
 //   · run wait row: "parked is like running" — the continuation drains the queue once it is through; an entry
 //     started now would only run into the same limit.

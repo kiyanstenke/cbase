@@ -176,12 +176,10 @@ export function deleteProject(workspaceId, projectId) {
   return deleted;
 }
 
-// Returns `{ chatIds, channelIds }`: what hangs on them outside the rows is cleared by the caller
-// (workspaces/routes.js — the chats through the ONE close path chats/erase.js, the files of the channels under
-// channel-files/<id>).
+// Returns `{ chatIds }`: what hangs on them outside the rows is cleared by the caller (workspaces/routes.js — the chats
+// through the ONE close path chats/erase.js).
 export function deleteWorkspace(id) {
   const chatIds = db.prepare("SELECT id FROM chats WHERE workspace_id = ?").all(id).map((r) => r.id);
-  const channelIds = db.prepare("SELECT id FROM channels WHERE workspace_id = ?").all(id).map((r) => r.id);
   const skillIds = db.prepare("SELECT id FROM skills WHERE workspace_id = ?").all(id).map((r) => r.id);
   const binIds = db.prepare("SELECT id FROM skill_history WHERE workspace_id = ? AND trash = 1").all(id).map((r) => r.id);
   const inProjects = "IN (SELECT id FROM projects WHERE workspace_id = ?)";
@@ -245,12 +243,6 @@ export function deleteWorkspace(id) {
     // History and deletion requests of the skills — as in deleteProject; the trash folders after the transaction.
     db.prepare("DELETE FROM skill_history WHERE workspace_id = ?").run(id);
     db.prepare("DELETE FROM skill_deletion_requests WHERE workspace_id = ?").run(id);
-    // The channels with participants and log: every participant is a chat of THIS workspace (channels/lifecycle.js
-    // allows no other) — a channel surviving the workspace would only have dead ones. The caller clears the files
-    // (channelIds).
-    db.prepare("DELETE FROM channel_messages WHERE channel_id IN (SELECT id FROM channels WHERE workspace_id = ?)").run(id);
-    db.prepare("DELETE FROM channel_participants WHERE channel_id IN (SELECT id FROM channels WHERE workspace_id = ?)").run(id);
-    db.prepare("DELETE FROM channels WHERE workspace_id = ?").run(id);
     // The outer loop: all agents of the workspace with runs, notes, activation and takeover — also the takeover rows
     // of its projects. The route aborts running runs BEFORE (outerloop/abort.js).
     const wsAgents = "agent_id IN (SELECT id FROM outer_loop_agents WHERE workspace_id = ?)";
@@ -278,7 +270,7 @@ export function deleteWorkspace(id) {
   for (const vid of binIds) removeSkillTrash(vid);
   // As in deleteProject, per project of the workspace.
   for (const pid of projectIds) reportTargetRemoved({ kind: "project", projectId: String(pid) });
-  return { chatIds, channelIds };
+  return { chatIds };
 }
 
 // ── Workspace credentials per project: available everywhere, exceptions per project ────

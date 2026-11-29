@@ -6,7 +6,6 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
 import { suggestRule } from "../providers/permission-gate.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
@@ -52,11 +51,6 @@ function loadWebSearchConfig() {
 // as DEFER_ABOVE in providers/engine.js — same question, same answer. Read on EVERY call, not frozen at import: a
 // `const` would silently measure against the production value.
 const toolsearchThreshold = () => Number(process.env.CBASE_TOOLSEARCH_THRESHOLD || 45) || 45;
-// Is `target` inside one of the roots? Literal, without resolving links — channels/messages.js needs it that way for the copy.
-const insideRoots = (target, roots) => {
-  const abs = path.resolve(target);
-  return roots.some((r) => abs === r || abs.startsWith(r + path.sep));
-};
 
 // In-process permission request: reports an approval to the frontend (permission_request SSE) and stays open until
 // the user decides. Used by (a) the /permission-request route (cbase MCP server for native CLIs) and (b) the loop
@@ -115,4 +109,4 @@ function requestPermission(chatId, { toolName, input, toolUseId, agent = null, a
   });
 }
 
-export { WEB_SEARCH_PROVIDERS, clearChatPermissions, insideRoots, loadPermissionRules, loadWebSearchConfig, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission, savePermissionRules, toolsearchThreshold };
+export { WEB_SEARCH_PROVIDERS, clearChatPermissions, loadPermissionRules, loadWebSearchConfig, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission, savePermissionRules, toolsearchThreshold };

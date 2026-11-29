@@ -14,8 +14,8 @@
 // (replaced by the opt-out wrapper exports), the free provider configs and the cost/subscription reports (replaced by
 // wrapper exports of store/provider.js and account/usage-report.js), the seven store topics of the removed managing area, the C4
 // planner topic file, `listAgentChats`, and the teardown of Managing with the schedule migration (store/teardown-transaction.js,
-// store/boards-teardown.js, store/scheduled-migration.js). The remaining exports with a managing name have a caller (channel and
-// suggestion readers).
+// store/boards-teardown.js, store/scheduled-migration.js), and the channels (store/channels.js; store/channels-removed.js drops
+// their tables). The remaining exports with a managing name have a caller (suggestion readers).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -29,40 +29,38 @@ const STORE_DIR = path.join(HERE, "../electron/server/store");
 
 // The exports of the monolith — alphabetical, as `Object.keys(...).sort()` returns them.
 const OLD_NAMES = [
-  "CHANNEL_STATUS", "LINK_KINDS", "abandonWorkflowRuns", "acquireLock", "addChannelMessage", "addChannelParticipants", "addMessage",
+  "LINK_KINDS", "abandonWorkflowRuns", "acquireLock", "addMessage",
   "addProject", "addProjectService", "addRunStep", "addUsageEvent", "adoptableWorkspaceContextCategories",
   "adoptedWorkspaceContext", "bumpActiveRunAttempts", "bumpPendingResumeAttempts", "categories", "chatFolderCounts", "chatStats",
   "claimedPorts", "clearActiveRun", "clearContextEmbeddings", "clearGlobalProviderChatSessions", "clearPendingResume",
   "clearRunInputs", "clearSessionsForProvider", "contextEmbeddingBacklog", "contextEmbeddingStats", "countProjectVars",
-  "countVars", "createAgent", "createChat", "createChatFolder", "createGitlabAccount", "createChannel", "createMcpServer",
+  "countVars", "createAgent", "createChat", "createChatFolder", "createGitlabAccount", "createMcpServer",
   "createProjectContext", "createProjectVar", "createSkill", "createVar", "createWorkflow", "createWorkspace", "deleteAgent",
   "deleteChat", "deleteChatFolder", "deleteContext", "deleteGitCred", "deleteGitlabAccount", "deleteMcpServer",
   "deleteMessagesFrom", "deleteProject", "deleteProjectContext", "deleteProjectService", "deleteProjectVar", "deleteSkill",
   "deleteVar", "deleteWorkflow", "deleteWorkflowRun", "deleteWorkspace", "effectiveAgents", "effectiveMcpServers",
   "effectiveProjectVars", "effectiveSkills", "effectiveWorkflows", "effectiveWorkspaceVars", "ensureTriggerState", "finishRunStep",
   "ftsSearchContextItems", "ftsSearchProjectContext", "getAgent", "getAllSettings", "getChat", "getChatFolder",
-  "getContextEmbeddings", "getContextItem", "getGitCred", "getGitlabAccount", "getGitlabAccountWithToken", "getChannel",
-  "getChannelMessage", "getChannelMessageBySeq", "getChannelParticipants", "getLock", "getMcpServer", "getPendingResume", "getProject",
+  "getContextEmbeddings", "getContextItem", "getGitCred", "getGitlabAccount", "getGitlabAccountWithToken",   "getLock", "getMcpServer", "getPendingResume", "getProject",
   "getProjectContext", "getProjectService", "getProjectVarByKey", "getSetting", "getSkill", "getSkillByName",
   "getStartInstructions", "getSuggestion", "getTriggerState", "getVarByKey", "getWorkflow", "getWorkflowByName", "getWorkflowRun",
-  "getWorkflowRunById", "getWorkspace", "initStore", "insertContext", "insertSuggestion", "isUniqueViolation", "channelUnread",
-  "channelUnreadOf", "lastRunStepId", "listActiveRuns", "listActiveWorkflows", "listAdoptedContextCategories",
+  "getWorkflowRunById", "getWorkspace", "initStore", "insertContext", "insertSuggestion", "isUniqueViolation",   "lastRunStepId", "listActiveRuns", "listActiveWorkflows", "listAdoptedContextCategories",
   "listAllProjectServices", "listAllProjects", "listChatFolders", "listChats", "listChatsInFolder", "listContext",
   "listEnabledAgentIds", "listEnabledWorkflowNames", "listExcludedMcpServerIds", "listExcludedWorkspaceVarIds", "listGitCreds",
-  "listGitlabAccounts", "listChannels", "listChannelsOfChat", "listChannelMessages", "listChannelParticipants", "listLocks",
-  "listMcpServers", "listMessages", "listMessagesSince", "listMonitoredServices", "listOpenChannels", "listOpenAsks",
+  "listGitlabAccounts", "listLocks",
+  "listMcpServers", "listMessages", "listMessagesSince", "listMonitoredServices", "listOpenAsks",
   "listOpenWorkflowRuns", "listPendingResumes", "listProjectAgents", "listProjectContext", "listProjectMcpServers",
   "listProjectServices", "listProjectSkills", "listProjectVars", "listProjectWorkflows", "listRunInputs", "listRunSteps",
   "listScannedPorts", "listSuggestions", "listTriggerStates", "listVars", "listWorkflowRuns", "listWorkspaceAgents",
   "listWorkspaceSkills", "listWorkspaceWorkflows", "listWorkspaces", "lockHolder", "lockOfRun", "messageStats", "normalizeLinks",
   "nowMs", "pendingSuggestionCounts", "projectContextCategories", "projectContextSlugs", "projectPortConflicts", "pruneRunHistory",
-  "pruneTriggerStates", "reapStaleLocks", "releaseLock", "removeChannelParticipants", "renameProject", "renameWorkflowAdoptions",
+  "pruneTriggerStates", "reapStaleLocks", "releaseLock", "renameProject", "renameWorkflowAdoptions",
   "renameWorkspace", "replaceProjectServices", "replaceRunInputs", "reschedulePendingResume", "resolveProjectVar",
   "resolveWorkspaceVar", "serviceCommandHistory", "setActiveRun", "setAgentEnabled", "setContextCategoryAdopted",
-  "setContextEmbedding", "setGitCred", "setChannelCursor", "setChannelRead", "setMcpServerAvailable", "setPendingResume",
+  "setContextEmbedding", "setGitCred", "setMcpServerAvailable", "setPendingResume",
   "setSetting", "setStartInstructions", "setSuggestionStatus", "setWorkflowEnabled", "setWorkspaceVarAvailable",
   "skillResourceDir", "slugifyTitle", "startWorkflowRun", "uniqueSlug", "updateAgent", "updateChat", "updateChatFolder",
-  "updateContext", "updateGitlabAccount", "updateChannel", "updateChannelMessageText", "updateMcpServer", "updateProjectContext",
+  "updateContext", "updateGitlabAccount", "updateMcpServer", "updateProjectContext",
   "updateProjectService", "updateProjectVar", "updateSkill", "updateTriggerState", "updateVar", "updateWorkflow",
   "updateWorkflowRun", "updateWorkflowRunById", "usageByRun",
 ];
@@ -74,8 +72,9 @@ test("listManagerChats, getPipelineChat, getSpecialChat, chatsWithRolesLevel, se
   for (const n of ["listManagerChats", "getPipelineChat", "getSpecialChat", "chatsWithRolesLevel", "setLevelInstead", "listAgentChats"]) assert.equal(n in st, false, n);
 });
 
-test("the facade carries all 212 old names", async () => {
-  assert.equal(OLD_NAMES.length, 212, "the frozen list itself");
+test("the facade carries every old name", async (t) => {
+  assert.equal(OLD_NAMES.length, 192, "the frozen list itself");
+  t.diagnostic(`old names: ${OLD_NAMES.length}`);
   const st = await import(STORE);
   const have = new Set(Object.keys(st));
   const missing = OLD_NAMES.filter((n) => !have.has(n));

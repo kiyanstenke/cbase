@@ -1,16 +1,16 @@
-// Agent communication: the read route GET /api/chats/:id/communication (communication/read.js) - overview, chat list, chat,
-// channel - on the real server. What is readable is decided by ONE predicate (communication/visibility.js).
+// Agent communication: the read route GET /api/chats/:id/communication (communication/read.js) - overview, chat list, chat -
+// on the real server. What is readable is decided by ONE predicate (communication/visibility.js).
 //
 // Counter-tests (which sabotage turns which test red):
 //   visibility.js: isChildChat branch removed                          => (2) red (child chat in the list)
-//   visibility.js: readableReason with commonChannel again            => (2) and (6) red (a channel made the manager readable)
+//   visibility.js: `target.kind === "normal" &&` dropped             => (2) red (the manager chat readable)
 //   read.js: SUMMARY_CAP 200                                          => (3) red
 //   read.js: the project boundary (inside-fence check) back           => (5) red
 //   read.js: `note` removed from the view chat                        => (1) red
 //   search.js without the note hits in `matching` (withNotes)         => (notes) red (the search did not find the note)
 //   the route missing (404)                                           => all red
-// A manager chat (legacy only) is readable in NO situation - not even as partner of an approved channel. (2) and (6) check that;
-// its channel stays in the overview and in the view channel.
+// A manager chat (legacy only) is readable in NO view and its send route is locked (409). Channels are gone: the overview carries
+// no `channelPartner`, the view "channel" is 400.
 
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -23,7 +23,7 @@ import { json, makeChat, makeWorkspace, ok, withServer } from "./server-harness.
 
 const read = (base, chatId, q = {}) => json(`${base}/api/chats/${chatId}/communication?${new URLSearchParams(q)}`);
 
-test("read: coding chats yes, child chats never, manager chats never (not even as channel partner), foreign workspace 403 - every view carries note", async () => {
+test("read: coding chats yes, child chats never, manager chats never, foreign workspace 403 - every view carries note", async () => {
   await withServer(async ({ base, wsPath, root, oneshots }) => {
     const ws = await makeWorkspace(base, "Read", wsPath);
     const a = await makeChat(base, ws.id);
@@ -53,18 +53,17 @@ test("read: coding chats yes, child chats never, manager chats never (not even a
     assert.ok(!all.body.chats.some((c) => c.id === kind.id), "no child chat in the list");
     assert.ok(!all.body.chats.some((c) => c.id === a.id), "not the reader itself");
     assert.equal((await read(base, a.id, { view: "chat", chatId: kind.id })).status, 403);
-    // Manager chat: without a channel neither listed nor readable ...
+    // Manager chat: neither listed nor readable (with tools neither), and it writes nothing (read-only, runs/manager-lock.js).
+    store.addMessage(mgr.id, "assistant", "SECRET from facts and Teams");
     assert.ok(!all.body.chats.some((c) => c.id === mgr.id));
-    assert.equal((await read(base, a.id, { view: "chat", chatId: mgr.id })).status, 403);
-    // ... and as partner of an existing channel neither; the channel itself is in the overview, and the view channel reads it. A
-    // channel with a manager chat can no longer be created (409, channels/lifecycle.js) - the legacy sits in the store.
-    const k = store.createChannel({ id: crypto.randomUUID(), workspaceId: ws.id, name: "K", status: "open", cap: 0, creatorChatId: mgr.id, createdAt: Date.now() });
-    for (const chatId of [mgr.id, a.id]) store.addChannelParticipants(k.id, { chatId });
-    assert.equal((await read(base, a.id, { view: "chat", chatId: mgr.id })).status, 403, "not readable even with a channel");
-    assert.ok(!(await read(base, a.id, { view: "chats" })).body.chats.some((c) => c.id === mgr.id), "not listed even with a channel");
+    const rm = await read(base, a.id, { view: "chat", chatId: mgr.id, includeTools: true });
+    assert.equal(rm.status, 403, JSON.stringify(rm.body));
+    assert.ok(!JSON.stringify(rm.body).includes("SECRET"));
+    assert.equal((await json(`${base}/api/chats/${mgr.id}/agent/send`, { method: "POST", body: JSON.stringify({ to: `chat:${a.id}`, message: "Hello", from: "agent" }) })).status, 409);
     const ue = await read(base, a.id);
     assert.equal(ue.body.view, "summary");
-    assert.deepEqual(ue.body.channelPartner.map((x) => x.channelId), [k.id]);
+    assert.ok(!ue.body.chats.some((c) => c.id === mgr.id), "not in the overview");
+    assert.equal("channelPartner" in ue.body, false, "no channel partners any more");
     assert.deepEqual(Object.keys(ue.body.workflowAgents), ["entries", "hint"], "named empty contribution");
     assert.deepEqual(ue.body.graphRuns.entries, []);
     // The contribution `notes` names the source and the foreign-text hint; without a note each chat shows its first user message.
@@ -72,10 +71,7 @@ test("read: coding chats yes, child chats never, manager chats never (not even a
     assert.match(ue.body.notes.hint, /Fremdtext/);
     assert.equal(ue.body.chats.find((c) => c.id === b.id)?.firstMessage, "FIRST-MESSAGE of B");
     assert.equal(typeof ue.body.agents.types, "number");
-    const kl = await read(base, a.id, { view: "channel", channelId: k.id });
-    assert.equal(kl.status, 200, JSON.stringify(kl.body));
-    assert.equal(kl.body.note, NOTE);
-    assert.equal((await read(base, b.id, { view: "channel", channelId: k.id })).status, 404, "only a participant reads the channel");
+    assert.equal((await read(base, a.id, { view: "channel", channelId: "k1" })).status, 400, "the view channel is gone");
 
     // Summary on retrieval (retrieval.js): ONE sealed oneshot (the fake CLI answers "Title"), not stored.
     const prior = oneshots().length;
@@ -128,35 +124,6 @@ test("read: from a project network (fence context) overview and list show the ch
     assert.equal((await readView(store.getChat(reader.id), url({ view: "chat", chatId: inside.id }), fence)).status, 200);
     // Without a fence (B itself) the same reader sees both.
     assert.deepEqual((await readView(store.getChat(reader.id), url({ view: "chats" }), null)).body.chats.map((c) => c.id).sort(), [inside.id, outside.id].sort());
-  });
-});
-
-test("read (6): a manager conversation is readable in no state of its channel - waiting, rejected, approved and closed alike, in no view", async () => {
-  await withServer(async ({ base, wsPath, waitForQuiet }) => {
-    const ws = await makeWorkspace(base, "Partner", wsPath);
-    const a = await makeChat(base, ws.id);
-    const t = Date.now();
-    const mgr = store.createChat({ id: crypto.randomUUID(), workspaceId: ws.id, kind: "manager", agentId: "ag-1", title: "Manager", createdAt: t, updatedAt: t });
-    store.addMessage(mgr.id, "assistant", "SECRET from facts and Teams");
-    // The legacy a manager agent created with chat:<A>: a channel in state "waiting" with both participants (a manager chat no
-    // longer writes - the send route is 409 - but its legacy is still read).
-    assert.equal((await json(`${base}/api/chats/${mgr.id}/agent/send`, { method: "POST", body: JSON.stringify({ to: `chat:${a.id}`, message: "Hello", from: "agent" }) })).status, 409);
-    const channel = store.createChannel({ id: crypto.randomUUID(), workspaceId: ws.id, name: "Manager", status: "waiting", cap: 0, creatorChatId: mgr.id, createdAt: Date.now() });
-    for (const chatId of [mgr.id, a.id]) store.addChannelParticipants(channel.id, { chatId });
-    const r = { body: { channelId: channel.id } };
-    const notReadable = async (when) => {
-      const rc = await read(base, a.id, { view: "chat", chatId: mgr.id, includeTools: true });
-      assert.equal(rc.status, 403, `${when}: ${JSON.stringify(rc.body)}`);
-      assert.ok(!(await read(base, a.id, { view: "chats" })).body.chats.some((c) => c.id === mgr.id), `${when}: not in chats`);
-      assert.ok(!(await read(base, a.id)).body.chats.some((c) => c.id === mgr.id), `${when}: not in the overview`);
-    };
-    await notReadable("waiting");
-    // Approval (open) does not make the conversation readable, and neither does closing.
-    for (const status of ["rejected", "open", "closed"]) {
-      store.updateChannel(r.body.channelId, { status });
-      await notReadable(status);
-    }
-    await waitForQuiet();
   });
 });
 

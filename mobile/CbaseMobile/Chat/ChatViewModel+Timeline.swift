@@ -95,11 +95,11 @@ extension ChatViewModel {
                 // Capture card: screenshot/video of an agent, shown at the turn end.
                 guard let object = parseJSON(entry.text) else { continue }
                 result.append(TimelineItem(id: rowKey, role: .capture, capture: CaptureState(json: object)))
-            case "channel":
-                // Channel card: a message from a channel between two chats —
-                // "sent" at the sender, "from …" at the receiver, system notices with a marker.
-                guard let object = parseJSON(entry.text) else { continue }
-                result.append(TimelineItem(id: rowKey, role: .channel, channel: ChannelCard(json: object)))
+            case "message_out":
+                // The sender's card: this chat's agent wrote to another chat. No user row, closes no question; an
+                // unreadable row shows nothing.
+                guard let outgoing = OutgoingAgentMessage.read(entry.text) else { continue }
+                result.append(TimelineItem(id: rowKey, role: .messageOut, outgoing: outgoing))
             case "approval":
                 // Approval card: open until a decision row follows. A
                 // user message does NOT close it — typing is queued, the card stays.
@@ -170,7 +170,7 @@ extension ChatViewModel {
                 guard let object = parseJSON(entry.text),
                       let id = object["id"]?.stringValue else { continue }
                 // Backwards across ALL assistant bubbles, like `setToolResult` in the live stream: if
-                // a card (question, approval, capture, channel) stands between call and result,
+                // a card (question, approval, capture, agent message) stands between call and result,
                 // `ensureAssistant` would otherwise create an EMPTY bubble, the result would land there,
                 // and the call before it would keep spinning as "running" after every reload.
                 for index in result.indices.reversed() where result[index].role == .assistant {

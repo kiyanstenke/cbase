@@ -260,11 +260,6 @@
    "reason": "letter classes of a first-sentence recognizer: the umlaut is the data"
   },
   {
-   "file": "^server/backend/electron/server/channels/migration-communication-table\\.js$",
-   "pattern": "Antworte über cbase_channel_send",
-   "reason": "the OLD German sentence the migration looks for in stored prompts: German by design"
-  },
-  {
    "file": "^server/backend/electron/server/(communication/search|git|retrieval|store/db)\\.js$",
    "pattern": "\"für\"|Ärger\\.md|Warum braucht der Sauerteig|Läufe\"",
    "reason": "German example words of case/diacritics folding and of a retrieval trap: the text is the example"

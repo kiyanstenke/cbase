@@ -15,7 +15,7 @@
 //
 // THE CHECK IN THE SCOPE (`checkScope`, pure over a `view` — the read paths of the data layer)
 //   PARAMETER  per name of a path parameter (and per query parameter of the row) a check against project P and workspace W
-//              of the instance. Unknown chats, services, channels … are 403, not 404: the fence does not reveal what exists.
+//              of the instance. Unknown chats, services … are 403, not 404: the fence does not reveal what exists.
 //   BODY       per name a check of the request body; the fence reads it BEFORE the route and passes it on unchanged (a
 //              substitute `req` in ctx.req, `substituteRequest`).
 //   enforce    sets the query parameters of the row to the value of the instance; a different value ⇒ 403.
@@ -23,7 +23,7 @@
 //              returns `{ ok: false, status: 409, reason }` (otherwise without `status`, the fence sends 403).
 //   INSTANCE:  from a project network the token decides the instance, never a given chat. `chatInstance` (PARAMETER) also asks
 //              whether a chat lies in THE instance of the token; `ctx.fence` carries identifier and instance to the routes that
-//              write into or read from an instance (devtools/routes.js, channels/routes.js): they take them instead of the chat.
+//              write into or read from an instance (devtools/routes.js): they take them instead of the chat.
 //              `:chat` IS this check: every row with `:chat` (turn, subagent, monitor, wakeup, workflow, capture, question,
 //              approval …) demands a chat of the project AND of the instance of the token. A project-only check let a copy token
 //              start a monitor in the main container via the main's chat (and vice versa). At the project level only pure read
@@ -51,7 +51,6 @@ import { LEVEL2_AREA, cidrRange } from "./creation.js";
 import { projectboxOps } from "./ops.js";
 import { identifierForToken } from "./token.js";
 import { FREE_PARAMETER, FENCE_TABLE, parameterOf, rowFor } from "./fence-table.js";
-import { readAddress } from "../communication/address.js";
 
 export const TOKEN_HEADER = "x-cbase-token";
 export const FENCED_HEADER = "x-cbase-fenced";
@@ -135,7 +134,7 @@ export const PARAMETER = Object.freeze({
   // The chat lies in the project AND in the instance of this token: the binding of the chat (runs/instance.js instanceForChat:
   // copy, child pin, main) is the identifier of the token, or a LIVE run of the chat sits in it (the pinned turn or a subagent in
   // the main whose chat has since moved). Not determinable (no view for it, source throws, copy locked) is NO — never a
-  // fallback to the main instance. The `?chat` of the instance-routed routes (fenceContext chatReason), the channel sender, the
+  // fallback to the main instance. The `?chat` of the instance-routed routes (fenceContext chatReason), the
   // agent browser and the copy creation ask it too.
   chatInstance: (s, v) => {
     if (!chatInScope(s, v)) return "not a chat of this project";
@@ -147,7 +146,6 @@ export const PARAMETER = Object.freeze({
     return r && !r.locked && r.identifier && r.identifier === s.K ? null : "a chat of an instance other than this token's";
   },
   service: (s, v) => (s.service(String(v))?.projectId === s.P ? null : "not a service of this project"),
-  channel: (s, v) => ((s.channelParticipants(String(v)) || []).some((t) => chatInScope(s, t.chatId)) ? null : "not a channel of a chat of this project"),
   // The browser of THIS instance: the project browser of the main instance is `proj:<id>`, that of a copy `proj:<id>@copy-<name>`
   // (devtools/routes.js /browser/ensure); an agent browser belongs to the chat that lies in this instance (`chatInstance`). And
   // it runs in ITS container: its debug host is the IP of the instance (`s.IP`). A session in B (`proj:<id>` from before the
@@ -188,27 +186,12 @@ export const BODY = Object.freeze({
   // The drop into the workspace context: explicitly onto the workspace level or into the own project — the automatic
   // assignment would choose among ALL projects of the workspace.
   dropInWithoutForeignProject: (s, b) => (b?.route === "workspace" || (b?.projectId && b.projectId === s.P) ? null : "a drop-in from a project container goes to the workspace level (route: \"workspace\") or into the own project"),
-  senderOfTheProject: (s, b, { params }) => {
-    if (!chatInScope(s, b?.chatId)) return "the sender is not a chat of this project";
-    // And one of THIS instance: a copy token does not speak as a chat of the main instance (the files of the message are resolved
-    // by channels/messages.js from the identifier of the token, not from the sender).
-    if (PARAMETER.chatInstance(s, b.chatId)) return "the sender is a chat of an instance other than this token's";
-    return (s.channelParticipants(String(params.channel)) || []).some((t) => t.chatId === String(b.chatId)) ? null : "the sender is not a participant of this channel";
-  },
-  // cbase_agent_send: the sender is the chat in the path (already `:chat`, this instance). A `channel:<id>` like "channel-send"
-  // (senderOfTheProject): the sender is a participant. A `chat:<id>` is ANY chat across project and instance borders — the route
+  // cbase_agent_send: the sender is the chat in the path (already `:chat`, this instance). A `chat:<id>` is ANY chat across project and instance borders — the route
   // checks workspace and readability (communication/target-chat.js), the fence nothing. An own subagent (no prefix) is checked
   // by the route (communication/target-subagent.js); wf:/graph: likewise. `from: "human"` (the "Message" button) never comes from
   // a project network — a human never comes through the fence. A `wf:<runId>:<n>` is a workflow of the chat in the path (already
   // `:chat`, this instance): the route resolves only its runs.
-  agentSendInScope: (s, b, { params }) => {
-    if (b?.from === "human") return HUMAN_NEVER;
-    const a = readAddress(b?.to || b?.agentId || b?.name);
-    if (a.kind === "channel") {
-      return (s.channelParticipants(String(a.channelId)) || []).some((t) => t.chatId === String(params.chat)) ? null : "the sender is not a participant of this channel";
-    }
-    return null;
-  },
+  agentSendInScope: (s, b) => (b?.from === "human" ? HUMAN_NEVER : null),
   // The stop of a subagent: cbase_agent_stop sends `from: "agent"`; `from: "human"` is the UI button and never comes from a project
   // network. ("Stop all" — /agents/stop — has no row at all: 403 from every project network.)
   stopNotFromHuman: (s, b) => (b?.from === "human" ? HUMAN_NEVER : null),
@@ -357,7 +340,6 @@ export const productionView = () => ({
   chat: (id) => store.getChat(id),
   graphStartOfChild: (id) => store.graphStartOfChild(id),
   service: (id) => store.getProjectService(id),
-  channelParticipants: (id) => store.listChannelParticipants(id),
   browser: (id) => getBrowser(id),
   instanceForChat: (chat, location) => instanceForChat(chat, location), // chatInstance
   // Does a run of the chat live in the instance `identifier` (chatInScope)? The turn only while it runs.
@@ -521,7 +503,7 @@ export async function fenceRequest(ctx) {
 /**
  * What a route learns from the fence (`ctx.fence`): the project, its folder and the INSTANCE of the token. From a project
  * network the token decides, never the chat: the target instance of every instance-routed route (file, code, git, LSP,
- * browser, channel files) is `identifier`/`instance`; a `?chat` must additionally lie in it (`chatReason` — `null` or the
+ * browser) is `identifier`/`instance`; a `?chat` must additionally lie in it (`chatReason` — `null` or the
  * reason for the rejection, the same check `chatInstance` as at the fence rows). The routes do not import the fence
  * (direction of the domains): they get it here as a value.
  */

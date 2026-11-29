@@ -4,7 +4,7 @@
 // THE FINDING. Runtime folder `<data>/projects/<pid>` and project folder are mounted rw in the main container (and the runtime folder
 // in the copy container); a process there creates links and FIFOs. B wrote there only via the descriptor — but reading, mounting and
 // choosing targets still went by path name: `readFileSync` followed a link (the bytes of B went to the requester, into the system
-// prompt, into a channel) and stalled the event loop of B on a FIFO; a read manifest decided by itself where B writes and what it
+// prompt) and stalled the event loop of B on a FIFO; a read manifest decided by itself where B writes and what it
 // deletes; dockerd mounted a source through a link from B.
 //
 // WHAT HOLDS HERE — per site the link that should lead B out, and the check that nothing outside (`home`, a folder of B outside every
@@ -21,8 +21,7 @@
 //   (B1) browsers.js tab list at start: `cbase-tabs.json -> <B JSON>` => no start URL from B.
 //   (B2) browsers.js scan of an instance root: `playwright-profiles -> <profiles of B>` and `chat-y/DevToolsActivePort -> <B file>`
 //        => no request to the port a file of B names.
-//   (K)  channels/messages.js: between resolving and depositing the container swaps `plan.md` for `-> <B file>` => nothing deposited;
-//        another file at the place => "changed"; a FIFO => "not a file" without a stall.
+//   (K)  gone with the channels (their file deposit, channels/messages.js); the letter stays free.
 //   (F)  dynworkflows/approval.js readJob: `approvals/<id>.json -> <B JSON>` => no job.
 //   (G)  runs/system-prompt.js project memory of the main: `<project>/CLAUDE.md -> <B file>` => not in the prompt, `AGENTS.md` in the
 //        project is; without an instance as before. (G2) the way outside the anchors, (G3) the read cap (sparse 1.9 GB).
@@ -38,11 +37,11 @@
 // Without a runtime folder (flat place) every site reads as before — one probe each in (L), (C2), (G); plus golden-runs.test.js.
 //
 // FIFO and stall: at the old state a reader on a FIFO (open without O_NONBLOCK) blocked the event loop — a test on it would hang there,
-// not turn red. The red is therefore shown via the link; (L), (C1), (K), (G), (R) check the FIFO only after the link, i.e. only if the
+// not turn red. The red is therefore shown via the link; (L), (C1), (G), (R) check the FIFO only after the link, i.e. only if the
 // site is already repaired.
 //
 // COUNTER-TESTS. (a) The state before the repair: this file against the old tree plus only the new read functions of the sheet and the
-// test seams (`_tabsRead`, `_channelFilesDeposit`, `_repoOf_oneWorktrees`) => (M), (C1), (C2), (C3), (B1), (B2), (K), (F), (G), (H),
+// test seams (`_tabsRead`, `_repoOf_oneWorktrees`) => (M), (C1), (C2), (C3), (B1), (B2), (F), (G), (H),
 // (W), (R) red, (L) green. (b) Per site the repair taken back (the old reader put in again), only the named check run:
 //   projectbox/instance.js     `if (references.length) throw … SOURCE_REFERENCE` switched off                      => (M) red
 //   captures.js               captureFile without descriptor (path as before)                                   => (C1) red
@@ -51,7 +50,6 @@
 //                              prune without `removeInRuntimeFolder`                                            => runtime-write.test.js red
 //   browsers.js               tabsRead with `readFileSync`                                                      => (B1) red
 //                              portFile with `readFileSync`/`statSync`                                          => (B2) red
-//   channels/messages.js      `else if (d.source) channelSourceCopy(…)` deleted                                 => (K) red
 //   dynworkflows/approval.js  readJob with `readFileSync`                                                       => (F) red
 //   runs/system-prompt.js     project memory with `readFileSync`                                                => (G) red
 //   projectbox/cli-home.js    createCliHome: `mkdirSync` instead of createFolderInRuntimeFolder                 => (H) red
@@ -82,7 +80,6 @@ import { readFromRuntimeFolder, openFromRuntimeFolder } from "../electron/server
 import { locationFor } from "../electron/server/runs/runtime-location.js";
 import { initCaptures, markSent, startRecording, stopRecording, takeScreenshot } from "../electron/server/captures.js";
 import { _tabsRead, startAgentScan } from "../electron/server/browsers.js";
-import { _channelFilesDeposit, resolveChannelFiles } from "../electron/server/channels/messages.js";
 import { readJob } from "../electron/server/dynworkflows/approval.js";
 import { projectMemoryPrompt, projectMemoryPromptIn } from "../electron/server/runs/system-prompt.js";
 import { copyLocal, createCliHome } from "../electron/server/projectbox/cli-home.js";
@@ -422,51 +419,6 @@ test("(B2) scan of an instance root: `playwright-profiles -> profiles of B`, `De
     srv.closeAllConnections?.();
     await new Promise((r) => srv.close(r));
   }
-});
-
-// ── (K) channels/messages.js ─────────────────────────────────────────────────────────────────────────────────────
-
-test("(K) channel files: between resolving and depositing `plan.md` becomes a link to B — nothing deposited; changed and FIFO => error", async () => {
-  const fd = await fakeDocker();
-  try {
-    await withAgentsServer(async (ctx) => {
-      const { path: filePath } = await projectInChat(ctx);
-      const home = createHome(ctx.root);
-      write(path.join(filePath, "plan.md"), "# Plan\n");
-      await withMarkers(async () => {
-        const chat = store.getChat(ctx.chat.id);
-        const deposit = path.join(DIRS.channelFiles, "k-read");
-        // Link.
-        let resolved = resolveChannelFiles(chat, ["plan.md"]);
-        reference(path.join(home, "secret.txt"), path.join(filePath, "plan.md"));
-        let r = attempts(() => _channelFilesDeposit({ id: "k-read" }, resolved));
-        const deposited = fs.existsSync(deposit) ? fs.readdirSync(deposit).map((n) => fs.readFileSync(path.join(deposit, n), "utf8")) : [];
-        assert.ok(!deposited.some((t) => t.includes("B-SECRET")), "a file of B landed in the channel");
-        assert.equal(r.ok, false);
-        // Another file at the same place (the container swaps the content): changed, nothing deposited.
-        fs.rmSync(path.join(filePath, "plan.md"));
-        write(path.join(filePath, "plan.md"), "# Plan\n");
-        resolved = resolveChannelFiles(chat, ["plan.md"]);
-        fs.rmSync(path.join(filePath, "plan.md"));
-        write(path.join(filePath, "plan.md"), "# Another plan, longer\n");
-        r = attempts(() => _channelFilesDeposit({ id: "k-read" }, resolved));
-        assert.equal(r.ok, false);
-        assert.match(r.e.message, /geändert/);
-        // FIFO: no stall.
-        resolved = resolveChannelFiles(chat, ["plan.md"]);
-        fifo(path.join(filePath, "plan.md"));
-        r = attempts(() => _channelFilesDeposit({ id: "k-read" }, resolved));
-        assert.equal(r.ok, false);
-        assert.throws(() => resolveChannelFiles(chat, ["plan.md"]), /Keine Datei/);
-        // Counter-test: the same file goes through.
-        fs.rmSync(path.join(filePath, "plan.md"));
-        write(path.join(filePath, "plan.md"), "# Plan\n");
-        const ok = _channelFilesDeposit({ id: "k-read" }, resolveChannelFiles(chat, ["plan.md"]));
-        assert.equal(fs.readFileSync(path.join(deposit, ok[0].file), "utf8"), "# Plan\n");
-      }, fd);
-      assert.deepEqual(fd.calls(), [], "no docker call");
-    });
-  } finally { fd.cleanUp(); }
 });
 
 // ── (F) dynworkflows/approval.js ─────────────────────────────────────────────────────────────────────────────────

@@ -87,11 +87,11 @@ other commands; it refuses without an instance.
   `networkOptions(url, inst)` is the switch of the callers, and for every host that is NOT mapped the **watch**:
   `lookupInProject` sits as `lookup` in net.connect and rejects as soon as an answer is `addressOfB` or lies in ANOTHER
   project's network.
-- Guards: `server/backend/test/network-target.test.js`, `tool-runtime.test.js`, `engine-in-project.test.js`, `channel.test.js`,
+- Guards: `server/backend/test/network-target.test.js`, `tool-runtime.test.js`, `engine-in-project.test.js`,
   `runtime-write.test.js`, `runtime-write-guard.test.js`.
 
 **`fileAccess.js` — file access of a copy:** a copy's overlay view is mounted only IN the copy's container; whatever runs in B
-(the loop engine's file tools, the code editor, channel files, project memory) would see the main instance there. So every
+(the loop engine's file tools, the code editor, project memory) would see the main instance there. So every
 access to a path under a COPY's project folder goes through its container: one Node program per call via `commandRun` (`read`,
 `readSeveral`, `write` with `expect` = sha256 of the expected content, `edit` as compare-and-swap, `stat`/`list`/`create`/
 `name`/`erase`/`stamp`, tree walks `glob`/`grep`/`search`/`names`/`fast` — only the result comes back). NO fallback to B: a

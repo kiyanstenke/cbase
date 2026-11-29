@@ -64,7 +64,7 @@ const normal = (instance) => (instance && instance !== MAIN ? String(instance) :
  * "child" for it and NEVER the chat's own column. Accepting a switch anyway would answer "changed", write the
  * separator and a wake call while the turn kept running in the old instance (description and execution would give
  * different answers). So the check THROWS 409 INSTANCE_PINNED before anything is written — also for main (a child
- * never switches). A new chat (POST /api/chats, channel) is never a child: nobody asks there.
+ * never switches). A new chat (POST /api/chats) is never a child: nobody asks there.
  */
 export function instancePinned(chatId) {
   const z = chatId ? store.graphStartOfChild(String(chatId)) : null;

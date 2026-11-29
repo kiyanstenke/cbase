@@ -3,7 +3,7 @@
 //
 // WHAT IS IN THE INDEX: user and answer texts — `messages` with role 'assistant' and role 'user' WITHOUT what stands
 // under the role user but was not written by a human. Two paths, one rule (`belongsIn`):
-//   - the KIND of the row: a turn whose cause is not in CHAT_SEARCH_CAUSES (event, channel, agent, message, …)
+//   - the KIND of the row: a turn whose cause is not in CHAT_SEARCH_CAUSES (event, agent, message, …)
 //     carries its message id in `messages_fts_exempt` — written by store/chats.js addMessage (parameter `cause`, set
 //     by runs/queue.js) via `exemptChatSearch`. Without it (legacy rows, direct writers) the row counts as human.
 //     The kind is deliberately NOT a column on `messages`: the golden imprint reads every column of the data tables,

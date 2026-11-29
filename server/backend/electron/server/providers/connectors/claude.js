@@ -512,8 +512,8 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
     // stdin stays open (input-format stream-json). The orchestrator controls the end:
     //  • cbaseInject(text)  — another user message into the RUNNING process (monitor wait phase)
     //  • cbaseEndInput()    — close stdin → the CLI exits after its current state
-    // `synthetic`: the line was not typed by the human (an agent's message or report, a wakeup, a monitor event, a
-    // channel or schedule input) and carries `isSynthetic: true`. Since 2.1.332 the CLI counts unmarked lines in the
+    // `synthetic`: the line was not typed by the human (an agent's message or report, a wakeup, a monitor event
+    // or a schedule input) and carries `isSynthetic: true`. Since 2.1.332 the CLI counts unmarked lines in the
     // middle of a turn as the user's own words where it fetches no feature flags; marked ones reach the model as a
     // system message at the same tool boundary, and at the end of a turn as a turn of their own like before (measured
     // at 2.1.332 with t35-tool-limit.mjs and a marked copy: delivery unchanged in all three cases).

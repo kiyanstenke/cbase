@@ -25,15 +25,13 @@
 //        services (with their ids; without it the finding names them). The RETURN value of the starter is read — every entry in
 //        `error` stands as "native service <id>: <reason>" in the finding and in the event, a throwing starter as "native services:
 //        …", paths shortened in both cases; numeric ids from `desired.services` reach the starter.
-//  (11)  Order: restart with a running dynamic workflow in a converted project and a channel with an unread message ⇒ the row is
-//        `start` right after the restart (earmarked), every restart consumer sees it so, and after the chain its procedure lives (the
-//        restore stands BEFORE "project-instances"); the workflow continues after `ready`, without a failed agent; the channel turn
-//        starts only afterwards (no `exec` into the project container before its `start`). In the test process instead of `childProcess: true`:
+//  (11)  Order: restart with a running dynamic workflow in a converted project ⇒ the row is `start` right after the restart
+//        (earmarked), every restart consumer sees it so, and after the chain its procedure lives (the restore stands BEFORE
+//        "project-instances"); the workflow continues after `ready`, without a failed agent (no `exec` into the project container
+//        before its `start`). A chat turn that waits for `ready` is (12). In the test process instead of `childProcess: true`:
 //        the restart is `ctx.restart()` (same registry, same data folder), the restart hook `fireHooks("restartGrace")` as in
 //        dynworkflows-resume.test.js — so `observeHooks` sees the state of the row EXACTLY where every consumer begins.
-//        The main turn must be OVER before the channel message arises (gate end-<tag>, then `runs: 0`): its end with open background
-//        work fires "turnEnd", which delivers unread messages to the free chat — the message would then run BEFORE the restart. After
-//        the restart "unread" is a precondition that turns red instead of waiting without limit.
+//        The main turn is OVER before the restart (gate end-<tag>, then `runs: 0`).
 //  (12)  The window: after the restart in ops mode, BEFORE the restart hook, a message to a chat of the project waits (`queued`,
 //        `locked`, no docker) and runs only after `ready` in the project container.
 //  (13)  If the project container is missing ("No such container"), the row is `error` AND the recreate request goes out; a foreign
@@ -84,8 +82,6 @@
 //   server.js: setErrorAttempt removed                                        ⇒ (19) red ("ended at the old error")
 //   recreate.js: recreateErrorAttempt without the deadline                    ⇒ (19) red ("a new attempt within the deadline")
 //   restore.js: the call of namingDeviation struck                            ⇒ (20) red ("the old container kept running")
-//   the three lines "gate end-w reached, open, wait for runs: 0" moved BEHIND addChannelMessage ⇒ (11) red at the precondition
-//     ("went out BEFORE the restart"), no hang; the same move WITHOUT the precondition would hang the gate ("woken — 0 chat(s)").
 // Not counter-probed: "at most one attempt at a time" in recreateErrorAttempt — the row stands in `start` synchronously and
 // restoreInstance rejects next to a living procedure (17), so the check is doubly secured and a sabotage of it alone stays green;
 // likewise the single warning per stage (18) for an inspect error other than "stands".
@@ -811,7 +807,7 @@ async function withoutAccount(fn) {
   }
 }
 
-test("(11) order: after the restart the row is start BEFORE dyn-workflows and channel-restart-grace fire; the workflow agent waits instead of failing, the channel turn runs only after ready", async () => {
+test("(11) order: after the restart the row is start BEFORE dyn-workflows fires; the workflow agent waits instead of failing and runs only after ready", async () => {
   const priorStagger = process.env.CBASE_DYNWF_STAGGER_MS;
   process.env.CBASE_DYNWF_STAGGER_MS = "0";
   let fd = null;
@@ -835,23 +831,17 @@ test("(11) order: after the restart the row is start BEFORE dyn-workflows and ch
         const r = JSON.parse(fs.readFileSync(path.join(ctx.root, "wf-w"), "utf8"));
         assert.equal(r.status, "started", JSON.stringify(r));
         await ctx.gate.reached("a-1");
-        // The main turn must be OVER before the channel message arises (see the header, (11)): its end fires "turnEnd" with open
-        // background work, and that delivers unread messages to the free chat — the message would then run before the restart
-        // instead of waiting for it. `runs: 0` means "turnEnd" has already fired (runs/do-run.js finally: running.delete and the
-        // end of the work without an await in between).
+        // The main turn is OVER before the restart: `runs: 0` means "turnEnd" has already fired (runs/do-run.js finally:
+        // running.delete and the end of the work without an await in between).
         await ctx.gate.reached("end-w");
         ctx.gate.open("end-w");
         await waitForTruthy(async () => (await json(`${ctx.base}/api/runs/active`)).runs === 0, "main turn over");
 
-        // The project is converted (row `ready` with snapshot); its stack stands as after the stop chain. Plus an open channel with
-        // an unread message to this chat.
+        // The project is converted (row `ready` with snapshot); its stack stands as after the stop chain.
         const { name, idOf } = projectWithStack(ctx, fd, s, [
           { name: "k-db-1", service: "db", healthy: true },
           { name: "k-app-1", service: "app", dependsOn: "db:service_healthy:false" },
         ]);
-        const channel = store.createChannel({ id: `channel-${s.projectId}`, workspaceId: ctx.ws.id, name: "Recovery" });
-        store.addChannelParticipants(channel.id, { chatId });
-        store.addChannelMessage({ channelId: channel.id, senderKind: "system", text: "CHANNEL-JOB" });
 
         const seen = [];
         await inOps(fd, s, async () => {
@@ -861,9 +851,6 @@ test("(11) order: after the restart the row is start BEFORE dyn-workflows and ch
           assert.equal(store.projectInstance(s.projectId).state, "start", "startServer did not earmark the row before listening");
           assert.ok(!procedureAlive(s.projectId, "main"), "earmarked means: no procedure yet");
           assert.equal(store.readDynRun(r.runId).status, "interrupted");
-          // The precondition of the channel restart: the message is still UNREAD at the restart. Without this line a broken order
-          // above would hang without limit at "channel turn after ready" instead of turning red here.
-          assert.equal(store.channelUnread(channel.id, chatId), 1, "the channel message went out BEFORE the restart — the main turn was still open when it arose");
           const journalPrior = store.readDynJournal(r.runId).length;
           const turnsPrior = turns(ctx.root).length;
 
@@ -879,7 +866,7 @@ test("(11) order: after the restart the row is start BEFORE dyn-workflows and ch
           assert.equal(seen[0]?.name, "project-layout", `the layout is not the first restart consumer: ${JSON.stringify(seen)}`);
           assert.equal(seen[1]?.name, "project-thaw", `the thaw is not the second restart consumer: ${JSON.stringify(seen)}`);
           assert.equal(seen[2]?.name, "project-restore", `not registered first after the thaw: ${JSON.stringify(seen)}`);
-          for (const n of ["project-restore", "agent-orphaned", "channel-restart-grace", "dyn-workflows", "project-instances"]) {
+          for (const n of ["project-restore", "agent-orphaned", "dyn-workflows", "project-instances"]) {
             assert.equal(at(n)?.state, "start", `"${n}" did not see the row in start: ${JSON.stringify(seen)}`);
           }
           // Right after the chain: the row stands `start`, and its procedure LIVES — the restore entered it synchronously before
@@ -888,14 +875,14 @@ test("(11) order: after the restart the row is start BEFORE dyn-workflows and ch
           assert.ok(procedureAlive(s.projectId, "main"), "after the chain no restore procedure lives");
 
           // The instance hangs in stage 1 (db becomes healthy only with the gate). The resumed workflow agent waits at the lock — no
-          // spawn, no failure — and the channel turn does not run.
+          // spawn, no failure — and no turn runs.
           await fd.gateReached("healthy-k-db-1");
           const fresh = await waitForTruthy(() => store.readDynJournal(r.runId).slice(journalPrior).find((e) => e.kind !== "launched") || null, "state of the resumed agent");
           assert.equal(fresh.kind, "waiting", `the agent does not wait: ${JSON.stringify(fresh)}`);
           assert.equal(fresh.reason, "project");
           assert.equal(spawns(ctx.root, "a"), 1, "no spawn while the instance starts");
           assert.equal((await json(`${ctx.base}/api/runs/active`)).runs, 0, "no turn while the instance starts");
-          assert.equal(turns(ctx.root).length, turnsPrior, "the channel turn ran before ready");
+          assert.equal(turns(ctx.root).length, turnsPrior, "a turn ran before ready");
           assert.equal(store.projectInstance(s.projectId).state, "start");
 
           fd.openGate("healthy-k-db-1");
@@ -905,10 +892,9 @@ test("(11) order: after the restart the row is start BEFORE dyn-workflows and ch
           const run = await waitForTruthy(() => (store.readDynRun(r.runId)?.status !== "running" ? store.readDynRun(r.runId) : null), "run over");
           assert.equal(run.status, "finished", JSON.stringify(run));
           assert.ok(!store.readDynJournal(r.runId).some((e) => e.kind === "failed"), JSON.stringify(store.readDynJournal(r.runId).filter((e) => e.kind === "failed")));
-          await waitForTruthy(() => turns(ctx.root).slice(turnsPrior).some((t) => String(t.text).includes("CHANNEL-JOB")), "channel turn after ready");
           await ctx.waitForQuiet();
 
-          // In the fake docker's log: every start of the CLI (workflow agent, channel turn) comes AFTER the start of the project
+          // In the fake docker's log: every start of the CLI (workflow agent and whatever follows it) comes AFTER the start of the project
           // container and after the start of the last inner service.
           const all = fd.calls();
           const hostStart = all.findIndex((a) => a.daemon === "host" && a.args[0] === "start");

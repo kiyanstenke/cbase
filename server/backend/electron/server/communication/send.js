@@ -4,15 +4,15 @@
 //
 // Order: originator (`from`, required) → address (address.js) → role of the sender (sender.js) → allowlist per kind → handler.
 //   subagent (no prefix)    every run with the tool — its own children or the chat's subagents
-//   channel:<id>            a participant whose role is in sender.js WRITES_CHANNEL (main agent of a coding chat);
-//                           subagents, workflow agents and special chats 403
 //   chat:<id>               by the role's write permission (sender.js): the coding main agent freely, otherwise 403
+//                           (target-chat.js: straight into the target chat)
+//   channel:<id>            gone with channels: 400 with the hint to write to chat:<id>
 //   wf:<runId>:<n>          an agent of a running dynamic workflow (target-wf.js): the main agent and the human
 //   graph:<startId>         the node agent of a graph workflow in the background of this chat (target-graph.js): the main
-//                           agent (role in WRITES_CHANNEL), otherwise 403
+//                           agent (role in WRITES_AGENTS), otherwise 403
 // Without a prefix the subagent resolution applies first; agentId and unambiguous label of a WORKFLOW agent are aliases of
 // wf: — if a name matches both kinds, that is a 400 with candidates from both. The aliases count only for those who may
-// write to wf: (the human, role in WRITES_CHANNEL); a subagent lands at its child. The subagent side of the check resolves
+// write to wf: (the human, role in WRITES_AGENTS); a subagent lands at its child. The subagent side of the check resolves
 // like the subagent path itself — from a project network only within the token's instance, otherwise the 400 would name
 // the agentIds of a foreign instance.
 // An outer-loop run (role "outer_loop", marker `outerLoop` from the MCP server): BEFORE every address kind — only `chat:<id>`
@@ -26,9 +26,8 @@
 
 import { T } from "../i18n.js";
 import { readAddress } from "./address.js";
-import { WRITES_CHANNEL, senderOf } from "./sender.js";
+import { WRITES_AGENTS, senderOf } from "./sender.js";
 import { sendToSubagent, subagentHelper } from "./target-subagent.js";
-import { sendToChannelTarget } from "./target-channel.js";
 import { sendToChat } from "./target-chat.js";
 import { sendToWorkflowAgent } from "./target-wf.js";
 import { resolveAgent, agentFromProfile, agentsOf } from "../runs/agents.js";
@@ -37,7 +36,7 @@ import { sendToGraph } from "./target-graph.js";
 import { sendAsOuterLoop } from "./target-outer-loop.js";
 import { MAIN, sendToMain } from "./target-main.js";
 
-export const STATES = Object.freeze(["delivered", "after_turn", "earmarked", "approval", "paused", "parked", "denied"]);
+export const STATES = Object.freeze(["delivered", "after_turn", "earmarked", "parked", "denied"]);
 
 const denied = (status, text, extra = {}) => ({ status, body: { ok: false, state: "denied", error: text, text, ...extra } });
 
@@ -72,7 +71,7 @@ export async function sendMessage({ chat, body = {}, fence = null }) {
   // A human never comes through the fence — the fence checks the same on the body (projectbox/fence.js agentSendInScope).
   if (from === "human" && fence) return denied(403, T("no human writes from a project network"));
   const to = String(b.to || b.agentId || b.name || "").trim();
-  if (!to) return denied(400, T("to required: agentId/label of a subagent, channel:<id> or chat:<id>"));
+  if (!to) return denied(400, T("to required: agentId/label of a subagent, wf:<runId>:<n>, graph:<startId> or chat:<id>"));
   const address = readAddress(to);
   if (address.kind === "outerloop") return denied(400, T("rejected: an outer-loop agent accepts no messages"));
   // The workflow marker: the MCP server of a workflow agent sends it along (CBASE_WORKFLOW_AGENT); likewise the outer-loop
@@ -81,7 +80,7 @@ export async function sendMessage({ chat, body = {}, fence = null }) {
   const text = String(b.message ?? b.text ?? "").trim();
   if (role === "outer_loop") {
     if (address.kind !== "chat") {
-      return denied(403, T("rejected: an outer-loop agent writes only to chats (to = chat:<id>) — no subagents, channels or workflows."));
+      return denied(403, T("rejected: an outer-loop agent writes only to chats (to = chat:<id>) — no subagents or workflows."));
     }
     return sendAsOuterLoop({ chat, marker, chatId: address.chatId, text, files: b.files });
   }
@@ -93,7 +92,7 @@ export async function sendMessage({ chat, body = {}, fence = null }) {
   }
   if (address.kind === "subagent") {
     const { to: _to, ...rest } = b;
-    const wf = from === "human" || WRITES_CHANNEL.has(role) ? workflowAliasHits(chat.id, address.id) : [];
+    const wf = from === "human" || WRITES_AGENTS.has(role) ? workflowAliasHits(chat.id, address.id) : [];
     if (wf.length) {
       // If the name ALSO matches a subagent (or several), it is ambiguous across both kinds — counted as on the subagent
       // path: from a project network only agents of the token's instance (a hit in a foreign instance does not count).
@@ -118,13 +117,6 @@ export async function sendMessage({ chat, body = {}, fence = null }) {
   }
   if (address.kind === "graph") return sendToGraph({ chat, address, text, role, fence });
   if (!text) return denied(400, T("message missing"));
-  if (address.kind === "channel") {
-    if (!WRITES_CHANNEL.has(role)) {
-      if (role === "subagent") return denied(403, T("rejected: a subagent writes to no channel — the main agent of its chat does."));
-      if (role === "workflow") return denied(403, T("rejected: a workflow agent writes to no channel — the main agent of its chat does."));
-      return denied(403, T("rejected: this run writes to no channel — cbase_agent_send only reaches your own subagents."));
-    }
-    return sendToChannelTarget({ from: chat, channelId: address.channelId, text, files: b.files, fence });
-  }
-  return sendToChat({ from: chat, role, chatId: address.chatId, text, files: b.files, fence });
+  if (address.kind === "channel") return denied(400, T("rejected: channels no longer exist — write to the chat itself with to = chat:<id>."));
+  return sendToChat({ from: chat, role, chatId: address.chatId, text, files: b.files });
 }

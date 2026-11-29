@@ -109,7 +109,7 @@ test("runSchemata() without a single registration throws — the bypass of the f
 
 test("the facade's registration list is filled and in call order", async () => {
   const { schemaNames } = await import("../electron/server/store/schema.js");
-  assert.deepEqual(schemaNames(), ["channels", "chat-archive", "effort-ultra-max", "chat-hints", "subagents", "dyn-workflows", "dyn-workflow-runs", "ultracode-reminder", "chat-upstream", "active-runs-announcements", "active-runs-consumption", "graph-starts", "project-instances", "project-relocations", "stack-copies", "ws-agents-default", "project-setup", "project-layout", "chat-search", "outer-loop", "preview-links", "chat-instance", "usage-cost", "usage-breakdown", "skills-area", "mcp-airlock", "chat-archive-reason", "chat-effort-own", "chat-target-pause", "chat-agenda", "skill-history", "mcp-hidden", "chat-job", "scheduled", "agenda-upkeep", "timeline", "instructions"]);
+  assert.deepEqual(schemaNames(), ["channels-removed", "chat-archive", "effort-ultra-max", "chat-hints", "subagents", "dyn-workflows", "dyn-workflow-runs", "ultracode-reminder", "chat-upstream", "active-runs-announcements", "active-runs-consumption", "graph-starts", "project-instances", "project-relocations", "stack-copies", "ws-agents-default", "project-setup", "project-layout", "chat-search", "outer-loop", "preview-links", "chat-instance", "usage-cost", "usage-breakdown", "skills-area", "mcp-airlock", "chat-archive-reason", "chat-effort-own", "chat-target-pause", "chat-agenda", "skill-history", "mcp-hidden", "chat-job", "scheduled", "agenda-upkeep", "timeline", "instructions"]);
   // Names of the notable entries: "agenda-upkeep" (the agenda keeper's log),
   // "instructions" (agent instructions per workspace and project), "timeline" (the per-project timeline: four append-only tables
   // with triggers, column `projects.timeline_off`), "chat-agenda" (the agenda per coding chat), "mcp-airlock" (headers, tool cache,
@@ -252,12 +252,9 @@ test("deleteProject: no table points at the project afterwards, except the named
   });
 });
 
-test("deleteWorkspace: no table points at workspace or project afterwards, channels with log and participants fall with it", () => {
+test("deleteWorkspace: no table points at workspace or project afterwards, and it names the chats it took", () => {
   withDeleteStore((db) => {
     seedTwoProjects(db);
-    store.createChannel({ id: "channel-delete", workspaceId: "ws-delete", name: "K" });
-    store.addChannelParticipants("channel-delete", { chatId: "seed-chats-id-pr-stays" });
-    store.addChannelMessage({ channelId: "channel-delete", text: "hello" });
     const tables = scopeTables(db);
     const r = store.deleteWorkspace("ws-delete");
     for (const pr of ["pr-stays", "pr-falls"]) {
@@ -266,10 +263,7 @@ test("deleteWorkspace: no table points at workspace or project afterwards, chann
       assert.deepEqual(b.exceptionWithoutRest, [], `exceptions that hold nothing any more (remove): ${b.exceptionWithoutRest.join(", ")}`);
       assert.deepEqual(b.exceptionWithoutTable, [], `exceptions without a scope table: ${b.exceptionWithoutTable.join(", ")}`);
     }
-    for (const t of ["channel_participants", "channel_messages"]) {
-      assert.equal(db.prepare(`SELECT count(*) AS n FROM ${t} WHERE channel_id = ?`).get("channel-delete").n, 0, `${t} of the deleted channel was left behind`);
-    }
-    assert.ok(r && Array.isArray(r.channelIds) && r.channelIds.includes("channel-delete"), "deleteWorkspace does not name the channels — their files under channel-files/ would stay behind");
+    assert.deepEqual(Object.keys(r || {}), ["chatIds"], "deleteWorkspace answers { chatIds } only");
     assert.ok(r.chatIds.length >= 2, "deleteWorkspace does not name the chats — the close path would get nothing");
   });
 });

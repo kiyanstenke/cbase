@@ -22,7 +22,7 @@
 // permission: another device already answered) shows as the hint `data-graph-response-hint` in the card, and the hook
 // reloads the state; every other error is the line `data-graph-response-error`.
 //
-// "Open" shows the CHILD chat via `cbase-open-chat`, the path of the bell and the channel bar (ChatPane `openTarget` with
+// "Open" shows the CHILD chat via `cbase-open-chat`, the path of the bell and the agent message card (ChatPane `openTarget` with
 // `openOtherwise`); the child chat is in no chat list, and `openTargetProcedure` (lib/archive.ts) sets its metadata even
 // without `archivedAt` when `parentChatId` is set, so the composer stays open. Stop goes to the chat of the START
 // (`POST .../graph-workflows/:startId/stop { from: "human" }`, via `useGraphRuns.stopGraphStart`, which reloads after an

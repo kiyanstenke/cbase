@@ -3,7 +3,7 @@
 // Every path that deletes a chat clears the SAME list: shells of the terminal bar, scratch, MCP file, the output
 // folder of the subagents (`<id>.agents`), the MCP files per subagent (`<id>.agent-<n>.mcp.json`), attachments and
 // browser profile, its silent hints (`chat_hints`), the stock of its subagents (`subagents` with
-// `subagent_history`), the graph starts of graph workflows (`graph_starts`) - and closes its channels. Measured on
+// `subagent_history`), the graph starts of graph workflows (`graph_starts`). Measured on
 // the routes: chat, folder permanently (from the archive), workspace. What belongs to ANOTHER chat stays (a
 // neighbor with a prefix-like name). Plus the source-text guard: no store delete call that takes chats goes past
 // this path.
@@ -501,18 +501,14 @@ test("a workspace with a running turn or a running compaction is 409 like the ch
   });
 });
 
-// A deleted workspace takes its channels with files, its git accesses and its per-workspace settings along. Those settings are
+// A deleted workspace takes its git accesses and its per-workspace settings along. Those settings are
 // NOT in a table with workspace_id but in app_settings under a key ending in `.<wid>` (approval marks through the real route; a
 // leftover GitLab token of an old installation, `gitlab.token.<wid>`, through the store). A neighbor workspace keeps its own (the
 // delete hits only the suffix of THIS id).
 // Counter-test: a store/workspaces.js that does not clear these => red ("the GitLab token ... survived").
-test("a deleted workspace takes channels with files, git accesses and its settings along - the neighbor keeps its own", async () => {
-  await withServer(async ({ base, root, wsPath }) => {
+test("a deleted workspace takes git accesses and its settings along - the neighbor keeps its own", async () => {
+  await withServer(async ({ base, wsPath }) => {
     const ws = await makeWorkspace(base, "Falls", wsPath);
-    store.createChannel({ id: "channel-m31", workspaceId: ws.id, name: "K" });
-    const channelDir = path.join(root, "data-root", "data", "channel-files", "channel-m31");
-    fs.mkdirSync(channelDir, { recursive: true });
-    fs.writeFileSync(path.join(channelDir, "note.txt"), "from the channel");
     store.setGitCred(ws.id, "gitlab.example", "maintainer", "secret-m31");
     const marks = (wid) => ok(`${base}/api/workspaces/${wid}/approval-marks`, { method: "PUT", body: JSON.stringify({ tools: ["cbase_agent_send"] }) });
     await marks(ws.id);
@@ -529,8 +525,6 @@ test("a deleted workspace takes channels with files, git accesses and its settin
     assert.equal(store.getSetting(`gitlab.token.${ws.id}`), "", "the GitLab token (in plain text) survived its workspace");
     assert.deepEqual(withSuffix(ws.id), [], "per-workspace settings survived it");
     assert.equal(store.getSetting(`gitlab.token.${neighbor.id}`), "glpat-NEIGHBOR", "the token of the neighbor workspace fell too");
-    assert.ok(!store.getChannel("channel-m31"), "the channel survived its workspace");
-    assert.equal(fs.existsSync(channelDir), false, "the channel files stayed");
     assert.deepEqual(store.listGitCreds(ws.id), [], "the git accesses (in plain text) survived their workspace");
   });
 });

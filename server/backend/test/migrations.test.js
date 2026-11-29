@@ -160,61 +160,68 @@ test("migration: if the backfill of a new column dies, the next start catches up
   });
 });
 
-// Agent communication: the seven old tool names in stored lists, markers and seeded texts merge ONCE into the tool pair (the
-// coding half: agent definitions, stored channel prompts; it runs idempotently in channels/migration-communication.js, table in
-// channels/migration-communication-table.js). The old state can be produced here through the store API (the migration runs at
-// server start, not in initStore), so it is called directly.
-import { migrateCommunicationCoding } from "../electron/server/channels/migration-communication.js";
+// Agent communication: the old tool names in stored agent definitions move to the tool pair (communication/migration-tool-names.js,
+// table in communication/old-tool-names.js). It runs at server start, not in initStore, so it is called directly; the old state
+// can be produced through the store API.
+import { migrateToolNames } from "../electron/server/communication/migration-tool-names.js";
 
-test("agent communication (a): an agent definition migrates in place, prefix kept; idempotent, without a marker", () => {
+test("agent communication: an agent definition migrates in place, prefix kept; idempotent, without a marker", () => {
   withStore(() => {
     const ws = store.createWorkspace({ id: randomUUID(), name: "W", path: "/tmp/w", createdAt: 1000 });
     const old = "cbase_";
     // Agent definition (coding) with prefix form and bare form, in place.
     const def = store.createAgent({ id: randomUUID(), workspaceId: ws.id, name: "Researcher", toolList: ["Read", `mcp__cbase__${old}channel_read`, `${old}chat_read`, "Grep"], createdAt: 1, updatedAt: 1 });
-    const c = migrateCommunicationCoding();
+    const c = migrateToolNames();
     assert.deepEqual(store.getAgent(def.id).toolList, ["Read", "mcp__cbase__cbase_agents_list", "cbase_agents_list", "Grep"], "in place, prefix kept");
     assert.equal(c.definitions, 1);
-    // The coding half is idempotent and without a marker: a second run finds nothing more, a list saved later with an old name
-    // migrates at the next start (counter-test: otherwise the list would stay with the old name).
-    assert.deepEqual(migrateCommunicationCoding(), { definitions: 0, prompts: 0 });
+    // Idempotent and without a marker: a second run finds nothing more, a list saved later with an old name migrates at the
+    // next start (counter-test: otherwise the list would stay with the old name).
+    assert.deepEqual(migrateToolNames(), { definitions: 0 });
     store.updateAgent(def.id, { toolList: [`${old}chat_list`] });
-    assert.deepEqual(migrateCommunicationCoding(), { definitions: 1, prompts: 0 });
+    assert.deepEqual(migrateToolNames(), { definitions: 1 });
     assert.deepEqual(store.getAgent(def.id).toolList, ["cbase_agents_list"]);
   });
 });
 
-// (c) A channel turn PARKED at the limit/credit gate (pending_resumes, payload.cause "channel") and one INTERRUPTED by the deploy
-// (active_runs, kind "chat:channel") start with their stored prompt (runs/auto-continue.js, runs/resume.js); the reply path in it
-// must be the new one. Only the sentence, only channel rows, the counters stay.
-// Counter-test: migration-communication.js without the two loops => red (they run without a marker, at every start).
+// ── Channels removed (store/channels-removed.js) ─────────────────────────────
+// An older store still carries the three channel tables, channel cards in the histories (role `channel`), a run a channel had
+// woken (active_runs kind `chat:channel`) and parked or queued turns with cause "channel". The schema step removes exactly
+// these at EVERY start, idempotent; the user's own rows of the same kinds stay.
+// Counter-test: without the line `registerSchema("channels-removed", …)` in store.js => red at "the channel tables".
+test("channels removed: tables, channel cards and channel-woken runs and queue entries go at start, the rest stays; idempotent", () => {
+  withStore((dir) => {
+    const ws = store.createWorkspace({ id: randomUUID(), name: "W", path: "/tmp/w", createdAt: 1000 });
+    const chat = store.createChat({ id: randomUUID(), workspaceId: ws.id, title: "C", createdAt: 1, updatedAt: 1 });
+    const [woken, userRun, parked, userParked] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    store.addMessage(chat.id, "assistant", "kept answer", 10);
+    store.addMessage(chat.id, "channel", JSON.stringify({ channelId: "k1", text: "old card" }), 11);
+    store.setActiveRun(woken, { kind: "chat:channel", prompt: "New message in the channel", startedAt: 7_000 });
+    store.setActiveRun(userRun, { kind: "chat", prompt: "user turn", startedAt: 7_000 });
+    store.setPendingResume(parked, { prompt: "channel turn", payload: { cause: "channel" }, dueAt: 6_000 });
+    store.setPendingResume(userParked, { prompt: "user turn", payload: { cause: "user" }, dueAt: 6_000 });
+    store.replaceRunInputs(chat.id, [{ id: "e1", prompt: "from the channel", cause: "channel" }, { id: "e2", prompt: "from the human", cause: "user" }]);
+    const raw = new DatabaseSync(path.join(dir, "automater.db"));
+    try {
+      raw.exec(`CREATE TABLE channels (id TEXT PRIMARY KEY, workspace_id TEXT, name TEXT);
+        CREATE TABLE channel_participants (channel_id TEXT, chat_id TEXT, cursor INTEGER);
+        CREATE TABLE channel_messages (channel_id TEXT, seq INTEGER, text TEXT);
+        INSERT INTO channels VALUES ('k1', '${ws.id}', 'K');
+        INSERT INTO channel_participants VALUES ('k1', '${chat.id}', 0);
+        INSERT INTO channel_messages VALUES ('k1', 1, 'hello');`);
+    } finally { raw.close(); }
 
-test("agent communication (c): parked and interrupted channel turns get the new reply path; only the sentence changes, rows and counters stay", () => {
-  withStore(() => {
-    store.createWorkspace({ id: randomUUID(), name: "W", path: "/tmp/w", createdAt: 1000 });
-    const channelId = "0f0e0d0c-0b0a-4908-8706-050403020100";
-    const oldSentence = `Antworte über cbase_${"channel_send"} (channelId: ${channelId})`;
-    const prompt = `New message in the channel "K".\n${oldSentence}, if a reply is expected.\n\n<channel id="${channelId}">...</channel>`;
-    const newSet = `Reply through cbase_agent_send (to: "channel:${channelId}")`;
-    const [parked, userParked, interrupted, userInterrupted] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
-    store.setPendingResume(parked, { prompt, payload: { cause: "channel" }, provider: "claude", limitGroup: "weekly", resetsAt: 5_000, dueAt: 6_000 });
-    store.bumpPendingResumeAttempts(parked);
-    store.setPendingResume(userParked, { prompt, payload: { cause: "user" }, dueAt: 6_000 });
-    store.setActiveRun(interrupted, { kind: "chat:channel", prompt, startedAt: 7_000 });
-    store.bumpActiveRunAttempts(interrupted);
-    store.setActiveRun(userInterrupted, { kind: "chat", prompt, startedAt: 7_000 });
-
-    const b = migrateCommunicationCoding();
-
-    const p = store.getPendingResume(parked);
-    assert.ok(p.prompt.includes(newSet) && !p.prompt.includes(`cbase_${"channel_send"}`), p.prompt);
-    assert.equal(p.prompt, prompt.replace(oldSentence, newSet), "only the sentence");
-    assert.deepEqual([p.attempts, p.dueAt, p.resetsAt, p.limitGroup, p.payload.cause], [1, 6_000, 5_000, "weekly", "channel"], "the row stays as it is");
-    assert.equal(store.getPendingResume(userParked).prompt, prompt, "a user turn stays");
-    const runs = new Map(store.listActiveRuns().map((r) => [r.chatId, r]));
-    assert.equal(runs.get(interrupted).prompt, prompt.replace(oldSentence, newSet));
-    assert.deepEqual([runs.get(interrupted).attempts, runs.get(interrupted).startedAt], [1, 7_000]);
-    assert.equal(runs.get(userInterrupted).prompt, prompt, "a user run stays");
-    assert.equal(b.prompts, 2);
+    const tables = () => storeDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'channel%' ORDER BY name").all().map((r) => r.name);
+    const check = (round) => {
+      assert.deepEqual(tables(), [], `${round}: the channel tables are gone`);
+      assert.deepEqual(store.listMessages(chat.id).map((m) => m.role), ["assistant"], `${round}: only the channel card falls`);
+      assert.deepEqual(store.listActiveRuns().map((r) => r.chatId), [userRun], `${round}: only the channel-woken run falls`);
+      assert.equal(store.getPendingResume(parked), null, `${round}: the parked channel turn falls`);
+      assert.equal(store.getPendingResume(userParked)?.prompt, "user turn", `${round}: the user's parked turn stays`);
+      assert.deepEqual(store.listRunInputs().flatMap((r) => r.entries.map((e) => e.id)), ["e2"], `${round}: only the channel entry of the queue falls`);
+    };
+    store.initStore(dir);
+    check("first start");
+    store.initStore(dir);
+    check("second start");
   });
 });

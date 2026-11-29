@@ -47,9 +47,8 @@
 // Whatever was still on its way to the node agent at the end lapses in the SAME transition that writes the completion
 // notice, for every outcome (finished, failed, stopped — by the agent or by deletion too —, dismissed) and when the
 // child chat is deleted: letExpire. What was earmarked for the run and the "message" entries in the child chat's queue
-// are `expired` afterwards, and EVERY sender gets exactly one note — the parent chat a silent hint (it does not wake,
-// the completion notice does that anyway), a channel a system note `expired` as a card in every participant's history
-// WITHOUT a wake turn (channels/delivery.js channelSystemNote; the model reads it with the next delivery); the child
+// are `expired` afterwards, and EVERY sending chat gets exactly one note — a silent hint (it does not wake; for the
+// parent chat the completion notice does that anyway); the child
 // chat gets a separator (role `hint`), because its history rows would otherwise make the message look delivered.
 // Exactly once, because only what was still earmarked lapses — graphFollowUps runs again at every further event of the
 // ended run.
@@ -70,7 +69,6 @@ import { graphRunView, reportGraphRun } from "./graph-start.js";
 import { removeGraphWorktree } from "./worktree.js";
 import { instanceOf } from "./graph-wait.js";
 import { takeOverQueue } from "./graph-message.js";
-import { channelSystemNote } from "../channels/delivery.js";
 
 const QUESTION_HINT_MAX = 300;
 const WAITING = ["earmarked", "waiting_lock", "waiting_storage"];
@@ -233,18 +231,8 @@ function letExpire(z, { childGone = false } = {}) {
     try { store.addMessage(childId, "hint", expiredSet(expired.length, z.workflowName)); } catch (e) { console.error("[graph-background] separator:", e?.message || e); }
   }
   const chats = new Map();
-  const channels = new Map();
-  for (const n of expired) {
-    if (n.channelId) channels.set(n.channelId, (channels.get(n.channelId) || 0) + 1);
-    else { const c = n.ofChatId || z.chatId; chats.set(c, (chats.get(c) || 0) + 1); }
-  }
+  for (const n of expired) { const c = n.ofChatId || z.chatId; chats.set(c, (chats.get(c) || 0) + 1); }
   for (const [chatId, n] of chats) if (store.getChat(chatId)) depositHint(chatId, expiredSet(n, z.workflowName), { source: "graph-workflow" });
-  for (const [channelId, n] of channels) {
-    const channel = store.getChannel(channelId);
-    if (!channel) continue;
-    try { channelSystemNote(channel, "expired", expiredSet(n, z.workflowName), { without: childGone ? z.childChatId : null }); }
-    catch (e) { console.error("[graph-background] channel note expired:", channelId, e?.message || e); }
-  }
 }
 
 // ── Worktree ─────────────────────────────────────────────────────────────────────────────────────────────────

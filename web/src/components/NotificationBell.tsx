@@ -16,7 +16,7 @@ interface ServiceEvent {
   title: string;
   body: string;
   chatId?: string | null;      // if set: a click opens this regular chat (workflow trigger)
-  resolved?: boolean; // question/review: the card is closed (answered, answered via channel, dismissed)
+  resolved?: boolean; // question/review: the card is closed (answered or dismissed)
 }
 
 const SEEN_KEY = "cbase-notif-seen"; // highest event id already seen (localStorage)
@@ -122,8 +122,8 @@ export function NotificationBell() {
                   const down = e.kind === "down";
                   // A requested review is a question to the human: same look, but its own icon; the
                   // run STANDS until answered.
-                  // A RESOLVED question no longer prompts: the card is closed (answered, answered via
-                  // a channel, or dismissed). It stays as an entry (the bell is a history), but
+                  // A RESOLVED question no longer prompts: the card is closed (answered or dismissed).
+                  // It stays as an entry (the bell is a history), but
                   // without a prompt and without an accent.
                   const answered = (e.kind === "question" || e.kind === "review") && !!e.resolved;
                   const review = e.kind === "review" && !answered;

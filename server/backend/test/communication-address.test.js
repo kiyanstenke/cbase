@@ -8,10 +8,11 @@
 //   address.js: prefix "chat" removed from the prefix list                   => "address" red (chat:<id> would be a subagent)
 //   sender.js: `if (ofProfile) return "subagent"` removed                     => "sender" red (a subagent in a coding chat would be coding)
 //   sender.js: WRITE_PERMISSION_CODING = "no"                                 => "write permission" red
+//   address.js: the "channel" branch removed                                  => "address" red (channel:k-1 would be a chat/wf)
 //   visibility.js: isChildChat branch removed                                  => "visibility: child chat" red
-// The role `manager`, the write permission `approval` and the two visibility exceptions for manager chats (earlier run of the own
-// schedule, channel partner) are gone; the tests check the opposite: an old manager chat is "special", never writes and is never
-// readable, not even through a common channel.
+// The role `manager`, the write permission `approval` and the visibility exceptions for manager chats are gone; the tests check
+// the opposite: an old manager chat is "special", never writes and is never readable. Channels are gone too — `channel:<id>` is
+// still read as its own kind so that it never lands at a subagent named "channel:…" (send.js refuses it, 400).
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -22,12 +23,13 @@ import test from "node:test";
 import * as store from "../electron/server/store.js";
 import { readAddress } from "../electron/server/communication/address.js";
 import { ROLES, WRITE_PERMISSIONS, WRITE_PERMISSION_CODING, senderOf, writePermissionToChats } from "../electron/server/communication/sender.js";
-import { commonChannel, readable, readableReason } from "../electron/server/communication/visibility.js";
+import { readable, readableReason } from "../electron/server/communication/visibility.js";
 
 test("address: no prefix is a subagent, otherwise wf/graph/channel/chat - a known prefix without rest keeps its kind", () => {
   assert.deepEqual(readAddress("a1b2"), { kind: "subagent", id: "a1b2" });
   assert.deepEqual(readAddress("  reviewer "), { kind: "subagent", id: "reviewer" });
   assert.deepEqual(readAddress("foreign:x"), { kind: "subagent", id: "foreign:x" }, "an unknown prefix is a label");
+  // Channels are gone; the prefix stays a kind of its own so that send.js refuses it instead of looking for a subagent.
   assert.deepEqual(readAddress("channel:k-1"), { kind: "channel", channelId: "k-1" });
   assert.deepEqual(readAddress("chat:c-9"), { kind: "chat", chatId: "c-9" });
   assert.deepEqual(readAddress("graph:g7"), { kind: "graph", startId: "g7" });
@@ -65,7 +67,7 @@ test("write permission: the coding main agent is free, all others never - the fo
   for (const r of ["manager", "outer_loop", "subagent", "workflow", "special", "", undefined]) assert.equal(writePermissionToChats(r), "no", String(r));
 });
 
-test("visibility: same workspace, coding chats without child chats - an old manager chat never, not even as channel partner or run of the same schedule", () => {
+test("visibility: same workspace, coding chats without child chats - an old manager chat never, not even as run of the same schedule", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-comment-"));
   try {
     store.initStore(dir);
@@ -91,13 +93,9 @@ test("visibility: same workspace, coding chats without child chats - an old mana
     assert.equal(readable(reader, administrator, opts), false);
     // visibility: child chat
     assert.match(readableReason(reader, store.getChat("kind"), opts), /Kind-Chat/, "a graph child chat appears only under its run");
-    // An old manager chat - not even as partner of an EXISTING channel.
-    assert.equal(readable(reader, mgrChat, opts), false, "without channel");
-    store.createChannel({ id: "k1", workspaceId: "w1", name: "K", status: "closed" });
-    store.addChannelParticipants("k1", { chatId: "reader" });
-    store.addChannelParticipants("k1", { chatId: "mgr" });
-    assert.equal(commonChannel("reader", "mgr")?.id, "k1", "precondition: the channel exists");
-    assert.match(readableReason(reader, mgrChat, opts), /kein Coding-Chat/, "with a channel neither");
+    // An old manager chat - never.
+    assert.equal(readable(reader, mgrChat, opts), false, "manager chat");
+    assert.match(readableReason(reader, mgrChat, opts), /kein Coding-Chat/);
     // A run of an old schedule no longer reads an earlier run of the same schedule.
     const run1 = chat("run1", { kind: "manager", agentId: null, scheduleId: "s1" });
     const run2 = chat("run2", { kind: "manager", agentId: null, scheduleId: "s1" });

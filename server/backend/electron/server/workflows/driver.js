@@ -110,6 +110,11 @@ function finishWorkflow(chatId, status, note = "") {
   logRunStep(run || before, "end", { step: run?.step || 0, detail: { status, note, ms: run?.startedAt ? Date.now() - run.startedAt : 0 } });
   workflowNote(chatId, { kind: "end", status, note, step: run?.step || 0 });
   emitWorkflowRun(chatId, run);
+  // A message another chat sent while the run waited at its gate sits in the queue until the human answers (runs/queue.js).
+  // Ending the run instead (cancel, a failed decision) is the other way out of the wait: drain, or it would stay queued forever.
+  if (before?.status === "waiting") {
+    try { drainQueue(chatId); } catch (e) { console.error("[workflow] queue after the end:", chatId, e?.message || e); }
+  }
   return run;
 }
 

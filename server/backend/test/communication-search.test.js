@@ -6,7 +6,7 @@
 //   (S1) a chat with over 1000 hits displaces no other; `total` is right; per chat three hits, `hitsTotal` when there are more -
 //        and the description names both fields
 //   (S2) a database with an outdated trigger wording is recreated on start and brought along
-//   (S3) the user row of a turn with cause "event"/"channel" is not in the index, the human's is
+//   (S3) the user row of a turn with cause "event"/"message" is not in the index, the human's is
 //   (S4) the excerpt finds a word that matches only through diacritics
 //   (S5) the times of the hits are in wall time
 //   (S6) a search on an incomplete index starts the backfill; throttled after a failure
@@ -15,6 +15,7 @@
 // Counter-tests (which sabotage turns which test red):
 //   chat-search.js: delete trigger messages_fts_ad removed                       => (6) red (ids still in the index)
 //   queue.js: `cause` removed from addMessage                                    => (S3) red (event text found)
+//   chat-search.js: "message" in CHAT_SEARCH_CAUSES                              => (S3) red (another chat's message found)
 //   (S1) with only ONE chat in the list; (S2) with a completely reported index under the old rule.
 
 import assert from "node:assert/strict";
@@ -155,7 +156,7 @@ test("(S2) a database with an outdated trigger wording is recreated on start, th
   });
 });
 
-test("(S3) the user row of a turn with cause event or channel is not in the index, the human's is; causes bound", async () => {
+test("(S3) the user row of a turn with cause event or message is not in the index, the human's is; causes bound", async () => {
   assert.ok(store.CHAT_SEARCH_CAUSES.every((a) => CAUSES.has(a)), JSON.stringify(store.CHAT_SEARCH_CAUSES));
   await withServer(async ({ base, wsPath, waitForQuiet }) => {
     const ws = await makeWorkspace(base, "Kind", wsPath);
@@ -165,7 +166,7 @@ test("(S3) the user row of a turn with cause event or channel is not in the inde
     await waitForQuiet();
     deliverUserPrompt(store.getChat(c.id), { prompt: "Job", display: "Please check the magicchest" });
     await waitForQuiet();
-    store.addMessage(c.id, "user", "Magicchest from a channel", Date.now(), null, "channel");
+    store.addMessage(c.id, "user", "Magicchest from another chat", Date.now(), null, "message");
     const r = await searchIn(base, reader.id, "magicchest");
     const entry = r.chats.find((x) => x.id === c.id);
     assert.ok(entry, JSON.stringify(r.chats));

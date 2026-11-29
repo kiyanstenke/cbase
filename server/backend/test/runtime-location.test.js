@@ -25,8 +25,8 @@
 //   (4)  Project switch: while a background agent of the chat lives, the next turn already works at the new place, but the old files
 //        stay where they are; after the agent ends the next turn moves them, and EXACTLY ONE turn carries the silent hint with old and
 //        new path. The agent cleans up at ITS place â€” checked at NO place instead of only at the old path.
-//   (4b) after a project switch (without a turn, and while the move is deferred) attachment GET, `/message` and channel (`attachment`
-//        and `path`) find the files at the old place.
+//   (4b) after a project switch (without a turn, and while the move is deferred) attachment GET and `/message` find the files at
+//        the old place.
 //   (4c) an old core that knows a finished agent defers the move; an agent continued from the inventory writes to its old path, and
 //        when merging the younger version wins.
 //   (4d) the job of an open approval card moves along; a decision before the move finds it at the old place.
@@ -66,7 +66,7 @@
 //   runs/runtime-location.js and server.js without the remembered traces (5c)                 => (5c) red
 //   runs/routes.js without the `fetchAttachmentAtLocation` / old-place reading                => (4b) red, (8) "/message names the
 //                                                                                                 attachment at the place of the run"
-//   chats/routes.js, channels/messages.js (also only channelFileRoots without the old place)   => (4b) red
+//   chats/routes.js                                                                           => (4b) red
 //   runs/do-run.js without `coresElsewhereWithAgents`                                         => (4) and (4c) red: the move ran despite
 //                                                                                                 the old core
 //   runs/runtime-location.js move without the mtime rule                                      => (4c) and (6b) red: the older version won
@@ -95,7 +95,6 @@ import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js";
 import { chatProfileDir } from "../electron/server/browser-profiles.js";
 import { idleNow } from "../electron/server/runs/agents.js";
-import { resolveChannelFiles } from "../electron/server/channels/messages.js";
 import { createCard } from "../electron/server/dynworkflows/approval.js";
 import {
   allLocations, attachmentFile, attachmentFolderToRead, attachmentPath, archiveFile, archiveIdFromName, outputFile, chatTraces, serviceLogFile,
@@ -634,11 +633,6 @@ test("(4b) after a project switch the readers read the files at the OLD place â€
     assert.equal(get2.status, 200, "the attachment GET finds it at the old place while the move is deferred");
     await get2.text();
     const now = store.getChat(chat.id);
-    // Channel: the own attachment by its name, and a path in the own attachments at the old place.
-    const [perName] = resolveChannelFiles(now, [{ attachment: "one.txt" }]);
-    assert.equal(perName.src, path.join(oldB, one), "channel attachment at the old place");
-    const [perPath] = resolveChannelFiles(now, [{ path: path.join(oldB, one) }]);
-    assert.equal(perPath.src, path.join(oldB, one), "a path in the own attachments at the old place is in reach");
     assert.deepEqual(attachmentFolderToRead(now), [path.join(wa, "attachments", chat.id), oldB], "first the current place, then the old one");
 
     // End of the agent, its core closes: the next turn moves the files, and the readers see the current place.

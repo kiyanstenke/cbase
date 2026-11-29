@@ -21,7 +21,7 @@ export const VIEW_BY_DEPTH = Object.freeze({
     "cbase_wakeup",
     "cbase_monitor",
     "cbase_monitor_stop",
-    // (What a subagent may write to a channel or chat is decided by the server, communication/sender.js.)
+    // (What a subagent may write to a chat is decided by the server, communication/sender.js.)
     // The library of the dynamic workflows belongs to the chat, never to a subagent.
     "cbase_dynamic_workflow_list",
     "cbase_dynamic_workflow_save",
@@ -45,7 +45,7 @@ export const VIEW_BY_DEPTH = Object.freeze({
     "cbase_agent_send",
     "cbase_agent_output",
     "cbase_agent_stop",
-    // cbase_agents_list is also there at depth 3: it READS (chats, channels, the own subagents) — subagents of every depth may
+    // cbase_agents_list is also there at depth 3: it READS (chats, the own subagents) — subagents of every depth may
     // read. Workflow agents stay without the family (WORKFLOW_AGENT_FAMILIES below).
   ]),
 });

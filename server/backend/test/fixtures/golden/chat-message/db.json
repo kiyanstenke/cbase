@@ -17,84 +17,14 @@
       "value": "<iso>"
     }
   ],
-  "channel_messages": [
-    {
-      "id": 1,
-      "channel_id": "<channel-1>",
-      "seq": 1,
-      "sender_kind": "chat",
-      "sender_chat_id": "<chat-2>",
-      "system_kind": "",
-      "text": "Bitte zuerst den Zahlungsfluss prüfen, dann die Kasse.",
-      "files": "[]",
-      "created_at": "<t>"
-    },
-    {
-      "id": 2,
-      "channel_id": "<channel-1>",
-      "seq": 2,
-      "sender_kind": "chat",
-      "sender_chat_id": "<chat-2>",
-      "system_kind": "",
-      "text": "Und bitte den Stand melden, sobald der Zahlungsfluss geprüft ist.",
-      "files": "[]",
-      "created_at": "<t>"
-    },
-    {
-      "id": 3,
-      "channel_id": "<channel-1>",
-      "seq": 3,
-      "sender_kind": "chat",
-      "sender_chat_id": "<chat-1>",
-      "system_kind": "",
-      "text": "Zahlungsfluss geprüft: sauber. Ich fange mit der Kasse an.",
-      "files": "[]",
-      "created_at": "<t>"
-    }
-  ],
-  "channel_participants": [
-    {
-      "channel_id": "<channel-1>",
-      "kind": "chat",
-      "chat_id": "<chat-2>",
-      "cursor_seq": 3,
-      "joined_at": "<t>"
-    },
-    {
-      "channel_id": "<channel-1>",
-      "kind": "chat",
-      "chat_id": "<chat-1>",
-      "cursor_seq": 3,
-      "joined_at": "<t>"
-    }
-  ],
-  "channels": [
-    {
-      "id": "<channel-1>",
-      "workspace_id": "<ws-1>",
-      "name": "Kasse-Umbau",
-      "status": "open",
-      "mode": "free",
-      "cap": 8,
-      "agents_since_human": 3,
-      "pause_reason": "",
-      "creator_chat_id": null,
-      "proposal_item_id": null,
-      "last_seq": 3,
-      "created_at": "<t>",
-      "updated_at": "<t>",
-      "closed_at": 0,
-      "read_seq": 0
-    }
-  ],
   "chats": [
     {
-      "id": "<chat-2>",
+      "id": "<chat-1>",
       "workspace_id": "<ws-1>",
       "project_id": null,
-      "title": "Auftrag Kasse",
+      "title": "Kasse umbauen",
       "profile": "default",
-      "claude_session_id": "sess-channel",
+      "claude_session_id": "sess-chat_message",
       "created_at": "<t>",
       "updated_at": "<t>",
       "pinned": 0,
@@ -105,7 +35,7 @@
       "specialRole": "",
       "kind": "normal",
       "model": "claude-haiku-4-5-20251001",
-      "context_tokens": 276,
+      "context_tokens": 272,
       "permission_mode": "bypassPermissions",
       "effort": "",
       "goal": "",
@@ -125,12 +55,12 @@
       "instance": null
     },
     {
-      "id": "<chat-1>",
+      "id": "<chat-2>",
       "workspace_id": "<ws-1>",
       "project_id": null,
-      "title": "Kasse umbauen",
+      "title": "Zahlungsfluss",
       "profile": "default",
-      "claude_session_id": "sess-channel",
+      "claude_session_id": "sess-chat_message",
       "created_at": "<t>",
       "updated_at": "<t>",
       "pinned": 0,
@@ -141,7 +71,7 @@
       "specialRole": "",
       "kind": "normal",
       "model": "claude-haiku-4-5-20251001",
-      "context_tokens": 300,
+      "context_tokens": 308,
       "permission_mode": "bypassPermissions",
       "effort": "",
       "goal": "",
@@ -164,113 +94,121 @@
   "messages": [
     {
       "id": 1,
-      "chat_id": "<chat-2>",
-      "role": "channel",
-      "text": "{\"channelId\":\"<channel-1>\",\"channelName\":\"Kasse-Umbau\",\"messageId\":1,\"seq\":1,\"direction\":\"out\",\"sender\":{\"kind\":\"chat\",\"chatId\":\"<chat-2>\",\"name\":\"Auftrag Kasse\"},\"recipient\":{\"chatId\":\"<chat-1>\",\"name\":\"Kasse umbauen\"},\"systemKind\":\"\",\"text\":\"Bitte zuerst den Zahlungsfluss prüfen, dann die Kasse.\",\"files\":[],\"at\":\"<t>\"}",
+      "chat_id": "<chat-1>",
+      "role": "user",
+      "text": "Bitte frag den Chat chat:<chat-2>, wie weit der Zahlungsfluss ist.",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 2,
       "chat_id": "<chat-1>",
-      "role": "channel",
-      "text": "{\"channelId\":\"<channel-1>\",\"channelName\":\"Kasse-Umbau\",\"messageId\":1,\"seq\":1,\"direction\":\"in\",\"sender\":{\"kind\":\"chat\",\"chatId\":\"<chat-2>\",\"name\":\"Auftrag Kasse\"},\"systemKind\":\"\",\"text\":\"Bitte zuerst den Zahlungsfluss prüfen, dann die Kasse.\",\"files\":[],\"at\":\"<t>\"}",
+      "role": "tool",
+      "text": "{\"name\":\"mcp__cbase__cbase_agent_send\",\"detail\":\"\",\"id\":\"toolu_chat_ask\",\"input\":{\"to\":\"chat:<chat-2>\",\"message\":\"Wie weit ist der Zahlungsfluss?\"},\"parent\":null}",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 3,
       "chat_id": "<chat-2>",
-      "role": "channel",
-      "text": "{\"channelId\":\"<channel-1>\",\"channelName\":\"Kasse-Umbau\",\"messageId\":2,\"seq\":2,\"direction\":\"out\",\"sender\":{\"kind\":\"chat\",\"chatId\":\"<chat-2>\",\"name\":\"Auftrag Kasse\"},\"recipient\":{\"chatId\":\"<chat-1>\",\"name\":\"Kasse umbauen\"},\"systemKind\":\"\",\"text\":\"Und bitte den Stand melden, sobald der Zahlungsfluss geprüft ist.\",\"files\":[],\"at\":\"<t>\"}",
+      "role": "user",
+      "text": "<cbase-message from=\"Kasse umbauen\" kind=\"agent\" address=\"chat:<chat-1>\">\nWie weit ist der Zahlungsfluss?\n</cbase-message>",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 4,
       "chat_id": "<chat-1>",
-      "role": "assistant",
-      "text": "Verstanden, ich prüfe zuerst den Zahlungsfluss und baue danach die Kasse um.",
+      "role": "message_out",
+      "text": "{\"to\":{\"chatId\":\"<chat-2>\",\"name\":\"Zahlungsfluss\"},\"text\":\"Wie weit ist der Zahlungsfluss?\",\"at\":\"<t>\"}",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 5,
       "chat_id": "<chat-1>",
-      "role": "meta",
-      "text": "{\"secs\":\"<secs>\",\"inTok\":210,\"outTok\":17}",
+      "role": "tool_result",
+      "text": "{\"id\":\"toolu_chat_ask\",\"result\":\"{\\n  \\\"ok\\\": true,\\n  \\\"state\\\": \\\"delivered\\\",\\n  \\\"text\\\": \\\"zugestellt — der andere Chat liest sie als eigenen Turn\\\"\\n}\",\"isError\":false}",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 6,
       "chat_id": "<chat-1>",
-      "role": "channel",
-      "text": "{\"channelId\":\"<channel-1>\",\"channelName\":\"Kasse-Umbau\",\"messageId\":2,\"seq\":2,\"direction\":\"in\",\"sender\":{\"kind\":\"chat\",\"chatId\":\"<chat-2>\",\"name\":\"Auftrag Kasse\"},\"systemKind\":\"\",\"text\":\"Und bitte den Stand melden, sobald der Zahlungsfluss geprüft ist.\",\"files\":[],\"at\":\"<t>\"}",
+      "role": "assistant",
+      "text": "Ich habe den anderen Chat nach dem Stand gefragt.",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 7,
       "chat_id": "<chat-1>",
-      "role": "tool",
-      "text": "{\"name\":\"mcp__cbase__cbase_agent_send\",\"detail\":\"\",\"id\":\"toolu_channel_01\",\"input\":{\"to\":\"channel:<channel-1>\",\"message\":\"Zahlungsfluss geprüft: sauber. Ich fange mit der Kasse an.\"},\"parent\":null}",
+      "role": "meta",
+      "text": "{\"secs\":\"<secs>\",\"inTok\":280,\"outTok\":33}",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 8,
-      "chat_id": "<chat-1>",
-      "role": "channel",
-      "text": "{\"channelId\":\"<channel-1>\",\"channelName\":\"Kasse-Umbau\",\"messageId\":3,\"seq\":3,\"direction\":\"out\",\"sender\":{\"kind\":\"chat\",\"chatId\":\"<chat-1>\",\"name\":\"Kasse umbauen\"},\"recipient\":{\"chatId\":\"<chat-2>\",\"name\":\"Auftrag Kasse\"},\"systemKind\":\"\",\"text\":\"Zahlungsfluss geprüft: sauber. Ich fange mit der Kasse an.\",\"files\":[],\"at\":\"<t>\"}",
+      "chat_id": "<chat-2>",
+      "role": "tool",
+      "text": "{\"name\":\"mcp__cbase__cbase_agent_send\",\"detail\":\"\",\"id\":\"toolu_chat_reply\",\"input\":{\"to\":\"chat:<chat-1>\",\"message\":\"Zahlungsfluss geprüft: sauber. Ich fange mit der Kasse an.\"},\"parent\":null}",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 9,
-      "chat_id": "<chat-2>",
-      "role": "channel",
-      "text": "{\"channelId\":\"<channel-1>\",\"channelName\":\"Kasse-Umbau\",\"messageId\":3,\"seq\":3,\"direction\":\"in\",\"sender\":{\"kind\":\"chat\",\"chatId\":\"<chat-1>\",\"name\":\"Kasse umbauen\"},\"systemKind\":\"\",\"text\":\"Zahlungsfluss geprüft: sauber. Ich fange mit der Kasse an.\",\"files\":[],\"at\":\"<t>\"}",
+      "chat_id": "<chat-1>",
+      "role": "user",
+      "text": "<cbase-message from=\"Zahlungsfluss\" kind=\"agent\" address=\"chat:<chat-2>\">\nZahlungsfluss geprüft: sauber. Ich fange mit der Kasse an.\n</cbase-message>",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 10,
-      "chat_id": "<chat-1>",
-      "role": "tool_result",
-      "text": "{\"id\":\"toolu_channel_01\",\"result\":\"{\\n  \\\"ok\\\": true,\\n  \\\"state\\\": \\\"after_turn\\\",\\n  \\\"text\\\": \\\"wird nach seinem aktuellen Turn zugestellt — das Gegenüber liest sie als eigenen Turn\\\",\\n  \\\"channelId\\\": \\\"<channel-1>\\\",\\n  \\\"seq\\\": 3,\\n  \\\"at\\\": <t>\\n}\",\"isError\":false}",
+      "chat_id": "<chat-2>",
+      "role": "message_out",
+      "text": "{\"to\":{\"chatId\":\"<chat-1>\",\"name\":\"Kasse umbauen\"},\"text\":\"Zahlungsfluss geprüft: sauber. Ich fange mit der Kasse an.\",\"at\":\"<t>\"}",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 11,
       "chat_id": "<chat-2>",
-      "role": "assistant",
-      "text": "Danke für den Stand — bitte weiter so, und melde dich, wenn die Kasse steht.",
+      "role": "tool_result",
+      "text": "{\"id\":\"toolu_chat_reply\",\"result\":\"{\\n  \\\"ok\\\": true,\\n  \\\"state\\\": \\\"delivered\\\",\\n  \\\"text\\\": \\\"zugestellt — der andere Chat liest sie als eigenen Turn\\\"\\n}\",\"isError\":false}",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 12,
-      "chat_id": "<chat-2>",
-      "role": "meta",
-      "text": "{\"secs\":\"<secs>\",\"inTok\":260,\"outTok\":16}",
+      "chat_id": "<chat-1>",
+      "role": "assistant",
+      "text": "Danke für den Stand — die Kasse kann kommen.",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 13,
       "chat_id": "<chat-1>",
-      "role": "assistant",
-      "text": "Stand im Kanal gemeldet, ich arbeite weiter.",
+      "role": "meta",
+      "text": "{\"secs\":\"<secs>\",\"inTok\":260,\"outTok\":12}",
       "created_at": "<t>",
       "attachments": null
     },
     {
       "id": 14,
-      "chat_id": "<chat-1>",
+      "chat_id": "<chat-2>",
+      "role": "assistant",
+      "text": "Stand an den anderen Chat gemeldet.",
+      "created_at": "<t>",
+      "attachments": null
+    },
+    {
+      "id": 15,
+      "chat_id": "<chat-2>",
       "role": "meta",
-      "text": "{\"secs\":\"<secs>\",\"inTok\":290,\"outTok\":38}",
+      "text": "{\"secs\":\"<secs>\",\"inTok\":300,\"outTok\":34}",
       "created_at": "<t>",
       "attachments": null
     }
@@ -360,8 +298,8 @@
       "id": 1,
       "provider": "claude",
       "model": "claude-haiku-4-5-20251001",
-      "input": 210,
-      "output": 17,
+      "input": 490,
+      "output": 33,
       "cached": 0,
       "at": "<t>",
       "billing": "subscription",
@@ -380,12 +318,12 @@
       "provider": "claude",
       "model": "claude-haiku-4-5-20251001",
       "input": 260,
-      "output": 16,
+      "output": 12,
       "cached": 0,
       "at": "<t>",
       "billing": "subscription",
       "kind": "main",
-      "chat_id": "<chat-2>",
+      "chat_id": "<chat-1>",
       "run_id": "",
       "step": 0,
       "secs": "<secs>",
@@ -398,13 +336,13 @@
       "id": 3,
       "provider": "claude",
       "model": "claude-haiku-4-5-20251001",
-      "input": 520,
-      "output": 38,
+      "input": 540,
+      "output": 34,
       "cached": 0,
       "at": "<t>",
       "billing": "subscription",
       "kind": "main",
-      "chat_id": "<chat-1>",
+      "chat_id": "<chat-2>",
       "run_id": "",
       "step": 0,
       "secs": "<secs>",

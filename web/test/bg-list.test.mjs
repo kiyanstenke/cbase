@@ -99,7 +99,7 @@ test("(e) wiring: ONE hook, the tab counts from it, is called \"Background Tasks
   for (const marker of ["data-bg-wakeup", "data-bg-wakeup-stop"]) assert.ok(bar.includes(marker), marker);
   // New words have their German entry.
   const en = read("lib", "i18n-de.ts");
-  for (const k of ["Git, agenda, artifacts, channels, background tasks, terminal and browser", "Background tasks"]) {
+  for (const k of ["Git, agenda, artifacts, background tasks, terminal and browser", "Background tasks"]) {
     assert.ok(en.includes(`\n  ${JSON.stringify(k)}:`), `i18n-de lacks "${k}"`);
   }
 });

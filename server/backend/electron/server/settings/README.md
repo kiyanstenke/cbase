@@ -6,7 +6,7 @@
 
 **What does NOT live here:** the values themselves (`app_settings`, `store/`), the providers' model catalog (`../providers/connectors/claude.js` and `codex.js`, read through the registry `../providers/index.js`) and the provider default (`providers/index.js:defaultModelFor`, passed through `account/providers.js`, which `agentModelFor` falls back to for an empty choice; the default level next to it is `providers/index.js:effortStandard`).
 
-**Terms (→ file):** app agent (title, goal, workflow verdict, compaction, curator, classification, service scan, channel status, adjust) → `agent-models.js` · read aloud, speech text, voice, cache → `tts.js`.
+**Terms (→ file):** app agent (title, goal, workflow verdict, compaction, curator, classification, service scan, chat summary on request (key `channel_status`), adjust) → `agent-models.js` · read aloud, speech text, voice, cache → `tts.js`.
 
 **The three most common questions:**
 - Which model and which effort level does a oneshot get (title, target gate …), and why never an empty string? → `agent-models.js:agentRunFor` (model via `agentModelFor`: user choice → default → provider default; level via `agentEffortSetting`). Of the user choice only the PROVIDER is checked (`agentModelSetting`: `isProviderId`) — never the model: a stored id the catalog no longer lists, or that the signed-in account may not run (`visibleModels`), still goes out as `provider::model`. A removed provider falls back to auto, a removed model does not.

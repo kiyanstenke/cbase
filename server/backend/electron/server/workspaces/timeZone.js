@@ -1,7 +1,6 @@
 // A workspace's time zone: the one a client chose last (key `timeZone.<wid>`, default UTC — the container itself
 // runs in UTC). A leaf that imports only the store and cron.js.
-// Readers: outerloop/trigger.js (clock times), outerloop/input.js and communication/retrieval.js (wall time in text),
-// channels/delivery.js (clock time of a channel message).
+// Readers: outerloop/trigger.js (clock times), outerloop/input.js and communication/retrieval.js (wall time in text).
 // Writers: whoever creates or changes a schedule with a zone (rememberTimeZone). Deletion: store/workspaces.js
 // (every setting ending in `.<wid>` goes with the workspace).
 

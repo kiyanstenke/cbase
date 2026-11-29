@@ -1,5 +1,5 @@
 // The summary on request: a FRESH summary of a readable chat for ANY reader — `cbase_agents_list` with view "chat" and
-// `summarize: true`. Built from channels/lifecycle.js (channelStatusSituation/-History/-Since): a sandboxed one-off call (no
+// `summarize: true`. Built from communication/chat-status.js (chatStatusSituation/-History/-Since): a sandboxed one-off call (no
 // tool, empty working directory) through the app-agent role `channel_status` (default Haiku), NOT stored. The consumption is
 // booked: runOnce reports it through `atConsumption`, the booking carries `source: "retrieval"` and
 // `agentId: "channel_status"` on the READER's chat (it triggered the request).
@@ -12,14 +12,14 @@ import { T } from "../i18n.js";
 import { sandboxed } from "../runs/sandboxing.js";
 import { agentRunFor } from "../settings/agent-models.js";
 import { bookingCounts } from "../providers/connectors/consumption.js";
-import { channelStatusSituation, channelStatusSince, channelStatusHistory } from "../channels/lifecycle.js";
+import { chatStatusSituation, chatStatusSince, chatStatusHistory } from "./chat-status.js";
 import { timeZoneDefault } from "../workspaces/timeZone.js";
 
 export const RETRIEVAL_ROLE = "channel_status";
 
 // The history of a coding chat since the last exchange, summarized for the reader that requests it. Foreign text behind a
 // fence; the model gets no tools (sandboxed), so it can only read and summarize.
-export function channelStatusPrompt({ chat = {}, rows = [], truncated = null } = {}) {
+export function chatStatusPrompt({ chat = {}, rows = [], truncated = null } = {}) {
   const fence = (t) => String(t || "").replace(/<\/history/gi, "<\\/history");
   const header = [
     `Chat "${chat.title || ""}"`,
@@ -53,16 +53,16 @@ export function bookRetrieval(readerId, v = {}) {
   } catch (e) { console.error("[retrieval] consumption not booked:", e?.message || e); }
 }
 
-/** `reader`, `target`: chat rows; `since`: if missing ⇒ the last shared channel message, otherwise the start of the chat. */
+/** `reader`, `target`: chat rows; `since`: if missing ⇒ the last message the two exchanged, otherwise the start of the chat. */
 export async function summaryOnDemand(reader, target, { since } = {}) {
   const tz = timeZoneDefault(reader.workspaceId);
-  const sinceInfo = channelStatusSince(reader, target, since);
-  const situation = { ...channelStatusSituation(target, sinceInfo.since, tz), sinceSource: sinceInfo.source };
-  const { rows, truncated } = channelStatusHistory(target, sinceInfo.since, "messages");
+  const sinceInfo = chatStatusSince(reader, target, since);
+  const situation = { ...chatStatusSituation(target, sinceInfo.since, tz), sinceSource: sinceInfo.source };
+  const { rows, truncated } = chatStatusHistory(target, sinceInfo.since, "messages");
   if (truncated) situation.truncated = truncated;
   if (!rows.length) return { ...situation, summary: T("No lines since that point.") };
   try {
-    const out = await runOnce(channelStatusPrompt({ chat: situation, rows: rows.map((z) => ({ ...z, at: wallTimeText(z.at, tz) })), truncated }), {
+    const out = await runOnce(chatStatusPrompt({ chat: situation, rows: rows.map((z) => ({ ...z, at: wallTimeText(z.at, tz) })), truncated }), {
       // `chatId`: the call runs under the approval of the reading chat.
       timeoutMs: 120_000, ...agentRunFor(RETRIEVAL_ROLE), ...sandboxed(), chatId: reader.id,
       atConsumption: (v) => bookRetrieval(reader.id, v),

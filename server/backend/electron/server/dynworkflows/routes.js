@@ -22,7 +22,6 @@ import {
 } from "../store.js";
 import { dynTrees, decideApproval, restartDynAgent, startDynWorkflow, stopDynWorkflow, skipDynAgent, readAloudCopy } from "./run.js";
 import { dynApprovalDecided } from "../workflows/gates.js";
-import { channelAfterDelivery } from "../channels/delivery.js";
 import { RESERVED_NAMES, nameForbidden } from "./names.js";
 import { MetaError, ScriptError, checkScript } from "./script.js";
 import { takeOutput } from "./structured.js";
@@ -98,13 +97,10 @@ export async function dynWorkflowChatRoutes(ctx) {
       if (sub === "/dyn-workflows/approval" && m === "POST") {
         const b = await readBody(req); // archive: decideApproval checks the chat fresh after the body (409, starts nothing)
         // If a graph step holds at this card, it runs again BEFORE the ruling starts or delivers (workflows/gates.js
-        // dynApprovalDecided) — and channel messages that waited at it go afterwards as a turn of their own, as after
-        // an answered question (runs/routes.js /ask-answer).
-        let stepHeld = false;
-        const r = decideApproval(chat.id, b, { beforeRuling: (requestId) => { stepHeld = dynApprovalDecided(chat, requestId); } });
+        // dynApprovalDecided).
+        const r = decideApproval(chat.id, b, { beforeRuling: (requestId) => { dynApprovalDecided(chat, requestId); } });
         const response = send(res, r.status, r.body);
         r.go?.();
-        if (stepHeld) channelAfterDelivery(getChat(chat.id));
         return response;
       }
       // The StructuredOutput messenger of a workflow agent with a schema (mcp/tools/dynworkflows.js) — validation

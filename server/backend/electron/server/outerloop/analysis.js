@@ -15,7 +15,7 @@
 
 import * as store from "../store.js";
 import { T } from "../i18n.js";
-import { CHANNEL_STATUS_ROLES, channelStatusRow } from "../channels/lifecycle.js";
+import { CHAT_STATUS_ROLES, chatStatusRow } from "../communication/chat-status.js";
 import { NOTE } from "../communication/foreign-text.js";
 
 export const ANALYSIS_ACTIONS = Object.freeze(["history", "search", "call", "notes"]);
@@ -45,7 +45,7 @@ export function checkRunMarker(chat, raw) {
 const header = (chat) => ({ note: NOTE, chat: { id: chat.id, title: chat.title || "" } });
 
 export function analysisHistory(chat, q) {
-  const keep = q.includeTools === undefined || truthy(q.includeTools) ? CHANNEL_STATUS_ROLES.tools : CHANNEL_STATUS_ROLES.messages;
+  const keep = q.includeTools === undefined || truthy(q.includeTools) ? CHAT_STATUS_ROLES.tools : CHAT_STATUS_ROLES.messages;
   const cap = count(q.maxChars, 1200, 80, 8000);
   const limit = count(q.limit, 40, 1, 200);
   const all = store.listMessages(chat.id).filter((r) => keep.has(r.role));
@@ -54,13 +54,13 @@ export function analysisHistory(chat, q) {
   const part = all.slice(start, start + limit);
   return ok({
     ...header(chat), total: all.length, from: start, until: start + part.length,
-    lines: part.map((r) => ({ row: r.id, role: r.role, at: r.ts, text: channelStatusRow(r, cap) })),
+    lines: part.map((r) => ({ row: r.id, role: r.role, at: r.ts, text: chatStatusRow(r, cap) })),
   });
 }
 
 // An excerpt around the first hit — in the readable form of the row, else (the hit was in a JSON key) in the raw text.
 function excerpt(r, needle) {
-  for (const text of [channelStatusRow(r, 1_000_000), String(r.text || "")]) {
+  for (const text of [chatStatusRow(r, 1_000_000), String(r.text || "")]) {
     const i = text.toLowerCase().indexOf(needle);
     if (i < 0) continue;
     const from = Math.max(0, i - EXCERPT_MARGIN);

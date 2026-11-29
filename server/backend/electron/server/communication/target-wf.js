@@ -6,8 +6,8 @@
 
 import { T } from "../i18n.js";
 import { messageAhead, responseText, messageToAgent, workflowTarget } from "../dynworkflows/message.js";
-// Who writes to `wf:` is the same set as for `channel:` — the main agent of a coding chat. ONE list in sender.js.
-import { WRITES_CHANNEL as WRITES_WF } from "./sender.js";
+// Who writes to `wf:` is the same set as for `graph:` — the main agent of a coding chat. ONE list in sender.js.
+import { WRITES_AGENTS as WRITES_WF } from "./sender.js";
 
 /**
  * `address` = `{kind:"wf", runId, n}` (or `{kind:"subagent", id}` for an alias), `from` = "agent" | "human", `role` from

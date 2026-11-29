@@ -93,4 +93,4 @@ of a background run, deleted child chat → `graph-background.js` · `/workflow:
 - Why does a trigger test not move the waterline? → `definitions.js:workflowTriggerRoute` (`dryRun` without `fire: true`;
   otherwise the test would swallow the events the user is waiting for).
 - Why did my message not answer the waiting gate? → `gates.js:followUpRunSwitch`: only a human's message is the answer of a
-  waiting run; a message from an agent, a channel or a watch is earmarked or put back and never decides for the human.
+  waiting run; a message from an agent, another chat or a watch is earmarked or put back and never decides for the human.

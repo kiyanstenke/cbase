@@ -145,7 +145,7 @@ S.graphRuns = { runs: [], stops: [] };
 S.seededInvisible = false;
 S.seededHistoryDelayMs = 0;
 // Reconcile on open (`Chat/ChatViewModel+Reconcile.swift`; switches in detail in the README of this folder).
-// History of the main chat = seed + channel + `S.addenda` (stored after the start, seeds.mjs `mainHistory`).
+// History of the main chat = seed + agent messages + `S.addenda` (stored after the start, seeds.mjs `mainHistory`).
 S.addenda = [];
 S.gapRow = null; // `/fixture/gap`: stored RIGHT AFTER the next `GET …/log`
 S.runStream = null; // `/fixture/run-stream`: the next run streams in pieces; `null` = the usual run
@@ -949,7 +949,7 @@ S.pushTests = 0;
 // ── Settings that exist new on mobile ─────────────────────────────────────────
 // Every secret value follows the real server here: it is stored and used but NEVER returned — the answer says only THAT one is set
 // (`hasKey` or `hasToken`). Seed and reset read from the SAME factories. Two separate literals would drift apart at the next field,
-// and a test would check a state that existed only once; `channelSeed()` below has the same build for the same reason.
+// and a test would check a state that existed only once; `messageSeed()` below has the same build for the same reason.
 
 /// Read aloud (ElevenLabs). Without a key there is no voice list — that is the one condition on which the view hangs its "Load
 /// voices" button.
@@ -1167,7 +1167,7 @@ function notifyChoice(raw, allowed = NOTIFY_CHAT_KINDS) {
   return out;
 }
 // Approval card: on request (`POST /fixture/approval`) ONE open card in the history of the main chat. Default without, otherwise the
-// row tests would count one card too many; `POST /fixture/approval {off:true}` clears it (like `/fixture/channel {off:true}`, not
+// row tests would count one card too many; `POST /fixture/approval {off:true}` clears it (like `/fixture/message-out {off:true}`, not
 // `reset-run`: it is seeded BEFORE the app start).
 S.approvalSeed = false;
 S.approvalDecision = null;
@@ -1192,54 +1192,31 @@ function approvalRows(id) {
   }
   return rows;
 }
-// ── Channels ──
-// A channel between the main chat and the extra chat "Zahlungs-Bug im Checkout", seeded on request (`POST /fixture/channel`). The
-// default stays WITHOUT channel: the row counts of the chat tests would otherwise see one channel card more. `POST /fixture/channel
-// {off:true}` clears it again.
-const channelId = "90000000-0000-4000-8000-000000000001";
-const channelPartnerId = "20000000-0000-4000-8000-000000000003";
-S.channelSeed = false;
-S.channel = null;
-function channelSeed() {
-  return {
-    id: channelId, workspaceId, name: "Kasse-Umbau", status: "open", cap: 8, agentsSinceHuman: 1,
-    lastSeq: 2, readSeq: 0, creatorChatId: channelPartnerId, proposalItemId: null,
-    createdAt: 1_800_000_300_000, updatedAt: 1_800_000_301_000,
-    participants: [
-      { chatId: channelPartnerId, participantKind: "chat", cursor: 2, name: "Zahlungs-Bug im Checkout", kind: "normal", unread: 0, running: false },
-      { chatId, participantKind: "chat", cursor: 2, name: "Queue-Test", kind: "normal", unread: 0, running: false },
-    ],
-    messages: [
-      { messageId: 1, seq: 1, sender: { kind: "chat", chatId: channelPartnerId, name: "Zahlungs-Bug im Checkout" }, systemKind: "", text: "Bitte zuerst den Zahlungsfluss prüfen — die Belege liegen in der Ablage.", files: [], at: 1_800_000_300_000 },
-      { messageId: 2, seq: 2, sender: { kind: "chat", chatId, name: "Queue-Test" }, systemKind: "", text: "Zahlungsfluss geprüft: zwei Stellen offen, Plan liegt bei.", files: [{ name: "plan.md", size: 1240, origin: "workspace", file: "channel-2-1-plan.md" }], at: 1_800_000_301_000 },
-    ],
-  };
+// ── Agent messages between chats ──
+// The main chat and the extra chat "Zahlungs-Bug im Checkout" wrote to each other (`cbase_agent_send` to `chat:<id>`), seeded on
+// request (`POST /fixture/message-out`). Two rows in the main chat's history, like the server writes them: the INBOUND message (role
+// `user`, `<cbase-message … address="chat:<id>">`, runs/message-marker.js) and, last, the SENDER's card (role `message_out`, JSON
+// `{ to: { chatId, name }, text, at }`). The default stays WITHOUT: the row counts of the chat tests would otherwise see two cards
+// more. `POST /fixture/message-out {off:true}` clears it again.
+const messagePartnerId = "20000000-0000-4000-8000-000000000003";
+const messagePartnerName = "Zahlungs-Bug im Checkout";
+const MESSAGE_OUT_TEXT = "Zahlungsfluss geprüft: zwei Stellen offen, Plan liegt bei.";
+S.messageSeed = null; // null = off, otherwise { text } of the sender's card
+function messageSeed(text) {
+  return { text: typeof text === "string" && text ? text : MESSAGE_OUT_TEXT };
 }
-// `publicChannel` of the server: participants with cursor rest, unread of the user against the read mark; the messages only on request
-// (single view), as cards with channel name.
-function channelView(k, { messages = false } = {}) {
-  const { messages: n, ...rest } = k;
-  const out = { ...rest, unreadUser: Math.max(0, k.lastSeq - k.readSeq) };
-  if (messages) out.messages = n.map((m) => ({ channelId: k.id, channelName: k.name, direction: "log", ...m }));
-  return out;
-}
-function channelSystem(k, kind, text) {
-  k.lastSeq += 1;
-  k.messages.push({ messageId: k.lastSeq, seq: k.lastSeq, sender: { kind: "system", chatId: null, name: "System" }, systemKind: kind, text, files: [], at: Date.now() });
-  k.updatedAt = Date.now();
-}
-// The channel rows in the history of a participant (role "channel"): "out" on the sender, "in" on the recipient, system messages as
-// "log" — like `channelCard` on the server.
-function channelRows(participantChatId) {
-  if (!S.channelSeed || !S.channel || !S.channel.participants.some((t) => t.chatId === participantChatId)) return [];
-  return S.channel.messages.map((m) => ({
-    role: "channel", ts: m.at, attachments: [],
-    text: JSON.stringify({
-      channelId: S.channel.id, channelName: S.channel.name, messageId: m.messageId, seq: m.seq,
-      direction: m.sender.kind === "system" ? "log" : m.sender.chatId === participantChatId ? "out" : "in",
-      sender: m.sender, systemKind: m.systemKind, text: m.text, files: m.files, at: m.at,
-    }),
-  }));
+function messageRows() {
+  if (!S.messageSeed) return [];
+  return [
+    {
+      role: "user", ts: 1_800_000_300_000, attachments: [],
+      text: `<cbase-message from="${messagePartnerName}" kind="agent" address="chat:${messagePartnerId}">\nBitte zuerst den Zahlungsfluss prüfen — die Belege liegen in der Ablage.\n</cbase-message>`,
+    },
+    {
+      role: "message_out", ts: 1_800_000_301_000, attachments: [],
+      text: JSON.stringify({ to: { chatId: messagePartnerId, name: messagePartnerName }, text: S.messageSeed.text, at: 1_800_000_301_000 }),
+    },
+  ];
 }
 
 // ── Terminal (fixture) ──────────────────────────────────────────────────────
@@ -1395,4 +1372,4 @@ function dynShort(w) {
   return short;
 }
 
-export { AGENT_MODEL_KEYS, dynWorkflowsDefault, dynLibrarySeed, dynShort, dynScript, agentEffective, workspaceId, chatId, projectId, workspace, workspaceId2, workspace2, extraChats, chatStreams, globalStreams, browserId, browserState, crc32, pngChunk, framePng, fixturePng, fixtureFiles, defaultWorkflows, defaultSkills, defaultPagesSkills, longSkillBody, limitWaitState, limitWaitFor, limitEvent, autoContinueList, stepsOf, emptyRun, runOf, lockOf, LOCK_SCOPES_FIXTURE, workflowMeta, workflowFull, artifactSha, artifactMeta, ASK_REQUEST_ID, ASK_QUESTIONS, ASK_QUESTIONS_THREE, fileByPath, fileTree, browserFrame, resetGit, gitTree, gitGraph, gitCommitPart, gitViewRows, gitViewResponse, NOTIFY_KINDS, NOTIFY_CHAT_KINDS, NOTIFY_SCHEDULE_KINDS, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, autocompactDoc, ttsSeed, TTS_VOICES, WEB_SEARCH_PROVIDERS, webSearchSeed, permissionRulesSeed, CREDIT_GATE_THRESHOLD, creditSeed, limitClockTime, autoContinueWaitingSeed, gitlabAccountId, gitlabAccountsSeed, gitlabTokensSeed, gitlabCheck, openrouterSeed, OPENROUTER_MODELS, defaultLevelOf, HOOK_EVENTS, resetSettings, notifyChoice, APPROVAL_REQUEST_ID, APPROVAL_INPUT, approvalRows, channelId, channelSeed, channelView, channelSystem, channelRows, archiveEmpty, archivePage, matchesArchive, withArchive, archiveOpen, finalSet, terminalId, terminalState, terminalWrite, json, event, chatEvent, globalEvent, body, schedule, clearRun, publicQueue, servicesProject2, servicesSeed, serviceResources, SERVICES_HOST_GATEWAY, SERVICES_HOST_BACKEND, SERVICES_AGENT_BROWSER, channelPartnerId };
+export { AGENT_MODEL_KEYS, dynWorkflowsDefault, dynLibrarySeed, dynShort, dynScript, agentEffective, workspaceId, chatId, projectId, workspace, workspaceId2, workspace2, extraChats, chatStreams, globalStreams, browserId, browserState, crc32, pngChunk, framePng, fixturePng, fixtureFiles, defaultWorkflows, defaultSkills, defaultPagesSkills, longSkillBody, limitWaitState, limitWaitFor, limitEvent, autoContinueList, stepsOf, emptyRun, runOf, lockOf, LOCK_SCOPES_FIXTURE, workflowMeta, workflowFull, artifactSha, artifactMeta, ASK_REQUEST_ID, ASK_QUESTIONS, ASK_QUESTIONS_THREE, fileByPath, fileTree, browserFrame, resetGit, gitTree, gitGraph, gitCommitPart, gitViewRows, gitViewResponse, NOTIFY_KINDS, NOTIFY_CHAT_KINDS, NOTIFY_SCHEDULE_KINDS, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, autocompactDoc, ttsSeed, TTS_VOICES, WEB_SEARCH_PROVIDERS, webSearchSeed, permissionRulesSeed, CREDIT_GATE_THRESHOLD, creditSeed, limitClockTime, autoContinueWaitingSeed, gitlabAccountId, gitlabAccountsSeed, gitlabTokensSeed, gitlabCheck, openrouterSeed, OPENROUTER_MODELS, defaultLevelOf, HOOK_EVENTS, resetSettings, notifyChoice, APPROVAL_REQUEST_ID, APPROVAL_INPUT, approvalRows, archiveEmpty, archivePage, matchesArchive, withArchive, archiveOpen, finalSet, terminalId, terminalState, terminalWrite, json, event, chatEvent, globalEvent, body, schedule, clearRun, publicQueue, servicesProject2, servicesSeed, serviceResources, SERVICES_HOST_GATEWAY, SERVICES_HOST_BACKEND, SERVICES_AGENT_BROWSER, messageSeed, messageRows, messagePartnerId };

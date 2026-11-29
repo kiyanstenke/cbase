@@ -202,9 +202,9 @@ test("ChatRightSidebar: ChatPane passes every prop of the contract, each under i
 });
 
 test("ChatRightSidebar: the bar lives only in ChatRightSidebar.tsx — no identifier, no building block left in ChatPane", () => {
-  // The handles of the probes (artifact modal, agents, channel) and the building blocks of the four tabs.
-  for (const marker of ["data-chat-bar", "data-bar-rail", "data-bar-panel", "data-agent-rail", "data-channel-pill-unread",
-    "<ChannelSidebar", "<GitSidebar", "<AgentBar", "<ArtifactTree", "<TerminalsPane", "<BrowserPane", "useChannelStatus(",
+  // The handles of the probes (artifact modal, agents) and the building blocks of the tabs.
+  for (const marker of ["data-chat-bar", "data-bar-rail", "data-bar-panel", "data-agent-rail",
+    "<GitSidebar", "<AgentBar", "<ArtifactTree", "<TerminalsPane", "<BrowserPane",
     "saveTextArtifact", "uploadArtifacts", "revealArtifact", "toggleArtifactDir", "openArtifactDirs", "textDraftTitle"]) {
     assert.ok(!pane.includes(marker), `remnant of the bar in ChatPane: ${marker}`);
     assert.ok(sidebar.includes(marker), `missing in ChatRightSidebar: ${marker}`);
@@ -574,7 +574,7 @@ test("reducer: onEvent in ChatPane is the shell — one setBubbles at the head, 
   const header = code.indexOf("streamRef.current = streamAfterEvent(evt, ctx);");
   assert.ok(header < code.indexOf('if (evt.type === "harness")'), "snapshot, reducer and stream state stand before the first switch");
   // Marks of a mutation that must no longer occur in the body.
-  for (const marker of ['{ role: "', ".blocks", "streaming:", "streamRef.current = {", "streamRef.current.open", "streamRef.current.gotText", "startAssistant(", "pushAsk(", "pushApproval(", "pushCapture(", "pushChannel(", "appendText(", "appendThinking(", "addTool(", "upsertTool(", "setToolResult(", "finish(", "attachSummaryToLast(", "startInjectedTurn(", "appendUserMessage(", "seedStreamedText(", "applyClear(", "addError(", "markAskAnswered(", "markApprovalDecided(", "mutateBlocks(", "closeOpenAsks(", "resultToText("]) {
+  for (const marker of ['{ role: "', ".blocks", "streaming:", "streamRef.current = {", "streamRef.current.open", "streamRef.current.gotText", "startAssistant(", "pushAsk(", "pushApproval(", "pushCapture(", "pushOutgoing(", "appendText(", "appendThinking(", "addTool(", "upsertTool(", "setToolResult(", "finish(", "attachSummaryToLast(", "startInjectedTurn(", "appendUserMessage(", "seedStreamedText(", "applyClear(", "addError(", "markAskAnswered(", "markApprovalDecided(", "mutateBlocks(", "closeOpenAsks(", "resultToText("]) {
     assert.ok(!code.includes(marker), `mutation mark in the body of onEvent: ${JSON.stringify(marker)}`);
   }
   // What refs the shell reads, it reads AFTER the snapshot only for side effects — the reducer gets only ctx. The fields of the
@@ -584,7 +584,7 @@ test("reducer: onEvent in ChatPane is the shell — one setBubbles at the head, 
     assert.ok(ctxBuild.includes(field), `reducerCtx carries ${field}`);
   }
   // The four mutators that are called outside the stream are shells over the pure versions.
-  for (const [name, pure] of [["addError", "addErrorPure(prev, text)"], ["applyClear", "applyClearPure(prev, at)"], ["markAskAnswered", "markAskAnsweredPure(prev, requestId, answers, overChannel)"], ["markApprovalDecided", "markApprovalDecidedPure(prev, requestId, ruling)"]]) {
+  for (const [name, pure] of [["addError", "addErrorPure(prev, text)"], ["applyClear", "applyClearPure(prev, at)"], ["markAskAnswered", "markAskAnsweredPure(prev, requestId, answers)"], ["markApprovalDecided", "markApprovalDecidedPure(prev, requestId, ruling)"]]) {
     assert.ok(pane.includes(`setBubbles((prev) => ${pure})`), `${name} in ChatPane calls the pure version: ${pure}`);
   }
   // And the reducer itself knows no React, no setter, no ref, no clock, no fetch.
@@ -598,7 +598,7 @@ test("reducer: onEvent in ChatPane is the shell — one setBubbles at the head, 
 // The event kinds of the chat stream, in two lists: what the reducer processes (bubbles), and what only the shell processes
 // (states, reloading). Together they cover every kind that occurs in the recordings.
 const IN_REDUCER = {
-  harness: ["connected", "run_started", "run_done", "run_aborted", "run_error", "compacted", "cleared", "permission_request", "approval_ruling", "permission_resolved", "ask_request", "ask_resolved", "channel_message", "capture_message", "message_injected", "user_message", "goal_check", "monitor", "workflow_step", "limit_line", "workflow_marker", "workflow_approval", "workflow_approval_decided"], // workflow_marker: start/end marker of a dynamic workflow; workflow_approval(_decided): approval card
+  harness: ["connected", "run_started", "run_done", "run_aborted", "run_error", "compacted", "cleared", "permission_request", "approval_ruling", "permission_resolved", "ask_request", "ask_resolved", "message_out", "capture_message", "message_injected", "user_message", "goal_check", "monitor", "workflow_step", "limit_line", "workflow_marker", "workflow_approval", "workflow_approval_decided"], // workflow_marker: start/end marker of a dynamic workflow; workflow_approval(_decided): approval card
   types: ["harness", "stream_event", "user", "assistant", "result", "row"], // row: a history row outside the turn stream, bubbles only
   stream_event: ["content_block_delta", "content_block_start"],
 };

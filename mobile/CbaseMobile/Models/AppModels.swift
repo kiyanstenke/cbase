@@ -34,7 +34,7 @@ struct ServiceEvent: Codable, Identifiable, Hashable, Sendable {
     var body: String
     /// Regular chat (workflow trigger, requested review); tapping the notification opens it.
     var chatId: String?
-    /// Question/review: the card is closed (answered, answered via a channel, or dismissed).
+    /// Question/review: the card is closed (answered or dismissed).
     /// The entry stays but no longer prompts for action.
     var resolved: Bool
 

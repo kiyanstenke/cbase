@@ -19,7 +19,8 @@
 //   "cbase_proposal_submit" or "cbase_artifacts_read" removed from OUTER_LOOP_LOCKED => (3) red; mcp/offering.js without a list the
 //   full catalog instead of ONLY_OUTER_LOOP => (2) red;
 //   visibility.js lockedForOuterLoop without a marker again `ONLY_OUTER_LOOP.includes(name)` => (1) red (the main run offered
-//   cbase_agenda_maintain); runs/agent-set.js FULL_SET only without ONLY_OUTER_LOOP => (1) red.
+//   cbase_agenda_maintain); runs/agent-set.js FULL_SET only without ONLY_OUTER_LOOP => (1) red;
+//   mcp/tools/agents.js without `if (u.outerLoop) return OUTER_LOOP_SEND;` => (4) red (the description names wf:).
 //
 // Run alone: CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_SWEEP_MS=2000 CBASE_AGENT_STALL_MS=3600000
 // CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/outerloop-visibility.test.js
@@ -198,7 +199,7 @@ test("(4) description with a marker = the server's response: agent_send only cha
   }
   // Without a marker: the descriptions of the coding chat (counter-check - otherwise the test would only check a text that does not exist).
   const without = await toolsList({});
-  assert.match(without.find((t) => t.name === "cbase_agent_send").description, /channel:/);
+  assert.match(without.find((t) => t.name === "cbase_agent_send").description, /wf:<runId>/);
   assert.ok(without.find((t) => t.name === "cbase_agents_list").inputSchema.properties.view.enum.includes("start"));
   assert.ok(TOOLS.some((t) => t.name === ANALYSIS));
 

@@ -41,7 +41,7 @@
 //     header `[SYSTEM-DEFAULTS` (any revision, also the old form without one): yes only if it begins verbatim with
 //     THIS block; any other revision ⇒ no. Only the most recent block counts ("a newer revision replaces this one
 //     entirely"): after A, B, A is due again (project there and back, copy → main, goal set → cleared, skill on → off
-//     …). A QUOTE of the marker (completion notice, channel, pasted text) does not begin with the header and does not
+//     …). A QUOTE of the marker (completion notice, agent message, pasted text) does not begin with the header and does not
 //     count; a forged header with the right revision but a different body is not a block of this revision (verbatim,
 //     not just the marker).
 // No storage in the database: a server restart loses nothing (the rollout lies where it lay), and where the proof is

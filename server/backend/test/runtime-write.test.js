@@ -31,7 +31,7 @@
 //        `attachments -> home/target` at the destination
 //   (14) runs/session-transfer.js pullClaudeSession, removeCopies   `home/.claude/projects -> home/target`, `<sid>.jsonl ->
 //        home/secret.txt` (back to B), `projects/<slug> -> home/target` (rm -r outwards)
-//   (15) channels/messages.js stageChannelFiles        `attachments/<chat>/channel-… -> home/fresh.txt` (dangling)
+//   (15) gone with the channels (their file staging, channels/messages.js); the number stays free
 //   (16) workflows/graph-start.js attachments of the child chat   `attachments -> home/target`
 //   (17) workflows/graph-background.js output file           `graph-<id>.json -> home/fresh.json` (dangling)
 //   (18) chats/routes.js upload                                 `attachments/<chat> -> home/target` => 409
@@ -46,7 +46,7 @@
 // the race between two writes of the SAME request (the name carries `Date.now()`); covered via (B).
 //
 // COUNTER-TESTS. (a) The state before the repair: this file against the old tree plus only the new sheet and the test seams
-// (`_tabsSave`, `_profilePrepare`, `_attachmentsCopy`, `_runEnds`, `_placeholder`) => (1)–(21) red, (B) green. (b) Per site the guard
+// (`_tabsSave`, `_profilePrepare`, `_attachmentsCopy`, `_runEnds`, `_placeholder`) => (1)–(21) red (without (15)), (B) green. (b) Per site the guard
 // removed at its line (the old path writer put in again), the file run. Sabotage = the helper call replaced by `false`, only the named
 // check run (`--test-name-pattern`):
 //   providers/agent-runtime.js writeOutputFile                       => (1) red
@@ -64,7 +64,6 @@
 //   runs/agents.js cleanUpAgent                                       => (11) red
 //   runs/runtime-location.js copyFallsMissing => (12) red; move => (13) red
 //   runs/session-transfer.js copyFile, copyFolder, removeCopies => (14) each red
-//   channels/messages.js stageChannelFiles                            => (15) red
 //   workflows/graph-start.js copyAttachments                          => (16) red
 //   workflows/graph-background.js output file                         => (17) red
 //   chats/routes.js upload                                            => (18) red
@@ -102,7 +101,6 @@ import { initCaptures, markSent, startRecording, stopRecording, takeScreenshot }
 import { prepareChatProfile, reapUnusedChatProfiles, releaseStaleLocks, removeChatProfile, saveChatLogins } from "../electron/server/browser-profiles.js";
 import { cleanUpAgent } from "../electron/server/runs/agents.js";
 import { removeCopies, sessionSlug, pullClaudeSession } from "../electron/server/runs/session-transfer.js";
-import { stageChannelFiles } from "../electron/server/channels/messages.js";
 import { _attachmentsCopy } from "../electron/server/workflows/graph-start.js";
 import { _runEnds } from "../electron/server/workflows/graph-background.js";
 import { _placeholder } from "../electron/server/projectbox/instance.js";
@@ -695,21 +693,6 @@ async function projectInChat(ctx, chatId = ctx.chat.id) {
   fs.mkdirSync(w.root, { recursive: true });
   return w;
 }
-
-test("(15) stageChannelFiles: `attachments/<chat>/channel-… -> outside` (dangling) — no file created in B", async () => {
-  await withAgentsServer(async (ctx) => {
-    const w = await projectInChat(ctx);
-    const home = createHome(ctx.root);
-    write(path.join(DIRS.channelFiles, "k1", "channel-1-1-plan.txt"), "PLAN");
-    reference(path.join(home, "fresh.txt"), path.join(w.attachments, ctx.chat.id, "channel-1-1-plan.txt"));
-    const prior = image(home);
-    stageChannelFiles({ id: "k1" }, store.getChat(ctx.chat.id), [{ files: [{ file: "channel-1-1-plan.txt" }] }]);
-    assert.deepEqual(image(home), prior, "the channel file was created outside");
-    const dst = path.join(w.attachments, ctx.chat.id, "channel-1-1-plan.txt");
-    assert.ok(lstatOrNull(dst).isFile(), "the link fell, the file lies in the runtime folder");
-    assert.equal(fs.readFileSync(dst, "utf8"), "PLAN");
-  });
-});
 
 test("(16) attachments of the child chat: `attachments -> outside` — no attachment copied into B", async () => {
   await withAgentsServer(async (ctx) => {

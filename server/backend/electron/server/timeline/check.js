@@ -8,7 +8,7 @@
 //   400 ONLY_READING       a read tool (read-tools.js) is no evidence
 //   400 NO_PROOF           a tool of cbase's own bookkeeping (read-tools.js INTERN_TOOLS: agenda, task list, question,
 //                          starting a subagent …), a row that is no message of the user, the agent or a subagent
-//                          (MESSAGE_ROLES — not a question, the answer to it, goal, channel card, workflow state, limit, hint,
+//                          (MESSAGE_ROLES — not a question, the answer to it, goal, sent message card, workflow state, limit, hint,
 //                          meta), or a command of the user ("/status") — the refusal says what qualifies instead
 //   400 FAILED             the call failed — or has no result (yet): unknown is not "succeeded"
 //   400 ANCHOR             SHA in no code repo of the project, not on the branch named, or wrong shape
@@ -49,8 +49,8 @@ function tagsRead(raw) {
 // Which messages are evidence: only what a human or an agent SAYS in the conversation — the user (a delivered completion
 // notice also sits under `user`), the main agent, a subagent (`sub_text`). Everything else is control or display by cbase:
 // `ask`/`ask_answer` (a question changes nothing, its answer is a decision — that belongs in the text of the event that
-// carries it out), `goal`, `clear`, `limit`, `workflow` (state of a graph workflow — the chat reports the result), `channel`
-// (the card of ANOTHER chat — the timeline agent records its events on that chat), `meta`, hints, notes, `monitor`, `capture`,
+// carries it out), `goal`, `clear`, `limit`, `workflow` (state of a graph workflow — the chat reports the result), `message_out`
+// (the card of a message sent to ANOTHER chat — the timeline agent records its events on that chat), `meta`, hints, notes, `monitor`, `capture`,
 // approvals. An allowlist: a new role proves nothing until it is listed here.
 export const MESSAGE_ROLES = Object.freeze(["user", "assistant", "sub_text"]);
 // A command of the user ("/status", "/workflow:deploy now") is an instruction, not a report. Only one word right behind the
@@ -60,7 +60,7 @@ const COMMAND = /^\s*\/[\p{L}\p{N}_:.-]+(?:\s|$)/u;
 const ROLES_TEXT = {
   ask: () => T("a question to the user"),
   ask_answer: () => T("the user's answer to a question — a decision"),
-  channel: () => T("a card from another chat"),
+  message_out: () => T("a message sent to another chat"),
   workflow: () => T("the state of a workflow"),
   goal: () => T("a goal"),
 };

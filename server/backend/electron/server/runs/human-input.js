@@ -11,7 +11,7 @@
 // WHAT COUNTS AS HUMAN: only the cause "user", and only as the CALLER stated it (allowlist HUMAN_CAUSES). A queue
 // entry carries `causeSpecified` next to `cause` for this: `cause` is the value the run goes by (missing ⇒ "user",
 // and doRun also turns an unknown one into "user"), `causeSpecified` the one the caller of deliverUserPrompt named
-// explicitly — never filled in. If it is missing, the input is NOT human (empty is not unknown); likewise channel,
+// explicitly — never filled in. If it is missing, the input is NOT human (empty is not unknown); likewise agent message,
 // schedule, event, "agent" (completion notice), "message" (an agent's message, runs/message-marker.js; guard
 // communication-graph.test.js) and any invented cause. A run that starts without inputs (graph step, target continuation,
 // restart, continuation of a wait row) has no human input.
@@ -25,7 +25,7 @@
 // attachments }`. It travels with the input through queue (also `run_inputs`), head bundle, injection, follow-up
 // run, steer and restart (stored on `active_runs`), and the running turn reads it via `announcementsInTurn`. It may
 // be SET by the message route (`messageChatRoutes`) and by an occurrence of a scheduled job (scheduled/run.js, see
-// below) — no client body, no channel. An invalid form is silently dropped here (`announcementForm`), the input
+// below) — no client body, no agent message. An invalid form is silently dropped here (`announcementForm`), the input
 // stays; an entry WITHOUT an announcement carries no field either (the golden anchors of `run_inputs` stay the same).
 //
 // THE SCHEDULED RUN: an occurrence of a scheduled job arrives with cause "schedule" and explicitly carries `human` —
@@ -138,7 +138,7 @@ function humanFrom(inputs) {
 }
 
 // A turn that ONLY machines triggered (used by the auto title, runs/post-run.js autoTitleHook): it runs, carries
-// inputs, and EVERY one explicitly names a non-human cause (wake call, completion notice, monitor, wakeup, channel,
+// inputs, and EVERY one explicitly names a non-human cause (wake call, completion notice, monitor, wakeup, message,
 // schedule …). A turn without inputs (doRun directly — an app agent, a graph step) or with an input without a stated
 // cause is NOT "without human" — there it is unknown, and the usual rules apply (empty is not unknown).
 function turnWithoutHuman(chatId) {

@@ -48,10 +48,6 @@ const setActiveRunSession = (chatId, { session = "", provider = "", model = "" }
       .run(String(session || ""), String(provider || ""), String(model || ""), chatId)
     : db.prepare("UPDATE active_runs SET session = ?, provider = ?, model = ? WHERE chat_id = ? AND started_at = ?")
       .run(String(session || ""), String(provider || ""), String(model || ""), chatId, Number(startedAt))).changes > 0;
-// Rewrite only the prompt of an existing row (the one-off migration of the agent communication,
-// channels/migration-communication.js): counters, start time and everything else stay, a missing row is not created.
-const setActiveRunPrompt = (chatId, prompt) =>
-  db.prepare("UPDATE active_runs SET prompt = ? WHERE chat_id = ?").run(String(prompt ?? ""), chatId).changes;
 export const bumpActiveRunAttempts = (chatId) =>
   db.prepare("UPDATE active_runs SET attempts = attempts + 1 WHERE chat_id = ?").run(chatId).changes;
 
@@ -95,9 +91,6 @@ export const getPendingResume = (chatId) =>
   pendingRow(db.prepare(`SELECT ${PENDING_COLS} FROM pending_resumes WHERE chat_id = ?`).get(chatId));
 export const listPendingResumes = () =>
   db.prepare(`SELECT ${PENDING_COLS} FROM pending_resumes ORDER BY due_at`).all().map(pendingRow);
-// Like setActiveRunPrompt: only the prompt, counters and due time stay (the migration of the agent communication).
-const setPendingResumePrompt = (chatId, prompt) =>
-  db.prepare("UPDATE pending_resumes SET prompt = ? WHERE chat_id = ?").run(String(prompt ?? ""), chatId).changes;
 export const clearPendingResume = (chatId) =>
   db.prepare("DELETE FROM pending_resumes WHERE chat_id = ?").run(chatId).changes;
 // Next attempt postponed (the limit still stood when it became due, or the reset was unknown).
@@ -196,4 +189,4 @@ function deleteHints(ids) {
 }
 const deleteChatHints = (chatId) =>
   db.prepare("DELETE FROM chat_hints WHERE chat_id = ?").run(chatId).changes;
-export { initAnnouncementsSchema, initActiveRunConsumptionSchema, setActiveRunSession, initHintSchema, createHint, openHints, deleteHints, deleteChatHints, setActiveRunPrompt, setPendingResumePrompt };
+export { initAnnouncementsSchema, initActiveRunConsumptionSchema, setActiveRunSession, initHintSchema, createHint, openHints, deleteHints, deleteChatHints };

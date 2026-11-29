@@ -6,8 +6,8 @@
 //                                       execution gets (set.js — description side = execution side), then the agent's task.
 //   buildInput({ agent, chat, fromId, since, sinceDisplay, lastNote, trigger })
 //                                       the fenced input: the rows of the chat above the watermark (`messages.id > fromId`,
-//                                       on the first run additionally from `since`; channels/lifecycle.js
-//                                       channelStatusHistory — the same cap, the oldest drop, the hint says so) and the
+//                                       on the first run additionally from `since`; communication/chat-status.js
+//                                       chatStatusHistory — the same cap, the oldest drop, the hint says so) and the
 //                                       last own note. → `{ text, untilId, rows }`; `untilId` is the watermark of the next
 //                                       run (set only from `finished`, outerloop/run.js). For the timeline agent
 //                                       (`gapless`) truncated from the FRONT, `untilId` = last row seen, `rest` = track
@@ -19,8 +19,8 @@
 // cbase_chat_analysis.
 //
 // The tool primer: toolchain/tool-catalog.js toolPrimer (the rows of the coding groups) for everything EXCEPT the group
-// communication — its row describes channels, the view "channel" and (at the read level) "you cannot write to another
-// chat"; an outer loop run has no channels and does write with agent_send. The rows for those two tools and the analysis
+// communication — its row describes subagents and workflows and (at the read level) "you cannot write to another chat";
+// an outer loop run reaches neither and does write with agent_send. The rows for those two tools and the analysis
 // tool are HERE.
 //
 // The agenda keeper: its frame additionally names its two fixed tools (cbase_agenda, cbase_agenda_maintain — the same
@@ -33,7 +33,7 @@
 import { T } from "../i18n.js";
 import { GROUP_COMMUNICATION, externalToolPrimer, toolPrimer } from "../toolchain/tool-catalog.js";
 import { wallTimeText } from "../cron.js";
-import { CHANNEL_STATUS_RAW_MAX, channelStatusHistory } from "../channels/lifecycle.js";
+import { CHAT_STATUS_RAW_MAX, chatStatusHistory } from "../communication/chat-status.js";
 import { timeZoneDefault } from "../workspaces/timeZone.js";
 import { disarm } from "../runs/message-marker.js";
 import { ONLY_OUTER_LOOP } from "../../mcp/visibility.js";
@@ -48,8 +48,8 @@ const COMMUNICATION = new Set(GROUP_COMMUNICATION.tools);
 
 const HEADER = "Your toolset in this run (you have nothing else — what is missing here does not exist for you):";
 const ROW_ANALYSIS = "- cbase_chat_analysis — read the OBSERVED chat beyond the input: action \"history\" pages through the whole history including tool calls (every line carries its row), \"search\" finds text across all roles, \"call\" returns a tool call with its result (row from \"history\"), \"notes\" your earlier notes on this chat. Only this chat, only during this run.";
-const ROW_LIST = "- cbase_agents_list — FIND and READ the other chats of this workspace, as far as the observed chat may read them: without arguments the summary (the most recently active chats with the summarizer's note), view \"chats\" searches (title, first user message, full text, the summarizer's notes), view \"chat\" reads one chat. You cannot reach subagents, workflows and channels of the observed chat.";
-const ROW_SEND = "- cbase_agent_send — WRITE to a chat of this workspace (to = \"chat:<id>\", also the observed one): as yourself, never in the name of the observed chat; the message arrives there as a card \"Outer Loop <your name>\" after its running turn, without a channel. ONE-WAY: you get no answer. An archived chat and one waiting for the human's answer to a question accept nothing. Write only if your task requires it — every message wakes the chat and costs a run.";
+const ROW_LIST = "- cbase_agents_list — FIND and READ the other chats of this workspace, as far as the observed chat may read them: without arguments the summary (the most recently active chats with the summarizer's note), view \"chats\" searches (title, first user message, full text, the summarizer's notes), view \"chat\" reads one chat. You cannot reach subagents and workflows of the observed chat.";
+const ROW_SEND = "- cbase_agent_send — WRITE to a chat of this workspace (to = \"chat:<id>\", also the observed one): as yourself, never in the name of the observed chat; the message arrives there as a card \"Outer Loop <your name>\" after its running turn. ONE-WAY: you get no answer. An archived chat and one waiting for the human's answer to a question accept nothing. Write only if your task requires it — every message wakes the chat and costs a run.";
 
 const ROW_AGENDA_READ = "- cbase_agenda — read the agenda of the OBSERVED chat: title, description, the tree of items with status, and its version. Always with done: true — without it the finished items are left out, and you would create again what is already done; search finds what went to the archive. Without chatId exactly this chat.";
 const ROW_AGENDA_MAINTAIN = "- cbase_agenda_maintain — CATCH UP the agenda of the observed chat: create new items, move the status of a leaf forward (open → in_work → done), title and description only while they are empty. Do not delete, move or rephrase anything — that stays with the main agent; it learns of each of your changes and takes precedence.";
@@ -191,7 +191,7 @@ export function buildInput({ agent, chat, fromId = 0, since = 0, sinceDisplay = 
   const gapless = Boolean(agent?.gapless);
   // The stage of the track (outerloop/track.js): a gapless agent whose last run failed on its track reads both caps
   // smaller (2^-stage). Stage 0 = the full caps.
-  const history = channelStatusHistory(chat, Number(since) || 0, "messages", { fromId: Number(fromId) || 0, ...(gapless ? { ofFront: true, max: capOnStage(CHANNEL_STATUS_RAW_MAX, stage) } : {}) });
+  const history = chatStatusHistory(chat, Number(since) || 0, "messages", { fromId: Number(fromId) || 0, ...(gapless ? { ofFront: true, max: capOnStage(CHAT_STATUS_RAW_MAX, stage) } : {}) });
   let { rows, truncated, untilId } = history;
   // The timeline agent: the project's latest events and the index of the tool calls of EXACTLY this track (the same lower
   // bound `since`). If the index was truncated, the watermark sits before the first call not shown, and the history shows

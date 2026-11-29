@@ -5,13 +5,11 @@ import { type Block } from "@/components/AssistantBlocks";
 import { type LimitLine } from "@/components/LimitStrip";
 import { type AskAnswer, type AskQuestion } from "@/components/AskCard";
 import { type CaptureMessage } from "@/components/CaptureCard";
-import { type ChannelCardData, type OverChannel } from "@/components/ChannelCard";
 import { type ApprovalRuling, type ApprovalCardData } from "@/components/ApprovalCard";
 import { applyToolInput, applyToolResult, mutateUnderParent } from "../../lib/tool-result.js";
 import { missingBeginning } from "../../lib/stream.js";
-import { withChannelCard } from "../../lib/channel-card.js";
 import { finishedRow, completionNoticeDuplicate, isCompletionNotice } from "../../lib/completionNotice.js";
-import { messageCard, type InboundAgentMessage } from "../../lib/agents-message.js";
+import { messageCard, readMessageOut, MESSAGE_OUT_ROLE, type InboundAgentMessage, type OutgoingAgentMessage } from "../../lib/agents-message.js";
 import { hintSeparator, type SeparatorKind } from "../../lib/hint.js";
 import { rememberRow } from "../../lib/bubbles-key.js";
 import { rememberTime, passOnTimes } from "../../lib/day-separator.js";
@@ -70,14 +68,13 @@ interface AskBubble {
   questions: AskQuestion[];
   answers?: AskAnswer[] | null; // set = answered
   answerable: boolean;          // still clickable (unanswered AND no later message)
-  overChannel?: OverChannel | null; // answered over a channel
 }
 interface Bubble {
-  role: "user" | "assistant" | "divider" | "clear" | "info" | "goal" | "monitor" | "workflow" | "limit" | "ask" | "capture" | "channel" | "approval" | "workflow_approval" | "message";
+  role: "user" | "assistant" | "divider" | "clear" | "info" | "goal" | "monitor" | "workflow" | "limit" | "ask" | "capture" | "message_out" | "approval" | "workflow_approval" | "message";
   blocks: Block[];
   ask?: AskBubble; // only role "ask"
-  channel?: ChannelCardData; // only role "channel": a message from a channel between chats
   message?: InboundAgentMessage; // only role "message": a message from an agent (lib/agents-message.ts)
+  outgoing?: OutgoingAgentMessage; // only role "message_out": this chat's agent wrote to another chat (lib/agents-message.ts)
   approval?: ApprovalCardData; // only role "approval": tool approval with ruling, persisted
   wfApproval?: WorkflowApproval; // only role "workflow_approval": approval card of a dynamic workflow
   capture?: CaptureMessage; // only role "capture": capture by an agent, shown at turn end (server/chats/captures-show.js)
@@ -182,7 +179,7 @@ function buildBubbles(log: LogEntry[]): Bubble[] {
       try {
         const a = JSON.parse(e.text);
         const ask = askByRequest.get(String(a.requestId || ""));
-        if (ask) { ask.answers = (a.answers ?? []) as AskAnswer[]; ask.answerable = false; ask.overChannel = a.overChannel ?? null; }
+        if (ask) { ask.answers = (a.answers ?? []) as AskAnswer[]; ask.answerable = false; }
       } catch { /* skip broken row */ }
     } else if (e.role === "approval") {
       try {
@@ -211,11 +208,11 @@ function buildBubbles(log: LogEntry[]): Bubble[] {
           card.open = false;
         }
       } catch { /* skip broken row */ }
-    } else if (e.role === "channel") {
-      // Channel card: a message from a channel between chats; not a user row, so it closes no open question (the delivery over
-      // the channel answers it explicitly instead, see ask_answer with overChannel).
-      try { bs.push({ role: "channel", blocks: [], channel: JSON.parse(e.text) as ChannelCardData }); }
-      catch { /* skip broken row */ }
+    } else if (e.role === MESSAGE_OUT_ROLE) {
+      // The sender's card: this chat's agent wrote to another chat. Not a user row, so it closes no question; an unreadable row
+      // shows nothing.
+      const outgoing = readMessageOut(e.text);
+      if (outgoing) bs.push({ role: "message_out", blocks: [], outgoing });
     } else if (e.role === "capture") {
       // Capture card: screenshot/video of an agent, shown at turn end.
       try { bs.push({ role: "capture", blocks: [], capture: JSON.parse(e.text) as CaptureMessage }); }
@@ -345,7 +342,7 @@ function buildBubbles(log: LogEntry[]): Bubble[] {
 // the workflow status likewise; now both at the time of the event. Between event and render only another event changes them,
 // and its run closes a bubble created that way anyway (finish/push*). Measured on the DOM: a recording of the drawn
 // bubbles in a real browser, compared before and after.
-// Leaf module: values come relative with `.js` ending (lib/tool-result, lib/stream, lib/channel-card), types via `@/…`;
+// Leaf module: values come relative with `.js` ending (lib/tool-result, lib/stream, lib/agents-message), types via `@/…`;
 // web/test/reducer.test.mjs compiles the file with `tsc --noCheck --isolatedModules` without a tsconfig, and a type import
 // without a value is dropped (like lib/api in global-events.test.mjs).
 
@@ -533,10 +530,10 @@ function pushCapture(bubbles: Bubble[], st: StreamState, cap: CaptureMessage): B
   return [...copy, { role: "capture", blocks: [], capture: cap }];
 }
 
-const markAskAnswered = (bubbles: Bubble[], requestId: string, answers: AskAnswer[], overChannel: AskBubble["overChannel"] = null): Bubble[] =>
+const markAskAnswered = (bubbles: Bubble[], requestId: string, answers: AskAnswer[]): Bubble[] =>
   bubbles.map((b) => (
     b.role === "ask" && b.ask?.requestId === requestId
-      ? { ...b, ask: { ...b.ask, answers, answerable: false, overChannel } }
+      ? { ...b, ask: { ...b.ask, answers, answerable: false } }
       : b
   ));
 // A start or end marker of a dynamic workflow, live: like a capture card it closes the running bubble (text after it begins a
@@ -576,10 +573,20 @@ const markWorkflowApproval = (bubbles: Bubble[], requestId: string, decision: Wo
   bubbles.map((b) => (b.role === "workflow_approval" && b.wfApproval?.requestId === requestId && !b.wfApproval.decision
     ? { ...b, wfApproval: { ...b.wfApproval, decision } } : b));
 
-// A channel card is pushed like a capture card; a duplicate (SSE + reload) is recognised by channel and number (`withChannelCard`).
-function pushChannel(bubbles: Bubble[], st: StreamState, card: ChannelCardData): Bubble[] {
+// The sender's card is pushed like a capture card: a still open, empty reply bubble is dropped (one with content is closed), and
+// the same card (SSE + reload) appears only once — the same target, time and text.
+const outgoingKey = (m: OutgoingAgentMessage) => `${m.to.chatId}\u0000${m.at}\u0000${m.text}`;
+function pushOutgoing(bubbles: Bubble[], st: StreamState, card: OutgoingAgentMessage): Bubble[] {
   Object.assign(st, { open: false, gotText: false });
-  return withChannelCard(bubbles, card, () => ({ role: "channel", blocks: [], channel: card }));
+  const copy = [...bubbles];
+  const last = copy[copy.length - 1];
+  if (last?.streaming) {
+    if (!last.blocks.some((bl) => (bl.kind === "text" && bl.text.trim()) || bl.kind !== "text")) copy.pop();
+    else copy[copy.length - 1] = { ...last, streaming: false };
+  }
+  const key = outgoingKey(card);
+  if (copy.some((b) => b.role === "message_out" && b.outgoing && outgoingKey(b.outgoing) === key)) return copy;
+  return [...copy, { role: "message_out", blocks: [], outgoing: card }];
 }
 
 // Apply a block transform to the last bubble: normally to the top-level blocks; with `parentId` set, to the children of the
@@ -589,7 +596,7 @@ function pushChannel(bubbles: Bubble[], st: StreamState, card: ChannelCardData):
 // have their own place.
 function mutateBlocks(bubbles: Bubble[], st: StreamState, parentId: string | null | undefined, fn: (blocks: Block[]) => Block[]): Bubble[] {
   if (parentId) return mutateUnderParent(bubbles, parentId, fn);
-  // Without a parent: into the running REPLY and only there. The last bubble can be a card (question, approval, channel,
+  // Without a parent: into the running REPLY and only there. The last bubble can be a card (question, approval, message,
   // separator, clear marker); it does not render `blocks` at all, and what was filed there would be invisible until a reload.
   // Better a fresh reply bubble: one bubble too many is seen, missing text is not.
   const i = bubbles.length - 1;
@@ -775,10 +782,11 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
       bubbles = pushAsk(bubbles, st, String(evt.requestId || ""), (evt.questions ?? []) as AskQuestion[]);
     } else if (evt.subtype === "ask_resolved") {
       // Also answered by ANOTHER client (phone): follow the card here at once.
-      bubbles = markAskAnswered(bubbles, String(evt.requestId || ""), (evt.answers ?? []) as AskAnswer[], (evt.overChannel ?? null) as AskBubble["overChannel"]);
-    } else if (evt.subtype === "channel_message") {
-      // Message from a channel (sent or received) → card in the history.
-      if (evt.card) bubbles = pushChannel(bubbles, st, evt.card as ChannelCardData);
+      bubbles = markAskAnswered(bubbles, String(evt.requestId || ""), (evt.answers ?? []) as AskAnswer[]);
+    } else if (evt.subtype === "message_out") {
+      // This chat's agent wrote to another chat → the sender's card in the history (unreadable: nothing).
+      const card = readMessageOut(evt.card);
+      if (card) bubbles = pushOutgoing(bubbles, st, card);
     } else if (evt.subtype === "capture_message") {
       // Capture by an agent (shown at turn end) → card in the history.
       bubbles = pushCapture(bubbles, st, {
@@ -793,9 +801,8 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
         ...(evt.collapsed === true ? { collapsed: true } : {}),
       });
     } else if (evt.subtype === "message_injected") {
-      // "Channel phantom": a delivery without a human utterance; the channel hands it into the running turn. A user bubble for
-      // it would be an invented sentence in the history and would also cut the running reply into two bubbles. The server marks
-      // such deliveries with `silent`.
+      // A delivery without a human utterance (the server marks it `silent`) hands text into the running turn. A user bubble for
+      // it would be an invented sentence in the history and would also cut the running reply into two bubbles.
       if (evt.silent !== true) bubbles = startInjectedTurn(bubbles, st, String(evt.text || ""), Array.isArray(evt.attachments) ? evt.attachments : [], ctx.wfStatus);
     } else if (evt.subtype === "user_message") {
       bubbles = appendUserMessage(bubbles, String(evt.text || ""), Array.isArray(evt.attachments) ? evt.attachments : [], ctx.wfStatus);

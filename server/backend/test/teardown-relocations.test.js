@@ -1,5 +1,6 @@
-// What Coding needs moves out of managing/, intake/ and manager.js instead of dying with managing: channel delivery
-// (channels/deliver.js), the ruling row of the approval (runs/approval-ruling.js), time zone (workspaces/timeZone.js), tool catalog
+// What Coding needs moves out of managing/, intake/ and manager.js instead of dying with managing: the delivery between chats
+// (since the channels are gone communication/target-chat.js, with the tool-name migration communication/migration-tool-names.js
+// and its table communication/old-tool-names.js), the ruling row of the approval (runs/approval-ruling.js), time zone (workspaces/timeZone.js), tool catalog
 // (toolchain/tool-catalog.js), approval marks with their route (toolchain/approval-marks.js, GET/PUT /api/workspaces/:id/approval-marks),
 // GitLab (the passthrough left cbase later, D2).
 //
@@ -9,8 +10,7 @@
 //     Coding catalog a 400, and a Coding PUT replaces only its own slice - a mark outside it (only legacy data of the fallen manager
 //     route) stays (counter-test: a Coding PUT that wrote the whole list would take it along - the test checks that it stays).
 // (3) Time zone and GitLab access write the NEW keys, never the old `manager.*`.
-// Channel delivery (Coding <-> Coding, waiting workflow, open card holds) is checked by channel.test.js and communication-*.test.js under
-// the new paths.
+// The delivery between chats (Coding <-> Coding, waiting workflow) is checked by communication-*.test.js.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -25,7 +25,7 @@ import { CODING_GROUPS, CODING_TOOLS, toolPrimer } from "../electron/server/tool
 
 const SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "electron", "server");
 const RELOCATION_TARGETS = [
-  "channels/deliver.js", "channels/migration-communication.js", "channels/migration-communication-table.js",
+  "communication/target-chat.js", "communication/migration-tool-names.js", "communication/old-tool-names.js",
   "runs/approval-ruling.js", "workspaces/timeZone.js",
   "toolchain/tool-catalog.js", "toolchain/approval-marks.js",
 ];
@@ -39,8 +39,8 @@ test("(1) The relocation targets import nothing that falls with managing - with 
   // The ruling row is a leaf with exactly two imports (store, stream).
   assert.deepEqual(importsOf(files.find((d) => d.name === "runs/approval-ruling.js").text), ["../store.js", "../runtime/sse.js"]);
   // Counter-test: the same check finds an import line on managing/ and on manager.js.
-  const sabotaged = [{ name: "channels/deliver.js", text: 'import { deliverToChat } from "../managing/proposal-ops.js";\nimport * as mgr from "../manager.js";\n' }];
-  assert.deepEqual(violations(sabotaged), ["channels/deliver.js → ../managing/proposal-ops.js", "channels/deliver.js → ../manager.js"]);
+  const sabotaged = [{ name: "communication/target-chat.js", text: 'import { deliverToChat } from "../managing/proposal-ops.js";\nimport * as mgr from "../manager.js";\n' }];
+  assert.deepEqual(violations(sabotaged), ["communication/target-chat.js → ../managing/proposal-ops.js", "communication/target-chat.js → ../manager.js"]);
 });
 
 // (1b) Until managing was torn down, manager.js also assembled catalog, areas and primer from the SAME objects of the leaf - manager.js

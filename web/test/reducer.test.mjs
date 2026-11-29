@@ -32,12 +32,11 @@ const BUBBLES = path.join(here, "fixtures", "bubbles");
 const tsc = path.join(webDir, "node_modules", "typescript", "bin", "tsc");
 const RECORD = process.env.CBASE_BUBBLES_RECORD === "1";
 
-// chatBubbles.ts is a leaf module: values relative with `.js` ending (lib/tool-result, lib/stream, lib/channel-card), types via
+// chatBubbles.ts is a leaf module: values relative with `.js` ending (lib/tool-result, lib/stream, lib/agents-message), types via
 // `@/...` -- `--noCheck --isolatedModules` compiles without tsconfig, a type import without value drops out. The output lies
 // under web/node_modules so that ESM resolution is right as in global-events.test.mjs (the root folder is web/src:
 // components/chat/... and lib/...).
 let mod = null;
-let channelCardMod = null; // lib/channel-card.js -- compiled as a dependency of chatBubbles.ts
 const out = fs.existsSync(tsc) ? fs.mkdtempSync(path.join(webDir, "node_modules", ".reducer-test-")) : null;
 if (out) {
   execFileSync(process.execPath, [
@@ -46,7 +45,6 @@ if (out) {
     "--moduleResolution", "bundler", "--noCheck", "--isolatedModules", "--skipLibCheck",
   ], { cwd: webDir, stdio: "pipe" });
   mod = await import(pathToFileURL(path.join(out, "components", "chat", "chatBubbles.js")).href);
-  channelCardMod = await import(pathToFileURL(path.join(out, "lib", "channel-card.js")).href);
   try { fs.rmSync(out, { recursive: true, force: true }); }
   catch (e) { console.warn("[test] temp directory stayed behind:", String(e?.message || e).slice(0, 120)); }
 }
@@ -501,42 +499,44 @@ test("tool start (engine form): content_block_start + assistant with the same id
   });
 });
 
-// ── Channel cards (agent communication) ──────────────────────────
-// The archive note at the sender (channels/delivery.js:channelArchiveHold) carries `seq = last` -- the same number as the "out"
-// card the sender already has in the history -- and `messageId: null` with its own `noteId`. Before, `withChannelCard`
-// de-duplicated by channelId + seq and discarded the note live. COUNTER-TEST (shown red): the old lib/channel-card.ts
-// (comparison by channelId + seq) => after the note only ONE card stands.
-test("channel: the archive note with the seq of an out card stays live, two notes of the same channel too, repeats do not", (t) => {
+// ── The sender's card (`message_out`, agent communication) ──────────────────────────
+// When this chat's agent writes to another chat, the SENDER's history gets a row `role: "message_out"` (JSON
+// `{ to: { chatId, name }, text, at }`), live the SSE event `message_out` with the same card. It is a card, never a user
+// bubble, it closes no question, and an unreadable row shows nothing (never a crash). COUNTER-TEST (shown red): in
+// lib/agents-message.ts `readMessageOut` returning `null` for every input => no card in the history and none live.
+test("message_out: the sender's card in the history and live, no user bubble, closes no question, unreadable rows show nothing", (t) => {
   if (!mod) { t.skip("node_modules missing (tsc)"); return; }
   const h = new Wrapper();
-  const output = { channelId: "k1", channelName: "A ↔ B", messageId: 7, seq: 5, direction: "out", sender: { kind: "chat", chatId: "a", name: "A" }, recipient: { chatId: "b", name: "B" }, text: "Hello", at: T0 };
-  const note = (last) => ({ channelId: "k1", channelName: "A ↔ B", messageId: null, noteId: `archiv:b:${last}`, seq: last, direction: "log", sender: { kind: "system", chatId: null, name: "" }, systemKind: "archived", text: "B is archived.", at: T0 });
-  const ev = (card) => freeze({ type: "harness", subtype: "channel_message", card });
-  const channelCards = (bs) => bs.filter((b) => b.role === "channel").map((b) => `${b.channel.direction}:${b.channel.seq}:${b.channel.systemKind || ""}`);
-  let bs = [];
-  for (const card of [output, note(5)]) bs = freeze(mod.reduceChatEvent(bs, ev(card), h.ctx()));
-  assert.deepEqual(channelCards(bs), ["out:5:", "log:5:archived"], "the note with seq 5 next to the out card seq 5");
-  bs = freeze(mod.reduceChatEvent(bs, ev(note(6)), h.ctx()));
-  assert.deepEqual(channelCards(bs), ["out:5:", "log:5:archived", "log:6:archived"], "a second note of the same channel");
-  for (const card of [note(5), output, note(6)]) bs = freeze(mod.reduceChatEvent(bs, ev(card), h.ctx()));
-  assert.equal(channelCards(bs).length, 3, "the same card (messageId or noteId) appears only once");
-  // An old server without messageId and noteId: two different cards of the same seq stay separate, the same one once.
-  const prev = (direction, systemKind) => ({ channelId: "k2", channelName: "x", seq: 3, direction, sender: { kind: systemKind ? "system" : "chat", chatId: null, name: "" }, systemKind, text: "" });
-  let old = [];
-  for (const card of [prev("out"), prev("log", "archived"), prev("log", "archived")]) old = freeze(mod.reduceChatEvent(old, ev(card), h.ctx()));
-  assert.equal(channelCards(old).length, 2);
-});
+  const card = { to: { chatId: "c-b", name: "Chat B" }, text: "Is **the migration** done?", at: T0 };
+  const ask = { id: 1, role: "ask", ts: T0, text: JSON.stringify({ requestId: "r1", questions: [{ question: "Continue?", options: [] }] }) };
+  const history = mod.buildBubbles([ask, { id: 2, role: "message_out", ts: T0, text: JSON.stringify(card) }]);
+  assert.deepEqual(history.map((b) => b.role), ["ask", "message_out"]);
+  assert.deepEqual(history[1].outgoing, card, "the card carries target, text and time as sent");
+  assert.equal(history[0].ask.answerable, true, "the sender's card does not close a question");
+  // Unreadable rows: no bubble, no throw.
+  for (const text of ["not json", "null", "[]", "42", JSON.stringify({ to: { chatId: "x" } }), JSON.stringify({ text: 5 })]) {
+    assert.deepEqual(mod.buildBubbles([{ id: 3, role: "message_out", ts: T0, text }]).map((b) => b.role), [], `row ${text}`);
+  }
+  // Missing target fields stay empty (no jump, generic header); a wrong `at` becomes 0.
+  assert.deepEqual(mod.buildBubbles([{ id: 4, role: "message_out", ts: T0, text: JSON.stringify({ text: "x", at: "soon" }) }])[0].outgoing,
+    { to: { chatId: "", name: "" }, text: "x", at: 0 });
 
-// The title on "{n} waiting" in the channel bar. COUNTER-TEST (shown red): the branch `archived === true` removed
-// => an archived target reads "Waiting for a workflow gate" or the old run text.
-test("channel: the wait reason of a participant comes from its state -- missing fields mean unknown, not \"neither\"", (t) => {
-  if (!channelCardMod) { t.skip("node_modules missing (tsc)"); return; }
-  const g = channelCardMod.channelWaitReason;
-  assert.equal(g({ running: true, archived: false, questionOpen: false }), "Delivered after its turn");
-  assert.equal(g({ running: false, archived: true, questionOpen: true }), "Chat archived — delivered when you restore it");
-  assert.equal(g({ running: false, archived: false, questionOpen: true }), "Waiting for your answer in the chat");
-  assert.equal(g({ running: false, archived: false, questionOpen: false }), "Waiting for a workflow gate");
-  // Older server: the two fields are missing => the old text, no invented gate.
-  assert.equal(g({ running: false }), "Not delivered yet — the run is still going");
-  assert.equal(g({ running: false, archived: false }), "Not delivered yet — the run is still going");
+  // Live: an open reply bubble with text is closed, the card follows, the same card (SSE + reload) stands once.
+  const ev = (c) => freeze({ type: "harness", subtype: "message_out", card: c });
+  let bs = freeze([...mod.buildBubbles([ask]), { role: "assistant", blocks: [{ kind: "text", text: "Writing to B." }], streaming: true }]);
+  bs = freeze(mod.reduceChatEvent(bs, ev(card), h.ctx()));
+  assert.deepEqual(bs.map((b) => b.role), ["ask", "assistant", "message_out"]);
+  assert.equal(bs[1].streaming, false, "the reply before the card is closed");
+  assert.equal(bs[0].ask.answerable, true, "live: the question stays open");
+  bs = freeze(mod.reduceChatEvent(bs, ev(card), h.ctx()));
+  assert.equal(bs.filter((b) => b.role === "message_out").length, 1, "the same card appears only once");
+  bs = freeze(mod.reduceChatEvent(bs, ev({ ...card, text: "Second" }), h.ctx()));
+  assert.equal(bs.filter((b) => b.role === "message_out").length, 2, "a different message is a second card");
+  assert.equal(mod.reduceChatEvent(bs, ev({ to: card.to }), h.ctx()).length, bs.length, "an unreadable live card adds nothing");
+  assert.equal(mod.reduceChatEvent(bs, freeze({ type: "harness", subtype: "message_out" }), h.ctx()).length, bs.length, "no card, nothing");
+
+  // Counter-test inside the test: the same text as an ordinary user row is a bubble and closes the question.
+  const against = mod.buildBubbles([ask, { id: 2, role: "user", ts: T0, text: card.text }]);
+  assert.deepEqual(against.map((b) => b.role), ["ask", "user"]);
+  assert.equal(against[0].ask.answerable, false);
 });

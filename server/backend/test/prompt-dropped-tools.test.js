@@ -4,14 +4,15 @@
 //
 //   (1) No runtime code under electron/server and electron/mcp names one of the 33 dropped tool names (DROPPED_TOOLS below) or
 //       "cbase-ToDo" outside a comment. Only the places that hold the names as DATA are exempt, each with a reason (EXCEPTIONS).
-//   (2) The rendered prompt texts — system prompt with and without agenda, frame of the workflow agents, channel-retrieval prompt,
+//   (2) The rendered prompt texts — system prompt with and without agenda, frame of the workflow agents, chat-retrieval prompt,
 //       tool primer and catalog texts of the coding groups (toolchain/tool-catalog.js) — name neither the tool names nor
 //       "cbase-ToDo" nor a manager, an inbox, items or suggestions (the paths that fell with the Managing teardown).
 //   (3) The base block names Coding → Scheduled for fixed times, not a workflow with a time trigger.
 //
 // COUNTER-TESTS: frame.js / runs/system-prompt.js back at the pre-teardown state => (1) red with both findings, (2) red for the
 // system prompt with agenda and the frame; tool-catalog.js back at the old state => (2) red (primer names "Inbox");
-// runs/system-prompt.js back at the old time-trigger sentence => (3) red.
+// runs/system-prompt.js back at the old time-trigger sentence => (3) red; the exception pointing at a file that no longer exists
+// (the old channels/ path) => (1) red ("exception without file").
 //
 // Run (alone): CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_SWEEP_MS=2000 CBASE_AGENT_STALL_MS=3600000
 // CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/prompt-dropped-tools.test.js
@@ -24,14 +25,14 @@ import { fileURLToPath } from "node:url";
 
 import { buildSystemPrompt } from "../electron/server/runs/system-prompt.js";
 import { WORKFLOW_AGENT_FRAME } from "../electron/server/dynworkflows/frame.js";
-import { channelStatusPrompt } from "../electron/server/communication/retrieval.js";
+import { chatStatusPrompt } from "../electron/server/communication/retrieval.js";
 import { CODING_GROUPS, CODING_LORE, CODING_TOOLS, TOOL_AREAS, toolPrimer } from "../electron/server/toolchain/tool-catalog.js";
 
 const ELECTRON = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "electron");
 
 // Places that hold the dropped names as DATA (relative to electron/), each with a reason.
 const EXCEPTIONS = new Map([
-  ["server/channels/migration-communication-table.js", "rename table for the tool list of stored agents (old name → new)"],
+  ["server/communication/old-tool-names.js", "rename table for the tool list of stored agents (old name → new)"],
 ]);
 
 // The tool names that fell with Managing — a frozen copy (the runtime no longer knows them; it was the list of the removed
@@ -88,7 +89,7 @@ test("(2) the rendered prompt texts name neither dropped tools nor the to-do lis
     "system prompt with agenda": buildSystemPrompt("", { full: true, agenda: true }),
     "system prompt without agenda": buildSystemPrompt("", { full: true, agenda: false }),
     "frame of the workflow agents": WORKFLOW_AGENT_FRAME,
-    "channel retrieval": channelStatusPrompt({ chat: { title: "X" }, rows: [{ at: "", role: "user", text: "hallo" }] }),
+    "chat retrieval": chatStatusPrompt({ chat: { title: "X" }, rows: [{ at: "", role: "user", text: "hallo" }] }),
     // The tool primer and the catalog texts of the coding groups (the outer-loop agents' editor shows them).
     "tool primer (full)": toolPrimer(CODING_TOOLS),
     "tool primer (read-only)": toolPrimer(["cbase_agents_list"]),

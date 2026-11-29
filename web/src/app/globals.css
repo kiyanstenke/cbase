@@ -667,7 +667,7 @@ textarea {
 /* ── Flat cards in the coding chat ─────────────────────────────────────
    Cards in the coding chat without the plastic glass look (light edge on top, drop shadow), in the form of ChatGPT's card:
    #2a2a2a opaque, edge #3d3d3d, no shadow, no blur. Light the same form in white with a fine edge. It hits every `cb-kit-pane`
-   under the ChatPane root (`.cb-flat`): cards in the history (question, approval, channel, intake, info, permission), the heads
+   under the ChatPane root (`.cb-flat`): cards in the history (question, approval, agent message, intake, info, permission), the heads
    above the history (workflow, tasks, limit), the ideas of the empty chat, the folder view, the archive bar, and, with `cb-flat`
    on the body, EVERY card of the app: skills, apps, settings, workflows.
 
@@ -734,12 +734,10 @@ textarea {
 :root[data-theme="dark"] .cb-flat .cb-kit-pane.cb-bubble {
   background: var(--color-bubble);
 }
-/* The cards of the right chat rail (Background Tasks: subagent, workflow run, graph run, command/monitor; plus the channel cards in
-   the same form) are borderless and stand out from the rail's ground by their surface alone. In the dark `bg-panel` #181818 on `bg`
+/* The cards of the right chat rail (Background Tasks: subagent, workflow run, graph run, command/monitor) are borderless and stand out from the rail's ground by their surface alone. In the dark `bg-panel` #181818 on `bg`
    #121212 are only six steps apart and the cards blurred. So in the dark the card sets its roles itself: `panel` (the surface,
    also for every child with `bg-panel`) one step higher, `hover` too, so the half-transparent hover rows in it keep their distance.
-   Light the colours stay; the channel card hovers with full `bg-hover` instead of `/60` (60 % over the rail's ground would lie
-   dark under the card). */
+   Light the colours stay. */
 :root[data-theme="dark"] .cb-task-card {
   --color-panel: #202020;
   --color-hover: #2c2c2c;

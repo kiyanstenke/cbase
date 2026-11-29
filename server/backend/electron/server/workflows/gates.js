@@ -129,7 +129,7 @@ async function gateAfterRunWithoutClaim(chat, lastOutput, { overruled = false } 
   }
   // The approval card of a dynamic workflow (dynworkflows/approval.js): the step wanted to orchestrate and had no
   // opt-in (no ultracode in the run, no keyword in the node text). It holds on it LIKE on an open question — no
-  // advancing, no verdict, the channel hold applies via "waiting" — until the human decides (dynApprovalDecided). The
+  // advancing, no verdict, a message from another chat waits in the queue via "waiting" — until the human decides (dynApprovalDecided). The
   // card has its OWN role; openAskOf above does not see it. The notification goes out HERE, not at the card: in an
   // ordinary chat the human sees the card in the running conversation — a triggered graph run would otherwise wait mutely.
   const dynCard = openCard(chat.id);

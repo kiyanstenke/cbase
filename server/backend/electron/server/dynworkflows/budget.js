@@ -6,7 +6,7 @@
 // their end — an agent is counted when it ends.
 //
 // DETECTION: only the ONE reading of the turn's human input (runs/human-input.js) — across bundles and injection;
-// channel, schedule, event and completion notice never set a budget (a workflow result containing "+500k" does not open
+// agent message, schedule, event and completion notice never set a budget (a workflow result containing "+500k" does not open
 // a new one for the next turn). Two spellings: "+500k" as a word of its own (digits with optional decimals, unit k/m/b
 // in any case, preceded by start or whitespace, followed by no word character) and the baseline's "use 2M tokens"/
 // "spend 500k tokens". Several statements: the LAST one wins (the newest input, in it the last position).

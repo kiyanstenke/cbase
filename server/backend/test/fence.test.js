@@ -485,7 +485,6 @@ function testView(root) {
   const chats = { cA: { id: "cA", projectId: "pA" }, cB: { id: "cB", projectId: "pB" }, cO: { id: "cO", projectId: null }, cKind: { id: "cKind", projectId: null }, cKindB: { id: "cKindB", projectId: null } };
   const starts = { cKind: { chatId: "cA" }, cKindB: { chatId: "cB" } };
   const services = { dA: { id: "dA", projectId: "pA" }, dB: { id: "dB", projectId: "pB" } };
-  const channels = { kA: [{ chatId: "cA" }, { chatId: "cO" }], kB: [{ chatId: "cB" }] };
   // Every browser carries its debug host — the IP of its instance or 127.0.0.1 (B). `brAinB`/`brAgAinB` are A's sessions that still run
   // in B (started before the move): key and chat match, the container does not.
   const browser = { brA: { scopeKey: "proj:pA", kind: "user", debugHost: "10.230.5.2" }, brB: { scopeKey: "proj:pB", kind: "user", debugHost: "10.230.6.2" }, brAgA: { kind: "agent", chatId: "cA", scopeKey: "agent:chat-cA:1", debugHost: "10.230.5.2" }, brAgB: { kind: "agent", chatId: "cB", scopeKey: "agent:chat-cB:1", debugHost: "10.230.6.2" }, brWs: { kind: "user", scopeKey: "w1", debugHost: "127.0.0.1" },
@@ -494,7 +493,7 @@ function testView(root) {
     pA, pB,
     view: {
       project: (id) => projects[id] || null, chat: (id) => chats[id] || null, graphStartOfChild: (id) => starts[id] || null,
-      service: (id) => services[id] || null, channelParticipants: (id) => channels[id] || [],
+      service: (id) => services[id] || null,
       browser: (id) => browser[id] || null,
       // every chat of this view lives in the main of its project (the copy is checked by fence-instance.test.js)
       instanceForChat: (c, location) => ({ instance: {}, identifier: `${location?.projectId || c.projectId}/main`, locked: false }),
@@ -542,11 +541,8 @@ test("checks in scope: parameter, query, fixing, body — against a test view", 
     // The LFS access only for the own project — the body (host) is the route's business, the fence checks none.
     yes("POST", "/api/projects/pA/lfs-access", { host: "git.example.test" });
     no("POST", "/api/projects/pB/lfs-access", { host: "git.example.test" });
-    // Channels: the channel of a chat of the project, the sender a chat of the project AND participant.
-    yes("POST", "/api/channels/kA/messages", { chatId: "cA", text: "x" });
-    no("POST", "/api/channels/kA/messages", { chatId: "cO", text: "x" }, /sender is not a chat of this project/);
-    no("POST", "/api/channels/kB/messages", { chatId: "cA", text: "x" }, /not a channel/);
-    no("POST", "/api/channels/kA/messages", { chatId: "cKind", text: "x" }, /not a participant/);
+    // The channels are gone: their routes have no row any more (a message goes through /api/chats/:chat/agent/send).
+    no("POST", "/api/channels/kA/messages", { chatId: "cA", text: "x" }, /no row in the fence table/);
     no("GET", "/api/chats?workspaceId=w2");
     no("GET", "/api/chats/cA/artifacts/x?chatId=cB");
     // Browser: the project's and the agent browsers of its chats.

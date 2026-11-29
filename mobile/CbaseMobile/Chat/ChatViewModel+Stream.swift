@@ -72,7 +72,7 @@ extension ChatViewModel {
     /// The first event of EVERY connection. The server keeps no backlog — what happened before it no longer arrives as an
     /// event. So `connected` carries the server state (`lastId`/`total`), and `reconcileHistory` fetches what is missing
     /// (`ChatViewModel+Reconcile.swift`); without it everything between `GET /log` and the first `connected` (turn end, message
-    /// from another device, completion notice, channel, "context compacted" …) would be missing until the next open, and mid-run the
+    /// from another device, completion notice, agent message, "context compacted" …) would be missing until the next open, and mid-run the
     /// blocks from the gap until `run_done`.
     func connected(_ event: JSONValue) async { // internal, for extensions
         let reconnected = hadStreamConnection
@@ -259,23 +259,22 @@ extension ChatViewModel {
         case "capture_message":
             // Capture of an agent (shown at the turn end) → card in the history.
             pushCapture(CaptureState(json: event))
-        case "channel_message":
-            // Channel message → card in the history; the next server reconciliation replaces
-            // the live row with the persisted one (same message, stable id). De-duplicated via
-            // `ChannelCard.key` (messageId, else noteId — the archive note has no message).
-            if let card = event["card"] {
-                let k = ChannelCard(json: card)
-                if !timeline.contains(where: { $0.channel?.key == k.key }) {
-                    timeline.append(TimelineItem(role: .channel, channel: k))
-                }
+        case "message_out":
+            // This chat's agent wrote to another chat → the sender's card in the history; the next server reconciliation
+            // replaces the live row with the persisted one. Read by the SAME rule as the row (the card re-encoded as JSON);
+            // the same card (target, time, text) stands once, an unreadable one adds nothing.
+            if let card = event["card"],
+               let data = try? JSONEncoder().encode(card),
+               let outgoing = OutgoingAgentMessage.read(String(decoding: data, as: UTF8.self)),
+               !timeline.contains(where: { $0.outgoing == outgoing }) {
+                timeline.append(TimelineItem(role: .messageOut, outgoing: outgoing))
             }
         case "message_queue":
             queued = decodeArray(event["queued"], as: QueuedMessage.self) ?? []
         case "message_injected":
             queued = decodeArray(event["queued"], as: QueuedMessage.self) ?? []
             // `silent` means: the server deliberately did NOT write this message into the history,
-            // because the card it belongs to is already there (channel message,
-            // answer to a question). A bubble for it would be visible live and gone after the
+            // because the card it belongs to is already there (answer to a question). A bubble for it would be visible live and gone after the
             // next load — the truth nowhere. The turn itself begins
             // anyway, just without a user row before it.
             startInjectedTurn(

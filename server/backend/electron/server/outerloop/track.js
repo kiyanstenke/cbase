@@ -1,6 +1,6 @@
 // The TRACK of a gapless agent (only the timeline agent, `gapless`) — how much history a run reads at once.
 //
-// Why: a run that reads the full track (history up to CHANNEL_STATUS_RAW_MAX, tool index up to TOOL_INDEX_MAX) may not
+// Why: a run that reads the full track (history up to CHAT_STATUS_RAW_MAX, tool index up to TOOL_INDEX_MAX) may not
 // get through it within the step cap of the loop engine and end `error`. The watermark only advances with a FINISHED run
 // — so the next one would read the same track and fail the same way: over a million input tokens per attempt, no
 // progress, forever.

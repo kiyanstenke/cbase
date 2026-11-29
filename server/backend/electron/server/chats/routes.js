@@ -43,7 +43,6 @@ import { TARGET_MAX, focusedProject } from "../runs/system-prompt.js";
 import { artifactSiblings, artifactSource, folderContextChanged } from "./helpers.js";
 import { autoContinueChatRoutes, messageChatRoutes, runChatRoutes } from "../runs/routes.js";
 import { broadcast, sse, streams } from "../runtime/sse.js";
-import { channelChatRoutes } from "../channels/routes.js";
 import { communicationChatRoutes } from "../communication/routes.js";
 import { outerLoopChatRoutes } from "../outerloop/routes.js";
 import { AGENT_HINT, chatSkills, skillMeta, skillOfAgent } from "../toolchain/skill-catalog.js";
@@ -357,7 +356,6 @@ export async function chatRoutes(ctx) {
           archiveChatRoutes, // archive, before all others
           coreChatRoutes,
           instanceChatRoutes, // switch the instance (tool cbase_switch_instance)
-          channelChatRoutes,
           contextChatRoutes,
           runChatRoutes,
           itemChatRoutes,
@@ -411,7 +409,7 @@ function archiveLock() {
 // the request already in flight would then write into the archived chat (title, goal, pin, an attachment file). Fresh
 // from the DB. Every sub-slice of this file that writes WITHOUT a run after `await readBody(`/`await readRawBody(` calls
 // it; an exception carries the comment `// archive: <reason>` at the body await — archive.test.js counts both.
-// Paths that start a run (message, steer, ask answer, channels, workflow) do not need it: doRun restores the chat.
+// Paths that start a run (message, steer, ask answer, agent message, workflow) do not need it: doRun restores the chat.
 function archivedNow(id) {
   return Boolean(store.getChat(id)?.archivedAt);
 }
@@ -735,7 +733,7 @@ export async function coreChatRoutes(ctx) {
           if (!store.getChat(id)) return send(res, 200, { ok: true });
           obstacles = deleteObstacles(id);
           if (obstacles.length) return send(res, 409, deleteLock(obstacles));
-          // The cascade (channels, history, shells, queue, scratch, attachments, artifacts, browser profile) is ONE
+          // The cascade (history, shells, queue, scratch, attachments, artifacts, browser profile) is ONE
           // function — the second caller is the permanent deletion of an archived folder.
           deleteChatPermanently(chat);
           return send(res, 200, { ok: true });

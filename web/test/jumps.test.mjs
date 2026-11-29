@@ -114,7 +114,7 @@ test("agent in the chat (wiring): hook listens to the event and opens via cbase-
   const hook = web("src/components/chat/chatAgentJump.ts");
   assert.match(hook, /window\.addEventListener\(AGENT_EVENT, on\)/);
   assert.match(hook, /window\.dispatchEvent\(new CustomEvent\("cbase-open-chat", \{ detail: s\.chatId \}\)\)/,
-    "the jump does not open the chat via the path of bell and channel bar (tab, marker)");
+    "the jump does not open the chat via the path of the bell (tab, marker)");
   assert.match(hook, /if \(disabled\) return;/, "the chat of a scheduled job listened too — two ChatPanes opened the same jump");
   assert.match(hook, /const ready = activeId === w\.chatId && !chatLoading;/);
   assert.match(hook, /open\.current\(step\.kind === "agent" \? step\.id : ""\);/);

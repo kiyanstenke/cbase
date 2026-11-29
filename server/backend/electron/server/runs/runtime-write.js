@@ -77,9 +77,9 @@
 // the path then.
 // Consumers (writers): providers/agent-runtime.js, runs/outputs.js, toolchain/playwright.js and mcp-config.js,
 // browsers.js, browser-profiles.js, captures.js, runs/agents.js, runs/runtime-location.js, runs/session-transfer.js,
-// channels/messages.js, workflows/graph-start.js and graph-background.js, chats/routes.js, dynworkflows/,
+// workflows/graph-start.js and graph-background.js, chats/routes.js, dynworkflows/,
 // projectbox/instance.js, projectbox/cli-home.js.
-// Readers: captures.js, browsers.js, dynworkflows/approval.js, chats/routes.js, channels/messages.js. Folder
+// Readers: captures.js, browsers.js, dynworkflows/approval.js, chats/routes.js. Folder
 // listings keep reading the names with `readdirSync` — every entry then goes through one of these readers.
 // Guards: server/backend/test/runtime-write.test.js (behaviour per site), runtime-read.test.js (the readers, mount
 // sources), runtime-write-guard.test.js (source text).

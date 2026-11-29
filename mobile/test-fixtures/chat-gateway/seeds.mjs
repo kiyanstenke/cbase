@@ -1,5 +1,5 @@
 // Histories (seededHistory) and startFixtureRun (the run simulation) of the fixture gateway. German message texts below stay German on purpose: the UI tests match them.
-import { S, approvalRows, clearRun, ASK_QUESTIONS_THREE, ASK_QUESTIONS, chatEvent, globalEvent, chatId, schedule, ASK_REQUEST_ID, publicQueue, channelRows } from "./state.mjs";
+import { S, approvalRows, clearRun, ASK_QUESTIONS_THREE, ASK_QUESTIONS, chatEvent, globalEvent, chatId, schedule, ASK_REQUEST_ID, publicQueue, messageRows } from "./state.mjs";
 // An answer that DELIBERATELY uses the whole Markdown range. The UI test checks that nothing arrives as raw text (no hashes,
 // dashes, pipes, brackets).
 const MARKDOWN_SHOWCASE = [
@@ -202,11 +202,11 @@ function numbered(entries) {
   return entries.map((e, i) => ({ id: i + 1, ...e }));
 }
 
-// The history of the main chat as `GET …/log` delivers it: seeded history, channel, approval card, then the rows saved AFTER the
+// The history of the main chat as `GET …/log` delivers it: seeded history, agent messages, approval card, then the rows saved AFTER the
 // start (`S.addenda` — stream run, gap, hint). ONE computation for `/log`, `/log/delta`, `connected` (`lastId`/`total`) and the
 // row event: the reconcile of the app compares exactly these numbers.
 function mainHistory() {
-  return numbered([...seededHistory(), ...channelRows(chatId), ...approvalRows(chatId), ...S.addenda]);
+  return numbered([...seededHistory(), ...messageRows(), ...approvalRows(chatId), ...S.addenda]);
 }
 
 // `lastId`/`total` for a `connected`: highest id and number of rows — as `store.messageStats`.

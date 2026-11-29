@@ -1,16 +1,17 @@
 // SENDING from an outer-loop run (agent communication): POST /api/chats/:id/agent/send with the marker
 // `outerLoop: "<agentId>:<runId>"` through the real server (the path the MCP tool takes):
 //   (1) the card in the target carries `kind="outer_loop"`, `from` = the agent's name (never the observed chat), address
-//       `outerloop:<id>`; no channel; the target answers in a turn of its own; the observed chat itself is reachable
+//       `outerloop:<id>`; no connection object; the target answers in a turn of its own; the observed chat itself is reachable
 //   (2) 403: without the chosen `cbase_agent_send` (agent OR the run's set), the marker of a finished run, a marker for another
-//       chat, `channel:`/`wf:`/`graph:`/subagent, an unreadable chat (other workspace)
+//       chat, `channel:` (gone)/`wf:`/`graph:`/subagent, an unreadable chat (other workspace)
 //   (3) 409: archived target, target with an open question card — and no card is created
 //   (4) 400: `outerloop:<id>` as target — for EVERY sender (outer loop, agent, human); `from: "human"` with a marker; files; empty;
 //       404: unknown chat
 //
 // COUNTER-TESTS (which sabotage turns which test red):
 //   communication/target-outer-loop.js checkSendMarker without the check of `agent.tools` => (2) red (sent without choice);
-//   communication/send.js without the 400 branch for `outerloop:` => (4) red.
+//   communication/send.js without the 400 branch for `outerloop:` => (4) red;
+//   communication/send.js: outer-loop branch also lets `channel:` through => (2) red (400 instead of 403 at "channel:").
 //
 // Run (alone): CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_SWEEP_MS=2000 CBASE_AGENT_STALL_MS=3600000
 // CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/outerloop-send.test.js
@@ -60,12 +61,12 @@ test("sending from the outer loop: card as the agent, chats only, one-way — 40
     for (const [id, agentId, chatId, set] of runs) store.createOuterLoopRun({ id, agentId, chatId, trigger: "quiet", set });
     store.outerLoopRunEnd("l-finished", { state: "finished" });
     const send = (ofChat, marker, body) => request(`${base}/api/chats/${ofChat}/agent/send`, { from: "agent", ...(marker ? { outerLoop: marker } : {}), ...body });
-    const channelsPrior = store.listChannels(ws.id).length;
     try {
       // (1) to another chat — the card as the agent
       const r = await send(chat.id, `${a.id}:l-a`, { to: `chat:${target.id}`, message: "Please check the tests." });
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.ok(["delivered", "after_turn"].includes(r.body.state), JSON.stringify(r.body));
+      assert.equal(r.body.channelId, undefined, "no connection object");
       await waitForTruthy(() => cards(target.id).length === 1, "card in the target");
       const k = cards(target.id)[0];
       assert.deepEqual({ from: k.from, kind: k.kind, address: k.address }, { from: "Reviewer", kind: "outer_loop", address: `outerloop:${a.id}` });
@@ -73,7 +74,6 @@ test("sending from the outer loop: card as the agent, chats only, one-way — 40
       assert.notEqual(k.from, "Agent-E2E", "never as the observed chat");
       assert.equal(k.address.includes(chat.id), false, "the address does not name the observed chat");
       await waitForTruthy(async () => store.listMessages(target.id).some((m) => m.role === "assistant") && (await turnsTo()), "answer of the target");
-      assert.equal(store.listChannels(ws.id).length, channelsPrior, "no channel");
       // ... and to the observed chat itself
       const itself = await send(chat.id, `${a.id}:l-a`, { to: `chat:${chat.id}`, message: "A note for you." });
       assert.equal(itself.status, 200, JSON.stringify(itself.body));

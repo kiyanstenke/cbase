@@ -14,6 +14,9 @@
 // into one program and REALLY run with `xcrun swift`; if the toolchain is missing, the test fails LOUDLY (hence
 // registered in `latch.json` under `onlyMacOS`). Model: completion-notice-binding.test.mjs.
 //
+// The SENDER's side (`message_out`, JSON row, `readMessageOut` / `OutgoingAgentMessage.read`) and the jump of the inbound card
+// (`chatOfAddress` / `senderChatId`) are bound the same way (cases OUT and ADDRESSES).
+//
 // Counter-tests (shown red, reverted): in InboundAgentMessage.swift the body via `String.hasSuffix("\n")` instead
 // of UTF-16 makes the case "\r\n at the end" deviate; in lib/agents-message.ts `&amp;` defused first turns
 // "&amp;lt; stays &lt;" red; in lib/completionNotice.ts the message switch in `queueEntry` removed makes the queue
@@ -97,6 +100,36 @@ const HAND = [
 ];
 const CASES = [...BUILT, ...HAND].map((f) => ({ ...f, card: "card" in f ? f.card : f.read }));
 
+// (3) The SENDER's card (`message_out`): the row text (JSON) and what web and iOS read from it; `null` = the row shows nothing.
+const out = (chatId, name, text, at) => ({ to: { chatId, name }, text, at });
+const OUT = [
+  { title: "out: complete", text: JSON.stringify(out("c-b", "Chat B", "Is it done?", 1800000301000)), read: out("c-b", "Chat B", "Is it done?", 1800000301000) },
+  { title: "out: Markdown and umlauts", text: JSON.stringify(out("c-ü", "Grüße \"x\"", "# T\n\n- a & <b>", 1)), read: out("c-ü", "Grüße \"x\"", "# T\n\n- a & <b>", 1) },
+  { title: "out: empty text is a text", text: JSON.stringify(out("c", "C", "", 5)), read: out("c", "C", "", 5) },
+  { title: "out: without target", text: JSON.stringify({ text: "x", at: 2 }), read: out("", "", "x", 2) },
+  { title: "out: target not an object", text: JSON.stringify({ to: ["c"], text: "x" }), read: out("", "", "x", 0) },
+  { title: "out: target fields of the wrong type", text: JSON.stringify({ to: { chatId: 7, name: null }, text: "x" }), read: out("", "", "x", 0) },
+  { title: "out: at as a string", text: JSON.stringify({ text: "x", at: "soon" }), read: out("", "", "x", 0) },
+  { title: "out: at as a bool", text: JSON.stringify({ text: "x", at: true }), read: out("", "", "x", 0) },
+  { title: "out: at with a fraction", text: JSON.stringify({ text: "x", at: 1.5 }), read: out("", "", "x", 1.5) },
+  { title: "out: extra fields are ignored", text: JSON.stringify({ text: "x", at: 3, to: { chatId: "c", name: "C", extra: 1 }, kind: "y" }), read: out("c", "C", "x", 3) },
+  { title: "out: without text", text: JSON.stringify({ to: { chatId: "c", name: "C" }, at: 1 }), read: null },
+  { title: "out: text not a string", text: JSON.stringify({ text: 5 }), read: null },
+  { title: "out: text null", text: JSON.stringify({ text: null }), read: null },
+  { title: "out: not JSON", text: "Message to Chat B", read: null },
+  { title: "out: broken JSON", text: "{\"text\": \"x\"", read: null },
+  { title: "out: an array", text: "[{\"text\":\"x\"}]", read: null },
+  { title: "out: a string", text: "\"x\"", read: null },
+  { title: "out: a number", text: "42", read: null },
+  { title: "out: null", text: "null", read: null },
+  { title: "out: empty", text: "", read: null },
+];
+// (4) The jump of the inbound card: the chat behind the reply address.
+const ADDRESSES = [
+  ["chat:abc", "abc"], ["chat:", null], ["chat", null], ["graph:s1", null], ["loop:r1", null], ["", null], ["Chat:abc", null],
+  [" chat:abc", null], ["chat:a b", "a b"], ["chat:chat:x", "chat:x"],
+];
+
 // ── Web ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 let webMod = null;
 async function loadWeb() {
@@ -125,7 +158,7 @@ function runIos() {
       `${path.basename([SOURCE_SWIFT, SOURCE_FINISHED_SWIFT][i])} imports only Foundation; otherwise it no longer runs alone here`);
   }
   const input = path.join(tmpDir(), "cases.json");
-  fs.writeFileSync(input, JSON.stringify({ texts: CASES.map((f) => f.text), queue: QUEUE }));
+  fs.writeFileSync(input, JSON.stringify({ texts: CASES.map((f) => f.text), queue: QUEUE, outs: OUT.map((f) => f.text), addresses: ADDRESSES.map(([a]) => a) }));
   const file = path.join(tmpDir(), "message.swift");
   fs.writeFileSync(file, `${sources[0]}
 ${sources[1].replace(/^import Foundation\n/m, "")}
@@ -154,7 +187,17 @@ for q in root["queue"] as! [[String: Any]] {
     let flag = q["systemNotice"] as? Bool
     if let z = CompletionNotice.queue(text: q["text"] as! String, systemNotice: flag) { queue.append(z) } else { queue.append(NSNull()) }
 }
-let outData = try! JSONSerialization.data(withJSONObject: ["cases": cases, "queue": queue])
+var outs: [Any] = []
+for text in root["outs"] as! [String] {
+    if let m = OutgoingAgentMessage.read(text) {
+        outs.append(["read": ["to": ["chatId": m.toChatId, "name": m.toName], "text": m.text, "at": m.at], "header": m.header])
+    } else { outs.append(["read": NSNull(), "header": NSNull()]) }
+}
+var addresses: [Any] = []
+for a in root["addresses"] as! [String] {
+    addresses.append(InboundAgentMessage(from: "", kind: "", address: a, text: "").senderChatId as Any? ?? NSNull())
+}
+let outData = try! JSONSerialization.data(withJSONObject: ["cases": cases, "queue": queue, "outs": outs, "addresses": addresses])
 print(String(data: outData, encoding: .utf8)!)
 `);
   let output;
@@ -216,6 +259,33 @@ test("header of the card and queue: web and iOS alike, written out for every kin
   assert.equal(web.queueEntry({ text: "And another question" }).systemNotice, false, "an input stays an input");
 });
 
+// The sender's card (`message_out`) and the jump of the inbound card: web and iOS read the same row the same way, and the
+// expectation is written out. COUNTER-TESTS (shown red, reverted): in lib/agents-message.ts `readMessageOut` without the
+// `typeof v.text !== "string"` check turns "out: without text" red; in InboundAgentMessage.swift the bool check on `at` removed
+// makes "out: at as a bool" deviate (iOS 1, web 0).
+test("sender's card and jump: web and iOS read message_out and the reply address the same way, and the right way", async () => {
+  const web = await loadWeb();
+  const ios = runIos();
+  assert.equal(web.MESSAGE_OUT_ROLE, "message_out");
+  assert.equal(ios.outs.length, OUT.length);
+  OUT.forEach((f, i) => {
+    const w = web.readMessageOut(f.text);
+    assert.deepEqual(w, f.read, `${f.title}: web reads wrongly`);
+    assert.deepEqual(ios.outs[i].read, w, `${f.title}: iOS deviates from the web`);
+    const k = w ? web.outgoingHeader(w) : null;
+    assert.equal(ios.outs[i].header, k ? t(k.label, k.labelParams) : null, `${f.title}: header web ≠ iOS`);
+    // The live card arrives already parsed (SSE `card`): the same reading.
+    if (f.read) assert.deepEqual(web.readMessageOut(JSON.parse(f.text)), f.read, `${f.title}: the parsed SSE card reads differently`);
+  });
+  const header = (name) => { const k = web.outgoingHeader({ to: { chatId: "c", name } }); return t(k.label, k.labelParams); };
+  assert.equal(header("Chat B"), "Message to Chat B");
+  assert.equal(header(""), "Message to another chat");
+  ADDRESSES.forEach(([a, id], i) => {
+    assert.equal(web.chatOfAddress(a), id, `address ${JSON.stringify(a)}: web`);
+    assert.equal(ios.addresses[i], id, `address ${JSON.stringify(a)}: iOS`);
+  });
+});
+
 // The reducer of the coding chat (chat/chatBubbles.ts), built from the history and from the stream: a card, no user
 // bubble, and an open question stays open (nobody wrote). The counter-test is in the test: the same line as ordinary
 // text closes the question and becomes a bubble.
@@ -267,6 +337,23 @@ test("the web row and the iOS timeline ask the switch, in the history AND in the
   assert.match(chat("ChatViewModel+Stream.swift"), /if let message = InboundAgentMessage\.card\(text\) \{\n\s*\/\/[^\n]*\n\s*timeline\.append\(TimelineItem\(role: \.message, message: message\)\)\n\s*return/);
   assert.match(chat("ChatViewModel+Blocks.swift"), /if !silent, let message = InboundAgentMessage\.card\(text\) \{/);
   assert.match(chat("ChatTimelineRow.swift"), /case \.message:\n\s*if let message = item\.message \{\n\s*AgentMessageCardView\(message: message\)/);
+  // The sender's card (`message_out`): the row, the live event and the drawn card, on both sides.
+  assert.match(read("web", "src", "components", "chat", "ChatBubbleRow.tsx"), /b\.role === "message_out" \?[^]*?<AgentMessageCard outgoing=\{b\.outgoing\} \/>/, "ChatBubbleRow draws the sender's card");
+  const bubbles = read("web", "src", "components", "chat", "chatBubbles.ts");
+  assert.match(bubbles, /e\.role === MESSAGE_OUT_ROLE\) \{[^]*?readMessageOut\(e\.text\)/, "buildBubbles reads the row");
+  assert.match(bubbles, /evt\.subtype === "message_out"\) \{[^]*?readMessageOut\(evt\.card\)/, "the reducer reads the live card");
+  assert.match(chat("ChatViewModel+Timeline.swift"), /case "message_out":[^]*?OutgoingAgentMessage\.read\(entry\.text\)[^]*?role: \.messageOut, outgoing: outgoing/);
+  assert.match(chat("ChatViewModel+Stream.swift"), /case "message_out":[^]*?OutgoingAgentMessage\.read\([^]*?role: \.messageOut, outgoing: outgoing/);
+  assert.match(chat("ChatTimelineRow.swift"), /case \.messageOut:\n\s*if let outgoing = item\.outgoing \{\n\s*AgentMessageCardView\(outgoing: outgoing\)/);
+  // The jump: web through `cbase-open-chat`, iOS through `openOtherChat`, both from the target of the sender's card AND the
+  // reply address of the inbound card.
+  const card = read("web", "src", "components", "chat", "AgentMessageCard.tsx");
+  assert.match(card, /new CustomEvent\("cbase-open-chat", \{ detail: chatId \}\)/);
+  assert.match(card, /outgoing\.to\.chatId && <OpenChat chatId=\{outgoing\.to\.chatId\} \/>/);
+  assert.match(card, /const from = chatOfAddress\(message\.address\)/);
+  const iosCard = chat("AgentMessageCard.swift");
+  assert.match(iosCard, /return message\?\.senderChatId/);
+  assert.match(iosCard, /await state\.openOtherChat\(target\)/);
 });
 
 test("every header is translated, in the web and on iOS", async () => {
@@ -275,8 +362,12 @@ test("every header is translated, in the web and on iOS", async () => {
   const webKey = entries(fs.readFileSync(path.join(webDir, "src", "lib", "i18n-de.ts"), "utf8"));
   const iosKey = entries(["LocDEBase.swift", "LocDEMobile.swift", "LocDECommunication.swift"]
     .map((d) => fs.readFileSync(path.join(repo, "mobile", "CbaseMobile", "Kit", d), "utf8")).join("\n"));
-  const labels = [...new Set([["A", "agent"], ["A", "outer_loop"], ["", "agent"], ["", "outer_loop"]].map(([from, kind]) => web.messageHeader({ from, kind }).label))];
-  assert.equal(labels.length, 4);
+  const labels = [...new Set([
+    ...[["A", "agent"], ["A", "outer_loop"], ["", "agent"], ["", "outer_loop"]].map(([from, kind]) => web.messageHeader({ from, kind }).label),
+    ...["A", ""].map((name) => web.outgoingHeader({ to: { chatId: "c", name } }).label),
+    "Open chat",
+  ])];
+  assert.equal(labels.length, 7);
   assert.deepEqual(labels.filter((l) => !webKey.has(l)), [], "without German version in the web");
   assert.deepEqual(labels.filter((l) => !iosKey.has(l)), [], "without German version on iOS");
 });

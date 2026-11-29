@@ -80,7 +80,7 @@ guessing: `xcodebuild … -enumerate-tests -test-enumeration-style flat test-wit
 as an empty suite `CbaseUITestBase` (0 tests) — that is right.
 
 **Order.** XCTest runs alphabetically: classes, within them methods. The fixture state (`/fixture/history`, git, browser,
-channel, approval card …) survives between tests — `launchApp` resets only run, queue, one-shot switches and seed via
+agent messages, approval card …) survives between tests — `launchApp` resets only run, queue, one-shot switches and seed via
 `POST /fixture/reset-run`, NOT the seeded history. A test that opens the chat without seeding itself sees the history of
 its predecessor.
 

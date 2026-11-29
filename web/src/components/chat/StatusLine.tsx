@@ -5,7 +5,7 @@
 //     NO colour and no bold: the state is in the word and the icon, not the tone. The caller passes the identifier
 //     (`data-event`, `data-limit-row`) through; it stays in THEIR source, where the guards read it.
 //   - the card (`CARD`, `CARDS_HEADER`, `BUTTON_MAIN`, `BUTTON_BESIDE`): everything a person answers or reads: question,
-//     approval, workflow approval, channel, agent message. Flat, no accent border, muted icon, the main button in text
+//     approval, workflow approval, agent message. Flat, no accent border, muted icon, the main button in text
 //     colour instead of cobalt.
 //
 // Its sister for boundaries in the history (compaction, clearing, hint, completion notice, workflow marker) is

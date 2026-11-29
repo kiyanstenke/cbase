@@ -121,7 +121,7 @@ Every folder under `electron/server/` has its own README (terms, the three quest
 | `runs/` | the run engine: do-run, queue, wait phase, auto-continue, limit gate, permissions, system prompt, resume |
 | `chats/`, `workspaces/`, `projects/`, `settings/`, `account/` | chat, workspace, project, settings and account routes and rules |
 | `workflows/`, `dynworkflows/`, `outerloop/`, `scheduled/` | graph workflows, dynamic (scripted) workflows, the outer loop, scheduled jobs |
-| `channels/`, `communication/`, `agenda/`, `timeline/` | agent-to-agent channels and messages, per-chat agenda, timeline |
+| `communication/`, `agenda/`, `timeline/` | agent-to-agent messages, per-chat agenda, timeline |
 | `providers/` | Claude, Codex, OpenRouter adapters and the model catalog |
 | `projectbox/` (+ `layout/`, `setup/`), `stacks/` | project containers, project setup and layout, stack copies |
 | `devtools/`, `preview/`, `toolchain/`, `lsp/`, `gitView/` | browser/DevTools, preview links, toolchain and approval marks, language servers, git overview |

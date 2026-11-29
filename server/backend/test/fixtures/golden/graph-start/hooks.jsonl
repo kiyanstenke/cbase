@@ -1,4 +1,3 @@
-{"kind":"beforeDeliver","name":"channel-human","index":0,"wait":false,"phase":"start","chat":"<chat-1>"}
 {"kind":"turnStart","name":"scheduled","index":0,"wait":false,"phase":"start","chat":"<chat-1>"}
 {"kind":"turnStart","name":"outer-loop-turn","index":1,"wait":false,"phase":"start","chat":"<chat-1>"}
 {"kind":"hold","name":"graph-workflow","index":0,"phase":"start","chat":"<chat-1>"}

@@ -1,5 +1,5 @@
 // Resumption after a restart: MAX_RESUME_ATTEMPTS and resumeInterruptedWork.
-// The file imports no domain: channel, workflow locks and runs and closing an abandoned workflow run are the events
+// The file imports no domain: restart work, workflow locks and runs and closing an abandoned workflow run are the events
 // restartGrace, restartGraceWorkflows and restartGraceAbandoned (subscribers at their domains, registered in
 // server.js).
 
@@ -31,13 +31,11 @@ function resumeInterruptedWork() {
   // Reschedule runs waiting at the usage limit. They have NO active_runs row (their turn was over) and would
   // otherwise lie there forever — a weekly limit can last days, a restart in that time is likely.
   try { sweepAutoContinues(); } catch (e) { console.error("[limit] rescheduling:", e?.message || e); }
-  // Channels: what stayed unread in an open channel before the restart is delivered now — the cursor is the truth,
-  // not the in-memory mark of the running delivery. This is the event "restartGrace" (subscriber in
-  // channels/delivery.js, registered in server.js); all hooks here run without waiting, i.e. synchronously at this
-  // place. The PLACE carries behaviour: the delivery starts turns (… → doRun), and doRun sets `running.add`
-  // synchronously before its first await — the filter right below reads exactly that. If the hook fired only after
-  // the filter, a chat with unread messages would run TWICE: as a channel turn and as the resumption of its
-  // active_runs row (held by restart-grace-hooks.test.js).
+  // The event "restartGrace" (subscribers at their domains, registered in server.js); all hooks here run without
+  // waiting, i.e. synchronously at this place. The PLACE carries behaviour: a subscriber that starts a turn (… → doRun)
+  // sets `running.add` synchronously before its first await — the filter right below reads exactly that. If the hook
+  // fired only after the filter, such a chat would run TWICE: as that turn and as the resumption of its active_runs row
+  // (held by restart-grace-hooks.test.js).
   fireHooks("restartGrace", {});
   // If the chat is already running in THIS process, the row is not a leftover but the run in progress: the resume
   // comes 2.5 s after the start and would delete its fresh output and start it a second time. The run cleans up

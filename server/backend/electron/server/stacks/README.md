@@ -85,7 +85,7 @@ Guard: `server/backend/test/import-direction.test.js`.
 `server/backend/test/stacks-*.test.js` (schema and path guard, queue, busy, freeze, code, creation, result, fetch,
 return-path program, clearing away, lossless, remove, inset, new attempt, routes, stand), `copy-tools.test.js`,
 `copy-from-copy.test.js`, `copy-worktrees.test.js`, `copy-progress.test.js`, `memory-copy.test.js`,
-`channel-copy.test.js`, `fence-stacks.test.js`. The path guard in `stacks-schema.test.js` counts every literal of a
+`fence-stacks.test.js`. The path guard in `stacks-schema.test.js` counts every literal of a
 copy's folders outside `location.js`.
 
 ## Typical questions

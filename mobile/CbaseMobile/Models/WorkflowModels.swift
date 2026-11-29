@@ -330,7 +330,7 @@ struct WorkflowSummary: Decodable, Identifiable, Hashable, Sendable {
     var name: String
     var description: String
     var originProject: String?
-    /// Project of a project workflow (id) — a channel chat with such a workflow gets this project; workspace workflows
+    /// Project of a project workflow (id) — a chat started with such a workflow gets this project; workspace workflows
     /// carry nil.
     var projectId: String?
     var nodeCount: Int
@@ -344,7 +344,7 @@ struct WorkflowSummary: Decodable, Identifiable, Hashable, Sendable {
     /// the chat's effective set (`workflows/shortName.js`); the app never computes it. If it is missing (older server, a
     /// list without picker context), the entry is missing from the slash picker — nothing is guessed.
     var shortName: String?
-    /// Name with origin project — as it appears on the channel card and in the picker.
+    /// Name with origin project — as it appears on the workflow card and in the picker.
     var displayName: String { originProject.map { "\(name) (\($0))" } ?? name }
 
     init(from decoder: Decoder) throws {

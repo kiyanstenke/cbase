@@ -71,7 +71,7 @@ the tab strip because Electron computes regions in DOM order; if it does not fit
 
 ## The shared chat set
 
-`AssistantBlocks`, `AskCard`, `CaptureCard`, `ChannelCard`, `ApprovalCard`, `PermissionPrompt`, `MessageActions`,
+`AssistantBlocks`, `AskCard`, `CaptureCard`, `ApprovalCard`, `PermissionPrompt`, `MessageActions`,
 `SelectionMenu`, `SlashPalette`, `ImageLightbox`, `LimitStrip`, `Autocompact`, `CbSendButton`, `AgentBar`, `NotifySheet`,
 `ComposerStrip` stay at the top level (the shared set is not a second kit). Opening a Coding chat from any page goes through
 `lib/chat-jump.ts` `openCodingChat`.
@@ -116,7 +116,7 @@ dot (`BackgroundTasksIcon`); iOS: `square.stack.3d.up`. Per kind:
 | agent browser, preview link, LSP, terminal | no | resources, not work; each has its own place | — | — |
 | instance copy / relocation | no | belongs to the project or instance, not the chat | — | — |
 | queue, auto-continue at the limit | no | the main run itself (strip, composer footer) | — | — |
-| channel delivery | no | messages, not work; tab "Channels" | — | — |
+| message to another chat (`cbase_agent_send`) | no | a message, not work; a card in both histories | — | — |
 
 ## The archive (shared; Coding only)
 
@@ -143,7 +143,7 @@ chats.find(…) ?? archiveChat`, `?chat=`, preselection and `cbase-open-chat` go
 | File | Content |
 |---|---|
 | `chat/ChatComposer.tsx` | composer JSX, handlers (mention, slash, picker), loaders, width measurement, the composer flags; in the form of the ChatGPT input (`.cb-composer`, button row inside the field, round send button `CbSendButton`); prop `effectiveModel` carries the already resolved model and `effortCatalog` the UNFILTERED provider list (model check marks, effort choice and the marker on the collapsed effort button hang on them); the effort picker entries come from `effortEntries` (`lib/effort.ts`) without an empty entry and without an Ultracode entry (Ultracode is a separate toggle below, independent of the level), and only when `effortPicker` says yes |
-| `chat/ChatRightSidebar.tsx` | ONE flex rail `aside[data-chat-bar]`: right the activity bar (40 px, icons with counter badges from `BAR_SECTIONS`, `lib/chat-bar.ts`), left of it the draggable panel (280–640 px) with `GitSidebar` (state from `lib/git-state.ts`), artifact tree with upload, drop and text-artifact form, `ChannelSidebar`, `AgentBar`, `TerminalsPane` (own PTYs per chat) and `BrowserPane` (browser choice per PROFILE of an agent browser, `lib/browser-choice.ts`; the image fills the height and scrolls sideways, `lib/browser-surface.ts`; the button "Open in own window" `[data-browser-window]` goes through `openBrowserWindow`, page `app/browser/page.tsx` with `?profile=`/`?scope=`/`?id=`). Own state only for what the rail alone sets. In the archive: no terminal, artifacts without upload and paste, channels read-only (`ChannelSidebar onlyRead`) |
+| `chat/ChatRightSidebar.tsx` | ONE flex rail `aside[data-chat-bar]`: right the activity bar (40 px, icons with counter badges from `BAR_SECTIONS`, `lib/chat-bar.ts`), left of it the draggable panel (280–640 px) with `GitSidebar` (state from `lib/git-state.ts`), artifact tree with upload, drop and text-artifact form, `AgentBar`, `TerminalsPane` (own PTYs per chat) and `BrowserPane` (browser choice per PROFILE of an agent browser, `lib/browser-choice.ts`; the image fills the height and scrolls sideways, `lib/browser-surface.ts`; the button "Open in own window" `[data-browser-window]` goes through `openBrowserWindow`, page `app/browser/page.tsx` with `?profile=`/`?scope=`/`?id=`). Own state only for what the rail alone sets. In the archive: no terminal, artifacts without upload and paste |
 | `chat/ChatListPane.tsx` | the docked list, the rail of the collapsed list, the hover preview and the three menus (`ChatMenu`, `NotifySheet`, `FolderMenu`) as ONE fragment; own state only for what the list alone sets (collapse with `useAutoCollapse(900, …)`, peek, sorting, menu state) and the handlers only it calls (`forkChat`, folder create/rename/delete, `moveToFolder`); the "Archive" button in the list header switches the column to `ArchiveView`; the "Delete folder" question names the context files from the server's precheck ("number unknown" instead of a guessed 0) |
 | `chat/ChatStage.tsx` | the root `div` of the chat surface as ONE tree (drop target, folder view, header with `LimitStrip` and workflow/task banners, hero or history with `BubbleRow`/`RunDisplay`/`PermissionPrompt`/`SelectionMenu`, footer with `NativeTaskBar`, `ComposerBase`, toast, slot `{children}`, context bar). Around the scroll area lies the margin surface `@container/history` (`data-history-margin`): from 816 px of stage the scroll area is 768 px wide and centred, the scrollbar stands in the 16 px gutter beside the reading column (736 px, also the composer width), a wheel over the empty margin is passed to the history by `useMarginWheel` (`lib/margin-wheel.ts`). Own state only for what the stage alone reads (scroll sticking with `useLayoutEffect` + ResizeObserver, height memory, header and footer measurement, `useGateThreshold`, `nativeTasks`, `heroProject*`, `lastAssistantIdx`, stable handler refs). In the archive: marker `data-archive-marker`, ⋯ with "Archive"/"Restore"/"Delete", no drop, no entry points, the task banner without ticking off |
 | `chat/chatBubbles.ts` | history types (`RunSummary`, `QueuedMessage`, `WorkflowLine`, `AskBubble`, `Bubble`), `buildBubbles` and the streaming reducer (`reduceChatEvent`, `streamAfterEvent`, 23 pure mutators, `ReducerCtx`/`StreamState`/`ChatEvent`). Pure TS, leaf module without React (types through `@/…`, values relative `.js`); gate `web/test/reducer.test.mjs` |
@@ -175,8 +175,7 @@ All are pure leaf modules (no `@/` import; `lib` rule: `API_BASE` relative from 
 
 - `model-search.ts`: the computation of the model picker: `searchWords`, `modelHits` (EVERY word must appear in label, value or group
   name; groups without a hit drop out; an empty query ⇒ everything, as a copy), `firstHit`, `groupOf`, `labelOf` (`null` for a foreign value).
-- `chat-format.ts`: `attUrl`, `fmtSize`, `fmtDur`, `clockTime`. `channel-card.ts`: `withChannelCard`/`ChannelCard` (the reducer needs it
-  without React; `ChannelCard.tsx` re-exports both).
+- `chat-format.ts`: `attUrl`, `fmtSize`, `fmtDur`, `clockTime`.
 - `completionNotice.ts`: the completion notice of a subagent: TWO kinds under the role `user` (for the main agent the input of a new
   turn, for the human a system message). `FINISHED_MARKER` (`<task-notification>`, bound to `runs/completionNotice.js`),
   `isCompletionNotice`, `readCompletionNotice`, `finishedRow`. Every view that reads history rows asks HERE; iOS counterpart
@@ -184,7 +183,8 @@ All are pure leaf modules (no `@/` import; `lib` rule: `API_BASE` relative from 
 - `agents-message.ts`: the THIRD kind under the role `user`: an agent's message (cause "message", built by `runs/message-marker.js:buildMessage`),
   `<cbase-message from="…" kind="agent|outer_loop" address="…">…</cbase-message>`; `MESSAGE_MARKER`, `isMessage`, `readMessage`,
   `messageCard` (even a broken message never becomes a user bubble), `messageHeader`, `messageQueue` (asked FIRST by the completion
-  notice's `queueEntry`). Drawn by `chat/AgentMessageCard.tsx`; iOS twin `Chat/InboundAgentMessage.swift`, bound in
+  notice's `queueEntry`), `chatOfAddress` (the jump to a sender `chat:<id>`); the sender's side `message_out` (`MESSAGE_OUT_ROLE`,
+  `readMessageOut`, `outgoingHeader`: JSON `{ to: { chatId, name }, text, at }`, live as SSE `message_out`). Drawn by `chat/AgentMessageCard.tsx`; iOS twin `Chat/InboundAgentMessage.swift`, bound in
   `web/test/agents-message-binding.test.mjs`.
 - `hint.ts`: the hint row (message role `hint`, a stored value) as ONE switch for all history views: `hintSeparator(text)` (empty text ⇒ `null`) and the type
   `SeparatorKind` (`"completionNotice" | "hint" | "workflow-start" | "workflow-end"`); drawn by `chat/SeparatorRow.tsx`; guard `web/test/hint-row.test.mjs`.
@@ -235,5 +235,5 @@ All are pure leaf modules (no `@/` import; `lib` rule: `API_BASE` relative from 
   callback ref of the margin surface, `marginWheelContinue`, `wheelPixel` (`deltaMode` → px), `marginWheelListener`; the user's intent
   (`userWheel`) runs BEFORE scrolling.
 
-Checked by hand in a real browser (not in the gate): the slash picker, the limit strip, the channel bar, the chat scroll bar,
+Checked by hand in a real browser (not in the gate): the slash picker, the limit strip, the chat scroll bar,
 the history edge, the dynamic-workflow tree and library.

@@ -3,14 +3,13 @@
 // hook does not stop the chain (logged), `wait` per registration serializes or not, and the proof seam observeHooks sees
 // every firing - also that of a hook that throws afterwards - and costs the run nothing if it throws itself. Also:
 // `detects` is mandatory at registration, `runKindFor(chat)` takes the FIRST matching run kind (order = registration) and
-// `null` for an ordinary chat, `runKindDefault(chat)` carries the shape that doRun reads. The hook kinds (eighteen, frozen
+// `null` for an ordinary chat, `runKindDefault(chat)` carries the shape that doRun reads. The hook kinds (sixteen, frozen
 // in the order of their moments), the SWITCH (responders with a result: synchronous, the first answer != undefined counts, a
 // promise passes through, a synchronous throw too - the caller waits itself; three switch kinds), the observer reports
 // `phase: "start"` and for awaited hooks and every switch also `"end"`, and registerEmpty/resetHooks see all three
 // registers. The run-kind names "administrator"/"pipeline" below are only example names.
 //
-// This file imports NO other test file (their tests would otherwise run twice). The user hooks of the channels are something
-// else and not checked here.
+// This file imports NO other test file (their tests would otherwise run twice).
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import {
@@ -47,9 +46,8 @@ function withConsole(fn) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test("HOOK_KINDS: the eighteen kinds in the order of their moments, frozen; SWITCHES_KINDS the three", () => {
+test("HOOK_KINDS: the kinds in the order of their moments, frozen; SWITCHES_KINDS the three", () => {
   assert.deepEqual([...HOOK_KINDS], [
-    "beforeDeliver", // before the run, at the delivery
     "afterRun", "afterRunFailed",
     "turnStart", // the turn is past the gate (do-run.js behind turnBegins)
     "beforeRunBroadcast", "end",
@@ -61,7 +59,6 @@ test("HOOK_KINDS: the eighteen kinds in the order of their moments, frozen; SWIT
     // the restart after boot
     "restartGrace", "restartGraceWorkflows", "restartGraceAbandoned",
     "chatClosed", // every delete path (chats/erase.js -> runs/agents.js closeAgentsOfTheChat)
-    "chatRestored", // per chat that comes out of the archive (runs/archive.js reportArchive)
     "serverEnd", // the process end (runs/server-end.js endServer), last
   ]);
   assert.ok(Object.isFrozen(HOOK_KINDS));
@@ -317,7 +314,7 @@ test("registerEmpty: the guard of the registration list reads the REGISTER - tru
   assert.equal(registerEmpty(), false, "a run kind suffices");
   resetHooks();
   assert.equal(registerEmpty(), true, "empty again after the reset");
-  registerHook("inputDismissed", () => {}, { name: "channel" });
+  registerHook("inputDismissed", () => {}, { name: "scheduled" });
   assert.equal(registerEmpty(), false, "a hook alone suffices too - the guard sees both registers");
   resetHooks();
   assert.equal(registerEmpty(), true);

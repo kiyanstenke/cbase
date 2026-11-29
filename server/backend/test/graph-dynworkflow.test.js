@@ -3,8 +3,8 @@
 //
 //   - Ultracode in the run settings of a graph run opens each of its steps (via the chat).
 //   - "ultracode" in the node text opens EXACTLY this step — the same recognizer as for human input.
-//   - Without opt-in the step holds at the approval card like at an open question (workflows/gates.js): no advancing, no verdict, the
-//     channel waits, a notification goes out (kind "question").
+//   - Without opt-in the step holds at the approval card like at an open question (workflows/gates.js): no advancing, no verdict, a
+//     message from another chat waits behind the gate (runs/queue.js `afterGate`), a notification goes out (kind "question").
 //   - For the second kind the turn of a step holds as long as ITS workflow runs (runs/do-run.js holdMs via the ONE query
 //     runs/background.js); the completion notice arrives in the same step, only then gate and next node.
 //
@@ -25,6 +25,7 @@ import path from "node:path";
 
 import * as store from "../electron/server/store.js";
 import { pendingOf, visitCount } from "../electron/server/workflows.js";
+import { sendToChat } from "../electron/server/communication/target-chat.js";
 import { fakeClaude, json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 import { readJsonl } from "./jsonl.mjs";
 
@@ -226,11 +227,10 @@ test("\"ultracode\" in the node text opens exactly this step; a step without, wi
   }, { claude });
 });
 
-test("without opt-in the step holds at the card like at a question: no advancing, no verdict, channel held, notification at the outlet — after accepting it carries on", async () => {
+test("without opt-in the step holds at the card like at a question: no advancing, no verdict, a chat message waits behind the gate, notification at the outlet — after accepting it carries on", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, chat, ws, root } = ctx;
     const other = await post(`${base}/api/chats`, { workspaceId: ws.id, title: "Counterpart" });
-    const channel = await post(`${base}/api/workspaces/${ws.id}/channels`, { name: "Graph channel", participants: [chat.id, other.id] });
     const flow = await createFlow(base, ws, "Card", chain(["n1", "One", "N1-JOB START-WF:c"], ["n2", "Two", "N2-JOB"]));
     const r = await start(base, chat.id, flow.id);
     const result = await toolResult(root, "c");
@@ -240,14 +240,14 @@ test("without opt-in the step holds at the card like at a question: no advancing
     await ctx.waitForIdle();
     assert.equal(d.steps.some((s) => s.kind === "step" && s.nodeId === "n2"), false, "n2 has not started");
     assert.equal(verdicts(root).some((p) => p.includes("N1-JOB")), false, "the completion check does not judge");
-    // The channel waits: the message stays put, the cursor does not move, no turn.
-    const beforeChannel = store.listMessages(chat.id).length;
-    await post(`${base}/api/channels/${channel.id}/messages`, { chatId: other.id, text: "CHANNEL-MESSAGE to the step" });
-    // Quiet first, then the look: a delivery that did run would be through by then — the cursor would have moved on and the history
-    // would carry its turn. A look right after the POST would not see a later delivery.
+    // A message from another chat (the way of cbase_agent_send to chat:<id>) waits behind the gate: queued, no turn.
+    const beforeMessage = store.listMessages(chat.id).length;
+    const sent = await sendToChat({ from: store.getChat(other.id), role: "coding", chatId: chat.id, text: "AGENT-MESSAGE to the step" });
+    assert.deepEqual([sent.status, sent.body.state], [200, "after_turn"], JSON.stringify(sent.body));
+    // Quiet first, then the look: a delivery that did run would be through by then — the history would carry its turn. A look
+    // right after the send would not see a later delivery.
     assert.equal((await ctx.waitForQuiet()).runs, 0, "no turn started");
-    assert.equal(store.getChannelParticipants(channel.id, chat.id).cursor, 0, "the channel message is held");
-    assert.equal(store.listMessages(chat.id).length, beforeChannel, "no turn in the history");
+    assert.equal(store.listMessages(chat.id).length, beforeMessage, "no turn in the history");
     // The notification at the OUTLET (whitelist recordNotice -> event list of the bell/push bridge), with a push verdict.
     const note = (await json(`${base}/api/services/events?since=0`)).events.find((e) => e.requestId === result.requestId);
     assert.ok(note, "the notification is in the event list");
@@ -259,7 +259,7 @@ test("without opt-in the step holds at the card like at a question: no advancing
     await ctx.waitForIdle();
     assert.equal(toward.run.status, "done", `run ended as ${toward.run.status}: ${toward.run.note}`);
     assert.ok(toward.steps.some((s) => s.kind === "step" && s.nodeId === "n2"), "n2 ran after the decision");
-    assert.ok(store.getChannelParticipants(channel.id, chat.id).cursor >= 1, "the channel message went out after the decision");
+    assert.ok(store.listMessages(chat.id).some((m) => m.role === "user" && m.text.includes("AGENT-MESSAGE to the step")), "the chat message went in after the decision");
     const done = (await json(`${base}/api/services/events?since=0`)).events.find((e) => e.requestId === result.requestId);
     assert.equal(done.resolved, true, "the notification counts as resolved");
     assert.equal(visitCount(store.getWorkflowRunById(r.run.id).cursor, "n1"), 1, "one visit of n1");

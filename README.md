@@ -22,7 +22,7 @@ workflow while you do something else.
 - **A place to work** — workspaces with projects; a project can get its own container with its own Docker daemon. In the browser:
   a file explorer and editor with language services, terminals, a Git view with branches and diffs, and the agent's
   own browser to watch and take over; preview links through your own ngrok account. VS Code can attach through Remote Tunnels.
-- **Automation** — scheduled tasks (one chat per job, each run a message), graph and scripted workflows, and channels through
+- **Automation** — scheduled tasks (one chat per job, each run a message), graph and scripted workflows, and agent messages with
   which chats hand work to each other.
 - **Clients** — the web UI, a macOS desktop app around it, and a native iOS app with push notifications. English and German.
 - **Operation** — a gateway with user management, one long-lived container per user with its own limits, idle stop, and runs

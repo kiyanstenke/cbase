@@ -1,7 +1,7 @@
 // `/workflow:<shortname>` at the message route.
 //
 // Called by `runs/routes.js:messageChatRoutes`, after the attachments and before the title: that is, for what a human
-// typed — channel, schedule, event and completion notice go through deliverUserPrompt and never carry an announcement.
+// typed — agent message, schedule, event and completion notice go through deliverUserPrompt and never carry an announcement.
 // The SECOND named caller is the occurrence of a scheduled job (scheduled/run.js startRun): its instructions were
 // written by the human; it builds the prompt with `announcementText(hits, occurrence message)` and retries only the
 // 409 `open` refusal.

@@ -1688,7 +1688,7 @@ export function recordNotice({ kind = "info", title, body = "", chatTitle = "", 
   return pushEvent({ kind, title: String(title || T("Notice")), body: String(body || ""), chatTitle: String(chatTitle || ""), chatId, projectId, projectName, workspaceId, port: null, ...(collapseId ? { collapseId: String(collapseId).slice(0, 64) } : {}), ...(requestId ? { requestId: String(requestId) } : {}), ...(instance ? { instance: String(instance) } : {}) });
 }
 
-// Mark a question/review notice as resolved once its card is closed — answered, answered through a channel or dismissed. Until then
+// Mark a question/review notice as resolved once its card is closed — answered or dismissed. Until then
 // "Question: …" with its prompt stood in the bell even when nobody was waiting any more: the bell is a history, and a history does
 // not know by itself what became of a question.
 // The entry is changed IN PLACE (same id): web and iOS fetch the full list, so there is neither a new push nor a jump of the gateway

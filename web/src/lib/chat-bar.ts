@@ -7,7 +7,7 @@
 // reads the saved tab if it is listed here) and the test benches; a tab added only in the JSX chain would silently fall back to
 // “gitlab” on the next load.
 
-export const BAR_SECTIONS = ["gitlab", "agenda", "timeline", "artifacts", "channels", "agents", "terminal", "browser"] as const;
+export const BAR_SECTIONS = ["gitlab", "agenda", "timeline", "artifacts", "agents", "terminal", "browser"] as const;
 export type RightSidebarTab = (typeof BAR_SECTIONS)[number];
 
 export const isSection = (v: unknown): v is RightSidebarTab =>

@@ -51,10 +51,10 @@ export const ROUTES_PREFIX = {
   archiveChatRoutes: [CHAT], // archive — the FIRST sub-slice of chatRoutes
   coreChatRoutes: [CHAT], contextChatRoutes: [CHAT], itemChatRoutes: [CHAT], fileChatRoutes: [CHAT],
   runChatRoutes: [CHAT], autoContinueChatRoutes: [CHAT], messageChatRoutes: [CHAT],
-  channelChatRoutes: [CHAT], workflowChatRoutes: [CHAT],
+  workflowChatRoutes: [CHAT],
   outerLoopChatRoutes: [CHAT], outerLoopWorkspaceRoutes: [WS], outerLoopProjectRoutes: [PROJ], // outer loop
   coreWorkspaceRoutes: [WS], tailWorkspaceRoutes: [WS], toolchainWorkspaceRoutes: [WS],
-  workflowWorkspaceRoutes: [WS], channelWorkspaceRoutes: [WS],
+  workflowWorkspaceRoutes: [WS],
   scheduledWorkspaceRoutes: [WS], // scheduled jobs (geplant/routes.js)
   itemProjectRoutes: [PROJ], serviceProjectRoutes: [PROJ], contextProjectRoutes: [PROJ],
   codeProjectRoutes: [PROJ], codeRoute: [WS, PROJ], chatFolderRoutes: [CF],

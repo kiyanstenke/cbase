@@ -144,7 +144,7 @@ export function agentToolset({ parent = { cbase: null, builtin: null }, required
 }
 
 /**
- * A workflow agent's set: the chat's 1:1 (including browser, captures, channels) MINUS delegation, workflows,
+ * A workflow agent's set: the chat's 1:1 (including browser and captures) MINUS delegation, workflows,
  * question, wakeup and monitor — cut via ITS marker (lockedForWorkflowAgent), never via the depth table. Builtins,
  * foreign servers and skill as for a direct subagent.
  * `cbase` stays `null` if neither chat nor call cut: then the MCP server cuts via the marker alone.

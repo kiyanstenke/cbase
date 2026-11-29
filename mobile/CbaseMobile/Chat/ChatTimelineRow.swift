@@ -94,13 +94,13 @@ struct TimelineRow: View {
             if let capture = item.capture {
                 CaptureCardView(capture: capture, loadFile: loadCaptureFile, fileURL: captureFileURL, playVideo: onPlayVideo)
             }
-        case .channel:
-            if let card = item.channel {
-                ChannelCardView(card: card)
-            }
         case .message:
             if let message = item.message {
                 AgentMessageCardView(message: message)
+            }
+        case .messageOut:
+            if let outgoing = item.outgoing {
+                AgentMessageCardView(outgoing: outgoing)
             }
         case .approval:
             if let card = item.approval {

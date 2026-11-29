@@ -158,7 +158,7 @@ export const providerForChat = (chat) => (isProviderId(chat?.provider) ? chat.pr
 export const cleanEnvFor = (id) => (getConnector(id) || getConnector(DEFAULT_PROVIDER)).cleanEnv();
 
 // ── Start gate at the spawn layer ────────────────────────────────────────────────
-// `runOnce` has around twenty callers (verdicts, titles, goal gate, compaction, channel status, adjust), and none of
+// `runOnce` has around twenty callers (verdicts, titles, goal gate, compaction, chat summary, adjust), and none of
 // them passes through doRun's credit gate. Instead of guarding every caller individually, runOnce asks ONE hook BEFORE
 // the connector, which server.js installs at boot. It gets provider, model, the chat (if one is fixed) and the purpose
 // and answers `{ ok: true }` or `{ ok: false, window, percent, text }`. No hook installed (tests, local without gate) ⇒

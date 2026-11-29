@@ -3,7 +3,7 @@
 // artifacts, application/port registry). Claude Code talks to the API through the cbase MCP server (electron/mcp/cbase-mcp.js).
 // Only startServer lives here: initialization, the ROUTES table and the request callback as a shell (prelude, dispatcher, 404,
 // catch); everything else is in app-state.js and the area folders (runtime/, runs/, chats/, workspaces/, projects/, devtools/,
-// workflows/, channels/, store/ …).
+// workflows/, communication/, store/ …).
 // No import back to this file (guard: zero hits); headerBundle is a re-export.
 
 import fs from "node:fs";
@@ -33,7 +33,6 @@ import { accountRoutes, codexRoutes } from "./account/routes.js";
 import { activeRunsGateRoute, activeRunsRoute } from "./runs/routes.js";
 import { adjustRoutes, autocompactNotifyRoutes, settingsRoutes } from "./settings/routes.js";
 import { broadcast, eventStreamRoute, setRunState, sse } from "./runtime/sse.js";
-import { channelRoutes } from "./channels/routes.js";
 import { chatCreateRoute, chatFolderRoutes, chatListRoute, chatRoutes } from "./chats/routes.js";
 import { devtoolRoutes, vscodeTunnelRoutes } from "./devtools/routes.js";
 import { describeProfile } from "./devtools/browser-names.js";
@@ -54,7 +53,7 @@ import { autoTitleHook } from "./runs/post-run.js";
 import { followUpRunSwitch, graphHoldSwitch, verdictSwitch, workflowAbandonedHook, workflowFailedHook, workflowGateHook, workflowRunsHook, workflowLocksHook } from "./workflows/gates.js";
 import { curateHook } from "./projects/context.js";
 import { approvalRulingHook } from "./runs/approval-ruling.js";
-import { channelInputHolds, channelHumanHook, channelRestartGraceHook, channelRestoredHook, channelDeliveryHook } from "./channels/delivery.js";
+import { messageInputHolds } from "./communication/input-holds.js";
 import { deliverUserPrompt, setInputHolds } from "./runs/queue.js";
 import { chatSearchRestartGraceHook } from "./communication/search.js";
 import { workflowDismissedHook, workflowContinueHook } from "./workflows/driver.js";
@@ -74,7 +73,7 @@ import { migrateProfilesIntoInstructions } from "./workspaces/instructions-migra
 import { outerLoopTurnStart, setOuterLoopAborter } from "./outerloop/abort.js";
 import { OUTER_LOOP_TICK_MS, outerLoopAborter, outerLoopAtServerEnd, outerLoopAtStart, outerLoopChatClosed, outerLoopEndHook, outerLoopRestartGrace, outerLoopTick } from "./outerloop/trigger.js";
 import { dropCodingServer, dropRemovedTools, migrateToolLists } from "./toolchain/agent-tools.js";
-import { migrateCommunicationCoding } from "./channels/migration-communication.js";
+import { migrateToolNames } from "./communication/migration-tool-names.js";
 import { resumeInterruptedWork } from "./runs/resume.js";
 import { openAskOf } from "./runs/ask.js";
 import { loadRunInputs, running } from "./runs/state.js";
@@ -248,8 +247,6 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     // The output location per chat (runs/outputs.js): output files of subagents and scripts of dynamic workflows — durable and
     // readable for every run of the chat, unlike the scratch area.
     outputs: path.join(dataDir, "outputs"),
-    // Files that go through a channel: stored ONCE per message, copied into the recipient's attachments on delivery.
-    channelFiles: path.join(dataDir, "channel-files"),
     artifacts: path.join(dataDir, "artifacts"),
     profilesDir: path.join(dataRoot, "profiles"),
     ttsCache: path.join(dataDir, "tts-cache"),
@@ -286,9 +283,10 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // Coding MCP airlock: a subagent inherits coding servers only via "inherit subagents" — they drop ONCE from the stored tool lists
   // (managing names stay).
   dropCodingServer();
-  // Agent communication: the seven old tool names in agent definitions and stored channel prompts move onto the tool pair — at
-  // EVERY start, idempotent, before every run.
-  migrateCommunicationCoding();
+  // Agent communication: the seven old tool names in agent definitions move onto the tool pair — at EVERY start, idempotent.
+  migrateToolNames();
+  // Channels are gone (their tables fall in store/channels-removed.js): the files they carried go with them.
+  try { fs.rmSync(path.join(DIRS.data, "channel-files"), { recursive: true, force: true }); } catch { /* nothing there */ }
   // The OpenRouter catalog: at once from the file, renewed in the background when older than 6 h or missing — the start does not
   // wait for it (only the migration below, and only when needed).
   startCatalog({ file: path.join(DIRS.data, "openrouter-catalog.json") });
@@ -509,9 +507,9 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // The third source: the graph workflows a chat started in the background — open while they wait or run. Archive (409
   // "graphworkflow") and work end (deferred) see them through it.
   setGraphSource(graphRunsOpen);
-  // While a question or approval card is open in the chat, a queued entry of another agent (cause "message", "channel") enters
-  // neither at the `result` nor as a follow-up run — the same setter pattern (channels/delivery.js channelInputHolds).
-  setInputHolds(channelInputHolds);
+  // While a question or approval card is open in the chat, a queued agent message (cause "message") enters neither at the
+  // `result` nor as a follow-up run — except one from another chat (communication/input-holds.js).
+  setInputHolds(messageInputHolds);
   // The two observers: every change of a run (workflows/run-state.js emitWorkflowRun) and every change of a graph-start row
   // (workflows/graph-start.js) reach workflows/graph-background.js — the orchestrator's card stays current, a wait brings a silent
   // hint, bell and push, at the end of a background run the completion notice comes. Setters, not a hook kind: a hook kind would
@@ -519,8 +517,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   setGraphRunObserver(graphRunSeen);
   setGraphRowsObserver(graphRowChanged);
   // An entry "message" that comes from a child chat's queue after the end of a background run expires like everything at the end
-  // (note to the sender) — a setter because the channel path there goes through channels/ (a cycle with channels/delivery.js in
-  // graph-message.js).
+  // (note to the sender) — a setter, so that graph-message.js does not import the background side (a cycle).
   setExpiredConsumer(letExpire);
   // The preamble of a user turn: ultracode reminders and the guide to writing workflows, into the user message (never into the
   // system prompt). Unset, no turn carries anything — dynworkflows-reminder.test.js pins it.
@@ -585,16 +582,15 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   //   beforeRunBroadcast  in the finally BEFORE the broadcast, every outcome: scheduled end (the list should see the final state),
   //   then "git-view" (the git overview's reads drop), then "captures-show" (agents' captures as cards in the chat).
   //   end                 in the finally AFTER the broadcast, only without a follow-up run and without a running/waiting workflow:
-  //   channel delivery, the outer loop and the scheduled end of an occurrence that ended with open background work; plus resume.js
+  //   the outer loop and the scheduled end of an occurrence that ended with open background work; plus resume.js
   //   (abandoned resumption).
   //   turnEnd             in place of "end" while background work is open.
   //   afterLimitCancel    auto-continue.js cancelAutoContinue: scheduled end → workflow end (order measured).
   //   afterCompactResume  auto-continue.js, caught-up compaction: the workflow continues.
-  //   beforeDeliver       queue.js deliverUserPrompt, BEFORE queueing: channel counter (only `cause === "user"`).
   //   beforePermission    permissions.js requestPermission, after pendingPermissions.set and BEFORE the card/SSE: a graph run's
   //   wait and a scheduled turn's note.
   //   afterPermission     permissions.js resolvePermission/clearChatPermissions, BEFORE p.resolve: report the decision.
-  //   restartGrace        resume.js, before filtering the runs: report orphans, deliver channels after the restart, continue
+  //   restartGrace        resume.js, before filtering the runs: report orphans, continue
   //   interrupted dynamic workflows (without a turn), set project instances without a procedure to `error`, write the instances'
   //   names into /etc/hosts; FIRST the restoration of the project containers.
   //   restartGraceWorkflows   resume.js, after the early exit: re-pull locks → drive interrupted runs (two acceptors, the order is
@@ -611,7 +607,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   //   (true = hold; nobody responsible ⇒ the run kind applies.)
   // The list runs while the registry is EMPTY — once per process, not per startServer: the registry is process-wide, and a second
   // registration of the same run kind throws (runs/hooks.js — two providers would mean one wins silently). In operation the server
-  // starts once; the test harnesses (agent-harness.mjs, channel …) restart it per test in the same process and would get the throw
+  // starts once; the test harnesses (agent-harness.mjs, …) restart it per test in the same process and would get the throw
   // instead of a server without this guard. The guard reads the REGISTRY (registerEmpty), no mark of its own: a mark could diverge
   // from the registry (after a hooks reset in a test it would stay set, and a context chat would silently run as an ordinary one).
   if (registerEmpty()) {
@@ -636,11 +632,6 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     // Outer-loop agents with the switch "Cancel on new message": a turn in the observed chat cancels their open runs on this cha
     // (outerloop/abort.js).
     registerHook("turnStart", outerLoopTurnStart, { name: "outer-loop-turn" });
-    // Channel delivery to the chat is its own acceptor "channel-delivery" (channels/delivery.js channelDeliveryHook).
-    registerHook("end", channelDeliveryHook, { name: "channel-delivery" });
-    // While background work is open, in place of "end": only the channel delivery to the chat; channel hooks and "child run done"
-    // wait for "end".
-    registerHook("turnEnd", channelDeliveryHook, { name: "channel-delivery" });
     // The outer loop listens at BOTH places of the work end — "after every run end" (with self-wake lock) and the quiet clocks;
     // synchronous, the run starts on the side (outerloop/trigger.js).
     registerHook("end", outerLoopEndHook, { name: "outer-loop" });
@@ -654,7 +645,6 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     registerSwitch("followUpRun", followUpRunSwitch, { name: "workflow-response" });
     registerSwitch("verdict", verdictSwitch, { name: "workflow" });
     // Hooks on the approval, delivery and recovery side:
-    registerHook("beforeDeliver", channelHumanHook, { name: "channel-human" });
     // An approval in the child chat of a background run is a wait for the human — the orchestrator's card says "waiting", hint and
     // notification; the decision ends the wait.
     registerHook("beforePermission", graphApprovalRequestHook, { name: "graph-workflow" });
@@ -668,7 +658,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     //   · thaw: every container with label `cbase.project` in state `paused` is thawed (only cbase pauses on level 2; after a
     //     restart of B nobody holds a pause). Asynchronous and without rows — restoration then enters its procedures synchronously
     //     and thaws what it finds paused instead of starting it. Without the ops marker nothing.
-    //   · restoration — BEFORE "agent-orphaned", "channel-restart-grace" (starts turns) and "dyn-workflows" (starts workflow
+    //   · restoration — BEFORE "agent-orphaned" and "dyn-workflows" (starts workflow
     //     agents): its first action is synchronous — every relocated instance in `ready`/`error` becomes `start` — the lock then
     //     holds every turn and workflow agent of its project until it is `ready`; the rest is asynchronous. The rows already stand
     //     on `start` since the start (earmarkRestore) — the hook takes them and enters their procedure synchronously. It MUST stand
@@ -681,8 +671,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     // expiry tick. AFTER "project-restore": its first action (instances to `start`) is synchronous, the target IPs stand in the
     // rows. In the background — returns nothing (holds neither start nor quiet); without a link and without access only the tick.
     registerHook("restartGrace", previewRestartGrace, { name: "preview-links" });
-    // Subagents still running at the end of the last server run are reported orphaned (silent hint, no turn) — BEFORE channel
-    // delivery, so a turn it starts carries it. Late booking after a crash (runs/lateBooking.js) is NOT a restart-grace hook: i
+    // Subagents still running at the end of the last server run are reported orphaned (silent hint, no turn) — before
+    // anything that starts a turn, so that turn carries it. Late booking after a crash (runs/lateBooking.js) is NOT a restart-grace hook: i
     // runs synchronously before `listen` (below) — the restart grace comes only 2.5 s after `listen`, and a turn starting in those
     // 2.5 s would reset `started_at` and stand in `running`: the crashed turn's consumption was lost.
     registerHook("restartGrace", reportOrphaned, { name: "agent-orphaned" });
@@ -692,7 +682,6 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     // Wakeups of the last server run: loaded before `listen` (loadWakeup, below), here the clocks are set and overdue ones
     // delivered — AFTER the orphans (their silent hint belongs in the turn a wakeup starts).
     registerHook("restartGrace", wakeupRestartGrace, { name: "wakeup-restart-grace" });
-    registerHook("restartGrace", channelRestartGraceHook, { name: "channel-restart-grace" });
     // Catch-up of the chats' full-text index (communication/search.js) — in the background in batches, returns nothing (holds
     // neither start nor quiet), without stock a no-op.
     registerHook("restartGrace", chatSearchRestartGraceHook, { name: "chat-search" });
@@ -717,8 +706,6 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     registerHook("chatClosed", outerLoopChatClosed, { name: "outer-loop" });
     // Deleting the chat deletes its scheduled job with its runs (the opposite direction).
     registerHook("chatClosed", scheduledChatClosed, { name: "scheduled" });
-    // Hook "chatRestored" (runs/archive.js, per chat leaving the archive): what a channel's archive hold kept back now goes out.
-    registerHook("chatRestored", channelRestoredHook, { name: "channel-archive" });
     // After the restart, continue every interrupted run (prefix from the journal, attempt cap) — starts only agents, no turn, and
     // therefore stands harmlessly BEFORE the filter of the chat runs.
     registerHook("restartGrace", dynWorkflowsRestartGrace, { name: "dyn-workflows" });
@@ -881,7 +868,6 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     settingsRoutes,
     devtoolRoutes,
     eventStreamRoute,
-    channelRoutes,
     chatFolderRoutes,
     chatListRoute,
     scheduleNextRoute, // the scheduled jobs' wake-up (scheduled/routes.js)

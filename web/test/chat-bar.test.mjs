@@ -68,7 +68,7 @@ catch (e) { console.warn("[test] temp directory stayed behind:", String(e?.messa
 // The contract values the probes and the bar build against — here as numbers, so that a silent change in chat-bar.ts (say 300 instead of
 // 360) does not turn three probes red at once without anyone knowing the reason. The agenda section (right after git) is bound in
 // web/test/agenda.test.mjs (f).
-const CONTRACT = { sections: ["gitlab", "agenda", "timeline", "artifacts", "channels", "agents", "terminal", "browser"], min: 280, max: 640, preset: 360, rail: 40, key: "cbase-chat-bar-width" };
+const CONTRACT = { sections: ["gitlab", "agenda", "timeline", "artifacts", "agents", "terminal", "browser"], min: 280, max: 640, preset: 360, rail: 40, key: "cbase-chat-bar-width" };
 console.log(`  [bar] sections ${BAR_SECTIONS.join(" · ")} · width ${BAR_WIDTH_MIN}–${BAR_WIDTH_MAX} (default ${BAR_WIDTH_DEFAULT}) · rail ${BAR_RAIL} px · shortcuts ${Object.keys(SHORTCUT).join("/")}`);
 
 // A key press in the form the bar hands to `shortcutSection` (the five fields of a KeyboardEvent that count). Everything not named is
@@ -173,12 +173,12 @@ test("barTooltip: label with shortcut in parentheses, on non-Mac Ctrl+Shift inst
   assert.equal(barTooltip("GitLab", "gitlab", false), "GitLab (Ctrl+Shift+G)");
   assert.equal(barTooltip("Terminal", "terminal", true), "Terminal (Ctrl+`)", "Ctrl+` stays Ctrl on the Mac too");
   assert.equal(barTooltip("Terminal", "terminal", false), "Terminal (Ctrl+`)");
-  for (const key of ["artifacts", "channels", "agents"]) {
+  for (const key of ["agenda", "artifacts", "agents"]) {
     assert.equal(barTooltip("Label", key, true), "Label", `${key} has no shortcut — no empty parentheses`);
     assert.equal(barTooltip("Label", key, false), "Label");
   }
   // The label runs through t() — the tooltip takes it as it comes.
-  assert.equal(barTooltip("Channels", "channels", true), "Channels");
+  assert.equal(barTooltip("Artifacts", "artifacts", true), "Artifacts");
 });
 
 test("browserBelongsToChat: the profile SEGMENT decides — \"chat-ab\" does not hit \"chat-abc\", subagent profiles count too", () => {
@@ -216,13 +216,13 @@ test("Binding (b): ChatRightSidebar renders the buttons from BAR_SECTIONS and ca
   assert.ok(/import\s*\{[^}]*\bBAR_SECTIONS\b[^}]*\}\s*from\s*"@\/lib\/chat-bar"/.test(sidebar),
     "ChatRightSidebar.tsx does not import BAR_SECTIONS from @/lib/chat-bar — the buttons would then come from a second list");
   assert.ok(/BAR_SECTIONS\.map\(/.test(sidebar), "the buttons of the rail arise from BAR_SECTIONS.map( — not from hand-written <button>s");
-  // The marks the probes grab (coding-glass, channel-bar, run.mjs) and the helpers the bar calls from chat-bar/git-state — each as a
+  // The marks the probes grab (coding-glass, run.mjs) and the helpers the bar calls from chat-bar/git-state — each as a
   // literal, so that a grep finds it.
   const markers = [
     "data-chat-bar", "data-chat-bar-open", "data-chat-bar-section",
     "data-bar-rail", "data-bar-section", "data-bar-badge", "data-bar-active",
     "data-bar-panel", "data-bar-header", "data-bar-handle",
-    "data-agent-rail", "data-channel-pill-unread", "data-browser-choice",
+    "data-agent-rail", "data-browser-choice",
     "BAR_WIDTH_KEY", "clampWidth(", "shortcutSection(", "badgeText(", "barTooltip(", "useGitState(",
   ];
   const missing = markers.filter((m) => !sidebar.includes(m));

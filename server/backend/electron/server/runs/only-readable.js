@@ -4,7 +4,7 @@
 // converted project. Decision: such a chat is only READABLE and DELETABLE — no turn, on any path. The same holds for the kinds of
 // the app agents (`context`, `ingest`, `service` and the long-unused `workflow`): the orb dock fell together with the run kinds
 // "context"/"ingest", their jobs are Coding chats (projects/coding-jobs.js). Their old chats are in no list any more (no client shows
-// them) — the lock keeps one from running on through an old id or a machine delivery (channel, wake call, restart) without its role
+// them) — the lock keeps one from running on through an old id or a machine delivery (agent message, wake call, restart) without its role
 // prompt and with `bypassPermissions`.
 //
 // A leaf with ONE import (i18n.js, itself without imports): the kind list, the predicate and the wording. What hangs on it (the lock
@@ -12,7 +12,7 @@
 //   · HTTP: `chats/routes.js chatRoutes` — the same allowlist as the archive's write lock (`archiveAllowed`: read, delete for good,
 //     stop, …), everything else 409 with `onlyReadableLock()` — message, question answer, fork, steering, "try now", compact,
 //     workflow, also every future subroute.
-//   · Machine delivery: `queue.js deliverUserPrompt` (channel, wake call, copy, schedule …) — nothing written, nothing queued;
+//   · Machine delivery: `queue.js deliverUserPrompt` (agent message, wake call, copy, schedule …) — nothing written, nothing queued;
 //     `queue.js takeNextRunInput` empties an inherited queue instead of starting its head.
 //   · After the restart: `resume.js resumeInterruptedWork` (active_runs), `auto-continue.js fireAutoContinue` (wait row at the
 //     limit — wakeup, sweeper, button), both through `auto-continue.js clearAwayOnlyReadable`.

@@ -1,11 +1,11 @@
 // The credit gate on EVERY delivery path — and the four switch combinations.
 //
 // The tests in credit-gate.test.js all take the same path: a new coding chat, a typed message via /message. The comment
-// at doRun lists schedule, event, pipeline, channel and auto-resume as covered — without any test ever having entered one
+// at doRun lists schedule, event, pipeline, agent message and auto-resume as covered — without any test ever having entered one
 // of them. Here each test takes a DIFFERENT path to the same gate, plus the four combinations of switch A ("Continue
 // automatically at the limit") and switch B ("Start no new turn from 99 %"), which were previously measured only
 // scattered and only at the composer. No turn of a manager chat begins any more (runs/manager-lock.js): the schedule,
-// administrator and pipeline paths are gone, the channel runs coding ↔ coding.
+// administrator and pipeline paths are gone, an agent message runs coding ↔ coding.
 //
 // ── The usage endpoint is SIMULATED here, not seeded ──────────────────────────────────────
 // credit-gate.test.js seeds the persisted utilisation cache (usage_cache_v1) and lets the live fetch fail. That suffices
@@ -45,6 +45,7 @@ import * as store from "../electron/server/store.js";
 import { doRun } from "../electron/server/runs/do-run.js";
 import { releaseTurn } from "../electron/server/runs/instance.js";
 import { running, stopRun } from "../electron/server/runs/state.js";
+import { sendToChat } from "../electron/server/communication/target-chat.js";
 import { waitForQuiet } from "./quiet.mjs";
 
 // The shortened limit deadlines (grace, minimum wait): the check gate sets them in check.mjs; called alone,
@@ -118,7 +119,7 @@ globalThis.fetch = (input, init) => {
 
 // Fake Claude: every turn is LOGGED and answered. The log is the main measurement
 // — "parked instead of started" means: the CLI was not called at all. 2000 characters per turn,
-// because channel and event prompts begin with a preamble and the job stands only after it.
+// because agent-message and event prompts begin with a preamble and the job stands only after it.
 const fakeClaude = (turnLog) => `#!/usr/bin/env node
 const fs = require("node:fs");
 const readline = require("node:readline");
@@ -252,7 +253,7 @@ async function withServer(fn, { codex = false, resetInMs = 6_000 } = {}) {
 }
 
 // The title follows via PATCH: POST /api/chats assigns the placeholder, and the prompts of the
-// event paths (channel) name the chat — that is how the test recognises them.
+// event paths (agent message) name the chat — that is how the test recognises them.
 async function newChat(base, ws, { provider = "claude", title = "gate-chat" } = {}) {
   const chat = await json(`${base}/api/chats`, {
     method: "POST",
@@ -281,36 +282,30 @@ const finished = (base, id, what = "") => waitFor(async () => {
   return l.some((e) => e.role === "assistant" && e.text.startsWith("FINISHED")) ? true : null;
 }, `answer in ${id}${what ? ` (${what})` : ""}`, 100);
 const entryIn = async (base, chatId) => (await json(`${base}/api/active-runs`)).items.find((i) => i.chatId === chatId) || null;
+// The way of cbase_agent_send to chat:<id> (communication/target-chat.js), from the main agent of a coding chat — the MCP tool
+// only carries the sender's chat and role to this function.
+const agentMessage = (fromId, toId, text) => sendToChat({ from: store.getChat(fromId), role: "coding", chatId: toId, text });
 
-// ── Channel ────────────────────────────────────────────────────────────────────────────────
-// The delivery of a channel message to the coding chat is a turn with a cause of its own ("channel",
-// silent — the card is the message). It comes from a sender that is not itself running (a second coding chat);
-// the gate therefore hits the RECIPIENT, and the card with its cursor stands anyway.
-test("Channel: the delivery to the coding chat parks at the gate — card and cursor stand, the sender stays unwoken", async () => {
+// ── Agent message ──────────────────────────────────────────────────────────────────────────
+// An agent message to an idle coding chat starts a turn with a cause of its own ("message"). It comes from a sender that
+// is not itself running (a second coding chat); the gate therefore hits the RECIPIENT, and the sender's card stands anyway.
+test("Agent message: the turn of the receiving chat parks at the gate — the sender's card stands, the sender stays unwoken", async () => {
   await withServer(async ({ base, ws, turns }) => {
     await gateOn(base);
     const sender = await newChat(base, ws, { title: "Job checkout" });
     const coding = await newChat(base, ws, { title: "Rebuild checkout" });
-    const channel = await json(`${base}/api/workspaces/${ws.id}/channels`, {
-      method: "POST", body: JSON.stringify({ name: "checkout-rebuild", participants: [sender.id, coding.id] }),
-    });
-    const sent = await json(`${base}/api/channels/${channel.id}/messages`, {
-      method: "POST", body: JSON.stringify({ chatId: sender.id, text: "CHANNEL-JOB: check the payment flow." }),
-    });
-    assert.equal(sent.seq, 1);
+    const sent = await agentMessage(sender.id, coding.id, "AGENT-JOB: check the payment flow.");
+    assert.equal(sent.status, 200, JSON.stringify(sent.body));
 
     const wait = await parked(base, coding.id);
     assert.equal(wait.kind, "run");
     const row = store.getPendingResume(coding.id);
-    assert.equal(row.payload?.cause, "channel", "the cause \"channel\" belongs in the row — otherwise the continuation is a user turn");
-    assert.match(row.prompt, /CHANNEL-JOB: check the payment flow\./, "what is parked is the delivery prompt with the message");
+    assert.equal(row.payload?.cause, "message", "the cause \"message\" belongs in the row — otherwise the continuation is a user turn");
+    assert.match(row.prompt, /AGENT-JOB: check the payment flow\./, "what is parked is the delivery prompt with the message");
     await waitForQuiet(base);
     assert.deepEqual(turns(), [], `the delivery ran despite the gate: ${JSON.stringify(turns())}`);
-    // Card in both histories, cursor advanced — the delivery HAS happened, only the turn waits.
-    const state = await json(`${base}/api/channels/${channel.id}`);
-    assert.equal(state.messages.length, 1);
-    for (const t of state.participants) assert.equal(t.cursor, 1, `cursor of ${t.chatId}`);
-    assert.equal((await log(base, coding.id)).filter((e) => e.role === "channel").length, 1, "the card stands at the recipient");
+    // The delivery HAS happened, only the turn waits: the sender's card stands.
+    assert.equal((await log(base, sender.id)).filter((e) => e.role === "message_out").length, 1, "the card stands at the sender");
     assert.equal((await waitState(base, sender.id)).wait, null, "the sender is not woken — and so not parked either");
     await dismiss(base, coding.id);
   });
@@ -634,29 +629,26 @@ async function archiveStream(url) {
   })();
   return { events, async close() { ac.abort(); await pump; } };
 }
-// A channel message to an archived chat does NOT fetch it back and does not park at the gate — the delivery stops earlier
-// (channels/delivery.js deliverChannel: cursor stays, system note at the sender). Counter-test: removing the archive hold in
-// deliverChannel turns it red (the chat came back and parked).
-test("Archive: a channel message to an archived chat is held — it stays archived, no gate row, no chat_archive, note at the sender", async () => {
+// An agent message to an archived chat does NOT fetch it back and does not park at the gate — the send stops earlier
+// (communication/target-chat.js sendToChat: 409, no card at the sender). Two safeguards hold it: the archive line in
+// sendToChat and "message" in NOT_FETCHED_BACK (runs/archive.js, asked by runs/queue.js) — either removed alone stays green
+// (the other answers 409), both removed turn it red (the chat came back and parked).
+test("Archive: an agent message to an archived chat is refused — it stays archived, no gate row, no chat_archive, no card at the sender", async () => {
   await withServer(async ({ base, ws, turns }) => {
     await gateOn(base);
     // The sender is a coding chat (a manager chat no longer writes, runs/manager-lock.js).
     const sender = await newChat(base, ws, { title: "Job checkout" });
     const coding = await newChat(base, ws, { title: "Checkout archived" });
-    const channel = await json(`${base}/api/workspaces/${ws.id}/channels`, {
-      method: "POST", body: JSON.stringify({ name: "checkout-archive", participants: [sender.id, coding.id] }),
-    });
     const way = await json(`${base}/api/chats/${coding.id}/archive`, { method: "PUT", body: JSON.stringify({ archived: true }) });
     assert.equal(typeof way.chat.archivedAt, "number", "the chat is archived");
     const stream = await archiveStream(`${base}/api/events`);
     try {
-      await json(`${base}/api/channels/${channel.id}/messages`, {
-        method: "POST", body: JSON.stringify({ chatId: sender.id, text: "CHANNEL-JOB: checkout from the archive." }),
-      });
+      const r = await agentMessage(sender.id, coding.id, "AGENT-JOB: checkout from the archive.");
+      assert.equal(r.status, 409, JSON.stringify(r.body));
       assert.equal(typeof store.getChat(coding.id).archivedAt, "number", "the chat stays in the archive");
       assert.equal(store.getPendingResume(coding.id), null, "no gate row");
       assert.deepEqual(turns(), [], "no run");
-      assert.ok(store.listMessages(sender.id).some((z) => z.role === "channel" && JSON.parse(z.text).systemKind === "archived"), "note at the sender");
+      assert.equal(store.listMessages(sender.id).some((z) => z.role === "message_out"), false, "no card at the sender");
       // No event, without a clock: a watchdog chat is archived afterwards, its event stands at position 0.
       const watchdog = await newChat(base, ws, { title: "Watchdog" });
       await json(`${base}/api/chats/${watchdog.id}/archive`, { method: "PUT", body: JSON.stringify({ archived: true }) });
@@ -764,34 +756,29 @@ test("Stop during the gate await: the turn does not park and takes the abort mar
 // Why ONE test (see header): the reset reaches the gate only via the forced reading of the automatic
 // continuation, and afterwards the server's cache holds the free window for 60 s — every test after it
 // would park nothing. So this test parks every path, turns the window to 10 % once and measures that each
-// continuation comes by itself: the channel runs its turn, and the queue runs in the order 1, 2. The wake
+// continuation comes by itself: the agent message runs its turn, and the queue runs in the order 1, 2. The wake
 // timer of each row carries the reset itself (the provider reports it six seconds ahead, see header) — no
 // hand, no restart.
 //
 // And all of it under A=OFF: gate rows are self-sustaining — switching the gate on IS the consent to carry
 // on at the reset. In the old behaviour nothing would have parked here (`gate-off`), and what had been
 // parked nobody would have woken.
-test("After the reset all parked paths run by themselves — channel, queue — even with A switched off", async () => {
+test("After the reset all parked paths run by themselves — agent message, queue — even with A switched off", async () => {
   await withServer(async ({ base, ws, turns, usage }) => {
     await gateOn(base);
     assert.equal((await autoOn(base, false)).enabled, false);
 
-    // Channel (coding ↔ coding: a manager chat no longer writes, runs/manager-lock.js)
+    // Agent message (coding ↔ coding: a manager chat no longer writes, runs/manager-lock.js)
     const sender = await newChat(base, ws, { title: "Job checkout" });
     const coding = await newChat(base, ws, { title: "Rebuild checkout" });
-    const channel = await json(`${base}/api/workspaces/${ws.id}/channels`, {
-      method: "POST", body: JSON.stringify({ name: "checkout-rebuild", participants: [sender.id, coding.id] }),
-    });
-    await json(`${base}/api/channels/${channel.id}/messages`, {
-      method: "POST", body: JSON.stringify({ chatId: sender.id, text: "CHANNEL-JOB: check the payment flow." }),
-    });
+    assert.equal((await agentMessage(sender.id, coding.id, "AGENT-JOB: check the payment flow.")).status, 200);
     // Queue: two jobs, the first parked, the second behind it
     const chat = await newChat(base, ws, { title: "Two jobs" });
     await send(base, chat.id, "JOB-ONE");
     await parked(base, chat.id);
     assert.equal((await send(base, chat.id, "JOB-TWO")).parked, true);
 
-    const ways = { channel: coding.id, queue: chat.id };
+    const ways = { message: coding.id, queue: chat.id };
     for (const [way, id] of Object.entries(ways)) {
       const w = await parked(base, id);
       assert.equal(w.gate, true, way);
@@ -826,8 +813,8 @@ test("After the reset all parked paths run by themselves — channel, queue — 
     }
     const claudeTurns = turns().filter((t) => !t.startsWith("codex:"));
     assert.equal(claudeTurns.length, 3, `two parked turns plus the queued one: ${JSON.stringify(claudeTurns)}`);
-    // Channel: its parked prompt, with the cause the row carried.
-    assert.ok(claudeTurns.some((t) => /CHANNEL-JOB: check the payment flow\./.test(t)), "the channel delivery did not run");
+    // Agent message: its parked prompt, with the cause the row carried.
+    assert.ok(claudeTurns.some((t) => /AGENT-JOB: check the payment flow\./.test(t)), "the agent message did not run");
     // Queue: first the parked job, then the queued one — and both exactly once.
     const jobs = claudeTurns.filter((t) => /^JOB-(ONE|TWO)\b/.test(t)).map((t) => t.split(" ")[0]);
     assert.deepEqual(jobs, ["JOB-ONE", "JOB-TWO"], "the queue runs in order, after the parked continuation");

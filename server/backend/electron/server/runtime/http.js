@@ -55,7 +55,7 @@ function serve(source, res) {
 // a descriptor that was opened checked (`{ fd }` — it is closed on every exit), `Content-Length` from fstat (a length from
 // metadata lies if the file has changed in the meantime), deliver via `pipeline`. `header`: the remaining headers, WITHOUT
 // Content-Length. An error on open is a response (404 missing, 403 no read permission, 400 not a regular file).
-// Callers: chats/routes.js (folder context, attachment, artifact), channels/routes.js (channel file).
+// Callers: chats/routes.js (folder context, attachment, artifact).
 // Guard: server/backend/test/file-download.test.js.
 function supplyFile(res, source, header = {}) {
   let o;

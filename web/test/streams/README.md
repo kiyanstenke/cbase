@@ -40,7 +40,7 @@ difference of the server or a gap in the normalisation, never "adjust it to get 
 |---|---|
 | `record.mjs` | runner: arguments, one child per scenario, seed (workspace, chat, title), open streams, wait for quiet, normalise, write, report |
 | `scenarios.mjs` | the table `SCENARIOS` — per scenario `name`, `purpose`, `run(ctx)`, optional `quiet(ctx)` and `streamLater`, optional `role` (the fake CLI's role if named differently from the scenario) and `rules` (opt-in rules of the normalisation); `record.mjs` and the browser recorder of the drawn bubbles both use it |
-| `fake-cli.cjs` | the fake CLI (stream-json like the real Claude CLI); role via `CBASE_STREAM_SCENARIO`, marker files via `CBASE_STREAM_DEPOSIT`. Spawn log to `CBASE_STREAM_SPAWN` (per start `argv`, `cwd`, parsed MCP config; per oneshot the prompt; per chat turn every stdin row), real MCP calls against the cbase MCP server (`mcpCall`), file counters across process boundaries (`count`), and the golden roles (channel, workflow, graph start, native/background subagent, schedule, approval, target gate, ingest, curate) with oneshot answers for gate, target, routing, curator and title prompts |
+| `fake-cli.cjs` | the fake CLI (stream-json like the real Claude CLI); role via `CBASE_STREAM_SCENARIO`, marker files via `CBASE_STREAM_DEPOSIT`. Spawn log to `CBASE_STREAM_SPAWN` (per start `argv`, `cwd`, parsed MCP config; per oneshot the prompt; per chat turn every stdin row), real MCP calls against the cbase MCP server (`mcpCall`), file counters across process boundaries (`count`), and the golden roles (chat message, workflow, graph start, native/background subagent, schedule, approval, target gate, ingest, curate) with oneshot answers for gate, target, routing, curator and title prompts |
 | `server.mjs` | `withStreamServer` (server + fake CLI + isolation; options `{ webDir, role, env, prefix }`, `ctx.dataRoot`/`ctx.spawnLog`) and `openStream` (SSE reader with `waitFor`) |
 | `normalize.mjs` | `newTable`, `normalize`, `normalizeJsonText`, `normalizeLogLine` — pure. Two OPT-IN extensions of the table: `known` (further ids by role) and `rules` (`timeKey`, `msKey`, `replacement`, `upfront`, `texts`, `epochInText`) |
 | `../streams.test.mjs` | the gate test of the recordings |
@@ -74,7 +74,7 @@ What the server actually sends in the chat stream, measured over the scenarios �
 `system` (init), `stream_event`, `assistant`, `user`, `result`; in the global stream `init`, `chat_title`, `run`,
 `notice`, `limit_wait`. Not recorded (no scenario triggers them): `run_error`, `run_aborted`, `run_waiting`/`run_busy`,
 `message_queue` (comes BEFORE the stream on join), `title` (the chat is titled by hand), `permission_*`, `monitor`,
-the `workflow_*` events of the graph workflow, `channel_message`, and `dynwf_tree`/`dyn_workflow`.
+the `workflow_*` events of the graph workflow, `message_out`, and `dynwf_tree`/`dyn_workflow`.
 
 Two seed decisions shape the stream: the chat is **titled before the first message** (`PATCH {title}` ⇒ `titled=1`),
 otherwise the auto-title oneshot would run after the turn and its `title` event would sit before or after `run_done`

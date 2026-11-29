@@ -1,4 +1,4 @@
-// Chat-card UI tests: the approval card (adjust at the marker, approve, reject) and the channels sheet.
+// Chat-card UI tests: the approval card (adjust at the marker, approve, reject) and the agent message cards.
 // A class of its own so that `ChatRowsUITests` stays under the 2,000-line guard.
 import XCTest
 
@@ -146,85 +146,39 @@ final class ChatCardsUITests: CbaseUITestBase {
         fixtureJSON(server + "/fixture/approval")?["decision"] as? [String: Any]
     }
 
-    /// Channels: the sheet in the coding chat lists the channel, the log shows both messages including the file, and
-    /// pausing takes effect at once (state and system line). Both participants are coding chats: the other one's row
-    /// offers "To the chat", and the jump lands in the other coding chat.
-    func testChannelsSheetShowsLogAndControl() throws {
+    /// Agent messages between two coding chats: the inbound card ("Message from …") and the SENDER's card (`message_out`,
+    /// "Message to …") stand in the history as cards, and the sender's card jumps to the target chat.
+    func testAgentMessageCardsShowBothDirectionsAndJump() throws {
         let server = try requireFixture()
-        XCTAssertNotNil(fixturePost(server + "/fixture/channel", body: [:]))
-        defer { _ = fixturePost(server + "/fixture/channel", body: ["off": true]) }
+        XCTAssertNotNil(fixturePost(server + "/fixture/message-out", body: [:]))
+        defer { _ = fixturePost(server + "/fixture/message-out", body: ["off": true]) }
 
         let app = launchApp(server: server)
         try openFirstChat(app)
         XCTAssertTrue(app.descendants(matching: .any)["chat-composer"].waitForExistence(timeout: 25))
+        let outgoing = app.descendants(matching: .any)["chat-agent-message-out"].firstMatch
+        XCTAssertTrue(outgoing.waitForExistence(timeout: 20), "The sender's card is missing in the coding chat's history")
+        XCTAssertTrue(["Message to Zahlungs-Bug im Checkout", "Nachricht an Zahlungs-Bug im Checkout"].contains(outgoing.label),
+                      "The sender's card does not name the target chat: \(outgoing.label)")
         XCTAssertTrue(
-            app.descendants(matching: .any)["chat-channel-card"].firstMatch.waitForExistence(timeout: 20),
-            "The channel card is missing in the coding chat's history"
+            app.staticTexts["Zahlungsfluss geprüft: zwei Stellen offen, Plan liegt bei."].waitForExistence(timeout: 5),
+            "The sender's card does not show the text"
         )
+        XCTAssertTrue(app.descendants(matching: .any)["chat-agent-message"].firstMatch.waitForExistence(timeout: 10),
+                      "The inbound card is missing in the coding chat's history")
+        attach(app, "Agent message cards: inbound and sent")
 
-        // The channels live in the ⋯ menu (their place in the header belongs to the timeline); the ⋯ counts the unread
-        // messages.
-        XCTAssertFalse(app.buttons["chat-channels"].exists, "The channels are no longer a button in the header")
-        XCTAssertTrue(app.buttons["chat-timeline-button"].waitForExistence(timeout: 10) && app.buttons["chat-timeline-button"].isHittable,
-                      "The chat has a project — the timeline button is missing in the header")
-        let menu = app.buttons["chat-menu"]
-        XCTAssertTrue(menu.waitForExistence(timeout: 20), "The chat menu is missing")
-        let counted = NSPredicate { _, _ in ["2 ungelesen", "2 unread"].contains(menu.value as? String ?? "") }
-        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: counted, evaluatedWith: menu)], timeout: 20), .completed,
-                       "The ⋯ counts the unread channel messages, was: \(String(describing: menu.value))")
-        menu.tap()
-        let button = app.buttons["chat-channels"]
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "The ⋯ menu lacks the 'Channels' entry")
-        button.tap()
-        XCTAssertTrue(app.buttons["channels-close"].waitForExistence(timeout: 10), "The channels sheet did not open")
-        let row = app.buttons["channel-row-90000000-0000-4000-8000-000000000001"]
-        XCTAssertTrue(row.waitForExistence(timeout: 10), "The list does not show the channel")
-        XCTAssertTrue(row.label.contains("Kasse-Umbau"), "The row does not name the channel: \(row.label)")
-        attach(app, "Channels sheet: list")
-        row.tap()
-
-        let status = app.staticTexts["channel-log-status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 10), "The log did not open")
-        XCTAssertTrue(["Open"].contains(status.label), "The channel is open, was: \(status.label)")
-        XCTAssertTrue(
-            app.staticTexts["Bitte zuerst den Zahlungsfluss prüfen — die Belege liegen in der Ablage."].waitForExistence(timeout: 10),
-            "The first message is missing in the log"
-        )
-        XCTAssertTrue(app.staticTexts["plan.md"].waitForExistence(timeout: 5), "The second message's file is missing in the log")
-        // The other participant is a coding chat — its row offers the jump (a card without a channel
-        // does not jump).
-        XCTAssertTrue(
-            app.buttons["channel-jump-20000000-0000-4000-8000-000000000003"].waitForExistence(timeout: 5),
-            "The participant row of the other coding chat offers no jump"
-        )
-        attach(app, "Channels sheet: log")
-
-        // Pause via the ⋯ menu — a menu item carries no identifier (SwiftUI does not pass it
-        // down to the UIKit action), so go by the label in both languages.
-        app.buttons["channel-menu"].tap()
-        let pause = app.buttons.matching(NSPredicate(format: "label IN %@", ["Pause", "Pause"])).firstMatch
-        XCTAssertTrue(pause.waitForExistence(timeout: 5), "The menu does not offer 'Pause'")
-        pause.tap()
-        XCTAssertTrue(
-            waitUntil(timeout: 10) { ["Paused", "Paused"].contains(app.staticTexts["channel-log-status"].label) },
-            "The state did not switch to 'Paused', was: \(app.staticTexts["channel-log-status"].label)"
-        )
-        XCTAssertTrue(
-            app.staticTexts["Der Nutzer hat den Kanal pausiert."].waitForExistence(timeout: 10),
-            "The system line for pausing is missing in the log"
-        )
-        attach(app, "Channels sheet: paused")
-
-        // The jump: "To the chat" closes the sheet and opens the other coding chat.
-        let jump = app.buttons["channel-jump-20000000-0000-4000-8000-000000000003"]
-        XCTAssertTrue(scrollUntilHittable(app, jump), "'To the chat' is not reachable in the log")
+        // Both cards offer the jump to the other coding chat (the inbound one by its reply address `chat:<id>`); the sender's
+        // card is tapped.
+        XCTAssertTrue(app.buttons["chat-agent-message-open"].firstMatch.waitForExistence(timeout: 5), "The inbound card offers no jump")
+        let jump = app.buttons["chat-agent-message-out-open"].firstMatch
+        XCTAssertTrue(jump.waitForExistence(timeout: 5), "The sender's card offers no jump")
+        XCTAssertTrue(scrollUntilHittable(app, jump), "'Open chat' is not reachable")
         jump.tap()
         XCTAssertTrue(
             waitUntil(timeout: 20) { app.staticTexts["chat-title"].exists && app.staticTexts["chat-title"].label == "Zahlungs-Bug im Checkout" },
             "The jump did not land in the chat 'Zahlungs-Bug im Checkout', header: \(app.staticTexts["chat-title"].exists ? app.staticTexts["chat-title"].label : "—")"
         )
-        XCTAssertFalse(app.buttons["channels-close"].exists, "The channels sheet is still open after the jump")
         attach(app, "After the jump: the other coding chat")
-
     }
 }

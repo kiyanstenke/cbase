@@ -85,3 +85,51 @@ export function messageQueue(text: unknown): { label: string; labelParams?: Reco
   const n = messageCard(text);
   return n ? messageHeader(n) : null;
 }
+
+/** The chat behind a reply address `chat:<id>` — the target of the card's jump; `null` for any other address (graph, loop …). */
+export function chatOfAddress(address: unknown): string | null {
+  if (typeof address !== "string" || !address.startsWith("chat:")) return null;
+  const id = address.slice("chat:".length);
+  return id ? id : null;
+}
+
+// ── The other direction: the SENDER's card ──────────────────────────────────────────────────────────────────────
+// When an agent writes to another chat (`cbase_agent_send` to `chat:<id>`), the SENDER chat gets its own row
+// `role: "message_out"` whose text is JSON `{ "to": { "chatId", "name" }, "text", "at" }`; live it comes as the SSE event
+// `{ type: "harness", subtype: "message_out", card: { to, text, at } }`. It is no user row: no bubble, it closes no
+// question and counts nowhere as the human's input. Read here and in `OutgoingAgentMessage` (InboundAgentMessage.swift)
+// by the SAME rule (bound in web/test/agents-message-binding.test.mjs):
+//   1. The value is the row text (a JSON string) or the already parsed card; anything that is no JSON object: `null`.
+//   2. `text` must be a string, else `null` (nothing to show). `to.chatId` and `to.name` are strings or empty; `at` a
+//      finite number or 0.
+
+export const MESSAGE_OUT_ROLE = "message_out";
+
+export interface OutgoingAgentMessage {
+  /** The target chat: its id (the jump) and its title at send time (data, not translated). */
+  to: { chatId: string; name: string };
+  /** The text as sent. */
+  text: string;
+  /** When it was sent (ms), 0 if unknown. */
+  at: number;
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** The sender's card from a `message_out` row text or SSE card — `null` if it cannot be read (the row then shows nothing). */
+export function readMessageOut(value: unknown): OutgoingAgentMessage | null {
+  let v = value;
+  if (typeof v === "string") {
+    try { v = JSON.parse(v); } catch { return null; }
+  }
+  if (!isObject(v) || typeof v.text !== "string") return null;
+  const to = isObject(v.to) ? v.to : {};
+  const at = typeof v.at === "number" && Number.isFinite(v.at) ? v.at : 0;
+  return { to: { chatId: str(to.chatId), name: str(to.name) }, text: v.text, at };
+}
+
+/** The heading of the sender's card (English is the key, `{name}` the target chat's title as data; German in i18n-de.ts). */
+export function outgoingHeader(m: Pick<OutgoingAgentMessage, "to">): { label: string; labelParams?: Record<string, string> } {
+  return m.to.name ? { label: "Message to {name}", labelParams: { name: m.to.name } } : { label: "Message to another chat" };
+}

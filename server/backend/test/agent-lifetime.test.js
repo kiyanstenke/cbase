@@ -13,7 +13,6 @@
 //   - closeAgents without `leaveAlive` (the run end closes all) => "/stop" sees the background agent die;
 //   - usage booked only through the turn again => "Usage at once" finds no row;
 //   - `k.silence()` on closing removed => both "Delete" tests see a completion notice after the delete;
-//   - the channel hook accepts cause "agent" (channels/delivery.js) => "Channel" counts a delivery for the completion notice;
 //   - the routes only through `agentsOf` instead of `coreWithAgent` => "Follow-up" does not reach the agent of an older core;
 //   - headerBundle bundles cause "agent" => "Codex" sees two completion notices in ONE turn;
 //   - no injection mid-turn (runs/queue.js) => "Claude" does not find the completion notice at the tool boundary;
@@ -31,7 +30,6 @@ import { runKindDefault, registerRunKind } from "../electron/server/runs/hooks.j
 import { CAUSES, pendingRunInputs } from "../electron/server/runs/state.js";
 import { liveAgents, tickNow, tickCount } from "../electron/server/runs/agents.js";
 import { FINISHED_RESULT_MAX, completionNotice, isCompletionNotice } from "../electron/server/runs/completionNotice.js";
-import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js";
 
 // The SSE stream of a chat — we wait for the event, without a deadline.
@@ -541,30 +539,6 @@ for (const what of ["Chat", "Workspace"]) {
     }, { claude: fake });
   });
 }
-
-// ── Channel cap ─────────────────────────────────────────────────────────────────────────────────
-// A completion notice is no human participation: the counter of agent rounds of a channel (cap 8) stays put. The counter-test
-// in the same test: a user message resets it.
-test("Channel: a completion notice does not reset the cap counter — a user message does", async () => {
-  await withAgentsServer(async ({ base, ws, chat, gate, waitForLog, waitForQuiet }) => {
-    const other = await post(`${base}/api/chats`, { workspaceId: ws.id, provider: "claude", model: "claude-sonnet-5", permissionMode: "bypassPermissions" });
-    const channel = store.createChannel({ id: `channel-${chat.id}`, workspaceId: ws.id, name: "Test", cap: 8 });
-    store.addChannelParticipants(channel.id, { chatId: chat.id });
-    store.addChannelParticipants(channel.id, { chatId: other.id });
-    await post(`${base}/api/chats/${chat.id}/message`, { text: "Start an agent" });
-    await gate.reached("sub");
-    await waitForTruthy(async () => ((await json(`${base}/api/runs/active`)).runs === 0 ? true : null), "turn end");
-    store.updateChannel(channel.id, { agentsSinceHuman: 7 }); // seven agent rounds without the human
-    gate.open("sub");
-    await waitForLog(chat.id, (l) => l.some((m) => m.role === "assistant" && m.text === "Notice read"));
-    await waitForQuiet();
-    assert.equal(store.getChannel(channel.id).agentsSinceHuman, 7, "the completion notice does not count as human input");
-    const short = JSON.stringify({ description: "Short", prompt: "{SHORT}", run_in_background: false });
-    await post(`${base}/api/chats/${chat.id}/message`, { text: `One more ARGS:${short}` });
-    await waitForQuiet();
-    assert.equal(store.getChannel(channel.id).agentsSinceHuman, 0, "counter-test: the user message resets");
-  }, { claude: fake });
-});
 
 // ── A later turn reaches the agent ──────────────────────────────────────────────────────────────
 // The completion notice names cbase_agent_send: the core of a past turn stays open until a later turn ends — in the completion

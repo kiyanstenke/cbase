@@ -653,7 +653,7 @@ class CbaseUITestBase: XCTestCase {
     /// Height of a HEADER and a DATA cell of the same markdown table in the history.
     ///
     /// The two words are parameters because two tables can stand in the same history at once:
-    /// one as an ordinary answer, one in a channel card. Identical labels would then be
+    /// one as an ordinary answer, one in an agent message card. Identical labels would then be
     /// ambiguous, and `staticTexts[…]` would take any of them.
     func tableCellsHeights(
         _ app: XCUIApplication,

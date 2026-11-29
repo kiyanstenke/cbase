@@ -1,6 +1,6 @@
 // The archive through the server: required fields and kinds of the route, the list filters including `archive=`,
 // open work reason by reason, asking-card dismissal without a run, folders (route, atomic 409, the event), a schedule run
-// fetching its folder, "no run in the archive" (channel, the call in doRun), the write lock as a request matrix, shells,
+// fetching its folder, "no run in the archive" (agent message, the call in doRun), the write lock as a request matrix, shells,
 // sibling artifacts, permanent delete with the ONE delete cascade, the `chat_archive` event and MCP. A manager chat is only
 // legacy data in the store since the managing teardown. The fork takes over the kind of its original and stays in its
 // folder; a non-archivable chat is not forked.
@@ -35,6 +35,7 @@ import { dismissAsk, openAskOf } from "../electron/server/runs/ask.js";
 import { ARCHIVE_REASONS, DELETE_HOLDS, openWork } from "../electron/server/runs/archive.js";
 import { archiveAllowed } from "../electron/server/chats/routes.js";
 import { chatArchive } from "../electron/server/chats/archive.js";
+import { sendToChat } from "../electron/server/communication/target-chat.js";
 
 const SERVER_DIR = fileURLToPath(new URL("../electron/server/", import.meta.url));
 const source = (rel) => fs.readFileSync(path.join(SERVER_DIR, rel), "utf8");
@@ -536,18 +537,17 @@ test("folders: archive with content, only those that went along come back, a cha
 });
 
 // ── No run in the archive: every way fetches back — except an agent ────────────
-// Sabotage: drop the call `fetchBack(` in doRun ⇒ (b) and (c) red; drop the archive hold in channels/delivery.js
-// deliverChannel ⇒ (a) red.
+// Sabotage: drop the call `fetchBack(` in doRun ⇒ (b) and (c) red; empty NOT_FETCHED_BACK in runs/archive.js ⇒ (a) red at the
+// second safeguard (the direct delivery with cause "message" fetches the chat back and runs). The line `if (target.archivedAt) …`
+// in communication/target-chat.js sendToChat removed ALONE stays green — the 409 then comes from the second safeguard; both
+// removed ⇒ (a) red at "409 at send".
 // (b) The same delivery (runs/queue.js deliverUserPrompt with cause "user") that the former proposal `chat_message` called.
-test("no run in the archive: a channel message stops at the archived chat (note at the sender, no run), a delivery with cause \"user\" fetches it back (event reason \"work\"), and doRun calls fetchBack right after running.add", async () => {
+test("no run in the archive: an agent message stops at the archived chat (409 at send, no card at the sender, no run), a delivery with cause \"user\" fetches it back (event reason \"work\"), and doRun calls fetchBack right after running.add", async () => {
   await withServerValue(async ({ base, wsPath, turns }) => {
     const ws = await makeWorkspace(base, "Work", wsPath);
     // The sender is a coding chat (a manager chat no longer writes, runs/manager-lock.js).
     const sender = await makeChat(base, ws.id);
     const coding = await makeChat(base, ws.id);
-    const channel = await ok(`${base}/api/workspaces/${ws.id}/channels`, {
-      method: "POST", body: JSON.stringify({ name: "Till", participants: [sender.id, coding.id] }),
-    });
     await waitForIdle(base);
     assert.equal((await archive(base, coding.id)).status, 200);
     const d = await makeChat(base, ws.id);
@@ -555,13 +555,21 @@ test("no run in the archive: a channel message stops at the archived chat (note 
 
     const stream = await openStream(`${base}/api/events`);
     try {
-      // (a) Channel: the message waits, the chat stays in the archive, the sender gets a system note.
-      await ok(`${base}/api/channels/${channel.id}/messages`, { method: "POST", body: JSON.stringify({ chatId: sender.id, text: "CHANNEL-JOB: check payment flow." }) });
+      // (a) Agent message (the way of cbase_agent_send to chat:<id>): 409 at send, the chat stays in the archive, nothing
+      // in its history, no message_out card at the sender. Then the second safeguard at the shared place: a delivery with
+      // cause "message" that arrives anyway writes nothing and starts nothing.
+      const targetRows = store.listMessages(coding.id).length;
+      const senderRows = store.listMessages(sender.id).length;
+      const r = await sendToChat({ from: store.getChat(sender.id), role: "coding", chatId: coding.id, text: "AGENT-JOB: check payment flow." });
+      assert.equal(r.status, 409, `409 at send: ${JSON.stringify(r.body)}`);
+      const direct = deliverUserPrompt(store.getChat(coding.id), { prompt: "AGENT-JOB-2: check the till.", display: "AGENT-JOB-2: check the till.", cause: "message", toolLimit: true });
+      assert.equal(direct.ok, false, `the second safeguard: ${JSON.stringify(direct)}`);
+      assert.equal(direct.archived, true);
       await waitForIdle(base);
       assert.ok(store.getChat(coding.id).archivedAt, "the chat stays archived");
-      assert.equal(turns().some((t) => t.text.includes("CHANNEL-JOB: check payment flow.")), false, "no run");
-      assert.equal(store.getChannelParticipants(channel.id, coding.id).cursor, 0, "the cursor stays");
-      assert.ok(store.listMessages(sender.id).some((z) => z.role === "channel" && JSON.parse(z.text).systemKind === "archived"), "note at the sender");
+      assert.equal(turns().some((t) => /AGENT-JOB/.test(t.text)), false, "no run");
+      assert.equal(store.listMessages(coding.id).length, targetRows, "nothing in the archived chat's history");
+      assert.equal(store.listMessages(sender.id).length, senderRows, "no message_out card at the sender");
 
       // (b) Delivery with cause "user" (the way of the old proposal chat_message).
       deliverUserPrompt(store.getChat(d.id), { prompt: "PROPOSAL: please continue.", display: "PROPOSAL: please continue.", cause: "user" });
@@ -572,7 +580,7 @@ test("no run in the archive: a channel message stops at the archived chat (note 
       assert.equal(store.getChat(d.id).archivedAt, null);
       await waitFor(async () => turns().some((t) => t.text.includes("PROPOSAL: please continue.")), "the run has run");
       await waitForIdle(base);
-      assert.equal(await watchdogPlace(base, ws.id, stream), 1, "exactly one event per fetch-back — the channel message does not fetch back");
+      assert.equal(await watchdogPlace(base, ws.id, stream), 1, "exactly one event per fetch-back — the agent message does not fetch back");
     } finally { await stream.close(); }
 
     // (c) Source text: the second statement of doRun, before the first await.
@@ -581,7 +589,7 @@ test("no run in the archive: a channel message stops at the archived chat (note 
     const rows = header.split("\n").slice(1).map((z) => z.trim()).filter((z) => z && !z.startsWith("//"));
     // Before it only the catcher "read-only" (runs/only-readable.js) stands: it returns synchronously BEFORE the chat is in
     // `running` — such a chat begins no run, so nothing fetches it back either. Then the catcher "stays in the archive"
-    // (runs/archive.js staysInArchive): a channel/message to an archived chat likewise returns synchronously before the chat
+    // (runs/archive.js staysInArchive): an agent message to an archived chat likewise returns synchronously before the chat
     // is in `running`. In between the catcher of kind "manager" (runs/manager-lock.js) — a manager chat begins no run. Exactly
     // these three lines.
     assert.equal(rows[0], "if (onlyReadable(chat)) { clearAwayOnlyReadable(chat.id); return; }", "before running.add first the catcher \"read-only\"");
@@ -604,7 +612,7 @@ test("no run in the archive: a channel message stops at the archived chat (note 
 // `/stop`: POST /stop is the emergency valve and allowlisted (own test below); PUT/PATCH/DELETE on /stop stay in the matrix
 // and locked.
 const LOCK_PATHS = ["", "/message", `/message/queue/${crypto.randomUUID()}`, "/fork", "/workflow", "/workflow/skip", "/attachments?name=x",
-  "/artifacts/file", `/todos/${crypto.randomUUID()}`, "/skills/x", "/channels", `/channels/${crypto.randomUUID()}`, "/channel-status", "/hooks",
+  "/artifacts/file", `/todos/${crypto.randomUUID()}`, "/skills/x", "/hooks",
   `/captures/c-${crypto.randomUUID()}/send`, "/compact", "/clear", "/stop", "/control", "/auto-continue", "/never-seen", "/dyn-workflows/runs/wf_x/stop",
   // The deposit takeover of an attachment is gone: locked in the archive like any unknown way.
   "/attachments/x1-note.txt/deposit",
@@ -614,7 +622,7 @@ const LOCK_PATHS = ["", "/message", `/message/queue/${crypto.randomUUID()}`, "/f
   "/graph-workflows/start", "/graph-workflows/gs_x/stop",
   // The Teams watch left cbase (D2): its former stop path is an unknown way like any other — locked.
   "/watches/w_x/stop"];
-const READ_PATHS = ["", "/log", "/artifacts", "/archive", "/agents", "/channels", "/auto-continue", "/workflow"];
+const READ_PATHS = ["", "/log", "/artifacts", "/archive", "/agents", "/auto-continue", "/workflow"];
 const allowlisted = (m, sub) => (m === "DELETE" && sub === "") || (m === "PUT" && sub === "/archive") || (m === "POST" && sub === "/stop")
   || (m === "POST" && sub === "/dyn-workflows/runs/wf_x/stop") || (m === "POST" && sub === "/graph-workflows/gs_x/stop");
 
@@ -831,19 +839,15 @@ test("sibling artifacts: an active chat reads the artifact of its archived neigh
 // ── Permanent delete and the ONE delete cascade ───────────────────────────────
 // Sabotage: drop the state check (`!folder.archivedAt`) ⇒ "on the active one ⇒ 400" red; comment out the kill line in
 // chats/delete.js ⇒ terminal-tag.test.js "a1 dead" red.
-test("permanent delete: an archived chat with cascade (channel closed), an archived folder with chats and context files; on the active folder and with permanently≠1 ⇒ 400", async () => {
+test("permanent delete: an archived chat with cascade, an archived folder with chats and context files; on the active folder and with permanently≠1 ⇒ 400", async () => {
   await withServerValue(async ({ base, wsPath, ctxDir }) => {
     const ws = await makeWorkspace(base, "Deleting", wsPath);
-    // The counterpart is a coding chat (a channel with a manager chat is frozen and no longer closes).
-    const opposite = await makeChat(base, ws.id);
     const x = await makeChat(base, ws.id);
-    const channel = await ok(`${base}/api/workspaces/${ws.id}/channels`, { method: "POST", body: JSON.stringify({ name: "Path", participants: [opposite.id, x.id] }) });
     await waitForIdle(base);
     assert.equal((await archive(base, x.id)).status, 200);
     assert.equal((await json(`${base}/api/chats/${x.id}`, { method: "DELETE" })).status, 200);
     assert.equal((await json(`${base}/api/chats/${x.id}`)).status, 404);
     assert.equal(store.listMessages(x.id).length, 0, "the history is gone");
-    assert.equal((await ok(`${base}/api/channels/${channel.id}`)).status, "closed", "the cascade closes the channel");
 
     // Folder: active ⇒ 400; archived with "yes" ⇒ 400; archived with 1 ⇒ everything gone.
     const f = await newFolder(base, ws.id, "Get rid of it");
@@ -989,11 +993,10 @@ test("folders: no new mixed folder, a manager folder is frozen (409), a non-arch
 // 2: a non-archivable chat in the folder appears in no list — reason text and 409 name title and KIND and the only way out.
 //    Sabotage: the old text ("take it out of the folder first") or the old 409 sentence ⇒ red. On the manager folder the
 //    folder lock (409 managerLocked) answers before this check.
-// 3: channel_create from a manager chat is 409 — before the folder check at the proposal; no channel, no post.
-// 4: if counting the context files fails (here: a symlink that `walkFiles` refuses), the number is `null` — in the precheck
+// 3: if counting the context files fails (here: a symlink that `walkFiles` refuses), the number is `null` — in the precheck
 //    (GET) as in the DELETE answer —, never a guessed 0; it is deleted anyway.
 //    Sabotage: `catch { return 0; }` in the context-file counter ⇒ red.
-test("follow-up findings: forking a manager conversation is locked, the lock names the invisible chats, channel_create from the manager is locked, an uncounted context file is null", async () => {
+test("follow-up findings: forking a manager conversation is locked, the lock names the invisible chats, an uncounted context file is null", async () => {
   await withServerValue(async ({ base, wsPath, ctxDir }) => {
     const ws = await makeWorkspace(base, "Follow-up", wsPath);
     const m = newConversation(ws.id, "Conversation to fork");
@@ -1045,18 +1048,7 @@ test("follow-up findings: forking a manager conversation is locked, the lock nam
     assert.equal(onlyWork.body.error, "Im Ordner ist noch Arbeit offen — nichts archiviert");
     store.clearPendingResume(wait.id);
 
-    // 3 — channel_create from the manager chat: 409, no channel — with every folder.
-    const channelsPrior = (await ok(`${base}/api/workspaces/${ws.id}/channels`)).items.length;
-    const suggestion = (folderId) => json(`${base}/api/chats/${m.chatId}/channels`, { method: "POST", body: JSON.stringify({
-      name: "Implementation", firstMessage: "Please implement.", fresh: { title: "Implementation", brief: "# Brief", folderId },
-    }) });
-    for (const fid of [mf.id, crypto.randomUUID(), cf.id]) {
-      const v = await suggestion(fid);
-      assert.equal(v.status, 409, `proposal with folder ${fid}: ${JSON.stringify(v.body)}`);
-    }
-    assert.equal((await ok(`${base}/api/workspaces/${ws.id}/channels`)).items.length, channelsPrior, "no channel created");
-
-    // 4 — counting fails (symlink in the context folder) ⇒ null, in the precheck and in the DELETE answer.
+    // 3 — counting fails (symlink in the context folder) ⇒ null, in the precheck and in the DELETE answer.
     const uf = await newFolder(base, ws.id, "Uncountable");
     assert.equal((await fetch(`${base}/api/chat-folders/${uf.id}/context/upload?name=note.md`, { method: "POST", body: "# Note\n" })).status, 201);
     const empty = await ok(`${base}/api/chat-folders/${cf.id}/archive`);
@@ -1156,7 +1148,7 @@ test("a fork takes over the kind of its original and stays in its folder; manage
 
 // ── MCP marks ────────────────────────────────────────────────────────────────
 // Sabotage: drop the preset `archive: "including"` in communication/read.js ⇒ the archived one is missing, red; drop the row in
-// the channel-status view ⇒ red. Via cbase_agents_list (the status lies in the on-demand summary).
+// the status view (communication/chat-status.js) ⇒ red. Via cbase_agents_list (the status lies in the on-demand summary).
 test("cbase_agents_list (chats, chat, summary) shows archived items WITH the marker, active ones without a field", async () => {
   await withServerValue(async ({ base, wsPath }) => {
     const ws = await makeWorkspace(base, "MCP", wsPath);

@@ -47,7 +47,7 @@ export function applyToolResult<B extends { role: string; blocks: ResultBlock[] 
  *
  * The block is created at the start of the call (`content_block_start`, also from the loop engine), its input comes with the
  * finished call — in between, while the model streams the arguments, often half a minute passes. If a bubble of its own attaches
- * in that time (monitor row, workflow marker, channel card — or, because the engine in approval mode announces call by call, the
+ * in that time (monitor row, workflow marker, agent message card — or, because the engine in approval mode announces call by call, the
  * approval card of the PREVIOUS call of the same round), the search in the LAST bubble did not find it: a second row appeared, and the
  * first kept "running" without input and result.
  * Hence the same search as `applyToolResult`: backward through all assistant bubbles and all levels — like iOS

@@ -64,7 +64,7 @@ export function clipWithAnnouncement(v, max) {
   if (s.length <= max) return s;
   return `${str(s, max)}\n\n[truncated: ${s.length - max} of ${s.length} characters omitted]`;
 }
-// Input of a run. 4000 characters was too tight: a job brief from a channel regularly exceeds it, and the END of a
+// Input of a run. 4000 characters was too tight: a job brief from another chat regularly exceeds it, and the END of a
 // brief is the acceptance criteria.
 export const INPUT_MAX = 16000;
 // The RESULT of the previous step as shown to a judging model (condition, completion gate, loop list). A conclusion
@@ -329,7 +329,7 @@ export function effortFallback(desired, supported) {
  *                 " high" were never storable, and that stays).
  *   • `unknown` — anything else, also `null` and non-strings. Carries the wording of a rejection (`error`), so that
  *                 a place that rejects uses the same words as every other.
- * What a place MAKES of `empty` and `unknown` it decides itself. Chat creation, chat change, channel proposal and the
+ * What a place MAKES of `empty` and `unknown` it decides itself. Chat creation, chat change and the
  * approval of a CHANGED item reject `unknown` with 400 (the workflow definition too); empty is a 400 on chat change,
  * the default on items and run settings. Run settings stay silently empty when reading (`normalizeRunSettings`) and so
  * does an unchanged existing item — only what changed is checked.

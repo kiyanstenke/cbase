@@ -24,7 +24,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 
 - **Run / turn:** one model turn of a chat, `do-run.js:doRun`. **Run kind:** a registered provider of the preparation of
   a turn (`hooks.js:registerRunKind`, default `runKindDefault`).
-- **Cause:** where a turn comes from — `user`, `event`, `schedule`, `channel`, `agent` (completion notice), `message`,
+- **Cause:** where a turn comes from — `user`, `event`, `schedule`, `agent` (completion notice), `message`,
   `wakeup` (`state.js:CAUSES`). Only `user` entries are bundled and steered; a turn that takes inputs per cause
   takes only inputs of its own cause (`state.js:inputFitsIntoTheRun`).
 - **Queue:** the entries of a chat waiting for a turn (`pendingRunInputs`, persisted in `run_inputs`). **Bundle:**
@@ -92,7 +92,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 
 ## What does NOT live here
 
-- The domains: workflows (`workflows/`, `dynworkflows/`), channels (`channels/`), scheduled jobs (`scheduled/`), project
+- The domains: workflows (`workflows/`, `dynworkflows/`), agent messages (`communication/`), scheduled jobs (`scheduled/`), project
   containers and copies (`projectbox/`, `stacks/`), the outer loop (`outerloop/`). They subscribe
   to hooks or are set through setters; `runs/` never imports them (guard `server/backend/test/import-direction.test.js`).
 - The provider connectors and the subagent core (`providers/`), the MCP tools and their rules (`../mcp/`), persistence
@@ -127,7 +127,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
   `auto-continue.js:fireAutoContinue`. With reason `project` or `serverEnd` the lock per project holds
   (`project-lock.js`, `limit-gate.js:projectLockHolds`), woken by the instance's transition to ready.
 - What happens to a second message during a run? → `queue.js:enqueueRunInput`, `takeNextRunInput` and `headerBundle`.
-- Why does a channel message not go into the running turn of a scheduled run? → `state.js:inputFitsIntoTheRun`; it
+- Why does an agent message not go into the running turn of a scheduled run? → `state.js:inputFitsIntoTheRun`; it
   becomes a follow-up run of its own.
 - Why does "steer" not start although the turn is stopped? → `queue.js:controlNow` asks again after
   `state.js:waitForRunEnd` (which returns silently after its deadline); if the old run still stands, the messages go back

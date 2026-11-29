@@ -53,7 +53,7 @@ import { projectCheckBackMs } from "../runs/project-lock.js";
 import { resolveCwd } from "../runs/system-prompt.js";
 import { instanceIdentifierOf, instanceOfChat } from "../runs/instance.js";
 import { locationFor, locationForChat } from "../runs/runtime-location.js";
-import { CHANNEL_STATUS_ROLES } from "../channels/lifecycle.js";
+import { CHAT_STATUS_ROLES } from "../communication/chat-status.js";
 import { broadcast } from "../runtime/sse.js";
 import { costFor } from "../account/prices.js";
 import { activation, sinceFor } from "./activation.js";
@@ -64,8 +64,8 @@ import { upkeepQuietReason } from "../agenda/upkeep.js";
 import { INTENDED_END } from "./intended-end.js";
 import { STAGE_MAX, nextStage } from "./track.js";
 
-/** The roles that count as "new" and go into the input (channels/lifecycle.js CHANNEL_STATUS_ROLES). */
-export const OUTER_LOOP_ROLES = Object.freeze([...CHANNEL_STATUS_ROLES.messages]);
+/** The roles that count as "new" and go into the input (communication/chat-status.js CHAT_STATUS_ROLES). */
+export const OUTER_LOOP_ROLES = Object.freeze([...CHAT_STATUS_ROLES.messages]);
 // A report without text (providers/agent-runtime.js writes this placeholder — the two must match) is not a note.
 const NO_REPORT = "(no Report)";
 

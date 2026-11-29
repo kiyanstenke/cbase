@@ -21,9 +21,9 @@
 //     MCP config from --mcp-config) and one per input (oneshot: the whole prompt; chat: every raw stdin row) —
 //     the golden harness turns it into spawn.json, the proof for the prompt bytes. Lines are O_APPEND writes,
 //     told apart per process by pid; the order of the start lines is the order of the spawns.
-//   · GOLDEN ROLES (below): channel, workflow, graph_start, subagent_native, subagent_background, schedule,
+//   · GOLDEN ROLES (below): chat_message, workflow, graph_start, subagent_native, subagent_background, schedule,
 //     scheduled_approval, scheduled_dismissed, targetGate, ingest, curate — each taken from the green backend
-//     test that already drives the path. Roles speaking the REAL MCP server (mcpCall): channel, graph_start,
+//     test that already drives the path. Roles speaking the REAL MCP server (mcpCall): chat_message, graph_start,
 //     subagent_native, subagent_background, scheduled_approval and the web roles dynworkflow and approval.
 //     A oneshot may WAIT (marker) so that curator, title and follow-up turn answer in a fixed order — the
 //     server starts them concurrently anyway; the spawn order is in the pids (the harness sorts by them).
@@ -303,42 +303,42 @@ const TURNS = {
   },
 
   // ── Golden roles (server/backend/test/golden-scenarios.mjs) ─────────────────────────────
-  // Channel (template channel.test.js): the SAME fake CLI plays both ends — two coding chats; the counterpart
-  // recognises itself by the channel message that only IT receives (the coding chat's answer, "Zahlungsfluss
-  // geprüft: sauber" — message #2 to the coding chat says "sobald der Zahlungsfluss geprüft ist", a shorter
-  // feature would match both).
-  //   Coding, turn 1 (message #1 of the counterpart): marker "channel-turn-1", wait for "channel-free-1" — in
-  //     the gap the recorder sends message #2, which can NOT be delivered (turn open) and only arrives after the
-  //     run end via the post-run delivery hook. This is the spot the sabotage probe hits.
-  //   Coding, turn 2 (message #2): answers via cbase_agent_send to channel:<id> (real MCP server) — that wakes
-  //     the counterpart —, waits for "opposite-finished" (the recorder sets it after its run_done) and then
-  //     finishes. So the two runs end in a FIXED order: first the counterpart, then coding.
-  //   Counterpart (occasion "channel"): a short answer.
-  async channel(text) {
+  // Chat message (template server/backend/test/communication-chat.test.js): the SAME fake CLI plays both coding chats,
+  // and each turn knows itself by its input line — the first chat's turn 1 by the human's request (it names the other
+  // chat as chat:<id>), the other chat by the first chat's question ("Wie weit ist der Zahlungsfluss?"), the first chat's
+  // turn 2 by the other chat's reply ("Zahlungsfluss geprüft: sauber"; checked first, it never contains the question).
+  //   First chat, turn 1: cbase_agent_send to chat:<other> through the real MCP server — the other chat is idle, so the
+  //     message starts its turn; holds its own turn until the recorder saw that turn start ("other-started").
+  //   Other chat: waits for "first-finished" (the recorder sets it after run_done (1) of the first chat), then replies to
+  //     chat:<first> — the address stands in the message block it received — which starts turn 2 of the idle first chat;
+  //     holds its own turn until "first-turn-2" (after run_done (2) of the first chat). So every run start and end has a
+  //     FIXED order, and the reply never meets a running turn.
+  //   First chat, turn 2: a short answer, no further message (no ping-pong).
+  async chat_message(text) {
     init();
+    const reply = { message: "Zahlungsfluss geprüft: sauber. Ich fange mit der Kasse an." };
     if (text.includes("Zahlungsfluss geprüft: sauber")) {
-      textBlock("Danke für den Stand — bitte weiter so, und melde dich, wenn die Kasse steht.", { input: 260, output: 16 });
+      textBlock("Danke für den Stand — die Kasse kann kommen.", { input: 260, output: 12 });
       result("Danke für den Stand.");
       return;
     }
-    // Which turn of the coding chat: every turn is a NEW process (--resume), so the counter lives
-    // in the deposit, not in the process.
-    if (count("channel-coding-turns") === 0) {
-      fs.writeFileSync(marker("channel-turn-1"), "1");
-      await waitForTruthy("channel-free-1");
-      textBlock("Verstanden, ich prüfe zuerst den Zahlungsfluss und baue danach die Kasse um.", { input: 210, output: 17 });
-      result("Verstanden, ich prüfe zuerst den Zahlungsfluss.");
+    const address = /chat:([0-9a-f-]{36})/.exec(text);
+    if (text.includes("Wie weit ist der Zahlungsfluss?")) {
+      await waitForTruthy("first-finished");
+      const input = { to: `chat:${address ? address[1] : ""}`, ...reply };
+      toolUse({ id: "toolu_chat_reply", name: "mcp__cbase__cbase_agent_send", input, inTok: 240, outTok: 26 });
+      toolResult("toolu_chat_reply", mcpText(await mcpCall("cbase_agent_send", input, "toolu_chat_reply")));
+      await waitForTruthy("first-turn-2");
+      textBlock("Stand an den anderen Chat gemeldet.", { input: 300, output: 8 });
+      result("Stand gemeldet.", { turns: 2 });
       return;
     }
-    const m = /channel id: ([0-9a-f-]{36})/.exec(text);
-    const channelId = m ? m[1] : "";
-    const input = { to: `channel:${channelId}`, message: "Zahlungsfluss geprüft: sauber. Ich fange mit der Kasse an." };
-    toolUse({ id: "toolu_channel_01", name: "mcp__cbase__cbase_agent_send", input: input, inTok: 230, outTok: 28 });
-    const response = await mcpCall("cbase_agent_send", input)
-    toolResult("toolu_channel_01", mcpText(response));
-    await waitForTruthy("opposite-finished");
-    textBlock("Stand im Kanal gemeldet, ich arbeite weiter.", { input: 290, output: 10 });
-    result("Stand im Kanal gemeldet.", { turns: 2 });
+    const input = { to: `chat:${address ? address[1] : ""}`, message: "Wie weit ist der Zahlungsfluss?" };
+    toolUse({ id: "toolu_chat_ask", name: "mcp__cbase__cbase_agent_send", input, inTok: 210, outTok: 22 });
+    toolResult("toolu_chat_ask", mcpText(await mcpCall("cbase_agent_send", input, "toolu_chat_ask")));
+    await waitForTruthy("other-started");
+    textBlock("Ich habe den anderen Chat nach dem Stand gefragt.", { input: 280, output: 11 });
+    result("Den anderen Chat gefragt.", { turns: 2 });
   },
   // Workflow (template workflow-engine-e2e.test.js, completion gate): every turn echoes its task — so the
   // recording shows WHAT each step was sent off with; the verdicts come from the oneshot above (first

@@ -8,7 +8,7 @@
   sub-slices in order — first `archiveChatRoutes` (`GET`/`PUT /archive`), then `coreChatRoutes` (GET/PATCH/DELETE, `/log`),
   `instanceChatRoutes` (`POST /instance`), `contextChatRoutes` (`/log/delta`, `/log/row/<id>`, `/clear`), `itemChatRoutes`
   (`/workflows` GET, `/skills`), `fileChatRoutes` (`/captures[/record]`, `/attachments`, `/artifacts[/file|/upload|/download]`,
-  `/folder-context[/file]`, `/stream`) and the sub-slices of other domains (`runs/`, `channels/`, `workflows/`,
+  `/folder-context[/file]`, `/stream`) and the sub-slices of other domains (`runs/`, `workflows/`,
   `dynworkflows/`, `communication/`, `outerloop/`, `agenda/`, `toolchain/`, `devtools/`). The first result ≠
   `NEXT` answers; if everything falls through, the request ends in the dispatcher's 404 (guard
   `server/backend/test/dispatcher.test.js`). Sub-slices are named `*ChatRoutes` and live in the folder of their domain.
@@ -33,8 +33,8 @@
   only itself. Candidates (`store/chats.js:autoArchiveCandidates`): archivable, active, not pinned, with a message, last
   activity = max(last message, `created_at`, `restored_at`) older than `days` days. Guard
   `server/backend/test/chat-auto-archive.test.js`.
-- **The ONE closing path** (`erase.js`): `closeChats(chats, deleteRows)` and `deleteChatPermanently(chat)` — channels
-  closed, rows gone, then everything on disk and in the process. Every delete path goes through here (`DELETE
+- **The ONE closing path** (`erase.js`): `closeChats(chats, deleteRows)` and `deleteChatPermanently(chat)` — rows gone,
+  then everything on disk and in the process. Every delete path goes through here (`DELETE
   /api/chats/:id`, `DELETE /api/chat-folders/:id?permanently=1`, `DELETE /api/workspaces/:id`, the rollback of a
   half-created fork). In three parts (processes and hooks, rows — `rowsTheChats`, files — `cleanUpChatFiles`). The checks before it (409 during a run, 400 for special
   chats) stay with the caller; archiving is NOT a delete path. Child chats of background graph workflows go with their
@@ -84,7 +84,7 @@
   thereby locked on its own. Because `chatRoutes` reads the chat BEFORE the body, the sub-slices of this file check a
   SECOND time after `await readBody(`/`await readRawBody(` (`archivedNow`, fresh from the DB); an exception carries the
   comment `// archive: <reason>` at the body await. `archive.test.js` counts both in the source. The second check applies
-  to THIS file only — the body paths in `runs/`, `channels/` and `workflows/` start a run (which restores the chat) or
+  to THIS file only — the body paths in `runs/` and `workflows/` start a run (which restores the chat) or
   come via MCP from the running chat. The same allowlist applies to a read-only chat (`runs/only-readable.js`); a manager
   chat has its own (`runs/manager-lock.js`).
 - **Folders:** `chatFolderRoutes` carries `GET`/`PUT /archive` and `DELETE ?permanently=1`. The pre-check names what the

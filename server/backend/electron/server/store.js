@@ -15,7 +15,6 @@ export * from "./store/context.js";
 export * from "./store/projects.js";
 export * from "./store/account.js";
 export * from "./store/provider.js";
-export * from "./store/channels.js";
 export * from "./store/subagents.js";
 export * from "./store/dynworkflows.js";
 export * from "./store/dynworkflow-runs.js";
@@ -47,7 +46,7 @@ export { slugifyTitle } from "./store/_util.js";
 // The order IS the call order and is the historical one, character for character. No guard watches it, so do not reorder. Where an
 // entry says "AFTER x", a trigger, index or backfill reads what x creates.
 import { registerSchema } from "./store/schema.js";
-import { initChannelSchema } from "./store/channels.js";
+import { removeChannels } from "./store/channels-removed.js";
 import { initArchiveReasonSchema, initArchiveSchema, initChatJobSchema, initChatInstanceSchema, initEffortOwnSchema, initUpstreamSchema, initTargetPauseSchema, migrateUltraToMax } from "./store/chats.js";
 import { initActiveRunConsumptionSchema, initAnnouncementsSchema, initHintSchema } from "./store/runs.js";
 import { initSubagentsSchema } from "./store/subagents.js";
@@ -75,7 +74,8 @@ import { initInstructionsSchema } from "./store/instructions.js";
 // Removed with Managing: "aufnahme" (store/ingest-schema.js), "managing" (store/managing.js; the chat columns `agent_id`,
 // `schedule_id`, `schedule_run_id` its ALTER carried are created by the chat schema in store/db.js since), "channel-hooks-cleared"
 // and "manager-mode-default". A store creates no managing table.
-registerSchema("channels", initChannelSchema);
+// Channels are gone: the step removes their tables, cards and woken runs from an older store (store/channels-removed.js).
+registerSchema("channels-removed", removeChannels);
 // Archive: column `archived_at` on chat and folder, three triggers.
 // LAST: the triggers name chats.folder_id and chat_folders; db.js creates both tables.
 registerSchema("chat-archive", initArchiveSchema);

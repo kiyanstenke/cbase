@@ -298,7 +298,7 @@ test("(g) every sentence of the panel and of the agenda branch of the bar is in 
   const en = read("lib/i18n-de.ts");
   const panel = read("components/chat/AgendaPanel.tsx");
   const sidebar = read("components/chat/ChatRightSidebar.tsx");
-  const branch = sidebar.slice(sidebar.indexOf('rightSidebarTab === "agenda" ? ('), sidebar.indexOf('rightSidebarTab === "channels" ? ('));
+  const branch = sidebar.slice(sidebar.indexOf('rightSidebarTab === "agenda" ? ('), sidebar.indexOf('rightSidebarTab === "timeline" ? ('));
   const sets = [...new Set([...panel.matchAll(/\bt\("([^"]+)"/g), ...branch.matchAll(/\bt\("([^"]+)"/g), ...sidebar.matchAll(/aria-label=\{t\("([^"]+)"/g)].map((m) => m[1]))];
   assert.ok(sets.length >= 10, `too few sentences found (${sets.length})`);
   assert.deepEqual(sets.filter((k) => !en.includes(`\n  "${k}":`)), [], "without German translation");

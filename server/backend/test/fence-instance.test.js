@@ -1,7 +1,6 @@
 // Guard "files in the copy", part fence and target instance. The gap: from a project network (`ctx.fence`) the target instance of
-// every instance-routed route used to be main (devtools/routes.js instanceForRequest, channels/messages.js channelSituation with
-// the project as origin): a copy token wrote through the language service (lsp/agents.js agentAction, which writes the occurrences
-// itself) and through channel files into main (the token route: channel-copy.test.js (7)-(9)). The contract: from a project
+// every instance-routed route used to be main (devtools/routes.js instanceForRequest): a copy token wrote through the language
+// service (lsp/agents.js agentAction, which writes the occurrences itself) into main. The contract: from a project
 // network the TOKEN decides the instance, never the chat; a `?chat` must lie in it; no token of one instance reaches files, code
 // or git of another instance of the same project.
 //
@@ -10,7 +9,6 @@
 //       chat of main and a main token with the chat of the copy (child chats included) are NO; a living run of the chat in the
 //       token's instance is YES; "cannot be determined" (locked copy, throwing source, view without the question) is NO.
 //       (1b) browser: `proj:<id>` belongs to main, `proj:<id>@copy-<name>` to the copy, an agent browser to the chat OF the instance.
-//       (1c) channel sender: a chat OF the instance.
 //   (2) targetInstance (devtools/routes.js): with a token the token's instance, a ?chat must lie in it (else 403); a fence value
 //       without a check, without an instance or for another project is 403, never main; without a token the chat's binding,
 //       otherwise main as before. (2b) fenceContext carries identifier and instance (frozen).
@@ -43,9 +41,8 @@
 //
 // COUNTER-TESTS (one sabotage each; the whole file run, red without exit hang):
 //   fence.js, fence-table.js, devtools/routes.js from before this feature         => the whole file red (`targetInstance` missing)
-//   fence.js: chatInstance checks the project only                                  => (1), (1b), (1c), (2), (2b), (3) red
+//   fence.js: chatInstance checks the project only                                  => (1), (1b), (2), (2b), (3) red
 //   fence.js: browser only compares main's key                                      => (1b) red
-//   fence.js: sender without chatInstance                                           => (1c) red
 //   routes.js: target takes the chat instead of the token                           => (2) red
 //   routes.js: target without chatReason                                            => (2), (3) red
 //   routes.js: target falls back to main                                            => (2) red
@@ -104,7 +101,7 @@ function view({ binding = {}, runs = [], withoutQuestion = false } = {}) {
   return {
     project: (id) => ({ pA: { id: "pA", workspaceId: "w1", path: "/ws/pA" }, pB: { id: "pB", workspaceId: "w1", path: "/ws/pB" } })[id] || null,
     chat: (id) => chatsTheView[id] || null, graphStartOfChild: (id) => starts[id] || null,
-    channelParticipants: () => [{ chatId: "cH" }, { chatId: "cK" }], browser: (id) => browser[id] || null,
+    browser: (id) => browser[id] || null,
     ...(withoutQuestion ? {} : {
       instanceForChat: (c) => {
         const k = identifier[c.id];
@@ -162,25 +159,16 @@ test("(1b) the browser check is about the instance: proj:<id> to main, proj:<id>
   assert.match(b(KH, "missing"), /not a browser/);
 });
 
-test("(1c) the sender of a channel message is a chat OF the token's instance", () => {
-  const p = (K, chatId) => BODY.senderOfTheProject(per(view(), K), { chatId }, { params: { channel: "k" } });
-  assert.equal(p(KH, "cH"), null);
-  assert.equal(p(KK, "cK"), null);
-  assert.match(p(KK, "cH"), /instance other than/, "a copy token does not speak as a chat of main");
-  assert.match(p(KH, "cK"), /instance other than/);
-  assert.match(p(KH, "cO"), /not a chat of this project/);
-});
-
 // cbase_agent_send from a project network. The sender is the chat in the path (`:chat`, already the instance); the body names the
 // target. chat:<id> crosses project and instance borders; the route checks the workspace. Counter-test: body removed from the
-// "chat-agent-send" row, or the participant check for channel: removed => red; the old chat branch back => red.
-test("(1d) agent_send from a project network: channel:<id> only as a participant, chat:<id> to any chat (project and instance borders open)", () => {
+// "chat-agent-send" row => red; the `from: "human"` check in agentSendInScope removed => red; a project or instance check on the
+// target back => red.
+test("(1d) agent_send from a project network: chat:<id> to any chat (project and instance borders open), never as the human", () => {
   const row = FENCE_TABLE.find((z) => z.family === "chat-agent-send");
   assert.equal(row.body, "agentSendInScope", "the row checks the body");
   const r = (K, chat, b) => BODY.agentSendInScope(per(view(), K), b, { params: { chat } });
-  // channel: the test view has cH and cK as participants of every channel.
-  assert.equal(r(KH, "cH", { to: "channel:k" }), null);
-  assert.match(r(KH, "cKindH", { to: "channel:k" }) ?? "", /not a participant/);
+  // The UI's button speaks as the human — never from a project network.
+  assert.match(r(KH, "cH", { to: "chat:cK", from: "human" }) ?? "", /never comes from a project network/);
   // chat: every instance and every project; the route checks the workspace.
   for (const [K, chat, target] of [[KH, "cH", "cKindH"], [KH, "cH", "cK"], [KK, "cK", "cH"], [KH, "cH", "cB"], [KH, "cH", "cO"]]) {
     assert.equal(r(K, chat, { to: `chat:${target}` }), null, `${K} ${chat} → ${target}`);

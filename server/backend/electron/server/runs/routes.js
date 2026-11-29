@@ -28,7 +28,6 @@ import { broadcast, sse } from "../runtime/sse.js";
 import { cancelRunInput, deliverUserPrompt, freeEntries, publicPendingInputs, controlNow } from "./queue.js";
 import { compactChatContext, maybeAutoTitle } from "./post-run.js";
 import { emitWorkflowRun, logRunStep, withoutControlCharacters, countCalculator } from "../workflows/run-state.js";
-import { channelHumanInvolved, channelAfterDelivery } from "../channels/delivery.js";
 import { runningVerdicts } from "../workflows/driver.js";
 import { loadPermissionRules, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission } from "./permissions.js";
 import { resolveSkillSlash } from "../toolchain/skill-catalog.js";
@@ -70,9 +69,7 @@ import { managerLocked } from "./manager-lock.js";
 // nothing about the behaviour there.
 // NOT open is what waits for a CLOCK: a waiting row at the limit with the queue behind it (parked is like running —
 // but it runs only at the reset), a wakeup, the ticks. Quiet means: without a clock expiring nothing happens any more.
-// Channel delivery after the run end needs no item of its own — it runs synchronously in the run's finally
-// (channelAfterDelivery → deliverUserPrompt) and lands in `runs` or `queue`. What an SSE reader has not read yet the
-// server does not know: that is the tests' stream barrier (server/backend/test/quiet.mjs).
+// What an SSE reader has not read yet the server does not know: that is the tests' stream barrier (server/backend/test/quiet.mjs).
 // `agents`/`dynWorkflows`/`projectInstances` come from the caller because the route reads them as lists anyway.
 // `projectInstances`: instances in a working state (creating, start, recreating, relocation) — an unsecured step that
 // continues on its own.
@@ -120,8 +117,10 @@ function openWork({ agents, monitors = 0, dynWorkflows, projectInstances, outerL
     let parked = false;
     try { parked = store.getPendingResume(chatId)?.kind === "run"; } catch { /* display */ }
     // An entry held by an open card (queue.js freeEntries) waits for the HUMAN — like the waiting row for its clock:
-    // nothing happens with it on its own.
-    if (!parked) queue += freeEntries(chatId, entries).length;
+    // nothing happens with it on its own. So does a message queued behind a workflow gate (queue.js `afterGate`): it
+    // goes only after the human's answer.
+    const atGate = !running.has(chatId) && store.getWorkflowRun(chatId)?.status === "waiting";
+    if (!parked) queue += freeEntries(chatId, entries).filter((e) => !(atGate && e.cause === "message")).length;
   }
   let targetCheck2 = 0;
   for (const n of targetCheck.values()) targetCheck2 += n;
@@ -742,7 +741,6 @@ export async function runChatRoutes(ctx) {
           store.addMessage(id, "ask_answer", JSON.stringify({ requestId: open.requestId, answers }));
           sse(id, { type: "harness", subtype: "ask_resolved", requestId: open.requestId, answers });
           resolveNotices({ id, requestId: open.requestId });
-          channelHumanInvolved(id);
           const answerPrompt = askAnswerPrompt(answers);
           const answerDisplay = askAnswerDisplay(answers);
           // If the card comes from a workflow skill, the run waits for THIS answer at the same node. Set it back to
@@ -765,8 +763,6 @@ export async function runChatRoutes(ctx) {
           }
           // Cause explicitly "user": the human gave the answer (without the statement it would not count).
           const delivery = deliverUserPrompt(chat, { prompt: answerPrompt, display: answerDisplay, cause: "user" });
-          // Workflow chat: channel messages that waited at the card now go as a turn of their own after the answer.
-          if (store.getWorkflowRun(id)) channelAfterDelivery(store.getChat(id));
           return send(res, 202, { ...delivery, requestId: open.requestId, answers });
         }
         // Fork a chat: a new chat with copied history + inherited Claude session; fork_pending makes the first run
@@ -876,7 +872,7 @@ export async function runChatRoutes(ctx) {
         // ── Native subagents (cbase_agent) ─────────────────────────────────────
         // Start, message, output and stop share the resolution (which core, which agent, which instance) — ONCE in
         // communication/target-subagent.js, because cbase_agent_send is distributed there over all targets (subagent,
-        // channel, chat …).
+        // workflow agent, graph run, chat).
         const { onlyInstanceOfTheFence, agentsCore, withTarget, onlyOwnChildren, agentInForeignInstance, startInForeignInstance } = subagentHelper(id, ctx.fence || null);
         if (sub === "/agent" && m === "POST") {
           // `callId` is set by the cbase MCP server from the request's `_meta` — not an argument of the model.
@@ -890,7 +886,7 @@ export async function runChatRoutes(ctx) {
             return send(res, 400, { error: String(e?.message || e) });
           }
         }
-        // cbase_agent_send: ONE path for every target — own subagent, channel:<id>, chat:<id>, wf:<runId>:<n>. The
+        // cbase_agent_send: ONE path for every target — own subagent, chat:<id>, wf:<runId>:<n>, graph:<startId>. The
         // sender is the chat in the path; `from` is mandatory (400). With `from: "human"` (the "message" button)
         // WITHOUT a running turn — resolved like the stop (communication/send.js).
         if (sub === "/agent/send" && m === "POST") {
@@ -1135,9 +1131,8 @@ export async function messageChatRoutes(ctx) {
               ? [text, "", "[Attached files — read them first with the Read tool:]",
                  ...attachments.map((a) => `- ${path.join(attDir(a), a.file)}`)].join("\n").trim()
               : text);
+            // A message from another chat that waited at the gate is in the queue and follows the workflow (runs/queue.js).
             answerWorkflow(chat, response)
-              // Channel messages that waited at the gate now follow — as a turn of their own behind the continuation step.
-              .then(() => { const c = store.getChat(id); if (c) channelAfterDelivery(c); })
               .catch((e) => console.error("[workflow] answer failed:", e?.message || e));
             return send(res, 202, { ok: true, workflow: true });
           }

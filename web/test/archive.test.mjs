@@ -271,7 +271,6 @@ const view = read("src/components/ArchiveView.tsx");
 const entry = read("src/components/ArchiveEntry.tsx");
 const list = read("src/components/chat/ChatListPane.tsx");
 const bar = read("src/components/chat/ChatRightSidebar.tsx");
-const channel = read("src/components/ChannelSidebar.tsx");
 
 test("ArchiveView: the folder question runs through folderPermanentlyProcedure — the numbers go in UNWRAPPED from the server's precheck, the folder row passes no number, and without a number nothing is deleted", () => {
   const code = withoutK(view);
@@ -367,7 +366,7 @@ test("After the permanent deletion the view reports the ids (CHATS_DELETED) BEFO
   assert.ok(bodyOf(code, "async function deleteChat(chat: Chat) {").includes("chatAway(chat.id);"), "deleting ONE chat goes the same way");
 });
 
-test("ChatRightSidebar: in the archive no shell, no pasting, no uploading (button AND drag), no channel handles", () => {
+test("ChatRightSidebar: in the archive no shell, no pasting, no uploading (button AND drag)", () => {
   const q = withoutK(bar);
   // The shell stands in `terminalContent` — the same condition for the bar section AND the terminal tab in the main area
   // (portal), hence only ONE place.
@@ -385,39 +384,6 @@ test("ChatRightSidebar: in the archive no shell, no pasting, no uploading (butto
   assert.equal([...q.matchAll(/(?<!function )uploadArtifacts\((?!\[new File)/g)].length, 2, "exactly two upload ways of the UI, both bound above");
   const formPart = q.slice(q.indexOf("{textDraftOpen && !archived && ("), q.indexOf("</form>", q.indexOf("{textDraftOpen && !archived && (")));
   assert.ok(formPart.includes("saveTextArtifact()") && [...q.matchAll(/(?<!function )saveTextArtifact\(\)/g)].length === 1, "saving a text artifact only in the bound form");
-  assert.match(q, /<ChannelSidebar [^>]*onlyRead=\{archived\}/, "the channel bar gets onlyRead");
-  // The channel bar itself: every handle (`action(k, …)`) stands in the menu behind `!onlyRead` — the server has no
-  // archive lock for /api/channels/*, this guard is the only one.
-  const k = withoutK(channel);
-  const menu = k.slice(k.indexOf("{k && controllable && !onlyRead && ("), k.indexOf("</Menu>", k.indexOf("{k && controllable && !onlyRead && (")));
-  const all = [...k.matchAll(/action\(k, "/g)].length;
-  assert.ok(all > 0 && [...menu.matchAll(/action\(k, "/g)].length === all, `all ${all} channel handles behind !onlyRead`);
-});
-
-// Agent communication: only the human reopens a channel in the channel bar — otherwise a closed ping-pong would separate two
-// coding chats forever. The handle "open" stands in web and iOS ONLY at the state "closed" (never at "rejected", the inbox's
-// decision), behind onlyRead, and the question on closing names the way back. Counter-test: ChannelSidebar.tsx or
-// ChannelPane.swift in the old form turns it red.
-test("Channel bar: a closed channel can be reopened — web and iOS, only \"closed\", never in the archive", () => {
-  const k = withoutK(channel);
-  assert.ok(k.includes('`/api/channels/${k.id}/open`'), "web calls POST /api/channels/:id/open");
-  assert.ok(/k\.status === "closed" && <MenuEntry label=\{t\("Reopen"\)\}[^\n]*action\(k, "open"\)/.test(k), "\"Reopen\" only at status closed");
-  assert.ok(k.includes('k.status === "closed" : false;'), "controllable includes \"closed\" (otherwise there would be no menu)");
-  assert.ok(!k.includes('"rejected" : false') && !/rejected[^\n]*action\(k, "open"\)/.test(k), "\"rejected\" gets no way back");
-  assert.ok(!k.includes("Afterwards neither of the two chats writes into it any more"), "the question on closing promises no forever");
-  assert.ok(k.includes("until you reopen it here in the ⋯ menu"), "the question on closing names the way back");
-  const ios = fs.readFileSync(path.join(repo, "mobile", "CbaseMobile", "Chat", "ChannelPane.swift"), "utf8");
-  assert.ok(ios.includes('client.post("/api/channels/\\(id)/open")'), "iOS calls POST /api/channels/:id/open");
-  const branch = ios.slice(ios.indexOf('if let channel, channel.status == "closed", !onlyRead {'), ios.indexOf("} else if let channel,"));
-  assert.ok(branch.includes("model.open(channelId)") && !/\bpause\(/.test(branch) && !/\bclose\(/.test(branch), "iOS: at the closed channel exactly the one handle, behind !onlyRead");
-  assert.equal([...ios.matchAll(/model\.open\(/g)].length, 1, "iOS: open only in this branch");
-  assert.ok(ios.includes('channel.status != "rejected", !onlyRead {'), "iOS: the other handles also behind !onlyRead");
-  assert.ok(ios.includes("until you reopen it here in the ⋯ menu"), "iOS: the question on closing names the way back");
-  for (const file of [["Chat", "ChatView.swift"]]) {
-    const q = fs.readFileSync(path.join(repo, "mobile", "CbaseMobile", ...file), "utf8");
-    const button = q.slice(q.indexOf("ChatChannelsSheet("), q.indexOf(")", q.indexOf("ChatChannelsSheet(")));
-    assert.ok(button.includes("onlyRead: model.archived"), `${file[1]}: the channels sheet gets onlyRead from the archive`);
-  }
 });
 
 // ── 4. The flows as pure functions, with injected effects ──────────

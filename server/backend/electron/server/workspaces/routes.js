@@ -21,7 +21,6 @@ import { agentRunFor } from "../settings/agent-models.js";
 import { agentSkillsField } from "../toolchain/skill-catalog.js";
 import { unknownInWorkspace, unknownText, toolListFromBody } from "../toolchain/agent-tools.js";
 import { agentMcpFromBody } from "../toolchain/agent-mcp.js";
-import { channelWorkspaceRoutes } from "../channels/routes.js";
 import { codeRoute, fileLimit } from "../devtools/code-route.js";
 import { userBrowserTarget } from "../devtools/user-browser.js";
 
@@ -44,9 +43,8 @@ import { seedAgendaKeeper, seedTimelineAgent, seedSummarizer } from "../outerloo
 import { abortOuterLoop } from "../outerloop/abort.js";
 import { writeWorkspaceMcpJson } from "../toolchain/mcp-config.js";
 import { deleteProjectbox, projectDelete } from "../projectbox/erase.js";
-// ONE truth about open work when deleting; the files of the channels.
+// ONE truth about open work when deleting.
 import { deleteObstacles, deleteLock } from "../runs/archive.js";
-import { channelFileDir } from "../channels/messages.js";
 import { projectboxOps } from "../projectbox/ops.js";
 import { workspaceDeleteLock } from "../projectbox/idle.js"; // holds starts in ALL chats
 import { GIT_ACCESS_HEADER, gitInstanceForWorkspace, gitAccessResponse } from "../projectbox/git-assignment.js";
@@ -109,7 +107,6 @@ export async function workspaceRoutes(ctx) {
           toolchainWorkspaceRoutes,
           skillHistoryWorkspaceRoutes, // history, recently deleted, deletion requests, switch of the skills (toolchain/skill-routes.js)
           workflowWorkspaceRoutes,
-          channelWorkspaceRoutes,
           dynWorkflowWorkspaceRoutes, // library of dynamic workflows
           outerLoopWorkspaceRoutes, // outer-loop agents of the workspace — outerloop/routes.js
           scheduledWorkspaceRoutes, // scheduled jobs — scheduled/routes.js
@@ -199,19 +196,15 @@ export async function coreWorkspaceRoutes(ctx) {
             const afterwards = wsDeleteObstacles(wid);
             if (afterwards.length) return send(res, 409, { ...deleteLock(afterwards, { workspace: true }), ...box.fields });
             // The chats of the workspace go through the ONE closing path: the store deletes all rows in one go and
-            // reports the ids, cleanup follows from them. The store deletes its channels too (every participant is a
-            // chat of this workspace — a closing note would have no reader).
+            // reports the ids, cleanup follows from them.
             // The running outer-loop runs of this workspace's agents end BEFORE their rows (deleting ends them, no 409) —
             // rows to "aborted", cores silent (outerloop/abort.js); store.deleteWorkspace takes the rows.
             abortOuterLoop({ agentIds: store.outerLoopAgentsOf(wid).map((a) => a.id), reason: T("Workspace deleted") });
-            let deleted = null;
-            const chatIds = closeChats([], () => (deleted = store.deleteWorkspace(wid)).chatIds);
+            const chatIds = closeChats([], () => store.deleteWorkspace(wid).chatIds);
             // Also the shells of the terminal tab (workspace level `ws:<id>`, per project `proj:<id>`):
             // without the workspace no client reaches them any more; they would otherwise run until restart.
             killTerminalsByTag(`ws:${wid}`);
             for (const pr of allProjects) killTerminalsByTag(`proj:${pr.id}`);
-            // Likewise the files of the channels: the rows are gone, nobody would read them any more.
-            for (const k of deleted?.channelIds || []) fs.rmSync(channelFileDir(k), { recursive: true, force: true });
             return send(res, 200, { ok: true, removedChats: chatIds.length, note: T("The folder on disk is kept."), ...box.fields });
           } finally {
             // FIRST the workspace lock (after a refusal it wakes the chats whose start it held — except those of a project

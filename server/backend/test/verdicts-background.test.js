@@ -3,8 +3,7 @@
 // Compaction, goal gate and the "end" event used to run at the end of EVERY turn, because turn end was work end. If a
 // background agent survives its turn they would judge half-finished work. Now do-run.js asks ONCE in the finally for the
 // query of open background work (runs/background.js) and lets the goal gate and the "end" event run only at the end of the
-// turn after which nothing is open any more; only the delivery of waiting channel messages stays at turn end (hook
-// "turnEnd").
+// turn after which nothing is open any more; every other turn end fires "turnEnd" instead.
 //
 // THE REAL PATH: a coding chat does not hold its turn for its subagents — the fake agent stands behind its gate file while
 // the turn is already over, and the FOLLOW-UP turn arrives by itself as the completion notice (`<task-notification>`).
@@ -16,8 +15,9 @@
 // COMPACTION does not wait (Claude Code does not ask its background tasks at the threshold; the first turn afterwards
 // carries them as an attachment, runs/after-compaction.js) — the first test pins the opposite. Counter-test: the condition
 // `!backgroundOpen` back into `autoCompact` => the first test red (no marker at the end of turn one).
-// The third test drives a channel coding <-> coding and counts the firing of "end" itself (the outer loop still takes it
-// off). Counter-test: `backgroundOpen` fixed to `false` => the third test red ("end" twice, the first at the end of turn one).
+// The third test drives agent messages coding <-> coding (communication/target-chat.js) and counts the firing of "end" itself
+// (the outer loop still takes it off). Counter-test: `backgroundOpen` fixed to `false` => the third test red ("end" at the end
+// of turn one).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -26,6 +26,8 @@ import test from "node:test";
 import { fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
 import { readJsonl } from "./jsonl.mjs";
 import { observeHooks } from "../electron/server/runs/hooks.js";
+import * as store from "../electron/server/store.js";
+import { sendToChat } from "../electron/server/communication/target-chat.js";
 
 // Main agent: depending on the message a background agent (optionally with its own gate), the answer to the completion
 // notice ("Conclusion: <result>") or a plain answer. Every answer reports 150,000 input tokens (Haiku 4.5, 200k: 75 %).
@@ -152,54 +154,51 @@ test("goal gate waits: the judge is called only when nothing is open any more �
   }, { claude: fake });
 });
 
-test("channel: \"end\" fires exactly once, at the turn after the last agent — delivery to the chat stays at turn end (channel coding <-> coding)", async () => {
+test("agent message: \"end\" fires exactly once, at the turn after the last agent — a message turn next to the living agent fires \"turnEnd\" (coding <-> coding)", async () => {
   const fired = [];
   await withAgentsServer(async (ctx) => {
-    const { base, chat, ws, root, gate, waitForTruthy, waitForIdle } = ctx;
+    const { base, chat, ws, gate, waitForTruthy, waitForIdle } = ctx;
     // The FIRING is counted, not the receiver: the observer hears once per registered hook (`index`), and the outer loop
     // takes "end" and "turnEnd" too — one firing would otherwise appear twice in the list.
     observeHooks((info, payload) => {
       if ((info.kind === "end" || info.kind === "turnEnd") && info.phase === "start" && info.index === 0 && payload?.chat?.id === chat.id) fired.push(info.kind);
     });
-    // The sender: a second coding chat. It is never woken — the channel delivers only to the other participants.
+    // The sender: a second coding chat. It is never woken — a message goes only into the target chat.
     const sender = await json(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, title: "Job" }) });
-    const channel = await json(`${base}/api/workspaces/${ws.id}/channels`, {
-      method: "POST", body: JSON.stringify({ name: "Background", participants: [sender.id, chat.id], creatorChatId: sender.id, cap: 0 }),
-    });
-    const state = () => json(`${base}/api/channels/${channel.id}`);
-    const cursor = async () => (await state()).participants.find((t) => t.chatId === chat.id).cursor;
-    const send = (text) => json(`${base}/api/channels/${channel.id}/messages`, { method: "POST", body: JSON.stringify({ chatId: sender.id, text }) });
+    // The way of cbase_agent_send to chat:<id> from the sender's main agent.
+    const send = async (text) => {
+      const r = await sendToChat({ from: store.getChat(sender.id), role: "coding", chatId: chat.id, text });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+    };
     const endCount = () => fired.filter((a) => a === "end").length;
 
-    // Turn one is a channel delivery: it starts the agent and stands at its gate.
+    // Turn one is an agent message: it starts the agent and stands at its gate.
     await send("START-AGENT WITH-GATE");
     await gate.reached("sub");
     await gate.reached("main");
-    // A second message while the delivery runs: it waits for the turn end.
-    const two = await send("ADDENDUM-TWO");
-    assert.ok(await cursor() < two.seq, "the second message waits while turn one runs");
-
     gate.open("main");
     await turnOnePast(ctx);
-    // Delivery at turn end although the agent lives: the cursor advances in the same tick in which `running` drops.
-    assert.ok(await cursor() >= two.seq, "the waiting channel message went to the chat at turn end");
     assert.equal(endCount(), 0, "no \"end\" while the agent lives");
+
+    // A second message to the idle chat: a turn of its own next to the living agent.
+    await send("ADDENDUM-TWO");
     await waitForTruthy(async () => {
       const log = await json(`${base}/api/chats/${chat.id}/log`);
       if (!log.some((z) => z.role === "assistant" && /Addendum read/.test(z.text))) return null;
       return (await json(`${base}/api/runs/active`)).runs === 0 || null;
-    }, "the delivery turn");
-    assert.equal((await json(`${base}/api/runs/active`)).agents.length, 1, "the delivery turn ran next to the living agent");
-    assert.equal(endCount(), 0, "not after the delivery turn either");
+    }, "the message turn");
+    assert.equal((await json(`${base}/api/runs/active`)).agents.length, 1, "the message turn ran next to the living agent");
+    assert.equal(endCount(), 0, "not after the message turn either");
 
     await agentGone(ctx);
     await waitForTruthy(async () => endCount() > 0 || null, "\"end\" after the last agent");
     await waitForIdle();
 
     assert.deepEqual(fired.filter((a) => a === "end"), ["end"], `"end" exactly once: ${JSON.stringify(fired)}`);
-    assert.ok(fired.indexOf("end") === fired.length - 1 && fired.includes("turnEnd"), JSON.stringify(fired));
-    // No wake turn for the sender: its history stays without an answer.
+    assert.ok(fired.indexOf("end") === fired.length - 1 && fired.filter((a) => a === "turnEnd").length >= 2, JSON.stringify(fired));
+    // No wake turn for the sender: its history holds its two cards, no answer.
     const senderLog = await json(`${base}/api/chats/${sender.id}/log`);
     assert.deepEqual(senderLog.filter((z) => z.role === "assistant"), [], "the sender was woken");
+    assert.equal(senderLog.filter((z) => z.role === "message_out").length, 2, "the sender's cards");
   }, { claude: fake }).finally(() => observeHooks(null));
 });

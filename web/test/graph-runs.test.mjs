@@ -388,7 +388,7 @@ test("Wiring (card): cards in the bar (by start time, stop on the start's chat),
   assert.ok(al.includes("&& !bg.unloaded;"), "before the route answers no empty state");
   const card = src("components", "chat", "GraphRunCard.tsx");
   assert.ok(card.includes("const card = cardOf(run);") && card.includes("const childChat = childChatOf(run, chatId);") && card.includes("graphDurationMs(run, now)"), "the card calculates nothing itself");
-  assert.ok(card.includes('window.dispatchEvent(new CustomEvent("cbase-open-chat", { detail: childChat }))'), "opening via the path of the bell and the channel bar, with the CHILD chat");
+  assert.ok(card.includes('window.dispatchEvent(new CustomEvent("cbase-open-chat", { detail: childChat }))'), "opening via the path of the bell, with the CHILD chat");
   assert.ok(card.includes("{childChat && ("), "without a child chat no opening");
   assert.ok(card.includes("data-bg-task={graphKey(run.startId)}"), "the same key as in the sequence");
   assert.ok(card.includes("await onStop(run.startId);"), "stop via the hook (on the start's chat, from “human”)");

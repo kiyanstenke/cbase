@@ -1,7 +1,7 @@
 // The jump "agent in the chat" from outside, as a hook: `useAgentJump(…)` → `{ workflowChoice }`. A view outside the chat
 // calls `openAgent(chatId, agentId)` (lib/agent-jump.ts); the event `cbase-open-agent` lands here.
 //
-// Flow: the hook remembers the wish and opens the chat via `cbase-open-chat`, the SAME path as bell, channel bar and pill
+// Flow: the hook remembers the wish and opens the chat via `cbase-open-chat`, the SAME path as bell, agent message card and pill
 // (ChatPane `onOpenChat` opens via `openTarget`, the page puts the tab on "Chats"). If its chat is already open the
 // receiver opens nothing anew (`alreadyOpen` in lib/archive.ts `openTargetProcedure`); the wish then finds it loaded in the next
 // step. After that it waits until the chat is open and its history loaded, and looks for the agent in the bar's list

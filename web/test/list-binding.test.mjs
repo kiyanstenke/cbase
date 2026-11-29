@@ -8,8 +8,7 @@
 // under a guard.
 //
 // Bound here: the node kinds and turn kinds of the workflow editor, the alias/mode tables of the composer (web <-> iOS <-> server),
-// the default-model fallback, the permission pickers, the language sample, the reserved names of the workflow library and the
-// channel system kinds and wait reasons.
+// the default-model fallback, the permission pickers, the language sample and the reserved names of the workflow library.
 //
 // Read BY PATH — whoever moves one of the files updates the line here.
 //
@@ -299,91 +298,4 @@ test("library: the reserved names of the server are exactly the slash commands o
   assert.deepEqual([...RESERVED_NAMES], [...LOCAL_SLASH_COMMANDS, ...CLI_COMMANDS]);
   assert.ok(CLI_COMMANDS.includes("workflows"), "the same-named CLI command is not reserved");
   console.log(`  [library] ${LOCAL_SLASH_COMMANDS.length} local commands — server == web == iOS, plus ${CLI_COMMANDS.join(", ")}`);
-});
-
-// ── Channel: system kinds and wait reason ──
-// A channel system note carries a kind (`systemKind`) that web (`SYSTEM_MARKERS` in ChannelCard.tsx) and iOS
-// (`ChannelCard.systemMarker` in Chat/ChannelPane.swift) translate into a marker — an unknown kind silently becomes
-// "System message" ("archived" was known to nobody). The server does not keep the kinds as a list but writes them at the call
-// sites; so it is read FROM THE SOURCES (`systemKind: "x"`, `channelSystemNote(…, "x"`). Both markers pass as a VARIABLE through
-// t()/L() — no translation audit sees them; this test checks the English version. COUNTER-TEST (shown red): ChannelCard.tsx or
-// ChannelPane.swift from before the markers were bound.
-function serverSources(dir, out = []) {
-  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (e.name === "node_modules") continue;
-    const p = path.join(dir, e.name);
-    if (e.isDirectory()) serverSources(p, out);
-    else if (e.name.endsWith(".js")) out.push(fs.readFileSync(p, "utf8"));
-  }
-  return out;
-}
-const englishIos = () => fs.readdirSync(path.join(repo, "mobile", "CbaseMobile", "Kit"))
-  .filter((d) => /^LocDE.*\.swift$/.test(d)).map((d) => sourceOf("mobile", "CbaseMobile", "Kit", d)).join("\n");
-
-test("channel system kinds: every kind the server writes has the same marker on web and iOS, and the marker is translated", () => {
-  const server = new Set();
-  for (const text of serverSources(path.join(repo, "server", "backend", "electron", "server"))) {
-    for (const m of text.matchAll(/systemKind:\s*"([a-z_]+)"/g)) server.add(m[1]);
-    for (const m of text.matchAll(/channelSystemNote\([^"\n]*?,\s*"([a-z_]+)"/g)) server.add(m[1]);
-  }
-  // The reader itself: it must find the kinds that certainly exist — otherwise it checks nothing. (`hook_ask`, `hook_end` and
-  // `rejected` are no longer written by the server; web and iOS keep their markers for stored rows.)
-  for (const kind of ["cap", "pause", "resumed", "closed", "archived"]) {
-    assert.ok(server.has(kind), `the system kind "${kind}" was not found in the server sources — does the reader still match?`);
-  }
-  const card = sourceOf("web", "src", "components", "ChannelCard.tsx");
-  const from = card.indexOf("const SYSTEM_MARKERS");
-  const board = card.slice(from, card.indexOf("};", from));
-  const web = Object.fromEntries([...withoutComments(board).matchAll(/^\s*([a-z_]+):\s*"([^"]+)"/gm)].map((m) => [m[1], m[2]]));
-  const pane = sourceOf("mobile", "CbaseMobile", "Chat", "ChannelPane.swift");
-  const ofS = pane.indexOf("static func systemMarker");
-  const swift = pane.slice(ofS, pane.indexOf("default:", ofS));
-  const ios = Object.fromEntries([...swift.matchAll(/case "([a-z_]+)": return "([^"]+)"/g)].map((m) => [m[1], m[2]]));
-  assert.ok(Object.keys(web).length >= 7 && Object.keys(ios).length >= 7, `the tables were read empty (web ${Object.keys(web).length}, iOS ${Object.keys(ios).length})`);
-  for (const kind of server) {
-    assert.ok(web[kind], `web SYSTEM_MARKERS does not know the system kind "${kind}" — it would be "System message"`);
-    assert.ok(ios[kind], `iOS systemMarker does not know the system kind "${kind}" — it would be "System message"`);
-  }
-  assert.deepEqual(ios, web, "web and iOS translate the system kinds differently");
-  const enWeb = sourceOf("web", "src", "lib", "i18n-de.ts");
-  const enIos = englishIos();
-  for (const marker of [...Object.values(web), "System message"]) {
-    assert.ok(enWeb.includes(`"${marker}":`), `i18n-de.ts: "${marker}" missing`);
-    assert.ok(enIos.includes(`"${marker}":`), `LocDE*.swift: "${marker}" missing`);
-  }
-  console.log(`  [channel system kinds] server ${server.size} ⊆ web == iOS (${Object.keys(web).length}), translated`);
-});
-
-// The wait reason at "{n} waiting": web `channelWaitReason` (lib/channel-card.ts, behavior checked in reducer.test.mjs) and iOS
-// `ChannelParticipant.waitReason` name the same reasons in the same order.
-// COUNTER-TEST (shown red): ChannelPane.swift without `waitReason`.
-test("channel wait reason: web and iOS name the same reasons in the same order, translated", () => {
-  const lib = sourceOf("web", "src", "lib", "channel-card.ts");
-  const ofW = lib.indexOf("export function channelWaitReason");
-  assert.ok(ofW >= 0, "channelWaitReason missing in lib/channel-card.ts");
-  const web = [...lib.slice(ofW, lib.indexOf("\n}\n", ofW)).matchAll(/return "([^"]+)"/g)].map((m) => m[1]);
-  const pane = sourceOf("mobile", "CbaseMobile", "Chat", "ChannelPane.swift");
-  const ofI = pane.indexOf("var waitReason: String {");
-  assert.ok(ofI >= 0, "ChannelParticipant.waitReason missing in Chat/ChannelPane.swift");
-  const ios = [...pane.slice(ofI, pane.indexOf("\n    }\n", ofI)).matchAll(/return "([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(web.length, 5, `five reasons expected, read: ${web.length}`);
-  assert.deepEqual(ios, web);
-  const enWeb = sourceOf("web", "src", "lib", "i18n-de.ts");
-  const enIos = englishIos();
-  for (const reason of web) {
-    assert.ok(enWeb.includes(`"${reason}":`), `i18n-de.ts: "${reason}" missing`);
-    assert.ok(enIos.includes(`"${reason}":`), `LocDE*.swift: "${reason}" missing`);
-  }
-});
-
-// The counterpart at the sender ("to {name}") comes ONLY from `recipient.name` of the card — which the server writes for exactly one
-// counterpart. The prop `opposite` of ChannelCard was passed by no caller; it was a second, dead path that never replaced "sent".
-// COUNTER-TEST (shown red): ChannelCard.tsx with the prop `opposite`.
-test("channel card: \"to {name}\" is read by web and iOS from `recipient.name`, there is no prop `opposite`", () => {
-  const card = withoutComments(sourceOf("web", "src", "components", "ChannelCard.tsx"));
-  assert.ok(!/opposite/.test(card), "ChannelCard no longer carries a prop `opposite`");
-  assert.ok(card.includes('card.recipient?.name ? t("to {name}", { name: card.recipient.name }) : t("sent")'), "web: to {name} from recipient.name, otherwise sent");
-  const pane = sourceOf("mobile", "CbaseMobile", "Chat", "ChannelPane.swift");
-  assert.ok(pane.includes('recipientName = json["recipient"]?["name"]?.stringValue ?? ""'), "iOS reads recipient.name");
-  assert.ok(pane.includes('card.recipientName.isEmpty ? L("sent") : L("to {name}", ["name": card.recipientName])'), "iOS: to {name}, otherwise sent");
 });

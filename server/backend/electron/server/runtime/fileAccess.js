@@ -1,7 +1,7 @@
 // File access of a copy. A leaf under `runtime/` (no domain knowledge): imports only `./git-run.js` (commandRun) and node:* —
 // the instance comes as an object from the caller, never from the store.
 //
-// WHY. The loop engine's file tools (providers/tool-runtime.js), the code editor (files.js), the channel files and the project
+// WHY. The loop engine's file tools (providers/tool-runtime.js), the code editor (files.js) and the project
 // memory run in B. B sees the main instance; a copy's overlay view (stacks/: lowerdir main, upperdir copy) is mounted only IN
 // the copy's container. A chat in its copy whose Read/Write/Edit ran in B would read and write the main instance. So every
 // access to a path under a copy's project folder goes through its container.

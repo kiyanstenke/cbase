@@ -312,7 +312,7 @@ test("(3) sets of the real run kinds: only the main run of a coding chat writes,
   const onlySub = (u) => u.filter((e) => e.CBASE_AGENT_DEPTH);
   for (const [scenario, read, write, selection = (u) => u] of [
     ["run", true, true], ["targetGate", true, true], ["workflow", true, true], ["graph-start", true, true], ["curate", true, true],
-    ["channel", true, true, (u) => u.filter((e) => !e.CBASE_TOOLSET)],
+    ["chat-message", true, true],
     ["subagent", true, true, onlyMain], ["subagent", true, false, onlySub], ["subagent-background", true, false, onlySub],
     // "ingest" is an ordinary coding chat (sorting files in, projects/coding-jobs.js) - its main run writes like any other.
     ["ingest", true, true],

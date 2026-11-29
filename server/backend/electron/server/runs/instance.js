@@ -171,8 +171,7 @@ export function turnInstanceDifferent(chatId) {
 export const turnIdentifier = (chatId) => turns.get(String(chatId ?? ""))?.identifier || null;
 
 /** The project the chat's running turn is pinned to — `{ projectId }` (null without a project) or `null` without a
- *  turn. Also without an instance (a turn in the backend's container): channels/messages.js asks for it when
- *  `turnIdentifier` is empty. */
+ *  turn. Also without an instance (a turn in the backend's container). */
 export const turnProject = (chatId) => {
   const t = turns.get(String(chatId ?? ""));
   return t ? { projectId: t.projectId } : null;

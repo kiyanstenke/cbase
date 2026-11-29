@@ -45,15 +45,11 @@ export function AskCard({
   answers,
   answerable,
   onSubmit,
-  answeredVia,
 }: {
   questions: AskQuestion[];
   answers?: AskAnswer[] | null;
   answerable: boolean;
   onSubmit: (answers: AskAnswer[]) => void;
-  // Who answered the card, if not the user — "via channel ‹name› from ‹sender›". Without the mark another agent's answer
-  // would read like the user's own.
-  answeredVia?: string | null;
 }) {
   const t = useT();
   const [picked, setPicked] = useState<string[][]>(() => questions.map(() => []));
@@ -207,7 +203,6 @@ export function AskCard({
             {t("answered")}
           </span>
         )}
-        {done && answeredVia && <span>{answeredVia}</span>}
         {!done && !answerable && <span>{t("skipped")}</span>}
         {pager && (
           <span className="ml-auto shrink-0" data-ask-page={page + 1}>

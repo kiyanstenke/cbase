@@ -409,7 +409,7 @@ test("main run and subagent pass the RESOLVED level — each clamped to its own 
 // An empty level field means "default": the provider's chosen default level, otherwise — if the default model is the
 // fallback model, stored or not — the fallback level (Claude only: high), otherwise the catalog level of the default
 // model, otherwise medium — resolved in ONE place, in the run (`effortRunning`), not at the creators. Whichever creation
-// path (composer, channel, workflow, app agent) writes a chat, every run goes through doRun and asks the same resolution.
+// path (composer, agent message, workflow, app agent) writes a chat, every run goes through doRun and asks the same resolution.
 
 test("default level: the preset is the fallback level resp. the catalog level of the default model, otherwise medium", () => {
   // The catalog levels (the CLI's account catalog resp. OpenAI's model list).

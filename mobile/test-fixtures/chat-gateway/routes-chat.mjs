@@ -1,6 +1,6 @@
-// Fixture routes: usage, providers, chat folders, artifacts, /api/chats, /api/events, main chat (GET/PATCH/DELETE, log, stream, message, queue, control, stop, compact), channels, and the two /api/chats/<id> catch-alls (they stay LAST).
+// Fixture routes: usage, providers, chat folders, artifacts, /api/chats, /api/events, main chat (GET/PATCH/DELETE, log, stream, message, queue, control, stop, compact), and the two /api/chats/<id> catch-alls (they stay LAST).
 import { randomUUID } from "node:crypto";
-import { S, json, framePng, defaultLevelOf, OPENROUTER_MODELS, creditSeed, CREDIT_GATE_THRESHOLD, body, extraChats, workspaceId, artifactMeta, artifactSha, chatId, globalStreams, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, publicQueue, chatStreams, limitWaitFor, chatEvent, clearRun, globalEvent, channelView, channelSystem, archivePage, matchesArchive, withArchive, archiveOpen, finalSet, NEXT } from "./state.mjs";
+import { S, json, framePng, defaultLevelOf, OPENROUTER_MODELS, creditSeed, CREDIT_GATE_THRESHOLD, body, extraChats, workspaceId, artifactMeta, artifactSha, chatId, globalStreams, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, publicQueue, chatStreams, limitWaitFor, chatEvent, clearRun, globalEvent, archivePage, matchesArchive, withArchive, archiveOpen, finalSet, NEXT } from "./state.mjs";
 import { scheduledChats, withJob } from "./routes-scheduled.mjs";
 import { startFixtureRun, mainHistory, historyStatus } from "./seeds.mjs";
 
@@ -707,57 +707,6 @@ export async function routesChat(ctx) {
 
     // The two extra chats (search/sort/filter) are deliberately empty: if a test opens them anyway,
     // the app should see an empty history instead of a 404 error band.
-    // ── Channels: lists, single view, control actions ──
-    if (path === `/api/workspaces/${workspaceId}/channels` && method === "GET") {
-      return json(res, 200, { items: S.channel ? [channelView(S.channel)] : [] });
-    }
-    const channelChatMatch = path.match(/^\/api\/chats\/([0-9a-f-]+)\/channels$/);
-    if (channelChatMatch && method === "GET") {
-      const ownOnes = S.channel && S.channel.participants.some((t) => t.chatId === channelChatMatch[1]) ? [S.channel] : [];
-      return json(res, 200, { channels: ownOnes.map((k) => ({ ...channelView(k), unread: 0 })) });
-    }
-    const channelMatch = path.match(/^\/api\/channels\/([0-9a-f-]+)(\/messages|\/pause|\/resume|\/close|\/read)?$/);
-    if (channelMatch) {
-      if (!S.channel || S.channel.id !== channelMatch[1]) return json(res, 404, { error: "kanal not found" });
-      const sub = channelMatch[2] || "";
-      if (!sub && method === "GET") return json(res, 200, channelView(S.channel, { messages: true }));
-      if (!sub && method === "PATCH") {
-        const request = await body(req);
-        if (typeof request.cap === "number") S.channel.cap = Math.max(0, Math.min(1000, Math.floor(request.cap)));
-        if (typeof request.name === "string" && request.name.trim()) S.channel.name = request.name.trim();
-        return json(res, 200, channelView(S.channel));
-      }
-      if (method !== "POST") return json(res, 405, { error: "method not allowed" });
-      const request = await body(req);
-      if (sub === "/read") {
-        S.channel.readSeq = Math.max(S.channel.readSeq, Math.min(Number(request.seq) || 0, S.channel.lastSeq));
-        return json(res, 200, channelView(S.channel));
-      }
-      if (sub === "/pause") {
-        if (S.channel.status === "open") { S.channel.status = "paused"; channelSystem(S.channel, "pause", "Der Nutzer hat den Kanal pausiert."); }
-        return json(res, 200, channelView(S.channel));
-      }
-      if (sub === "/resume") {
-        if (S.channel.status === "paused") {
-          S.channel.status = "open";
-          if (Number(request.rounds) > 0) S.channel.cap = Number(request.rounds);
-          S.channel.agentsSinceHuman = 0;
-          channelSystem(S.channel, "resumed", "Der Nutzer hat den Kanal fortgesetzt.");
-        }
-        return json(res, 200, channelView(S.channel));
-      }
-      if (sub === "/close") {
-        if (S.channel.status !== "closed") { S.channel.status = "closed"; channelSystem(S.channel, "closed", "Der Nutzer hat den Kanal geschlossen."); }
-        return json(res, 200, channelView(S.channel));
-      }
-      if (sub === "/messages") {
-        S.channel.lastSeq += 1;
-        const m = { messageId: S.channel.lastSeq, seq: S.channel.lastSeq, sender: { kind: "chat", chatId, name: "Queue-Test" }, systemKind: "", text: String(request.text || ""), files: [], at: Date.now() };
-        S.channel.messages.push(m);
-        return json(res, 201, { seq: m.seq });
-      }
-    }
-
     // ── Archive of a chat ──
     // Pre-check and toggle like `archiveChatRoutes` on the server: 409 with the reasons, the question as the ONLY reason
     // may be dismissed with `dismissQuestion`, a chat from an archived folder brings the folder back with it (the other

@@ -12,7 +12,7 @@ import * as store from "../store.js";
 export const ROLES = Object.freeze(["coding", "outer_loop", "subagent", "workflow", "special"]);
 export const WRITE_PERMISSIONS = Object.freeze(["free", "no"]);
 
-// The coding main agent writes to other chats FREELY: without approval, through a silent channel (target-chat.js).
+// The coding main agent writes to other chats FREELY: without approval, delivered straight into the target (target-chat.js).
 export const WRITE_PERMISSION_CODING = "free";
 
 /**
@@ -33,14 +33,13 @@ export function senderOf(chat, { ofProfile = "", workflowAgent = "", outerLoop =
   return "special";
 }
 
-// Who writes into a channel (`channel:<id>`) and reaches agents of a workflow (`wf:`): the main agent of a coding chat (an
-// outer-loop run never: it writes only to chats). Subagents and workflow agents lead only their own children; app-agent
-// chats and manager chats ("special") reach only their own subagents — also as participants of a channel that someone
-// created through the workspace route. The same set cuts the description of cbase_agent_send: for "special",
+// Who reaches agents of a workflow (`wf:`) and graph runs (`graph:`): the main agent of a coding chat (an outer-loop run
+// never: it writes only to chats). Subagents and workflow agents lead only their own children; app-agent chats and manager
+// chats ("special") reach only their own subagents. The same set cuts the description of cbase_agent_send: for "special",
 // toolchain/mcp-config.js sets CBASE_ONLY_SUBAGENTS.
-export const WRITES_CHANNEL = Object.freeze(new Set(["coding"]));
+export const WRITES_AGENTS = Object.freeze(new Set(["coding"]));
 
-/** Write permission on OTHER chats (`chat:<id>`): free | no. `channel:<id>` checks participation. */
+/** Write permission on OTHER chats (`chat:<id>`): free | no. */
 export function writePermissionToChats(role) {
   if (role === "coding") return WRITE_PERMISSION_CODING;
   return "no";

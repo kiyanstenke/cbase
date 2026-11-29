@@ -12,7 +12,7 @@ import UIKit
 //  – symbols NEUTRAL in the language of the TopBar (weight medium like its symbols, 13 pt like the
 //    provider mark on its rings): on the left the way back in primary text like the workspace name above, on the right the
 //    handles muted like the status symbols above (`HeaderTone`). Color is carried only by a STATE —
-//    the notifier dot, the count on git/channels, an active goal;
+//    the notifier dot, the count on git, an active goal;
 //  – the title calm: primary text, medium weight, one line, truncated at the end.
 //
 // With glass (iOS 26, Kit/CbGlass.swift): the buttons stand per side in ONE glass capsule (left the way,
@@ -141,8 +141,8 @@ struct HeaderSymbol: View {
     }
 }
 
-/// The count at the top right of a header symbol (open changes on git, unread
-/// channel messages) — a state, hence in the accent; ONE form for both buttons. `foreign`: the count does NOT belong to the
+/// The count at the top right of a header symbol (open changes on git) — a state, hence in the accent; ONE form for
+/// every button. `foreign`: the count does NOT belong to the
 /// instance of this chat (git sheet with a chosen foreign instance, Chat/ChatGitBar.swift) — then in the warning color of the choice.
 struct HeaderCount: View {
     let n: Int

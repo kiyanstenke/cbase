@@ -7,8 +7,13 @@
 //   otherwise (gate waits, between two nodes, idle)  in the run's earmark store (store/graph-starts.js, survives the restart),
 //                              attached to the job of the NEXT node turn                            => "earmarked"
 // A message NEVER answers a gate and NEVER starts a turn outside the driver - not even when it comes through the queue (switch
-// "follow-up run"). Channel messages to a child chat take the same node route. The child chat is never a target of `chat:<id>` and
-// never of a channel creation; subagent and workflow agent 403, the human 400.
+// "follow-up run"). A reply to the child chat (`chat:<childChatId>`, communication/target-chat.js) takes the same node route while
+// the run is open; a manager chat is locked (409); subagent and workflow agent 403, the human 400.
+//
+// Counter-tests (which sabotage turns which test red):
+//   target-chat.js: without the child-chat branch                => "Claude node runs" and "review gate" red (403, not the node path)
+//   target-chat.js: `prompt` without messageFrame()              => "Claude node runs" red (the reply arrives unframed)
+//   graph-background.js: no hint per sending chat on expiry      => "run end" red (the replying chat gets no note)
 //
 // Main seam over `withAgentsServer` (real server, real cbase MCP server, fake CLIs). The fake main agent calls
 // cbase_workflow_start on "GS[<tag>]:{json}§", stops in a step's text at "HALT:<x>" and then stores what arrived on stdin up to
@@ -35,6 +40,14 @@ import { runOverruled } from "../electron/server/runs/limit-gate.js";
 import { openAskOf } from "../electron/server/runs/ask.js";
 import { buildSystemPrompt } from "../electron/server/runs/system-prompt.js";
 import { graphChildRun, withEarmarked, messageFrame } from "../electron/server/workflows/graph-message.js";
+import { MESSAGE_OUT, buildSentCard } from "../electron/server/communication/sent-card.js";
+
+// A reply to chat:<child> is allowed to the run's starting chat or to a chat the node agent wrote to
+// (communication/target-chat.js): the node agent's sent card in the child chat stands for that first message.
+const nodeWroteTo = (childId, chatId) => {
+  const card = buildSentCard(store.getChat(chatId), "first message of the node agent");
+  store.addMessage(childId, MESSAGE_OUT, JSON.stringify(card), card.at);
+};
 
 const MAIN = `
   fs.appendFileSync(path.join(LOCATION, "prompts.jsonl"), JSON.stringify({ text }) + "\\n");
@@ -201,15 +214,13 @@ test("Claude node runs: delivered in the SAME turn at the tool boundary; overvie
     assert.equal((await sendValue(base, other.id, `graph:${startId}`, "x")).status, 404, "a foreign chat does not resolve the run");
     const empty = await sendValue(base, chat.id, `graph:${startId}`, "  ");
     assert.equal(empty.status, 400);
-    // chat:<childChatId> - never a target: the coding main agent (chat: is open, the predicate stays) and the manager.
-    const asChat = await sendValue(base, chat.id, `chat:${childId}`, "x");
-    assert.equal(asChat.body.ok, false, JSON.stringify(asChat.body));
+    // chat:<childChatId> from a manager chat: read-only (runs/manager-lock.js) - the lock answers before anything else.
     const t0 = Date.now();
     const mgr = store.createChat({ id: crypto.randomUUID(), workspaceId: ws.id, kind: "manager", agentId: "ag-1", createdAt: t0, updatedAt: t0 });
     const ofMgr = await sendValue(base, mgr.id, `chat:${childId}`, "x");
-    // A manager chat is read-only (runs/manager-lock.js) - the lock answers before the predicate.
     assert.equal(ofMgr.status, 409, JSON.stringify(ofMgr.body));
     assert.equal(ofMgr.body.managerLocked, true);
+    assert.equal(messagesIn(childId).length, 0, "no refusal left a message in the child chat");
 
     // The delivery: into the running turn.
     const message = "Please also check <X> & \"Y\"";
@@ -219,6 +230,13 @@ test("Claude node runs: delivered in the SAME turn at the tool boundary; overvie
     assert.equal(r.body.address, `graph:${startId}`);
     const [n] = messagesIn(childId);
     assert.deepEqual(n, { from: "Agent-E2E", kind: "agent", address: `chat:${chat.id}`, text: message });
+    // A reply of another chat to chat:<childChatId> takes the same node path: into the running node turn, never a turn of its own.
+    const replier = store.getChat(other.id);
+    nodeWroteTo(childId, other.id);
+    const viaChat = await sendValue(base, other.id, `chat:${childId}`, "VIA-CHAT");
+    assert.equal(viaChat.status, 200, JSON.stringify(viaChat.body));
+    assert.equal(viaChat.body.state, "delivered", JSON.stringify(viaChat.body));
+    assert.deepEqual(messagesIn(childId)[1], { from: (replier.title || "Chat").trim(), kind: "agent", address: `chat:${other.id}`, text: "VIA-CHAT" });
 
     gate.open("k");
     await runFinished(runId);
@@ -227,6 +245,8 @@ test("Claude node runs: delivered in the SAME turn at the tool boundary; overvie
     const arrived = limit[0].texts.find((t) => blockIn(t)?.text === message);
     assert.ok(arrived, JSON.stringify(limit));
     assert.ok(framed(arrived), `framed in the middle of the turn too: ${arrived}`);
+    const arrivedViaChat = limit[0].texts.find((t) => blockIn(t)?.text === "VIA-CHAT");
+    assert.ok(arrivedViaChat && framed(arrivedViaChat), `the reply in the same turn, framed: ${JSON.stringify(limit)}`);
     assert.ok(!prompts(root).some((t) => t.startsWith(MESSAGE_MARKER)), "no turn of its own for the message");
     assert.equal(store.listRunSteps(runId).filter((s) => s.kind === "step").length, 1);
     // After the end: the run is no longer addressable.
@@ -235,9 +255,9 @@ test("Claude node runs: delivered in the SAME turn at the tool boundary; overvie
   }, { claude });
 });
 
-// ── Review gate, channel, queue, restart ──────────────────────────────────────────────────────────────────────────────
+// ── Review gate, reply, queue, restart ──────────────────────────────────────────────────────────────────────────────
 
-test("child chat at the review gate: earmarked, gate stays open, no turn - channel and queue take the same route; after the restart in the job of the NEXT node", async () => {
+test("child chat at the review gate: earmarked, gate stays open, no turn - a reply to chat:<child> and the queue take the same route; after the restart in the job of the NEXT node", async () => {
   await withAgentsServer(async ({ base, ws, chat, root, restart }) => {
     const w = newWorkflow(ws, "Check Run", [START, { id: "r", type: "review", title: "Check", text: "CHECK" }, { id: "n2", type: "instruction", title: "Continue", text: "FURTHER" }, END]);
     const { startId, childId, runId } = await inBackgroundStart({ chat, root }, w, "b");
@@ -253,16 +273,15 @@ test("child chat at the review gate: earmarked, gate stays open, no turn - chann
     assert.equal(running.has(childId), false, "no turn for the message");
     assert.equal(store.graphMessages(childId).length, 1);
 
-    // Channel: the child chat is creator and participant; a channel message to it takes the node route.
+    // A reply of another chat to chat:<childChatId>: the node route - earmarked, no turn, the gate stays open.
     const partner = await json(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, provider: "claude", model: "claude-haiku-4-5-20251001" }) });
-    const neverTarget = await raw(`${base}/api/workspaces/${ws.id}/channels`, "POST", { name: "N", participants: [partner.id, childId], creatorChatId: partner.id, cap: 0 });
-    assert.equal(neverTarget.status, 400, `a child chat is never the target of a channel creation: ${JSON.stringify(neverTarget.body)}`);
-    const k = await raw(`${base}/api/workspaces/${ws.id}/channels`, "POST", { name: "K", participants: [childId, partner.id], creatorChatId: childId, cap: 0 });
-    assert.ok(k.status < 300, JSON.stringify(k.body));
-    const channelId = k.body.id || k.body.channel?.id;
-    const kr = await sendValue(base, partner.id, `channel:${channelId}`, "CHANNEL_TEXT");
+    nodeWroteTo(childId, partner.id);
+    const kr = await sendValue(base, partner.id, `chat:${childId}`, "REPLY_TEXT");
     assert.equal(kr.status, 200, JSON.stringify(kr.body));
-    assert.ok(store.listMessages(childId).some((m) => m.role === "channel" && m.text.includes("CHANNEL_TEXT")), "the channel card is in the child chat");
+    assert.equal(kr.body.state, "earmarked", JSON.stringify(kr.body));
+    assert.equal(messagesIn(childId).length, 2, "the reply is in the history of the child chat");
+    assert.equal(running.has(childId), false, "no turn for the reply");
+    assert.ok(store.listMessages(partner.id).some((m) => m.role === "message_out" && m.text.includes("REPLY_TEXT")), "the sender's card");
 
     // The queue (a race at turn end): the follow-up-run switch passes the cause over - no turn, no gate answer.
     const queue = buildMessage({ from: "Agent-E2E", address: `chat:${chat.id}`, text: "QUEUE" });
@@ -285,11 +304,11 @@ test("child chat at the review gate: earmarked, gate stays open, no turn - chann
     // Only the step jobs - the run-end <task-notification> to the parent chat quotes the result of the last step.
     const further = prompts(root).filter((t) => t.includes("FURTHER") && !t.includes("<task-notification>"));
     assert.equal(further.length, 1, JSON.stringify(prompts(root)));
-    for (const s of ["MESSAGE-ONE", "CHANNEL_TEXT", "QUEUE"]) assert.ok(further[0].includes(s), `${s} in the job of the next node`);
+    for (const s of ["MESSAGE-ONE", "REPLY_TEXT", "QUEUE"]) assert.ok(further[0].includes(s), `${s} in the job of the next node`);
     assert.ok(framed(further[0]), "earmarked with the same frame as the other routes");
-    // The sender is on every row - graph: the parent chat, channel the channel id, queue read from the form.
-    const sender = store.graphMessages(childId).map((x) => [x.source, x.ofChatId, x.channelId]);
-    assert.deepEqual(sender, [["agent", chat.id, ""], ["channel", "", channelId], ["queue", chat.id, ""]], JSON.stringify(sender));
+    // The sender is on every row - graph: the parent chat, the reply: the replying chat, queue read from the form.
+    const sender = store.graphMessages(childId).map((x) => [x.source, x.ofChatId]);
+    assert.deepEqual(sender, [["agent", chat.id], ["agent", partner.id], ["queue", chat.id]], JSON.stringify(sender));
     assert.ok(store.graphMessages(childId).every((x) => x.status === "delivered"));
   }, { claude });
 });
@@ -333,9 +352,8 @@ test("run end: what was earmarked lapses, exactly one note per sender; afterward
     assert.equal(r.body.state, "earmarked", JSON.stringify(r.body));
     assert.match(r.body.text, /falls einer folgt/, "honest answer: a next node does not always come");
     const partner = await json(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, provider: "claude", model: "claude-haiku-4-5-20251001" }) });
-    const k = await raw(`${base}/api/workspaces/${ws.id}/channels`, "POST", { name: "V", participants: [childId, partner.id], creatorChatId: childId, cap: 0 });
-    const channelId = k.body.id || k.body.channel?.id;
-    assert.equal((await sendValue(base, partner.id, `channel:${channelId}`, "EXPIRY-CHANNEL")).status, 200);
+    nodeWroteTo(childId, partner.id);
+    assert.equal((await sendValue(base, partner.id, `chat:${childId}`, "EXPIRY-REPLY")).body.state, "earmarked");
     assert.deepEqual(store.graphMessages(childId).map((x) => x.status), ["earmarked", "earmarked"]);
 
     // The review is the last node: "approved" ends the run without another node turn.
@@ -348,9 +366,10 @@ test("run end: what was earmarked lapses, exactly one note per sender; afterward
     assert.match(reportTurn, /Eine Nachricht an den Graph-Workflow „End Run“ ist nicht zugestellt worden/);
     assert.equal(graphChildRun(childId), null, "after the end the child chat is no child run any more");
     assert.equal(withEarmarked(store.getChat(childId), "JOB"), "JOB", "nothing from an ended run is attached to a job");
-    // The channel: exactly ONE system note "expired"; in the child chat a divider.
-    const notes = () => store.listChannelMessages(channelId).filter((n) => n.systemKind === "expired");
-    assert.equal(notes().length, 1, JSON.stringify(store.listChannelMessages(channelId)));
+    // The replying chat: exactly ONE silent note (a hint, no turn); in the child chat a divider.
+    const notes = () => store.openHints(partner.id).filter((h) => /nicht zugestellt/.test(h.text));
+    assert.equal(notes().length, 1, JSON.stringify(store.openHints(partner.id)));
+    assert.equal(running.has(partner.id), false, "the note wakes nobody");
     assert.equal(store.listMessages(childId).filter((m) => m.role === "hint" && /nicht zugestellt/.test(m.text)).length, 1);
     assert.ok(!prompts(root).some((t) => t.includes("EXPIRY-ONE")), "the message went to no node");
 
@@ -360,7 +379,7 @@ test("run end: what was earmarked lapses, exactly one note per sender; afterward
     await new Promise((r) => setImmediate(r));
     assert.equal(running.has(childId), false, "no turn of its own in the former child chat");
     assert.deepEqual(store.graphMessages(childId).map((x) => x.status), ["expired", "expired", "expired"]);
-    assert.equal(notes().length, 1, "the channel note did not come once more");
+    assert.equal(notes().length, 1, "the replying chat's note did not come once more");
     assert.equal(prompts(root).filter((t) => t.includes("LATE")).length, 0);
   }, { claude });
 });

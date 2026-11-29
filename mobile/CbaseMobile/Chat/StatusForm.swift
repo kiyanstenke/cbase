@@ -9,7 +9,7 @@ import SwiftUI
 //   • `SeparatorRow`: boundaries in the history (compaction, clearing, hint): the same type, left-aligned, followed by a
 //     hairline to the edge.
 //   • the card (`.cbCard()`, `CardsHeader`, `CardsButtonStyle`): everything the human answers or reads: question,
-//     approval (history and `PermissionCard`), workflow approval, channel, agent message, upload. Surface `elevated`
+//     approval (history and `PermissionCard`), workflow approval, agent message, upload. Surface `elevated`
 //     without border and without tint, muted symbol, the main button `primaryButton` instead of accent.
 //
 // A new status message takes one of these blocks, not a color of its own.

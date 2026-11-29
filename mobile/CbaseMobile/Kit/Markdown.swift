@@ -539,7 +539,7 @@ private struct MarkdownBullet: View {
         } else if ordered {
             // The number keeps its OWN font (`.system(.body, design: .default).monospacedDigit()`) and does not inherit the container's.
             //
-            // That the number in the cards (info row, channel) stands 2 pt larger than its own paragraph is a cosmetic flaw LEFT ON PURPOSE
+            // That the number in the cards (info row, agent message) stands 2 pt larger than its own paragraph is a cosmetic flaw LEFT ON PURPOSE
             // here. To fix it, swap `.body` for the environment's base size (`chatMarkdownBaseSize`) — at 17 that is the same font as
             // today, in the cards the paragraph's. That is a change to the look, not to the scaling, and belongs in a step of its own.
             Text(verbatim: "\(number).")

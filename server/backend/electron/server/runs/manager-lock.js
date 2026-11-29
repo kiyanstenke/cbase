@@ -15,7 +15,6 @@
 //     no hint).
 //   · Archive and auto-archive (`store/chats.js` takes only `kind = 'normal'`), the start migrations that write chats
 //     (`account/model-migration.js`, `chats/auto-gone.js`), the kind's folders (`chats/routes.js chatFolderRoutes`).
-//   · The frozen channels: `channels/freeze.js` and its readers.
 //   · The managing skills (`toolchain/routes.js`, `toolchain/skill-routes.js`).
 
 import { T } from "../i18n.js";

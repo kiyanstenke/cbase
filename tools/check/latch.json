@@ -192,8 +192,6 @@
     "instance-resolution.test.js",
     "instance-stop.test.js",
     "instances-tree.test.js",
-    "channel-copy.test.js",
-    "channel.test.js",
     "clone-check.test.js",
     "communication-teardown.test.js",
     "communication-address.test.js",

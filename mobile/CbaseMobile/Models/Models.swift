@@ -917,7 +917,7 @@ enum EffortLevels {
 struct QueuedMessage: Codable, Identifiable, Hashable, Sendable {
     let id: String
     let text: String
-    /// Only user messages can be controlled; event and channel entries stay put. Optional, so an older server without the
+    /// Only user messages can be controlled; event and card entries stay put. Optional, so an older server without the
     /// field does not make the whole queue unreadable (a synthesized `Decodable` requires every NON-optional key).
     let controllable: Bool?
     /// The queued completion notice of a subagent: the strip shows name and state and no trash can
@@ -948,8 +948,9 @@ struct RunSummary: Codable, Hashable, Sendable {
 
 enum TimelineRole: String, Hashable, Sendable {
     case user, assistant, divider, clear, info, goal, monitor, workflow, limit, ask, capture
-    /// Channel message: a card from the conversation of two chats, role "channel".
-    case channel
+    /// The sender's card: this chat's agent wrote to another chat, role "message_out" (Chat/InboundAgentMessage.swift
+    /// `OutgoingAgentMessage`). A card, never a user bubble.
+    case messageOut
     /// Message from an agent (agent communication): the third kind under the role "user", a "Message from …" card instead of a
     /// user bubble (Chat/InboundAgentMessage.swift).
     case message
@@ -1303,7 +1304,7 @@ struct TimelineItem: Identifiable, Hashable, Sendable {
     var limit: LimitLine?
     var ask: AskCardState?
     var capture: CaptureState?
-    var channel: ChannelCard?
+    var outgoing: OutgoingAgentMessage? // only role .messageOut (Chat/InboundAgentMessage.swift)
     var message: InboundAgentMessage? // only role .message (Chat/InboundAgentMessage.swift)
     var approval: ApprovalCardState?
     var marker: WorkflowMarker? // only role .divider: start/end marker of a dynamic workflow (Chat/WorkflowMarker.swift)
@@ -1333,7 +1334,7 @@ struct TimelineItem: Identifiable, Hashable, Sendable {
         limit: LimitLine? = nil,
         ask: AskCardState? = nil,
         capture: CaptureState? = nil,
-        channel: ChannelCard? = nil,
+        outgoing: OutgoingAgentMessage? = nil,
         message: InboundAgentMessage? = nil,
         approval: ApprovalCardState? = nil,
         marker: WorkflowMarker? = nil,
@@ -1358,7 +1359,7 @@ struct TimelineItem: Identifiable, Hashable, Sendable {
         self.limit = limit
         self.ask = ask
         self.capture = capture
-        self.channel = channel
+        self.outgoing = outgoing
         self.message = message
         self.approval = approval
         self.marker = marker

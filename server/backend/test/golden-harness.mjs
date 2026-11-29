@@ -19,12 +19,12 @@
 //
 // Usage (by hand):
 //   node server/backend/test/golden-harness.mjs                        all scenarios -> fixtures/golden/
-//   node server/backend/test/golden-harness.mjs --only channel,schedule   a selection
+//   node server/backend/test/golden-harness.mjs --only chat-message,schedule   a selection
 //   node server/backend/test/golden-harness.mjs --target /tmp/x          elsewhere (flutter probe: three times, then diff -r)
 //   node server/backend/test/golden-harness.mjs --target /tmp/roh --raw  UNnormalized - shows what the normalization absorbs
 //
 // Every scenario runs in its OWN child process (this file with --single): the server keeps state at module level
-// (running chats, queues, limit timers, channel delivery marks, bell numbers), so in one process a scenario would
+// (running chats, queues, limit timers, bell numbers), so in one process a scenario would
 // depend on the previous one. The child gets the gate deadlines CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000
 // (as tools/check/targets/check.mjs does).
 //
@@ -41,10 +41,10 @@
 //                  ask_resolved, second run with resume; two processes, the second with --resume.
 //   limit          the CLI dies on the limit wording (auto-continue): limit_line/limit_wait, after the booked reset
 //                  (2 s gate deadline) run_started WITHOUT session, answer; two bells globally; two processes.
-//   channel        two coding chats in a channel, message #2 DURING turn #1 (channel.test.js): two chat streams
-//                  (<chat-1> coding, <chat-2> counterpart): channel_message, run_started, run_done, (hook "ende" ->
-//                  "channel-delivery"), second turn, cbase_agent_send through the real MCP server, run of the
-//                  counterpart (occasion channel); three coding processes.
+//   chat-message   two coding chats, a message between them (communication-chat): two chat streams (<chat-1> first,
+//                  <chat-2> second): the first chat's turn calls cbase_agent_send to chat:<chat-2> through the real MCP
+//                  server (message_out card in the first chat), the idle second chat runs a turn with it (cause
+//                  "message") and replies to chat:<chat-1>, which starts turn 2 of the first chat; three coding processes.
 //   workflow       graph Start -> Work (completion gate) -> After -> End (workflow-engine-e2e): workflow_step/workflow_run
 //                  around every turn, three turns; workflow_run_steps 6 (verdict "the report is missing", then "done");
 //                  five spawns - chat, gate oneshot (short argv, prompt on stdin), chat, oneshot, chat.
@@ -98,7 +98,7 @@
 // audit) - the registration order of that pair has no evidence carrier (hook trace, see hooks.js).
 //
 // -- Normalization: the golden rules (RULES below) on top of the web rules ------------------------------
-//   ids        known ones by role (<chat-N>, <ws-1>, <channel-1>, <workflow-1>, <workflow-run-1>, <job-1>, <project-N>,
+//   ids        known ones by role (<chat-N>, <ws-1>, <workflow-1>, <workflow-run-1>, <job-1>, <project-N>,
 //              <service-N>), all others <id-N>; the subagent id `a<8 hex>-<seq>` -> <agentrun-seq>.
 //   times      epoch numbers also INSIDE strings (prompt bytes, JSON columns) -> <t>; the snake_case time columns of the
 //              DB -> "<t>"; the situation block "YYYY-MM-DD HH:MM UTC" -> <situation>; wall-time texts of the schedule or
@@ -118,9 +118,10 @@
 // ... setting the promise "this is how the server behaves" to a new state. The way: READ the `git diff` of the fixtures
 // (every line is a behavior difference or a gap of the normalization), then
 // `CBASE_GOLDEN_RECORD=1 ... node --test server/backend/test/golden-runs.test.js` (or this script without --target).
-// Never to turn a red test green (snapshots are an alarm). Sabotage probes: `chatEvent("end", ...)` commented out in
-// runs/do-run.js => exactly `channel` red ("event did not come ...: run_started (2) in the coding chat - the delivery after
-// the run end"); `curateAfterRun` off => exactly `curate` red ("curator_suggestions (the curator suggested)").
+// Never to turn a red test green (snapshots are an alarm). Sabotage probes: the
+// `deliverUserPrompt` call in communication/target-chat.js answering `{ ok: true, queued: true }` without delivering =>
+// `chat-message` red (the second chat never starts its turn, the recorder's deadline expires); `curateAfterRun` off => exactly
+// `curate` red ("curator_suggestions (the curator suggested)").
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";

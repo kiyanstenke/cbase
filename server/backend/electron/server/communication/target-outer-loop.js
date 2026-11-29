@@ -1,5 +1,5 @@
 // Sending from an outer-loop run (outer-loop messages are one-way). An outer-loop agent writes freely — as ITSELF, never
-// under the name of the observed chat —, only to chats, without a channel and without a reply path: it has no turn a reply
+// under the name of the observed chat —, only to chats, without a reply path: it has no turn a reply
 // could wake.
 //
 // Called by send.js as soon as the sender's role is "outer_loop" (the marker `<agentId>:<runId>` is set by the run's MCP
@@ -11,10 +11,10 @@
 //             otherwise 403. A boundary against misconfiguration, none against an agent with Bash.
 //   Target    every chat the observed chat may read (visibility.js readableReason), plus the observed one itself; otherwise
 //             403 (404 without a chat); archived ⇒ 409; an open question card in the target ⇒ 409 (a held card would have
-//             no channel to carry it — one-way without a buffer). No `files` (400).
+//             nothing to carry it — one-way without a buffer). No `files` (400).
 //   Delivery  buildMessage({ from: <agent's name>, kind: "outer_loop", address: "outerloop:<agentId>" }) through
 //             deliverUserPrompt with cause "message" and WITHOUT `toolLimit` — after the target's running turn; the UIs put
-//             "Outer Loop" before the name (web/src/lib/agents-message.ts). No channel, no item. Response `{ ok, state, text }`.
+//             "Outer Loop" before the name (web/src/lib/agents-message.ts). No item. Response `{ ok, state, text }`.
 // The self-wake lock lies with the trigger "after every run end" (outerloop/trigger.js): the turn this card triggers in the
 // observed chat wakes no outer loop.
 
