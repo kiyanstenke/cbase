@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-29
+
 ### Changed
 
 - A marked text in the iOS chat now has a handle at each end. Dragging a handle moves that end word by word, also across
@@ -148,7 +150,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/kiyanstenke/cbase/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kiyanstenke/cbase/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/kiyanstenke/cbase/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/kiyanstenke/cbase/compare/v0.2.0...v0.3.0
