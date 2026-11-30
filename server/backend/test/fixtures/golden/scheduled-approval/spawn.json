@@ -56,7 +56,7 @@
           "command": "<path>/shim/npx",
           "args": [
             "-y",
-            "@playwright/mcp@0.0.84",
+            "@playwright/mcp@0.0.86",
             "--config",
             "<path>/data-root/data/playwright-configs/chat-<chat-1>-h.json"
           ]

@@ -1,5 +1,5 @@
 // The main agent works in the browser of its chat — against the real server (in this process), real Chromium and the real
-// @playwright/mcp@0.0.84 (the same version as toolchain/playwright.js). The main agent ALWAYS works in the browser of its chat —
+// @playwright/mcp@0.0.86 (the same version as toolchain/playwright.js). The main agent ALWAYS works in the browser of its chat —
 // the same one the human sees in the right bar. No switch, no second server.
 //
 // What holds here, each promise with the way that breaks it:
@@ -16,7 +16,7 @@
 //       is marked as the agent's; browser and tabs survive the end of the MCP.
 //                                                                             Counter-proof: `s.activeTargetId = targetId` at a chat's browser => red.
 //   (6) Measurement as a guard: the viewport emulation of the bar (act resize) tolerates the agent's clicks — browser_click hits
-//       a button in the corner of the emulated viewport; `browser_close` closes no tab on the connected browser (0.0.84).
+//       a button in the corner of the emulated viewport; `browser_close` closes no tab on the connected browser (0.0.84, again 0.0.86).
 //   (7) If the chat's browser does not start, the turn runs in the Playwright profile, the model gets the reason as a notice and
 //       the bell a message.                                                    Counter-proof: notice removed in the catch => red.
 //
@@ -41,7 +41,7 @@ const CHROMIUM = resolveChromium();
 process.env.CBASE_CHAT_BROWSER_OFF = "0";
 // What a red test left open would otherwise keep the test process alive — red would turn into a hang.
 test.after(() => { for (const b of listBrowsers()) if (b.kind === "user") closeBrowser(b.id); });
-const PW_MCP = "@playwright/mcp@0.0.84";
+const PW_MCP = "@playwright/mcp@0.0.86";
 
 const argValue = (argv, name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
 // The Playwright configuration of a turn: --mcp-config → mcpServers.playwright → --config.
@@ -215,7 +215,7 @@ test("(3)–(6) the main agent works in the chat's browser — real @playwright/
       const snapshot = await mcp1.tool("browser_snapshot", {});
       const ref = /button "Click" \[ref=(\w+)\]/.exec(snapshot)?.[1];
       assert.ok(ref, `no button in the snapshot: ${snapshot.slice(0, 400)}`);
-      await mcp1.tool("browser_click", { element: "Click", target: ref }); // 0.0.84: `target` (up to 0.0.78 `ref`)
+      await mcp1.tool("browser_click", { element: "Click", target: ref }); // since 0.0.84 (measured again on 0.0.86): `target` (up to 0.0.78 `ref`)
       const title = async () => (await s.cdp.send("Runtime.evaluate", { expression: "document.title", returnByValue: true }, tab.sessionId)).result.value;
       await waitFor(async () => (await title()) === "clicked", "the agent's click hits the button in the emulated viewport");
 
@@ -236,7 +236,7 @@ test("(3)–(6) the main agent works in the chat's browser — real @playwright/
       if (s.tabCreation) await s.tabCreation;
       t.diagnostic(`browser_close: ${beforeClose} tabs before, ${s.tabOrder.length} after — answer: ${response.slice(0, 160).replace(/\n/g, " ")}`);
       assert.ok(getBrowser(session.id), "the session lives after browser_close");
-      // Measured on 0.0.84 (also free with three tabs): on the connected browser browser_close closes NO tab — the MCP only
+      // Measured on 0.0.84 and again on 0.0.86 (also free with three tabs): on the connected browser browser_close closes NO tab — the MCP only
       // disconnects and reports "No open tabs"; the next call reconnects and sees all of them again. If a new version changes that, this turns red.
       assert.equal(s.tabOrder.length, beforeClose, "browser_close closes no tab on the connected browser");
       await mcp2.end();

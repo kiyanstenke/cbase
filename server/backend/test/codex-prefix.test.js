@@ -264,7 +264,7 @@ test("(1b) foreign servers: the names as exec uses them (measured), special case
 // ("filter ALL_TOOLS by name"). Counter-tests: codexToolList without the Playwright branch; the image line -> "";
 // the old sentence "instead of searching ALL_TOOLS broadly".
 test("(1d) Playwright with names, the image line only with image tools, no contradiction to the exec description", () => {
-  const list = codexToolList({ cbase: { env: {} }, playwright: { command: "npx", args: ["-y", "@playwright/mcp@0.0.84"] } });
+  const list = codexToolList({ cbase: { env: {} }, playwright: { command: "npx", args: ["-y", "@playwright/mcp@0.0.86"] } });
   const row = list.split("\n").find((z) => z.startsWith("- playwright"));
   assert.ok(row, "a line for Playwright");
   assert.doesNotMatch(row, /ALL_TOOLS/, "Playwright no longer through the lookup");

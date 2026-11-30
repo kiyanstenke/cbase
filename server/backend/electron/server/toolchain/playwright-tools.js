@@ -1,4 +1,4 @@
-// The tool names of the Playwright MCP as cbase starts it (toolchain/playwright.js: version PLAYWRIGHT_MCP_VERSION 0.0.84,
+// The tool names of the Playwright MCP as cbase starts it (toolchain/playwright.js: version PLAYWRIGHT_MCP_VERSION 0.0.86,
 // `capabilities` PLAYWRIGHT_CAPABILITIES = network, storage, testing, vision) — a leaf without imports.
 //
 // Why: the prefix of a Codex run names the MCP tools (providers/connectors/codex-prefix.js), because Codex only sees them at

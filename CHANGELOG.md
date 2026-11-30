@@ -8,6 +8,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- The agent's browser runs on Playwright MCP 0.0.86 (was 0.0.84): snapshots show content inside and behind dialogs again,
+  form controls are found by their label, evaluated results keep values JSON cannot carry, plain HTTP addresses stay on
+  HTTP, and downloads with the same name no longer overwrite each other.
 - A skill's instructions no longer have a length limit when an agent writes them (it was 100,000 characters). The
   description keeps its limit of 1,000 characters, since it is part of every turn.
 

@@ -55,7 +55,7 @@ test("Codex in B in operation: every stdio MCP server inherits B's package cache
   const set = (w) => { for (const [k, v] of Object.entries(w)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } };
   const mcpServers = {
     cbase: { command: process.execPath, args: ["/app/electron/mcp/cbase-mcp.js"], env: { CBASE_BASE_URL: "http://127.0.0.1:7718", CBASE_TOKEN: "secret" } },
-    playwright: { command: "npx", args: ["-y", "@playwright/mcp@0.0.84"] },
+    playwright: { command: "npx", args: ["-y", "@playwright/mcp@0.0.86"] },
   };
   const argv = (instance) => buildCodexChatArgs({ cwd: "/tmp/x", model: "gpt-5.6-sol", permissionMode: "bypassPermissions", mcpServers, ...(instance ? { instance } : {}) });
   const value = (args, key) => args.filter((a, i) => args[i - 1] === "-c" && a.startsWith(`${key}=`)).map((a) => a.slice(key.length + 1));

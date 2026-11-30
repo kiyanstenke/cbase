@@ -26,7 +26,7 @@ import { writeInRuntimeFolder } from "../runs/runtime-write.js";
 // anew for every chat turn or workflow step (per CLI process). The local cbase MCP connected at once while playwright hung as
 // "pending" and then reported all tools as "readded" — an agent read that as "server constantly disconnecting" and avoided the
 // browser entirely. An exact version comes from the npx cache without network; it is updated deliberately with an app update.
-const PLAYWRIGHT_MCP_VERSION = "0.0.84";
+const PLAYWRIGHT_MCP_VERSION = "0.0.86";
 const playwrightMcpPkg = `@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}`;
 // Fill the cache once in the background so that even the FIRST browser chat connects at once.
 const prewarmPlaywrightMcp = () => {
