@@ -1580,7 +1580,6 @@ export const DE = {
   "anchor is { branch, sha } (branch optional) or { mrIid }.": "anchor ist { branch, sha } (branch optional) oder { mrIid }.",
   "anchor.branch is not a branch name.": "anchor.branch ist kein Branch-Name.",
   "anchor.sha is a commit hash (7–40 hex digits).": "anchor.sha ist ein Commit-Hash (7–40 Hexziffern).",
-  "guide: at most {} characters (tool cap)": "guide: höchstens {0} Zeichen (Deckel des Werkzeugs)",
   "instructions missing": "instructions fehlen",
   "instructions: at most {} characters": "instructions: höchstens {0} Zeichen",
   "app agent ({})": "App-Agent ({0})",

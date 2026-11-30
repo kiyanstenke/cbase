@@ -222,6 +222,11 @@ test("(2) tool route per role: main agent of a coding chat 201 (through the real
     assert.equal((await tool(base, chat.id, { action: "create" })).status, 400);
     assert.equal((await tool(base, chat.id, { action: "create", name: "Upper Case" })).status, 400);
     assert.equal((await tool(base, chat.id, { action: "create", name: "long", description: "x".repeat(1001) })).status, 400, "cap of the description");
+    // The guide has no cap (it used to be 100,000 characters): a long skill is created whole. Counter-test: with the old cap 400.
+    const longGuide = "Step.\n".repeat(25_000);
+    const long = await tool(base, chat.id, { action: "create", name: "long-guide", description: "A long skill.", guide: longGuide });
+    assert.equal(long.status, 201, JSON.stringify(long.data).slice(0, 300));
+    assert.equal(store.getSkillByName(ws.id, null, "long-guide")?.body?.length, longGuide.length, "the guide is stored whole");
     // Archived: 409 (the lock BEFORE the body in chatRoutes).
     const arch = await newChat(base, ws);
     assert.equal((await request(base, "PUT", `/api/chats/${arch.id}/archive`, { archived: true })).status, 200);

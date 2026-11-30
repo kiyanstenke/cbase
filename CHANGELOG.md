@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Changed
+
+- A skill's instructions no longer have a length limit when an agent writes them (it was 100,000 characters). The
+  description keeps its limit of 1,000 characters, since it is part of every turn.
+
 ### Fixed
 
 - Loading the tools of a remote (HTTP) MCP server that refuses the request, for example because of a missing or wrong

@@ -25,9 +25,9 @@ import {
 } from "./skill-change.js";
 
 const ACTIONS = Object.freeze(["create", "change", "erase"]);
-// Caps of the tool (the UI has none): the description is in the catalog of EVERY turn of every chat in the workspace.
+// Cap of the tool (the UI has none): the description is in the catalog of EVERY turn of every chat in the workspace. The guide
+// has no cap of its own — it is read only when the skill is loaded; the request body cap applies.
 export const SKILL_DESCRIPTION_MAX = 1000;
-export const SKILL_GUIDE_MAX = 100_000;
 
 const marker = (v) => (typeof v === "string" ? v : "");
 
@@ -51,9 +51,6 @@ const text = (v) => (typeof v === "string" ? v : undefined);
 function checkTexts(description, guide) {
   if (description !== undefined && [...description].length > SKILL_DESCRIPTION_MAX) {
     throw new SkillError(400, { error: T`description: at most ${SKILL_DESCRIPTION_MAX} characters (tool cap — it is in every turn's catalogue)` });
-  }
-  if (guide !== undefined && [...guide].length > SKILL_GUIDE_MAX) {
-    throw new SkillError(400, { error: T`guide: at most ${SKILL_GUIDE_MAX} characters (tool cap)` });
   }
 }
 
