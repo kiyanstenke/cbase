@@ -313,6 +313,31 @@ test("an HTTP response above the cap aborts: the request fails with the wording,
 // Waits for a condition, without a deadline (the guard measures events, not durations).
 async function waitUntil(fn) { while (!fn()) await new Promise((r) => setImmediate(r)); }
 
+// A remote server that refuses before JSON-RPC (here 401 with `{"error":"<text>","code":"…"}`, as a licensed server answers a
+// wrong key) used to surface as "JSON-RPC undefined" — the body was read as a JSON-RPC message with an error object. Now the
+// error carries the status and the server's own reason. Counter-test: without the status check the error is "JSON-RPC undefined".
+test("an HTTP refusal before JSON-RPC names the status and the server's reason", async () => {
+  const http = await import("node:http");
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(401, { "content-type": "application/json", "www-authenticate": 'Bearer realm="probe"' });
+      res.end(JSON.stringify({ error: "License key not found", code: "invalid_license" }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const pool = await connectMcpServers({ licensed: { type: "http", url: `http://127.0.0.1:${server.address().port}/mcp` } }, { cwd: process.cwd() });
+  try {
+    assert.equal(pool.errors.length, 1);
+    assert.equal(pool.errors[0].server, "licensed");
+    assert.match(pool.errors[0].error, /HTTP 401 — .*License key not found/, pool.errors[0].error);
+  } finally {
+    pool.closeAll();
+    server.closeAllConnections?.();
+    await new Promise((r) => server.close(r));
+  }
+});
+
 test("a broken server does not take the others down", async () => {
   const { file, cleanup } = withServer();
   const pool = await connectMcpServers({

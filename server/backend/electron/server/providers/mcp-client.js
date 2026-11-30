@@ -235,6 +235,10 @@ class HttpClient {
       if (sid) this.sessionId = sid;
       const ct = res.headers.get("content-type") || "";
       const text = await bodyWithCap(res, cap, this.name); // never a body without bound
+      // A refusal before JSON-RPC (401 without a license, 404 wrong path …) carries the server's own reason in the body, often as
+      // `{"error":"<text>"}` — not an error object. Reading it as JSON-RPC showed "JSON-RPC undefined"; the status and the text say
+      // what is wrong (same wording as the airlock's toTheServer).
+      if (!res.ok && res.status !== 202) throw new Error(`MCP "${this.name}": HTTP ${res.status}${text ? ` — ${text.slice(0, 300)}` : ""}`);
       let msg = null;
       if (ct.includes("text/event-stream")) {
         // SSE: take the last data: line with a matching id.

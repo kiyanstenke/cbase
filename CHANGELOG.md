@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Fixed
+
+- Loading the tools of a remote (HTTP) MCP server that refuses the request, for example because of a missing or wrong
+  key, now shows the HTTP status and the server's own reason instead of "JSON-RPC undefined".
+
 ## [0.5.0] - 2026-11-29
 
 ### Changed
