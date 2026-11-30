@@ -13,6 +13,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- Compacting a long chat no longer reports "Compaction failed: HTTP 524" behind a proxy with a request timeout. The server
+  answers after at most a minute that the compaction is still running; the chat keeps showing it and reports the end, or
+  the reason it failed, when the summary is done (web and iOS).
 - Loading the tools of a remote (HTTP) MCP server that refuses the request, for example because of a missing or wrong
   key, now shows the HTTP status and the server's own reason instead of "JSON-RPC undefined".
 

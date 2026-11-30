@@ -71,6 +71,9 @@ final class ChatViewModel: ObservableObject {
     var nativeTasks: [NativeTask] { nativeTaskList(timeline.filter { !$0.dimmed }.flatMap(\.blocks)) }
     @Published var stopping = false
     @Published var compacting = false
+    /// The server answered /compact with `pending`: the outcome comes only as `compacted`/`compact_failed` on the
+    /// stream, so only then does the failure event show its reason (otherwise the HTTP answer already did).
+    var compactPending = false
     /// Autocompact: the global level, so the menu can say "Default · 60 %"
     /// and the context bar draws the threshold.
     @Published var autocompactGlobal: AutocompactDoc?

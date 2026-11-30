@@ -197,6 +197,9 @@ export function ChatPane({
   const [stopping, setStopping] = useState(false); // abort requested, waiting for run_aborted
   const [controlRunning, setControlRunning] = useState(false); // "steer" in flight: the button locks so a second click does not trigger the same abort twice
   const [compacting, setCompacting] = useState(false); // /compact (compacting) is running
+  // The chat whose /compact the server answered `pending`: its outcome arrives only as `compacted`/`compact_failed`, so only
+  // then does the failure event show its reason (otherwise the HTTP answer already did — no second error).
+  const compactPendingRef = useRef<string | null>(null);
   // Provider switch of an existing chat: warning modal (target remembered) + execution state.
   const [providerSwitch, setProviderSwitch] = useState<{ providerId: string; model: string; label: string } | null>(null);
   const [switchNoWarn, setSwitchNoWarn] = useState(false); // checkbox "do not show again"
@@ -575,6 +578,7 @@ export function ChatPane({
     stream: streamRef.current, now: Date.now(), wfStatus: wfRunRef.current?.status, activeId: activeIdRef.current,
     joined: joinedMidRunRef.current, runStart: runStartRef.current, inTok: inTokensRef.current, outTok: outTokensRef.current,
     t, resultToText, lastId: chatCacheRef.current.get(activeIdRef.current ?? "")?.lastId ?? 0,
+    compactPending: !!compactPendingRef.current && compactPendingRef.current === activeIdRef.current,
   });
   // The four mutators that are also called outside the stream (send, runSlash, clearContext, decidePermission, answerAsk,
   // sidebar), as shells over the pure versions.
@@ -688,6 +692,7 @@ export function ChatPane({
       } else if (evt.subtype === "compacting") {
         setCompacting(true);
       } else if (evt.subtype === "compacted") {
+        compactPendingRef.current = null;
         setCompacting(false);
         setCtxTokens(0);
         // Separator "Context compacted" → reducer.
@@ -697,6 +702,9 @@ export function ChatPane({
         syncChatCache(activeIdRef.current ?? "").catch(console.error);
       } else if (evt.subtype === "compact_failed") {
         setCompacting(false);
+        // The error row comes from the reducer (ctx.compactPending); only the waiting note is no bubble.
+        if (ctx.compactPending && !evt.error && evt.note) pushInfo("Compact", String(evt.note));
+        compactPendingRef.current = null;
       } else if (evt.subtype === "permission_request") {
         // The agent wants to use a sensitive tool → show an approval card (avoid duplicates via requestId).
         setPermReqs((prev) => [
@@ -1354,7 +1362,9 @@ export function ChatPane({
     if (!id || compacting || busy) return;
     setCompacting(true);
     try {
-      const r = await api<{ ok: boolean; note?: string }>(`/api/chats/${id}/compact`, { method: "POST", body: JSON.stringify({ instruction }) });
+      const r = await api<{ ok: boolean; note?: string; pending?: boolean }>(`/api/chats/${id}/compact`, { method: "POST", body: JSON.stringify({ instruction }) });
+      // `pending`: the summary takes longer than the server waits; "compacting …" stays until the stream says how it ended.
+      if (r.pending) compactPendingRef.current = id;
       if (!r.ok) {
         setCompacting(false);
         if (r.note) pushInfo("Compact", r.note);

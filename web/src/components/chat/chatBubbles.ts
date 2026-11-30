@@ -371,6 +371,9 @@ interface ReducerCtx {
   // Highest row id the client knows (cache entry of the open chat): a `row` event below it already stands in the history. If
   // absent it counts as 0: every row that is not there yet is appended.
   lastId?: number;
+  // The open chat's /compact was answered `pending` (ChatPane.compactPendingRef): its `compact_failed` then carries the only
+  // word of the reason — otherwise the HTTP answer already showed it.
+  compactPending?: boolean;
 }
 
 function startAssistant(bubbles: Bubble[], st: StreamState): Bubble[] {
@@ -752,6 +755,8 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
     } else if (evt.subtype === "run_error") {
       bubbles = addError(bubbles, ctx.t("Error (exit {code}):\n{stderr}", { code: evt.code ?? "?", stderr: String(evt.stderr) }));
       bubbles = finish(bubbles, st);
+    } else if (evt.subtype === "compact_failed") {
+      if (ctx.compactPending && evt.error) bubbles = addError(bubbles, ctx.t("Compaction failed: {msg}", { msg: String(evt.error) }));
     } else if (evt.subtype === "compacted") {
       bubbles = [...bubbles, { role: "divider", blocks: [], label: evt.auto ? "Context compacted automatically" : "Context compacted" }];
     } else if (evt.subtype === "cleared") {

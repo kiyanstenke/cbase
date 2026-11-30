@@ -208,6 +208,7 @@ extension ChatViewModel {
         case "compacting":
             compacting = true
         case "compacted":
+            compactPending = false
             compacting = false
             contextTokens = 0
             timeline.append(TimelineItem(role: .divider, label: Self.compactedLabel(auto: event["auto"]?.boolValue)))
@@ -215,6 +216,14 @@ extension ChatViewModel {
             applyClear(at: event["at"]?.doubleValue ?? Date().timeIntervalSince1970 * 1000)
         case "compact_failed":
             compacting = false
+            if compactPending {
+                compactPending = false
+                if let message = event["error"]?.stringValue, !message.isEmpty {
+                    addError(L("Compaction failed: {msg}", ["msg": message]))
+                } else if let note = event["note"]?.stringValue, !note.isEmpty {
+                    pushInfo(title: "Context", body: note)
+                }
+            }
         case "permission_request":
             let requestId = event["requestId"]?.stringValue ?? ""
             guard !requestId.isEmpty else { return }

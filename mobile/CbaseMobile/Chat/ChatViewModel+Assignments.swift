@@ -118,8 +118,19 @@ extension ChatViewModel {
         guard !isDraft else { return }
         guard !busy, !compacting else { return }
         compacting = true
-        defer { compacting = false }
-        let response: CompactResponse = try await client.post("/api/chats/\(chat.id)/compact", body: ["instruction": instruction])
+        let response: CompactResponse
+        do {
+            response = try await client.post("/api/chats/\(chat.id)/compact", body: ["instruction": instruction])
+        } catch {
+            compacting = false
+            throw error
+        }
+        // `pending`: the summary takes longer than the server waits — "compacting" stays until the stream reports the end.
+        if response.pending == true {
+            compactPending = true
+            return
+        }
+        compacting = false
         if response.ok {
             contextTokens = 0
             chat.contextTokens = 0

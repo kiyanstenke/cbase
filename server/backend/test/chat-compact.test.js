@@ -215,3 +215,147 @@ if (!args.includes("stream-json")) {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+// A long history takes minutes to summarise, and a proxy in front (Cloudflare: about 100 s) cut the waiting request: the client
+// showed "Compaction failed: HTTP 524" although the server finished. Now the route answers `202 {ok:true, pending:true}` once
+// `CBASE_COMPACT_ANSWER_MS` is over (0 here: no clock), and the outcome arrives on the chat's stream — `compacted`, or
+// `compact_failed` WITH the reason. Counter-tests: without the deadline the POST waits for the release (the test ends in the
+// deadlock check below); without the reason in the event, `compact_failed.error` is missing.
+test("a slow compaction answers pending and reports its end on the stream, with the reason on failure", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-compact-pending-"));
+  const bin = path.join(root, "fake-claude");
+  const running = path.join(root, "compaction-running");
+  const release = path.join(root, "release");
+  const failNext = path.join(root, "fail-next");
+  const saved = { bin: process.env.CLAUDE_BIN, poll: process.env.CBASE_TRIGGER_POLL, ms: process.env.CBASE_COMPACT_ANSWER_MS };
+  let server;
+  let base = "";
+  let stream = null;
+  try {
+    // The summary waits for `release`; with `fail-next` it answers an empty summary (the server's "Empty summary" failure).
+    fs.writeFileSync(bin, `#!/usr/bin/env node
+const fs = require("node:fs");
+const readline = require("node:readline");
+const args = process.argv.slice(2);
+if (!args.includes("stream-json")) {
+  let input = "";
+  process.stdin.on("data", (d) => { input += d; });
+  process.stdin.on("end", () => {
+    if (!input.includes("=== HISTORY ===")) return console.log(JSON.stringify({ result: "Test title" }));
+    fs.writeFileSync(${JSON.stringify(running)}, "1");
+    const tick = setInterval(() => {
+      if (!fs.existsSync(${JSON.stringify(release)})) return;
+      clearInterval(tick);
+      fs.rmSync(${JSON.stringify(release)}, { force: true });
+      fs.rmSync(${JSON.stringify(running)}, { force: true });
+      const fail = fs.existsSync(${JSON.stringify(failNext)});
+      console.log(JSON.stringify({ result: fail ? "" : "SUMMARY: It was about the test." }));
+    }, 25);
+  });
+} else {
+  const rl = readline.createInterface({ input: process.stdin });
+  rl.on("line", (line) => {
+    let msg;
+    try { msg = JSON.parse(line); } catch { return; }
+    if (msg.type !== "user") return;
+    const answer = "Answer to: " + String(msg.message?.content?.[0]?.text || "");
+    console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: answer }] } }));
+    console.log(JSON.stringify({ type: "result", result: answer, session_id: "session-1" }));
+  });
+}
+`);
+    fs.chmodSync(bin, 0o755);
+    process.env.CLAUDE_BIN = bin;
+    process.env.CBASE_TRIGGER_POLL = "0";
+    process.env.CBASE_COMPACT_ANSWER_MS = "0";
+    const wsPath = path.join(root, "workspace");
+    fs.mkdirSync(wsPath);
+    server = await startServer({ port: 0, dataRoot: path.join(root, "data-root"), webDir: path.join(root, "web"), pickDirectory: null, notify: null });
+    base = `http://127.0.0.1:${server.address().port}`;
+    const ws = await json(`${base}/api/workspaces`, { method: "POST", body: JSON.stringify({ name: "Compact-Pending", path: wsPath }) });
+    const chat = await json(`${base}/api/chats`, {
+      method: "POST",
+      body: JSON.stringify({ workspaceId: ws.id, provider: "claude", model: "claude-haiku-4-5-20251001", permissionMode: "bypassPermissions" }),
+    });
+    await json(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text: "First message" }) });
+    await waitForQuiet(base);
+    stream = await openChatStream(`${base}/api/chats/${chat.id}/stream`);
+
+    // 1) Success: the answer comes while the summary still waits for the release.
+    const first = await compactAnswer(base, chat.id, running);
+    assert.deepEqual(first, { status: 202, body: { ok: true, pending: true } });
+    fs.writeFileSync(release, "1");
+    await stream.waitFor((e) => e.subtype === "compacted" || e.subtype === "compact_failed");
+    assert.ok(stream.events.some((e) => e.subtype === "compacted"), JSON.stringify(stream.events.filter((e) => e.type === "harness")));
+    await waitForQuiet(base);
+
+    // 2) Failure: more history, then an empty summary — the event carries the reason.
+    await json(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text: "Second message" }) });
+    await waitForQuiet(base);
+    fs.writeFileSync(failNext, "1");
+    stream.events.length = 0;
+    const second = await compactAnswer(base, chat.id, running);
+    assert.equal(second.status, 202);
+    fs.writeFileSync(release, "1");
+    const failed = await stream.waitFor((e) => e.subtype === "compact_failed" || e.subtype === "compacted");
+    assert.equal(failed.subtype, "compact_failed");
+    assert.match(String(failed.error || ""), /summary|Zusammenfassung/i, JSON.stringify(failed));
+    await waitForQuiet(base);
+  } finally {
+    try { fs.writeFileSync(release, "1"); } catch { /* folder already gone */ }
+    if (stream) await stream.close();
+    if (base) await shortWaitForQuiet(base);
+    if (server) { server.closeAllConnections?.(); await new Promise((resolve) => server.close(resolve)); }
+    for (const [k, v] of [["CLAUDE_BIN", saved.bin], ["CBASE_TRIGGER_POLL", saved.poll], ["CBASE_COMPACT_ANSWER_MS", saved.ms]]) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// POST /compact and its answer, which must arrive while the fake summary is held. A route that waits for the summary never
+// answers (the release comes only after the answer): the test then hangs until the suite's stall cap ends the run, and every
+// 10 s stderr says why — it never turns green.
+async function compactAnswer(base, chatId, running) {
+  const res = fetch(`${base}/api/chats/${chatId}/compact`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+    .then(async (r) => ({ status: r.status, body: await r.json() }));
+  let answered = null;
+  res.then((a) => { answered = a; }, () => {});
+  await waitForFile(running, "the compaction has received the transcript");
+  // The summary waits for the release now; the answer must come without it.
+  for (let i = 0; !answered; i++) {
+    if (i > 0 && i % 400 === 0) console.error("[waiting] the /compact answer while the summary is held — a request that waits for the summary never answers");
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return answered;
+}
+
+async function openChatStream(url) {
+  const ac = new AbortController();
+  const res = await fetch(url, { signal: ac.signal, headers: { Accept: "text/event-stream" } });
+  assert.equal(res.status, 200);
+  const events = [];
+  const pump = (async () => {
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let cut;
+        while ((cut = buf.indexOf("\n\n")) >= 0) {
+          const frame = buf.slice(0, cut);
+          buf = buf.slice(cut + 2);
+          for (const line of frame.split("\n")) if (line.startsWith("data: ")) { try { events.push(JSON.parse(line.slice(6))); } catch { /* partial */ } }
+        }
+      }
+    } catch { /* abort on close */ }
+  })();
+  return {
+    events,
+    async waitFor(pred) { for (;;) { const hit = events.find(pred); if (hit) return hit; await new Promise((r) => setTimeout(r, 20)); } },
+    async close() { ac.abort(); await pump; },
+  };
+}

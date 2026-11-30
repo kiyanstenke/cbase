@@ -540,3 +540,21 @@ test("message_out: the sender's card in the history and live, no user bubble, cl
   assert.deepEqual(against.map((b) => b.role), ["ask", "user"]);
   assert.equal(against[0].ask.answerable, false);
 });
+
+// /compact answered `pending` (the summary took longer than the server waits — behind Cloudflare it used to end as HTTP 524):
+// `compact_failed` then carries the only word of the reason, and the reducer writes it as an error row. Without `pending` the
+// HTTP answer already showed it — the event must add NOTHING (no second error). Counter-test: an event without `error`.
+test("compact_failed: the reason becomes an error row only after a pending answer", (t) => {
+  if (!mod) { t.skip("node_modules missing (tsc)"); return; }
+  const h = new Wrapper();
+  const evt = { type: "harness", subtype: "compact_failed", error: "Empty summary" };
+  const pending = mod.reduceChatEvent([], evt, { ...h.ctx(), compactPending: true });
+  assert.equal(pending.length, 1, JSON.stringify(pending));
+  assert.match(JSON.stringify(pending[0]), /Compaction failed: Empty summary/);
+  assert.deepEqual(mod.reduceChatEvent([], evt, h.ctx()), [], "without pending the HTTP answer already said it");
+  assert.deepEqual(
+    mod.reduceChatEvent([], { type: "harness", subtype: "compact_failed" }, { ...h.ctx(), compactPending: true }),
+    [],
+    "an event without a reason writes no empty error",
+  );
+});

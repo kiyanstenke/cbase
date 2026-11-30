@@ -608,12 +608,12 @@ test("reducer: onEvent in ChatPane is the shell — one setBubbles at the head, 
 // The event kinds of the chat stream, in two lists: what the reducer processes (bubbles), and what only the shell processes
 // (states, reloading). Together they cover every kind that occurs in the recordings.
 const IN_REDUCER = {
-  harness: ["connected", "run_started", "run_done", "run_aborted", "run_error", "compacted", "cleared", "permission_request", "approval_ruling", "permission_resolved", "ask_request", "ask_resolved", "message_out", "capture_message", "message_injected", "user_message", "goal_check", "monitor", "workflow_step", "limit_line", "workflow_marker", "workflow_approval", "workflow_approval_decided"], // workflow_marker: start/end marker of a dynamic workflow; workflow_approval(_decided): approval card
+  harness: ["connected", "run_started", "run_done", "run_aborted", "run_error", "compacted", "compact_failed", "cleared", "permission_request", "approval_ruling", "permission_resolved", "ask_request", "ask_resolved", "message_out", "capture_message", "message_injected", "user_message", "goal_check", "monitor", "workflow_step", "limit_line", "workflow_marker", "workflow_approval", "workflow_approval_decided"], // workflow_marker: start/end marker of a dynamic workflow; workflow_approval(_decided): approval card
   types: ["harness", "stream_event", "user", "assistant", "result", "row"], // row: a history row outside the turn stream, bubbles only
   stream_event: ["content_block_delta", "content_block_start"],
 };
 const ONLY_WRAPPER = {
-  harness: ["compacting", "compact_failed", "message_queue", "title", "run_waiting", "run_busy", "background", "workflow_run", "limit_wait", "artifact_changed", "folder_context_changed", "provider", "chat_settings", "target"], // provider: the provider of the last response (context bar only); chat_settings: instance switch — chat list and reloading, no bubble; target: goal or pause changed via PATCH — row, cache and list, no bubble
+  harness: ["compacting", "message_queue", "title", "run_waiting", "run_busy", "background", "workflow_run", "limit_wait", "artifact_changed", "folder_context_changed", "provider", "chat_settings", "target"], // provider: the provider of the last response (context bar only); chat_settings: instance switch — chat list and reloading, no bubble; target: goal or pause changed via PATCH — row, cache and list, no bubble
   types: ["system"],
   stream_event: ["message_start", "message_delta"],
 };

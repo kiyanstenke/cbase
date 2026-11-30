@@ -87,6 +87,12 @@ import { managerLocked } from "./manager-lock.js";
 // to the backend. Read from the data layer, never via projectbox/. Sorted, every fingerprint once — the answer does
 // not depend on the order of the journals.
 
+// How long POST /compact waits for the summary before it answers `pending` — well below Cloudflare's 100 s. Tests set
+// `CBASE_COMPACT_ANSWER_MS=0` to get the pending answer without a clock.
+function compactAnswerMs() {
+  const v = Number(process.env.CBASE_COMPACT_ANSWER_MS);
+  return Number.isFinite(v) && v >= 0 ? v : 60_000;
+}
 const CONTAINER_ID = /^[0-9a-f]{64}$/;
 const containerList = (x) => (Array.isArray(x) ? x : []);
 function relocationContainerFingerprints(instances) {
@@ -999,11 +1005,21 @@ export async function runChatRoutes(ctx) {
           // body no instruction.
           const b = await readBodyOrEmpty(req);
           const instruction = typeof b?.instruction === "string" ? b.instruction.trim().slice(0, 4000) : "";
-          try {
-            return send(res, 200, await compactChatContext(chat, { instruction }));
-          } catch (e) {
-            return send(res, 500, { error: e?.message || String(e) });
+          // A long history takes minutes to summarise; a proxy in front (Cloudflare: about 100 s) cuts the request before that and
+          // the client reads the 524 as "compaction failed", although the server finishes it. So the answer waits at most
+          // `compactAnswerMs`; after that it is `202 {ok:true, pending:true}` and the result reaches the client as
+          // `compacted` / `compact_failed` (with `error` or `note`) on the chat's stream (runs/post-run.js).
+          const outcome = compactChatContext(chat, { instruction }).then((r) => ({ r }), (e) => ({ e }));
+          let timer;
+          const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve(null), compactAnswerMs()); });
+          const first = await Promise.race([outcome, deadline]);
+          clearTimeout(timer);
+          if (!first) {
+            outcome.then(({ e }) => { if (e) console.error("[compact] after the answer:", id, e?.message || e); });
+            return send(res, 202, { ok: true, pending: true });
           }
+          if (first.e) return send(res, 500, { error: first.e?.message || String(first.e) });
+          return send(res, 200, first.r);
         }
   return NEXT;
 }

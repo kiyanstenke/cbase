@@ -1385,6 +1385,8 @@ struct CompactResponse: Codable, Sendable {
     let ok: Bool
     let note: String?
     let chars: Int?
+    /// The server stopped waiting; the outcome follows on the chat's stream.
+    let pending: Bool?
 }
 
 struct ClearChatResponse: Codable, Sendable {

@@ -375,18 +375,17 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
         providerId: providerForChat(chat), res: { resultText: "", stderr: e?.message || String(e) },
         kind: "compact", gate: e?.gate || null,
       }).catch((err) => { console.error("[limit] check (compact) failed:", err?.message || err); return false; });
-      sse(id, { type: "harness", subtype: "compact_failed", limited: parked });
       if (parked) {
         const wait = autoContinueView(store.getPendingResume(id));
-        return { ok: false, limited: true, wait, note: wait ? `${wait.limitText} — ${wait.text}` : "" };
+        const note = wait ? `${wait.limitText} — ${wait.text}` : "";
+        // `note` in the event too: a client whose request was answered `pending` (runs/routes.js) learns it only here.
+        sse(id, { type: "harness", subtype: "compact_failed", limited: true, ...(note ? { note } : {}) });
+        return { ok: false, limited: true, wait, note };
       }
       throw new Error(T("Compacting failed: ") + (e?.message || String(e)));
     }
     const summary = formatSummary(raw.text);
-    if (!summary) {
-      sse(id, { type: "harness", subtype: "compact_failed" });
-      throw new Error(T("Empty summary"));
-    }
+    if (!summary) throw new Error(T("Empty summary"));
     // The head was dropped: the model says so on BOTH ways (fixture `ways.autoSaysHeader` — the full summary reports it
     // as soon as there was a truncation attempt).
     const message = summaryMessage(summary, { transcript, headerTruncated: raw.truncated, keep });
@@ -400,6 +399,12 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
     }));
     sse(id, { type: "harness", subtype: "compacted", chars: summary.length, auto, percent });
     return { ok: true, chars: summary.length };
+  } catch (e) {
+    // EVERY failure after `compacting` ends the strip with `compact_failed`, and the event carries the reason: a client whose
+    // request was answered `pending` (runs/routes.js) has no other way to learn it — without the event it would show
+    // "compacting …" forever.
+    sse(id, { type: "harness", subtype: "compact_failed", error: e?.message || String(e) });
+    throw e;
   } finally {
     // The lock falls on a failure too — otherwise the chat would never take a message again. What was queued meanwhile
     // starts now as its own run; it sees the fresh summary (or, on a failure, the unchanged history).
