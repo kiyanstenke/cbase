@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-01
+
 ### Changed
 
 - The agent's browser runs on Playwright MCP 0.0.86 (was 0.0.84): snapshots show content inside and behind dialogs again,
@@ -166,7 +168,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/kiyanstenke/cbase/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/kiyanstenke/cbase/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/kiyanstenke/cbase/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/kiyanstenke/cbase/compare/v0.3.0...v0.3.1
