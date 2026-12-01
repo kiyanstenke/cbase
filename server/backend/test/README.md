@@ -37,7 +37,7 @@ What the knobs do:
 | **Units without server** | Pure computations and source-text guards: `import-direction.test.js`, `dispatcher.test.js`, `store-facade.test.js`, `code-scopes.test.js`, `mcp-catalog.test.js` (snapshot - holds only the tool NAMES), `mcp-schema.test.js` (the enumerations of the cbase tools against their sources), `preset-wire.test.js` (which effort level goes out as which field), `native-orchestrator.test.js` (native orchestration tools blocked in every run), `ultracode-rule.test.js` (the ONE ultracode rule, case by case, plus a source guard over every `updateChat`/`createChat` that touches level, model, provider or mode), `browser-flow-control.test.js` (the adaptive ack window of the screencast against a fake viewer with a set clock - a count under simulated latency, not a measurement of the machine). |
 | **Harnesses** | See below. |
 | **Fixtures** | `fixtures/golden/<scenario>/{sse,db,spawn,hooks}`, `fixtures/code-scopes/responses.json`, `fixtures/fake-code-cli.mjs`, `fixtures/clone-check/cases.json` (the ONE rule of the clone address for server, web and iOS), `fixtures/dynworkflows*/<pin>/` (see "Re-recording anchors"). |
-| **Real Chromium** | `captures-e2e.test.js`, `browser-last-tab.test.js`, `browser-agent-choice.test.js`. Skipped only where `resolveChromium()` finds nothing; a skip is red in the gate. |
+| **Real Chromium** | `captures-e2e.test.js`, `browser-last-tab.test.js`, `browser-unwatched.test.js`, `browser-agent-choice.test.js`. Skipped only where `resolveChromium()` finds nothing; a skip is red in the gate. |
 
 ### Harnesses
 

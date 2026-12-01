@@ -12,6 +12,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   viewers watch scrolls with a finer source image (it feeds the encoder only, it never crosses the link), and the encoder uses a
   more efficient setting at the same speed.
 - The browser's live measurement shows the encoder's time in video mode (a frame's send time is now taken after encoding).
+- A browser nobody is looking at stays open instead of closing after 15 minutes, so its pages keep their scroll position, forms
+  and script state. After 5 minutes unwatched its pages are asked to release memory (caches, garbage); only the cap on chat
+  browsers per server still closes the one unwatched longest.
 
 ## [0.7.0] - 2026-12-01
 

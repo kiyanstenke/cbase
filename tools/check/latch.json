@@ -57,6 +57,7 @@
     "browser-orphans.test.js",
     "browser-flow-control.test.js",
     "browser-last-tab.test.js",
+    "browser-unwatched.test.js",
     "browser-profiles.test.js",
     "builtin-tools.test.js",
     "captures-turn-end.test.js",

@@ -58,7 +58,6 @@ function wsUrlTheInstance(raw, host, port = null) {
 }
 
 const inContainer = () => process.env.CBASE_CONTAINER === "1";
-const IDLE_MS = Math.max(1, Number(process.env.CBASE_BROWSER_IDLE_MIN || 15)) * 60_000;
 // SSE backpressure: if the client hangs (slow line), drop frames instead of buffering.
 const MAX_BUFFERED = 1_500_000;
 // End-to-end flow control: writableLength sees only Node buffers, not kernel/gateway — so the client acknowledges every received frame
@@ -588,19 +587,29 @@ function stopCastIfIdle(s, t) {
   if (t.sessionId) s.cdp.send("Page.stopScreencast", {}, t.sessionId).catch(() => {});
 }
 
-// Idle: close a user browser without viewers after IDLE_MS (profile + tabs stay saved). A browser a turn holds (the agent works in it,
-// perhaps without viewers) is not empty — otherwise the deadline would close it in mid-turn, and Playwright would lose its connection.
-// The deadline begins anew after the last release.
+// Unwatched: a user browser stays open — its pages keep their state (scroll position, forms, what their scripts hold). It used to close
+// after 15 minutes without viewers, and the next look reloaded every page from the saved URLs. Only the chat-browser cap
+// (spaceForChatBrowser) still makes the longest-unwatched one yield.
+// What an unwatched browser costs: no screencast (stopCastIfIdle), background tabs throttled by Chromium itself; RELIEVE_MS after the
+// last viewer or hold B sends its pages a critical memory-pressure signal (caches and garbage go, the page state stays). Freezing the
+// pages (Page.setWebLifecycleState) was measured and rejected: after "active" a page's timers stayed at about a tenth of their rate
+// (11 instead of 100 per second, Chromium 1234 and Chrome stable, with focus emulation, bringToFront and a running screencast).
+// A browser a turn holds (the agent works in it, perhaps without viewers) is not unwatched.
 const occupied = (s) => [...s.tabs.values()].some((t) => t.viewers.size) || s.agentChats.size > 0;
+export const RELIEVE_MS = 5 * 60_000;
+// CBASE_BROWSER_RELIEVE_S overrides (seconds; the tests set it short).
+const relieveMs = () => (process.env.CBASE_BROWSER_RELIEVE_S ? Math.max(0, Number(process.env.CBASE_BROWSER_RELIEVE_S) || 0) * 1000 : RELIEVE_MS);
 function armIdle(s) {
   if (s.kind !== "user") return;
   clearTimeout(s.idleTimer);
-  if (occupied(s)) return;
+  if (occupied(s) || s.closed) return;
   s.emptySince = Date.now();
-  s.idleTimer = setTimeout(() => {
-    if (!occupied(s)) destroySession(s, "idle");
-  }, IDLE_MS);
+  s.idleTimer = setTimeout(() => { if (!occupied(s) && !s.closed) relieve(s); }, relieveMs());
   s.idleTimer.unref?.();
+}
+function relieve(s) {
+  s.relieved = (s.relieved || 0) + 1;
+  for (const t of s.tabs.values()) if (t.sessionId) s.cdp.send("Memory.simulatePressureNotification", { level: "critical" }, t.sessionId).catch(() => {});
 }
 
 function destroySession(s, _reason) {
