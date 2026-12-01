@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Fixed
+
+- Screenshots and recordings of the agent appear in a chat again after it has shown 20 of them. The per-chat cap counted the
+  captures already shown, so every new one was deleted before the end of the turn, although the agent was told it would
+  appear. The cap now applies only to captures not shown yet, and never to the one just made.
+
 ## [0.6.0] - 2026-12-01
 
 ### Changed

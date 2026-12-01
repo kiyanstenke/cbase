@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { ffmpegDeadline, initCaptures, listCaptures, markSent, resolveFfmpeg, startRecording, stopRecording, takeScreenshot, captureFilePath } from "../electron/server/captures.js";
+import { ffmpegDeadline, initCaptures, listCaptures, markSent, resolveFfmpeg, startRecording, stopRecording, takeScreenshot, captureFilePath, toShow } from "../electron/server/captures.js";
 
 // Unit tests of the capture machinery WITHOUT Chromium: browser access is injectable, ffmpeg is replaced by a stub script
 // (CBASE_FFMPEG) that only writes the output file.
@@ -154,7 +154,7 @@ test("ffmpeg missing → 424 at start, screenshot still works", async () => {
   }
 });
 
-test("retention: cap 20, sent captures survive pruning", async () => {
+test("retention: cap of 20 unsent captures, sent captures survive pruning and do not count", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-cap-"));
   initCaptures({ attachmentsDir: root, browser: fakeBrowser() });
   const first = (await takeScreenshot({ chatId: "c1", profileKey: "c1" })).capture;
@@ -164,9 +164,34 @@ test("retention: cap 20, sent captures survive pruning", async () => {
   assert.throws(() => markSent("c1", first.id, "again"), (e) => e.status === 409);
   for (let i = 0; i < 22; i++) await takeScreenshot({ chatId: "c1", profileKey: "c1" });
   const all = listCaptures("c1");
-  assert.ok(all.length <= 20, `cap exceeded: ${all.length}`);
+  assert.equal(all.filter((m) => !m.sent).length, 20, "unsent cap");
   assert.ok(all.some((m) => m.id === first.id && m.sent), "sent capture was pruned");
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+// A chat that has shown 20 captures: the old cap counted the sent ones too, so every new capture was the only removable one and
+// was deleted at once, before its turn end showed it (screenshot and recording alike; the stop still reported a video).
+test("retention: a chat with 20 shown captures still shows a new screenshot and a new recording", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-cap-"));
+  const prevFf = process.env.CBASE_FFMPEG;
+  process.env.CBASE_FFMPEG = stubFfmpeg(root);
+  try {
+    const b = fakeBrowser({ frame: { data: fakeJpeg(800, 600).toString("base64"), w: 800, h: 600 } });
+    initCaptures({ attachmentsDir: root, browser: b });
+    for (let i = 0; i < 20; i++) markSent("c1", (await takeScreenshot({ chatId: "c1", profileKey: "c1" })).capture.id);
+    assert.equal(toShow("c1").length, 0);
+    const shot = (await takeScreenshot({ chatId: "c1", profileKey: "c1" })).capture;
+    await startRecording({ chatId: "c1", profileKey: "c1", tab: "", fps: 8, maxSeconds: 60 });
+    await until(() => b.turns >= 2);
+    const { capture: clip } = await stopRecording({ profileKey: "c1" });
+    assert.equal(clip.video, "video.mp4");
+    assert.deepEqual(toShow("c1").map((m) => m.id), [shot.id, clip.id], "new captures were pruned before the turn end");
+    assert.ok(captureFilePath("c1", clip.id, "video.mp4"), "the video file is gone");
+    assert.equal(listCaptures("c1").filter((m) => m.sent).length, 20);
+  } finally {
+    if (prevFf === undefined) delete process.env.CBASE_FFMPEG; else process.env.CBASE_FFMPEG = prevFf;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("ffmpeg deadline grows with the recording: 5 min × 8 frames/s gets more than 60 s, cap 10 min", () => {

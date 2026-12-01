@@ -52,7 +52,7 @@ const NO_BROWSER_MSG = "No browser of this chat is active. First open a page wit
 const FPS_MIN = 1, FPS_MAX = 8, FPS_DEFAULT = 4;
 const SECONDS_MAX = 300, SECONDS_DEFAULT = 120;
 const MAX_CONCURRENT = 3;      // recordings per process
-const MAX_PER_CHAT = 20;       // captures per chat (unsent ones are pruned, those still to be shown last)
+const MAX_UNSENT_PER_CHAT = 20; // unsent captures per chat; sent ones are referenced by a chat row and never count
 const CAPTION_MAX = 2000;
 // Encoding deadline: a 5 min capture at 8 frames/s tore the fixed 60 s deadline on the 2-core server and the video was missing.
 // Now a 60 s base + 100 ms per frame, at most 10 min; plus preset veryfast (screen content: hardly any difference, several times faster).
@@ -166,14 +166,17 @@ function label(chatId, cid, caption, show) {
   return m;
 }
 
-// Dispose of the oldest UNSENT captures once the cap is exceeded; sent ones are referenced by a chat row and stay.
-function prune(chatId) {
-  const all = listCaptures(chatId);
-  if (all.length <= MAX_PER_CHAT) return;
+// Dispose of the oldest UNSENT captures once more than MAX_UNSENT_PER_CHAT of them lie in the chat's folder. Sent ones are referenced
+// by a chat row and stay; they do not count, or a chat that has shown the cap would delete every new capture before its turn end.
+// The capture just made (`keepId`) is never disposed of.
+function prune(chatId, keepId) {
+  const unsent = listCaptures(chatId).filter((m) => !m.sent);
+  if (unsent.length <= MAX_UNSENT_PER_CHAT) return;
   // Those still to be shown (`show` flag) last: otherwise old, never shown captures would eat nothing and the new ones would be lost
   // before the turn end.
-  const removable = all.filter((m) => !m.sent).sort((a, b) => (a.show === true) - (b.show === true) || a.createdAt - b.createdAt);
-  for (const m of removable.slice(0, all.length - MAX_PER_CHAT)) {
+  const removable = unsent.filter((m) => m.id !== keepId)
+    .sort((a, b) => (a.show === true) - (b.show === true) || a.createdAt - b.createdAt);
+  for (const m of removable.slice(0, unsent.length - MAX_UNSENT_PER_CHAT)) {
     try { if (!removeInRuntimeFolder(capDir(chatId, m.id))) fs.rmSync(capDir(chatId, m.id), { recursive: true, force: true }); } catch {}
   }
 }
@@ -220,7 +223,7 @@ export async function takeScreenshot({ chatId, profileKey, tab, caption, show })
     show: show !== false && showsTheChat(chatId, profileKey), // `show: false` (tool): stays in the folder, never in the chat
   };
   writeManifest(capture);
-  prune(chatId);
+  prune(chatId, id);
   return { capture, data: shot.data };
 }
 
@@ -355,7 +358,7 @@ async function doFinalize(rec) {
   // capture, and the profile is free.
   try {
     writeManifest(capture);
-    prune(rec.chatId);
+    prune(rec.chatId, capture.id);
   } catch (e) {
     capture.error = capture.error || `Manifest not written: ${String(e?.message || e)}`;
   } finally {
