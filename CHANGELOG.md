@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-01
+
 ### Changed
 
 - The streamed browser answers hovering faster: a hover effect no longer waits for the page tick (up to 200 ms), at most
@@ -203,7 +205,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/kiyanstenke/cbase/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/kiyanstenke/cbase/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/kiyanstenke/cbase/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/kiyanstenke/cbase/compare/v0.4.0...v0.5.0
