@@ -7,7 +7,7 @@
 // made it smooth, and the quiet period counted from the last frame.
 //
 // Checked: (a) cast parameters per stage (sharp = area × min(dpr, DSF), smooth = area × 0.75, quality 60, without an
-// area the old cap); (b) frames never change the stage — a page that moves by itself stays sharp; (c) which input moves
+// area the old cap; smoothVideo = the smooth size at quality 80, only for a tab every viewer of which gets video); (b) frames never change the stage — a page that moves by itself stays sharp; (c) which input moves
 // (wheel, drag, scroll keys — not click, key, text, hover, ack); (d) quiet QUIET_MS after the last movement, frames do not
 // extend it; (e) hysteresis: a wheel burst with pauses under QUIET_MS is ONE switch there and ONE back; (f) a recording
 // holds sharp; (g) the page tick (delayed ack in the sharp stage); (h) real Chromium: a page with a spinner stays sharp at
@@ -19,7 +19,8 @@
 // Counter-tests (each alone): tickRelease ignoring hovering ⇒ (g2) "waits for the page tick" red; without the HOVER_TICK_MS
 // spacing ⇒ (g2) "on every bundle" red; stageAfterFrame with the old density rule => (b), (d), (e) and (h) red; keys as movement
 // (movementInput: every keyDown) => (c) and (h) red; quiet from the last frame => (d), (e) and (h) red; page tick 0 => (g)
-// and (h) red; the retry in startCast removed => (i) red.
+// and (h) red; the retry in startCast removed => (i) red; castStageFor ignoring videoOnly ⇒ (a) red; castStage in browsers.js
+// counting a JPEG viewer as video ⇒ (h) "video cast" red.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -28,7 +29,7 @@ import path from "node:path";
 import test from "node:test";
 
 import {
-  QUIET_MS, SHARP_PIXEL_MAX, PAGE_TICK_MS, HOVER_TICK_MS, STAGES, movementInput, castParameter, humanInput, hoverInput, tickRelease, receiptDelay, quietDueFrom, stageAfterInput,
+  QUIET_MS, SHARP_PIXEL_MAX, PAGE_TICK_MS, HOVER_TICK_MS, STAGES, movementInput, castParameter, castStageFor, humanInput, hoverInput, tickRelease, receiptDelay, quietDueFrom, stageAfterInput,
   stageAfterFrame, stageAfterQuiet, stageStart,
 } from "../electron/server/browser-image-stage.js";
 import { act, attachViewer, closeBrowser, dispatchInput, ensureUserBrowser, getBrowser, resolveChromium } from "../electron/server/browsers.js";
@@ -47,6 +48,12 @@ test("(a) cast parameters: sharp in the client's device pixels, smooth in 0.75 �
   assert.equal(castParameter("sharp", { width: 520, height: 860 }, 2).maxWidth, 1040, "without dpr: the device factor");
   assert.deepEqual(castParameter("smooth", null, 2), { format: "jpeg", quality: 60, maxWidth: 2560, maxHeight: 1600, everyNthFrame: 1 });
   assert.equal(castParameter("nonsense", SURFACE, 2).quality, 80, "an unknown stage is sharp");
+  // A tab only video viewers watch scrolls at the smooth size but finer: its JPEG only feeds their encoders.
+  assert.deepEqual(castParameter("smoothVideo", SURFACE, 2), { format: "jpeg", quality: 80, maxWidth: 390, maxHeight: 645, everyNthFrame: 1 });
+  assert.equal(castStageFor("smooth", { videoOnly: true }), "smoothVideo");
+  assert.equal(castStageFor("smooth", { videoOnly: false }), "smooth", "a JPEG viewer keeps the coarser JPEG over the link");
+  assert.equal(castStageFor("smooth"), "smooth");
+  assert.equal(castStageFor("sharp", { videoOnly: true }), "sharp", "at rest video changes nothing");
   // Pixel cap (live measurement: 1,809 × 1,080 at dpr 2 = 300 kB per image, ≤ 3.6 images/s).
   const wide = castParameter("sharp", { width: 1809, height: 1080, dpr: 2 }, 2);
   assert.ok(wide.maxWidth * wide.maxHeight <= SHARP_PIXEL_MAX * 1.01, `wide area over the cap: ${wide.maxWidth} × ${wide.maxHeight}`);
@@ -312,6 +319,7 @@ test("(h) real Chromium: spinner sharp at rest and on tick, typing sharp, scroll
     }, { tickMs: 30 });
     const inRoles = v.frames.slice(fromRoles);
     assert.ok(inRoles.some((f) => f.width === 390), `no smooth image while scrolling — widths ${JSON.stringify(inRoles.map((f) => f.width))}`);
+    assert.equal(s.tabs.get(tab()).castAt, "smooth", "a JPEG viewer scrolled in the video cast (finer JPEG over the link)");
     const end = Date.now();
     // The sharp final image comes by itself, at the earliest QUIET_MS after the last wheel event.
     const end2 = await waitFor("sharp final image", () => v.frames.find((f) => f.time >= end && f.width === 1040));

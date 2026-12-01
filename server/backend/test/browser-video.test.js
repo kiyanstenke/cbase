@@ -12,15 +12,17 @@
 // switches back to JPEG with the event `video: off`; setting "frames" ⇒ `{ on: false, reason: "off" }` and JPEG; a client that
 // did not ask ⇒ no `video` in hello; every slot taken ⇒ "busy"; no ffmpeg ⇒ "ffmpeg".
 //
-// Also: a still ffmpeg (alive, no output) reports a stall by time and by count; while a video viewer scrolls, the tab and its cast go
+// Also: the wire header of an encoded frame restamps a measured tb on output (a); the measured encoder setting (a);
+// a still ffmpeg (alive, no output) reports a stall by time and by count; while a video viewer scrolls, the tab and its cast go
 // smooth, and the encoder scales the smaller images up (no encoder restart).
 //
 // Counter-tests (which sabotage turns which test red): the stall timer or the QUEUE_MAX check removed ⇒ (d) "stall" red; the stall
 // armed for ONE waiting image (`queue.length > 1` → `queue.length`) ⇒ (d) "one held image" red; castStage pinning sharp for ANY
 // video viewer ⇒ (e) "smaller JPEG" waits forever; a frame without its image skipped (`continue`) ⇒ (d) "out of step" red;
 // keyFrame() without the KEY_MIN_MS check ⇒ (d) "right after the start" red; onError called inside fail() ⇒ (d) "inside feed()"
-// red; feedable without the end-marker check ⇒ (a) red; castStage pinning sharp for video-only tabs (the former rule) ⇒ (e) "kept
-// the sharp cast" red; fitsEncoder accepting only the exact size ⇒ (d) "smaller image … restarted" red and (e) a new configuration
+// red; feedable without the end-marker check ⇒ (a) red; castStage pinning sharp for video-only tabs (the former rule) or
+// ignoring videoOnly ⇒ (e) "video cast" red; videoWireHeader keeping the feed-time tb ⇒ (a) red; fitsEncoder accepting only the
+// exact size ⇒ (d) "smaller image … restarted" red and (e) a new configuration
 // while scrolling; fitsEncoder without the aspect check ⇒ (d) "another aspect" red; `-noautoscale` in FFMPEG_ARGS
 // ⇒ (d) "the smaller image broke the encoder"; the duplicate push removed (`dupTimer = setTimeout`
 // deleted) ⇒ (d) "one image" waits forever (the test timeout); the size check in feed removed ⇒ (d) "new size" red (no new
@@ -40,7 +42,7 @@ import test from "node:test";
 import WebSocket from "ws";
 
 import {
-  KEY_MIN_MS, QUEUE_MAX, VIDEO_STREAMS_MAX, codecString, feedable, createVideoEncoder, flvReader, jpegDims, mpjpegPart, takeVideoSlot, videoStreamsOpen, videoTag,
+  FFMPEG_ARGS, KEY_MIN_MS, QUEUE_MAX, VIDEO_STREAMS_MAX, codecString, videoWireHeader, feedable, createVideoEncoder, flvReader, jpegDims, mpjpegPart, takeVideoSlot, videoStreamsOpen, videoTag,
 } from "../electron/server/browser-video.js";
 import { BROWSER_STREAM_DEFAULT, BROWSER_STREAM_SETTING, browserStreamMode, setBrowserStreamMode } from "../electron/server/browser-stream-setting.js";
 import { resolveFfmpeg } from "../electron/server/ffmpeg-path.js";
@@ -96,6 +98,16 @@ test("(a) FLV reader, video tag, codec string, multipart part, JPEG size", () =>
   assert.throws(() => flvReader().push(Buffer.from("NOTFLV-and-more-bytes")), /not an FLV/);
   assert.equal(codecString(cfg.subarray(5)), "avc1.42C01F");
   assert.equal(codecString(Buffer.from([1])), "");
+  // The wire header of an encoded frame: a measured tb is stamped when the frame LEAVES the encoder (the live measurement then shows
+  // the encoder's time inside B); an unmeasured header gets no tb.
+  const measured = videoWireHeader({ tab: "t", seq: 3, tc: 1, tr: 2, tb: 5 }, { key: false, dup: false }, 40);
+  assert.deepEqual(measured, { tab: "t", seq: 3, tc: 1, tr: 2, tb: 40, v: 1, key: false });
+  assert.deepEqual(videoWireHeader({ tab: "t", seq: 3 }, { key: true, dup: true }, 40), { tab: "t", seq: 3, v: 1, key: true, dup: 1 });
+  // The encoder setting chosen by measurement (browser-video.js): superfast crf 24, Baseline (the codec check in (d) holds it).
+  const arg = (k) => FFMPEG_ARGS[FFMPEG_ARGS.lastIndexOf(k) + 1];
+  assert.equal(arg("-preset"), "superfast");
+  assert.equal(arg("-crf"), "24");
+  assert.equal(arg("-profile:v"), "baseline");
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
   assert.equal(mpjpegPart(jpeg, true).toString("latin1"), `--ffmpeg\r\nContent-Type: image/jpeg\r\nContent-Length: 4\r\n\r\n${jpeg.toString("latin1")}\r\n--ffmpeg\r\n`);
   assert.ok(!mpjpegPart(jpeg, false).toString("latin1").startsWith("--ffmpeg"), "the boundary before a later part is the earlier part's end");
@@ -400,7 +412,7 @@ test("(e) real Chromium over the wire: video on, off, busy, not asked, no ffmpeg
     for (let i = 0; i < 10; i++) v.send([{ t: "mouse", type: "mouseWheel", x: 100, y: 100, deltaX: 0, deltaY: 40 }]);
     await waitFor("frames after the scroll", () => v.frames.length >= atScroll + 5);
     assert.equal(getBrowser(id).tabs.get(v.tab).image.stage, "smooth", "the scroll did not make the tab smooth");
-    assert.equal(getBrowser(id).tabs.get(v.tab).castAt, "smooth", "a video viewer kept the sharp cast while scrolling");
+    assert.equal(getBrowser(id).tabs.get(v.tab).castAt, "smoothVideo", "a video-only tab did not scroll in the video cast");
     assert.equal(v.texts.filter((n) => n.event === "video").length, cfgBefore, "the smooth stage restarted the encoder");
     assert.ok(v.frames.slice(atScroll).every((f) => f.header.v === 1 && f.header.w === 400));
 

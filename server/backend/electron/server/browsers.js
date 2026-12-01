@@ -14,7 +14,7 @@
 import { inProject } from "./runtime/inProject.js";
 import { browserCall, endGroup, killAllBrowserGroups, trackBrowser } from "./browser-process.js";
 import { HEARTBEAT, HEARTBEAT_MS } from "./runtime/heartbeat.js";
-import { castParameter, receiptDelay, tickRelease, quietDueFrom, stageAfterInput, stageAfterFrame, stageAfterQuiet, stageStart } from "./browser-image-stage.js";
+import { castParameter, castStageFor, receiptDelay, tickRelease, quietDueFrom, stageAfterInput, stageAfterFrame, stageAfterQuiet, stageStart } from "./browser-image-stage.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -29,7 +29,7 @@ import { withoutForbiddenHeaders, passThroughUpgradeResponse } from "./runtime/r
 import { readDescriptor } from "./runtime/real-path.js";
 import { DEVTOOLS_UPGRADE, STREAM_UPGRADE, upgradeWay } from "./runtime/upgrade-way.js";
 import { readInput, foldInputs, viewerFromWs } from "./browser-wire.js";
-import { createVideoEncoder, feedable, takeVideoSlot } from "./browser-video.js";
+import { createVideoEncoder, feedable, takeVideoSlot, videoWireHeader } from "./browser-video.js";
 import { resolveFfmpeg } from "./ffmpeg-path.js";
 import { browserStreamMode } from "./browser-stream-setting.js";
 import { WebSocketServer } from "ws";
@@ -550,8 +550,10 @@ function imageStage(s, t, fresh) {
 
 // The stage the screencast's size and quality follow — for video viewers too: their encoder scales the smooth stage's smaller image
 // up to its size (browser-video.js fitsEncoder) instead of restarting, and the smaller image is what lets Chromium keep up while
-// scrolling (sharp at dpr 2 about 30 images/s, smooth 42-54, measured in a server container).
-const castStage = (t) => imageOf(t).stage;
+// scrolling (sharp at dpr 2 about 30 images/s, smooth 42-54, measured in a server container). A tab only video viewers watch scrolls
+// in smoothVideo (finer JPEG, it feeds only their encoders). A viewer joining or falling back to JPEG changes no stage by itself;
+// the next input bundle compares again (imageStage) and restarts the cast.
+const castStage = (t) => castStageFor(imageOf(t).stage, { videoOnly: t.viewers.size > 0 && [...t.viewers].every((v) => v.video) });
 
 // Restart a running screencast with the current dimensions (after a resize).
 function restartCast(s, t) { return castFollowUp(t, () => restartCastNow(s, t)); }
@@ -1246,7 +1248,7 @@ function videoOn(t, v) {
   v.video = createVideoEncoder({
     ffmpeg,
     onConfig: ({ codec, description }) => { try { v.res.write(`event: video\ndata: ${JSON.stringify({ state: "config", codec, description: description.toString("base64") })}\n\n`); } catch {} },
-    onFrame: (header, f) => { try { v.res.sendFrame({ ...header, v: 1, key: f.key, ...(f.dup ? { dup: 1 } : {}) }, f.data); } catch {} },
+    onFrame: (header, f) => { try { v.res.sendFrame(videoWireHeader(header, f, Date.now()), f.data); } catch {} },
     onError: (reason) => videoFallback(t, v, "encoder", reason),
   });
   return { on: true };

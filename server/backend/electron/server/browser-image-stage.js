@@ -27,7 +27,15 @@
 export const STAGES = Object.freeze({
   sharp: Object.freeze({ quality: 80 }),
   smooth: Object.freeze({ quality: 60, scale: 0.75 }),
+  // Smooth for a tab only video viewers watch: their JPEG never crosses the link, it only feeds the encoder (browser-video.js), and
+  // x264 spends bits on the JPEG's own artefacts. Measured in a server container on a scroll sequence at dpr 2: quality 80 instead of
+  // 60 made the video frames 31 % smaller (9.1 instead of 13.2 kB) and sharper, at the same encode time; Chromium's rate stayed
+  // within noise (about 38 instead of 39 images/s).
+  smoothVideo: Object.freeze({ quality: 80, scale: 0.75 }),
 });
+
+/** The cast stage of a tab: its image stage, but smooth turns into smoothVideo when every viewer gets video (`videoOnly`). */
+export const castStageFor = (stage, { videoOnly = false } = {}) => (stage === "smooth" && videoOnly ? "smoothVideo" : stage);
 /** How long after the last movement input the tab stays smooth; then sharp (and the final image arrives). Wheel events of a
  *  trackpad burst come on the 16 ms tick, folded over the link per round trip (about 100-150 ms); 400 ms bridges two lost
  *  beats without the image staying soft long after release. */
@@ -51,7 +59,7 @@ export function castParameter(stage, viewSize, dsf) {
     // image at 1.6-3.6 images/s, so the line was full with three images. The bar (520 x 860 x 2 = 1.8 MP) stays fully sharp;
     // only above it the factor drops, never below 1.
     const full = Math.max(1, Math.min(dsf, dpr));
-    const f = stage === "smooth" ? st.scale : Math.max(1, Math.min(full, Math.sqrt(SHARP_PIXEL_MAX / (viewSize.width * viewSize.height))));
+    const f = st.scale ? st.scale : Math.max(1, Math.min(full, Math.sqrt(SHARP_PIXEL_MAX / (viewSize.width * viewSize.height))));
     cap = { maxWidth: Math.min(4096, Math.ceil(viewSize.width * f)), maxHeight: Math.min(2560, Math.ceil(viewSize.height * f)) };
   }
   return { format: "jpeg", quality: st.quality, ...cap, everyNthFrame: 1 };

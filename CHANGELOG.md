@@ -6,6 +6,13 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Changed
+
+- The streamed browser's video mode needs about half the bytes per frame while scrolling and looks sharper: a tab only video
+  viewers watch scrolls with a finer source image (it feeds the encoder only, it never crosses the link), and the encoder uses a
+  more efficient setting at the same speed.
+- The browser's live measurement shows the encoder's time in video mode (a frame's send time is now taken after encoding).
+
 ## [0.7.0] - 2026-12-01
 
 ### Changed
