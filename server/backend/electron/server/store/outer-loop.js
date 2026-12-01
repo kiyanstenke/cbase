@@ -15,6 +15,8 @@
 //                         run is `until_message_id` of the last FINISHED one (messages.id — timestamps are not
 //                         unique per ms). `stage` (only a gapless agent): the track of the run was 2^-stage of the
 //                         full one (outerloop/track.js) — the stage of the next is computed from the last.
+//                         `calls`: the run's tool calls in order, compact (outerloop/calls.js) — what it did, readable
+//                         after an `error`; written with the end.
 //   outer_loop_notes     the output: one note per finished run, immutable, unbounded.
 //   outer_loop_notes_fts full text ONLY over notes of a summarizer — contentless FTS5, insert trigger with WHEN on
 //                         the agent row; without FTS5 or `contentless_delete` it is logged and the note search is
@@ -52,6 +54,7 @@ const COLUMN_UPKEEP_MARK = "upkeep_mark INTEGER NOT NULL DEFAULT 1 CHECK (upkeep
 // The toggle "abort on new message" — the same rule: ONE definition for CREATE and ALTER.
 const COLUMN_ABORTING_TURN = "aborting_turn INTEGER NOT NULL DEFAULT 0 CHECK (aborting_turn IN (0, 1))";
 const COLUMN_STAGE = "stage INTEGER NOT NULL DEFAULT 0 CHECK (stage >= 0)";
+const COLUMN_CALLS = "calls TEXT NOT NULL DEFAULT '[]'";
 
 function initOuterLoopSchema() {
   db.exec(`
@@ -127,7 +130,8 @@ function initOuterLoopSchema() {
       cached INTEGER NOT NULL DEFAULT 0,
       cost REAL,
       session_id TEXT NOT NULL DEFAULT '',
-      ${COLUMN_STAGE}
+      ${COLUMN_STAGE},
+      ${COLUMN_CALLS}
     );
     CREATE INDEX IF NOT EXISTS outer_loop_runs_agent ON outer_loop_runs(agent_id, started_at DESC);
     CREATE INDEX IF NOT EXISTS outer_loop_runs_chat ON outer_loop_runs(chat_id, agent_id, started_at DESC);
@@ -159,6 +163,7 @@ function initOuterLoopSchema() {
   }
   const runColumns = new Set(db.prepare("PRAGMA table_info(outer_loop_runs)").all().map((c) => c.name));
   if (!runColumns.has("stage")) db.exec(`ALTER TABLE outer_loop_runs ADD COLUMN ${COLUMN_STAGE}`);
+  if (!runColumns.has("calls")) db.exec(`ALTER TABLE outer_loop_runs ADD COLUMN ${COLUMN_CALLS}`);
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS outer_loop_agenda_keeper_je_ws ON outer_loop_agents(workspace_id) WHERE agenda_keeper = 1");
   // The FTS in ONE transaction with its triggers: no index, no triggers — a trigger on a missing table would
   // otherwise fail every note insert ("no such table"), even without search.
@@ -217,6 +222,7 @@ function runFrom(r) {
     error: r.error, provider: r.provider, model: r.model, billing: r.billing,
     input: Number(r.input) || 0, output: Number(r.output) || 0, cached: Number(r.cached) || 0,
     cost: r.cost === null || r.cost === undefined ? null : Number(r.cost), sessionId: r.session_id, stage: Number(r.stage) || 0,
+    calls: (() => { const v = json(r.calls, []); return Array.isArray(v) ? v : []; })(),
   };
 }
 
@@ -422,7 +428,7 @@ function outerLoopRunState(id, state, { parkedUntil = null, error = "", increase
  * The end of an OPEN run: state, watermark, consumption, session. Fields that are missing (undefined) stay as
  * they are. → bool (false: row gone or already ended).
  */
-function outerLoopRunEnd(id, { state, error = "", untilMessageId, provider, model, billing, input, output, cached, cost, sessionId, endedAt = Date.now() } = {}) {
+function outerLoopRunEnd(id, { state, error = "", untilMessageId, provider, model, billing, input, output, cached, cost, sessionId, calls, endedAt = Date.now() } = {}) {
   const set = ["state = ?", "error = ?", "ended_at = ?", "parked_until = NULL"];
   const values = [String(state), String(error ?? ""), Number(endedAt)];
   const opt = { until_message_id: untilMessageId, provider, model, billing, input, output, cached, session_id: sessionId };
@@ -432,6 +438,7 @@ function outerLoopRunEnd(id, { state, error = "", untilMessageId, provider, mode
     values.push(["until_message_id", "input", "output", "cached"].includes(column) ? Number(v) || 0 : String(v ?? ""));
   }
   if (cost !== undefined) { set.push("cost = ?"); values.push(cost === null ? null : Number(cost)); }
+  if (Array.isArray(calls)) { set.push("calls = ?"); values.push(JSON.stringify(calls)); }
   return db.prepare(`UPDATE outer_loop_runs SET ${set.join(", ")} WHERE id = ? AND state IN (${list(STATES_OPEN)})`)
     .run(...values, String(id ?? ""), ...STATES_OPEN).changes > 0;
 }

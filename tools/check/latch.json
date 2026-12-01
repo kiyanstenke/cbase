@@ -260,6 +260,7 @@
     "outerloop-send.test.js",
     "outerloop-visibility.test.js",
     "outerloop-track.test.js",
+    "outerloop-calls.test.js",
     "permission-gate.test.js",
     "playwright-capabilities.test.js",
     "ports-findings.test.js",

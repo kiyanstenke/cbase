@@ -76,7 +76,9 @@ export function publicRun(run, { cache = null } = {}) {
   if (!run) return null;
   // The tally per run only for the keeper — for every other agent there is no log, `null` says "not applicable".
   const upkeep = agentOf(run.agentId, cache)?.agendaKeeper ? store.agendaUpkeepTally({ runIds: [run.id] }).get(String(run.id)) ?? null : null;
-  return { ...run, chatTitle: chatTitleOf(run.chatId, cache), chatKind: chatKindOf(run.chatId, cache), upkeep };
+  // `calls` (the call log, outerloop/calls.js) stays in the store: up to 60 entries per run would weigh down every run list.
+  const { calls: _calls, ...shown } = run;
+  return { ...shown, chatTitle: chatTitleOf(run.chatId, cache), chatKind: chatKindOf(run.chatId, cache), upkeep };
 }
 
 export function publicNote(note, { cache = null } = {}) {

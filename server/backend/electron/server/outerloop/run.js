@@ -58,6 +58,7 @@ import { broadcast } from "../runtime/sse.js";
 import { costFor } from "../account/prices.js";
 import { activation, sinceFor } from "./activation.js";
 import { needsProject, externalNames, outerLoopSet, setRow } from "./set.js";
+import { KEEPER_CALL_CAP, KEEPER_FAIL_STREAK, createCallWatch } from "./calls.js";
 import { CODEX_WRITES, buildInput, withoutFenceLeftovers, outerLoopFrame } from "./input.js";
 import { publicRun } from "./publiclyVisible.js";
 import { upkeepQuietReason } from "../agenda/upkeep.js";
@@ -306,7 +307,9 @@ async function startCore({ agent, chat, run, instance, atProject, fromId, since,
       overruled: false,
       booking: { chatId: chat.id, source: "outer_loop", agentId: agent.id },
     };
-    entry = { ctl: null, agentId: agent.id, chatId: chat.id, untilId: input.untilId, rest: Boolean(input.rest), sessionId: "", parked: false };
+    // Every run logs its tool calls (outerloop/calls.js); the agenda keeper's are braked as well.
+    const watch = agent.agendaKeeper ? createCallWatch({ cap: KEEPER_CALL_CAP, failStreak: KEEPER_FAIL_STREAK }) : createCallWatch();
+    entry = { ctl: null, agentId: agent.id, chatId: chat.id, untilId: input.untilId, rest: Boolean(input.rest), sessionId: "", parked: false, watch, stop: "" };
     cores.set(id, entry);
     ctl = openAgents(context, {
       event: () => {},
@@ -315,8 +318,8 @@ async function startCore({ agent, chat, run, instance, atProject, fromId, since,
       own: true,
       outerLoop: { agentId: agent.id, runId: id },
       frame: outerLoopFrame(agent, chat, set, { projectName }),
-      // The history of a run does not belong in the observed chat (it appears in no agent rail).
-      sink: () => {},
+      // The history of a run does not belong in the observed chat (it appears in no agent rail) — only the call log reads it.
+      sink: (evt) => brake(id, watch.observe(evt)),
       deposit: { remember: (image) => parkState(id, image), row: () => {} },
     });
     entry.ctl = ctl;
@@ -335,6 +338,22 @@ async function startCore({ agent, chat, run, instance, atProject, fromId, since,
     if (!closed && store.outerLoopRunApplies(id)) end(id, { state: "error", error: String(e?.message || e).slice(0, 2000) });
     afterRunCheck(agent.id, chat.id, "error");
     return { started: false, reason: "error", runId: id };
+  }
+}
+
+// The brake (outerloop/calls.js): the reason stands on the entry, the agent is stopped — its end comes through `atEnd` like
+// every other one, with its consumption, and `runEnd` writes `error` with this reason instead of the stop's own wording.
+function brake(runId, stop) {
+  const k = cores.get(runId);
+  if (!stop || !k || k.stop) return;
+  k.stop = stop.kind === "cap"
+    ? T`Stopped after ${stop.count} tool calls: an agenda keeper run needs one read and a few writes — this one kept going.`
+    : stop.last?.error
+      ? T`Stopped after ${stop.count} failed tool calls in a row — last: ${stop.last.tool}: ${stop.last.error}`
+      : T`Stopped after ${stop.count} failed tool calls in a row.`;
+  console.error(`[outer-loop] run ${runId}: ${k.stop}`);
+  for (const a of k.ctl?.list?.() || []) {
+    try { k.ctl.stop(a.agentId); } catch (e) { console.error("[outer-loop] stop:", e?.message || e); }
   }
 }
 
@@ -375,11 +394,13 @@ function runEnd(runId, info) {
   // Reported cost (OpenRouter, USD — `u.cost`, only if every round carried an amount) takes precedence over the estimate
   // at the catalog price (prices.js). A subscription has none (null).
   try { cost = costFor({ model, input: u.input, output: u.output, cached: u.cached, billing, reported: u.cost }); } catch { cost = null; }
-  const consumption = { provider, model, billing, input: Number(u.input) || 0, output: Number(u.output) || 0, cached: Number(u.cached) || 0, cost, sessionId: k.sessionId || "" };
+  const consumption = { provider, model, billing, input: Number(u.input) || 0, output: Number(u.output) || 0, cached: Number(u.cached) || 0, cost, sessionId: k.sessionId || "", calls: k.watch.log() };
   const raw = String(r.report || "").trim();
   const text = r.status === "completed" && raw !== NO_REPORT ? withoutFenceLeftovers(raw) : "";
   let state;
-  if (r.status === "completed" && text) {
+  if (k.stop) {
+    state = end(runId, { state: "error", error: k.stop, ...consumption }) ? "error" : "";
+  } else if (r.status === "completed" && text) {
     store.createOuterLoopNote({ agentId: k.agentId, chatId: k.chatId, runId, text });
     state = end(runId, { state: "finished", untilMessageId: k.untilId, ...consumption }) ? "finished" : "";
   } else if (r.status === "completed") {
