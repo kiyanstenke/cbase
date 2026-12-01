@@ -21,6 +21,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   next click or key press.
 - Dragging in the streamed browser works: scroll bars, sliders and text selections follow the mouse. A move with the button
   held reached the browser as plain hovering, so nothing was dragged.
+- Releasing the mouse outside the streamed browser after a drag no longer leaves the button pressed in the page, which made
+  later clicks open menus or select text at random.
 - The agenda keeper no longer runs into the step cap of 60 tool rounds when it keeps repeating a call that fails: a run stops
   after 20 tool calls or after 4 failed calls in a row, with the reason in the run's error. Every outer loop run now records
   its tool calls (tool, success, a short error) with the run, so a failed run shows what it did.

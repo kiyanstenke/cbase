@@ -393,6 +393,13 @@ test("Input queue: BrowserPane flushes through wireFlush, and its fold timer cal
   assert.match(pane, /foldTimer\.current = setTimeout\(\(\) => \{ foldTimer\.current = null; flushInput\(true\); \}, 16\)/, "the fold timer does not flush as due");
 });
 
+test("Binding: a press captures the pointer — the release reaches the page even outside the surface (else the button stays down)", () => {
+  const pane = read("src/components/BrowserPane.tsx");
+  assert.match(pane, /onPointerDown=\{capture\}/, "the surface does not capture the pointer on press");
+  assert.match(pane, /e\.currentTarget\.setPointerCapture\(e\.pointerId\)/, "capture() does not call setPointerCapture");
+  assert.match(pane, /if \(e\.pointerType !== "mouse" \|\| !idRef\.current \|\| onScrollbar\(e\)\) return;/, "capture() also takes the surface's own scroll bar (or touch)");
+});
+
 test("Input queue: BrowserPane folds through foldInput", () => {
   const pane = read("src/components/BrowserPane.tsx");
   assert.match(pane, /queueRef\.current = foldInput\(queueRef\.current, /, "BrowserPane.push does not fold through foldInput");

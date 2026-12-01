@@ -486,6 +486,14 @@ function BrowserStream({
       buttons: e.buttons, clickCount: type === "mouseMoved" ? 0 : (e.detail || 1), modifiers: MOD(e),
     });
   };
+  // A press holds the pointer (pointer capture) until release: moves and the release then reach the surface even when the mouse
+  // leaves it mid-drag (a scroll bar pulled past the edge). Without it the release never went out — Chromium kept the button down,
+  // and every later click hit a page that still saw a drag (menus opened at random, the next drag did nothing). Not on the
+  // surface's own scroll bar: that one the browser drags natively.
+  const capture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "mouse" || !idRef.current || onScrollbar(e)) return;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ }
+  };
   // The wheel (rule: lib/browser-surface wheelTarget): vertical goes to the page; horizontal (or Shift) scrolls the surface as
   // long as it can in that direction, else to the page. Always preventDefault — the surface scrolls only when the rule says so.
   const wheelRef = useRef<(e: WheelEvent) => void>(() => {});
@@ -783,6 +791,7 @@ function BrowserStream({
           tabIndex={0}
           data-browser-surface={situation ? (situation.scrolls ? "scrolls" : "matches") : "preset"}
           className="cb-scroll-track absolute inset-0 flex items-start overflow-x-auto overflow-y-hidden overscroll-x-contain outline-none"
+          onPointerDown={capture}
           onMouseDown={mouse("mousePressed")}
           onMouseUp={mouse("mouseReleased")}
           onMouseMove={mouse("mouseMoved")}
