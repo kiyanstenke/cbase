@@ -140,6 +140,21 @@ export function tabAfterTabs(a: { sel: string; agentTab: string; prior: string; 
 /** An event of the queue (the fields the folding reads; the rest travels along). */
 export type Input = { t?: string; type?: string; x?: number; y?: number; deltaX?: number; deltaY?: number; [k: string]: unknown };
 
+/** What the pane does with its input queue on the wire. Hover and wheel collect for one frame tick (the fold timer) — everything
+ *  else goes at once, together with what was collected before it.
+ *    "none"  the queue is empty
+ *    "arm"   only hover/wheel and no timer yet: start the timer
+ *    "wait"  only hover/wheel and the timer runs: it will send
+ *    "send"  send the queue now — something else is in it, or the timer has fired (`due`)
+ *  `due` is the whole point: the fired timer must SEND. Without it the timer only armed the next one, a queue of wheel and hover
+ *  never went out until a click took it along — the page did not scroll with the wheel, hover lagged behind. */
+export type WireFlush = "none" | "arm" | "wait" | "send";
+export function wireFlush(q: readonly Input[], armed: boolean, due: boolean): WireFlush {
+  if (!q.length) return "none";
+  if (due || !q.every((e) => e.type === "mouseMoved" || e.type === "mouseWheel")) return "send";
+  return armed ? "wait" : "arm";
+}
+
 /** The queue after the new event e: a new list, the old one stays unchanged. */
 export function foldInput(q: readonly Input[], e: Input): Input[] {
   const last = q[q.length - 1];

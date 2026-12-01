@@ -51,7 +51,8 @@
 // red.
 //
 // The input queue: deleting the wheel folding (every wheel single) turns "a wheel burst becomes ONE event" red; mouseMoved appended
-// instead of replaced turns "hovering replaces" red; BrowserPane without foldInput turns the binding red.
+// instead of replaced turns "hovering replaces" red; BrowserPane without foldInput turns the binding red; wireFlush ignoring `due`
+// (the fired fold timer re-arms instead of sending — the wheel never left until a click) turns "a fired timer sends" red.
 //
 // Run:  node --test web/test/browser-stream.test.mjs
 import { test } from "node:test";
@@ -74,7 +75,7 @@ execFileSync(process.execPath, [
   tsc, path.join(webDir, "src", "lib", "browser-stream.ts"),
   "--outDir", out, "--module", "es2022", "--target", "es2022", "--moduleResolution", "bundler",
 ], { stdio: "pipe" });
-const { foldInput, GONE_STATE_START, countGone, ensureAfterGone, ACK_CHANNEL_START, ACK_BUNDLE_MS, ACK_AT_LATEST_MS, ackNewViewer, rememberAck, ackDue, ackDueFrom, ackWithoutWait, ackSent, ackBack } = await import(pathToFileURL(path.join(out, "browser-stream.js")).href);
+const { foldInput, wireFlush, GONE_STATE_START, countGone, ensureAfterGone, ACK_CHANNEL_START, ACK_BUNDLE_MS, ACK_AT_LATEST_MS, ackNewViewer, rememberAck, ackDue, ackDueFrom, ackWithoutWait, ackSent, ackBack } = await import(pathToFileURL(path.join(out, "browser-stream.js")).href);
 try { fs.rmSync(out, { recursive: true, force: true }); }
 catch (e) { console.warn("[test] temp directory left behind:", String(e?.message || e).slice(0, 120)); }
 
@@ -359,6 +360,37 @@ test("Input queue: hovering replaces, click and key stay single and in order, th
   // A wheel after a click does not fold across the click.
   q = foldInput([{ t: "mouse", type: "mouseWheel", deltaY: 10 }, { t: "mouse", type: "mousePressed" }], { t: "mouse", type: "mouseWheel", deltaY: 10 });
   assert.equal(q.length, 3);
+});
+
+test("Input queue on the wire: hover and wheel wait one tick, then GO — a fired timer sends, it does not re-arm", () => {
+  const wheel = [{ t: "mouse", type: "mouseWheel", deltaY: 60 }];
+  assert.equal(wireFlush([], false, false), "none");
+  assert.equal(wireFlush(wheel, false, false), "arm", "a wheel alone goes out at once (no folding)");
+  assert.equal(wireFlush(wheel, true, false), "wait");
+  assert.equal(wireFlush(wheel, false, true), "send", "the fired timer re-arms instead of sending — the wheel never goes out");
+  assert.equal(wireFlush([{ t: "mouse", type: "mouseMoved" }], false, true), "send");
+  assert.equal(wireFlush([...wheel, { t: "mouse", type: "mousePressed" }], true, false), "send", "a click waits for the fold timer");
+
+  // The pane's loop, played through: a wheel-only queue leaves within ONE tick (it once stayed until the next click).
+  let queue = [...wheel];
+  let armed = null;
+  const sent = [];
+  const flush = (due = false) => {
+    const step = wireFlush(queue, Boolean(armed), due);
+    if (step === "arm") { armed = () => { armed = null; flush(true); }; return; }
+    if (step === "send") { sent.push(queue); queue = []; }
+  };
+  flush();
+  assert.equal(sent.length, 0, "sent before the tick");
+  for (let tick = 0; tick < 3 && armed; tick++) armed();
+  assert.equal(sent.length, 1, "the wheel did not leave after the tick");
+  assert.equal(armed, null, "the timer re-armed itself");
+});
+
+test("Input queue: BrowserPane flushes through wireFlush, and its fold timer calls flushInput(true)", () => {
+  const pane = read("src/components/BrowserPane.tsx");
+  assert.match(pane, /const step = wireFlush\(queueRef\.current, Boolean\(foldTimer\.current\), due\);/);
+  assert.match(pane, /foldTimer\.current = setTimeout\(\(\) => \{ foldTimer\.current = null; flushInput\(true\); \}, 16\)/, "the fold timer does not flush as due");
 });
 
 test("Input queue: BrowserPane folds through foldInput", () => {

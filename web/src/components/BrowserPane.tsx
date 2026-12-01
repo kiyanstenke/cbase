@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, API_BASE } from "@/lib/api";
-import { ACK_CHANNEL_START, GONE_STATE_START, ackDue, ackDueFrom, ackSent, rememberAck, ackNewViewer, ackWithoutWait, ackBack, responseApplies, foldInput, ensureAfterGone, ensureTarget, tabAfterHello, tabAfterTabs, countGone, type Input } from "@/lib/browser-stream";
+import { ACK_CHANNEL_START, GONE_STATE_START, ackDue, ackDueFrom, ackSent, rememberAck, ackNewViewer, ackWithoutWait, ackBack, responseApplies, foldInput, wireFlush, ensureAfterGone, ensureTarget, tabAfterHello, tabAfterTabs, countGone, type Input } from "@/lib/browser-stream";
 import { nativeAvailable, scopeFromApiBase } from "@/lib/browser-native";
 import { MESS_TOGGLE, MEASURE_TICK_MS, measuringOn, messSummary, streamUrl, type MessFrame, type MessClick } from "@/lib/browser-wire";
 import { streamSource, type StreamSource } from "@/lib/browser-source";
@@ -200,14 +200,15 @@ function BrowserStream({
   // While a batch is in flight, new events collect and go out afterwards bundled — order guaranteed, latency = 1 RTT.
   const inflightRef = useRef(false);
   const foldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const flushInput = useCallback(() => {
+  // `due`: called by the fold timer — the collected hover/wheel goes out now (lib/browser-stream wireFlush).
+  const flushInput = useCallback((due = false) => {
     // Over the wire (lib/browser-source): the socket keeps the order itself, no POST in flight. Hover and wheel collect for up
     // to one frame tick (16 ms, foldInput), everything else goes at once — with what was collected before it.
-    if (esRef.current?.transport === "ws" && queueRef.current.length && idRef.current) {
-      const onlyFoldable = queueRef.current.every((e) => e.type === "mouseMoved" || e.type === "mouseWheel");
-      if (onlyFoldable && !foldTimer.current) { foldTimer.current = setTimeout(() => { foldTimer.current = null; flushInput(); }, 16); return; }
-      if (onlyFoldable && foldTimer.current) return;
-      if (esRef.current.send({ tab: selRef.current, events: queueRef.current })) { queueRef.current = []; return; }
+    if (esRef.current?.transport === "ws" && idRef.current) {
+      const step = wireFlush(queueRef.current, Boolean(foldTimer.current), due);
+      if (step === "arm") { foldTimer.current = setTimeout(() => { foldTimer.current = null; flushInput(true); }, 16); return; }
+      if (step === "wait") return;
+      if (step === "send" && esRef.current.send({ tab: selRef.current, events: queueRef.current })) { queueRef.current = []; return; }
     }
     if (inflightRef.current || !queueRef.current.length || !idRef.current) return;
     const events = queueRef.current;
