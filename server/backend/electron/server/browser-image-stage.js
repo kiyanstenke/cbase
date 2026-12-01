@@ -117,6 +117,21 @@ export function receiptDelay({ stage = "sharp", recorder = false }) {
   return PAGE_TICK_MS;
 }
 
+/** Hovering (a move without a button) releases the tick too — a hover effect (a link that colours, a menu that opens on hover)
+ *  otherwise came with the next tick, up to PAGE_TICK_MS late (measured: input → image ~120 ms, plus that). But at most every
+ *  HOVER_TICK_MS: a mouse moving over a page that moves by itself would otherwise pull a sharp image per input bundle (16 ms,
+ *  about 180 kB each) — the very flood the tick holds back. 50 ms = at most 20 images/s while hovering. */
+export const HOVER_TICK_MS = 50;
+export const hoverInput = (e) => Boolean(e && e.t === "mouse" && e.type === "mouseMoved" && !(e.buttons | 0));
+/** Does this input bundle release the waiting acknowledgement at `now`? Human input always; hovering only HOVER_TICK_MS after
+ *  the last hover release (`lastHover`). → { release, lastHover } */
+export function tickRelease(events, now, lastHover = -Infinity) {
+  const list = Array.isArray(events) ? events : [];
+  if (list.some(humanInput)) return { release: true, lastHover };
+  if (list.some(hoverInput) && now - lastHover >= HOVER_TICK_MS) return { release: true, lastHover: now };
+  return { release: false, lastHover };
+}
+
 /** Is this event a human input (for the tick)? Everything except acknowledgements and mere hovering. */
 export function humanInput(e) {
   if (!e || typeof e !== "object") return false;

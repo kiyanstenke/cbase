@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Changed
+
+- The streamed browser answers hovering faster: a hover effect no longer waits for the page tick (up to 200 ms), at most
+  every 50 ms a mouse move releases the next image. In video mode the last image of a burst is held about 25 ms shorter.
+
 ### Added
 
 - The streamed browser on the web can arrive as video: Settings → Browser → "Stream format" switches between single images

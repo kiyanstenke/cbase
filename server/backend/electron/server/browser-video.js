@@ -21,8 +21,10 @@
 import { spawn } from "node:child_process";
 import { writeStdin } from "./providers/kind-stdin.js";
 
-/** How long after a real image the duplicate follows when nothing else came (one frame interval at 30 images/s, plus a little). */
-export const DUP_MS = 34;
+/** How long after a real image the duplicate follows when nothing else came. It is the latency video adds to the LAST image of
+ *  a burst (ffmpeg holds it until something follows): 34 ms at first (one frame at 30 images/s), now 10 — a duplicate of an
+ *  unchanged image costs a few hundred bytes and little encoding, the wait cost every input its echo. */
+export const DUP_MS = 10;
 /** Concurrent video streams of this backend. Measured: the bar sharp at 30 images/s ≈ 0.42 of a thread; two of them stay under one
  *  thread of the four, the third viewer gets JPEG. */
 export const VIDEO_STREAMS_MAX = 2;

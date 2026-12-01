@@ -14,7 +14,7 @@
 import { inProject } from "./runtime/inProject.js";
 import { browserCall, endGroup, killAllBrowserGroups, trackBrowser } from "./browser-process.js";
 import { HEARTBEAT, HEARTBEAT_MS } from "./runtime/heartbeat.js";
-import { castParameter, humanInput, receiptDelay, quietDueFrom, stageAfterInput, stageAfterFrame, stageAfterQuiet, stageStart } from "./browser-image-stage.js";
+import { castParameter, receiptDelay, tickRelease, quietDueFrom, stageAfterInput, stageAfterFrame, stageAfterQuiet, stageStart } from "./browser-image-stage.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -1370,7 +1370,10 @@ export async function dispatchInput(id, tabId, events) {
   }
   // The page beat: AFTER delivery (Chromium has processed the input) the waiting screencast ack goes at once — the next image shows
   // the response without waiting for the beat; afterwards the beat applies again.
-  if ((Array.isArray(events) ? events : []).some(humanInput)) receiptNow(t);
+  // Hovering too, at most every HOVER_TICK_MS (tickRelease) — else a hover effect waited for the tick.
+  const tick = tickRelease(events, Date.now(), t.hoverReleaseAt);
+  t.hoverReleaseAt = tick.lastHover;
+  if (tick.release) receiptNow(t);
   return { ok: true };
 }
 

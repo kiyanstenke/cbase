@@ -14,7 +14,10 @@
 // rest and on tick, typing stays sharp, scrolling becomes smooth (390 px) and ends with a sharp final image, measuring
 // points only with measure; (i) real Chromium: the retry in startCast.
 //
-// Counter-tests (each alone): stageAfterFrame with the old density rule => (b), (d), (e) and (h) red; keys as movement
+// (g2) hovering releases the tick at most every HOVER_TICK_MS (tickRelease), and dispatchInput uses it.
+//
+// Counter-tests (each alone): tickRelease ignoring hovering ⇒ (g2) "waits for the page tick" red; without the HOVER_TICK_MS
+// spacing ⇒ (g2) "on every bundle" red; stageAfterFrame with the old density rule => (b), (d), (e) and (h) red; keys as movement
 // (movementInput: every keyDown) => (c) and (h) red; quiet from the last frame => (d), (e) and (h) red; page tick 0 => (g)
 // and (h) red; the retry in startCast removed => (i) red.
 import assert from "node:assert/strict";
@@ -25,7 +28,7 @@ import path from "node:path";
 import test from "node:test";
 
 import {
-  QUIET_MS, SHARP_PIXEL_MAX, PAGE_TICK_MS, STAGES, movementInput, castParameter, humanInput, receiptDelay, quietDueFrom, stageAfterInput,
+  QUIET_MS, SHARP_PIXEL_MAX, PAGE_TICK_MS, HOVER_TICK_MS, STAGES, movementInput, castParameter, humanInput, hoverInput, tickRelease, receiptDelay, quietDueFrom, stageAfterInput,
   stageAfterFrame, stageAfterQuiet, stageStart,
 } from "../electron/server/browser-image-stage.js";
 import { act, attachViewer, closeBrowser, dispatchInput, ensureUserBrowser, getBrowser, resolveChromium } from "../electron/server/browsers.js";
@@ -142,6 +145,27 @@ test("(g) page tick: in the sharp stage the ack waits PAGE_TICK_MS — not in sm
     assert.equal(humanInput(e), true, JSON.stringify(e));
   }
   for (const e of [{ t: "mouse", type: "mouseMoved" }, { t: "ack", v: "x", seq: 1 }, null]) assert.equal(humanInput(e), false, JSON.stringify(e));
+});
+
+test("(g2) hovering releases the tick too, but at most every HOVER_TICK_MS — a hover effect does not wait for the tick, an animation is not flooded", () => {
+  const hover = [{ t: "mouse", type: "mouseMoved", buttons: 0 }];
+  assert.equal(hoverInput(hover[0]), true);
+  assert.equal(hoverInput({ t: "mouse", type: "mouseMoved", buttons: 1 }), false, "a drag is human input, not hovering");
+  // The first hover releases at once.
+  let r = tickRelease(hover, 1000);
+  assert.deepEqual(r, { release: true, lastHover: 1000 }, "a hover waits for the page tick");
+  // Within HOVER_TICK_MS: no further release (an input bundle every 16 ms would pull a sharp image each).
+  r = tickRelease(hover, 1000 + HOVER_TICK_MS - 1, r.lastHover);
+  assert.deepEqual(r, { release: false, lastHover: 1000 }, "hovering releases on every bundle");
+  r = tickRelease(hover, 1000 + HOVER_TICK_MS, r.lastHover);
+  assert.deepEqual(r, { release: true, lastHover: 1000 + HOVER_TICK_MS });
+  // Human input always, and it does not use up the hover budget.
+  assert.deepEqual(tickRelease([{ t: "mouse", type: "mousePressed" }], 1001, 1000), { release: true, lastHover: 1000 });
+  assert.deepEqual(tickRelease([{ t: "ack", v: "x", seq: 1 }], 5000, 0), { release: false, lastHover: 0 });
+  assert.deepEqual(tickRelease(null, 5000, 0), { release: false, lastHover: 0 });
+  // dispatchInput uses the rule, with the tab's last hover release.
+  const src = fs.readFileSync(new URL("../electron/server/browsers.js", import.meta.url), "utf8");
+  assert.match(src, /const tick = tickRelease\(events, Date\.now\(\), t\.hoverReleaseAt\);\s*t\.hoverReleaseAt = tick\.lastHover;\s*if \(tick\.release\) receiptNow\(t\);/, "dispatchInput does not release the tick through tickRelease");
 });
 
 // ── against real Chromium ──
