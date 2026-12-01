@@ -201,6 +201,7 @@ const NEW_SINCE_SPLIT = [
   "/api/workspaces/{ws}/dyn-workflows", // the library of dynamic workflows
   "/api/dyn-workflow-cap", // the per-user cap of the workflow agents (settings/routes.js)
   "/api/dyn-workflow-size", // the size guideline of dynamic workflows (settings/routes.js)
+  "/api/browser-stream", // how the streamed browser is sent: single images or video (settings/routes.js)
   "/api/projectbox/ops-status", // ops status for the operator's status check (projectbox/relocation/routes.js projectboxOpsRoutes) — never a probe
   "/api/projectCreation/rules", // the rules for web and iOS (projectbox/setup/routes.js) — answers even without operation
   "/api/preview-links", // list of the links (preview/routes.js) — answers even without operation and access (200), fits as a probe after the bundle swap

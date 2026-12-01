@@ -6,6 +6,7 @@ import { ACK_CHANNEL_START, GONE_STATE_START, ackDue, ackDueFrom, ackSent, remem
 import { nativeAvailable, scopeFromApiBase } from "@/lib/browser-native";
 import { MESS_TOGGLE, MEASURE_TICK_MS, measuringOn, messSummary, streamUrl, type MessFrame, type MessClick } from "@/lib/browser-wire";
 import { streamSource, type StreamSource } from "@/lib/browser-source";
+import { VIDEO_CONFIG_WAIT_MS, videoDecodable, videoSink, type VideoHeader } from "@/lib/browser-video";
 import { chatPath } from "@/lib/chat-instance";
 import { fitting, wheelTarget, viewportMatches } from "@/lib/browser-surface";
 import { BrowserNative } from "@/components/BrowserNative";
@@ -284,9 +285,40 @@ function BrowserStream({
     if (!browserId || !active) return;
     const measure = Boolean(measureRef.current);
     const sseUrl = `${base}/${browserId}/stream${selTab || measure ? "?" : ""}${new URLSearchParams({ ...(selTab ? { tab: selTab } : {}), ...(measure ? { measure: "1" } : {}) }).toString()}`;
-    const es = streamSource({ wsUrl: streamUrl(API_BASE, window.location.href, browserId, selTab, measure), sseUrl });
+    // Video (lib/browser-video.ts) only where WebCodecs decode — the server decides by its setting and answers in hello.video.
+    const canVideo = videoDecodable();
+    const es = streamSource({ wsUrl: streamUrl(API_BASE, window.location.href, browserId, selTab, measure, canVideo), sseUrl });
     esRef.current = es;
     const token = ++frameToken.current;
+    // The video viewer's decoder: one per viewer (a new hello is a new viewer with a new encoder). Its images are drawn like the
+    // JPEGs; a failing decoder asks the server for JPEG again ("off"), a chain without its key frame asks for one ("keyframe").
+    const videoControl = (action: "off" | "keyframe") => {
+      const vid = vidRef.current;
+      if (vid) esRef.current?.send({ tab: selRef.current, events: [{ t: "video", v: vid, action }] });
+    };
+    let sink: ReturnType<typeof videoSink<VideoFrame>> | null = null;
+    let configWait: ReturnType<typeof setTimeout> | null = null;
+    const sinkEnd = () => { if (configWait) clearTimeout(configWait); configWait = null; sink?.close(); sink = null; };
+    const draw = (img: CanvasImageSource, pw: number, ph: number, d: { w: number; h: number }) => {
+      const c = canvasRef.current;
+      if (!c) return;
+      if (c.width !== pw || c.height !== ph) {
+        c.width = pw;
+        c.height = ph;
+      }
+      const ctx = c.getContext("2d");
+      if (ctx) {
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, 0, 0);
+      }
+      frameMeta.current = { w: d.w, h: d.h };
+      // Only a CHANGE of the viewport re-renders (the agent changes it, another tab, the emulation takes effect).
+      const old = frameGrRef.current;
+      if (d.w > 0 && d.h > 0 && (!old || old.w !== d.w || old.h !== d.h)) {
+        frameGrRef.current = { w: d.w, h: d.h };
+        setFrameGr(frameGrRef.current);
+      }
+    };
     es.addEventListener("hello", (ev) => {
       const d = JSON.parse((ev as MessageEvent).data);
       setKind(d.kind);
@@ -296,9 +328,33 @@ function BrowserStream({
       vidRef.current = d.vid || "";
       ackTimerClean(); // a scheduled ack belonged to the old viewer
       ackRef.current = ackNewViewer(ackRef.current); // seq counts from the start
+      sinkEnd();
+      if (d.video?.on && canVideo) {
+        sink = videoSink<VideoFrame>({
+          Decoder: VideoDecoder,
+          Chunk: EncodedVideoChunk,
+          onImage: (frame, h: VideoHeader) => {
+            if (!selRef.current || h.tab === selRef.current) draw(frame, frame.displayWidth, frame.displayHeight, h); // not an old tab's
+            frame.close();
+          },
+          onKeyNeeded: () => videoControl("keyframe"),
+          onFail: () => videoControl("off"),
+        });
+        // The server said video, but no configuration came (its encoder stalled before the first image): ask for JPEG rather than
+        // stay blank. VIDEO_CONFIG_WAIT_MS is generous — healthy, the configuration follows hello within tens of ms.
+        configWait = setTimeout(() => {
+          configWait = null;
+          if (sink && !sink.configured) { sinkEnd(); videoControl("off"); }
+        }, VIDEO_CONFIG_WAIT_MS);
+      }
       if (fixedId && d.agentTab) agentTabRef.current = d.agentTab; // hello already hangs on it (the server's active tab)
       const tab = tabAfterHello({ sel: selRef.current, tab: d.tab || "", agentTab: d.agentTab || "", fixed: Boolean(fixedId) });
       if (tab && tab !== selRef.current) setSelTab(tab);
+    });
+    es.addEventListener("video", (ev) => {
+      const d = JSON.parse((ev as MessageEvent).data);
+      if (d.state === "config") sink?.config({ codec: d.codec, description: d.description });
+      else if (d.state === "off") sinkEnd(); // the server sends JPEG from now on
     });
     es.addEventListener("tabs", (ev) => {
       const d = JSON.parse((ev as MessageEvent).data);
@@ -311,40 +367,32 @@ function BrowserStream({
       const d = JSON.parse((ev as MessageEvent).data);
       // Acknowledge receipt at once (flow control): the server holds only one window of unacknowledged frames in the line per
       // link — so no old images pile up on slow links.
-      if (d.seq && vidRef.current) ack(d.seq);
+      // A video duplicate (`dup`) repeats an acknowledged image's header — the flow control never counted it.
+      if (d.seq && vidRef.current && !d.dup) ack(d.seq);
       // An image means the browser lives — only that ends a "gone" incident (not "hello").
       goneRef.current = countGone(goneRef.current, "frame");
-      if (selRef.current && d.tab !== selRef.current) return; // frame of an old tab
-      const my = ++frameToken.current;
-      const ta = Date.now();
-      // createImageBitmap decodes off the main thread — smoother than <img> decode. From the wire the bytes already arrive raw.
       const bytes = (ev as { bytes?: Uint8Array }).bytes ?? Uint8Array.from(atob(d.data), (ch) => ch.charCodeAt(0));
-      if (measure) {
+      const ta = Date.now();
+      if (measure && !d.dup) {
         const k = messClicks.current.find((x) => !x.image);
         if (k) k.image = ta;
       }
+      if (d.v === 1) {
+        // Video: EVERY frame goes to the decoder, also one of an old tab — a gap would break the chain of differences; the
+        // drawing filters (onImage). Without a decoder (it failed, "off" is on its way) the frame is dropped.
+        if (measure && !d.dup) messFrames.current.push({ ta, n: bytes.length, tc: d.tc, tr: d.tr, tb: d.tb, px: d.w, w: d.w });
+        sink?.push(d, bytes);
+        return;
+      }
+      if (selRef.current && d.tab !== selRef.current) return; // frame of an old tab
+      const my = ++frameToken.current;
+      // createImageBitmap decodes off the main thread — smoother than <img> decode. From the wire the bytes already arrive raw.
       createImageBitmap(new Blob([bytes as BlobPart], { type: "image/jpeg" }))
         .then((bmp) => {
           if (measure) messFrames.current.push({ ta, n: bytes.length, tc: d.tc, tr: d.tr, tb: d.tb, px: bmp.width, w: d.w });
           if (frameToken.current !== my || !canvasRef.current) { bmp.close(); return; }
-          const c = canvasRef.current;
-          if (c.width !== bmp.width || c.height !== bmp.height) {
-            c.width = bmp.width;
-            c.height = bmp.height;
-          }
-          const ctx = c.getContext("2d");
-          if (ctx) {
-            ctx.imageSmoothingQuality = "high";
-            ctx.drawImage(bmp, 0, 0);
-          }
+          draw(bmp, bmp.width, bmp.height, d);
           bmp.close();
-          frameMeta.current = { w: d.w, h: d.h };
-          // Only a CHANGE of the viewport re-renders (the agent changes it, another tab, the emulation takes effect).
-          const old = frameGrRef.current;
-          if (d.w > 0 && d.h > 0 && (!old || old.w !== d.w || old.h !== d.h)) {
-            frameGrRef.current = { w: d.w, h: d.h };
-            setFrameGr(frameGrRef.current);
-          }
         })
         .catch(() => {});
     });
@@ -353,6 +401,7 @@ function BrowserStream({
       // The server ended the stream — close, else EventSource reconnects by itself (in viewer mode browserId stays the same, no
       // effect then cleans up: "gone" every 3 s).
       es.close();
+      sinkEnd();
       // And for the same reason clean up the ack timer here: if the cleanup does not run (fixedId, tab already empty), a
       // scheduled ack would send its POST to a viewer that does not exist.
       ackTimerClean();
@@ -373,6 +422,7 @@ function BrowserStream({
     if (probe) void fetch(sseUrl, { signal: probe.signal, credentials: "include" }).then((r) => { messEncoding.current = r.headers.get("content-encoding") || "none"; probe.abort(); }).catch(() => {});
     return () => {
       es.close();
+      sinkEnd();
       probe?.abort();
       ackTimerClean(); // a scheduled ack after the end of the stream would be a POST into the void
       if (frameToken.current === token) frameToken.current++;

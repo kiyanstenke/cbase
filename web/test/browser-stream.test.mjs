@@ -266,7 +266,8 @@ test("Binding: BrowserPane drives the ack channel from lib/browser-stream — th
     assert.ok(new RegExp(String.raw`import\s*\{[^}]*\b${name}\b[^}]*\}\s*from\s*"@\/lib\/browser-stream"`).test(pane), `${name} does not come from @/lib/browser-stream`);
   }
   // The frame handler acknowledges through its own channel, not through the input queue.
-  assert.ok(/if \(d\.seq && vidRef\.current\) ack\(d\.seq\);/.test(pane), "the frame handler does not call ack(d.seq)");
+  // `!d.dup`: a video duplicate repeats an acknowledged image's header (lib/browser-video.ts) — the only frame not acknowledged.
+  assert.ok(/if \(d\.seq && vidRef\.current && !d\.dup\) ack\(d\.seq\);/.test(pane), "the frame handler does not call ack(d.seq)");
   assert.ok(!/push\(\{\s*t:\s*"ack"/.test(pane), "the frame handler still acknowledges through push() — serialised behind the input POST, one frame per round trip");
   assert.ok(!/e\.t === "ack"/.test(pane), "push() still carries the ack special branch — the channel would then exist twice");
   // The channel: due → sent → POST → back → due again; only one event per POST.

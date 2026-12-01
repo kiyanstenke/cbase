@@ -29,6 +29,9 @@ import { withoutForbiddenHeaders, passThroughUpgradeResponse } from "./runtime/r
 import { readDescriptor } from "./runtime/real-path.js";
 import { DEVTOOLS_UPGRADE, STREAM_UPGRADE, upgradeWay } from "./runtime/upgrade-way.js";
 import { readInput, foldInputs, viewerFromWs } from "./browser-wire.js";
+import { createVideoEncoder, feedable, takeVideoSlot } from "./browser-video.js";
+import { resolveFfmpeg } from "./ffmpeg-path.js";
+import { browserStreamMode } from "./browser-stream-setting.js";
 import { WebSocketServer } from "ws";
 import {
   removeInRuntimeFolder, createFolderInRuntimeFolder, readFromRuntimeFolder, openFromRuntimeFolder, writeInRuntimeFolder,
@@ -488,7 +491,8 @@ async function startCast(s, t) {
   t.casting = true;
   // Couple the frame resolution to the actual pane size, quality and scale by the tab's image stage (browser-image-stage.js): sharp =
   // surface × min(client dpr, CAST_DSF), fluid = surface × 1 at lower quality.
-  const p = castParameter(imageOf(t).stage, s.kind === "user" ? s.viewSize : null, CAST_DSF);
+  t.castAt = castStage(t); // the stage this cast's size and quality follow — imageStage compares against it
+  const p = castParameter(t.castAt, s.kind === "user" ? s.viewSize : null, CAST_DSF);
   try {
     await s.cdp.send("Page.startScreencast", p, t.sessionId);
     t.castAttempts = 0;
@@ -526,9 +530,11 @@ const imageOf = (t) => (t.image ||= stageStart(Date.now()));
 // Adopt the new state; if the stage changes, the cast restarts (Chromium then delivers an image at once in the new stage — the sharp
 // final image after the movement). If the tab is fluid, the quiet wakeup wakes at the due time.
 function imageStage(s, t, fresh) {
-  const old = imageOf(t).stage;
   t.image = fresh;
-  if (fresh.stage !== old && t.casting && t.sessionId) {
+  // Restart only when the cast's parameters change (castStage): watched only as video, they stay sharp in every stage. Every
+  // screencast frame comes through here too, so a viewer that came or left (and changed castStage) is followed at the next frame.
+  if (t.casting && t.sessionId && t.castAt && castStage(t) !== t.castAt) {
+    t.castAt = castStage(t); // at once: the next input before the restart runs must not queue a second one
     void castFollowUp(t, async () => {
       if (!t.casting || !t.sessionId || s.closed) return;
       await s.cdp.send("Page.stopScreencast", {}, t.sessionId).catch(() => {});
@@ -542,6 +548,14 @@ function imageStage(s, t, fresh) {
   t.quietTimer = setTimeout(() => { if (!s.closed) imageStage(s, t, stageAfterQuiet(imageOf(t), Date.now())); }, Math.max(0, start - Date.now()));
   t.quietTimer.unref?.();
 }
+
+// Only video viewers on this tab (at least one)?
+const onlyVideoViewers = (t) => t.viewers.size > 0 && [...t.viewers].every((v) => v.video);
+// The stage the screencast's size and quality follow. A tab watched ONLY as video keeps the sharp ones: the smooth stage's smaller
+// image would start a new encoder with a key frame as big as a sharp JPEG — exactly the bytes video saves; its frames in motion
+// are small anyway. The stage itself still runs (smooth acknowledges the screencast at once, receiptDelay), so scrolling stays fluid.
+// With a JPEG viewer beside it (an iPhone on a slow link), that one's smaller images while scrolling win; the encoder restarts.
+const castStage = (t) => (onlyVideoViewers(t) ? "sharp" : imageOf(t).stage);
 
 // Restart a running screencast with the current dimensions (after a resize).
 function restartCast(s, t) { return castFollowUp(t, () => restartCastNow(s, t)); }
@@ -600,7 +614,7 @@ function destroySession(s, _reason) {
   // timestamp: if a new browser of the same profile rewrites it, it counts.
   if (s.kind === "agent" && s.portMtime) deadKey.set(s.scopeKey, s.portMtime);
   for (const t of s.tabs.values()) {
-    for (const v of t.viewers) { viewersById.delete(v.vid); try { v.res.write(`event: gone\ndata: {}\n\n`); v.res.end(); } catch {} }
+    for (const v of t.viewers) { videoEnd(v); viewersById.delete(v.vid); try { v.res.write(`event: gone\ndata: {}\n\n`); v.res.end(); } catch {} }
     for (const r of t.recorders) { try { r.onGone?.(); } catch {} }
   }
   if (s.kind === "user" && s.proc && _reason !== "cdp-closed") endGentle(s);
@@ -1152,6 +1166,9 @@ function sendFrame(t, v, frame) {
   }
   if (v.res.writableLength > MAX_BUFFERED) { v.pending = frame; return; }
   v.pending = null;
+  // A video viewer whose encoder cannot take this image (broken, or the encoder just failed and its fallback is on its way) gets
+  // nothing for it — and it is not counted: no encoded frame, so no ack, would ever free its credit.
+  if (v.video && (!v.video.alive || !feedable((frame.jpeg ||= Buffer.from(frame.data, "base64"))))) return;
   const before = v.sent - v.acked;
   // Empty line: this send is the probe — and from now on the reset deadline runs (up to here nothing was open, a missing ack can
   // only be missing from this send on).
@@ -1160,7 +1177,10 @@ function sendFrame(t, v, frame) {
   v.sendTime.set(v.sent, { time: now, before });
   try {
     // A viewer on the WebSocket (browser-wire.js) gets the JPEG bytes binary — decoded once per frame, not per viewer.
-    if (v.res.binary) { const { data, ...header } = frameData(t, v, frame); v.res.sendFrame(header, (frame.jpeg ||= Buffer.from(data, "base64"))); }
+    // A video viewer (browser-video.js) gets the image through its encoder: the encoded frame goes out with this header when ffmpeg
+    // delivers it. The credit counts here, at the feed — the window decides BEFORE the encoder, so it never drops a frame of a chain.
+    if (v.video) { const { data, ...header } = frameData(t, v, frame); v.video.feed((frame.jpeg ||= Buffer.from(data, "base64")), header); }
+    else if (v.res.binary) { const { data, ...header } = frameData(t, v, frame); v.res.sendFrame(header, (frame.jpeg ||= Buffer.from(data, "base64"))); }
     else v.res.write(`event: frame\ndata: ${JSON.stringify(frameData(t, v, frame))}\n\n`);
   } catch {}
 }
@@ -1216,9 +1236,55 @@ export const _flow_control = {
   setClock(fn) { clock = fn || (() => Date.now()); },
 };
 
+// ── Video mode (browser-video.js, setting browser-stream-setting.js) ──
+// The answer for `hello`: { on: true } or { on: false, reason } — "off" (setting: frames), "ffmpeg" (none on this server), "busy" (every
+// video slot taken). Event `video` on the viewer's wire: { state: "config", codec, description (avcC, base64) } before the first frame
+// of every encoder (re)start, { state: "off", reason } when the encoder failed — the viewer then gets JPEG again.
+function videoOn(t, v) {
+  if (browserStreamMode() !== "video") return { on: false, reason: "off" };
+  const ffmpeg = resolveFfmpeg();
+  if (!ffmpeg) return { on: false, reason: "ffmpeg" };
+  const slot = takeVideoSlot();
+  if (!slot) return { on: false, reason: "busy" };
+  v.videoSlot = slot;
+  v.video = createVideoEncoder({
+    ffmpeg,
+    onConfig: ({ codec, description }) => { try { v.res.write(`event: video\ndata: ${JSON.stringify({ state: "config", codec, description: description.toString("base64") })}\n\n`); } catch {} },
+    onFrame: (header, f) => { try { v.res.sendFrame({ ...header, v: 1, key: f.key, ...(f.dup ? { dup: 1 } : {}) }, f.data); } catch {} },
+    onError: (reason) => videoFallback(t, v, "encoder", reason),
+  });
+  return { on: true };
+}
+function videoEnd(v) {
+  try { v.video?.close(); } catch {}
+  v.video = null;
+  v.videoSlot?.();
+  v.videoSlot = null;
+}
+// Back to JPEG for this viewer: the client hears why, and the newest image comes again as JPEG (through the window).
+function videoFallback(t, v, reason, detail = "") {
+  if (!v.video) return;
+  videoEnd(v);
+  if (detail) console.warn(`[browser] video off for a viewer (${reason}): ${detail}`);
+  try { v.res.write(`event: video\ndata: ${JSON.stringify({ state: "off", reason })}\n\n`); } catch {}
+  // The images still inside the ended encoder will never come out, so never be acknowledged: they are no longer in flight. Without
+  // this the JPEG after the switch waited for the window's reset (ACK_RESET_MS).
+  v.acked = v.sent;
+  v.sendTime.clear();
+  if (t.lastFrame) sendFrame(t, v, t.lastFrame);
+}
+/** A control of the viewer's video (the wire, like an ack past the input clock): "keyframe" — its decoder lost the chain, start anew
+ *  with a key frame; "off" — it cannot decode after all, back to JPEG. */
+export function videoControl(vid, action) {
+  const reg = viewersById.get(String(vid || ""));
+  if (!reg?.v.video) return;
+  if (action === "keyframe") reg.v.video.keyFrame();
+  else if (action === "off") videoFallback(reg.t, reg.v, "client");
+}
+
 // Attach an SSE viewer (res: headers already sent). Empty tabId → active tab. "gone" now only means: the session is gone — a living
 // user browser without a tab gets one (the gone→ensure→gone loop, see saveTab).
-export async function attachViewer(id, tabId, res, { measure = false } = {}) {
+export async function attachViewer(id, tabId, res, { measure = false, video = false } = {}) {
   const s = getBrowser(id);
   if (!s) { res.write("event: gone\ndata: {}\n\n"); res.end(); return; }
   const t = s.tabs.get(tabId) || s.tabs.get(s.activeTargetId) || [...s.tabs.values()][0] || await saveTab(s);
@@ -1226,12 +1292,14 @@ export async function attachViewer(id, tabId, res, { measure = false } = {}) {
   if (res.destroyed) return; // the viewer left during tab creation — do not register
   const v = newViewer(res);
   v.measure = Boolean(measure);
+  // Video only where the client asked for it (it can decode) and over the WebSocket (bytes) — the answer stands in `hello`.
+  const videoState = video && res.binary ? videoOn(t, v) : null;
   t.viewers.add(v);
   viewersById.set(v.vid, { v, t, s });
   clearTimeout(s.idleTimer);
-  res.write(`event: hello\ndata: ${JSON.stringify({ id: s.id, kind: s.kind, label: s.label, vid: v.vid, tab: t.targetId, tabs: tabList(s), agentTab: s.agentTab || "" })}\n\n`);
+  res.write(`event: hello\ndata: ${JSON.stringify({ id: s.id, kind: s.kind, label: s.label, vid: v.vid, tab: t.targetId, tabs: tabList(s), agentTab: s.agentTab || "", ...(videoState ? { video: videoState } : {}) })}\n\n`);
   if (t.lastFrame) sendFrame(t, v, t.lastFrame);
-  res.on("close", () => { t.viewers.delete(v); viewersById.delete(v.vid); stopCastIfIdle(s, t); armIdle(s); });
+  res.on("close", () => { videoEnd(v); t.viewers.delete(v); viewersById.delete(v.vid); stopCastIfIdle(s, t); armIdle(s); });
   try {
     await startCast(s, t);
     // Force an initial frame: for fully static pages the screencast only delivers on the next repaint — a direct screenshot bridges
@@ -1602,7 +1670,8 @@ function streamAccept(req, socket, head) {
       const e = readInput(raw);
       if (!e) return;
       for (const q of e.events) if (q && q.t === "ack") ackFrame(q.v, q.seq); // acks at once, past the beat
-      const rest = e.events.filter((q) => q && q.t !== "ack");
+      for (const q of e.events) if (q && q.t === "video") videoControl(q.v, q.action); // likewise the video controls
+      const rest = e.events.filter((q) => q && q.t !== "ack" && q.t !== "video");
       if (!rest.length) return;
       let b = wait[wait.length - 1];
       if (!b || b.tab !== e.tab) wait.push((b = { tab: e.tab, events: [] }));
@@ -1610,7 +1679,7 @@ function streamAccept(req, socket, head) {
       void further();
     });
     ws.on("error", () => { /* close follows */ });
-    void attachViewer(id, query.get("tab") || "", viewerFromWs(ws), { measure: query.get("measure") === "1" });
+    void attachViewer(id, query.get("tab") || "", viewerFromWs(ws), { measure: query.get("measure") === "1", video: query.get("video") === "1" });
   });
 }
 

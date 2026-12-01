@@ -1,6 +1,9 @@
 // The WebSocket wire of the streamed browser. It used to send the frames as base64 in JSON over SSE (a third more bytes per image)
 // and every input as its own POST. Over `GET /api/browsers/<id>/stream` (upgrade) now go:
 //   Server → client  binary: [u16 BE length of the header][header as UTF-8 JSON {tab, seq, w, h, (tc, tr, tb)}][JPEG bytes]
+//                            — or, for a viewer in video mode (browser-video.js), header {…, v: 1, key, (dup)} and H.264 in AVCC form
+//                            (length-prefixed NAL units) instead of the JPEG; the decoder's configuration arrives before as text
+//                            event `video` {state: "config", codec, description}
 //                    text:   {"event": "<name>", "data": {...}} — the same events as in the SSE stream (hello, tabs, tabclosed,
 //                            dialog, gone, ping)
 //   Client → server  text:   {"tab": "<targetId>", "events": [...]} — the same events as POST /input (mouse, key, text, ack)

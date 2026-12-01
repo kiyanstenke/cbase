@@ -6,6 +6,14 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- The streamed browser on the web can arrive as video: Settings → Browser → "Stream format" switches between single images
+  (each image sent whole, as before, the default) and video (H.264, only what changed — far fewer bytes, smoother on slow
+  connections). Video needs ffmpeg on the server and a browser with WebCodecs; up to two viewers at once get video, everyone
+  else, and any viewer whose decoder fails, keeps getting single images. The choice takes effect when the browser view
+  reconnects. iOS and the desktop client are unchanged.
+
 ### Fixed
 
 - The agenda keeper no longer runs into the step cap of 60 tool rounds when it keeps repeating a call that fails: a run stops

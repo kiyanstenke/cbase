@@ -1,19 +1,24 @@
 // The WebSocket wire of the streamed browser and the live measurement. Pure, no DOM: BrowserPane calls in here, web/test/browser-wire.test.mjs
 // checks it (against the server side server/backend/electron/server/browser-wire.js: the same bytes there and back).
 //
-// Server → client binary: [u16 BE header length][header UTF-8 JSON {tab, seq, w, h, (tc, tr, tb)}][JPEG]; text: {"event", "data"}.
+// Server → client binary: [u16 BE header length][header UTF-8 JSON {tab, seq, w, h, (tc, tr, tb)}][JPEG] — in video mode header
+// {…, v: 1, key, (dup)} and H.264 (AVCC) instead; text: {"event", "data"}.
 // Client → server text: {"tab", "events": [...]}, the same events as POST /input.
 
 /** The wire's address: the same origin as the API (empty API_BASE = the page itself), http → ws, https → wss. */
-export function streamUrl(apiBase: string, page: string, browserId: string, tab: string, measure: boolean): string {
+/** `video`: the page can decode H.264 (lib/browser-video.ts) — the server then sends video if its setting says so (`hello.video`). */
+export function streamUrl(apiBase: string, page: string, browserId: string, tab: string, measure: boolean, video = false): string {
   const u = new URL(`${apiBase || ""}/api/browsers/${encodeURIComponent(browserId)}/stream`, page);
   u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
   if (tab) u.searchParams.set("tab", tab);
   if (measure) u.searchParams.set("measure", "1");
+  if (video) u.searchParams.set("video", "1");
   return u.toString();
 }
 
-export type FrameHeader = { tab: string; seq: number; w: number; h: number; tc?: number; tr?: number; tb?: number };
+/** `v: 1`: the bytes are an H.264 frame (AVCC), not a JPEG; `key` marks a key frame, `dup` the repetition that pushes the encoder's
+ *  held frame out (server browser-video.js). */
+export type FrameHeader = { tab: string; seq: number; w: number; h: number; tc?: number; tr?: number; tb?: number; v?: number; key?: boolean; dup?: number };
 
 /** Read a binary frame, or null (too short, header unreadable). The JPEG bytes are a view onto the same buffer. */
 export function readFrame(buf: ArrayBuffer): { header: FrameHeader; jpeg: Uint8Array } | null {

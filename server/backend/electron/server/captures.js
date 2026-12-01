@@ -6,7 +6,7 @@
 // Stored under <attachments>/<chatId>/captures/<captureId>/, deliberately NOT in the artifact store (10 MiB cap, no video
 // MIME); deleting the chat removes the attachment folder anyway.
 // The browser access is injectable (initCaptures({browser})) so ticker/manifest/ffmpeg can be tested without a real Chromium.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -60,22 +60,9 @@ export const ffmpegDeadline = (frames) => Math.min(600_000, 60_000 + Math.max(0,
 const FILE_WHITELIST = new Set(["poster.jpg", "video.mp4"]);
 
 // ── Find ffmpeg ───────────────────────────────────────────────────────────────
-// CBASE_FFMPEG wins (uncached; tests switch it); otherwise a PATH probe + absolute candidates, because GUI apps start with a
-// minimal PATH (same trap as NPX_BIN).
-let ffmpegCache; // undefined = not searched yet, null = not found
-export function resolveFfmpeg() {
-  const env = process.env.CBASE_FFMPEG;
-  if (env) return fs.existsSync(env) ? env : null;
-  if (ffmpegCache !== undefined) return ffmpegCache;
-  const cands = [];
-  try {
-    const r = spawnSync("which", ["ffmpeg"], { encoding: "utf8" });
-    if (r.status === 0) cands.push(String(r.stdout).trim().split("\n")[0]);
-  } catch { /* which is missing: the candidates suffice */ }
-  cands.push("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg");
-  ffmpegCache = cands.find((c) => c && fs.existsSync(c)) || null;
-  return ffmpegCache;
-}
+// The lookup lives in ffmpeg-path.js (shared with the video mode of the streamed browser); re-exported here for the callers of old.
+export { resolveFfmpeg } from "./ffmpeg-path.js";
+import { resolveFfmpeg } from "./ffmpeg-path.js";
 export const FFMPEG_MISSING_MSG = "ffmpeg not found. Set CBASE_FFMPEG to the binary path or install it (macOS: `brew install ffmpeg`; the container image ships it). Screenshots also work without ffmpeg.";
 
 // ── Storage & manifests ───────────────────────────────────────────────────────

@@ -4366,4 +4366,10 @@ export const DE: Record<string, string> = {
   "No ngrok authtoken stored.": "Kein ngrok-Authtoken hinterlegt.",
   "Creation aborted (server restart).": "Anlegen abgebrochen (Neustart des Servers).",
   "Link without an address — its name is unknown.": "Link ohne Adresse — sein Name ist unbekannt.",
+  "Stream format": "Übertragungsart",
+  "Video needs ffmpeg on the server, which this server does not have — the stream stays single images.": "Video braucht ffmpeg auf dem Server, und der hat keins — der Strom bleibt bei Einzelbildern.",
+  "The setting could not be loaded or saved.": "Die Einstellung ließ sich nicht laden oder speichern.",
+  "Single images are sent whole, each one. Video sends only what changed and needs far less bandwidth — smoother on slow connections. Takes effect when the browser view reconnects; up to {n} viewers at once get video, the others images.": "Einzelbilder gehen jedes ganz über die Leitung. Video schickt nur, was sich geändert hat, und braucht weit weniger Bandbreite — flüssiger bei langsamer Verbindung. Gilt ab der nächsten Verbindung der Browser-Ansicht; bis zu {n} Betrachter zugleich bekommen Video, die übrigen Einzelbilder.",
+  "Single images": "Einzelbilder",
+  "Video": "Video",
 };
