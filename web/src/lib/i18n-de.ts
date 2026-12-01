@@ -4371,5 +4371,8 @@ export const DE: Record<string, string> = {
   "The setting could not be loaded or saved.": "Die Einstellung ließ sich nicht laden oder speichern.",
   "Single images are sent whole, each one. Video sends only what changed and needs far less bandwidth — smoother on slow connections. Takes effect when the browser view reconnects; up to {n} viewers at once get video, the others images.": "Einzelbilder gehen jedes ganz über die Leitung. Video schickt nur, was sich geändert hat, und braucht weit weniger Bandbreite — flüssiger bei langsamer Verbindung. Gilt ab der nächsten Verbindung der Browser-Ansicht; bis zu {n} Betrachter zugleich bekommen Video, die übrigen Einzelbilder.",
   "Single images": "Einzelbilder",
+  "Into the background when unwatched": "In den Hintergrund, wenn unbeobachtet",
+  "An open browser that nobody is looking at and no agent is using keeps running and keeps its pages as they are. After this time its pages are paused like a background tab — animations stop, timers slow down — and they continue as soon as you or an agent look again. Applies to the streamed browser.": "Ein offener Browser, den niemand ansieht und kein Agent nutzt, läuft weiter und behält seine Seiten, wie sie sind. Nach dieser Zeit ruhen seine Seiten wie ein Hintergrund-Tab — Animationen stehen, Timer laufen langsamer — und machen weiter, sobald du oder ein Agent wieder hinschaut. Gilt für den gestreamten Browser.",
+  "Never": "Nie",
   "Video": "Video",
 };

@@ -23,6 +23,8 @@ import { useT } from "@/lib/i18n";
 
 type StreamMode = "frames" | "video";
 type StreamSetting = { mode: StreamMode; modes: StreamMode[]; ffmpeg: boolean; streamsMax: number };
+/** `GET/PUT /api/browser-background`: after how many minutes without a viewer or agent the browser's pages are hidden; null = never. */
+type BackgroundSetting = { minutes: number | null; choices: number[] };
 
 /** What the client's ports bridge delivers — read-only here, stopping belongs to the ports pill. */
 // `instance`: two instances can forward the same port — the row's key carries it.
@@ -59,6 +61,8 @@ export function BrowserSettings() {
   const [projects, setProjects] = useState<ProjectWithInstance[] | null>(null);
   const [stream, setStream] = useState<StreamSetting | null>(null);
   const [streamErr, setStreamErr] = useState(false);
+  const [background, setBackground] = useState<BackgroundSetting | null>(null);
+  const [backgroundErr, setBackgroundErr] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -73,6 +77,23 @@ export function BrowserSettings() {
     api<{ ok: boolean; mode: StreamMode }>("/api/browser-stream", { method: "PUT", body: JSON.stringify({ mode }) })
       .then((r) => setStream((s) => (s ? { ...s, mode: r.mode } : s)))
       .catch(() => { setStream(before); setStreamErr(true); });
+  };
+
+  useEffect(() => {
+    let alive = true;
+    api<BackgroundSetting>("/api/browser-background").then((r) => { if (alive) setBackground(r); }).catch(() => { if (alive) setBackgroundErr(true); });
+    return () => { alive = false; };
+  }, []);
+  const chooseBackground = (key: string) => {
+    if (!background) return;
+    const minutes = key === "never" ? null : Number(key);
+    if (minutes === background.minutes || (minutes !== null && !background.choices.includes(minutes))) return;
+    const before = background;
+    setBackground({ ...background, minutes }); // at once; a refusal puts the old value back
+    setBackgroundErr(false);
+    api<{ ok: boolean; minutes: number | null }>("/api/browser-background", { method: "PUT", body: JSON.stringify({ minutes }) })
+      .then((r) => setBackground((b) => (b ? { ...b, minutes: r.minutes } : b)))
+      .catch(() => { setBackground(before); setBackgroundErr(true); });
   };
 
   useEffect(() => {
@@ -146,6 +167,29 @@ export function BrowserSettings() {
               items={[
                 { key: "frames", label: t("Single images") },
                 { key: "video", label: t("Video") },
+              ]}
+            />
+          )}
+        </Row>
+
+        <Row
+          title={t("Into the background when unwatched")}
+          hint={
+            backgroundErr
+              ? t("The setting could not be loaded or saved.")
+              : t(
+                  "An open browser that nobody is looking at and no agent is using keeps running and keeps its pages as they are. After this time its pages are paused like a background tab — animations stop, timers slow down — and they continue as soon as you or an agent look again. Applies to the streamed browser.",
+                )
+          }
+        >
+          {background && (
+            <Segments
+              label={t("Into the background when unwatched")}
+              value={background.minutes === null ? "never" : String(background.minutes)}
+              onChange={chooseBackground}
+              items={[
+                { key: "never", label: t("Never") },
+                ...background.choices.map((m) => ({ key: String(m), label: m >= 60 && m % 60 === 0 ? t("{n} h", { n: m / 60 }) : t("{n} min", { n: m }) })),
               ]}
             />
           )}

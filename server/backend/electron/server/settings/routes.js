@@ -26,6 +26,8 @@ import { wakeGateWaiting } from "../dynworkflows/parking.js";
 import { autoArchiveSetting, setAutoArchive } from "../chats/auto-archive.js";
 import { saverOn, setSaver } from "../runs/saver.js";
 import { BROWSER_STREAM_MODES, browserStreamMode, setBrowserStreamMode } from "../browser-stream-setting.js";
+import { BROWSER_BACKGROUND_CHOICES, browserBackgroundMin, setBrowserBackgroundMin } from "../browser-background-setting.js";
+import { browserBackgroundChanged } from "../browsers.js";
 import { resolveFfmpeg } from "../ffmpeg-path.js";
 import { VIDEO_STREAMS_MAX } from "../browser-video.js";
 
@@ -145,6 +147,19 @@ export async function settingsRoutes(ctx) {
         const mode = setBrowserStreamMode(b?.mode);
         if (!mode) return send(res, 400, { error: T`„mode“ must be one of: ${BROWSER_STREAM_MODES.join(", ")}` });
         return send(res, 200, { ok: true, mode });
+      }
+
+      // ── When an unwatched browser goes into the background (browser-background-setting.js) ──
+      // `minutes` null = never (the default); `choices` so web keeps no second list.
+      if (p === "/api/browser-background" && m === "GET") {
+        return send(res, 200, { minutes: browserBackgroundMin(), choices: BROWSER_BACKGROUND_CHOICES });
+      }
+      if (p === "/api/browser-background" && m === "PUT") {
+        const b = await readBody(req);
+        const r = setBrowserBackgroundMin(b?.minutes === undefined ? undefined : b.minutes);
+        if (!r.ok) return send(res, 400, { error: T`„minutes“ must be null or one of: ${BROWSER_BACKGROUND_CHOICES.join(", ")}` });
+        browserBackgroundChanged();
+        return send(res, 200, { ok: true, minutes: r.minutes });
       }
 
       // ── Credit gate ──────────────────────────────────────────────────────────

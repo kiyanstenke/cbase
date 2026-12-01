@@ -32,6 +32,7 @@ import { readInput, foldInputs, viewerFromWs } from "./browser-wire.js";
 import { createVideoEncoder, feedable, takeVideoSlot, videoWireHeader } from "./browser-video.js";
 import { resolveFfmpeg } from "./ffmpeg-path.js";
 import { browserStreamMode } from "./browser-stream-setting.js";
+import { browserBackgroundMin } from "./browser-background-setting.js";
 import { WebSocketServer } from "ws";
 import {
   removeInRuntimeFolder, createFolderInRuntimeFolder, readFromRuntimeFolder, openFromRuntimeFolder, writeInRuntimeFolder,
@@ -463,8 +464,9 @@ async function attachTab(s, t) {
   if (t.setUp) return sessionId;
   t.setUp = true;
   if (s.kind === "user") {
-    // Pages should behave as focused (caret, :focus styles) and possibly adopt the pane size.
-    await s.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId).catch(() => {});
+    // Pages should behave as focused (caret, :focus styles) and possibly adopt the pane size. Not while in the background: the
+    // emulation keeps a page visible even in a minimized window (windowState below switches it with the window).
+    if (!s.hidden) await s.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId).catch(() => {});
     if (s.viewSize) await applyMetrics(s, t).catch(() => {});
   }
   return sessionId;
@@ -590,12 +592,15 @@ function stopCastIfIdle(s, t) {
 // Unwatched: a user browser stays open — its pages keep their state (scroll position, forms, what their scripts hold). It used to close
 // after 15 minutes without viewers, and the next look reloaded every page from the saved URLs. Only the chat-browser cap
 // (spaceForChatBrowser) still makes the longest-unwatched one yield.
-// What an unwatched browser costs: no screencast (stopCastIfIdle), background tabs throttled by Chromium itself; RELIEVE_MS after the
+// What an unwatched browser costs: no screencast (stopCastIfIdle), but its pages keep painting (see below); RELIEVE_MS after the
 // last viewer or hold B sends its pages a critical memory-pressure signal (caches and garbage go, the page state stays). Freezing the
 // pages (Page.setWebLifecycleState) was measured and rejected: after "active" a page's timers stayed at about a tenth of their rate
 // (11 instead of 100 per second, Chromium 1234 and Chrome stable, with focus emulation, bringToFront and a running screencast).
-// A browser a turn holds (the agent works in it, perhaps without viewers) is not unwatched.
-const occupied = (s) => [...s.tabs.values()].some((t) => t.viewers.size) || s.agentChats.size > 0;
+// A browser a turn holds (the agent works in it, perhaps without viewers) is not unwatched, nor one a recording films.
+// Headless Chromium itself throttles nothing: every page counts as visible (measured: an unwatched about:blank ran 60 animation frames
+// per second, an animating page about a fifth of a core). So after the set time (browser-background-setting.js, default never) B
+// pushes the browser into the background — see background() below.
+const occupied = (s) => [...s.tabs.values()].some((t) => t.viewers.size || t.recorders.size) || s.agentChats.size > 0;
 export const RELIEVE_MS = 5 * 60_000;
 // CBASE_BROWSER_RELIEVE_S overrides (seconds; the tests set it short).
 const relieveMs = () => (process.env.CBASE_BROWSER_RELIEVE_S ? Math.max(0, Number(process.env.CBASE_BROWSER_RELIEVE_S) || 0) * 1000 : RELIEVE_MS);
@@ -606,16 +611,81 @@ function armIdle(s) {
   s.emptySince = Date.now();
   s.idleTimer = setTimeout(() => { if (!occupied(s) && !s.closed) relieve(s); }, relieveMs());
   s.idleTimer.unref?.();
+  armBackground(s);
 }
 function relieve(s) {
   s.relieved = (s.relieved || 0) + 1;
   for (const t of s.tabs.values()) if (t.sessionId) s.cdp.send("Memory.simulatePressureNotification", { level: "critical" }, t.sessionId).catch(() => {});
 }
 
+// In the background: B minimizes the browser's windows — to its pages that is a hidden tab: visibilityState "hidden", no animation
+// frames, timers throttled to about one per second (measured, Chromium 1234 and Chrome stable: 100 timer ticks and 60 frames per
+// second → 1 and 0). Unlike freezing, "normal" brings them back in full at once (100 ticks, frames as without hiding). The next
+// viewer, turn or recording shows them again (bringBack) BEFORE it casts or screenshots — a hidden page paints nothing.
+// The delay counts from emptySince, so changing the setting (browserBackgroundChanged) re-arms without restarting the clock.
+// CBASE_BROWSER_BACKGROUND_S replaces the set minutes by seconds (the tests); whether it happens at all stays the setting's.
+function backgroundMs() {
+  const min = browserBackgroundMin();
+  if (min === null) return null;
+  if (process.env.CBASE_BROWSER_BACKGROUND_S) return Math.max(0, Number(process.env.CBASE_BROWSER_BACKGROUND_S) || 0) * 1000;
+  return min * 60_000;
+}
+function armBackground(s) {
+  clearTimeout(s.backgroundTimer);
+  if (s.kind !== "user" || s.closed || s.hidden || occupied(s)) return;
+  const ms = backgroundMs();
+  if (ms === null) return;
+  const left = Math.max(0, (s.emptySince || Date.now()) + ms - Date.now());
+  s.backgroundTimer = setTimeout(() => { if (!occupied(s) && !s.closed) background(s); }, left);
+  s.backgroundTimer.unref?.();
+}
+// Hide and show go one after the other (s.visibility): a viewer arriving during the hide gets its "normal" after the "minimized".
+// The focus emulation (attachTab) goes with it: it keeps a page "visible" and painting at 60 frames per second even in a minimized
+// window (measured, Chrome stable: minimized with it 60 frames and 60 timer ticks per second, without it 0 and 1). So off before the
+// minimize, on again after the "normal".
+function windowState(s, state) {
+  const focus = (enabled) => Promise.all([...s.tabs.values()].filter((t) => t.setUp && t.sessionId)
+    .map((t) => s.cdp.send("Emulation.setFocusEmulationEnabled", { enabled }, t.sessionId).catch(() => {})));
+  s.visibility = (s.visibility || Promise.resolve()).then(async () => {
+    if (s.closed) return;
+    const ids = new Set();
+    for (const t of [...s.tabs.values()]) {
+      try { ids.add((await s.cdp.send("Browser.getWindowForTarget", { targetId: t.targetId })).windowId); } catch {}
+    }
+    if (state === "minimized") await focus(false);
+    await Promise.all([...ids].map((windowId) => s.cdp.send("Browser.setWindowBounds", { windowId, bounds: { windowState: state } }).catch(() => {})));
+    if (state === "normal") await focus(true);
+  });
+  return s.visibility;
+}
+function background(s) {
+  if (s.hidden || s.closed) return;
+  s.hidden = true;
+  s.backgrounded = (s.backgrounded || 0) + 1;
+  windowState(s, "minimized");
+}
+/** Out of the background (if it is in it) — resolves once the windows are normal again. Stops a pending hide in any case. */
+function bringBack(s) {
+  clearTimeout(s.backgroundTimer);
+  if (!s.hidden) return s.visibility || Promise.resolve();
+  s.hidden = false;
+  return windowState(s, "normal");
+}
+/** The setting changed (settings/routes.js): never → every hidden browser comes back; otherwise every unwatched one re-arms with the
+ *  new delay, counted from when it became unwatched. One already hidden stays hidden. */
+export function browserBackgroundChanged() {
+  for (const s of sessions.values()) {
+    if (s.kind !== "user" || s.closed) continue;
+    if (backgroundMs() === null) bringBack(s);
+    else armBackground(s);
+  }
+}
+
 function destroySession(s, _reason) {
   if (s.closed) return;
   s.closed = true;
   clearTimeout(s.idleTimer);
+  clearTimeout(s.backgroundTimer);
   clearTimeout(s.notifyTimer);
   // An agent browser whose connection we saw die is dead — its port file stays anyway (see startAgentScan). Remembered with the file's
   // timestamp: if a new browser of the same profile rewrites it, it counts.
@@ -744,6 +814,7 @@ export function holdForAgent(scopeKey, chatId, { instance = null } = {}) {
   const id = String(chatId || "");
   s.agentChats.set(id, (s.agentChats.get(id) || 0) + 1);
   clearTimeout(s.idleTimer);
+  bringBack(s); // the agent's first command comes after the CLI started — the "normal" is long through by then
   notify();
   let free = false;
   const approve = () => {
@@ -1058,12 +1129,20 @@ export function resolveTab(s, tabRef) {
 export { tabList };
 
 // Direct screenshot of a tab — independent of the screencast (pattern: initial frame in attachViewer).
+// A browser in the background comes out for the shot (a hidden page paints nothing) and goes back afterwards, if still unwatched.
 export async function captureTabScreenshot(s, t) {
   await attachTab(s, t);
-  const [shot, lm] = await Promise.all([
-    s.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 }, t.sessionId),
-    s.cdp.send("Page.getLayoutMetrics", {}, t.sessionId),
-  ]);
+  const wasHidden = s.hidden;
+  let shot, lm;
+  try {
+    await bringBack(s);
+    [shot, lm] = await Promise.all([
+      s.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 }, t.sessionId),
+      s.cdp.send("Page.getLayoutMetrics", {}, t.sessionId),
+    ]);
+  } finally {
+    if (wasHidden) armBackground(s);
+  }
   const vv = lm.cssVisualViewport || lm.visualViewport || {};
   return { data: shot.data, w: Math.round(vv.clientWidth || 0) || 1280, h: Math.round(vv.clientHeight || 0) || 800, url: t.url || "", title: t.title || "" };
 }
@@ -1073,9 +1152,11 @@ export async function captureTabScreenshot(s, t) {
 export async function acquireFrameSink(s, t, { onGone } = {}) {
   const token = { onGone };
   t.recorders.add(token);
+  clearTimeout(s.idleTimer);
   if (imageOf(t).stage !== "sharp") imageStage(s, t, { ...t.image, stage: "sharp", since: Date.now() }); // a recording is always sharp
   receiptNow(t); // and unthrottled (page beat)
   try {
+    await bringBack(s);
     await startCast(s, t);
     // Static pages only deliver a frame on the next repaint — seed one directly.
     const first = await captureTabScreenshot(s, t);
@@ -1083,11 +1164,12 @@ export async function acquireFrameSink(s, t, { onGone } = {}) {
   } catch (e) {
     t.recorders.delete(token);
     stopCastIfIdle(s, t);
+    armIdle(s);
     throw e;
   }
   return {
     getFrame: () => t.lastFrame || null,
-    release: () => { t.recorders.delete(token); stopCastIfIdle(s, t); },
+    release: () => { t.recorders.delete(token); stopCastIfIdle(s, t); armIdle(s); },
   };
 }
 
@@ -1304,10 +1386,12 @@ export async function attachViewer(id, tabId, res, { measure = false, video = fa
   t.viewers.add(v);
   viewersById.set(v.vid, { v, t, s });
   clearTimeout(s.idleTimer);
+  const shown = bringBack(s);
   res.write(`event: hello\ndata: ${JSON.stringify({ id: s.id, kind: s.kind, label: s.label, vid: v.vid, tab: t.targetId, tabs: tabList(s), agentTab: s.agentTab || "", ...(videoState ? { video: videoState } : {}) })}\n\n`);
   if (t.lastFrame) sendFrame(t, v, t.lastFrame);
   res.on("close", () => { videoEnd(v); t.viewers.delete(v); viewersById.delete(v.vid); stopCastIfIdle(s, t); armIdle(s); });
   try {
+    await shown;
     await startCast(s, t);
     // Force an initial frame: for fully static pages the screencast only delivers on the next repaint — a direct screenshot bridges
     // that reliably.

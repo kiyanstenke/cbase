@@ -885,6 +885,7 @@ export const DE = {
   "Stopped by the user.": "Vom Nutzer gestoppt.",
   "Stopping holders only works while the order waits for quiet.": "Halter stoppen geht nur, solange der Auftrag auf Ruhe wartet.",
   "„mode“ must be one of: {}": "„mode“ muss eines davon sein: {0}",
+  "„minutes“ must be null or one of: {}": "„minutes“ muss null oder eines davon sein: {0}",
   "Stopped after {} tool calls: an agenda keeper run needs one read and a few writes — this one kept going.": "Nach {0} Werkzeugaufrufen gestoppt: Ein Lauf des Agenda-Pflegers braucht einmal Lesen und wenige Schreibvorgänge — dieser lief weiter.",
   "Stopped after {} failed tool calls in a row — last: {}: {}": "Nach {0} fehlgeschlagenen Werkzeugaufrufen in Folge gestoppt — zuletzt: {1}: {2}",
   "Stopped after {} failed tool calls in a row.": "Nach {0} fehlgeschlagenen Werkzeugaufrufen in Folge gestoppt.",

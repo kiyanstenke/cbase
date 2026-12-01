@@ -6,6 +6,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- Settings → Browser → "Into the background when unwatched": after a chosen time (1, 5, 15 minutes or 1 hour; default never) a
+  streamed browser nobody is looking at and no agent is using pauses its pages like a background tab — animations stop, timers
+  slow down — and continues as soon as someone looks again. Without it an animated page kept rendering at full rate.
+
 ### Changed
 
 - The streamed browser's video mode needs about half the bytes per frame while scrolling and looks sharper: a tab only video
