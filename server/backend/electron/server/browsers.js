@@ -1322,6 +1322,17 @@ export async function attachViewer(id, tabId, res, { measure = false, video = fa
 }
 
 // Pass input (mouse/keyboard/text) on to a tab.
+// The button CDP gets. A move with a held button (a drag: scroll bar, slider, selection) must NAME the button — Chromium treats a
+// mouseMoved with `button: "none"` as hovering even when `buttons` says a button is down (measured: neither a range input nor the
+// scroll bar moved). The clients send "none" on every move and the held buttons in `buttons` (DOM bit field: 1 left, 2 right,
+// 4 middle), so the button comes from there.
+export function mouseButton(e) {
+  const named = e.button && e.button !== "none" ? e.button : "";
+  if (named || e.type !== "mouseMoved") return named || "none";
+  const b = e.buttons | 0;
+  return b & 1 ? "left" : b & 2 ? "right" : b & 4 ? "middle" : "none";
+}
+
 export async function dispatchInput(id, tabId, events) {
   const s = getBrowser(id);
   if (!s) return { ok: false };
@@ -1337,7 +1348,7 @@ export async function dispatchInput(id, tabId, events) {
       if (e.t === "mouse") {
         await s.cdp.send("Input.dispatchMouseEvent", {
           type: e.type, x: Math.round(e.x || 0), y: Math.round(e.y || 0),
-          button: e.button || "none", buttons: e.buttons | 0, clickCount: e.clickCount | 0,
+          button: mouseButton(e), buttons: e.buttons | 0, clickCount: e.clickCount | 0,
           deltaX: e.deltaX || 0, deltaY: e.deltaY || 0, modifiers: e.modifiers | 0,
           pointerType: "mouse",
         }, sid);

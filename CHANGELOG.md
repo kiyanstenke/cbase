@@ -19,6 +19,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - The mouse wheel scrolls the streamed browser on the web again, and hovering reaches the page at once. Over the WebSocket
   wire, wheel and hover events were collected for one frame and then never sent on their own — they only went out with the
   next click or key press.
+- Dragging in the streamed browser works: scroll bars, sliders and text selections follow the mouse. A move with the button
+  held reached the browser as plain hovering, so nothing was dragged.
 - The agenda keeper no longer runs into the step cap of 60 tool rounds when it keeps repeating a call that fails: a run stops
   after 20 tool calls or after 4 failed calls in a row, with the reason in the run's error. Every outer loop run now records
   its tool calls (tool, success, a short error) with the run, so a failed run shows what it did.
