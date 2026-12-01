@@ -531,8 +531,7 @@ const imageOf = (t) => (t.image ||= stageStart(Date.now()));
 // final image after the movement). If the tab is fluid, the quiet wakeup wakes at the due time.
 function imageStage(s, t, fresh) {
   t.image = fresh;
-  // Restart only when the cast's parameters change (castStage): watched only as video, they stay sharp in every stage. Every
-  // screencast frame comes through here too, so a viewer that came or left (and changed castStage) is followed at the next frame.
+  // Restart only when the cast's parameters change (castStage).
   if (t.casting && t.sessionId && t.castAt && castStage(t) !== t.castAt) {
     t.castAt = castStage(t); // at once: the next input before the restart runs must not queue a second one
     void castFollowUp(t, async () => {
@@ -549,13 +548,10 @@ function imageStage(s, t, fresh) {
   t.quietTimer.unref?.();
 }
 
-// Only video viewers on this tab (at least one)?
-const onlyVideoViewers = (t) => t.viewers.size > 0 && [...t.viewers].every((v) => v.video);
-// The stage the screencast's size and quality follow. A tab watched ONLY as video keeps the sharp ones: the smooth stage's smaller
-// image would start a new encoder with a key frame as big as a sharp JPEG — exactly the bytes video saves; its frames in motion
-// are small anyway. The stage itself still runs (smooth acknowledges the screencast at once, receiptDelay), so scrolling stays fluid.
-// With a JPEG viewer beside it (an iPhone on a slow link), that one's smaller images while scrolling win; the encoder restarts.
-const castStage = (t) => (onlyVideoViewers(t) ? "sharp" : imageOf(t).stage);
+// The stage the screencast's size and quality follow — for video viewers too: their encoder scales the smooth stage's smaller image
+// up to its size (browser-video.js fitsEncoder) instead of restarting, and the smaller image is what lets Chromium keep up while
+// scrolling (sharp at dpr 2 about 30 images/s, smooth 42-54, measured in a server container).
+const castStage = (t) => imageOf(t).stage;
 
 // Restart a running screencast with the current dimensions (after a resize).
 function restartCast(s, t) { return castFollowUp(t, () => restartCastNow(s, t)); }

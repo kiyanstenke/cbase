@@ -12,21 +12,22 @@
 // switches back to JPEG with the event `video: off`; setting "frames" ⇒ `{ on: false, reason: "off" }` and JPEG; a client that
 // did not ask ⇒ no `video` in hello; every slot taken ⇒ "busy"; no ffmpeg ⇒ "ffmpeg".
 //
-// Also: a still ffmpeg (alive, no output) reports a stall by time and by count; while a video viewer scrolls, the tab goes smooth but
-// the cast keeps its size (no encoder restart).
+// Also: a still ffmpeg (alive, no output) reports a stall by time and by count; while a video viewer scrolls, the tab and its cast go
+// smooth, and the encoder scales the smaller images up (no encoder restart).
 //
 // Counter-tests (which sabotage turns which test red): the stall timer or the QUEUE_MAX check removed ⇒ (d) "stall" red; the stall
-// armed for ONE waiting image (`queue.length > 1` → `queue.length`) ⇒ (d) "one held image" red;
-// castStage pinning sharp for ANY video viewer ⇒ (e) "smaller JPEG" waits forever; a frame without its image skipped (`continue`)
-// ⇒ (d) "out of step" red; keyFrame() without the KEY_MIN_MS check ⇒ (d) "right after the start" red; onError called inside fail()
-// ⇒ (d) "inside feed()" red; feedable without the end-marker check ⇒ (a) red;
-// castStage returning the plain stage AND the `!hasVideoViewer(t)` restart guard in imageStage removed ⇒ (e) red (a new
-// configuration while scrolling; each of the two alone keeps the size); the duplicate push removed (`dupTimer = setTimeout` deleted) ⇒ (d) "one
-// image" waits forever (the test timeout); the size check in feed removed ⇒ (d) "new size" red (no second config) and ffmpeg
-// scales instead; keyFrame() without `start(dims)` ⇒ (d) "keyFrame" red; `if (streams >= VIDEO_STREAMS_MAX)` removed ⇒ (b) and
-// (e) "busy" red; browserStreamMode returning the stored value unchecked ⇒ (c) red; `video && res.binary ? videoOn` → always
-// videoOn ⇒ (e) "did not ask" red; `if (v.video)` branch in sendFrame removed ⇒ (e) red (JPEG instead of v: 1); videoControl
-// ignoring "off" ⇒ (e) "off" red.
+// armed for ONE waiting image (`queue.length > 1` → `queue.length`) ⇒ (d) "one held image" red; castStage pinning sharp for ANY
+// video viewer ⇒ (e) "smaller JPEG" waits forever; a frame without its image skipped (`continue`) ⇒ (d) "out of step" red;
+// keyFrame() without the KEY_MIN_MS check ⇒ (d) "right after the start" red; onError called inside fail() ⇒ (d) "inside feed()"
+// red; feedable without the end-marker check ⇒ (a) red; castStage pinning sharp for video-only tabs (the former rule) ⇒ (e) "kept
+// the sharp cast" red; fitsEncoder accepting only the exact size ⇒ (d) "smaller image … restarted" red and (e) a new configuration
+// while scrolling; fitsEncoder without the aspect check ⇒ (d) "another aspect" red; `-noautoscale` in FFMPEG_ARGS
+// ⇒ (d) "the smaller image broke the encoder"; the duplicate push removed (`dupTimer = setTimeout`
+// deleted) ⇒ (d) "one image" waits forever (the test timeout); the size check in feed removed ⇒ (d) "new size" red (no new
+// config); keyFrame() without `start(dims)` ⇒ (d) "keyFrame" red; `if (streams >= VIDEO_STREAMS_MAX)` removed ⇒ (b) and (e) "busy"
+// red; browserStreamMode returning the stored value unchecked ⇒ (c) red; `video && res.binary ? videoOn` → always videoOn ⇒ (e)
+// "did not ask" red; `if (v.video)` branch in sendFrame removed ⇒ (e) red (JPEG instead of v: 1); videoControl ignoring "off" ⇒
+// (e) "off" red.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -178,7 +179,7 @@ test("(d) real ffmpeg: config first, key frame first with its header, one image 
   }
 });
 
-test("(d) real ffmpeg: new size ⇒ new config and key frame; keyFrame() after deltas; missing ffmpeg ⇒ one error", { skip: !FFMPEG ? "ffmpeg missing" : false }, async () => {
+test("(d) real ffmpeg: new size ⇒ new config and key frame; a smaller image of the same view is scaled, no restart; keyFrame() after deltas; missing ffmpeg ⇒ one error", { skip: !FFMPEG ? "ffmpeg missing" : false }, async () => {
   const small = jpegs("320x240", 4);
   const [big] = jpegs("480x360", 1);
   let now = 0;
@@ -210,6 +211,28 @@ test("(d) real ffmpeg: new size ⇒ new config and key frame; keyFrame() after d
     await waitFor("the new size", () => frames().some((f) => f.header.seq === seq));
     assert.equal(configs().length, 3, "a new size without a new configuration");
     assert.equal(frames().find((f) => f.header.seq === seq).key, true);
+
+    // A SMALLER image of the same view (the smooth stage while scrolling) goes into the running encoder, scaled up to its size:
+    // no new configuration, no key frame — and every frame of the chain decodes at 480 × 360.
+    const bigAt = frames().findIndex((f) => f.header.seq === seq);
+    const [smaller] = jpegs("360x270", 1);
+    enc.feed(smaller, { tab: "T", seq: ++seq, w: 480, h: 360 });
+    await waitFor("the smaller image", () => ev.some((e) => e.kind === "error") || frames().some((f) => f.header.seq === seq && !f.dup));
+    assert.ok(!ev.some((e) => e.kind === "error"), `the smaller image broke the encoder: ${JSON.stringify(ev.find((e) => e.kind === "error"))}`);
+    assert.equal(configs().length, 3, "a smaller image of the same view restarted the encoder");
+    assert.equal(frames().find((f) => f.header.seq === seq && !f.dup).key, false, "a smaller image of the same view brought a key frame");
+    enc.feed(big, { tab: "T", seq: ++seq, w: 480, h: 360 });
+    await waitFor("back to the full size", () => frames().some((f) => f.header.seq === seq && !f.dup));
+    assert.equal(configs().length, 3, "the full size after the smaller one restarted the encoder");
+    const chain = frames().slice(bigAt);
+    assert.deepEqual([...new Set(await decodeCount(configs()[2].description, chain.map((f) => f.data), { sizes: true }))], [480 * 360 * 1.5],
+      "the chain does not decode at the encoder's size");
+
+    // Another aspect is another view: a new encoder at that size.
+    const [square] = jpegs("320x320", 1);
+    enc.feed(square, { tab: "T", seq: ++seq, w: 320, h: 320 });
+    await waitFor("the square image", () => frames().some((f) => f.header.seq === seq && !f.dup));
+    assert.equal(configs().length, 4, "another aspect went into the running encoder");
     assert.ok(!ev.some((e) => e.kind === "error"), JSON.stringify(ev.find((e) => e.kind === "error")));
   } finally {
     enc.close();
@@ -298,7 +321,7 @@ function viewer(port, id, query) {
 }
 
 // The received video back through ffmpeg: avcC + AVCC frames → Annex B (start codes, SPS/PPS before the stream) → decoded frames.
-function decodeCount(avcC, frames) {
+function decodeCount(avcC, frames, { sizes = false } = {}) {
   const parts = [];
   const nSps = avcC[5] & 0x1f;
   let i = 6;
@@ -317,7 +340,12 @@ function decodeCount(avcC, frames) {
     p.stdout.on("data", (b) => { out += b; });
     p.stderr.on("data", (b) => { err += b; });
     p.on("error", reject);
-    p.on("exit", (code) => (code === 0 ? resolve(out.split("\n").filter((l) => /^\d+,/.test(l)).length) : reject(new Error(err))));
+    p.on("exit", (code) => {
+      if (code !== 0) { reject(new Error(err)); return; }
+      const lines = out.split("\n").filter((l) => /^\d+,/.test(l));
+      // framecrc: "stream, dts, pts, duration, size, crc" — the size of a decoded yuv420p image is w × h × 1.5.
+      resolve(sizes ? lines.map((l) => Number(l.split(",")[4])) : lines.length);
+    });
     p.stdin.end(Buffer.concat(parts));
   });
 }
@@ -365,12 +393,14 @@ test("(e) real Chromium over the wire: video on, off, busy, not asked, no ffmpeg
     assert.equal(decoded, vf.length, "ffmpeg could not decode every received frame");
     const bytesVideo = vf.reduce((a, f) => a + f.body.length, 0) / vf.length;
 
-    // Scrolling: the tab goes smooth (fast acknowledgements), but the cast keeps its sharp size — no new encoder, no new key frame.
+    // Scrolling: the tab goes smooth and the cast follows (smaller images, Chromium keeps up), but the encoder keeps its size and
+    // scales them up — no new encoder, no new key frame.
     const cfgBefore = v.texts.filter((n) => n.event === "video").length;
     const atScroll = v.frames.length;
     for (let i = 0; i < 10; i++) v.send([{ t: "mouse", type: "mouseWheel", x: 100, y: 100, deltaX: 0, deltaY: 40 }]);
     await waitFor("frames after the scroll", () => v.frames.length >= atScroll + 5);
     assert.equal(getBrowser(id).tabs.get(v.tab).image.stage, "smooth", "the scroll did not make the tab smooth");
+    assert.equal(getBrowser(id).tabs.get(v.tab).castAt, "smooth", "a video viewer kept the sharp cast while scrolling");
     assert.equal(v.texts.filter((n) => n.event === "video").length, cfgBefore, "the smooth stage restarted the encoder");
     assert.ok(v.frames.slice(atScroll).every((f) => f.header.v === 1 && f.header.w === 400));
 
@@ -387,8 +417,13 @@ test("(e) real Chromium over the wire: video on, off, busy, not asked, no ffmpeg
     // keyframe on request: a new configuration and a key frame after it.
     const nCfg = v.texts.filter((n) => n.event === "video").length;
     const nFrames = v.frames.length;
-    v.send([{ t: "video", v: v.vid, action: "keyframe" }]);
-    await waitFor("a key frame on request", () => v.frames.slice(nFrames).some((f) => f.header.key));
+    // Asked again until it comes, as the client does (KEY_ASK_EVERY): a request within KEY_MIN_MS of the encoder's start is ignored —
+    // and the encoder no longer restarts while scrolling, so it may be that young here.
+    await waitFor("a key frame on request", () => {
+      if (v.frames.slice(nFrames).some((f) => f.header.key)) return true;
+      v.send([{ t: "video", v: v.vid, action: "keyframe" }]);
+      return false;
+    }, { tickMs: 100 });
     assert.ok(v.texts.filter((n) => n.event === "video").length > nCfg, "the key frame came without a configuration");
 
     // "off": the event says so, JPEG follows.

@@ -16,8 +16,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - The streamed browser on the web can arrive as video: Settings → Browser → "Stream format" switches between single images
   (each image sent whole, as before, the default) and video (H.264, only what changed — far fewer bytes, smoother on slow
   connections). Video needs ffmpeg on the server and a browser with WebCodecs; up to two viewers at once get video, everyone
-  else, and any viewer whose decoder fails, keeps getting single images. The choice takes effect when the browser view
-  reconnects. iOS and the desktop client are unchanged.
+  else, and any viewer whose decoder fails, keeps getting single images. While the page moves, video uses the same smaller,
+  softer image as single images do, so the browser keeps up with scrolling; it is sharp again at rest. The choice takes effect
+  when the browser view reconnects. iOS and the desktop client are unchanged.
 
 ### Fixed
 

@@ -136,14 +136,32 @@ export const videoStreamsOpen = () => streams;
 
 // ── The encoder ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** How far a smaller image's aspect ratio may stray from the encoder's and still count as the same view, scaled. Chromium caps
+ *  the screencast by maxWidth/maxHeight keeping the aspect, so a smaller stage differs by rounding only (well under 1 %). */
+export const ASPECT_SLACK = 0.02;
+
+/** Does an image of size `d` go into an encoder running at `dims` without a restart? The same size, or a SMALLER image of the same
+ *  view (the smooth stage while scrolling): ffmpeg scales it up to the running size. Measured in a server container (4 CPUs,
+ *  headless, software raster): the sharp image at dpr 2 left Chromium about 30 images/s while scrolling (capture to delivery 70 ms),
+ *  the smooth one 42-54. A restart per stage change would cost a key frame as big as a sharp JPEG at every scroll start and stop.
+ *  A larger image or another aspect is a new view (a resize): new encoder at that size. */
+export function fitsEncoder(d, dims) {
+  if (!d || !dims) return false;
+  if (d.w === dims.w && d.h === dims.h) return true;
+  if (d.w > dims.w || d.h > dims.h) return false;
+  return Math.abs((d.w / d.h) / (dims.w / dims.h) - 1) <= ASPECT_SLACK;
+}
+
 const FFMPEG_ARGS = [
   "-hide_banner", "-loglevel", "error", "-nostdin",
   "-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "32", "-analyzeduration", "0",
   "-threads", "1", "-f", "mpjpeg", "-i", "pipe:0",
   "-fps_mode", "passthrough",
+  // The encoder's size is its first image's (even). A later, smaller image of the same view (fitsEncoder) is scaled up to it by the
+  // CLI's own autoscale (on by default: "-noautoscale" would hand the encoder a new size and break the chain).
   "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
   // Baseline: every WebCodecs and VideoToolbox decoder takes it; ultrafast/zerolatency: no look-ahead, no B-frames. Key frames only
-  // at the start (a new encoder) and at a scene cut — the encoder is restarted for a size change or a key frame on request.
+  // at the start (a new encoder) and at a scene cut — the encoder is restarted for a new view or a key frame on request.
   "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-profile:v", "baseline", "-bf", "0", "-g", "100000",
   "-crf", "28", "-threads", "1", "-pix_fmt", "yuv420p",
   "-f", "flv", "-flvflags", "no_duration_filesize", "-flush_packets", "1", "pipe:1",
@@ -243,8 +261,9 @@ export function createVideoEncoder({ ffmpeg, onConfig, onFrame, onError, spawnIm
       if (closed || failed) return false;
       if (!feedable(jpeg)) return false;
       const d = jpegDims(jpeg);
-      // A new size needs a new encoder (H.264 has one size per sequence) — its first frame is a key frame.
-      if (!proc || !dims || dims.w !== d.w || dims.h !== d.h) start(d);
+      // A new view needs a new encoder (H.264 has one size per sequence) — its first frame is a key frame. A smaller image of the
+      // same view is scaled up instead (fitsEncoder).
+      if (!proc || !fitsEncoder(d, dims)) start(d);
       if (!proc) return false;
       write(jpeg, header, false);
       last = { jpeg, header };
