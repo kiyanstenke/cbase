@@ -461,6 +461,7 @@
     "browser-native.test.mjs",
     "browser-stream.test.mjs",
     "browser-choice.test.mjs",
+    "browser-window-presence.test.mjs",
     "chat-browser.test.mjs",
     "chat-draft.test.mjs",
     "chat-instance-ios.test.mjs",

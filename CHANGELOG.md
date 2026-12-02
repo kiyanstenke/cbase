@@ -27,6 +27,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A browser nobody is looking at stays open instead of closing after 15 minutes, so its pages keep their scroll position, forms
   and script state. After 5 minutes unwatched its pages are asked to release memory (caches, garbage); only the cap on chat
   browsers per server still closes the one unwatched longest.
+- While a browser is open in its own window ("Open in its own window"), the right chat bar shows "Opened in its own window"
+  with a "Show here" button instead of a second live view. With both watching, the browser took the bar's narrow, tall size
+  and the extra window showed it in portrait; now it takes the window's size. Applies within one browser on one computer.
 - A preview link now makes the whole application reachable, not only the port it points to. Every other port of the same
   instance answers under the link as `/__cbase_port/<port>/…`, and addresses like `http://127.0.0.1:54321` that the page uses in
   the visitor's browser are rewritten to that path — so a frontend whose login calls a separate auth server (Supabase) works

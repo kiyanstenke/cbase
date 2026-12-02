@@ -21,6 +21,7 @@ import { GitSidebar, type DiffDisplay } from "@/components/GitSidebar";
 import { draftChat, openDiffTab, type DiffSource, type TabTarget } from "@/lib/chat-tabs";
 import { TerminalsPane, terminalScope } from "@/components/TerminalsPane";
 import { BrowserPane } from "@/components/BrowserPane";
+import { nextStale, PRESENCE_CHANNEL, presenceStep, readMessage, windowKey, windowOpen, type PresenceMessage } from "@/lib/browser-window-presence";
 import { dateLocale } from "@/lib/i18n";
 import { useGitState } from "@/lib/git-state";
 import { ownCopySaid } from "@/lib/chat-instance";
@@ -938,6 +939,40 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
   );
 }
 
+// Which browsers are open in their own window right now (lib/browser-window-presence.ts): listens on the channel, asks once on
+// mount, and looks again when a silent window turns stale. Without BroadcastChannel (an old engine) nothing is ever "open".
+function useBrowserWindows() {
+  const [seen, setSeen] = useState<Map<string, number>>(() => new Map());
+  const [now, setNow] = useState(() => Date.now());
+  const channel = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    const ch = new BroadcastChannel(PRESENCE_CHANNEL);
+    channel.current = ch;
+    const on = (e: MessageEvent) => {
+      const m = readMessage(e.data);
+      if (m && m.t !== "who" && m.t !== "close") { const at = Date.now(); setSeen((x) => presenceStep(x, m, at)); setNow(at); }
+    };
+    ch.addEventListener("message", on);
+    ch.postMessage({ t: "who" } satisfies PresenceMessage);
+    return () => { ch.removeEventListener("message", on); ch.close(); channel.current = null; };
+  }, []);
+  useEffect(() => {
+    const until = nextStale(seen, now);
+    if (until === null) return;
+    const w = setTimeout(() => setNow(Date.now()), Math.max(0, until - Date.now()));
+    return () => clearTimeout(w);
+  }, [seen, now]);
+  return {
+    open: (key: string | null) => windowOpen(seen, key, now),
+    closeWindow: (key: string | null) => {
+      if (!key) return;
+      channel.current?.postMessage({ t: "close", key } satisfies PresenceMessage);
+      setSeen((x) => presenceStep(x, { t: "closed", key }, Date.now()));
+    },
+  };
+}
+
 // ── Browser section ─────────────────────────────────────────────────────────
 // Head with the choice (the scope's own browser, the running agent browsers of this chat: main agent, subagents, workflow
 // agents) and below it the BrowserPane. The list of browsers comes, as in the "Browser active" pill, from GET /api/browsers
@@ -951,6 +986,9 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
 // same extra window as the head pill, via the same call; the address is computed by `windowUrl` (agent as profile, own
 // browser as scope, and none at all for the native own browser, then the button is missing). Whether the bridge is there
 // is known only after mount (SSR), as in BrowserPane.
+// While that extra window is open (lib/browser-window-presence.ts), the section shows a note instead of a second view: two viewers
+// of the own browser both sent their size, the bar's tall box won, and the window showed a portrait browser. "Show here" asks the
+// window to close.
 // The own browser carries the chat (`chatId` -> `/browser/ensure?chat=`); in a copy chat (`copy`) it is the copy's stream
 // with the mark "Copy k1" in the head, and the extra window shows the same copy. `ready` holds it back until it is known
 // whether the chat has a copy in the entered project.
@@ -1022,6 +1060,8 @@ function BrowserSection({ t, activeId, scope, copy: copyThePage, ready, copyMark
     ? <span data-browser-controls className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" title={t("in use##controlling")} aria-label={t("in use##controlling")} />
     : null);
   const timeWindow = windowUrl(state, inChat ? scopeFromApiBase(scopeApiBase) ?? `chat:${activeId}` : scopeFromApiBase(scopeApiBase), inChat || copy ? false : native, activeId);
+  const windows = useBrowserWindows();
+  const inWindow = timeWindow ? windows.open(windowKey(timeWindow)) : false;
 
   return (
     <>
@@ -1077,7 +1117,21 @@ function BrowserSection({ t, activeId, scope, copy: copyThePage, ready, copyMark
       {/* Flush: the "bar" variant comes without the page's glass surface, tab and address row lie on the panel; only the page image
           is inset (like the terminal tub). */}
       <div className="flex min-h-0 flex-1 flex-col">
-        {state.kind === "agent" ? (
+        {inWindow && timeWindow ? (
+          <div data-browser-in-window className="grid min-h-0 flex-1 place-items-center px-7 text-center">
+            <div className="flex flex-col items-center gap-2">
+              <span className="text-[12px] leading-relaxed text-dim">{t("Opened in its own window.")}</span>
+              <button
+                type="button"
+                data-browser-show-here
+                onClick={() => windows.closeWindow(windowKey(timeWindow))}
+                className="h-6 rounded-md px-2 text-[11px] font-medium text-dim transition-colors hover:bg-hover hover:text-fg"
+              >
+                {t("Show here")}
+              </button>
+            </div>
+          </div>
+        ) : state.kind === "agent" ? (
           <BrowserPane key={`agent:${state.browser.id}`} browserId={state.browser.id} active={active} variant="bar" />
         ) : state.kind === "own" && !ready ? (
           <div className="min-h-0 flex-1" />

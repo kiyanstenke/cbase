@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { BrowserPane } from "@/components/BrowserPane";
 import { api, subscribeGlobalEvents, type BrowserInfo } from "@/lib/api";
 import { windowTarget, resolveProfile, type WindowTarget } from "@/lib/browser-choice";
+import { announceWindow, PRESENCE_CHANNEL, windowKey, type Channel } from "@/lib/browser-window-presence";
 import { useT } from "@/lib/i18n";
 
 // Extra window for a browser, opened via window.open from the "Browser active" pill in the header and from the "Open in own
@@ -21,6 +22,9 @@ import { useT } from "@/lib/i18n";
 //                     from the rail: the browser of that chat's instance (copy).
 //   ?id=<session>     legacy address (an old caller).
 //
+// While it is open the window tells the right chat bar so (lib/browser-window-presence.ts): the bar shows a note instead of a
+// second view, and the browser takes THIS window's size. "Show here" in the bar closes it.
+//
 // The pane has no glass surface here either (BrowserPane, form `page`); the two placeholders of this page follow it, else the
 // window would switch from a card to the flat pane while loading.
 export default function BrowserViewerPage() {
@@ -34,6 +38,20 @@ export default function BrowserViewerPage() {
   useEffect(() => {
     document.title = t("Browser — viewer");
   }, [t]);
+  useEffect(() => {
+    const key = windowKey(window.location.search);
+    if (!key || typeof BroadcastChannel === "undefined") return;
+    const ch = new BroadcastChannel(PRESENCE_CHANNEL);
+    const stop = announceWindow(ch as unknown as Channel, key, {
+      setInterval: (fn, ms) => window.setInterval(fn, ms),
+      clearInterval: (h) => window.clearInterval(h as number),
+      onClose: () => window.close(),
+    });
+    // pagehide also on closing the window (unmount does not run then).
+    const bye = () => stop();
+    window.addEventListener("pagehide", bye);
+    return () => { window.removeEventListener("pagehide", bye); stop(); ch.close(); };
+  }, []);
 
   return (
     <div className="fixed inset-0 z-[70] flex flex-col gap-2 bg-bg p-3">

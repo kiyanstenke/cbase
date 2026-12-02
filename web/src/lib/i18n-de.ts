@@ -657,6 +657,8 @@ export const DE: Record<string, string> = {
   "in use##controlling": "steuert gerade",
   "The agent's browser is closed.": "Browser des Agenten ist geschlossen.",
   "Open in its own window": "In eigenem Fenster öffnen",
+  "Opened in its own window.": "Im eigenen Fenster geöffnet.",
+  "Show here": "Hier anzeigen",
   "GitLab API: projects, issues, merge requests.": "GitLab-API: Projekte, Issues, Merge Requests.",
   "Outline": "Gliederung",
   "Outline (symbols)": "Gliederung (Symbole)",
