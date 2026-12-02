@@ -119,7 +119,8 @@ const PRELUDE = `(function (bridge) {
       this.name = "WorkflowBudgetExceededError";
     }
   }
-  // Primitives become text, everything else "[object]"/"[function]" (as in the baseline) — for prompt, phase, log.
+  // Primitives become text, everything else "[object]"/"[function]" (as in the baseline) — for phase and log (agent() refuses
+  // anything but a string, promptCheck).
   const asText = (v) => (v == null || (typeof v !== "object" && typeof v !== "function")) ? String(v) : "[" + typeof v + "]";
   function errorText(e) {
     try {
@@ -153,15 +154,24 @@ const PRELUDE = `(function (bridge) {
 
   // agent() with the phase of ITS script: the parent script carries \`currentPhase\`, a child (workflow())
   // its own. Counter, cap and budget are the same for both — the child shares them with the parent run (baseline).
+  // The prompt must be text. The baseline turned anything else into "[object]" and started an agent with nothing to do — a
+  // whole run lost to agent({ prompt, … }). Refused before it counts against the cap, like the cap itself (a rejection).
+  function promptCheck(prompt) {
+    if (typeof prompt === "string") return;
+    const got = prompt === null ? "null" : Array.isArray(prompt) ? "an array" : typeof prompt === "object" ? "an object" : typeof prompt;
+    const hint = got === "an object" ? " Write agent(\\"…\\", { label, phase, schema, … }): the prompt first, the options second." : "";
+    throw new TypeError("agent() takes the prompt as a string in its first argument, got " + got + "." + hint);
+  }
   function agentOf(prompt, opts, phaseNow, kind) {
     if (aborted()) return never();
+    try { promptCheck(prompt); } catch (e) { return quiet(wait0().then(() => { throw e; })); }
     const o = optsClone(opts);
     try { capCheck(); budgetCapCheck(); } catch (e) { return quiet(wait0().then(() => { throw e; })); }
     const n = ++count;
     const phase = o.phase != null ? String(o.phase) : phaseNow();
     return quiet(new Promise((res, rej) => {
       pending.set(n, { res, rej });
-      const m = { t: "agent", n, prompt: asText(prompt), opts: o, phase: phase === undefined ? null : phase };
+      const m = { t: "agent", n, prompt, opts: o, phase: phase === undefined ? null : phase };
       if (kind !== undefined) m.workflow = kind;
       send(m);
     }));

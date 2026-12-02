@@ -143,6 +143,32 @@ test("meta: a non-literal meta is rejected BEFORE execution; a syntax error that
   assert.deepEqual(json(gut.meta), { name: "n", description: "d", whenToUse: "w", phases: [{ title: "A", detail: "x" }] });
 });
 
+// agent() takes only a string as its prompt. Live, `agent({ description, prompt })` started an agent whose whole task was
+// "[object]" — the run finished green with nothing done. Counter-test: drop `promptCheck` in sandbox.js agentOf => the object
+// call reaches the host with prompt "[object]" and the first assertion is red.
+test("agent() refuses a prompt that is not a string — before the host, the counter and the cap; a child workflow's agent() too", async () => {
+  const r = await run({ body: `return await agent({ description: "d", prompt: "open the page" })` }, () => "R");
+  assert.equal(r.ok, false, "the object call fails the run instead of starting an empty agent");
+  assert.match(r.error?.text || "", /agent\(\) takes the prompt as a string in its first argument, got an object\. Write agent\("…", \{ label/);
+  assert.deepEqual(r.calls, [], "no agent reached the host");
+
+  const caught = await run({ body: `const out = [];
+    for (const p of [null, undefined, 7, ["x"], () => 1]) { try { await agent(p); out.push("started") } catch (e) { out.push(e.name + ": " + e.message) } }
+    out.push(await agent("ok")); return out` }, (a) => `R:${a.prompt}`);
+  assert.equal(caught.ok, true, caught.error?.text);
+  assert.deepEqual(caught.returnValue.map((x) => x.replace(/^TypeError: agent\(\) takes the prompt as a string in its first argument, got /, "")),
+    ["null.", "undefined.", "number.", "an array.", "function.", "R:ok"]);
+  assert.deepEqual(caught.calls.map((a) => [a.n, a.prompt]), [[1, "ok"]], "refused calls do not count");
+
+  const f = fakeHost({ auto: () => "R", workflows: { kind: kindScript("kind", `return await agent({ prompt: "x" })`) } });
+  await withRun({ body: `return await workflow("kind")` }, f, async (run2) => {
+    const k = await run2.end;
+    assert.equal(k.ok, false);
+    assert.match(k.error?.text || "", /got an object/);
+    assert.deepEqual(f.calls, []);
+  });
+});
+
 test("phase() and log() reach the host as events in script order; args comes from the input; budget in the baseline's form", async () => {
   const body = `phase("Scan"); log("one"); const r = await agent("x"); phase({}); log(42); console.log("c", { a: 1 }); console.warn("w");
     return { args, realArray: args.value instanceof Array, r, total: budget.total, spent: budget.spent(), rest: budget.remaining(),

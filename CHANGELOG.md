@@ -28,6 +28,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   and script state. After 5 minutes unwatched its pages are asked to release memory (caches, garbage); only the cap on chat
   browsers per server still closes the one unwatched longest.
 
+### Fixed
+
+- A dynamic workflow that called `agent()` with an object instead of a prompt (`agent({ prompt: "…" })`) started an agent whose
+  whole task was "[object]"; the run finished without doing anything. Such a call now fails at once with an error that shows
+  the right form, `agent("…", { label, phase, … })`.
+
 ## [0.7.0] - 2026-12-01
 
 ### Changed

@@ -80,7 +80,8 @@ matching entry gets a group of its own.
 
 ## What the body can call
 
-- **`agent(prompt, opts?)`** → `Promise<any>` starts one agent. Without `opts.schema` you get its final text as a
+- **`agent(prompt, opts?)`** → `Promise<any>` starts one agent. `prompt` must be a string — `agent({ prompt, … })` throws a
+  `TypeError` instead of starting an agent with nothing to do. Without `opts.schema` you get its final text as a
   string; with a JSON Schema the agent must answer through the `StructuredOutput` tool and you get the validated object.
   `null` if the agent dies or has no valid object after its retries — hence `.filter(Boolean)`. Options:
   - `label`: the name in the progress view. `phase`: assigns the agent to a phase group; use it inside `pipeline()` and
