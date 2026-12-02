@@ -1,5 +1,4 @@
-// Find ffmpeg — ONE lookup for the captures (captures.js, re-exported there) and the video mode of the streamed browser
-// (browsers.js, browser-video.js). Its own module because captures.js imports browsers.js: browsers.js importing captures.js back
+// Find ffmpeg — ONE lookup for the captures (captures.js, re-exported there). Its own module because captures.js imports browsers.js: browsers.js importing captures.js back
 // would be a cycle.
 // CBASE_FFMPEG wins (uncached; tests switch it); otherwise a PATH probe + absolute candidates, because GUI apps start with a
 // minimal PATH (same trap as NPX_BIN).

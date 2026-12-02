@@ -266,6 +266,28 @@ final class APIClient: @unchecked Sendable {
         }
     }
 
+    /// A WebSocket on the same server, signed in the same way as every other request: the session cookie and the client headers
+    /// (`makeRequest`). The cookie is set by hand from the shared store — whether `URLSession` attaches cookies to a WebSocket
+    /// upgrade on its own is not documented, and the gateway answers an upgrade without it with 401. The caller resumes the task.
+    func webSocket(_ path: String, query: [URLQueryItem] = []) throws -> URLSessionWebSocketTask {
+        var request = try makeRequest(path, method: .get, query: query)
+        guard let httpURL = request.url, var components = URLComponents(url: httpURL, resolvingAgainstBaseURL: false) else {
+            throw APIError(status: 0, message: L("Invalid server address"))
+        }
+        components.scheme = components.scheme == "https" ? "wss" : "ws"
+        request.url = components.url
+        request.httpShouldHandleCookies = false
+        if let cookies = HTTPCookieStorage.shared.cookies(for: httpURL), !cookies.isEmpty {
+            for (field, value) in HTTPCookie.requestHeaderFields(with: cookies) {
+                request.setValue(value, forHTTPHeaderField: field)
+            }
+        }
+        let task = session.webSocketTask(with: request)
+        // One key frame of a large window is well above the 1 MiB default.
+        task.maximumMessageSize = 16 << 20
+        return task
+    }
+
     func captureFileURL(chatId: String, captureId: String, name: String) -> URL? {
         try? makeURL("/api/chats/\(chatId)/captures/\(captureId)/file/\(name)")
     }

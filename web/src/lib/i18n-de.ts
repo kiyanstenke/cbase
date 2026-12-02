@@ -4375,4 +4375,7 @@ export const DE: Record<string, string> = {
   "An open browser that nobody is looking at and no agent is using keeps running and keeps its pages as they are. After this time its pages are paused like a background tab — animations stop, timers slow down — and they continue as soon as you or an agent look again. Applies to the streamed browser.": "Ein offener Browser, den niemand ansieht und kein Agent nutzt, läuft weiter und behält seine Seiten, wie sie sind. Nach dieser Zeit ruhen seine Seiten wie ein Hintergrund-Tab — Animationen stehen, Timer laufen langsamer — und machen weiter, sobald du oder ein Agent wieder hinschaut. Gilt für den gestreamten Browser.",
   "Never": "Nie",
   "Video": "Video",
+  "Agent has control": "Agent steuert gerade",
+  "Browser input": "Eingabe in den Browser",
+  "This browser cannot play the stream (WebCodecs is missing).": "Dieser Browser kann den Stream nicht abspielen (WebCodecs fehlt).",
 };

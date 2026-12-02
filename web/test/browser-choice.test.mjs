@@ -16,7 +16,7 @@
 //   (d) short names: "main agent", the subagent's job, the workflow agent's label — never the folder name;
 //   (e) "controls right now" at its edges, and the timer for its expiry;
 //   (f) bindings across file borders that no type error reports: the bar calls the computation, the sentences are gone (also from
-//       the translation table), "no agent browser" appears only with a loaded list, BrowserPane follows the agent's tab, and the
+//       the translation table), "no agent browser" appears only with a loaded list, and the
 //       profile scheme is the same as in the backend (runs/agents.js, browser-profiles.js);
 //   (g) the extra window: an agent browser goes out as PROFILE (the window hung on the session id and showed "gone" after the next
 //       run), the own one as scope — and for the native own browser not at all (a child window gets no preload, measured on
@@ -167,7 +167,7 @@ test("(e) \"controls right now\" at its edges, and when the mark expires", () =>
   assert.equal(nextExpiry([{ activeAt: now - 100 }, { activeAt: now - 2000 }, { activeAt: 0 }], now), now - 2000 + ACTIVE_MS, "the earliest");
 });
 
-test("(f) bindings: the bar calls the computation, the sentences are gone, \"no agent browser\" only when loaded, the view follows the tab, profile scheme as in the backend", () => {
+test("(f) bindings: the bar calls the computation, the sentences are gone, \"no agent browser\" only when loaded, profile scheme as in the backend", () => {
   const bar = read("web/src/components/chat/ChatRightSidebar.tsx");
   const section = bar.slice(bar.indexOf("function BrowserSection("));
   assert.ok(section.length > 100, "BrowserSection missing in ChatRightSidebar.tsx");
@@ -187,10 +187,8 @@ test("(f) bindings: the bar calls the computation, the sentences are gone, \"no 
   assert.ok(/loaded \? t\("No agent browser is running in this chat"\)/.test(section), "\"No agent browser\" only with a loaded list");
   assert.ok(/data-browser-closed/.test(section) && /data-browser-entry/.test(section) && /data-browser-controls/.test(section), "the markers of the browser probe");
 
-  const pane = read("web/src/components/BrowserPane.tsx");
-  // Through the pure rule (lib/browser-stream.ts tabAfterTabs, guard browser-stream.test.mjs): an agent viewer
-  // (`fixed`) keeps following, the browser of a chat never does.
-  assert.ok(/tabAfterTabs\(\{ sel: selRef\.current, agentTab: d\.agentTab \|\| "", prior: agentTabRef\.current, fixed: Boolean\(fixedId\) \}\)/.test(pane) && /if \(followUp\) setSelTab\(followUp\)/.test(pane), "BrowserPane does not follow the agent's tab (tabs event, agentTab) through tabAfterTabs");
+  // Which tab the view shows is no longer the pane's choice: the stream is the whole display with Chrome's own tab row
+  // (lib/browser-display.ts) — the window shows the tab the browser has active.
 
   // The profile scheme the computation presupposes: "chat-<chatId>" and "chat-<chatId>-agent-<agentId>".
   assert.ok(read("server/backend/electron/server/runs/agents.js").includes("const profileKeyValue = (chatId, agentId) => `${chatId}-agent-${agentId}`;"), "runs/agents.js names subagent profiles differently");

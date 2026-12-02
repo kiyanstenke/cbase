@@ -18,7 +18,7 @@ rm -rf "$CTX"
 mkdir -p "$CTX"
 cp -R electron "$CTX/electron"
 find "$CTX" -name ".DS_Store" -delete
-cp headless.js package.json package-lock.json entry.sh cbase-project cbase-git cbase-clone projectbox-entry.sh cbase-wrapper "$CTX/"
+cp headless.js package.json package-lock.json entry.sh cbase-project cbase-git cbase-clone projectbox-entry.sh cbase-wrapper cbase-display-run "$CTX/"
 cp cbase-manifest "$CTX/"   # the manifest program of the relocation (backend only, /usr/local/bin)
 cp cbase-lfs-access "$CTX/"   # the LFS helper of the agent shells (backend only, /usr/local/bin)
 

@@ -395,9 +395,6 @@ class CbaseUITestBase: XCTestCase {
                 // start there — but the project lacks the category "Projects" on purpose. An empty value is not a list, so
                 // `stringArray(forKey:)` finds nothing and the app starts in the whole workspace.
                 "-cbase.mobile.proj:\(Self.fixtureWorkspaceId)", "",
-                // The browser's desktop view is persistent too — a test that failed
-                // in the middle of desktop mode would let the next one start there.
-                "-cbase.mobile.browser.desktop", "0",
             ]
         }
         // The COMPOSER DRAFT is persistent: on opening, `ChatViewModel` reads
@@ -1726,16 +1723,14 @@ class CbaseUITestBase: XCTestCase {
         return false
     }
 
-    /// Waits for the next logged mouse click and returns its page coordinate.
-    func waitForFixtureClick(_ server: String, timeout: TimeInterval) -> CGPoint? {
+    /// Waits for the first logged `down` of the given button (0 left, 2 right) and returns its window coordinate.
+    func waitForFixtureClick(_ server: String, button: Int = 0, timeout: TimeInterval) -> CGPoint? {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if let state = fixtureJSON(server + "/fixture/browser"),
                let inputs = state["inputs"] as? [[String: Any]] {
-                let press = inputs.first { ($0["type"] as? String) == "mousePressed" }
-                if let press,
-                   let x = press["x"] as? Double ?? (press["x"] as? Int).map(Double.init),
-                   let y = press["y"] as? Double ?? (press["y"] as? Int).map(Double.init) {
+                let press = inputs.first { ($0["t"] as? String) == "down" && Self.number($0["b"]) == Double(button) }
+                if let press, let x = Self.number(press["x"]), let y = Self.number(press["y"]) {
                     return CGPoint(x: x, y: y)
                 }
             }
@@ -1744,20 +1739,22 @@ class CbaseUITestBase: XCTestCase {
         return nil
     }
 
-    /// Sum of the reported wheel movement (deltaY) — the sign shows the scroll direction.
+    /// Sum of the reported wheel movement (`dy`) — the sign shows the scroll direction.
     func waitForFixtureWheel(_ server: String, timeout: TimeInterval) -> Double? {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if let state = fixtureJSON(server + "/fixture/browser"),
                let inputs = state["inputs"] as? [[String: Any]] {
-                let deltas = inputs
-                    .filter { ($0["type"] as? String) == "mouseWheel" }
-                    .compactMap { $0["deltaY"] as? Double ?? ($0["deltaY"] as? Int).map(Double.init) }
+                let deltas = inputs.filter { ($0["t"] as? String) == "wheel" }.compactMap { Self.number($0["dy"]) }
                 if !deltas.isEmpty { return deltas.reduce(0, +) }
             }
             Thread.sleep(forTimeInterval: 0.4)
         }
         return nil
+    }
+
+    private static func number(_ value: Any?) -> Double? {
+        value as? Double ?? (value as? Int).map(Double.init)
     }
 
     func fixtureCreateCount(_ server: String) -> Int? {

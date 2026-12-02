@@ -15,7 +15,7 @@
 // Second test — into the background (browser-background-setting.js, browsers.js armBackground/background/bringBack): by default
 // (never) an unwatched browser's page stays visible; with the setting on it is hidden after the delay (visibilityState "hidden", no
 // animation frames), a viewer and a turn bring it back BEFORE they look, and switching the setting to never brings it back too.
-// Counter-tests: attachViewer without `bringBack` ⇒ "still hidden while a viewer watches" red; browserBackgroundMin answering 1 for
+// Counter-tests: attachDisplay without `bringBack` ⇒ "still hidden while a viewer watches" red; browserBackgroundMin answering 1 for
 // an unset value ⇒ "hidden although the setting is never" red; holdForAgent without `bringBack` ⇒ waits at "visible for the turn";
 // browserBackgroundChanged without the never branch ⇒ waits at "visible after switching to never"; windowState without turning the
 // focus emulation off ⇒ waits at "hidden after switching on" (the emulation keeps a minimized page visible) — the waits end red at
@@ -31,7 +31,7 @@ import test from "node:test";
 
 process.env.CBASE_BROWSER_RELIEVE_S = "0.3";
 process.env.CBASE_BROWSER_BACKGROUND_S = "0.3";
-const { act, attachViewer, browserBackgroundChanged, closeBrowser, ensureUserBrowser, getBrowser, holdForAgent, resolveChromium } = await import("../electron/server/browsers.js");
+const { act, attachDisplay, browserBackgroundChanged, closeBrowser, ensureUserBrowser, getBrowser, holdForAgent, resolveChromium } = await import("../electron/server/browsers.js");
 const { setBrowserBackgroundMin } = await import("../electron/server/browser-background-setting.js");
 const store = await import("../electron/server/store.js");
 
@@ -55,15 +55,11 @@ async function waitFor(what, fn, { tickMs = 25 } = {}) {
   }
 }
 
-function fakeRes() {
-  const handlers = {};
-  return {
-    writableLength: 0, destroyed: false, ended: false,
-    write() { return true; },
-    end() { this.ended = true; },
-    on(ev, fn) { handlers[ev] = fn; },
-    close() { this.destroyed = true; handlers.close?.(); },
-  };
+// A viewer's socket (browsers.js connOfWs); `close()` here is the viewer leaving.
+async function look(id) {
+  const conn = { send() {}, sendBinary() {}, buffered: () => 0, close() {} };
+  const h = await attachDisplay(id, conn);
+  return { close: () => h.close() };
 }
 
 test("unwatched: the browser stays open with its page state, gets a memory-pressure signal, and none while a turn holds it", { skip: !CHROMIUM ? "Chromium missing" : false }, async (t) => {
@@ -91,8 +87,7 @@ test("unwatched: the browser stays open with its page state, gets a memory-press
     await evalTab("window.cbaseKeep = 42");
 
     // A viewer comes and goes: from then on the deadline runs.
-    const res = fakeRes();
-    await attachViewer(id, s.activeTargetId, res);
+    const res = await look(id);
     const relievedBefore = s.relieved || 0;
     const left = Date.now();
     res.close();
@@ -104,9 +99,7 @@ test("unwatched: the browser stays open with its page state, gets a memory-press
 
     // A turn holds it: no relief while held; after the release the deadline starts anew.
     // A viewer comes and goes (the deadline is armed again), and a turn takes hold at once: the hold must clear the pending deadline.
-    const res2 = fakeRes();
-    await attachViewer(id, s.activeTargetId, res2);
-    res2.close();
+    (await look(id)).close();
     const n = s.relieved;
     const hold = holdForAgent(scopeKey, "chat-x");
     assert.ok(hold, "holdForAgent found the browser");
@@ -154,10 +147,9 @@ test("background: never by default; with the setting the unwatched page is hidde
     // shown by letting time pass.
     const paints = async (what) => { const a = await evalTab("window.raf"); await waitFor(what, async () => (await evalTab("window.raf")) - a > 5); };
     const stillFrames = async () => { const a = await evalTab("window.raf"); const from = Date.now(); await waitFor("400 ms", () => Date.now() - from > 400); return (await evalTab("window.raf")) - a; };
-    const look = async () => { const r = fakeRes(); await attachViewer(id, s.activeTargetId, r); return r; };
 
     // Default never: a viewer comes and goes, the delay passes twice — the page stays visible and paints.
-    (await look()).close();
+    (await look(id)).close();
     const left = Date.now();
     await waitFor("twice the delay", () => Date.now() - left > 600);
     assert.equal(s.backgrounded || 0, 0, "hidden although the setting is never");
@@ -171,7 +163,7 @@ test("background: never by default; with the setting the unwatched page is hidde
     assert.equal(await stillFrames(), 0, "a hidden page still paints");
 
     // A viewer: visible before it gets its first image, painting again.
-    const viewer = await look();
+    const viewer = await look(id);
     assert.equal(await evalTab("document.visibilityState"), "visible", "still hidden while a viewer watches");
     await paints("the page paints again after the viewer came");
     // It leaves: hidden again after the delay, counted from then.

@@ -116,6 +116,9 @@ export const START_PLACES = [
   { file: "server/browsers.js", name: "inProject", first: "instance",
     origin: "browser tab: launchUserBrowser({ instance }) ← ensureUserBrowser ← devtools/routes.js instanceForProject",
     lfs: false, lfsReason: "the Chromium of the browser tab, no git" },
+  { file: "server/browser-display.js", name: "inProject", first: "instance",
+    origin: "display of a streamed browser (ffmpeg capture, xdotool input): createCapture/createInput({ instance }) ← browsers.js startCapture/attachDisplay `s.instance` ← launchUserBrowser({ instance }) resp. the scanner of the agent browsers (the instance root the profile lies in)",
+    lfs: false, lfsReason: "ffmpeg and xdotool on the browser's display, no agent shell and no git" },
   // The simple service start. services.js is a leaf without a store — the instance comes through its seam.
   { file: "server/services.js", name: "inProject", first: "target",
     origin: "simple service start: startSimple `const target = targetOf(projectId, instance)` ← setServicesSeam (server.js) ← projectbox/services.js servicesSeam `networkTarget(runInstance(projectId, instance))` (per instance, without one main)",

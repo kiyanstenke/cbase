@@ -17,7 +17,7 @@ import SwiftUI
 // natively in the cbase client and streamed in Chrome, and `nativeAvailable` measures at runtime which of them applies.
 // Exactly one badge stands there.
 //
-// On the iPhone there is nothing to measure: `BrowserPane` is a screencast from the server environment, always — an app
+// On the iPhone there is nothing to measure: `BrowserPane` is a video stream from the server environment, always — an app
 // never runs "in the client". Taking the web badge literally would mean either showing information that never applies
 // here, or omitting it and leaving the user believing the streamed picture is a deficiency. So TWO badges stand side by
 // side here, and the PLACE is in the text of the second ("Native in the cbase client" rather than "Native in the

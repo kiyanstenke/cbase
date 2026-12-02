@@ -15,8 +15,8 @@
 //   (5) A real @playwright/mcp connects; if the agent opens a tab, the human's active tab stays the active one and the new one
 //       is marked as the agent's; browser and tabs survive the end of the MCP.
 //                                                                             Counter-proof: `s.activeTargetId = targetId` at a chat's browser => red.
-//   (6) Measurement as a guard: the viewport emulation of the bar (act resize) tolerates the agent's clicks — browser_click hits
-//       a button in the corner of the emulated viewport; `browser_close` closes no tab on the connected browser (0.0.84, again 0.0.86).
+//   (6) Measurement as a guard: the agent's browser_click hits a button in the shared browser (the viewer no longer emulates a
+//       viewport — it sizes the real window, browser-display.js); `browser_close` closes no tab on the connected browser (0.0.84, again 0.0.86).
 //   (7) If the chat's browser does not start, the turn runs in the Playwright profile, the model gets the reason as a notice and
 //       the bell a message.                                                    Counter-proof: notice removed in the catch => red.
 //
@@ -205,19 +205,16 @@ test("(3)–(6) the main agent works in the chat's browser — real @playwright/
       await waitFor(async () => s.agentTab === agentTab, "the new tab is marked as the agent's");
       const prior = s.tabOrder.length;
 
-      // (6a) Measurement: viewport emulation of the bar and a click of the agent.
+      // (6a) Measurement: a click of the agent in the shared browser.
       await act(s.id, { type: "reload", tab: agentTab }); // attaches the tab's CDP session (like a viewer)
       await waitFor(async () => [...s.tabs.values()].find((x) => x.targetId === agentTab)?.sessionId, "tab attached");
-      assert.equal((await act(s.id, { type: "resize", width: 600, height: 420, dpr: 2 })).ok, true);
       const tab = s.tabs.get(agentTab);
-      const width = await s.cdp.send("Runtime.evaluate", { expression: "innerWidth", returnByValue: true }, tab.sessionId);
-      assert.equal(width.result.value, 600, "the bar's emulation applies in the agent's tab");
       const snapshot = await mcp1.tool("browser_snapshot", {});
       const ref = /button "Click" \[ref=(\w+)\]/.exec(snapshot)?.[1];
       assert.ok(ref, `no button in the snapshot: ${snapshot.slice(0, 400)}`);
       await mcp1.tool("browser_click", { element: "Click", target: ref }); // since 0.0.84 (measured again on 0.0.86): `target` (up to 0.0.78 `ref`)
       const title = async () => (await s.cdp.send("Runtime.evaluate", { expression: "document.title", returnByValue: true }, tab.sessionId)).result.value;
-      await waitFor(async () => (await title()) === "clicked", "the agent's click hits the button in the emulated viewport");
+      await waitFor(async () => (await title()) === "clicked", "the agent's click hits the button");
 
       await mcp1.end();
       await s.cdp.send("Target.getTargets", {});
@@ -271,7 +268,8 @@ test("(7) if the chat's browser does not start, the turn runs in the Playwright 
       assert.match(String(cfg.browser.userDataDir || ""), new RegExp(`chat-${chat.id}$`), "the chat's Playwright profile");
       assert.match(turn.text, /could not be started for this turn/, "the model learns of the fallback in the same turn");
       const events = (await ok(`${base}/api/services/events?since=0`)).events || [];
-      assert.ok(events.some((e) => e.chatId === chat.id && /eigenes Profil/.test(e.title)), "the bell reports the fallback");
+      // The title in the server's language (German in the gate, English when the file runs alone).
+      assert.ok(events.some((e) => e.chatId === chat.id && /eigenes Profil|own profile/.test(e.title)), "the bell reports the fallback");
     });
   } finally {
     if (prior === undefined) delete process.env.CBASE_CHROMIUM; else process.env.CBASE_CHROMIUM = prior;

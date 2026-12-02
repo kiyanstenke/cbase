@@ -176,16 +176,13 @@ const chatStreams = new Set();
 const globalStreams = new Set();
 
 // ── Streamed browser (fixture) ──────────────────────────────────────────────
-// Enough of the real contract to check the browser pane: ensure → id, SSE with "hello" and "frame" images, inputs and actions are
-// recorded. The images are self-built PNGs (UIImage reads any format) with a GREEN corner at the top left — from that the 90° turn
-// of the desktop view can be read in the screenshot.
+// Enough of the display wire contract to check the browser pane: ensure → id, the WebSocket stream lives in browser-stream.mjs and
+// records every message the app sends. `framePng` below is still the Code tab's image.
 const browserId = "40000000-0000-4000-8000-000000000001";
 const browserState = {
-  viewport: { width: 0, height: 0, dpr: 0 },
+  viewport: { width: 0, height: 0 },
   inputs: [],
-  acts: [],
   viewers: new Set(),
-  seq: 0,
 };
 
 function crc32(buffer) {
@@ -661,27 +658,6 @@ function fileTree(at) {
       symlink: false,
       heavy: false,
     }));
-}
-
-function browserFrame() {
-  const width = browserState.viewport.width || 1280;
-  const height = browserState.viewport.height || 800;
-  browserState.seq += 1;
-  const payload = {
-    seq: browserState.seq,
-    tab: "tab-1",
-    data: framePng(width, height).toString("base64"),
-    w: width,
-    h: height,
-  };
-  const line = `event: frame\ndata: ${JSON.stringify(payload)}\n\n`;
-  for (const viewer of browserState.viewers) {
-    try {
-      viewer.write(line);
-    } catch {
-      browserState.viewers.delete(viewer);
-    }
-  }
 }
 
 // ── Git of the fixture project ──────────────────────────────────────────────
@@ -1367,4 +1343,4 @@ function dynShort(w) {
   return short;
 }
 
-export { AGENT_MODEL_KEYS, dynWorkflowsDefault, dynLibrarySeed, dynShort, dynScript, agentEffective, workspaceId, chatId, projectId, workspace, workspaceId2, workspace2, extraChats, chatStreams, globalStreams, browserId, browserState, crc32, pngChunk, framePng, fixturePng, fixtureFiles, defaultWorkflows, defaultSkills, defaultPagesSkills, longSkillBody, limitWaitState, limitWaitFor, limitEvent, autoContinueList, stepsOf, emptyRun, runOf, lockOf, LOCK_SCOPES_FIXTURE, workflowMeta, workflowFull, artifactSha, artifactMeta, ASK_REQUEST_ID, ASK_QUESTIONS, ASK_QUESTIONS_THREE, fileByPath, fileTree, browserFrame, resetGit, gitTree, gitGraph, gitCommitPart, gitViewRows, gitViewResponse, NOTIFY_KINDS, NOTIFY_CHAT_KINDS, NOTIFY_SCHEDULE_KINDS, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, autocompactDoc, ttsSeed, TTS_VOICES, WEB_SEARCH_PROVIDERS, webSearchSeed, permissionRulesSeed, CREDIT_GATE_THRESHOLD, creditSeed, limitClockTime, autoContinueWaitingSeed, gitlabAccountId, gitlabAccountsSeed, gitlabTokensSeed, gitlabCheck, openrouterSeed, OPENROUTER_MODELS, defaultLevelOf, HOOK_EVENTS, resetSettings, notifyChoice, APPROVAL_REQUEST_ID, APPROVAL_INPUT, approvalRows, archiveEmpty, archivePage, matchesArchive, withArchive, archiveOpen, finalSet, terminalId, terminalState, terminalWrite, json, event, chatEvent, globalEvent, body, schedule, clearRun, publicQueue, servicesProject2, servicesSeed, serviceResources, SERVICES_HOST_GATEWAY, SERVICES_HOST_BACKEND, SERVICES_AGENT_BROWSER, messageSeed, messageRows, messagePartnerId };
+export { AGENT_MODEL_KEYS, dynWorkflowsDefault, dynLibrarySeed, dynShort, dynScript, agentEffective, workspaceId, chatId, projectId, workspace, workspaceId2, workspace2, extraChats, chatStreams, globalStreams, browserId, browserState, crc32, pngChunk, framePng, fixturePng, fixtureFiles, defaultWorkflows, defaultSkills, defaultPagesSkills, longSkillBody, limitWaitState, limitWaitFor, limitEvent, autoContinueList, stepsOf, emptyRun, runOf, lockOf, LOCK_SCOPES_FIXTURE, workflowMeta, workflowFull, artifactSha, artifactMeta, ASK_REQUEST_ID, ASK_QUESTIONS, ASK_QUESTIONS_THREE, fileByPath, fileTree, resetGit, gitTree, gitGraph, gitCommitPart, gitViewRows, gitViewResponse, NOTIFY_KINDS, NOTIFY_CHAT_KINDS, NOTIFY_SCHEDULE_KINDS, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, autocompactDoc, ttsSeed, TTS_VOICES, WEB_SEARCH_PROVIDERS, webSearchSeed, permissionRulesSeed, CREDIT_GATE_THRESHOLD, creditSeed, limitClockTime, autoContinueWaitingSeed, gitlabAccountId, gitlabAccountsSeed, gitlabTokensSeed, gitlabCheck, openrouterSeed, OPENROUTER_MODELS, defaultLevelOf, HOOK_EVENTS, resetSettings, notifyChoice, APPROVAL_REQUEST_ID, APPROVAL_INPUT, approvalRows, archiveEmpty, archivePage, matchesArchive, withArchive, archiveOpen, finalSet, terminalId, terminalState, terminalWrite, json, event, chatEvent, globalEvent, body, schedule, clearRun, publicQueue, servicesProject2, servicesSeed, serviceResources, SERVICES_HOST_GATEWAY, SERVICES_HOST_BACKEND, SERVICES_AGENT_BROWSER, messageSeed, messageRows, messagePartnerId };

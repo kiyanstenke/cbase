@@ -25,11 +25,8 @@ import { SIZES, SIZE_DEFAULT, size, setSize } from "../dynworkflows/size.js";
 import { wakeGateWaiting } from "../dynworkflows/parking.js";
 import { autoArchiveSetting, setAutoArchive } from "../chats/auto-archive.js";
 import { saverOn, setSaver } from "../runs/saver.js";
-import { BROWSER_STREAM_MODES, browserStreamMode, setBrowserStreamMode } from "../browser-stream-setting.js";
 import { BROWSER_BACKGROUND_CHOICES, browserBackgroundMin, setBrowserBackgroundMin } from "../browser-background-setting.js";
 import { browserBackgroundChanged } from "../browsers.js";
-import { resolveFfmpeg } from "../ffmpeg-path.js";
-import { VIDEO_STREAMS_MAX } from "../browser-video.js";
 
 /**
  * What an app agent REALLY runs with — the `effective` of `GET/PUT /api/agent-models`, computed by the SAME functions
@@ -135,18 +132,6 @@ export async function settingsRoutes(ctx) {
           }
         }
         return send(res, 200, { ok: true, enabled: on });
-      }
-
-      // ── How the browser is streamed (browser-stream-setting.js) ──────────────
-      // `ffmpeg`: whether this server can encode at all — without it "video" stays frames, and the settings page says so.
-      if (p === "/api/browser-stream" && m === "GET") {
-        return send(res, 200, { mode: browserStreamMode(), modes: BROWSER_STREAM_MODES, ffmpeg: Boolean(resolveFfmpeg()), streamsMax: VIDEO_STREAMS_MAX });
-      }
-      if (p === "/api/browser-stream" && m === "PUT") {
-        const b = await readBody(req);
-        const mode = setBrowserStreamMode(b?.mode);
-        if (!mode) return send(res, 400, { error: T`„mode“ must be one of: ${BROWSER_STREAM_MODES.join(", ")}` });
-        return send(res, 200, { ok: true, mode });
       }
 
       // ── When an unwatched browser goes into the background (browser-background-setting.js) ──

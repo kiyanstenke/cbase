@@ -1,10 +1,10 @@
 // A living user browser never has zero tabs — against REAL Chromium.
 //
-// The incident: `act closeTab` on the last tab left the session alive with `tabs:0`; `attachViewer` found no tab and
+// The incident: `act closeTab` on the last tab left the session alive with `tabs:0`; `attachDisplay` found no tab and
 // wrote "gone"; the client cleared its id and called ensure(); `ensureUserBrowser` found the SAME session; the next
 // stream wrote "gone" again — the "reload tab" endless loop. Since then (browsers.js, `saveTab`/`newTab`/`registerTab`):
 // closeTab on the last tab creates the replacement FIRST, `targetDestroyed` without a remaining tab creates one, and
-// `attachViewer` creates one instead of writing "gone".
+// `attachDisplay` creates one instead of writing "gone".
 //
 // Why real Chromium and no fake: the promise depends on the order of CDP response and event (createTarget answers,
 // targetCreated comes before or after) and on what Chromium really does on closeTarget of the last target — a fake would
@@ -12,7 +12,7 @@
 //
 // Counter-tests (each of the three places reverted individually): without the replacement creation in `act closeTab`
 // => "exactly ONE replacement tab — measured 0"; without the fallback in `targetDestroyed` => "in the window the
-// createTarget of wireTargets is already running" (false !== true); without `saveTab` in `attachViewer` => "viewer in
+// createTarget of wireTargets is already running" (false !== true); without `saveTab` in `attachDisplay` => "viewer in
 // the window got no hello — events: gone". All three together => the first. Case 3 (the double click) against `await
 // newTab(s)` instead of `fallbackTab(s)` in `act closeTab` => "two parallel closeTab … created 2 replacement tabs".
 //
@@ -24,7 +24,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { act, attachViewer, closeBrowser, ensureUserBrowser, getBrowser, listBrowsers, resolveChromium, tabList } from "../electron/server/browsers.js";
+import { act, attachDisplay, closeBrowser, ensureUserBrowser, getBrowser, listBrowsers, resolveChromium, tabList } from "../electron/server/browsers.js";
 
 const CHROMIUM = resolveChromium();
 
@@ -42,22 +42,20 @@ async function waitFor(what, fn, { tickMs = 50 } = {}) {
   }
 }
 
-// An SSE response object as attachViewer needs it: collects what the server writes and can trigger the viewer's
-// "close" (so stopCastIfIdle/armIdle run).
-function fakeRes() {
-  const chunks = [];
-  const handlers = {};
+// A viewer's socket as attachDisplay needs it (browsers.js connOfWs): collects the text events; `leave()` is the socket closing.
+function fakeConn() {
+  const texts = [];
+  let handle = null;
   return {
-    chunks,
-    writableLength: 0,
-    destroyed: false,
-    ended: false,
-    write(s) { chunks.push(String(s)); return true; },
-    end() { this.ended = true; },
-    on(ev, fn) { handlers[ev] = fn; },
-    close() { this.destroyed = true; handlers.close?.(); },
-    events() { return chunks.map((c) => /^event: (\S+)/m.exec(c)?.[1]).filter(Boolean); },
-    hello() { const c = chunks.find((x) => x.startsWith("event: hello")); return c ? JSON.parse(/^data: (.*)$/m.exec(c)[1]) : null; },
+    closed: false,
+    send(t) { texts.push(JSON.parse(t)); },
+    sendBinary() {},
+    buffered: () => 0,
+    close() { this.closed = true; },
+    attach(h) { handle = h; return h; },
+    leave() { handle?.close(); },
+    events() { return texts.map((x) => x.event); },
+    hello() { return texts.find((x) => x.event === "hello")?.data || null; },
   };
 }
 
@@ -105,15 +103,15 @@ test("last tab: closeTab keeps the session alive with one tab, ensure returns it
     assert.equal(b2.id, id, "ensure returns the same session");
 
     // The stream: hello with a tab, no gone.
-    const res = fakeRes();
-    await attachViewer(id, "", res);
+    const res = fakeConn();
+    res.attach(await attachDisplay(id, res));
     const hello = res.hello();
-    assert.ok(hello, `attachViewer wrote no hello — events: ${res.events().join(", ") || "none"}`);
-    assert.ok(hello.tabs.length >= 1, "hello carries at least one tab");
-    assert.equal(hello.tab, s.activeTargetId, "hello hangs on the active (replacement) tab");
+    assert.ok(hello, `attachDisplay wrote no hello — events: ${res.events().join(", ") || "none"}`);
+    assert.equal(hello.id, id, "hello names the browser");
+    assert.ok(s.tabOrder.length >= 1, "the browser the viewer watches has a tab");
     assert.ok(!res.events().includes("gone"), `the stream says "gone": ${res.events().join(", ")}`);
-    assert.ok(!res.ended, "attachViewer did not end the stream");
-    res.close();
+    assert.ok(!res.closed, "attachDisplay did not end the stream");
+    res.leave();
 
     // The backup: the closed tab does NOT come back at the next start — about:blank drops out of the list, and the list is
     // the state AT write time, not the one before closing.
@@ -128,13 +126,13 @@ test("last tab: closeTab keeps the session alive with one tab, ensure returns it
     // The handler below runs after the one from wireTargets (registration order of the set) — i.e. with an empty tab
     // list and a running createTarget. The viewer attaches to the ONE running createTarget (no second replacement tab).
     const sole = s.activeTargetId;
-    const res2 = fakeRes();
+    const res2 = fakeConn();
     let viewer = null;
     let window = null; // what held in the window — checked AFTER the handler, because Cdp swallows handler errors
     s.cdp.onEvent((msg) => {
       if (msg.method === "Target.targetDestroyed" && msg.params.targetId === sole && !viewer) {
         window = { tabs: s.tabOrder.length, creationRunning: !!s.tabCreation };
-        viewer = attachViewer(id, "", res2);
+        viewer = attachDisplay(id, res2).then((h) => res2.attach(h));
       }
     });
     await s.cdp.send("Target.closeTarget", { targetId: sole });
@@ -149,8 +147,7 @@ test("last tab: closeTab keeps the session alive with one tab, ensure returns it
     await waitFor("replacement after outside closing", () => !s.tabs.has(sole) && s.tabOrder.length >= 1 && !s.tabCreation);
     assert.ok(getBrowser(id), "the session lives after the outside closing too");
     assert.equal(s.tabOrder.length, 1, `exactly ONE replacement tab — fallback and viewer share the one createTarget; measured ${s.tabOrder.length}`);
-    assert.equal(res2.hello().tab, s.activeTargetId, "the viewer hangs on the replacement tab");
-    res2.close();
+    res2.leave();
 
     // ── Case 3: TWO closeTab on the last tab, in parallel (double click on the × over a link with a long POST path — the
     // tab only disappears after targetDestroyed) ──

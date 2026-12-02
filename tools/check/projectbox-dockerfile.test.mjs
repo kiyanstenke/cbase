@@ -612,6 +612,7 @@ test("projectboxVerdict: with an expected source the label must carry it — if 
 
 test("projectboxImageFiles/projectboxFileExpectation: entry and wrapper from the same Dockerfile; a missing or doubled COPY row throws", () => {
   assert.deepEqual(projectboxImageFiles(DOCKER), [
+    { source: "cbase-display-run", target: "/usr/bin/cbase-display-run" },
     { source: "projectbox-entry.sh", target: ENTRY_IN_IMAGE },
     { source: "cbase-wrapper", target: WRAPPER_IN_IMAGE },
   ]);

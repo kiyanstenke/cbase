@@ -15,14 +15,12 @@ import { useT } from "@/lib/i18n";
 //  • YOURS — the browser tab and the browser section of the right chat bar. In the cbase client it is a real window view
 //    (BrowserNative), on the web a stream from the container.
 //
-// On the second ONE thing is adjustable: how the stream arrives (`GET/PUT /api/browser-stream`) — single images (JPEG, the default)
-// or video (H.264, far fewer bytes; needs ffmpeg on the server and WebCodecs in the viewer, else it stays images). The rest is no
-// gap: whether native or streamed is decided by the client's version (version switch, `nativeAvailable`); the session profiles arise
+// On the second ONE thing is adjustable: when an unwatched browser goes into the background (`GET/PUT /api/browser-background`). How
+// the stream arrives is not a choice any more — the server always sends its whole display as video (lib/browser-display.ts). The rest
+// is no gap: whether native or streamed is decided by the client's version (version switch, `nativeAvailable`); the session profiles arise
 // per scope by themselves (browser-rules.js `scopeProfile`); the client sets up the port forwarding itself when a page needs it. So
 // those stand here as a STATE — a capsule, not a switch. A switch that switches nothing is worse than no display.
 
-type StreamMode = "frames" | "video";
-type StreamSetting = { mode: StreamMode; modes: StreamMode[]; ffmpeg: boolean; streamsMax: number };
 /** `GET/PUT /api/browser-background`: after how many minutes without a viewer or agent the browser's pages are hidden; null = never. */
 type BackgroundSetting = { minutes: number | null; choices: number[] };
 
@@ -59,25 +57,8 @@ export function BrowserSettings() {
   // The projects (`GET /api/projects`) only to name the instance of a forward: which copy stands behind localhost:3195 was shown by
   // no view. Fetched only once a forward carries an instance; without an answer the raw id stays in the tooltip — never a guessed name.
   const [projects, setProjects] = useState<ProjectWithInstance[] | null>(null);
-  const [stream, setStream] = useState<StreamSetting | null>(null);
-  const [streamErr, setStreamErr] = useState(false);
   const [background, setBackground] = useState<BackgroundSetting | null>(null);
   const [backgroundErr, setBackgroundErr] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    api<StreamSetting>("/api/browser-stream").then((r) => { if (alive) setStream(r); }).catch(() => { if (alive) setStreamErr(true); });
-    return () => { alive = false; };
-  }, []);
-  const chooseStream = (mode: string) => {
-    if (!stream || mode === stream.mode || (mode !== "frames" && mode !== "video")) return;
-    const before = stream;
-    setStream({ ...stream, mode }); // at once; a refusal puts the old value back
-    setStreamErr(false);
-    api<{ ok: boolean; mode: StreamMode }>("/api/browser-stream", { method: "PUT", body: JSON.stringify({ mode }) })
-      .then((r) => setStream((s) => (s ? { ...s, mode: r.mode } : s)))
-      .catch(() => { setStream(before); setStreamErr(true); });
-  };
 
   useEffect(() => {
     let alive = true;
@@ -143,32 +124,6 @@ export function BrowserSettings() {
         >
           {native !== null && (
             <Marker active={native}>{native ? t("Native in the client") : t("Streamed via the server")}</Marker>
-          )}
-        </Row>
-
-        <Row
-          title={t("Stream format")}
-          hint={
-            stream && !stream.ffmpeg
-              ? t("Video needs ffmpeg on the server, which this server does not have — the stream stays single images.")
-              : streamErr
-                ? t("The setting could not be loaded or saved.")
-                : t(
-                    "Single images are sent whole, each one. Video sends only what changed and needs far less bandwidth — smoother on slow connections. Takes effect when the browser view reconnects; up to {n} viewers at once get video, the others images.",
-                    { n: stream?.streamsMax ?? 2 },
-                  )
-          }
-        >
-          {stream && (
-            <Segments
-              label={t("Stream format")}
-              value={stream.mode}
-              onChange={chooseStream}
-              items={[
-                { key: "frames", label: t("Single images") },
-                { key: "video", label: t("Video") },
-              ]}
-            />
           )}
         </Row>
 

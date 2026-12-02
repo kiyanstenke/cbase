@@ -1,0 +1,73 @@
+#!/bin/sh
+# cbase-display-run [--display-file FILE] PROGRAM [ARGS…] — runs PROGRAM on a virtual display of its own (Xvfb + openbox) and ends
+# the display with it.
+#
+# Every streamed browser runs headful on its own display (server/backend/electron/server/browser-display.js): the user's browsers
+# (browsers.js launchUserBrowser) and the agents' Playwright MCP servers (toolchain/playwright.js). B captures the display with
+# ffmpeg x11grab and injects input with xdotool. In B and in the project container alike (both images carry it, /usr/bin).
+#
+# - Xvfb picks a free display number itself (-displayfd); the screen is as large as the largest window (3840 x 2400 pixels =
+#   2560 x 1600 CSS pixels at the display scale 1.5) — the window is sized and the capture cropped, the screen never changes.
+# - openbox: without a window manager a window can neither be minimized (the background setting) nor focused; its rule places
+#   every window undecorated at 0,0 — where the capture starts.
+# - The display is announced on stderr as "cbase-display :<n>" (browsers.js reads Chromium's stderr anyway) and, with
+#   --display-file, written there (the scanner of the agent browsers reads it next to the profile); removed again at the end.
+# - PROGRAM runs as a child with this shell's stdin (an MCP server speaks over stdin/stdout); TERM/INT/HUP go to it, and when it
+#   ends Xvfb and openbox end too, with its exit code. Xvfb and openbox get neither stdin nor stdout: on the pipe of an MCP server
+#   they would keep it open after the server is gone.
+# - Every child carries the parent-death signal (setpriv --pdeathsig KILL): if this shell is killed hard (B's own death signal
+#   reaches it, not Chromium), Xvfb, openbox and PROGRAM die with it instead of running on without an owner.
+set -u
+file=""
+if [ "${1:-}" = "--display-file" ]; then file="$2"; shift 2; fi
+[ "$#" -gt 0 ] || { echo "usage: cbase-display-run [--display-file FILE] PROGRAM [ARGS...]" >&2; exit 2; }
+guard=""
+command -v setpriv >/dev/null 2>&1 && guard="setpriv --pdeathsig KILL --"
+dir=$(mktemp -d "${TMPDIR:-/tmp}/cbase-display.XXXXXX") || exit 1
+xvfb="" ob="" child=""
+end() {
+  [ -n "$child" ] && kill -TERM "$child" 2>/dev/null
+  [ -n "$ob" ] && kill "$ob" 2>/dev/null
+  [ -n "$xvfb" ] && kill "$xvfb" 2>/dev/null
+  # The display file only while it still names this display (a newer run of the same profile may have rewritten it).
+  if [ -n "$file" ] && [ -n "${DISPLAY:-}" ] && [ "$(cat "$file" 2>/dev/null)" = "$DISPLAY" ]; then rm -f "$file"; fi
+  rm -rf "$dir"
+}
+# Before Xvfb starts: a signal during the start must not leave it behind. Once PROGRAM runs, the trap only passes the signal on.
+trap 'end; exit 143' TERM INT HUP
+cat > "$dir/rc.xml" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <applications>
+    <application class="*">
+      <decor>no</decor>
+      <position force="yes"><x>0</x><y>0</y></position>
+    </application>
+  </applications>
+</openbox_config>
+EOF
+$guard Xvfb -displayfd 5 -screen 0 3840x2400x24 -nolisten tcp 5>"$dir/display" </dev/null >/dev/null 2>&1 &
+xvfb=$!
+i=0
+while [ ! -s "$dir/display" ]; do
+  i=$((i + 1))
+  if [ "$i" -gt 100 ] || ! kill -0 "$xvfb" 2>/dev/null; then echo "cbase-display: Xvfb did not start" >&2; end; exit 1; fi
+  sleep 0.05
+done
+DISPLAY=":$(tr -d '[:space:]' < "$dir/display")"
+export DISPLAY
+echo "cbase-display $DISPLAY" >&2
+if [ -n "$file" ]; then mkdir -p "$(dirname "$file")" && printf '%s\n' "$DISPLAY" > "$file"; fi
+$guard openbox --config-file "$dir/rc.xml" </dev/null >/dev/null 2>&1 &
+ob=$!
+exec 3<&0
+$guard "$@" <&3 &
+child=$!
+trap 'kill -TERM "$child" 2>/dev/null' TERM INT HUP
+code=0
+wait "$child" || code=$?
+# A trapped signal interrupts `wait` — wait again until the child is really gone.
+while kill -0 "$child" 2>/dev/null; do wait "$child" || code=$?; done
+child=""
+end
+exit "$code"

@@ -14,10 +14,14 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
-- The streamed browser's video mode needs about half the bytes per frame while scrolling and looks sharper: a tab only video
-  viewers watch scrolls with a finer source image (it feeds the encoder only, it never crosses the link), and the encoder uses a
-  more efficient setting at the same speed.
-- The browser's live measurement shows the encoder's time in video mode (a frame's send time is now taken after encoding).
+- The streamed browser now shows the whole Chrome window — its own tabs, address bar, menus and dialogs — as one continuous
+  H.264 video at 30 frames per second, on the web and on iOS. Hover effects, animations and scrolling come through as they
+  happen instead of a few pictures per second. Every browser (your own and the agents') runs with a window on a virtual display
+  of its own; your browser's window follows the size of the pane, an agent's keeps its size. Mouse, wheel and keyboard go
+  straight to that window (Cmd shortcuts become Ctrl, pasting sends your clipboard as text). This replaces the single-image
+  stream and the "Stream format" setting; cbase's own tab row and address row over the browser are gone. On iOS a tap clicks,
+  one finger scrolls, a long press is a right click and the keyboard button types into the page. The DevTools drawer under the
+  web browser is gone too — Chrome's own DevTools open with F12 inside the window.
 - A browser nobody is looking at stays open instead of closing after 15 minutes, so its pages keep their scroll position, forms
   and script state. After 5 minutes unwatched its pages are asked to release memory (caches, garbage); only the cap on chat
   browsers per server still closes the one unwatched longest.

@@ -21,7 +21,9 @@ export const YARN = "/opt/yarn-v1.22.22";
 // The files from server/backend/ that only the project box needs — they must go into the build context (targets/server.mjs,
 // build.sh). `cbase-project` does NOT belong here: it lies only in the backend image (/usr/bin) and therefore stands in the
 // file list of targets/server.mjs and in build.sh itself.
-export const PROJECTBOX_FILES = ["projectbox-entry.sh", "cbase-wrapper"];
+// `cbase-display-run` (the virtual display of the streamed browsers) lies in the base stage: both images carry it, the project box
+// through its chain — so it is a file of the project box too.
+export const PROJECTBOX_FILES = ["projectbox-entry.sh", "cbase-wrapper", "cbase-display-run"];
 // The clone program is NOT in the project box but in the backend image under /usr/local/bin: that is mounted read-only into every
 // project container and helper, and a fix to it does not change the id of the project box. Checked by `backendImageProbe`
 // (targets/server.mjs).

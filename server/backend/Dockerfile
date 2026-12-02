@@ -27,12 +27,15 @@ ENV DEBIAN_FRONTEND=noninteractive
 # git/ripgrep/compilers: basic equipment for coding agents in the container;
 # python3/make/g++ are also needed by node-pty (node-gyp) at npm install.
 # docker.io brings dockerd and tini (/usr/bin/tini, a dependency) — both images carry the same list.
+# xvfb/openbox/xdotool: every streamed browser runs headful on a virtual display of its own (browser-display.js) — Xvfb is the
+# display, openbox the window manager (without one a window can neither be minimized nor focused), xdotool injects the input.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git ca-certificates curl procps openssh-client \
       python3 make g++ ripgrep nano less ffmpeg \
       docker.io iptables util-linux \
       chromium fonts-liberation fonts-noto-color-emoji \
       fonts-inter fonts-noto-core fonts-dejavu-core fontconfig \
+      xvfb openbox xdotool \
     && rm -rf /var/lib/apt/lists/*
 # Fonts of the agent browser: with only Liberation, `sans-serif` pointed at Liberation MONO, and system-ui/-apple-system/Segoe UI
 # fell back to it — pages looked like a typewriter. Now Inter for the system fonts and sans-serif, Noto Serif, DejaVu Sans Mono.
@@ -53,6 +56,10 @@ RUN printf '%s\n' \
       '<alias binding="strong"><family>Roboto</family><prefer><family>Inter</family></prefer></alias>' \
       '</fontconfig>' > /etc/fonts/local.conf \
     && fc-cache -f
+# The virtual display of every streamed browser (Xvfb + openbox, see the script's header) — in B and in the project container, so in
+# `base` and under /usr/bin (the project container gets /usr/local from B by bind, this must not depend on it).
+COPY cbase-display-run /usr/bin/cbase-display-run
+RUN chmod 755 /usr/bin/cbase-display-run && dash -n /usr/bin/cbase-display-run
 
 # Unprivileged user; $HOME is the persistent volume (DB, workspaces, ~/.claude, ~/.codex).
 # In the docker group: may talk to the INNER dockerd (sysbox operation or project container).

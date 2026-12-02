@@ -9,7 +9,7 @@
 // Every other path must get an answer: `/api/tunnelx` and `/api/tunnel/../a` would otherwise leave the socket hanging open,
 // with no response and no fence.
 export const DEVTOOLS_UPGRADE = /^\/api\/browsers\/([0-9a-f-]+)\/devtools(\/[^?]*)/;
-// "stream": the WebSocket wire of the streamed browser (browser-wire.js) — exactly this path, a query is allowed.
+// "stream": the WebSocket of the streamed browser (browser-display.js) — exactly this path, a query is allowed.
 export const STREAM_UPGRADE = /^\/api\/browsers\/([0-9a-f-]+)\/stream(?:\?|$)/;
 
 export function upgradeWay(rawUrl) {

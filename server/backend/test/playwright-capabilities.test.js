@@ -40,6 +40,25 @@ test("(1) capabilities in both modes, window 1440x900 only in the own profile", 
   assert.equal(user.browser.cdpEndpoint, "http://127.0.0.1:9");
 }));
 
+test("(1b) in the container the own profile's browser runs headful on a display of its own, the user's browser not", () => withServer(async () => {
+  const before = process.env.CBASE_CONTAINER;
+  process.env.CBASE_CONTAINER = "1";
+  try {
+    const dir = path.join(tmp, "profile", "chat-d");
+    const entry = playwrightMcpEntry("npx", { userDataDir: dir });
+    assert.equal(entry.command, "/usr/bin/cbase-display-run");
+    assert.deepEqual(entry.args.slice(0, 3), ["--display-file", path.join(dir, "cbase-display"), "npx"], "the display file next to the profile, where browsers.js looks");
+    const own = config(entry);
+    assert.equal(own.browser.launchOptions.headless, false);
+    assert.deepEqual(own.browser.contextOptions, { viewport: null }, "the page follows the window");
+    assert.ok(own.browser.launchOptions.args.includes("--force-device-scale-factor=1.5"));
+    const user = playwrightMcpEntry("npx", { userDataDir: path.join(tmp, "profile", "chat-e"), cdpEndpoint: "http://127.0.0.1:9" });
+    assert.equal(user.command, "npx", "the user's browser has its display already");
+  } finally {
+    if (before === undefined) delete process.env.CBASE_CONTAINER; else process.env.CBASE_CONTAINER = before;
+  }
+}));
+
 test("(2) the real MCP offers the four groups, not devtools and pdf", { timeout: 300_000 }, () => withServer(async () => {
   const entry = playwrightMcpEntry("npx", { userDataDir: path.join(tmp, "profile", "chat-c") });
   const child = spawn(process.env.NPX_BIN || entry.command, entry.args, { stdio: ["pipe", "pipe", "pipe"] });

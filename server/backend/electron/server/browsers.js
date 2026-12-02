@@ -1,6 +1,7 @@
-// Streamed browsers: server-side Chromium over CDP (screencast frames over SSE, input by POST) — the same transport pattern as the
-// integrated terminal, so it also works through the gateway/Cloudflare (no WebSocket to the client needed). Two kinds of session:
-//  • kind "user":  the browser tab (workspace/project). We start Chromium ourselves, headless, with a persistent profile per scope —
+// Streamed browsers: server-side Chromium, controlled over CDP and shown as its whole display — every browser runs headful on a
+// virtual display of its own (cbase-display-run), streamed as H.264 over a WebSocket with input back (browser-display.js). Two kinds:
+//  • kind "user":  the browser tab (workspace/project). We start Chromium ourselves (headless only without a display, e.g. on a
+//    developer's Mac), with a persistent profile per scope —
 //    logins are kept. The browser runs in the same network as the hosted apps (in the container or locally), so it reaches
 //    localhost services the client machine does not see.
 //  • kind "agent": browsers started by the Playwright MCP of a chat run. They get a CDP port via the launch arg
@@ -13,8 +14,6 @@
 // an IP nor localhost: 500; a WebSocket WITH Origin: 403 — so the Origin is dropped). Names (`<project>.cbase`) never work here.
 import { inProject } from "./runtime/inProject.js";
 import { browserCall, endGroup, killAllBrowserGroups, trackBrowser } from "./browser-process.js";
-import { HEARTBEAT, HEARTBEAT_MS } from "./runtime/heartbeat.js";
-import { castParameter, castStageFor, receiptDelay, tickRelease, quietDueFrom, stageAfterInput, stageAfterFrame, stageAfterQuiet, stageStart } from "./browser-image-stage.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -28,10 +27,7 @@ import { T } from "./i18n.js";
 import { withoutForbiddenHeaders, passThroughUpgradeResponse } from "./runtime/response-header.js";
 import { readDescriptor } from "./runtime/real-path.js";
 import { DEVTOOLS_UPGRADE, STREAM_UPGRADE, upgradeWay } from "./runtime/upgrade-way.js";
-import { readInput, foldInputs, viewerFromWs } from "./browser-wire.js";
-import { createVideoEncoder, feedable, takeVideoSlot, videoWireHeader } from "./browser-video.js";
-import { resolveFfmpeg } from "./ffmpeg-path.js";
-import { browserStreamMode } from "./browser-stream-setting.js";
+import { DISPLAY_SCALE, clampSize, createCapture, createInput, displayFromText, displayRunner, DISPLAY_RUN, VIEWER_BEHIND_BYTES, wireFrame } from "./browser-display.js";
 import { browserBackgroundMin } from "./browser-background-setting.js";
 import { WebSocketServer } from "ws";
 import {
@@ -59,73 +55,12 @@ function wsUrlTheInstance(raw, host, port = null) {
 }
 
 const inContainer = () => process.env.CBASE_CONTAINER === "1";
-// SSE backpressure: if the client hangs (slow line), drop frames instead of buffering.
-const MAX_BUFFERED = 1_500_000;
-// End-to-end flow control: writableLength sees only Node buffers, not kernel/gateway — so the client acknowledges every received frame
-// (ack through the input route). At most `v.window` frames are in flight; surplus ones are replaced by the LATEST — so no old images pile
-// up on slow lines. If acks stay away (old client, lost packet), ACK_RESET_MS resets the credit instead of freezing.
-//
-// The window is ADAPTIVE per viewer. A constant window of 2 frees ONE frame per RTT with one ack per round trip: fps ≈ 1/RTT (150 ms ⇒
-// 6.8 fps, 300 ms ⇒ 3.5 fps, over Cloudflare→tunnel→gateway→container 2 fps). So every frame carries its send time, the ack measures
-// the RTT, and the window is the SMALLEST RTT of the last RTT_WINDOW_S seconds times ACK_TARGET_FPS. Locally it stays at 2–4 (the RTT
-// includes the client's bundling deadline: 4 ms path plus 20–50 ms deadline ⇒ ackWindow(54) = 4); at 150 ms it becomes 9, from 400 ms
-// the cap 24 applies. Three pieces are BBR patterns, each from a measurement (simulation of a bandwidth-limited line — without them
-// the window hit the cap 24 at 2 Mbit/s and 33 KB per frame, and the image was 3 s old instead of 0.2):
-//  (1) Only a frame that went into an EMPTY line counts as a probe for the smallest RTT. Every other RTT contains the serialization of
-//      the frames before it, and a minimum of those would run away with the queue.
-//  (2) The idle probe (ProbeRTT): if the last empty send is RTT_WINDOW_S back, the server holds the frames until everything is
-//      acknowledged and the next one goes out empty. Under constant load there would otherwise never be a probe — the credit is
-//      refilled before the next ack comes. The hold costs one to two RTTs without new frames.
-//  (3) The congestion brake: if the RTT of a frame that had frames ahead of it is above CONGESTION_FACTOR × minRtt, the line carries
-//      less than the window pushes in. From the frames before it and its RTT follows how many fit into a base RTT; the window is capped
-//      at double that (BBR's cwnd_gain), and every such probe WITHOUT congestion raises the cap by one. Without congestion the formula
-//      alone applies — with unlimited bandwidth the brake changes nothing.
-// The client bundles its acks (20 ms after the last frame, at most 50 after the first unacknowledged — web/src/lib/browser-stream.ts),
-// and ACK_TARGET_FPS is 60 because the formula must cover the burst ITSELF: W frames arrive at 60 fps, that takes W/60 s, and the
-// throughput is W / (RTT + W/60). The cap 24 covers 400 ms; above it the throughput is 24/(RTT + 0.4). The measured RTT includes up to
-// 50 ms of client wait; the window covers it.
-//
-// Slow start: a new viewer (start, tab switch, hello) would otherwise open the window with the first ack at ackWindow(base): the first
-// probe knows no bandwidth, and on a narrow line (2 Mbit/s, 33 KB per frame, base 302 ms) 18 frames stood in the line, the oldest image
-// 2.4 s old, until the congestion brake saw the RTT of a frame BEHIND the queue. So the cap starts at SLOW_START_START and grows per
-// acknowledged frame by SLOW_START_FACTOR − 1 — doubling per round trip as far as the line acknowledges (like TCP slow start: the acks
-// clock the growth, on a narrow line it grows with the bandwidth, not with the clock) — but only if a frame has waited for credit since
-// the last ack. Slow start ends at the target ackWindow(minRtt) or at the congestion brake: an RTT above CONGESTION_FACTOR × minRtt —
-// the same quantity, ONE place (the brake). The price: at most four acks to the full window instead of one (iOS acks without bundling
-// and needs five from 500 ms) — logarithmic, not W. Every tab switch and every hello (a new viewer, newViewer) pays this price
-// DELIBERATELY: a new tab may be another page with another frame size, and the first probe does not know its bandwidth. Slow start also
-// begins anew after a credit reset (sendFrame). Rejected, each measured on a grid of 105 narrow lines (1–5 Mbit/s, 50–500 ms, 20–50 KB
-// per frame), each with start 2: doubling per ROUND instead of per frame (grows faster than the line acknowledges), factor 3, a minimum
-// doubling per round. SLOW_START_START 6 instead of 2 reaches the same four acks for +10 %; with 2 or 4 slow start costs a fifth from
-// 300 or 400 ms. The tests that mean the settled state drive the viewer from before (`withoutAttempt: true`) — and test (k) compares
-// with it on the same line.
-const ACK_RESET_MS = 2500;
-export const ACK_TARGET_FPS = 60;
-export const ACK_WINDOW_MIN = 2;
-export const ACK_WINDOW_MAX = 24;
-export const RTT_WINDOW_S = 10; // observation window of the smallest RTT (second buckets) and spacing of the idle probes
-export const CONGESTION_FACTOR = 2; // an RTT above double the base means a queue (BBR's tolerance: one base RTT)
-export const SLOW_START_START = 6; // slow start: the cap a viewer begins with (before the first ack ACK_WINDOW_MIN applies; rationale above)
-export const SLOW_START_FACTOR = 2; // slow start: the cap grows by this factor per acknowledged round trip (per acknowledged frame by SLOW_START_FACTOR − 1)
-// Window from the smallest RTT: as many frames as ACK_TARGET_FPS need room for per RTT.
-export function ackWindow(minRttMs) {
-  const rtt = Number(minRttMs);
-  if (!Number.isFinite(rtt) || rtt <= 0) return ACK_WINDOW_MIN;
-  return Math.max(ACK_WINDOW_MIN, Math.min(ACK_WINDOW_MAX, Math.ceil((rtt * ACK_TARGET_FPS) / 1000)));
-}
-// The flow control's clock — replaceable so the test can set it deterministically.
-let clock = () => Date.now();
-const viewersById = new Map(); // vid -> { v, t, s } (ack routing)
-// Heartbeat per viewer: a static page — the login page where the human intervenes for the agent — sends NOTHING after hello and the
-// first frames (measured: 0 events in 12 s). iOS aborts a silent stream after 45 s (`timeoutIntervalForRequest`), Cloudflare after
-// 100 s. A named event as in runtime/sse.js; web (EventSource without listener) and iOS (`default: break`) ignore it. Line and beat
-// live in runtime/heartbeat.js.
-setInterval(() => {
-  for (const { v } of viewersById.values()) { try { if (!v.res.destroyed) v.res.write(HEARTBEAT); } catch { /* viewer is just leaving */ } }
-}, HEARTBEAT_MS).unref();
-// Fixed render scale of the user browsers (launch flag + emulation + cast cap must match).
-// 2 = supersampling: retina clients see 1:1, 1× displays get a cleanly downscaled image.
-const CAST_DSF = 2;
+// The streamed browsers run HEADFUL on a virtual display of their own and are watched as one H.264 stream per browser
+// (browser-display.js: why, the wire, the measurements). Without a display (a developer's Mac, `displayRunner()` null) a user browser
+// starts headless as before and its viewers get no picture. The default window before the first viewer reports its size:
+const WINDOW_START = Object.freeze({ w: 1280, h: 800 });
+// Recordings (captures.js acquireFrameSink) still film a tab through the CDP screencast — one image per frame, acknowledged at once.
+const RECORD_CAST = Object.freeze({ format: "jpeg", quality: 80, maxWidth: 1920, maxHeight: 1200, everyNthFrame: 1 });
 
 // ── Find the Chromium binary ─────────────────────────────────────────────────
 export function resolveChromium() {
@@ -217,17 +152,18 @@ function scheduleNotify(s) {
   s.notifyTimer.unref?.();
 }
 
-// A tab = a page target. The CDP page session is attached lazily (only when someone watches or types); the screencast runs only
-// while viewers for exactly this tab are connected.
-function makeSession({ id, kind, label, workspaceId, scopeKey, profileDir, proc, cdp, debugPort, debugHost = HOST_B, profile = "", chatId = "", agentId = "" }) {
+// A tab = a page target (B attaches to every one for dialogs, connectTab). The viewers watch the BROWSER, not a tab: its display shows
+// Chrome with its own tab row. `display`/`instance`: where the display runs (null without one); `capture`/`input`: the shared encoder
+// and the xdotool channel while someone watches; `windowSize`: the window in CSS pixels the viewers asked for (the last one wins).
+function makeSession({ id, kind, label, workspaceId, scopeKey, profileDir, proc, cdp, debugPort, debugHost = HOST_B, profile = "", chatId = "", agentId = "", display = null, instance = null }) {
   return {
     id, kind, label, workspaceId, scopeKey, profileDir, proc, cdp, debugPort: debugPort || 0,
     debugHost, // where the debug port listens, seen from B: 127.0.0.1 or the instance's IP
     profile, chatId, agentId, // only kind "agent": the identity beyond the process (see summarize)
     activeAt: 0, agentTab: null, discovered: false, notifyTimer: null, portMtime: 0,
-    tabs: new Map(), // targetId -> { targetId, title, url, sessionId|null, viewers:Set<viewer>, casting:false }
+    tabs: new Map(), // targetId -> { targetId, title, url, sessionId|null, recorders:Set, casting:false }
     tabOrder: [], activeTargetId: null,
-    viewSize: null, // { width, height, dpr } — only kind "user" (emulation)
+    viewers: new Set(), display, instance, capture: null, input: null, windowSize: null,
     idleTimer: null, closed: false, metaTimer: null, saveTimer: null,
     tabCreation: null, // running createTarget of saveTab (never two replacement tabs)
     agentChats: new Map(), // only kind "user": chatId -> number of turns that hold it (holdForAgent)
@@ -238,12 +174,12 @@ function makeSession({ id, kind, label, workspaceId, scopeKey, profileDir, proc,
 
 // What an agent does right now the viewer sees only from outside — Playwright talks to the browser over ITS line, we hang next to it
 // as a second client: a tab arises (browser_tabs new, a popup) or changes its address (navigation, also pushState). That is the
-// "activity": the tab becomes the agent's (`agentTab`) and the active one — a viewer without a tab choice, an input without a tab and
-// a screenshot without a tab thus hit the tab the agent works in. (The active tab of an agent session used to stay the FIRST, and
+// "activity": the tab becomes the agent's (`agentTab`) and the active one — a screenshot or an action without a tab thus hits the
+// tab the agent works in, and the list names it. (The active tab of an agent session used to stay the FIRST, and
 // whoever watched saw the tab the agent had long left.) A title change alone does not count (pages with a ticking title).
 //
 // On the browser of a chat, while its main agent holds it (holdForAgent), human and agent work in the same browser. There the agent's
-// tab is only MARKED (`agentTab`, `activeAt`), never made active: the human's view never jumps by itself (web/src/lib/browser-stream.ts).
+// tab is only MARKED (`agentTab`, `activeAt`), never made active: the human's view never jumps by itself.
 // A change within HUMAN_MS after an input or action of the human (rememberHuman) is his, not the agent's — otherwise the mark would
 // wander to the tab he is clicking in himself.
 const HUMAN_MS = 3_000;
@@ -265,7 +201,7 @@ function rememberActivity(s, targetId) {
 function registerTab(s, ti) {
   const known = s.tabs.get(ti.targetId);
   if (known) return known;
-  const t = { targetId: ti.targetId, title: ti.title || "", url: ti.url || "", sessionId: null, viewers: new Set(), recorders: new Set(), casting: false };
+  const t = { targetId: ti.targetId, title: ti.title || "", url: ti.url || "", sessionId: null, recorders: new Set(), casting: false };
   s.tabs.set(ti.targetId, t);
   s.tabOrder.push(ti.targetId);
   if (!s.activeTargetId) s.activeTargetId = ti.targetId;
@@ -310,13 +246,11 @@ function tabList(s) {
     .map((t) => ({ id: t.targetId, title: t.title || "", url: t.url || "", active: t.targetId === s.activeTargetId, agent: Boolean(s.agentTab) && t.targetId === s.agentTab }));
 }
 
-// Push the tab list to all viewers of the session (debounced — targetInfoChanged fires often).
+// The tab list changed (debounced — targetInfoChanged fires often): save it. The viewers see Chrome's own tab row.
 function scheduleMeta(s) {
   if (s.metaTimer) return;
   s.metaTimer = setTimeout(() => {
     s.metaTimer = null;
-    const line = `event: tabs\ndata: ${JSON.stringify({ tabs: tabList(s), agentTab: s.agentTab || "" })}\n\n`;
-    for (const t of s.tabs.values()) for (const v of t.viewers) { try { v.res.write(line); } catch {} }
     scheduleSaveTabs(s);
   }, 120);
   s.metaTimer.unref?.();
@@ -387,7 +321,6 @@ function wireTargets(s) {
     } else if (method === "Target.targetDestroyed") {
       const t = s.tabs.get(params.targetId);
       if (t) {
-        for (const v of t.viewers) { try { v.res.write(`event: tabclosed\ndata: {}\n\n`); } catch {} }
         for (const r of t.recorders) { try { r.onGone?.(); } catch {} }
         s.tabs.delete(params.targetId);
         s.tabOrder = s.tabOrder.filter((x) => x !== params.targetId);
@@ -399,51 +332,41 @@ function wireTargets(s) {
         if (!s.tabOrder.length) void saveTab(s);
       }
     } else if (method === "Page.screencastFrame") {
-      // sessionId → find the tab, acknowledge the frame and distribute it to its viewers.
+      // Only recordings cast (acquireFrameSink): remember the frame for them, acknowledge at once.
+      s.cdp.send("Page.screencastFrameAck", { sessionId: params.sessionId }, msg.sessionId).catch(() => {});
       const t = [...s.tabs.values()].find((x) => x.sessionId === msg.sessionId);
-      const acknowledge = () => s.cdp.send("Page.screencastFrameAck", { sessionId: params.sessionId }, msg.sessionId).catch(() => {});
-      if (!t) { acknowledge(); return; }
-      // The page beat (receiptDelay in browser-image-stage.js): without input from the human the acknowledgement goes delayed —
-      // Chromium sends the next frame only after it. An input acknowledges at once (dispatchInput, receiptNow).
-      clearTimeout(t.receiptTimer);
-      const delay = receiptDelay({ stage: imageOf(t).stage, recorder: t.recorders.size > 0 });
-      if (!delay) { t.receipt = null; acknowledge(); }
-      else {
-        t.receipt = acknowledge;
-        t.receiptTimer = setTimeout(() => receiptNow(t), delay);
-        t.receiptTimer.unref?.();
-      }
-      // Remember the last frame: new viewers get an image at once (static pages deliver a screencast frame again only on the next
-      // repaint). metadata.deviceWidth is reliable in CSS pixels thanks to --force-device-scale-factor (the JPEG itself comes in device
-      // pixels) — exactly what the click mapping needs.
-      t.lastFrame = { data: params.data, w: params.metadata.deviceWidth, h: params.metadata.deviceHeight, time: { tc: Math.round((params.metadata.timestamp || 0) * 1000), tr: Date.now() } };
-      t.frameCount = (t.frameCount || 0) + 1; // restartCast: a real frame takes precedence over its substitute image
-      for (const v of t.viewers) sendFrame(t, v, t.lastFrame);
-      imageStage(s, t, stageAfterFrame(imageOf(t), Date.now(), { recorder: t.recorders.size > 0 }));
+      if (t) t.lastFrame = { data: params.data, w: params.metadata.deviceWidth, h: params.metadata.deviceHeight };
     } else if (method === "Page.javascriptDialogOpening") {
-      // An open dialog freezes the page — and everyone waiting for it. If a human watches in the chat browser, B confirms at once (as
-      // before; the UI cannot answer a dialog) and tells the viewers. Otherwise an agent operates the tab (Playwright over cdpEndpoint,
-      // agent browser): it gets DIALOG_DEADLINE_MS to answer itself (browser_handle_dialog), after which B declines. Without this
-      // deadline an agent hung 20 min: browser_press_key Escape triggered a confirm, the key press waited for the page, and
-      // browser_handle_dialog stood in the MCP server's queue behind it. Decline, not confirm: the way out must not delete or discard
-      // anything the agent did not explicitly want.
+      // An open dialog freezes the page — and everyone waiting for it. A human watching the user's own browser on its display, without
+      // an agent in it, sees the dialog in Chrome's window and answers it there — until the last viewer leaves or a turn takes the
+      // browser (dialogDeadlines). Without a display the viewer cannot see it: B confirms at once, as before. Otherwise an agent
+      // operates the tab (Playwright over cdpEndpoint, agent browser): it gets DIALOG_DEADLINE_MS to answer itself
+      // (browser_handle_dialog), after which B declines. Without this deadline an agent hung 20 min: browser_press_key Escape
+      // triggered a confirm, the key press waited for the page, and browser_handle_dialog stood in the MCP server's queue behind it.
+      // Decline, not confirm: the way out must not delete or discard anything the agent did not explicitly want.
       const t = [...s.tabs.values()].find((x) => x.sessionId === msg.sessionId);
       const respond = (accept) => s.cdp.send("Page.handleJavaScriptDialog", { accept }, msg.sessionId).catch(() => {});
-      if (s.kind === "user" && t?.viewers.size) {
-        respond(params.type !== "beforeunload");
-        for (const v of t.viewers) { try { v.res.write(`event: dialog\ndata: ${JSON.stringify({ type: params.type, message: params.message })}\n\n`); } catch {} }
-      } else if (t) {
-        clearTimeout(t.dialogDeadline);
-        t.dialogDeadline = setTimeout(() => { t.dialogDeadline = null; if (!s.closed) respond(false); }, dialogDeadlineMs());
-        t.dialogDeadline.unref?.();
+      if (s.kind === "user" && s.viewers.size && !s.display) respond(params.type !== "beforeunload");
+      else if (t) {
+        t.dialogRespond = respond;
+        if (!(s.kind === "user" && s.viewers.size && !s.agentChats.size)) dialogDeadline(s, t);
       } else respond(false);
     } else if (method === "Page.javascriptDialogClosed") {
       const t = [...s.tabs.values()].find((x) => x.sessionId === msg.sessionId);
-      if (t) { clearTimeout(t.dialogDeadline); t.dialogDeadline = null; }
+      if (t) { clearTimeout(t.dialogDeadline); t.dialogDeadline = null; t.dialogRespond = null; }
     }
   });
   s.cdp.onClose(() => destroySession(s, "cdp-closed"));
 }
+
+// The decline deadline of an open dialog (see Page.javascriptDialogOpening).
+function dialogDeadline(s, t) {
+  if (!t.dialogRespond || t.dialogDeadline) return;
+  t.dialogDeadline = setTimeout(() => { t.dialogDeadline = null; const r = t.dialogRespond; t.dialogRespond = null; if (!s.closed) r?.(false); }, dialogDeadlineMs());
+  t.dialogDeadline.unref?.();
+}
+// A dialog a human was to answer: when nobody watches any more, or a turn takes the browser, its deadline starts.
+function dialogDeadlines(s) { for (const t of s.tabs.values()) dialogDeadline(s, t); }
 
 // B connects to EVERY tab (Page.enable) as soon as it appears — otherwise B sees no dialog in a tab only an agent operates
 // (DIALOG_DEADLINE_MS). Only connect: focus and surface (attachTab) B sets only when a human watches or B records itself, otherwise B
@@ -464,127 +387,22 @@ async function attachTab(s, t) {
   if (t.setUp) return sessionId;
   t.setUp = true;
   if (s.kind === "user") {
-    // Pages should behave as focused (caret, :focus styles) and possibly adopt the pane size. Not while in the background: the
-    // emulation keeps a page visible even in a minimized window (windowState below switches it with the window).
+    // Pages should behave as focused (caret, :focus styles) even when the window is not. Not while in the background: the emulation
+    // keeps a page visible even in a minimized window (windowState below switches it with the window).
     if (!s.hidden) await s.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId).catch(() => {});
-    if (s.viewSize) await applyMetrics(s, t).catch(() => {});
   }
   return sessionId;
 }
 
-async function applyMetrics(s, t) {
-  if (!s.viewSize || !t.sessionId) return;
-  const { width, height } = s.viewSize;
-  const w = Math.max(320, width | 0);
-  const h = Math.max(240, height | 0);
-  // screenWidth/-Height = the viewport: `metadata.deviceWidth` of a screencast frame is the width of the DEVICE SCREEN — without it,
-  // after a restart of the screencast it fell back to the window (1280 × 657 at --window-size=1280,800), and the bar showed the own
-  // browser at the wrong size (scrolling instead of fitting).
-  await s.cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: w, height: h, screenWidth: w, screenHeight: h,
-    deviceScaleFactor: CAST_DSF, mobile: false, // fixed — must match the launch flag
-  }, t.sessionId);
-}
-
+// The CDP screencast of a tab — only for recordings now (the viewers watch the display).
 async function startCast(s, t) {
-  if (t.casting || (!t.viewers.size && !t.recorders.size)) return;
+  if (t.casting || !t.recorders.size) return;
   await attachTab(s, t);
   t.casting = true;
-  // Couple the frame resolution to the actual pane size, quality and scale by the tab's image stage (browser-image-stage.js): sharp =
-  // surface × min(client dpr, CAST_DSF), fluid = surface × 1 at lower quality.
-  t.castAt = castStage(t); // the stage this cast's size and quality follow — imageStage compares against it
-  const p = castParameter(t.castAt, s.kind === "user" ? s.viewSize : null, CAST_DSF);
-  try {
-    await s.cdp.send("Page.startScreencast", p, t.sessionId);
-    t.castAttempts = 0;
-  } catch {
-    t.casting = false;
-    // A viewer who arrives while the tab navigates gets "Not attached to an active page" — it used to stay that way: one image (the
-    // screenshot from attachViewer) and none afterwards, not even when scrolling, until a resize or a new viewer happened to restart the
-    // cast. Now a new attempt after CAST_AGAIN_MS as long as someone watches, at most CAST_ATTEMPTS times in a row (a tab that never has
-    // a page again is no reason for an endless loop).
-    if ((t.castAttempts = (t.castAttempts || 0) + 1) <= CAST_ATTEMPTS && !s.closed) {
-      setTimeout(() => { if (!s.closed && s.tabs.get(t.targetId) === t) void castFollowUp(t, () => startCast(s, t)); }, CAST_AGAIN_MS).unref?.();
-    }
-  }
-}
-const CAST_AGAIN_MS = 150;
-const CAST_ATTEMPTS = 40;
-// Stop and start of a tab one after the other, never interleaved: two restarts at once (a resize and a stage change) would otherwise
-// run stop, stop, start, start — the second start throws "Screencast is already active", and casting would be wrong.
-function castFollowUp(t, fn) {
-  const p = (t.castChain || Promise.resolve()).then(fn, fn);
-  t.castChain = p.catch(() => {});
-  return p;
-}
-
-// Send a delayed screencast acknowledgement now (beat expired, human input, new recording).
-function receiptNow(t) {
-  clearTimeout(t.receiptTimer);
-  const q = t.receipt;
-  t.receipt = null;
-  if (q) q();
-}
-
-// ── The image stage (rules and measurement in browser-image-stage.js) ──
-const imageOf = (t) => (t.image ||= stageStart(Date.now()));
-// Adopt the new state; if the stage changes, the cast restarts (Chromium then delivers an image at once in the new stage — the sharp
-// final image after the movement). If the tab is fluid, the quiet wakeup wakes at the due time.
-function imageStage(s, t, fresh) {
-  t.image = fresh;
-  // Restart only when the cast's parameters change (castStage).
-  if (t.casting && t.sessionId && t.castAt && castStage(t) !== t.castAt) {
-    t.castAt = castStage(t); // at once: the next input before the restart runs must not queue a second one
-    void castFollowUp(t, async () => {
-      if (!t.casting || !t.sessionId || s.closed) return;
-      await s.cdp.send("Page.stopScreencast", {}, t.sessionId).catch(() => {});
-      t.casting = false;
-      await startCast(s, t);
-    });
-  }
-  clearTimeout(t.quietTimer);
-  const start = quietDueFrom(fresh);
-  if (start === null) return;
-  t.quietTimer = setTimeout(() => { if (!s.closed) imageStage(s, t, stageAfterQuiet(imageOf(t), Date.now())); }, Math.max(0, start - Date.now()));
-  t.quietTimer.unref?.();
-}
-
-// The stage the screencast's size and quality follow — for video viewers too: their encoder scales the smooth stage's smaller image
-// up to its size (browser-video.js fitsEncoder) instead of restarting, and the smaller image is what lets Chromium keep up while
-// scrolling (sharp at dpr 2 about 30 images/s, smooth 42-54, measured in a server container). A tab only video viewers watch scrolls
-// in smoothVideo (finer JPEG, it feeds only their encoders). A viewer joining or falling back to JPEG changes no stage by itself;
-// the next input bundle compares again (imageStage) and restarts the cast.
-const castStage = (t) => castStageFor(imageOf(t).stage, { videoOnly: t.viewers.size > 0 && [...t.viewers].every((v) => v.video) });
-
-// Restart a running screencast with the current dimensions (after a resize).
-function restartCast(s, t) { return castFollowUp(t, () => restartCastNow(s, t)); }
-async function restartCastNow(s, t) {
-  if (!t.casting || !t.sessionId) return;
-  await s.cdp.send("Page.stopScreencast", {}, t.sessionId).catch(() => {});
-  t.casting = false;
-  // Two counters per tab: a NEWER restart (two resizes in quick succession, bar and extra window) and a screencast frame that has
-  // arrived meanwhile take precedence over this restart's image. Only "did a frame come?" did not suffice: the image of the OLDER
-  // restart (still in the old size) then counted as a new frame and discarded the right one.
-  const gen = (t.castGen = (t.castGen || 0) + 1);
-  const frameSeq = t.frameCount || 0;
-  await startCast(s, t);
-  // A fresh image in the new dimensions: a static page delivers no screencast frame after the resize, the viewers stood at the old size
-  // — the fitting (web/src/lib/browser-surface.ts) reads the size from the frame, and the image stayed narrow or scrolled in a surface
-  // it fitted into. Like when attaching a viewer (attachViewer); if a screencast frame came meanwhile, that one counts.
-  // The size is that of the emulation applyMetrics just set — NOT `Page.getLayoutMetrics`: measured, it reports the window size under
-  // `setDeviceMetricsOverride` (1280 × 657 at --window-size=1280,800), and the bar then stood at the wrong size. Without emulation (no
-  // viewSize) there is no safe size, hence no substitute image.
-  const vs = s.viewSize;
-  if (!vs) return;
-  try {
-    const shot = await s.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 }, t.sessionId);
-    if (t.castGen !== gen || (t.frameCount || 0) !== frameSeq || s.viewSize !== vs) return;
-    t.lastFrame = { data: shot.data, w: Math.max(320, vs.width | 0), h: Math.max(240, vs.height | 0) };
-    for (const v of t.viewers) sendFrame(t, v, t.lastFrame);
-  } catch { /* tab maybe just closed */ }
+  try { await s.cdp.send("Page.startScreencast", RECORD_CAST, t.sessionId); } catch { t.casting = false; }
 }
 function stopCastIfIdle(s, t) {
-  if (!t.casting || t.viewers.size || t.recorders.size) return;
+  if (!t.casting || t.recorders.size) return;
   t.casting = false;
   if (t.sessionId) s.cdp.send("Page.stopScreencast", {}, t.sessionId).catch(() => {});
 }
@@ -592,7 +410,7 @@ function stopCastIfIdle(s, t) {
 // Unwatched: a user browser stays open — its pages keep their state (scroll position, forms, what their scripts hold). It used to close
 // after 15 minutes without viewers, and the next look reloaded every page from the saved URLs. Only the chat-browser cap
 // (spaceForChatBrowser) still makes the longest-unwatched one yield.
-// What an unwatched browser costs: no screencast (stopCastIfIdle), but its pages keep painting (see below); RELIEVE_MS after the
+// What an unwatched browser costs: no capture (the encoder stops with the last viewer), but its pages keep painting (see below); RELIEVE_MS after the
 // last viewer or hold B sends its pages a critical memory-pressure signal (caches and garbage go, the page state stays). Freezing the
 // pages (Page.setWebLifecycleState) was measured and rejected: after "active" a page's timers stayed at about a tenth of their rate
 // (11 instead of 100 per second, Chromium 1234 and Chrome stable, with focus emulation, bringToFront and a running screencast).
@@ -600,7 +418,7 @@ function stopCastIfIdle(s, t) {
 // Headless Chromium itself throttles nothing: every page counts as visible (measured: an unwatched about:blank ran 60 animation frames
 // per second, an animating page about a fifth of a core). So after the set time (browser-background-setting.js, default never) B
 // pushes the browser into the background — see background() below.
-const occupied = (s) => [...s.tabs.values()].some((t) => t.viewers.size || t.recorders.size) || s.agentChats.size > 0;
+const occupied = (s) => s.viewers.size > 0 || [...s.tabs.values()].some((t) => t.recorders.size) || s.agentChats.size > 0;
 export const RELIEVE_MS = 5 * 60_000;
 // CBASE_BROWSER_RELIEVE_S overrides (seconds; the tests set it short).
 const relieveMs = () => (process.env.CBASE_BROWSER_RELIEVE_S ? Math.max(0, Number(process.env.CBASE_BROWSER_RELIEVE_S) || 0) * 1000 : RELIEVE_MS);
@@ -681,6 +499,120 @@ export function browserBackgroundChanged() {
   }
 }
 
+// ── The viewers of a display (browser-display.js: the wire) ──────────────────────────────────────────────────────────────────────
+// A viewer is one WebSocket (`conn`: send text, sendBinary, buffered bytes, close). While at least one watches, the browser's display
+// is captured by ONE encoder; every frame goes to every viewer that is in step (`synced`). A viewer joins with the current group of
+// pictures as a burst (from the last key frame on — the decoder is at the current picture at once); one that falls behind
+// (VIEWER_BEHIND_BYTES in its socket) skips frames until the next key frame, never a queue of old pictures.
+const emit = (conn, event, data) => { try { conn.send(JSON.stringify({ event, data })); } catch { /* viewer gone */ } };
+const broadcast = (s, event, data) => { for (const v of s.viewers) emit(v.conn, event, data); };
+const displayInfo = (s) => { const w = s.windowSize || WINDOW_START; return { w: w.w, h: w.h, scale: DISPLAY_SCALE }; };
+const heldNow = (s) => s.agentChats.size > 0;
+
+function sendTo(v, msg, key) {
+  if (!v.synced) { if (!key) return; v.synced = true; }
+  if (v.conn.buffered() > VIEWER_BEHIND_BYTES) { v.synced = false; v.behind = (v.behind || 0) + 1; return; }
+  try { v.conn.sendBinary(msg); } catch { /* viewer gone */ }
+}
+// The current group of pictures as a burst — a joining viewer, or one whose decoder lost the chain (`keyframe`).
+function resync(s, v) {
+  const gop = s.capture?.gop() || [];
+  v.synced = gop.length > 0;
+  gop.forEach((au, i) => { try { v.conn.sendBinary(wireFrame(au, i === 0, Date.now())); } catch { /* viewer gone */ } });
+}
+const CAPTURE_ATTEMPTS = 6;
+function startCapture(s) {
+  if (s.capture || !s.display || s.closed) return;
+  s.capture = createCapture({
+    display: s.display, instance: s.instance, size: s.windowSize || WINDOW_START,
+    onFrame: (au, key) => { s.captureFailures = 0; const msg = wireFrame(au, key, Date.now()); for (const v of s.viewers) sendTo(v, msg, key); },
+    // ffmpeg ended by itself (the display went away, or it failed): again while someone watches — after 1, 2, 4 … s, at most
+    // CAPTURE_ATTEMPTS times in a row without a frame in between (each attempt in a project container is a `docker exec`).
+    onEnd: (reason) => {
+      s.capture = null;
+      const n = (s.captureFailures = (s.captureFailures || 0) + 1);
+      console.warn(`[browser] capture of ${s.id} ended (${n}/${CAPTURE_ATTEMPTS}): ${reason}`);
+      if (n < CAPTURE_ATTEMPTS && s.viewers.size && !s.closed) setTimeout(() => { if (s.viewers.size && !s.closed) startCapture(s); }, 1000 * 2 ** (n - 1)).unref?.();
+    },
+  });
+  s.input ||= createInput({ display: s.display, instance: s.instance });
+}
+function stopCapture(s) {
+  s.capture?.close(); s.capture = null;
+  s.input?.close(); s.input = null;
+}
+// The window follows the viewer's box (the last one to report wins); the capture region follows the window. Every tab of the browser
+// lies in that one window.
+// An AGENT's window keeps its size: a phone watching would otherwise shrink the page the agent is working on under its feet (its
+// snapshot and its next click would no longer match). The viewer scales its picture down instead.
+async function resizeWindow(s, size) {
+  if (s.kind === "agent") return;
+  if (s.windowSize && s.windowSize.w === size.w && s.windowSize.h === size.h) return;
+  s.windowSize = size;
+  if (!s.display) return;
+  const t = s.tabs.get(s.activeTargetId) || [...s.tabs.values()][0];
+  if (t) {
+    try {
+      const { windowId } = await s.cdp.send("Browser.getWindowForTarget", { targetId: t.targetId });
+      await s.cdp.send("Browser.setWindowBounds", { windowId, bounds: { left: 0, top: 0, width: size.w, height: size.h } });
+    } catch { /* tab just closed — the next size report sets it */ }
+  }
+  s.capture?.resize(size);
+  for (const v of s.viewers) v.synced = false; // the next key frame comes in the new size
+  broadcast(s, "display", displayInfo(s));
+}
+// The window an agent's Playwright opened (toolchain/playwright.js: 1440 x 900 unless the agent resized it) — what its capture shows.
+async function agentWindow(s) {
+  const t = s.tabs.get(s.activeTargetId) || [...s.tabs.values()][0];
+  try {
+    const { bounds } = await s.cdp.send("Browser.getWindowForTarget", { targetId: t.targetId });
+    return clampSize(bounds.width, bounds.height);
+  } catch { return null; }
+}
+function viewerInput(s, v, e) {
+  if (!e || typeof e !== "object" || s.closed) return;
+  if (e.t === "size") { const size = clampSize(e.w, e.h); if (size) void resizeWindow(s, size); return; }
+  if (e.t === "keyframe") { resync(s, v); return; }
+  if (e.t === "ping") { emit(v.conn, "pong", { c: e.c, s: Date.now() }); return; }
+  if (e.t === "down" || e.t === "up" || e.t === "wheel" || e.t === "key" || e.t === "text") rememberHuman(s);
+  s.input?.send(e);
+}
+
+/**
+ * A viewer joins browser `id` over `conn` with its box `{ w, h }` (CSS pixels). → `{ input(event), close() }`, or null (no such
+ * browser: the viewer heard `gone`). The browser comes out of the background first — a hidden window paints nothing.
+ */
+export async function attachDisplay(id, conn, { w, h } = {}) {
+  const s = getBrowser(id);
+  if (!s) { emit(conn, "gone", {}); conn.close(); return null; }
+  if (s.kind === "user" && !s.tabs.size) await saveTab(s); // a living user browser never shows an empty window
+  const v = { conn, synced: false };
+  s.viewers.add(v);
+  clearTimeout(s.idleTimer);
+  await bringBack(s);
+  const size = clampSize(w, h);
+  if (size) await resizeWindow(s, size);
+  // An agent's window as it is now (the agent may have resized it since the last viewer) — the capture follows it.
+  if (s.kind === "agent" && s.display) {
+    const now = await agentWindow(s);
+    if (now && (!s.windowSize || now.w !== s.windowSize.w || now.h !== s.windowSize.h)) { s.windowSize = now; s.capture?.resize(now); }
+  }
+  emit(conn, "hello", { id: s.id, kind: s.kind, label: s.label, held: heldNow(s), display: s.display ? displayInfo(s) : null });
+  startCapture(s);
+  resync(s, v);
+  let left = false;
+  return {
+    input: (e) => viewerInput(s, v, e),
+    close: () => {
+      if (left) return;
+      left = true;
+      s.viewers.delete(v);
+      if (!s.viewers.size) { stopCapture(s); dialogDeadlines(s); }
+      armIdle(s);
+    },
+  };
+}
+
 function destroySession(s, _reason) {
   if (s.closed) return;
   s.closed = true;
@@ -690,10 +622,10 @@ function destroySession(s, _reason) {
   // An agent browser whose connection we saw die is dead — its port file stays anyway (see startAgentScan). Remembered with the file's
   // timestamp: if a new browser of the same profile rewrites it, it counts.
   if (s.kind === "agent" && s.portMtime) deadKey.set(s.scopeKey, s.portMtime);
-  for (const t of s.tabs.values()) {
-    for (const v of t.viewers) { videoEnd(v); viewersById.delete(v.vid); try { v.res.write(`event: gone\ndata: {}\n\n`); v.res.end(); } catch {} }
-    for (const r of t.recorders) { try { r.onGone?.(); } catch {} }
-  }
+  for (const v of s.viewers) { emit(v.conn, "gone", {}); v.conn.close(); }
+  s.viewers.clear();
+  stopCapture(s);
+  for (const t of s.tabs.values()) for (const r of t.recorders) { try { r.onGone?.(); } catch {} }
   if (s.kind === "user" && s.proc && _reason !== "cdp-closed") endGentle(s);
   else {
     try { s.cdp.close(); } catch {}
@@ -815,6 +747,8 @@ export function holdForAgent(scopeKey, chatId, { instance = null } = {}) {
   s.agentChats.set(id, (s.agentChats.get(id) || 0) + 1);
   clearTimeout(s.idleTimer);
   bringBack(s); // the agent's first command comes after the CLI started — the "normal" is long through by then
+  broadcast(s, "held", { held: true });
+  dialogDeadlines(s);
   notify();
   let free = false;
   const approve = () => {
@@ -824,6 +758,7 @@ export function holdForAgent(scopeKey, chatId, { instance = null } = {}) {
     if (n > 0) s.agentChats.set(id, n); else s.agentChats.delete(id);
     if (s.closed) return;
     if (!s.agentChats.size && s.agentTab) { s.agentTab = null; scheduleMeta(s); } // no agent in it any more: no agent marker on the tab
+    if (!s.agentChats.size) broadcast(s, "held", { held: false });
     armIdle(s);
     notify();
   };
@@ -846,6 +781,15 @@ function profilePrepare(profileDir) {
   }
 }
 
+// The call with the display script in front of Chromium: `bin …` becomes `runner bin …`, `setpriv … -- bin …` becomes
+// `setpriv … -- runner bin …` (the death signal then hits the script, the group end reaches all of them).
+export function withRunner(call, bin, runner) {
+  if (!runner) return call;
+  if (call.cmd === bin) return { ...call, cmd: runner, args: [bin, ...call.args] };
+  const i = call.args.indexOf(bin);
+  return i < 0 ? call : { ...call, args: [...call.args.slice(0, i), runner, ...call.args.slice(i)] };
+}
+
 async function launchUserBrowser({ scopeKey, profileDir, label, workspaceId, instance = null, stocks = [], initialFill = [] }) {
   const bin = resolveChromium();
   if (!bin) throw new Error(T("No Chromium found (set CBASE_CHROMIUM or install Chrome)"));
@@ -858,16 +802,18 @@ async function launchUserBrowser({ scopeKey, profileDir, label, workspaceId, ins
   // Restore previously open tabs (first URL as start URL, the rest after the connect).
   let restore = { urls: [] };
   try { restore = tabsRead(profileDir); } catch {}
+  // Headful on a display of its own (cbase-display-run: Xvfb + openbox) wherever it runs — B or the project container (both images
+  // carry the script). Without one (a developer's Mac) headless as before, and its viewers get no picture. A project container
+  // counts as able exactly when B is (the same base image).
+  const runner = displayRunner() && (instance ? DISPLAY_RUN : displayRunner());
   const args = [
-    "--headless=new",
+    ...(runner ? [] : ["--headless=new"]),
     "--remote-debugging-port=0",
     `--user-data-dir=${profileDir}`,
     "--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble",
-    "--window-size=1280,800",
-    // Forces DETERMINISTIC screencast frames: always device pixels (CSS×2, razor sharp on retina too), metadata always CSS pixels
-    // (correct click mapping). Without the flag Chromium switches the frame format by renderer state (cast start: device pixels, after
-    // cross-origin navigation: DIP) — verified empirically.
-    `--force-device-scale-factor=${CAST_DSF}`,
+    `--window-size=${WINDOW_START.w},${WINDOW_START.h}`, "--window-position=0,0",
+    // The video is the window times this (browser-display.js DISPLAY_SCALE: sharpness against encoding cost, measured).
+    `--force-device-scale-factor=${DISPLAY_SCALE}`,
     // Logins travel between this profile and the Playwright profiles (browser-profiles.js syncLogins) — the cookies must be encrypted
     // with the same, profile-independent key as there (Playwright starts Chromium with exactly these two).
     "--password-store=basic", "--use-mock-keychain",
@@ -875,15 +821,18 @@ async function launchUserBrowser({ scopeKey, profileDir, label, workspaceId, ins
   if (inContainer()) args.push("--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu");
   args.push(restore.urls?.[0] || "about:blank");
   // Its own process group, the death signal on Linux and the owner marker (browser-process.js) — without an instance; with one the
-  // marker only rides along.
+  // marker only rides along. With a display the script is the group's leader; Chromium, Xvfb and openbox are its children.
   const call = browserCall(bin, args, { stdio: ["ignore", "ignore", "pipe"] }, { instance });
-  const proc = trackBrowser(inProject(instance, call.cmd, call.args, call.opts), { instance });
+  const run = withRunner(call, bin, runner);
+  const proc = trackBrowser(inProject(instance, run.cmd, run.args, run.opts), { instance });
+  let display = null;
   // Read the WS URL from stderr; fallback: poll the DevToolsActivePort file.
   const wsUrl = await new Promise((resolve, reject) => {
     let buf = "", done = false;
     const finish = (v, e) => { if (done) return; done = true; clearInterval(poll); clearTimeout(to); e ? reject(e) : resolve(v); };
     proc.stderr.on("data", (d) => {
       buf += d;
+      display ||= displayFromText(buf);
       const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
       // In the project container Chromium reports ITS loopback — from B that is the instance's IP; checked like every claim of an
       // instance (wsUrlTheInstance — B does not know the port here yet, the host is the instance's anyway).
@@ -912,7 +861,7 @@ async function launchUserBrowser({ scopeKey, profileDir, label, workspaceId, ins
   await cdp.connect();
   let debugPort = 0;
   try { debugPort = Number(new URL(wsUrl).port) || 0; } catch { /* no DevTools proxy possible */ }
-  const s = makeSession({ id: crypto.randomUUID(), kind: "user", label, workspaceId, scopeKey, profileDir, proc, cdp, debugPort, debugHost });
+  const s = makeSession({ id: crypto.randomUUID(), kind: "user", label, workspaceId, scopeKey, profileDir, proc, cdp, debugPort, debugHost, display, instance });
   s.end = endOf(proc, profileDir, stocks);
   sessions.set(s.id, s);
   wireTargets(s);
@@ -948,6 +897,17 @@ const deadKey = new Map();
 // just starting in this profile in the container and that B does not see, every window between verdict and deletion would be a chance to
 // delete the lock of a LIVING browser; Chromium cleans up its own corpse at the next start anyway (same hostname).
 const abandonedLocks = new Map();
+
+// The display of an agent browser: the Playwright MCP server runs under cbase-display-run (toolchain/playwright.js), which writes
+// ":<n>" into `cbase-display` next to the profile. In an instance's runtime folder through the descriptor like every file there
+// (no link, no FIFO); only the form ":<digits>" counts — it ends up as an argument of ffmpeg and xdotool. Missing: no picture.
+function agentDisplay(dir) {
+  const file = path.join(dir, "cbase-display");
+  let text = null;
+  try { text = readFromRuntimeFolder(file, "utf8", { maxBytes: 64 }); if (text === null) text = fs.readFileSync(file, "utf8"); } catch { return null; }
+  const d = String(text).trim();
+  return /^:\d{1,5}$/.test(d) ? d : null;
+}
 
 // describeProfile translates a profile folder into display name + workspace. The folders are either a workspace ("<wsId>") or the
 // browser of a chat ("chat-<chatId>", "chat-<chatId>-agent-<agentId>" that of a subagent) — which one only the caller with DB access
@@ -1052,7 +1012,7 @@ export function startAgentScan(rootDir, { describeProfile = (dir) => ({ label: d
         const s = makeSession({
           id: crypto.randomUUID(), kind: "agent",
           label: label || dirName, workspaceId: workspaceId || "", scopeKey: key, profileDir: null, proc: null, cdp, debugPort: Number(port) || 0,
-          debugHost: host, profile: dirName, chatId, agentId,
+          debugHost: host, profile: dirName, chatId, agentId, display: agentDisplay(dir), instance: instance || null,
         });
         s.portMtime = mtime;
         sessions.set(s.id, s);
@@ -1128,7 +1088,7 @@ export function resolveTab(s, tabRef) {
 }
 export { tabList };
 
-// Direct screenshot of a tab — independent of the screencast (pattern: initial frame in attachViewer).
+// Direct screenshot of a tab — independent of the screencast and the display.
 // A browser in the background comes out for the shot (a hidden page paints nothing) and goes back afterwards, if still unwatched.
 export async function captureTabScreenshot(s, t) {
   await attachTab(s, t);
@@ -1147,14 +1107,12 @@ export async function captureTabScreenshot(s, t) {
   return { data: shot.data, w: Math.round(vv.clientWidth || 0) || 1280, h: Math.round(vv.clientHeight || 0) || 800, url: t.url || "", title: t.title || "" };
 }
 
-// Frame source for recordings: keeps the screencast running independent of SSE viewers. getFrame returns the latest frame (base64
+// Frame source for recordings: keeps the CDP screencast running (viewers watch the display instead, not the screencast). getFrame returns the latest frame (base64
 // JPEG, w/h in CSS pixels); onGone fires if the tab or browser dies during the recording. release() frees the screencast.
 export async function acquireFrameSink(s, t, { onGone } = {}) {
   const token = { onGone };
   t.recorders.add(token);
   clearTimeout(s.idleTimer);
-  if (imageOf(t).stage !== "sharp") imageStage(s, t, { ...t.image, stage: "sharp", since: Date.now() }); // a recording is always sharp
-  receiptNow(t); // and unthrottled (page beat)
   try {
     await bringBack(s);
     await startCast(s, t);
@@ -1173,130 +1131,6 @@ export async function acquireFrameSink(s, t, { onGone } = {}) {
   };
 }
 
-// A viewer: credit (sent/acked/window), the waiting newest frame, the send times of the open frames (for the RTT measurement), the
-// smallest RTT in one-second buckets, the cap of the congestion brake (during the start the slow-start cap) and the idle probe.
-function newViewer(res) {
-  return {
-    res, vid: crypto.randomUUID(), sent: 0, acked: 0, pending: null,
-    deadlineFrom: clock(), // the reset deadline runs from here: the last ack or the last send into an empty line (see sendFrame)
-    window: ACK_WINDOW_MIN, minRtt: 0, cap: SLOW_START_START,
-    attempt: true, limited: false, // slow start (see slowStartGrow): the cap starts small; limited = since the last ack a frame waited for credit
-    sendTime: new Map(), // seq -> { time, before }: send time and the unacked frames ahead of it; deleted on ack — never more entries than the window
-    rttEimer: [], // { sec, min } per second of the last RTT_WINDOW_S — the minimum is minRtt; empty sends only
-    probe: false, probeDue: 0, // idle probe: due from this time; while it runs, frames hold until everything is acked
-  };
-}
-
-// Record the RTT probe of an empty send: one bucket per second, old buckets drop out.
-function rememberRtt(v, now, rtt) {
-  const sec = Math.floor(now / 1000);
-  const last = v.rttEimer[v.rttEimer.length - 1];
-  if (last && last.sec === sec) last.min = Math.min(last.min, rtt);
-  else v.rttEimer.push({ sec, min: rtt });
-  while (v.rttEimer.length && v.rttEimer[0].sec < sec - RTT_WINDOW_S) v.rttEimer.shift();
-  v.minRtt = Math.min(...v.rttEimer.map((e) => e.min));
-}
-
-// Congestion brake (see above): the cap from a probe that had frames in the line ahead of it. An empty send says nothing about the
-// queue — it had none. During the start it also ends it (same threshold, ONE place); without congestion the cap grows there via
-// slowStartGrow instead of by one.
-function brake(v, e, rtt) {
-  if (!e.before || !(v.minRtt > 0)) return;
-  if (rtt > v.minRtt * CONGESTION_FACTOR) { v.cap = Math.max(ACK_WINDOW_MIN, Math.ceil((2 * (e.before + 1) * v.minRtt) / rtt)); v.attempt = false; }
-  else if (!v.attempt) v.cap = Math.min(ACK_WINDOW_MAX, v.cap + 1);
-}
-// Slow start (see above): per acked frame the cap grows by SLOW_START_FACTOR − 1 — but only if a frame has waited for credit since
-// the last ack (the window LIMITED; a static page never fills it, and growth without a probe would be the same transient, only
-// later). The target is the formula over the smallest RTT; whoever reaches it leaves the start, and from then on the congestion
-// brake applies.
-function slowStartGrow(v, fresh) {
-  if (!v.attempt || fresh <= 0) return;
-  if (v.limited) v.cap = Math.min(ACK_WINDOW_MAX, v.cap + fresh * (SLOW_START_FACTOR - 1));
-  v.limited = false;
-  if (v.minRtt > 0 && v.cap >= ackWindow(v.minRtt)) v.attempt = false;
-}
-const windowCompute = (v) => { v.window = Math.min(ackWindow(v.minRtt), v.cap); };
-
-// What a frame carries on the wire. The measuring points only for a viewer with `?measure=1`: tc = Chromium produced the image
-// (metadata.timestamp), tr = B received it, tb = B writes it — milliseconds of the respective clock (Chromium and B share it, the
-// client does not). Without measuring the frame stays as it was.
-function frameData(t, v, frame) {
-  const { time, jpeg, ...image } = frame;
-  const d = { tab: t.targetId, seq: v.sent, ...image };
-  if (v.measure) Object.assign(d, { tc: time?.tc || 0, tr: time?.tr || 0, tb: Date.now() });
-  return d;
-}
-
-// Send a frame to a viewer — credit-controlled (see the adaptive window above).
-function sendFrame(t, v, frame) {
-  const now = clock();
-  // Idle probe due: hold until the line is empty — otherwise the window applies.
-  if (!v.probe && now >= v.probeDue) v.probe = true;
-  if (v.probe ? v.sent > v.acked : v.sent - v.acked >= v.window) {
-    if (!v.probe) v.limited = true; // the window holds this frame back — the start may grow with the next ack
-    // Acks are missing → do not freeze, but throttle (the reset restarts the deadline). "Missing" means: no ack for ACK_RESET_MS
-    // although something was open the whole time — the deadline runs from the last ack or the last send into an empty line
-    // (deadlineFrom, see above). A deadline from the last ack alone is wrong: a static page delivers no frames, hence no acks, and
-    // after every silence over ACK_RESET_MS the first full burst would reset the credit although nothing was overdue; the next
-    // frame would then go out as an idle probe BEHIND the burst, measure queue plus base (1492 instead of 302 ms on the narrow
-    // path), and the window would sit at the cap for ten seconds — exactly the queue the congestion brake is meant to prevent.
-    // Not the age of the oldest open send either: that is a deadline per frame, not a sign-of-life deadline — in the start queue of
-    // a narrow path (19 frames × 132 ms) a living client waits 2.5 s for single frames, and the reset would fire mid-burst.
-    // The open send times go too: a late ack on them would not be an RTT of the path. The window falls back to the smallest: a grown
-    // one would push up to 24 frames per reset at a client that acks nothing (measured: 96 in 10 s instead of 8). And the start
-    // begins anew (as TCP after an RTO): cap SLOW_START_START, nothing has limited. Without it the first ack after the stall would
-    // immediately open min(ackWindow(minRtt), cap) via windowCompute — the full steady-state window, on a path that may have
-    // narrowed meanwhile: the very transient the start prevents at the beginning.
-    if (now - v.deadlineFrom > ACK_RESET_MS) {
-      v.acked = v.sent; v.deadlineFrom = now; v.sendTime.clear(); v.window = ACK_WINDOW_MIN;
-      v.attempt = true; v.cap = SLOW_START_START; v.limited = false;
-    }
-    else { v.pending = frame; return; }
-  }
-  if (v.res.writableLength > MAX_BUFFERED) { v.pending = frame; return; }
-  v.pending = null;
-  // A video viewer whose encoder cannot take this image (broken, or the encoder just failed and its fallback is on its way) gets
-  // nothing for it — and it is not counted: no encoded frame, so no ack, would ever free its credit.
-  if (v.video && (!v.video.alive || !feedable((frame.jpeg ||= Buffer.from(frame.data, "base64"))))) return;
-  const before = v.sent - v.acked;
-  // Empty line: this send is the probe — and from now on the reset deadline runs (up to here nothing was open, a missing ack can
-  // only be missing from this send on).
-  if (!before) { v.probe = false; v.probeDue = now + RTT_WINDOW_S * 1000; v.deadlineFrom = now; }
-  v.sent++;
-  v.sendTime.set(v.sent, { time: now, before });
-  try {
-    // A viewer on the WebSocket (browser-wire.js) gets the JPEG bytes binary — decoded once per frame, not per viewer.
-    // A video viewer (browser-video.js) gets the image through its encoder: the encoded frame goes out with this header when ffmpeg
-    // delivers it. The credit counts here, at the feed — the window decides BEFORE the encoder, so it never drops a frame of a chain.
-    if (v.video) { const { data, ...header } = frameData(t, v, frame); v.video.feed((frame.jpeg ||= Buffer.from(data, "base64")), header); }
-    else if (v.res.binary) { const { data, ...header } = frameData(t, v, frame); v.res.sendFrame(header, (frame.jpeg ||= Buffer.from(data, "base64"))); }
-    else v.res.write(`event: frame\ndata: ${JSON.stringify(frameData(t, v, frame))}\n\n`);
-  } catch {}
-}
-
-// The client received frame <seq> — release credit, push the waiting (newest) frame after. The client folds acks together and only
-// acks the newest seq: everything up to there is acked (acked = max). The RTT of this one seq is the probe for the congestion
-// brake; for the smallest RTT the empty sends up to there count — a co-acked one gives an upper bound, harmless for a minimum.
-export function ackFrame(vid, seq) {
-  const reg = viewersById.get(String(vid || ""));
-  if (!reg) return;
-  const v = reg.v;
-  const now = clock();
-  seq = Math.min(seq | 0, v.sent); // there is nothing to ack above what was sent — unclamped, a false ack would defeat the window
-  const own = v.sendTime.get(seq);
-  for (const [s, e] of v.sendTime) { // insertion order = ascending
-    if (s > seq) break;
-    v.sendTime.delete(s);
-    if (!e.before) rememberRtt(v, now, now - e.time);
-  }
-  if (own) brake(v, own, now - own.time);
-  slowStartGrow(v, seq - v.acked);
-  windowCompute(v);
-  v.acked = Math.max(v.acked, seq);
-  v.deadlineFrom = now;
-  if (v.pending) sendFrame(reg.t, v, v.pending); // goes if credit is there — otherwise it keeps waiting
-}
-
 // Only for server/backend/test/runtime-write.test.js: saving the tab list on a session without Chromium (the line the timer calls in
 // scheduleSaveTabs). No caller in the product.
 export const _tabsSave = tabsSave;
@@ -1306,167 +1140,6 @@ export const _idleExpired = (id) => { const s = sessions.get(id); if (s && !s.cl
 export const _profilePrepare = profilePrepare;
 // Only for server/backend/test/runtime-read.test.js: read the tab list as the start of a user browser does.
 export const _tabsRead = tabsRead;
-
-// Only for server/backend/test/browser-flow-control.test.js: the credit logic on a viewer without Chromium and without a session,
-// with a set clock. No caller in the product — whoever needs one exports the function themselves instead of reaching through here.
-export const _flow_control = {
-  sendFrame,
-  ackFrame,
-  // withoutAttempt: the viewer starts as it did before slow start — cap at the top, no start. For comparing old against new on the
-  // same path and for the tests that mean the steady state (credit, smallest RTT, reset), not the start.
-  viewer(res, { withoutAttempt = false } = {}) {
-    const t = { targetId: "test-tab", viewers: new Set() };
-    const v = newViewer(res);
-    if (withoutAttempt) { v.attempt = false; v.cap = ACK_WINDOW_MAX; }
-    t.viewers.add(v);
-    viewersById.set(v.vid, { v, t, s: null });
-    return { v, t, remove: () => { t.viewers.delete(v); viewersById.delete(v.vid); } };
-  },
-  setClock(fn) { clock = fn || (() => Date.now()); },
-};
-
-// ── Video mode (browser-video.js, setting browser-stream-setting.js) ──
-// The answer for `hello`: { on: true } or { on: false, reason } — "off" (setting: frames), "ffmpeg" (none on this server), "busy" (every
-// video slot taken). Event `video` on the viewer's wire: { state: "config", codec, description (avcC, base64) } before the first frame
-// of every encoder (re)start, { state: "off", reason } when the encoder failed — the viewer then gets JPEG again.
-function videoOn(t, v) {
-  if (browserStreamMode() !== "video") return { on: false, reason: "off" };
-  const ffmpeg = resolveFfmpeg();
-  if (!ffmpeg) return { on: false, reason: "ffmpeg" };
-  const slot = takeVideoSlot();
-  if (!slot) return { on: false, reason: "busy" };
-  v.videoSlot = slot;
-  v.video = createVideoEncoder({
-    ffmpeg,
-    onConfig: ({ codec, description }) => { try { v.res.write(`event: video\ndata: ${JSON.stringify({ state: "config", codec, description: description.toString("base64") })}\n\n`); } catch {} },
-    onFrame: (header, f) => { try { v.res.sendFrame(videoWireHeader(header, f, Date.now()), f.data); } catch {} },
-    onError: (reason) => videoFallback(t, v, "encoder", reason),
-  });
-  return { on: true };
-}
-function videoEnd(v) {
-  try { v.video?.close(); } catch {}
-  v.video = null;
-  v.videoSlot?.();
-  v.videoSlot = null;
-}
-// Back to JPEG for this viewer: the client hears why, and the newest image comes again as JPEG (through the window).
-function videoFallback(t, v, reason, detail = "") {
-  if (!v.video) return;
-  videoEnd(v);
-  if (detail) console.warn(`[browser] video off for a viewer (${reason}): ${detail}`);
-  try { v.res.write(`event: video\ndata: ${JSON.stringify({ state: "off", reason })}\n\n`); } catch {}
-  // The images still inside the ended encoder will never come out, so never be acknowledged: they are no longer in flight. Without
-  // this the JPEG after the switch waited for the window's reset (ACK_RESET_MS).
-  v.acked = v.sent;
-  v.sendTime.clear();
-  if (t.lastFrame) sendFrame(t, v, t.lastFrame);
-}
-/** A control of the viewer's video (the wire, like an ack past the input clock): "keyframe" — its decoder lost the chain, start anew
- *  with a key frame; "off" — it cannot decode after all, back to JPEG. */
-export function videoControl(vid, action) {
-  const reg = viewersById.get(String(vid || ""));
-  if (!reg?.v.video) return;
-  if (action === "keyframe") reg.v.video.keyFrame();
-  else if (action === "off") videoFallback(reg.t, reg.v, "client");
-}
-
-// Attach an SSE viewer (res: headers already sent). Empty tabId → active tab. "gone" now only means: the session is gone — a living
-// user browser without a tab gets one (the gone→ensure→gone loop, see saveTab).
-export async function attachViewer(id, tabId, res, { measure = false, video = false } = {}) {
-  const s = getBrowser(id);
-  if (!s) { res.write("event: gone\ndata: {}\n\n"); res.end(); return; }
-  const t = s.tabs.get(tabId) || s.tabs.get(s.activeTargetId) || [...s.tabs.values()][0] || await saveTab(s);
-  if (!t) { res.write("event: gone\ndata: {}\n\n"); res.end(); return; }
-  if (res.destroyed) return; // the viewer left during tab creation — do not register
-  const v = newViewer(res);
-  v.measure = Boolean(measure);
-  // Video only where the client asked for it (it can decode) and over the WebSocket (bytes) — the answer stands in `hello`.
-  const videoState = video && res.binary ? videoOn(t, v) : null;
-  t.viewers.add(v);
-  viewersById.set(v.vid, { v, t, s });
-  clearTimeout(s.idleTimer);
-  const shown = bringBack(s);
-  res.write(`event: hello\ndata: ${JSON.stringify({ id: s.id, kind: s.kind, label: s.label, vid: v.vid, tab: t.targetId, tabs: tabList(s), agentTab: s.agentTab || "", ...(videoState ? { video: videoState } : {}) })}\n\n`);
-  if (t.lastFrame) sendFrame(t, v, t.lastFrame);
-  res.on("close", () => { videoEnd(v); t.viewers.delete(v); viewersById.delete(v.vid); stopCastIfIdle(s, t); armIdle(s); });
-  try {
-    await shown;
-    await startCast(s, t);
-    // Force an initial frame: for fully static pages the screencast only delivers on the next repaint — a direct screenshot bridges
-    // that reliably.
-    const [shot, lm] = await Promise.all([
-      s.cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 80 }, t.sessionId),
-      s.cdp.send("Page.getLayoutMetrics", {}, t.sessionId),
-    ]);
-    const vv = lm.cssVisualViewport || lm.visualViewport || {};
-    // The size as for the screencast frames (metadata.deviceWidth = the set area): the visible viewport subtracts a scrollbar
-    // (400 → 385 on a long page), so the first image reported a different size than every following one — the client mapped clicks
-    // wrongly until the next frame. Without a set area as before.
-    const vs = s.kind === "user" ? s.viewSize : null;
-    const frame = vs && vs.width > 0
-      ? { data: shot.data, w: Math.max(320, vs.width | 0), h: Math.max(240, vs.height | 0) }
-      : { data: shot.data, w: Math.round(vv.clientWidth || 0) || 1280, h: Math.round(vv.clientHeight || 0) || 800 };
-    t.lastFrame = t.lastFrame || frame;
-    sendFrame(t, v, frame);
-  } catch { /* tab perhaps just closed */ }
-}
-
-// Pass input (mouse/keyboard/text) on to a tab.
-// The button CDP gets. A move with a held button (a drag: scroll bar, slider, selection) must NAME the button — Chromium treats a
-// mouseMoved with `button: "none"` as hovering even when `buttons` says a button is down (measured: neither a range input nor the
-// scroll bar moved). The clients send "none" on every move and the held buttons in `buttons` (DOM bit field: 1 left, 2 right,
-// 4 middle), so the button comes from there.
-export function mouseButton(e) {
-  const named = e.button && e.button !== "none" ? e.button : "";
-  if (named || e.type !== "mouseMoved") return named || "none";
-  const b = e.buttons | 0;
-  return b & 1 ? "left" : b & 2 ? "right" : b & 4 ? "middle" : "none";
-}
-
-export async function dispatchInput(id, tabId, events) {
-  const s = getBrowser(id);
-  if (!s) return { ok: false };
-  const t = s.tabs.get(tabId) || s.tabs.get(s.activeTargetId);
-  if (!t) return { ok: false };
-  const sid = await attachTab(s, t);
-  // The human operates (rememberHuman): click, wheel, key, text — mere hovering and the acks do not count.
-  if ((Array.isArray(events) ? events : []).some((e) => (e.t === "mouse" && e.type !== "mouseMoved") || e.t === "key" || e.t === "text")) rememberHuman(s);
-  // Motion announces itself: an input puts the tab to fluid before it is delivered, so its first image already comes small.
-  imageStage(s, t, stageAfterInput(imageOf(t), Date.now(), events, { recorder: t.recorders.size > 0 }));
-  for (const e of Array.isArray(events) ? events : []) {
-    try {
-      if (e.t === "mouse") {
-        await s.cdp.send("Input.dispatchMouseEvent", {
-          type: e.type, x: Math.round(e.x || 0), y: Math.round(e.y || 0),
-          button: mouseButton(e), buttons: e.buttons | 0, clickCount: e.clickCount | 0,
-          deltaX: e.deltaX || 0, deltaY: e.deltaY || 0, modifiers: e.modifiers | 0,
-          pointerType: "mouse",
-        }, sid);
-      } else if (e.t === "key") {
-        const down = e.type === "keyDown";
-        await s.cdp.send("Input.dispatchKeyEvent", {
-          type: down ? (e.text ? "keyDown" : "rawKeyDown") : "keyUp",
-          key: e.key, code: e.code, text: down ? e.text || undefined : undefined,
-          windowsVirtualKeyCode: e.winCode | 0, nativeVirtualKeyCode: e.winCode | 0,
-          modifiers: e.modifiers | 0, autoRepeat: !!e.repeat,
-        }, sid);
-      } else if (e.t === "text" && e.text) {
-        await s.cdp.send("Input.insertText", { text: String(e.text) }, sid);
-      } else if (e.t === "ack") {
-        // Frame ack of the viewer (flow control) — rides along on the input channel.
-        ackFrame(e.v, e.seq);
-      }
-    } catch { /* discard a single event, deliver the rest */ }
-  }
-  // The page beat: AFTER delivery (Chromium has processed the input) the waiting screencast ack goes at once — the next image shows
-  // the response without waiting for the beat; afterwards the beat applies again.
-  // Hovering too, at most every HOVER_TICK_MS (tickRelease) — else a hover effect waited for the tick.
-  const tick = tickRelease(events, Date.now(), t.hoverReleaseAt);
-  t.hoverReleaseAt = tick.lastHover;
-  if (tick.release) receiptNow(t);
-  return { ok: true };
-}
 
 // URL bar input → navigable URL. Careful: "localhost:5173" looks like a scheme ("localhost:") — host:port must be recognised BEFORE
 // the scheme check.
@@ -1484,13 +1157,13 @@ export function normalizeNavUrl(input) {
   return `${local ? "http" : "https"}://${u}`;
 }
 
-// Browser actions (navigation, tabs, size).
+// Browser actions (navigation, tabs) — for the agents' tools and older clients; a viewer operates Chrome's own interface.
 export async function act(id, b = {}) {
   const s = getBrowser(id);
   if (!s) return { ok: false, error: T("Browser not found") };
   const t = s.tabs.get(b.tab) || s.tabs.get(s.activeTargetId);
   const need = async () => { if (!t) throw new Error(T("No tab")); return attachTab(s, t); };
-  if (b.type !== "resize") rememberHuman(s); // address, tab choice, back … — the dimensions of the area are no operation
+  rememberHuman(s); // address, tab choice, back …
   try {
     switch (b.type) {
       case "navigate": {
@@ -1525,15 +1198,6 @@ export async function act(id, b = {}) {
         s.activeTargetId = b.tab;
         s.cdp.send("Target.activateTarget", { targetId: b.tab }).catch(() => {});
         scheduleMeta(s);
-        return { ok: true };
-      }
-      case "resize": {
-        if (s.kind !== "user") return { ok: true }; // never touch the agent viewport (the agent's coordinates!)
-        s.viewSize = { width: b.width | 0, height: b.height | 0, dpr: Number(b.dpr) || 1 };
-        for (const tab of s.tabs.values()) if (tab.sessionId) {
-          await applyMetrics(s, tab).catch(() => {});
-          await restartCast(s, tab).catch(() => {}); // screencast dimensions follow the new size
-        }
         return { ok: true };
       }
       default: return { ok: false, error: T("Unknown action") };
@@ -1747,12 +1411,22 @@ function upgradeDeny(socket, verdict) {
   try { socket.destroy(); } catch {}
 }
 
-// ── The WebSocket wire (browser-wire.js) ──
-// Frames binary, events and inputs as text, ONE socket. Inputs run one after the other per socket (mouseReleased would otherwise
-// overtake mousePressed — the rule the client used to keep with "one POST in flight"); acks go at once, past the beat. Whoever sends
-// too much loses inputs above INPUTS_OPEN_MAX (acks never).
-const streamServer = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 });
-export const INPUTS_OPEN_MAX = 256;
+// ── The WebSocket of a viewer (browser-display.js: the wire) ──
+// Frames binary, events and inputs as text, ONE socket. Inputs go to the display in arrival order (the xdotool channel keeps it).
+// A message is one small JSON object; anything larger than MESSAGE_MAX is dropped unread (a pasted text arrives as one `text`).
+const streamServer = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 256 * 1024 });
+export const MESSAGE_MAX = 64 * 1024;
+export function readViewerMessage(raw) {
+  const text = String(raw);
+  if (text.length > MESSAGE_MAX) return null;
+  try { const o = JSON.parse(text); return o && typeof o === "object" && typeof o.t === "string" ? o : null; } catch { return null; }
+}
+const connOfWs = (ws) => ({
+  send: (text) => { if (ws.readyState === 1) ws.send(text); },
+  sendBinary: (buf) => { if (ws.readyState === 1) ws.send(buf, { binary: true }); },
+  buffered: () => ws.bufferedAmount || 0,
+  close: () => { try { ws.close(1000); } catch { /* already closed */ } },
+});
 function streamAccept(req, socket, head) {
   const m = String(req.url || "").match(STREAM_UPGRADE);
   if (!m || !getBrowser(m[1])) { try { socket.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); socket.destroy(); } catch {} return; }
@@ -1761,30 +1435,23 @@ function streamAccept(req, socket, head) {
   try { query = new URL(req.url, "http://x").searchParams; } catch { query = new URLSearchParams(); }
   streamServer.handleUpgrade(req, socket, head, (ws) => {
     try { socket.setNoDelay?.(true); } catch { /* ignore */ }
-    // One delivery at a time; what arrives meanwhile waits folded (foldInputs) in the next bundle of the same tab.
-    const wait = [];
-    let running = false;
-    const further = async () => {
-      if (running) return;
-      running = true;
-      while (wait.length) { const b = wait.shift(); try { await dispatchInput(id, b.tab, b.events); } catch { /* go on */ } }
-      running = false;
-    };
+    // Messages before the viewer is attached wait; a close before it ends the viewer once it is.
+    const early = [];
+    let viewer = null, closed = false;
     ws.on("message", (raw, binary) => {
       if (binary) return;
-      const e = readInput(raw);
+      const e = readViewerMessage(raw);
       if (!e) return;
-      for (const q of e.events) if (q && q.t === "ack") ackFrame(q.v, q.seq); // acks at once, past the beat
-      for (const q of e.events) if (q && q.t === "video") videoControl(q.v, q.action); // likewise the video controls
-      const rest = e.events.filter((q) => q && q.t !== "ack" && q.t !== "video");
-      if (!rest.length) return;
-      let b = wait[wait.length - 1];
-      if (!b || b.tab !== e.tab) wait.push((b = { tab: e.tab, events: [] }));
-      for (const q of rest) if (wait.reduce((n, x) => n + x.events.length, 0) < INPUTS_OPEN_MAX) foldInputs(b.events, q);
-      void further();
+      if (viewer) viewer.input(e); else if (early.length < 64) early.push(e);
     });
     ws.on("error", () => { /* close follows */ });
-    void attachViewer(id, query.get("tab") || "", viewerFromWs(ws), { measure: query.get("measure") === "1", video: query.get("video") === "1" });
+    ws.on("close", () => { closed = true; viewer?.close(); });
+    void attachDisplay(id, connOfWs(ws), { w: query.get("w"), h: query.get("h") }).then((v) => {
+      viewer = v;
+      if (!v) return;
+      if (closed) { v.close(); return; }
+      for (const e of early.splice(0)) v.input(e);
+    });
   });
 }
 

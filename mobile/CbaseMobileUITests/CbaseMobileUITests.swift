@@ -117,30 +117,20 @@ final class CbaseMobileUITests: CbaseUITestBase {
             attach(app, "Live: left drawer \(category)")
             closeDrawers(app)
 
-            // On the REAL browser: toggle desktop view on and off again. The screenshot must
-            // show a rendered page afterwards (not an empty area) — the content itself is
-            // unknown here.
-            if category == "browser", app.buttons["browser-desktop-toggle"].exists {
+            // On the REAL browser: the H.264 picture must be decoded — a rendered page, not an empty area. The content itself
+            // is unknown here.
+            if category == "browser" {
                 let canvas = app.descendants(matching: .any)["browser-canvas"]
                 if canvas.waitForExistence(timeout: 40) {
-                    app.buttons["browser-desktop-toggle"].tap()
                     Thread.sleep(forTimeInterval: 6)
-                    attach(app, "Live: browser as desktop (flipped)")
-                    // Threshold deliberately low: the test does not know which page is open — it
-                    // may be an almost white page (measured 0.046 for Chromium's
-                    // "This site can't be reached"). Only "rendered" is to be told apart
-                    // from "single-colour area" (where the share is 0).
+                    attach(app, "Live: streamed browser")
+                    // Threshold deliberately low: the page may be almost white (measured 0.046 for Chromium's "This site can't be
+                    // reached"); Chrome's own tab strip and address bar are in the picture too. Only "rendered" is to be told
+                    // apart from "single-colour area" (where the share is 0).
                     let ink = inkRatio(app, in: canvas.frame)
-                    XCTAssertGreaterThan(
-                        ink,
-                        0.008,
-                        "The desktop view shows no rendered page (share \(ink))"
-                    )
-                    app.buttons["browser-desktop-toggle"].tap()
-                    Thread.sleep(forTimeInterval: 4)
-                    attach(app, "Live: browser back in phone mode")
+                    XCTAssertGreaterThan(ink, 0.008, "The streamed browser shows no rendered picture (share \(ink))")
                 } else {
-                    print("CBASE-E2E: No browser image — desktop view skipped.")
+                    print("CBASE-E2E: No browser canvas — picture check skipped.")
                 }
             }
         }

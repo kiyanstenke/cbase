@@ -278,8 +278,8 @@ xcodebuild -project CbaseMobile.xcodeproj -scheme CbaseMobile \
   test
 ```
 
-The fixture gateway also plays terminal (`/fixture/terminal` reports the announced columns and rows), browser (SSE with self-built PNG
-frames; `/fixture/browser` reports window size, clicks and wheel moves), the code tab (`/files/tree|read|download`, `/upload`;
+The fixture gateway also plays terminal (`/fixture/terminal` reports the announced columns and rows), browser (a WebSocket with one
+real H.264 key frame; `/fixture/browser` reports the window size and every input message), the code tab (`/files/tree|read|download`, `/upload`;
 `GET /fixture/download` and `/fixture/upload` report the last request, `POST` resets), and switches that consume themselves on the
 NEXT run: `POST /fixture/subagent {open:true}`, `/fixture/waiting-agent {open:true, kind:"agent"|"task"|"wakeup"}`,
 `/fixture/background-agent {open:true}`, `/fixture/ask {open:true}` (`GET` reveals the received choice), `/fixture/native-tasks
@@ -288,7 +288,7 @@ calls it before EVERY test. Control endpoints set state at the START, not via `d
 `continueAfterFailure = false`, which skips `defer` blocks).
 
 Launch arguments pin everything persistent that could confuse the next test (`-cbase.mobile.tab`, `-cbase.mobile.cat:<Workspace>`,
-`-cbase.mobile.chats.sort`, `-cbase.mobile.proj:<Workspace>` with an empty value, `-cbase.mobile.browser.desktop`,
+`-cbase.mobile.chats.sort`, `-cbase.mobile.proj:<Workspace>` with an empty value,
 `-cbase.mobile.wfart:<Workspace>`). For views that stay mounted on purpose (chats, terminal, browser) helpers check `isHittable`, not `exists`.
 
 **Live sweep** against a real gateway (`testFullCategorySweepAgainstLiveGateway`): walks all areas, both drawers, Apps, Profile and

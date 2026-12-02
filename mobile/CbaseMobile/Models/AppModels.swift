@@ -111,35 +111,6 @@ struct BrowserEnsureResponse: Codable, Sendable {
     }
 }
 
-struct BrowserTabInfo: Codable, Identifiable, Hashable, Sendable {
-    let id: String
-    var title: String
-    var url: String
-    var active: Bool
-    /// The tab where the agent last did something; only ever true on an agent browser.
-    var agent: Bool
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = c.str(.id)
-        title = c.str(.title)
-        url = c.str(.url)
-        active = c.bool(.active)
-        agent = c.bool(.agent)
-    }
-}
-
-struct BrowserActResponse: Codable, Sendable {
-    var ok: Bool
-    var tab: String?
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        ok = c.bool(.ok, true)
-        tab = c.strOpt(.tab)
-    }
-}
-
 /// A running browser from `GET /api/browsers`. An agent browser keeps its identity beyond the Chromium process:
 /// `profile` is the profile folder ("chat-<chatId>" or "chat-<chatId>-agent-<agentId>"). The `id` belongs to a SESSION
 /// and changes with every run of the agent, so a viewer remembers the profile (`BrowserSessionModel.watchedProfile`).

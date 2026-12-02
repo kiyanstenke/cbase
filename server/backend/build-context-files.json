@@ -11,6 +11,7 @@
     "projectbox-entry.sh",
     "cbase-wrapper",
     "cbase-manifest",
-    "cbase-lfs-access"
+    "cbase-lfs-access",
+    "cbase-display-run"
   ]
 }

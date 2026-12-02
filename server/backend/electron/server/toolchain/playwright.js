@@ -52,10 +52,20 @@ const prewarmPlaywrightMcp = () => {
 // as a human sees them; default 1280×720); never at the user's browser (cdpEndpoint) — their window applies there.
 const PLAYWRIGHT_CAPABILITIES = Object.freeze(["network", "storage", "testing", "vision"]);
 const PLAYWRIGHT_WINDOW = Object.freeze({ width: 1440, height: 900 });
+// In the container (B and the project container) the agent's own browser runs HEADFUL on a virtual display of its own: the MCP
+// server starts under /usr/bin/cbase-display-run (Xvfb + openbox), which writes the display into `cbase-display` next to the profile —
+// browsers.js streams it to whoever watches (browser-display.js). The page follows the WINDOW (viewport null, 1440 x 900 at the
+// start); a viewer never resizes an agent's window (it scales its picture), only the agent does. The scale matches the user's browsers. Outside the container (a developer's Mac) headless as before.
+const AGENT_DISPLAY_RUN = "/usr/bin/cbase-display-run";
+const AGENT_DISPLAY_SCALE = 1.5; // = browser-display.js DISPLAY_SCALE (a leaf here: no import of the browser module)
+const agentDisplayFile = (userDataDir) => path.join(userDataDir, "cbase-display");
 const playwrightMcpEntry = (npxCmd, { headless = true, userDataDir = "", cdpEndpoint = "" } = {}) => {
+  const shown = process.env.CBASE_CONTAINER === "1" && !cdpEndpoint && Boolean(userDataDir);
   const cfg = cdpEndpoint
     ? { browser: { browserName: "chromium", cdpEndpoint: String(cdpEndpoint) } }
-    : { browser: { launchOptions: { headless: !!headless, args: ["--remote-debugging-port=0"] }, contextOptions: { viewport: { ...PLAYWRIGHT_WINDOW } } } };
+    : shown
+      ? { browser: { launchOptions: { headless: false, args: ["--remote-debugging-port=0", `--window-size=${PLAYWRIGHT_WINDOW.width},${PLAYWRIGHT_WINDOW.height}`, "--window-position=0,0", `--force-device-scale-factor=${AGENT_DISPLAY_SCALE}`] }, contextOptions: { viewport: null } } }
+      : { browser: { launchOptions: { headless: !!headless, args: ["--remote-debugging-port=0"] }, contextOptions: { viewport: { ...PLAYWRIGHT_WINDOW } } } };
   cfg.capabilities = [...PLAYWRIGHT_CAPABILITIES];
   if (userDataDir && !cdpEndpoint) cfg.browser.userDataDir = userDataDir;
   const output = playwrightOutputLocation(userDataDir);
@@ -73,7 +83,10 @@ const playwrightMcpEntry = (npxCmd, { headless = true, userDataDir = "", cdpEndp
     fs.mkdirSync(path.dirname(playwrightConfigPath(userDataDir, headless)), { recursive: true });
     fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
   }
-  return { command: npxCmd, args: ["-y", playwrightMcpPkg, "--config", cfgPath] };
+  const mcpArgs = ["-y", playwrightMcpPkg, "--config", cfgPath];
+  return shown
+    ? { command: AGENT_DISPLAY_RUN, args: ["--display-file", agentDisplayFile(userDataDir), npxCmd, ...mcpArgs] }
+    : { command: npxCmd, args: mcpArgs };
 };
 // Config file per profile and visibility (h=headless, s=shown) — the cleanup path when deleting a chat needs this name too,
 // hence its own function. It lives next to the profile root of its profile (in the project's runtime folder if the profile

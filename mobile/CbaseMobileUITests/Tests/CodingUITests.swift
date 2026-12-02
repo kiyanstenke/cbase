@@ -1065,11 +1065,13 @@ final class CodingUITests: CbaseUITestBase {
         XCTAssertNotNil(fixturePost(server + "/fixture/workflows", body: [:]), "Clean-up failed")
     }
 
-    // ── Browser: desktop view, rotation, zoom ───────────────────────────────
-    /// The fixture image carries a green corner at the TOP LEFT. In portrait the
-    /// desktop view tilts by 90° — the corner must then be at the top RIGHT. In addition the
-    /// test checks that a click in the middle hits the same page coordinate in zoom too.
-    func testBrowserDesktopViewRotatesAndClicksSurviveZoom() throws {
+    // ── Browser: video, window size, touch ───────────────────────────────────
+    /// The fixture streams one real H.264 key frame (Annex B, SPS + PPS + SEI + IDR): white with a GREEN corner at the top left.
+    /// The app asks for a window the size of its canvas, so the picture lies 1:1 on the canvas and the green corner must show at
+    /// its top left — that is the proof that the Annex B → AVCC conversion and the format description decode. Touch arrives in
+    /// window CSS pixels: a tap in the middle lands in the middle of the window, a downward drag scrolls up (negative dy), a long
+    /// press is a right click.
+    func testBrowserDecodesVideoAndMapsTouchToWindowPixels() throws {
         let server = try requireFixture()
         _ = resetFixtureBrowser(server)
         let app = launchApp(server: server)
@@ -1077,29 +1079,34 @@ final class CodingUITests: CbaseUITestBase {
         openCategory(app, "browser")
 
         let canvas = app.descendants(matching: .any)["browser-canvas"]
-        XCTAssertTrue(canvas.waitForExistence(timeout: 25), "The browser shows no image")
+        XCTAssertTrue(canvas.waitForExistence(timeout: 25), "The browser shows no canvas")
+        var window = CGSize.zero
         XCTAssertTrue(
-            waitForFixtureViewport(server, timeout: 15) { $0.width > 100 && $0.width < 600 },
-            "In phone mode the viewport must match the pane width"
+            waitForFixtureViewport(server, timeout: 15) { size in
+                window = size
+                return size.width > 100 && size.width < 600
+            },
+            "The app must ask for a window the size of the pane (size message)"
         )
         let box = canvas.frame
-        let cornerSize = CGSize(width: box.width * 0.16, height: box.height * 0.10)
-        let topLeft = CGRect(origin: CGPoint(x: box.minX + 4, y: box.minY + 4), size: cornerSize)
-        let topRight = CGRect(
-            origin: CGPoint(x: box.maxX - cornerSize.width - 4, y: box.minY + 4),
-            size: cornerSize
-        )
-        XCTAssertGreaterThan(
-            greenShare(app, in: topLeft),
-            0.6,
-            "In phone mode the green corner of the image must be at the top left"
-        )
-        attach(app, "Browser in phone mode")
+        XCTAssertEqual(window.width, box.width, accuracy: 2, "The window must be as wide as the canvas in points")
+        XCTAssertEqual(window.height, box.height, accuracy: 2, "The window must be as high as the canvas in points")
 
-        // Scroll direction in phone mode (untilted): the finger moving DOWN brings earlier content
-        // back, as everywhere on the phone — so the wheel must run NEGATIVE. (In the
-        // tilted desktop view the scroll axis is rotated onto the cross axis; that is
-        // intended, because the user then turns the phone too.)
+        let corner = CGRect(
+            origin: CGPoint(x: box.minX + 4, y: box.minY + 4),
+            size: CGSize(width: box.width * 0.16, height: box.height * 0.10)
+        )
+        var green = 0.0
+        let until = Date().addingTimeInterval(12)
+        while Date() < until {
+            green = greenShare(app, in: corner)
+            if green > 0.6 { break }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        attach(app, "Browser with the decoded fixture frame")
+        XCTAssertGreaterThan(green, 0.6, "The decoded frame must show its green corner at the top left (share \(green))")
+
+        // Natural scrolling: the finger moving DOWN brings earlier content back — the wheel must run NEGATIVE.
         _ = resetFixtureBrowser(server)
         canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).press(
             forDuration: 0.05,
@@ -1113,59 +1120,24 @@ final class CodingUITests: CbaseUITestBase {
             XCTFail("The scroll did not reach the browser")
         }
 
-        // Switch on the desktop view.
-        app.buttons["browser-desktop-toggle"].tap()
-        XCTAssertTrue(
-            waitForFixtureViewport(server, timeout: 20) { $0.width == 1280 },
-            "The desktop view must request a window 1280 pixels wide"
-        )
-        XCTAssertTrue(
-            app.staticTexts["Turn the phone for the desktop view"].waitForExistence(timeout: 8),
-            "In portrait the hint to turn the phone must appear"
-        )
-        Thread.sleep(forTimeInterval: 1.5)
-        attach(app, "Browser in desktop view (tilted)")
-        let rotatedLeft = greenShare(app, in: topLeft)
-        let rotatedRight = greenShare(app, in: topRight)
-        XCTAssertGreaterThan(
-            rotatedRight,
-            rotatedLeft + 0.3,
-            "The desktop view must be tilted by 90° (green corner at the top right, was left \(rotatedLeft) / right \(rotatedRight))"
-        )
-
-        // Click in the middle: page centre, at zoom 1 and zoomed.
+        // A tap in the middle of the canvas is a left click in the middle of the window.
+        Thread.sleep(forTimeInterval: 1.0)
         _ = resetFixtureBrowser(server)
-        canvas.tap()
-        guard let plain = waitForFixtureClick(server, timeout: 10) else {
-            return XCTFail("The click did not reach the browser")
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        guard let click = waitForFixtureClick(server, button: 0, timeout: 10) else {
+            return XCTFail("The tap did not reach the browser")
         }
-        XCTAssertEqual(plain.x, 640, accuracy: 70, "A click in the middle must hit the page centre")
+        XCTAssertEqual(click.x, Double(box.width) / 2, accuracy: 12, "A tap in the middle must hit the window's middle")
+        XCTAssertEqual(click.y, Double(box.height) / 2, accuracy: 12)
 
-        canvas.pinch(withScale: 3, velocity: 1.2)
-        XCTAssertTrue(
-            app.buttons["browser-zoom-reset"].waitForExistence(timeout: 8),
-            "After the pinch the zoom indicator must appear"
-        )
-        attach(app, "Browser zoomed")
+        // A long press is a right click at the same place.
         _ = resetFixtureBrowser(server)
-        canvas.tap()
-        guard let zoomed = waitForFixtureClick(server, timeout: 10) else {
-            return XCTFail("The click while zoomed did not reach the browser")
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.0)
+        guard let menu = waitForFixtureClick(server, button: 2, timeout: 10) else {
+            return XCTFail("The long press did not reach the browser as a right click")
         }
-        XCTAssertEqual(
-            zoomed.x,
-            plain.x,
-            accuracy: 90,
-            "A centred zoom must not shift the hit point in the middle"
-        )
-        XCTAssertEqual(zoomed.y, plain.y, accuracy: 90)
-
-        app.buttons["browser-zoom-reset"].tap()
-        XCTAssertTrue(app.buttons["browser-zoom-reset"].waitForNonExistence(timeout: 6))
-
-        // Back to phone mode so the next test sees a normal viewport.
-        app.buttons["browser-desktop-toggle"].tap()
-        XCTAssertTrue(waitForFixtureViewport(server, timeout: 15) { $0.width < 600 })
+        XCTAssertEqual(menu.x, click.x, accuracy: 12)
+        XCTAssertEqual(menu.y, click.y, accuracy: 12)
     }
 
     func testCredentialsHideFreeTextAccessUntilRevealed() throws {

@@ -148,11 +148,10 @@ let LocDEMobile: [String: String] = [
     "Terminal {n}": "Terminal {n}",
 
     // ── Browser ──
-    "Tabs": "Tabs",
-    "URL or search": "URL oder Suche",
     "Keyboard": "Tastatur",
     "Keyboard input": "Tastatureingabe",
-    "Send text to the page": "Text an die Seite senden",
+    "Hide keyboard": "Tastatur ausblenden",
+    "Agent has control": "Der Agent steuert",
     "Watch": "Zuschauen",
 
     // ── Settings (wording identical to web/src/lib/i18n-de.ts) ──
@@ -441,11 +440,7 @@ let LocDEMobile: [String: String] = [
     "Copy code": "Code kopieren",
     "Pasted": "Eingefügt",
     "Pasted text": "Eingefügter Text",
-    // Browser: desktop view
-    "Desktop view": "Desktop-Ansicht",
-    "Phone view": "Handy-Ansicht",
-    "Turn the phone for the desktop view": "Handy drehen für die Desktop-Ansicht",
-    "Reset zoom": "Zoom zurücksetzen",
+    // Browser
     "Browser view": "Browser-Ansicht",
     // ── ToDo list (tasks) ──
     "Filter by project": "Nach Projekt filtern",

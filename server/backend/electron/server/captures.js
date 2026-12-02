@@ -60,7 +60,7 @@ export const ffmpegDeadline = (frames) => Math.min(600_000, 60_000 + Math.max(0,
 const FILE_WHITELIST = new Set(["poster.jpg", "video.mp4"]);
 
 // ── Find ffmpeg ───────────────────────────────────────────────────────────────
-// The lookup lives in ffmpeg-path.js (shared with the video mode of the streamed browser); re-exported here for the callers of old.
+// The lookup lives in ffmpeg-path.js; re-exported here for the callers of old.
 export { resolveFfmpeg } from "./ffmpeg-path.js";
 import { resolveFfmpeg } from "./ffmpeg-path.js";
 export const FFMPEG_MISSING_MSG = "ffmpeg not found. Set CBASE_FFMPEG to the binary path or install it (macOS: `brew install ffmpeg`; the container image ships it). Screenshots also work without ffmpeg.";

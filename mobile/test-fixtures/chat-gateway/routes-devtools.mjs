@@ -1,7 +1,7 @@
 // Fixture routes: /fixture/settings, /fixture/gitlab, browser (endsWith(/browser/ensure)), terminal (endsWith(/terminal)).
 import { readFileSync } from "node:fs";
 import { dataRow, catchUpTerminal } from "../../../server/backend/electron/server/terminal-stream.js";
-import { S, json, autoContinueList, CREDIT_GATE_THRESHOLD, resetSettings, body, terminalState, terminalId, terminalWrite, browserId, browserState, browserFrame, SERVICES_AGENT_BROWSER, NEXT } from "./state.mjs";
+import { S, json, autoContinueList, CREDIT_GATE_THRESHOLD, resetSettings, body, terminalState, terminalId, terminalWrite, browserId, browserState, SERVICES_AGENT_BROWSER, NEXT } from "./state.mjs";
 
 /** A new subscription: the first row like the server (`catchUpTerminal` from the resume point, otherwise the whole buffer).
  *  The greeting is written ONCE, at the first subscription of an empty buffer (like a prompt) — appending a new one per
@@ -139,62 +139,16 @@ export async function routesDevtools(ctx) {
       return json(res, 200, { id: browserId });
     }
     if (path === "/fixture/browser" && method === "GET") {
-      return json(res, 200, {
-        viewport: browserState.viewport,
-        inputs: browserState.inputs,
-        acts: browserState.acts,
-      });
+      return json(res, 200, { viewport: browserState.viewport, inputs: browserState.inputs });
     }
     if (path === "/fixture/browser" && method === "DELETE") {
       browserState.inputs = [];
-      browserState.acts = [];
-      // Forget the reported window size too: the app does NOT send the same size again
-      // (otherwise the screencast restarts needlessly) — a test waiting for the next value
+      // Forget the reported window size too: the app does NOT send the same size again — a test waiting for the next value
       // would otherwise see the previous run's state.
-      browserState.viewport = { width: 0, height: 0, dpr: 0 };
+      browserState.viewport = { width: 0, height: 0 };
       return json(res, 200, { ok: true });
     }
-    if (path === `/api/browsers/${browserId}/stream` && method === "GET") {
-      res.writeHead(200, {
-        "content-type": "text/event-stream",
-        "cache-control": "no-cache",
-        connection: "keep-alive",
-      });
-      res.write(`event: hello\ndata: ${JSON.stringify({
-        kind: "user",
-        label: "",
-        vid: "fixture-viewer",
-        tab: "tab-1",
-        tabs: [{ id: "tab-1", title: "Fixture-Seite", url: "https://fixture.test/", active: true }],
-      })}\n\n`);
-      browserState.viewers.add(res);
-      browserFrame();
-      const beat = setInterval(browserFrame, 700);
-      S.timers.push(beat);
-      req.on("close", () => {
-        clearInterval(beat);
-        browserState.viewers.delete(res);
-      });
-      return;
-    }
-    if (path === `/api/browsers/${browserId}/input` && method === "POST") {
-      const request = await body(req);
-      for (const item of request.events || []) browserState.inputs.push(item);
-      return json(res, 200, { ok: true });
-    }
-    if (path === `/api/browsers/${browserId}/act` && method === "POST") {
-      const request = await body(req);
-      browserState.acts.push(request);
-      if (request.type === "resize") {
-        browserState.viewport = {
-          width: Number(request.width) || 0,
-          height: Number(request.height) || 0,
-          dpr: Number(request.dpr) || 0,
-        };
-        browserFrame();
-      }
-      return json(res, 200, { ok: true, tab: "tab-1" });
-    }
+    // The stream itself is a WebSocket: browser-stream.mjs, wired to the server's `upgrade` in the entry.
     if (path === `/api/browsers/${browserId}` && method === "DELETE") {
       return json(res, 200, { ok: true });
     }

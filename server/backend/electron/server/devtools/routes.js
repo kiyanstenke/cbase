@@ -12,7 +12,7 @@ import { agentAction } from "../lsp/agents.js";
 import { responseFromError } from "../lsp/routes.js";
 import { AGENT_CHANGE, AGENT_READ } from "../lsp/contract.js";
 import { killTerminal, resizeTerminal, subscribeTerminal, terminalAvailable, terminalError, terminalExists, writeTerminal } from "../terminal.js";
-import { act as browserAct, attachViewer as browserAttachViewer, closeBrowser, dispatchInput as browserInput, ensureUserBrowser, listBrowsers, proxyDevtools, resolveChromium } from "../browsers.js";
+import { act as browserAct, closeBrowser, ensureUserBrowser, listBrowsers, proxyDevtools, resolveChromium } from "../browsers.js";
 import { unregister as unregisterTunnel, startTunnel, stopTunnel, tunnelStatus } from "../vscode-tunnel.js";
 import { debugAvailable, debugCommand, debugEvaluate, debugSetBreakpoints, debugStop, debugSubscribe } from "../debug.js";
 import * as store from "../store.js";
@@ -76,15 +76,11 @@ export async function devtoolRoutes(ctx) {
         appendMeasurement(path.join(DIRS.data, "browser-measurement.jsonl"), b);
         return send(res, 200, { ok: true });
       }
-      const bm = p.match(/^\/api\/browsers\/([0-9a-f-]+)(\/stream|\/input|\/act)?$/);
+      const bm = p.match(/^\/api\/browsers\/([0-9a-f-]+)(\/stream|\/act)?$/);
       if (bm) {
         const bid = bm[1], op = bm[2] || "";
-        if (op === "/stream" && m === "GET") {
-          res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
-          await browserAttachViewer(bid, url.searchParams.get("tab") || "", res, { measure: url.searchParams.get("measure") === "1" });
-          return;
-        }
-        if (op === "/input" && m === "POST") { const b = await readBody(req); return send(res, 200, await browserInput(bid, b.tab || "", b.events || [])); }
+        // The stream is a WebSocket only (browsers.js streamAccept); a plain GET is told so. Input travels on that socket.
+        if (op === "/stream" && m === "GET") return send(res, 426, { error: T("The browser stream needs a WebSocket.") });
         if (op === "/act" && m === "POST") { const b = await readBody(req); return send(res, 200, await browserAct(bid, b)); }
         if (op === "" && m === "DELETE") return send(res, 200, { ok: closeBrowser(bid) });
       }

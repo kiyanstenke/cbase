@@ -10,6 +10,7 @@ import { routesGit } from "./chat-gateway/routes-git.mjs";
 import { routesDevtools } from "./chat-gateway/routes-devtools.mjs";
 import { routesChat } from "./chat-gateway/routes-chat.mjs";
 import { routesShowcase, applyShowcase } from "./chat-gateway/showcase.mjs";
+import { upgradeBrowserStream, closeBrowserStreams } from "./chat-gateway/browser-stream.mjs";
 import { NEXT, json, clearRun, chatStreams, globalStreams } from "./chat-gateway/state.mjs";
 
 const port = Number(process.argv[2] || 17718);
@@ -51,12 +52,18 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// WebSockets: only the streamed browser (display wire contract).
+server.on("upgrade", (req, socket) => {
+  if (!upgradeBrowserStream(req, socket)) socket.destroy();
+});
+
 server.listen(port, host, () => {
   process.stdout.write(`CBASE_MOBILE_FIXTURE_READY ${port}\n`);
 });
 
 function shutdown() {
   clearRun();
+  closeBrowserStreams();
   for (const response of [...chatStreams, ...globalStreams]) {
     try {
       response.end();
