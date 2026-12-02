@@ -30,7 +30,7 @@ import type { ProjectWithInstance } from "@/lib/services-status";
 import { barGitChoice, barHintBySituation, afterErrorBar, selectInBar, type BarHint, type BarChoice } from "@/lib/bar-instance";
 import { stateWord } from "@/lib/instance-state";
 import {
-  BAR_SECTIONS, BAR_ACTION_CLASS, BAR_WIDTH_KEY, BAR_WIDTH_MAX, BAR_WIDTH_MIN, BAR_WIDTH_DEFAULT,
+  BAR_SECTIONS, BAR_ACTION_CLASS, BAR_WIDTH_KEY, BAR_WIDTH_MIN, BAR_WIDTH_DEFAULT, widthMax,
   BAR_HEADER_CLASS, BAR_RAIL, BAR_TITLE_CLASS, BAR_TITLE_FULL_CLASS, badgeText, isMac, clampWidth, shortcutSection, barTooltip,
 } from "@/lib/chat-bar";
 import { CHOICE_OWN, agentNames, agentControlsOwn, ownBrowserApiBase, windowUrl, resolveChoice, nextExpiry, openBrowserWindow, choiceEntries } from "@/lib/browser-choice";
@@ -46,7 +46,7 @@ import { artifactNameFromTitle } from "@/components/chat/ChatCatalog";
 
 // The right bar of the Coding chat, in VS Code style: ONE flex rail `aside[data-chat-bar]` with the ACTIVITY BAR on the
 // right (`nav[data-bar-rail]`, 40 px, six icons with counter badges, accent mark on the active one) and to its left the
-// PANEL (`section[data-bar-panel]`, flush, hairline to the stage, draggable 280-640 px via the handle on its left edge,
+// PANEL (`section[data-bar-panel]`, flush, hairline to the stage, draggable from 280 px up to what leaves the conversation 320 px, via the handle on its left edge,
 // width global in localStorage). A click on the active icon closes the panel; Ctrl+` / Cmd+Shift+B / Cmd+Shift+G toggle
 // terminal, browser and git (lib/chat-bar.ts computes that; here it is only called). The panel head is 32 px: title in
 // capitals, actions on the right, NO close button. Six sections: `GitSidebar`, the artifact tree with upload, drop and
@@ -397,16 +397,39 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     </span>
   ) : copy ? copyMarker(copy) : null;
 
-  // Panel width: global per user (one handle, one preference), clamped to 280-640.
-  const [width, setWidth] = useState<number>(() => {
+  // Panel width: global per user (one handle, one preference), from 280 up to whatever leaves the conversation STAGE_MIN
+  // (lib/chat-bar.ts widthMax). `room` is that upper limit, measured on the conversation's card (`.cb-kit-stage`, the row's flex-1
+  // child) whenever it changes size — the window, the docked chat list or the panel itself. A stored width from a wider window
+  // shows capped to the room and stays stored as it was.
+  const [wish, setWidth] = useState<number>(() => {
     try { return clampWidth(localStorage.getItem(BAR_WIDTH_KEY)); } catch { return BAR_WIDTH_DEFAULT; }
   });
+  const [room, setRoom] = useState(Number.POSITIVE_INFINITY);
+  const width = clampWidth(wish, room);
   const [drag, setDrag] = useState(false);
-  const turn = useRef<{ x: number; width: number } | null>(null);
+  const turn = useRef<{ x: number; width: number; max: number } | null>(null);
   const saveWidth = (b: number) => { try { localStorage.setItem(BAR_WIDTH_KEY, String(b)); } catch { /* a local preference is optional */ } };
 
   const root = useRef<HTMLElement>(null);
   const visible = useVisible(root);
+  // What the stage has beyond STAGE_MIN, measured live. The rendered panel width goes in through a ref: the observer fires after the
+  // layout, with the panel already at its new width.
+  const renderedPanel = useRef(0);
+  renderedPanel.current = rightSidebarOpen ? width : 0;
+  useEffect(() => {
+    const stage = root.current?.parentElement?.querySelector<HTMLElement>(".cb-kit-stage");
+    if (!stage || typeof ResizeObserver === "undefined") return;
+    const measure = () => setRoom(widthMax(renderedPanel.current, stage.getBoundingClientRect().width));
+    const o = new ResizeObserver(measure);
+    o.observe(stage);
+    measure();
+    return () => o.disconnect();
+  }, [rightSidebarOpen]);
+  // The upper limit for a drag or a key press, measured at that moment (the room state may be one frame behind).
+  const maxNow = () => {
+    const stage = root.current?.parentElement?.querySelector<HTMLElement>(".cb-kit-stage");
+    return stage ? widthMax(renderedPanel.current, stage.getBoundingClientRect().width) : room;
+  };
   // Measured once: Cmd on the Mac, Ctrl otherwise; for shortcut and tooltip (the same detection as the commit field).
   const mac = useMemo(isMac, []);
 
@@ -569,17 +592,17 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    turn.current = { x: e.clientX, width };
+    turn.current = { x: e.clientX, width, max: maxNow() };
     setDrag(true);
     dragCursor(true);
   };
   const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!turn.current) return;
-    setWidth(clampWidth(turn.current.width + (turn.current.x - e.clientX)));
+    setWidth(clampWidth(turn.current.width + (turn.current.x - e.clientX), turn.current.max));
   };
   const handleUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!turn.current) return;
-    const b = clampWidth(turn.current.width + (turn.current.x - e.clientX));
+    const b = clampWidth(turn.current.width + (turn.current.x - e.clientX), turn.current.max);
     turn.current = null;
     setDrag(false);
     dragCursor(false);
@@ -590,7 +613,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     const step = e.key === "ArrowLeft" ? 16 : e.key === "ArrowRight" ? -16 : 0;
     if (!step) return;
     e.preventDefault();
-    const b = clampWidth(width + step);
+    const b = clampWidth(width + step, maxNow());
     setWidth(b);
     saveWidth(b);
   };
@@ -640,7 +663,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
         title={t("Drag to change the width, double-click to reset")}
         value={width}
         min={BAR_WIDTH_MIN}
-        max={BAR_WIDTH_MAX}
+        max={Number.isFinite(room) ? Math.max(BAR_WIDTH_MIN, room) : width}
         data={{ "data-bar-handle": "" }}
         onPointerDown={handleDown}
         onPointerMove={handleMove}

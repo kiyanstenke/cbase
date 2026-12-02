@@ -18,7 +18,8 @@
 // (e) The chat of a COPY: (e1) the computation (lib/chat-instance.ts) is executed, (e2) every git call of the bar and the browser ensure
 // go through it and carry the chat, (e3) the iOS git view of a chat does the same.
 // COUNTER-TESTS (one place each, shown red):
-//   clampWidth(641) expected against MAX+1 ⇒ "clamp" red;
+//   clampWidth(641) expected against MAX+1 ⇒ "clamp" red;   clampWidth ignoring `max` ⇒ "the room caps" red;
+//   widthMax without STAGE_MIN (`rendered + stage`) ⇒ "the conversation keeps STAGE_MIN" red;
 //   web/src/lib/chat-instance.ts   chatPath ignores the chat (`if (true || …) return url`)                  ⇒ (e1) red
 //   web/src/lib/git-state.ts       fetch `${apiBase}/git` without chat                                       ⇒ (e2) red
 //                                  register key without chat (`key = apiBase`)                               ⇒ (e2) red
@@ -59,7 +60,7 @@ execFileSync(process.execPath, [
   "--outDir", out, "--module", "es2022", "--target", "es2022", "--moduleResolution", "bundler",
 ], { stdio: "pipe" });
 const {
-  BAR_SECTIONS, isSection, BAR_WIDTH_MIN, BAR_WIDTH_MAX, BAR_WIDTH_DEFAULT, BAR_RAIL,
+  BAR_SECTIONS, isSection, BAR_WIDTH_MIN, BAR_WIDTH_DEFAULT, BAR_RAIL, STAGE_MIN, widthMax,
   BAR_WIDTH_KEY, clampWidth, SHORTCUT, shortcutSection, badgeText, barTooltip, browserBelongsToChat,
 } = await import(pathToFileURL(path.join(out, "chat-bar.js")).href);
 try { fs.rmSync(out, { recursive: true, force: true }); }
@@ -68,21 +69,21 @@ catch (e) { console.warn("[test] temp directory stayed behind:", String(e?.messa
 // The contract values the probes and the bar build against — here as numbers, so that a silent change in chat-bar.ts (say 300 instead of
 // 360) does not turn three probes red at once without anyone knowing the reason. The agenda section (right after git) is bound in
 // web/test/agenda.test.mjs (f).
-const CONTRACT = { sections: ["gitlab", "agenda", "timeline", "artifacts", "agents", "terminal", "browser"], min: 280, max: 640, preset: 360, rail: 40, key: "cbase-chat-bar-width" };
-console.log(`  [bar] sections ${BAR_SECTIONS.join(" · ")} · width ${BAR_WIDTH_MIN}–${BAR_WIDTH_MAX} (default ${BAR_WIDTH_DEFAULT}) · rail ${BAR_RAIL} px · shortcuts ${Object.keys(SHORTCUT).join("/")}`);
+const CONTRACT = { sections: ["gitlab", "agenda", "timeline", "artifacts", "agents", "terminal", "browser"], min: 280, stage: 320, preset: 360, rail: 40, key: "cbase-chat-bar-width" };
+console.log(`  [bar] sections ${BAR_SECTIONS.join(" · ")} · width from ${BAR_WIDTH_MIN}, stage keeps ${STAGE_MIN} (default ${BAR_WIDTH_DEFAULT}) · rail ${BAR_RAIL} px · shortcuts ${Object.keys(SHORTCUT).join("/")}`);
 
 // A key press in the form the bar hands to `shortcutSection` (the five fields of a KeyboardEvent that count). Everything not named is
 // OFF.
 const keyName = (code, mods = {}) => ({ code, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods });
 
-test("The contract: the sections in this order, 280–640 with default 360, rail 40, one global key", () => {
+test("The contract: the sections in this order, from 280 with default 360, the conversation keeps 320, rail 40, one global key", () => {
   assert.deepEqual([...BAR_SECTIONS], CONTRACT.sections, "the order of the sections IS the order of the buttons — and that of the probes");
   assert.equal(BAR_WIDTH_MIN, CONTRACT.min);
-  assert.equal(BAR_WIDTH_MAX, CONTRACT.max);
+  assert.equal(STAGE_MIN, CONTRACT.stage);
   assert.equal(BAR_WIDTH_DEFAULT, CONTRACT.preset);
   assert.equal(BAR_RAIL, CONTRACT.rail);
   assert.equal(BAR_WIDTH_KEY, CONTRACT.key, "the width is global per user — the probe sets exactly this key");
-  assert.ok(BAR_WIDTH_MIN < BAR_WIDTH_DEFAULT && BAR_WIDTH_DEFAULT < BAR_WIDTH_MAX, "the default lies within the range");
+  assert.ok(BAR_WIDTH_MIN < BAR_WIDTH_DEFAULT, "the default lies above the lower limit");
 });
 
 test("isSection: each of the section identifiers ⇒ true; \"gitlab \", \"\", null, a number ⇒ false", () => {
@@ -92,15 +93,18 @@ test("isSection: each of the section identifiers ⇒ true; \"gitlab \", \"\", nu
   }
 });
 
-test("clampWidth: the range holds, below it MIN, above it MAX, nonsense becomes the default, fractions are rounded", () => {
+test("clampWidth: below it MIN, no fixed upper limit, the room caps, nonsense becomes the default, fractions are rounded", () => {
   assert.equal(clampWidth(360), 360);
   assert.equal(clampWidth(280), 280, "the lower bound itself passes");
-  assert.equal(clampWidth(640), 640, "the upper bound itself passes");
   assert.equal(clampWidth(279), 280);
   assert.equal(clampWidth(0), 280);
   assert.equal(clampWidth(-50), 280);
-  assert.equal(clampWidth(641), 640);
-  assert.equal(clampWidth(999), 640, "the probe sets \"999\" in localStorage and measures 640");
+  assert.equal(clampWidth(641), 641, "640 is no limit any more");
+  assert.equal(clampWidth(1800), 1800, "a stored width from a wide window stays as it is");
+  // The room caps (the upper limit the bar measured), but never below MIN.
+  assert.equal(clampWidth(1800, 1000), 1000, "the room caps");
+  assert.equal(clampWidth(900, 1000), 900);
+  assert.equal(clampWidth(900, 100), 280, "a room below MIN still leaves MIN");
   // localStorage delivers strings — the clamp takes them, so the bar does not have to parse.
   assert.equal(clampWidth("420"), 420);
   assert.equal(clampWidth(" 420 "), 420, "Number() tolerates margins");
@@ -456,4 +460,21 @@ test("(c2) GitSidebar: exactly one inventory (useGitState), no route of the big 
     assert.notEqual(copy, git, `sabotage "${name}" no longer applies (wording in GitSidebar.tsx changed?)`);
     assert.throws(() => checkOneInventory(copy), `sabotage "${name}" stays green — the check measures nothing`);
   }
+});
+
+test("widthMax: the panel may grow by what the conversation has beyond STAGE_MIN — never below MIN, unmeasured unlimited", () => {
+  // Panel 360, conversation 900: the panel may reach 360 + 900 - 320 = 940 — then the conversation keeps exactly STAGE_MIN.
+  assert.equal(widthMax(360, 900), 360 + 900 - STAGE_MIN, "the conversation keeps STAGE_MIN");
+  assert.equal(widthMax(0, 1200), 1200 - STAGE_MIN, "a closed panel: the whole stage minus STAGE_MIN");
+  assert.equal(widthMax(360, 200), BAR_WIDTH_MIN, "a narrow window: never below MIN");
+  assert.equal(widthMax(360, 900.6), Math.round(360 + 900.6 - STAGE_MIN), "an integer");
+  assert.equal(widthMax(360, NaN), Infinity, "unmeasured: no upper limit");
+  // The binding: the bar measures the conversation's card and passes the room into every clamp (drag, key, render).
+  const bar = fs.readFileSync(path.join(webDir, "src", "components", "chat", "ChatRightSidebar.tsx"), "utf8");
+  assert.match(bar, /querySelector<HTMLElement>\(".cb-kit-stage"\)/);
+  assert.match(bar, /const width = clampWidth\(wish, room\);/);
+  assert.match(bar, /clampWidth\(turn\.current\.width \+ \(turn\.current\.x - e\.clientX\), turn\.current\.max\)/);
+  assert.match(bar, /clampWidth\(width \+ step, maxNow\(\)\)/);
+  const pane = fs.readFileSync(path.join(webDir, "src", "components", "chat", "ChatPane.tsx"), "utf8");
+  assert.match(pane, /className="cb-kit-stage /, "the conversation's card carries the class the bar measures");
 });

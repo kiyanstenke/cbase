@@ -51,7 +51,7 @@ import {
 // remote branches without changing the last commit), when the user refreshes (`fresh`) or chooses the extent. "Load more" asks the same
 // list longer (+50, at most 500); at the cap the last row says there are older ones. Files and diff go through the same path builder.
 //
-// WIDTH: container, not window — the same bar is 272 px in the code tab and 280–640 in the chat. Measured by a ResizeObserver on its own
+// WIDTH: container, not window — the same bar is 272 px in the code tab and 280 and wider in the chat. Measured by a ResizeObserver on its own
 // root (no timer): the graph takes at most just under a quarter (`graphMaxPx`), each lane 11 px, narrower down to 6 px when tight, capped
 // below that (`laneGeometry`: the right columns in ONE dashed collector column, with a note above the list). Below 340 px one badge per
 // row, above it two.

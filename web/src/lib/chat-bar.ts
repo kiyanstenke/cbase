@@ -14,22 +14,31 @@ export const isSection = (v: unknown): v is RightSidebarTab =>
   typeof v === "string" && (BAR_SECTIONS as readonly string[]).includes(v);
 
 // Panel width (without the 40 px activity rail): VS Code allows its sidebar from 170 px, here 280 is the lower limit because git rows
-// and the terminal tab strip become unreadable below it; 640 the upper limit so that the stage next to chat list and panel still keeps
-// 300 px at 1250 px (the auto-collapse threshold).
+// and the terminal tab strip become unreadable below it. No fixed upper limit: the panel may take the whole window except what the
+// conversation needs to stay usable (STAGE_MIN — the composer, the handle to drag it back). Until 02.12.2026 it stopped at 640, too
+// narrow for a browser or a diff beside the chat.
 export const BAR_WIDTH_MIN = 280;
-export const BAR_WIDTH_MAX = 640;
 export const BAR_WIDTH_DEFAULT = 360;
+export const STAGE_MIN = 320;
 export const BAR_RAIL = 40; // width of the activity rail
 export const BAR_WIDTH_KEY = "cbase-chat-bar-width"; // global per user, not per chat
 
-/** Clamps a wanted width to the allowed range; nonsense (NaN, null) becomes the default. */
-export function clampWidth(n: unknown): number {
+/** The widest the panel may get right now: its rendered width plus what the conversation (`stage`, its measured width) has beyond
+ *  STAGE_MIN — never below BAR_WIDTH_MIN. Unmeasured (`stage` not finite) there is no upper limit. */
+export function widthMax(rendered: number, stage: number): number {
+  if (!Number.isFinite(stage) || !Number.isFinite(rendered)) return Number.POSITIVE_INFINITY;
+  return Math.max(BAR_WIDTH_MIN, Math.round(rendered + stage - STAGE_MIN));
+}
+
+/** Clamps a wanted width to [BAR_WIDTH_MIN, max]; nonsense (NaN, null) becomes the default. `max` from `widthMax`; without it only
+ *  the lower limit holds (a stored width: the window it was chosen in may have been wider — the render caps it). */
+export function clampWidth(n: unknown, max: number = Number.POSITIVE_INFINITY): number {
   // `Number(null)` and `Number("")` are 0, and 0 would be clamped to MIN: every user without a saved width (localStorage returns
   // null) would get 280 instead of the default.
   if (n == null || n === "") return BAR_WIDTH_DEFAULT;
   const z = typeof n === "number" ? n : Number(n);
   if (!Number.isFinite(z)) return BAR_WIDTH_DEFAULT;
-  return Math.min(BAR_WIDTH_MAX, Math.max(BAR_WIDTH_MIN, Math.round(z)));
+  return Math.min(Math.max(BAR_WIDTH_MIN, max), Math.max(BAR_WIDTH_MIN, Math.round(z)));
 }
 
 /** Whether ⌘ is the modifier key (shortcuts, tooltips, the commit field's placeholder): ONE detection for bar and git panel; false

@@ -1,6 +1,6 @@
 # `components/git-bar/` — building blocks of the git bar
 
-The git bar itself is `components/GitSidebar.tsx` (chat bar, panel 280–640 px, and the 272 px column of the code tab; sections in the style
+The git bar itself is `components/GitSidebar.tsx` (chat bar, panel from 280 px, and the 272 px column of the code tab; sections in the style
 of the VS Code Source Control view). This folder holds its parts that carry a file of their own.
 
 | File | What |

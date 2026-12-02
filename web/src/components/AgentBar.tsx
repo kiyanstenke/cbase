@@ -23,7 +23,7 @@
 // the "done" outcome in the workflow header). lib/background-tasks.ts computes the order (bound to iOS): by start time, and where
 // a finished subagent has none, by its place in the history (`followUp`), so it does not jump when it finishes.
 //
-// Width is the hard limit (the rail is 280–640 px wide, default 348): hence `modelShort` instead of `modelText`, and the job
+// Width is the hard limit (the rail is 280 px wide at the least, default 348): hence `modelShort` instead of `modelText`, and the job
 // is cut with `truncate`; the full text is in the title and in the report.
 //
 // Handles for DOM probes in a real browser: data-agents-bar (the root, the "tab open" anchor),

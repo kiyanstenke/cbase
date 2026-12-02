@@ -72,7 +72,7 @@ import {
 // - An action's error shows as ONE line at the top of the bar (`data-git-error`), not only in the tooltip.
 //
 // The status comes from `useGitState`: ONE timer per scope, read jointly by the activity bar (badge on the git icon) and this bar;
-// nothing is polled here. Two users: the chat bar (`embedded`, head comes from the bar, panel 280-640 px) and the code page
+// nothing is polled here. Two users: the chat bar (`embedded`, head comes from the bar, panel from 280 px) and the code page
 // (272 px column with its own head, collapsible to the 40 px rail). The code page's column is borderless on the stage next to the
 // editor, with a hairline in `edge` on its left, collapsed or expanded.
 //

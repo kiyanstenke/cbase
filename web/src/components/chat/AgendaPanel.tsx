@@ -10,7 +10,7 @@
 // fully done subtrees start collapsed, the user toggles per item (remembered per device and chat, `useAgendaFold`).
 //
 // The shape is that of the flat app: ONE surface, no card per row, top-level items separated by hairlines. Width via
-// container queries (`@container/agenda`), not the window — the bar is 280–640 px wide at any window size. The
+// container queries (`@container/agenda`), not the window — the bar is 280 px and wider at any window size. The
 // computations (visible rows, stages, folding, progress, empty, which version applies, "… ago") live in lib/agenda.ts
 // and are tested there; the server computes the status of a top-level item, the bar only shows it.
 //

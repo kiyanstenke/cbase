@@ -27,6 +27,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A browser nobody is looking at stays open instead of closing after 15 minutes, so its pages keep their scroll position, forms
   and script state. After 5 minutes unwatched its pages are asked to release memory (caches, garbage); only the cap on chat
   browsers per server still closes the one unwatched longest.
+- The right chat bar can be dragged as wide as you like: it used to stop at 640 pixels, now only the conversation keeps 320
+  pixels next to it (enough for the input and to drag the bar back). A width chosen in a wider window is kept and shows
+  narrower while the window is smaller.
 - While a browser is open in its own window ("Open in its own window"), the right chat bar shows "Opened in its own window"
   with a "Show here" button instead of a second live view. With both watching, the browser took the bar's narrow, tall size
   and the extra window showed it in portrait; now it takes the window's size. Applies within one browser on one computer.

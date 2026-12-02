@@ -26,8 +26,8 @@
 //      (message to every living agent, also a waiting one; restart; skip: `agentHandles`), subtle, clear on hover or row
 //      focus, and without layout jumps: the handle column is in EVERY row of EVERY phase while the run runs, so the
 //      number edge is the same across all phases and does not move when the last running agent of a phase ends. The model
-//      column gives way when the phase is narrower than 18rem (container query, not a window query: the bar is 280-640 px
-//      wide). A click on a row opens the agent's transcript below it (`GET .../dyn-workflows/runs/:runId/agents/:n`).
+//      column gives way when the phase is narrower than 18rem (container query, not a window query: the bar is 280 px
+//      and wider). A click on a row opens the agent's transcript below it (`GET .../dyn-workflows/runs/:runId/agents/:n`).
 //
 // The WAIT REASON is visible: a waiting row that has NOTHING yet (no start, no tokens) carries ONE muted cell
 // "waiting · 2 at a time" in place of model, tokens and time (`data-dynwf-wait`); and the head of a phase where it is
