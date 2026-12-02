@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { workspaceProfileDir } from "../browser-profiles.js";
+import { useSystemTitleBar, workspaceProfileDir } from "../browser-profiles.js";
 import * as store from "../store.js";
 import { DIRS } from "../app-state.js";
 import { playwrightOutputLocation, playwrightConfigFile } from "../runs/runtime-location.js";
@@ -61,6 +61,7 @@ const AGENT_DISPLAY_SCALE = 1.5; // = browser-display.js DISPLAY_SCALE (a leaf h
 const agentDisplayFile = (userDataDir) => path.join(userDataDir, "cbase-display");
 const playwrightMcpEntry = (npxCmd, { headless = true, userDataDir = "", cdpEndpoint = "" } = {}) => {
   const shown = process.env.CBASE_CONTAINER === "1" && !cdpEndpoint && Boolean(userDataDir);
+  if (shown) useSystemTitleBar(userDataDir); // no window buttons in the streamed window (browser-profiles.js)
   const cfg = cdpEndpoint
     ? { browser: { browserName: "chromium", cdpEndpoint: String(cdpEndpoint) } }
     : shown
@@ -74,7 +75,8 @@ const playwrightMcpEntry = (npxCmd, { headless = true, userDataDir = "", cdpEndp
     // There is no Google Chrome in the container — use the apt Chromium explicitly.
     cfg.browser.browserName = "chromium";
     cfg.browser.launchOptions.executablePath = process.env.CBASE_CHROMIUM || "/usr/bin/chromium";
-    cfg.browser.launchOptions.args.push("--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu");
+    // --test-type: without it the shown browser carries Chromium's warning bar about the missing sandbox (as the user's, browsers.js).
+    cfg.browser.launchOptions.args.push("--no-sandbox", "--test-type", "--disable-dev-shm-usage", "--disable-gpu");
   }
   const cfgPath = playwrightConfigPath(userDataDir, headless);
   // In a project's runtime folder (`<runtime>/playwright-configs/…`) via the descriptor (runs/runtime-write.js): a link in

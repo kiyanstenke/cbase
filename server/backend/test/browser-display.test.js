@@ -27,6 +27,7 @@ import {
   DISPLAY_SCALE, SIZE_MAX, SIZE_MIN, WHEEL_NOTCH_PX, clampSize, displayFromText, displayRunner, inputLines, isKeyUnit, keyCombo,
   splitAccessUnits, videoSize, wireFrame,
 } from "../electron/server/browser-display.js";
+import { useSystemTitleBar } from "../electron/server/browser-profiles.js";
 import { MESSAGE_MAX, attachDisplay, closeBrowser, ensureUserBrowser, getBrowser, readViewerMessage, resolveChromium, withRunner } from "../electron/server/browsers.js";
 
 const CHROMIUM = resolveChromium();
@@ -112,6 +113,28 @@ test("(d) the display script goes in front of Chromium", () => {
   assert.deepEqual(withRunner({ cmd: "setpriv", args: ["--pdeathsig", "KILL", "--", "/c", "a"] }, "/c", "/r"),
     { cmd: "setpriv", args: ["--pdeathsig", "KILL", "--", "/r", "/c", "a"] });
   assert.deepEqual(withRunner({ cmd: "/c", args: [] }, "/c", null), { cmd: "/c", args: [] }, "without a display unchanged");
+});
+
+test("(d2) the streamed window has no buttons of its own: the profile asks for the system title bar, and keeps the rest", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-titlebar-"));
+  try {
+    const prefs = (dir) => JSON.parse(fs.readFileSync(path.join(dir, "Default", "Preferences"), "utf8"));
+    const fresh = path.join(root, "fresh");
+    assert.equal(useSystemTitleBar(fresh), true);
+    assert.deepEqual(prefs(fresh), { browser: { custom_chrome_frame: false } }, "a new profile gets the system title bar");
+    const used = path.join(root, "used");
+    fs.mkdirSync(path.join(used, "Default"), { recursive: true });
+    fs.writeFileSync(path.join(used, "Default", "Preferences"), JSON.stringify({ browser: { custom_chrome_frame: true, window_placement: { x: 1 } }, profile: { name: "p" } }));
+    assert.equal(useSystemTitleBar(used), true);
+    assert.deepEqual(prefs(used), { browser: { custom_chrome_frame: false, window_placement: { x: 1 } }, profile: { name: "p" } }, "only the frame changes");
+    const broken = path.join(root, "broken");
+    fs.mkdirSync(path.join(broken, "Default"), { recursive: true });
+    fs.writeFileSync(path.join(broken, "Default", "Preferences"), "{not json");
+    assert.equal(useSystemTitleBar(broken), false);
+    assert.equal(fs.readFileSync(path.join(broken, "Default", "Preferences"), "utf8"), "{not json", "a file that is no JSON stays Chromium's");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("(e) a viewer message: one small JSON object with a type", () => {

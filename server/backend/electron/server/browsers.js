@@ -20,7 +20,7 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
-import { leaveProfileSafely, profileLockAlive, profileLockVerdict, profileLockTarget, profileParts, mirrorLogins, takeOverLogins } from "./browser-profiles.js";
+import { leaveProfileSafely, profileLockAlive, profileLockVerdict, profileLockTarget, profileParts, mirrorLogins, takeOverLogins, useSystemTitleBar } from "./browser-profiles.js";
 import { hostPort, instanceIp, urlWithHost } from "./projectbox/address.js";
 import { devtoolsSource, devtoolsSourceEndImmediately, stopDevtoolsSource, revision, revisionsMatch } from "./projectbox/devtools-ui.js";
 import { T } from "./i18n.js";
@@ -806,6 +806,8 @@ async function launchUserBrowser({ scopeKey, profileDir, label, workspaceId, ins
   // carry the script). Without one (a developer's Mac) headless as before, and its viewers get no picture. A project container
   // counts as able exactly when B is (the same base image).
   const runner = displayRunner() && (instance ? DISPLAY_RUN : displayRunner());
+  // After the logins (an initial fill may bring a whole profile): no window buttons in the streamed window (browser-profiles.js).
+  if (runner) useSystemTitleBar(profileDir);
   const args = [
     ...(runner ? [] : ["--headless=new"]),
     "--remote-debugging-port=0",
@@ -818,7 +820,8 @@ async function launchUserBrowser({ scopeKey, profileDir, label, workspaceId, ins
     // with the same, profile-independent key as there (Playwright starts Chromium with exactly these two).
     "--password-store=basic", "--use-mock-keychain",
   ];
-  if (inContainer()) args.push("--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu");
+  // --test-type: without it Chromium shows its warning bar about the missing sandbox above every page of the streamed window.
+  if (inContainer()) args.push("--no-sandbox", "--test-type", "--disable-dev-shm-usage", "--disable-gpu");
   args.push(restore.urls?.[0] || "about:blank");
   // Its own process group, the death signal on Linux and the owner marker (browser-process.js) — without an instance; with one the
   // marker only rides along. With a display the script is the group's leader; Chromium, Xvfb and openbox are its children.

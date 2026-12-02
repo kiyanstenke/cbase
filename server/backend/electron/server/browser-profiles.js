@@ -31,6 +31,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   renameInRuntimeFolder, removeInRuntimeFolder, cloneWithoutReference, copyInRuntimeFolder, createFolderInRuntimeFolder,
+  readFromRuntimeFolder, writeInRuntimeFolder,
 } from "./runs/runtime-write.js";
 
 const CHAT_PREFIX = "chat-";
@@ -57,6 +58,29 @@ const LOGIN_DB_DIRS = ["Default/Local Storage/leveldb"];
 // foreign origins are kept.
 const LOGIN_DIR_GROUPS = ["Default/IndexedDB"];
 // Session Storage is deliberately left out: it only lasts for the life of a tab.
+
+// A streamed browser shows its whole window (browser-display.js): with Chrome's own frame it draws minimize, maximize and close
+// into the tab strip — and close would end the session under the viewer. With the system title bar (custom_chrome_frame false)
+// the window manager draws the frame, and on our display it draws none (openbox, decor no). Set in the profile before every start
+// (a profile Chromium already wrote keeps all its other preferences); a Preferences file that is no JSON stays Chromium's.
+// In a project's runtime folder through the descriptor (runs/runtime-write.js), as every other write into a profile there.
+const PREFERENCES_MAX = 16 * 1024 * 1024;
+export function useSystemTitleBar(profileDir) {
+  const folder = path.join(profileDir, "Default");
+  const file = path.join(folder, "Preferences");
+  if (!createFolderInRuntimeFolder(folder)) fs.mkdirSync(folder, { recursive: true });
+  let text = null;
+  // null outside a runtime folder: then B's own file.
+  try { text = readFromRuntimeFolder(file, "utf8", { maxBytes: PREFERENCES_MAX }) ?? fs.readFileSync(file, "utf8"); } catch { /* none yet */ }
+  let prefs = {};
+  try { prefs = text ? JSON.parse(text) : {}; } catch { return false; }
+  if (!prefs || typeof prefs !== "object" || Array.isArray(prefs)) return false;
+  if (prefs.browser?.custom_chrome_frame === false) return true;
+  prefs.browser = { ...(prefs.browser && typeof prefs.browser === "object" ? prefs.browser : {}), custom_chrome_frame: false };
+  const out = JSON.stringify(prefs);
+  if (!writeInRuntimeFolder(file, out)) fs.writeFileSync(file, out);
+  return true;
+}
 
 export const workspaceProfileDir = (root, workspaceId) => path.join(root, workspaceId || "default");
 export const chatProfileDir = (root, chatId) => path.join(root, CHAT_PREFIX + chatId);

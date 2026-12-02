@@ -52,6 +52,9 @@ test("(1b) in the container the own profile's browser runs headful on a display 
     assert.equal(own.browser.launchOptions.headless, false);
     assert.deepEqual(own.browser.contextOptions, { viewport: null }, "the page follows the window");
     assert.ok(own.browser.launchOptions.args.includes("--force-device-scale-factor=1.5"));
+    assert.ok(own.browser.launchOptions.args.includes("--test-type"), "no warning bar about --no-sandbox in the shown window");
+    const prefs = JSON.parse(fs.readFileSync(path.join(dir, "Default", "Preferences"), "utf8"));
+    assert.equal(prefs.browser.custom_chrome_frame, false, "no window buttons in the shown window: the system title bar");
     const user = playwrightMcpEntry("npx", { userDataDir: path.join(tmp, "profile", "chat-e"), cdpEndpoint: "http://127.0.0.1:9" });
     assert.equal(user.command, "npx", "the user's browser has its display already");
   } finally {
