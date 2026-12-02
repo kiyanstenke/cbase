@@ -27,6 +27,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A browser nobody is looking at stays open instead of closing after 15 minutes, so its pages keep their scroll position, forms
   and script state. After 5 minutes unwatched its pages are asked to release memory (caches, garbage); only the cap on chat
   browsers per server still closes the one unwatched longest.
+- A preview link now makes the whole application reachable, not only the port it points to. Every other port of the same
+  instance answers under the link as `/__cbase_port/<port>/…`, and addresses like `http://127.0.0.1:54321` that the page uses in
+  the visitor's browser are rewritten to that path — so a frontend whose login calls a separate auth server (Supabase) works
+  through one link without changing its code or `.env`. Supabase's session cookie is translated between the link's name and the
+  local one, so the app's server code sees the login too.
 
 ### Fixed
 

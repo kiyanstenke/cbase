@@ -13,8 +13,14 @@
 // streamed. NO X-Forwarded-Host/-Proto with the public address: Next.js prefers X-Forwarded-Host over Host and aborts
 // every Server Action if it does not match the (rewritten) Origin — the service should see itself as "local" throughout.
 // For whoever needs it, the public address is in `X-cbase-Public-Host`/`-Proto`.
-// To the visitor: in text bodies and in the headers with addresses every spelling of the service origin (ONLY this port)
-// ⇒ the public one (`rewriter`); `Set-Cookie` loses `Domain=localhost`; if the visitor accepts gzip, text bodies go out
+// The whole application through ONE link: a frontend often calls further local services straight from the browser (a
+// login that posts to its auth server at `http://127.0.0.1:54321`), which on the visitor's machine is nobody. So every OTHER port of
+// the same instance is reachable under the link too, as a path: `https://<link>/__cbase_port/<port>/…` goes to
+// `http://<instance>:<port>/…` (`routeOf`). A page served under such a path asks for its own root-relative files (`/assets/x.js`)
+// without the prefix — those follow the Referer to the same port. Any port: the link exposes the instance as a whole.
+// To the visitor: in text bodies and in the headers with addresses every spelling of a local origin `localhost:<port>` ⇒ the
+// public one — the link's own port to the bare public origin, every other port to its `/__cbase_port/<port>` path
+// (`rewriter`); a root-relative `Location` of a response from another port keeps its prefix; `Set-Cookie` loses `Domain=localhost`; if the visitor accepts gzip, text bodies go out
 // gzip-compressed (the Free plan has 1 GB a month), with a flush per chunk (every text response can be a stream — chat,
 // NDJSON, Suspense HTML). NEVER compressed: an event stream (text/event-stream) and every response with
 // `Cache-Control: no-transform` — with gzip the last event of a stream went missing between ngrok edge and browser, and
@@ -49,12 +55,14 @@
 // close it along).
 //
 // startRewriteProxy({ target, log, stoppedText, quietServiceMs })  → { url, port, target, close() } — `target` =
-//     `http://<host>:<port>` of the service; `quietServiceMs` only for the test (default `QUIET_SERVICE_MS`);
+//     `http://<host>:<port>` of the service (the link's own port; the other ports of `<host>` go through PORT_PREFIX); `quietServiceMs` only for the test (default `QUIET_SERVICE_MS`);
 //     `stoppedText()` asks BEFORE every request and every upgrade whether the instance is stopped: a text means yes — 502
 //     with exactly that text, nothing goes to the service; null/empty means continue as usual. Without the question a
 //     stopped service would only answer "not responding — is it running?", and the visitor would read an error where a
 //     user stopped on purpose. If it throws, "running" applies (the service then answers itself as it can).
 // rewriter(port, pub)                 → { replace(text), Stream() } — the replacement, also for the test
+// routeOf(url, referer, port, pub)     → { port, path } | null — which port a request goes to (null: an impossible port)
+// cookiesToService / cookieToVisitor   the Supabase cookie names between public and local label (see LOCAL_LABELS)
 // proxyTarget(url)                    the target of the open proxy under `url`, else null (test, diagnosis)
 // openProxies()                       how many are listening right now (the test holds them against the open listeners)
 import http from "node:http";
@@ -72,6 +80,54 @@ const QUIET_VISITOR_MS = 10 * 60 * 1000;
 const QUIET_SERVICE_MS = 2000;
 
 export const proxyTarget = (url) => open.get(url) ?? null;
+/** The path under which the link reaches another port of the same instance. */
+export const PORT_PREFIX = "/__cbase_port/";
+const validPort = (n) => Number.isInteger(n) && n >= 1 && n <= 65535;
+
+// Supabase's session cookie (`@supabase/ssr`, supabase-js) is named after the FIRST LABEL of the auth server's host name:
+// `sb-<label>-auth-token`, chunked as `.0`, `.1`, …. Through the link the browser's client knows the server as the public host
+// (`sb-abc-auth-token` for `abc.ngrok.app`), the app's server code as the local one (`sb-127-auth-token`) — the login succeeded and the
+// server saw no session. So the proxy translates these names: to the service a `sb-<public label>-…` cookie also goes as
+// `sb-<local label>-…` (for every local spelling the rewriter has met in this link's bodies; none yet ⇒ 127 and localhost),
+// to the visitor a `Set-Cookie: sb-<local label>-…` comes back as `sb-<public label>-…`.
+const LOCAL_LABELS = ["127", "localhost", "0", "[::1]"];
+// How much of the text already sent the lookbehinds need: one character before a scheme, or a scheme character and ":" before "//".
+const BEFORE_CONTEXT = 2;
+/** The first label of the local host a matched address names ("127.0.0.1" ⇒ "127"). */
+function localLabel(address) {
+  const a = address.toLowerCase();
+  if (a.includes("localhost")) return "localhost";
+  if (a.includes("127.0.0.1")) return "127";
+  if (a.includes("0.0.0.0")) return "0";
+  return "[::1]";
+}
+const publicLabel = (pub) => pub.host.replace(/:[0-9]+$/, "").split(".")[0].toLowerCase();
+const escLabel = (l) => l.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+/** The Cookie header to the service: each `sb-<public label>-…` also under the local labels (an existing one is not doubled). */
+export function cookiesToService(value, pub, labels) {
+  const pl = publicLabel(pub);
+  const own = new RegExp(`^sb-${escLabel(pl)}-(.+)$`);
+  const parts = String(value).split(/;\s*/).filter(Boolean);
+  const names = new Set(parts.map((c) => c.split("=")[0]));
+  const extra = [];
+  for (const c of parts) {
+    const i = c.indexOf("=");
+    const m = own.exec(i < 0 ? c : c.slice(0, i));
+    if (!m) continue;
+    for (const l of labels.size ? labels : ["127", "localhost"]) {
+      if (l === pl) continue;
+      const name = `sb-${l}-${m[1]}`;
+      if (!names.has(name)) { names.add(name); extra.push(`${name}${i < 0 ? "" : c.slice(i)}`); }
+    }
+  }
+  return extra.length ? [...parts, ...extra].join("; ") : value;
+}
+/** A Set-Cookie line to the visitor: `sb-<local label>-…` ⇒ `sb-<public label>-…`. */
+export function cookieToVisitor(line, pub) {
+  const m = /^(\s*)sb-([^-=;\s]+)-/.exec(line);
+  if (!m || !LOCAL_LABELS.includes(m[2].toLowerCase())) return line;
+  return `${m[1]}sb-${publicLabel(pub)}-${line.slice(m[0].length)}`;
+}
 export const openProxies = () => open.size;
 
 // The spellings of the service origin. Case-insensitive (host names and hex digits of the URL encoding).
@@ -82,58 +138,73 @@ const ENCODED_HOST = (h) => h.replace(/\[/g, "%5b").replace(/\]/g, "%5d").replac
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 /**
- * The replacement for the port `port` and the public address `{ host, schema }` (`schema` "https" or "http").
- * `replace(text)` replaces everything in a finished text (headers). `Stream()` is a transform for bodies: at the end of
- * every chunk it holds back only what COULD be the start of a pattern (the carry, at most the longest pattern — the port
- * boundary "no digit after it" needs one character of lookahead) — a pattern split over two chunks is hit, and an event
- * stream whose chunk does not end in the middle of a pattern passes on at once. Read as latin1: every byte is a
- * character, bytes outside the patterns go out unchanged, whatever the ASCII-compatible encoding.
+ * The replacement for the public address `{ host, schema }` (`schema` "https" or "http"): `http://localhost:<port>` (the link's
+ * own port) ⇒ the public origin, `http://localhost:<other>` ⇒ the public origin plus `/__cbase_port/<other>`, a number that is
+ * no port stays as it is. A protocol-relative `//localhost:…` only where no other scheme stands before it
+ * (`postgres://localhost:5432` stays). `replace(text)` replaces everything in a finished text (headers). `Stream()` is a
+ * transform for bodies: at the end of every chunk it holds back only what COULD be the start of a pattern (the carry: a prefix
+ * of a pattern up to its colon; a whole match at the end waits in `parts`, its port may still grow by a digit) — a pattern
+ * split over two chunks is hit, and an event stream whose chunk does not end in the middle of a pattern passes on at once.
+ * Read as latin1: every byte is a character, bytes outside the patterns go out unchanged, whatever the ASCII-compatible
+ * encoding.
  */
-export function rewriter(port, { host, schema = "https" }) {
-  const p = String(port);
+export function rewriter(port, { host, schema = "https", seenHosts = null }) {
+  const own = Number(port);
   const safe = schema === "http" ? "http" : "https";
   const wsSafe = safe === "https" ? "wss" : "ws";
-  // Literals (lower case) for the carry.
+  // Literals up to the colon before the port (lower case) for the carry.
   const literals = [];
   for (const h of HOSTS) {
-    for (const s of SCHEMATA) for (const t of SEPARATOR) literals.push(`${s}${t}${h}:${p}`);
-    for (const s of ["http", "https", "ws", "wss"]) literals.push(`${s}%3a%2f%2f${ENCODED_HOST(h)}%3a${p}`);
+    for (const s of SCHEMATA) for (const t of SEPARATOR) literals.push(`${s}${t}${h}:`);
+    for (const s of ["http", "https", "ws", "wss"]) literals.push(`${s}%3a%2f%2f${ENCODED_HOST(h)}%3a`);
   }
   const longest = Math.max(...literals.map((l) => l.length));
   const hostAlternation = HOSTS.map(esc).join("|");
   const hostEncodedAlternation = HOSTS.map((h) => esc(ENCODED_HOST(h))).join("|");
   const pattern = new RegExp(
-    `(?:(https?:|wss?:)?(\\/\\/|\\\\\\/\\\\\\/)(?:${hostAlternation}):${p}|(https?|wss?)(%3a%2f%2f)(?:${hostEncodedAlternation})%3a${p})(?![0-9])`,
+    `(?:(?:(?<![a-z0-9+.\\-])(https?:|wss?:)|(?<![a-z0-9+.\\-]:))(\\/\\/|\\\\\\/\\\\\\/)(?:${hostAlternation}):([0-9]{1,5})`
+    + `|(?<![a-z0-9+.\\-])(https?|wss?)(%3a%2f%2f)(?:${hostEncodedAlternation})%3a([0-9]{1,5}))(?![0-9])`,
     "gi",
   );
   const fallback = (m) => {
-    if (m[3] !== undefined) {
-      const s = m[3].toLowerCase().startsWith("ws") ? wsSafe : safe;
-      return `${s}${m[4]}${host}`;
+    const encoded = m[4] !== undefined;
+    const n = Number(encoded ? m[6] : m[3]);
+    if (!validPort(n)) return m[0];
+    // Only another port's address says how the app names that server (the Supabase cookie, see LOCAL_LABELS).
+    if (n !== own) seenHosts?.add(localLabel(m[0]));
+    if (encoded) {
+      const s = m[4].toLowerCase().startsWith("ws") ? wsSafe : safe;
+      const slash = m[5].slice(3, 6); // "%2f" or "%2F", as the text writes it
+      return `${s}${m[5]}${host}${n === own ? "" : `${slash}__cbase_port${slash}${n}`}`;
     }
     const s = m[1] === undefined ? "" : `${m[1].toLowerCase().startsWith("ws") ? wsSafe : safe}:`;
-    return `${s}${m[2]}${host}`;
+    const slash = m[2].length === 2 ? "/" : "\\/"; // raw or JSON/JS-escaped, as the text writes it
+    return `${s}${m[2]}${host}${n === own ? "" : `${slash}__cbase_port${slash}${n}`}`;
   };
+  const mayStart = (rest) => literals.some((l) => l.startsWith(rest));
   // Replaces in `text` up to the cut — matches are searched on the WHOLE text (the lookahead "no digit" sees the
   // character after it). `finished`: nothing more is coming (otherwise a match right at the end stays in the carry — the
-  // digit may still come).
-  function parts(text, finished) {
+  // digit may still come). `before`: the last characters already sent — the lookbehinds ("no other scheme before it")
+  // must see across the chunk boundary (`postgres:` in one chunk, `//localhost:5432` in the next).
+  function parts(text, finished, before = "") {
     let cut = text.length;
     if (!finished) {
       const small = text.slice(-longest).toLowerCase();
       for (let k = Math.min(longest, small.length); k > 0; k -= 1) {
-        const rest = small.slice(small.length - k);
-        if (literals.some((l) => l.startsWith(rest))) { cut = text.length - k; break; }
+        if (mayStart(small.slice(small.length - k))) { cut = text.length - k; break; }
       }
     }
     let out = "";
     let pos = 0;
-    for (const m of text.matchAll(pattern)) {
-      const end = m.index + m[0].length;
-      if (!finished && end === text.length) { cut = Math.min(cut, m.index); break; }
-      if (m.index >= cut) break;
+    const b = before.length;
+    for (const m of (before + text).matchAll(pattern)) {
+      if (m.index < b) continue; // starts in what is already out (cannot: a match begins with a scheme or "/")
+      const at = m.index - b;
+      const end = at + m[0].length;
+      if (!finished && end === text.length) { cut = Math.min(cut, at); break; }
+      if (at >= cut) break;
       if (end > cut) cut = end;
-      out += text.slice(pos, m.index) + fallback(m);
+      out += text.slice(pos, at) + fallback(m);
       pos = end;
     }
     return { output: out + text.slice(pos, cut), rest: text.slice(cut) };
@@ -142,20 +213,52 @@ export function rewriter(port, { host, schema = "https" }) {
     replace: (text) => parts(String(text), true).output,
     Stream: () => {
       let rest = "";
+      let before = ""; // the tail of what went out (for the lookbehinds)
       return new Transform({
         transform(chunk, _enc, cb) {
-          const t = parts(rest + chunk.toString("latin1"), false);
+          const t = parts(rest + chunk.toString("latin1"), false, before);
           rest = t.rest;
+          before = (before + t.output).slice(-BEFORE_CONTEXT);
           cb(null, t.output ? Buffer.from(t.output, "latin1") : undefined);
         },
         flush(cb) {
-          const t = parts(rest, true);
+          const t = parts(rest, true, before);
           rest = "";
           cb(null, t.output ? Buffer.from(t.output, "latin1") : undefined);
         },
       });
     },
   };
+}
+
+/**
+ * Which port a request of the visitor goes to, and with which path. `/__cbase_port/<n>/rest` ⇒ port n, path `/rest`; a
+ * request without the prefix whose Referer is a page under `/__cbase_port/<n>/` (on the public origin) ⇒ port n, path as it
+ * is (a page of another port asking for `/assets/x.js`); everything else ⇒ the link's own port. NOT for a navigation
+ * (`Sec-Fetch-Mode: navigate`): a link on such a page to `https://<link>/home` is the frontend's — its address was the own
+ * port's, rewritten to the bare origin. null: the prefix names no port.
+ */
+export function routeOf(url, referer, port, pub, { mode = "" } = {}) {
+  const own = Number(port);
+  const m = /^\/__cbase_port\/([0-9]{1,5})(?=[/?#]|$)(.*)$/i.exec(String(url || ""));
+  if (m) {
+    const n = Number(m[1]);
+    if (!validPort(n)) return null;
+    const rest = m[2] || "/";
+    return { port: n, path: rest.startsWith("/") ? rest : `/${rest}`, prefixed: true };
+  }
+  const r = String(mode).toLowerCase() === "navigate" ? null : refererPort(referer, pub);
+  return { port: r && r !== own ? r : own, path: String(url || "/"), prefixed: false };
+}
+/** The port of a Referer under `/__cbase_port/<n>/` on the public origin, else null. */
+function refererPort(referer, pub) {
+  if (!referer || !pub) return null;
+  let u;
+  try { u = new URL(String(referer)); } catch { return null; }
+  if (u.host.toLowerCase() !== pub.host.toLowerCase()) return null;
+  const m = /^\/__cbase_port\/([0-9]{1,5})(?=[/?#]|$)/i.exec(u.pathname);
+  const n = m ? Number(m[1]) : null;
+  return validPort(n) ? n : null;
 }
 
 const TEXT_TYPE = /^(text\/|application\/(javascript|ecmascript|json|xml|x-www-form-urlencoded|x-javascript|manifest\+json)|[^;]*\+(json|xml)|image\/svg\+xml)/i;
@@ -189,9 +292,12 @@ function publicOf(req) {
 }
 
 /** The headers to the service — from the RAW ones (order and repetitions stay), rewritten. */
-function headersToService(req, port, pub, { upgrade = false } = {}) {
-  const service = `http://localhost:${port}`;
+// `port` the port the request goes to (its Host), `own` the link's own port: an Origin carries no path, so it is the page of
+// the link's own port (the frontend that calls the other services); a Referer under `/__cbase_port/<n>/` becomes that port's page.
+function headersToService(req, port, pub, { upgrade = false, own = port, labels = new Set() } = {}) {
+  const service = `http://localhost:${own}`;
   const pubOrigin = new RegExp(`^(?:https?|wss?)://${esc(pub.host)}(?=/|$)`, "i");
+  const pubPrefixed = new RegExp(`^(?:https?|wss?)://${esc(pub.host)}/__cbase_port/([0-9]{1,5})(?=[/?#]|$)`, "i");
   const raw = req.rawHeaders;
   const out = [];
   let xff = "";
@@ -203,7 +309,9 @@ function headersToService(req, port, pub, { upgrade = false } = {}) {
       || k === "x-cbase-public-host" || k === "x-cbase-public-proto" || k === "accept-encoding") continue;
     if (k === "x-forwarded-for") { xff = xff ? `${xff}, ${value}` : value; continue; }
     if (HOP.has(k) && !(upgrade && (k === "connection" || k === "upgrade"))) continue;
-    if (k === "origin" || k === "referer") value = value.replace(pubOrigin, service);
+    if (k === "cookie") value = cookiesToService(value, pub, labels);
+    else if (k === "referer" && pubPrefixed.test(value)) value = value.replace(pubPrefixed, (_m, n) => `http://localhost:${Number(n)}`);
+    else if (k === "origin" || k === "referer") value = value.replace(pubOrigin, service);
     out.push([name, value]);
   }
   const from = req.socket.remoteAddress || "";
@@ -214,14 +322,16 @@ function headersToService(req, port, pub, { upgrade = false } = {}) {
 }
 
 /** The headers of the response, rewritten (addresses, Set-Cookie). `text`: the body is rewritten. */
-function headersToVisitor(upRes, u, { text, gzip }) {
+function headersToVisitor(upRes, u, { text, gzip, prefix = "", pub = null }) {
   const out = {};
   for (const [k, w] of Object.entries(upRes.headers)) {
     if (HOP.has(k)) continue;
     if (text && (k === "content-length" || k === "content-encoding" || k === "accept-ranges")) continue;
-    if (k === "set-cookie") out[k] = [].concat(w).map((c) => c.replace(COOKIE_DOMAIN, ""));
+    if (k === "set-cookie") out[k] = [].concat(w).map((c) => { const d = c.replace(COOKIE_DOMAIN, ""); return pub ? cookieToVisitor(d, pub) : d; });
     else if (ADDRESS_HEADERS.has(k)) out[k] = Array.isArray(w) ? w.map(u.replace) : u.replace(w);
     else out[k] = w;
+    // A root-relative address of another port's response stays under its prefix.
+    if (prefix && (k === "location" || k === "content-location") && typeof out[k] === "string" && /^\/(?!\/)/.test(out[k])) out[k] = prefix + out[k];
   }
   if (gzip) {
     out["content-encoding"] = "gzip";
@@ -243,7 +353,10 @@ export async function startRewriteProxy({ target, log = () => {}, stoppedText = 
   // `close()` is running: whatever aborts now was aborted by the proxy itself — not an error of the service.
   let closing = false;
   const rawSocket = new Set();
-  const notReachable = `The service on port ${port} is not responding — is it running?`;
+  // The local host spellings the rewriter met in this link's bodies (for the Supabase cookie names, see LOCAL_LABELS).
+  const seenHosts = new Set();
+  const notReachable = (n) => `The service on port ${n} is not responding — is it running?`;
+  const noPort = "The path names no port (/__cbase_port/<1-65535>/…).";
   // A dead service is logged ONCE until it answers again (otherwise one line per visitor request).
   let reported = false;
   const reportTot = (what, e) => { if (!reported) { reported = true; log(what, e?.code || e?.message || e); } };
@@ -268,9 +381,18 @@ export async function startRewriteProxy({ target, log = () => {}, stoppedText = 
       req.resume();
       return;
     }
-    const u = rewriter(port, pub);
-    const headers = headersToService(req, port, pub);
-    const upReq = http.request({ host: targetHost, port, method: req.method, path: req.url, headers: arrayToHeaders(headers), agent, setHost: false });
+    const route = routeOf(req.url, req.headers.referer, port, pub, { mode: req.headers["sec-fetch-mode"] });
+    if (!route) {
+      res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+      res.end(noPort);
+      req.resume();
+      return;
+    }
+    const to = route.port;
+    const target2 = `http://${z.host.replace(/:[0-9]+$/, "")}:${to}`;
+    const u = rewriter(port, { ...pub, seenHosts });
+    const headers = headersToService(req, to, pub, { own: port, labels: seenHosts });
+    const upReq = http.request({ host: targetHost, port: to, method: req.method, path: route.path, headers: arrayToHeaders(headers), agent, setHost: false });
     let answered = false;
     // Who aborted a started response first: "visitor" (they left — no error) or "service" (crash, restart — one log
     // line; the visitor sees an abort, via ngrok ERR_NGROK_3004). Not readable from the `pipeline` callback: on an error
@@ -279,7 +401,7 @@ export async function startRewriteProxy({ target, log = () => {}, stoppedText = 
     const serviceBrach = (e) => {
       if (abort || closing) return;
       abort = "service";
-      log(`service ${target}: response aborted midway (${req.method} ${req.url.split("?")[0]})`, e?.code || e?.message || e || "aborted");
+      log(`service ${target2}: response aborted midway (${req.method} ${route.path.split("?")[0]})`, e?.code || e?.message || e || "aborted");
     };
     upReq.on("response", (upRes) => {
       answered = true;
@@ -300,15 +422,15 @@ export async function startRewriteProxy({ target, log = () => {}, stoppedText = 
       // A service with a broken status line (control characters in the reason, invalid code) would make writeHead THROW —
       // uncaught, and the visitor would wait until ngrok's timeout. Instead 502.
       try {
-        res.writeHead(upRes.statusCode, upRes.statusMessage, headersToVisitor(upRes, u, { text, gzip }));
+        res.writeHead(upRes.statusCode, upRes.statusMessage, headersToVisitor(upRes, u, { text, gzip, prefix: route.prefixed ? `${PORT_PREFIX}${to}` : "", pub }));
       } catch (e) {
         abort = "unusable"; // the destroy below is not an abort by the service — the line here says what happened
         upRes.destroy();
-        log(`service ${target}: unusable response`, e?.code || e?.message || e);
+        log(`service ${target2}: unusable response`, e?.code || e?.message || e);
         if (!res.headersSent) {
           // The reason explicitly: the failed call has already stored the broken one in `res.statusMessage`.
           res.writeHead(502, "Bad Gateway", { "content-type": "text/plain; charset=utf-8" });
-          res.end(`The service on port ${port} sent an unusable response.`);
+          res.end(`The service on port ${to} sent an unusable response.`);
         } else res.destroy();
         return;
       }
@@ -330,9 +452,9 @@ export async function startRewriteProxy({ target, log = () => {}, stoppedText = 
       // reports it. Just stop passing on the body (`finish` takes over the reading off).
       if (answered) { req.unpipe(upReq); return; }
       if (res.destroyed) return;
-      reportTot(`service ${target} not reachable`, e);
+      reportTot(`service ${target2} not reachable`, e);
       res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
-      res.end(notReachable);
+      res.end(notReachable(to));
     });
     // The response is fully out but the visitor's body has not fully arrived yet (see header): read off and discard, end
     // the request to the service — otherwise the next request on this connection would hang.
@@ -364,21 +486,25 @@ export async function startRewriteProxy({ target, log = () => {}, stoppedText = 
       plinth.end(`HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${stopped}`);
       return;
     }
-    const headers = headersToService(req, port, pub, { upgrade: true });
-    const service = net.connect({ host: targetHost, port });
+    const route = routeOf(req.url, req.headers.referer, port, pub, { mode: req.headers["sec-fetch-mode"] });
+    if (!route) { plinth.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return; }
+    const to = route.port;
+    const headers = headersToService(req, to, pub, { upgrade: true, own: port, labels: seenHosts });
+    const service = net.connect({ host: targetHost, port: to });
     rawSocket.add(service);
     service.on("close", () => { rawSocket.delete(service); plinth.destroy(); });
     plinth.on("close", () => service.destroy());
     let connected = false;
     service.on("error", (e) => {
       if (connected) return;
-      reportTot(`service ${target} not reachable (WebSocket)`, e);
-      const body = Buffer.from(notReachable, "utf8");
-      plinth.end(`HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${notReachable}`);
+      reportTot(`service ${target} not reachable (WebSocket, port ${to})`, e);
+      const text = notReachable(to);
+      const body = Buffer.from(text, "utf8");
+      plinth.end(`HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${text}`);
     });
     service.on("connect", () => {
       connected = true;
-      service.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers.map(([k, w]) => `${k}: ${w}`).join("\r\n")}\r\n\r\n`);
+      service.write(`${req.method} ${route.path} HTTP/1.1\r\n${headers.map(([k, w]) => `${k}: ${w}`).join("\r\n")}\r\n\r\n`);
       if (header?.length) service.write(header);
       plinth.pipe(service);
       service.pipe(plinth);

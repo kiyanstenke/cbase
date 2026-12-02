@@ -5,7 +5,8 @@
 //
 // The promises:
 //   (1) `rewriter.replace`: every spelling of the service origin (http/ws, four hosts, log-relative, JSON-escaped, URL-encoded in
-//       both cases) is replaced - foreign ports and a port with one more digit are NOT.
+//       both cases) is replaced; another port goes to `/__cbase_port/<port>` in the same notation; a number that is no port, a
+//       port with one more digit and `//` behind another scheme (`postgres://`) are NOT.
 //   (2) Request to the service: `Host: localhost:<port>`, Origin/Referer of the public origin rewritten (the path stays),
 //       X-Forwarded-For, `Accept-Encoding: identity`; method, path and body unchanged. NO X-Forwarded-Host/-Proto (Next.js prefers
 //       X-Forwarded-Host over Host and rejects Server Actions if it does not match the Origin) - the public address is in
@@ -31,6 +32,15 @@
 //   (13) A large upload the service answers early (413 without reading the body): the response arrives completely (gzip), nothing
 //       in the log, and the next request on the SAME visitor connection is answered.
 //   (14) A large upload to a dead service: 502, and the next request on the same visitor connection is answered.
+//   (15) The whole application through one link: `/__cbase_port/<n>/…` reaches the instance's port n (Host localhost:<n>, the
+//       prefix gone from the path, Origin = the link's own service, a Referer under the prefix = that port's page); a
+//       root-relative file of a page under the prefix follows its Referer to the same port; a root-relative Location of that
+//       port keeps the prefix; the link's own port in a body of the other port is the bare public origin; a WebSocket goes
+//       through the prefix too; an impossible port is 400, a dead one 502 with ITS number. The motivating case: a login page's
+//       `http://127.0.0.1:<auth>` in the bundle becomes a path of the link, and the POST to it arrives.
+//   (16) Supabase's session cookie is named after the auth server's host: the browser's `sb-<public label>-auth-token(.n)`
+//       reaches the service also as `sb-127-…` once the rewriter met `127.0.0.1` in a body (before that as 127 and localhost);
+//       a `Set-Cookie: sb-127-…` reaches the visitor as `sb-<public label>-…`; other cookies stay as they are.
 //
 // COUNTER-TESTS (each sabotage in preview/rewrite-proxy.js shown red, then restored; "hangs" = the file runs into the deadline,
 // `# cancelled 1`, red):
@@ -52,6 +62,13 @@
 //   - `Connection: close` to the service again (`keepAlive: false`) => (11) and (13) red.
 //   - agent without `timeout` => (11) hangs (the idle socket to the service never closes - the fake service never closes in (11)).
 //   - without reading off at `finish` => (13) and (14) hang (the second request stays behind the unread body).
+//   - `routeOf` always the own port => (15) red (the auth POST lands at the frontend); without the Referer fallback => (15) red
+//     ("/asset.js" of the auth page); without the Location prefix => (15) red; upgrade without `routeOf` => (15) red; the
+//     rewriter with only the own port again => (1), (3), (15), (15b) red; without the lookbehind for another scheme => (1) red
+//     (`postgres://localhost:5432` rewritten); a match at the end of a chunk not held back => (15b) red; the Cookie header
+//     passed through untranslated => (16) red ("the server sees the session"); Set-Cookie untranslated => (16) red; labels of
+//     the own port recorded too => (16) red (localhost besides 127); the Referer followed on a navigation => (15) red ("/home");
+//     without the sent context (`before`) => (15b) red; without the left boundary of the scheme => (1) red ("news://").
 //   - without the `unusable` marker => (9) red (two log lines);   without `closing` => (12) red.
 //   NOT red (measured): the upload's write error as an abort again (`serviceBroke(e); res.destroy()`) - with keep-alive the service
 //   reads off the rest, no write error arises on this path any more. The branch is a precaution for a service that closes itself
@@ -62,7 +79,7 @@ import net from "node:net";
 import test from "node:test";
 import zlib from "node:zlib";
 
-import { openProxies, startRewriteProxy, rewriter } from "../electron/server/preview/rewrite-proxy.js";
+import { cookieToVisitor, cookiesToService, openProxies, startRewriteProxy, rewriter } from "../electron/server/preview/rewrite-proxy.js";
 
 const PUB = "abc.ngrok-free.dev";
 
@@ -238,12 +255,26 @@ test("(1) rewriter: every notation of the service origin, only the current port,
     [`cb=http%3A%2F%2Flocalhost%3A${P}%2Fdash`, `cb=https%3A%2F%2F${PUB}%2Fdash`],
     [`cb=http%3a%2f%2flocalhost%3a${P}%2fdash`, `cb=https%3a%2f%2f${PUB}%2fdash`],
     [`ws%3A%2F%2F127.0.0.1%3A${P}`, `wss%3A%2F%2F${PUB}`],
-    // Unchanged: foreign port, one digit more, without "//" before it.
-    [`http://localhost:4201/api`, `http://localhost:4201/api`],
-    [`http://localhost:${P}0/`, `http://localhost:${P}0/`],
+    // Another port of the instance: under the link as /__cbase_port/<port>, in every notation.
+    [`http://localhost:4201/api`, `https://${PUB}/__cbase_port/4201/api`],
+    [`http://localhost:${P}0/`, `https://${PUB}/__cbase_port/${P}0/`, "a five-digit neighbour of the own port is another port"],
+    [`http://127.0.0.1:54321`, `https://${PUB}/__cbase_port/54321`],
+    [`ws://localhost:54321/realtime`, `wss://${PUB}/__cbase_port/54321/realtime`],
+    [`http:\\/\\/127.0.0.1:54321\\/auth`, `https:\\/\\/${PUB}\\/__cbase_port\\/54321\\/auth`],
+    [`cb=http%3A%2F%2Flocalhost%3A54321%2Fx`, `cb=https%3A%2F%2F${PUB}%2F__cbase_port%2F54321%2Fx`],
+    [`cb=http%3a%2f%2flocalhost%3a54321`, `cb=https%3a%2f%2f${PUB}%2f__cbase_port%2f54321`],
+    // Unchanged: a number that is no port, six digits, without "//" before it, another scheme before "//".
+    [`http://localhost:70000/`, `http://localhost:70000/`],
+    [`http://localhost:0/`, `http://localhost:0/`],
+    [`http://localhost:${P}00/`, `http://localhost:${P}00/`],
     [`host: localhost:${P}`, `host: localhost:${P}`],
+    [`postgres://localhost:5432/db`, `postgres://localhost:5432/db`],
+    [`redis://127.0.0.1:${P}`, `redis://127.0.0.1:${P}`],
+    [`news://localhost:119`, `news://localhost:119`, "a scheme ending in ws is no ws:"],
+    [`xhttps://localhost:${P}`, `xhttps://localhost:${P}`],
+    [`xhttp%3A%2F%2Flocalhost%3A${P}`, `xhttp%3A%2F%2Flocalhost%3A${P}`],
   ];
-  for (const [one, out] of cases) assert.equal(u.replace(one), out, one);
+  for (const [one, out, why] of cases) assert.equal(u.replace(one), out, why || one);
   assert.equal(rewriter(P, { host: PUB, schema: "http" }).replace(`ws://localhost:${P}`), `ws://${PUB}`, "schema from X-Forwarded-Proto");
 });
 
@@ -278,7 +309,7 @@ test("(3) response: text rewritten without Content-Length, Location and Set-Cook
   await withProxy(async ({ proxy, P }) => {
     let r = await calls(proxy.port, "/html");
     assert.equal(r.headers["content-length"], undefined, "rewritten body: no Content-Length");
-    assert.equal(r.text, `<a href="https://${PUB}/x">a</a> <script src="//${PUB}/app.js"></script> foreign http://localhost:4201/api long http://localhost:${P}0/ Ä`);
+    assert.equal(r.text, `<a href="https://${PUB}/x">a</a> <script src="//${PUB}/app.js"></script> foreign https://${PUB}/__cbase_port/4201/api long http://localhost:${P}0/ Ä`);
     r = await calls(proxy.port, "/json");
     assert.deepEqual(JSON.parse(r.text), { a: `https://${PUB}/a`, b: `https://${PUB}/api`, c: `wss://${PUB}/hmr` });
     r = await calls(proxy.port, "/further");
@@ -634,4 +665,165 @@ test("(14) a large upload to a dead service: 502, the connection stays usable", 
   } finally {
     await tot.close();
   }
+});
+
+test("(15) the whole application through one link: other ports under /__cbase_port/<n>, Referer fallback, Location, WebSocket", async () => {
+  // The second service of the same instance: an auth server (Supabase-like). It echoes what it saw and serves a page with root-relative files.
+  const authSeen = [];
+  const auth = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const c of req) body += c;
+    authSeen.push({ method: req.method, url: req.url, headers: req.headers, body });
+    const A = auth.address().port;
+    if (req.url.startsWith("/auth/v1/token")) {
+      res.writeHead(200, { "content-type": "application/json", "access-control-allow-origin": "*" });
+      return res.end(JSON.stringify({ access_token: "t", user_url: `http://127.0.0.1:${A}/auth/v1/user` }));
+    }
+    if (req.url === "/studio") {
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end(`<script src="/asset.js"></script> back to http://localhost:${frontPort}/home`);
+    }
+    if (req.url === "/asset.js") { res.writeHead(200, { "content-type": "text/javascript" }); return res.end("asset"); }
+    if (req.url === "/go") { res.writeHead(302, { location: "/studio" }); return res.end(); }
+    res.writeHead(404); res.end();
+  });
+  const raw = new Set();
+  auth.on("upgrade", (req, plinth) => {
+    raw.add(plinth);
+    authSeen.push({ method: req.method, url: req.url, headers: req.headers, upgrade: true });
+    plinth.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+    plinth.on("data", (d) => plinth.write(`auth:${d}`));
+  });
+  await new Promise((r) => auth.listen(0, "127.0.0.1", r));
+  const A = auth.address().port;
+  let frontPort = 0;
+  try {
+    await withProxy(async ({ service, proxy, P }) => {
+      frontPort = P;
+      // The frontend's bundle names the auth server — rewritten to a path of the link.
+      const u = rewriter(P, { host: PUB, schema: "https" });
+      const authUrl = u.replace(`const SUPABASE_URL = "http://127.0.0.1:${A}";`);
+      assert.equal(authUrl, `const SUPABASE_URL = "https://${PUB}/__cbase_port/${A}";`);
+
+      // The login POST to that path reaches the auth server.
+      const r = await calls(proxy.port, `/__cbase_port/${A}/auth/v1/token?grant_type=password`, {
+        method: "POST", body: '{"email":"a@b.c","password":"x"}',
+        headers: { Origin: `https://${PUB}`, Referer: `https://${PUB}/login`, "Content-Type": "application/json" },
+      });
+      assert.equal(r.status, 200, r.text);
+      const g = authSeen.at(-1);
+      assert.deepEqual([g.method, g.url, g.body], ["POST", "/auth/v1/token?grant_type=password", '{"email":"a@b.c","password":"x"}']);
+      assert.equal(g.headers.host, `localhost:${A}`);
+      assert.equal(g.headers.origin, `http://localhost:${P}`, "the Origin is the frontend's page");
+      assert.equal(g.headers.referer, `http://localhost:${P}/login`);
+      assert.deepEqual(JSON.parse(r.text), { access_token: "t", user_url: `https://${PUB}/__cbase_port/${A}/auth/v1/user` });
+      assert.equal(service.seen.some((x) => x.url.includes("auth")), false, "nothing of it reached the frontend");
+
+      // A page of the auth server: its root-relative file follows the Referer; the frontend's address in it is the bare origin.
+      const page = await calls(proxy.port, `/__cbase_port/${A}/studio`);
+      assert.equal(page.text, `<script src="/asset.js"></script> back to https://${PUB}/home`);
+      const asset = await calls(proxy.port, "/asset.js", { headers: { Referer: `https://${PUB}/__cbase_port/${A}/studio` } });
+      assert.equal(asset.text, "asset");
+      assert.equal(authSeen.at(-1).url, "/asset.js");
+      assert.equal(authSeen.at(-1).headers.referer, `http://localhost:${A}/studio`, "a Referer under the prefix is that port's page");
+      // Without such a Referer the same path is the frontend's.
+      await calls(proxy.port, "/asset.js", { headers: { Referer: `https://${PUB}/login` } });
+      assert.equal(service.seen.at(-1).url, "/asset.js");
+      // A NAVIGATION from that page (a click on its link back to the frontend) is the frontend's, whatever the Referer.
+      await calls(proxy.port, "/home", { headers: { Referer: `https://${PUB}/__cbase_port/${A}/studio`, "Sec-Fetch-Mode": "navigate" } });
+      assert.equal(service.seen.at(-1).url, "/home");
+      // A foreign host's Referer with the prefix path does not steer.
+      await calls(proxy.port, "/asset.js", { headers: { Referer: `https://elsewhere.example/__cbase_port/${A}/x` } });
+      assert.equal(service.seen.at(-1).url, "/asset.js");
+
+      // A root-relative redirect of the auth server keeps the prefix.
+      const go = await calls(proxy.port, `/__cbase_port/${A}/go`);
+      assert.equal(go.status, 302);
+      assert.equal(go.headers.location, `/__cbase_port/${A}/studio`);
+
+      // The prefix alone and with a query.
+      await calls(proxy.port, `/__cbase_port/${A}`);
+      assert.equal(authSeen.at(-1).url, "/");
+      await calls(proxy.port, `/__cbase_port/${A}?x=1`);
+      assert.equal(authSeen.at(-1).url, "/?x=1");
+      // The own port through the prefix is the frontend.
+      await calls(proxy.port, `/__cbase_port/${P}/echo`);
+      assert.equal(service.seen.at(-1).url, "/echo");
+
+      // An impossible port 400, a dead one 502 with its number.
+      assert.equal((await calls(proxy.port, "/__cbase_port/70000/x")).status, 400);
+      const dead = await new Promise((r) => { const s2 = net.createServer(); s2.listen(0, "127.0.0.1", () => { const n = s2.address().port; s2.close(() => r(n)); }); });
+      const d = await calls(proxy.port, `/__cbase_port/${dead}/x`);
+      assert.deepEqual([d.status, d.text], [502, `The service on port ${dead} is not responding — is it running?`]);
+
+      // WebSocket through the prefix.
+      const ws = await new Promise((ok, no) => {
+        const sock = net.connect(proxy.port, "127.0.0.1", () => {
+          sock.write(`GET /__cbase_port/${A}/realtime/v1 HTTP/1.1\r\nHost: ${PUB}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nOrigin: https://${PUB}\r\n\r\n`);
+        });
+        let got = "";
+        sock.on("data", (c) => {
+          got += c;
+          if (got.includes("\r\n\r\n") && !got.includes(":ping")) sock.write("ping");
+          if (got.includes(":ping")) { sock.destroy(); ok(got); } // the frontend answers "echo:ping" — red below, not a hang
+        });
+        sock.on("error", no);
+      });
+      assert.match(ws, /^HTTP\/1\.1 101/);
+      assert.match(ws, /auth:ping/, "the WebSocket reached the auth server");
+      const up = authSeen.findLast((x) => x.upgrade);
+      assert.deepEqual([up.url, up.headers.host, up.headers.origin], ["/realtime/v1", `localhost:${A}`, `http://localhost:${P}`]);
+    });
+  } finally {
+    for (const s2 of raw) s2.destroy();
+    auth.closeAllConnections();
+    await new Promise((r) => auth.close(() => r()));
+  }
+});
+
+test("(15b) carry: another port's pattern split inside its number is still hit whole; a scheme in the previous chunk still counts", async () => {
+  const u = rewriter(3000, { host: PUB, schema: "https" });
+  const out = [];
+  const st = u.Stream();
+  st.on("data", (c) => out.push(c));
+  const done = new Promise((r) => st.on("end", r));
+  st.write("x = 'http://127.0.0.1:543");
+  st.write("21/auth'; y = 'http://localhost:30");
+  st.write("00/'; db = 'postgres:");
+  st.write("//localhost:5432/db'; q = 'postgres:/");
+  st.end("/localhost:5432/db'");
+  await done;
+  assert.equal(Buffer.concat(out).toString("latin1"),
+    `x = 'https://${PUB}/__cbase_port/54321/auth'; y = 'https://${PUB}/'; db = 'postgres://localhost:5432/db'; q = 'postgres://localhost:5432/db'`,
+    "another scheme before \"//\" is seen across the chunk boundary");
+});
+
+test("(16) Supabase's session cookie: public label to the service as the local one, and back", async () => {
+  const pub = { host: PUB };
+  const label = PUB.split(".")[0];
+  assert.equal(cookiesToService("a=1", pub, new Set()), "a=1");
+  assert.equal(cookiesToService(`sb-${label}-auth-token=v`, pub, new Set()), `sb-${label}-auth-token=v; sb-127-auth-token=v; sb-localhost-auth-token=v`,
+    "nothing met yet: both common spellings");
+  assert.equal(cookiesToService(`sb-${label}-auth-token=v; sb-127-auth-token=old`, pub, new Set(["127"])), `sb-${label}-auth-token=v; sb-127-auth-token=old`,
+    "an existing local cookie is not doubled");
+  assert.equal(cookieToVisitor("sb-127-auth-token.1=x; Path=/; Max-Age=0", pub), `sb-${label}-auth-token.1=x; Path=/; Max-Age=0`);
+  assert.equal(cookieToVisitor("sb-project-auth-token=x", pub), "sb-project-auth-token=x", "a hosted project's label stays");
+  assert.equal(cookieToVisitor("session=1", pub), "session=1");
+
+  await withProxy(async ({ service, proxy, P }) => {
+    // The page names its OWN port as localhost — that says nothing about the auth server; the bundle names it as 127.0.0.1 —
+    // from then on the proxy translates to "127" only.
+    service.server.removeAllListeners("request");
+    service.server.on("request", (req, res) => {
+      service.seen.push({ url: req.url, headers: req.headers });
+      res.writeHead(200, { "content-type": "text/plain", "set-cookie": ["sb-127-auth-token.0=new; Path=/", "plain=1; Path=/"] });
+      res.end(`page http://localhost:${P}/home bundle http://127.0.0.1:54321 for ${P}`);
+    });
+    await calls(proxy.port, "/bundle.js");
+    const r = await calls(proxy.port, "/dash", { headers: { Cookie: `sb-${label}-auth-token.0=tok0; sb-${label}-auth-token.1=tok1; other=2` } });
+    assert.equal(service.seen.at(-1).headers.cookie,
+      `sb-${label}-auth-token.0=tok0; sb-${label}-auth-token.1=tok1; other=2; sb-127-auth-token.0=tok0; sb-127-auth-token.1=tok1`,
+      "the server sees the session");
+    assert.deepEqual(r.headers["set-cookie"], [`sb-${label}-auth-token.0=new; Path=/`, "plain=1; Path=/"]);
+  });
 });
