@@ -21,7 +21,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   straight to that window (Cmd shortcuts become Ctrl, pasting sends your clipboard as text). This replaces the single-image
   stream and the "Stream format" setting; cbase's own tab row and address row over the browser are gone. On iOS a tap clicks,
   one finger scrolls, a long press is a right click and the keyboard button types into the page. The DevTools drawer under the
-  web browser is gone too — Chrome's own DevTools open with F12 inside the window.
+  web browser is gone too — Chrome's own DevTools open with F12 inside the window. The picture carries no mouse pointer of its
+  own (your pointer is the only one, without the lag of the round trip), no window buttons that could close the browser, no
+  warning bar about the sandbox and no "Restore pages?" prompt after a restart.
 - A browser nobody is looking at stays open instead of closing after 15 minutes, so its pages keep their scroll position, forms
   and script state. After 5 minutes unwatched its pages are asked to release memory (caches, garbage); only the cap on chat
   browsers per server still closes the one unwatched longest.

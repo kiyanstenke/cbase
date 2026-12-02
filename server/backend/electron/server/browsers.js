@@ -20,7 +20,7 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
-import { leaveProfileSafely, profileLockAlive, profileLockVerdict, profileLockTarget, profileParts, mirrorLogins, takeOverLogins, useSystemTitleBar } from "./browser-profiles.js";
+import { leaveProfileSafely, profileLockAlive, profileLockVerdict, profileLockTarget, profileParts, mirrorLogins, takeOverLogins, prepareStreamedProfile } from "./browser-profiles.js";
 import { hostPort, instanceIp, urlWithHost } from "./projectbox/address.js";
 import { devtoolsSource, devtoolsSourceEndImmediately, stopDevtoolsSource, revision, revisionsMatch } from "./projectbox/devtools-ui.js";
 import { T } from "./i18n.js";
@@ -806,8 +806,8 @@ async function launchUserBrowser({ scopeKey, profileDir, label, workspaceId, ins
   // carry the script). Without one (a developer's Mac) headless as before, and its viewers get no picture. A project container
   // counts as able exactly when B is (the same base image).
   const runner = displayRunner() && (instance ? DISPLAY_RUN : displayRunner());
-  // After the logins (an initial fill may bring a whole profile): no window buttons in the streamed window (browser-profiles.js).
-  if (runner) useSystemTitleBar(profileDir);
+  // After the logins (an initial fill may bring a whole profile): no window buttons, no "Restore pages?" (browser-profiles.js).
+  if (runner) prepareStreamedProfile(profileDir);
   const args = [
     ...(runner ? [] : ["--headless=new"]),
     "--remote-debugging-port=0",

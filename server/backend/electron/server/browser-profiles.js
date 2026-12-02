@@ -59,13 +59,19 @@ const LOGIN_DB_DIRS = ["Default/Local Storage/leveldb"];
 const LOGIN_DIR_GROUPS = ["Default/IndexedDB"];
 // Session Storage is deliberately left out: it only lasts for the life of a tab.
 
-// A streamed browser shows its whole window (browser-display.js): with Chrome's own frame it draws minimize, maximize and close
-// into the tab strip — and close would end the session under the viewer. With the system title bar (custom_chrome_frame false)
-// the window manager draws the frame, and on our display it draws none (openbox, decor no). Set in the profile before every start
-// (a profile Chromium already wrote keeps all its other preferences); a Preferences file that is no JSON stays Chromium's.
-// In a project's runtime folder through the descriptor (runs/runtime-write.js), as every other write into a profile there.
+// A streamed browser shows its whole window (browser-display.js), so two things of Chrome's own UI are wrong there:
+// - its own frame draws minimize, maximize and close into the tab strip — and close would end the session under the viewer. With
+//   the system title bar (browser.custom_chrome_frame false) the window manager draws the frame, and on our display it draws none
+//   (openbox, decor no);
+// - after a hard end (a deploy swaps the container, the idle stop, a crash) it offers "Restore pages?" — cbase restores the tabs
+//   itself (cbase-tabs.json), and --disable-session-crashed-bubble no longer suppresses the bubble. Chromium decides it from
+//   profile.exit_type / profile.exited_cleanly, which it sets to "Crashed" at every start and to "Normal" only at a clean end.
+// Set in the profile before every start (a profile Chromium already wrote keeps all its other preferences); a Preferences file
+// that is no JSON stays Chromium's. In a project's runtime folder through the descriptor (runs/runtime-write.js), as every other
+// write into a profile there.
 const PREFERENCES_MAX = 16 * 1024 * 1024;
-export function useSystemTitleBar(profileDir) {
+const objectOr = (x) => (x && typeof x === "object" && !Array.isArray(x) ? x : {});
+export function prepareStreamedProfile(profileDir) {
   const folder = path.join(profileDir, "Default");
   const file = path.join(folder, "Preferences");
   if (!createFolderInRuntimeFolder(folder)) fs.mkdirSync(folder, { recursive: true });
@@ -75,8 +81,11 @@ export function useSystemTitleBar(profileDir) {
   let prefs = {};
   try { prefs = text ? JSON.parse(text) : {}; } catch { return false; }
   if (!prefs || typeof prefs !== "object" || Array.isArray(prefs)) return false;
-  if (prefs.browser?.custom_chrome_frame === false) return true;
-  prefs.browser = { ...(prefs.browser && typeof prefs.browser === "object" ? prefs.browser : {}), custom_chrome_frame: false };
+  const browser = objectOr(prefs.browser);
+  const profile = objectOr(prefs.profile);
+  if (browser.custom_chrome_frame === false && profile.exit_type === "Normal" && profile.exited_cleanly === true) return true;
+  prefs.browser = { ...browser, custom_chrome_frame: false };
+  prefs.profile = { ...profile, exit_type: "Normal", exited_cleanly: true };
   const out = JSON.stringify(prefs);
   if (!writeInRuntimeFolder(file, out)) fs.writeFileSync(file, out);
   return true;

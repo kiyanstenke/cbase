@@ -224,10 +224,12 @@ export function createInput({ display, instance = null }) {
 }
 
 /** ffmpeg's arguments for a region of pw x ph pixels at the top left of `display`. */
+// Without the mouse pointer (-draw_mouse 0): a pointer in the picture trails the viewer's own by the round trip; the viewer sees
+// only its own pointer, which is where the next input lands anyway.
 export function captureArgs(display, { pw, ph }) {
   return [
     "-hide_banner", "-loglevel", "error", "-nostdin",
-    "-f", "x11grab", "-draw_mouse", "1", "-framerate", String(DISPLAY_FPS), "-video_size", `${pw}x${ph}`, "-i", `${display}.0+0,0`,
+    "-f", "x11grab", "-draw_mouse", "0", "-framerate", String(DISPLAY_FPS), "-video_size", `${pw}x${ph}`, "-i", `${display}.0+0,0`,
     "-c:v", "libx264", "-preset", "superfast", "-tune", "zerolatency", "-profile:v", "baseline", "-pix_fmt", "yuv420p",
     "-crf", "26", "-g", String(GOP_FRAMES), "-bf", "0", "-x264-params", "aud=1:repeat-headers=1",
     "-f", "h264", "pipe:1",

@@ -26,8 +26,9 @@ import test from "node:test";
 import {
   DISPLAY_SCALE, SIZE_MAX, SIZE_MIN, WHEEL_NOTCH_PX, clampSize, displayFromText, displayRunner, inputLines, isKeyUnit, keyCombo,
   splitAccessUnits, videoSize, wireFrame,
+  captureArgs,
 } from "../electron/server/browser-display.js";
-import { useSystemTitleBar } from "../electron/server/browser-profiles.js";
+import { prepareStreamedProfile } from "../electron/server/browser-profiles.js";
 import { MESSAGE_MAX, attachDisplay, closeBrowser, ensureUserBrowser, getBrowser, readViewerMessage, resolveChromium, withRunner } from "../electron/server/browsers.js";
 
 const CHROMIUM = resolveChromium();
@@ -115,22 +116,29 @@ test("(d) the display script goes in front of Chromium", () => {
   assert.deepEqual(withRunner({ cmd: "/c", args: [] }, "/c", null), { cmd: "/c", args: [] }, "without a display unchanged");
 });
 
-test("(d2) the streamed window has no buttons of its own: the profile asks for the system title bar, and keeps the rest", () => {
+test("(d1) the capture leaves the mouse pointer out (the viewer sees its own, without the round trip's lag)", () => {
+  const args = captureArgs(":7", { pw: 1200, ph: 900 });
+  assert.equal(args[args.indexOf("-draw_mouse") + 1], "0");
+  assert.equal(args[args.indexOf("-i") + 1], ":7.0+0,0");
+});
+
+test("(d2) the streamed window has no buttons of its own and offers no \"Restore pages?\": the profile asks for the system title bar and a clean end, and keeps the rest", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-titlebar-"));
   try {
     const prefs = (dir) => JSON.parse(fs.readFileSync(path.join(dir, "Default", "Preferences"), "utf8"));
     const fresh = path.join(root, "fresh");
-    assert.equal(useSystemTitleBar(fresh), true);
-    assert.deepEqual(prefs(fresh), { browser: { custom_chrome_frame: false } }, "a new profile gets the system title bar");
+    assert.equal(prepareStreamedProfile(fresh), true);
+    const clean = { exit_type: "Normal", exited_cleanly: true };
+    assert.deepEqual(prefs(fresh), { browser: { custom_chrome_frame: false }, profile: clean }, "a new profile gets the system title bar and a clean end");
     const used = path.join(root, "used");
     fs.mkdirSync(path.join(used, "Default"), { recursive: true });
-    fs.writeFileSync(path.join(used, "Default", "Preferences"), JSON.stringify({ browser: { custom_chrome_frame: true, window_placement: { x: 1 } }, profile: { name: "p" } }));
-    assert.equal(useSystemTitleBar(used), true);
-    assert.deepEqual(prefs(used), { browser: { custom_chrome_frame: false, window_placement: { x: 1 } }, profile: { name: "p" } }, "only the frame changes");
+    fs.writeFileSync(path.join(used, "Default", "Preferences"), JSON.stringify({ browser: { custom_chrome_frame: true, window_placement: { x: 1 } }, profile: { name: "p", exit_type: "Crashed", exited_cleanly: false } }));
+    assert.equal(prepareStreamedProfile(used), true);
+    assert.deepEqual(prefs(used), { browser: { custom_chrome_frame: false, window_placement: { x: 1 } }, profile: { name: "p", ...clean } }, "only the frame and the end change — a crashed end reads as clean");
     const broken = path.join(root, "broken");
     fs.mkdirSync(path.join(broken, "Default"), { recursive: true });
     fs.writeFileSync(path.join(broken, "Default", "Preferences"), "{not json");
-    assert.equal(useSystemTitleBar(broken), false);
+    assert.equal(prepareStreamedProfile(broken), false);
     assert.equal(fs.readFileSync(path.join(broken, "Default", "Preferences"), "utf8"), "{not json", "a file that is no JSON stays Chromium's");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

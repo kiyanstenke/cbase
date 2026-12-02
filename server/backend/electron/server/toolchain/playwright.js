@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { useSystemTitleBar, workspaceProfileDir } from "../browser-profiles.js";
+import { prepareStreamedProfile, workspaceProfileDir } from "../browser-profiles.js";
 import * as store from "../store.js";
 import { DIRS } from "../app-state.js";
 import { playwrightOutputLocation, playwrightConfigFile } from "../runs/runtime-location.js";
@@ -61,7 +61,7 @@ const AGENT_DISPLAY_SCALE = 1.5; // = browser-display.js DISPLAY_SCALE (a leaf h
 const agentDisplayFile = (userDataDir) => path.join(userDataDir, "cbase-display");
 const playwrightMcpEntry = (npxCmd, { headless = true, userDataDir = "", cdpEndpoint = "" } = {}) => {
   const shown = process.env.CBASE_CONTAINER === "1" && !cdpEndpoint && Boolean(userDataDir);
-  if (shown) useSystemTitleBar(userDataDir); // no window buttons in the streamed window (browser-profiles.js)
+  if (shown) prepareStreamedProfile(userDataDir); // no window buttons, no "Restore pages?" in the streamed window (browser-profiles.js)
   const cfg = cdpEndpoint
     ? { browser: { browserName: "chromium", cdpEndpoint: String(cdpEndpoint) } }
     : shown
