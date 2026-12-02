@@ -30,6 +30,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- Typing into a streamed browser lagged, the more the faster you typed — in a project's browser by seconds. Every character
+  started its own input process and waited for the one before; letters, digits and punctuation now go through the one input
+  channel that is already open (about ten times faster per key). Umlauts and other characters outside ASCII keep the slower
+  path, which keeps them from getting lost.
 - A dynamic workflow that called `agent()` with an object instead of a prompt (`agent({ prompt: "…" })`) started an agent whose
   whole task was "[object]"; the run finished without doing anything. Such a call now fails at once with an error that shows
   the right form, `agent("…", { label, phase, … })`.

@@ -145,6 +145,17 @@ export function keyCombo(e) {
 }
 const px = (v) => Math.max(0, Math.round(Number(v) * DISPLAY_SCALE) || 0);
 const BUTTON = (b) => ({ 0: 1, 1: 2, 2: 3 })[b | 0] || 1;
+// Typing: every keystroke arrives as `text` (one character). A one-off `xdotool type` per character cost 40-50 ms (in a project
+// container plus about 100 ms of `docker exec`), and each waited for the one before — fast typing queued up into seconds of lag.
+// Printable ASCII is on the X keymap, so it goes through the open channel as `key` lines (about 4 ms each). Everything else (umlauts,
+// accents, €) has no key there: xdotool binds a spare keycode per character, and in quick succession Chrome read the NEXT binding
+// (measured: a-umlaut, e-acute and the euro sign vanished) — that stays with `type`, which waits between characters. `--delay 0`: xdotool's default
+// waits 12 ms after every key.
+const PLAIN_TEXT = /^[\x20-\x7e]+$/;
+const CHANNEL_TEXT_MAX = 64;
+/** The keysym of a printable ASCII character for `xdotool key` ("U0041" — no quoting, no name table). */
+export const charKeysym = (c) => "U" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+
 /** One client input event → xdotool script lines (and/or text for a one-off `type`). `st` carries the wheel's remainder. */
 export function inputLines(e, st = { wx: 0, wy: 0 }) {
   if (!e || typeof e !== "object") return { lines: [] };
@@ -162,8 +173,13 @@ export function inputLines(e, st = { wx: 0, wy: 0 }) {
       if (nx) lines.push(`click --repeat ${Math.min(30, Math.abs(nx))} --delay 1 ${nx > 0 ? 7 : 6}`);
       return { lines };
     }
-    case "key": { const k = keyCombo(e); return { lines: k ? [`key --clearmodifiers ${k}`] : [] }; }
-    case "text": { const s = typeof e.text === "string" ? e.text.slice(0, 4096) : ""; return s ? { lines: [], text: s } : { lines: [] }; }
+    case "key": { const k = keyCombo(e); return { lines: k ? [`key --clearmodifiers --delay 0 ${k}`] : [] }; }
+    case "text": {
+      const s = typeof e.text === "string" ? e.text.slice(0, 4096) : "";
+      if (!s) return { lines: [] };
+      if (s.length <= CHANNEL_TEXT_MAX && PLAIN_TEXT.test(s)) return { lines: [...s].map((c) => `key --clearmodifiers --delay 0 ${charKeysym(c)}`) };
+      return { lines: [], text: s };
+    }
     default: return { lines: [] };
   }
 }

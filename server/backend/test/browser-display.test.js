@@ -13,7 +13,7 @@
 // DISPLAY_SCALE ⇒ (b) "mousemove 15 30" red and (f) the click misses ("the click did not reach the button"); the wheel without the
 // carried fraction ⇒ (b) "small deltas add up" red; keyCombo without meta → ctrl ⇒ (b) "Cmd+C" red; resync without the group of
 // pictures ⇒ (f) "the second viewer's first frame is a key frame — at once" red; resizeWindow without capture.resize ⇒ (f) waits at "a key
-// frame in the new size".
+// frame in the new size"; `text` of printable ASCII back to a one-off `type` ⇒ (b) "a" red.
 //
 // Run:  node --test server/backend/test/browser-display.test.js
 import assert from "node:assert/strict";
@@ -94,8 +94,16 @@ test("(b) input: scaled pointer, X buttons, wheel notches with carried fractions
   assert.equal(keyCombo({ key: "T", ctrl: true, shift: true }), "ctrl+shift+t");
   assert.equal(keyCombo({ key: "ArrowLeft", alt: true }), "alt+Left");
   assert.equal(keyCombo({ key: "Dead" }), null);
-  assert.deepEqual(inputLines({ t: "key", key: "l", meta: true }).lines, ["key --clearmodifiers ctrl+l"]);
-  assert.deepEqual(inputLines({ t: "text", text: "hello world" }), { lines: [], text: "hello world" });
+  assert.deepEqual(inputLines({ t: "key", key: "l", meta: true }).lines, ["key --clearmodifiers --delay 0 ctrl+l"]);
+  // Typing: printable ASCII through the open channel (no process per keystroke), in order; anything else stays a one-off `type`.
+  assert.deepEqual(inputLines({ t: "text", text: "a" }), { lines: ["key --clearmodifiers --delay 0 U0061"] });
+  assert.deepEqual(inputLines({ t: "text", text: "Hi !~" }).lines,
+    ["U0048", "U0069", "U0020", "U0021", "U007E"].map((k) => `key --clearmodifiers --delay 0 ${k}`));
+  assert.deepEqual(inputLines({ t: "text", text: "\u00e4" }), { lines: [], text: "\u00e4" });
+  assert.deepEqual(inputLines({ t: "text", text: "aé" }), { lines: [], text: "aé" }, "one non-ASCII character keeps the whole text together");
+  assert.deepEqual(inputLines({ t: "text", text: "tab\there" }), { lines: [], text: "tab\there" }, "control characters are no key line");
+  const long = "x".repeat(65);
+  assert.deepEqual(inputLines({ t: "text", text: long }), { lines: [], text: long }, "a paste stays one `type`");
   assert.deepEqual(inputLines({ t: "nonsense" }).lines, []);
 });
 
