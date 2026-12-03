@@ -23,7 +23,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Workspace } from "@/lib/api";
 import { FolderIcon, CbIcon, MessageIcon, svg } from "@/components/chat/ChatIcons";
-import { DotsIcon, Menu, MenuEntry } from "@/components/CbKit";
+import { Menu, MenuEntry } from "@/components/CbKit";
+
 import type { ChatTabsState } from "@/components/chat/chatTabs";
 import {
   VIEWS, BROWSER, CHAT, FILES, TERMINAL, baseName, breadcrumbs, diffPath, projectIdOf, key as keyName, tabKey,
@@ -38,6 +39,10 @@ import { filesAddition, isGitKind, copyShortcut, nameAdditions, closeSet, tabCol
 import { diffName } from "@/lib/editor-inputs";
 import { isMarkdown, previewTitle } from "@/lib/md-preview";
 import { TitleSymbolSvg } from "@/components/code/EditorTitleSymbols";
+
+const PlusIcon = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
+);
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 
@@ -279,15 +284,17 @@ export function ChatTabBar({ t, tabs, chatName, right }: { t: T; tabs: ChatTabsS
           })}
         </div>
       </div>
-      {/* The ... directly behind the last tab: what one wants to open (with the same icon as its tab); an open view
-          comes only to the front. */}
+      {/* The + directly behind the last tab: what one wants to open (with the same icon as its tab); an open view
+          comes only to the front. Its own box centres it in the row and keeps it off the tab's edge (the hover surface
+          touched the tab before). */}
+      <div className="flex shrink-0 items-center pl-1.5" data-chat-tab-more-box>
       <Menu
         label={t("Open view")}
         width={180}
         alignment="left"
         button={{
-          content: <DotsIcon />,
-          className: "mb-0.5 grid h-7 w-7 place-items-center rounded-lg text-dim transition-colors hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg",
+          content: <PlusIcon />,
+          className: "grid h-7 w-7 place-items-center rounded-lg text-dim transition-colors hover:bg-hover hover:text-fg aria-expanded:bg-hover aria-expanded:text-fg",
           data: { "data-chat-tab-more": "" },
         }}
       >
@@ -295,6 +302,7 @@ export function ChatTabBar({ t, tabs, chatName, right }: { t: T; tabs: ChatTabsS
           <MenuEntry key={a} icon={VIEW_ICON[a]()} label={viewName(a, t)} onClick={() => tabs.openView(a)} data={{ "data-chat-view-open": a }} />
         ))}
       </Menu>
+      </div>
       <div className="min-w-0 flex-1" aria-hidden />
       {right && <div className="mb-0.5 flex min-w-0 shrink items-center pl-1">{right}</div>}
     </div>

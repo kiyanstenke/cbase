@@ -633,11 +633,12 @@ const SOURCE_CHECKS = {
     const tab = k.indexOf("{...tabProps}"), end = k.indexOf("</span>\n      <button", tab), x = k.indexOf("data-tab-close", tab);
     assert.ok(tab > 0 && end > tab && x > end, "the x is INSIDE the role=tab (a button in a tab)");
     assert.match(k.slice(end, x), /tabIndex=\{-1\}/, "the x is a tab stop");
-    // The ... menu and the instance choice stand BEHIND the closed tab list: list and scroll strip are closed before the ... comes,
+    // The + menu and the instance choice stand BEHIND the closed tab list: list and scroll strip are closed before the ... comes,
     // and the instance choice follows only after it.
     const list = l.indexOf('role="tablist"'), more = l.indexOf("<Menu"), right = l.indexOf("{right && ");
     assert.ok(list > 0 && more > list && right > more, "order tab list, ..., instance choice is wrong");
-    assert.match(l.slice(list, more), /<\/div>\s*<\/div>\s*$/, "the ... or the instance choice is INSIDE the tab list");
+    // The + may stand in its own centring box (`data-chat-tab-more-box`), but only after both closings.
+    assert.match(l.slice(list, more), /<\/div>\s*<\/div>\s*(?:<div [^>]*data-chat-tab-more-box>\s*)?$/, "the + or the instance choice is INSIDE the tab list");
     assert.ok(q.bar.includes("Ctrl+Tab/Ctrl+Shift+Tab (chat/chatTabs.ts) never reaches the page in the BROWSER"), "the header does not say that Ctrl+Tab never arrives in the browser");
   },
   terminalOnlyOnce(q) {
@@ -684,7 +685,7 @@ const SOURCE_SABOTAGES = {
   "x as tab stop": { file: "tile", old: "        type=\"button\"\n        tabIndex={-1}\n", fresh: "        type=\"button\"\n", catches: "barAccessible" },
   "x in the tab": { file: "tile", old: "{dirty && <span className=\"sr-only\">{t(\"unsaved\")}</span>}\n      </span>\n      <button", fresh: "{dirty && <span className=\"sr-only\">{t(\"unsaved\")}</span>}\n      <button", catches: "barAccessible" },
   "code tabs without role": { file: "bar", old: "                  ...role(k), \"aria-selected\": active,", fresh: "                  \"aria-selected\": active,", catches: "barAccessible" },
-  "... in the list": { file: "bar", old: "      </div>\n      {/* The ... directly behind the last tab", fresh: "      {/* The ... directly behind the last tab", catches: "barAccessible" },
+  "+ in the list": { file: "bar", old: "      </div>\n      {/* The + directly behind the last tab", fresh: "      {/* The + directly behind the last tab", catches: "barAccessible" },
   "terminal twice": { file: "bar2", old: "            tabView.kind === \"terminal\" ? (", fresh: "            false ? (", catches: "terminalOnlyOnce" },
   "browser twice": { file: "bar2", old: "            tabView.kind === \"browser\" ? (", fresh: "            false ? (", catches: "terminalOnlyOnce" },
   "finder without finderSituation": { file: "finder", old: "const situation = finderSituation(query, response ? { q: response.q, results: queue.map((z) => z.path) } : null, openHere, choice);", fresh: "const situation = finderSituation(query, response ? { q: query.trim(), results: queue.map((z) => z.path) } : null, openHere, choice);", catches: "finderFresh" },

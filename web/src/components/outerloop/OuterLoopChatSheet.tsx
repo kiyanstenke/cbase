@@ -5,7 +5,7 @@ import {
   outerLoopInventory, outerLoopChat, outerLoopChatActive, outerLoopChatNotes, deleteOuterLoop, subscribeGlobalEvents,
   type OuterLoopInventory, type OuterLoopChatAgent, type OuterLoopChatState, type OuterLoopNote,
 } from "@/lib/api";
-import { ghost, ghostSm, Hint, Loading, Menu, MenuEntry, Modal, ModalTitle, Toggle, select } from "@/components/CbKit";
+import { ghostSm, Hint, Loading, Menu, MenuEntry, Modal, Toggle } from "@/components/CbKit";
 import { useConfirm } from "@/components/Prompts";
 import { dateLocale, useT } from "@/lib/i18n";
 import { OuterLoopEditor } from "@/components/outerloop/OuterLoopEditor";
@@ -94,12 +94,19 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
 
   const editorAgent = editor?.agentId ? inventory?.items.find((x) => x.id === editor.agentId) ?? null : null;
   // The error of the last run: red, except an intended end (agenda keeper: abort at the turn, deferral in a busy chat) — that
-  // shows calmly with its own text (`runError`).
+  // shows calmly with its own text (`runError`). One line; the whole text in the tooltip.
   const errorOf = (a: OuterLoopChatAgent) => {
     const f = a.lastRun ? runError(a.lastRun, t) : null;
     return f && (
-      <div className={`mt-0.5 line-clamp-2 text-[11.5px] ${f.quiet ? "text-dim" : "text-danger"}`} data-outerloop-run-error={f.quiet ? "quiet" : "error"}>{f.text}</div>
+      <div title={f.text} className={`mt-0.5 truncate text-[11.5px] ${f.quiet ? "text-dim" : "text-danger"}`} data-outerloop-run-error={f.quiet ? "quiet" : "error"}>{f.text}</div>
     );
+  };
+  // The state as one dot in front of the name: running pulses, a failed last run is red, on is green, off is a ring.
+  const dotOf = (a: OuterLoopChatAgent) => {
+    const failed = !!a.lastRun && runError(a.lastRun, t)?.quiet === false;
+    const tone = a.running ? "bg-accent animate-pulse" : failed ? "bg-danger" : a.active && a.effective ? "bg-ok" : "border border-dim/60";
+    const name = a.running ? t("running") : failed ? t("Error") : a.active && a.effective ? t("On") : t("Off");
+    return <span aria-label={name} title={name} className={`mt-[7px] h-[7px] w-[7px] shrink-0 rounded-full ${tone}`} />;
   };
 
   // The editor INSTEAD of the sheet, not over it: two sheets would both listen to Escape and close together.
@@ -117,11 +124,18 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
   }
 
   return (
-    <Modal onClose={onClose} width={640} label={t("Outer loop")}>
-      <div className="flex flex-col gap-4" data-outerloop-chat={chatId}>
-        <ModalTitle hint={t("Background agents watching this chat. Their notes are below; only the summarizer's notes are visible to other agents.")}>
-          {t("Outer loop")}
-        </ModalTitle>
+    <Modal onClose={onClose} width={600} label={t("Outer loop")}>
+      <div className="flex flex-col gap-6" data-outerloop-chat={chatId}>
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[15px] font-semibold tracking-tight">{t("Outer loop")}</h2>
+            <p className="mt-1 text-[12.5px] leading-relaxed text-dim">{t("Background agents watching this chat. Only the summarizer's notes reach other agents.")}</p>
+          </div>
+          <button type="button" onClick={onClose} title={t("Close")} aria-label={t("Close")}
+            className="-mr-1.5 -mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-lg text-dim transition-colors hover:bg-hover hover:text-fg">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6 6 18" /></svg>
+          </button>
+        </div>
         {err && <Hint tone="danger">{err}</Hint>}
         {!status && !err && <Loading />}
         {status && !status.targetChat && (
@@ -129,78 +143,98 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
         )}
 
         {status && (
-          <section className="flex flex-col gap-2">
-            <div className="flex items-center gap-2 px-0.5">
-              <span className="text-[13px] font-semibold">{t("Agents")}</span>
+          <section className="flex flex-col gap-1.5">
+            <div className="flex h-7 items-center gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-dim">{t("Agents")}</span>
               <span className="flex-1" />
               {status.targetChat && <button type="button" onClick={() => { void openEditor(null); }} className={ghostSm} data-outerloop-chat-new="">{t("+ Own agent")}</button>}
             </div>
-            <div className="cb-kit-pane overflow-hidden rounded-2xl">
-              {status.agents.length === 0 && <div className="px-4 py-3 text-[12.5px] text-dim">{t("No outer-loop agent is available here.")}</div>}
+            <div className="-mx-2 flex flex-col">
+              {status.agents.length === 0 && <div className="px-2 py-2 text-[12.5px] text-dim">{t("No outer-loop agent is available here.")}</div>}
               {status.agents.map((a) => (
-                <div key={a.id} data-outerloop-chat-agent={a.id} className="flex items-start gap-3 border-b border-edge/60 px-4 py-2.5 last:border-b-0">
+                <div key={a.id} data-outerloop-chat-agent={a.id}
+                  title={[sourceText(a.source, t), a.active && a.since ? t("since {time}", { time: time(a.since) }) : ""].filter(Boolean).join(" · ")}
+                  className="flex items-start gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-hover/60">
+                  {dotOf(a)}
                   <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
                       <span className={`min-w-0 truncate text-[13.5px] font-medium ${a.active ? "" : "text-dim"}`}>{a.name}</span>
                       {a.summarizer || a.agendaKeeper || a.timeline ? <Marker tone="accent">{fixedName(a, t)}</Marker> : <Marker>{originName(a.origin, t)}</Marker>}
                       {!a.effective && <Marker tone="warn">{ineffectiveText(a.ineffectiveReason, t) || t("off")}</Marker>}
-                      {a.running && <Marker tone="accent">{t("running")}</Marker>}
                     </div>
                     <div className="mt-0.5 truncate text-[12px] text-dim">
                       {sourceText(a.source, t)}
-                      {a.active && a.since ? ` · ${t("since {time}", { time: time(a.since) })}` : ""}
                       {a.lastRun ? ` · ${t("last run {time}, {state}", { time: time(a.lastRun.startedAt), state: stateName(a.lastRun.state, t) })}` : ""}
                     </div>
                     {errorOf(a)}
                   </div>
-                  <Toggle on={a.active} disabled={!a.toggleable || toggles === a.id} onClick={() => { void toggle(a); }}
-                    title={!a.toggleable ? sourceText(a.source, t) : a.active ? t("On for this chat — click to switch off") : t("Off for this chat — click to switch on")} />
-                  {a.origin === "chat" && (
-                    <Menu label={t("More")} silent>
-                      <MenuEntry label={t("Edit")} onClick={() => { void openEditor(a.id); }} />
-                      <MenuEntry label={t("Delete")} onClick={() => { void erase(a); }} danger />
-                    </Menu>
-                  )}
+                  <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                    {a.origin === "chat" && (
+                      <Menu label={t("More")} silent>
+                        <MenuEntry label={t("Edit")} onClick={() => { void openEditor(a.id); }} />
+                        <MenuEntry label={t("Delete")} onClick={() => { void erase(a); }} danger />
+                      </Menu>
+                    )}
+                    <Toggle on={a.active} disabled={!a.toggleable || toggles === a.id} onClick={() => { void toggle(a); }}
+                      title={!a.toggleable ? sourceText(a.source, t) : a.active ? t("On for this chat — click to switch off") : t("Off for this chat — click to switch on")} />
+                  </div>
                 </div>
               ))}
             </div>
           </section>
         )}
 
-        <section className="flex flex-col gap-2">
-          <div className="flex items-center gap-2 px-0.5">
-            <span className="text-[13px] font-semibold">{t("Notes")}</span>
+        <section className="flex flex-col gap-1.5">
+          <div className="flex h-7 items-center gap-2">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-dim">{t("Notes")}</span>
             <span className="flex-1" />
             {status && status.agents.length > 1 && (
-              <select value={filter} onChange={(e) => setFilter(e.target.value)} className={select} aria-label={t("Notes by")}>
-                <option value="">{t("All agents")}</option>
-                {status.agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
+              // The filter as chips: one click instead of a dropdown, and the choice stays visible.
+              <div role="radiogroup" aria-label={t("Notes by")} className="flex min-w-0 flex-wrap justify-end gap-1">
+                {[{ id: "", name: t("All") }, ...status.agents.map((a) => ({ id: a.id, name: a.name }))].map((c) => (
+                  <button key={c.id || "all"} type="button" role="radio" aria-checked={filter === c.id} onClick={() => setFilter(c.id)}
+                    className={`rounded-full px-2.5 py-[3px] text-[11.5px] transition-colors ${filter === c.id ? "bg-fg/10 text-fg" : "text-dim hover:bg-hover hover:text-fg"}`}
+                    data-outerloop-notes-filter={c.id}>
+                    {c.name}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
           {!notes && !err && <Loading />}
           {notes && (
-            <div className="cb-kit-pane overflow-hidden rounded-2xl" data-outerloop-notes="">
-              {notes.length === 0 && <div className="px-4 py-3 text-[12.5px] text-dim">{t("No note on this chat yet.")}</div>}
-              {notes.map((n) => (
-                <div key={n.id} className="border-b border-edge/60 px-4 py-2.5 last:border-b-0">
-                  <div className="flex items-center gap-2 text-[11.5px] text-dim">
-                    <span className="font-medium text-fg/80">{n.agentName || status?.agents.find((a) => a.id === n.agentId)?.name || t("(deleted agent)")}</span>
-                    <span className="tabular-nums">{time(n.at)}</span>
-                  </div>
-                  <p className="mt-1 whitespace-pre-wrap text-[12.5px] leading-relaxed">{n.text}</p>
-                </div>
-              ))}
-            </div>
+            <ol className="flex flex-col" data-outerloop-notes="">
+              {notes.length === 0 && <li className="py-2 text-[12.5px] text-dim">{t("No note on this chat yet.")}</li>}
+              {notes.map((n) => <NoteRow key={n.id} name={n.agentName || status?.agents.find((a) => a.id === n.agentId)?.name || t("(deleted agent)")} at={n.at} text={n.text} />)}
+            </ol>
           )}
-          {additional && <div><button type="button" onClick={() => { void more(); }} className={ghostSm}>{t("Load more")}</button></div>}
+          {additional && <div className="pt-1"><button type="button" onClick={() => { void more(); }} className={ghostSm}>{t("Load more")}</button></div>}
         </section>
-
-        <div className="flex justify-end">
-          <button type="button" onClick={onClose} className={ghost}>{t("Close")}</button>
-        </div>
       </div>
-
     </Modal>
+  );
+}
+
+// One note on a quiet timeline: a rail with a dot, the author and time small above, the text below. Long notes stay at four
+// lines until clicked.
+function NoteRow({ name, at, text }: { name: string; at: number; text: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const long = text.length > 320 || text.split("\n").length > 4;
+  return (
+    <li className="group relative pb-4 pl-5 last:pb-0">
+      <span aria-hidden className="absolute bottom-0 left-[3px] top-[14px] w-px bg-edge group-last:hidden" />
+      <span aria-hidden className="absolute left-0 top-[6px] h-[7px] w-[7px] rounded-full border border-dim/60 bg-panel" />
+      <div className="flex items-baseline gap-2 text-[11.5px]">
+        <span className="font-medium text-fg/85">{name}</span>
+        <span className="tabular-nums text-dim">{time(at)}</span>
+      </div>
+      <p className={`mt-1 whitespace-pre-wrap text-[12.5px] leading-relaxed text-fg/90 ${long && !open ? "line-clamp-4" : ""}`}>{text}</p>
+      {long && (
+        <button type="button" onClick={() => setOpen(!open)} className="mt-0.5 text-[11.5px] text-dim hover:text-fg">
+          {open ? t("Show less") : t("Show more")}
+        </button>
+      )}
+    </li>
   );
 }
