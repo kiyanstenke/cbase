@@ -15,8 +15,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 ### Changed
 
 - The chat's "Outer loop" sheet is quieter and easier to scan: each agent is one row with a status dot (on, off, running, last
-  run failed), the notes read as a timeline with long ones folded to four lines, and the notes filter is a row of chips instead
-  of a dropdown. The button behind the last chat tab is now a "+" that sits centred in the row with a little room to the tab.
+  run failed), the notes read as a timeline with long ones folded to two lines and scroll inside a sheet of fixed height, and
+  the notes filter is a row of chips instead of a dropdown. Dialogs keep their rounded corners when they scroll. The button behind the last chat tab is now a "+" that sits centred in the row with a little room to the tab.
 
 - The streamed browser now shows the whole Chrome window — its own tabs, address bar, menus and dialogs — as one continuous
   H.264 video at 30 frames per second, on the web and on iOS. Hover effects, animations and scrolling come through as they

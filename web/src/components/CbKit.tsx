@@ -795,8 +795,10 @@ export function Modal({
       onMouseDown={(e) => { pressOnVeil.current = e.target === e.currentTarget; }}
       onClick={(e) => { if (e.target === e.currentTarget && pressOnVeil.current) onClose(); }}
     >
+      {/* The clip-path rounds the scrollbar too: `overflow` alone clips the content to the radius, but a classic scrollbar
+          stood square in the right corners. */}
       <div
-        className={`cb-sheet cb-pop-in flex max-h-full min-h-0 flex-col overflow-y-auto rounded-3xl text-fg ${className}`}
+        className={`cb-sheet cb-pop-in flex max-h-full min-h-0 flex-col overflow-y-auto rounded-3xl [clip-path:inset(0_round_1.5rem)] text-fg ${className}`}
         style={{ width: `min(${width}px, 92vw)` }}
         onClick={(e) => e.stopPropagation()}
       >

@@ -124,12 +124,13 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
   }
 
   return (
-    <Modal onClose={onClose} width={600} label={t("Outer loop")}>
-      <div className="flex flex-col gap-6" data-outerloop-chat={chatId}>
+    <Modal onClose={onClose} width={600} label={t("Outer loop")} className="h-[min(640px,100%)] p-0">
+      {/* Fixed head and agents, only the notes scroll: the sheet keeps its height however many notes there are. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-4 px-6 pt-5" data-outerloop-chat={chatId}>
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
             <h2 className="text-[15px] font-semibold tracking-tight">{t("Outer loop")}</h2>
-            <p className="mt-1 text-[12.5px] leading-relaxed text-dim">{t("Background agents watching this chat. Only the summarizer's notes reach other agents.")}</p>
+            <p className="mt-0.5 text-[12px] text-dim">{t("Background agents watching this chat. Only the summarizer's notes reach other agents.")}</p>
           </div>
           <button type="button" onClick={onClose} title={t("Close")} aria-label={t("Close")}
             className="-mr-1.5 -mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-lg text-dim transition-colors hover:bg-hover hover:text-fg">
@@ -143,7 +144,7 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
         )}
 
         {status && (
-          <section className="flex flex-col gap-1.5">
+          <section className="flex shrink-0 flex-col gap-1">
             <div className="flex h-7 items-center gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-dim">{t("Agents")}</span>
               <span className="flex-1" />
@@ -154,7 +155,7 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
               {status.agents.map((a) => (
                 <div key={a.id} data-outerloop-chat-agent={a.id}
                   title={[sourceText(a.source, t), a.active && a.since ? t("since {time}", { time: time(a.since) }) : ""].filter(Boolean).join(" · ")}
-                  className="flex items-start gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-hover/60">
+                  className="flex items-start gap-3 rounded-xl px-2 py-1.5 transition-colors hover:bg-hover/60">
                   {dotOf(a)}
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-2">
@@ -184,8 +185,8 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
           </section>
         )}
 
-        <section className="flex flex-col gap-1.5">
-          <div className="flex h-7 items-center gap-2">
+        <section className="-mx-6 flex min-h-0 flex-1 flex-col border-t border-edge/60">
+          <div className="flex h-11 shrink-0 items-center gap-2 px-6">
             <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-dim">{t("Notes")}</span>
             <span className="flex-1" />
             {status && status.agents.length > 1 && (
@@ -203,33 +204,33 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
           </div>
           {!notes && !err && <Loading />}
           {notes && (
-            <ol className="flex flex-col" data-outerloop-notes="">
+            <ol className="min-h-0 flex-1 overflow-y-auto px-6 pb-5" data-outerloop-notes="">
               {notes.length === 0 && <li className="py-2 text-[12.5px] text-dim">{t("No note on this chat yet.")}</li>}
               {notes.map((n) => <NoteRow key={n.id} name={n.agentName || status?.agents.find((a) => a.id === n.agentId)?.name || t("(deleted agent)")} at={n.at} text={n.text} />)}
             </ol>
           )}
-          {additional && <div className="pt-1"><button type="button" onClick={() => { void more(); }} className={ghostSm}>{t("Load more")}</button></div>}
+          {additional && <div className="shrink-0 px-6 pb-4"><button type="button" onClick={() => { void more(); }} className={ghostSm}>{t("Load more")}</button></div>}
         </section>
       </div>
     </Modal>
   );
 }
 
-// One note on a quiet timeline: a rail with a dot, the author and time small above, the text below. Long notes stay at four
+// One note on a quiet timeline: a rail with a dot, the author and time small above, the text below. Long notes stay at two
 // lines until clicked.
 function NoteRow({ name, at, text }: { name: string; at: number; text: string }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const long = text.length > 320 || text.split("\n").length > 4;
+  const long = text.length > 160 || text.split("\n").length > 2;
   return (
-    <li className="group relative pb-4 pl-5 last:pb-0">
+    <li className="group relative pb-3 pl-5 last:pb-0">
       <span aria-hidden className="absolute bottom-0 left-[3px] top-[14px] w-px bg-edge group-last:hidden" />
       <span aria-hidden className="absolute left-0 top-[6px] h-[7px] w-[7px] rounded-full border border-dim/60 bg-panel" />
       <div className="flex items-baseline gap-2 text-[11.5px]">
         <span className="font-medium text-fg/85">{name}</span>
         <span className="tabular-nums text-dim">{time(at)}</span>
       </div>
-      <p className={`mt-1 whitespace-pre-wrap text-[12.5px] leading-relaxed text-fg/90 ${long && !open ? "line-clamp-4" : ""}`}>{text}</p>
+      <p className={`mt-0.5 whitespace-pre-wrap text-[12.5px] leading-snug text-fg/90 ${long && !open ? "line-clamp-2" : ""}`}>{text}</p>
       {long && (
         <button type="button" onClick={() => setOpen(!open)} className="mt-0.5 text-[11.5px] text-dim hover:text-fg">
           {open ? t("Show less") : t("Show more")}
