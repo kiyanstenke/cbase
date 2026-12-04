@@ -8,6 +8,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Outputs show office documents in the window: a PowerPoint deck (also Word, Excel and their OpenDocument and older formats)
+  opens as a PDF the server converts with LibreOffice the first time, kept until the file changes. On iOS, PDFs now show in
+  the app as well. New endpoint `GET /api/chats/:id/outputs/preview?path=…`; the backend image now carries LibreOffice
+  (about 200 MB).
+
 - Settings → Browser → "Into the background when unwatched": after a chosen time (1, 5, 15 minutes or 1 hour; default never) a
   streamed browser nobody is looking at and no agent is using pauses its pages like a background tab — animations stop, timers
   slow down — and continues as soon as someone looks again. Without it an animated page kept rendering at full rate.

@@ -152,6 +152,13 @@ CMD []
 # The per-user backend — the backend (server/backend) headless in the container. Must stay the LAST stage.
 FROM base AS backend
 
+# LibreOffice (headless, without Java): office documents in the output folder are shown as PDF (chats/office-preview.js).
+# Carlito/Caladea have the metrics of Calibri/Cambria, so decks made with those fonts keep their line breaks.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libreoffice-impress libreoffice-writer libreoffice-calc \
+      fonts-crosextra-carlito fonts-crosextra-caladea \
+    && rm -rf /var/lib/apt/lists/*
+
 # The native provider CLIs — every user logs in their OWN subscription in the container
 # (Codex: device-auth; Claude: CLAUDE_CODE_OAUTH_TOKEN or auth login in the UI terminal).
 # Versions PINNED: unpinned, the docker layer cache reused an old layer through every build — deploys ran with an old Claude Code

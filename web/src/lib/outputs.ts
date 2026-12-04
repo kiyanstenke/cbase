@@ -21,7 +21,19 @@ const MIME: Record<string, string> = {
   png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
   pdf: "application/pdf", html: "text/html", htm: "text/html", js: "text/javascript", mjs: "text/javascript", ts: "text/typescript",
   zip: "application/zip", mp4: "video/mp4", webm: "video/webm",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", ppt: "application/vnd.ms-powerpoint",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", doc: "application/msword",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xls: "application/vnd.ms-excel",
+  odp: "application/vnd.oasis.opendocument.presentation", odt: "application/vnd.oasis.opendocument.text",
+  ods: "application/vnd.oasis.opendocument.spreadsheet",
 };
+
+/** Office documents the server shows as PDF (`GET …/outputs/preview`): the same list as server chats/office-preview.js. */
+export const OFFICE_EXTENSIONS = ["pptx", "ppt", "pps", "ppsx", "odp", "key", "docx", "doc", "odt", "rtf", "xlsx", "xls", "ods"] as const;
+export function officeDocument(name: string): boolean {
+  const i = name.lastIndexOf(".");
+  return i > name.lastIndexOf("/") && (OFFICE_EXTENSIONS as readonly string[]).includes(name.slice(i + 1).toLowerCase());
+}
 export function outputMime(name: string): string {
   const i = name.lastIndexOf(".");
   return (i > name.lastIndexOf("/") && MIME[name.slice(i + 1).toLowerCase()]) || "application/octet-stream";

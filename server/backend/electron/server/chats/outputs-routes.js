@@ -4,6 +4,8 @@
 //
 //   GET /outputs                          → the list of the output folder (shape: runs/outputs-view.js outputsList)
 //   GET /outputs/file?path=<rel>[&inline=1]   → the file as a stream over the checked descriptor
+//   GET /outputs/preview?path=<rel>       → an office document (slides, text, spreadsheet) as PDF, converted once and cached
+//                                           (chats/office-preview.js); 415 not an office document, 501 no converter, 422 failed
 //   GET /outputs/folder?path=<rel>        → the folder as a streamed ZIP (zip.js inside the area, links skipped and named in
 //                                           `_CBASE-SKIPPED.txt`); `path=` EMPTY is the whole location — a MISSING `path` is 400
 //
@@ -14,6 +16,8 @@ import { NEXT, dispositionHeader, supplyFile, send } from "../runtime/http.js";
 import { servingHeader } from "../runtime/serving.js";
 import { outputType, outputsList, openOutput, openOutputFolder } from "../runs/outputs-view.js";
 import { zipDirectory } from "../zip.js";
+import { officePdf } from "./office-preview.js";
+import fs from "node:fs";
 
 const errorText = (status, e) => (status === 400 ? T("Invalid path in the output folder")
   : status === 403 ? T("The path leads outside the output folder")
@@ -42,6 +46,28 @@ export async function outputsChatRoutes(ctx) {
       "Content-Disposition": dispositionHeader(file.name, inline),
       "Cache-Control": "private, no-cache",
       ...servingHeader(type),
+    });
+  }
+  if (sub === "/outputs/preview") {
+    const rel = url.searchParams.get("path") || "";
+    let file;
+    try { file = openOutput(chat, rel); } catch (e) {
+      const status = e?.status || 500;
+      return send(res, status, { error: errorText(status, e) });
+    }
+    let pdf;
+    try { pdf = await officePdf(file.fd, file.name); } catch (e) {
+      return send(res, e?.status || 500, { error: String(e?.message || e) });
+    } finally {
+      try { fs.closeSync(file.fd); } catch {}
+    }
+    const name = `${file.name.replace(/\.[^.]+$/, "")}.pdf`;
+    // The PDF follows the file's content (cache key = checksum), so `no-cache` like the file itself: a rewritten deck shows anew.
+    return supplyFile(res, { path: pdf.path }, {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": dispositionHeader(name, true),
+      "Cache-Control": "private, no-cache",
+      ...servingHeader("application/pdf"),
     });
   }
   if (sub === "/outputs/folder") {

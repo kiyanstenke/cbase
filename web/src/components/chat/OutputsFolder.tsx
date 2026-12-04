@@ -13,8 +13,8 @@
 //                  in the bar: a click on a path in the chat opens the file and the bar on Artifacts (`onJump`).
 import { useEffect, useMemo, useState } from "react";
 import { ArtifactModal, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
-import { outputFolderUrl, outputUrl } from "@/lib/api";
-import { type OutputEntry, type OutputsNode, INTERNAL_KEY, outputMime, outputsTree, outputsWay, filterOutputs } from "@/lib/outputs";
+import { outputFolderUrl, outputPreviewUrl, outputUrl } from "@/lib/api";
+import { type OutputEntry, type OutputsNode, INTERNAL_KEY, officeDocument, outputMime, outputsTree, outputsWay, filterOutputs } from "@/lib/outputs";
 import { fmtSize } from "@/lib/chat-format";
 import { useT } from "@/lib/i18n";
 import { reloadOutputs, openOutputFile, useOutputs, useOutputsJump, useOpenOutput } from "@/components/chat/outputsStore";
@@ -241,6 +241,7 @@ export function OutputsWindow({ chatId, onJump }: { chatId: string | null; onJum
       loading={loading}
       downloadUrl={outputUrl(chatId, file.path)}
       inlineUrl={outputUrl(chatId, file.path, true)}
+      previewUrl={officeDocument(file.name) ? outputPreviewUrl(chatId, file.path) : undefined}
       onClose={() => openOutputFile(chatId, null)}
     />
   );

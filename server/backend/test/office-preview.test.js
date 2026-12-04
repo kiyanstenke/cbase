@@ -1,0 +1,136 @@
+// Office documents in the output folder as PDF: GET /api/chats/:id/outputs/preview?path=<rel> (chats/outputs-routes.js →
+// chats/office-preview.js officePdf). LibreOffice itself is not part of the test: a stand-in `soffice` (a shell script) writes a
+// small PDF named like LibreOffice does and counts its runs, so the test holds what cbase does around the converter.
+//
+// What this guard holds:
+//   (1) A deck comes back as `application/pdf`, inline, named `<name>.pdf`, `private, no-cache`; the converter got the copy with
+//       its extension and its own profile.
+//   (2) Cache: the same content again does not convert again; a rewritten file converts anew; two requests at once convert once.
+//   (3) Refusals: not an office document => 415, no converter => 501, a converter that writes nothing => 422; a path leading out
+//       of the output folder => 400/403 and the converter never runs.
+//
+// COUNTER-TESTS (each shown red, then restored):
+//   office-preview.js in the queue `fs.existsSync(target) ? undefined :` removed => (2) red (two requests at once convert twice,
+//     and with the outer check also gone every open converts again);
+//   office-preview.js `if (!officeKind(name)) throw failure(415, …)` removed => (3) red (a text file goes to the converter);
+//   office-preview.js `e?.code === "ENOENT"` -> `false` => (3) red (no converter reads as a failed conversion, 422).
+//
+// Run: ./check (a single file only with the gate environment)
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { outputLocation } from "../electron/server/runs/outputs.js";
+import { makeChat, makeWorkspace, withServer } from "./server-harness.mjs";
+
+const write = (file, content) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+};
+const preview = (base, id, rel) => fetch(`${base}/api/chats/${id}/outputs/preview?path=${encodeURIComponent(rel)}`);
+
+// The stand-in converter: arguments like soffice; it records each run (with the input's content) and writes <outdir>/<name>.pdf.
+// `mode` "nothing" writes no PDF (a failed conversion); "slow" waits a moment first, so two requests overlap.
+function fakeSoffice(dir, mode = "ok") {
+  const log = path.join(dir, "runs.log");
+  const bin = path.join(dir, "soffice");
+  fs.writeFileSync(bin, `#!/bin/sh
+out=""; input=""; profile=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --outdir) out="$2"; shift ;;
+    -env:UserInstallation=*) profile="$1" ;;
+    --*) ;;
+    *) input="$1" ;;
+  esac
+  shift
+done
+echo "$(basename "$input") $profile $(cat "$input")" >> "${log}"
+${mode === "slow" ? "sleep 0.4" : ""}
+${mode === "nothing" ? "exit 0" : `name=$(basename "$input"); printf '%%PDF-1.4 converted %s\\n' "$(cat "$input")" > "$out/\${name%.*}.pdf"`}
+`, { mode: 0o755 });
+  return { bin, runs: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean) : []) };
+}
+
+async function withConverter(mode, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-office-test-"));
+  const fake = fakeSoffice(dir, mode);
+  const before = { bin: process.env.CBASE_SOFFICE, cache: process.env.CBASE_OFFICE_CACHE };
+  process.env.CBASE_SOFFICE = fake.bin;
+  process.env.CBASE_OFFICE_CACHE = path.join(dir, "cache");
+  try { await fn(fake); } finally {
+    if (before.bin === undefined) delete process.env.CBASE_SOFFICE; else process.env.CBASE_SOFFICE = before.bin;
+    if (before.cache === undefined) delete process.env.CBASE_OFFICE_CACHE; else process.env.CBASE_OFFICE_CACHE = before.cache;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("(1) a deck comes back as an inline PDF", async () => {
+  await withConverter("ok", async (fake) => {
+    await withServer(async ({ base, wsPath }) => {
+      const ws = await makeWorkspace(base, "OP", wsPath);
+      const chat = await makeChat(base, ws.id);
+      write(path.join(outputLocation(chat.id), "decks", "Q4 Review.pptx"), "DECK-1");
+      const r = await preview(base, chat.id, "decks/Q4 Review.pptx");
+      assert.equal(r.status, 200, await r.clone().text());
+      assert.equal(r.headers.get("content-type"), "application/pdf");
+      assert.match(r.headers.get("content-disposition") || "", /^inline;.*Q4%20Review\.pdf|^inline;.*Q4 Review\.pdf/);
+      assert.equal(r.headers.get("cache-control"), "private, no-cache");
+      assert.equal(await r.text(), "%PDF-1.4 converted DECK-1\n");
+      const [run] = fake.runs();
+      assert.match(run, /^document\.pptx -env:UserInstallation=file:\/\/\S+\/profile DECK-1$/, "a copy with its extension and a profile of its own");
+    });
+  });
+});
+
+test("(2) cache: same content once, rewritten content anew, two requests at once convert once", async () => {
+  await withConverter("slow", async (fake) => {
+    await withServer(async ({ base, wsPath }) => {
+      const ws = await makeWorkspace(base, "OQ", wsPath);
+      const chat = await makeChat(base, ws.id);
+      const file = path.join(outputLocation(chat.id), "deck.pptx");
+      write(file, "V1");
+      const [a, b] = await Promise.all([preview(base, chat.id, "deck.pptx"), preview(base, chat.id, "deck.pptx")]);
+      assert.deepEqual([a.status, b.status], [200, 200]);
+      assert.deepEqual([await a.text(), await b.text()], ["%PDF-1.4 converted V1\n", "%PDF-1.4 converted V1\n"]);
+      assert.equal(fake.runs().length, 1, "two requests at once share one conversion");
+      const again = await preview(base, chat.id, "deck.pptx");
+      assert.equal(await again.text(), "%PDF-1.4 converted V1\n");
+      assert.equal(fake.runs().length, 1, "the same content is not converted again");
+      write(file, "V2");
+      const fresh = await preview(base, chat.id, "deck.pptx");
+      assert.equal(await fresh.text(), "%PDF-1.4 converted V2\n", "a rewritten deck shows its new content");
+      assert.equal(fake.runs().length, 2);
+    });
+  });
+});
+
+test("(3) refusals: not office 415, no converter 501, nothing written 422, a path out 400/403 without a run", async () => {
+  await withConverter("ok", async (fake) => {
+    await withServer(async ({ base, wsPath }) => {
+      const ws = await makeWorkspace(base, "OR", wsPath);
+      const chat = await makeChat(base, ws.id);
+      write(path.join(outputLocation(chat.id), "notes.txt"), "text");
+      write(path.join(outputLocation(chat.id), "deck.pptx"), "D");
+      assert.equal((await preview(base, chat.id, "notes.txt")).status, 415);
+      const out = await preview(base, chat.id, "../deck.pptx");
+      assert.ok([400, 403].includes(out.status), `a path out: ${out.status}`);
+      assert.equal(fake.runs().length, 0, "the converter never ran");
+
+      process.env.CBASE_SOFFICE = path.join(path.dirname(fake.bin), "missing-soffice");
+      const none = await preview(base, chat.id, "deck.pptx");
+      assert.equal(none.status, 501);
+      assert.match((await none.json()).error, /No document converter/);
+    });
+  });
+  await withConverter("nothing", async () => {
+    await withServer(async ({ base, wsPath }) => {
+      const ws = await makeWorkspace(base, "OS", wsPath);
+      const chat = await makeChat(base, ws.id);
+      write(path.join(outputLocation(chat.id), "deck.pptx"), "D");
+      assert.equal((await preview(base, chat.id, "deck.pptx")).status, 422);
+    });
+  });
+});

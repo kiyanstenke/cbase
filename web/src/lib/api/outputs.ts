@@ -22,6 +22,10 @@ export async function loadOutputs(chatId: string): Promise<OutputsList> {
 export const outputUrl = (chatId: string, path: string, inline = false) =>
   `${API_BASE}/api/chats/${chatId}/outputs/file?path=${encodeURIComponent(path)}${inline ? "&inline=1" : ""}`;
 
+/** The PDF of an office document in the output folder (slides, text, spreadsheet), converted by the server. */
+export const outputPreviewUrl = (chatId: string, path: string) =>
+  `${API_BASE}/api/chats/${chatId}/outputs/preview?path=${encodeURIComponent(path)}`;
+
 /** The address of a folder as ZIP download; `path` empty = the whole output location. */
 export const outputFolderUrl = (chatId: string, path: string) =>
   `${API_BASE}/api/chats/${chatId}/outputs/folder?path=${encodeURIComponent(path)}`;

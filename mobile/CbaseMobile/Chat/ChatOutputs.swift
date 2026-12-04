@@ -4,8 +4,10 @@
 // (the `internal` field comes from the server). Image and Markdown as preview, other text up to
 // 1 MiB as source, everything else download + share. Routes as on the web: `GET /api/chats/:id/outputs`,
 // `GET /api/chats/:id/outputs/file?path=…[&inline=1]` and a folder as ZIP `GET /api/chats/:id/outputs/folder?path=…`
-// (server chats/outputs-routes.js).
+// (server chats/outputs-routes.js). A PDF shows in PDFKit; an office document (slides, text, spreadsheet) too, as the PDF the
+// server converts it to (`GET …/outputs/preview?path=…`, chats/office-preview.js).
 // Open: paths in chat text clickable (the own Markdown rendering Kit/Markdown.swift has no link hook for code/text).
+import PDFKit
 import SwiftUI
 import UIKit
 
@@ -33,12 +35,33 @@ private var outputsName: String { L("Outputs##files") }
 private let previewMax = 1 << 20
 
 /// The kind of a file by its extension — same table as server and web (lib/outputs.ts outputMime).
-private func outputKind(_ name: String) -> (image: Bool, markdown: Bool, text: Bool) {
+private typealias OutputKind = (image: Bool, markdown: Bool, text: Bool, pdf: Bool, office: Bool)
+
+/// Office documents the server shows as PDF — the same list as server chats/office-preview.js and web lib/outputs.ts.
+let officeExtensions = ["pptx", "ppt", "pps", "ppsx", "odp", "key", "docx", "doc", "odt", "rtf", "xlsx", "xls", "ods"]
+
+private func outputKind(_ name: String) -> OutputKind {
     let ext = (name as NSString).pathExtension.lowercased()
     let image = ["png", "jpg", "jpeg", "gif", "webp"].contains(ext)
     let markdown = ["md", "markdown"].contains(ext)
     let text = markdown || ["txt", "log", "output", "json", "csv", "yaml", "yml", "html", "htm", "js", "mjs", "ts", "svg"].contains(ext)
-    return (image, markdown, text)
+    return (image, markdown, text, ext == "pdf", officeExtensions.contains(ext))
+}
+
+/// A PDF document, scrolled and zoomed by PDFKit itself.
+private struct PDFDocumentView: UIViewRepresentable {
+    let document: PDFDocument
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.backgroundColor = .clear
+        view.document = document
+        return view
+    }
+    func updateUIView(_ view: PDFView, context: Context) {
+        if view.document !== document { view.document = document }
+    }
 }
 
 extension ChatViewModel {
@@ -50,6 +73,14 @@ extension ChatViewModel {
         try await client.data(
             "/api/chats/\(chat.id)/outputs/file",
             query: [URLQueryItem(name: "path", value: entry.path), URLQueryItem(name: "inline", value: "1")]
+        )
+    }
+
+    /// An office document as PDF, converted by the server on first open.
+    func outputPreviewPDF(_ entry: OutputEntry) async throws -> Data {
+        try await client.data(
+            "/api/chats/\(chat.id)/outputs/preview",
+            query: [URLQueryItem(name: "path", value: entry.path)]
         )
     }
 
@@ -295,6 +326,7 @@ struct OutputFileView: View {
     let entry: OutputEntry
     @State private var image: UIImage?
     @State private var text: String?
+    @State private var pdf: PDFDocument?
     @State private var file: URL?
     @State private var loading = true
     @State private var error = ""
@@ -303,7 +335,13 @@ struct OutputFileView: View {
         let kind = outputKind(entry.name)
         Group {
             if loading {
-                ProgressView()
+                if kind.office {
+                    ProgressView(L("Converting for the preview…"))
+                } else {
+                    ProgressView()
+                }
+            } else if let pdf {
+                PDFDocumentView(document: pdf).ignoresSafeArea(edges: .bottom)
             } else if let image {
                 ScrollView([.horizontal, .vertical]) {
                     Image(uiImage: image).resizable().scaledToFit().padding()
@@ -346,9 +384,20 @@ struct OutputFileView: View {
         .task(id: entry) { await load(kind) }
     }
 
-    private func load(_ kind: (image: Bool, markdown: Bool, text: Bool)) async {
+    private func load(_ kind: OutputKind) async {
         loading = true
         defer { loading = false }
+        if kind.pdf || kind.office {
+            do {
+                let data = kind.office ? try await model.outputPreviewPDF(entry) : try await model.outputData(entry)
+                pdf = PDFDocument(data: data)
+                if pdf == nil { error = L("The document could not be converted.") }
+            } catch {
+                if Task.isCancelled { return }
+                self.error = error.localizedDescription
+            }
+            return
+        }
         guard kind.image || (kind.text && entry.size <= previewMax) else { return }
         do {
             let data = try await model.outputData(entry)

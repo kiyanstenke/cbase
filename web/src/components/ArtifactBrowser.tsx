@@ -241,6 +241,8 @@ interface ModalProps {
   downloadUrl: string;
   /** Show in the window (image/PDF) — the same route with `inline=1`. */
   inlineUrl: string;
+  /** An office document (slides, text, spreadsheet) as PDF, converted by the server: shown in the PDF viewer. */
+  previewUrl?: string;
   onClose: () => void;
   /** Save the file. If the function is MISSING the text is read-only — so foreign artifacts (neighbour chat in the same folder)
    *  stay what they are. `expectedSha256` is the state the work was based on; the server rejects with 409 if someone else wrote
@@ -264,7 +266,7 @@ export function afterTheSave(file: ChatArtifact, saved: ChatArtifact, text: stri
 // no — there `**` and `#` mean nothing, and a rendering that swallows them would simply be wrong.
 const editsAsMarkdown = (mime: string) => mime.startsWith("text/markdown") || mime.startsWith("text/plain");
 
-export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineUrl, onClose, onSave }: ModalProps) {
+export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineUrl, previewUrl, onClose, onSave }: ModalProps) {
   const t = useT();
   const flat = useFlat();
   // There is NO switch between reading and editing: the text stands as it reads and can be touched. It is editable only when
@@ -450,7 +452,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   const markdownEditor = edited && editsAsMarkdown(artifact.mime);
   const textEditor = edited && !markdownEditor;
   const pdf = artifact.mime === "application/pdf";
-  const selfScrolling = edited || pdf;
+  const selfScrolling = edited || pdf || !!previewUrl;
 
   const read = (body: ChatArtifactContent) => (
     <div className="min-w-0 text-[13px]">
@@ -579,6 +581,8 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
             <div className="flex min-h-0 flex-1 flex-col p-4">
               <iframe src={inlineUrl} title={artifact.name} className="min-h-0 w-full flex-1 rounded-lg border border-edge" />
             </div>
+          ) : previewUrl ? (
+            <OfficePreview url={previewUrl} name={artifact.name} />
           ) : content?.encoding === "utf8" ? (
             read(content)
           ) : (
@@ -593,5 +597,46 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
       </div>
     </div>,
     document.body,
+  );
+}
+
+// An office document as PDF: the server converts it on first open (a few seconds), so it is fetched first and shown while
+// "Converting…" stands; a refusal names the reason instead of a JSON error in the viewer. The object URL is released on change.
+function OfficePreview({ url, name }: { url: string; name: string }) {
+  const t = useT();
+  const [state, setState] = useState<{ src: string } | { error: string } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    let src = "";
+    setState(null);
+    fetch(url, { credentials: "include" })
+      .then(async (r) => {
+        if (!r.ok) {
+          const reason = r.status === 501 ? t("The server has no document converter installed.")
+            : r.status === 413 ? t("The document is too large for a preview.")
+            : t("The document could not be converted.");
+          throw new Error(reason);
+        }
+        src = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: "application/pdf" }));
+        if (cancelled) URL.revokeObjectURL(src); else setState({ src });
+      })
+      .catch((e: Error) => { if (!cancelled) setState({ error: e.message }); });
+    return () => { cancelled = true; if (src) URL.revokeObjectURL(src); };
+  }, [url, t]);
+  if (!state) return <div className="grid h-full place-items-center text-[12px] text-dim" data-office-preview="converting">{t("Converting for the preview…")}</div>;
+  if ("error" in state) {
+    return (
+      <div className="grid h-full place-items-center px-5 text-center text-[12.5px] text-dim" data-office-preview="error">
+        <div>
+          <p>{state.error}</p>
+          <p className="mt-1">{t("You can download the file.")}</p>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col p-4" data-office-preview="ready">
+      <iframe src={state.src} title={name} className="min-h-0 w-full flex-1 rounded-lg border border-edge" />
+    </div>
   );
 }

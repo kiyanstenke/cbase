@@ -28,6 +28,7 @@
     "agent-user-browser.test.js",
     "outputs-view.test.js",
     "outputs-folder-zip.test.js",
+    "office-preview.test.js",
     "chat-browser.test.js",
     "agent-stall.test.js",
     "agent-stop.test.js",
