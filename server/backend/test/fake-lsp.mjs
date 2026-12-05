@@ -27,6 +27,9 @@
 //                 "refresh"  before answering, the server asks `workspace/semanticTokens/refresh` and waits for B
 //                 <number>   a response error with this code (-32802 ServerCancelled)
 //   trigger       { completion, signature, retrigger }   instead of the fixed trigger characters
+//   symbols       { "<absolute path>": [DocumentSymbol] }   the outline per file instead of the fixed one (a file not named: [])
+//   outgoing      { "<absolute path>:<line>:<character>": [{ path, name, kind?, range, selectionRange?, fromRanges? }] }   the
+//                            outgoing calls of the call-hierarchy item whose range starts there (the code map, codemap.test.js)
 // LOG (`FAKE_LSP_LOG`, JSONL): per received message `{ m, p }` (method, shortened params) and B's responses to own requests
 // `{ response, result }`, written synchronously, so the order is right.
 import fs from "node:fs";
@@ -172,6 +175,7 @@ async function answer(method, p) {
     case "textDocument/references": return w ? occurrences(d.text, w.word).map((range) => ({ uri, range })) : [];
     case "textDocument/documentHighlight": return w ? occurrences(d.text, w.word).map((range) => ({ range, kind: 1 })) : [];
     case "textDocument/documentSymbol":
+      if (scenario().symbols) return scenario().symbols[fileURLToPath(uri)] || [];
       if (scenario().flat) return [{ name: "Klasse", kind: 5, location: { uri, range: NULL } }, { name: "method", kind: 6, containerName: "Klasse", location: { uri, range: NULL } }];
       return [{ name: "Klasse", kind: 5, range: NULL, selectionRange: NULL, children: [{ name: "method", kind: 6, range: NULL, selectionRange: NULL }] }];
     case "workspace/symbol": return [...docs.keys()].slice(0, 1).map((u) => ({ name: `${p?.query || ""}Symbol`, kind: 12, containerName: "module", location: { uri: u, range: NULL } }));
@@ -212,7 +216,12 @@ async function answer(method, p) {
     }
     case "textDocument/prepareCallHierarchy": return w ? [{ name: w.word, kind: 12, uri, range: w.range, selectionRange: w.range, data: { secret: 1 } }] : null;
     case "callHierarchy/incomingCalls": return [{ from: { name: "caller", kind: 12, uri: p.item.uri, range: NULL, selectionRange: NULL }, fromRanges: [NULL] }];
-    case "callHierarchy/outgoingCalls": return [{ to: { name: "called", kind: 12, uri: p.item.uri, range: NULL, selectionRange: NULL }, fromRanges: [NULL] }];
+    case "callHierarchy/outgoingCalls":
+      if (scenario().outgoing) {
+        const at = `${fileURLToPath(p.item.uri)}:${p.item.range.start.line}:${p.item.range.start.character}`;
+        return (scenario().outgoing[at] || []).map((x) => ({ to: { name: x.name, kind: x.kind ?? 12, uri: uriOf(x.path), range: x.range, selectionRange: x.selectionRange || x.range }, fromRanges: x.fromRanges || [] }));
+      }
+      return [{ to: { name: "called", kind: 12, uri: p.item.uri, range: NULL, selectionRange: NULL }, fromRanges: [NULL] }];
     case "textDocument/formatting": return [{ range: NULL, newText: "// formatiert\n" }];
     case "textDocument/diagnostic": return { kind: "full", items: diagnostics(uri) };
     default: throw Object.assign(new Error(`not supported: ${method}`), { code: -32601 });
