@@ -477,6 +477,7 @@
     "code-instance-binding.test.mjs",
     "code-instance.test.mjs",
     "code-tabs-ways.test.mjs",
+    "codemap-flow.test.mjs",
     "coding-tab.test.mjs",
     "composer-form.test.mjs",
     "composer-contract.test.mjs",

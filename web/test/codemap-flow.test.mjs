@@ -1,0 +1,219 @@
+// The code map's flow diagram (spec "Codekarte", E5 / slice 3): lib/codemap-flow.ts compiled with tsc and EXECUTED on a TypeScript and a
+// Python sample (the parsers are the real @lezer/javascript and @lezer/python).
+//
+// What this guard holds:
+//   (ts)      the sequence: consecutive plain statements collapse into ONE "n lines" step; if / else if / else become one branch with
+//             three arms; a for loop with its body; try with catch and finally; return and throw close an arm, their calls come before
+//             them; await is marked; the body of an anonymous callback is not walked (its calls are not steps of this function).
+//   (linking) a call whose name span holds an edge's site links to that function (double-click goes deeper), a site of an external call
+//             marks it external with its module, a call without a site stays unlinked; a chain is named by its last link.
+//   (arrow)   `const f = () => …` inside another function: the arrow is found (not the enclosing function), its expression body is
+//             its calls plus a return.
+//   (python)  if / elif / else with the condition's call first, while, try / except / finally, raise, return.
+//   (lines)   a line of the code finds the innermost step that covers it (code -> diagram marking).
+//
+// COUNTER-TESTS BUILT IN (each a copy with ONE changed spot; the named check must turn red; a stale spot is red too):
+//   plain statements not collapsed; else arm dropped; elif not an arm; no site matching; await never marked; finally dropped;
+//   callback bodies walked; the enclosing function wins over the arrow; return without its calls; external sites ignored;
+//   except arms dropped; a Python condition's call lost; stepAtLine takes the outer step.
+//
+// Run:  node --test web/test/codemap-flow.test.mjs
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const webDir = path.resolve(here, "..");
+const tsc = path.join(webDir, "node_modules", "typescript", "bin", "tsc");
+const SOURCE = fs.readFileSync(path.join(webDir, "src", "lib", "codemap-flow.ts"), "utf8");
+
+const SABOTAGES = {
+  "plain statements not collapsed": { old: "run = run ? { from: Math.min(run.from, s.from), to: Math.max(run.to, s.to) } : s;", fresh: "close(); run = s;", catches: "ts" },
+  "else arm dropped": { old: "      if (alt) arms.push({ label: \"else\", steps: seq(bodyOf(alt)) });\n", fresh: "", catches: "ts" },
+  "elif not an arm": { old: "if (w !== \"if\" && w !== \"elif\" && w !== \"else\") continue;", fresh: "if (w !== \"if\" && w !== \"else\") continue;", catches: "python" },
+  "no site matching": { old: "const i = sites.findIndex((s, j) => !used.has(j) && s.off >= ns.from && s.off <= ns.to);", fresh: "const i = -1;", catches: "linking" },
+  "await never marked": { old: "await: x.parent?.name === \"AwaitExpression\"", fresh: "await: false", catches: "ts" },
+  "finally dropped": { old: "      } else if (c.name === \"FinallyClause\") final = seq(bodyOf(kids(c).find((x) => x.name === \"Block\")));\n", fresh: "      }\n", catches: "ts" },
+  "callback bodies walked": { old: "      if (NESTED_SCOPES.has(x.name)) return;\n      for (const c of kids(x)) walk(c);\n      if (x.name !== \"CallExpression\"", fresh: "      for (const c of kids(x)) walk(c);\n      if (x.name !== \"CallExpression\"", catches: "ts" },
+  "the enclosing function wins over the arrow": { old: "const node: SyntaxNode | null = h && lineOf(h.from) >= fn.start.line ? h : onLine ?? h;", fresh: "const node: SyntaxNode | null = h ?? onLine;", catches: "arrow" },
+  "return without its calls": { old: "return [...callsIn(n), { ...s, kind, label:", fresh: "return [{ ...s, kind, label:", catches: "ts" },
+  "external sites ignored": { old: "for (const x of links.external) for (const s of x.sites) sites.push(", fresh: "for (const x of links.external.slice(0, 0)) for (const s of x.sites) sites.push(", catches: "linking" },
+  "except arms dropped": { old: "      else arms.push({ label: short(text(parts[i].from, parts[at].from).replace(/:$/, \"\")), steps });", fresh: "      else void steps;", catches: "python" },
+  "a Python condition's call lost": { old: "      if (w !== \"else\") for (const c of parts.slice(i + 1, bodyAt)) pre.push(...callsIn(c));\n", fresh: "", catches: "python" },
+  "stepAtLine takes the outer step": { old: "(!best || s.to - s.from <= best.to - best.from)", fresh: "!best", catches: "lines" },
+};
+
+// Compile under web/node_modules, otherwise the ESM resolution does not find @lezer/*.
+const out = fs.mkdtempSync(path.join(webDir, "node_modules", ".codemap-flow-test-"));
+after(() => fs.rmSync(out, { recursive: true, force: true }));
+const srcDir = path.join(out, "src");
+fs.mkdirSync(srcDir);
+fs.writeFileSync(path.join(srcDir, "real.ts"), SOURCE);
+const copies = Object.entries(SABOTAGES).map(([name, s], i) => {
+  const file = `sabotage-${i}.ts`;
+  fs.writeFileSync(path.join(srcDir, file), SOURCE.replace(s.old, s.fresh));
+  return { name, ...s, file, places: SOURCE.split(s.old).length - 1 };
+});
+try {
+  execFileSync(process.execPath, [tsc, ...fs.readdirSync(srcDir).map((f) => path.join(srcDir, f)), "--outDir", out, "--module", "esnext", "--target", "es2022",
+    "--moduleResolution", "bundler", "--skipLibCheck", "--strict", "--lib", "es2022"], { cwd: webDir, stdio: "pipe" });
+} catch (e) {
+  const text = `${String(e.stdout || "")}${String(e.stderr || "")}`;
+  const realError = text.split("\n").filter((z) => /error TS\d+/.test(z) && !/sabotage-\d+\.ts\(/.test(z));
+  if (realError.length || !fs.existsSync(path.join(out, "real.js"))) throw new Error(`tsc: ${text}`.slice(0, 4000));
+}
+const load = (file) => import(pathToFileURL(path.join(out, file.replace(/\.ts$/, ".js"))).href);
+const REAL = await load("real.ts");
+const sabotaged = await Promise.all(copies.map(async (c) => ({ ...c, module: await load(c.file) })));
+
+// ── Samples (0-based lines as in LSP) ─────────────────────────────────────────────────────────────────────────────────────────────
+const TS = [
+  "import { load } from \"./store\";",                                                    // 0
+  "",                                                                                      // 1
+  "export async function handle(req: Request, items: string[]): Promise<number> {",      // 2
+  "  const id = req.id;",                                                                  // 3
+  "  const n = 1;",                                                                        // 4
+  "  const name = req.name.trim();",                                                       // 5
+  "  if (!id) {",                                                                          // 6
+  "    throw new Error(\"no id\");",                                                       // 7
+  "  } else if (id === \"x\") {",                                                          // 8
+  "    return 0;",                                                                         // 9
+  "  } else {",                                                                            // 10
+  "    log(id);",                                                                          // 11
+  "  }",                                                                                   // 12
+  "  for (const it of items) {",                                                           // 13
+  "    await save(it);",                                                                   // 14
+  "  }",                                                                                   // 15
+  "  try {",                                                                               // 16
+  "    this.store.load(id).then(done);",                                                   // 17
+  "  } catch (e) {",                                                                       // 18
+  "    report(e);",                                                                        // 19
+  "  } finally {",                                                                         // 20
+  "    close();",                                                                          // 21
+  "  }",                                                                                   // 22
+  "  items.forEach((x) => hidden(x));",                                                    // 23
+  "  const arrow = () => helper(1);",                                                      // 24
+  "  return count(items);",                                                                // 25
+  "}",                                                                                     // 26
+].join("\n");
+const HANDLE = { start: { line: 2, character: 0 }, selection: { line: 2, character: 22 }, end: { line: 26, character: 1 } };
+const ARROW = { start: { line: 24, character: 2 }, selection: { line: 24, character: 8 }, end: { line: 24, character: 31 } };
+const TS_LINKS = {
+  edges: [{ to: "S", sites: [{ line: 14, character: 10 }] }, { to: "L", sites: [{ line: 17, character: 15 }] }],
+  external: [{ name: "Error", where: "lib.es5", sites: [{ line: 7, character: 14 }] }],
+};
+const PY = [
+  "import os",                      // 0
+  "",                               // 1
+  "",                               // 2
+  "async def sync(items, flag):",   // 3
+  "    total = 0",                  // 4
+  "    count = 1",                  // 5
+  "    seen = set()",               // 6
+  "    if ready(flag):",            // 7
+  "        prepare(items)",         // 8
+  "    elif flag:",                 // 9
+  "        return None",            // 10
+  "    else:",                      // 11
+  "        raise ValueError(\"f\")",// 12
+  "    while items:",               // 13
+  "        item = items.pop()",     // 14
+  "        await push(item)",       // 15
+  "    try:",                       // 16
+  "        os.remove(\"x\")",       // 17
+  "    except OSError as e:",       // 18
+  "        warn(e)",                // 19
+  "    finally:",                   // 20
+  "        cleanup()",              // 21
+  "    return total",               // 22
+  "",
+].join("\n");
+const SYNC = { start: { line: 3, character: 0 }, selection: { line: 3, character: 10 }, end: { line: 22, character: 16 } };
+const PY_LINKS = { edges: [{ to: "P", sites: [{ line: 15, character: 14 }] }], external: [{ name: "remove", where: "os", sites: [{ line: 17, character: 11 }] }] };
+
+const kinds = (steps) => steps.map((s) => s.kind);
+const call = (s) => ({ label: s.label, await: s.await, target: s.target, external: s.external });
+
+const CHECKS = {
+  ts(m) {
+    const f = m.flowModel(TS, "typescript", HANDLE, TS_LINKS, { path: "src/handle.ts" });
+    assert.ok(f, "the function is found");
+    assert.deepEqual([f.from, f.to], [2, 26]);
+    assert.deepEqual(kinds(f.steps), ["lines", "call", "branch", "loop", "try", "call", "lines", "call", "return"], "the sequence");
+    assert.deepEqual([f.steps[0].from, f.steps[0].to, f.steps[0].n], [3, 4, 2], "two plain statements: ONE step \"2 lines\"");
+    const br = f.steps[2];
+    assert.deepEqual(br.arms.map((a) => a.label), ["if (!id)", "else if (id === \"x\")", "else"], "if / else if / else: one branch, three arms");
+    assert.deepEqual(br.arms.map((a) => kinds(a.steps)), [["call", "throw"], ["return"], ["call"]], "throw and return close their arm; the throw's call comes first");
+    const loop = f.steps[3];
+    assert.deepEqual([loop.label, loop.from, loop.to], ["for (const it of items)", 13, 15]);
+    assert.deepEqual(call(loop.body[0]), { label: "save", await: true, target: "S", external: null }, "await is marked");
+    const tr = f.steps[4];
+    assert.deepEqual([kinds(tr.body), tr.arms.map((a) => a.label), tr.final && kinds(tr.final)], [["call", "call"], ["catch (e)"], ["call"]], "try / catch / finally");
+    assert.equal(f.steps[5].label, "items.forEach", "the call that takes a callback is a step");
+    assert.equal(m.flatSteps(f.steps).some((s) => s.kind === "call" && (s.label === "hidden" || s.label === "helper")), false, "a callback's body is not walked");
+    assert.deepEqual(f.steps.slice(-2).map((s) => s.label), ["count", "return count(items)"], "return after its calls");
+  },
+  linking(m) {
+    const f = m.flowModel(TS, "typescript", HANDLE, TS_LINKS, { path: "src/handle.ts" });
+    const tr = f.steps[4];
+    assert.deepEqual(call(tr.body[0]), { label: "this.store.load", await: false, target: "L", external: null }, "a site in the name span links the call");
+    assert.deepEqual(call(tr.body[1]), { label: "….then", await: false, target: null, external: null }, "a chain is named by its last link; no site: unlinked");
+    assert.deepEqual(call(f.steps[2].arms[0].steps[0]), { label: "new Error", await: false, target: null, external: "lib.es5" }, "an external site: external with its module");
+    assert.equal(call(f.steps[2].arms[2].steps[0]).target, null, "log has no site");
+  },
+  arrow(m) {
+    const f = m.flowModel(TS, "typescript", ARROW, { edges: [{ to: "H", sites: [{ line: 24, character: 22 }] }], external: [] }, { path: "src/handle.ts" });
+    assert.deepEqual([f.from, f.to], [24, 24], "the arrow, not the enclosing function");
+    assert.deepEqual(f.steps.map((s) => [s.kind, s.label, s.target ?? null]), [["call", "helper", "H"], ["return", "helper(1)", null]], "an expression body: its calls, then return");
+  },
+  python(m) {
+    const f = m.flowModel(PY, "python", SYNC, PY_LINKS);
+    assert.ok(f, "the Python function is found");
+    assert.deepEqual(kinds(f.steps), ["lines", "call", "call", "branch", "loop", "try", "return"], "the sequence");
+    assert.deepEqual([f.steps[0].n, f.steps[1].label, f.steps[2].label], [2, "set", "ready"], "plain lines collapse; the condition's call comes before the branch");
+    const br = f.steps[3];
+    assert.deepEqual(br.arms.map((a) => a.label), ["if ready(flag)", "elif flag", "else"], "if / elif / else");
+    assert.deepEqual(br.arms.map((a) => kinds(a.steps)), [["call"], ["return"], ["call", "throw"]], "raise is a throw");
+    assert.deepEqual([f.steps[4].label, f.steps[4].body.map(call)], ["while items", [
+      { label: "items.pop", await: false, target: null, external: null }, { label: "push", await: true, target: "P", external: null },
+    ]]);
+    const tr = f.steps[5];
+    assert.deepEqual([tr.body.map(call), tr.arms.map((a) => a.label), tr.final && tr.final.map((s) => s.label)], [
+      [{ label: "os.remove", await: false, target: null, external: "os" }], ["except OSError as e"], ["cleanup"],
+    ], "try / except / finally");
+    assert.equal(f.steps[6].label, "return total");
+  },
+  lines(m) {
+    const f = m.flowModel(TS, "typescript", HANDLE, TS_LINKS, { path: "src/handle.ts" });
+    assert.equal(m.stepAtLine(f.steps, 14)?.label, "save", "a line finds its innermost step");
+    assert.equal(m.stepAtLine(f.steps, 4)?.kind, "lines");
+    assert.equal(m.stepAtLine(f.steps, 1), null, "outside the function: nothing");
+    assert.equal(m.lineStarts("a\nbc\n").join(","), "0,2,5");
+  },
+};
+
+test("the flow model: TS and Python samples, linking via sites, arrows, line marking", () => {
+  for (const [name, check] of Object.entries(CHECKS)) {
+    try { check(REAL); } catch (e) { e.message = `${name}: ${e.message}`; throw e; }
+  }
+});
+
+test("counter-tests: every sabotage hits exactly one spot and its check turns red", (t) => {
+  const missed = [];
+  for (const s of sabotaged) {
+    assert.equal(s.places, 1, `sabotage "${s.name}" is stale: its spot appears ${s.places} times`);
+    let red = false;
+    try { CHECKS[s.catches](s.module); } catch { red = true; }
+    if (!red) missed.push(s.name);
+  }
+  t.diagnostic(`sabotages: ${sabotaged.length}`);
+  assert.deepEqual(missed, [], "every sabotage is caught");
+});
+
+test("the parsers are direct dependencies of the web client", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(webDir, "package.json"), "utf8"));
+  for (const d of ["@lezer/javascript", "@lezer/python", "@lezer/common"]) assert.ok(pkg.dependencies[d], `${d} in web/package.json`);
+});
