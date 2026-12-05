@@ -19,6 +19,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   the map fills while the project is indexed in the background (cached per file by content, only changed files again) and
   pauses while an agent works in the same instance; a language without a language server only skips its own files. New endpoints `POST /api/projects/:id/lsp/codemap/status`, `…/graph` and
   `…/layout`.
+  HTTP links also cross repos: a call to a base URL (`${RAG_URL}/crawling/tasks`, `BASE + "/x/" + id`, `new URL(…)`) reaches
+  the route whose full path ends with it, prefixes included (FastAPI `include_router`/`APIRouter(prefix=…)`, Express
+  `app.use("/p", router)`, Flask blueprints); worktrees and copies of a repo inside the project are left out of the map.
 
 - Outputs show office documents in the window: a PowerPoint deck (also Word, Excel and their OpenDocument and older formats)
   opens as a PDF the server converts with LibreOffice the first time, kept until the file changes. On iOS, PDFs now show in

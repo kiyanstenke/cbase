@@ -5,6 +5,10 @@
 //                          and `ls-files --others --exclude-standard` — tracked plus untracked-not-ignored, through
 //                          git.js codemapGit (in the project container with an instance, in B without one). Paths relative to the
 //                          project root; embedded repos (a trailing "/") are skipped. Cap FILES_CAP — `clipped` says it hit.
+//                          Copies of a repo are left out entirely (they would double every function and bridge): a repo under a
+//                          top-level `worktrees/` folder (unless it is the only repo), and a linked worktree (`rev-parse --git-dir` ≠ `--git-common-dir`) whose
+//                          main repo is listed too (same common dir). A worktree of a repo outside the project stays — it is the
+//                          only copy shown. A failed question keeps the repo.
 //   stamps(target, rels) → Map(rel → "f:<size>:<mtimeMs>" | null): in a COPY one call per STAMP_PER_CALL paths into its container
 //                          (runtime/fileAccess.js stamp — B never reads a copy from its own disk), otherwise `lstat` in B (a link
 //                          or anything but a regular file is null: the map leaves it out).
@@ -22,9 +26,32 @@ const STAMP_PER_CALL = 500;
 const isCopy = (inst) => Boolean(inst) && String(inst.instance || "main") !== "main";
 const split = (out) => String(out ?? "").split("\0").filter((x) => x !== "" && !x.endsWith("/"));
 
+export const WORKTREE_FOLDER = "worktrees";
+
+async function withoutCopies(repos, instance) {
+  const nested = repos.filter((r) => r.relPath);
+  if (nested.length < 1) return repos;
+  const top = (r) => r.relPath.split(path.sep).join("/").split("/")[0];
+  const dirs = new Map();
+  await Promise.all(nested.map(async (r) => {
+    try {
+      const [gitDir, common] = String(await codemapGit(r.root, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], { instance })).trim().split("\n");
+      if (gitDir && common) dirs.set(r, { gitDir: path.resolve(gitDir), common: path.resolve(common) });
+    } catch { /* unknown: keep it */ }
+  }));
+  const mains = new Set([...dirs.values()].filter((d) => d.gitDir === d.common).map((d) => d.common));
+  return repos.filter((r) => {
+    if (!r.relPath) return true;
+    if (top(r) === WORKTREE_FOLDER && nested.length > 1) return false;
+    const d = dirs.get(r);
+    return !(d && d.gitDir !== d.common && mains.has(d.common));
+  });
+}
+
 export async function listFiles(target) {
-  const repos = await projectRepos(target.root, { instance: target.instance || null });
-  if (!repos.length) return null;
+  const found = await projectRepos(target.root, { instance: target.instance || null });
+  if (!found.length) return null;
+  const repos = await withoutCopies(found, target.instance || null);
   const files = new Map();
   let clipped = false;
   for (const r of repos) {

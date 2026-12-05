@@ -8,8 +8,12 @@
 //              target inside the project, `external: true` + `where` (module or path hint) for one outside
 //   passes     [{ at, name }]   identifiers passed as an argument that can name an in-project function (source.js
 //              passedNames, kept only for a function name of the file or an imported name)
-//   http       [{ at, path, method? }]   client calls with a fixed path (source.js httpCalls)
-//   routes     [{ at, path, method?, handler?, enclosing? }]   server routes (source.js routeDeclarations)
+//   http       [{ at, path, method?, base? }]   client calls with a recognisable path (http.js httpCalls; `base` = it starts with
+//              a base-URL expression)
+//   routes     [{ at, path, method?, handler?, enclosing?, receiver? }]   server routes (http.js routeDeclarations; `receiver`
+//              = the router object the route hangs on)
+//   mounts     { routers, includes, imports, defaultExport? }   router definitions, mounts with prefixes, imports — what
+//              mounts.js needs for the full route paths (http.js mountFacts); absent when the file has none
 //   failedCalls  the number of functions whose call hierarchy failed (their calls are missing, the rest stays) — optional
 // `at` is a { line, character } position; a site is `{ line, character, end: { line, character } }` (the whole range the
 // server reports).
@@ -18,7 +22,8 @@
 // with the same id in one file get `~2`, `~3` … in source order (the first keeps the bare id).
 import path from "node:path";
 import { indexReading } from "../lsp/actions.js";
-import { declaredExported, exportedNames, httpCalls, importedNames, lineStarts, looksLikeFunction, passedNames, positionAt, routeDeclarations } from "./source.js";
+import { declaredExported, exportedNames, importedNames, lineStarts, looksLikeFunction, passedNames, positionAt } from "./source.js";
+import { httpCalls, mountFacts, routeDeclarations } from "./http.js";
 
 // LSP SymbolKind numbers the map reads.
 const K = Object.freeze({ CLASS: 5, METHOD: 6, PROPERTY: 7, FIELD: 8, CONSTRUCTOR: 9, INTERFACE: 11, FUNCTION: 12, VARIABLE: 13, CONSTANT: 14 });
@@ -108,10 +113,12 @@ export function sourceFacts(file, language, text, ownNames = new Set()) {
   const starts = lineStarts(text);
   const at = (o) => positionAt(starts, o);
   const imported = importedNames(text, language);
+  const mounts = mountFacts(text, language);
   return {
     passes: passedNames(text, language).filter((p) => ownNames.has(p.name) || imported.has(p.name)).map((p) => ({ at: at(p.offset), name: p.name })),
-    http: httpCalls(text, language).map((h) => ({ at: at(h.offset), path: h.path, ...(h.method ? { method: h.method } : {}) })),
-    routes: routeDeclarations(text, language, file).map((r) => ({ at: at(r.offset), path: r.path, ...(r.method ? { method: r.method } : {}), ...(r.handler ? { handler: r.handler } : {}), ...(r.enclosing ? { enclosing: true } : {}) })),
+    http: httpCalls(text, language).map((h) => ({ at: at(h.offset), path: h.path, ...(h.method ? { method: h.method } : {}), ...(h.base ? { base: true } : {}) })),
+    routes: routeDeclarations(text, language, file).map((r) => ({ at: at(r.offset), path: r.path, ...(r.method ? { method: r.method } : {}), ...(r.handler ? { handler: r.handler } : {}), ...(r.enclosing ? { enclosing: true } : {}), ...(r.receiver ? { receiver: r.receiver } : {}) })),
+    ...(mounts ? { mounts } : {}),
   };
 }
 
