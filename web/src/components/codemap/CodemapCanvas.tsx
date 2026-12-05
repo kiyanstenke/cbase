@@ -13,6 +13,7 @@ import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
 import { touching, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
 import { anchorPoint, edgeMiddle, edgePath, layered, nodeSize, ROW_H, HEADER_H, type Point } from "@/lib/codemap-layout";
+import { textPx } from "@/lib/appearance";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 const BUNDLE_BELOW = 0.55;
@@ -168,7 +169,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
         {bundled && e.count > 1 && (
           <g transform={`translate(${mid.x},${mid.y})`}>
             <rect x={-12} y={-9} width={24} height={18} rx={9} fill="var(--color-panel)" stroke={color} strokeWidth={1} />
-            <text textAnchor="middle" dy="4" fontSize="11" fill={color} style={{ fontVariantNumeric: "tabular-nums" }}>{e.count}</text>
+            <text textAnchor="middle" dy="4" fill={color} style={{ fontSize: textPx(11), fontVariantNumeric: "tabular-nums" }}>{e.count}</text>
           </g>
         )}
       </g>
