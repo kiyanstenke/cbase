@@ -111,6 +111,8 @@ export function ChatCodeArea({ t, tabs, workspace }: { t: T; tabs: ChatTabsState
       // The chat's target asks for its git state WITH the chat — the same stock as the right bar (lib/git-state.ts), no
       // second poller; a foreign target asks its instance.
       gitChat: tabs.chatId && targetEqual(z, tabs.chatTarget) ? tabs.chatId : null,
+      // "Open in code" from the code map: only the pane of the jump's target carries it out.
+      jump: tabs.jump && targetEqual(tabs.jump.target, z) ? tabs.jump : null,
       // An entry of the timeline opens its commit's diff as a diff tab of this target (as a preview, like a click in the tree).
       openDiff: (source, o) => tabsRef.current.open({ kind: "diff", target: z, source, title: o.title, short: o.short }, { fixed: Boolean(o.fixed) }),
       // ⇧⌘V opens the preview as a tab of this target; on it, back to the source.

@@ -261,7 +261,7 @@ const CHECKS = {
     r = m.close(r, m.FILES);
     assert.deepEqual([r.views, r.active, r.tabs.length], [[], k(d("a.ts")), 1], "the explorer is closable, the code tab stays");
     assert.equal(m.close(r, m.BROWSER), r, "closing a closed view changes nothing");
-    assert.deepEqual([...m.VIEWS], [m.FILES, m.BROWSER, m.TERMINAL], "the order of the menu: explorer, browser, terminal");
+    assert.deepEqual([...m.VIEWS], [m.FILES, m.BROWSER, m.TERMINAL, m.CODEMAP], "the order of the menu: explorer, browser, terminal, code map");
     assert.deepEqual([m.isView(m.BROWSER), m.isView(m.CHAT), m.isView(k(d("a.ts"))), m.isView(7)], [true, false, false, false]);
   },
   close(m) {

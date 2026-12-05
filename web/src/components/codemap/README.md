@@ -1,0 +1,29 @@
+# `components/codemap/` — the code map of a coding chat
+
+The view `codemap` from the + menu of the chat's tab bar (`lib/chat-tabs.ts` `CODEMAP`), bound to the chat's instance like the
+Explorer. Folders and files as boxes with their functions, arrows from callers (left) to callees (right); a double-click enters a box
+or opens a function's flow diagram. The server builds the index from the language servers the editor already runs
+(`server/backend/electron/server/codemap/`); this folder only draws it.
+
+## Questions this folder answers
+
+1. **Where does the data come from?** `codemapData.ts` (`useCodemapData`): `status` every 3 s while the view is visible, `graph` only
+   for a new `version` (or another "Tests" toggle), the layout read once and written debounced. Paths and shapes:
+   `lib/api/codemap.ts` (the contract of the spec, one file).
+2. **Where is the logic?** Not here: `lib/codemap.ts` (one level, filters, "unused?", search, focus, glow keys),
+   `lib/codemap-layout.ts` (layered layout and arrow geometry), `lib/codemap-flow.ts` (Lezer → flow model). Guards
+   `web/test/codemap.test.mjs`, `web/test/codemap-flow.test.mjs`.
+3. **How do the map and the editor reach each other?** "Open in code" calls `ChatTabsState.openAt` (a file tab at a position; the
+   target's CodePane carries out `controlled.jump`). "Show on Code Map" in the editor's context menu (`components/code/codemap-command.ts`,
+   only in a chat's code area) sends `CODEMAP_FOCUS_EVENT`; the chat with the same target opens the view with `mapFocus`.
+
+## Map
+
+| File | What |
+|---|---|
+| `CodemapView.tsx` | The view: head (breadcrumbs, search ⌘F, toggles Tests · External code · Changed only, "Go to open file", "Reset layout"), map or flow, status line (progress, "Index paused, agent working", unavailable reason). Opens at the stored last level, the first time at the root. |
+| `CodemapCanvas.tsx` | One level: boxes and blocks, SVG arrows (bundled with a count below 55 % zoom, per function row above), pan (wheel, dragging the background), zoom (⌘/Ctrl + wheel, trackpad pinch), dragging boxes (stored), click = highlight + bar with file:line and "Open in code", hover card, glow of changed blocks. |
+| `CodemapFlow.tsx` | The flow diagram of one function: steps top-down, linked calls double-clickable (breadcrumbs Map › file › fnA › fnB), the code on the right (collapsible), step ↔ lines marked both ways. |
+| `codemapData.ts` | The data hook (see above). |
+
+Checked by hand in a real browser (not in the gate): pan/zoom feel, dragging, the hover card's position.

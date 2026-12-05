@@ -34,7 +34,9 @@ import type { TaskItem } from "@/lib/running-tasks";
 import type { Bubble, QueuedMessage } from "@/components/chat/chatBubbles";
 import { BASE_VEIL_PX, lastResponseIdx, type AgentState } from "@/lib/history-state";
 import { ChatInstanceChoice } from "@/components/chat/ChatInstanceChoice";
-import { targetRoot } from "@/components/chat/ChatTabBar";
+import { targetName, targetRoot } from "@/components/chat/ChatTabBar";
+import { CodemapView } from "@/components/codemap/CodemapView";
+import { targetKey } from "@/lib/chat-tabs";
 import type { InstanceOption } from "@/lib/instances-tree";
 import { CaretDown, CheckIcon, CompressIcon, FolderIcon, KebabIcon, PinIcon } from "@/components/chat/ChatIcons";
 import { contextWindowFor, fmtRunTime, fmtTokens, greeting } from "@/components/chat/ChatCatalog";
@@ -454,7 +456,7 @@ export function ChatStage(props: ChatStageProps) {
             ) : null}
           />
           {/* Terminal and browser as a tab bring their own head (the right bar's): no second title row above. */}
-          {chatTabs.tabView.kind ? null : codeFront ? <ChatTabTitle t={t} tabs={chatTabs} workspace={workspace} /> : (
+          {chatTabs.tabView.kind || chatTabs.mapVisible ? null : codeFront ? <ChatTabTitle t={t} tabs={chatTabs} workspace={workspace} /> : (
           <div className="relative flex h-9 items-center gap-1 px-3">
             {activeChat?.pinned && <span className="shrink-0 text-dim"><PinIcon /></span>}
             <h2 className="min-w-0 truncate text-[13.5px] font-medium">
@@ -605,6 +607,13 @@ export function ChatStage(props: ChatStageProps) {
         {chatTabs.codeMounted && (
           <div className={`absolute inset-0 z-[15] flex flex-col rounded-[11px] bg-panel ${chatTabs.codeVisible ? "" : "hidden"}`} style={{ paddingTop: headerH }} data-chat-code>
             <ChatCodeArea key={chatTabs.chatKey} t={t} tabs={chatTabs} workspace={workspace} />
+          </div>
+        )}
+        {/* The code map of the chat's instance (the bar's + menu): brings its own head; once shown it stays mounted (hidden), per target. */}
+        {chatTabs.mapMounted && (
+          <div className={`absolute inset-0 z-[15] flex flex-col overflow-hidden rounded-[11px] bg-panel ${chatTabs.mapVisible ? "" : "hidden"}`} style={{ paddingTop: headerH }} data-chat-view="codemap">
+            <CodemapView key={targetKey(chatTabs.chatTarget)} t={t} target={chatTabs.chatTarget} targetName={targetName(workspace, chatTabs.chatTarget)}
+              visible={chatTabs.mapVisible} focus={chatTabs.mapFocus} openFile={chatTabs.openFile} onOpenInCode={chatTabs.openAt} />
           </div>
         )}
         {/* Terminal or browser as a tab (the bar's ... menu): only the PLACE; the right bar draws the content into it via a portal

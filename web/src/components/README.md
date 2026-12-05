@@ -17,6 +17,7 @@ neighbour. The chat family lives in `chat/`; the shared chat set (below) stays a
 | `projects/` | the "Projects" tab (`ProjectsPane.tsx`), the creation dialog `ProjectCreate.tsx`, the layout view `ProjectLayout.tsx`, and `projects/git/` (the large view in the "Git" tab); the old folder dialog without an ops marker is `FolderDialog.tsx` at the top level | there |
 | `timeline/` | the per-project timeline: `Timeline.tsx` (large in the project view, compact in the right chat rail), `TimelineRow.tsx`, `TimelineCard.tsx`, `TimelineForm.tsx` (kind → icon ONCE); wire `lib/api/timeline.ts`, jump to the chat row `lib/rows-jump.ts` + `chat/chatRowsJump.ts` | there |
 | `git-bar/` | building blocks of the git bar (`GitSidebar.tsx`, top level) that carry a file of their own, e.g. `GitGraph.tsx` (graph over all branches as in VS Code); computation in `lib/git-graph.ts` | there |
+| `codemap/` | the code map of a coding chat (view `codemap` in the + menu of the chat tab bar): `CodemapView` (head, status line), `CodemapCanvas` (boxes, arrows, pan/zoom, drag), `CodemapFlow` (flow diagram with code), data hook `codemapData.ts`; logic in `lib/codemap.ts`, `lib/codemap-layout.ts`, `lib/codemap-flow.ts`, seam `lib/api/codemap.ts` | there |
 
 ## Frame
 
