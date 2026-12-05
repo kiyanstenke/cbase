@@ -18,7 +18,7 @@
 //   routeDeclarations(text, language, file) → [{ offset, path, method?, handler? }]: server routes —
 //                                  express style `app.get("/x", handler)` (receiver `app`, `router`, `server`, `fastify`, `…Router`,
 //                                  `…App`; without a handler NAME no handler block), FastAPI/Flask decorators `@app.get("/x")`/`@bp.route("/x", methods=["POST"])` (handler = the
-//                                  next `def`), cbase's own style `p === "/api/x" && m === "GET"` / `sub === "/x" && m === "POST"`
+//                                  next `def`), cbase's own style (a path compared with `p` or `sub`, then the method with `m`)
 //                                  (`enclosing: true`: the enclosing function), and Next.js `app/**/api/**/route.ts` (handlers = the exported
 //                                  functions named after an HTTP method). A mount prefix (`app.use("/api", router)`) is NOT followed.
 //   routeMatches(route, call)    → does a client path (and method) hit a route pattern (`:id`, `{id}`, `<id>`, `[id]` = one segment)?
