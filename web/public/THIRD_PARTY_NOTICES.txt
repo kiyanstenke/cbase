@@ -239,7 +239,10 @@ lightningcss* packages are MPL-2.0 and used at build time only; caniuse-lite dat
   @codemirror/search 6.7.1 — MIT — https://github.com/codemirror/search
   @codemirror/state 6.7.1 — MIT — https://github.com/codemirror/state
   @codemirror/view 6.43.6 — MIT — https://github.com/codemirror/view
+  @lezer/common 1.5.2 — MIT — https://github.com/lezer-parser/common
   @lezer/highlight 1.2.3 — MIT — https://github.com/lezer-parser/highlight
+  @lezer/javascript 1.5.4 — MIT — https://github.com/lezer-parser/javascript
+  @lezer/python 1.1.19 — MIT — https://github.com/lezer-parser/python
   @replit/codemirror-minimap 0.5.2 — MIT — https://github.com/replit/codemirror-minimap
   @uiw/react-codemirror 4.25.11 — MIT — https://github.com/uiwjs/react-codemirror
   @xterm/addon-fit 0.11.0 — MIT — https://github.com/xtermjs/xterm.js
