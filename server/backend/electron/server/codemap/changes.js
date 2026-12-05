@@ -1,0 +1,102 @@
+// The change marks of the code map (spec E13): what the instance's working state changed against the point where it branched
+// off the main branch — like the git bar of the chat. Per code repo:
+//   main branch   gitView/mainBranch.js selectMainBranch (origin/HEAD → main → master, the remote ref before the local one)
+//   base          `git merge-base HEAD <main>` (on the main branch itself: HEAD — then only the uncommitted work counts)
+//   diff          `git diff -U0 --no-renames --relative <base> --` — working tree against the base, committed AND uncommitted;
+//                 untracked files (from the listing) are new as a whole.
+// → { base, sha, ok, files: { [rel]: { new: true } | { hunks: [{ start, count, oldCount }] } } }: `base` the main branch's short
+//   name (several repos with different names: joined with ", "), `sha` the merge base (one repo) — `ok` false if a repo has no
+//   main branch, no common history or a git call failed (its files then carry no marks: unknown is not "unchanged").
+//
+// markOf(fn, fileChange) → "new" | "changed" | undefined — a function whose lines intersect a hunk; "new" if its file is new
+//   or pure additions (old count 0) cover all its lines (one boundary line excepted, see THE SLIDE).
+import path from "node:path";
+import { codemapGit } from "../git.js";
+import { selectMainBranch } from "../gitView/mainBranch.js";
+
+const HUNK = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
+/** `git diff -U0` output → { [path]: { new } | { hunks } } (paths as git prints them after `+++ b/` / `--- a/`). Pure. */
+export function parseDiff(out) {
+  const files = {};
+  let current = null;
+  let from = null;
+  for (const line of String(out ?? "").split("\n")) {
+    if (line.startsWith("diff --git ")) { current = null; from = null; continue; }
+    if (line.startsWith("--- ")) { from = line.slice(4); continue; }
+    if (line.startsWith("+++ ")) {
+      const to = line.slice(4);
+      if (to === "/dev/null") { current = null; continue; } // deleted: nothing to mark
+      const rel = to.replace(/^b\//, "");
+      current = from === "/dev/null" ? (files[rel] = { new: true }) : (files[rel] ||= { hunks: [] });
+      continue;
+    }
+    const h = HUNK.exec(line);
+    if (h && current && current.hunks) {
+      const oldCount = h[1] === undefined ? 1 : Number(h[1]);
+      const count = h[3] === undefined ? 1 : Number(h[3]);
+      current.hunks.push({ start: Number(h[2]), count, oldCount });
+    }
+  }
+  return files;
+}
+
+/** The mark of one function against the change of its file. Lines 0-based (LSP), hunks 1-based (git). */
+// ADDED LINES of a hunk `-o,n +s,c`: the new lines after the first min(o, c) — the first ones replace old lines.
+// THE SLIDE: a function appended after another one ends in the same line as its neighbour (`}`, a blank line), and git often
+// reports the addition shifted by that one line (`+}` `+function f() {` … with the old `}` matched to the new last one). So a
+// function counts as new when pure additions cover all its lines but at most its first OR its last one, and nothing else
+// touches it.
+export function markOf(fn, change) {
+  if (!change) return undefined;
+  if (change.new) return "new";
+  const a = fn.start.line, b = fn.end.line;
+  let hit = false, other = false;
+  const added = new Set();
+  for (const h of change.hunks || []) {
+    // a deletion (count 0) sits after line `start` — it touches that line
+    const first = h.count === 0 ? Math.max(0, h.start - 1) : h.start - 1;
+    const last = h.count === 0 ? first : h.start - 1 + h.count - 1;
+    if (last < a || first > b) continue;
+    hit = true;
+    if (h.count === 0) { other = true; continue; }
+    // of a hunk's new lines the first `oldCount` replace old ones, the rest are added (git joins a change and an addition
+    // right after it into one hunk)
+    const addedFrom = first + Math.min(h.oldCount, h.count);
+    for (let l = Math.max(a, first); l <= Math.min(b, last); l++) { if (l >= addedFrom) added.add(l); else other = true; }
+  }
+  if (!hit) return undefined;
+  if (!other) {
+    const missing = [];
+    for (let l = a; l <= b; l++) if (!added.has(l)) missing.push(l);
+    if (missing.length === 0 || (missing.length === 1 && b > a && (missing[0] === a || missing[0] === b))) return "new";
+  }
+  return "changed";
+}
+
+export async function changesOf(target, repos, untracked = []) {
+  const files = {};
+  const names = new Set();
+  let sha = null;
+  let ok = true;
+  const inst = target.instance || null;
+  for (const r of repos || []) {
+    const cwd = r.relPath ? r.root : target.root;
+    const prefix = r.relPath ? `${r.relPath.split(path.sep).join("/")}/` : "";
+    try {
+      const refs = String(await codemapGit(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"], { instance: inst })).split("\n").filter(Boolean);
+      let originHead = null;
+      try { originHead = String(await codemapGit(cwd, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], { instance: inst })).trim() || null; } catch { originHead = null; }
+      const main = selectMainBranch({ originHead, refs });
+      if (!main) { ok = false; continue; }
+      const base = String(await codemapGit(cwd, ["merge-base", "HEAD", main.ref], { instance: inst })).trim();
+      if (!/^[0-9a-f]{7,64}$/.test(base)) { ok = false; continue; }
+      names.add(main.ref.replace(/^refs\/(remotes|heads)\//, ""));
+      sha = repos.length === 1 ? base : null;
+      const out = await codemapGit(cwd, ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-renames", "--relative", base, "--"], { instance: inst });
+      for (const [rel, change] of Object.entries(parseDiff(out))) files[`${prefix}${rel}`] = change;
+    } catch { ok = false; }
+  }
+  for (const rel of untracked) files[rel] = { new: true };
+  return { base: names.size ? [...names].sort().join(", ") : null, ...(sha ? { sha } : {}), ok: ok && names.size > 0, files };
+}

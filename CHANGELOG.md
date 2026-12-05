@@ -8,6 +8,14 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Code map, server side: a background index per project and instance of the functions of a TypeScript/JavaScript or Python
+  project and the calls between them, computed through the language servers the editor already runs and cached per file by
+  content (it survives restarts and re-indexes only changed files). It runs only while the map is open, in small batches, and
+  pauses while an agent works in the same instance. Functions changed against the point where the instance branched off the
+  main branch are marked new or changed; HTTP calls with a fixed path are linked to the matching server route, and functions
+  passed as callbacks get an edge of their own. New endpoints `POST /api/projects/:id/lsp/codemap/status`, `…/graph` and
+  `…/layout` (stored positions per project).
+
 - Outputs show office documents in the window: a PowerPoint deck (also Word, Excel and their OpenDocument and older formats)
   opens as a PDF the server converts with LibreOffice the first time, kept until the file changes. On iOS, PDFs now show in
   the app as well. New endpoint `GET /api/chats/:id/outputs/preview?path=…`; the backend image now carries LibreOffice

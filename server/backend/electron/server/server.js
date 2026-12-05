@@ -102,6 +102,7 @@ import { projectNamesRestartGrace } from "./projectbox/names.js";
 import { afterOccupancy, projectLocked, projectLock, wakeProject, setErrorAttempt, setStoppedStart, setInstanceForChat, setLanguageServiceEnd, setLanguageServiceGroups } from "./projectbox/idle.js";
 import { endAllSessions as endAllLanguageServer, endSessions as endLanguageServer, groupsInB as languageServerGroupsInB, setInterpreterSupplier, setStartLock as setLanguageServiceStartLock } from "./lsp/sessions.js";
 import { setFormatter, setInterpreterMachine, setStatusAddition } from "./lsp/actions.js";
+import { setCodemapBusy } from "./codemap/index.js";
 import { projectFormatter, statusAddition as languageServiceStatusAddition } from "./lsp/formatter.js";
 import { interpreterAction, interpreterFor } from "./lsp/interpreter.js";
 import { nudgeStopped, instanceStartCandidates } from "./projectbox/instance-stop.js";
@@ -132,7 +133,7 @@ import {
   copiesRemoveCleanUp, copiesRemoveRestartGrace, copiesRemoveTurnEnd, copiesRemoveWake,
 } from "./stacks/remove.js";
 import { setArchiveObserver, setCopyWork } from "./runs/archive.js";
-import { instanceNameForChat, setCopySource } from "./runs/instance.js";
+import { instanceIdentifierOf, instanceNameForChat, setCopySource, turnIdentifier, turnsInProject } from "./runs/instance.js";
 // The chat moves into its copy — the source of the child chats and the wake-up call in the restart grace; the transitions themselves
 // (move-in, move-out) are called by the setter stacks/state.js.
 import { copyKind, copiesWakeRestartGrace, migrateCopiesFree } from "./stacks/inset.js";
@@ -445,6 +446,12 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   setInterpreterMachine(interpreterAction);
   setInterpreterSupplier(interpreterFor);
   setStatusAddition(languageServiceStatusAddition);
+  // The code map's index yields to an agent turn in the same instance (codemap/index.js "paused") — codemap/ does not know runs/.
+  // A turn without an instance (a project without a project container) counts for main.
+  setCodemapBusy((target) => {
+    const want = instanceIdentifierOf(target?.instance) || `${target?.projectId}/main`;
+    return turnsInProject(target?.projectId).some((chatId) => (turnIdentifier(chatId) || `${target?.projectId}/main`) === want);
+  });
   setTerminalEndObserver(({ identifier }) => checkBackLayout(typeof identifier === "string" && identifier.includes("/") ? identifier.slice(0, identifier.lastIndexOf("/")) : null));
   setLayoutRevert(revertWaiting);
   setDynWorkflowAccess({ situation: dynWorkflowSituation, stop: (chatId, runId) => stopDynWorkflow(chatId, runId, { from: "human" })?.status === 200 });

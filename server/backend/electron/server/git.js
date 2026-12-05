@@ -619,6 +619,17 @@ export async function readGitTree(projectPath, opts = {}) {
   return projects.length ? { repos, projects } : { repos };
 }
 
+// ── The code map ───────────────────────────────────────────────────────────────────────────────
+// The code map (codemap/files.js, codemap/changes.js) reads through THIS starter — with an instance in the project container
+// (main or copy), without one in B — and only with the reading subcommands listed here (anything else throws before a start).
+// → stdout; throws like every call of this file (`containerStands`, `situation`, exit ≠ 0).
+export const CODEMAP_GIT = Object.freeze(["ls-files", "diff", "merge-base", "rev-parse", "symbolic-ref", "for-each-ref", "hash-object"]);
+export async function codemapGit(cwd, args, { instance = null, timeout = 30_000 } = {}) {
+  const sub = (Array.isArray(args) ? args : []).find((a) => typeof a === "string" && !a.startsWith("-") && !a.includes("="));
+  if (!CODEMAP_GIT.includes(sub)) throw new Error(`codemapGit: "${sub}" is not a reading subcommand of the code map`);
+  return git(cwd, args, { instance, timeout, maxBuffer: STATUS_OUTPUT });
+}
+
 // ── Ignored by git ─────────────────────────────────────────────────────────────────────────────
 // The explorer dims what git ignores (VS Code `gitDecoration.ignoredResourceForeground`). A `--ignored` on the git view's status
 // (READ_COMMANDS.status, `--untracked-files=all`) would name EVERY file under `node_modules` — hence a SEPARATE call only the

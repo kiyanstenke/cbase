@@ -219,6 +219,7 @@
     "lsp-agents.test.js",
     "lsp-formatter.test.js",
     "lsp-core.test.js",
+    "codemap.test.js",
     "lsp-markdown.test.js",
     "lsp-vu.test.js",
     "lsp-vv.test.js",

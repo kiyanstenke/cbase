@@ -9,6 +9,7 @@ import { Readable } from "node:stream";
 import { gitApply, gitBlame, gitCheckout, gitCherryPick, gitCommit, gitDiff, gitDiscard, gitFetch, gitIgnored, gitLog, gitMerge, gitMergeAbort, gitPull, gitPush, gitRebase, gitShow, gitStage, gitStageBlock, gitStashList, gitStashOp, gitStashPush, gitStashShow, gitSubmoduleStatus, gitSubmoduleUpdate, gitUnstage, gitWorktreeAdd, gitWorktreeList, gitWorktreeRemove, gitTimeAxis, listBranches, readGitTree } from "../git.js";
 import { copyEntry, createEntry, deleteEntry, listDir, quickOpenFiles, readFile as readProjectFile, renameEntry, resolveInside, searchFiles, uploadFiles, writeFile as writeProjectFile } from "../files.js";
 import { abortOf, lspEditorResponse } from "../lsp/routes.js";
+import { codemapResponse } from "../codemap/index.js";
 import { createTerminal } from "../terminal.js";
 import { terminalFolder } from "./terminal-folder.js";
 import { debugLaunch } from "../debug.js";
@@ -678,6 +679,19 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null) 
     try { cwd = await terminalFolder(root, b.cwd, inst); }
     catch (e) { const text = String(e?.message || e); return done(Number(e?.status) || 400, { error: text, ...(e?.code ? { code: e.code } : {}) }); }
     try { return done(201, { ...createTerminal({ cwd, cols: b.cols, rows: b.rows, tag: session, instance: inst }), available: true }); } catch (e) { return done(200, { available: false, error: String(e.message || e) }); }
+  }
+
+  // The code map (codemap/): `POST /lsp/codemap/<status|graph|layout>` — BEFORE the generic `/lsp/<action>` below, project
+  // level only (the target of the project in the route's instance, lspTargetFor without a file). The index reads the
+  // instance through the language service and git; the backend writes only its cache and the layout setting: no setup lock.
+  if (sub.startsWith("/lsp/codemap/") && m === "POST") {
+    const b = await readBodyOrEmpty(req);
+    if (!opts.projectId) return done(400, { error: T("The code map exists only for a project.") });
+    let target;
+    try { target = lspTargetFor(root, opts, null); }
+    catch (e) { return done(Number(e?.status) || 409, { error: String(e?.message || e) }); }
+    const r = codemapResponse(sub.slice("/lsp/codemap/".length), b, target);
+    return done(r.status, r.body);
   }
 
   // The editor's language service: `POST /lsp/<action>` — the computation in lsp/actions.js, the target of the file here
