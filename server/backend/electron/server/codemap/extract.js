@@ -1,24 +1,33 @@
 // One file of the code map: the language server's outline and outgoing calls → the cache entry of the file. Pure except for
-// `indexFile`, which asks the language server through the existing computation (lsp/actions.js editorAction — `outline`, and per
-// function `call_hierarchy` with `position` = the start of its `selectionRange`, `direction: "outgoing"`, the body the editor
-// sends). What the entry holds stays relative to the file, so it is valid as long as the file's sha256 is:
+// `indexFile`, which asks the language server through lsp/actions.js `indexReading` (the outline, then per function the
+// outgoing call hierarchy at the start of its `selectionRange` — the same requests as the editor's `outline`/`call_hierarchy`,
+// as a guest: it never replaces an editor buffer and closes what it opened). What the entry holds stays relative to the file,
+// so it is valid as long as the file's sha256 is:
 //   functions  [{ id, file, name, container?, kind, exported, start, end, selection, lines, detail? }]   (contract shape)
 //   calls      [{ from, name, file?, sel?, where?, external?, sites }] — `file`+`sel` (the callee's selectionRange start) for a
 //              target inside the project, `external: true` + `where` (module or path hint) for one outside
-//   passes     [{ at, name }]   identifiers passed as an argument (source.js passedNames)
+//   passes     [{ at, name }]   identifiers passed as an argument that can name an in-project function (source.js
+//              passedNames, kept only for a function name of the file or an imported name)
 //   http       [{ at, path, method? }]   client calls with a fixed path (source.js httpCalls)
-//   routes     [{ at, path, method?, handler? }]   server routes (source.js routeDeclarations)
-// `at` is a { line, character } position in the file.
+//   routes     [{ at, path, method?, handler?, enclosing? }]   server routes (source.js routeDeclarations)
+//   failedCalls  the number of functions whose call hierarchy failed (their calls are missing, the rest stays) — optional
+// `at` is a { line, character } position; a site is `{ line, character, end: { line, character } }` (the whole range the
+// server reports).
+//
+// IDS (contract, "Fassung 2"): `<file>#<container.>name`, without a line — inserting a line above changes no id. Two functions
+// with the same id in one file get `~2`, `~3` … in source order (the first keeps the bare id).
 import path from "node:path";
-import { editorAction } from "../lsp/actions.js";
-import { declaredExported, exportedNames, httpCalls, lineStarts, looksLikeFunction, passedNames, positionAt, routeDeclarations } from "./source.js";
+import { indexReading } from "../lsp/actions.js";
+import { declaredExported, exportedNames, httpCalls, importedNames, lineStarts, looksLikeFunction, passedNames, positionAt, routeDeclarations } from "./source.js";
 
 // LSP SymbolKind numbers the map reads.
 const K = Object.freeze({ CLASS: 5, METHOD: 6, PROPERTY: 7, FIELD: 8, CONSTRUCTOR: 9, INTERFACE: 11, FUNCTION: 12, VARIABLE: 13, CONSTANT: 14 });
 const NAME = /^[A-Za-z_$][\w$]*$/;
 
 const pos = (p) => ({ line: Number(p?.line) || 0, character: Number(p?.character) || 0 });
-export const functionId = (file, container, name, line) => `${file}#${container ? `${container}.` : ""}${name}@${line}`;
+const site = (r) => ({ ...pos(r?.start), end: pos(r?.end || r?.start) });
+export const functionId = (file, container, name) => `${file}#${container ? `${container}.` : ""}${name}`;
+const before = (a, b) => a.line - b.line || a.character - b.character;
 
 /** Is the name exported (see the header of source.js)? Python: no part of the chain starts with "_" (a dunder does not count). */
 function pythonPublic(chain) { return chain.every((n) => !n.startsWith("_") || /^__\w+__$/.test(n)); }
@@ -37,7 +46,8 @@ export function functionsOf(file, language, symbols, text) {
       const line = rows[pos(range.start).line] ?? "";
       const selLine = rows[pos(sel.start).line] ?? "";
       const variable = s.kind === K.VARIABLE || s.kind === K.CONSTANT || s.kind === K.PROPERTY || s.kind === K.FIELD;
-      const isFn = named && (s.kind === K.FUNCTION || s.kind === K.METHOD || s.kind === K.CONSTRUCTOR || (variable && looksLikeFunction(selLine, name)));
+      const following = variable ? rows.slice(pos(sel.start).line + 1, Math.min(pos(range.end).line + 1, pos(sel.start).line + 31)).join("\n") : "";
+      const isFn = named && (s.kind === K.FUNCTION || s.kind === K.METHOD || s.kind === K.CONSTRUCTOR || (variable && looksLikeFunction(selLine, name, { language, following })));
       const top = chain.length === 0;
       const ownExported = language === "python" ? pythonPublic([...chain, name])
         : top ? declaredExported(line) || declaredExported(selLine) || names.has(name)
@@ -47,7 +57,7 @@ export function functionsOf(file, language, symbols, text) {
         const container = chain.length ? chain.join(".") : undefined;
         const method = s.kind === K.METHOD || s.kind === K.CONSTRUCTOR || parentKind === K.CLASS || parentKind === K.INTERFACE;
         out.push({
-          id: functionId(file, container, name, start.line), file, name, ...(container ? { container } : {}),
+          id: functionId(file, container, name), file, name, ...(container ? { container } : {}),
           kind: method ? "method" : "function", exported: Boolean(ownExported), start, end, selection: pos(sel.start),
           lines: end.line - start.line + 1, ...(s.detail ? { detail: String(s.detail).slice(0, 300) } : {}),
         });
@@ -58,6 +68,14 @@ export function functionsOf(file, language, symbols, text) {
     }
   };
   walk(symbols, [], null, false);
+  // source order, then the duplicate suffixes
+  out.sort((a, b) => before(a.start, b.start) || before(a.selection, b.selection));
+  const seen = new Map();
+  for (const fn of out) {
+    const n = (seen.get(fn.id) || 0) + 1;
+    seen.set(fn.id, n);
+    if (n > 1) fn.id = `${fn.id}~${n}`;
+  }
   return out;
 }
 
@@ -74,42 +92,44 @@ export function whereOf(file) {
 }
 const outsideInProject = (rel) => /(^|\/)(node_modules|site-packages|\.venv|venv)\//.test(rel);
 
-/** One call of `call_hierarchy` → the stored call (or null). `listed(rel)` says whether a project path is a file of the map. */
+/** One outgoing call (`{ item, ranges }` of lsp/actions.js) → the stored call (or null). `listed(rel)`: a file of the map? */
 export function callOf(fromId, c, listed) {
   const item = c?.item;
   if (!item?.name) return null;
-  const sites = (Array.isArray(c.ranges) ? c.ranges : []).map((r) => pos(r?.start));
+  const sites = (Array.isArray(c.ranges) ? c.ranges : []).map(site);
   const file = String(item.file || "");
   if (item.external || path.isAbsolute(file) || outsideInProject(file)) return { from: fromId, name: String(item.name), external: true, where: whereOf(file), sites };
   if (!listed(file)) return { from: fromId, name: String(item.name), external: true, where: file, sites };
   return { from: fromId, name: String(item.name), file, sel: pos((item.selectionRange || item.range)?.start), sites };
 }
 
-/** The text heuristics of a file (positions, not offsets). */
-export function sourceFacts(file, language, text) {
+/** The text heuristics of a file (positions, not offsets). `ownNames`: the function names of the file. */
+export function sourceFacts(file, language, text, ownNames = new Set()) {
   const starts = lineStarts(text);
   const at = (o) => positionAt(starts, o);
+  const imported = importedNames(text, language);
   return {
-    passes: passedNames(text, language).map((p) => ({ at: at(p.offset), name: p.name })),
+    passes: passedNames(text, language).filter((p) => ownNames.has(p.name) || imported.has(p.name)).map((p) => ({ at: at(p.offset), name: p.name })),
     http: httpCalls(text, language).map((h) => ({ at: at(h.offset), path: h.path, ...(h.method ? { method: h.method } : {}) })),
-    routes: routeDeclarations(text, language, file).map((r) => ({ at: at(r.offset), path: r.path, ...(r.method ? { method: r.method } : {}), ...(r.handler ? { handler: r.handler } : {}) })),
+    routes: routeDeclarations(text, language, file).map((r) => ({ at: at(r.offset), path: r.path, ...(r.method ? { method: r.method } : {}), ...(r.handler ? { handler: r.handler } : {}), ...(r.enclosing ? { enclosing: true } : {}) })),
   };
 }
 
 /**
- * Index one file: `outline`, then per function `call_hierarchy` (outgoing). `target` is the instance's target (lsp/limit.js);
- * `text` the content already read (passed as `diskText`, so the server computes on exactly the hashed state). Throws what
- * editorAction throws (LspNot without a service — the caller stops the loop).
+ * Index one file. `target` is the instance's target (lsp/limit.js); `text` the content already read (the server computes on
+ * exactly the hashed state, unless an editor buffer is open — then `onBuffer`). Throws what indexReading throws (LspNot
+ * without a service — the caller skips the language; a server error on the outline — the file failed).
  */
 export async function indexFile(target, file, language, text, listed, { between = null } = {}) {
   const t = { ...target, abs: path.join(target.root, file) };
-  const outline = await editorAction("outline", t, { file, diskText: text });
-  const functions = functionsOf(file, language, outline?.symbols, text);
+  let functions = [];
+  const r = await indexReading(t, text, (symbols) => { functions = functionsOf(file, language, symbols, text); return functions.map((fn) => fn.selection); }, { between });
   const calls = [];
-  for (const fn of functions) {
-    if (between) await between();
-    const r = await editorAction("call_hierarchy", t, { file, diskText: text, position: fn.selection, direction: "outgoing" });
-    for (const c of Array.isArray(r?.calls) ? r.calls : []) { const call = callOf(fn.id, c, listed); if (call) calls.push(call); }
-  }
-  return { functions, calls, ...sourceFacts(file, language, text) };
+  let failedCalls = 0;
+  functions.forEach((fn, i) => {
+    const slot = r.calls[i];
+    if (!slot || slot.error) { failedCalls++; return; }
+    for (const c of slot.calls || []) { const call = callOf(fn.id, c, listed); if (call) calls.push(call); }
+  });
+  return { functions, calls, ...sourceFacts(file, language, text, new Set(functions.map((fn) => fn.name))), ...(failedCalls ? { failedCalls } : {}), ...(r.onBuffer ? { onBuffer: true } : {}) };
 }

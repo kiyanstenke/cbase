@@ -30,6 +30,8 @@
 //   symbols       { "<absolute path>": [DocumentSymbol] }   the outline per file instead of the fixed one (a file not named: [])
 //   outgoing      { "<absolute path>:<line>:<character>": [{ path, name, kind?, range, selectionRange?, fromRanges? }] }   the
 //                            outgoing calls of the call-hierarchy item whose range starts there (the code map, codemap.test.js)
+//   symbolError   ["<absolute path>"]   documentSymbol of these files answers with a server error
+//   outgoingError ["<absolute path>:<line>:<character>"]   outgoingCalls of these items answers with a server error
 // LOG (`FAKE_LSP_LOG`, JSONL): per received message `{ m, p }` (method, shortened params) and B's responses to own requests
 // `{ response, result }`, written synchronously, so the order is right.
 import fs from "node:fs";
@@ -175,6 +177,7 @@ async function answer(method, p) {
     case "textDocument/references": return w ? occurrences(d.text, w.word).map((range) => ({ uri, range })) : [];
     case "textDocument/documentHighlight": return w ? occurrences(d.text, w.word).map((range) => ({ range, kind: 1 })) : [];
     case "textDocument/documentSymbol":
+      if ((scenario().symbolError || []).includes(fileURLToPath(uri))) throw Object.assign(new Error("outline failed"), { code: -32603 });
       if (scenario().symbols) return scenario().symbols[fileURLToPath(uri)] || [];
       if (scenario().flat) return [{ name: "Klasse", kind: 5, location: { uri, range: NULL } }, { name: "method", kind: 6, containerName: "Klasse", location: { uri, range: NULL } }];
       return [{ name: "Klasse", kind: 5, range: NULL, selectionRange: NULL, children: [{ name: "method", kind: 6, range: NULL, selectionRange: NULL }] }];
@@ -219,6 +222,7 @@ async function answer(method, p) {
     case "callHierarchy/outgoingCalls":
       if (scenario().outgoing) {
         const at = `${fileURLToPath(p.item.uri)}:${p.item.range.start.line}:${p.item.range.start.character}`;
+        if ((scenario().outgoingError || []).includes(at)) throw Object.assign(new Error("calls failed"), { code: -32603 });
         return (scenario().outgoing[at] || []).map((x) => ({ to: { name: x.name, kind: x.kind ?? 12, uri: uriOf(x.path), range: x.range, selectionRange: x.selectionRange || x.range }, fromRanges: x.fromRanges || [] }));
       }
       return [{ to: { name: "called", kind: 12, uri: p.item.uri, range: NULL, selectionRange: NULL }, fromRanges: [NULL] }];

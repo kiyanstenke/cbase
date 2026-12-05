@@ -6,14 +6,16 @@
 //   entries   { [rel]: cache entry } (index.js) — `generated` entries never appear, `test` ones only with `tests: true`
 //   changes   changes.js changesOf (or null: not computed — `changed.ok` false)
 // Resolution, all within the files SHOWN:
-//   call edge     the callee's file + selectionRange start = an indexed function's selection; else the innermost function of
-//                 that file containing it; else the one with the callee's name in that file. Not found ⇒ dropped (a class, a
-//                 variable). A callee in a hidden test file is dropped as well (it is not foreign code).
+//   call edge     the callee's file + selectionRange start = an indexed function's selection, else the innermost function of
+//                 that file containing it — accepted ONLY if its name is the callee's name (the stored position ages when the
+//                 callee's file is edited and the caller's is not); otherwise the function with the callee's name in that file
+//                 (a top-level one first). Not found ⇒ dropped (a class, a variable). A callee in a hidden test file is dropped
+//                 as well (it is not foreign code).
 //   callback      (E14b) a passed identifier inside a function → a function of the same file with that name, else the ONE
 //                 exported function with that name in the project; never the function itself, never where a call edge to the
 //                 same target exists.
-//   route kind    a route declaration's `handler` names a function of its file; without one (cbase's own style) the innermost
-//                 function containing the declaration is the handler.
+//   route kind    a route declaration's `handler` names a function of its file; cbase's own style (`enclosing`) takes the
+//                 innermost function containing the declaration; any other route without a handler name has no handler.
 //   bridges       (E14a) a client call inside a function × every route it matches (source.js routeMatches) with a handler.
 import { markOf } from "./changes.js";
 import { routeMatches } from "./source.js";
@@ -21,6 +23,7 @@ import { routeMatches } from "./source.js";
 const before = (a, b) => a.line < b.line || (a.line === b.line && a.character <= b.character);
 const contains = (fn, p) => before(fn.start, p) && before(p, fn.end);
 const key = (file, p) => `${file}:${p.line}:${p.character}`;
+const sameSite = (a, b) => a.line === b.line && a.character === b.character && a.end?.line === b.end?.line && a.end?.character === b.end?.character;
 
 function innermost(list, p) {
   let best = null;
@@ -58,7 +61,7 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
   const routes = [];
   for (const [rel, e] of shown) {
     for (const r of e.routes || []) {
-      const handler = r.handler ? sameFileByName(rel, r.handler) : innermost(byFile.get(rel), r.at);
+      const handler = r.handler ? sameFileByName(rel, r.handler) : r.enclosing ? innermost(byFile.get(rel), r.at) : null;
       if (!handler) continue;
       handler.kind = "route";
       routes.push({ ...r, handler });
@@ -71,18 +74,20 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
     const k = `${from}\0${to}\0${kind}`;
     if (!edges.has(k)) edges.set(k, { from, to, kind, sites: [] });
     const target = edges.get(k);
-    for (const s of sites || []) if (!target.sites.some((x) => x.line === s.line && x.character === s.character)) target.sites.push(s);
+    for (const s of sites || []) if (!target.sites.some((x) => sameSite(x, s))) target.sites.push(s);
   };
   for (const [, e] of shown) {
     for (const c of e.calls || []) {
       if (c.external) {
         const k = `${c.from}\0${c.name}\0${c.where}`;
         if (!external.has(k)) external.set(k, { from: c.from, name: c.name, where: c.where, sites: [] });
-        external.get(k).sites.push(...(c.sites || []));
+        const list = external.get(k).sites;
+        for (const s of c.sites || []) if (!list.some((x) => sameSite(x, s))) list.push(s);
         continue;
       }
       if (!byFile.has(c.file)) continue;
-      const to = bySel.get(key(c.file, c.sel)) || innermost(byFile.get(c.file), c.sel) || sameFileByName(c.file, c.name);
+      const at = bySel.get(key(c.file, c.sel)) || innermost(byFile.get(c.file), c.sel);
+      const to = at && at.name === c.name ? at : sameFileByName(c.file, c.name);
       if (to) edge(c.from, to.id, "call", c.sites);
     }
   }
@@ -94,7 +99,7 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
       const exported = (byName.get(p.name) || []).filter((fn) => fn.exported);
       const to = sameFileByName(rel, p.name) || (exported.length === 1 ? exported[0] : null);
       if (!to || to.id === from.id || calls.has(`${from.id}\0${to.id}`)) continue;
-      edge(from.id, to.id, "callback", [p.at]);
+      edge(from.id, to.id, "callback", [{ ...p.at, end: { line: p.at.line, character: p.at.character + p.name.length } }]);
     }
   }
   const bridges = [];

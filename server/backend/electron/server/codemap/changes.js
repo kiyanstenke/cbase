@@ -16,15 +16,18 @@ import { selectMainBranch } from "../gitView/mainBranch.js";
 
 const HUNK = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-/** `git diff -U0` output → { [path]: { new } | { hunks } } (paths as git prints them after `+++ b/` / `--- a/`). Pure. */
+/** `git diff -U0` output → { [path]: { new } | { hunks } } (paths as git prints them after `+++ b/` / `--- a/` — the call fixes
+ *  the prefixes with --src-prefix/--dst-prefix). The `---`/`+++` header lines count ONLY between `diff --git` and the first `@@`
+ *  of that file; after it a line is hunk content (`--- x` can be a removed line `-- x`). Pure. */
 export function parseDiff(out) {
   const files = {};
   let current = null;
   let from = null;
+  let header = false;
   for (const line of String(out ?? "").split("\n")) {
-    if (line.startsWith("diff --git ")) { current = null; from = null; continue; }
-    if (line.startsWith("--- ")) { from = line.slice(4); continue; }
-    if (line.startsWith("+++ ")) {
+    if (line.startsWith("diff --git ")) { current = null; from = null; header = true; continue; }
+    if (header && line.startsWith("--- ")) { from = line.slice(4); continue; }
+    if (header && line.startsWith("+++ ")) {
       const to = line.slice(4);
       if (to === "/dev/null") { current = null; continue; } // deleted: nothing to mark
       const rel = to.replace(/^b\//, "");
@@ -32,10 +35,13 @@ export function parseDiff(out) {
       continue;
     }
     const h = HUNK.exec(line);
-    if (h && current && current.hunks) {
-      const oldCount = h[1] === undefined ? 1 : Number(h[1]);
-      const count = h[3] === undefined ? 1 : Number(h[3]);
-      current.hunks.push({ start: Number(h[2]), count, oldCount });
+    if (h) {
+      header = false;
+      if (current && current.hunks) {
+        const oldCount = h[1] === undefined ? 1 : Number(h[1]);
+        const count = h[3] === undefined ? 1 : Number(h[3]);
+        current.hunks.push({ start: Number(h[2]), count, oldCount });
+      }
     }
   }
   return files;
@@ -93,7 +99,7 @@ export async function changesOf(target, repos, untracked = []) {
       if (!/^[0-9a-f]{7,64}$/.test(base)) { ok = false; continue; }
       names.add(main.ref.replace(/^refs\/(remotes|heads)\//, ""));
       sha = repos.length === 1 ? base : null;
-      const out = await codemapGit(cwd, ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-renames", "--relative", base, "--"], { instance: inst });
+      const out = await codemapGit(cwd, ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--relative", base, "--"], { instance: inst });
       for (const [rel, change] of Object.entries(parseDiff(out))) files[`${prefix}${rel}`] = change;
     } catch { ok = false; }
   }
