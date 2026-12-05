@@ -21,7 +21,7 @@ const HOVER_MS = 380;
 
 const KIND_MARK: Record<CodemapFunction["kind"], string> = { function: "ƒ", method: "m", route: "R" };
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onPositions, selection, onSelect, center, onEnter, onFlow, onOpenInCode }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpenInCode }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -29,7 +29,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   degree: ReadonlyMap<string, { callers: number; callees: number }>;
   glow: ReadonlySet<string>;
   positions: Readonly<Record<string, Point>>;
-  onPositions: (p: Record<string, Point>) => void;
+  /** A stored node was dragged to `p` (written as a layout patch). */
+  onMove: (key: string, p: Point) => void;
   selection: string | null;
   onSelect: (key: string | null) => void;
   center: { seq: number; key: string | null };
@@ -114,7 +115,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     if (g.kind === "node" && g.moved && g.key) {
       const node = view.nodes.find((n) => n.key === g.key);
       const p = dragged[g.key];
-      if (node?.saved && p) onPositions({ ...positions, [g.key]: { x: Math.round(p.x), y: Math.round(p.y) } });
+      if (node?.saved && p) onMove(g.key, { x: Math.round(p.x), y: Math.round(p.y) });
       return;
     }
     if (g.moved) return;

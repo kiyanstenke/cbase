@@ -5,15 +5,19 @@
 //   (ts)      the sequence: consecutive plain statements collapse into ONE "n lines" step; if / else if / else become one branch with
 //             three arms; a for loop with its body; try with catch and finally; return and throw close an arm, their calls come before
 //             them; await is marked; the body of an anonymous callback is not walked (its calls are not steps of this function).
-//   (linking) a call whose name span holds an edge's site links to that function (double-click goes deeper), a site of an external call
-//             marks it external with its module, a call without a site stays unlinked; a chain is named by its last link.
+//   (linking) the REAL site shapes: tsserver reports the whole callee expression (`this.store.load` from `this`, `console.log` from
+//             `console`, `new Error` as `Error`), Pyright the name. A call links when a site ENDS at the end of its name (double-click goes
+//             deeper); an external site marks it external with its module; a call without a site stays unlinked; in a chain
+//             `a.first().second()` with a site only for `second` the outer call gets it (exact pass first), not the inner one; a site
+//             without `end` still links through the fallback (start within the callee, at the name first); a chain is named by its last link.
 //   (arrow)   `const f = () => …` inside another function: the arrow is found (not the enclosing function), its expression body is
 //             its calls plus a return.
 //   (python)  if / elif / else with the condition's call first, while, try / except / finally, raise, return.
 //   (lines)   a line of the code finds the innermost step that covers it (code -> diagram marking).
 //
 // COUNTER-TESTS BUILT IN (each a copy with ONE changed spot; the named check must turn red; a stale spot is red too):
-//   plain statements not collapsed; else arm dropped; elif not an arm; no site matching; await never marked; finally dropped;
+//   plain statements not collapsed; else arm dropped; elif not an arm; no exact end matching; no fallback matching; site matched by
+//   its start inside the name only (the old rule, misses tsserver's ranges); await never marked; finally dropped;
 //   callback bodies walked; the enclosing function wins over the arrow; return without its calls; external sites ignored;
 //   except arms dropped; a Python condition's call lost; stepAtLine takes the outer step.
 //
@@ -34,7 +38,9 @@ const SABOTAGES = {
   "plain statements not collapsed": { old: "run = run ? { from: Math.min(run.from, s.from), to: Math.max(run.to, s.to) } : s;", fresh: "close(); run = s;", catches: "ts" },
   "else arm dropped": { old: "      if (alt) arms.push({ label: \"else\", steps: seq(bodyOf(alt)) });\n", fresh: "", catches: "ts" },
   "elif not an arm": { old: "if (w !== \"if\" && w !== \"elif\" && w !== \"else\") continue;", fresh: "if (w !== \"if\" && w !== \"else\") continue;", catches: "python" },
-  "no site matching": { old: "const i = sites.findIndex((s, j) => !used.has(j) && s.off >= ns.from && s.off <= ns.to);", fresh: "const i = -1;", catches: "linking" },
+  "no exact end matching": { old: "const i = sites.findIndex((s, j) => !used.has(j) && s.endOff === c.name.to);", fresh: "const i = -1;", catches: "linking" },
+  "no fallback matching": { old: "      if (pick) { used.add(pick.j); linkOf.set(c.key, pick.s); }\n", fresh: "", catches: "linking" },
+  "site matched by its start inside the name only": { old: "s.endOff === c.name.to);", fresh: "s.off >= c.name.from && s.off <= c.name.to);", catches: "linking" },
   "await never marked": { old: "await: x.parent?.name === \"AwaitExpression\"", fresh: "await: false", catches: "ts" },
   "finally dropped": { old: "      } else if (c.name === \"FinallyClause\") final = seq(bodyOf(kids(c).find((x) => x.name === \"Block\")));\n", fresh: "      }\n", catches: "ts" },
   "callback bodies walked": { old: "      if (NESTED_SCOPES.has(x.name)) return;\n      for (const c of kids(x)) walk(c);\n      if (x.name !== \"CallExpression\"", fresh: "      for (const c of kids(x)) walk(c);\n      if (x.name !== \"CallExpression\"", catches: "ts" },
@@ -82,7 +88,7 @@ const TS = [
   "  } else if (id === \"x\") {",                                                          // 8
   "    return 0;",                                                                         // 9
   "  } else {",                                                                            // 10
-  "    log(id);",                                                                          // 11
+  "    console.log(id);",                                                                  // 11
   "  }",                                                                                   // 12
   "  for (const it of items) {",                                                           // 13
   "    await save(it);",                                                                   // 14
@@ -101,9 +107,19 @@ const TS = [
 ].join("\n");
 const HANDLE = { start: { line: 2, character: 0 }, selection: { line: 2, character: 22 }, end: { line: 26, character: 1 } };
 const ARROW = { start: { line: 24, character: 2 }, selection: { line: 24, character: 8 }, end: { line: 24, character: 31 } };
+// tsserver's ranges: the callee expression before `(` (recordCallSite → node.expression).
+const site = (line, character, endCharacter) => ({ line, character, end: { line, character: endCharacter } });
 const TS_LINKS = {
-  edges: [{ to: "S", sites: [{ line: 14, character: 10 }] }, { to: "L", sites: [{ line: 17, character: 15 }] }],
-  external: [{ name: "Error", where: "lib.es5", sites: [{ line: 7, character: 14 }] }],
+  edges: [
+    { to: "S", sites: [site(14, 10, 14)] },     // save
+    { to: "L", sites: [site(17, 4, 19)] },      // this.store.load
+    { to: "R", sites: [{ line: 19, character: 4 }] }, // report: no end (fallback)
+  ],
+  external: [
+    { name: "Error", where: "lib.es5", sites: [site(7, 14, 19)] },          // new Error → `Error`
+    { name: "log", where: "lib.dom", sites: [site(11, 4, 15)] },            // console.log
+    { name: "then", where: "lib.es2015.promise", sites: [site(17, 4, 28)] }, // this.store.load(id).then
+  ],
 };
 const PY = [
   "import os",                      // 0
@@ -132,7 +148,8 @@ const PY = [
   "",
 ].join("\n");
 const SYNC = { start: { line: 3, character: 0 }, selection: { line: 3, character: 10 }, end: { line: 22, character: 16 } };
-const PY_LINKS = { edges: [{ to: "P", sites: [{ line: 15, character: 14 }] }], external: [{ name: "remove", where: "os", sites: [{ line: 17, character: 11 }] }] };
+// Pyright's ranges: the name.
+const PY_LINKS = { edges: [{ to: "P", sites: [site(15, 14, 18)] }], external: [{ name: "remove", where: "os", sites: [site(17, 11, 17)] }] };
 
 const kinds = (steps) => steps.map((s) => s.kind);
 const call = (s) => ({ label: s.label, await: s.await, target: s.target, external: s.external });
@@ -159,13 +176,20 @@ const CHECKS = {
   linking(m) {
     const f = m.flowModel(TS, "typescript", HANDLE, TS_LINKS, { path: "src/handle.ts" });
     const tr = f.steps[4];
-    assert.deepEqual(call(tr.body[0]), { label: "this.store.load", await: false, target: "L", external: null }, "a site in the name span links the call");
-    assert.deepEqual(call(tr.body[1]), { label: "….then", await: false, target: null, external: null }, "a chain is named by its last link; no site: unlinked");
+    assert.deepEqual(call(tr.body[0]), { label: "this.store.load", await: false, target: "L", external: null }, "tsserver's whole-expression site links by its end");
+    assert.deepEqual(call(tr.body[1]), { label: "….then", await: false, target: null, external: "lib.es2015.promise" }, "the chain's outer call gets ITS site; named by its last link");
     assert.deepEqual(call(f.steps[2].arms[0].steps[0]), { label: "new Error", await: false, target: null, external: "lib.es5" }, "an external site: external with its module");
-    assert.equal(call(f.steps[2].arms[2].steps[0]).target, null, "log has no site");
+    assert.deepEqual(call(f.steps[2].arms[2].steps[0]), { label: "console.log", await: false, target: null, external: "lib.dom" }, "console.log is external");
+    assert.equal(tr.arms[0].steps[0].target, "R", "a site without end links through the fallback");
+    assert.equal(f.steps[5].target, null, "items.forEach has no site: unlinked");
+    // Only the outer call of a chain is in the index: the inner one must not take its site.
+    const CHAIN = ["function c() {", "  a.first().second();", "}"].join("\n");
+    const g = m.flowModel(CHAIN, "typescript", { start: { line: 0, character: 0 }, selection: { line: 0, character: 9 }, end: { line: 2, character: 1 } },
+      { edges: [{ to: "SEC", sites: [site(1, 2, 18)] }], external: [] }, { path: "c.ts" });
+    assert.deepEqual(g.steps.map((x) => [x.label, x.target]), [["a.first", null], ["….second", "SEC"]], "exact end before any fallback");
   },
   arrow(m) {
-    const f = m.flowModel(TS, "typescript", ARROW, { edges: [{ to: "H", sites: [{ line: 24, character: 22 }] }], external: [] }, { path: "src/handle.ts" });
+    const f = m.flowModel(TS, "typescript", ARROW, { edges: [{ to: "H", sites: [site(24, 22, 28)] }], external: [] }, { path: "src/handle.ts" });
     assert.deepEqual([f.from, f.to], [24, 24], "the arrow, not the enclosing function");
     assert.deepEqual(f.steps.map((s) => [s.kind, s.label, s.target ?? null]), [["call", "helper", "H"], ["return", "helper(1)", null]], "an expression body: its calls, then return");
   },

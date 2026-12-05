@@ -1,13 +1,18 @@
-// The code map's data as a hook: `useCodemapData(target, visible, tests)`. Asks `status` every 3 s while the view is visible (that
-// also keeps the server's index "wanted"; spec: without a question no index runs), fetches `graph` only for a new `version` or a
-// changed "Tests" toggle (E12), and remembers which blocks changed against the previous graph so the view lets them glow briefly.
-// The layout (stored positions and the last level) is read once and written debounced. Paths and shapes: lib/api/codemap.ts.
-import { useCallback, useEffect, useRef, useState } from "react";
+// The code map's data as a hook: `useCodemapData(target, visible, tests, shown)`. It carries out the rules of lib/codemap-sync.ts with
+// timers and requests: `status` every 3 s while asking makes sense (`shouldAsk`), `graph` when a new version exists (`wantGraph`, also
+// when the state is "unavailable"), the layout as `LayoutSync` (local until a `get` succeeded, written as a debounced `patch`, flushed
+// on unmount; a failed `get` is retried with the next round). Which blocks changed against the previous graph glows briefly (E12).
+// Paths and shapes: lib/api/codemap.ts.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  codemapGraph, codemapLayoutGet, codemapLayoutSet, codemapStatus, CODEMAP_POLL_MS,
-  type CodemapGraph, type CodemapLayout, type CodemapLayoutSet, type CodemapStatus, type CodemapTarget,
+  codemapGraph, codemapLayoutGet, codemapLayoutPatch, codemapStatus, CODEMAP_POLL_MS,
+  type CodemapGraph, type CodemapLayoutPatch, type CodemapPoint, type CodemapStatus, type CodemapTarget,
 } from "@/lib/api";
 import { changedKeys } from "@/lib/codemap";
+import {
+  LAYOUT_EMPTY, layoutFailed, layoutLoaded, layoutPatch, layoutView, resetPatch, shouldAsk, takePatch, wantGraph,
+  type LayoutSync, type Loaded,
+} from "@/lib/codemap-sync";
 
 const GLOW_MS = 1600;
 const SAVE_MS = 800;
@@ -18,9 +23,12 @@ export type CodemapData = {
   error: string | null;
   /** Keys that changed with the last graph (functions, their files and folders); empty after the glow. */
   glow: ReadonlySet<string>;
-  layout: CodemapLayout | null;
-  /** Store positions (the whole map) and/or the last level; debounced, the latest wins. */
-  save: (set: CodemapLayoutSet) => void;
+  /** Base + pending positions and the last level; `loaded` false until a `get` succeeded (positions are then local only). */
+  layout: { positions: Record<string, CodemapPoint>; last: string | null; loaded: boolean; error: string | null; clipped: boolean };
+  /** Merge positions (null deletes) and/or the last level; written debounced, only after a successful `get`. */
+  patch: (p: CodemapLayoutPatch) => void;
+  /** "Reset layout": delete these keys. */
+  reset: (keys: Iterable<string>) => void;
 };
 
 export function useCodemapData(target: CodemapTarget | null, visible: boolean, tests: boolean, shown: () => boolean = () => true): CodemapData {
@@ -28,24 +36,46 @@ export function useCodemapData(target: CodemapTarget | null, visible: boolean, t
   const [graph, setGraph] = useState<CodemapGraph | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [glow, setGlow] = useState<ReadonlySet<string>>(() => new Set());
-  const [layout, setLayout] = useState<CodemapLayout | null>(null);
+  const [sync, setSyncState] = useState<LayoutSync>(LAYOUT_EMPTY);
+  const syncRef = useRef<LayoutSync>(LAYOUT_EMPTY);
+  const setSync = useCallback((f: (s: LayoutSync) => LayoutSync) => { syncRef.current = f(syncRef.current); setSyncState(syncRef.current); }, []);
   const graphRef = useRef<CodemapGraph | null>(null);
-  const loaded = useRef<{ version: number | null; tests: boolean } | null>(null);
+  const loaded = useRef<Loaded>(null);
   const testsRef = useRef(tests);
   testsRef.current = tests;
   const shownRef = useRef(shown);
   shownRef.current = shown;
   const apiBase = target?.apiBase ?? null, instance = target?.instance ?? null;
 
-  // Layout once per target.
-  useEffect(() => {
+  // Writing: whatever is pending leaves as ONE patch; a failed write goes back to pending.
+  const flush = useCallback(() => {
     if (!apiBase) return;
-    let alive = true;
-    codemapLayoutGet({ apiBase, instance }).then((l) => { if (alive) setLayout(l); }, () => { if (alive) setLayout({ positions: {}, last: null }); });
-    return () => { alive = false; };
-  }, [apiBase, instance]);
+    const t = takePatch(syncRef.current);
+    if (!t) return;
+    setSync(() => t.next);
+    void codemapLayoutPatch({ apiBase, instance }, t.patch).then(
+      (r) => { if (r.clipped) setSync((s) => ({ ...s, clipped: true })); },
+      () => setSync((s) => layoutPatch(s, t.patch)),
+    );
+  }, [apiBase, instance, setSync]);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const schedule = useCallback(() => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => { saveTimer.current = null; flush(); }, SAVE_MS);
+  }, [flush]);
 
-  // Poll while visible.
+  const getLayout = useCallback(async (t: CodemapTarget) => {
+    try {
+      const l = await codemapLayoutGet(t);
+      setSync((s) => layoutLoaded(s, l));
+      schedule(); // what was dragged before the get now leaves
+    } catch (e) {
+      setSync((s) => layoutFailed(s, e instanceof Error ? e.message : String(e)));
+    }
+  }, [setSync, schedule]);
+  useEffect(() => { if (apiBase) void getLayout({ apiBase, instance }); }, [apiBase, instance, getLayout]);
+
+  // Poll.
   const tick = useRef(0);
   useEffect(() => {
     if (!apiBase || !visible) return;
@@ -54,29 +84,27 @@ export function useCodemapData(target: CodemapTarget | null, visible: boolean, t
     let timer: ReturnType<typeof setTimeout> | null = null;
     const round = async () => {
       const mine = ++tick.current;
-      // Off screen (another Coding tab, a hidden browser tab): no question, so the server's index is not kept "wanted" for nobody.
-      if (!shownRef.current() && loaded.current) { timer = setTimeout(() => { void round(); }, CODEMAP_POLL_MS); return; }
       try {
+        if (!shouldAsk({ visible: true, shown: shownRef.current(), hasGraph: graphRef.current !== null })) return;
+        if (!syncRef.current.loaded) void getLayout(t); // retried until a get succeeds
         const s = await codemapStatus(t);
         if (!alive || mine !== tick.current) return;
         setStatus(s);
         setError(null);
-        const l = loaded.current;
-        const want = s.state !== "unavailable" && (!l || l.tests !== testsRef.current || (s.version !== null && s.version !== l.version));
-        if (want) {
-          const asked = testsRef.current;
-          const g = await codemapGraph(t, { tests: asked });
-          if (!alive) return;
-          loaded.current = { version: g.version ?? s.version, tests: asked };
-          const prior = graphRef.current;
-          graphRef.current = g;
-          setGraph(g);
-          // A toggle is not a change: only a new version of the same view glows.
-          const keys = prior && l && l.tests === asked ? changedKeys(prior, g) : new Set<string>();
-          if (keys.size) {
-            setGlow(keys);
-            setTimeout(() => { if (alive) setGlow(new Set()); }, GLOW_MS);
-          }
+        const asked = testsRef.current;
+        if (!wantGraph(loaded.current, s, asked)) return;
+        const prior = loaded.current;
+        const g = await codemapGraph(t, { tests: asked });
+        if (!alive) return;
+        loaded.current = { version: g.version ?? s.version!, tests: asked };
+        const old = graphRef.current;
+        graphRef.current = g;
+        setGraph(g);
+        // A toggle is not a change: only a new version of the same view glows.
+        const keys = old && prior && prior.tests === asked ? changedKeys(old, g) : new Set<string>();
+        if (keys.size) {
+          setGlow(keys);
+          setTimeout(() => { if (alive) setGlow(new Set()); }, GLOW_MS);
         }
       } catch (e) {
         if (alive) setError(e instanceof Error ? e.message : String(e));
@@ -86,29 +114,17 @@ export function useCodemapData(target: CodemapTarget | null, visible: boolean, t
     };
     void round();
     return () => { alive = false; if (timer) clearTimeout(timer); };
-  }, [apiBase, instance, visible, tests]);
+  }, [apiBase, instance, visible, tests, getLayout]);
 
-  // Debounced writes: what is pending merges, the latest value of each field wins.
-  const pending = useRef<CodemapLayoutSet | null>(null);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const save = useCallback((set: CodemapLayoutSet) => {
-    if (!apiBase) return;
-    pending.current = { ...(pending.current ?? {}), ...set };
-    setLayout((l) => ({ positions: set.positions ?? l?.positions ?? {}, last: set.last ?? l?.last ?? null }));
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      const body = pending.current;
-      pending.current = null;
-      if (body) void codemapLayoutSet({ apiBase, instance }, body).catch(() => {});
-    }, SAVE_MS);
-  }, [apiBase, instance]);
-  // A write still pending when the view goes away is sent at once.
-  useEffect(() => () => {
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    const body = pending.current;
-    pending.current = null;
-    if (body && apiBase) void codemapLayoutSet({ apiBase, instance }, body).catch(() => {});
-  }, [apiBase, instance]);
+  const patch = useCallback((p: CodemapLayoutPatch) => { setSync((s) => layoutPatch(s, p)); schedule(); }, [setSync, schedule]);
+  const reset = useCallback((keys: Iterable<string>) => { setSync((s) => layoutPatch(s, resetPatch(s, keys))); schedule(); }, [setSync, schedule]);
+  // A write still pending when the view goes away leaves at once (never before a successful get: `takePatch` says null then).
+  useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); flush(); }, [flush]);
 
-  return { status, graph, error, glow, layout, save };
+  const view = useMemo(() => layoutView(sync), [sync]); // a stable object: the canvas resets its drags when it changes
+  return {
+    status, graph, error, glow,
+    layout: { positions: view.positions, last: view.last, loaded: sync.loaded, error: sync.error, clipped: sync.clipped },
+    patch, reset,
+  };
 }

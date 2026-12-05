@@ -1,12 +1,16 @@
-// The code map's seam to the backend (spec "Codekarte", contract server <-> web): three routes under the project's code prefix, next to
-// the language-service routes and BEFORE the generic `/lsp/<action>` branch, each for the chat's instance (`?instance=` like the other
-// `/lsp/*` calls):
+// The code map's seam to the backend (spec "Codekarte", contract server <-> web, version 2): three routes under the project's code
+// prefix, next to the language-service routes and BEFORE the generic `/lsp/<action>` branch, each for the chat's instance (`?instance=`
+// like the other `/lsp/*` calls):
 //
-//   POST <apiBase>/lsp/codemap/status  {}                          -> { state, done, total, version, reason? }
-//        Asking wakes the index and keeps it "wanted" for about a minute; without a question no index runs.
-//   POST <apiBase>/lsp/codemap/graph   { tests }                   -> { version, root, files, functions, edges, external, bridges, changed }
-//   POST <apiBase>/lsp/codemap/layout  { get: true }               -> { positions, last? }
-//                                      { set: { positions?, last? } }
+//   POST <apiBase>/lsp/codemap/status  {}             -> { state, done, total, version, reason?, languages?, clipped? }
+//        Asking wakes the index and keeps it "wanted" for about a minute; without a question no index runs. `state` is "unavailable"
+//        only if NO language works; a single missing language server shows in `languages[<language>] = { state, reason? }`.
+//   POST <apiBase>/lsp/codemap/graph   { tests }      -> { version, root, files, functions, edges, external, bridges, changed, clipped? }
+//        Function ids carry no line: `<file>#<container.>name`, `~2`, `~3` … for the same name again in one file. Call sites carry
+//        their whole range (`{ line, character, end }`; tsserver: the callee expression, Pyright: the name).
+//   POST <apiBase>/lsp/codemap/layout  { get: true }  -> { positions, last?, clipped? }
+//                                      { patch: { positions?: { [key]: {x,y} | null }, last? } } -> merges, null deletes a key
+//        The web writes only by `patch`, and only after a successful `get` (`set` stays for tools).
 //
 // This is the ONE place that knows paths and shapes: every response goes through a `norm*` function with a default per field (a missing
 // number is `null`, never 0; an entry without its identity drops out), so a small deviation of the server is a fix in this file.
@@ -32,12 +36,21 @@ export const CODEMAP_POLL_MS = 3000;
 export type CodemapTarget = { apiBase: string; instance: string | null };
 /** 0-based like LSP. */
 export type CodemapPos = { line: number; character: number };
+/** A call site: its start and the end of the range the language server reported (a missing end is the start). */
+export type CodemapSite = CodemapPos & { end: CodemapPos };
 
-export type CodemapStatus = { state: CodemapState; done: number | null; total: number | null; version: number | null; reason: string | null };
+export type CodemapLanguageStatus = { state: "ok" | "unavailable"; reason: string | null };
+export type CodemapStatus = {
+  state: CodemapState; done: number | null; total: number | null; version: number | null; reason: string | null;
+  /** Per language; empty = not said. */
+  languages: Record<string, CodemapLanguageStatus>;
+  /** The file list was capped. */
+  clipped: boolean;
+};
 
 export type CodemapFile = { path: string; language: CodemapLanguage | null; test: boolean; functions: string[] };
 export type CodemapFunction = {
-  /** `<file>#<container.>name@<startLine>` */
+  /** `<file>#<container.>name`, `~n` for the n-th function of the same name in one file (no line: inserting a line changes no id). */
   id: string;
   file: string;
   name: string;
@@ -51,8 +64,8 @@ export type CodemapFunction = {
   detail: string | null;
   change: CodemapChange | null;
 };
-export type CodemapEdge = { from: string; to: string; kind: CodemapEdgeKind; sites: CodemapPos[] };
-export type CodemapExternal = { from: string; name: string; where: string; sites: CodemapPos[] };
+export type CodemapEdge = { from: string; to: string; kind: CodemapEdgeKind; sites: CodemapSite[] };
+export type CodemapExternal = { from: string; name: string; where: string; sites: CodemapSite[] };
 export type CodemapBridge = { from: string; to: string; method: string | null; path: string };
 export type CodemapGraph = {
   version: number | null;
@@ -64,8 +77,13 @@ export type CodemapGraph = {
   bridges: CodemapBridge[];
   /** The base the change marks are computed against, and whether that worked (`ok: false`: no marks, not "nothing changed"). */
   changed: { base: string | null; ok: boolean };
+  /** The file list was capped: the map shows part of the project. */
+  clipped: boolean;
 };
-export type CodemapLayout = { positions: Record<string, { x: number; y: number }>; last: string | null };
+export type CodemapPoint = { x: number; y: number };
+export type CodemapLayout = { positions: Record<string, CodemapPoint>; last: string | null; clipped: boolean };
+/** A layout write: merged on the server; `null` deletes a key. */
+export type CodemapLayoutPatch = { positions?: Record<string, CodemapPoint | null>; last?: string };
 
 // ── Normalisers ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
@@ -73,23 +91,40 @@ const num = (x: unknown): number | null => (typeof x === "number" && Number.isFi
 const str = (x: unknown): string | null => (typeof x === "string" && x ? x : null);
 const oneOf = <T extends string>(list: readonly T[], x: unknown): T | null => (typeof x === "string" && (list as readonly string[]).includes(x) ? (x as T) : null);
 const arr = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
+/** `clipped` is a flag; an object (`{ files: … }`) with any true or positive field counts too. */
+const clippedOf = (x: unknown): boolean => x === true || (isObj(x) && Object.values(x).some((v) => v === true || (typeof v === "number" && v > 0)));
 const pos = (x: unknown): CodemapPos | null => {
   if (!isObj(x)) return null;
   const line = num(x.line), character = num(x.character);
   return line === null || line < 0 ? null : { line, character: character !== null && character >= 0 ? character : 0 };
 };
-const sites = (x: unknown): CodemapPos[] => arr(x).map(pos).filter((p): p is CodemapPos => p !== null);
+const site = (x: unknown): CodemapSite | null => {
+  const start = pos(x);
+  if (!start) return null;
+  const end = isObj(x) ? pos(x.end) : null;
+  return { ...start, end: end && (end.line > start.line || (end.line === start.line && end.character >= start.character)) ? end : { line: start.line, character: start.character } };
+};
+const sites = (x: unknown): CodemapSite[] => arr(x).map(site).filter((p): p is CodemapSite => p !== null);
 
 export function normCodemapStatus(raw: unknown): CodemapStatus {
   const o = isObj(raw) ? raw : {};
   // An unknown state is "unavailable" with the server's word as the reason, never a made-up "ready".
   const state = oneOf(CODEMAP_STATES, o.state);
+  const languages: Record<string, CodemapLanguageStatus> = {};
+  if (isObj(o.languages)) {
+    for (const [k, v] of Object.entries(o.languages)) {
+      if (!isObj(v)) continue;
+      languages[k] = { state: v.state === "ok" ? "ok" : "unavailable", reason: str(v.reason) ?? (v.state !== "ok" && typeof v.state === "string" ? v.state : null) };
+    }
+  }
   return {
     state: state ?? "unavailable",
     done: num(o.done),
     total: num(o.total),
     version: num(o.version),
     reason: str(o.reason) ?? (state ? null : typeof o.state === "string" ? o.state : null),
+    languages,
+    clipped: clippedOf(o.clipped),
   };
 }
 
@@ -112,8 +147,9 @@ function normFunction(x: unknown): CodemapFunction | null {
 
 export function normCodemapGraph(raw: unknown): CodemapGraph {
   const o = isObj(raw) ? raw : {};
-  const functions = arr(o.functions).map(normFunction).filter((f): f is CodemapFunction => f !== null);
-  const ids = new Set(functions.map((f) => f.id));
+  const functions: CodemapFunction[] = [];
+  const ids = new Set<string>();
+  for (const f of arr(o.functions).map(normFunction)) if (f && !ids.has(f.id)) { ids.add(f.id); functions.push(f); } // an id is unique
   const files: CodemapFile[] = [];
   const seen = new Set<string>();
   for (const x of arr(o.files)) {
@@ -153,7 +189,10 @@ export function normCodemapGraph(raw: unknown): CodemapGraph {
     bridges.push({ from, to, method: str(x.method), path: str(x.path) ?? "" });
   }
   const ch = isObj(o.changed) ? o.changed : {};
-  return { version: num(o.version), root: typeof o.root === "string" ? o.root : "", files, functions, edges, external, bridges, changed: { base: str(ch.base), ok: ch.ok === true } };
+  return {
+    version: num(o.version), root: typeof o.root === "string" ? o.root : "", files, functions, edges, external, bridges,
+    changed: { base: str(ch.base), ok: ch.ok === true }, clipped: clippedOf(o.clipped),
+  };
 }
 
 export function normCodemapLayout(raw: unknown): CodemapLayout {
@@ -166,7 +205,7 @@ export function normCodemapLayout(raw: unknown): CodemapLayout {
       if (x !== null && y !== null) positions[k] = { x, y };
     }
   }
-  return { positions, last: typeof o.last === "string" ? o.last : null };
+  return { positions, last: typeof o.last === "string" ? o.last : null, clipped: clippedOf(o.clipped) };
 }
 
 // ── Calls ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -183,8 +222,6 @@ const post = <T,>(target: CodemapTarget, action: CodemapAction, body: Record<str
 
 /** Body of `graph`: `tests` always present (a missing field is no statement). */
 export type CodemapGraphBody = { tests: boolean };
-/** Body of a layout write: what is given is stored; `positions` is the whole map of the project (it replaces the stored one). */
-export type CodemapLayoutSet = { positions?: CodemapLayout["positions"]; last?: string };
 
 export async function codemapStatus(target: CodemapTarget): Promise<CodemapStatus> {
   return normCodemapStatus(await post(target, "status", {}));
@@ -195,12 +232,14 @@ export async function codemapGraph(target: CodemapTarget, body: CodemapGraphBody
 export async function codemapLayoutGet(target: CodemapTarget): Promise<CodemapLayout> {
   return normCodemapLayout(await post(target, "layout", { get: true }));
 }
-export async function codemapLayoutSet(target: CodemapTarget, set: CodemapLayoutSet): Promise<void> {
-  await post(target, "layout", { set });
+/** Merge a patch into the stored layout; answers whether the server had to cap it. */
+export async function codemapLayoutPatch(target: CodemapTarget, patch: CodemapLayoutPatch): Promise<{ clipped: boolean }> {
+  const r = await post<unknown>(target, "layout", { patch });
+  return { clipped: clippedOf(isObj(r) ? r.clipped : null) };
 }
 /** The text of a file for the flow diagram: the same route the editor reads with (`GET <apiBase>/files/read`). */
 export async function codemapSource(target: CodemapTarget, path: string): Promise<string> {
   const r = await transport<{ content?: unknown }>(withInstance(`${target.apiBase}/files/read?path=${encodeURIComponent(path)}`, target.instance));
-  if (typeof r?.content !== "string") throw new Error("The file has no text content.");
+  if (typeof r?.content !== "string") throw new Error("no text content");
   return r.content;
 }

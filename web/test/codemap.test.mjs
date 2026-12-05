@@ -1,15 +1,22 @@
 // The code map (spec "Codekarte", slices 2 and 4), web side. Three parts:
 //
 // (1) The pure modules, compiled here with tsc and EXECUTED:
-//     - lib/api/codemap.ts: the paths are the spec's (`POST <apiBase>/lsp/codemap/{status,graph,layout}`, `?instance=` for a copy), the
-//       bodies carry what the contract names (`{}`, `{ tests }`, `{ get: true }`, `{ set }`), the file text comes from `files/read`;
-//       the normalisers: an unknown state is "unavailable" with the server's word as reason, a missing number is null (never 0), an
-//       edge to an unknown function drops, a function's file is derived when `files` misses it.
+//     - lib/api/codemap.ts (contract version 2): the paths are the spec's (`POST <apiBase>/lsp/codemap/{status,graph,layout}`,
+//       `?instance=` for a copy), the bodies carry what the contract names (`{}`, `{ tests }`, `{ get: true }`, `{ patch }` — never
+//       `set`), the file text comes from `files/read`; the normalisers: an unknown state is "unavailable" with the server's word as
+//       reason, a missing number is null (never 0), `languages` per language, `clipped` on status, graph and layout, sites keep their
+//       `end` (a missing or backwards end is the start), ids without a line (`~2` for the same name again) and a duplicate id drops,
+//       an edge to an unknown function drops, a function's file is derived when `files` misses it.
+//     - lib/codemap-sync.ts: ask only while visible and on screen (one first question without a graph), fetch the graph for a new
+//       version also when "unavailable", never without a version; the layout: nothing is written before a successful get, drags
+//       before it stay and leave after it, a patch merges, null deletes (in the view too), "Reset layout" deletes only stored keys, a
+//       failed get keeps the local state; the status line: reason codes and languages become sentences that all have German pairs.
 //     - lib/codemap.ts: one level (folder boxes, file boxes with rows, outside boxes via the deepest common folder, function blocks in a
 //       file level), fine edges per row pair with kinds (callback and bridge dashed), bundled edges per box pair with the count; filters
 //       (tests, external, changed only = marked + direct neighbours, nothing without valid marks); "unused?" (not exported, not a route,
 //       no caller, bridges count); search (ranking, landing level, a file without language is selected in its folder); focus at a line
-//       (innermost function); "go to open file"; the glow keys of a new graph (functions, their file and folders).
+//       (innermost function); "go to open file"; the glow keys of a new graph (functions, their file and folders; a function that
+//       only moved down keeps its id and does not glow); a vanished level falls back to its nearest existing ancestor.
 //     - lib/codemap-layout.ts: callers left of callees (a cycle does not break it), columns do not overlap, nodes without edges in a grid
 //       below, the barycentre sweep removes a crossing, the anchor of a row.
 // (2) The wiring, read BY PATH with anchors that throw: the view in the + menu (VIEWS, icon, name), the stage draws the map and hides the
@@ -21,15 +28,18 @@
 // COUNTER-TESTS BUILT IN (each a copy of the source with ONE changed spot; the named check must turn red, and the spot must exist
 // exactly once, otherwise the sabotage itself is stale and the test red):
 //   api: unknown state becomes "ready"; edges to unknown functions kept; path without `?instance=`; graph body without `tests`;
-//        a missing number becomes 0.
+//        a missing number becomes 0; site end dropped; languages not read; patch sent as set; graph clipped ignored; duplicate ids kept.
+//   sync: polling while hidden; no graph while unavailable; graph on every poll; write before get; patch replaces instead of merging;
+//        null does not delete in the view; reset deletes unknown keys; reason code shown raw; unavailable languages not listed.
 //   map: tests not filtered; changed-only without callers; changed-only ignores `changed.ok`; "unused?" ignores exported; ignores
 //        routes; ignores bridges; bundled count not summed; outside box always at the top folder; callback not dashed; arrows never at
 //        rows; arrows between two outside boxes kept; search without the prefix rank; a file without language entered; focus takes the
-//        outer function; glow without folders.
+//        outer function; glow without folders; a moved function glows; a vanished level stays.
 //   layout: back edges rank (a cycle stalls the ranking); columns overlap; loose nodes unplaced; no barycentre sort.
 //   wiring: VIEWS without CODEMAP; no icon; no German-named view; code area under the map; stage without the map; title row over the map;
-//        jump to every target; CodePane ignores the jump; command also outside the chat; command not registered; polling while hidden;
-//        graph on every poll.
+//        jump to every target; CodePane ignores the jump; command also outside the chat; command not registered; the hook does not ask
+//        shouldAsk; the hook does not ask wantGraph; no flush on unmount; the hook writes without takePatch; the view keeps a vanished
+//        level; the source error shown raw.
 //
 // Run:  node --test web/test/codemap.test.mjs
 import { test } from "node:test";
@@ -44,7 +54,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(here, "..");
 const tsc = path.join(webDir, "node_modules", "typescript", "bin", "tsc");
 const read = (...p) => fs.readFileSync(path.join(webDir, "src", ...p), "utf8");
-const SRC = { api: read("lib", "api", "codemap.ts"), core: read("lib", "api", "core.ts"), map: read("lib", "codemap.ts"), lay: read("lib", "codemap-layout.ts") };
+const SRC = { api: read("lib", "api", "codemap.ts"), core: read("lib", "api", "core.ts"), map: read("lib", "codemap.ts"), lay: read("lib", "codemap-layout.ts"), sync: read("lib", "codemap-sync.ts") };
 
 // ── (1) Sabotages: name -> { mod, old, fresh, catches } ──────────────────────────────────────────────────────────────────────────────
 const SABOTAGES = {
@@ -68,6 +78,22 @@ const SABOTAGES = {
   "map: a file without language is entered": { mod: "map", old: "if (!d || d.language === null) return { level: parentOf(path), select: path };", fresh: "if (!d) return { level: parentOf(path), select: path };", catches: "search" },
   "map: focus takes the outer function": { mod: "map", old: "if (!best || f.end.line - f.start.line < best.end.line - best.start.line) best = f;", fresh: "if (!best) best = f;", catches: "focus" },
   "map: glow without folders": { mod: "map", old: "    for (const p of levelTrail(f.file)) if (p) out.add(p);\n", fresh: "", catches: "live" },
+  "api: site end dropped": { mod: "api", old: "end: end && (end.line > start.line || (end.line === start.line && end.character >= start.character)) ? end :", fresh: "end: false ? end :", catches: "api" },
+  "api: languages not read": { mod: "api", old: "  if (isObj(o.languages)) {", fresh: "  if (false) {", catches: "api" },
+  "api: patch sent as set": { mod: "api", old: "await post<unknown>(target, \"layout\", { patch });", fresh: "await post<unknown>(target, \"layout\", { set: patch });", catches: "api" },
+  "api: graph clipped ignored": { mod: "api", old: "changed: { base: str(ch.base), ok: ch.ok === true }, clipped: clippedOf(o.clipped),", fresh: "changed: { base: str(ch.base), ok: ch.ok === true }, clipped: false,", catches: "api" },
+  "api: duplicate ids kept": { mod: "api", old: "if (f && !ids.has(f.id)) { ids.add(f.id); functions.push(f); }", fresh: "if (f) { ids.add(f.id); functions.push(f); }", catches: "api" },
+  "sync: polling while hidden": { mod: "sync", old: "return o.visible && (o.shown || !o.hasGraph);", fresh: "return o.visible;", catches: "sync" },
+  "sync: no graph while unavailable": { mod: "sync", old: "  if (status.version === null) return false;", fresh: "  if (status.version === null || status.state === \"unavailable\") return false;", catches: "sync" },
+  "sync: graph on every poll": { mod: "sync", old: "return !loaded || loaded.tests !== tests || loaded.version !== status.version;", fresh: "return true;", catches: "sync" },
+  "sync: write before get": { mod: "sync", old: "  if (!s.loaded) return null;\n  const keys", fresh: "  const keys", catches: "sync" },
+  "sync: patch replaces instead of merging": { mod: "sync", old: "pending: { ...s.pending, ...(p.positions ?? {}) }", fresh: "pending: { ...(p.positions ?? {}) }", catches: "sync" },
+  "sync: null does not delete in the view": { mod: "sync", old: "for (const [k, v] of Object.entries(s.pending)) { if (v) positions[k] = v; else delete positions[k]; }", fresh: "for (const [k, v] of Object.entries(s.pending)) { if (v) positions[k] = v; }", catches: "sync" },
+  "sync: reset deletes unknown keys": { mod: "sync", old: "if (k in shown || k in s.pending) positions[k] = null;", fresh: "positions[k] = null;", catches: "sync" },
+  "sync: reason code shown raw": { mod: "sync", old: "reason && REASON_TEXT[reason] ? { key: REASON_TEXT[reason], tone }", fresh: "reason && false ? { key: REASON_TEXT[reason], tone }", catches: "sync" },
+  "sync: unavailable languages not listed": { mod: "sync", old: "    if (l.state === \"ok\") continue;", fresh: "    continue;", catches: "sync" },
+  "map: a moved function glows": { mod: "map", old: "if (o && o.lines === f.lines", fresh: "if (o && o.start.line === f.start.line && o.lines === f.lines", catches: "live" },
+  "map: a vanished level stays": { mod: "map", old: "  for (const p of levelTrail(level).reverse()) if (levelKind(g, p)) return p;", fresh: "  return level;", catches: "level" },
   "layout: back edges rank": { mod: "lay", old: "      if (s === 1) continue; // back edge\n", fresh: "      if (s === 1) { forward.get(top.k)!.push(next); continue; }\n", catches: "layout" },
   "layout: columns overlap": { mod: "lay", old: "    x += w + gapX;", fresh: "    x += gapX;", catches: "layout" },
   "layout: loose nodes unplaced": { mod: "lay", old: "  if (loose.length) {", fresh: "  if (false) {", catches: "layout" },
@@ -79,7 +105,7 @@ const SABOTAGES = {
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-codemap-"));
 const src = path.join(tmp, "src"), out = path.join(tmp, "out");
 fs.mkdirSync(path.join(src, "api"), { recursive: true });
-const FILE = { api: "api/codemap.ts", map: "codemap.ts", lay: "codemap-layout.ts" };
+const FILE = { api: "api/codemap.ts", map: "codemap.ts", lay: "codemap-layout.ts", sync: "codemap-sync.ts" };
 fs.writeFileSync(path.join(src, "api", "core.ts"), SRC.core);
 for (const [k, f] of Object.entries(FILE)) fs.writeFileSync(path.join(src, f), SRC[k]);
 const copies = Object.entries(SABOTAGES).map(([name, s], i) => {
@@ -96,13 +122,13 @@ try {
   if (realError.length || !fs.existsSync(path.join(out, "codemap.js"))) throw new Error(`tsc: ${text}`.slice(0, 4000));
 }
 const load = (file) => import(pathToFileURL(path.join(out, file.replace(/\.ts$/, ".js"))).href);
-const REAL = { api: await load(FILE.api), map: await load(FILE.map), lay: await load(FILE.lay) };
+const REAL = { api: await load(FILE.api), map: await load(FILE.map), lay: await load(FILE.lay), sync: await load(FILE.sync) };
 const sabotaged = await Promise.all(copies.map(async (c) => ({ ...c, module: await load(c.file) })));
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* cleanup says nothing about the product */ }
 
 // ── Fixture ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const F = (file, name, line, o = {}) => ({
-  id: `${file}#${name}@${line}`, file, name, kind: o.kind ?? "function", exported: Boolean(o.exported),
+  id: `${file}#${name}${o.n ? `~${o.n}` : ""}`, file, name, kind: o.kind ?? "function", exported: Boolean(o.exported),
   start: { line, character: 0 }, end: { line: line + (o.len ?? 5), character: 1 }, selection: { line, character: 9 }, lines: (o.len ?? 5) + 1,
   ...(o.change ? { change: o.change } : {}), ...(o.detail ? { detail: o.detail } : {}),
 });
@@ -154,26 +180,39 @@ const CHECKS = {
       calls.push({ url, method: opts?.method ?? "GET", body: opts?.body ?? null });
       if (url.includes("/files/read")) return { content: "x" };
       if (url.endsWith("/graph")) return RAW;
-      if (url.endsWith("/layout")) return { positions: { "src/a.ts": { x: 1, y: 2 }, bad: { x: "no" } }, last: "src" };
-      return { state: "indexing", done: 3, total: 9, version: 4 };
+      if (url.endsWith("/layout")) return opts.body.includes("patch") ? { clipped: true } : { positions: { "src/a.ts": { x: 1, y: 2 }, bad: { x: "no" } }, last: "src" };
+      return { state: "indexing", done: 3, total: 9, version: 4, languages: { python: { state: "unavailable", reason: "missing" }, ts: { state: "ok" } }, clipped: true };
     });
     try {
-      assert.deepEqual(await api.codemapStatus(T), { state: "indexing", done: 3, total: 9, version: 4, reason: null });
+      assert.deepEqual(await api.codemapStatus(T), {
+        state: "indexing", done: 3, total: 9, version: 4, reason: null, clipped: true,
+        languages: { python: { state: "unavailable", reason: "missing" }, ts: { state: "ok", reason: null } },
+      }, "status with languages and clipped");
       const g = await api.codemapGraph(T, { tests: true });
-      await api.codemapLayoutGet(T);
-      await api.codemapLayoutSet(T, { positions: { a: { x: 1, y: 2 } }, last: "src" });
+      assert.deepEqual(await api.codemapLayoutGet(T), { positions: { "src/a.ts": { x: 1, y: 2 } }, last: "src", clipped: false });
+      assert.deepEqual(await api.codemapLayoutPatch(T, { positions: { a: { x: 1, y: 2 }, b: null }, last: "src" }), { clipped: true }, "a patch answers clipped");
+      assert.equal(typeof api.codemapLayoutSet, "undefined", "the web never writes a full set");
       assert.equal(await api.codemapSource(T, "src/a.ts"), "x");
       assert.deepEqual(calls.map((c) => [c.url, c.method, c.body]), [
         ["/api/projects/p1/lsp/codemap/status", "POST", "{}"],
         ["/api/projects/p1/lsp/codemap/graph", "POST", "{\"tests\":true}"],
         ["/api/projects/p1/lsp/codemap/layout", "POST", "{\"get\":true}"],
-        ["/api/projects/p1/lsp/codemap/layout", "POST", "{\"set\":{\"positions\":{\"a\":{\"x\":1,\"y\":2}},\"last\":\"src\"}}"],
+        ["/api/projects/p1/lsp/codemap/layout", "POST", "{\"patch\":{\"positions\":{\"a\":{\"x\":1,\"y\":2},\"b\":null},\"last\":\"src\"}}"],
         ["/api/projects/p1/files/read?path=src%2Fa.ts", "GET", null],
       ], "paths and bodies of the contract");
       assert.equal(g.functions.length, Object.keys(FN).length);
     } finally { api.setCodemapTransport(null); }
-    assert.deepEqual(api.normCodemapStatus({ state: "exploded" }), { state: "unavailable", done: null, total: null, version: null, reason: "exploded" }, "an unknown state is unavailable, with the server's word");
-    assert.deepEqual(api.normCodemapLayout({ positions: { a: { x: 1, y: 2 }, b: { x: "1", y: 2 } }, last: 3 }), { positions: { a: { x: 1, y: 2 } }, last: null });
+    assert.deepEqual(api.normCodemapStatus({ state: "exploded" }), { state: "unavailable", done: null, total: null, version: null, reason: "exploded", languages: {}, clipped: false }, "an unknown state is unavailable, with the server's word");
+    assert.deepEqual(api.normCodemapLayout({ positions: { a: { x: 1, y: 2 }, b: { x: "1", y: 2 } }, last: 3, clipped: { positions: 2 } }), { positions: { a: { x: 1, y: 2 } }, last: null, clipped: true });
+    const sg = api.normCodemapGraph({
+      functions: [F("s.ts", "f", 0), F("s.ts", "f", 9, { n: 2 }), F("s.ts", "f", 0)], clipped: true,
+      edges: [{ from: "s.ts#f", to: "s.ts#f~2", kind: "call", sites: [{ line: 1, character: 2, end: { line: 1, character: 17 } }, { line: 3, character: 4 }, { line: 5, character: 6, end: { line: 4, character: 0 } }] }],
+    });
+    assert.deepEqual(sg.functions.map((f) => f.id), ["s.ts#f", "s.ts#f~2"], "ids without a line, ~2 for the second, a duplicate id drops");
+    assert.deepEqual(sg.edges[0].sites, [
+      { line: 1, character: 2, end: { line: 1, character: 17 } }, { line: 3, character: 4, end: { line: 3, character: 4 } }, { line: 5, character: 6, end: { line: 5, character: 6 } },
+    ], "a site keeps its end; missing or backwards: the start");
+    assert.equal(sg.clipped, true, "the graph says it is capped");
     const g = api.normCodemapGraph({
       functions: [FN.a1, { ...FN.a2, id: "" }, F("src/z.ts", "z", 3)],
       edges: [{ from: id("a1"), to: "nowhere", kind: "call" }, { from: id("a1"), to: F("src/z.ts", "z", 3).id, kind: "weird" }],
@@ -182,7 +221,7 @@ const CHECKS = {
     assert.deepEqual(g.functions.map((f) => f.name), ["a1", "z"], "a function without id drops");
     assert.deepEqual(g.edges.map((e) => [e.to, e.kind]), [[F("src/z.ts", "z", 3).id, "call"]], "an edge to an unknown function drops, an unknown kind is a call");
     assert.deepEqual(g.files.map((f) => [f.path, f.language, f.functions.length]), [["src/a.ts", null, 1], ["src/z.ts", null, 1]], "unknown language null, unknown ids out, a missing file derived");
-    assert.deepEqual([g.version, g.changed], [null, { base: null, ok: false }], "no version is null, no change marks is ok:false");
+    assert.deepEqual([g.version, g.changed, g.clipped], [null, { base: null, ok: false }, false], "no version is null, no change marks is ok:false");
   },
   level({ map }) {
     const g = map.filterGraph(G(), OFF);
@@ -213,6 +252,9 @@ const CHECKS = {
     const ext = map.levelView(map.filterGraph(G(), { ...OFF, external: true }), "src");
     assert.ok(ext.nodes.some((n) => n.key === "ext:node:fs" && !n.enterable), "external code: a grey end block");
     assert.equal(map.levelView(g, "gone/away").level, "", "an unknown level shows the root");
+    assert.deepEqual([map.existingLevel(g, "src/sub/gone.ts"), map.existingLevel(g, "src/a.ts"), map.existingLevel(g, "nowhere/x")], ["src/sub", "src/a.ts", ""], "a vanished level: the nearest ancestor that still exists");
+    const onlyChanged = map.filterGraph(G(), { ...OFF, changedOnly: true });
+    assert.equal(map.existingLevel(onlyChanged, "src/sub/c.ts"), "src", "\"Changed only\" hiding the level: up to what still shows");
     assert.deepEqual([...map.touching(v.edges, id("a2"))].length, 3, "the selection's arrows: in and out");
     assert.deepEqual(map.levelTrail("src/sub/c.ts"), ["", "src", "src/sub", "src/sub/c.ts"]);
   },
@@ -263,6 +305,8 @@ const CHECKS = {
     assert.equal(map.changedKeys(old, G()).size, 0, "the same graph glows nothing");
     const fresh = REAL.api.normCodemapGraph({ ...RAW, functions: Object.values(FN).map((f) => (f.name === "c1" ? { ...f, end: { line: 9, character: 1 }, lines: 10 } : f)) });
     assert.deepEqual([...map.changedKeys(old, fresh)].sort(), [id("c1"), "src", "src/sub", "src/sub/c.ts"].sort(), "the function, its file and every folder above");
+    const moved = REAL.api.normCodemapGraph({ ...RAW, functions: Object.values(FN).map((f) => (f.name === "c1" ? { ...f, start: { line: 3, character: 0 }, end: { line: 8, character: 1 }, selection: { line: 3, character: 9 } } : f)) });
+    assert.equal(map.changedKeys(old, moved).size, 0, "lines inserted above: same id, same size, no glow");
   },
   layout({ lay }) {
     const N = (key, w = 100, h = 40) => ({ key, w, h });
@@ -278,7 +322,39 @@ const CHECKS = {
     assert.deepEqual(lay.anchorPoint({ x: 10, y: 20 }, { w: 200, h: 100 }, null, "in"), { x: 10, y: 70 });
   },
 };
-const WHICH = { api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay" };
+CHECKS.sync = ({ sync, api }) => {
+  assert.deepEqual([
+    sync.shouldAsk({ visible: true, shown: true, hasGraph: true }), sync.shouldAsk({ visible: true, shown: false, hasGraph: true }),
+    sync.shouldAsk({ visible: true, shown: false, hasGraph: false }), sync.shouldAsk({ visible: false, shown: true, hasGraph: false }),
+  ], [true, false, true, false], "ask only while visible and on screen (one first question without a graph)");
+  const st = (o) => api.normCodemapStatus({ state: "ready", version: 3, ...o });
+  assert.equal(sync.wantGraph(null, st({ version: null }), false), false, "no version, no graph");
+  assert.equal(sync.wantGraph(null, st({ state: "unavailable", reason: "missing" }), false), true, "a version while unavailable: fetch it");
+  assert.equal(sync.wantGraph({ version: 3, tests: false }, st({}), false), false, "the same version: no fetch");
+  assert.equal(sync.wantGraph({ version: 3, tests: false }, st({ version: 4 }), false), true, "a new version: fetch");
+  assert.equal(sync.wantGraph({ version: 3, tests: false }, st({}), true), true, "another Tests toggle: fetch");
+  // Layout: local until the get, then merged patches.
+  let s = sync.layoutPatch(sync.LAYOUT_EMPTY, { positions: { "src/a.ts": { x: 5, y: 5 } } });
+  assert.equal(sync.takePatch(s), null, "nothing leaves before a successful get");
+  s = sync.layoutFailed(s, "boom");
+  assert.deepEqual([s.error, sync.takePatch(s), sync.layoutView(s).positions], ["boom", null, { "src/a.ts": { x: 5, y: 5 } }], "a failed get: the drag stays local, nothing is written");
+  s = sync.layoutLoaded(s, { positions: { "src/b.ts": { x: 1, y: 1 }, "src/sub": { x: 2, y: 2 } }, last: "src", clipped: false });
+  s = sync.layoutPatch(s, { positions: { "src/b.ts": null }, last: "src/sub" });
+  assert.deepEqual(sync.layoutView(s), { positions: { "src/sub": { x: 2, y: 2 }, "src/a.ts": { x: 5, y: 5 } }, last: "src/sub" }, "the view: base with pending on top, null deletes");
+  const t1 = sync.takePatch(s);
+  assert.deepEqual(t1.patch, { positions: { "src/a.ts": { x: 5, y: 5 }, "src/b.ts": null }, last: "src/sub" }, "ONE merged patch, the drag from before the get included");
+  assert.equal(sync.takePatch(t1.next), null, "afterwards nothing pending");
+  assert.deepEqual(sync.resetPatch(t1.next, ["src/a.ts", "src/never"]), { positions: { "src/a.ts": null } }, "reset deletes only stored keys");
+  // Status line.
+  const lines = sync.statusLines(api.normCodemapStatus({ state: "unavailable", reason: "no_repo", version: 2, languages: { python: { state: "unavailable", reason: "memory" }, ts: { state: "ok" } } }), null);
+  assert.deepEqual(lines.map((l) => [l.key, l.sub?.key ?? null, l.values?.language ?? null]), [
+    ["The project has no code repository to index.", null, null],
+    ["{language}: {reason}", "Not enough memory for the language server.", "Python"],
+  ], "reason codes and languages become sentences");
+  assert.deepEqual(sync.statusLines(api.normCodemapStatus({ state: "unavailable", reason: "weird" }), null)[0], { key: sync.UNKNOWN_REASON, values: { reason: "weird" }, tone: "warn" }, "an unknown code says itself");
+  assert.equal(sync.statusLines(api.normCodemapStatus({ state: "paused", reason: "agent" }), null)[0].key, "Index paused, agent working");
+};
+const WHICH = { api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync" };
 
 test("(1) the modules: API seam, levels, filters, unused, search, focus, glow, layout", async () => {
   for (const [name, check] of Object.entries(CHECKS)) {
@@ -309,6 +385,8 @@ const WIRES = {
   "components/CodePane.tsx": read("components", "CodePane.tsx"),
   "components/code/codemap-command.ts": read("components", "code", "codemap-command.ts"),
   "components/codemap/codemapData.ts": read("components", "codemap", "codemapData.ts"),
+  "components/codemap/CodemapView.tsx": read("components", "codemap", "CodemapView.tsx"),
+  "components/codemap/CodemapFlow.tsx": read("components", "codemap", "CodemapFlow.tsx"),
 };
 const has = (w, file, needle, what) => { if (!w[file].includes(needle)) throw new Error(`${file}: ${what} (anchor ${JSON.stringify(needle)} missing)`); };
 const SOURCE_CHECKS = {
@@ -336,8 +414,16 @@ const SOURCE_CHECKS = {
   },
   data(w) {
     has(w, "components/codemap/codemapData.ts", "if (!apiBase || !visible) return;", "no polling while hidden");
-    has(w, "components/codemap/codemapData.ts", "(s.version !== null && s.version !== l.version)", "the graph only for a new version");
+    has(w, "components/codemap/codemapData.ts", "if (!shouldAsk({ visible: true, shown: shownRef.current(), hasGraph: graphRef.current !== null })) return;", "the hook asks shouldAsk");
+    has(w, "components/codemap/codemapData.ts", "if (!wantGraph(loaded.current, s, asked)) return;", "the hook asks wantGraph");
     has(w, "components/codemap/codemapData.ts", "timer = setTimeout(() => { void round(); }, CODEMAP_POLL_MS);", "every 3 s");
+    has(w, "components/codemap/codemapData.ts", "useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); flush(); }, [flush]);", "a pending write is flushed on unmount");
+    has(w, "components/codemap/codemapData.ts", "const t = takePatch(syncRef.current);", "writes go through takePatch (never before a get)");
+    if (/codemapLayoutSet|\bset:/.test(w["components/codemap/codemapData.ts"])) throw new Error("the hook writes a full set");
+  },
+  fallback(w) {
+    has(w, "components/codemap/CodemapView.tsx", "const ok = existingLevel(fg, level);", "a vanished level falls back");
+    has(w, "components/codemap/CodemapFlow.tsx", "t(\"Could not read the file.\")", "the source error is translated");
   },
 };
 const SOURCE_SABOTAGES = {
@@ -352,7 +438,12 @@ const SOURCE_SABOTAGES = {
   "command also outside the chat": { file: "components/code/codemap-command.ts", old: " && Boolean(k.view.dom.closest(\"[data-chat-code]\"))", fresh: "", catches: "command" },
   "command not registered": { file: "components/chat/chatTabs.ts", old: "\nregisterCodemapCommand();", fresh: "\n", catches: "command" },
   "polling while hidden": { file: "components/codemap/codemapData.ts", old: "if (!apiBase || !visible) return;", fresh: "if (!apiBase) return;", catches: "data" },
-  "graph on every poll": { file: "components/codemap/codemapData.ts", old: "(s.version !== null && s.version !== l.version)", fresh: "true", catches: "data" },
+  "the hook does not ask shouldAsk": { file: "components/codemap/codemapData.ts", old: "if (!shouldAsk({ visible: true, shown: shownRef.current(), hasGraph: graphRef.current !== null })) return;", fresh: "", catches: "data" },
+  "the hook does not ask wantGraph": { file: "components/codemap/codemapData.ts", old: "if (!wantGraph(loaded.current, s, asked)) return;", fresh: "", catches: "data" },
+  "no flush on unmount": { file: "components/codemap/codemapData.ts", old: "clearTimeout(saveTimer.current); flush(); }, [flush]);", fresh: "clearTimeout(saveTimer.current); }, [flush]);", catches: "data" },
+  "the hook writes without takePatch": { file: "components/codemap/codemapData.ts", old: "const t = takePatch(syncRef.current);", fresh: "const t = { patch: syncRef.current.pending, next: syncRef.current };", catches: "data" },
+  "the view keeps a vanished level": { file: "components/codemap/CodemapView.tsx", old: "const ok = existingLevel(fg, level);", fresh: "const ok = level;", catches: "fallback" },
+  "the source error shown raw": { file: "components/codemap/CodemapFlow.tsx", old: "t(\"Could not read the file.\")", fresh: "source.error", catches: "fallback" },
 };
 
 test("(2) wiring: + menu, stage, jump to the position, editor command, polling", () => {
@@ -380,6 +471,10 @@ test("(3) every t(\"...\") key of the code map has its German pair", () => {
   const keys = new Set();
   for (const s of texts) for (const m of s.matchAll(/\bt\("((?:[^"\\]|\\.)+)"/g)) keys.add(JSON.parse(`"${m[1]}"`));
   keys.add("Show on Code Map");
+  // The status line's sentences come from lib/codemap-sync.ts (computed keys): every one has its pair too.
+  for (const k of Object.values(REAL.sync.REASON_TEXT)) keys.add(k);
+  for (const m of SRC.sync.matchAll(/key: "((?:[^"\\]|\\.)+)"/g)) keys.add(JSON.parse(`"${m[1]}"`));
+  keys.add(REAL.sync.UNKNOWN_REASON);
   assert.ok(keys.size > 30, `the anchor found the keys (${keys.size})`);
   const missing = [...keys].filter((k) => !de.includes(`  ${JSON.stringify(k)}: "`));
   assert.deepEqual(missing, [], "German pairs");

@@ -11,18 +11,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FilterChip, Search, ghostSm, menuRow, popSurface } from "@/components/CbKit";
 import { projectIdOf, type TabTarget } from "@/lib/chat-tabs";
 import type { MapFocusRequest } from "@/components/chat/chatTabs";
+import { statusLines, type Sentence } from "@/lib/codemap-sync";
 import {
-  DEFAULT_FILTERS, baseOf, degrees, filterGraph, focusAt, levelKind, levelTrail, levelView, openFileFocus, searchMap, unusedSet,
+  DEFAULT_FILTERS, baseOf, degrees, existingLevel, filterGraph, focusAt, levelKind, levelTrail, levelView, openFileFocus, searchMap, unusedSet,
   type CodemapFilters, type MapFocus, type MapNode,
 } from "@/lib/codemap";
 import { useCodemapData } from "@/components/codemap/codemapData";
 import { CodemapCanvas } from "@/components/codemap/CodemapCanvas";
 import { CodemapFlow } from "@/components/codemap/CodemapFlow";
-import type { CodemapStatus } from "@/lib/api";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 const FILTER_KEY = "cbase-codemap-filters";
-const NO_POSITIONS: Record<string, { x: number; y: number }> = {};
 
 const readFilters = (): CodemapFilters => {
   try {
@@ -31,16 +30,8 @@ const readFilters = (): CodemapFilters => {
   } catch { return DEFAULT_FILTERS; }
 };
 
-/** The status line's sentence. */
-export function statusText(t: T, s: CodemapStatus | null, error: string | null): { text: string; tone: "dim" | "warn" | "danger" } {
-  if (error) return { text: t("Code map unreachable: {error}", { error }), tone: "danger" };
-  if (!s) return { text: t("Loading the code map…"), tone: "dim" };
-  if (s.state === "idle") return { text: t("Starting the index…"), tone: "dim" };
-  if (s.state === "indexing") return s.done !== null && s.total !== null ? { text: t("Indexing {done} of {total} files", { done: s.done, total: s.total }), tone: "dim" } : { text: t("Indexing…"), tone: "dim" };
-  if (s.state === "paused") return { text: t("Index paused, agent working"), tone: "warn" };
-  if (s.state === "unavailable") return { text: s.reason ?? t("The code map is not available here."), tone: "warn" };
-  return { text: t("Up to date"), tone: "dim" };
-}
+/** A sentence of lib/codemap-sync.ts translated (keys from its tables; a nested sentence fills `{reason}`). */
+const say = (t: T, s: Sentence): string => t(s.key, { ...(s.values ?? {}), ...(s.sub ? { reason: say(t, s.sub) } : {}) });
 
 export function CodemapView({ t, target, targetName, visible, focus, openFile, onOpenInCode }: {
   t: T;
@@ -75,18 +66,20 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const [selection, setSelection] = useState<string | null>(null);
   const [center, setCenter] = useState<{ seq: number; key: string | null }>({ seq: 0, key: null });
   const [flow, setFlow] = useState<string[] | null>(null);
-  const save = data.save;
+  const patch = data.patch;
+  // Opens at the stored last level once the layout answered (or failed: then the root), the first time at the root.
+  const layoutAnswered = layout.loaded || layout.error !== null;
   useEffect(() => {
-    if (level !== null || !layout || !graph) return;
+    if (level !== null || !layoutAnswered || !graph) return;
     setLevelRaw(layout.last && levelKind(graph, layout.last) ? layout.last : "");
-  }, [layout, graph, level]);
+  }, [layoutAnswered, layout.last, graph, level]);
   const go = useCallback((f: MapFocus) => {
     setLevelRaw(f.level);
     setSelection(f.select);
     setFlow(null);
     setCenter((c) => ({ seq: c.seq + 1, key: f.select }));
-    save({ last: f.level });
-  }, [save]);
+    patch({ last: f.level });
+  }, [patch]);
   const setLevel = (l: string) => go({ level: l, select: null });
 
   // "Show on code map" from the editor: applies as soon as the graph is there.
@@ -98,6 +91,12 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
     if (f) go(f);
   }, [focus, graph, go]);
 
+  // The level vanished (files deleted, or "Changed only" hides it): back to the nearest ancestor that still exists.
+  useEffect(() => {
+    if (!fg || level === null) return;
+    const ok = existingLevel(fg, level);
+    if (ok !== level) { setLevelRaw(ok); setSelection(null); }
+  }, [fg, level]);
   const view = useMemo(() => (fg && level !== null ? levelView(fg, level) : null), [fg, level]);
   const fns = useMemo(() => new Map((graph?.functions ?? []).map((f) => [f.id, f])), [graph]);
 
@@ -118,17 +117,23 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
 
   const openFileHit = graph && openFile ? openFileFocus(graph, openFile) : null;
   const resetLayout = () => {
-    if (!view || !layout) return;
-    const here = new Set(view.nodes.filter((n) => n.saved).map((n) => n.key));
-    save({ positions: Object.fromEntries(Object.entries(layout.positions).filter(([k]) => !here.has(k))) });
+    if (!view) return;
+    data.reset(view.nodes.filter((n) => n.saved).map((n) => n.key));
   };
   const enter = (n: MapNode) => {
     if (n.kind === "folder" || n.kind === "file") setLevel(n.path);
     else if (n.kind === "outside") setLevel(n.path);
     else if (n.kind === "function" && n.fn) setFlow([n.fn]);
   };
-  const st = statusText(t, data.status, data.error);
-  const changeNote = filters.changedOnly && graph && !graph.changed.ok ? t("No change marks: the branch's base is unknown.") : null;
+  const lines = statusLines(data.status, data.error);
+  const st = { text: say(t, lines[0]), tone: lines[0].tone };
+  const notes = [
+    ...lines.slice(1).map((s) => say(t, s)),
+    ...(filters.changedOnly && graph && !graph.changed.ok ? [t("No change marks: the branch's base is unknown.")] : []),
+    ...(graph?.clipped || data.status?.clipped ? [t("Only part of the project is on the map (file limit).")] : []),
+    ...(layout.clipped ? [t("Not every position could be kept (layout limit).")] : []),
+    ...(layout.error ? [t("Positions are not saved right now: {error}", { error: layout.error })] : []),
+  ];
 
   if (!project) {
     return <div className="grid flex-1 place-items-center p-8 text-center text-[13px] text-dim" data-codemap-empty="project">{t("The code map needs a project. Open the chat in a project to see its map.")}</div>;
@@ -190,8 +195,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             unused={unused}
             degree={degree}
             glow={data.glow}
-            positions={layout?.positions ?? NO_POSITIONS}
-            onPositions={(positions) => save({ positions })}
+            positions={layout.positions}
+            onMove={(key, p) => patch({ positions: { [key]: p } })}
             selection={selection}
             onSelect={setSelection}
             center={center}
@@ -205,7 +210,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
       </div>
       <div className={`flex h-7 shrink-0 items-center gap-2 border-t border-edge px-3 text-[11.5px] ${st.tone === "danger" ? "text-danger" : st.tone === "warn" ? "text-warn" : "text-dim"}`} role="status" data-codemap-status={data.status?.state ?? ""}>
         <span className="truncate">{st.text}</span>
-        {changeNote && <span className="truncate text-warn">· {changeNote}</span>}
+        {notes.map((n, i) => <span key={i} className="min-w-0 truncate text-dim" data-codemap-note>· {n}</span>)}
         {fg && <span className="ml-auto shrink-0 tabular-nums">{t("{files} files · {functions} functions", { files: fg.files.length, functions: fg.functions.length })}</span>}
       </div>
     </div>
