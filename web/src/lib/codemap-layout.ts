@@ -1,0 +1,150 @@
+// The code map's automatic layout (spec E6): a small layered layout of its own (a Sugiyama variant, no dependency): callers left,
+// callees right. Pure, no import (web/test/codemap.test.mjs compiles it alone).
+//
+//   1. Cycles are broken by a depth-first search in input order: an edge back to a node on the stack does not rank.
+//   2. Rank = longest path from a source over the remaining edges, so every caller stands left of its callee.
+//   3. Order within a column: a few barycentre sweeps (left to right, right to left) against the neighbours' positions.
+//   4. Coordinates: columns as wide as their widest node plus a gap, nodes stacked with a gap, every column centred vertically.
+//   Nodes without any edge do not stretch column 0: they go into a grid below the layered part.
+//
+// Plus the geometry the canvas draws with (`nodeSize`, `anchorPoint`, `edgePath`), so sizes and arrow ends live in one place.
+
+export type LayoutNode = { key: string; w: number; h: number };
+export type LayoutEdge = { from: string; to: string };
+export type Point = { x: number; y: number };
+export type Placed = Record<string, Point>;
+
+export const GAP_X = 96;
+export const GAP_Y = 28;
+
+/** Columns per node (0 = leftmost). Exported for the test: every edge that ranks goes from a lower to a higher column. */
+export function ranks(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[]): Map<string, number> {
+  const keys = nodes.map((n) => n.key);
+  const known = new Set(keys);
+  const out = new Map<string, string[]>(keys.map((k) => [k, []]));
+  for (const e of edges) if (e.from !== e.to && known.has(e.from) && known.has(e.to) && !out.get(e.from)!.includes(e.to)) out.get(e.from)!.push(e.to);
+  // 1. Break cycles: an edge to a node still on the stack is dropped for ranking.
+  const state = new Map<string, 1 | 2>();
+  const forward = new Map<string, string[]>(keys.map((k) => [k, []]));
+  const visit = (start: string) => {
+    const stack: { k: string; i: number }[] = [{ k: start, i: 0 }];
+    state.set(start, 1);
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      const next = out.get(top.k)![top.i++];
+      if (next === undefined) { state.set(top.k, 2); stack.pop(); continue; }
+      const s = state.get(next);
+      if (s === 1) continue; // back edge
+      forward.get(top.k)!.push(next);
+      if (s === undefined) { state.set(next, 1); stack.push({ k: next, i: 0 }); }
+    }
+  };
+  for (const k of keys) if (!state.has(k)) visit(k);
+  // 2. Longest path over the acyclic edges (Kahn).
+  const indeg = new Map<string, number>(keys.map((k) => [k, 0]));
+  for (const k of keys) for (const v of forward.get(k)!) indeg.set(v, indeg.get(v)! + 1);
+  const rank = new Map<string, number>(keys.map((k) => [k, 0]));
+  const queue = keys.filter((k) => indeg.get(k) === 0);
+  for (let i = 0; i < queue.length; i++) {
+    const u = queue[i];
+    for (const v of forward.get(u)!) {
+      rank.set(v, Math.max(rank.get(v)!, rank.get(u)! + 1));
+      indeg.set(v, indeg.get(v)! - 1);
+      if (indeg.get(v) === 0) queue.push(v);
+    }
+  }
+  return rank;
+}
+
+/** Top-left positions for every node. */
+export function layered(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], o: { gapX?: number; gapY?: number } = {}): Placed {
+  const gapX = o.gapX ?? GAP_X, gapY = o.gapY ?? GAP_Y;
+  const byKey = new Map(nodes.map((n) => [n.key, n]));
+  const valid = edges.filter((e) => e.from !== e.to && byKey.has(e.from) && byKey.has(e.to));
+  const linked = new Set(valid.flatMap((e) => [e.from, e.to]));
+  const connected = nodes.filter((n) => linked.has(n.key));
+  const loose = nodes.filter((n) => !linked.has(n.key));
+  const rank = ranks(connected, valid);
+  const columns: string[][] = [];
+  for (const n of connected) { const r = rank.get(n.key)!; (columns[r] ??= []).push(n.key); }
+  for (let i = 0; i < columns.length; i++) columns[i] ??= [];
+  // 3. Barycentre sweeps.
+  const nb = new Map<string, string[]>(connected.map((n) => [n.key, []]));
+  for (const e of valid) { nb.get(e.from)!.push(e.to); nb.get(e.to)!.push(e.from); }
+  const index = new Map<string, number>();
+  const reindex = () => { for (const c of columns) c.forEach((k, i) => index.set(k, i)); };
+  reindex();
+  // Down: a column by its callers (the first keeps its order); up: by its callees (the last keeps its order). A node without such
+  // neighbours keeps its place.
+  for (let sweep = 0; sweep < 6; sweep++) {
+    const down = sweep % 2 === 0;
+    const order = down ? columns.map((_, i) => i).slice(1) : columns.map((_, i) => columns.length - 1 - i).slice(1);
+    for (const ci of order) {
+      const col = columns[ci];
+      const bary = new Map<string, number>();
+      for (const k of col) {
+        const ns = nb.get(k)!.filter((v) => (down ? rank.get(v)! < ci : rank.get(v)! > ci));
+        bary.set(k, ns.length ? ns.reduce((s, v) => s + index.get(v)!, 0) / ns.length : index.get(k)!);
+      }
+      col.sort((a, b) => bary.get(a)! - bary.get(b)! || index.get(a)! - index.get(b)!);
+      col.forEach((k, i) => index.set(k, i));
+    }
+  }
+  // 4. Coordinates.
+  const placed: Placed = {};
+  const heights = columns.map((c) => c.reduce((s, k) => s + byKey.get(k)!.h, 0) + Math.max(0, c.length - 1) * gapY);
+  const tallest = Math.max(0, ...heights);
+  let x = 0;
+  columns.forEach((c, ci) => {
+    const w = Math.max(0, ...c.map((k) => byKey.get(k)!.w));
+    let y = (tallest - heights[ci]) / 2;
+    for (const k of c) { placed[k] = { x, y }; y += byKey.get(k)!.h + gapY; }
+    x += w + gapX;
+  });
+  // Loose nodes: a grid below.
+  if (loose.length) {
+    const per = Math.max(1, Math.ceil(Math.sqrt(loose.length)));
+    const cellW = Math.max(...loose.map((n) => n.w)) + gapX / 2;
+    let y = connected.length ? tallest + gapY * 2 : 0;
+    for (let i = 0; i < loose.length; i += per) {
+      const row = loose.slice(i, i + per);
+      row.forEach((n, j) => { placed[n.key] = { x: j * cellW, y }; });
+      y += Math.max(...row.map((n) => n.h)) + gapY;
+    }
+  }
+  return placed;
+}
+
+// ── Geometry ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+export const HEADER_H = 34;
+export const ROW_H = 24;
+export type SizedKind = "folder" | "file" | "function" | "outside" | "external";
+/** The size of a node: a file box grows with its rows (and the "+n more" row). */
+export function nodeSize(kind: SizedKind, label: string, rows: number, more: number): { w: number; h: number } {
+  const text = Math.min(260, Math.max(150, label.length * 7.2 + 56));
+  if (kind === "file") return { w: Math.max(220, text), h: HEADER_H + (rows + (more > 0 ? 1 : 0)) * ROW_H + (rows || more ? 8 : 0) };
+  if (kind === "folder") return { w: Math.max(190, text), h: 62 };
+  if (kind === "function") return { w: Math.max(170, text), h: 48 };
+  return { w: Math.min(220, text), h: 34 };
+}
+
+/** Where an arrow leaves (side "out", right edge) or enters (side "in", left edge) a node; a row's anchor sits at its middle. */
+export function anchorPoint(p: Point, size: { w: number; h: number }, row: number | null, side: "in" | "out"): Point {
+  const x = side === "out" ? p.x + size.w : p.x;
+  const y = row === null ? p.y + size.h / 2 : p.y + HEADER_H + row * ROW_H + ROW_H / 2;
+  return { x, y };
+}
+
+/** A smooth arrow from a to b; backwards (b left of a) it bends out and around instead of cutting through the boxes. */
+export function edgePath(a: Point, b: Point): string {
+  const dx = b.x - a.x;
+  const bend = dx >= 40 ? Math.max(40, dx / 2) : 80 + Math.min(160, Math.abs(dx) / 3);
+  return `M${a.x},${a.y} C${a.x + bend},${a.y} ${b.x - bend},${b.y} ${b.x},${b.y}`;
+}
+/** The middle of `edgePath` (for the count of a bundled arrow): the cubic at t = 0.5. */
+export function edgeMiddle(a: Point, b: Point): Point {
+  const dx = b.x - a.x;
+  const bend = dx >= 40 ? Math.max(40, dx / 2) : 80 + Math.min(160, Math.abs(dx) / 3);
+  const c1 = { x: a.x + bend, y: a.y }, c2 = { x: b.x - bend, y: b.y };
+  return { x: 0.125 * a.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * b.x, y: 0.125 * a.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * b.y };
+}

@@ -1,7 +1,7 @@
 "use client";
 
 // The tab bar and title row of the code area in the Coding chat. Like VS Code: `[Chat · Name]` fixed on the left (speech
-// bubble; while running, the run mark in its place), next to it the open views (Explorer, Browser, Terminal) and every
+// bubble; while running, the run mark in its place), next to it the open views (Explorer, Browser, Terminal, Code map) and every
 // open file and diff in opening order (a preview tab in italics, unsaved content as a dot); the bar scrolls horizontally.
 // Directly after the last tab the ... menu "Explorer · Browser · Terminal", at the far right the instance choice
 // (`right`, rendered by the stage). State and actions come from chat/chatTabs.ts (`ChatTabsState`); this file only draws.
@@ -27,7 +27,7 @@ import { Menu, MenuEntry } from "@/components/CbKit";
 
 import type { ChatTabsState } from "@/components/chat/chatTabs";
 import {
-  VIEWS, BROWSER, CHAT, FILES, TERMINAL, baseName, breadcrumbs, diffPath, projectIdOf, key as keyName, tabKey,
+  VIEWS, BROWSER, CHAT, CODEMAP, FILES, TERMINAL, baseName, breadcrumbs, diffPath, projectIdOf, key as keyName, tabKey,
   type View, type CodeTab, type DiffSource, type TabTarget,
 } from "@/lib/chat-tabs";
 import { sourceLabel, targetPath } from "@/lib/diff-tab";
@@ -94,11 +94,13 @@ const DiffIcon = () => (
 
 const TerminalIcon = () => svg(<><path d="M4 17l6-6-6-6" /><path d="M12 19h8" /></>, 14);
 const BrowserIcon = () => svg(<><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 9h18" /></>, 14);
-const VIEW_ICON: Record<View, () => React.ReactNode> = { [FILES]: FolderIcon, [BROWSER]: BrowserIcon, [TERMINAL]: TerminalIcon };
+// The code map: three boxes, a caller on the left with arrows to two callees on the right.
+const CodemapIcon = () => svg(<><rect x="2.5" y="9" width="7" height="6" rx="1.5" /><rect x="14.5" y="3.5" width="7" height="6" rx="1.5" /><rect x="14.5" y="14.5" width="7" height="6" rx="1.5" /><path d="M9.5 12h2.5v-5.5h2.5M12 12v5.5h2.5" /></>, 14);
+const VIEW_ICON: Record<View, () => React.ReactNode> = { [FILES]: FolderIcon, [BROWSER]: BrowserIcon, [TERMINAL]: TerminalIcon, [CODEMAP]: CodemapIcon };
 
 /** The name of a view: the same in tab and menu. */
 export function viewName(a: View, t: T): string {
-  return a === FILES ? t("Explorer") : a === BROWSER ? t("Browser") : t("Terminal");
+  return a === FILES ? t("Explorer") : a === BROWSER ? t("Browser") : a === CODEMAP ? t("Code map") : t("Terminal");
 }
 
 // The chat tab in the form of the tiles (components/code/TabBar.tsx): 35 px, hairline on the right, active with surface and accent line on top.

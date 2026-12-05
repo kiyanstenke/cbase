@@ -14,7 +14,7 @@
 //     `short`) do not belong to it.
 //   - The VIEWS (a tab in the main area instead of a folder button: a small menu opens Explorer/Browser/Terminal): `FILES` (explorer:
 //     the code area without a file: tree on the left, empty editor), `TERMINAL` and `BROWSER` (the chat's terminal and browser, the
-//     same as in the right bar). An open view stands as a tab right after the chat (`views`, opening order), before the code tabs; it
+//     same as in the right bar) and `CODEMAP` (the code map of the chat's instance). An open view stands as a tab right after the chat (`views`, opening order), before the code tabs; it
 //     carries no target and no draft. Its key is its name; no code-tab key starts like that (`file:`/`diff:`).
 //   - The diff sources have the forms of today's calls: `change` = GitSidebar `openFileDiff(repo, file, staged)` (POST /git/diff
 //     `{repo, file, staged}`), `commit` = GitGraph `openFile` (POST /git/show `{repo, hash, file, old?}`), `commit-whole` = GitGraph
@@ -37,8 +37,10 @@ export const CHAT = "chat";
 export const FILES = "files";
 export const TERMINAL = "terminal";
 export const BROWSER = "browser";
+/** The code map of the chat's instance (spec "Codekarte"): drawn by the stage itself (components/codemap/CodemapView.tsx). */
+export const CODEMAP = "codemap";
 /** The views without a file, in the order of the ⋯ menu. */
-export const VIEWS = [FILES, BROWSER, TERMINAL] as const;
+export const VIEWS = [FILES, BROWSER, TERMINAL, CODEMAP] as const;
 export type View = (typeof VIEWS)[number];
 export const isView = (k: unknown): k is View => typeof k === "string" && (VIEWS as readonly string[]).includes(k);
 
@@ -922,4 +924,28 @@ export function tabFromJump(s: ChatTabJump, chatTargetNow: TabTarget): CodeTab {
   const target = s.target ?? chatTargetNow;
   if (s.kind === "file") return { kind: "file", target, path: s.path };
   return { kind: "diff", target, source: s.source, ...(s.title ? { title: s.title } : {}), ...(s.short ? { short: s.short } : {}) };
+}
+
+// ── The code map's links (spec "Codekarte", slice 4) ─────────────────────────────────────────────────────────────────────────
+
+/** "Show on code map" in the editor's context menu: a window event; the open chat whose target is the editor's opens its code map view
+ *  focused on the function at `line` (0-based). An event for another target lapses. */
+export const CODEMAP_FOCUS_EVENT = "cbase-codemap-focus";
+export type CodemapFocusRequest = { target: TabTarget; path: string; line: number };
+export function showOnCodemap(req: CodemapFocusRequest): void {
+  window.dispatchEvent(new CustomEvent<CodemapFocusRequest>(CODEMAP_FOCUS_EVENT, { detail: req }));
+}
+/** The detail checked: without a valid target, path or line no request. */
+export function codemapFocusFrom(detail: unknown): CodemapFocusRequest | null {
+  if (!isObj(detail)) return null;
+  const target = checkTarget(detail.target);
+  if (!target || !pathValid(detail.path) || typeof detail.line !== "number" || !Number.isInteger(detail.line) || detail.line < 0) return null;
+  return { target, path: detail.path, line: detail.line };
+}
+/** "Go to open file" in the code map: the most recently used file tab of `target` (the map itself is in front then); else the first
+ *  file tab of it; null without one. */
+export function lastFileTab(state: TabState, target: TabTarget): TabFile | null {
+  const files = state.tabs.filter((t): t is TabFile => t.kind === "file" && targetEqual(t.target, target));
+  for (const k of state.last ?? []) { const f = files.find((t) => key(t) === k); if (f) return f; }
+  return files[0] ?? null;
 }

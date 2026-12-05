@@ -37,6 +37,10 @@
 //     `update`); one restored from storage whose file is missing is dropped (`previewRead`, like a group's file tab).
 //   - Cmd+S with focus outside the surface (the chat's bar): a diff in front saves its right side (components/code/view-locations.ts
 //     `saveLocation`, location `chat:<chatKey>`; VS Code saves the active editor).
+//   - The code map (`CODEMAP`, components/codemap/): drawn by the stage while it is in front (`mapVisible`, mounted once shown:
+//     `mapMounted`); "Open in code" opens a file tab AT a position (`openAt` → `jump`, carried out by the target's CodePane); "Show on
+//     code map" from the editor (`CODEMAP_FOCUS_EVENT`, only the visible area of a chat with the same target) opens the view with a
+//     focus request (`mapFocus`).
 //   - Cleanup: keys of chats the server no longer knows (404), once per session. The loaded list only says whom to ask: archived and
 //     empty chats appear in no list and keep their tabs; deletion happens only after the 404.
 
@@ -55,6 +59,7 @@ import {
   openPreview as previewOpen, toggleLock as lockToggle, toSource as sourceBack, switchPreview as previewSwitch,
   asPreview as asPreviewOpen,
   queue, writeDraft, writeStatus, storageKey, tabShortcut, tabOf, rename, dismissesDeletedChat, migrateDrafts, waitingForHuman, targetEqual, targetKey,
+  CODEMAP, CODEMAP_FOCUS_EVENT, codemapFocusFrom, lastFileTab,
   type View, type ChatSign, type CodeTab, type FileDraft, type TabState, type TabTarget,
 } from "@/lib/chat-tabs";
 import { writeFile } from "@/lib/diff-tab";
@@ -64,6 +69,9 @@ import type { Buffer } from "@/lib/buffer";
 import { saveLocation } from "@/components/code/view-locations";
 import { findInView, coordinatesOf } from "@/lib/buffer-coordinates";
 import { mapInWindow, useFileFollowUp } from "@/components/code/comparison-connection";
+import { registerCodemapCommand } from "@/components/code/codemap-command";
+
+registerCodemapCommand(); // "Show on Code Map" in the editor's context menu: only the chat has a code map
 
 /** The nudge to the code area: `seq` counts, `paths` null = all open tabs, otherwise the reported ones (absolute or relative); `target`
  *  set = only the tabs of this target (a save, `bump`; lib/chat-tabs.ts `nudgeFor`). */
@@ -76,6 +84,10 @@ export function rememberCreationFromDraft(workspaceId: string, chatId: string): 
 /** A command to the code area's tree (explorer from the ⋯ menu, Zen button): `at` lets an area only just mounted still execute "show",
  *  without an old command taking effect again on the next mount. */
 export type TreeCommand = { seq: number; kind: "show" | "toggle"; at: number };
+/** "Open in code" from the code map: open `path` of `target` at the position; `at` like `TreeCommand` (an old jump does not apply again). */
+export type TabJump = { seq: number; target: TabTarget; path: string; line: number; character: number; at: number };
+/** "Show on code map": the map focuses the function at `line` of `path` (`seq` grows per request). */
+export type MapFocusRequest = { seq: number; path: string; line: number };
 /** Terminal or browser as a tab: which view is in front and the slot the stage holds for it; the right bar draws into it. */
 export type TabView = { kind: typeof TERMINAL | typeof BROWSER | null; slot: HTMLElement | null };
 
@@ -96,6 +108,15 @@ export type ChatTabsState = {
   /** Terminal or browser in front, and where the right bar draws it (`setViewSlot` is reported by the stage). */
   tabView: TabView;
   setViewSlot: (el: HTMLElement | null) => void;
+  /** The code map in front; once shown in this chat it stays mounted (hidden) like the code area. */
+  mapVisible: boolean;
+  mapMounted: boolean;
+  /** "Open in code": a file tab of the chat's target at the position (0-based). */
+  openAt: (path: string, line: number, character: number) => void;
+  jump: TabJump | null;
+  mapFocus: MapFocusRequest | null;
+  /** The file of the most recently used file tab of the chat's target ("Go to open file" in the map). */
+  openFile: string | null;
   /** Has the code area already been in front in this chat (or is the finder open)? Only then is it mounted. */
   codeMounted: boolean;
   character: ChatSign;
@@ -299,7 +320,10 @@ export function useChatTabs(e: {
   const mdFrontKey = mdFront ? keyName(mdFront) : null;
   const viewFront = state.active === TERMINAL || state.active === BROWSER ? state.active : null;
   const chatObscured = state.active !== CHAT;
-  const codeVisible = chatObscured && viewFront === null;
+  const mapVisible = state.active === CODEMAP;
+  const codeVisible = chatObscured && viewFront === null && !mapVisible;
+  const [mapMounted, setMapMounted] = useState<string | null>(null);
+  useEffect(() => { if (mapVisible) setMapMounted(chatKey); }, [mapVisible, chatKey]);
   const [viewSlot, setViewSlot] = useState<HTMLElement | null>(null);
   const tabView = useMemo<TabView>(() => ({ kind: viewFront, slot: viewFront ? viewSlot : null }), [viewFront, viewSlot]);
   const [mounted, setMounted] = useState<string | null>(null);
@@ -590,6 +614,26 @@ export function useChatTabs(e: {
     return () => window.removeEventListener(CHAT_TAB_EVENT, enabled);
   }, [chatKey, setStatus, carriesUnsaved]);
 
+  // ── The code map's links ──
+  const [jump, setJump] = useState<TabJump | null>(null);
+  const openAt = useCallback((path: string, line: number, character: number) => {
+    const target = chatTargetRef.current;
+    setJump((j) => ({ seq: (j?.seq ?? 0) + 1, target, path, line, character, at: Date.now() }));
+    setStatus((x) => open(x, { kind: "file", target, path }, { fixed: true, unsaved: carriesUnsaved(x) }));
+  }, [setStatus, carriesUnsaved]);
+  const [mapFocus, setMapFocus] = useState<MapFocusRequest | null>(null);
+  useEffect(() => {
+    const on = (ev: Event) => {
+      const r = codemapFocusFrom((ev as CustomEvent<unknown>).detail);
+      if (!r || !targetEqual(r.target, chatTargetRef.current) || !visible()) return;
+      setMapFocus((f) => ({ seq: (f?.seq ?? 0) + 1, path: r.path, line: r.line }));
+      setStatus((x) => openView(x, CODEMAP));
+    };
+    window.addEventListener(CODEMAP_FOCUS_EVENT, on);
+    return () => window.removeEventListener(CODEMAP_FOCUS_EVENT, on);
+  }, [setStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setJump(null); setMapFocus(null); }, [chatKey]);
+
   // ── Cleanup (once per session, only with the list loaded) ──
   const chats = e.chats;
   useEffect(() => {
@@ -607,6 +651,8 @@ export function useChatTabs(e: {
   return {
     chatKey, chatId: activeId, status: state, chatTarget, treeTarget, activeTab, codeVisible, chatObscured, tabView, setViewSlot,
     codeMounted: codeVisible || finderOpen || mounted === chatKey,
+    mapVisible, mapMounted: mapVisible || mapMounted === chatKey, openAt, jump, mapFocus,
+    openFile: lastFileTab(state, chatTarget)?.path ?? null,
     character, unsaved, foreignInstance,
     activate: useCallback((key: string) => setStatus((s) => activate(s, key)), [setStatus]),
     open: useCallback((tab: CodeTab, o?: { fixed?: boolean; background?: boolean }) => setStatus((s) => open(s, tab, { fixed: Boolean(o?.fixed), background: Boolean(o?.background), unsaved: carriesUnsaved(s) })), [setStatus, carriesUnsaved]),

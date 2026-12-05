@@ -186,6 +186,9 @@ export type CodePaneControl = {
   /** The chat's front tab as the key of the groups (lib/editor-inputs.ts `inputFromTab`); also a diff, so the time axis stays
   *  with its file on a diff (`timeAxisFile`); null: no tab of this target in front. */
   input?: string | null;
+  /** "Open in code" from the code map (chat/chatTabs.ts `openAt`): open `path` at the position (0-based); `at` keeps an old jump from
+   *  applying again when the pane mounts later. */
+  jump?: { seq: number; path: string; line: number; character: number; at: number } | null;
 };
 
 const GIT_COLOR: Record<string, string> = {
@@ -690,6 +693,16 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
   }, []);
   // Navigation (components/code/navigation-connection.tsx): back/forward history, "references" mode, places (also external) as a tab.
   const nav = useNavigation({ coordinates: coord, activePath, openTab: (p) => void openFile(p), mainView: () => cmRef.current?.view ?? null, showBar: () => { setMode("references"); treeShow(); }, showFolder: (p) => showInExplorer(p) });
+
+  // A jump from the code map given just now: the file opens at the position (with a history entry, like a search hit).
+  const jumpSeq = controlled?.jump?.seq ?? 0;
+  const jumpSeen = useRef(0);
+  useEffect(() => {
+    const j = stRef.current?.jump;
+    if (!j || !jumpSeq || jumpSeen.current === jumpSeq || Date.now() - j.at > 3000) return;
+    jumpSeen.current = jumpSeq;
+    void openFile(j.path, { from: { line: j.line, character: j.character } }, true);
+  }, [jumpSeq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const active = tabs.find((t) => t.path === activePath) || null;
   // The number of tabs with unsaved changes; the instance choice asks before switching (CodeArea.tsx).

@@ -32,6 +32,18 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   passed as callbacks get an edge of their own. New endpoints `POST /api/projects/:id/lsp/codemap/status`, `…/graph` and
   `…/layout` (stored positions per project).
 
+- Code map in the coding chat ("+" behind the last tab → "Code map"): the project of the chat's instance as folders and files
+  with their functions, arrows from callers (left) to callees (right), bundled with a count when zoomed out. Double-click a box
+  to enter it, a function to see its flow (branches, loops, try/catch, returns and calls; plain lines fold into one step) next
+  to its code, and a call in the flow to go one level deeper. Click to highlight a function and its arrows and open it in the
+  editor; drag boxes (the layout is kept per project), search with ⌘F, and switch on tests, calls into external code, or only
+  what this branch changed. Functions without callers that are not exported are marked "unused?"; HTTP calls with a fixed path
+  are linked to the matching server route and functions passed as callbacks get a dashed arrow. The editor's context menu
+  gains "Show on Code Map". TypeScript, JavaScript and Python, computed through the language servers the editor already runs:
+  the map fills while the project is indexed in the background (cached per file by content, only changed files again) and
+  pauses while an agent works in the same instance. New endpoints `POST /api/projects/:id/lsp/codemap/status`, `…/graph` and
+  `…/layout`.
+
 - Outputs show office documents in the window: a PowerPoint deck (also Word, Excel and their OpenDocument and older formats)
   opens as a PDF the server converts with LibreOffice the first time, kept until the file changes. On iOS, PDFs now show in
   the app as well. New endpoint `GET /api/chats/:id/outputs/preview?path=…`; the backend image now carries LibreOffice

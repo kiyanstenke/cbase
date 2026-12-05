@@ -1,0 +1,213 @@
+"use client";
+
+// The code map view of a coding chat (spec "Codekarte"; the tab `codemap` from the bar's + menu, lib/chat-tabs.ts `CODEMAP`): the head
+// with breadcrumbs, search (⌘F), the toggles Tests · External code · Changed only, "Go to open file" and "Reset layout"; below it the
+// map (CodemapCanvas) or, after a double-click on a function, its flow diagram (CodemapFlow); at the foot the status line (indexing
+// progress, "Index paused, agent working", why it is unavailable). Bound to the chat's instance like the Files view.
+//
+// Thin on purpose: what a level shows, the filters, search, focus and "unused?" are lib/codemap.ts; the layout is lib/codemap-layout.ts;
+// the flow model lib/codemap-flow.ts; the data (polling, graph per version, layout writes) components/codemap/codemapData.ts.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FilterChip, Search, ghostSm, menuRow, popSurface } from "@/components/CbKit";
+import { projectIdOf, type TabTarget } from "@/lib/chat-tabs";
+import type { MapFocusRequest } from "@/components/chat/chatTabs";
+import {
+  DEFAULT_FILTERS, baseOf, degrees, filterGraph, focusAt, levelKind, levelTrail, levelView, openFileFocus, searchMap, unusedSet,
+  type CodemapFilters, type MapFocus, type MapNode,
+} from "@/lib/codemap";
+import { useCodemapData } from "@/components/codemap/codemapData";
+import { CodemapCanvas } from "@/components/codemap/CodemapCanvas";
+import { CodemapFlow } from "@/components/codemap/CodemapFlow";
+import type { CodemapStatus } from "@/lib/api";
+
+type T = (key: string, params?: Record<string, string | number>) => string;
+const FILTER_KEY = "cbase-codemap-filters";
+const NO_POSITIONS: Record<string, { x: number; y: number }> = {};
+
+const readFilters = (): CodemapFilters => {
+  try {
+    const o = JSON.parse(localStorage.getItem(FILTER_KEY) ?? "{}");
+    return { tests: o.tests === true, external: o.external === true, changedOnly: o.changedOnly === true };
+  } catch { return DEFAULT_FILTERS; }
+};
+
+/** The status line's sentence. */
+export function statusText(t: T, s: CodemapStatus | null, error: string | null): { text: string; tone: "dim" | "warn" | "danger" } {
+  if (error) return { text: t("Code map unreachable: {error}", { error }), tone: "danger" };
+  if (!s) return { text: t("Loading the code map…"), tone: "dim" };
+  if (s.state === "idle") return { text: t("Starting the index…"), tone: "dim" };
+  if (s.state === "indexing") return s.done !== null && s.total !== null ? { text: t("Indexing {done} of {total} files", { done: s.done, total: s.total }), tone: "dim" } : { text: t("Indexing…"), tone: "dim" };
+  if (s.state === "paused") return { text: t("Index paused, agent working"), tone: "warn" };
+  if (s.state === "unavailable") return { text: s.reason ?? t("The code map is not available here."), tone: "warn" };
+  return { text: t("Up to date"), tone: "dim" };
+}
+
+export function CodemapView({ t, target, targetName, visible, focus, openFile, onOpenInCode }: {
+  t: T;
+  target: TabTarget;
+  targetName: string;
+  visible: boolean;
+  focus: MapFocusRequest | null;
+  openFile: string | null;
+  onOpenInCode: (path: string, line: number, character: number) => void;
+}) {
+  const project = projectIdOf(target) !== null;
+  const [filters, setFilters] = useState<CodemapFilters>(() => (typeof window === "undefined" ? DEFAULT_FILTERS : readFilters()));
+  const toggle = (k: keyof CodemapFilters) => setFilters((f) => {
+    const n = { ...f, [k]: !f[k] };
+    try { localStorage.setItem(FILTER_KEY, JSON.stringify(n)); } catch { /* storage full: the toggle still applies */ }
+    return n;
+  });
+  // Shown = the view is in front AND its page is on screen (the chat stays mounted behind other Coding tabs and hidden browser tabs).
+  const root = useRef<HTMLDivElement>(null);
+  const shown = useCallback(() => !document.hidden && Boolean(root.current && root.current.getClientRects().length > 0), []);
+  const data = useCodemapData(project ? target : null, visible, filters.tests, shown);
+  // Coming to the front, the view takes the keyboard (⌘F, Escape) without scrolling anything.
+  useEffect(() => { if (visible) root.current?.focus({ preventScroll: true }); }, [visible]);
+  const { graph, layout } = data;
+
+  const fg = useMemo(() => (graph ? filterGraph(graph, filters) : null), [graph, filters]);
+  const unused = useMemo(() => (graph ? unusedSet(filterGraph(graph, { ...DEFAULT_FILTERS, tests: filters.tests })) : new Set<string>()), [graph, filters.tests]);
+  const degree = useMemo(() => (fg ? degrees(fg) : new Map()), [fg]);
+
+  // Where the map stands: the stored last level on first open, else the root (E16).
+  const [level, setLevelRaw] = useState<string | null>(null);
+  const [selection, setSelection] = useState<string | null>(null);
+  const [center, setCenter] = useState<{ seq: number; key: string | null }>({ seq: 0, key: null });
+  const [flow, setFlow] = useState<string[] | null>(null);
+  const save = data.save;
+  useEffect(() => {
+    if (level !== null || !layout || !graph) return;
+    setLevelRaw(layout.last && levelKind(graph, layout.last) ? layout.last : "");
+  }, [layout, graph, level]);
+  const go = useCallback((f: MapFocus) => {
+    setLevelRaw(f.level);
+    setSelection(f.select);
+    setFlow(null);
+    setCenter((c) => ({ seq: c.seq + 1, key: f.select }));
+    save({ last: f.level });
+  }, [save]);
+  const setLevel = (l: string) => go({ level: l, select: null });
+
+  // "Show on code map" from the editor: applies as soon as the graph is there.
+  const focusDone = useRef(0);
+  useEffect(() => {
+    if (!focus || !graph || focusDone.current === focus.seq) return;
+    focusDone.current = focus.seq;
+    const f = focusAt(graph, focus.path, focus.line);
+    if (f) go(f);
+  }, [focus, graph, go]);
+
+  const view = useMemo(() => (fg && level !== null ? levelView(fg, level) : null), [fg, level]);
+  const fns = useMemo(() => new Map((graph?.functions ?? []).map((f) => [f.id, f])), [graph]);
+
+  // Search (⌘F inside the view).
+  const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchBox = useRef<HTMLDivElement>(null);
+  const hits = useMemo(() => (fg && query ? searchMap(fg, query, 12) : []), [fg, query]);
+  const onKey = (e: React.KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      e.stopPropagation();
+      searchBox.current?.querySelector("input")?.focus();
+      setSearchOpen(true);
+    }
+  };
+  const pick = (f: MapFocus) => { go(f); setSearchOpen(false); setQuery(""); };
+
+  const openFileHit = graph && openFile ? openFileFocus(graph, openFile) : null;
+  const resetLayout = () => {
+    if (!view || !layout) return;
+    const here = new Set(view.nodes.filter((n) => n.saved).map((n) => n.key));
+    save({ positions: Object.fromEntries(Object.entries(layout.positions).filter(([k]) => !here.has(k))) });
+  };
+  const enter = (n: MapNode) => {
+    if (n.kind === "folder" || n.kind === "file") setLevel(n.path);
+    else if (n.kind === "outside") setLevel(n.path);
+    else if (n.kind === "function" && n.fn) setFlow([n.fn]);
+  };
+  const st = statusText(t, data.status, data.error);
+  const changeNote = filters.changedOnly && graph && !graph.changed.ok ? t("No change marks: the branch's base is unknown.") : null;
+
+  if (!project) {
+    return <div className="grid flex-1 place-items-center p-8 text-center text-[13px] text-dim" data-codemap-empty="project">{t("The code map needs a project. Open the chat in a project to see its map.")}</div>;
+  }
+  const trail = level !== null ? levelTrail(level) : [""];
+  const flowFile = flow ? fns.get(flow[0])?.file ?? null : null;
+  return (
+    <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none" onKeyDown={onKey} data-codemap>
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-edge px-3 text-[12.5px]" data-codemap-head>
+        <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap text-dim" aria-label={t("Code map")} data-codemap-crumbs>
+          <button type="button" className="shrink-0 rounded px-1 hover:text-fg" onClick={() => setLevel("")}>{t("Map")}</button>
+          {(flow ? levelTrail(flowFile ?? "").slice(1) : trail.slice(1)).map((p, i, all) => (
+            <span key={p} className="flex min-w-0 items-center gap-1">
+              <span aria-hidden className="text-dim/70">›</span>
+              <button type="button" className={`truncate rounded px-1 hover:text-fg ${!flow && i === all.length - 1 ? "text-fg" : ""}`} onClick={() => setLevel(p)}>{baseOf(p)}</button>
+            </span>
+          ))}
+          {flow?.map((id, i) => (
+            <span key={`${id}:${i}`} className="flex min-w-0 items-center gap-1">
+              <span aria-hidden className="text-dim/70">›</span>
+              <button type="button" className={`truncate rounded px-1 font-mono text-[12px] hover:text-fg ${i === flow.length - 1 ? "text-fg" : ""}`} onClick={() => setFlow(flow.slice(0, i + 1))}>
+                {fns.get(id)?.name ?? id}
+              </button>
+            </span>
+          ))}
+          {!flow && level === null && <span className="truncate">› {targetName}</span>}
+        </nav>
+        <div ref={searchBox} className="relative w-56 shrink" onFocus={() => setSearchOpen(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSearchOpen(false); }} data-codemap-search>
+          <Search value={query} onChange={(v) => { setQuery(v); setSearchOpen(true); }} placeholder={t("Find function or file (⌘F)")} onSubmit={() => { if (hits[0]) pick(hits[0].focus); }} />
+          {searchOpen && query && (
+            <div className={`${popSurface} absolute right-0 top-[calc(100%+4px)] w-80 p-1.5`} role="listbox" data-codemap-hits>
+              {hits.length === 0 && <div className="px-2.5 py-1.5 text-dim">{t("No matches")}</div>}
+              {hits.map((h) => (
+                <button key={`${h.kind}:${h.key}`} type="button" role="option" aria-selected={false} className={`${menuRow} w-full`} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(h.focus)} data-codemap-hit={h.key}>
+                  <span className="w-4 shrink-0 text-center font-mono text-[10px] text-dim">{h.kind === "function" ? "ƒ" : "▤"}</span>
+                  <span className="min-w-0 truncate">{h.label}</span>
+                  <span className="ml-auto min-w-0 truncate pl-2 text-[11px] text-dim">{h.detail}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1" data-codemap-toggles>
+          <FilterChip label={t("Tests")} active={filters.tests} onClick={() => toggle("tests")} title={t("Show test files")} />
+          <FilterChip label={t("External code")} active={filters.external} onClick={() => toggle("external")} title={t("Show calls into code outside the project as grey end blocks")} />
+          <FilterChip label={t("Changed only")} active={filters.changedOnly} onClick={() => toggle("changedOnly")} title={t("Only functions changed in this branch and their direct neighbours")} />
+        </div>
+        <button type="button" className={ghostSm} disabled={!openFileHit} onClick={() => openFileHit && go(openFileHit)} title={openFile ?? t("No file tab is open")} data-codemap-open-file>{t("Go to open file")}</button>
+        {!flow && <button type="button" className={ghostSm} onClick={resetLayout} data-codemap-reset>{t("Reset layout")}</button>}
+      </div>
+      <div className="relative flex min-h-0 flex-1">
+        {flow ? (
+          <CodemapFlow key={flow.join(">")} t={t} target={target} graph={graph} trail={flow} onTrail={setFlow} onOpenInCode={onOpenInCode} />
+        ) : view && fg ? (
+          <CodemapCanvas
+            t={t}
+            view={view}
+            fns={fns}
+            unused={unused}
+            degree={degree}
+            glow={data.glow}
+            positions={layout?.positions ?? NO_POSITIONS}
+            onPositions={(positions) => save({ positions })}
+            selection={selection}
+            onSelect={setSelection}
+            center={center}
+            onEnter={enter}
+            onFlow={(id) => setFlow([id])}
+            onOpenInCode={onOpenInCode}
+          />
+        ) : (
+          <div className="grid flex-1 place-items-center text-[13px] text-dim">{data.status?.state === "unavailable" ? st.text : t("The map fills while the index runs.")}</div>
+        )}
+      </div>
+      <div className={`flex h-7 shrink-0 items-center gap-2 border-t border-edge px-3 text-[11.5px] ${st.tone === "danger" ? "text-danger" : st.tone === "warn" ? "text-warn" : "text-dim"}`} role="status" data-codemap-status={data.status?.state ?? ""}>
+        <span className="truncate">{st.text}</span>
+        {changeNote && <span className="truncate text-warn">· {changeNote}</span>}
+        {fg && <span className="ml-auto shrink-0 tabular-nums">{t("{files} files · {functions} functions", { files: fg.files.length, functions: fg.functions.length })}</span>}
+      </div>
+    </div>
+  );
+}
