@@ -139,7 +139,9 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
     }
   };
 
-  if (!graph || !fn) return <div className="grid flex-1 place-items-center text-[13px] text-dim">{t("This function is no longer in the index.")}</div>;
+  // Gone only when a loaded graph lacks the id (ids carry no line: an edit above the function keeps it).
+  if (!graph) return <div className="grid flex-1 place-items-center text-[13px] text-dim">{t("Loading…")}</div>;
+  if (!fn) return <div className="grid flex-1 place-items-center text-[13px] text-dim" data-codemap-flow-gone>{t("This function is no longer in the index.")}</div>;
   const lines = source.text?.split("\n") ?? [];
   return (
     <div className="flex min-h-0 flex-1" onClick={() => setPinned(null)} data-codemap-flow={fn.id}>
@@ -150,7 +152,7 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
           <button type="button" className={`${ghostSm} ml-auto`} onClick={() => onOpenInCode(fn.file, fn.selection.line, fn.selection.character)}>{t("Open in code")}</button>
           <button type="button" className={ghostSm} onClick={() => setCodeOpen((v) => !v)} data-codemap-code-toggle>{codeOpen ? t("Hide code") : t("Show code")}</button>
         </div>
-        {source.error ? <div className="text-[12.5px] text-danger">{source.error}</div>
+        {source.error ? <div className="text-[12.5px] text-danger" title={source.error}>{t("Could not read the file.")}</div>
           : !language ? <div className="text-[12.5px] text-dim">{t("No flow diagram for this language.")}</div>
           : source.text === null ? <div className="text-[12.5px] text-dim">{t("Loading…")}</div>
           : !model ? <div className="text-[12.5px] text-dim">{t("The function was not found in the file; the index may be catching up.")}</div>

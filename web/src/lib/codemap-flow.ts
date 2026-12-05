@@ -1,7 +1,8 @@
 // The flow diagram of one function (spec "Codekarte", E5 / slice 3), as a pure calculation: the function's source is parsed with
 // Lezer (the parsers behind @codemirror/lang-javascript and lang-python) into a small model: a sequence of steps with the control flow
 // (if/else, switch/match, loops, try/catch/finally, return/throw, await) and the calls; runs of plain statements collapse into ONE
-// grey step "n lines". A call whose name span holds a call site of an index edge (`sites`, 0-based line/character like LSP) links to
+// grey step "n lines". A call whose name ENDS where a call site of an index edge ends (`sites` with `end`, 0-based like LSP: tsserver
+// reports the whole callee expression `this.store.load`, Pyright the name; both end at the name) links to
 // that function (double-click goes one level deeper); a site of an external call marks it external; any other call is unlinked
 // (grey too). Anonymous callbacks belong to the surrounding flow: their bodies are not walked (E4).
 //
@@ -14,7 +15,8 @@ import type { SyntaxNode } from "@lezer/common";
 export type FlowPos = { line: number; character: number };
 export type FlowLanguage = "typescript" | "javascript" | "python";
 /** The index around the function: its outgoing edges and external calls with their call sites. */
-export type FlowLinks = { edges: readonly { to: string; sites: readonly FlowPos[] }[]; external: readonly { name: string; where: string; sites: readonly FlowPos[] }[] };
+export type FlowSite = FlowPos & { end?: FlowPos };
+export type FlowLinks = { edges: readonly { to: string; sites: readonly FlowSite[] }[]; external: readonly { name: string; where: string; sites: readonly FlowSite[] }[] };
 export type FlowArm = { label: string; steps: FlowStep[] };
 type Span = { from: number; to: number };
 export type FlowStep = Span & (
@@ -70,11 +72,11 @@ export function flowModel(source: string, language: FlowLanguage, fn: { start: F
   const span = (n: { from: number; to: number }): Span => ({ from: lineOf(n.from), to: lineOf(Math.max(n.from, n.to - 1)) });
   const kids = (n: SyntaxNode): SyntaxNode[] => { const out: SyntaxNode[] = []; for (let c = n.firstChild; c; c = c.nextSibling) out.push(c); return out; };
 
-  // Call sites → link. A site belongs to the call whose NAME span holds it (the last property of a member chain, else the callee).
-  const sites: { off: number; pos: FlowPos; target: string | null; external: string | null }[] = [];
-  for (const e of links.edges) for (const s of e.sites) sites.push({ off: offsetOf(s), pos: s, target: e.to, external: null });
-  for (const x of links.external) for (const s of x.sites) sites.push({ off: offsetOf(s), pos: s, target: null, external: x.where || x.name });
-  const used = new Set<number>();
+  // Call sites → link (see the header). A missing `end` is the start.
+  type Site = { off: number; endOff: number; pos: FlowPos; target: string | null; external: string | null };
+  const sites: Site[] = [];
+  for (const e of links.edges) for (const s of e.sites) sites.push({ off: offsetOf(s), endOff: offsetOf(s.end ?? s), pos: { line: s.line, character: s.character }, target: e.to, external: null });
+  for (const x of links.external) for (const s of x.sites) sites.push({ off: offsetOf(s), endOff: offsetOf(s.end ?? s), pos: { line: s.line, character: s.character }, target: null, external: x.where || x.name });
 
   const calleeOf = (call: SyntaxNode): SyntaxNode | null => {
     if (call.name === "NewExpression") return kids(call).find((c) => c.name !== "new" && c.name !== "ArgList") ?? null;
@@ -87,6 +89,32 @@ export function flowModel(source: string, language: FlowLanguage, fn: { start: F
     }
     return { from: callee.from, to: callee.to };
   };
+  // Every call of the function gets its site in two passes (callbacks included: their sites belong to them, not to a step):
+  //   1. exact: the site's end is the end of the call's name;
+  //   2. for a call still without one: a site starting within [callee start, name end], one starting AT the name first.
+  const linkOf = new Map<string, Site>();
+  const callKey = (x: { from: number; to: number }) => `${x.from}:${x.to}`;
+  {
+    const calls: { key: string; from: number; name: Span }[] = [];
+    const walkAll = (x: SyntaxNode) => {
+      for (const c of kids(x)) walkAll(c);
+      if (x.name !== "CallExpression" && x.name !== "NewExpression") return;
+      const callee = calleeOf(x);
+      if (callee) calls.push({ key: callKey(x), from: callee.from, name: nameSpan(callee) });
+    };
+    walkAll(node);
+    const used = new Set<number>();
+    for (const c of calls) {
+      const i = sites.findIndex((s, j) => !used.has(j) && s.endOff === c.name.to);
+      if (i >= 0) { used.add(i); linkOf.set(c.key, sites[i]); }
+    }
+    for (const c of calls) {
+      if (linkOf.has(c.key)) continue;
+      const inside = sites.map((s, j) => ({ s, j })).filter(({ s, j }) => !used.has(j) && s.off >= c.from && s.off <= c.name.to);
+      const pick = inside.find(({ s }) => s.off === c.name.from) ?? inside[0];
+      if (pick) { used.add(pick.j); linkOf.set(c.key, pick.s); }
+    }
+  }
   /** The calls in a statement in evaluation order (arguments before the call), without nested function bodies. */
   const callsIn = (n: SyntaxNode): FlowStep[] => {
     const out: FlowStep[] = [];
@@ -97,9 +125,7 @@ export function flowModel(source: string, language: FlowLanguage, fn: { start: F
       const callee = calleeOf(x);
       if (!callee) return;
       const ns = nameSpan(callee);
-      const i = sites.findIndex((s, j) => !used.has(j) && s.off >= ns.from && s.off <= ns.to);
-      if (i >= 0) used.add(i);
-      const hit = i >= 0 ? sites[i] : null;
+      const hit = linkOf.get(callKey(x)) ?? null;
       // A chain (`a.load(x).then`) is named by its last link (`….then`): the call before it is a step of its own.
       const whole = text(callee.from, callee.to), cut = whole.lastIndexOf(")");
       const label = short((x.name === "NewExpression" ? "new " : "") + (cut >= 0 ? `…${whole.slice(cut + 1)}` : whole));

@@ -81,6 +81,12 @@ export function levelKind(g: CodemapGraph, level: string): "folder" | "file" | n
   return g.files.some((f) => f.path.startsWith(`${level}/`)) ? "folder" : null;
 }
 
+/** The level itself if it still exists, else its nearest existing ancestor (a deleted file, or "Changed only" hiding it); "" at worst. */
+export function existingLevel(g: CodemapGraph, level: string): string {
+  for (const p of levelTrail(level).reverse()) if (levelKind(g, p)) return p;
+  return "";
+}
+
 // ── Filters ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /**
  * The toggles applied: without "Tests" test files drop with their functions, edges, external calls and bridges; without "External
@@ -299,7 +305,8 @@ export function focusAt(g: CodemapGraph, path: string, line: number): MapFocus |
 }
 
 // ── Live (E12) ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** The keys that changed from `old` to `fresh`: new functions or ones with another range, size, signature or mark, plus their files
+/** The keys that changed from `old` to `fresh`: new ids or functions with another size, signature or mark (a function that only moved
+ *  because lines were inserted above keeps its id and does not glow), plus their files
  *  and every folder above (a box that contains them glows too). The first graph (old null) glows nothing. */
 export function changedKeys(old: CodemapGraph | null, fresh: CodemapGraph): Set<string> {
   const out = new Set<string>();
@@ -307,7 +314,7 @@ export function changedKeys(old: CodemapGraph | null, fresh: CodemapGraph): Set<
   const before = new Map(old.functions.map((f) => [f.id, f]));
   for (const f of fresh.functions) {
     const o = before.get(f.id);
-    if (o && o.end.line === f.end.line && o.lines === f.lines && o.detail === f.detail && o.change === f.change) continue;
+    if (o && o.lines === f.lines && o.detail === f.detail && o.change === f.change) continue;
     out.add(f.id);
     for (const p of levelTrail(f.file)) if (p) out.add(p);
   }

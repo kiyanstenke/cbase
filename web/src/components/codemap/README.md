@@ -7,9 +7,10 @@ or opens a function's flow diagram. The server builds the index from the languag
 
 ## Questions this folder answers
 
-1. **Where does the data come from?** `codemapData.ts` (`useCodemapData`): `status` every 3 s while the view is visible, `graph` only
-   for a new `version` (or another "Tests" toggle), the layout read once and written debounced. Paths and shapes:
-   `lib/api/codemap.ts` (the contract of the spec, one file).
+1. **Where does the data come from?** `codemapData.ts` (`useCodemapData`) carries out the pure rules of `lib/codemap-sync.ts`:
+   `status` every 3 s while the view is visible and on screen, `graph` for every new `version` (also while "unavailable"), the
+   layout local until a `get` succeeded and then written as debounced, merged `patch`es (null deletes; flushed on unmount), the
+   status line's sentences per reason code and language. Paths and shapes: `lib/api/codemap.ts` (contract version 2, one file).
 2. **Where is the logic?** Not here: `lib/codemap.ts` (one level, filters, "unused?", search, focus, glow keys),
    `lib/codemap-layout.ts` (layered layout and arrow geometry), `lib/codemap-flow.ts` (Lezer → flow model). Guards
    `web/test/codemap.test.mjs`, `web/test/codemap-flow.test.mjs`.
