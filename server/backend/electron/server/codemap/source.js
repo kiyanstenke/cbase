@@ -17,9 +17,9 @@
 //                                  options is GET; otherwise unknown.
 //   routeDeclarations(text, language, file) → [{ offset, path, method?, handler? }]: server routes —
 //                                  express style `app.get("/x", handler)` (receiver `app`, `router`, `server`, `fastify`, `…Router`,
-//                                  `…App`), FastAPI/Flask decorators `@app.get("/x")`/`@bp.route("/x", methods=["POST"])` (handler = the
+//                                  `…App`; without a handler NAME no handler block), FastAPI/Flask decorators `@app.get("/x")`/`@bp.route("/x", methods=["POST"])` (handler = the
 //                                  next `def`), cbase's own style `p === "/api/x" && m === "GET"` / `sub === "/x" && m === "POST"`
-//                                  (handler = the enclosing function), and Next.js `app/**/api/**/route.ts` (handlers = the exported
+//                                  (`enclosing: true`: the enclosing function), and Next.js `app/**/api/**/route.ts` (handlers = the exported
 //                                  functions named after an HTTP method). A mount prefix (`app.use("/api", router)`) is NOT followed.
 //   routeMatches(route, call)    → does a client path (and method) hit a route pattern (`:id`, `{id}`, `<id>`, `[id]` = one segment)?
 //   passedNames(text, language)  → [{ offset, name }]: a bare identifier in an argument position (`run(handler)`, `x.on("e", cb)`)
@@ -106,16 +106,24 @@ export function exportedNames(text, language) {
 /** The declaration line exports by itself (`export function f`, `export const f =`, `export default`, `export class`). */
 export const declaredExported = (line) => /^\s*export\s+(default\s+)?(async\s+)?(function|const|let|var|class|abstract\s+class)?\b/.test(String(line ?? ""));
 
-/** A variable initialised with a function on its declaration line. */
-export function looksLikeFunction(line, name) {
+/** A variable initialised with a function (JS/TS only — never Python): on its declaration line `= function`, `= (a) =>`,
+ *  `= x =>`, or a parameter list opened there (`= (`) whose `) =>` follows in `following` (the next lines of the symbol) — so
+ *  `const header = (` followed by JSX is no function. */
+export function looksLikeFunction(line, name, { language = "typescript", following = "" } = {}) {
+  if (isPython(language)) return false;
   const n = String(name ?? "").replace(/[$]/g, "\\$");
   if (!n) return false;
-  return new RegExp(`\\b${n}\\s*(?::[^=]*)?=\\s*(async\\s+)?(function\\b|\\([^)]*\\)\\s*(?::[^=]*)?=>|\\(\\s*$|[A-Za-z_$][\\w$]*\\s*=>)`).test(String(line ?? ""));
+  const l = String(line ?? "");
+  if (new RegExp(`\\b${n}\\s*(?::[^=]*)?=\\s*(async\\s+)?(function\\b|\\([^)]*\\)\\s*(?::[^=]*)?=>|[A-Za-z_$][\\w$]*\\s*=>)`).test(l)) return true;
+  if (!new RegExp(`\\b${n}\\s*(?::[^=]*)?=\\s*(async\\s+)?\\(\\s*$`).test(l)) return false;
+  // the opened list closes with `) =>` (a return type may stand between) before any `;` — nested brackets one level deep
+  return /^[^;()]*(\([^;()]*\)[^;()]*)*\)\s*(:[^=;]*)?=>/.test(String(following).slice(0, 2000));
 }
 
 // ── HTTP: client calls ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 const HTTP_METHODS = ["get", "post", "put", "patch", "delete", "head", "options"];
-const ROUTE_RECEIVER = /^(app|router|server|fastify|api|[A-Za-z_$][\w$]*Router|[A-Za-z_$][\w$]*App)$/;
+// `api` is NOT a route receiver: `api.post("/items", body)` is a client call.
+const ROUTE_RECEIVER = /^(app|router|server|fastify|[A-Za-z_$][\w$]*Router|[A-Za-z_$][\w$]*App)$/;
 const HELPER_NAME = /^(fetch|[A-Za-z_$]*[Ff]etch[\w$]*|api[\w$]*|[A-Za-z_$][\w$]*Api|request|http|axios|ky|get|post|put|patch|delete|del)$/;
 
 // The text of the call's parentheses from `open` (index of "("), capped — enough to find `method:` and the arguments.
@@ -198,7 +206,7 @@ export function routeDeclarations(text, language, file = "") {
     out.push({ offset: m.index, path: m[4], ...(m[2] === "all" ? {} : { method: m[2].toUpperCase() }), ...(handler ? { handler } : {}) });
   }
   const own = /\b(?:p|path|pathname|sub|url\.pathname)\s*===\s*(["'])(\/[^"'\s]*)\1\s*&&\s*(?:m|method|req\.method)\s*===\s*(["'])([A-Z]+)\3/g;
-  for (let m; (m = own.exec(code));) out.push({ offset: m.index, path: m[2], method: m[4] });
+  for (let m; (m = own.exec(code));) out.push({ offset: m.index, path: m[2], method: m[4], enclosing: true });
   const next = nextRoutePath(file);
   if (next) {
     const ex = /\bexport\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b|\bexport\s+const\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*=/g;
@@ -245,6 +253,28 @@ export function passedNames(text, language) {
     const close = open + 1 + callBody(bare, open).length;
     if (/^\)\s*(:[^={;()]*)?\{/.test(bare.slice(close, close + 120))) continue;
     out.push({ offset: m.index + m[0].indexOf(name, 1), name });
+  }
+  return out;
+}
+
+/** The local names a file imports — `import d, { a, b as c } from`, `import * as ns from`, `const { e } = require(…)`,
+ *  `const f = require(…)`, Python `from m import g, h as i`. A passed name only stays a callback candidate if it is a function
+ *  of its own file or one of these (the cache keeps no other). */
+export function importedNames(text, language) {
+  const { code } = maskSource(text, language);
+  const out = new Set();
+  const add = (list) => { for (const part of String(list).split(",")) { const w = part.trim().split(/\s+as\s+/).pop()?.trim(); if (w && /^[A-Za-z_$][\w$]*$/.test(w)) out.add(w); } };
+  if (isPython(language)) {
+    for (const m of code.matchAll(/^[ \t]*from\s+\S+\s+import\s+\(?([^)\n]*)\)?/gm)) add(m[1]);
+    return out;
+  }
+  for (const m of code.matchAll(/\bimport\s+(?:type\s+)?([^"'`;]*?)\s+from\s*["'`]/g)) {
+    const braces = /\{([^}]*)\}/.exec(m[1]);
+    if (braces) add(braces[1]);
+    add(m[1].replace(/\{[^}]*\}/, "").replace(/\*\s*as\s+/, ""));
+  }
+  for (const m of code.matchAll(/\b(?:const|let|var)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?(?:require|import)\s*\(/g)) {
+    add(m[1].replace(/[{}]/g, "").replace(/\b[A-Za-z_$][\w$]*\s*:\s*/g, ""));
   }
   return out;
 }

@@ -629,6 +629,42 @@ const EDITOR = {
   },
 };
 
+/**
+ * The code map's reading of ONE file (codemap/extract.js): the outline, then per position from `positionsOf(symbols)` the
+ * outgoing calls — the same requests as `outline` and `call_hierarchy`, on `text` (the state the index hashed). The index is a
+ * guest in the session: an editor BUFFER the session already holds is never replaced (the index then reads on the buffer's text
+ * — `onBuffer: true` in the result, the caller retries later); a document the index opened itself is closed when the file is
+ * done (didClose — no 10-minute lease per indexed file); a disk document opened before stays open, reconciled with `text`.
+ * A failing call of one position is `{ error }` in its slot, the others go on. `between()` runs before every call (the
+ * index yields to an agent there; a throw ends the reading — the document is closed all the same).
+ * → `{ symbols, calls: [{ calls } | { error }], onBuffer }`; throws LspNot without a service, the server's error on the outline.
+ */
+export async function indexReading(target, text, positionsOf, { between = null } = {}) {
+  if (target?.reason) throw new LspNot(target.reason);
+  const kind = languageOf(target?.abs);
+  if (!kind) throw new LspNot("no_language");
+  const s = await sessionFor(target, kind.language);
+  const uri = uriOfPath(target.abs);
+  const before = s.documents.get(uri) || null;
+  const onBuffer = before?.source === "buffer";
+  const d = onBuffer ? before : documentReconcile(s, { abs: target.abs, text: String(text), languageId: kind.languageId });
+  try {
+    const symbols = layoutOf(await s.v.request("textDocument/documentSymbol", { textDocument: td(d) }));
+    const out = [];
+    for (const position of positionsOf(symbols) || []) {
+      if (between) await between();
+      try {
+        const r = await s.v.request("textDocument/prepareCallHierarchy", { textDocument: td(d), position });
+        const raw = Array.isArray(r) && r.length ? r[0] : null;
+        out.push({ calls: raw ? await calls(s, target, raw, "outgoing") : [] });
+      } catch (e) { out.push({ error: String(e?.message || e) }); }
+    }
+    return { symbols, calls: out, onBuffer };
+  } finally {
+    if (!before && s.documents.get(uri) === d) closeDocument(s, target.abs, null);
+  }
+}
+
 function languageTheButtons(target, body) {
   if (body.language !== undefined && body.language !== null && body.language !== "") {
     if (!LANGUAGES.includes(body.language)) throw missing("language");

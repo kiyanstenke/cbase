@@ -664,7 +664,7 @@ export const DE = {
   "Path outside the repo": "Pfad außerhalb des Repos",
   "Path outside the root": "Pfad außerhalb der Wurzel",
   "The code map exists only for a project.": "Die Codekarte gibt es nur für ein Projekt.",
-  "The code map layout needs `get: true` or `set: { positions?, last? }`.": "Die Anordnung der Codekarte braucht `get: true` oder `set: { positions?, last? }`.",
+  "The code map layout needs `get: true`, `set: { positions?, last? }` or `patch: { positions?, last? }`.": "Die Anordnung der Codekarte braucht `get: true`, `set: { positions?, last? }` oder `patch: { positions?, last? }`.",
   "`tests` must be true or false.": "`tests` muss true oder false sein.",
   "Unknown code map action \"{}\"": "Unbekannte Aktion der Codekarte „{0}“",
   "Path required": "Pfad erforderlich",

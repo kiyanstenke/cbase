@@ -1,34 +1,44 @@
 // The code map's index (server/backend/electron/server/codemap/) against the FAKE language server (test/fake-lsp.mjs, scenario
-// keys `symbols` and `outgoing`), driven through the real route `POST …/lsp/codemap/<status|graph|layout>` of
-// devtools/code-route.js on the project level (lspTargetFor without a file), in a real git repo:
-//   (1) graph shape: files with language, functions with id/kind/exported/lines/detail, call edges with sites, external calls with
-//       `where`; generated files (by path and by marker) and ignored files absent; a non-code file is a box without functions
-//   (2) tests hidden unless `tests: true` (then the test file, its function and its edge appear)
+// keys `symbols`, `outgoing`, `symbolError`, `outgoingError`), driven through the real route `POST …/lsp/codemap/<status|graph|
+// layout>` of devtools/code-route.js on the project level (lspTargetFor without a file), in a real git repo. Contract "Fassung 2"
+// of the spec (ids without a line, sites with `end`, layout `patch`, `status.languages`, no flicker):
+//   (1) graph shape: files with language, functions with id/kind/exported/lines/detail, call edges (also across files) with sites
+//       `{ line, character, end }`, external calls with `where`; generated files (by path and by marker) and ignored files absent
+//   (2) tests hidden unless `tests: true`
 //   (3) change marks against the merge base with main: committed + uncommitted changes, untracked = new; `changed.base`
-//   (4) HTTP bridge (fetch("/api/items") → express route handler, kind "route") and callback edge (a function passed by name)
-//   (5) the cache: after a "restart" (in-memory state forgotten) no language-server call for unchanged files; a touched but
-//       unchanged file costs none either; a changed file is indexed again (exactly one outline) and `version` grows
-//   (6) paused while an agent works in the instance (busy setter): state "paused", reason "agent", no outline; afterwards ready
-//   (7) layout get/set (setting `codemap.<projectId>`), invalid entries dropped, the cap says so; a body without get/set => 400;
-//       the workspace level (no project) => 400; an unknown action => 404
-//   (8) source heuristics (source.js) one by one: exports, arrow functions, client calls, route styles, route matching, callbacks
-//   (9) parseDiff/markOf: a pure addition covering a function is "new", a touch "changed", a deletion marks the line before
-// Counter-tests (ONE sabotage each, this file run, then restored byte-exactly — shasum before/after):
-//   graph.js `if (c.external)` branch dropped (externals as edges)          => (1) red ("external call")
-//   index.js scan without `isGeneratedPath` skip                            => (1) red ("dist/bundle.js")
-//   index.js indexQueue without the `isGeneratedText` branch                => (1) red ("src/gen.ts")
-//   graph.js `(tests || !e.test)` → `true`                                   => (2) red
-//   changes.js markOf: `return "new"` for the covering addition removed     => (3) red ("refresh" new)
-//   changes.js changesOf: untracked files not marked                         => (3) red ("tool.py")
-//   graph.js bridges loop dropped                                            => (4) red ("bridge")
-//   graph.js callback edge loop dropped                                      => (4) red ("callback")
-//   index.js scan: the stamp comparison `e.stamp === stamp` → `false`   => (5) red ("an unchanged stamp is not even read")
-//   index.js indexQueue: the sha256 shortcut → `false`                     => (5) red ("a touched but unchanged file costs no outline")
-//   index.js `bump(s)` after indexing a file removed                       => (5) red ("the version grows on a re-indexed file")
-//   index.js the bump on different change marks removed                    => (5) red ("only the change marks change")
-//   index.js yieldToAgent without the busy loop                              => (6) red (never "paused")
-//   index.js cleanPositions without the LAYOUT_MAX cap                       => (7) red ("clipped")
-//   code-route.js codemap branch without the `opts.projectId` check          => (7) red (workspace level 200)
+//   (4) HTTP bridge (fetch("/api/items") → express route handler, kind "route") and callback edge with its site
+//   (5) the cache: after a "restart" no read and no language-server call for unchanged files, and no "indexing" (no flicker); a
+//       touched file is read but costs no outline; a changed file is indexed again and `version` grows; the change marks alone
+//       move the version too
+//   (6) paused while an agent works in the instance (busy setter), then ready
+//   (7) layout get/set/patch: keys the graph does not know are pruned, `null` deletes, the cap keeps the newest writes; a body
+//       without get/set/patch => 400; the workspace level => 400; an unknown action => 404
+//   (8) source heuristics: exports, arrow functions (an opened list only with a later `) =>`, never Python), client calls (`api`
+//       is a client), route styles, route matching, callbacks, imported names, the generated marker only in a comment line
+//   (9) parseDiff (header lines only before the first @@) and markOf (pure additions, the slide, replaced lines)
+//   (10) ids: no line, `~2` for duplicates in source order, stable when a line is inserted above
+//   (11) graph: an express route without a handler name has no handler; cbase's own style takes the enclosing function
+//   (12) a cross-file edge after only the callee's file changed (the stale position lands in another function: resolved by name)
+//   (13) documents: the index closes what it opened and never replaces (nor closes) an editor buffer
+//   (14) a failed file backs off; the same failure again moves no version; a failed call of one function keeps the functions
+//   (15) a file deleted between stamp and read leaves no entry; the not-wanted stop indexes nothing
+//   (16) one language without a service: its files are skipped, the others indexed, the graph stays; none at all => unavailable
+// Counter-tests (ONE sabotage each, this file run, then restored byte-exactly — sha256 before/after; all seen red):
+//   graph.js `if (c.external)` → false => (1) · index.js scan without the isGeneratedPath skip => (1) · indexQueue without the
+//   isGeneratedText branch => (1) · extract.js site without `end` => (1) · graph.js `(tests || !e.test)` → true => (2) ·
+//   changes.js markOf without the "new" return => (3)(9) · changesOf without the untracked marks => (3) · graph.js bridge
+//   matching dropped => (4) · callback loop dropped => (4) · scan stamp comparison → false => (5) · indexQueue sha256 shortcut →
+//   false => (5) · the result comparison before bump dropped (always no bump) => (5)(14) · the change-marks bump dropped => (5) ·
+//   pass sets "indexing" unconditionally => (5)(16) · yieldToAgent without the busy loop => (6) · layout prune dropped,
+//   `null` not deleting, patched keys not moved to the end, cap never clipping => (7) each · code-route.js without the
+//   `opts.projectId` check => (7) · classify.js marker outside comment lines => (8) · looksLikeFunction `= (` without the
+//   following `) =>` => (8) · without the Python exclusion => (8) · `api` back in ROUTE_RECEIVER => (8) · parseDiff `+++` outside
+//   the header => (9) · extract.js without the `~n` suffix => (10) · without the source-order sort => (10) · graph.js enclosing
+//   fallback for every route => (11) · graph.js without the name check of the position hit => (12) · lsp/actions.js
+//   indexReading without closing its own document => (13) · replacing a buffer document => (13) · a failed file without the
+//   back-off (`retryFrom` far in the past) => (14) · a failed call failing the whole file => (14) · a vanished file stored as an
+//   entry => (15) · the not-wanted check ignored => (15) · LspNot not handled per language => (16) · "unavailable" as soon as ONE
+//   language is down => (16).
 //
 // Run (from the repo root): node --test --test-timeout=120000 server/backend/test/codemap.test.js
 import assert from "node:assert/strict";
@@ -38,14 +48,17 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import * as store from "../electron/server/store.js";
 import { setLspTable } from "../electron/server/lsp/table.js";
 import { endAllSessions } from "../electron/server/lsp/sessions.js";
 import { codeRoute } from "../electron/server/devtools/code-route.js";
+import { lspEditorResponse } from "../electron/server/lsp/routes.js";
 import { LAYOUT_MAX, codemapReads, codemapSettled, forgetCodemaps, onCodemapState, setCodemapBusy, setCodemapSeams } from "../electron/server/codemap/index.js";
-import { declaredExported, exportedNames, httpCalls, looksLikeFunction, passedNames, routeDeclarations, routeMatches } from "../electron/server/codemap/source.js";
+import { declaredExported, exportedNames, httpCalls, importedNames, looksLikeFunction, passedNames, routeDeclarations, routeMatches } from "../electron/server/codemap/source.js";
+import { functionsOf } from "../electron/server/codemap/extract.js";
+import { buildGraph } from "../electron/server/codemap/graph.js";
 import { markOf, parseDiff } from "../electron/server/codemap/changes.js";
 import { isGeneratedPath, isGeneratedText, isTestPath, languageOfPath } from "../electron/server/codemap/classify.js";
 
@@ -151,9 +164,10 @@ const abs = (rel) => path.join(project, rel);
 const selKey = (rel, sym) => `${abs(rel)}:${sym.selectionRange.start.line}:${sym.selectionRange.start.character}`;
 const LIB = path.join(root, "outside", "node_modules", "typescript", "lib", "lib.dom.d.ts");
 
-function scenario(clientText) {
+let scenarioExtra = {};
+function scenario(clientText, apiText = API) {
   const s = {
-    api: [fnSym(API, "listItems"), fnSym(API, "loadItems")],
+    api: ["listItems", ...(apiText.includes("function extra") ? ["extra"] : []), "loadItems"].map((n) => fnSym(apiText, n)),
     client: ["showItems", "render", ...(clientText.includes("refresh") ? ["refresh"] : [])].map((n) => fnSym(clientText, n)),
     tool: [fnSym(TOOL, "helper"), fnSym(TOOL, "_inner")],
     test: [fnSym(TEST, "testShow")],
@@ -162,12 +176,14 @@ function scenario(clientText) {
   fs.writeFileSync(SCENARIO, JSON.stringify({
     symbols: { [abs("src/api.ts")]: s.api, [abs("src/client.ts")]: s.client, [abs("tool.py")]: s.tool, [abs("test/client.test.ts")]: s.test, [abs("src/gen.ts")]: [fnSym("function genned() {\n}", "genned")] },
     outgoing: {
-      [selKey("src/api.ts", s.api[0])]: [call("src/api.ts", s.api[1], API, "loadItems()")],
-      [selKey("src/client.ts", s.client[0])]: [call("src/client.ts", s.client[1], clientText, "render(")],
+      [selKey("src/api.ts", s.api[0])]: [call("src/api.ts", s.api.at(-1), apiText, "loadItems()")],
+      // showItems → render (same file) and → loadItems (another file: the stored position ages when only api.ts changes)
+      [selKey("src/client.ts", s.client[0])]: [call("src/client.ts", s.client[1], clientText, "render("), call("src/api.ts", s.api.at(-1), clientText, "fetch")],
       [selKey("src/client.ts", s.client[1])]: [{ path: LIB, name: "log", range: span({ line: 10, character: 2 }, 3), fromRanges: [span(at(clientText, "log("), 3)] }],
       [selKey("tool.py", s.tool[0])]: [call("tool.py", s.tool[1], TOOL, "_inner()")],
       [selKey("test/client.test.ts", s.test[0])]: [call("src/client.ts", s.client[0], TEST, "showItems();")],
     },
+    ...scenarioExtra,
   }));
 }
 
@@ -236,16 +252,17 @@ test("(1) graph shape: files, functions, call edges with sites, external calls; 
   assert.equal(g.files.find((f) => f.path === "src/client.ts").language, "typescript");
   assert.equal(g.files.find((f) => f.path === "tool.py").language, "python");
   const li = byName(g, "listItems");
-  assert.deepEqual({ ...li, change: undefined }, { id: "src/api.ts#listItems@2", file: "src/api.ts", name: "listItems", kind: "route", exported: true,
+  assert.deepEqual({ ...li, change: undefined }, { id: "src/api.ts#listItems", file: "src/api.ts", name: "listItems", kind: "route", exported: true,
     start: { line: 2, character: 0 }, end: { line: 4, character: 1 }, selection: { line: 2, character: 16 }, lines: 3, detail: "listItems(…)", change: undefined });
   assert.equal(byName(g, "loadItems").exported, false);
   assert.equal(byName(g, "helper").exported, true, "a Python function without a leading underscore is public");
   assert.equal(byName(g, "_inner").exported, false);
-  assert.deepEqual(g.files.find((f) => f.path === "src/client.ts").functions, ["src/client.ts#showItems@0", "src/client.ts#render@5", "src/client.ts#refresh@8"]);
-  const call = g.edges.find((e) => e.kind === "call" && e.from === "src/api.ts#listItems@2");
-  assert.deepEqual(call, { from: "src/api.ts#listItems@2", to: "src/api.ts#loadItems@5", kind: "call", sites: [{ line: 3, character: 11 }] });
-  assert.ok(g.edges.some((e) => e.kind === "call" && e.from === "tool.py#helper@0" && e.to === "tool.py#_inner@3"), "the Python call edge");
-  assert.deepEqual(g.external, [{ from: "src/client.ts#render@5", name: "log", where: "typescript", sites: [{ line: 6, character: 10 }] }], "external call");
+  assert.deepEqual(g.files.find((f) => f.path === "src/client.ts").functions, ["src/client.ts#showItems", "src/client.ts#render", "src/client.ts#refresh"]);
+  const call = g.edges.find((e) => e.kind === "call" && e.from === "src/api.ts#listItems");
+  assert.deepEqual(call, { from: "src/api.ts#listItems", to: "src/api.ts#loadItems", kind: "call", sites: [{ line: 3, character: 11, end: { line: 3, character: 22 } }] }, "sites with end");
+  assert.deepEqual(g.edges.find((e) => e.from === "src/client.ts#showItems" && e.to === "src/api.ts#loadItems"), { from: "src/client.ts#showItems", to: "src/api.ts#loadItems", kind: "call", sites: [{ line: 1, character: 18, end: { line: 1, character: 23 } }] }, "the cross-file edge");
+  assert.ok(g.edges.some((e) => e.kind === "call" && e.from === "tool.py#helper" && e.to === "tool.py#_inner"), "the Python call edge");
+  assert.deepEqual(g.external, [{ from: "src/client.ts#render", name: "log", where: "typescript", sites: [{ line: 6, character: 10, end: { line: 6, character: 13 } }] }], "external call");
   assert.ok(!g.edges.some((e) => e.to.includes("lib.dom")), "an external call never becomes an edge");
 });
 
@@ -253,8 +270,8 @@ test("(2) tests are hidden unless `tests: true`", async () => {
   assert.ok(!first.files.some((f) => f.test), "a test file without tests: true");
   assert.ok(!first.functions.some((f) => f.name === "testShow"));
   const g = (await route("graph", { tests: true })).body;
-  assert.deepEqual(g.files.find((f) => f.path === "test/client.test.ts"), { path: "test/client.test.ts", language: "typescript", test: true, functions: ["test/client.test.ts#testShow@1"] });
-  assert.ok(g.edges.some((e) => e.from === "test/client.test.ts#testShow@1" && e.to === "src/client.ts#showItems@0" && e.kind === "call"));
+  assert.deepEqual(g.files.find((f) => f.path === "test/client.test.ts"), { path: "test/client.test.ts", language: "typescript", test: true, functions: ["test/client.test.ts#testShow"] });
+  assert.ok(g.edges.some((e) => e.from === "test/client.test.ts#testShow" && e.to === "src/client.ts#showItems" && e.kind === "call"));
   assert.equal((await route("graph", { tests: "yes" })).status, 400, "`tests` must be a boolean");
 });
 
@@ -275,9 +292,9 @@ test("(3) change marks against the branch-off point from main", async () => {
 
 test("(4) HTTP bridge to the route handler and the callback edge", async () => {
   const g = first;
-  assert.deepEqual(g.bridges, [{ from: "src/client.ts#showItems@0", to: "src/api.ts#listItems@2", method: "GET", path: "/api/items" }], "bridge");
+  assert.deepEqual(g.bridges, [{ from: "src/client.ts#showItems", to: "src/api.ts#listItems", method: "GET", path: "/api/items" }], "bridge");
   const cb = g.edges.filter((e) => e.kind === "callback");
-  assert.deepEqual(cb, [{ from: "src/client.ts#showItems@0", to: "src/client.ts#refresh@8", kind: "callback", sites: [{ line: 3, character: 13 }] }], "callback");
+  assert.deepEqual(cb, [{ from: "src/client.ts#showItems", to: "src/client.ts#refresh", kind: "callback", sites: [{ line: 3, character: 13, end: { line: 3, character: 20 } }] }], "callback");
 });
 
 test("(5) the cache: no language-server call for unchanged files after a restart; a changed file again, version grows", async (t) => {
@@ -286,7 +303,12 @@ test("(5) the cache: no language-server call for unchanged files after a restart
   const readsBefore = codemapReads();
   const version = first.version;
   forgetCodemaps(); // as after a restart: the cache file stays
-  await indexed();
+  const seen = [];
+  const off = onCodemapState((e) => seen.push(e.state));
+  try { await indexed(); } finally { off(); }
+  assert.ok(!seen.includes("indexing"), `a rescan without changed files stays "ready" — no flicker (${seen.join(", ")})`);
+  assert.equal((await route("status")).body.state, "ready");
+  await codemapSettled(TARGET);
   assert.equal(count("textDocument/documentSymbol"), outlinesBefore, "an unchanged file costs no outline after a restart");
   assert.equal(count("callHierarchy/outgoingCalls"), callsBefore, "nor a call hierarchy");
   assert.equal(codemapReads(), readsBefore, "an unchanged stamp is not even read");
@@ -345,20 +367,26 @@ test("(6) paused while an agent works in the instance, then ready", async () => 
   } finally { setCodemapBusy(null); }
 });
 
-test("(7) layout get/set, cap, invalid entries; switch body required; workspace level and unknown action", async () => {
+test("(7) layout get/set/patch: pruning of unknown keys, null deletes, the cap keeps the newest; switch body; workspace level", async () => {
   assert.deepEqual((await route("layout", { get: true })).body, { positions: {} });
-  const set = await route("layout", { set: { positions: { "src": { x: 1, y: 2.25 }, "src/api.ts#listItems@2": { x: -5, y: 7 }, bad: { x: "1", y: 2 } }, last: "src" } });
+  const set = await route("layout", { set: { positions: { "src": { x: 1, y: 2.25 }, "src/api.ts#listItems": { x: -5, y: 7 }, "src/api.ts#listItems@2": { x: 0, y: 0 }, "gone/folder": { x: 3, y: 3 }, bad: { x: "1", y: 2 } }, last: "src" } });
   assert.equal(set.status, 200);
-  assert.deepEqual(set.body, { positions: { src: { x: 1, y: 2.3 }, "src/api.ts#listItems@2": { x: -5, y: 7 } }, last: "src" });
+  assert.deepEqual(set.body, { positions: { src: { x: 1, y: 2.3 }, "src/api.ts#listItems": { x: -5, y: 7 } }, last: "src" }, "keys the graph does not know are pruned");
   assert.deepEqual((await route("layout", { get: true })).body, set.body);
   assert.deepEqual(JSON.parse(store.getSetting("codemap.p1", "")), set.body, "stored per project");
   const onlyLast = await route("layout", { set: { last: "src/api.ts" } });
   assert.deepEqual(onlyLast.body.positions, set.body.positions, "positions stay when only `last` is set");
-  const many = Object.fromEntries(Array.from({ length: LAYOUT_MAX + 3 }, (_, i) => [`n${i}`, { x: i, y: i }]));
-  const capped = await route("layout", { set: { positions: many } });
-  assert.equal(capped.body.clipped, true, "clipped");
-  assert.equal(Object.keys(capped.body.positions).length, LAYOUT_MAX);
-  assert.equal((await route("layout", {})).status, 400, "neither get nor set");
+  // patch: merge, null deletes, unknown keys pruned, `last` kept
+  const patched = await route("layout", { patch: { positions: { "src/client.ts": { x: 9, y: 9 }, src: null, "nowhere.ts": { x: 1, y: 1 } } } });
+  assert.deepEqual(patched.body, { positions: { "src/api.ts#listItems": { x: -5, y: 7 }, "src/client.ts": { x: 9, y: 9 } }, last: "src/api.ts" }, "patch");
+  // the cap keeps the newest writes: re-writing an old key moves it to the end
+  setCodemapSeams({ layoutMax: 2 });
+  try {
+    const capped = await route("layout", { patch: { positions: { "tool.py": { x: 1, y: 1 }, "src/api.ts#listItems": { x: 2, y: 2 } } } });
+    assert.equal(capped.body.clipped, true, "clipped");
+    assert.deepEqual(Object.keys(capped.body.positions), ["tool.py", "src/api.ts#listItems"], "the oldest write fell");
+  } finally { setCodemapSeams({ layoutMax: LAYOUT_MAX }); }
+  assert.equal((await route("layout", {})).status, 400, "neither get, set nor patch");
   const ws = await route("status", {}, { workspaceId: "w1" });
   assert.equal(ws.status, 400, "the workspace level has no code map");
   assert.equal((await route("nothing")).status, 404);
@@ -379,7 +407,7 @@ test("(8) source heuristics", () => {
     [{ path: "/x/:id", method: "POST", handler: "save" }, { path: "/y" }]);
   assert.deepEqual(routeDeclarations(['@app.get("/items/{id}")', "async def read_item(id):", "    pass", '@bp.route("/f", methods=["POST"])', "def flask_f():", "    pass", ""].join("\n"), "python").map(({ offset, ...r }) => r),
     [{ path: "/items/{id}", method: "GET", handler: "read_item" }, { path: "/f", method: "POST", handler: "flask_f" }]);
-  assert.deepEqual(routeDeclarations(`if (p === "/api/runs/active" && m === "GET") {}\n`, "javascript").map(({ offset, ...r }) => r), [{ path: "/api/runs/active", method: "GET" }], "cbase's own style");
+  assert.deepEqual(routeDeclarations(`if (p === "/api/runs/active" && m === "GET") {}\n`, "javascript").map(({ offset, ...r }) => r), [{ path: "/api/runs/active", method: "GET", enclosing: true }], "cbase's own style");
   assert.deepEqual(routeDeclarations(`export async function GET() {}\nexport const POST = async () => {};\n`, "typescript", "web/app/api/items/[id]/route.ts").map(({ offset, ...r }) => r),
     [{ path: "/api/items/[id]", method: "GET", handler: "GET" }, { path: "/api/items/[id]", method: "POST", handler: "POST" }]);
   assert.equal(routeMatches({ path: "/api/items/[id]", method: "GET" }, { path: "/api/items/7", method: "GET" }), true);
@@ -397,11 +425,25 @@ test("(8) source heuristics", () => {
   assert.equal(isGeneratedPath("src/builder.ts"), false);
   assert.equal(isGeneratedText("/* eslint-disable */\n// Code generated by protoc. DO NOT EDIT.\n"), true);
   assert.equal(isGeneratedText("export const x = 1;\n"), false);
+  assert.equal(isGeneratedText("// This file is auto-generated by the build\n"), true);
+  assert.equal(isGeneratedText("const doc = \"see the auto-generated client\";\n// helpers for auto-generated ids\n"), false, "\"auto-generated\" in running text is no marker");
+  assert.equal(isGeneratedText("const s = \"@generated\";\n"), false, "a marker outside a comment line");
+  // finding 9: an opened parameter list only with a later `) =>`, never in Python
+  assert.equal(looksLikeFunction("const f = (", "f", { following: "  a,\n  b,\n) => a + b;" }), true);
+  assert.equal(looksLikeFunction("const header = (", "header", { following: "  <div>x</div>\n);" }), false, "JSX in parentheses");
+  assert.equal(looksLikeFunction("CONFIG = (", "CONFIG", { language: "python", following: ") => 1" }), false, "never Python");
+  assert.equal(looksLikeFunction("const g = (", "g", { following: "{ a }: Props): Thing => (" }), true, "a typed destructured parameter");
+  // finding 8: `api` is a client, an express route without a handler name has no handler
+  assert.deepEqual(httpCalls(`api.post("/items", body);\n`, "typescript").map(({ offset, ...h }) => h), [{ path: "/items", method: "POST" }]);
+  assert.deepEqual(routeDeclarations(`api.post("/items", body);\n`, "typescript"), []);
+  assert.deepEqual([...importedNames(`import d, { a, b as c } from "./x";\nimport * as ns from "y";\nconst { e, f: g } = require("z");\n`, "typescript")].sort(), ["a", "c", "d", "e", "g", "ns"]);
+  assert.deepEqual([...importedNames("from m import g, h as i\n", "python")].sort(), ["g", "i"]);
 });
 
 test("(9) parseDiff and markOf", () => {
   const files = parseDiff([
-    "diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -3 +3 @@", "-x", "+y", "@@ -10,0 +11,3 @@", "+a", "+b", "+c", "@@ -20,2 +22,0 @@", "-d", "-e",
+    // `+++ c` and `--- d` after the first @@ are an added "++ c" and a removed "-- d" — no header lines
+    "diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -3 +3 @@", "-x", "+y", "@@ -10,0 +11,3 @@", "+a", "+b", "+++ c", "@@ -20,2 +22,0 @@", "--- d", "-e",
     "diff --git a/n.ts b/n.ts", "new file mode 100644", "--- /dev/null", "+++ b/n.ts", "@@ -0,0 +1,2 @@", "+1", "+2",
     "diff --git a/gone.ts b/gone.ts", "--- a/gone.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-z",
   ].join("\n"));
@@ -419,4 +461,162 @@ test("(9) parseDiff and markOf", () => {
   assert.equal(markOf(fn(30, 40), files["a.ts"]), undefined);
   assert.equal(markOf(fn(0, 1), files["n.ts"]), "new");
   assert.equal(markOf(fn(0, 1), undefined), undefined);
+});
+
+test("(10) ids: no line in the id, `~2` for a duplicate in source order — stable across an inserted line", () => {
+  const sym = (name, line, kind = 12) => ({ name, kind, range: { start: { line, character: 0 }, end: { line: line + 1, character: 1 } }, selectionRange: { start: { line, character: 9 }, end: { line, character: 9 + name.length } } });
+  const text = "x\n".repeat(20);
+  // the outline lists the later one first: the suffix follows the SOURCE order
+  const a = functionsOf("a.ts", "typescript", [sym("f", 6), sym("f", 2), sym("g", 4)], text).map((f) => [f.id, f.start.line]);
+  assert.deepEqual(a, [["a.ts#f", 2], ["a.ts#g", 4], ["a.ts#f~2", 6]]);
+  const b = functionsOf("a.ts", "typescript", [sym("f", 7), sym("f", 3), sym("g", 5)], text).map((f) => f.id);
+  assert.deepEqual(b, ["a.ts#f", "a.ts#g", "a.ts#f~2"], "one line inserted above: the same ids");
+  assert.deepEqual(functionsOf("a.ts", "typescript", [{ ...sym("K", 0, 5), children: [sym("run", 1, 6)] }], text).map((f) => [f.id, f.kind]), [["a.ts#K.run", "method"]]);
+});
+
+test("(11) graph: an express route without a handler name gets no handler; cbase's own style takes the enclosing function", () => {
+  const fn = (file, name, a, b) => ({ id: `${file}#${name}`, file, name, kind: "function", exported: false, start: { line: a, character: 0 }, end: { line: b, character: 1 }, selection: { line: a, character: 9 }, lines: b - a + 1 });
+  const g = buildGraph({ root: "/r", version: 1, entries: {
+    "s.js": { language: "javascript", test: false, functions: [fn("s.js", "setup", 0, 9), fn("s.js", "own", 10, 19)], routes: [{ at: { line: 2, character: 2 }, path: "/inline", method: "GET" }, { at: { line: 12, character: 2 }, path: "/own", method: "GET", enclosing: true }] },
+    "c.js": { language: "javascript", test: false, functions: [fn("c.js", "client", 0, 5)], http: [{ at: { line: 1, character: 2 }, path: "/inline", method: "GET" }, { at: { line: 2, character: 2 }, path: "/own", method: "GET" }] },
+  } });
+  assert.equal(g.functions.find((f) => f.name === "setup").kind, "function", "no fallback to the enclosing function");
+  assert.equal(g.functions.find((f) => f.name === "own").kind, "route");
+  assert.deepEqual(g.bridges, [{ from: "c.js#client", to: "s.js#own", method: "GET", path: "/own" }]);
+});
+
+test("(12) cross-file edge after only the callee's file changed — and the ids stay", async () => {
+  const API2 = API.replace("function loadItems() {", "function extra() {\n  return 0;\n}\nfunction loadItems() {");
+  scenario(CLIENT_NOW, API2);
+  write("src/api.ts", API2);
+  const outlinesBefore = count("textDocument/documentSymbol");
+  await indexed();
+  assert.equal(count("textDocument/documentSymbol"), outlinesBefore + 1, "only api.ts was indexed again");
+  const g = (await route("graph")).body;
+  assert.ok(byName(g, "extra"), "the new function is there");
+  assert.equal(byName(g, "loadItems").id, "src/api.ts#loadItems", "the id did not move with its lines");
+  assert.equal(byName(g, "loadItems").start.line, 8);
+  const fromShow = g.edges.filter((e) => e.from === "src/client.ts#showItems" && e.kind === "call").map((e) => e.to).sort();
+  assert.deepEqual(fromShow, ["src/api.ts#loadItems", "src/client.ts#render"], "the stale position lands in `extra` — resolved by the callee's name");
+});
+
+test("(13) documents: the index closes what it opened and never replaces an editor buffer", async () => {
+  const target = (file) => ({ projectId: "p1", instance: null, root: project, base: project, ...(file ? { abs: path.join(project, file) } : {}) });
+  const uri = (rel) => pathToFileURL(abs(rel)).href;
+  const opened = await lspEditorResponse("sync", { file: "src/client.ts", buffer: "b1", version: 1, text: CLIENT_NOW }, target);
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  const mark = log().length;
+  write("src/client.ts", `${CLIENT_NOW}// edited on disk\n`);
+  write("tool.py", `${TOOL}# again\n`);
+  await indexed();
+  const after = log().slice(mark);
+  const uriOf = (x) => x.p?.textDocument?.uri || x.p?.uri; // the fake shortens long params to { uri }
+  assert.ok(after.some((x) => x.m === "textDocument/documentSymbol" && uriOf(x) === uri("src/client.ts")), "client.ts was read (on the buffer)");
+  assert.ok(!after.some((x) => (x.m === "textDocument/didChange" || x.m === "textDocument/didClose") && uriOf(x) === uri("src/client.ts")), "the buffer was neither replaced nor closed");
+  const toolUri = uri("tool.py");
+  const i = after.findIndex((x) => x.m === "textDocument/didOpen" && uriOf(x) === toolUri);
+  assert.ok(i >= 0, "tool.py was opened");
+  assert.ok(after.slice(i).some((x) => x.m === "textDocument/didClose" && uriOf(x) === toolUri), "and closed when done");
+  await lspEditorResponse("close", { file: "src/client.ts", buffer: "b1" }, target);
+});
+
+test("(14) a failed file backs off; the same failure again moves no version; a failed call keeps the functions", async () => {
+  const apiNow = read("src/api.ts");
+  try {
+    scenarioExtra = { symbolError: [abs("src/api.ts")] };
+    scenario(CLIENT_NOW, apiNow);
+    write("src/api.ts", `${apiNow}// break\n`);
+    await indexed();
+    const g1 = (await route("graph")).body;
+    assert.deepEqual(g1.files.find((f) => f.path === "src/api.ts").functions, [], "a failed file is a box without functions");
+    const n = count("textDocument/documentSymbol");
+    await indexed();
+    assert.equal(count("textDocument/documentSymbol"), n, "no retry before the back-off");
+    assert.equal((await route("graph")).body.version, g1.version, "nothing changed");
+    setCodemapSeams({ retryMs: 0 });
+    await indexed(); // also flushes the retry of client.ts (read on the editor buffer in (13))
+    assert.ok(count("textDocument/documentSymbol") > n, "retried once the back-off is over");
+    const v = (await route("graph")).body.version;
+    const n2 = count("textDocument/documentSymbol");
+    await indexed();
+    assert.ok(count("textDocument/documentSymbol") > n2, "retried again");
+    assert.equal((await route("graph")).body.version, v, "the same failure again moves no version");
+    setCodemapSeams({ retryMs: 600_000 });
+    // a failing call of ONE function: its calls are missing, the functions stay
+    scenarioExtra = { outgoingError: [`${abs("src/api.ts")}:2:16`] };
+    scenario(CLIENT_NOW, apiNow);
+    write("src/api.ts", `${apiNow}// fixed\n`);
+    await indexed();
+    const g2 = (await route("graph")).body;
+    assert.deepEqual(g2.files.find((f) => f.path === "src/api.ts").functions, ["src/api.ts#listItems", "src/api.ts#extra", "src/api.ts#loadItems"]);
+    assert.ok(!g2.edges.some((e) => e.from === "src/api.ts#listItems"), "the failed function's calls are missing");
+    assert.ok(g2.version > g1.version);
+  } finally {
+    scenarioExtra = {};
+    scenario(CLIENT_NOW, apiNow);
+    setCodemapSeams({ retryMs: 600_000 });
+  }
+});
+
+test("(15) a file deleted between stamp and read; the not-wanted stop", async () => {
+  write("src/temp.ts", "export function temp() {}\n");
+  let once = true;
+  setCodemapSeams({ afterStamp: () => { if (once) { once = false; fs.rmSync(abs("src/temp.ts")); } } });
+  try {
+    await route("status"); // ONE pass: the next scan would not list the file anyway
+    await codemapSettled(TARGET);
+  } finally { setCodemapSeams({ afterStamp: null }); }
+  assert.equal(once, false, "the file was deleted between stamp and read");
+  const g = (await route("graph")).body;
+  assert.ok(!g.files.some((f) => f.path === "src/temp.ts"), "no entry for a file gone before its read");
+  assert.ok(!outlines().includes("src/temp.ts"), "and no outline");
+  // not wanted: the pass stops before the first batch, nothing indexed
+  setCodemapSeams({ wantedMs: 0 });
+  const n = count("textDocument/documentSymbol");
+  try {
+    write("tool.py", `${TOOL}# not wanted\n`);
+    const idle = new Promise((resolve) => { const off = onCodemapState((e) => { if (e.state === "idle") { off(); resolve(e); } }); });
+    await route("status");
+    assert.equal((await idle).state, "idle");
+    await codemapSettled(TARGET);
+    assert.equal(count("textDocument/documentSymbol"), n, "nothing indexed while not wanted");
+  } finally { setCodemapSeams({ wantedMs: 600_000 }); }
+  await indexed();
+  assert.equal(count("textDocument/documentSymbol"), n + 1, "indexed once wanted again");
+});
+
+test("(16) one language without a service: only its files are skipped, the graph stays; none at all => unavailable", async (t) => {
+  const table = (ts, py) => setLspTable({ ts: { command: ts }, python: { command: py } });
+  const good = [process.execPath, FAKE, "--scenario", SCENARIO];
+  const broken = [path.join(root, "no-such-language-server")];
+  endAllSessions("test");
+  table(good, broken);
+  try {
+    write("tool.py", `${TOOL}# python is down\n`);
+    write("src/client.ts", `${CLIENT_NOW}// ts still works\n`);
+    const before = (await route("graph")).body;
+    const st = await indexed();
+    t.diagnostic(`languages ${JSON.stringify(st.languages)}`);
+    assert.equal(st.state, "ready", JSON.stringify(st));
+    assert.deepEqual(st.languages.typescript, { state: "ok" });
+    assert.equal(st.languages.python.state, "unavailable");
+    assert.ok(st.languages.python.reason, "with a reason");
+    const g = (await route("graph")).body;
+    assert.ok(byName(g, "helper"), "the cached Python functions stay in the graph");
+    assert.ok(g.version >= before.version);
+    // now no language works
+    endAllSessions("test");
+    table(broken, broken);
+    setCodemapSeams({ languageRetryMs: 0 });
+    write("src/client.ts", `${CLIENT_NOW}// ts down too\n`);
+    const st2 = await indexed();
+    assert.equal(st2.state, "unavailable", JSON.stringify(st2));
+    assert.ok(st2.reason);
+    const g2 = (await route("graph")).body;
+    assert.ok(g2.functions.length > 0, "the graph is still served from the cache");
+  } finally {
+    endAllSessions("test");
+    table(good, [process.execPath, FAKE, "--scenario", SCENARIO, "--language", "python"]);
+    setCodemapSeams({ languageRetryMs: 60_000 });
+  }
 });

@@ -17,7 +17,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   are linked to the matching server route and functions passed as callbacks get a dashed arrow. The editor's context menu
   gains "Show on Code Map". TypeScript, JavaScript and Python, computed through the language servers the editor already runs:
   the map fills while the project is indexed in the background (cached per file by content, only changed files again) and
-  pauses while an agent works in the same instance. New endpoints `POST /api/projects/:id/lsp/codemap/status`, `…/graph` and
+  pauses while an agent works in the same instance; a language without a language server only skips its own files. New endpoints `POST /api/projects/:id/lsp/codemap/status`, `…/graph` and
   `…/layout`.
 
 - Outputs show office documents in the window: a PowerPoint deck (also Word, Excel and their OpenDocument and older formats)
