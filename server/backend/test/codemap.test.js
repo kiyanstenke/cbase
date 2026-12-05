@@ -23,6 +23,15 @@
 //   (14) a failed file backs off; the same failure again moves no version; a failed call of one function keeps the functions
 //   (15) a file deleted between stamp and read leaves no entry; the not-wanted stop indexes nothing
 //   (16) one language without a service: its files are skipped, the others indexed, the graph stays; none at all => unavailable
+//   (17) client calls with a base URL (`${RAG_URL}/x` template, `BASE + "/x"`, `new URL(...)` also through a variable and
+//        `.toString()`/`.href`, axios), path params as "*", an absolute URL by its path; a base alone or a later variable no call
+//   (18) full route paths through mounts: FastAPI `include_router(prefix=)` nested across three files through relative and
+//        absolute imports, `APIRouter(prefix=)`; Express `app.use("/p", require(...))`, `router.use` nested, default and named
+//        imports, a router mounted twice; Flask `register_blueprint(url_prefix=)` (replaces the own) and `Blueprint(url_prefix=)`
+//   (19) matching: exact before suffix, suffix only for a base-URL call and on segment boundaries, the most literal suffix wins,
+//        a tie keeps all, method mismatch => none, params `{id}` `:id` `<id>` `[id]`, "*" in the call
+//   (20) cross-repo bridges (Next.js frontend → FastAPI, Express (a tie: both), Flask) in the pure graph and through the route over
+//        four real repos; a linked worktree of a listed repo and a repo in the top-level `worktrees/` folder are not in the files
 // Counter-tests (ONE sabotage each, this file run, then restored byte-exactly — sha256 before/after; all seen red):
 //   graph.js `if (c.external)` → false => (1) · index.js scan without the isGeneratedPath skip => (1) · indexQueue without the
 //   isGeneratedText branch => (1) · extract.js site without `end` => (1) · graph.js `(tests || !e.test)` → true => (2) ·
@@ -38,7 +47,14 @@
 //   indexReading without closing its own document => (13) · replacing a buffer document => (13) · a failed file without the
 //   back-off (`retryFrom` far in the past) => (14) · a failed call failing the whole file => (14) · a vanished file stored as an
 //   entry => (15) · the not-wanted check ignored => (15) · LspNot not handled per language => (16) · "unavailable" as soon as ONE
-//   language is down => (16).
+//   language is down => (16) · http.js base flag dropped => (17)(20) · `new URL` not followed => (17)(20) · `.toString()`/`.href`
+//   not stripped => (17)(20) · a non-literal segment kept as text => (17) · mounts.js mount prefix dropped => (18)(20) · only one
+//   mount level => (18)(20) · the router's own prefix ignored => (18)(20) · Express `use` not read => (18)(20) · Flask replace
+//   ignored => (18)(20) · Blueprint keyword `prefix` instead of `url_prefix` => (18)(20) · suffix matching off => (19)(20) · ties
+//   dropped => (19)(20) · suffix counted as exact => (19) · a higher score not replacing => (19) · method check dropped =>
+//   (19)(20) · no params => (19) · suffix for every call => (19) · files.js worktrees-folder rule dropped => (20) · common-dir
+//   rule dropped => (20) · graph.js without routePaths => (20) · extract.js without mounts => (18)(20) · without `base` => (20) ·
+//   without `receiver` => (18)(20). The anchors of the older counter-tests were checked after the move to http.js.
 //
 // Run (from the repo root): node --test --test-timeout=120000 server/backend/test/codemap.test.js
 import assert from "node:assert/strict";
@@ -56,8 +72,10 @@ import { endAllSessions } from "../electron/server/lsp/sessions.js";
 import { codeRoute } from "../electron/server/devtools/code-route.js";
 import { lspEditorResponse } from "../electron/server/lsp/routes.js";
 import { LAYOUT_MAX, codemapReads, codemapSettled, forgetCodemaps, onCodemapState, setCodemapBusy, setCodemapSeams } from "../electron/server/codemap/index.js";
-import { declaredExported, exportedNames, httpCalls, importedNames, looksLikeFunction, passedNames, routeDeclarations, routeMatches } from "../electron/server/codemap/source.js";
-import { functionsOf } from "../electron/server/codemap/extract.js";
+import { declaredExported, exportedNames, importedNames, looksLikeFunction, passedNames } from "../electron/server/codemap/source.js";
+import { httpCalls, matchRoutes, mountFacts, routeDeclarations, routeMatches } from "../electron/server/codemap/http.js";
+import { routePaths } from "../electron/server/codemap/mounts.js";
+import { functionsOf, sourceFacts } from "../electron/server/codemap/extract.js";
 import { buildGraph } from "../electron/server/codemap/graph.js";
 import { markOf, parseDiff } from "../electron/server/codemap/changes.js";
 import { isGeneratedPath, isGeneratedText, isTestPath, languageOfPath } from "../electron/server/codemap/classify.js";
@@ -212,23 +230,24 @@ function stubResponse() {
   Object.defineProperty(r, "json", { get: () => { try { return JSON.parse(Buffer.concat(r.parts).toString("utf8")); } catch { return null; } } });
   return r;
 }
-async function route(action, body = {}, opts = { projectId: "p1" }) {
+async function route(action, body = {}, opts = { projectId: "p1" }, dir = project) {
   const req = new PassThrough();
   req.method = "POST";
   req.headers = { "content-type": "application/json" };
   req.end(JSON.stringify(body));
   const res = stubResponse();
   const sub = `/lsp/codemap/${action}`;
-  await codeRoute(project, sub, "POST", req, res, new URL(`http://x/api/projects/p1${sub}`), opts);
+  await codeRoute(dir, sub, "POST", req, res, new URL(`http://x/api/projects/${opts.projectId || "p1"}${sub}`), opts);
   return { status: res.status, body: res.json };
 }
 const TARGET = { projectId: "p1", instance: null };
-async function indexed() {
-  const s = await route("status");
+async function indexed(dir = project, projectId = "p1") {
+  const target = { projectId, instance: null };
+  const s = await route("status", {}, { projectId }, dir);
   assert.equal(s.status, 200, JSON.stringify(s.body));
-  await codemapSettled(TARGET);
-  const after = await route("status"); // a second status with rescanMs 0 rescans — settle that pass too
-  await codemapSettled(TARGET);
+  await codemapSettled(target);
+  const after = await route("status", {}, { projectId }, dir); // a second status with rescanMs 0 rescans — settle that pass too
+  await codemapSettled(target);
   return after.body;
 }
 const byName = (g, name) => g.functions.find((f) => f.name === name);
@@ -402,11 +421,11 @@ test("(8) source heuristics", () => {
   assert.equal(looksLikeFunction("const g = x => x", "g"), true);
   assert.equal(looksLikeFunction("const n = 3;", "n"), false);
   assert.deepEqual(httpCalls(`fetch("/api/a");\nfetch("/api/b", { method: "POST" });\napi(\`/api/c?x=1\`);\nfetch(\`/api/\${id}\`);\nfetch("/api/d/" + id);\naxios.delete("/api/e");\napp.get("/api/f", h);\n// fetch("/api/g")\n`, "typescript").map(({ offset, ...h }) => h),
-    [{ path: "/api/a", method: "GET" }, { path: "/api/b", method: "POST" }, { path: "/api/c" }, { path: "/api/e", method: "DELETE" }]);
+    [{ path: "/api/a", method: "GET" }, { path: "/api/b", method: "POST" }, { path: "/api/c" }, { path: "/api/*", method: "GET" }, { path: "/api/d/*", method: "GET" }, { path: "/api/e", method: "DELETE" }]);
   assert.deepEqual(routeDeclarations(`router.post("/x/:id", save);\napp.all("/y", (req, res) => {});\nfoo.get("/z", h);\n`, "javascript").map(({ offset, ...r }) => r),
-    [{ path: "/x/:id", method: "POST", handler: "save" }, { path: "/y" }]);
+    [{ path: "/x/:id", method: "POST", handler: "save", receiver: "router" }, { path: "/y", receiver: "app" }]);
   assert.deepEqual(routeDeclarations(['@app.get("/items/{id}")', "async def read_item(id):", "    pass", '@bp.route("/f", methods=["POST"])', "def flask_f():", "    pass", ""].join("\n"), "python").map(({ offset, ...r }) => r),
-    [{ path: "/items/{id}", method: "GET", handler: "read_item" }, { path: "/f", method: "POST", handler: "flask_f" }]);
+    [{ path: "/items/{id}", method: "GET", handler: "read_item", receiver: "app" }, { path: "/f", method: "POST", handler: "flask_f", receiver: "bp" }]);
   assert.deepEqual(routeDeclarations(`if (p === "/api/runs/active" && m === "GET") {}\n`, "javascript").map(({ offset, ...r }) => r), [{ path: "/api/runs/active", method: "GET", enclosing: true }], "cbase's own style");
   assert.deepEqual(routeDeclarations(`export async function GET() {}\nexport const POST = async () => {};\n`, "typescript", "web/app/api/items/[id]/route.ts").map(({ offset, ...r }) => r),
     [{ path: "/api/items/[id]", method: "GET", handler: "GET" }, { path: "/api/items/[id]", method: "POST", handler: "POST" }]);
@@ -618,5 +637,172 @@ test("(16) one language without a service: only its files are skipped, the graph
     endAllSessions("test");
     table(good, [process.execPath, FAKE, "--scenario", SCENARIO, "--language", "python"]);
     setCodemapSeams({ languageRetryMs: 60_000 });
+  }
+});
+
+// ── Cross-repo bridges: a project of several repos (the project root is no repo) ───────────────────────────────────────────────────
+const P2 = path.join(root, "proj2");
+const P2_TARGET = { projectId: "p2", instance: null };
+const ROUTE_TS = [
+  'const RAG_URL = process.env.RAG_URL || "http://localhost:8000";',
+  "export async function POST(req: Request) {",
+  "  const r = await fetch(`${RAG_URL}/crawling/tasks`, { method: \"POST\" });",
+  "  return r;",
+  "}",
+  "export async function GET(req: Request) {",
+  '  const taskId = new URL(req.url).searchParams.get("id");',
+  "  const url = new URL(`${RAG_URL}/crawling/tasks/${taskId}`);",
+  "  return fetch(url.toString());",
+  "}",
+  "export async function DELETE() {",
+  '  return fetch(RAG_URL + "/health", { method: "DELETE" });',
+  "}",
+  "export async function PUT(req: Request) {",
+  '  const docId = new URL(req.url).searchParams.get("doc");',
+  '  return fetch(RAG_URL + "/documents/" + docId);',
+  "}",
+  "",
+].join("\n");
+const MCP_TS = [
+  'const MCP_URL = process.env.NEXT_PUBLIC_MCP_URL ?? "";',
+  "export async function runTool() {",
+  "  return fetch(`${MCP_URL}/mcp/run`, { method: \"POST\" });",
+  "}",
+  "export async function adminStats() {",
+  "  return fetch(`${MCP_URL}/admin/stats`);",
+  "}",
+  "",
+].join("\n");
+const RAG_MAIN = ["from fastapi import FastAPI", "from app.api import api_router", "", "app = FastAPI()", 'app.include_router(api_router, prefix="/api/v1")', "", "", '@app.get("/health")', "def health():", '    return {"ok": True}', ""].join("\n");
+const RAG_API = ["from fastapi import APIRouter", "from .routes import crawling, documents", "", "api_router = APIRouter()", 'api_router.include_router(crawling.router, prefix="/crawling")', "api_router.include_router(documents.router)", ""].join("\n");
+const RAG_CRAWLING = ["from fastapi import APIRouter", "", "router = APIRouter()", "", "", '@router.post("/tasks")', "def create_task():", "    return {}", "", "", '@router.get("/tasks/{task_id}")', "def get_task(task_id: str):", "    return {}", ""].join("\n");
+const RAG_DOCUMENTS = ["from fastapi import APIRouter", "", 'router = APIRouter(prefix="/documents")', "", "", '@router.get("/{doc_id}")', "def read_document(doc_id: str):", "    return {}", ""].join("\n");
+const EXPRESS_SERVER = ['const express = require("express");', 'const docs = require("./routes/docs");', "const app = express();", 'app.use("/svc", docs);', "app.listen(3000);", ""].join("\n");
+const EXPRESS_DOCS = ['const express = require("express");', "const router = express.Router();", "function readDoc(req, res) {", "  res.json({});", "}", 'router.get("/documents/:id", readDoc);', "module.exports = router;", ""].join("\n");
+const FLASK_APP = ["from flask import Flask", "from views import bp, admin", "", "app = Flask(__name__)", 'app.register_blueprint(bp, url_prefix="/mcp")', "app.register_blueprint(admin)", ""].join("\n");
+const FLASK_VIEWS = ["from flask import Blueprint", "", 'bp = Blueprint("tools", __name__, url_prefix="/tools")', 'admin = Blueprint("admin", __name__, url_prefix="/admin")', "", "", '@bp.route("/run", methods=["POST"])', "def run_tool():", "    return {}", "", "", '@admin.get("/stats")', "def stats():", "    return {}", ""].join("\n");
+const P2_FILES = {
+  "frontend/src/app/api/streaming/crawling/route.ts": [ROUTE_TS, ["POST", "GET", "DELETE", "PUT"]],
+  "frontend/src/lib/mcp.ts": [MCP_TS, ["runTool", "adminStats"]],
+  "rag-service/app/main.py": [RAG_MAIN, ["health"]],
+  "rag-service/app/api/__init__.py": [RAG_API, []],
+  "rag-service/app/api/routes/__init__.py": ["", []],
+  "rag-service/app/api/routes/crawling.py": [RAG_CRAWLING, ["create_task", "get_task"]],
+  "rag-service/app/api/routes/documents.py": [RAG_DOCUMENTS, ["read_document"]],
+  "agent-runtime/src/server.js": [EXPRESS_SERVER, []],
+  "agent-runtime/src/routes/docs.js": [EXPRESS_DOCS, ["readDoc"]],
+  "mcp-server/app.py": [FLASK_APP, []],
+  "mcp-server/views.py": [FLASK_VIEWS, ["run_tool", "stats"]],
+};
+const languageOf = (rel) => (rel.endsWith(".py") ? "python" : rel.endsWith(".ts") ? "typescript" : "javascript");
+// The cache entries of the P2 files without a language server: functions from fnSym, the text facts from extract.js.
+function p2Entries(files = P2_FILES) {
+  const entries = {};
+  for (const [rel, [text, names]] of Object.entries(files)) {
+    const language = languageOf(rel);
+    const functions = functionsOf(rel, language, names.map((n) => fnSym(text, n)), text);
+    entries[rel] = { language, test: false, functions, calls: [], ...sourceFacts(rel, language, text, new Set(names)) };
+  }
+  return entries;
+}
+const sortBridges = (list) => [...list].sort((a, b) => `${a.from} ${a.to}`.localeCompare(`${b.from} ${b.to}`));
+
+test("(17) client calls with a base URL: template, concatenation, new URL (also through a variable and toString), params", () => {
+  const calls = (text) => httpCalls(text, "typescript").map(({ offset, ...h }) => h);
+  assert.deepEqual(calls(ROUTE_TS), [
+    { path: "/crawling/tasks", base: true, method: "POST" },
+    { path: "/crawling/tasks/*", base: true, method: "GET" },
+    { path: "/health", base: true, method: "DELETE" },
+    { path: "/documents/*", base: true, method: "GET" },
+  ], "the four calls of the Next.js route");
+  assert.deepEqual(calls(MCP_TS), [{ path: "/mcp/run", base: true, method: "POST" }, { path: "/admin/stats", base: true, method: "GET" }]);
+  assert.deepEqual(calls('fetch(new URL(`${BASE}/a/${id}/b`).href);\nfetch("http://localhost:8000/c/d?x=1");\naxios.get(`${API}/e/${id}`);\nfetch(BASE);\nfetch(`${BASE}`);\nfetch(`${a}${b}`);\n'), [
+    { path: "/a/*/b", base: true, method: "GET" },
+    { path: "/c/d", method: "GET" },
+    { path: "/e/*", base: true, method: "GET" },
+  ], "new URL(...).href, an absolute URL (its path, exact), axios with a base; a base alone is no path");
+  assert.deepEqual(calls('fetch("/api/items/" + id + "/tags");\n'), [{ path: "/api/items/*/tags", method: "GET" }], "a fixed path with a param stays a fixed path");
+  assert.deepEqual(calls("const later = 1;\nfetch(url.toString());\nconst url = new URL(`${B}/x`);\n"), [], "a variable declared after the call is not followed");
+});
+
+test("(18) full route paths through mount prefixes: FastAPI include_router (nested, imported) and APIRouter(prefix), Express use, Flask blueprints", () => {
+  const full = routePaths(p2Entries());
+  assert.deepEqual(full.get("rag-service/app/api/routes/crawling.py"), [["/api/v1/crawling/tasks"], ["/api/v1/crawling/tasks/{task_id}"]], "nested include_router with prefixes across three files");
+  assert.deepEqual(full.get("rag-service/app/api/routes/documents.py"), [["/api/v1/documents/{doc_id}"]], "APIRouter(prefix=…) included without a prefix");
+  assert.deepEqual(full.get("rag-service/app/main.py"), [["/health"]], "a route on the app itself");
+  assert.deepEqual(full.get("agent-runtime/src/routes/docs.js"), [["/svc/documents/:id"]], "app.use(\"/svc\", require'd router)");
+  assert.deepEqual(full.get("mcp-server/views.py"), [["/mcp/run"], ["/admin/stats"]], "register_blueprint(url_prefix=) replaces the blueprint's own; without it the own url_prefix counts");
+  assert.deepEqual(full.get("frontend/src/app/api/streaming/crawling/route.ts"), [0, 1, 2, 3].map(() => ["/api/streaming/crawling"]), "Next.js: the path from the file");
+  // ES modules and router.use nested; a router mounted twice has two full paths
+  const es = routePaths({
+    "s/app.ts": { language: "typescript", mounts: mountFacts('import express from "express";\nimport api from "./api";\nconst app = express();\napp.use("/v2", api);\napp.use("/legacy", api);\n', "typescript") },
+    "s/api/index.ts": { language: "typescript", mounts: mountFacts('import { Router } from "express";\nimport { usersRouter } from "./users";\nconst api = Router();\napi.use("/users", usersRouter);\nexport default api;\n', "typescript") },
+    "s/api/users.ts": { language: "typescript", routes: routeDeclarations('import { Router } from "express";\nexport const usersRouter = Router();\nusersRouter.get("/:id", show);\n', "typescript").map(({ offset, ...r }) => r), mounts: mountFacts('import { Router } from "express";\nexport const usersRouter = Router();\n', "typescript") },
+  });
+  assert.deepEqual(es.get("s/api/users.ts").map((p) => [...p].sort()), [["/legacy/users/:id", "/v2/users/:id"]], "router.use nested, default and named imports, two mounts");
+});
+
+test("(19) matching: exact first, then the longest suffix for a base-URL call; ties all stay; the method must agree", () => {
+  const r = (name, paths, method) => ({ name, paths, ...(method ? { method } : {}) });
+  const names = (routes, call) => matchRoutes(routes, call).map((x) => x.name).sort();
+  const exact = r("exact", ["/items"], "GET");
+  const deep = r("deep", ["/api/v1/items"], "GET");
+  assert.deepEqual(names([deep, exact], { path: "/items", method: "GET", base: true }), ["exact"], "an exact match wins over a suffix");
+  assert.deepEqual(names([deep], { path: "/items", method: "GET", base: true }), ["deep"], "a base-URL call matches a suffix on segment boundaries");
+  assert.deepEqual(names([deep], { path: "/items", method: "GET" }), [], "a fixed path never matches by suffix");
+  assert.deepEqual(names([r("x", ["/api/v1/xitems"], "GET")], { path: "/items", base: true }), [], "a suffix only on segment boundaries");
+  const short = r("short", ["/a/b/{id}"], "GET"), long = r("long", ["/v1/x/b/{id}"], "GET");
+  assert.deepEqual(names([r("loose", ["/v/w/{a}/{b}/{c}"]), r("tight", ["/v/x/b/{id}"])], { path: "/x/b/7", base: true }), ["tight"], "the suffix with the most literal segments wins");
+  assert.deepEqual(names([short, long], { path: "/b/7", method: "GET", base: true }), ["long", "short"], "a tie keeps all routes");
+  assert.deepEqual(names([r("post", ["/api/v1/items"], "POST")], { path: "/items", method: "GET", base: true }), [], "method mismatch: no match");
+  assert.deepEqual(names([r("any", ["/api/v1/items"])], { path: "/items", method: "DELETE", base: true }), ["any"], "a route without a method takes any");
+  for (const p of ["/i/{id}", "/i/:id", "/i/<int:id>", "/i/[id]"]) assert.deepEqual(names([r(p, [p], "GET")], { path: "/i/42", method: "GET" }), [p], `param ${p}`);
+  assert.deepEqual(names([r("lit", ["/i/new"], "GET")], { path: "/i/*", method: "GET" }), ["lit"], "a wildcard in the call matches a literal route segment");
+});
+
+test("(20) cross-repo bridges in the graph; nested worktrees and copies are left out of the file list", async (t) => {
+  // pure: the graph from the entries
+  const g0 = buildGraph({ root: "/r", version: 1, entries: p2Entries() });
+  const want = [
+    { from: "frontend/src/app/api/streaming/crawling/route.ts#GET", to: "rag-service/app/api/routes/crawling.py#get_task", method: "GET", path: "/crawling/tasks/*" },
+    { from: "frontend/src/app/api/streaming/crawling/route.ts#POST", to: "rag-service/app/api/routes/crawling.py#create_task", method: "POST", path: "/crawling/tasks" },
+    { from: "frontend/src/app/api/streaming/crawling/route.ts#PUT", to: "agent-runtime/src/routes/docs.js#readDoc", method: "GET", path: "/documents/*" },
+    { from: "frontend/src/app/api/streaming/crawling/route.ts#PUT", to: "rag-service/app/api/routes/documents.py#read_document", method: "GET", path: "/documents/*" },
+    { from: "frontend/src/lib/mcp.ts#adminStats", to: "mcp-server/views.py#stats", method: "GET", path: "/admin/stats" },
+    { from: "frontend/src/lib/mcp.ts#runTool", to: "mcp-server/views.py#run_tool", method: "POST", path: "/mcp/run" },
+  ];
+  assert.deepEqual(sortBridges(g0.bridges), want, "pure graph");
+  assert.ok(!g0.bridges.some((b) => b.from.endsWith("#DELETE")), "DELETE /health meets only GET /health: no bridge");
+  assert.equal(g0.functions.find((f) => f.name === "get_task").kind, "route");
+
+  // the real route over real repos
+  const sh = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_CONFIG_NOSYSTEM: "1", HOME: root } });
+  for (const [rel, [text]] of Object.entries(P2_FILES)) { fs.mkdirSync(path.dirname(path.join(P2, rel)), { recursive: true }); fs.writeFileSync(path.join(P2, rel), text); }
+  for (const repo of ["frontend", "rag-service", "agent-runtime", "mcp-server"]) {
+    const dir = path.join(P2, repo);
+    sh(dir, "init", "-q", "-b", "main");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-q", "-m", "init");
+  }
+  sh(path.join(P2, "frontend"), "worktree", "add", "-q", "../frontend-wt", "-b", "wt"); // a linked worktree of a listed repo
+  fs.mkdirSync(path.join(P2, "worktrees"));
+  sh(P2, "clone", "-q", path.join(P2, "rag-service"), path.join(P2, "worktrees", "rag-copy")); // a copy in the worktrees folder
+  const sc = JSON.parse(fs.readFileSync(SCENARIO, "utf8"));
+  for (const [rel, [text, names]] of Object.entries(P2_FILES)) {
+    sc.symbols[path.join(P2, rel)] = names.map((n) => fnSym(text, n));
+    for (const copy of [rel.replace(/^frontend\//, "frontend-wt/"), rel.replace(/^rag-service\//, "worktrees/rag-copy/")]) if (copy !== rel) sc.symbols[path.join(P2, copy)] = names.map((n) => fnSym(text, n));
+  }
+  fs.writeFileSync(SCENARIO, JSON.stringify(sc));
+  try {
+    const st = await indexed(P2, "p2");
+    t.diagnostic(`p2 status ${JSON.stringify(st)}`);
+    const g = (await route("graph", {}, { projectId: "p2" }, P2)).body;
+    const paths = g.files.map((f) => f.path);
+    assert.ok(paths.includes("frontend/src/lib/mcp.ts") && paths.includes("rag-service/app/main.py"), paths.join(", "));
+    assert.ok(!paths.some((p) => p.startsWith("frontend-wt/")), `a linked worktree of a listed repo is left out (${paths.filter((p) => p.startsWith("frontend-wt/")).join(", ")})`);
+    assert.ok(!paths.some((p) => p.startsWith("worktrees/")), `the worktrees folder is left out (${paths.filter((p) => p.startsWith("worktrees/")).join(", ")})`);
+    assert.deepEqual(sortBridges(g.bridges), want, "the bridges through the route, each once");
+  } finally {
+    await codemapSettled(P2_TARGET);
   }
 });

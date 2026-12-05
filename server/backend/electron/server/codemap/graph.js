@@ -16,9 +16,13 @@
 //                 same target exists.
 //   route kind    a route declaration's `handler` names a function of its file; cbase's own style (`enclosing`) takes the
 //                 innermost function containing the declaration; any other route without a handler name has no handler.
-//   bridges       (E14a) a client call inside a function × every route it matches (source.js routeMatches) with a handler.
+//   bridges       (E14a) a client call inside a function × the routes with a handler it reaches (http.js matchRoutes): an exact
+//                 match first; a base-URL call (`${BASE}/x`, `new URL(...)`) also on a suffix of the route's path, the longest
+//                 suffix wins and a tie keeps all — across files, folders and repos. The method must agree when both are known.
+//                 A route's full paths come from its mount prefixes (mounts.js routePaths over ALL entries, also files not shown).
 import { markOf } from "./changes.js";
-import { routeMatches } from "./source.js";
+import { matchRoutes } from "./http.js";
+import { routePaths } from "./mounts.js";
 
 const before = (a, b) => a.line < b.line || (a.line === b.line && a.character <= b.character);
 const contains = (fn, p) => before(fn.start, p) && before(p, fn.end);
@@ -59,13 +63,14 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
 
   // Route kinds first: a bridge leads to a handler.
   const routes = [];
+  const full = routePaths(Object.fromEntries(Object.entries(entries || {}).filter(([, e]) => e && !e.generated)));
   for (const [rel, e] of shown) {
-    for (const r of e.routes || []) {
+    (e.routes || []).forEach((r, i) => {
       const handler = r.handler ? sameFileByName(rel, r.handler) : r.enclosing ? innermost(byFile.get(rel), r.at) : null;
-      if (!handler) continue;
+      if (!handler) return;
       handler.kind = "route";
-      routes.push({ ...r, handler });
-    }
+      routes.push({ ...r, paths: full.get(rel)?.[i] || [r.path], handler });
+    });
   }
 
   const edges = new Map();
@@ -108,8 +113,7 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
     for (const h of e.http || []) {
       const from = innermost(byFile.get(rel), h.at);
       if (!from) continue;
-      for (const r of routes) {
-        if (!routeMatches(r, h)) continue;
+      for (const r of matchRoutes(routes, h)) {
         const method = h.method || r.method;
         const k = `${from.id}\0${r.handler.id}\0${method || ""}\0${h.path}`;
         if (seen.has(k)) continue;

@@ -10,18 +10,7 @@
 //   declaredExported(line)       → does the declaration line itself export (`export function`, `export const`, `export default`)?
 //   looksLikeFunction(line, name) → a variable whose initialiser is a function (`const f = (a) =>`, `= async function`) — the
 //                                  language servers report those as variables, the map counts them as named arrow functions (E4).
-//   httpCalls(text, language)    → [{ offset, path, method? }]: client calls with a FIXED path that starts with "/" — `fetch("/x")`,
-//                                  and calls whose callee looks like an HTTP helper (`api(`, `apiFetch(`, `http.get(`, `axios.post(`,
-//                                  `request(`, …). A template with `${`, or a literal followed by `+`, is not fixed. The method comes
-//                                  from the callee (`.post`) or from `method: "POST"` inside the call; plain `fetch` without
-//                                  options is GET; otherwise unknown.
-//   routeDeclarations(text, language, file) → [{ offset, path, method?, handler? }]: server routes —
-//                                  express style `app.get("/x", handler)` (receiver `app`, `router`, `server`, `fastify`, `…Router`,
-//                                  `…App`; without a handler NAME no handler block), FastAPI/Flask decorators `@app.get("/x")`/`@bp.route("/x", methods=["POST"])` (handler = the
-//                                  next `def`), cbase's own style (a path compared with `p` or `sub`, then the method with `m`)
-//                                  (`enclosing: true`: the enclosing function), and Next.js `app/**/api/**/route.ts` (handlers = the exported
-//                                  functions named after an HTTP method). A mount prefix (`app.use("/api", router)`) is NOT followed.
-//   routeMatches(route, call)    → does a client path (and method) hit a route pattern (`:id`, `{id}`, `<id>`, `[id]` = one segment)?
+//   The HTTP bridge (client calls, server routes, mount prefixes, matching) lives in http.js and mounts.js.
 //   passedNames(text, language)  → [{ offset, name }]: a bare identifier in an argument position (`run(handler)`, `x.on("e", cb)`)
 //                                  — the candidates of the "passed as callback" edges (E14b); the index keeps only names of indexed
 //                                  functions.
@@ -120,12 +109,7 @@ export function looksLikeFunction(line, name, { language = "typescript", followi
   return /^[^;()]*(\([^;()]*\)[^;()]*)*\)\s*(:[^=;]*)?=>/.test(String(following).slice(0, 2000));
 }
 
-// ── HTTP: client calls ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-const HTTP_METHODS = ["get", "post", "put", "patch", "delete", "head", "options"];
-// `api` is NOT a route receiver: `api.post("/items", body)` is a client call.
-const ROUTE_RECEIVER = /^(app|router|server|fastify|[A-Za-z_$][\w$]*Router|[A-Za-z_$][\w$]*App)$/;
-const HELPER_NAME = /^(fetch|[A-Za-z_$]*[Ff]etch[\w$]*|api[\w$]*|[A-Za-z_$][\w$]*Api|request|http|axios|ky|get|post|put|patch|delete|del)$/;
-
+// ── Calls ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // The text of the call's parentheses from `open` (index of "("), capped — enough to find `method:` and the arguments.
 function callBody(code, open, cap = 600) {
   let depth = 0;
@@ -135,94 +119,6 @@ function callBody(code, open, cap = 600) {
     else if (c === ")" || c === "]" || c === "}") { depth--; if (depth === 0) return code.slice(open + 1, i); }
   }
   return code.slice(open + 1, Math.min(code.length, open + cap));
-}
-
-const LITERAL_START = /(["'`])(\/[^"'`\s]*)\1/y;
-export function httpCalls(text, language) {
-  const s = String(text ?? "");
-  const { code } = maskSource(s, language);
-  const out = [];
-  const re = /([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(\s*/g;
-  for (let m; (m = re.exec(code));) {
-    const callee = m[1];
-    const parts = callee.split(".");
-    const last = parts.at(-1);
-    const receiver = parts.length > 1 ? parts.at(-2) : null;
-    const lit = m.index + m[0].length;
-    LITERAL_START.lastIndex = lit;
-    const l = LITERAL_START.exec(code);
-    if (!l) continue;
-    if (l[1] === "`" && l[2].includes("${")) continue;
-    const after = code.slice(LITERAL_START.lastIndex).match(/^\s*(\S)/)?.[1];
-    if (after === "+") continue; // not a fixed path
-    if (receiver && HTTP_METHODS.includes(last) && ROUTE_RECEIVER.test(receiver) && after === ",") continue; // a route declaration
-    const isFetch = callee === "fetch" || callee === "window.fetch" || callee === "globalThis.fetch";
-    if (!isFetch && !HELPER_NAME.test(last) && !(receiver && HELPER_NAME.test(receiver) && HTTP_METHODS.includes(last))) continue;
-    if (isPython(language)) continue; // the bridge reads client calls in TS/JS; a Python client with a relative path is rare
-    let method = HTTP_METHODS.includes(last) ? last.toUpperCase() : null;
-    const body = callBody(code, code.indexOf("(", m.index + callee.length));
-    const mm = /\bmethod\s*:\s*(["'`])([A-Za-z]+)\1/.exec(body);
-    if (mm) method = mm[2].toUpperCase();
-    else if (isFetch && after === ")") method = "GET";
-    const pathValue = l[2].split(/[?#]/)[0];
-    out.push({ offset: m.index, path: pathValue, ...(method === "DEL" ? { method: "DELETE" } : method ? { method } : {}) });
-  }
-  return out;
-}
-
-// ── HTTP: server routes ──────────────────────────────────────────────────────────────────────────────────────────────────────────
-/** Next.js: `app/**\/api/**\/route.ts` and `pages/api/**` → the route path (`[id]` stays, routeMatches reads it as a segment). */
-export function nextRoutePath(file) {
-  const f = String(file || "");
-  let m = /(?:^|\/)app\/((?:.*\/)?api(?:\/.*)?)\/route\.[cm]?[jt]sx?$/.exec(f);
-  if (m) return `/${m[1].split("/").filter((t) => !/^\(.*\)$/.test(t)).join("/")}`;
-  m = /(?:^|\/)pages\/(api(?:\/.*)?)\.[cm]?[jt]sx?$/.exec(f);
-  if (m) return `/${m[1].replace(/\/index$/, "")}`;
-  return null;
-}
-
-export function routeDeclarations(text, language, file = "") {
-  const s = String(text ?? "");
-  const { code } = maskSource(s, language);
-  const out = [];
-  if (isPython(language)) {
-    const re = /^[ \t]*@([A-Za-z_][\w]*)\.(get|post|put|patch|delete|route|api_route)\(\s*(["'])(\/[^"'\s]*)\3([^\n]*)$/gm;
-    for (let m; (m = re.exec(code));) {
-      let method = m[2] === "route" || m[2] === "api_route" ? null : m[2].toUpperCase();
-      const ms = /methods\s*=\s*\[\s*(["'])([A-Za-z]+)\1\s*\]/.exec(m[5]);
-      if (ms) method = ms[2].toUpperCase();
-      const def = /^[ \t]*(?:async\s+)?def\s+([A-Za-z_]\w*)/m.exec(code.slice(m.index + m[0].length));
-      out.push({ offset: m.index, path: m[4], ...(method ? { method } : {}), ...(def ? { handler: def[1] } : {}) });
-    }
-    return out;
-  }
-  const express = /\b([A-Za-z_$][\w$]*)\.(get|post|put|patch|delete|all|head|options)\s*\(\s*(["'`])(\/[^"'`\s]*)\3\s*,/g;
-  for (let m; (m = express.exec(code));) {
-    if (!ROUTE_RECEIVER.test(m[1])) continue;
-    const body = callBody(code, code.indexOf("(", m.index + m[1].length + m[2].length + 1));
-    const args = body.split(",").map((t) => t.trim());
-    const lastArg = args.at(-1) || "";
-    const handler = /^[A-Za-z_$][\w$]*$/.test(lastArg) ? lastArg : null;
-    out.push({ offset: m.index, path: m[4], ...(m[2] === "all" ? {} : { method: m[2].toUpperCase() }), ...(handler ? { handler } : {}) });
-  }
-  const own = /\b(?:p|path|pathname|sub|url\.pathname)\s*===\s*(["'])(\/[^"'\s]*)\1\s*&&\s*(?:m|method|req\.method)\s*===\s*(["'])([A-Z]+)\3/g;
-  for (let m; (m = own.exec(code));) out.push({ offset: m.index, path: m[2], method: m[4], enclosing: true });
-  const next = nextRoutePath(file);
-  if (next) {
-    const ex = /\bexport\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b|\bexport\s+const\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*=/g;
-    for (let m; (m = ex.exec(code));) { const method = m[1] || m[2]; out.push({ offset: m.index, path: next, method, handler: method }); }
-  }
-  return out;
-}
-
-const SEGMENT = /^(:[\w$]+|\{[^}]+\}|<[^>]+>|\[[^\]]+\])$/;
-const segments = (p) => String(p || "").split("/").filter(Boolean);
-export function routeMatches(route, call) {
-  const a = segments(route.path), b = segments(call.path);
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (!SEGMENT.test(a[i]) && a[i] !== b[i]) return false;
-  if (route.method && call.method && route.method !== call.method) return false;
-  return true;
 }
 
 // ── Callbacks ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

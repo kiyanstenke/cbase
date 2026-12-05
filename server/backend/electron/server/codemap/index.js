@@ -36,7 +36,7 @@ import { changesOf } from "./changes.js";
 import { indexFile } from "./extract.js";
 import { buildGraph } from "./graph.js";
 
-export const CACHE_SCHEMA = 2;
+export const CACHE_SCHEMA = 3; // 3: route receivers, mount facts, base-URL calls
 export const STATES = Object.freeze(["idle", "indexing", "paused", "ready", "unavailable"]);
 /** The language server behind a language of the contract (TS and JS share one). */
 const SERVER_OF = Object.freeze({ typescript: "ts", javascript: "ts", python: "python" });
