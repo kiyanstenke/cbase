@@ -211,6 +211,10 @@ const PATH_EXCEPTIONS = [
     reason: "no path: the name of the data field in the message `data-missing` of the relocation plan.",
   },
   {
+    file: "server/codemap/files.js", marker: '"worktrees"', count: 1,
+    reason: "no runtime path: the name of a top-level folder in the user's project whose repos the code map leaves out (copies of a repo).",
+  },
+  {
     file: "server/store/project-relocations.js", marker: '"worktrees"', count: 1,
     reason: "no path: the name of the journal section in `project_relocations` (worktrees from step 13).",
   },

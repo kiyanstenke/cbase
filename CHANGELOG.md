@@ -8,6 +8,21 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Code map in the coding chat ("+" behind the last tab → "Code map"): the project of the chat's instance as folders and files
+  with their functions, arrows from callers (left) to callees (right), bundled with a count when zoomed out. Double-click a box
+  to enter it, a function to see its flow (branches, loops, try/catch, returns and calls; plain lines fold into one step) next
+  to its code, and a call in the flow to go one level deeper. Click to highlight a function and its arrows and open it in the
+  editor; drag boxes (the layout is kept per project), search with ⌘F, and switch on tests, calls into external code, or only
+  what this branch changed. Functions without callers that are not exported are marked "unused?"; HTTP calls with a fixed path
+  are linked to the matching server route and functions passed as callbacks get a dashed arrow. The editor's context menu
+  gains "Show on Code Map". TypeScript, JavaScript and Python, computed through the language servers the editor already runs:
+  the map fills while the project is indexed in the background (cached per file by content, only changed files again) and
+  pauses while an agent works in the same instance; a language without a language server only skips its own files. New endpoints `POST /api/projects/:id/lsp/codemap/status`, `…/graph` and
+  `…/layout`.
+  HTTP links also cross repos: a call to a base URL (`${RAG_URL}/crawling/tasks`, `BASE + "/x/" + id`, `new URL(…)`) reaches
+  the route whose full path ends with it, prefixes included (FastAPI `include_router`/`APIRouter(prefix=…)`, Express
+  `app.use("/p", router)`, Flask blueprints); worktrees and copies of a repo inside the project are left out of the map.
+
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`
   is loaded in full; a rule with `paths:` and a CLAUDE.md or AGENTS.md in a subfolder are listed with their scope, and the
@@ -23,29 +38,6 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   longer offers its own task tools in the mode cbase runs it in, so the bar had stayed empty for Claude chats; the loop
   engine's own `TodoWrite` is replaced by the same tool, and the own task tools of the Claude CLI and of Codex are switched
   off in every run, so an agent never keeps two lists. Older chats still show their earlier task lists.
-
-- Code map, server side: a background index per project and instance of the functions of a TypeScript/JavaScript or Python
-  project and the calls between them, computed through the language servers the editor already runs and cached per file by
-  content (it survives restarts and re-indexes only changed files). It runs only while the map is open, in small batches, and
-  pauses while an agent works in the same instance. Functions changed against the point where the instance branched off the
-  main branch are marked new or changed; HTTP calls with a fixed path are linked to the matching server route, and functions
-  passed as callbacks get an edge of their own. New endpoints `POST /api/projects/:id/lsp/codemap/status`, `…/graph` and
-  `…/layout` (stored positions per project).
-
-- Code map in the coding chat ("+" behind the last tab → "Code map"): the project of the chat's instance as folders and files
-  with their functions, arrows from callers (left) to callees (right), bundled with a count when zoomed out. Double-click a box
-  to enter it, a function to see its flow (branches, loops, try/catch, returns and calls; plain lines fold into one step) next
-  to its code, and a call in the flow to go one level deeper. Click to highlight a function and its arrows and open it in the
-  editor; drag boxes (the layout is kept per project), search with ⌘F, and switch on tests, calls into external code, or only
-  what this branch changed. Functions without callers that are not exported are marked "unused?"; HTTP calls with a fixed path
-  are linked to the matching server route and functions passed as callbacks get a dashed arrow. The editor's context menu
-  gains "Show on Code Map". TypeScript, JavaScript and Python, computed through the language servers the editor already runs:
-  the map fills while the project is indexed in the background (cached per file by content, only changed files again) and
-  pauses while an agent works in the same instance; a language without a language server only skips its own files. New endpoints `POST /api/projects/:id/lsp/codemap/status`, `…/graph` and
-  `…/layout`.
-  HTTP links also cross repos: a call to a base URL (`${RAG_URL}/crawling/tasks`, `BASE + "/x/" + id`, `new URL(…)`) reaches
-  the route whose full path ends with it, prefixes included (FastAPI `include_router`/`APIRouter(prefix=…)`, Express
-  `app.use("/p", router)`, Flask blueprints); worktrees and copies of a repo inside the project are left out of the map.
 
 - Outputs show office documents in the window: a PowerPoint deck (also Word, Excel and their OpenDocument and older formats)
   opens as a PDF the server converts with LibreOffice the first time, kept until the file changes. On iOS, PDFs now show in
