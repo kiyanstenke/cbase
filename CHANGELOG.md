@@ -19,6 +19,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- The rollout tool no longer refuses a branch other than main: it rolls out (to try a feature branch on a server first) but
+  warns before the first step and names the branch in a warning row of the final table, so an unintended rollout is seen.
+  Committing from a rollout (`--commit`) still works only on main.
+
 - The chat's "Outer loop" sheet is quieter and easier to scan: each agent is one row with a status dot (on, off, running, last
   run failed), the notes read as a timeline with long ones folded to two lines and scroll inside a sheet of fixed height, and
   the notes filter is a row of chips instead of a dropdown. Dialogs keep their rounded corners when they scroll. The button behind the last chat tab is now a "+" that sits centred in the row with a little room to the tab.

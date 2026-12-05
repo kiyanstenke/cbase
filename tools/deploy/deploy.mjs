@@ -24,7 +24,7 @@ import { REPO, assertOwnInstallation, config, newReleaseId, requireSsh } from ".
 import * as log from "../check/lib/log.mjs";
 import { setDryRun, isDryRun } from "../check/lib/sh.mjs";
 import { setAssumeYes, Aborted } from "./lib/prompt.mjs";
-import { assertMainBranch, commitAndPush } from "./lib/git-rollout.mjs";
+import { assertMainBranch, commitAndPush, offMainRow } from "./lib/git-rollout.mjs";
 import { check } from "../check/targets/check.mjs";
 import { gateKey, gateMarkerApplies, readGateMarker, markerFile } from "../check/lib/gate-marker.mjs";
 import { PUBLIC_PLAN, planSuiteNames } from "../check/lib/gate-plans.mjs";
@@ -139,8 +139,8 @@ mobile --tests
   Logs: .deploy-logs/uitests-<stamp>.log (full xcodebuild output) and .json (numbers,
   red list, skips with reason, xcresult path).
 
-Work always happens on main — from another branch the tool refuses service
-(--force bypasses that, --commit does not). --commit takes the WHOLE working tree,
+Work normally happens on main. From another branch (a feature branch to try on the server) the tool
+rolls out with a warning before the first step and a "Branch" warning row at the end; --commit refuses. --commit takes the WHOLE working tree,
 foreign changes included; what should not go along belongs in .gitignore.
 `);
 }
@@ -297,8 +297,8 @@ async function main() {
 
   if (o.targets.some((t) => t === "web" || t === "server")) requireSsh();
 
-  // The branch rule applies BEFORE the first step: nothing is built from a wrong branch. With --commit it is not negotiable.
-  const branch = await assertMainBranch({ force: o.force, strict: o.commit });
+  // The branch rule applies BEFORE the first step: off main a loud warning (and a warning row at the end), with --commit a refusal.
+  const branch = await assertMainBranch({ strict: o.commit });
 
   // The build stamp (lib/build-stamp.mjs): computed ONCE per run, the same build.json for web-out and the release (never the image).
   let stamp = null;
@@ -378,6 +378,7 @@ async function main() {
     ["Release", release, null],
     ...(stamp ? [["Build", stamp.build, null]] : []),
     ["rolled out", done.join(", "), "ok"],
+    ...[offMainRow(branch)].filter(Boolean),
     ["Log", logPath, null],
   ]);
   log.section("Duration per step");

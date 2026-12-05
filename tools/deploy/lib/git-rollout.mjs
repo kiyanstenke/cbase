@@ -11,18 +11,24 @@ export async function currentBranch() {
   return (await git(["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
 }
 
-// Called before every deploy target. `force` exists so an emergency does not fail on the tool — when
-// committing, the rule holds without exception.
-export async function assertMainBranch({ force = false, strict = false } = {}) {
+// Called before every deploy target. A rollout from another branch than main is allowed (a feature branch is tried
+// on the server before it reaches main) but never quiet: a banner before the first step and a warning row
+// in the final table (`offMainRow`), so an unintended rollout from a wrong branch is seen at once. Committing (`strict`)
+// stays main-only without exception. `force` is kept for the callers' signature; the branch no longer needs it.
+export async function assertMainBranch({ strict = false } = {}) {
   const branch = await currentBranch();
   const want = config.git.branch;
   if (branch === want) return branch;
-  const msg =
-    `The working tree is on "${branch}", not on "${want}". In this project work is always done on ` +
-    `${want} and rolled out from there.`;
-  if (strict || !force) throw new Error(strict ? msg : `${msg} Possible anyway with --force.`);
-  log.warn(`${msg} --force: rolling out anyway.`);
+  if (strict) {
+    throw new Error(`The working tree is on "${branch}", not on "${want}". Committing from a rollout happens only on ${want}.`);
+  }
+  log.warn(`ROLLING OUT FROM BRANCH "${branch}", NOT FROM "${want}". If this is not intended, stop now (Ctrl+C) and switch to ${want}.`);
   return branch;
+}
+
+/** The warning row of the final table for a rollout off main — null on main. */
+export function offMainRow(branch, want = config.git.branch) {
+  return branch && branch !== want ? ["Branch", `${branch} (not ${want})`, "warn"] : null;
 }
 
 export async function commitAndPush({ release, targets, message }) {

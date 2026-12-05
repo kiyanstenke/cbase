@@ -706,6 +706,7 @@
     "config-guards.test.mjs",
     "config-root.test.mjs",
     "cronWindow.test.mjs",
+    "branch-rule.test.mjs",
     "deploy-targets.test.mjs",
     "electron-version.ops.test.mjs",
     "entry-sh.ops.test.mjs",
