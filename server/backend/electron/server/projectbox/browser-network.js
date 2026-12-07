@@ -150,7 +150,7 @@ export function agentScanRoots() {
         once(`ip:${location.projectId}`, `[project] agent browser of ${location.projectId}: instance without IP — this root drops out`);
         continue;
       }
-      roots.push({ root, host: inst.ip, identifier: instanceIdentifierOf(inst) });
+      roots.push({ root, host: inst.ip, identifier: instanceIdentifierOf(inst), row: inst });
       continue;
     }
     roots.push(...rootsPerInstance(location.projectId, root, inst));
@@ -191,7 +191,7 @@ function rootsPerInstance(projectId, root, main) {
       once(`ip:${projectId}/${i}`, `[project] agent browser of ${projectId}/${i}: instance without IP — its profiles drop out`);
       continue;
     }
-    out.push({ root, host: inst.ip, identifier: instanceIdentifierOf(inst), only: (n) => profile.has(n) });
+    out.push({ root, host: inst.ip, identifier: instanceIdentifierOf(inst), row: inst, only: (n) => profile.has(n) });
   }
   return out;
 }

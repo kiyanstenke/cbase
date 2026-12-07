@@ -12,8 +12,8 @@
 // forgets the host hits the decoy, and the test sees it in its log. (T0) shows that the instrument has the three properties.
 //
 // The promises, each with the way that breaks it:
-//   (T1) Scanner of the agent browsers: a root `{ root, host, identifier }` is asked at `host`, the session is called
-//        `agent:<identifier>:<dir>:<port>` and carries `debugHost`; the same port file in a B root goes to 127.0.0.1 under the
+//   (T1) Scanner of the agent browsers: a root `{ root, host, identifier, row }` is asked at `host`, the session is called
+//        `agent:<identifier>:<dir>:<port>` and carries `debugHost` and the instance ROW as `instance` (its display starts there); the same port file in a B root goes to 127.0.0.1 under the
 //        old key - two browsers, two namespaces. The upgrade of the instance session goes to the IP with `Host: <IP>:<port>`,
 //        the caller's origin is dropped; HTTP no longer goes to the instance at all (T10, T12).
 //   (T2) Browser tab of a converted project (`proj:<id>`): start in the instance (docker exec), the stderr address
@@ -56,7 +56,8 @@
 //   `ws /devtools/browser/x`, `http /json/version` + `ws ...`; the decoy `ws 127.0.0.1:<P>`; at the instance sessions arose over
 //   a foreign port, foreign path, query and http:) and (T6) red (the poll followed the 302 to the service of B); without one
 //   check each in wsUrlTheInstance (protocol, port, path, query, pinning) => exactly its case in (T5) red; `redirect: "error"`
-//   removed => (T5) "redirect" and (T6) red; startAgentScan with `host || "127.0.0.1"` => (T7) red; agentScanRoots with the root
+//   removed => (T5) "redirect" and (T6) red; startAgentScan with `instance: instance || null` (the mark instead of the row) in
+//   makeSession => (T1) red; agentScanRoots without `row: inst` => (T4) and (T8) red; startAgentScan with `host || "127.0.0.1"` => (T7) red; agentScanRoots with the root
 //   of an instance without IP as a path => (T4) red.
 //   browser-network.js with the copy at the main's line (`if (i !== MAIN)` -> `if (false)`) => (T8) red; browsers.js without `only`
 //   in the reading => (T9) red (the second profile asked).
@@ -278,7 +279,8 @@ test("(T1) the scanner asks the instance's IP and keeps its browser under the id
     fs.mkdirSync(path.join(w, "chat-s14t1"), { recursive: true });
     fs.writeFileSync(path.join(w, "chat-s14t1", "DevToolsActivePort"), `${f.P}\n/devtools/browser/x`);
   }
-  const scan = startAgentScan(() => [rootB, { root: rootI, host: IP, identifier: "ps14t1/main" }], {
+  const row = { projectId: "ps14t1", instance: "main", identifier: "ps14t1/main", ip: IP };
+  const scan = startAgentScan(() => [rootB, { root: rootI, host: IP, identifier: "ps14t1/main", row }], {
     describeProfile: () => ({ label: "S14", workspaceId: "ws-s14" }),
   });
   const px = await proxyServer();
@@ -291,6 +293,10 @@ test("(T1) the scanner asks the instance's IP and keeps its browser under the id
     const inB = list.find((b) => b.scopeKey === `agent:chat-s14t1:${f.P}`);
     assert.equal(getBrowser(inI.id).debugHost, IP);
     assert.equal(getBrowser(inB.id).debugHost, "127.0.0.1");
+    // The session keeps the instance ROW: its display (ffmpeg, xdotool) starts through inProject, which needs project and
+    // instance — the bare mark `true` reached no container ("no runtime folder for undefined").
+    assert.equal(getBrowser(inI.id).instance, row, "the instance session carries its row");
+    assert.equal(getBrowser(inB.id).instance, null, "a browser of B has no instance");
     assert.deepEqual(f.inst.kinds(), [`http ${hostPort(IP, f.P)}`, `ws ${hostPort(IP, f.P)}`], "the instance: /json/version and CDP at its IP");
     assert.deepEqual(f.decoy.kinds(), [`http 127.0.0.1:${f.P}`, `ws 127.0.0.1:${f.P}`], "B as before");
 
@@ -466,7 +472,10 @@ test("(T4) server.js - the root of a converted project carries IP and identifier
       // With the operating mark: IP and identifier, the server's scanner asks the instance.
       Object.assign(process.env, { CBASE_CONTAINER: "1", CBASE_DIND: "1", CBASE_DOCKER_BIN: fd.bin });
       const identifier = `${p.id}/main`;
-      assert.deepEqual(agentScanRoots().find((w) => typeof w !== "string"), { root: rootI, host: IP, identifier });
+      const objectRoot = agentScanRoots().find((w) => typeof w !== "string");
+      const { row: rowI, ...rest } = objectRoot;
+      assert.deepEqual(rest, { root: rootI, host: IP, identifier });
+      assert.equal(rowI?.projectId, p.id, "the root carries its instance row (the display of its browsers starts there)");
       assert.ok(!agentScanRoots().some((w) => w === rootWithout || w?.root === rootWithout), "an instance without IP: neither path (127.0.0.1) nor object");
       await agentScanCycle();
       assert.deepEqual(f.inst.kinds(), [`http ${hostPort(IP, f.P)}`, `ws ${hostPort(IP, f.P)}`], "the server's scanner asks the instance");
@@ -630,7 +639,8 @@ test("(T8) agentScanRoots per instance of the chat - without a source as before,
         // Without a source (server.js sets it itself - taken away here): ONE entry for the main, without `only` - exactly the
         // object as before.
         setBrowserChatInstance(null);
-        assert.deepEqual(here(), [{ root, host: IP_H, identifier: `${p.id}/main` }]);
+        assert.deepEqual(here().map(({ row, ...w }) => w), [{ root, host: IP_H, identifier: `${p.id}/main` }]);
+        assert.deepEqual(here().map((w) => w.row?.instance), ["main"], "with its instance row");
 
         const asked = [];
         const INSTANCE = { st25h: "", st25k: "copy-k1", st25ohneip: "copy-k2", st25way: "copy-k9" };
@@ -639,8 +649,8 @@ test("(T8) agentScanRoots per instance of the chat - without a source as before,
           if (chatId === "st25throws") throw new Error("source broken");
           return INSTANCE[chatId];
         });
-        const including = here().map((w) => [w.host, w.identifier, profile.filter((n) => w.only(n))]);
-        assert.deepEqual(including, [[IP_H, `${p.id}/main`, ["chat-st25h"]], [IP_K, `${p.id}/copy-k1`, ["chat-st25k"]]],
+        const including = here().map((w) => [w.host, w.identifier, w.row?.instance, profile.filter((n) => w.only(n))]);
+        assert.deepEqual(including, [[IP_H, `${p.id}/main`, "main", ["chat-st25h"]], [IP_K, `${p.id}/copy-k1`, "copy-k1", ["chat-st25k"]]],
           "main and copy each with its IP and ONLY its profiles; without IP, without row, throws: skipped (never the main's IP)");
         assert.ok(asked.every(([, pid]) => pid === p.id), "the source gets the root's project");
         assert.deepEqual(fd.calls().filter((a) => a.args[0] === "exec"), [], "no docker call");

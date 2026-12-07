@@ -940,12 +940,15 @@ export function startAgentScan(rootDir, { describeProfile = (dir) => ({ label: d
     const entries = [];
     let roots = [];
     try { roots = typeof rootDir === "function" ? rootDir() : [rootDir]; } catch { return; }
-    // An instance root without a host drops out — never to 127.0.0.1 (a browser of B would lie at the same port there).
+    // An instance root without a host drops out — never to 127.0.0.1 (a browser of B would lie at the same port there). `row` is the
+    // instance row (projectbox/browser-network.js agentScanRoots): the session keeps IT as `instance`, because the display of such a
+    // browser (ffmpeg, xdotool) starts in the instance through runtime/inProject.js — a bare mark `true` reached no container there
+    // ("inProject: no runtime folder for undefined", the stream stayed empty).
     // `only(dirName)` (projectbox/browser-network.js): if several instances share a root, each entry reads only the profiles of ITS
     // instance — without `only` all, as before.
     roots = roots.flatMap((w) => (typeof w === "string" ? [{ root: w, host: HOST_B, identifier: "", instance: false, only: null }]
-      : w?.root && w.host ? [{ root: w.root, host: String(w.host), identifier: String(w.identifier || ""), instance: true, only: typeof w.only === "function" ? w.only : null }] : []));
-    for (const { root, host, identifier, instance, only } of roots) {
+      : w?.root && w.host ? [{ root: w.root, host: String(w.host), identifier: String(w.identifier || ""), instance: true, row: w.row && typeof w.row === "object" ? w.row : null, only: typeof w.only === "function" ? w.only : null }] : []));
+    for (const { root, host, identifier, instance, row, only } of roots) {
       // The names as before; whether an entry is a browser only its port file says, and that is read in the runtime folder through the
       // descriptor — under `playwright-profiles → <profiles of B>` there is none. An instance root at most PROFILES_PER_ROOT entries:
       // the container can create any number of folders there, and each cost B a port file per pass (and a docker question). Above that a
@@ -963,13 +966,13 @@ export function startAgentScan(rootDir, { describeProfile = (dir) => ({ label: d
           const name = e.name;
           if (only && !only(name)) continue;
           if (instance && ++n > PROFILES_PER_ROOT) { profileCapReport(root, identifier); break; }
-          entries.push({ root, host, identifier, instance, dirName: name });
+          entries.push({ root, host, identifier, instance, row, dirName: name });
         }
       } catch { /* root missing */ } finally { try { d?.closeSync(); } catch { /* already closed */ } }
     }
     if (!entries.length && !roots.some((w) => fs.existsSync(w.root))) return;
     const seen = new Set();
-    for (const { root, host, identifier, instance, dirName } of entries) {
+    for (const { root, host, identifier, instance, row, dirName } of entries) {
       const dir = path.join(root, dirName);
       let port = "";
       let mtime = 0;
@@ -1015,7 +1018,7 @@ export function startAgentScan(rootDir, { describeProfile = (dir) => ({ label: d
         const s = makeSession({
           id: crypto.randomUUID(), kind: "agent",
           label: label || dirName, workspaceId: workspaceId || "", scopeKey: key, profileDir: null, proc: null, cdp, debugPort: Number(port) || 0,
-          debugHost: host, profile: dirName, chatId, agentId, display: agentDisplay(dir), instance: instance || null,
+          debugHost: host, profile: dirName, chatId, agentId, display: agentDisplay(dir), instance: instance ? row : null, // the row, never the mark
         });
         s.portMtime = mtime;
         sessions.set(s.id, s);

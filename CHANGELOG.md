@@ -54,6 +54,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- An agent's browser in a project container shows its picture again. Since the whole-display stream its display could not
+  start there, and the view stayed empty.
 - Claude runs no longer offer the Claude CLI's account-bound tools (cloud triggers, push notifications, plugin publishing,
   uploads and design sync). They acted on the logged-in claude.ai account past cbase, where no schedule, approval or usage
   count saw them.
