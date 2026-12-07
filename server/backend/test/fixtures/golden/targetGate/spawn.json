@@ -17,7 +17,7 @@
       "--add-dir",
       "<path>/data-root/data/outputs/<chat-1>",
       "--disallowedTools",
-      "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor",
+      "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact",
       "--permission-mode",
       "bypassPermissions",
       "--settings",
@@ -93,7 +93,7 @@
       "--permission-mode",
       "default",
       "--disallowedTools",
-      "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor"
+      "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact"
     ],
     "mcpConfig": null,
     "inputs": [
@@ -121,7 +121,7 @@
       "--permission-mode",
       "default",
       "--disallowedTools",
-      "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor"
+      "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact"
     ],
     "mcpConfig": null,
     "inputs": [
@@ -148,7 +148,7 @@
       "--add-dir",
       "<path>/data-root/data/outputs/<chat-1>",
       "--disallowedTools",
-      "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor",
+      "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact",
       "--permission-mode",
       "bypassPermissions",
       "--settings",
@@ -224,7 +224,7 @@
       "--permission-mode",
       "default",
       "--disallowedTools",
-      "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor"
+      "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact"
     ],
     "mcpConfig": null,
     "inputs": [

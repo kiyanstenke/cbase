@@ -14,6 +14,8 @@
 //   (10) Without project focus: the read rule names projectId, the message the way; no schema text speaks of "global agents".
 //   (11) The agenda block claims no authorship ("you wrote it yourself").
 //   (13) The Claude CLI locks EnterWorktree, ExitWorktree, ReportFindings in every run; TaskStop stays (stop_task).
+//   (14) The Claude CLI locks the account tools (RemoteTrigger, PushNotification, PublishPlugin, ShareOnboardingGuide, DesignSync,
+//        Artifact) in every run, chat and oneshot; McpTaskCheck and TaskStop stay.
 //
 // COUNTER-TESTS: each test's "Counter-test:" comment names the sabotage that turns it red.
 //
@@ -35,7 +37,7 @@ import { approvalOverMcp, writeMcpConfig } from "../electron/server/toolchain/mc
 import * as airlockTexts from "../electron/server/toolchain/airlock-texts.js";
 import { skillCatalog } from "../electron/server/toolchain/skill-catalog.js";
 import { PROVIDERS } from "../electron/server/providers/index.js";
-import { CLAUDE_MODELS, buildClaudeChatArgs } from "../electron/server/providers/connectors/claude.js";
+import { CLAUDE_MODELS, buildClaudeChatArgs, buildClaudeOnceArgs } from "../electron/server/providers/connectors/claude.js";
 import { CODEX_MODELS } from "../electron/server/providers/connectors/codex.js";
 import { offeringNames } from "../electron/mcp/offering.js";
 import { CATALOG_NAMES } from "../electron/mcp/catalog.js";
@@ -254,4 +256,17 @@ test("(13) every Claude run locks EnterWorktree, ExitWorktree and ReportFindings
   const locked = args[args.indexOf("--disallowedTools") + 1].split(",");
   for (const n of ["EnterWorktree", "ExitWorktree", "ReportFindings"]) assert.ok(locked.includes(n), `${n} locked`);
   assert.ok(!locked.includes("TaskStop"), "TaskStop stays (stop_task of the run end)");
+});
+
+// ── (14) Account tools of the Claude CLI ─────────────────────────────────────────────────────────────────────────────────────────
+// They act on the logged-in claude.ai account past cbase (cloud routines, pushes, plugin catalog, uploads).
+// Counter-test: claude.js blockList without `...CLAUDE_ACCOUNT_LOCK` => red (chat and oneshot).
+test("(14) every Claude run locks the account tools; McpTaskCheck and TaskStop stay", () => {
+  const chat = buildClaudeChatArgs({ systemPrompt: "x", mcpConfigPath: "/tmp/m.json", permissionMode: "bypassPermissions", settingSources: "user" });
+  const once = buildClaudeOnceArgs({});
+  for (const args of [chat, once]) {
+    const locked = args[args.indexOf("--disallowedTools") + 1].split(",");
+    for (const n of ["RemoteTrigger", "PushNotification", "PublishPlugin", "ShareOnboardingGuide", "DesignSync", "Artifact"]) assert.ok(locked.includes(n), `${n} locked`);
+    for (const n of ["McpTaskCheck", "TaskStop"]) assert.ok(!locked.includes(n), `${n} stays`);
+  }
 });

@@ -33,7 +33,7 @@ import { readJsonl } from "./jsonl.mjs";
 const CODEX_TOGGLE = ["--disable", "multi_agent", "--disable", "multi_agent_v2", "-c", "agents.enabled=false"];
 // The lock of a oneshot: the five native orchestrators, then the wake-up timer and the monitor
 // (ONESHOT_ENVIRONMENT does not switch it off, an armed monitor holds `-p` after the end).
-const ONESHOT_LOCK_VERBATIM = "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor";
+const ONESHOT_LOCK_VERBATIM = "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact";
 
 const claudeSpec = (extra = {}) => ({
   cwd: "/tmp", input: "go", systemPrompt: "sys", addDirs: [], permissionMode: "bypassPermissions",
@@ -60,29 +60,29 @@ test("Claude chat: Workflow, Agent and Task are in EVERY lock list, after the en
   // Agent/Task are locked in the main chat too: the only way to a subagent is cbase_agent (core).
   // Coding chat, pipeline, app agents: runs/do-run.js passes ["Skill"].
   const chat = buildClaudeChatArgs(claudeSpec({ disallowedTools: ["Skill"] }));
-  assert.equal(valueOf(chat, "--disallowedTools"), "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor");
+  assert.equal(valueOf(chat, "--disallowedTools"), "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact");
   variadicSafe(chat);
 
   // Subagent: ["Agent","Task","Skill"], appended so that the native subagent check (it reads
   // "Agent,Task" at the START of the list, native-agent-e2e.test.js) keeps holding.
   const sub = buildClaudeChatArgs(claudeSpec({ disallowedTools: ["Agent", "Task", "Skill"] }));
-  assert.equal(valueOf(sub, "--disallowedTools"), "Agent,Task,Skill,Workflow,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor");
+  assert.equal(valueOf(sub, "--disallowedTools"), "Agent,Task,Skill,Workflow,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact");
   assert.match(valueOf(sub, "--disallowedTools"), /^Agent,Task/);
   variadicSafe(sub);
 
   // A run kind WITHOUT its own lock list (any future one): the default alone.
   const bare = buildClaudeChatArgs(claudeSpec());
-  assert.equal(valueOf(bare, "--disallowedTools"), "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor");
+  assert.equal(valueOf(bare, "--disallowedTools"), "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact");
   variadicSafe(bare);
 
   // Trimmed set and continuation: the same lock.
   const narrow = buildClaudeChatArgs(claudeSpec({ builtinTools: [], sessionId: "s1", disallowedTools: ["Skill"] }));
-  assert.equal(valueOf(narrow, "--disallowedTools"), "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor");
+  assert.equal(valueOf(narrow, "--disallowedTools"), "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact");
   variadicSafe(narrow);
 
   // If a name is already in the specification, it does not appear twice.
   const duplicate = buildClaudeChatArgs(claudeSpec({ disallowedTools: ["Workflow", "Skill"] }));
-  assert.equal(valueOf(duplicate, "--disallowedTools"), "Workflow,Skill,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor");
+  assert.equal(valueOf(duplicate, "--disallowedTools"), "Workflow,Skill,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact");
 });
 
 // Since 2.1.285 the CLI's default without `--permission-mode` is `auto`. A chat run passes its mode on as it is; if it is missing

@@ -166,10 +166,22 @@ export const ONESHOT_ENVIRONMENT = Object.freeze({ CLAUDE_CODE_DISABLE_BACKGROUN
 // it only TaskStop, exit 0, stderr empty. Re-measure on every CLI jump.
 export const CLAUDE_WAIT_LOCK = Object.freeze(["ScheduleWakeup", "CronCreate", "CronDelete", "CronList", "Monitor"]);
 
-// The block list of a run: the spec's, behind it the default and the wait tools — every name once.
+// Tools of the logged-in claude.ai ACCOUNT — in EVERY run (chat, subagent, workflow agent, oneshot). They act on the
+// subscription's account past cbase: `RemoteTrigger` creates cloud routines (a schedule past cbase, like the locked
+// Cron*), `PushNotification` pushes through the Claude app (cbase has its own push), `PublishPlugin` publishes into the
+// organisation's plugin catalog, `ShareOnboardingGuide` and `Artifact` upload content to claude.ai, `DesignSync` syncs
+// with claude.ai design. Which of them appear depends on the account and server-side switches, not only on the
+// version. Measured 07.12.2026 at the pin, live in the user containers: `claude -p /context --output-format stream-json
+// --verbose` with cbase's block list leaves them in `system/init` (Artifact only without a login). `McpTaskCheck` stays
+// allowed (read-only status of MCP tasks), `TaskStop` too (see CLAUDE_WAIT_LOCK). The init list per pin is recorded by
+// the maintainers' measurement tooling and checked against this classification at every pin jump.
+// Reference-Version: 2.1.332
+export const CLAUDE_ACCOUNT_LOCK = Object.freeze(["RemoteTrigger", "PushNotification", "PublishPlugin", "ShareOnboardingGuide", "DesignSync", "Artifact"]);
+
+// The block list of a run: the spec's, behind it the default, the wait tools and the account tools — every name once.
 function blockList(fromSpec) {
   const list = Array.isArray(fromSpec) ? fromSpec.filter(Boolean) : [];
-  return [...new Set([...list, ...CLAUDE_LOCK_DEFAULT, ...CLAUDE_WAIT_LOCK])];
+  return [...new Set([...list, ...CLAUDE_LOCK_DEFAULT, ...CLAUDE_WAIT_LOCK, ...CLAUDE_ACCOUNT_LOCK])];
 }
 
 // Environment for Claude calls: the subscription/keychain login must not be trumped by a set API key or .env token —

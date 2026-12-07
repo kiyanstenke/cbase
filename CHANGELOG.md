@@ -54,6 +54,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- Claude runs no longer offer the Claude CLI's account-bound tools (cloud triggers, push notifications, plugin publishing,
+  uploads and design sync). They acted on the logged-in claude.ai account past cbase, where no schedule, approval or usage
+  count saw them.
+
 - Typing into a streamed browser lagged, the more the faster you typed — in a project's browser by seconds. Every character
   started its own input process and waited for the one before; letters, digits and punctuation now go through the one input
   channel that is already open (about ten times faster per key). Umlauts and other characters outside ASCII keep the slower
