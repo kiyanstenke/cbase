@@ -478,3 +478,15 @@ test("widthMax: the panel may grow by what the conversation has beyond STAGE_MIN
   const pane = fs.readFileSync(path.join(webDir, "src", "components", "chat", "ChatPane.tsx"), "utf8");
   assert.match(pane, /className="cb-kit-stage /, "the conversation's card carries the class the bar measures");
 });
+
+// (f) The width glides only when the bar itself opens, closes or appears — not when it follows the room (the chat list on the left
+// is dragged or slides): with the transition it trailed every move of the left bar by 300 ms and wobbled.
+// COUNTER-TESTS: the aside class on `transition` instead of `widthTransition` ⇒ red; the shape with `width` in it ⇒ red.
+test("(f) the width transition runs only on open/close/appear, a width that follows the room is taken at once", () => {
+  const bar = read("src/components/chat/ChatRightSidebar.tsx");
+  assert.match(bar, /const shape = `\$\{present \? 1 : 0\}\$\{rightSidebarOpen \? 1 : 0\}`;/, "the shape is open state and presence only");
+  assert.match(bar, /if \(slidShape !== shape\) \{ setSlidShape\(shape\); setSliding\(true\); \}/, "set in the same render as the new shape");
+  assert.match(bar, /const widthTransition = transition && sliding;/);
+  assert.match(bar, /\$\{widthTransition \? "transition-\[width\] duration-300/, "the aside glides only while sliding");
+  assert.doesNotMatch(bar, /\$\{transition \? "transition-\[width\]/, "no unconditional width transition left");
+});

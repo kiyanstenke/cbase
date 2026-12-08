@@ -624,7 +624,21 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
   // CARDS_EDGE to its width (border-box: otherwise `justify-end` would cut two pixels off the panel on the left).
   const present = Boolean(activeId || focusProjectId);
   const total = present ? BAR_RAIL + (rightSidebarOpen ? width : 0) : 0;
+  // The width glides ONLY when the bar itself opens, closes or appears. A width that follows the room (the chat list on the left
+  // is dragged or slides, the window changes) is taken at once: with the transition it trailed every move of the left bar by
+  // 300 ms and wobbled. The flag is set in the same render as the new shape (setState during render), so the first frame
+  // already carries the transition; `onTransitionEnd` (fallback: a timer) clears it.
+  const shape = `${present ? 1 : 0}${rightSidebarOpen ? 1 : 0}`;
+  const [slidShape, setSlidShape] = useState(shape);
+  const [sliding, setSliding] = useState(false);
+  if (slidShape !== shape) { setSlidShape(shape); setSliding(true); }
+  useEffect(() => {
+    if (!sliding) return;
+    const id = window.setTimeout(() => setSliding(false), 400);
+    return () => window.clearTimeout(id);
+  }, [sliding, shape]);
   const transition = animReady && !drag;
+  const widthTransition = transition && sliding;
 
   // A Record over ALL keys, not an array: a seventh entry in BAR_SECTIONS without a row here is a type error (TS2741), not an
   // `undefined.label` in render. A foreign choice also shows on the rail: badge and name then count the changes of the CHOSEN
@@ -679,8 +693,9 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
       data-chat-bar-section={rightSidebarTab}
       inert={!present}
       aria-label={t("Git, agenda, artifacts, background tasks, terminal and browser")}
-      className={`flex shrink-0 justify-end overflow-hidden ${present ? "rounded-[12px] border border-frame-edge bg-bg" : ""} ${transition ? "transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]" : ""}`}
+      className={`flex shrink-0 justify-end overflow-hidden ${present ? "rounded-[12px] border border-frame-edge bg-bg" : ""} ${widthTransition ? "transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]" : ""}`}
       style={{ width: present ? total + CARDS_EDGE : 0 }}
+      onTransitionEnd={(e) => { if (e.target === e.currentTarget && e.propertyName === "width") setSliding(false); }}
     >
       {/* The panel: flush, full height, no hairline of its own; its left edge is the card's edge. Closed it is `inert` (nothing in
           it is reachable by Tab) and hidden; the content stays mounted. The handle sits in the gap BEFORE the card. */}

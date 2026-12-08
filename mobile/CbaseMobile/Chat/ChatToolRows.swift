@@ -511,17 +511,12 @@ struct NativeTaskBar: View {
     var body: some View {
         if !open.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(L("Agent's tasks"))
-                        .font(.caption2.weight(.semibold))
-                        .textCase(.uppercase)
+                // No title: the list speaks for itself. Only the progress stands above it once a step is done.
+                if open.count < tasks.count {
+                    Text(L("{done} of {all} done",
+                           ["done": tasks.count - open.count, "all": tasks.count]))
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
-                    if open.count < tasks.count {
-                        Text(L("{done} of {all} done",
-                               ["done": tasks.count - open.count, "all": tasks.count]))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
                 }
                 ForEach(open.prefix(Self.shownLimit)) { task in
                     HStack(alignment: .top, spacing: 7) {

@@ -50,6 +50,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- The task list above the composer no longer carries an "Agent's tasks" title (web and iOS); only the progress stands above it once a step is done.
 - Subagents now consult the project knowledge before they dig into code, and hand what they learned back in their report
   under `Learnings:`; the main agent checks those and writes what holds into the knowledge base. Before, agents below the chat
   had no guidance on knowledge at all, so work delegated to them never reached it. Workflow agents read knowledge too.
@@ -89,6 +90,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- The right chat bar no longer wobbles when the chat list on the left is dragged or slides: its width glides only when it opens or closes itself.
 - An agent's browser in a project container shows its picture again. Since the whole-display stream its display could not
   start there, and the view stayed empty.
 - Claude runs no longer offer the Claude CLI's account-bound tools (cloud triggers, push notifications, plugin publishing,
