@@ -131,6 +131,7 @@
     "files-copy.test.js",
     "approvals-je-agent.test.js",
     "memory-copy.test.js",
+    "project-memory-scope.test.js",
     "scheduled-background.test.js",
     "scheduled-run-end.test.js",
     "scheduled-run.test.js",

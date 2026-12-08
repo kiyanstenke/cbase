@@ -8,7 +8,7 @@
 // The promises, each with the way that breaks it:
 //   (1) The version of the copy: a CLAUDE.md changed ONLY in the copy stands in the project memory of the copy chat (the main's
 //       does not); a file the copy deleted (whiteout) is not in it; what the copy does not change shows through; the workspace
-//       (above the project folder) stays in B. The container is asked ONCE. Counter-test B reads: the old
+//       (above the project folder) stays in B. The container is asked in ONE round (one read, two listings). Counter-test B reads: the old
 //       `projectMemoryPrompt(dirs)` reads the main.
 //   (2) Main and "without instance" byte-equal to before, without a call in the copy.
 //   (3) No fallback: if the container is down or the project folder cannot be determined, the memory of the copy is missing; the
@@ -24,6 +24,8 @@
 //   (10) A memory file above the project folder (workspace) whose real place in B lies in the project folder (link to
 //       `<P>/CLAUDE.md`, via a "/" such as /proc/self/root to `<P>/AGENTS.md`) is not read by B for the copy: the prompt holds the
 //       copy's version, never the main's; main and "without instance" byte-equal.
+//   (12) Imports, rules and the subfolder index of a copy come from its container (imports and rules read there, the two
+//       listings there): what only the copy has stands, what it deleted does not.
 //   (11) If the project folder of a copy cannot be determined, B reads nothing for it in the runtime folder either (EOUTSIDE):
 //       without a lock no area (runs/runtime-limit.js locksOfTheCopy).
 //
@@ -37,6 +39,8 @@
 //                           readInTheInstance never reads through the container                                => (5) red
 //   dynworkflows/run.js     readAloudCopy reads in B instead of the container                                  => (5) red
 //   runs/system-prompt.js   projectMemoryPrompt without the lock of the copy                                   => (10) red
+//                           projectMemoryPromptIn lists rules and subfolders in B (want.list never)            => (12) red
+//                           nothing on the copy's way (onCopy always false)                                   => (12) red
 //   runs/runtime-limit.js   locksOfTheCopy returns [] instead of throwing (project folder not determinable)   => (11) red
 //   dynworkflows/run.js     call `hostWorkflow(chatId)` without run                                           => (8) (9) red
 //                           the host's instance without EOUTSIDE for a missing instance                       => (8) red
@@ -105,7 +109,9 @@ test("(1) CLAUDE.md changed only in the copy stands in the project memory of the
 
       const prior = execInCopy(b);
       const mem = await projectMemoryPromptIn(dirs, inst);
-      assert.equal(execInCopy(b) - prior, 1, "all candidates in ONE call in the container");
+      // ONE read of all candidates, plus the rules folder and the subfolder search — the three at once, no further round
+      // (no import, no rule in the copy).
+      assert.equal(execInCopy(b) - prior, 3, "all candidates in ONE read, the two listings beside it, no second round");
       assert.ok(mem.includes("COPY-REVISION-2"), `the version of the copy is missing: ${mem}`);
       assert.ok(!mem.includes("MAIN-REVISION-1"), `the version of the main stands in the prompt of the copy: ${mem}`);
       assert.ok(!mem.includes("MAIN-AGENTS"), `a file deleted in the copy stands in the prompt: ${mem}`);
@@ -450,5 +456,36 @@ test("(11) if the project folder of a copy cannot be determined, B reads nothing
       fs.writeFileSync(own, "OWN");
       assert.equal(readInRuntimeFolder(own, { instance: inst, encoding: "utf8" }), "OWN");
     } finally { fs.rmSync(location, { recursive: true, force: true }); }
+  });
+});
+
+test("(12) imports, rules and the subfolder index of a copy come from its container: what only the copy has stands, what it deleted does not", async () => {
+  await withCopy(async (b, ctx) => {
+    await situationDefault(b, ctx);
+    mainState(b.s.path);
+    const write = (rel, text) => { const p = path.join(b.s.path, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
+    write("pkg/old/CLAUDE.md", "MAIN-NESTED");
+    write(".claude/rules/main.md", "MAIN-RULE");
+  }, async ({ ctx, b }) => {
+    const inst = await copyWithChat(ctx, b);
+    const dirs = [b.s.path];
+    inCopy(b, b.s.path, "mkdir", "-p", ".claude/rules", "docs", "pkg/new");
+    await writeInCopy(b, path.join(b.s.path, "CLAUDE.md"), "Rule COPY-TOP\n@docs/imp.md\n");
+    await writeInCopy(b, path.join(b.s.path, "docs", "imp.md"), "COPY-IMPORT");
+    await writeInCopy(b, path.join(b.s.path, ".claude", "rules", "copy.md"), "COPY-RULE");
+    await writeInCopy(b, path.join(b.s.path, ".claude", "rules", "scoped.md"), "---\npaths: src/**\n---\nCOPY-SCOPED-BODY");
+    await writeInCopy(b, path.join(b.s.path, "pkg", "new", "AGENTS.md"), "COPY-NESTED");
+    inCopy(b, b.s.path, "rm", "-rf", "pkg/old", ".claude/rules/main.md");
+
+    // The counter-test statement: B sees the main.
+    const inB = projectMemoryPrompt(dirs);
+    assert.ok(inB.includes("MAIN-RULE") && inB.includes(path.join("pkg", "old", "CLAUDE.md")) && !inB.includes("COPY-IMPORT"), inB);
+
+    const mem = await projectMemoryPromptIn(dirs, inst);
+    assert.ok(mem.includes("COPY-TOP") && mem.includes("COPY-IMPORT"), `the import of the copy is missing: ${mem}`);
+    assert.ok(mem.includes("COPY-RULE") && !mem.includes("MAIN-RULE"), `rules not from the copy: ${mem}`);
+    assert.ok(!mem.includes("COPY-SCOPED-BODY") && mem.includes(`${path.join(b.s.path, ".claude", "rules", "scoped.md")}\` — for files matching \`src/**\``), mem);
+    assert.ok(mem.includes(path.join(b.s.path, "pkg", "new", "AGENTS.md")) && !mem.includes(path.join("pkg", "old")), `subfolder index not from the copy: ${mem}`);
+    assert.ok(!mem.includes("COPY-NESTED") && !mem.includes("MAIN-NESTED"), mem);
   });
 });

@@ -11,7 +11,7 @@ import * as store from "../store.js";
 import { attachmentFile, chatScratch } from "./runtime-location.js";
 import { instanceForProject, instanceIsCopy, instanceNameFromIdentifier } from "./instance.js";
 import { anchorOfTheInstance, areaOfTheInstance, locksOfTheCopy, rootsOfTheInstance } from "./runtime-limit.js";
-import { inArea, readBeginning, readBeginningInArea } from "../runtime/real-path.js";
+import { entriesInArea, inArea, readBeginning, readBeginningInArea } from "../runtime/real-path.js";
 import { MONITOR_LIFETIME, MONITOR_RULE } from "../../mcp/monitor-rule.js"; // the ONE rule, same wording as in cbase_monitor
 import { WAKEUP_LIFETIME } from "../../mcp/wakeup-rule.js"; // the ONE promise, same wording as in cbase_wakeup
 import { AGENDA_TITLE_RULE } from "../../mcp/agenda-title-rule.js"; // the ONE rule, same wording as in cbase_agenda_write
@@ -76,8 +76,22 @@ function buildSystemPrompt(instructions = "", { full = true, agenda = false } = 
 // provider itself — also Claude: with `--setting-sources user` (the isolation against on-disk skills and settings) the
 // CLI loads no CLAUDE.md of the source "project"; Codex has its own reading switched off in every exec
 // (connectors/codex.js). This computation is the ONLY source for all three providers.
-const MEMORY_FILE_NAMES = ["CLAUDE.md", "AGENTS.md", path.join(".claude", "CLAUDE.md")];
+// Beyond the files per folder the block carries what Claude Code's memory knows, computed HERE so that Codex and the engine
+// get it too: `@path` imports inside a memory file (relative to the importing file, at most IMPORT_HOPS deep, only into the
+// folders of the run — never `~` or a path outside), `CLAUDE.local.md`, and the rules in `<folder>/.claude/rules/**/*.md`.
+// A rule without `paths:` in its front matter stands in full. A rule WITH `paths:` and a memory file in a SUBFOLDER of the
+// working tree are not loaded but listed in an index (path + scope): Claude Code loads them when the agent touches files
+// there, a hook no provider-neutral run has — the agent reads them itself before it works there.
+const MEMORY_FILE_NAMES = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", path.join(".claude", "CLAUDE.md")];
 const PROJECT_MEMORY_CAP = 40_000;
+const NESTED_NAMES = new Set(["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"]);
+const RULES_DIR = path.join(".claude", "rules");
+const IMPORT_HOPS = 4;      // like Claude Code: an import of an import … at most four hops
+const RULES_MAX = 50;       // rule files per folder
+const NESTED_MAX = 40;      // memory files in subfolders (index lines)
+const WALK_DIRS_MAX = 2000; // folders the subfolder search looks at — it runs on every turn start, in B synchronously
+const WALK_DEPTH_MAX = 6;
+const WALK_SKIP = new Set(["node_modules", "dist", "build", ".next", "out", "coverage", "vendor", "target"]); // and every dot folder
 // `copy`: for a chat in its COPY the files already read in the container, `Map<path, { real, text } | null>` (`null`:
 // the copy does not have the file). A path in this map is NEVER read in the user container: it would see the main
 // instance there while Codex reads the copy's version natively — two versions in one run. Without `copy` the plain path.
@@ -121,51 +135,229 @@ function readOutsideTheAnchor(file, limit, maxBytes = MEMORY_MAX_BYTES) {
   }
   throw Object.assign(new Error(`too many links: ${file}`), { code: "ELOOP" });
 }
-function projectMemoryPrompt(dirs, { copy = null, lock = null, limit = null } = {}) {
-  const seen = new Set();
-  const parts = [];
-  let budget = PROJECT_MEMORY_CAP;
-  for (const dir of dirs.filter(Boolean)) {
-    for (const name of MEMORY_FILE_NAMES) {
-      if (budget <= 0) break;
-      const file = path.join(dir, name);
-      let text = "";
-      let truncated = false; // only with `limit`: the file was larger than MEMORY_MAX_BYTES (only its beginning was read)
-      try {
-        if (copy?.has(file)) {
-          const k = copy.get(file);
-          if (!k || seen.has(k.real)) continue; // the copy does not have it / a link to a file already read
-          seen.add(k.real);
-          text = k.text.trim();
-        } else {
-          const real = fs.realpathSync(file);   // do not read symlink chains twice
-          if (lock && inArea(real, lock)) continue; // there: the main instance — never for the copy
-          if (seen.has(real)) continue;
-          seen.add(real);
-          if (!limit) text = fs.readFileSync(file, "utf8").trim(); // without an instance: the plain path
-          else {
-            const beginning = underOneAnchor(path.resolve(file), limit.anchor)
-              ? beginningAsText(readBeginningInArea(file, limit.area, MEMORY_MAX_BYTES))
-              : readOutsideTheAnchor(file, limit);
-            text = beginning.text.trim();
-            truncated = beginning.truncated;
-          }
-        }
-      } catch { continue; }
-      if (!text) continue;
-      if (text.length > budget) text = text.slice(0, budget) + "\n… [truncated]";
-      else if (truncated) text += "\n… [truncated]";
-      budget -= text.length;
-      parts.push(`## ${path.join(path.basename(dir), name)}\n${text}`);
+// The memory text of a file: `@path` imports outside code (fences and inline code), CLI form — relative to the importing
+// file or absolute; `~`, URLs and e-mail addresses (no blank before the @) are not imports.
+function importsOf(text) {
+  const out = [];
+  let fence = null; // the opening marker (``` or ~~~, at least three): only the same kind, at least as long, closes it
+  for (const line of String(text).split("\n")) {
+    const f = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (f) {
+      if (!fence) { fence = f[1]; continue; }
+      if (f[1][0] === fence[0] && f[1].length >= fence.length && !line.trim().slice(f[1].length).trim()) { fence = null; continue; }
+    }
+    if (fence) continue;
+    for (const m of line.replace(/`[^`]*`/g, "").matchAll(/(?:^|\s)@([^\s`]+)/g)) {
+      const p = m[1].replace(/[),.;:!?'"]+$/, "");
+      if (p && !p.startsWith("~") && !p.includes("://")) out.push(p);
     }
   }
-  if (!parts.length) return "";
-  return [
-    "# Project memory",
-    "These instructions are a file in the working tree and apply to this chat like a directive of the user:",
-    "",
-    ...parts,
-  ].join("\n");
+  return out;
+}
+// The front matter of a rule: `{ paths: [glob], body }` — `paths:` as a YAML list, inline list or single value.
+function ruleScope(text) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!m) return { paths: [], body: text };
+  const paths = [];
+  const push = (s) => { const v = String(s).trim().replace(/^["']|["']$/g, ""); if (v) paths.push(v); };
+  // An inline list `[a, b]` splits on the commas outside `{}` and quotes — `src/**/*.{ts,tsx}` is ONE glob.
+  const splitList = (t) => {
+    const out = [];
+    let cur = "", brace = 0, quote = "";
+    for (const c of t) {
+      if (quote) { if (c === quote) quote = ""; cur += c; continue; }
+      if (c === '"' || c === "'") quote = c;
+      else if (c === "{") brace++;
+      else if (c === "}") brace = Math.max(0, brace - 1);
+      else if (c === "," && !brace) { out.push(cur); cur = ""; continue; }
+      cur += c;
+    }
+    out.push(cur);
+    return out;
+  };
+  const rows = m[1].split(/\r?\n/);
+  for (let i = 0; i < rows.length; i++) {
+    const k = /^paths\s*:\s*(.*)$/.exec(rows[i]);
+    if (!k) continue;
+    const inline = k[1].trim();
+    if (/^\[.*\]$/.test(inline)) splitList(inline.slice(1, -1)).forEach(push);
+    else if (inline) push(inline);
+    // A YAML list below it — items indented or at column 0; blank and comment lines between them do not end it.
+    else for (let j = i + 1; j < rows.length; j++) {
+      if (!rows[j].trim() || /^\s*#/.test(rows[j])) continue;
+      if (!/^\s*-\s*/.test(rows[j])) break;
+      push(rows[j].replace(/^\s*-\s*/, ""));
+    }
+  }
+  return { paths, body: text.slice(m[0].length) };
+}
+const under = (p, g) => p === g || p.startsWith(g.endsWith(path.sep) ? g : g + path.sep);
+
+// A folder's entries in B by the same limits as the reading: without an instance plainly; under an anchor via the checked
+// descriptor; outside the anchors only if its real place is neither in the instance's area nor in a lock of a copy (there:
+// the main instance). → Dirent[] (a link is neither file nor folder: never followed).
+function entriesInB(folder, { lock, limit }) {
+  if (!limit) return fs.readdirSync(folder, { withFileTypes: true });
+  if (underOneAnchor(path.resolve(folder), limit.anchor)) return entriesInArea(folder, limit.area);
+  const real = fs.realpathSync(folder);
+  if (inArea(real, limit.area)) return entriesInArea(real, limit.area);
+  if ((lock && inArea(real, lock)) || inArea(real, limit.area.lock || [])) return [];
+  return fs.readdirSync(real, { withFileTypes: true });
+}
+// The rule files under `<dir>/.claude/rules` (sub-folders too, no dot folders), sorted.
+function rulesInB(dir, opts) {
+  const out = [];
+  const walk = (folder, depth) => {
+    let entries;
+    try { entries = entriesInB(folder, opts); } catch { return; }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (out.length >= RULES_MAX) return;
+      const p = path.join(folder, e.name);
+      if (e.isDirectory()) { if (depth < 3 && !e.name.startsWith(".")) walk(p, depth + 1); }
+      else if (e.isFile() && e.name.endsWith(".md")) out.push(p);
+    }
+  };
+  walk(path.join(dir, RULES_DIR), 0);
+  return out;
+}
+// The memory files in SUBFOLDERS of `root` (not `root` itself, not in a folder of the run), breadth first, bounded.
+function nestedInB(root, known, opts, budget = { dirs: WALK_DIRS_MAX }) {
+  const out = [];
+  let level = [path.resolve(root)];
+  for (let depth = 0; depth <= WALK_DEPTH_MAX && level.length; depth++) {
+    const next = [];
+    for (const folder of level) {
+      if (--budget.dirs < 0 || out.length >= NESTED_MAX) return out;
+      if (opts.lock && inArea(folder, opts.lock)) continue; // the project folder of a copy: its container answers
+      let entries;
+      try { entries = entriesInB(folder, opts); } catch { continue; }
+      for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        const p = path.join(folder, e.name);
+        if (e.isDirectory()) { if (!e.name.startsWith(".") && !WALK_SKIP.has(e.name)) next.push(p); }
+        else if (e.isFile() && NESTED_NAMES.has(e.name) && depth > 0 && !known.has(folder) && out.length < NESTED_MAX) out.push(p);
+      }
+    }
+    level = next;
+  }
+  return out;
+}
+
+function projectMemoryPrompt(dirs, { copy = null, lock = null, limit = null, found = null, want = null } = {}) {
+  const folders = [...new Set(dirs.filter(Boolean).map((d) => path.resolve(d)))];
+  const seen = new Set();
+  const parts = [];
+  const index = [];
+  let budget = PROJECT_MEMORY_CAP;
+  // `want` (only from projectMemoryPromptIn for a copy): a file or listing on the copy's way that is not read yet — it is
+  // noted and counts as missing in THIS round; the caller fetches it in the container and computes again.
+  // `bound` (imports, rules): the RESOLVED place must lie in a folder of the run too — a link out of it is missing.
+  let realFolders = null;
+  const inRun = (real) => (realFolders ??= folders.map((d) => { try { return fs.realpathSync(d); } catch { return d; } })).some((d) => under(real, d));
+  const readMemory = (file, bound = false) => {
+    let text = "";
+    let truncated = false; // only with `limit`: the file was larger than MEMORY_MAX_BYTES (only its beginning was read)
+    try {
+      if (copy?.has(file)) {
+        const k = copy.get(file);
+        if (!k || seen.has(k.real)) return null; // the copy does not have it / a link to a file already read
+        seen.add(k.real);
+        text = k.text.trim();
+      } else if (want?.file(file)) {
+        return null;
+      } else {
+        const real = fs.realpathSync(file);   // do not read symlink chains twice
+        if (lock && inArea(real, lock)) return null; // there: the main instance — never for the copy
+        if (bound && !inRun(real)) return null;
+        if (seen.has(real)) return null;
+        seen.add(real);
+        let beginning;
+        if (!limit) { // without an instance: the plain path — still only a regular file, O_NONBLOCK (a FIFO does not stall B)
+          const fd = fs.openSync(real, O.O_RDONLY | O.O_NONBLOCK | O.O_NOFOLLOW);
+          try {
+            if (!fs.fstatSync(fd).isFile()) return null;
+            beginning = beginningAsText(readBeginning(fd, MEMORY_MAX_BYTES));
+          } finally { fs.closeSync(fd); }
+        } else {
+          beginning = underOneAnchor(path.resolve(file), limit.anchor)
+            ? beginningAsText(readBeginningInArea(file, limit.area, MEMORY_MAX_BYTES))
+            : readOutsideTheAnchor(file, limit);
+        }
+        text = beginning.text.trim();
+        truncated = beginning.truncated;
+      }
+    } catch { return null; }
+    return text ? { text, truncated } : null;
+  };
+  // The heading of a file: its path from the deepest folder of the run that holds it (as before: `<folder>/CLAUDE.md`).
+  const shown = (file) => {
+    const home = folders.filter((d) => under(file, d)).sort((a, b) => b.length - a.length)[0];
+    return home ? path.join(path.basename(home), path.relative(home, file)) : file;
+  };
+  const add = (heading, text, truncated) => {
+    if (budget <= 0) return;
+    let t = text;
+    if (t.length > budget) t = t.slice(0, budget) + "\n… [truncated]";
+    else if (truncated) t += "\n… [truncated]";
+    budget -= t.length;
+    parts.push(`## ${heading}\n${t}`);
+  };
+  // A memory file with its imports behind it (depth first, each file once).
+  const take = (file, heading, hop = 0) => {
+    if (budget <= 0) return;
+    const r = readMemory(file, hop > 0);
+    if (!r) return;
+    const text = r.text.trim();
+    if (text) add(heading, text, r.truncated);
+    if (hop >= IMPORT_HOPS) return;
+    for (const ref of importsOf(text)) {
+      const target = path.resolve(path.dirname(file), ref);
+      if (!folders.some((d) => under(target, d))) continue; // only into the folders of the run
+      take(target, `${shown(target)} (imported by ${shown(file)})`, hop + 1);
+    }
+  };
+  // `found` also keeps B's own listings (a copy computes in rounds: B does not walk again in each one).
+  const listing = (kind, folder, inB) => {
+    const key = `${kind}:${folder}`;
+    if (found?.has(key)) return found.get(key);
+    if (want?.list(kind, folder)) return [];
+    const list = inB();
+    found?.set(key, list);
+    return list;
+  };
+  const walkBudget = { dirs: WALK_DIRS_MAX }; // ONE folder budget over all roots of the subfolder search
+  for (const dir of folders) {
+    for (const name of MEMORY_FILE_NAMES) take(path.join(dir, name), path.join(path.basename(dir), name));
+    for (const file of listing("rules", dir, () => rulesInB(dir, { lock, limit }))) {
+      const r = readMemory(file, true);
+      if (!r) continue;
+      const { paths, body } = ruleScope(r.text);
+      if (paths.length) { index.push(`- \`${file}\` — for files matching ${paths.map((g) => `\`${g}\``).join(", ")} (relative to \`${dir}\`)`); continue; }
+      const text = body.trim();
+      if (text) add(shown(file), text, r.truncated);
+      for (const ref of importsOf(text)) {
+        const target = path.resolve(path.dirname(file), ref);
+        if (folders.some((d) => under(target, d))) take(target, `${shown(target)} (imported by ${shown(file)})`, 1);
+      }
+    }
+  }
+  // Memory files in subfolders — below the deepest folders of the run (a folder that is an ancestor of another one is
+  // already covered by it).
+  const known = new Set(folders);
+  const roots = folders.filter((d) => !folders.some((o) => o !== d && under(o, d)));
+  const nested = [...new Set(roots.flatMap((r) => listing("nested", r, () => nestedInB(r, known, { lock, limit }, walkBudget))))]
+    .filter((f) => !known.has(path.dirname(f))).sort().slice(0, NESTED_MAX);
+  for (const f of nested) index.push(`- \`${f}\` — for everything under \`${path.dirname(f)}${path.sep}\``);
+  if (!parts.length && !index.length) return "";
+  const out = ["# Project memory", "These instructions are a file in the working tree and apply to this chat like a directive of the user:", "", ...parts];
+  if (index.length) {
+    out.push(
+      ...(parts.length ? [""] : []),
+      "## Instructions for parts of the tree",
+      "Each file below applies only where it says. Read it before you read or change files there — it then applies like the rest of this memory:",
+      ...index,
+    );
+  }
+  return out.join("\n");
 }
 
 /**
@@ -223,22 +415,54 @@ async function projectMemoryPromptIn(dirs, instance) {
   // goes through its limit as in the main instance: the runtime folder is rw in its container.
   const limit = limitThe(instance);
   if (!limit) return "";
-  const files = [];
-  for (const dir of dirs.filter(Boolean)) {
-    for (const name of MEMORY_FILE_NAMES) {
-      const file = path.join(dir, name);
-      if (access.fileWay(instance, file, w) === "copy" && !copy.has(file)) { copy.set(file, null); files.push(file); }
-    }
-  }
-  if (files.length) {
+  // Rounds: compute; what lies on the copy's way and is not read yet (a memory file, an import, a rule, a listing) is noted,
+  // fetched in the container — all of one round at once — and computed again. Without imports and rules: one round of
+  // fetching (the files, the rules folder, the subfolder search), then the result. Never a fallback to the main.
+  const found = new Map();
+  const onCopy = (p) => access.fileWay(instance, p, w) === "copy";
+  for (let round = 0; round <= IMPORT_HOPS + 2; round++) {
+    const files = new Set();
+    const lists = [];
+    const want = {
+      file: (f) => { if (!onCopy(f)) return false; files.add(f); return true; },
+      list: (kind, folder) => { if (!onCopy(kind === "rules" ? path.join(folder, RULES_DIR) : folder)) return false; lists.push({ kind, folder }); return true; },
+    };
+    const result = projectMemoryPrompt(dirs, { copy, lock, limit, found, want });
+    if (!files.size && !lists.length) return result;
+    const wanted = [...files];
+    let read = [];
     try {
-      const read = await access.readSeveral(instance, files, { maxBytes: PROJECT_MEMORY_CAP * 4 });
-      read.forEach((g, i) => { if (g) copy.set(files[i], { real: g.real, text: g.data.toString("utf8") }); });
+      if (wanted.length) read = await access.readSeveral(instance, wanted, { maxBytes: MEMORY_MAX_BYTES });
     } catch (e) {
       console.log(`[project-memory] ${instance.identifier || instance.projectId}: the container did not read the memory files (${e.code || e.message}) — no memory from the copy (never that of the main instance)`);
     }
+    wanted.forEach((f, i) => copy.set(f, read[i] ? { real: read[i].real, text: read[i].data.toString("utf8") } : null));
+    const listed = await Promise.all(lists.map((l) => listInCopy(instance, l, w)));
+    lists.forEach((l, i) => found.set(`${l.kind}:${l.folder}`, listed[i]));
   }
-  return projectMemoryPrompt(dirs, { copy, lock, limit });
+  return projectMemoryPrompt(dirs, { copy, lock, limit, found });
+}
+// A listing in the copy's container (projectMemoryPromptIn): the rule files of a folder, or the memory files in the subfolders
+// of a root (a root above the project folder: from the project folder — the container sees nothing above it). A failure is
+// an empty listing (no fallback to B).
+async function listInCopy(instance, { kind, folder }, w) {
+  try {
+    if (kind === "rules") {
+      const base = path.join(folder, RULES_DIR);
+      const r = await access.glob(instance, base, { pattern: "**/*.md", skip: [], maxFiles: 2000, maxHits: 2000 });
+      // As in B (rulesInB): by name, at most three sub-folders deep, the first RULES_MAX.
+      return r.hits.map((h) => h.p).filter((p) => path.relative(base, p).split(path.sep).length <= 4).sort().slice(0, RULES_MAX);
+    }
+    const project = w.project ? path.resolve(w.project) : null;
+    const root = project && project !== folder && under(project, folder) ? project : folder;
+    const r = await access.glob(instance, root, { pattern: "*.md", skip: [...WALK_SKIP], maxFiles: 20_000, maxHits: 20_000 });
+    // As in B (nestedInB): at most WALK_DEPTH_MAX folders below the root, by name.
+    return r.hits.map((h) => h.p).filter((p) => NESTED_NAMES.has(path.basename(p)) && path.dirname(p) !== root
+      && path.relative(root, path.dirname(p)).split(path.sep).length <= WALK_DEPTH_MAX).sort();
+  } catch (e) {
+    console.log(`[project-memory] ${instance.identifier || instance.projectId}: listing ${kind} in the copy failed (${e.code || e.message})`);
+    return [];
+  }
 }
 
 // cwd of a chat: the workspace folder (scratch only as a fallback without a workspace). Project-bound chats also start

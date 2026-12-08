@@ -8,6 +8,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
+  (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`
+  is loaded in full; a rule with `paths:` and a CLAUDE.md or AGENTS.md in a subfolder are listed with their scope, and the
+  agent reads them before it works there. A CLAUDE.md that already mentions `@file` after a blank now pulls that file in,
+  as Claude Code does.
+
 - Outputs show office documents in the window: a PowerPoint deck (also Word, Excel and their OpenDocument and older formats)
   opens as a PDF the server converts with LibreOffice the first time, kept until the file changes. On iOS, PDFs now show in
   the app as well. New endpoint `GET /api/chats/:id/outputs/preview?path=…`; the backend image now carries LibreOffice
