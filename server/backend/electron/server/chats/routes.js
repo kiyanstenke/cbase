@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isProviderId, providerForChat } from "../providers/index.js";
 import { countTerminalsByTag, killTerminalsByTag } from "../terminal.js";
-import { captureFile, listCaptures, startRecording, stopRecording, takeScreenshot } from "../captures.js";
+import { IMAGE_FILE_MAX, captureFile, captureFileType, listCaptures, showImageFile, startRecording, stopRecording, takeScreenshot } from "../captures.js";
 import * as store from "../store.js";
 import { imageDimensions, isImageName, withImageDimensions } from "../runtime/image-dimensions.js";
 import * as artifactStore from "../artifacts.js";
@@ -25,7 +25,8 @@ import * as notifications from "../notify.js";
 import * as autocompact from "../autocompact.js";
 import { BROWSER_MODES } from "../toolchain/playwright.js";
 import { attachmentLocation, attachmentPath } from "../runs/runtime-location.js";
-import { openInRuntimeFolder } from "../runs/runtime-limit.js";
+import { instanceOfTheChat, openInRuntimeFolder, readInTheInstance } from "../runs/runtime-limit.js";
+import { readBeginning } from "../runtime/real-path.js";
 import { writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { PERMISSION_MODES } from "../toolchain/profiles.js";
 import { effortSavable, ultracodeSavable } from "../workflows.js";
@@ -857,6 +858,37 @@ export async function itemChatRoutes(ctx) {
   return NEXT;
 }
 
+// The bytes of an image the agent names by path (cbase_screenshot `path`), read as the agent of the chat sees the file — never
+// more: through the chat's instance (a copy: its container; a relocated project: the descriptor in its area, so a path into
+// the backend's own files, a link out of the area or a FIFO is "not readable"); without an instance only a regular file,
+// O_NONBLOCK, at most IMAGE_FILE_MAX. `filePath` absolute (the tool resolves a relative one against the agent's folder).
+async function readImageForChat(chat, filePath) {
+  const fail = (status, why) => Object.assign(new Error(`The image “${filePath}” cannot be read: ${why}`), { status });
+  if (!path.isAbsolute(filePath)) throw fail(400, "the path must be absolute.");
+  let inst;
+  try { inst = instanceOfTheChat(chat); } catch (e) { throw fail(409, e.message); }
+  if (inst) {
+    try { return await readInTheInstance(filePath, { instance: inst }); } catch (e) {
+      const code = e.code || "";
+      const status = code === "TOO_LARGE" || code === "ETOOLARGE" ? 413
+        : ["ENOENT", "ENOFILE", "EOUTSIDE", "ENOTDIR", "EISDIR", "ELOOP"].includes(code) ? 404 : 503; // else: the container did not answer
+      throw fail(status, code || e.message);
+    }
+  }
+  // Without an instance: the resolved place, never through a link at the end, only a regular file, and never more than
+  // IMAGE_FILE_MAX bytes from the descriptor (a file that grows after fstat is not loaded whole).
+  let fd;
+  try { fd = fs.openSync(fs.realpathSync(filePath), fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW); } catch (e) { throw fail(404, e.code || e.message); }
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) throw fail(404, "not a regular file.");
+    if (st.size > IMAGE_FILE_MAX) throw fail(413, `larger than ${IMAGE_FILE_MAX / 1024 / 1024} MiB.`);
+    const { data, truncated } = readBeginning(fd, IMAGE_FILE_MAX);
+    if (truncated) throw fail(413, `larger than ${IMAGE_FILE_MAX / 1024 / 1024} MiB.`);
+    return data;
+  } finally { fs.closeSync(fd); }
+}
+
 export async function fileChatRoutes(ctx) {
   const { req, res, url, p, m, id, sub, chat } = ctx;
         // Captures of the chat browser (screenshots/videos) — the caller is the cbase MCP server. profileKey tells main
@@ -871,6 +903,10 @@ export async function fileChatRoutes(ctx) {
           const profileKey = captureKeyOf(b);
           if (!profileKey) return send(res, 403, { error: "profileKey does not belong to this chat." });
           try {
+            if (typeof b.path === "string" && b.path.trim()) {
+              const { capture, data, type } = showImageFile({ chatId: id, profileKey, data: await readImageForChat(chat, b.path.trim()), name: path.basename(b.path.trim()), caption: b.caption, show: b.show });
+              return send(res, 201, { capture, data, type });
+            }
             const { capture, data } = await takeScreenshot({ chatId: id, profileKey, tab: b.tab, caption: b.caption, show: b.show });
             return send(res, 201, { capture, data });
           } catch (e) { return send(res, e.status || 500, { error: String(e.message || e) }); }
@@ -896,7 +932,7 @@ export async function fileChatRoutes(ctx) {
           // file is "not found"; the path is never served.
           const file = captureFile(id, capFile[1], capFile[2]);
           if (!file) return send(res, 404, { error: "capture file not found" });
-          return serveRanged(req, res, file.path, capFile[2].endsWith(".mp4") ? "video/mp4" : "image/jpeg", { fd: file.fd });
+          return serveRanged(req, res, file.path, captureFileType(id, capFile[1], capFile[2]), { fd: file.fd });
         }
         if (sub === "/attachments" && m === "POST") {
           // Raw upload (body = file content), file name via ?name=…; timestamp prefix against collisions.

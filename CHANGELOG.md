@@ -14,6 +14,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   agent reads them before it works there. A CLAUDE.md that already mentions `@file` after a blank now pulls that file in,
   as Claude Code does.
 
+- `cbase_screenshot` takes an optional `path`: the agent can show an image that already exists as a file (PNG, JPEG, GIF or
+  WebP, such as a chart or a render it made) as a card in the chat, the same way as a browser screenshot. The file is read the
+  way the agent itself sees it, through the project container or its copy, so nothing outside the agent's reach can be shown.
+
 - Outputs show office documents in the window: a PowerPoint deck (also Word, Excel and their OpenDocument and older formats)
   opens as a PDF the server converts with LibreOffice the first time, kept until the file changes. On iOS, PDFs now show in
   the app as well. New endpoint `GET /api/chats/:id/outputs/preview?path=…`; the backend image now carries LibreOffice

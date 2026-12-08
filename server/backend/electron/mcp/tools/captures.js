@@ -3,6 +3,7 @@
 // One contiguous slice of the tool array, in source order: cbase-mcp.js spreads the groups back together into TOOLS; the order
 // is part of the prompt prefix (cache), guard: server/backend/test/mcp-catalog.test.js.
 
+import path from "node:path";
 import process from "node:process";
 import { CAPTURE_HINT, api, captureProfileKey, enc, int, needChat, obj, str } from "../lib.js";
 
@@ -13,18 +14,22 @@ const captureTools = [
   // image blocks through a CLI that does not understand them.
   {
     name: "cbase_screenshot",
-    description: "Shows the user a screenshot of your own chat browser in the chat; use it only if the user should see the result. The capture appears by itself as a card in the chat, at the end of your turn after your last message (in capture order; collapsed from the seventh per turn). To check your own work use browser_take_screenshot, which never reaches the chat. You also get the image back yourself; the capture runs over a second CDP connection and does not disturb Playwright. Prerequisite: an open page (e.g. via browser_navigate).",
+    description: "Shows the user a screenshot of your chat browser, or with `path` an existing image file, in the chat. With `path`: PNG, JPEG, GIF or WebP (e.g. a chart or render you made). Use it only if the user should see the result. The capture appears by itself as a card in the chat, at the end of your turn after your last message (in capture order; collapsed from the seventh per turn). To check your own work use browser_take_screenshot, which never reaches the chat. You also get the image back yourself; the capture runs over a second CDP connection and does not disturb Playwright. Prerequisite for a screenshot: an open page (e.g. via browser_navigate); not for `path`.",
     inputSchema: obj({
       tab: str("Which tab: 1-based index or URL/title substring (empty = active tab)"),
+      path: str("Instead of a screenshot: an existing image file to show (absolute, or relative to your working folder). In a project that runs in its own container only files of the project or of this chat's folders are readable"),
       caption: str("Optional caption under the card: what the user sees"),
       show: { type: "boolean", description: "false = do NOT show in the chat (failed, only for you); stays in the folder. Default true" },
     }),
     handler: async (a) => {
       const chatId = needChat();
-      const r = await api("POST", `/api/chats/${enc(chatId)}/captures`, { profileKey: captureProfileKey(), tab: a.tab || "", caption: a.caption || "", ...(a.show === false ? { show: false } : {}) });
-      const info = { captureId: r.capture.id, w: r.capture.w, h: r.capture.h, url: r.capture.url, title: r.capture.title, hint: CAPTURE_HINT };
-      if (process.env.CBASE_VISION === "0") return { ...info, note: "This provider cannot see images; the screenshot is saved and appears in the chat at the end of the turn." };
-      return { __content: [{ type: "image", data: r.data, mimeType: "image/jpeg" }, { type: "text", text: JSON.stringify(info, null, 2) }] };
+      const file = typeof a.path === "string" && a.path.trim() ? path.resolve(a.path.trim()) : "";
+      const r = await api("POST", `/api/chats/${enc(chatId)}/captures`, { profileKey: captureProfileKey(), ...(file ? { path: file } : { tab: a.tab || "" }), caption: a.caption || "", ...(a.show === false ? { show: false } : {}) });
+      const info = file
+        ? { captureId: r.capture.id, w: r.capture.w, h: r.capture.h, file, hint: CAPTURE_HINT }
+        : { captureId: r.capture.id, w: r.capture.w, h: r.capture.h, url: r.capture.url, title: r.capture.title, hint: CAPTURE_HINT };
+      if (process.env.CBASE_VISION === "0") return { ...info, note: `This provider cannot see images; the ${file ? "image" : "screenshot"} is saved and appears in the chat at the end of the turn.` };
+      return { __content: [{ type: "image", data: r.data, mimeType: r.type || "image/jpeg" }, { type: "text", text: JSON.stringify(info, null, 2) }] };
     },
   },
   {

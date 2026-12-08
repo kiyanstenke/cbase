@@ -61,6 +61,7 @@
     "captures-api.test.js",
     "captures-e2e.test.js",
     "captures-mcp.test.js",
+    "captures-image-file.test.js",
     "captures.test.js",
     "chat-creation.test.js",
     "chat-auto-archive.test.js",

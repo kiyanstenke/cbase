@@ -214,6 +214,72 @@ export async function takeScreenshot({ chatId, profileKey, tab, caption, show })
   return { capture, data: shot.data };
 }
 
+// ── An image that already exists (cbase_screenshot with `path`) ──────────────────────────────────────────────────────────────
+// The route reads the file through the chat's instance (chats/routes.js) and hands over the bytes; this leaf only checks that they
+// are an image and stores them as a screenshot capture, so the turn end shows them like one. The file keeps the name `poster.jpg`
+// whatever its format — every client (web, iOS builds in the store) loads exactly that name; the type for the HTTP answer stands in
+// the manifest (`posterType`). Only raster formats whose bytes say so: PNG, JPEG, GIF, WebP — never SVG (script in an image).
+export const IMAGE_FILE_MAX = 20 * 1024 * 1024;
+export function imageType(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf.toString("latin1", 1, 4) === "PNG") return "image/png";
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.toString("latin1", 0, 4) === "GIF8") return "image/gif";
+  if (buf.toString("latin1", 0, 4) === "RIFF" && buf.toString("latin1", 8, 12) === "WEBP") return "image/webp";
+  return null;
+}
+// Pixel size from the header (0 × 0 if it cannot be read: the card then takes the image's own size).
+function imageSize(buf, type) {
+  try {
+    if (type === "image/png") return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+    if (type === "image/gif") return { w: buf.readUInt16LE(6), h: buf.readUInt16LE(8) };
+    if (type === "image/jpeg") return jpegSize(buf) || { w: 0, h: 0 };
+    if (type === "image/webp") {
+      const chunk = buf.toString("latin1", 12, 16);
+      if (chunk === "VP8X") return { w: 1 + buf.readUIntLE(24, 3), h: 1 + buf.readUIntLE(27, 3) };
+      if (chunk === "VP8 ") return { w: buf.readUInt16LE(26) & 0x3fff, h: buf.readUInt16LE(28) & 0x3fff };
+      if (chunk === "VP8L") { const b = buf.readUInt32LE(21); return { w: (b & 0x3fff) + 1, h: ((b >> 14) & 0x3fff) + 1 }; }
+    }
+  } catch { /* too short */ }
+  return { w: 0, h: 0 };
+}
+export function showImageFile({ chatId, profileKey, data, name, caption, show }) {
+  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data || "");
+  if (buf.length > IMAGE_FILE_MAX) throw httpError(413, `The image is larger than ${IMAGE_FILE_MAX / 1024 / 1024} MiB.`);
+  const type = imageType(buf);
+  if (!type) throw httpError(415, "Not an image cbase can show: PNG, JPEG, GIF or WebP.");
+  const id = `c-${crypto.randomUUID()}`;
+  const dir = capDir(chatId, id);
+  const { w, h } = imageSize(buf, type);
+  // A failed write leaves no folder without a manifest behind (it would count as a running capture and never be pruned).
+  try {
+    if (!createFolderInRuntimeFolder(dir)) fs.mkdirSync(dir, { recursive: true });
+    if (!writeInRuntimeFolder(path.join(dir, "poster.jpg"), buf)) fs.writeFileSync(path.join(dir, "poster.jpg"), buf);
+  } catch (e) {
+    try { if (!removeInRuntimeFolder(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    throw e;
+  }
+  const capture = {
+    id, chatId, kind: "screenshot", source: "file", createdAt: captureTime(), profileKey,
+    url: "", title: String(name || "").slice(0, 300), w, h, posterType: type,
+    poster: "poster.jpg", video: null, fps: 0, frames: 1, durationMs: 0,
+    bytes: buf.length, autoStopped: false, sent: false, caption: String(caption || "").trim().slice(0, CAPTION_MAX),
+    show: show !== false && showsTheChat(chatId, profileKey),
+  };
+  try { writeManifest(capture); } catch (e) {
+    try { if (!removeInRuntimeFolder(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    throw e;
+  }
+  prune(chatId, id);
+  return { capture, data: buf.toString("base64"), type };
+}
+/** The HTTP type of a capture file: the video, or the poster's own type (an image shown from a file may be PNG …). */
+export function captureFileType(chatId, cid, name) {
+  if (String(name).endsWith(".mp4")) return "video/mp4";
+  const t = getCapture(chatId, cid)?.posterType;
+  return ["image/png", "image/gif", "image/webp"].includes(t) ? t : "image/jpeg";
+}
+
 // ── Recording ─────────────────────────────────────────────────────────────────
 const active = new Map();   // profileKey -> rec
 const finished = new Map(); // profileKey -> { capture, samples } (auto-stop, until stop collects it)
