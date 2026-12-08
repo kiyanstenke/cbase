@@ -314,7 +314,8 @@ export async function routesFixture(ctx) {
     if (path === "/fixture/native-tasks" && method === "POST") {
       const request = await body(req);
       S.nativeTasksOnce = request.open === true;
-      return json(res, 200, { open: S.nativeTasksOnce });
+      S.nativeTasksForm = request.form === "cbase" ? "cbase" : "cli";
+      return json(res, 200, { open: S.nativeTasksOnce, form: S.nativeTasksForm });
     }
     // Question card: switch for the next run, fetching the received selection.
     if (path === "/fixture/ask" && method === "POST") {

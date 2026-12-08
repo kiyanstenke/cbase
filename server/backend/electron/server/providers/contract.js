@@ -184,16 +184,15 @@ export const ev = {
 export const withParent = (evt, parentId) => (parentId ? { ...evt, parent_tool_use_id: parentId } : evt);
 
 // ── Canonical tool names ───────────────────────────────────────────────────────
-// So that AssistantBlocks renders every provider identically (Write→diff, Bash→<pre>, TodoWrite→list …), built-in
+// So that AssistantBlocks renders every provider identically (Write→diff, Bash→<pre> …), built-in
 // tools MUST carry the same names/shapes as with Claude. Central source:
-// EXCEPTION TodoWrite: the Claude CLI replaced it (no longer in the toolset since 2.1.x) and keeps its task list via
-// TaskCreate/TaskUpdate/TaskList/TaskGet. The engine keeps TodoWrite because a call there carries the whole list; the
-// clients render both forms as the same list.
+// No TodoWrite: the agent's task list is the provider-neutral cbase tool `cbase_task_list` (mcp/tools/tasks.js) for every
+// provider. The clients still render TodoWrite and the Claude CLI's Task* calls from older histories.
 
 export const BUILTIN_TOOLS = [
   "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "Bash", "BashOutput", "KillShell",
   // No `Skill`: cbase disables the native tool via --disallowedTools, guides come for every provider via `cbase_skill`.
-  "WebFetch", "WebSearch", "TodoWrite", "Monitor", "TaskStop", "Task", "ExitPlanMode",
+  "WebFetch", "WebSearch", "Monitor", "TaskStop", "Task", "ExitPlanMode",
   "ScheduleWakeup", "ToolSearch", "ListMcpResources", "ReadMcpResource", "SlashCommand", "LSP", "Debugger",
 ];
 

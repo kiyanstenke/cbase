@@ -114,8 +114,16 @@ export const CODEX_WITHOUT_DELEGATION = Object.freeze(["--disable", "multi_agent
 // What remains: the section "# Using skills" in the model's base instructions (OpenAI's model catalog, per account) —
 // not removable without replacing the whole base instructions; without a catalog it points nowhere. What a thread
 // already carries before this cut stays history.
+//
+// Codex's OWN plan tool `update_plan` belongs to it too: the agent's task list is `cbase_task_list` for every provider
+// (mcp/tools/tasks.js), the clients show only that one. Measured at 0.172.0 (trap, form of a coding chat, models gpt-5.6-sol,
+// gpt-5.6-luna, gpt-6-sol, gpt-5.5): without a switch `update_plan` is in neither the request nor `ALL_TOOLS` (at 0.151.0 it
+// still was); `-c tools.update_plan.enabled=true` brings it back (counter-test), `-c tools.update_plan.enabled=false` keeps it
+// off. The explicit switch holds when a config.toml in the container or a CLI jump turns it on again. Without effect or broken:
+// `include_plan_tool=false`, `tools.plan_tool=false`; `tools.update_plan=false` breaks config loading (a struct),
+// `--disable plan_tool`/`update_plan` are unknown feature flags (exit 1). Re-measured with the maintainers' measurement tooling on every CLI jump.
 export const CODEX_WITHOUT_OWN_TOOLS = Object.freeze(["--disable", "goals", "-c", "tools.experimental_request_user_input.enabled=false",
-  "--disable", "plugins", "--disable", "apps", "-c", "skills.include_instructions=false"]);
+  "--disable", "plugins", "--disable", "apps", "-c", "skills.include_instructions=false", "-c", "tools.update_plan.enabled=false"]);
 // The cut of a run without file access: the three file switches PLUS CODEX_WITHOUT_OWN_TOOLS — a run gets EXACTLY ONE
 // of the two lists (`codexToolCut`), never both, otherwise the switches would stand twice in the argv.
 export const CODEX_WITHOUT_FILE_ACCESS = Object.freeze(["--disable", "shell_tool", "--disable", "unified_exec", "--disable", "view_image",

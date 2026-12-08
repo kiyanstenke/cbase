@@ -67,9 +67,9 @@ test("visibility: the main agent (depth 0) has all three, no subagent of any dep
   const names = main.map((t) => t.name);
   for (const n of GRAPH) assert.ok(names.includes(n), `depth 0 does not see ${n}`);
   // At the end of the catalog, in this order (prompt prefix; the full order is held by mcp-catalog.test.js) — only the agenda group
-  // stands behind them.
-  assert.deepEqual(names.slice(-5, -2), GRAPH);
-  assert.deepEqual(names.slice(-2), ["cbase_agenda", "cbase_agenda_write"]);
+  // and the task list stand behind them.
+  assert.deepEqual(names.slice(-6, -3), GRAPH);
+  assert.deepEqual(names.slice(-3), ["cbase_agenda", "cbase_agenda_write", "cbase_task_list"]);
 
   for (let t = 1; t <= AGENT_DEPTH_MAX; t++) {
     const sub = (await view({ CBASE_AGENT_DEPTH: String(t) })).map((x) => x.name);

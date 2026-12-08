@@ -36,6 +36,7 @@
 //   both builders with `args.push(...CODEX_WITHOUT_OWN_TOOLS)` AND the old `if (...) args.push(...CODEX_WITHOUT_FILE_ACCESS)`
 //     => (1) red and (2) runOnceCodex red (sealed: the toggles stand twice)
 //   CODEX_WITHOUT_OWN_TOOLS without the three skill/plugin/app toggles          => (1) chat and oneshot builder, (2) both red
+//   CODEX_WITHOUT_OWN_TOOLS without `-c tools.update_plan.enabled=false`         => (1) chat and oneshot builder, (2) both red
 //   providers/index.js Codex `vision: false` (the old state)                       => (2) chat ("no CBASE_VISION") and runOnceCodex red
 //   runs/agents.js codexCut always `{ permissionMode }` (the old state)         => (2) "[Read, Grep, Glob]: ... read-only" red
 //   runOnceCodex without `images` to buildCodexOnceArgs (images silently dropped)        => (2) runOnceCodex "the bytes of the images" red
@@ -60,13 +61,15 @@ const QUESTION = ["-c", "tools.experimental_request_user_input.enabled=false"];
 const PLUGINS = ["--disable", "plugins"];
 const APPS = ["--disable", "apps"];
 const SKILLS = ["-c", "skills.include_instructions=false"];
+// Codex' own plan tool (measured on 0.172.0: off by default, `enabled=true` brings it back) — the task list is cbase_task_list.
+const PLAN = ["-c", "tools.update_plan.enabled=false"];
 const FILE = ["--disable", "shell_tool", "--disable", "unified_exec", "--disable", "view_image"];
 
 const places = (argv, followUp) => argv.flatMap((_, i) => (followUp.every((x, j) => argv[i + j] === x) ? [i] : []));
 
 /** All toggles exactly once, all before `resume` (exec flags), no toggle behind `resume <thread>`. */
 function checkToggle(argv, what) {
-  for (const [name, followUp] of [["--disable goals", TARGETS], ["request_user_input", QUESTION], ["--disable plugins", PLUGINS], ["--disable apps", APPS], ["skills.include_instructions", SKILLS]]) {
+  for (const [name, followUp] of [["--disable goals", TARGETS], ["request_user_input", QUESTION], ["--disable plugins", PLUGINS], ["--disable apps", APPS], ["skills.include_instructions", SKILLS], ["update_plan", PLAN]]) {
     const s = places(argv, followUp);
     assert.equal(s.length, 1, `${what}: ${name} stands ${s.length} times in argv - ${argv.slice(0, 40).join(" ")}`);
     const r = argv.indexOf("resume");

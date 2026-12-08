@@ -80,14 +80,14 @@ test("skills: no --plugin-dir any more, isolation and disallowing stay", () => {
   assert.ok(at >= 0, "--disallowedTools missing");
   // Skill comes from the spec and stands FIRST; behind it the connector fixedly appends `Workflow` — Claude's native
   // orchestrator (native-orchestrator.test.js) — and behind that the CLI's wait tools (CLAUDE_WAIT_LOCK).
-  assert.equal(args[at + 1], "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact");
+  assert.equal(args[at + 1], "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
   // --disallowedTools is variadic like --tools: an option MUST follow, otherwise it swallows it.
   assert.match(args[at + 2], /^--/);
 
   // Disallowing and trimming go together: a run carries both side by side.
   const beides = buildClaudeChatArgs(spec({ builtinTools: ["Read", "Glob", "Grep"], settingSources: "user", disallowedTools: ["Skill"] }));
   assert.equal(beides[beides.indexOf("--tools") + 1], "Read,Glob,Grep");
-  assert.equal(beides[beides.indexOf("--disallowedTools") + 1], "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact");
+  assert.equal(beides[beides.indexOf("--disallowedTools") + 1], "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
 
   // Counter-check: without the spec fields `--setting-sources` is absent (it comes from the spec, not from a default
   // in the connector). For `--disallowedTools` that is deliberately not so: the block on the native orchestrators sits
@@ -95,7 +95,7 @@ test("skills: no --plugin-dir any more, isolation and disallowing stay", () => {
   // without it. So without the spec field EXACTLY the default must stand — not Skill (the spec's business) and not nothing.
   const bare = buildClaudeChatArgs(spec());
   assert.equal(bare.includes("--setting-sources"), false);
-  assert.equal(bare[bare.indexOf("--disallowedTools") + 1], "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact");
+  assert.equal(bare[bare.indexOf("--disallowedTools") + 1], "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
 });
 
 // Since CLI 2.1.267 the default freezes the additional prompt at the first turn; cbase rebuilds it every turn (agenda

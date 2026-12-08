@@ -31,6 +31,7 @@ import { CATALOG_NAMES } from "../electron/mcp/catalog.js";
 import { agendaTools } from "../electron/mcp/tools/agenda.js";
 import { skillTools } from "../electron/mcp/tools/skills.js";
 import { timelineTools } from "../electron/mcp/tools/timeline.js";
+import { taskTools } from "../electron/mcp/tools/tasks.js";
 
 const MCP_SCRIPT = fileURLToPath(new URL("../electron/mcp/cbase-mcp.js", import.meta.url));
 const SNAPSHOT = fileURLToPath(new URL("./fixtures/mcp-catalog.snapshot.txt", import.meta.url));
@@ -43,6 +44,7 @@ const AGENDA = agendaTools.map((t) => t.name);
 const SKILLS_WRITE = skillTools.map((t) => t.name);
 // The Teams watch stands behind the skill group at the very end: all three in the coding catalog (main run only).
 const TIMELINE = timelineTools.map((t) => t.name);
+const TASKS = taskTools.map((t) => t.name);
 
 // tools/list per spawn: the same way the app and every test go; the entry point is never imported.
 function toolsList(env) {
@@ -76,19 +78,22 @@ test("MCP catalog: tools/list delivers the tools in the frozen order", async () 
   // The order is the order of the group modules; groups that only some runs see (outer-loop, run-binding, copy tools, skill write,
   // timeline) stand at the end, so the prefix before them stays the same for every other run. A tool added, dropped or
   // moved changes the prompt prefix of every run once: update the snapshot knowingly.
-  assert.equal(EXPECTED.length, 69, "the snapshot carries 69 names");
+  assert.equal(EXPECTED.length, 70, "the snapshot carries 70 names");
   // The catalog itself against the snapshot: the query below loads CBASE_TOOLS = snapshot, so a NEW tool the snapshot does not
   // know would go unnoticed there.
   assert.deepEqual([...CATALOG_NAMES], EXPECTED, "catalog.js carries exactly the names of the snapshot, in this order");
   assert.deepEqual(AGENDA, ["cbase_agenda", "cbase_agenda_write", "cbase_agenda_maintain"]);
   assert.deepEqual(SKILLS_WRITE, ["cbase_skill_write"]);
   assert.deepEqual(TIMELINE, ["cbase_timeline", "cbase_timeline_write"]);
-  const REAR = AGENDA.length + SKILLS_WRITE.length + TIMELINE.length;
+  assert.deepEqual(TASKS, ["cbase_task_list"]);
+  const REAR = AGENDA.length + SKILLS_WRITE.length + TIMELINE.length + TASKS.length;
   assert.deepEqual(EXPECTED.slice(-(COPY_TOOLS.length + 1 + REAR), -(1 + REAR)), COPY_TOOLS, "the copy tools stand before the outer-loop group, in this order (cache prefix)");
   assert.deepEqual(EXPECTED.slice(-(1 + REAR), -REAR), ONLY_OUTER_LOOP, "the outer-loop group stands before the agenda group");
-  assert.deepEqual(EXPECTED.slice(-REAR, -(SKILLS_WRITE.length + TIMELINE.length)), AGENDA, "the agenda group stands before the skill group");
-  assert.deepEqual(EXPECTED.slice(-(SKILLS_WRITE.length + TIMELINE.length), -TIMELINE.length), SKILLS_WRITE, "the skill group stands before the timeline");
-  assert.deepEqual(EXPECTED.slice(-TIMELINE.length), TIMELINE, "the timeline group stands at the very end");
+  const AFTER_SKILLS = TIMELINE.length + TASKS.length;
+  assert.deepEqual(EXPECTED.slice(-REAR, -(SKILLS_WRITE.length + AFTER_SKILLS)), AGENDA, "the agenda group stands before the skill group");
+  assert.deepEqual(EXPECTED.slice(-(SKILLS_WRITE.length + AFTER_SKILLS), -AFTER_SKILLS), SKILLS_WRITE, "the skill group stands before the timeline");
+  assert.deepEqual(EXPECTED.slice(-AFTER_SKILLS, -TASKS.length), TIMELINE, "the timeline group stands before the task list");
+  assert.deepEqual(EXPECTED.slice(-TASKS.length), TASKS, "the task list stands at the very end");
   // Full list via CBASE_TOOLS (every group visible), CBASE_SKILLS (cbase_skill visible), CBASE_SCHEMA (the StructuredOutput
   // messenger visible) and CBASE_INSTANCE (a run in the relocated project: the copy tools visible).
   // cbase_chat_analyse is missing without the marker of an outer-loop run even in the explicit list (outerloop-visibility.test.js).
@@ -103,18 +108,19 @@ test("MCP catalog: tools/list delivers the tools in the frozen order", async () 
 test("MCP catalog: the coding catalog (no set, no skills, no schema, no instance) is the order minus cbase_skill, StructuredOutput and the copy tools", async () => {
   const tools = await toolsList({});
   const expected = EXPECTED.filter((n) => n !== "cbase_skill" && n !== "StructuredOutput" && !COPY_TOOLS.includes(n) && !ONLY_WITH_OUTER_LOOP_MARKER.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n) && !SKILLS_WRITE.includes(n));
-  // 56 tools: the full snapshot minus what a plain coding chat does not see: the run-binding tools (only their own run has them;
+  // 57 tools: the full snapshot minus what a plain coding chat does not see: the run-binding tools (only their own run has them;
   // every call failed in a coding chat), the copy tools (only in a relocated project), the outer-loop-only tools (cbase_agenda_maintain,
   // cbase_chat_analyse, timeline) and the skill write tool (needs CBASE_SKILL_WRITE).
-  assert.equal(expected.length, 56);
+  assert.equal(expected.length, 57);
+  assert.ok(tools.some((t) => t.name === "cbase_task_list"), "the main run of a coding chat has the task list");
   assert.deepEqual(tools.map((t) => t.name), expected);
 });
 
 test("MCP catalog: with the marker CBASE_SKILL_WRITE the coding main run has both skill tools (the write tool behind the agenda, last); without it none (not even by list)", async () => {
   const coding = EXPECTED.filter((n) => n !== "cbase_skill" && n !== "StructuredOutput" && !COPY_TOOLS.includes(n) && !ONLY_WITH_OUTER_LOOP_MARKER.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n) && !SKILLS_WRITE.includes(n));
   const including = (await toolsList({ CBASE_SKILL_WRITE: "1" })).map((t) => t.name);
-  assert.deepEqual(including, EXPECTED.filter((n) => coding.includes(n) || n === "cbase_skill" || SKILLS_WRITE.includes(n)), "catalog order, cbase_skill even without a catalog, the write tool last");
-  assert.deepEqual(including.slice(-1), SKILLS_WRITE);
+  assert.deepEqual(including, EXPECTED.filter((n) => coding.includes(n) || n === "cbase_skill" || SKILLS_WRITE.includes(n)), "catalog order, cbase_skill even without a catalog, the write tool last before the task list");
+  assert.deepEqual(including.slice(-2), [...SKILLS_WRITE, ...TASKS]);
   // An explicit list (subagent from depth 2, special run) never makes it effective: without the marker it is missing.
   const list = (await toolsList({ CBASE_TOOLS: JSON.stringify(EXPECTED) })).map((t) => t.name);
   assert.equal(list.includes("cbase_skill_write"), false, "without the marker it is missing even in the explicit list");
@@ -127,9 +133,10 @@ test("MCP catalog: with the marker CBASE_SKILL_WRITE the coding main run has bot
 
 test("MCP catalog: the four copy tools stand last and only in the relocated project (all four in main, in a copy without the creation, none without instance, not even by explicit list)", async () => {
   // Without the agenda group, which stands BEHIND the copy tools (catalog order); it is appended at the end.
-  const coding = EXPECTED.filter((n) => n !== "cbase_skill" && n !== "StructuredOutput" && !COPY_TOOLS.includes(n) && !ONLY_OUTER_LOOP.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n) && !AGENDA.includes(n) && !SKILLS_WRITE.includes(n) && !TIMELINE.includes(n));
+  const coding = EXPECTED.filter((n) => n !== "cbase_skill" && n !== "StructuredOutput" && !COPY_TOOLS.includes(n) && !ONLY_OUTER_LOOP.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n) && !AGENDA.includes(n) && !SKILLS_WRITE.includes(n) && !TIMELINE.includes(n) && !TASKS.includes(n));
   // The agenda of a run without an outer-loop marker: without the keeper tool (agenda-keeper-only set).
-  const AGENDA_WITHOUT_MARKER = AGENDA.filter((n) => !ONLY_WITH_OUTER_LOOP_MARKER.includes(n));
+  // The task list stands behind the agenda (catalog order), so it rides along at the end.
+  const AGENDA_WITHOUT_MARKER = [...AGENDA.filter((n) => !ONLY_WITH_OUTER_LOOP_MARKER.includes(n)), ...TASKS];
   assert.equal(coding.length, 54);
   const inMain = await toolsList({ CBASE_INSTANCE: INSTANCE_MAIN });
   assert.deepEqual(inMain.map((t) => t.name), [...coding, ...COPY_TOOLS, ...AGENDA_WITHOUT_MARKER], "main: the coding catalog + the four copy tools + the agenda last");

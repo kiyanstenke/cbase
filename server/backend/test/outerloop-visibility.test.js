@@ -74,9 +74,10 @@ const names = async (env) => (await toolsList(env)).map((t) => t.name);
 
 test("(1) without a marker cbase_chat_analysis is missing from every run - main run, depth-2 subagent with list, workflow agent, explicit list", async () => {
   // Behind it in the catalog come the agenda group (cbase_agenda, cbase_agenda_write, cbase_agenda_maintain), the skill group
-  // (cbase_skill_write) and the timeline (two tools, only the timeline agent - timeline-agent.test.js); named in mcp-catalog.test.js.
+  // (cbase_skill_write), the timeline (two tools, only the timeline agent - timeline-agent.test.js) and the task list
+  // (cbase_task_list); named in mcp-catalog.test.js.
 
-  assert.deepEqual(CATALOG_NAMES.slice(-7, -6), [ANALYSIS], "the outer-loop group sits before the agenda, skill and timeline groups");
+  assert.deepEqual(CATALOG_NAMES.slice(-8, -7), [ANALYSIS], "the outer-loop group sits before the agenda, skill, timeline and task-list groups");
   assert.deepEqual([...ONLY_AGENDA_KEEPER], [MAINTAIN]);
   const list = JSON.stringify([...CATALOG_NAMES]);
   const cases = [

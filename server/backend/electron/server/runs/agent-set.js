@@ -41,9 +41,10 @@ const PREFIX = "mcp__cbase__";
 // it via ALWAYS where the run's marker requires it).
 const FULL_SET = Object.freeze(CATALOG_NAMES.filter((n) => !ONLY_WITH_OUTER_LOOP_MARKER.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n)));
 
-// Builtin names a list may carry: the canonical set (contract.js) and the Claude CLI's task tools, which are
-// deliberately missing there (the engine has TodoWrite).
-const BUILTIN = new Set([...BUILTIN_TOOLS, "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput"]);
+// Builtin names a list may carry: the canonical set (contract.js) plus the older task tools (the Claude CLI's Task*, the
+// engine's former TodoWrite) — no provider offers them any more (the task list is `cbase_task_list`), but a saved definition
+// that names them stays valid instead of being refused as unknown.
+const BUILTIN = new Set([...BUILTIN_TOOLS, "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TaskOutput"]);
 
 /** A required name, read as a cbase tool (`mcp__cbase__x`, bare `cbase_x`, `Skill`) — otherwise `null`. */
 function cbaseName(name) {

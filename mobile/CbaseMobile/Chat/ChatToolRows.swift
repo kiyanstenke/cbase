@@ -86,7 +86,7 @@ extension TimelineItem {
     /// still costs the row spacing on BOTH sides — measured as a 22 pt gap instead of 11 pt, and correspondingly too
     /// much air above the composer at the end of the chat.
     ///
-    /// Most common case: an assistant turn that contains only `TaskCreate`/`TaskUpdate`. Such calls live in the task bar
+    /// Most common case: an assistant turn that contains only task-list calls (`cbase_task_list`, older `TaskCreate`/`TaskUpdate`). Such calls live in the task bar
     /// above the composer and are filtered out in `groupToolCalls` — as are empty text and thinking blocks, e.g. after
     /// an abort.
     var rendersContent: Bool {
@@ -420,22 +420,46 @@ private struct ToolTodo: Identifiable {
     let status: String
 }
 
-// ── CLI task list (TaskCreate/TaskUpdate) ─────────────────────────
-// The replaced `TodoWrite` carried the WHOLE list in one call; the Task* tools concern ONE task each, and their id only
-// appears in the result ("Task #3 created successfully: …"). The list state therefore only arises from the sequence of
-// ALL calls in the timeline. It is not shown in the timeline but in a fixed bar above the composer (as in the CLI) —
-// inline the list moved one position on every check-off and flickered.
+// ── The agent's task list ─────────────────────────
+// For every provider the source is `cbase_task_list` (server mcp/tools/tasks.js): one call carries the WHOLE list, the last
+// successful call is the current state. Older histories carry the Claude CLI's Task* tools: they concern ONE task each, and
+// their id only appears in the result ("Task #3 created successfully: …") — that state arises only from the sequence of ALL
+// calls. Either way the list is not shown in the timeline but in a fixed bar above the composer — inline the list moved one
+// position on every check-off and flickered. Mirrors web/src/lib/task-list.ts.
+func isTaskListTool(_ name: String?) -> Bool {
+    guard let name else { return false }
+    return name == "cbase_task_list" || name.hasSuffix("__cbase_task_list")
+}
+
 func isNativeTaskCall(_ block: ChatBlock) -> Bool {
     guard block.kind == .tool, let name = block.toolName else { return false }
-    return (name == "TaskCreate" || name == "TaskUpdate") && !block.resultIsError
+    return (name == "TaskCreate" || name == "TaskUpdate" || isTaskListTool(name)) && !block.resultIsError
+}
+
+/// The list of the LAST `cbase_task_list` call, or nil if the timeline has none. The id is position plus text: a status
+/// change keeps it (SwiftUI changes only that row), a reordered list rebuilds — acceptable.
+private func taskListOf(_ blocks: [ChatBlock]) -> [NativeTask]? {
+    guard let block = blocks.last(where: { isNativeTaskCall($0) && isTaskListTool($0.toolName) }) else { return nil }
+    let values = block.input?["tasks"]?.arrayValue ?? []
+    return values.enumerated().compactMap { index, value -> NativeTask? in
+        guard let content = value["content"]?.stringValue, !content.isEmpty else { return nil }
+        let active = value["activeForm"]?.stringValue
+        return NativeTask(
+            id: "\(index):\(content)",
+            subject: content,
+            activeForm: (active?.isEmpty ?? true) ? nil : active,
+            status: value["status"]?.stringValue ?? "pending"
+        )
+    }
 }
 
 /// Current state of the CLI task list. The id is the CLI's ("1", "2", …) and stays the SAME across updates — otherwise
 /// SwiftUI replaces every row on check-off (flicker).
 func nativeTaskList(_ blocks: [ChatBlock]) -> [NativeTask] {
+    if let listed = taskListOf(blocks) { return listed }
     var order: [String] = []                 // creation order, independent of the dictionary
     var tasks: [String: NativeTask] = [:]
-    for (index, block) in blocks.enumerated() where isNativeTaskCall(block) {
+    for (index, block) in blocks.enumerated() where isNativeTaskCall(block) && !isTaskListTool(block.toolName) {
         let input = block.input
         if block.toolName == "TaskCreate" {
             // Live the block arises BEFORE its result — the id is still missing and a placeholder per position keeps the

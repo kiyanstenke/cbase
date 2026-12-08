@@ -15,6 +15,7 @@ import { projectTools } from "./tools/projects.js";
 import { serviceTools } from "./tools/services.js";
 import { skillTools } from "./tools/skills.js";
 import { stackTools } from "./tools/stacks.js";
+import { taskTools } from "./tools/tasks.js";
 import { timelineTools } from "./tools/timeline.js";
 import { workspaceTools } from "./tools/workspace.js";
 
@@ -48,6 +49,9 @@ export const TOOLS = [
   // The timeline per project: read and write, ONLY the timeline agent in its outer-loop run (visibility.js ONLY_TIMELINE_AGENT);
   // last again, for the same reason, and without the marker the group drops out of every tools/list.
   ...timelineTools,
+  // The agent's own task list (every run with the full catalog except the outer loop, visibility.js OUTER_LOOP_LOCKED); last
+  // again, for the same reason.
+  ...taskTools,
 ];
 
 export const CATALOG_NAMES = Object.freeze(TOOLS.map((t) => t.name));

@@ -9,6 +9,7 @@
 // running row. WHEN a row runs and WHICH word a subagent carries is computed by lib/history-state.ts (one leaf, bound in the
 // gate and to the iOS revision); there is no chain of its own here.
 import { createContext, memo, useContext, useState } from "react";
+import { isTaskCall, type NativeTask } from "@/lib/task-list";
 import { Markdown } from "@/components/Markdown";
 import { Contained } from "@/lib/contain";
 import { useT, tr } from "@/lib/i18n";
@@ -138,11 +139,11 @@ export function DiffView({ lines }: { lines: DiffLine[] }) {
 }
 
 // ── Todo list ───────────────────────────────────────────────────────────────────
-// Two sources feed the same rendering:
-//  • TodoWrite — one call carries the WHOLE list. Only our own loop engine offers it; the Claude CLI replaced it with the Task*
-//    tools.
-//  • TaskCreate/TaskUpdate — each call concerns ONE task, the id appears only in the result ("Task #3 created successfully:
-//    …"). So the list state emerges only from the sequence.
+// The agent's task list is `cbase_task_list` (one call carries the WHOLE list) for every provider. Older histories carry two
+// earlier forms, still rendered:
+//  • TodoWrite — the loop engine's former tool, one call carries the whole list (inline, below).
+//  • TaskCreate/TaskUpdate — the Claude CLI's, each call concerns ONE task, the id appears only in the result ("Task #3 created
+//    successfully: …"). So the list state emerges only from the sequence.
 type Todo = { content?: string; status?: string; activeForm?: string };
 function TodoList({ todos }: { todos: Todo[] }) {
   return (
@@ -165,45 +166,11 @@ function TodoList({ todos }: { todos: Todo[] }) {
   );
 }
 
-// The CURRENT state of the CLI task list, derived from the sequence of Task* calls over the whole history. It is shown not in
-// the history but in a fixed bar above the composer (as in the CLI) — inline the list moved one position at every tick and
-// flickered. Failed calls stay ordinary tool blocks (error visible).
-const TASK_TOOLS = new Set(["TaskCreate", "TaskUpdate"]);
-export const isTaskCall = (bl?: Block) =>
-  Boolean(bl && bl.kind === "tool" && TASK_TOOLS.has(bl.name) && !bl.resultIsError);
-
-export type NativeTask = { id: string; content: string; status: string; activeForm?: string };
-
-export function nativeTaskList(blocks: Block[]): NativeTask[] {
-  const tasks = new Map<string, NativeTask>();
-  blocks.forEach((bl, i) => {
-    if (!isTaskCall(bl) || bl.kind !== "tool") return;
-    if (bl.name === "TaskCreate") {
-      // Live, the block appears BEFORE its result — the id is still unknown then, and a per-position placeholder keeps the task
-      // in the list anyway.
-      const id = /#(\d+)/.exec(bl.result || "")?.[1] ?? `new-${i}`;
-      tasks.set(id, {
-        id,
-        content: String(bl.input?.subject || ""),
-        status: "pending",
-        activeForm: bl.input?.activeForm ? String(bl.input.activeForm) : undefined,
-      });
-    } else {
-      const id = String(bl.input?.taskId ?? "");
-      const previous = tasks.get(id);
-      if (!previous) return; // task from an earlier run — not reconstructible
-      const status = String(bl.input?.status || previous.status || "pending");
-      if (status === "deleted") tasks.delete(id);
-      else tasks.set(id, {
-        id,
-        content: bl.input?.subject ? String(bl.input.subject) : previous.content,
-        status,
-        activeForm: bl.input?.activeForm ? String(bl.input.activeForm) : previous.activeForm,
-      });
-    }
-  });
-  return [...tasks.values()];
-}
+// The CURRENT state of the agent's task list (cbase_task_list, older histories Task*) is shown not in the history but in a
+// fixed bar above the composer — inline the list moved one position at every tick and flickered. The derivation lives in
+// lib/task-list.ts (a leaf the web tests compile alone); failed calls stay ordinary tool blocks (error visible).
+export { isTaskCall, nativeTaskList } from "@/lib/task-list";
+export type { NativeTask } from "@/lib/task-list";
 
 // Fixed bar above the composer while the list is RELEVANT — i.e. at least one item is open. When all are done it disappears (as
 // in the CLI). The open items are shown; the done ones appear only as a counter, else they would push the actual work out of

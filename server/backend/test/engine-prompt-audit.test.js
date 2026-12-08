@@ -279,7 +279,7 @@ test("3–5: offer without BashOutput/KillShell and without run_in_background, e
 // Counter-tests: tool-runtime.js in its old state (phantom line, status without an enum, "-i") => red;
 // mcp/tools/dynworkflows.js in its old state => red. The effect of strictSchema on the wire is checked by test 9
 // (toOpenAiTools without strictSchema => red there).
-test("6–8: Read without a phantom line, TodoWrite.status with an enum, schemas for strict endpoints", async () => {
+test("6–8: Read without a phantom line, no TodoWrite (the task list is cbase_task_list), schemas for strict endpoints", async () => {
   const root = tmpRoot();
   try {
     fs.writeFileSync(path.join(root, "n.txt"), "Line one\nLine two\n");
@@ -292,7 +292,7 @@ test("6–8: Read without a phantom line, TodoWrite.status with an enum, schemas
     assert.equal((await runBuiltinTool("Read", { file_path: "empty.txt" }, ctx)).content, "     1\ta\n     2\t", "a real empty line stays");
 
     const defs = Object.fromEntries(builtinToolDefs().map((d) => [d.name, d]));
-    assert.deepEqual(defs.TodoWrite.inputSchema.properties.todos.items.properties.status.enum, ["pending", "in_progress", "completed"]);
+    assert.equal(defs.TodoWrite, undefined, "the engine offers no task list of its own; cbase_task_list carries the status enum");
     const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
     for (const d of Object.values(defs)) for (const k of Object.keys(d.inputSchema.properties || {})) assert.match(k, NAME, `${d.name}.${k}`);
     // The new Grep names work, the old ones (Claude Code's Grep) still do.

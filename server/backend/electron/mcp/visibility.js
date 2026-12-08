@@ -179,6 +179,8 @@ export const OUTER_LOOP_LOCKED = Object.freeze([
   "cbase_agenda_write",
   // Writing skills is done only by the main agent of a coding chat; reading (cbase_skill) stays as it is.
   "cbase_skill_write",
+  // The task list shows a session's steps to the human above the composer; an outer-loop run has no such session.
+  "cbase_task_list",
 ]);
 const OUTER_LOOP_LOCK = new Set(OUTER_LOOP_LOCKED);
 

@@ -8,7 +8,7 @@
 
 // Risk class of a tool. Together with the mode it determines the decision.
 const TOOL_RISK = {
-  Read: "read", Glob: "read", Grep: "read", TodoWrite: "read",
+  Read: "read", Glob: "read", Grep: "read",
   Write: "write", Edit: "write", MultiEdit: "write", NotebookEdit: "write",
   Bash: "exec", Monitor: "exec",
   BashOutput: "read",  // only reads the output of a shell already started

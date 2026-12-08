@@ -67,3 +67,4 @@ cbase_agenda_maintain
 cbase_skill_write
 cbase_timeline
 cbase_timeline_write
+cbase_task_list

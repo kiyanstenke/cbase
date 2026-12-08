@@ -2,7 +2,7 @@
 //
 // Completion providers have NO built-in file/shell tools (Claude/Codex bring them along). This runtime rebuilds them —
 // with the same NAMES and INPUT SHAPES as Claude, so that AssistantBlocks.tsx renders them identically (Write→diff,
-// Edit→-old/+new, TodoWrite→list, Bash/Read/Grep/Glob→capped <pre>). Pure fs/shell — no LLM, no provider reference.
+// Edit→-old/+new, Bash/Read/Grep/Glob→capped <pre>). Pure fs/shell — no LLM, no provider reference.
 //
 // The ONE start function: Bash starts in the project container of the instance (ctx.instance), without one locally.
 import { opsMarker, inProject } from "../runtime/inProject.js";
@@ -207,14 +207,6 @@ const S = {
       // No `run_in_background` in the schema: it is rejected at the call (detachReason, see bashTool) — offering a field
       // whose only value is a refusal would only invite the attempt. The refusal itself stays.
     }, required: ["command"] },
-  },
-  TodoWrite: {
-    description: "Updates the task list. todos = array of {content, status(pending|in_progress|completed), activeForm}.",
-    inputSchema: { type: "object", properties: {
-      todos: { type: "array", items: { type: "object", properties: {
-        content: { type: "string" }, status: { type: "string", enum: ["pending", "in_progress", "completed"] }, activeForm: { type: "string" },
-      }, required: ["content", "status"] } },
-    }, required: ["todos"] },
   },
   WebFetch: {
     description: "Loads a URL and returns the readable text content of the page (HTML→text). Use prompt to name what you want to find out — you evaluate the returned text yourself.",
@@ -907,10 +899,6 @@ async function webSearchTool(a, ctx) {
   const body = results.map((x, i) => `${i + 1}. ${x.title}\n   ${x.href}${x.snippet ? `\n   ${x.snippet}` : ""}`).join("\n");
   return { content: `Source: ${source}\n${body}`, isError: false };
 }
-function todoWriteTool(a) {
-  const todos = Array.isArray(a.todos) ? a.todos : [];
-  return `${todos.length} tasks updated.`;
-}
 async function notebookEditTool(a, ctx) {
   const area = areaOf(ctx);
   const abs = resolveInSandbox(a.notebook_path, ctx, area);
@@ -974,7 +962,6 @@ export async function runBuiltinTool(name, args, ctx) {
       case "WebFetch": return await webFetchTool(a, ctx);
       case "WebSearch": return await webSearchTool(a, ctx);
       case "NotebookEdit": return { content: await notebookEditTool(a, ctx), isError: false };
-      case "TodoWrite": return { content: todoWriteTool(a), isError: false };
       default: return { content: `Unknown built-in tool: ${name}`, isError: true };
     }
   } catch (e) {

@@ -18,6 +18,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   WebP, such as a chart or a render it made) as a card in the chat, the same way as a browser screenshot. The file is read the
   way the agent itself sees it, through the project container or its copy, so nothing outside the agent's reach can be shown.
 
+- `cbase_task_list`: the agent's task list is now a cbase tool, the same for Claude, Codex and OpenRouter. Each call carries
+  the whole list; the open steps show in the bar above the composer on web and iOS while the agent works. The Claude CLI no
+  longer offers its own task tools in the mode cbase runs it in, so the bar had stayed empty for Claude chats; the loop
+  engine's own `TodoWrite` is replaced by the same tool, and the own task tools of the Claude CLI and of Codex are switched
+  off in every run, so an agent never keeps two lists. Older chats still show their earlier task lists.
+
 - Outputs show office documents in the window: a PowerPoint deck (also Word, Excel and their OpenDocument and older formats)
   opens as a PDF the server converts with LibreOffice the first time, kept until the file changes. On iOS, PDFs now show in
   the app as well. New endpoint `GET /api/chats/:id/outputs/preview?path=…`; the backend image now carries LibreOffice

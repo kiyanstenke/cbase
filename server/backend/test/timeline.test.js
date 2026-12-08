@@ -358,6 +358,7 @@ test("(8) GUARD NO_PROOF: cbase bookkeeping, question, cbase rows and user comma
     // Bookkeeping tools - with and without MCP prefix, also from a subagent.
     const internalRows = [
       toolValue(chat.id, "mcp__cbase__cbase_agenda_write"), toolValue(chat.id, "cbase_agenda_maintain"), toolValue(chat.id, "TodoWrite"),
+      toolValue(chat.id, "mcp__cbase__cbase_task_list"),
       toolValue(chat.id, "TaskUpdate"), toolValue(chat.id, "mcp__cbase__cbase_ask"), toolValue(chat.id, "mcp__cbase__cbase_agent"),
       toolValue(chat.id, "mcp__cbase__cbase_dynamic_workflow"), toolValue(chat.id, "ExitPlanMode"),
     ];

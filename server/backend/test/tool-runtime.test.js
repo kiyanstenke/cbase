@@ -31,10 +31,12 @@ async function inOps(fn) {
 }
 
 test("Toolbox: names and detection", () => {
-  for (const n of ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "BashOutput", "KillShell", "WebFetch", "WebSearch", "NotebookEdit", "TodoWrite"]) {
+  for (const n of ["Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "Bash", "BashOutput", "KillShell", "WebFetch", "WebSearch", "NotebookEdit"]) {
     assert.ok(BUILTIN_TOOL_NAMES.includes(n), `${n} is missing in the toolbox`);
     assert.ok(isBuiltinTool(n));
   }
+  // The task list is the provider-neutral cbase_task_list (mcp/tools/tasks.js); the engine no longer offers a list of its own.
+  assert.ok(!BUILTIN_TOOL_NAMES.includes("TodoWrite") && !isBuiltinTool("TodoWrite"), "TodoWrite is gone from the engine");
   assert.ok(!isBuiltinTool("Task")); // lives in the engine, not in the runtime
 });
 

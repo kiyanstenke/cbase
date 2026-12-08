@@ -27,7 +27,7 @@ export const READ_TOOLS = Object.freeze([
 ]);
 export const INTERN_TOOLS = Object.freeze([
   // the agent's agenda and task list ("done" in the agenda is no evidence)
-  "cbase_agenda_write", "cbase_agenda_maintain", "TodoWrite", "TaskCreate", "TaskUpdate",
+  "cbase_agenda_write", "cbase_agenda_maintain", "cbase_task_list", "TodoWrite", "TaskCreate", "TaskUpdate",
   // asking the user, planning
   "cbase_ask", "AskUserQuestion", "ExitPlanMode", "EnterPlanMode",
   // starting and stopping — "started" is no event

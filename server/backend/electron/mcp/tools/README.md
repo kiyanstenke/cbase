@@ -20,6 +20,7 @@ each entry `{ name, description, inputSchema, handler }`. `../catalog.js` spread
 | `agenda.js` | The agenda per coding chat | `cbase_agenda` (read), `cbase_agenda_write` (only the main run of a coding chat), `cbase_agenda_maintain` (only the agenda keeper in its outer-loop run) |
 | `timeline.js` | The timeline per project | `cbase_timeline` (read), `cbase_timeline_write` (enter, collect, dismiss, revise); only the timeline agent in its outer-loop run |
 | `skills.js` | Writing skills | `cbase_skill_write` (create/change at once with history, erase only as a request); only the main run of a coding chat with the marker `CBASE_SKILL_WRITE` (`../offering.js`) |
+| `tasks.js` | The agent's task list | `cbase_task_list` (one call = the whole list; every run with the full catalog except the outer loop; the clients show the last call above the composer) |
 
 **What does NOT live here:** the helpers (everything a group imports comes from `../lib.js`: `api`, `enc`, `qs`, `str`/`int`/`obj`,
 `need*`, the scope checks, `timeText`/`parseSince`, text blocks); the sets and filter inputs (`../toolsets.js`); the catalog

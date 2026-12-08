@@ -258,6 +258,19 @@ test("(13) every Claude run locks EnterWorktree, ExitWorktree and ReportFindings
   assert.ok(!locked.includes("TaskStop"), "TaskStop stays (stop_task of the run end)");
 });
 
+// ── (15) The CLI's own task lists ─────────────────────────────────────────────────────────────────────────────────────────────────
+// The task list is cbase_task_list for every provider; a CLI jump that brings TaskCreate/TodoWrite back must not give Claude two.
+// Counter-test: claude.js blockList without `...CLAUDE_TASK_LOCK` => red (chat and oneshot).
+test("(15) every Claude run locks the CLI's own task lists; TaskStop and TaskOutput (background commands) stay", () => {
+  const chat = buildClaudeChatArgs({ systemPrompt: "x", mcpConfigPath: "/tmp/m.json", permissionMode: "bypassPermissions", settingSources: "user" });
+  const once = buildClaudeOnceArgs({});
+  for (const args of [chat, once]) {
+    const locked = args[args.indexOf("--disallowedTools") + 1].split(",");
+    for (const n of ["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite"]) assert.ok(locked.includes(n), `${n} locked`);
+    for (const n of ["TaskStop", "TaskOutput"]) assert.ok(!locked.includes(n), `${n} stays`);
+  }
+});
+
 // ── (14) Account tools of the Claude CLI ─────────────────────────────────────────────────────────────────────────────────────────
 // They act on the logged-in claude.ai account past cbase (cloud routines, pushes, plugin catalog, uploads).
 // Counter-test: claude.js blockList without `...CLAUDE_ACCOUNT_LOCK` => red (chat and oneshot).

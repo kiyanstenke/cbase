@@ -178,10 +178,18 @@ export const CLAUDE_WAIT_LOCK = Object.freeze(["ScheduleWakeup", "CronCreate", "
 // Reference-Version: 2.1.332
 export const CLAUDE_ACCOUNT_LOCK = Object.freeze(["RemoteTrigger", "PushNotification", "PublishPlugin", "ShareOnboardingGuide", "DesignSync", "Artifact"]);
 
-// The block list of a run: the spec's, behind it the default, the wait tools and the account tools — every name once.
+// The CLI's own task lists are off in EVERY cbase Claude run: the agent's task list is `cbase_task_list` for every provider
+// (mcp/tools/tasks.js), the clients show its last call above the composer, and the system prompt names only that one. At the
+// pin 2.1.332 the CLI offers none of these in `-p` (TaskCreate/TaskUpdate/TaskList/TaskGet were there up to 2.1.296, TodoWrite
+// before 2.1.x) — the block keeps it that way when a CLI jump brings one back, instead of two lists side by side.
+// Reference-Version: 2.1.332
+export const CLAUDE_TASK_LOCK = Object.freeze(["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite"]);
+
+// The block list of a run: the spec's, behind it the default, the wait tools, the account tools and the task lists — every
+// name once.
 function blockList(fromSpec) {
   const list = Array.isArray(fromSpec) ? fromSpec.filter(Boolean) : [];
-  return [...new Set([...list, ...CLAUDE_LOCK_DEFAULT, ...CLAUDE_WAIT_LOCK, ...CLAUDE_ACCOUNT_LOCK])];
+  return [...new Set([...list, ...CLAUDE_LOCK_DEFAULT, ...CLAUDE_WAIT_LOCK, ...CLAUDE_ACCOUNT_LOCK, ...CLAUDE_TASK_LOCK])];
 }
 
 // Environment for Claude calls: the subscription/keychain login must not be trumped by a set API key or .env token —

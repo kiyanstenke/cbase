@@ -211,6 +211,7 @@ extension ChatBlock {
             "Agent": L("Subagent"),
             "mcp__cbase__cbase_agent": L("Subagent"),
             "TodoWrite": L("Update tasks"),
+            "mcp__cbase__cbase_task_list": L("Update tasks"),
             "TaskCreate": L("Create task"),
             "TaskUpdate": L("Update task"),
             "TaskList": L("List tasks"),
@@ -237,7 +238,7 @@ extension ChatBlock {
         case "Edit", "MultiEdit", "NotebookEdit", "apply_patch": return "square.and.pencil"
         case "Glob", "Grep": return "magnifyingglass"
         case "WebFetch", "WebSearch": return "globe"
-        case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet": return "checklist"
+        case "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "mcp__cbase__cbase_task_list": return "checklist"
         default: return "wrench.and.screwdriver"
         }
     }

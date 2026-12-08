@@ -268,6 +268,8 @@ function startFixtureRun(firstText) {
   S.waitingAgentOnce = false;
   const withNativeTasks = S.nativeTasksOnce;
   S.nativeTasksOnce = false;
+  const nativeTasksForm = S.nativeTasksForm;
+  S.nativeTasksForm = "cli";
   const withBackgroundAgent = S.backgroundAgentOnce;
   S.backgroundAgentOnce = false;
   const withAsk = S.askOnce;
@@ -384,7 +386,19 @@ function startFixtureRun(firstText) {
       chatEvent({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
       chatEvent({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: result }] } });
     };
-    schedule(820, () => {
+    if (nativeTasksForm === "cbase") {
+      // The provider-neutral form (server mcp/tools/tasks.js): every call carries the WHOLE list, the last one is the state. The
+      // first call has everything pending — the bar must show the SECOND (first done, second running).
+      const list = (s1, s2) => [
+        { content: "Zusammenfassung kürzen", status: s1, activeForm: "Kürze die Zusammenfassung" },
+        { content: "Lint und Tests laufen lassen", status: s2, activeForm: "Lasse Lint und Tests laufen" },
+        { content: "MR aufmachen", status: "pending", activeForm: "Mache den MR auf" },
+      ];
+      schedule(820, () => {
+        task("fx-tl-1", "mcp__cbase__cbase_task_list", { tasks: list("in_progress", "pending") }, JSON.stringify({ ok: true, tasks: 3 }));
+        task("fx-tl-2", "mcp__cbase__cbase_task_list", { tasks: list("completed", "in_progress") }, JSON.stringify({ ok: true, tasks: 3 }));
+      });
+    } else schedule(820, () => {
       task("fx-tc-1", "TaskCreate",
         { subject: "Zusammenfassung kürzen", description: "raise max_tokens", activeForm: "Kürze die Zusammenfassung" },
         "Task #1 created successfully: Zusammenfassung kürzen");

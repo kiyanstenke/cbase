@@ -1274,7 +1274,8 @@ struct ChatBlock: Identifiable, Hashable, Sendable {
     }
 }
 
-/// An item of the CLI's own task list (TaskCreate/TaskUpdate). The `id` is the CLI's ("1") and stays stable across updates;
+/// An item of the agent's task list (`cbase_task_list`: position plus text; older Task* histories: the CLI's id "1"). The `id`
+/// stays stable across status updates;
 /// that is what lets SwiftUI change only the one item when it is ticked off instead of rebuilding the whole list.
 struct NativeTask: Identifiable, Hashable, Sendable {
     let id: String

@@ -48,10 +48,21 @@ final class ChatRowsUITests: CbaseUITestBase {
     /// the id only in the result. The client must derive the list state from that. It used to wait
     /// for the superseded `TodoWrite` and therefore NEVER showed a list.
     func testChatShowsNativeTaskListFromTaskTools() throws {
+        try assertTaskBar(form: "cli")
+    }
+
+    /// The provider-neutral task list (`cbase_task_list`, the same for Claude, Codex and the engine): every call carries the
+    /// whole list, the LAST one is the state. The fixture's first call has everything pending, the second ticks the first
+    /// step off — the same bar as from the Task* sequence proves the client reads the last call.
+    func testChatShowsTaskListFromCbaseTool() throws {
+        try assertTaskBar(form: "cbase")
+    }
+
+    private func assertTaskBar(form: String) throws {
         let server = try requireFixture()
         XCTAssertNotNil(
-            fixturePost(server + "/fixture/native-tasks", body: ["open": true]),
-            "The fixture did not accept the Task* switch"
+            fixturePost(server + "/fixture/native-tasks", body: ["open": true, "form": form]),
+            "The fixture did not accept the task-list switch"
         )
         let app = launchApp(server: server)
         try openFirstChat(app)
@@ -90,7 +101,7 @@ final class ChatRowsUITests: CbaseUITestBase {
             bar.frame.maxY <= composer.frame.minY + 1,
             "The task bar does not sit directly above the composer (bar \(bar.frame), composer \(composer.frame))"
         )
-        attach(app, "CLI task list above the composer")
+        attach(app, "Task list (\(form)) above the composer")
     }
 
     // ── Waiting phase: resting hexagon and the "1 running task" pill, no "Tinkering…" ──────

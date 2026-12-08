@@ -246,7 +246,8 @@ test("(2) the sentence in the system prompt: fixed, only with `agenda`, and it n
   const named = [...new Set(including.match(/^- AGENDA .*$/m)[0].match(/cbase_[a-z_]+/g))];
   const offering = offeringNames({});
   for (const n of named) assert.ok(offering.includes(n), `the sentence names ${n}, the main run does not have it`);
-  assert.deepEqual(named.sort(), [READ, WRITE]);
+  // The distinction at its end names the task list the run keeps beside the agenda (cbase_task_list, every main run has it).
+  assert.deepEqual(named.sort(), [READ, WRITE, "cbase_task_list"]);
 });
 
 // ── (3) Visibility ───────────────────────────────────────────────────────────────────────────────────────────────────

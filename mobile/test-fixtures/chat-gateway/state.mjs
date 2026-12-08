@@ -564,6 +564,8 @@ S.agentAfterRun = null;
 S.backgroundAgentForeground = false;
 // One-shot switch: the next run drives the CLI's OWN task list (TaskCreate/TaskUpdate) instead of the superseded TodoWrite.
 S.nativeTasksOnce = false;
+// With `{ form: "cbase" }` the same run drives the provider-neutral `cbase_task_list` instead (one call = the whole list).
+S.nativeTasksForm = "cli";
 // One-shot switch: the next run executes TWO groupable tool calls (Bash). Only from two on does the client build a group row
 // (ToolGroupView), which stands OPEN during the run and collapses at the end of the turn — the cell gets clearly smaller. Exactly
 // this jump in height INSIDE a cell was "extreme padding, flickers back and forth".
