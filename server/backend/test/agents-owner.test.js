@@ -9,7 +9,7 @@ import test from "node:test";
 import { fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
 import { agentSpecFactory, agentsOf } from "../electron/server/runs/agents.js";
 import { outputLocation } from "../electron/server/runs/outputs.js";
-import { SUBAGENT_FRAME } from "../electron/server/providers/agent-runtime.js";
+import { SUBAGENT_FRAME, knowledgeFrame } from "../electron/server/providers/agent-runtime.js";
 import { buildClaudeChatArgs } from "../electron/server/providers/connectors/claude.js";
 import { chatSkills } from "../electron/server/toolchain/skill-catalog.js";
 import * as store from "../electron/server/store.js";
@@ -71,11 +71,15 @@ test("the spec factory delivers, WITHOUT a turn and from explicit context, the s
     assert.deepEqual(buildClaudeChatArgs(spec), argvRun, "the arguments of the subagent run");
     assert.equal(fs.readFileSync(spec.mcpConfigPath, "utf8"), fs.readFileSync(path.join(root, "sub-mcp.json"), "utf8"),
       "the same MCP config (depth, profile, tools)");
-    assert.equal(spec.systemPrompt, SUBAGENT_FRAME, "without a value: today's frame, byte-equal");
+    // Behind the frame the project-knowledge sentences (providers/agent-runtime.js knowledgeFrame): the full set has
+    // cbase_context_list, and a subagent hands its learnings over.
+    const knowledge = knowledgeFrame({ canRead: true, workflowAgent: false });
+    assert.ok(knowledge.includes("`Learnings:`"));
+    assert.equal(spec.systemPrompt, SUBAGENT_FRAME + knowledge, "without a value: today's frame plus the knowledge sentences, byte-equal");
 
     // With a value the frame replaces today's — otherwise nothing changes in the specification.
     const own = await agentSpecFactory(context, { frame: "\n\nYour last text is literally the return value." })({ ...o, systemPrompt: "Role" });
-    assert.equal(own.systemPrompt, "Role\n\nYour last text is literally the return value.");
+    assert.equal(own.systemPrompt, "Role\n\nYour last text is literally the return value." + knowledge);
     const { systemPrompt: _a, ...restOwn } = own;
     const { systemPrompt: _b, ...restDefault } = await agentSpecFactory(context)({ ...o, systemPrompt: "Role" });
     assert.deepEqual(restOwn, restDefault);

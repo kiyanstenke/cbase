@@ -134,6 +134,7 @@
     "memory-copy.test.js",
     "project-memory-scope.test.js",
     "task-list-tool.test.js",
+    "knowledge-in-agents.test.js",
     "scheduled-background.test.js",
     "scheduled-run-end.test.js",
     "scheduled-run.test.js",

@@ -118,6 +118,25 @@ export function subagentFrame({ depth = 1, delegated = true } = {}) {
     "You do NOT ask the user: questions belong in your report, so that the main agent asks them.",
   ].join("\n");
 }
+// Project knowledge for agents below the chat (subagents and workflow agents). They do not get the main run's base block,
+// and since work moved into subagents they never touched the knowledge base: measured in a real installation, not one
+// knowledge call by a subagent from October to December 2026 while they did up to two thirds of the tool calls. They READ
+// it (confirmed facts and pitfalls before they dig); writing stays with the main agent, which sees the whole and keeps
+// duplicates down — a subagent hands what it learned over in its report (`Learnings:`), the main run's rule takes it from
+// there (runs/system-prompt.js). A workflow agent reads only: its last text goes verbatim to a script, a section of its
+// own would break a requested JSON. Appended by runs/agents.js only when the agent's set has `cbase_context_list`.
+export const KNOWLEDGE_READ_SENTENCE = "Project knowledge: before you dig into code, ask cbase_context_list with your question in `search`"
+  + " (cbase_workspace_context_search for workspace-wide matters) — it holds confirmed facts and pitfalls found earlier. You only read it;"
+  + " you do not write knowledge entries.";
+export const KNOWLEDGE_REPORT_SENTENCE = "If you learned something durable that is not obvious from the code (a pitfall, a decision, how"
+  + " something really works), end your report with a section `Learnings:` — one statement per line, with the files it concerns. The"
+  + " main agent decides what goes into the knowledge base.";
+/** The knowledge sentences behind the frame: read for every agent with the tool, hand over learnings only as a subagent. */
+export function knowledgeFrame({ canRead = true, workflowAgent = false } = {}) {
+  if (!canRead) return "";
+  return `\n\n${KNOWLEDGE_READ_SENTENCE}${workflowAgent ? "" : ` ${KNOWLEDGE_REPORT_SENTENCE}`}`;
+}
+
 // The frame of a direct subagent of the chat with the subagent tool — the core's default when nobody sets a frame of
 // their own (runs/agents.js computes it per agent from depth and set).
 export const SUBAGENT_FRAME = subagentFrame({ depth: 1, delegated: true });

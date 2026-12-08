@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { PROVIDERS, agentHosts, effortDesired, effortRunning, resolveModelRef, runChat, startGateVerdict } from "../providers/index.js";
 import { saverOn, saverField } from "./saver.js";
-import { createAgentRuntime, subagentFrame, workflowStallRule, unregisterWorktree } from "../providers/agent-runtime.js";
+import { createAgentRuntime, knowledgeFrame, subagentFrame, workflowStallRule, unregisterWorktree } from "../providers/agent-runtime.js";
 import { adjustableClock } from "../providers/stall-watchdog.js";
 import { subscriptionBooking, meteredBooking } from "../providers/connectors/consumption.js";
 import { codexIntersectionOfTheBuiltins } from "../providers/codex-builtins.js";
@@ -331,7 +331,12 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     const mainMay = servers?.cbase?.env?.CBASE_MAIN_ADDRESS === "1";
     const onlyMain = !mainMay ? [] : (extraServers || []).filter((x) => hasFree(x) && !airlockNames.includes(x.name)).map((x) => x.name);
     const mainSentence = onlyMain.length ? `\n\nOnly the main agent has these MCP servers: ${onlyMain.join(", ")} — if you need one, write to it with cbase_agent_send to "main".` : "";
-    const withFrame = `${sysPrompt}${frame ?? subagentFrame({ depth, delegated })}${mainSentence}${structure?.frame ? String(structure.frame) : ""}`;
+    // Project knowledge (providers/agent-runtime.js knowledgeFrame): read when the set has the tool, a subagent hands its learnings
+    // over in the report; a workflow agent only reads (its last text is the script's value). An outer-loop run has a frame of
+    // its own (no report to a main agent) and gets neither.
+    const canReadKnowledge = !ol && (set.cbase === null || set.cbase.includes("cbase_context_list"));
+    const knowledge = knowledgeFrame({ canRead: canReadKnowledge, workflowAgent });
+    const withFrame = `${sysPrompt}${frame ?? subagentFrame({ depth, delegated })}${knowledge}${mainSentence}${structure?.frame ? String(structure.frame) : ""}`;
     // Individually allowed tools of a foreign server: Codex cuts them via `enabled_tools` (codex.js), the Claude CLI via
     // allowedTools, the engine via agentTools.
     // An airlock wrapper stands whole (the airlock decides choice and card) — no enabledTools from the list.

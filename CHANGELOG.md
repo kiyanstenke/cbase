@@ -35,6 +35,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- Subagents now consult the project knowledge before they dig into code, and hand what they learned back in their report
+  under `Learnings:`; the main agent checks those and writes what holds into the knowledge base. Before, agents below the chat
+  had no guidance on knowledge at all, so work delegated to them never reached it. Workflow agents read knowledge too.
+
 - The rollout tool no longer refuses a branch other than main: it rolls out (to try a feature branch on a server first) but
   warns before the first step and names the branch in a warning row of the final table, so an unintended rollout is seen.
   Committing from a rollout (`--commit`) still works only on main.
