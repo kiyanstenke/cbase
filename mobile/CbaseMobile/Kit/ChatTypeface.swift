@@ -17,6 +17,10 @@ enum ChatTypeface: String, CaseIterable, Identifiable, Sendable {
     case rounded
     case avenir
     case helvetica
+    case futura
+    case gillSans
+    case optima
+    case mono
     case charter
 
     var id: String { rawValue }
@@ -28,6 +32,10 @@ enum ChatTypeface: String, CaseIterable, Identifiable, Sendable {
         case .rounded: return "SF Pro Rounded"
         case .avenir: return "Avenir Next"
         case .helvetica: return "Helvetica Neue"
+        case .futura: return "Futura"
+        case .gillSans: return "Gill Sans"
+        case .optima: return "Optima"
+        case .mono: return "SF Mono"
         case .charter: return "Charter"
         }
     }
@@ -39,6 +47,10 @@ enum ChatTypeface: String, CaseIterable, Identifiable, Sendable {
         case .rounded: return "The system font with rounded ends, softer and friendlier."
         case .avenir: return "Open and warm, with plenty of room between the letters."
         case .helvetica: return "The classic, a little more compact than the system font."
+        case .futura: return "Geometric and clear, built from circles and straight lines."
+        case .gillSans: return "Humanist and friendly, with lively, open letters."
+        case .optima: return "Elegant, with strokes that gently flare at the ends."
+        case .mono: return "Every character the same width, like in a terminal."
         case .charter: return "A calm reading face with serifs."
         }
     }
@@ -48,7 +60,8 @@ enum ChatTypeface: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .standard: return .default
         case .rounded: return .rounded
-        case .avenir, .helvetica, .charter: return nil
+        case .mono: return .monospaced
+        case .avenir, .helvetica, .futura, .gillSans, .optima, .charter: return nil
         }
     }
 
@@ -60,9 +73,13 @@ enum ChatTypeface: String, CaseIterable, Identifiable, Sendable {
             : weight.rawValue >= UIFont.Weight.semibold.rawValue ? 2
             : weight.rawValue >= UIFont.Weight.medium.rawValue ? 1 : 0
         switch self {
-        case .standard, .rounded: return nil
+        case .standard, .rounded, .mono: return nil
         case .avenir: return ["AvenirNext-Regular", "AvenirNext-Medium", "AvenirNext-DemiBold", "AvenirNext-Bold"][stage]
-        case .helvetica: return ["HelveticaNew", "HelveticaNew-Medium", "HelveticaNew-Bold", "HelveticaNew-Bold"][stage]
+        case .helvetica: return ["HelveticaNeue", "HelveticaNeue-Medium", "HelveticaNeue-Bold", "HelveticaNeue-Bold"][stage]
+        // Futura's lightest upright cut on iOS is "Medium"; it serves as the regular.
+        case .futura: return ["Futura-Medium", "Futura-Medium", "Futura-Bold", "Futura-Bold"][stage]
+        case .gillSans: return ["GillSans", "GillSans-SemiBold", "GillSans-SemiBold", "GillSans-Bold"][stage]
+        case .optima: return ["Optima-Regular", "Optima-Regular", "Optima-Bold", "Optima-Bold"][stage]
         case .charter: return ["Charter-Roman", "Charter-Roman", "Charter-Bold", "Charter-Bold"][stage]
         }
     }
@@ -75,6 +92,9 @@ enum ChatTypeface: String, CaseIterable, Identifiable, Sendable {
         let system = UIFont.systemFont(ofSize: size, weight: weight)
         if self == .rounded, let round = system.fontDescriptor.withDesign(.rounded) {
             return UIFont(descriptor: round, size: size)
+        }
+        if self == .mono, let mono = system.fontDescriptor.withDesign(.monospaced) {
+            return UIFont(descriptor: mono, size: size)
         }
         guard let name = cut(weight), let own = UIFont(name: name, size: size) else { return system }
         return own

@@ -8,6 +8,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- On iOS the chat offers four more fonts: Futura, Gill Sans, Optima and SF Mono (Settings → Appearance → Chat font).
 - Code map in the coding chat ("+" behind the last tab → "Code map"): the project of the chat's instance as folders and files
   with their functions, arrows from callers (left) to callees (right), bundled with a count when zoomed out. Double-click a box
   to enter it, a function to see its flow (branches, loops, try/catch, returns and calls; plain lines fold into one step) next
@@ -92,6 +93,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- Choosing Helvetica Neue as the chat font on iOS shows Helvetica Neue; it used to fall back to the system font silently.
 - The right chat bar no longer wobbles when the chat list on the left is dragged or slides: its width glides only when it opens or closes itself.
 - An agent's browser in a project container shows its picture again. Since the whole-display stream its display could not
   start there, and the view stayed empty.
