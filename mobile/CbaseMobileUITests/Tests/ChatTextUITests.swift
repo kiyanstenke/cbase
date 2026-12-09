@@ -510,7 +510,7 @@ final class ChatTextUITests: CbaseUITestBase {
 
         // ON the text the long press belongs to the 0.5 s marker (it marks the word under the
         // finger); the whole-message dialog opens via the text-free areas of the bubble —
-        // here the "›" column left of the text.
+        // here the padding left of the text.
         app.staticTexts["Verlauf Frage 14"]
             .coordinate(withNormalizedOffset: CGVector(dx: -0.08, dy: 0.5))
             .press(forDuration: 0.9)

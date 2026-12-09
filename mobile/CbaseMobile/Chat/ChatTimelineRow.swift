@@ -220,19 +220,11 @@ private struct UserMessageView: View {
                 if !item.attachments.isEmpty {
                     AttachmentGrid(attachments: item.attachments, load: loadAttachment)
                 }
-                HStack(alignment: .top, spacing: 7) {
-                    Text("›")
-                        .fontWeight(.bold)
-                        .foregroundStyle(Color.accentColor)
-                        // Inherits its font — and thereby follows the same text size as the text next to it
-                        // (`ChatHighlightableText` with the base size): both hang on Dynamic Type, not on a factor only one
-                        // of them knew.
-                    // Selectable (long press on the text); the fixed ideal height against swallowed lines is in the SwiftUI
-                    // fallback version.
-                    ChatHighlightableText(source: text, markdown: false, textColor: CbColor.ui(.text))
-                        .chatSelectable()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                // Selectable (long press on the text); the fixed ideal height against swallowed lines is in the SwiftUI
+                // fallback version. No "›" in front (09.12.2026): the bubble's side and color carry the role.
+                ChatHighlightableText(source: text, markdown: false, textColor: CbColor.ui(.text))
+                    .chatSelectable()
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 13)
             .padding(.vertical, 10)

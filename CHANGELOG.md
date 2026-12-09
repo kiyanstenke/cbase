@@ -51,7 +51,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 ### Changed
 
 - Your own messages in the chat stand in a rounder bubble tinted with the accent color at low opacity instead of a grey one,
-  on the web and on iOS.
+  on the web and on iOS; on iOS the "›" in front of the text is gone.
 - The task list above the composer no longer carries an "Agent's tasks" title (web and iOS); only the progress stands above it once a step is done.
 - Subagents now consult the project knowledge before they dig into code, and hand what they learned back in their report
   under `Learnings:`; the main agent checks those and writes what holds into the knowledge base. Before, agents below the chat
