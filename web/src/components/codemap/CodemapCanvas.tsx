@@ -49,7 +49,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   /** The label of a band (the entry-points view). */
   bandLabel?: (key: string) => string;
 }) {
-  const sizes = useMemo(() => new Map(view.nodes.map((n) => [n.key, nodeSize(n.kind, n.label, n.rows.length, n.more)])), [view]);
+  const sizes = useMemo(() => new Map(view.nodes.map((n) => [n.key, nodeSize(n.kind, n.label, n.rows.length, n.more, n.kind === "entry" ? n.path : "")])), [view]);
   const { auto, bands } = useMemo(() => {
     const ns = view.nodes.map((n) => ({ key: n.key, ...sizes.get(n.key)! }));
     const es = view.bundled.map((e) => ({ from: e.from.node, to: e.to.node }));
@@ -316,9 +316,9 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                 className={`${base} flex cursor-pointer flex-col justify-center gap-0.5 border-accent/50 bg-accent/10 px-3`}>
                 <div className="flex min-w-0 items-center gap-1.5">
                   <span className="shrink-0 rounded bg-accent/20 px-1 text-[10px] font-semibold uppercase text-accent" data-codemap-entry={n.entry}>{n.entry === "http" ? t("HTTP") : n.entry === "main" ? t("Program") : t("Scheduled jobs")}</span>
-                  <span className="min-w-0 truncate font-mono text-[12.5px] font-semibold text-fg">{n.label}</span>
+                  <span className="whitespace-nowrap font-mono text-[12.5px] font-semibold text-fg" data-codemap-entry-label>{n.label}</span>
                 </div>
-                <div className="truncate pl-0.5 text-[11px] text-dim">{n.path}</div>
+                <div className="whitespace-nowrap pl-0.5 text-[11px] text-dim">{n.path}</div>
               </div>
             );
           }

@@ -118,6 +118,8 @@ const SABOTAGES = {
   "entries: one band for all": { mod: "map", old: "export const bandOf = (file: string): string => (file.includes(\"/\") ? file.slice(0, file.indexOf(\"/\")) : \"\");", fresh: "export const bandOf = (file: string): string => \"\";", catches: "entries" },
   "layout: bands overlap": { mod: "lay", old: "    y += h + BAND_GAP;", fresh: "    y += BAND_GAP;", catches: "bands" },
   "layout: columns differ per band": { mod: "lay", old: "      placed[n.key] = { x: xs[c], y: y + BAND_HEAD + fill[c] };", fresh: "      placed[n.key] = { x: xs[c] + bands.length * 37, y: y + BAND_HEAD + fill[c] };", catches: "bands" },
+  "layout: entry width capped": { mod: "lay", old: "w: Math.ceil(Math.max(190, label.length * 7.7 + 130, sub.length * 6.3 + 36))", fresh: "w: Math.min(320, Math.ceil(Math.max(190, label.length * 7.7 + 130, sub.length * 6.3 + 36)))", catches: "bands" },
+  "layout: entry path ignored": { mod: "lay", old: "label.length * 7.7 + 130, sub.length * 6.3 + 36)", fresh: "label.length * 7.7 + 130)", catches: "bands" },
   "layout: back edges rank": { mod: "lay", old: "      if (s === 1) continue; // back edge\n", fresh: "      if (s === 1) { forward.get(top.k)!.push(next); continue; }\n", catches: "layout" },
   "layout: columns overlap": { mod: "lay", old: "    x += w + gapX;", fresh: "    x += gapX;", catches: "layout" },
   "layout: loose nodes unplaced": { mod: "lay", old: "  if (loose.length) {", fresh: "  if (false) {", catches: "layout" },
@@ -420,6 +422,9 @@ CHECKS.bands = ({ lay }) => {
   assert.ok(r.placed.a.y >= web.y && r.placed.c.y + 40 <= web.y + web.h, "a band holds its nodes");
   assert.ok(r.placed.b.y >= server.y && r.placed.d.y + 60 <= server.y + server.h, "the second band too");
   assert.equal(r.placed.e.x, r.placed.a.x, "one column across the bands (rank 0 in both)");
+  const long = "POST /api/v1/projects/{project_id}/analysis/{analysis_id}/feedback/summary";
+  assert.ok(lay.nodeSize("entry", long, 0, 0).w >= long.length * 7.5 + 100, "an entry point is as wide as its whole name");
+  assert.ok(lay.nodeSize("entry", "GET /x", 0, 0, "rag-service/app/worker/feedback_summary_handler.py").w >= 50 * 6, "and its whole path");
   assert.ok(r.placed.a.x < r.placed.b.x, "callers left");
 };
 

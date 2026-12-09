@@ -156,12 +156,13 @@ export const HEADER_H = 34;
 export const ROW_H = 24;
 export type SizedKind = "folder" | "file" | "function" | "outside" | "external" | "entry";
 /** The size of a node: a file box grows with its rows (and the "+n more" row). */
-export function nodeSize(kind: SizedKind, label: string, rows: number, more: number): { w: number; h: number } {
+export function nodeSize(kind: SizedKind, label: string, rows: number, more: number, sub = ""): { w: number; h: number } {
   const text = Math.min(260, Math.max(150, label.length * 7.2 + 56));
   if (kind === "file") return { w: Math.max(220, text), h: HEADER_H + (rows + (more > 0 ? 1 : 0)) * ROW_H + (rows || more ? 8 : 0) };
   if (kind === "folder") return { w: Math.max(190, text), h: 62 };
   if (kind === "function") return { w: Math.max(170, text), h: 48 };
-  if (kind === "entry") return { w: Math.min(320, Math.max(190, label.length * 7.2 + 40)), h: 48 };
+  // An entry point is as wide as its name (mono, with its kind badge) and its path line — never cut (Kiyan, 09.12.2026).
+  if (kind === "entry") return { w: Math.ceil(Math.max(190, label.length * 7.7 + 130, sub.length * 6.3 + 36)), h: 48 };
   return { w: Math.min(220, text), h: 34 };
 }
 

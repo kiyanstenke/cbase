@@ -39,6 +39,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   A click on a function opens its flow in a panel from the right over the map (drag its left edge to resize; Escape or a
   click beside it closes it): its name, file:line, callers and callees to jump to, and "Code | Flow | Both" — both side by
   side once the panel is wide enough. A double-click opens it at full width.
+  Entry points show their whole name and path; their box grows to fit instead of cutting it.
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`
