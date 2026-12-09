@@ -97,6 +97,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 ### Fixed
 
 - Choosing Helvetica Neue as the chat font on iOS shows Helvetica Neue; it used to fall back to the system font silently.
+- Outer-loop agents on a third-party provider (loop engine) can read the observed chat again: `cbase_chat_analysis` was
+  rejected as needing an approval in every run. Empty placeholder fields sent to `cbase_timeline_write` are dropped instead
+  of rejected, and a rejected field now names the fields the action takes; a small model no longer repeats the same call
+  until the step cap.
 - The right chat bar no longer wobbles when the chat list on the left is dragged or slides: its width glides only when it opens or closes itself.
 - An agent's browser in a project container shows its picture again. Since the whole-display stream its display could not
   start there, and the view stayed empty.

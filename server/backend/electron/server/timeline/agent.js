@@ -67,7 +67,9 @@ export async function timelineAgentAction(proj, body, { now = Date.now(), isTime
   if (store.timelineActive(proj.id) !== true) return out();
   if (!AGENT_ACTIONS.includes(body.action)) return no(400, "BODY", T`action is one of ${AGENT_ACTIONS.join(", ")}.`).error;
   const unknown = Object.keys(body).filter((k) => !AGENT_FIELDS[body.action].includes(k));
-  if (unknown.length) return no(400, "BODY", T`Unknown fields for ${body.action}: ${unknown.join(", ")} — nothing written.`).error;
+  // The fields the action takes are named: a model that mixed the fields of several actions corrects itself from the answer.
+  const takes = AGENT_FIELDS[body.action].filter((k) => !MARKERS.includes(k)).join(", ");
+  if (unknown.length) return no(400, "BODY", T`Unknown fields for ${body.action}: ${unknown.join(", ")} — nothing written. ${body.action} takes only: ${takes}.`).error;
   const runId = m.run.id;
 
   if (body.action === "enter") {

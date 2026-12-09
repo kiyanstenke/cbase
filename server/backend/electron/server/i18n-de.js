@@ -1349,7 +1349,7 @@ export const DE = {
   "Unknown compaction level “{}” — allowed are default, off or {} %.": "Unbekannte Verdichtungsstufe „{0}“ — erlaubt sind Standard, Aus oder {1} %.",
   "Unknown effort level “{}”.": "Unbekannte Denkstufe „{0}“.",
   "Unknown field: {}": "Unbekanntes Feld: {0}",
-  "Unknown fields for {}: {} — nothing written.": "Unbekannte Felder für {0}: {1} — nichts geschrieben.",
+  "Unknown fields for {}: {} — nothing written. {} takes only: {}.": "Unbekannte Felder für {0}: {1} — nichts geschrieben. {2} nimmt nur: {3}.",
   "Unknown fields: {} (allowed: {}).": "Unbekannte Felder: {0} (erlaubt: {1}).",
   "Unknown fields: {} — allowed are base, title, description, steps; nothing written.": "Unbekannte Felder: {0} — erlaubt sind basis, titel, beschreibung, schritte; nichts geschrieben.",
   "Unknown graph scope: \"{}\" — allowed are {}.": "Unbekannter Umfang des Graphen: „{0}“ — erlaubt sind {1}.",

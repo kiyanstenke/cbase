@@ -49,6 +49,9 @@ const READ_MCP = new Set([
   // "default" (as with the agenda maintainer). Who may write is decided by the server.
   "mcp__cbase__cbase_timeline",
   "mcp__cbase__cbase_timeline_write",
+  // Every outer-loop agent's own reading of the observed chat (mcp/visibility.js ONLY_OUTER_LOOP). As "external" the loop engine
+  // rejected EVERY call in a run without a human: an outer-loop agent on a third-party provider could never read the chat.
+  "mcp__cbase__cbase_chat_analysis",
 ]);
 
 export function riskOf(toolName) {
