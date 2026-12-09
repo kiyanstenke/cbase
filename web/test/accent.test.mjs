@@ -84,14 +84,14 @@ const SURFACES = (() => {
   }
   const fgLight = "#1c1e22", fgDark = "#f3f3f3";
   light.set("composer (white)", shuffle("#ffffff", 0.35, "#ffffff"));
-  light.set("cb-bubble", shuffle(fgLight, 0.06, "#ffffff"));
   light.set("cb-strip-bottom", shuffle(fgLight, 0.03, "#ffffff"));
   // The surface of the notices above the composer (`.cb-strip-surface`): the compact dot and the graph symbol
   // appear there in the accent color.
   light.set("cb-strip-surface (fg 5 % over white)", shuffle(fgLight, 0.05, "#ffffff"));
   dark.set("composer (fg 14 % over panel)", shuffle(fgDark, 0.14, "#181818"));
   dark.set("cb-strip-surface (fg 9.6 % over panel)", shuffle(fgDark, 0.096, "#181818"));
-  dark.set("cb-bubble (bubble)", "#303030");
+  // The user bubble (`cb-bubble`) is no fixed surface: it is the accent itself at low opacity and carries no accent-colored
+  // content, so it has no place in this list.
   return { light, dark };
 })();
 // Cobalt on the same surface: the yardstick. For the own tinted surface: cobalt on ITS.

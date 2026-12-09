@@ -14,7 +14,6 @@
   --color-accent: #1f57f7;
   --color-accent-soft: #e4ebfe;
   --color-dark: #23262c;
-  --color-bubble: #23262c;
   --color-tool: #8d919b;
   --color-danger: #c94f3d;
   --color-warn: #a8802a;
@@ -51,7 +50,6 @@
   --color-accent: #4d89ff;
   --color-accent-soft: #1f2d45;
   --color-dark: #333333;
-  --color-bubble: #303030;
   --color-tool: #8f8f8f;
   --color-danger: #e5705c;
   --color-warn: #cfa24a;
@@ -724,15 +722,15 @@ textarea {
   border-color: color-mix(in srgb, var(--color-warn) 40%, transparent);
   background: color-mix(in srgb, var(--color-warn) 10%, var(--cb-flat-card));
 }
-/* The user bubble is no card: in ChatGPT a bubble without an edge, dark #303030 (`--color-bubble`), light one step below the
-   reading surface. The mixing stands in the rule, not in a variable at the root: it must resolve AT THE ELEMENT, where the cool
-   roles apply under `.cb-kit`. */
+/* The user bubble is no card: a surface without an edge in the accent color at low opacity (09.12.2026: rounder and
+   accent-tinted instead of the grey ChatGPT bubble). Real opacity over the reading surface, so the bubble follows the chosen
+   accent (lib/accent.ts) and the ground under it. Dark needs more of the accent to read as a color at all. */
 .cb-flat .cb-kit-pane.cb-bubble {
-  background: color-mix(in srgb, var(--color-fg) 6%, var(--color-panel));
+  background: color-mix(in srgb, var(--color-accent) 13%, transparent);
   border-color: transparent;
 }
 :root[data-theme="dark"] .cb-flat .cb-kit-pane.cb-bubble {
-  background: var(--color-bubble);
+  background: color-mix(in srgb, var(--color-accent) 24%, transparent);
 }
 /* The cards of the right chat rail (Background Tasks: subagent, workflow run, graph run, command/monitor) are borderless and stand out from the rail's ground by their surface alone. In the dark `bg-panel` #181818 on `bg`
    #121212 are only six steps apart and the cards blurred. So in the dark the card sets its roles itself: `panel` (the surface,

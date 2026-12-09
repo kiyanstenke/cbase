@@ -114,7 +114,7 @@ function ChatSkeleton() {
     <div className="flex flex-col gap-4" role="status" aria-label={t("Loading conversation")}>
       {turns.map((widths, turn) => (
         <div key={turn} className="flex flex-col gap-3">
-          <div className="flex justify-end"><div className="h-9 w-2/5 animate-pulse rounded-[20px] bg-hover" /></div>
+          <div className="flex justify-end"><div className="h-9 w-2/5 animate-pulse rounded-[26px] bg-hover" /></div>
           <div className="flex flex-col gap-2">
             {widths.map((w, i) => (
               <div
@@ -318,7 +318,7 @@ const BubbleRow = memo(function BubbleRow({
                  width and no "›". In the coding chat flat without an edge like ChatGPT (`cb-bubble`, globals.css).
                  Copy and read-aloud sit UNDER the bubble, not inside it. */
               <div className="flex flex-col items-end">
-                <div className="cb-kit-pane cb-bubble max-w-[85%] min-w-0 rounded-[20px] px-4 py-2.5">
+                <div className="cb-kit-pane cb-bubble max-w-[85%] min-w-0 rounded-[26px] px-4 py-2.5">
                   {chatId && (b.attachments?.length ?? 0) > 0 && (
                     <div className="mb-1.5 flex flex-wrap gap-1.5">
                       {b.attachments!.map((a, k) =>
