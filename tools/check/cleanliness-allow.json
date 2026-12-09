@@ -86,7 +86,9 @@
   "www.apple.com",
   "www.google.com",
   "www.w3.org",
-  "openbox.org"
+  "openbox.org",
+  "openfontlicense.org",
+  "scripts.sil.org"
  ],
  "ips": [
   "1.2.3.4",
