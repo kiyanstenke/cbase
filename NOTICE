@@ -9,6 +9,10 @@ This product includes material from third parties. The attributions, licenses an
 web/public/THIRD_PARTY_NOTICES.txt, including code ported from microsoft/vscode (MIT License, Copyright (c) Microsoft Corporation).
 Each ported file carries a header comment that names its origin.
 
+The iOS app bundles the fonts Inter (Copyright 2020 The Inter Project Authors), Geist (Copyright 2024 The Geist Project Authors)
+and Manrope (Copyright 2018 The Manrope Project Authors), unmodified variable fonts from https://github.com/google/fonts, under the
+SIL Open Font License 1.1. The license texts ship next to them in mobile/CbaseMobile/Fonts/.
+
 The cbase repository contains no provider command line tools. Images built from server/backend/Dockerfile install Anthropic's Claude Code
 and OpenAI's Codex CLI from their own packages, and download Microsoft's Visual Studio Code CLI, which is licensed under the Microsoft
 Software License Terms (https://aka.ms/vscode-server-license and the product license), not under the MIT License. Each keeps its own

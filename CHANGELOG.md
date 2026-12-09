@@ -8,7 +8,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
-- On iOS the chat offers four more fonts: Futura, Gill Sans, Optima and SF Mono (Settings → Appearance → Chat font).
+- On iOS the chat offers seven more fonts: the bundled Inter, Geist and Manrope (SIL Open Font License) and the built-in Futura,
+  Gill Sans, Optima and SF Mono (Settings → Appearance → Chat font).
 - Code map in the coding chat ("+" behind the last tab → "Code map"): the project of the chat's instance as folders and files
   with their functions, arrows from callers (left) to callees (right), bundled with a count when zoomed out. Double-click a box
   to enter it, a function to see its flow (branches, loops, try/catch, returns and calls; plain lines fold into one step) next
