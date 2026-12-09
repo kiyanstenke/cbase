@@ -82,6 +82,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const [flowWide, setFlowWide] = useState(false);
   const openFlow = useCallback((id: string, wide: boolean) => { setFlow([id]); setFlowWide(wide); }, []);
   const closeFlow = useCallback(() => setFlow(null), []);
+  // A click on the map: select; on empty map (null) the flow sheet closes too.
+  const selectOnMap = useCallback((k: string | null) => { setSelection(k); if (k === null) setFlow(null); }, []);
   const [sheetW, setSheetW] = useState<number | null>(() => { try { const v = Number(localStorage.getItem(SHEET_KEY)); return Number.isFinite(v) && v >= SHEET_MIN ? v : null; } catch { return null; } });
   const sheetRef = useRef<HTMLDivElement>(null);
   const resize = (e: React.PointerEvent) => {
@@ -89,7 +91,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
     e.stopPropagation();
     const sheet = sheetRef.current, box = root.current;
     if (!sheet || !box) return;
-    const x0 = e.clientX, w0 = sheet.getBoundingClientRect().width, max = box.getBoundingClientRect().width - 40;
+    const x0 = e.clientX, w0 = sheet.getBoundingClientRect().width, max = box.getBoundingClientRect().width - 24;
     let w = w0;
     const mv = (ev: PointerEvent) => { w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX)))); setSheetW(w); };
     const up = () => {
@@ -256,7 +258,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               positions={entryPositions}
               onMove={(key, p) => patch({ positions: { [`e:${key}`]: p } })}
               selection={selection}
-              onSelect={setSelection}
+              onSelect={selectOnMap}
               center={center}
               onEnter={(n) => { if (n.kind === "function" && n.fn) openFlow(n.fn, true); }}
               onFlow={(id) => openFlow(id, true)}
@@ -283,7 +285,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             positions={layout.positions}
             onMove={(key, p) => patch({ positions: { [key]: p } })}
             selection={selection}
-            onSelect={setSelection}
+            onSelect={selectOnMap}
             center={center}
             onEnter={enter}
             onFlow={(id) => openFlow(id, true)}
@@ -296,10 +298,12 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         )}
       </div>
       {flow && (
-        <div className="absolute inset-0 z-30 flex justify-end bg-black/35" onPointerDown={(e) => { if (e.target === e.currentTarget) closeFlow(); }} data-codemap-modal={flowWide ? "wide" : "side"}>
-          <div ref={sheetRef} role="dialog" aria-modal="true" aria-label={t("Flow")} className="relative flex h-full max-w-full flex-col border-l border-edge bg-panel shadow-2xl"
+        // A floating sheet, the map stays usable beside and under it (Kiyan, 09.12.2026): no dimming, the frame lets every pointer
+        // through to the map; a click on empty map closes the sheet (selectOnMap), one on another function swaps its content.
+        <div className="pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end" data-codemap-modal={flowWide ? "wide" : "side"}>
+          <div ref={sheetRef} role="dialog" aria-label={t("Flow")} className="pointer-events-auto relative flex h-full max-w-full flex-col overflow-hidden rounded-2xl border border-edge bg-panel shadow-2xl"
             style={{ width: flowWide ? "100%" : sheetW !== null ? sheetW : `min(${SHEET_DEFAULT}px, 66%)`, minWidth: flowWide ? undefined : SHEET_MIN }}>
-            {!flowWide && <div className="absolute inset-y-0 left-0 z-10 w-2 -translate-x-1/2 cursor-col-resize hover:bg-accent/40" onPointerDown={resize} role="separator" aria-orientation="vertical" data-codemap-modal-edge />}
+            {!flowWide && <div className="absolute inset-y-3 left-0 z-10 w-1.5 cursor-col-resize rounded-full hover:bg-accent/40" onPointerDown={resize} role="separator" aria-orientation="vertical" data-codemap-modal-edge />}
             <div className="flex h-10 shrink-0 items-center gap-1 border-b border-edge px-3 text-[12.5px]">
               <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap text-dim" aria-label={t("Flow")} data-codemap-flow-crumbs>
                 {levelTrail(flowFile ?? "").slice(1).map((p) => <span key={p} className="flex shrink-0 items-center gap-1"><span>{baseOf(p)}</span><span aria-hidden className="text-dim/70">›</span></span>)}

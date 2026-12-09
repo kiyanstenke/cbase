@@ -36,8 +36,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   the entry points whose chain reaches a change. The graph answer gains `entries`.
   Boxes without a stored position (entry points, outside boxes, external code) no longer pile up on one spot and no longer
   freeze pan and zoom of the map.
-  A click on a function opens its flow in a panel from the right over the map (drag its left edge to resize; Escape or a
-  click beside it closes it): its name, file:line, callers and callees to jump to, and "Code | Flow | Both" — both side by
+  A click on a function opens its flow in a floating, rounded panel on the right (drag its left edge to resize); the map
+  stays usable beside it — pan, zoom, click another function to swap the panel, click empty map or press Escape to close: its name, file:line, callers and callees to jump to, and "Code | Flow | Both" — both side by
   side once the panel is wide enough. A double-click opens it at full width.
   Entry points show their whole name and path; their box grows to fit instead of cutting it.
 

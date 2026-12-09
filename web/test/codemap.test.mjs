@@ -46,7 +46,7 @@
 //        entries read the files view's positions; write into it; reset clears it; a focus request stays in the entries view; the
 //        canvas lights only direct arrows; ignores bands.
 //   panel (spec Fassung 4): a click opens no panel; a row click opens no panel; a double-click keeps the pending panel; the panel
-//        always wide; a click inside the sheet closes it; Escape keeps the sheet; the edge unclamped; both on a narrow pane.
+//        always wide; an empty-map click keeps the sheet; the sheet dims and blocks the map; Escape keeps the sheet; the edge unclamped; both on a narrow pane.
 //   wiring: VIEWS without CODEMAP; no icon; no German-named view; code area under the map; stage without the map; title row over the map;
 //        jump to every target; CodePane ignores the jump; command also outside the chat; command not registered; the hook does not ask
 //        shouldAsk; the hook does not ask wantGraph; no flush on unmount; the hook writes without takePatch; the view keeps a vanished
@@ -513,7 +513,9 @@ const SOURCE_CHECKS = {
     has(w, C, "onPointerDown={(e) => down(e, n, { click: () => { onSelect(id); openSoon(id); } })}", "a click on a function row too");
     has(w, C, "cancelOpen(); if (n.enterable || n.kind === \"function\") onEnter(n);", "a double-click cancels the pending panel");
     has(w, V, "const openFlow = useCallback((id: string, wide: boolean) => { setFlow([id]); setFlowWide(wide); }, []);", "side or wide as asked");
-    has(w, V, "onPointerDown={(e) => { if (e.target === e.currentTarget) closeFlow(); }}", "a click beside the sheet closes it (modal)");
+    has(w, V, "const selectOnMap = useCallback((k: string | null) => { setSelection(k); if (k === null) setFlow(null); }, []);", "a click on empty map closes the sheet");
+    if ((w[V].match(/onSelect=\{selectOnMap\}/g) || []).length !== 2) throw new Error(`${V}: both maps select through selectOnMap`);
+    has(w, V, "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", "the map stays usable beside the sheet (no dimming, pointers pass)");
     has(w, V, "const k = (e: KeyboardEvent) => { if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); } };", "Escape closes it");
     has(w, V, "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", "the left edge resizes, clamped");
     has(w, F, "const shown: FlowPane = pane === \"both\" && !bothFits ? \"flow\" : pane;", "both only when wide enough");
@@ -572,7 +574,8 @@ const SOURCE_SABOTAGES = {
   "a row click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerDown={(e) => down(e, n, { click: () => { onSelect(id); openSoon(id); } })}", fresh: "onPointerDown={(e) => down(e, n, { click: () => onSelect(id) })}", catches: "panel" },
   "a double-click keeps the pending panel": { file: "components/codemap/CodemapCanvas.tsx", old: "cancelOpen(); if (n.enterable || n.kind === \"function\") onEnter(n);", fresh: "if (n.enterable || n.kind === \"function\") onEnter(n);", catches: "panel" },
   "the panel always wide": { file: "components/codemap/CodemapView.tsx", old: "setFlow([id]); setFlowWide(wide); }, []);", fresh: "setFlow([id]); setFlowWide(true); }, []);", catches: "panel" },
-  "a click inside the sheet closes it": { file: "components/codemap/CodemapView.tsx", old: "onPointerDown={(e) => { if (e.target === e.currentTarget) closeFlow(); }}", fresh: "onPointerDown={() => closeFlow()}", catches: "panel" },
+  "an empty-map click keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "setSelection(k); if (k === null) setFlow(null); }, []);", fresh: "setSelection(k); }, []);", catches: "panel" },
+  "the sheet dims and blocks the map": { file: "components/codemap/CodemapView.tsx", old: "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", fresh: "className=\"absolute inset-0 z-30 flex justify-end bg-black/35\"", catches: "panel" },
   "Escape keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); }", fresh: "if (e.key === \"Escape\") { e.stopPropagation(); }", catches: "panel" },
   "the edge unclamped": { file: "components/codemap/CodemapView.tsx", old: "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", fresh: "w = Math.round(w0 + (x0 - ev.clientX));", catches: "panel" },
   "both on a narrow pane": { file: "components/codemap/CodemapFlow.tsx", old: "const shown: FlowPane = pane === \"both\" && !bothFits ? \"flow\" : pane;", fresh: "const shown: FlowPane = pane;", catches: "panel" },
