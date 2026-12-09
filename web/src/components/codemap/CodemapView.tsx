@@ -17,7 +17,7 @@ import {
   type CodemapFilters, type MapFocus, type MapNode,
 } from "@/lib/codemap";
 import { useCodemapData } from "@/components/codemap/codemapData";
-import { CodemapCanvas } from "@/components/codemap/CodemapCanvas";
+import { CodemapCanvas, type CanvasMemo } from "@/components/codemap/CodemapCanvas";
 import { CodemapFlow } from "@/components/codemap/CodemapFlow";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -66,6 +66,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const [selection, setSelection] = useState<string | null>(null);
   const [center, setCenter] = useState<{ seq: number; key: string | null }>({ seq: 0, key: null });
   const [flow, setFlow] = useState<string[] | null>(null);
+  const canvasMemo = useRef<CanvasMemo>({});
   const patch = data.patch;
   // Opens at the stored last level once the layout answered (or failed: then the root), the first time at the root.
   const layoutAnswered = layout.loaded || layout.error !== null;
@@ -203,6 +204,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onEnter={enter}
             onFlow={(id) => setFlow([id])}
             onOpenInCode={onOpenInCode}
+            memo={canvasMemo}
           />
         ) : (
           <div className="grid flex-1 place-items-center text-[13px] text-dim">{data.status?.state === "unavailable" ? st.text : t("The map fills while the index runs.")}</div>

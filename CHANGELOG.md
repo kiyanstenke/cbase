@@ -16,7 +16,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   with their functions, arrows from callers (left) to callees (right), bundled with a count when zoomed out. Double-click a box
   to enter it, a function to see its flow (branches, loops, try/catch, returns and calls; plain lines fold into one step) next
   to its code, and a call in the flow to go one level deeper. Click to highlight a function and its arrows and open it in the
-  editor; drag boxes (the layout is kept per project), search with ⌘F, and switch on tests, calls into external code, or only
+  editor; drag anywhere to pan (a box too; Space + drag and the middle button as well), move a box by its header (the layout is
+  kept per project; pan and zoom survive a trip to the flow), search with ⌘F, and switch on tests, calls into external code, or only
   what this branch changed. Functions without callers that are not exported are marked "unused?"; HTTP calls with a fixed path
   are linked to the matching server route and functions passed as callbacks get a dashed arrow. The editor's context menu
   gains "Show on Code Map". TypeScript, JavaScript and Python, computed through the language servers the editor already runs:

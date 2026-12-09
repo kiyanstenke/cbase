@@ -36,6 +36,9 @@
 //        rows; arrows between two outside boxes kept; search without the prefix rank; a file without language entered; focus takes the
 //        outer function; glow without folders; a moved function glows; a vanished level stays.
 //   layout: back edges rank (a cycle stalls the ranking); columns overlap; loose nodes unplaced; no barycentre sort.
+//   gesture (spec Fassung 3, V1–V4): a box body drags the box; the middle button ignored; pointercancel not heard; a stuck gesture
+//        pans on; pointer capture on the pressed element; a layout reload clears every drag; the dragged box snaps back; a kept pan
+//        refitted; pan lost after the flow diagram.
 //   wiring: VIEWS without CODEMAP; no icon; no German-named view; code area under the map; stage without the map; title row over the map;
 //        jump to every target; CodePane ignores the jump; command also outside the chat; command not registered; the hook does not ask
 //        shouldAsk; the hook does not ask wantGraph; no flush on unmount; the hook writes without takePatch; the view keeps a vanished
@@ -387,6 +390,7 @@ const WIRES = {
   "components/codemap/codemapData.ts": read("components", "codemap", "codemapData.ts"),
   "components/codemap/CodemapView.tsx": read("components", "codemap", "CodemapView.tsx"),
   "components/codemap/CodemapFlow.tsx": read("components", "codemap", "CodemapFlow.tsx"),
+  "components/codemap/CodemapCanvas.tsx": read("components", "codemap", "CodemapCanvas.tsx"),
 };
 const has = (w, file, needle, what) => { if (!w[file].includes(needle)) throw new Error(`${file}: ${what} (anchor ${JSON.stringify(needle)} missing)`); };
 const SOURCE_CHECKS = {
@@ -421,6 +425,19 @@ const SOURCE_CHECKS = {
     has(w, "components/codemap/codemapData.ts", "const t = takePatch(syncRef.current);", "writes go through takePatch (never before a get)");
     if (/codemapLayoutSet|\bset:/.test(w["components/codemap/codemapData.ts"])) throw new Error("the hook writes a full set");
   },
+  gesture(w) {
+    const C = "components/codemap/CodemapCanvas.tsx";
+    has(w, C, "const drag = !!(n && opts?.handle && e.button === 0 && !space.current);", "only a box's header moves the box, a press elsewhere pans (V1)");
+    has(w, C, "onPointerDown={(e) => down(e, n, { handle: true })} data-codemap-handle", "the header is the handle");
+    has(w, C, "if (e.button !== 0 && e.button !== 1) return;", "the middle button pans too");
+    has(w, C, "window.addEventListener(\"pointercancel\", cancel);", "a cancelled pointer ends the gesture (V2)");
+    has(w, C, "if (ev.pointerType === \"mouse\" && ev.buttons === 0) { end(false); return; }", "a move without a button ends a stuck gesture (V2)");
+    if (w[C].includes("setPointerCapture")) throw new Error(`${C}: pointer capture retargets click and double-click away from the box`);
+    has(w, C, "useEffect(() => { setDragged({}); }, [view.level]);", "only a new level clears the drags (V3)");
+    has(w, C, "setDragged((d) => (k && d[k] ? { [k]: d[k] }", "a layout reload keeps the box being dragged (V3)");
+    has(w, C, "const fitFor = useRef<string | null>(kept && kept.seq === center.seq ? `${view.level}|${center.seq}` : null);", "a kept pan is not refitted (V4)");
+    has(w, "components/codemap/CodemapView.tsx", "memo={canvasMemo}", "the view keeps pan and zoom across the flow diagram (V4)");
+  },
   fallback(w) {
     has(w, "components/codemap/CodemapView.tsx", "const ok = existingLevel(fg, level);", "a vanished level falls back");
     has(w, "components/codemap/CodemapFlow.tsx", "t(\"Could not read the file.\")", "the source error is translated");
@@ -442,6 +459,15 @@ const SOURCE_SABOTAGES = {
   "the hook does not ask wantGraph": { file: "components/codemap/codemapData.ts", old: "if (!wantGraph(loaded.current, s, asked)) return;", fresh: "", catches: "data" },
   "no flush on unmount": { file: "components/codemap/codemapData.ts", old: "clearTimeout(saveTimer.current); flush(); }, [flush]);", fresh: "clearTimeout(saveTimer.current); }, [flush]);", catches: "data" },
   "the hook writes without takePatch": { file: "components/codemap/codemapData.ts", old: "const t = takePatch(syncRef.current);", fresh: "const t = { patch: syncRef.current.pending, next: syncRef.current };", catches: "data" },
+  "a box body drags the box": { file: "components/codemap/CodemapCanvas.tsx", old: "const drag = !!(n && opts?.handle && e.button === 0 && !space.current);", fresh: "const drag = !!(n && e.button === 0 && !space.current);", catches: "gesture" },
+  "the middle button ignored": { file: "components/codemap/CodemapCanvas.tsx", old: "if (e.button !== 0 && e.button !== 1) return;", fresh: "if (e.button !== 0) return;", catches: "gesture" },
+  "pointercancel not heard": { file: "components/codemap/CodemapCanvas.tsx", old: "window.addEventListener(\"pointercancel\", cancel);", fresh: "", catches: "gesture" },
+  "a stuck gesture pans on": { file: "components/codemap/CodemapCanvas.tsx", old: "if (ev.pointerType === \"mouse\" && ev.buttons === 0) { end(false); return; }", fresh: "", catches: "gesture" },
+  "pointer capture on the pressed element": { file: "components/codemap/CodemapCanvas.tsx", old: "box.current?.focus({ preventScroll: true });\n    stopGesture.current?.();", fresh: "(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);\n    box.current?.focus({ preventScroll: true });\n    stopGesture.current?.();", catches: "gesture" },
+  "a layout reload clears every drag": { file: "components/codemap/CodemapCanvas.tsx", old: "useEffect(() => { setDragged({}); }, [view.level]);", fresh: "useEffect(() => { setDragged({}); }, [view.level, positions]);", catches: "gesture" },
+  "the dragged box snaps back": { file: "components/codemap/CodemapCanvas.tsx", old: "setDragged((d) => (k && d[k] ? { [k]: d[k] }", fresh: "setDragged((d) => (false ? { [k]: d[k] }", catches: "gesture" },
+  "a kept pan refitted": { file: "components/codemap/CodemapCanvas.tsx", old: "const fitFor = useRef<string | null>(kept && kept.seq === center.seq ? `${view.level}|${center.seq}` : null);", fresh: "const fitFor = useRef<string | null>(null);", catches: "gesture" },
+  "pan lost after the flow diagram": { file: "components/codemap/CodemapView.tsx", old: "memo={canvasMemo}", fresh: "", catches: "gesture" },
   "the view keeps a vanished level": { file: "components/codemap/CodemapView.tsx", old: "const ok = existingLevel(fg, level);", fresh: "const ok = level;", catches: "fallback" },
   "the source error shown raw": { file: "components/codemap/CodemapFlow.tsx", old: "t(\"Could not read the file.\")", fresh: "source.error", catches: "fallback" },
 };
