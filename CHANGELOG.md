@@ -36,6 +36,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   the entry points whose chain reaches a change. The graph answer gains `entries`.
   Boxes without a stored position (entry points, outside boxes, external code) no longer pile up on one spot and no longer
   freeze pan and zoom of the map.
+  A click on a function opens its flow in a panel from the right over the map (drag its left edge to resize; Escape or a
+  click beside it closes it): its name, file:line, callers and callees to jump to, and "Code | Flow | Both" — both side by
+  side once the panel is wide enough. A double-click opens it at full width.
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`

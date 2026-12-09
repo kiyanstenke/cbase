@@ -45,6 +45,8 @@
 //        foreign selection lights the chain; the switch drops the selection; unsaved nodes stacked at `false`; a NaN fit applied. layout: bands overlap; columns differ per band. wiring: entries with the changed-only cut;
 //        entries read the files view's positions; write into it; reset clears it; a focus request stays in the entries view; the
 //        canvas lights only direct arrows; ignores bands.
+//   panel (spec Fassung 4): a click opens no panel; a row click opens no panel; a double-click keeps the pending panel; the panel
+//        always wide; a click inside the sheet closes it; Escape keeps the sheet; the edge unclamped; both on a narrow pane.
 //   wiring: VIEWS without CODEMAP; no icon; no German-named view; code area under the map; stage without the map; title row over the map;
 //        jump to every target; CodePane ignores the jump; command also outside the chat; command not registered; the hook does not ask
 //        shouldAsk; the hook does not ask wantGraph; no flush on unmount; the hook writes without takePatch; the view keeps a vanished
@@ -500,6 +502,17 @@ const SOURCE_CHECKS = {
     has(w, C, "const fitFor = useRef<string | null>(kept && kept.seq === center.seq ? `${view.level}|${center.seq}` : null);", "a kept pan is not refitted (V4)");
     has(w, "components/codemap/CodemapView.tsx", "memo={canvasMemo}\n          />", "the view keeps pan and zoom across the flow diagram (V4)");
   },
+  panel(w) {
+    const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", F = "components/codemap/CodemapFlow.tsx";
+    has(w, C, "if (n.kind === \"function\" && n.fn) openSoon(n.fn);", "a click on a function block opens its panel");
+    has(w, C, "onPointerDown={(e) => down(e, n, { click: () => { onSelect(id); openSoon(id); } })}", "a click on a function row too");
+    has(w, C, "cancelOpen(); if (n.enterable || n.kind === \"function\") onEnter(n);", "a double-click cancels the pending panel");
+    has(w, V, "const openFlow = useCallback((id: string, wide: boolean) => { setFlow([id]); setFlowWide(wide); }, []);", "side or wide as asked");
+    has(w, V, "onPointerDown={(e) => { if (e.target === e.currentTarget) closeFlow(); }}", "a click beside the sheet closes it (modal)");
+    has(w, V, "const k = (e: KeyboardEvent) => { if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); } };", "Escape closes it");
+    has(w, V, "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", "the left edge resizes, clamped");
+    has(w, F, "const shown: FlowPane = pane === \"both\" && !bothFits ? \"flow\" : pane;", "both only when wide enough");
+  },
   entriesWire(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
     has(w, V, "graph && mode === \"entries\" ? entriesView(filterGraph(graph, { ...filters, changedOnly: false }), groups, filters)", "only in its mode, and the entries view gets the graph without the changed-only cut");
@@ -550,6 +563,14 @@ const SOURCE_SABOTAGES = {
   "entries reset clears the files view": { file: "components/codemap/CodemapView.tsx", old: "data.reset(entries.view.nodes.filter((n) => n.saved).map((n) => `e:${n.key}`))", fresh: "data.reset(entries.view.nodes.filter((n) => n.saved).map((n) => n.key))", catches: "entriesWire" },
   "a focus request stays in the entries view": { file: "components/codemap/CodemapView.tsx", old: "setModeRaw(\"files\");", fresh: "", catches: "entriesWire" },
   "the canvas lights only direct arrows": { file: "components/codemap/CodemapCanvas.tsx", old: "chained ? chained.edges :", fresh: "false ? chained.edges :", catches: "entriesWire" },
+  "a click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "if (n.kind === \"function\" && n.fn) openSoon(n.fn);", fresh: "", catches: "panel" },
+  "a row click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerDown={(e) => down(e, n, { click: () => { onSelect(id); openSoon(id); } })}", fresh: "onPointerDown={(e) => down(e, n, { click: () => onSelect(id) })}", catches: "panel" },
+  "a double-click keeps the pending panel": { file: "components/codemap/CodemapCanvas.tsx", old: "cancelOpen(); if (n.enterable || n.kind === \"function\") onEnter(n);", fresh: "if (n.enterable || n.kind === \"function\") onEnter(n);", catches: "panel" },
+  "the panel always wide": { file: "components/codemap/CodemapView.tsx", old: "setFlow([id]); setFlowWide(wide); }, []);", fresh: "setFlow([id]); setFlowWide(true); }, []);", catches: "panel" },
+  "a click inside the sheet closes it": { file: "components/codemap/CodemapView.tsx", old: "onPointerDown={(e) => { if (e.target === e.currentTarget) closeFlow(); }}", fresh: "onPointerDown={() => closeFlow()}", catches: "panel" },
+  "Escape keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); }", fresh: "if (e.key === \"Escape\") { e.stopPropagation(); }", catches: "panel" },
+  "the edge unclamped": { file: "components/codemap/CodemapView.tsx", old: "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", fresh: "w = Math.round(w0 + (x0 - ev.clientX));", catches: "panel" },
+  "both on a narrow pane": { file: "components/codemap/CodemapFlow.tsx", old: "const shown: FlowPane = pane === \"both\" && !bothFits ? \"flow\" : pane;", fresh: "const shown: FlowPane = pane;", catches: "panel" },
   "a foreign selection lights the chain": { file: "components/codemap/CodemapCanvas.tsx", old: "const chained = useMemo(() => (shownSel && view.chain ? view.chain(shownSel) : null), [view, shownSel]);", fresh: "const chained = useMemo(() => (selection && view.chain ? view.chain(selection) : null), [view, selection]);", catches: "entriesWire" },
   "the switch drops the selection": { file: "components/codemap/CodemapView.tsx", old: "setCenter((c) => ({ seq: c.seq + 1, key: selection }));", fresh: "setSelection(null);", catches: "entriesWire" },
   "unsaved nodes stacked at false": { file: "components/codemap/CodemapCanvas.tsx", old: "(n.saved ? positions[n.key] : undefined) ?? auto[n.key]", fresh: "(n.saved && positions[n.key]) ?? auto[n.key]", catches: "entriesWire" },

@@ -3,15 +3,22 @@
 // The flow diagram of one function (spec "Codekarte", E5 / slice 3): the model from lib/codemap-flow.ts drawn top-down: sequence,
 // branches side by side, loops and try as framed blocks, calls as blocks (a call that the index links to a function of the project is
 // accented and opens that function's flow on double-click, one level deeper; external and unlinked calls are grey), runs of plain
-// statements as one grey step "n lines". On the right the function's code (collapsible): hovering or clicking a step marks its lines,
-// hovering a line marks its step. The text comes from the editor's file route (lib/api/codemap.ts `codemapSource`).
-import { useEffect, useMemo, useState } from "react";
+// statements as one grey step "n lines". Beside it the function's code ("Code | Flow | Both" — both only when the pane is at least
+// BOTH_MIN px wide, the choice is kept on this device): hovering or clicking a step marks its lines, hovering a line marks its step.
+// Above: the callers and callees of the function, each a jump one level deeper. The text comes from the editor's file route
+// (lib/api/codemap.ts `codemapSource`).
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm } from "@/components/CbKit";
 import { codemapSource, type CodemapGraph, type CodemapTarget } from "@/lib/api";
 import { flowModel, stepAtLine, type FlowArm, type FlowStep } from "@/lib/codemap-flow";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 type Mark = { from: number; to: number } | null;
+export type FlowPane = "code" | "flow" | "both";
+export const BOTH_MIN = 900;
+const PANE_KEY = "cbase-codemap-flow-pane";
+const readPane = (): FlowPane => { try { const v = localStorage.getItem(PANE_KEY); return v === "code" || v === "both" ? v : "flow"; } catch { return "flow"; } };
+const NEIGHBOURS_SHOWN = 12;
 
 // File text per target, path and graph version: going one level deeper and back does not read again.
 const SOURCES = new Map<string, Promise<string>>();
@@ -58,7 +65,31 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
   const [hoverMark, setHoverMark] = useState<Mark>(null);
   const [pinned, setPinned] = useState<Mark>(null);
   const mark = hoverMark ?? pinned;
-  const [codeOpen, setCodeOpen] = useState(true);
+  const [pane, setPaneRaw] = useState<FlowPane>(() => (typeof window === "undefined" ? "flow" : readPane()));
+  const setPane = (v: FlowPane) => { setPaneRaw(v); try { localStorage.setItem(PANE_KEY, v); } catch { /* the choice still applies */ } };
+  const root = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    setWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const bothFits = width >= BOTH_MIN;
+  // "Both" chosen on a wide pane shows the flow alone when the pane is narrow (the choice stays for the next wide pane).
+  const shown: FlowPane = pane === "both" && !bothFits ? "flow" : pane;
+  const neighbours = useMemo(() => {
+    if (!graph || !fn) return { callers: [] as string[], callees: [] as string[] };
+    const callers = new Set<string>(), callees = new Set<string>();
+    for (const e of [...graph.edges, ...graph.bridges]) {
+      if (e.from === e.to) continue;
+      if (e.to === fn.id) callers.add(e.from);
+      if (e.from === fn.id) callees.add(e.to);
+    }
+    return { callers: [...callers], callees: [...callees] };
+  }, [graph, fn]);
   const markOf = (s: FlowStep) => ({ from: s.from, to: s.to });
   const isMarked = (s: FlowStep) => mark !== null && mark.from === s.from && mark.to === s.to;
   const stepProps = (s: FlowStep) => ({
@@ -140,51 +171,83 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
   };
 
   // Gone only when a loaded graph lacks the id (ids carry no line: an edit above the function keeps it).
-  if (!graph) return <div className="grid flex-1 place-items-center text-[13px] text-dim">{t("Loading…")}</div>;
-  if (!fn) return <div className="grid flex-1 place-items-center text-[13px] text-dim" data-codemap-flow-gone>{t("This function is no longer in the index.")}</div>;
+  if (!graph) return <div ref={root} className="grid flex-1 place-items-center text-[13px] text-dim">{t("Loading…")}</div>;
+  if (!fn) return <div ref={root} className="grid flex-1 place-items-center text-[13px] text-dim" data-codemap-flow-gone>{t("This function is no longer in the index.")}</div>;
   const lines = source.text?.split("\n") ?? [];
+  const chips = (ids: string[], label: string, what: string) => (
+    <div className="flex min-w-0 flex-wrap items-center gap-1" data-codemap-neighbours={what}>
+      <span className="mr-1 text-[11px] text-dim">{label}</span>
+      {ids.length === 0 && <span className="text-[11px] text-dim">—</span>}
+      {ids.slice(0, NEIGHBOURS_SHOWN).map((x) => (
+        <button key={x} type="button" className="max-w-[200px] truncate rounded-md border border-edge px-1.5 py-[1px] font-mono text-[11px] hover:border-accent/60 hover:text-fg" onClick={(e) => { e.stopPropagation(); onTrail([...trail, x]); }} title={x} data-codemap-neighbour={x}>
+          {names.get(x) ?? x}
+        </button>
+      ))}
+      {ids.length > NEIGHBOURS_SHOWN && <span className="text-[11px] text-dim">{t("+{n} more", { n: ids.length - NEIGHBOURS_SHOWN })}</span>}
+    </div>
+  );
+  const diagram = (
+    <div className="min-w-0 flex-1 overflow-auto p-6">
+      {source.error ? <div className="text-[12.5px] text-danger" title={source.error}>{t("Could not read the file.")}</div>
+        : !language ? <div className="text-[12.5px] text-dim">{t("No flow diagram for this language.")}</div>
+        : source.text === null ? <div className="text-[12.5px] text-dim">{t("Loading…")}</div>
+        : !model ? <div className="text-[12.5px] text-dim">{t("The function was not found in the file; the index may be catching up.")}</div>
+        : (
+          <div className="flex flex-col items-center">
+            <div className="rounded-full bg-accent px-3 py-0.5 font-mono text-[11.5px] text-white">{fn.name}</div>
+            <div className="h-3 w-px bg-edge" aria-hidden />
+            {model.steps.length ? list(model.steps) : <span className="text-[11px] text-dim">{t("Empty function")}</span>}
+            <div className="h-3 w-px bg-edge" aria-hidden />
+            <div className="h-2.5 w-2.5 rounded-full border border-edge" aria-hidden />
+          </div>
+        )}
+    </div>
+  );
+  const code = source.text !== null && (
+    <div className={`${shown === "both" ? "w-[min(50%,640px)] shrink-0 border-l border-edge" : "min-w-0 flex-1"} overflow-auto bg-code py-2 font-mono text-[12px] leading-[19px]`} data-codemap-code>
+      {lines.slice(fn.start.line, fn.end.line + 1).map((text, i) => {
+        const line = fn.start.line + i;
+        const on = mark !== null && line >= mark.from && line <= mark.to;
+        return (
+          <div key={line}
+            className={`flex whitespace-pre pr-3 ${on ? "bg-accent/15" : ""}`}
+            onMouseEnter={() => { const s = model ? stepAtLine(model.steps, line) : null; setHoverMark(s ? { from: s.from, to: s.to } : null); }}
+            onMouseLeave={() => setHoverMark(null)}
+            onClick={(e) => { e.stopPropagation(); const s = model ? stepAtLine(model.steps, line) : null; setPinned(s ? { from: s.from, to: s.to } : null); }}
+            data-codemap-line={line}>
+            <span className="w-12 shrink-0 select-none pr-3 text-right text-dim/70">{line + 1}</span>
+            <span>{text || " "}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
   return (
-    <div className="flex min-h-0 flex-1" onClick={() => setPinned(null)} data-codemap-flow={fn.id}>
-      <div className="min-w-0 flex-1 overflow-auto p-6">
-        <div className="mb-4 flex items-center gap-2">
+    <div ref={root} className="flex min-h-0 min-w-0 flex-1 flex-col" onClick={() => setPinned(null)} data-codemap-flow={fn.id} data-codemap-pane={shown}>
+      <div className="flex shrink-0 flex-col gap-1.5 border-b border-edge px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <span className="font-mono text-[13px] font-semibold">{names.get(fn.id)}</span>
-          {fn.detail && <span className="min-w-0 truncate font-mono text-[11.5px] text-dim">{fn.detail}</span>}
-          <button type="button" className={`${ghostSm} ml-auto`} onClick={() => onOpenInCode(fn.file, fn.selection.line, fn.selection.character)}>{t("Open in code")}</button>
-          <button type="button" className={ghostSm} onClick={() => setCodeOpen((v) => !v)} data-codemap-code-toggle>{codeOpen ? t("Hide code") : t("Show code")}</button>
+          <span className="min-w-0 truncate text-[11.5px] text-dim">{`${fn.file}:${fn.start.line + 1}`}</span>
+          <div className="ml-auto flex shrink-0 items-center rounded-lg border border-edge p-0.5" role="tablist" data-codemap-pane-switch>
+            {(["code", "flow", "both"] as const).map((v) => (
+              <button key={v} type="button" role="tab" aria-selected={shown === v} disabled={v === "both" && !bothFits}
+                title={v === "both" && !bothFits ? t("Widen the panel to see code and flow side by side") : undefined}
+                className={`rounded-md px-2 py-0.5 text-[12px] disabled:opacity-40 ${shown === v ? "bg-hover font-medium text-fg" : "text-dim hover:text-fg"}`}
+                onClick={(e) => { e.stopPropagation(); setPane(v); }} data-codemap-pane-option={v}>
+                {v === "code" ? t("Code") : v === "flow" ? t("Flow") : t("Both")}
+              </button>
+            ))}
+          </div>
+          <button type="button" className={ghostSm} onClick={() => onOpenInCode(fn.file, fn.selection.line, fn.selection.character)}>{t("Open in code")}</button>
         </div>
-        {source.error ? <div className="text-[12.5px] text-danger" title={source.error}>{t("Could not read the file.")}</div>
-          : !language ? <div className="text-[12.5px] text-dim">{t("No flow diagram for this language.")}</div>
-          : source.text === null ? <div className="text-[12.5px] text-dim">{t("Loading…")}</div>
-          : !model ? <div className="text-[12.5px] text-dim">{t("The function was not found in the file; the index may be catching up.")}</div>
-          : (
-            <div className="flex flex-col items-center">
-              <div className="rounded-full bg-accent px-3 py-0.5 font-mono text-[11.5px] text-white">{fn.name}</div>
-              <div className="h-3 w-px bg-edge" aria-hidden />
-              {model.steps.length ? list(model.steps) : <span className="text-[11px] text-dim">{t("Empty function")}</span>}
-              <div className="h-3 w-px bg-edge" aria-hidden />
-              <div className="h-2.5 w-2.5 rounded-full border border-edge" aria-hidden />
-            </div>
-          )}
+        {fn.detail && <div className="min-w-0 truncate font-mono text-[11.5px] text-dim">{fn.detail}</div>}
+        {chips(neighbours.callers, t("Callers"), "callers")}
+        {chips(neighbours.callees, t("Callees"), "callees")}
       </div>
-      {codeOpen && source.text !== null && (
-        <div className="w-[min(46%,560px)] shrink-0 overflow-auto border-l border-edge bg-code py-2 font-mono text-[12px] leading-[19px]" data-codemap-code>
-          {lines.slice(fn.start.line, fn.end.line + 1).map((text, i) => {
-            const line = fn.start.line + i;
-            const on = mark !== null && line >= mark.from && line <= mark.to;
-            return (
-              <div key={line}
-                className={`flex whitespace-pre pr-3 ${on ? "bg-accent/15" : ""}`}
-                onMouseEnter={() => { const s = model ? stepAtLine(model.steps, line) : null; setHoverMark(s ? { from: s.from, to: s.to } : null); }}
-                onMouseLeave={() => setHoverMark(null)}
-                onClick={(e) => { e.stopPropagation(); const s = model ? stepAtLine(model.steps, line) : null; setPinned(s ? { from: s.from, to: s.to } : null); }}
-                data-codemap-line={line}>
-                <span className="w-12 shrink-0 select-none pr-3 text-right text-dim/70">{line + 1}</span>
-                <span>{text || " "}</span>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <div className="flex min-h-0 flex-1">
+        {shown !== "code" && diagram}
+        {shown !== "flow" && code}
+      </div>
     </div>
   );
 }

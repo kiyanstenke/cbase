@@ -6,7 +6,8 @@
 //
 // Hands: wheel pans, ⌘/Ctrl + wheel and a trackpad pinch (which arrives as a wheel with ctrlKey) zoom around the pointer; dragging the
 // anywhere pans (a box too), dragging a box's header moves the box (stored on release, debounced by the data hook); a click selects (node + its arrows bright,
-// the rest pale, a bar with file:line and "Open in code"); a double-click enters a box or opens a function's flow; hovering a function
+// the rest pale, a bar with file:line and "Open in code"; on a function it also opens its flow in the side panel); a double-click enters a
+// box or opens a function's flow at full width; hovering a function
 // shows its card (E8).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
@@ -19,12 +20,13 @@ type T = (key: string, params?: Record<string, string | number>) => string;
 const BUNDLE_BELOW = 0.55;
 const MIN_K = 0.15, MAX_K = 2.5;
 const HOVER_MS = 380;
+const OPEN_DELAY = 240;
 
 const KIND_MARK: Record<CodemapFunction["kind"], string> = { function: "ƒ", method: "m", route: "R" };
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpenInCode, memo, bandLabel }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -39,6 +41,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   center: { seq: number; key: string | null };
   onEnter: (n: MapNode) => void;
   onFlow: (fnId: string) => void;
+  /** A single click on a function: its flow in the panel (after OPEN_DELAY, so a double-click goes to onEnter/onFlow alone). */
+  onOpen?: (fnId: string) => void;
   onOpenInCode: (path: string, line: number, character: number) => void;
   /** Pan and zoom per level, kept by the parent across an unmount (the flow diagram replaces the canvas) — V4. */
   memo?: { current: CanvasMemo };
@@ -132,8 +136,16 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     window.addEventListener("blur", bl);
     return () => { window.removeEventListener("keydown", kd); window.removeEventListener("keyup", ku); window.removeEventListener("blur", bl); stopGesture.current?.(); };
   }, []);
-  const latest = useRef({ view, dragged, onMove, onSelect });
-  latest.current = { view, dragged, onMove, onSelect };
+  const latest = useRef({ view, dragged, onMove, onSelect, onOpen });
+  latest.current = { view, dragged, onMove, onSelect, onOpen };
+  // A click on a function opens its panel a moment later; a double-click in between cancels it (the double-click opens it wide).
+  const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openSoon = (fnId: string) => {
+    if (openTimer.current) clearTimeout(openTimer.current);
+    openTimer.current = setTimeout(() => { openTimer.current = null; latest.current.onOpen?.(fnId); }, OPEN_DELAY);
+  };
+  const cancelOpen = () => { if (openTimer.current) { clearTimeout(openTimer.current); openTimer.current = null; } };
+  useEffect(() => () => cancelOpen(), []);
   const down = (e: React.PointerEvent, n?: MapNode, opts?: { handle?: boolean; click?: () => void }) => {
     if (e.button !== 0 && e.button !== 1) return;
     e.stopPropagation();
@@ -142,7 +154,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     stopGesture.current?.();
     const drag = !!(n && opts?.handle && e.button === 0 && !space.current);
     const p = drag ? place(n!) : { x: tfRef.current.x, y: tfRef.current.y };
-    const click = e.button !== 0 ? undefined : opts?.click ?? (n ? () => latest.current.onSelect(n.key) : () => latest.current.onSelect(null));
+    const click = e.button !== 0 ? undefined : opts?.click ?? (n ? () => { latest.current.onSelect(n.key); if (n.kind === "function" && n.fn) openSoon(n.fn); } : () => latest.current.onSelect(null));
     const g: Gesture = { kind: drag ? "node" : "pan", key: drag ? n!.key : undefined, click, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false, id: e.pointerId };
     gesture.current = g;
     const end = (commit: boolean) => {
@@ -294,7 +306,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           const common = {
             style: { left: p.x, top: p.y, width: s.w, height: s.h },
             onPointerDown: (e: React.PointerEvent) => down(e, n),
-            onDoubleClick: (e: React.MouseEvent) => { e.stopPropagation(); if (n.enterable || n.kind === "function") onEnter(n); },
+            onDoubleClick: (e: React.MouseEvent) => { e.stopPropagation(); cancelOpen(); if (n.enterable || n.kind === "function") onEnter(n); },
             "data-codemap-node": n.kind,
             "data-codemap-key": n.key,
           };
@@ -342,8 +354,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                     <div key={id}
                       className={`mx-1 flex items-center gap-1.5 rounded-md px-1.5 ${rowSel ? "bg-accent/15" : "hover:bg-hover"} ${pale(id) && !pale(n.key) ? "opacity-40" : ""} ${unused.has(id) ? "opacity-55" : ""} ${glow.has(id) ? "bg-accent/10" : ""}`}
                       style={{ height: ROW_H }}
-                      onPointerDown={(e) => down(e, n, { click: () => onSelect(id) })}
-                      onDoubleClick={(e) => { e.stopPropagation(); onFlow(id); }}
+                      onPointerDown={(e) => down(e, n, { click: () => { onSelect(id); openSoon(id); } })}
+                      onDoubleClick={(e) => { e.stopPropagation(); cancelOpen(); onFlow(id); }}
                       onMouseEnter={hoverOn(id)} onMouseLeave={hoverOff}
                       data-codemap-row={id}
                     >
@@ -384,7 +396,6 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
       {(selFn || selNode) && (
         <div className={`${popSurface} absolute bottom-3 left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-2 px-3 py-1.5`} onPointerDown={(e) => e.stopPropagation()} data-codemap-bar>
           <span className="min-w-0 truncate font-mono text-[12px]">{selFn ? `${selFn.file}:${selFn.start.line + 1}` : selNode!.kind === "entry" ? `${selNode!.path}:${(selNode!.line ?? 0) + 1}` : selNode!.path}</span>
-          {selFn && <button type="button" className={ghostSm} onClick={() => onFlow(selFn.id)} data-codemap-show-flow>{t("Show flow")}</button>}
           {(selFn || selNode?.kind === "file" || selNode?.kind === "entry") && (
             <button type="button" className={ghostSm} onClick={() => selFn ? onOpenInCode(selFn.file, selFn.selection.line, selFn.selection.character) : onOpenInCode(selNode!.path, selNode!.line ?? 0, 0)} data-codemap-open-code>
               {t("Open in code")}

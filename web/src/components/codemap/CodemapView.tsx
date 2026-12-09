@@ -23,6 +23,9 @@ import { CodemapFlow } from "@/components/codemap/CodemapFlow";
 type T = (key: string, params?: Record<string, string | number>) => string;
 const FILTER_KEY = "cbase-codemap-filters";
 const MODE_KEY = "cbase-codemap-mode";
+const SHEET_KEY = "cbase-codemap-sheet-width";
+const SHEET_MIN = 380;
+const SHEET_DEFAULT = 860;
 /** The two views of the map (spec Fassung 3, N1): by files, or by entry points. */
 type Mode = "files" | "entries";
 const GROUP_LABEL: Record<EntryGroup, string> = { http: "HTTP", main: "Programs", scheduled: "Scheduled jobs", roots: "Other roots" };
@@ -75,6 +78,36 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const [mode, setModeRaw] = useState<Mode>(() => (typeof window === "undefined" ? "files" : readMode()));
   const setMode = useCallback((m: Mode) => { setModeRaw(m); setFlow(null); try { localStorage.setItem(MODE_KEY, m); } catch { /* the switch still applies */ } }, []);
   const [groups, setGroups] = useState<Record<EntryGroup, boolean>>({ ...DEFAULT_ENTRY_GROUPS });
+  // The flow panel: a modal sheet from the right over the map (spec Fassung 4); `wide` = the whole width (a double-click).
+  const [flowWide, setFlowWide] = useState(false);
+  const openFlow = useCallback((id: string, wide: boolean) => { setFlow([id]); setFlowWide(wide); }, []);
+  const closeFlow = useCallback(() => setFlow(null), []);
+  const [sheetW, setSheetW] = useState<number | null>(() => { try { const v = Number(localStorage.getItem(SHEET_KEY)); return Number.isFinite(v) && v >= SHEET_MIN ? v : null; } catch { return null; } });
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const resize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const sheet = sheetRef.current, box = root.current;
+    if (!sheet || !box) return;
+    const x0 = e.clientX, w0 = sheet.getBoundingClientRect().width, max = box.getBoundingClientRect().width - 40;
+    let w = w0;
+    const mv = (ev: PointerEvent) => { w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX)))); setSheetW(w); };
+    const up = () => {
+      window.removeEventListener("pointermove", mv);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      try { localStorage.setItem(SHEET_KEY, String(w)); } catch { /* the width still applies */ }
+    };
+    window.addEventListener("pointermove", mv);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+  useEffect(() => {
+    if (!flow) return;
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); closeFlow(); } };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [flow, closeFlow]);
   const patch = data.patch;
   // Opens at the stored last level once the layout answered (or failed: then the root), the first time at the root.
   const layoutAnswered = layout.loaded || layout.error !== null;
@@ -149,7 +182,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const enter = (n: MapNode) => {
     if (n.kind === "folder" || n.kind === "file") setLevel(n.path);
     else if (n.kind === "outside") setLevel(n.path);
-    else if (n.kind === "function" && n.fn) setFlow([n.fn]);
+    else if (n.kind === "function" && n.fn) openFlow(n.fn, true);
   };
   const lines = statusLines(data.status, data.error);
   const st = { text: say(t, lines[0]), tone: lines[0].tone };
@@ -167,7 +200,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const trail = level !== null ? levelTrail(level) : [""];
   const flowFile = flow ? fns.get(flow[0])?.file ?? null : null;
   return (
-    <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none" onKeyDown={onKey} data-codemap>
+    <div ref={root} tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col outline-none" onKeyDown={onKey} data-codemap>
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-edge px-3 text-[12.5px]" data-codemap-head>
         <div className="flex shrink-0 items-center rounded-lg border border-edge p-0.5" role="tablist" data-codemap-mode={mode}>
           {(["files", "entries"] as const).map((m) => (
@@ -179,21 +212,13 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap text-dim" aria-label={t("Code map")} data-codemap-crumbs>
           {mode === "files" && <button type="button" className="shrink-0 rounded px-1 hover:text-fg" onClick={() => setLevel("")}>{t("Map")}</button>}
           {mode === "entries" && <button type="button" className="shrink-0 rounded px-1 hover:text-fg" onClick={() => setFlow(null)}>{t("Entry points")}</button>}
-          {(mode === "entries" ? [] : flow ? levelTrail(flowFile ?? "").slice(1) : trail.slice(1)).map((p, i, all) => (
+          {(mode === "entries" ? [] : trail.slice(1)).map((p, i, all) => (
             <span key={p} className="flex min-w-0 items-center gap-1">
               <span aria-hidden className="text-dim/70">›</span>
-              <button type="button" className={`truncate rounded px-1 hover:text-fg ${!flow && i === all.length - 1 ? "text-fg" : ""}`} onClick={() => setLevel(p)}>{baseOf(p)}</button>
+              <button type="button" className={`truncate rounded px-1 hover:text-fg ${i === all.length - 1 ? "text-fg" : ""}`} onClick={() => setLevel(p)}>{baseOf(p)}</button>
             </span>
           ))}
-          {flow?.map((id, i) => (
-            <span key={`${id}:${i}`} className="flex min-w-0 items-center gap-1">
-              <span aria-hidden className="text-dim/70">›</span>
-              <button type="button" className={`truncate rounded px-1 font-mono text-[12px] hover:text-fg ${i === flow.length - 1 ? "text-fg" : ""}`} onClick={() => setFlow(flow.slice(0, i + 1))}>
-                {fns.get(id)?.name ?? id}
-              </button>
-            </span>
-          ))}
-          {mode === "files" && !flow && level === null && <span className="truncate">› {targetName}</span>}
+          {mode === "files" && level === null && <span className="truncate">› {targetName}</span>}
         </nav>
         <div ref={searchBox} className="relative w-56 shrink" onFocus={() => setSearchOpen(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSearchOpen(false); }} data-codemap-search>
           <Search value={query} onChange={(v) => { setQuery(v); setSearchOpen(true); }} placeholder={t("Find function or file (⌘F)")} onSubmit={() => { if (hits[0]) pick(hits[0].focus); }} />
@@ -216,12 +241,10 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
           <FilterChip label={t("Changed only")} active={filters.changedOnly} onClick={() => toggle("changedOnly")} title={mode === "entries" ? t("Only entry points whose chain reaches a function changed in this branch") : t("Only functions changed in this branch and their direct neighbours")} />
         </div>
         <button type="button" className={ghostSm} disabled={!openFileHit} onClick={() => openFileHit && go(openFileHit)} title={openFile ?? t("No file tab is open")} data-codemap-open-file>{t("Go to open file")}</button>
-        {!flow && <button type="button" className={ghostSm} onClick={resetLayout} data-codemap-reset>{t("Reset layout")}</button>}
+        <button type="button" className={ghostSm} onClick={resetLayout} data-codemap-reset>{t("Reset layout")}</button>
       </div>
       <div className="relative flex min-h-0 flex-1">
-        {flow ? (
-          <CodemapFlow key={flow.join(">")} t={t} target={target} graph={graph} trail={flow} onTrail={setFlow} onOpenInCode={onOpenInCode} />
-        ) : mode === "entries" && entries ? (
+        {mode === "entries" && entries ? (
           <>
             <CodemapCanvas
               t={t}
@@ -235,8 +258,9 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               selection={selection}
               onSelect={setSelection}
               center={center}
-              onEnter={(n) => { if (n.kind === "function" && n.fn) setFlow([n.fn]); }}
-              onFlow={(id) => setFlow([id])}
+              onEnter={(n) => { if (n.kind === "function" && n.fn) openFlow(n.fn, true); }}
+              onFlow={(id) => openFlow(id, true)}
+              onOpen={(id) => openFlow(id, false)}
               onOpenInCode={onOpenInCode}
               memo={canvasMemo}
               bandLabel={(k) => (k === EXTERNAL_BAND ? t("External code") : k === "" ? targetName : k)}
@@ -262,7 +286,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onSelect={setSelection}
             center={center}
             onEnter={enter}
-            onFlow={(id) => setFlow([id])}
+            onFlow={(id) => openFlow(id, true)}
+            onOpen={(id) => openFlow(id, false)}
             onOpenInCode={onOpenInCode}
             memo={canvasMemo}
           />
@@ -270,6 +295,30 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
           <div className="grid flex-1 place-items-center text-[13px] text-dim">{data.status?.state === "unavailable" ? st.text : t("The map fills while the index runs.")}</div>
         )}
       </div>
+      {flow && (
+        <div className="absolute inset-0 z-30 flex justify-end bg-black/35" onPointerDown={(e) => { if (e.target === e.currentTarget) closeFlow(); }} data-codemap-modal={flowWide ? "wide" : "side"}>
+          <div ref={sheetRef} role="dialog" aria-modal="true" aria-label={t("Flow")} className="relative flex h-full max-w-full flex-col border-l border-edge bg-panel shadow-2xl"
+            style={{ width: flowWide ? "100%" : sheetW !== null ? sheetW : `min(${SHEET_DEFAULT}px, 66%)`, minWidth: flowWide ? undefined : SHEET_MIN }}>
+            {!flowWide && <div className="absolute inset-y-0 left-0 z-10 w-2 -translate-x-1/2 cursor-col-resize hover:bg-accent/40" onPointerDown={resize} role="separator" aria-orientation="vertical" data-codemap-modal-edge />}
+            <div className="flex h-10 shrink-0 items-center gap-1 border-b border-edge px-3 text-[12.5px]">
+              <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap text-dim" aria-label={t("Flow")} data-codemap-flow-crumbs>
+                {levelTrail(flowFile ?? "").slice(1).map((p) => <span key={p} className="flex shrink-0 items-center gap-1"><span>{baseOf(p)}</span><span aria-hidden className="text-dim/70">›</span></span>)}
+                {flow.map((id, i) => (
+                  <span key={`${id}:${i}`} className="flex min-w-0 items-center gap-1">
+                    {i > 0 && <span aria-hidden className="text-dim/70">›</span>}
+                    <button type="button" className={`truncate rounded px-1 font-mono text-[12px] hover:text-fg ${i === flow.length - 1 ? "text-fg" : ""}`} onClick={() => setFlow(flow.slice(0, i + 1))}>
+                      {fns.get(id)?.name ?? id}
+                    </button>
+                  </span>
+                ))}
+              </nav>
+              <button type="button" className={ghostSm} onClick={() => setFlowWide((v) => !v)} data-codemap-modal-wide>{flowWide ? t("Side panel") : t("Full width")}</button>
+              <button type="button" className={ghostSm} onClick={closeFlow} aria-label={t("Close")} data-codemap-modal-close>×</button>
+            </div>
+            <CodemapFlow key={flow.join(">")} t={t} target={target} graph={graph} trail={flow} onTrail={setFlow} onOpenInCode={onOpenInCode} />
+          </div>
+        </div>
+      )}
       <div className={`flex h-7 shrink-0 items-center gap-2 border-t border-edge px-3 text-[11.5px] ${st.tone === "danger" ? "text-danger" : st.tone === "warn" ? "text-warn" : "text-dim"}`} role="status" data-codemap-status={data.status?.state ?? ""}>
         <span className="truncate">{st.text}</span>
         {notes.map((n, i) => <span key={i} className="min-w-0 truncate text-dim" data-codemap-note>· {n}</span>)}
