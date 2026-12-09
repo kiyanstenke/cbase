@@ -10,7 +10,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm } from "@/components/CbKit";
 import { codemapSource, type CodemapGraph, type CodemapTarget } from "@/lib/api";
-import { flowModel, stepAtLine, type FlowArm, type FlowStep } from "@/lib/codemap-flow";
+import { flowModel, highlightLines, stepAtLine, type FlowArm, type FlowStep } from "@/lib/codemap-flow";
+import { DARK_MODERN, LIGHT_MODERN } from "@/components/code/codeTheme";
+import { useResolvedTheme } from "@/lib/theme";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 type Mark = { from: number; to: number } | null;
@@ -60,6 +62,9 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
     const links = { edges: graph.edges.filter((e) => e.from === fn.id), external: graph.external.filter((x) => x.from === fn.id) };
     return flowModel(source.text, language, fn, links, { path: fn.file });
   }, [fn, graph, language, source.text]);
+  // The code beside the flow in the editor's colours (Dark/Light Modern).
+  const colored = useMemo(() => (fn && language && source.text !== null ? highlightLines(source.text, language, { path: fn.file, from: fn.start.line, to: fn.end.line }) : null), [fn, language, source.text]);
+  const palette = useResolvedTheme() === "dark" ? DARK_MODERN : LIGHT_MODERN;
   const names = useMemo(() => new Map((graph?.functions ?? []).map((f) => [f.id, f.container ? `${f.container}.${f.name}` : f.name])), [graph]);
 
   const [hoverMark, setHoverMark] = useState<Mark>(null);
@@ -216,7 +221,7 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
             onClick={(e) => { e.stopPropagation(); const s = model ? stepAtLine(model.steps, line) : null; setPinned(s ? { from: s.from, to: s.to } : null); }}
             data-codemap-line={line}>
             <span className="w-12 shrink-0 select-none pr-3 text-right text-dim/70">{line + 1}</span>
-            <span>{text || " "}</span>
+            <span>{colored?.[i]?.length ? colored[i].map((g, j) => <span key={j} style={g.role ? { color: palette[g.role] } : undefined}>{g.text}</span>) : text || " "}</span>
           </div>
         );
       })}

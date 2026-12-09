@@ -39,6 +39,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   A click on a function opens its flow in a floating, rounded panel on the right (drag its left edge to resize); the map
   stays usable beside it — pan, zoom, click another function to swap the panel, click empty map or press Escape to close: its name, file:line, callers and callees to jump to, and "Code | Flow | Both" — both side by
   side once the panel is wide enough. A double-click opens it at full width.
+  The code in the panel is coloured like the editor (Dark Modern / Light Modern).
   Entry points show their whole name and path; their box grows to fit instead of cutting it.
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports

@@ -11,6 +11,7 @@
 import { parser as jsParser } from "@lezer/javascript";
 import { parser as pyParser } from "@lezer/python";
 import type { SyntaxNode } from "@lezer/common";
+import { highlightTree, tagHighlighter, tags as tg } from "@lezer/highlight";
 
 export type FlowPos = { line: number; character: number };
 export type FlowLanguage = "typescript" | "javascript" | "python";
@@ -47,9 +48,7 @@ export function flowModel(source: string, language: FlowLanguage, fn: { start: F
   const offsetOf = (p: FlowPos) => Math.min(source.length, (starts[Math.min(Math.max(0, p.line), starts.length - 1)] ?? 0) + Math.max(0, p.character));
   const lineOf = (off: number) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= off) lo = m; else hi = m - 1; } return lo; };
   const python = language === "python";
-  const tsx = /\.tsx$/.test(o.path ?? ""), jsx = /\.jsx$/.test(o.path ?? "");
-  const parser = python ? pyParser : jsParser.configure({ dialect: [language === "typescript" ? "ts" : "", tsx || jsx ? "jsx" : ""].filter(Boolean).join(" ") });
-  const tree = parser.parse(source);
+  const tree = parserFor(language, o.path).parse(source);
   // The function node: the smallest function-like node that holds the selection (the name); else the largest one starting on the
   // function's first line (`const f = () => …`: the name stands before the arrow).
   const sel = offsetOf(fn.selection);
@@ -326,4 +325,60 @@ export function stepAtLine(steps: readonly FlowStep[], line: number): FlowStep |
   let best: FlowStep | null = null;
   for (const s of flatSteps(steps)) if (s.from <= line && line <= s.to && (!best || s.to - s.from <= best.to - best.from)) best = s;
   return best;
+}
+
+// ── Code colours (the code beside the flow) ──────────────────────────────────────────────────────────────────────────────────────
+function parserFor(language: FlowLanguage, path = "") {
+  if (language === "python") return pyParser;
+  const jsx = /\.[jt]sx$/.test(path);
+  return jsParser.configure({ dialect: [language === "typescript" ? "ts" : "", jsx ? "jsx" : ""].filter(Boolean).join(" ") });
+}
+/** The roles of components/code/codeTheme.ts (SyntaxColors keys): the panel colours the code like the editor (Dark/Light Modern). */
+export type CodeRole = "keyword" | "controlWord" | "string" | "regexp" | "escape" | "fn" | "type" | "variable" | "constant" | "count" | "comment" | "tag" | "attribute" | "operator" | "punctuation" | "meta";
+export type CodeSegment = { text: string; role: CodeRole | null };
+// The same tag → role rules as the editor's syntaxRules (the most specific tag wins).
+const HIGHLIGHTER = tagHighlighter([
+  { tag: [tg.keyword, tg.definitionKeyword, tg.modifier, tg.operatorKeyword, tg.self, tg.bool, tg.null, tg.atom, tg.special(tg.brace), tg.function(tg.punctuation)], class: "keyword" },
+  { tag: [tg.controlKeyword, tg.moduleKeyword], class: "controlWord" },
+  { tag: [tg.name, tg.variableName, tg.propertyName], class: "variable" },
+  { tag: [tg.function(tg.variableName), tg.function(tg.propertyName), tg.function(tg.definition(tg.variableName)), tg.function(tg.definition(tg.propertyName)), tg.macroName], class: "fn" },
+  { tag: [tg.typeName, tg.className, tg.namespace], class: "type" },
+  { tag: [tg.constant(tg.name), tg.constant(tg.variableName), tg.constant(tg.propertyName)], class: "constant" },
+  { tag: [tg.number, tg.integer, tg.float, tg.unit], class: "count" },
+  { tag: [tg.string, tg.special(tg.string), tg.docString, tg.character, tg.attributeValue], class: "string" },
+  { tag: [tg.regexp], class: "regexp" },
+  { tag: [tg.escape], class: "escape" },
+  { tag: [tg.comment, tg.lineComment, tg.blockComment, tg.docComment], class: "comment" },
+  { tag: [tg.tagName], class: "tag" },
+  { tag: [tg.attributeName], class: "attribute" },
+  { tag: [tg.operator], class: "operator" },
+  { tag: [tg.punctuation, tg.separator, tg.bracket], class: "punctuation" },
+  { tag: [tg.meta, tg.processingInstruction], class: "meta" },
+]);
+
+/** Lines `from`..`to` (0-based, inclusive) of a file as coloured segments; the whole file is parsed (a line needs its context). */
+export function highlightLines(source: string, language: FlowLanguage, o: { path?: string; from: number; to: number }): CodeSegment[][] {
+  const starts = lineStarts(source);
+  const from = Math.max(0, Math.min(o.from, starts.length - 1)), to = Math.max(from, Math.min(o.to, starts.length - 1));
+  const endOf = (l: number) => (l + 1 < starts.length ? starts[l + 1] - 1 : source.length);
+  const marks: { from: number; to: number; role: CodeRole }[] = [];
+  highlightTree(parserFor(language, o.path).parse(source), HIGHLIGHTER, (a, b, cls) => { marks.push({ from: a, to: b, role: cls.split(" ")[0] as CodeRole }); }, starts[from], endOf(to));
+  const lines: CodeSegment[][] = [];
+  let k = 0;
+  for (let l = from; l <= to; l++) {
+    const ls = starts[l], le = endOf(l);
+    const segs: CodeSegment[] = [];
+    let pos = ls;
+    while (k < marks.length && marks[k].to <= ls) k++;
+    for (let j = k; j < marks.length && marks[j].from < le; j++) {
+      const a = Math.max(marks[j].from, ls), b = Math.min(marks[j].to, le);
+      if (b <= pos) continue;
+      if (a > pos) segs.push({ text: source.slice(pos, a), role: null });
+      segs.push({ text: source.slice(Math.max(a, pos), b), role: marks[j].role });
+      pos = b;
+    }
+    if (pos < le) segs.push({ text: source.slice(pos, le), role: null });
+    lines.push(segs.map((x) => ({ ...x, text: x.text.replace(/\r$/, "") })).filter((x) => x.text));
+  }
+  return lines;
 }

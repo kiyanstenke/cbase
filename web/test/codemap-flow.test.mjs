@@ -14,12 +14,15 @@
 //             its calls plus a return.
 //   (python)  if / elif / else with the condition's call first, while, try / except / finally, raise, return.
 //   (lines)   a line of the code finds the innermost step that covers it (code -> diagram marking).
+//   (colors)  the code beside the flow in the editor's roles: export/for module and control words, function a keyword, types,
+//             strings, numbers, a called function; the segments give back each line exactly; Python too.
 //
 // COUNTER-TESTS BUILT IN (each a copy with ONE changed spot; the named check must turn red; a stale spot is red too):
 //   plain statements not collapsed; else arm dropped; elif not an arm; no exact end matching; no fallback matching; site matched by
 //   its start inside the name only (the old rule, misses tsserver's ranges); await never marked; finally dropped;
 //   callback bodies walked; the enclosing function wins over the arrow; return without its calls; external sites ignored;
-//   except arms dropped; a Python condition's call lost; stepAtLine takes the outer step.
+//   except arms dropped; a Python condition's call lost; stepAtLine takes the outer step; code colours: strings uncoloured,
+//   function calls as variables, lines shifted, text lost between marks.
 //
 // Run:  node --test web/test/codemap-flow.test.mjs
 import { test, after } from "node:test";
@@ -49,6 +52,10 @@ const SABOTAGES = {
   "external sites ignored": { old: "for (const x of links.external) for (const s of x.sites) sites.push(", fresh: "for (const x of links.external.slice(0, 0)) for (const s of x.sites) sites.push(", catches: "linking" },
   "except arms dropped": { old: "      else arms.push({ label: short(text(parts[i].from, parts[at].from).replace(/:$/, \"\")), steps });", fresh: "      else void steps;", catches: "python" },
   "a Python condition's call lost": { old: "      if (w !== \"else\") for (const c of parts.slice(i + 1, bodyAt)) pre.push(...callsIn(c));\n", fresh: "", catches: "python" },
+  "code colours: strings uncoloured": { old: "  { tag: [tg.string, tg.special(tg.string), tg.docString, tg.character, tg.attributeValue], class: \"string\" },\n", fresh: "", catches: "colors" },
+  "code colours: function calls as variables": { old: "tg.function(tg.definition(tg.propertyName)), tg.macroName], class: \"fn\" },", fresh: "tg.function(tg.definition(tg.propertyName)), tg.macroName], class: \"variable\" },", catches: "colors" },
+  "code colours: lines shifted": { old: "    const ls = starts[l], le = endOf(l);", fresh: "    const ls = starts[l + 1] ?? source.length, le = endOf(l + 1);", catches: "colors" },
+  "code colours: text lost between marks": { old: "      if (a > pos) segs.push({ text: source.slice(pos, a), role: null });\n", fresh: "", catches: "colors" },
   "stepAtLine takes the outer step": { old: "(!best || s.to - s.from <= best.to - best.from)", fresh: "!best", catches: "lines" },
 };
 
@@ -217,6 +224,21 @@ const CHECKS = {
     assert.equal(m.stepAtLine(f.steps, 1), null, "outside the function: nothing");
     assert.equal(m.lineStarts("a\nbc\n").join(","), "0,2,5");
   },
+  colors(m) {
+    const L = m.highlightLines(TS, "typescript", { path: "src/handle.ts", from: 2, to: 26 });
+    assert.equal(L.length, 25, "one entry per line of the function");
+    const roleOf = (line, text) => L[line - 2].find((g) => g.text === text)?.role ?? null;
+    assert.deepEqual(L.map((segs) => segs.map((g) => g.text).join("")), TS.split("\n").slice(2, 27), "the segments give back the lines exactly");
+    assert.equal(roleOf(2, "export"), "controlWord", "export is a module word (VS Code: purple)");
+    assert.equal(roleOf(2, "function"), "keyword");
+    assert.equal(roleOf(2, "Request"), "type");
+    assert.equal(roleOf(7, "\"no id\""), "string");
+    assert.equal(roleOf(4, "1"), "count");
+    assert.equal(roleOf(14, "save"), "fn", "a called function");
+    assert.equal(roleOf(13, "for"), "controlWord");
+    const P = m.highlightLines(PY, "python", { from: 0, to: 2 });
+    assert.ok(P.flat().some((g) => g.role === "keyword" || g.role === "controlWord"), "Python too");
+  },
 };
 
 test("the flow model: TS and Python samples, linking via sites, arrows, line marking", () => {
@@ -239,5 +261,5 @@ test("counter-tests: every sabotage hits exactly one spot and its check turns re
 
 test("the parsers are direct dependencies of the web client", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(webDir, "package.json"), "utf8"));
-  for (const d of ["@lezer/javascript", "@lezer/python", "@lezer/common"]) assert.ok(pkg.dependencies[d], `${d} in web/package.json`);
+  for (const d of ["@lezer/javascript", "@lezer/python", "@lezer/common", "@lezer/highlight"]) assert.ok(pkg.dependencies[d], `${d} in web/package.json`);
 });
