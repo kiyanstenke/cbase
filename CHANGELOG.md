@@ -45,6 +45,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   FastAPI routes written over several lines or with an empty path are found, and calls through the project's own wrappers
   (`request(method, path)`, `self._send(...)`, helpers of helpers) link from the caller that supplies the path, with
   constants imported from other files resolved.
+  A call that creates an object links to the class's constructor on the code map (its own, or one inherited from a class of
+  the project); a class without one, such as a dataclass or a model, is a linked step and callee in the flow panel that
+  opens the class in the code.
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`

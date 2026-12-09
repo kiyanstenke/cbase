@@ -59,13 +59,18 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
   }, [target.apiBase, target.instance, fn?.file, graph?.version]); // eslint-disable-line react-hooks/exhaustive-deps
   const model = useMemo(() => {
     if (!fn || !graph || !language || source.text === null) return null;
-    const links = { edges: graph.edges.filter((e) => e.from === fn.id), external: graph.external.filter((x) => x.from === fn.id) };
+    // A class without a constructor of its own (spec Fassung 6) links like a call; opening it shows the class in the code.
+    const constructs = graph.constructs.filter((x) => x.from === fn.id).map((x) => ({ ...x, kind: "call" as const }));
+    const links = { edges: [...graph.edges.filter((e) => e.from === fn.id), ...constructs], external: graph.external.filter((x) => x.from === fn.id) };
     return flowModel(source.text, language, fn, links, { path: fn.file });
   }, [fn, graph, language, source.text]);
   // The code beside the flow in the editor's colours (Dark/Light Modern).
   const colored = useMemo(() => (fn && language && source.text !== null ? highlightLines(source.text, language, { path: fn.file, from: fn.start.line, to: fn.end.line }) : null), [fn, language, source.text]);
   const palette = useResolvedTheme() === "dark" ? DARK_MODERN : LIGHT_MODERN;
-  const names = useMemo(() => new Map((graph?.functions ?? []).map((f) => [f.id, f.container ? `${f.container}.${f.name}` : f.name])), [graph]);
+  const names = useMemo(() => new Map([...(graph?.functions ?? []).map((f) => [f.id, f.container ? `${f.container}.${f.name}` : f.name] as const), ...(graph?.classes ?? []).map((c) => [c.id, c.name] as const)]), [graph]);
+  const classes = useMemo(() => new Map((graph?.classes ?? []).map((c) => [c.id, c])), [graph]);
+  // A function goes one level deeper; a class (no box, no flow) opens in the code.
+  const open = (id: string) => { const c = classes.get(id); if (c) onOpenInCode(c.file, c.line, c.character); else onTrail([...trail, id]); };
 
   const [hoverMark, setHoverMark] = useState<Mark>(null);
   const [pinned, setPinned] = useState<Mark>(null);
@@ -88,7 +93,7 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
   const neighbours = useMemo(() => {
     if (!graph || !fn) return { callers: [] as string[], callees: [] as string[] };
     const callers = new Set<string>(), callees = new Set<string>();
-    for (const e of [...graph.edges, ...graph.bridges]) {
+    for (const e of [...graph.edges, ...graph.bridges, ...graph.constructs]) {
       if (e.from === e.to) continue;
       if (e.to === fn.id) callers.add(e.from);
       if (e.from === fn.id) callees.add(e.to);
@@ -133,11 +138,12 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
         const linked = s.target !== null;
         return (
           <div {...stepProps(s)}
-            onDoubleClick={linked ? (e) => { e.stopPropagation(); onTrail([...trail, s.target!]); } : undefined}
-            title={linked ? t("Double-click to open {name}", { name: names.get(s.target!) ?? s.label }) : s.external ?? undefined}
+            onDoubleClick={linked ? (e) => { e.stopPropagation(); open(s.target!); } : undefined}
+            title={linked ? t(classes.has(s.target!) ? "Double-click to open the class {name} in the code" : "Double-click to open {name}", { name: names.get(s.target!) ?? s.label }) : s.external ?? undefined}
             className={`flex max-w-[280px] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[12px] ${linked ? "border-accent/50 bg-panel text-fg" : "border-transparent bg-hover text-dim"} ${ring(s)}`}
-            data-flow-call={linked ? "linked" : s.external ? "external" : "unlinked"}>
+            data-flow-call={linked ? (classes.has(s.target!) ? "class" : "linked") : s.external ? "external" : "unlinked"}>
             {s.await && <span className="shrink-0 font-sans text-[10px] text-dim">{t("await")}</span>}
+            {linked && classes.has(s.target!) && <span className="shrink-0 font-sans text-[10px] text-dim">{t("class")}</span>}
             <span className="min-w-0 truncate">{s.label}</span>
             {s.external && <span className="shrink-0 font-sans text-[10px] text-dim">{s.external}</span>}
           </div>
@@ -184,8 +190,8 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
       <span className="mr-1 text-[11px] text-dim">{label}</span>
       {ids.length === 0 && <span className="text-[11px] text-dim">—</span>}
       {ids.slice(0, NEIGHBOURS_SHOWN).map((x) => (
-        <button key={x} type="button" className="max-w-[200px] truncate rounded-md border border-edge px-1.5 py-[1px] font-mono text-[11px] hover:border-accent/60 hover:text-fg" onClick={(e) => { e.stopPropagation(); onTrail([...trail, x]); }} title={x} data-codemap-neighbour={x}>
-          {names.get(x) ?? x}
+        <button key={x} type="button" className="max-w-[200px] truncate rounded-md border border-edge px-1.5 py-[1px] font-mono text-[11px] hover:border-accent/60 hover:text-fg" onClick={(e) => { e.stopPropagation(); open(x); }} title={classes.has(x) ? t("Open the class {name} in the code", { name: names.get(x) ?? x }) : x} data-codemap-neighbour={x}>
+          {classes.has(x) && <span className="mr-1 font-sans text-[10px] text-dim">{t("class")}</span>}{names.get(x) ?? x}
         </button>
       ))}
       {ids.length > NEIGHBOURS_SHOWN && <span className="text-[11px] text-dim">{t("+{n} more", { n: ids.length - NEIGHBOURS_SHOWN })}</span>}

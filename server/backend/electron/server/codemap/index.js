@@ -37,7 +37,7 @@ import { indexFile } from "./extract.js";
 import { buildGraph } from "./graph.js";
 import { isManifest, programsOf } from "./entries.js";
 
-export const CACHE_SCHEMA = 5; // 3: route receivers, mount facts, base-URL calls; 4: entry facts and manifest programs (entries.js); 5: syntax-tree HTTP facts (pieces, forwards, consts)
+export const CACHE_SCHEMA = 6; // 3: route receivers, mount facts, base-URL calls; 4: entry facts and manifest programs (entries.js); 5: syntax-tree HTTP facts (pieces, forwards, consts); 6: classes
 export const STATES = Object.freeze(["idle", "indexing", "paused", "ready", "unavailable"]);
 /** The language server behind a language of the contract (TS and JS share one). */
 const SERVER_OF = Object.freeze({ typescript: "ts", javascript: "ts", python: "python" });

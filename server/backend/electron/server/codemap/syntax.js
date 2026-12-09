@@ -18,6 +18,7 @@
 //             their function: the candidates for a call through a WRAPPER (a function that hands a parameter on as the path or the
 //             method of a client call — resolved over the whole project in clients.js). `args`/`kwargs` are pieces; capped.
 //   consts    { NAME: pieces } module-level string constants (other files resolve imported names through them)
+//   classes   [{ offset, name, bases? }] — class definitions (offset of the name) with the names of their base classes
 //   routes    [{ offset, path, method?, handler?, receiver? }] — FastAPI/Flask decorators `@recv.get("/x")`, `@recv.route("/x",
 //             methods=[…])`, `@recv.websocket("/ws")` (method "WS"), also over several lines and with an EMPTY path (`""`: the
 //             router's prefix alone); `recv.add_api_route("/x", handler, methods=[…])`; express-style `recv.get("/x", …, handler)`
@@ -69,7 +70,7 @@ function parserFor(language, file) {
 function compute(src, language, file) {
   const py = language === "python";
   let tree;
-  try { tree = parserFor(language, file).parse(src); } catch { return { clients: [], forwards: [], consts: {}, routes: [] }; }
+  try { tree = parserFor(language, file).parse(src); } catch { return { clients: [], forwards: [], consts: {}, routes: [], classes: [] }; }
   const text = (n) => src.slice(n.from, n.to);
 
   // ── Scopes: functions, their names and parameters; declarations per scope ─────────────────────────────────────────────────
@@ -505,7 +506,21 @@ function compute(src, language, file) {
     // Only what can be part of a URL path (a "/" or a scheme) — not every string of an i18n table.
     if (v.some((p) => typeof p.lit === "string" && /\/|^https?:/i.test(p.lit)) && !v.some((p) => p.param !== undefined)) { consts[d.name] = v; kept++; }
   }
-  return { clients: clients.sort((a, b) => a.offset - b.offset), forwards, consts, routes: routes.sort((a, b) => a.offset - b.offset) };
+  // ── Classes: name and base classes (graph.js resolves a call of a class to its constructor, also an inherited one) ──────
+  const classes = [];
+  tree.iterate({
+    enter(r) {
+      if (r.name !== "ClassDefinition" && r.name !== "ClassDeclaration") return;
+      const c = kids(r.node);
+      const nameNode = c.find((x) => x.name === "VariableName" || x.name === "VariableDefinition");
+      if (!nameNode) return;
+      const bases = [];
+      if (py) { const al = c.find((x) => x.name === "ArgList"); for (const b of al ? callArgs(al).args : []) if (b.name === "VariableName" || b.name === "MemberExpression") bases.push(text(b).split(".").at(-1)); }
+      else { const ext = c.findIndex((x) => x.name === "extends"); const b = ext >= 0 ? c[ext + 1] : null; if (b && (b.name === "VariableName" || b.name === "MemberExpression")) bases.push(text(b).split(".").at(-1)); }
+      classes.push({ name: text(nameNode), offset: nameNode.from, ...(bases.length ? { bases } : {}) });
+    },
+  });
+  return { clients: clients.sort((a, b) => a.offset - b.offset), forwards, consts, routes: routes.sort((a, b) => a.offset - b.offset), classes };
 }
 
 // The names a file imports (resolved over the project in clients.js through mounts.js's import facts).

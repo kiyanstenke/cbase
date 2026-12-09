@@ -43,6 +43,10 @@
 //        wrapper carrying the method, the caller's call edge picking among two of one name, imported constants (in front = a base,
 //        at the end resolved), a name-only guess giving way; no bridge from a wrapper itself, a caller of a plain endpoint
 //        function, a glued unused wrapper, across languages or on another object (`conn.request`, `super().request`)
+//   (23) a call of a class (spec Fassung 6): an own constructor (not the base's), one inherited from a base class of the project,
+//        one tsserver reports directly; a dataclass and a class with a base outside the project lead to the class itself
+//        (`constructs`, `classes` with the place of the name). Counter-tests, each red alone: no inherited constructor · the base's
+//        before the own one · class calls dropped · Python bases not read · classes not stored in the entry.
 // Counter-tests (ONE sabotage each, this file run, then restored byte-exactly — sha256 before/after; all seen red):
 //   graph.js `if (c.external)` → false => (1) · index.js scan without the isGeneratedPath skip => (1) · indexQueue without the
 //   isGeneratedText branch => (1) · extract.js site without `end` => (1) · graph.js `(tests || !e.test)` → true => (2) ·
@@ -1179,4 +1183,66 @@ test("(22b) after the review: constants in front, guesses with a parameter, gene
     "s/docs.js": { language: "javascript", routes: routeDeclarations(EXPRESS_DOCS, "javascript").map(({ offset, ...r }) => r), mounts: mountFacts(EXPRESS_DOCS, "javascript") },
   });
   assert.deepEqual(inline.get("s/docs.js"), [["/svc/documents/:id"]], "app.use(\"/svc\", require(\"./docs\"))");
+});
+
+// ── (23) a call of a class (spec Fassung 6) ────────────────────────────────────────────────────────────────────────────────────
+const C_MODELS = [
+  "from dataclasses import dataclass", //  0
+  "",                                  //  1
+  "",                                  //  2
+  "@dataclass",                        //  3
+  "class Lauf:",                       //  4
+  "    start: float",                  //  5
+  "",                                  //  6
+  "",                                  //  7
+  "class Base:",                       //  8
+  "    def __init__(self, x):",        //  9
+  "        self.x = x",                // 10
+  "",                                  // 11
+  "",                                  // 12
+  "class Child(Base):",                // 13
+  "    pass",                          // 14
+  "",                                  // 15
+  "",                                  // 16
+  "class Own(Base):",                  // 17
+  "    def __init__(self):",           // 18
+  "        super().__init__(1)",       // 19
+  "",                                  // 20
+  "",                                  // 21
+  "class Model(BaseModel):",           // 22
+  "    name: str",                     // 23
+  "",
+].join("\n");
+const C_RUN = ["from models import Lauf, Child, Own, Model", "", "", "def go():", "    Lauf(1)", "    Child(2)", "    Own()", "    Model(name=\"x\")", ""].join("\n");
+const C_SVC = ["export class Svc {", "  constructor(private a: number) {", "  }", "}", "export function make() {", "  return new Svc(1);", "}", ""].join("\n");
+test("(23) a call of a class leads to its constructor (own or inherited), else to the class itself", () => {
+  const r = (sl, sc, el, ec) => ({ start: { line: sl, character: sc }, end: { line: el, character: ec } });
+  const sym = (name, kind, range, sel, children) => ({ name, kind, range, selectionRange: sel, ...(children ? { children } : {}) });
+  const modelSyms = [
+    sym("Lauf", 5, r(3, 0, 5, 16), r(4, 6, 4, 10)),
+    sym("Base", 5, r(8, 0, 10, 18), r(8, 6, 8, 10), [sym("__init__", 6, r(9, 4, 10, 18), r(9, 8, 9, 16))]),
+    sym("Child", 5, r(13, 0, 14, 8), r(13, 6, 13, 11)),
+    sym("Own", 5, r(17, 0, 19, 27), r(17, 6, 17, 9), [sym("__init__", 6, r(18, 4, 19, 27), r(18, 8, 18, 16))]),
+    sym("Model", 5, r(22, 0, 23, 13), r(22, 6, 22, 11)),
+  ];
+  const svcSyms = [sym("Svc", 5, r(0, 0, 3, 1), r(0, 13, 0, 16), [sym("constructor", 9, r(1, 2, 2, 3), r(1, 2, 1, 13))]), sym("make", 12, r(4, 0, 6, 1), r(4, 16, 4, 20))];
+  const entry = (rel, language, text, syms, calls = []) => {
+    const functions = functionsOf(rel, language, syms, text);
+    return { language, test: false, functions, calls, ...sourceFacts(rel, language, text, new Set(functions.map((f) => f.name)), functions) };
+  };
+  const call = (from, name, file, line, character) => ({ from, name, file, sel: { line, character }, sites: [{ line: 0, character: 0, end: { line: 0, character: 1 } }] });
+  const entries = {
+    "models.py": entry("models.py", "python", C_MODELS, modelSyms),
+    "run.py": entry("run.py", "python", C_RUN, [sym("go", 12, r(3, 0, 7, 22), r(3, 4, 3, 6))], [
+      call("run.py#go", "Lauf", "models.py", 4, 6), call("run.py#go", "Child", "models.py", 13, 6), call("run.py#go", "Own", "models.py", 17, 6), call("run.py#go", "Model", "models.py", 22, 6),
+    ]),
+    // tsserver reports the constructor itself, named after the class
+    "svc.ts": entry("svc.ts", "typescript", C_SVC, svcSyms, [call("svc.ts#make", "Svc", "svc.ts", 1, 2)]),
+  };
+  const g = buildGraph({ root: "/r", version: 1, entries });
+  assert.deepEqual(g.edges.map((e) => `${e.from} -> ${e.to}`).sort(), ["run.py#go -> models.py#Base.__init__", "run.py#go -> models.py#Own.__init__", "svc.ts#make -> svc.ts#Svc.constructor"],
+    "an inherited constructor (Child → Base.__init__), an own one (Own.__init__, not the base's), a TS constructor reported directly");
+  assert.deepEqual(g.constructs.map((c) => `${c.from} -> ${c.to}`).sort(), ["run.py#go -> class:models.py#Lauf", "run.py#go -> class:models.py#Model"], "a dataclass and a class whose base is outside the project: the class itself");
+  assert.deepEqual(g.classes.map((c) => [c.id, c.line, c.character]).sort(), [["class:models.py#Lauf", 4, 6], ["class:models.py#Model", 22, 6]], "the classes with their place in the code");
+  assert.deepEqual(g.constructs[0].sites.length, 1);
 });

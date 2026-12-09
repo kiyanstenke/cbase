@@ -39,6 +39,7 @@
 //   gesture (spec Fassung 3, V1–V4): a box body drags the box; the middle button ignored; pointercancel not heard; a stuck gesture
 //        pans on; pointer capture on the pressed element; a layout reload clears every drag; the dragged box snaps back; a kept pan
 //        refitted; pan lost after the flow diagram.
+//   classes (spec Fassung 6): api: a class id without its prefix kept; a construct of an unknown class kept.
 //   entries (spec Fassung 3, N2–N8): api: entry targets unchecked; an entry of an unknown kind kept. map: roots open by default; no
 //        bridge callers; changed-only ignored; called functions are roots; a function lights only what it calls; chains not
 //        followed; one band for all; scheduled starts solid; changed-only walks forward only. wiring (after the review): a
@@ -46,7 +47,7 @@
 //        entries read the files view's positions; write into it; reset clears it; a focus request stays in the entries view; the
 //        canvas lights only direct arrows; ignores bands.
 //   panel (spec Fassung 4): a click opens no panel; a row click opens no panel; a double-click keeps the pending panel; the panel
-//        always wide; an empty-map click keeps the sheet; the sheet dims and blocks the map; Escape keeps the sheet; the edge unclamped; both on a narrow pane.
+//        always wide; a class goes deeper like a function; constructs not linked; an empty-map click keeps the sheet; the sheet dims and blocks the map; Escape keeps the sheet; the edge unclamped; both on a narrow pane.
 //   wiring: VIEWS without CODEMAP; no icon; no German-named view; code area under the map; stage without the map; title row over the map;
 //        jump to every target; CodePane ignores the jump; command also outside the chat; command not registered; the hook does not ask
 //        shouldAsk; the hook does not ask wantGraph; no flush on unmount; the hook writes without takePatch; the view keeps a vanished
@@ -105,6 +106,8 @@ const SABOTAGES = {
   "sync: unavailable languages not listed": { mod: "sync", old: "    if (l.state === \"ok\") continue;", fresh: "    continue;", catches: "sync" },
   "map: a moved function glows": { mod: "map", old: "if (o && o.lines === f.lines", fresh: "if (o && o.start.line === f.start.line && o.lines === f.lines", catches: "live" },
   "map: a vanished level stays": { mod: "map", old: "  for (const p of levelTrail(level).reverse()) if (levelKind(g, p)) return p;", fresh: "  return level;", catches: "level" },
+  "api: a class id without its prefix kept": { mod: "api", old: "if (!id || !id.startsWith(\"class:\") || !file || !name || classIds.has(id)) continue;", fresh: "if (!id || !file || !name || classIds.has(id)) continue;", catches: "classesApi" },
+  "api: a construct of an unknown class kept": { mod: "api", old: "if (!from || !to || !ids.has(from) || !classIds.has(to)) continue;", fresh: "if (!from || !to || !ids.has(from)) continue;", catches: "classesApi" },
   "api: entry targets unchecked": { mod: "api", old: "typeof t === \"string\" && ids.has(t)", fresh: "typeof t === \"string\"", catches: "entriesApi" },
   "api: entry of an unknown kind kept": { mod: "api", old: "if (!key || !kind || !label || !file || entryKeys.has(key)) continue;", fresh: "if (!key || !label || !file || entryKeys.has(key)) continue;", catches: "entriesApi" },
   "entries: roots open by default": { mod: "map", old: "scheduled: true, roots: false }", fresh: "scheduled: true, roots: true }", catches: "entries" },
@@ -380,7 +383,7 @@ CHECKS.sync = ({ sync, api }) => {
   assert.deepEqual(sync.statusLines(api.normCodemapStatus({ state: "unavailable", reason: "weird" }), null)[0], { key: sync.UNKNOWN_REASON, values: { reason: "weird" }, tone: "warn" }, "an unknown code says itself");
   assert.equal(sync.statusLines(api.normCodemapStatus({ state: "paused", reason: "agent" }), null)[0].key, "Index paused, agent working");
 };
-const WHICH = { api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay" };
+const WHICH = { api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api" };
 // The entry-points view (spec Fassung 3).
 const RAW_E = { ...RAW, entries: [
   { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id, "nowhere#x"] },
@@ -391,6 +394,14 @@ CHECKS.entriesApi = ({ api }) => {
   const g = api.normCodemapGraph(RAW_E);
   assert.deepEqual(g.entries.map((e) => [e.key, e.targets]), [["http:served", [FN.served.id]], ["sched:lonely", [FN.lonely.id]]], "an unknown kind drops, an unknown target drops");
   assert.deepEqual(g.entries[0], { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id] });
+};
+// Classes without a constructor of their own (spec Fassung 6).
+CHECKS.classesApi = ({ api }) => {
+  const g = api.normCodemapGraph({ ...RAW, classes: [{ id: "class:src/m.py#Lauf", file: "src/m.py", name: "Lauf", line: 4, character: 6 }, { id: "src/m.py#Odd", file: "src/m.py", name: "Odd", line: 1 }],
+    constructs: [{ from: FN.served.id, to: "class:src/m.py#Lauf", sites: [] }, { from: FN.served.id, to: "class:src/m.py#Gone", sites: [] }, { from: "nowhere#x", to: "class:src/m.py#Lauf", sites: [] }] });
+  assert.deepEqual(g.classes, [{ id: "class:src/m.py#Lauf", file: "src/m.py", name: "Lauf", line: 4, character: 6 }], "a class id without the class: prefix drops");
+  assert.deepEqual(g.constructs.map((c) => [c.from, c.to]), [[FN.served.id, "class:src/m.py#Lauf"]], "an unknown class or caller drops");
+  assert.deepEqual([api.normCodemapGraph(RAW).classes, api.normCodemapGraph(RAW).constructs], [[], []], "an older server: none");
 };
 CHECKS.entries = ({ api, map }) => {
   const g = map.filterGraph(api.normCodemapGraph(RAW_E), OFF);
@@ -519,6 +530,10 @@ const SOURCE_CHECKS = {
     has(w, V, "const k = (e: KeyboardEvent) => { if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); } };", "Escape closes it");
     has(w, V, "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", "the left edge resizes, clamped");
     has(w, F, "const shown: FlowPane = pane === \"both\" && !bothFits ? \"flow\" : pane;", "both only when wide enough");
+    has(w, F, "const open = (id: string) => { const c = classes.get(id); if (c) onOpenInCode(c.file, c.line, c.character); else onTrail([...trail, id]); };", "a class opens in the code, a function one level deeper");
+    has(w, F, "...graph.edges.filter((e) => e.from === fn.id), ...constructs]", "a constructed class links its flow step");
+    has(w, F, "for (const e of [...graph.edges, ...graph.bridges, ...graph.constructs]) {", "a constructed class is a callee chip");
+    has(w, F, "onClick={(e) => { e.stopPropagation(); open(x); }}", "a chip opens through the same way");
   },
   entriesWire(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
@@ -578,6 +593,8 @@ const SOURCE_SABOTAGES = {
   "the sheet dims and blocks the map": { file: "components/codemap/CodemapView.tsx", old: "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", fresh: "className=\"absolute inset-0 z-30 flex justify-end bg-black/35\"", catches: "panel" },
   "Escape keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); }", fresh: "if (e.key === \"Escape\") { e.stopPropagation(); }", catches: "panel" },
   "the edge unclamped": { file: "components/codemap/CodemapView.tsx", old: "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", fresh: "w = Math.round(w0 + (x0 - ev.clientX));", catches: "panel" },
+  "a class goes deeper like a function": { file: "components/codemap/CodemapFlow.tsx", old: "if (c) onOpenInCode(c.file, c.line, c.character); else onTrail", fresh: "if (c) onTrail([...trail, id]); else onTrail", catches: "panel" },
+  "constructs not linked": { file: "components/codemap/CodemapFlow.tsx", old: "...graph.edges.filter((e) => e.from === fn.id), ...constructs]", fresh: "...graph.edges.filter((e) => e.from === fn.id)]", catches: "panel" },
   "both on a narrow pane": { file: "components/codemap/CodemapFlow.tsx", old: "const shown: FlowPane = pane === \"both\" && !bothFits ? \"flow\" : pane;", fresh: "const shown: FlowPane = pane;", catches: "panel" },
   "a foreign selection lights the chain": { file: "components/codemap/CodemapCanvas.tsx", old: "const chained = useMemo(() => (shownSel && view.chain ? view.chain(shownSel) : null), [view, shownSel]);", fresh: "const chained = useMemo(() => (selection && view.chain ? view.chain(selection) : null), [view, selection]);", catches: "entriesWire" },
   "the switch drops the selection": { file: "components/codemap/CodemapView.tsx", old: "setCenter((c) => ({ seq: c.seq + 1, key: selection }));", fresh: "setSelection(null);", catches: "entriesWire" },

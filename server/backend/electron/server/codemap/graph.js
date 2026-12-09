@@ -2,7 +2,7 @@
 // (ops spec 2026-12-05 "Vertrag"), held by server/backend/test/codemap.test.js.
 //
 // buildGraph({ root, version, entries, tests, changes, clipped }) → { version, root, files, functions, edges, external, bridges,
-//   entries, changed: { base, ok, sha? }, clipped? }
+//   entries, classes, constructs, changed: { base, ok, sha? }, clipped? }
 //   entries   { [rel]: cache entry } (index.js) — `generated` entries never appear, `test` ones only with `tests: true`
 //   changes   changes.js changesOf (or null: not computed — `changed.ok` false)
 // Resolution, all within the files SHOWN:
@@ -11,6 +11,10 @@
 //                 callee's file is edited and the caller's is not); otherwise the function with the callee's name in that file
 //                 (a top-level one first). Not found ⇒ dropped (a class, a variable). A callee in a hidden test file is dropped
 //                 as well (it is not foreign code).
+//   class call    (Fassung 6) a call the server reports on a class: an edge to its constructor (own, else inherited from a base
+//                 class of the project, the base found in the same file or as the one class of that name); without one a
+//                 `constructs` entry { from, to: "class:<file>#<name>", sites } and the class in `classes` [{ id, file, name,
+//                 line, character }] — the class has no box, the panel opens it in the code
 //   callback      (E14b) a passed identifier inside a function → a function of the same file with that name, else the ONE
 //                 exported function with that name in the project; never the function itself, never where a call edge to the
 //                 same target exists.
@@ -36,6 +40,7 @@ import { matchRoutes } from "./http.js";
 import { importBindings, routePaths } from "./mounts.js";
 import { resolveClients } from "./clients.js";
 
+const CTORS = ["__init__", "__new__", "__post_init__", "constructor"];
 const before = (a, b) => a.line < b.line || (a.line === b.line && a.character <= b.character);
 const contains = (fn, p) => before(fn.start, p) && before(p, fn.end);
 const key = (file, p) => `${file}:${p.line}:${p.character}`;
@@ -94,6 +99,31 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
     const target = edges.get(k);
     for (const s of sites || []) if (!target.sites.some((x) => sameSite(x, s))) target.sites.push(s);
   };
+  // Classes (Fassung 6): a call the language server reports on a CLASS leads to its constructor — its own `__init__` /
+  // `__new__` / `__post_init__` / `constructor`, else one inherited from a base class of the project — or, without one, to the
+  // class itself (`constructs`, a dataclass or model: opened in the code, no box of its own).
+  const classesByName = new Map();
+  for (const [rel, e] of shown) for (const k of e.classes || []) { if (!classesByName.has(k.name)) classesByName.set(k.name, []); classesByName.get(k.name).push({ ...k, file: rel }); }
+  const lastOf = (container) => String(container || "").split(".").at(-1);
+  const isCtorOf = (fn, name) => Boolean(fn && CTORS.includes(fn.name) && lastOf(fn.container) === name);
+  const classAt = (file, sel, name) => {
+    const list = (classesByName.get(name) || []).filter((k) => k.file === file);
+    return list.find((k) => sel && k.at.line === sel.line && k.at.character === sel.character) || list[0] || null;
+  };
+  function ctorOf(cls, depth = 0) {
+    if (!cls || depth > 4) return null;
+    const own = (byFile.get(cls.file) || []).filter((fn) => isCtorOf(fn, cls.name)).sort((a, b) => CTORS.indexOf(a.name) - CTORS.indexOf(b.name))[0];
+    if (own) return own;
+    for (const b of cls.bases || []) {
+      const list = classesByName.get(b) || [];
+      const base = list.find((k) => k.file === cls.file) || (list.length === 1 ? list[0] : null);
+      const hit = base && base !== cls ? ctorOf(base, depth + 1) : null;
+      if (hit) return hit;
+    }
+    return null;
+  }
+  const constructs = new Map();
+  const classList = new Map();
   for (const [, e] of shown) {
     for (const c of e.calls || []) {
       if (c.external) {
@@ -106,7 +136,17 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
       if (!byFile.has(c.file)) continue;
       const at = bySel.get(key(c.file, c.sel)) || innermost(byFile.get(c.file), c.sel);
       const to = at && at.name === c.name ? at : sameFileByName(c.file, c.name);
-      if (to) edge(c.from, to.id, "call", c.sites);
+      if (to) { edge(c.from, to.id, "call", c.sites); continue; }
+      const cls = classAt(c.file, c.sel, c.name);
+      if (!cls) continue;
+      const ctor = ctorOf(cls);
+      if (ctor) { edge(c.from, ctor.id, "call", c.sites); continue; }
+      const id = `class:${cls.file}#${cls.name}`;
+      if (!classList.has(id)) classList.set(id, { id, file: cls.file, name: cls.name, line: cls.at.line, character: cls.at.character });
+      const k = `${c.from}\0${id}`;
+      if (!constructs.has(k)) constructs.set(k, { from: c.from, to: id, sites: [] });
+      const list = constructs.get(k).sites;
+      for (const s of c.sites || []) if (!list.some((x) => sameSite(x, s))) list.push(s);
     }
   }
   const calls = new Set([...edges.values()].map((x) => `${x.from}\0${x.to}`));
@@ -194,6 +234,7 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
   entryList.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.label.localeCompare(b.label));
   return {
     version, root, files, functions, edges: [...edges.values()], external: [...external.values()], bridges, entries: entryList,
+    classes: [...classList.values()], constructs: [...constructs.values()],
     changed: { base: changes?.base ?? null, ok: Boolean(changes?.ok), ...(changes?.sha ? { sha: changes.sha } : {}) },
     ...(clipped ? { clipped: true } : {}),
   };

@@ -5,7 +5,7 @@
 //   POST <apiBase>/lsp/codemap/status  {}             -> { state, done, total, version, reason?, languages?, clipped? }
 //        Asking wakes the index and keeps it "wanted" for about a minute; without a question no index runs. `state` is "unavailable"
 //        only if NO language works; a single missing language server shows in `languages[<language>] = { state, reason? }`.
-//   POST <apiBase>/lsp/codemap/graph   { tests }      -> { version, root, files, functions, edges, external, bridges, entries, changed, clipped? }
+//   POST <apiBase>/lsp/codemap/graph   { tests }      -> { version, root, files, functions, edges, external, bridges, entries, classes, constructs, changed, clipped? }
 //        Function ids carry no line: `<file>#<container.>name`, `~2`, `~3` … for the same name again in one file. Call sites carry
 //        their whole range (`{ line, character, end }`; tsserver: the callee expression, Pyright: the name).
 //   POST <apiBase>/lsp/codemap/layout  { get: true }  -> { positions, last?, clipped? }
@@ -67,6 +67,9 @@ export type CodemapFunction = {
 export type CodemapEdge = { from: string; to: string; kind: CodemapEdgeKind; sites: CodemapSite[] };
 export type CodemapExternal = { from: string; name: string; where: string; sites: CodemapSite[] };
 export type CodemapBridge = { from: string; to: string; method: string | null; path: string };
+/** A class a function constructs that has no constructor of its own (spec Fassung 6): no box on the map, opened in the code. */
+export type CodemapClass = { id: string; file: string; name: string; line: number; character: number };
+export type CodemapConstruct = { from: string; to: string; sites: CodemapSite[] };
 export const CODEMAP_ENTRY_KINDS = ["http", "main", "scheduled"] as const;
 export type CodemapEntryKind = (typeof CODEMAP_ENTRY_KINDS)[number];
 /** An entry point (spec Fassung 3, N2): a route, a program, a scheduled or queued function — `targets` are the functions it starts. */
@@ -80,6 +83,8 @@ export type CodemapGraph = {
   external: CodemapExternal[];
   bridges: CodemapBridge[];
   entries: CodemapEntry[];
+  classes: CodemapClass[];
+  constructs: CodemapConstruct[];
   /** The base the change marks are computed against, and whether that worked (`ok: false`: no marks, not "nothing changed"). */
   changed: { base: string | null; ok: boolean };
   /** The file list was capped: the map shows part of the project. */
@@ -202,9 +207,25 @@ export function normCodemapGraph(raw: unknown): CodemapGraph {
     entryKeys.add(key);
     entries.push({ key, kind, label, file, line: Math.max(0, num(x.line) ?? 0), method: str(x.method), path: str(x.path), targets: arr(x.targets).filter((t): t is string => typeof t === "string" && ids.has(t)) });
   }
+  const classes: CodemapClass[] = [];
+  const classIds = new Set<string>();
+  for (const x of arr(o.classes)) {
+    if (!isObj(x)) continue;
+    const id = str(x.id), file = str(x.file), name = str(x.name);
+    if (!id || !id.startsWith("class:") || !file || !name || classIds.has(id)) continue;
+    classIds.add(id);
+    classes.push({ id, file, name, line: Math.max(0, num(x.line) ?? 0), character: Math.max(0, num(x.character) ?? 0) });
+  }
+  const constructs: CodemapConstruct[] = [];
+  for (const x of arr(o.constructs)) {
+    if (!isObj(x)) continue;
+    const from = str(x.from), to = str(x.to);
+    if (!from || !to || !ids.has(from) || !classIds.has(to)) continue;
+    constructs.push({ from, to, sites: sites(x.sites) });
+  }
   const ch = isObj(o.changed) ? o.changed : {};
   return {
-    version: num(o.version), root: typeof o.root === "string" ? o.root : "", files, functions, edges, external, bridges, entries,
+    version: num(o.version), root: typeof o.root === "string" ? o.root : "", files, functions, edges, external, bridges, entries, classes, constructs,
     changed: { base: str(ch.base), ok: ch.ok === true }, clipped: clippedOf(o.clipped),
   };
 }

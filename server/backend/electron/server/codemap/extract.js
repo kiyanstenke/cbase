@@ -13,6 +13,7 @@
 //              `base` = a base URL in front; `guess` = recognised by the callee's name only
 //   forwards?  [{ at, callee, args, kwargs?, fn? }]   calls handing on a path or a parameter (wrapper candidates' callers)
 //   consts?    { NAME: pieces }   the file's module-level string constants
+//   classes?   [{ name, at, bases? }]   class definitions (`at` = the name) — a call of a class leads to its constructor (graph.js)
 //   routes     [{ at, path, method?, handler?, enclosing?, receiver? }]   server routes (http.js routeDeclarations; `receiver`
 //              = the router object the route hangs on)
 //   mainGuard? mainCalls? topCalls? scheduled?   the entry facts of entries.js entryFacts (program marks, calls of a program's
@@ -129,7 +130,8 @@ function httpFacts(text, language, file, at) {
     http.push({ at: at(c.offset), ...(p ? { path: p.path, ...(p.alt ? { alt: p.alt } : {}) } : { pieces: c.pieces }), ...(c.method ? { method: c.method } : {}), ...(c.methodParam !== undefined ? { methodParam: c.methodParam } : {}), ...(c.base || p?.base ? { base: true } : {}), ...(c.guess ? { guess: true } : {}), ...fnOf(c.fn) });
   }
   const forwards = f.forwards.map((x) => ({ at: at(x.offset), callee: x.callee, ...(x.recv ? { recv: x.recv } : {}), args: x.args, ...(x.kwargs ? { kwargs: x.kwargs } : {}), ...fnOf(x.fn) }));
-  return { http, ...(forwards.length ? { forwards } : {}), ...(Object.keys(f.consts).length ? { consts: f.consts } : {}) };
+  const classes = f.classes.map((c) => ({ name: c.name, at: at(c.offset), ...(c.bases ? { bases: c.bases } : {}) }));
+  return { http, ...(forwards.length ? { forwards } : {}), ...(Object.keys(f.consts).length ? { consts: f.consts } : {}), ...(classes.length ? { classes } : {}) };
 }
 
 /** The text heuristics of a file (positions, not offsets). `ownNames`: the function names of the file. */
