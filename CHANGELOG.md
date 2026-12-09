@@ -34,6 +34,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   that call it; to the right every callee to the end, across repos over the HTTP links, each function once, in a band per
   repo or top folder. Click an entry to light its chain, a function to light every chain through it; "Changed only" keeps
   the entry points whose chain reaches a change. The graph answer gains `entries`.
+  Boxes without a stored position (entry points, outside boxes, external code) no longer pile up on one spot and no longer
+  freeze pan and zoom of the map.
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`

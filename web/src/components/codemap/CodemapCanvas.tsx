@@ -63,7 +63,9 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     const k = gesture.current?.kind === "node" ? gesture.current.key : undefined;
     setDragged((d) => (k && d[k] ? { [k]: d[k] } : Object.keys(d).length ? {} : d));
   }, [positions]);
-  const place = (n: MapNode): Point => dragged[n.key] ?? (n.saved && positions[n.key]) ?? auto[n.key] ?? { x: 0, y: 0 };
+  // `saved && positions[k]` would be `false` for an unsaved node — and `??` keeps a false: every unsaved box landed on the same spot
+  // and the fit computed NaN (the map froze). Only a stored node takes a stored position.
+  const place = (n: MapNode): Point => dragged[n.key] ?? (n.saved ? positions[n.key] : undefined) ?? auto[n.key] ?? { x: 0, y: 0 };
 
   const box = useRef<HTMLDivElement>(null);
   const kept = memo?.current[view.level];
@@ -91,7 +93,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const n of view.nodes) { const p = place(n), s = sizes.get(n.key)!; x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + s.w); y1 = Math.max(y1, p.y + s.h); }
     const k = Math.min(1, Math.max(MIN_K, Math.min((r.width - 80) / Math.max(1, x1 - x0), (r.height - 80) / Math.max(1, y1 - y0))));
-    setTf({ k, x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k });
+    const next = { k, x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k };
+    if (Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k)) setTf(next); // a NaN would freeze pan and zoom
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Wheel: native and not passive, so the page does not scroll along.

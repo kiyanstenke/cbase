@@ -42,7 +42,7 @@
 //   entries (spec Fassung 3, N2–N8): api: entry targets unchecked; an entry of an unknown kind kept. map: roots open by default; no
 //        bridge callers; changed-only ignored; called functions are roots; a function lights only what it calls; chains not
 //        followed; one band for all; scheduled starts solid; changed-only walks forward only. wiring (after the review): a
-//        foreign selection lights the chain; the switch drops the selection. layout: bands overlap; columns differ per band. wiring: entries with the changed-only cut;
+//        foreign selection lights the chain; the switch drops the selection; unsaved nodes stacked at `false`; a NaN fit applied. layout: bands overlap; columns differ per band. wiring: entries with the changed-only cut;
 //        entries read the files view's positions; write into it; reset clears it; a focus request stays in the entries view; the
 //        canvas lights only direct arrows; ignores bands.
 //   wiring: VIEWS without CODEMAP; no icon; no German-named view; code area under the map; stage without the map; title row over the map;
@@ -509,6 +509,8 @@ const SOURCE_CHECKS = {
     has(w, V, "setModeRaw(\"files\");", "a focus request opens the files view");
     has(w, C, "chained ? chained.edges :", "the canvas lights whole chains");
     has(w, C, "if (view.bandOf) {", "the canvas places by bands");
+    has(w, C, "const place = (n: MapNode): Point => dragged[n.key] ?? (n.saved ? positions[n.key] : undefined) ?? auto[n.key] ?? { x: 0, y: 0 };", "an unsaved node (entry, outside, external) takes its automatic position");
+    has(w, C, "if (Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k)) setTf(next);", "a broken fit never freezes the map");
     has(w, C, "const chained = useMemo(() => (shownSel && view.chain ? view.chain(shownSel) : null), [view, shownSel]);", "a selection the view does not show lights nothing");
     has(w, V, "setCenter((c) => ({ seq: c.seq + 1, key: selection }));", "the switch keeps the selection and centres on it");
   },
@@ -550,6 +552,8 @@ const SOURCE_SABOTAGES = {
   "the canvas lights only direct arrows": { file: "components/codemap/CodemapCanvas.tsx", old: "chained ? chained.edges :", fresh: "false ? chained.edges :", catches: "entriesWire" },
   "a foreign selection lights the chain": { file: "components/codemap/CodemapCanvas.tsx", old: "const chained = useMemo(() => (shownSel && view.chain ? view.chain(shownSel) : null), [view, shownSel]);", fresh: "const chained = useMemo(() => (selection && view.chain ? view.chain(selection) : null), [view, selection]);", catches: "entriesWire" },
   "the switch drops the selection": { file: "components/codemap/CodemapView.tsx", old: "setCenter((c) => ({ seq: c.seq + 1, key: selection }));", fresh: "setSelection(null);", catches: "entriesWire" },
+  "unsaved nodes stacked at false": { file: "components/codemap/CodemapCanvas.tsx", old: "(n.saved ? positions[n.key] : undefined) ?? auto[n.key]", fresh: "(n.saved && positions[n.key]) ?? auto[n.key]", catches: "entriesWire" },
+  "a NaN fit applied": { file: "components/codemap/CodemapCanvas.tsx", old: "if (Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k)) setTf(next);", fresh: "setTf(next);", catches: "entriesWire" },
   "the canvas ignores bands": { file: "components/codemap/CodemapCanvas.tsx", old: "if (view.bandOf) {", fresh: "if (false) {", catches: "entriesWire" },
   "the view keeps a vanished level": { file: "components/codemap/CodemapView.tsx", old: "const ok = existingLevel(fg, level);", fresh: "const ok = level;", catches: "fallback" },
   "the source error shown raw": { file: "components/codemap/CodemapFlow.tsx", old: "t(\"Could not read the file.\")", fresh: "source.error", catches: "fallback" },
