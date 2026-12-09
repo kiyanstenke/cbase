@@ -17,6 +17,9 @@
   "main": "headless.js",
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",
+    "@lezer/common": "^1.5.2",
+    "@lezer/javascript": "^1.5.4",
+    "@lezer/python": "^1.1.19",
     "@ngrok/ngrok": "^1.7.0",
     "ajv": "^8.20.0",
     "markdown-it": "^14.3.3",

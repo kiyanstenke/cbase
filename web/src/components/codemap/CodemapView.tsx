@@ -298,7 +298,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         )}
       </div>
       {flow && (
-        // A floating sheet, the map stays usable beside and under it (Kiyan, 09.12.2026): no dimming, the frame lets every pointer
+        // A floating sheet, the map stays usable beside and under it: no dimming, the frame lets every pointer
         // through to the map; a click on empty map closes the sheet (selectOnMap), one on another function swaps its content.
         <div className="pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end" data-codemap-modal={flowWide ? "wide" : "side"}>
           <div ref={sheetRef} role="dialog" aria-label={t("Flow")} className="pointer-events-auto relative flex h-full max-w-full flex-col overflow-hidden rounded-2xl border border-edge bg-panel shadow-2xl"

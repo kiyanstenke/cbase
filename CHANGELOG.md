@@ -41,6 +41,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   side once the panel is wide enough. A double-click opens it at full width.
   The code in the panel is coloured like the editor (Dark Modern / Light Modern).
   Entry points show their whole name and path; their box grows to fit instead of cutting it.
+  The code map's HTTP links read the syntax tree: Python clients (requests, httpx, aiohttp) now link to the routes they call,
+  FastAPI routes written over several lines or with an empty path are found, and calls through the project's own wrappers
+  (`request(method, path)`, `self._send(...)`, helpers of helpers) link from the caller that supplies the path, with
+  constants imported from other files resolved.
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`

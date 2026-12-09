@@ -37,6 +37,12 @@
 //        connection; Celery/startup decorators, add_job, schedule.every…do), FastAPI websocket = route "WS", package.json
 //        bin/scripts and pyproject scripts, the graph's `entries` (routes, programs by manifest and by guard, names resolved
 //        like callbacks, a file nobody runs is no program); through the real route: the scan reads a pyproject manifest
+//   (22) syntax-tree HTTP facts and clients.js: FastAPI decorators over several lines with an empty path, add_api_route; a Python
+//        client bound by `async with … as conn` and by `self.backend = httpx.Client(…)`, `%`/`.format`, a one-`return` path helper,
+//        a module constant after its use; wrappers: a method wrapper (`self` shifted) whose callers carry the bridge, a wrapper of a
+//        wrapper carrying the method, the caller's call edge picking among two of one name, imported constants (in front = a base,
+//        at the end resolved), a name-only guess giving way; no bridge from a wrapper itself, a caller of a plain endpoint
+//        function, a glued unused wrapper, across languages or on another object (`conn.request`, `super().request`)
 // Counter-tests (ONE sabotage each, this file run, then restored byte-exactly — sha256 before/after; all seen red):
 //   graph.js `if (c.external)` → false => (1) · index.js scan without the isGeneratedPath skip => (1) · indexQueue without the
 //   isGeneratedText branch => (1) · extract.js site without `end` => (1) · graph.js `(tests || !e.test)` → true => (2) ·
@@ -64,6 +70,19 @@
 //   exported fallback => (21) · Python on_event without the startup check => (21) · graphKeys without `e:` => (7) · after the review: the one-line guard tail
 //   dropped => (21) · mainGuard read on `code` (strings kept) => (21) · setInterval inside functions kept => (21) · `.process` without
 //   the queue receiver => (21) · graph.js without `alts` => (21) · the decorator over several lines not read => (21). The anchors of the older counter-tests were checked after the move to http.js.
+//   (22), each red alone: syntax.js empty route path refused · Python `self` not shifted · with-as client not bound · `self.x`
+//   client not bound · one-return helpers not followed · f-string holes unknown · `%` ignored · `.format` ignored · parameters
+//   unknown · imported names unknown · module constant after its use ignored · a leading constant kept as text · add_api_route
+//   ignored · clients.js a path never carrying · no wrappers of wrappers · across languages · the name fallback on any receiver ·
+//   a glued wrapper keeping its own call · a caller of a plain function bridged · a guess not giving way · the call edge not
+//   picking · an imported constant not a base · graph.js without resolveClients (also (4)(11)(20)) · no alt after a leading constant.
+//   (22b) after the review: a same-file constant in front keeps its text (the rest only as `alt`, matched when the full path meets
+//   nothing), a name-only guess with a parameter gives way, `request<T>(…)`, `as const`, a long `+` chain, an imported constant
+//   handed to a wrapper, a path value in an id slot, a class attribute, a comment between operands, `this.p()` of the caller's
+//   class, `?.`, an anonymous function, only path-like constants kept. Each red alone: alt before the full path · a guessed
+//   candidate not giving way · generics kept in the callee · `as const` unknown · an anonymous function named by its text · the
+//   `+` chain spending depth · ref arguments not forwarded · an id slot carrying · a class attribute a module constant · comments
+//   as operands · the method of another class · every string a constant · `?.` kept · mounts.js without jsModule in routePaths.
 //
 // Run (from the repo root): node --test --test-timeout=120000 server/backend/test/codemap.test.js
 import assert from "node:assert/strict";
@@ -83,6 +102,7 @@ import { lspEditorResponse } from "../electron/server/lsp/routes.js";
 import { LAYOUT_MAX, codemapReads, codemapSettled, forgetCodemaps, onCodemapState, setCodemapBusy, setCodemapSeams } from "../electron/server/codemap/index.js";
 import { declaredExported, exportedNames, importedNames, looksLikeFunction, passedNames } from "../electron/server/codemap/source.js";
 import { httpCalls, matchRoutes, mountFacts, routeDeclarations, routeMatches } from "../electron/server/codemap/http.js";
+import { factsOf } from "../electron/server/codemap/syntax.js";
 import { routePaths } from "../electron/server/codemap/mounts.js";
 import { functionsOf, sourceFacts } from "../electron/server/codemap/extract.js";
 import { buildGraph } from "../electron/server/codemap/graph.js";
@@ -878,4 +898,285 @@ test("(21) entry points: program marks, __main__ and top-level calls, schedulers
     ["main", "svc/src/pkg/cli.py → run", ["svc/src/pkg/cli.py#run"]],
     ["scheduled", "cron 0 * * * * → serve", ["src/srv.js#serve"]],
   ], "routes, programs (manifest and guard; an imported exported name resolves), scheduled; a file no one runs is no program");
+});
+
+// ── (22) the syntax-tree HTTP facts and the project-wide client resolution (wrappers, imported constants) ───────────────────────
+const W_AGENT = [
+  "import httpx",
+  "from app.config import settings",
+  "",
+  "",
+  "def _index_path(index_id):",
+  '    """The path of one index."""',
+  '    return f"/indexes/{index_id}"',
+  "",
+  "",
+  "class AgentClient:",
+  "    async def _send(self, method, path, call, **request):",
+  "        async with httpx.AsyncClient(",
+  "            base_url=settings.AGENT_URL,",
+  "            timeout=10,",
+  "        ) as conn:",
+  "            response = await conn.request(method, path, **request)",
+  "        return response",
+  "    async def create_index(self, files):",
+  '        return await self._send("POST", "/indexes", "create", files=files)',
+  "    async def ask(self, index_id, frage):",
+  '        return await self._send("POST", f"{_index_path(index_id)}/fragen", "ask", json=frage)',
+  "    async def drop(self, index_id):",
+  "        await self._send(",
+  '            "DELETE",',
+  "            _index_path(index_id),",
+  '            "drop",',
+  "        )",
+  "",
+].join("\n");
+const W_INDEXES = [
+  "from fastapi import APIRouter",
+  "",
+  'router = APIRouter(prefix="/indexes")',
+  "",
+  "",
+  "@router.post(",
+  '    "",',
+  "    status_code=202,",
+  ")",
+  "async def create_index_route():",
+  "    return {}",
+  "",
+  "",
+  "@router.post(",
+  '    "/{index_id}/fragen",',
+  "    response_model=None,",
+  ")",
+  "async def answer_question(index_id: str):",
+  "    return {}",
+  "",
+  "",
+  '@router.delete("/{index_id}")',
+  "async def delete_index_route(index_id: str):",
+  "    return {}",
+  "",
+  "",
+  "async def health():",
+  "    return {}",
+  "",
+  "",
+  'router.add_api_route("/health", health, methods=["GET"])',
+  "",
+].join("\n");
+const W_GRAPH = [
+  "import httpx",
+  'URL = "http://graph:8000"',
+  "",
+  "",
+  "class Graph:",
+  "    def __init__(self):",
+  "        self.backend = httpx.Client(base_url=URL)",
+  "    def doc(self, doc_id):",
+  '        return self.backend.get("/indexes/%s" % doc_id)',
+  "    def ask_one(self, doc_id):",
+  '        return self.backend.post("/indexes/{}/fragen".format(doc_id))',
+  "",
+].join("\n");
+const W_ONE = ["import requests", "", "", "def fetch_json(path):", '    return requests.get(f"{BASE}{path}")', ""].join("\n");
+const W_TWO = ["import requests", "", "", "def fetch_json(path):", '    return requests.delete(f"{BASE}{path}")', ""].join("\n");
+const W_JOBS = ["from app.clients.two import fetch_json", "", "", "def cleanup():", '    fetch_json("/indexes/abc")', ""].join("\n");
+const W_PYREQ = ["import requests", "", "", "def request(method, path):", '    return requests.request(method, f"{BASE}{path}")', ""].join("\n");
+const W_MODEL = ["class Model(Base):", "    async def request(self, messages):", '        return await super().request("POST", "/indexes")', ""].join("\n");
+const W_API = [
+  'export const API_BASE = "/api/proxy";',
+  'export const TAGS = "/tags";',
+  "export async function request(method: string, path: string) {",
+  "  return fetch(`${API_BASE}${path}`, { method });",
+  "}",
+  "export async function getJson(path: string) {",
+  '  return (await request("GET", path)).json();',
+  "}",
+  "export async function apiFetch(path: string) {",
+  "  return fetch(`${API_BASE}/v2${path}`);",
+  "}",
+  "export async function raw(path: string) {",
+  "  return fetch(`${API_BASE}${path}`);",
+  "}",
+  "",
+].join("\n");
+const W_ITEMS = [
+  'import { API_BASE, TAGS, request, getJson, apiFetch } from "./api";',
+  "export async function loadItem(id: string) {",
+  "  return getJson(`/items/${id}`);",
+  "}",
+  "export async function saveItem(id: string) {",
+  '  return request("PUT", `/items/${id}`);',
+  "}",
+  "export async function itemTags(id: string) {",
+  "  return fetch(`${API_BASE}/items/${id}${TAGS}`);",
+  "}",
+  "export async function tagsOf(x: string) {",
+  "  return itemTags(x);",
+  "}",
+  "export async function guessed() {",
+  '  return apiFetch("/old/7");',
+  "}",
+  "export async function late() {",
+  "  return fetch(LATE_PATH);",
+  "}",
+  'const LATE_PATH = "/late/path";',
+  "",
+].join("\n");
+const W_ROUTES = [
+  'const express = require("express");',
+  "const router = express.Router();",
+  "function showItem(req, res) {",
+  "}",
+  "function putItem(req, res) {",
+  "}",
+  "function tagsRoute(req, res) {",
+  "}",
+  "function legacy(req, res) {",
+  "}",
+  "function v2(req, res) {",
+  "}",
+  "function health(req, res) {",
+  "}",
+  'router.get("/api/items/:id", showItem);',
+  'router.put("/api/items/:id", putItem);',
+  'router.get("/api/items/:id/tags", tagsRoute);',
+  'router.get("/old/:id", legacy);',
+  'router.get("/v2/old/:id", v2);',
+  'router.get("/api/health", health);',
+  "module.exports = router;",
+  "",
+].join("\n");
+const W_FILES = {
+  "orchestrator/app/services/agent.py": [W_AGENT, ["_index_path", "_send", "create_index", "ask", "drop"]],
+  "orchestrator/app/services/graph.py": [W_GRAPH, ["__init__", "doc", "ask_one"]],
+  "orchestrator/app/clients/one.py": [W_ONE, ["fetch_json"]],
+  "orchestrator/app/clients/two.py": [W_TWO, ["fetch_json"]],
+  "orchestrator/app/jobs.py": [W_JOBS, ["cleanup"]],
+  "orchestrator/app/tools/http.py": [W_PYREQ, ["request"]],
+  "orchestrator/app/tools/model.py": [W_MODEL, ["request"]],
+  "auslese-agent/app/api/indexes.py": [W_INDEXES, ["create_index_route", "answer_question", "delete_index_route", "health"]],
+  "web/lib/api.ts": [W_API, ["request", "getJson", "apiFetch", "raw"]],
+  "web/lib/items.ts": [W_ITEMS, ["loadItem", "saveItem", "itemTags", "tagsOf", "guessed", "late"]],
+  "srv/routes.js": [W_ROUTES, ["showItem", "putItem", "tagsRoute", "legacy", "v2", "health"]],
+};
+test("(22) syntax-tree HTTP facts: Python clients and routes over several lines, wrappers across files, imported constants", () => {
+  // routes from the tree: a decorator over several lines, an empty path (the router's prefix alone), add_api_route
+  assert.deepEqual(routeDeclarations(W_INDEXES, "python").map(({ offset, ...r }) => r), [
+    { path: "", method: "POST", handler: "create_index_route", receiver: "router" },
+    { path: "/{index_id}/fragen", method: "POST", handler: "answer_question", receiver: "router" },
+    { path: "/{index_id}", method: "DELETE", handler: "delete_index_route", receiver: "router" },
+    { path: "/health", method: "GET", handler: "health", receiver: "router" },
+  ]);
+  // client calls of one file: a client bound to `self.client`, `%` and `.format`; a module constant after the function using it
+  assert.deepEqual(httpCalls(W_GRAPH, "python").map(({ offset, ...h }) => h), [{ path: "/indexes/*", method: "GET", base: true }, { path: "/indexes/*/fragen", method: "POST", base: true }]);
+  assert.deepEqual(httpCalls(W_ITEMS, "typescript").filter((h) => h.path.startsWith("/late")).map(({ offset, ...h }) => h), [{ path: "/late/path", method: "GET", base: true }], "a module constant declared after the function");
+
+  const entries = p2Entries(W_FILES);
+  const two = entries["orchestrator/app/clients/two.py"].functions[0];
+  entries["orchestrator/app/jobs.py"].calls = [{ from: "orchestrator/app/jobs.py#cleanup", name: "fetch_json", file: "orchestrator/app/clients/two.py", sel: two.selection, sites: [] }];
+  const g = buildGraph({ root: "/r", version: 1, entries });
+  const got = sortBridges(g.bridges).map((b) => `${b.method || "ANY"} ${b.path} ${b.from} -> ${b.to}`);
+  assert.deepEqual(got, [
+    "DELETE /indexes/abc orchestrator/app/jobs.py#cleanup -> auslese-agent/app/api/indexes.py#delete_index_route",
+    "POST /indexes/*/fragen orchestrator/app/services/agent.py#ask -> auslese-agent/app/api/indexes.py#answer_question",
+    "POST /indexes orchestrator/app/services/agent.py#create_index -> auslese-agent/app/api/indexes.py#create_index_route",
+    "DELETE /indexes/* orchestrator/app/services/agent.py#drop -> auslese-agent/app/api/indexes.py#delete_index_route",
+    "POST /indexes/*/fragen orchestrator/app/services/graph.py#ask_one -> auslese-agent/app/api/indexes.py#answer_question",
+    "GET /indexes/* orchestrator/app/services/graph.py#doc -> auslese-agent/app/api/indexes.py#health",
+    "GET /v2/old/7 web/lib/items.ts#guessed -> srv/routes.js#v2",
+    "GET /items/*/tags web/lib/items.ts#itemTags -> srv/routes.js#tagsRoute",
+    "GET /items/* web/lib/items.ts#loadItem -> srv/routes.js#showItem",
+    "PUT /items/* web/lib/items.ts#saveItem -> srv/routes.js#putItem",
+  ], [
+    "a method wrapper (`self._send(method, path)` over `conn.request` of an `async with … as conn` client) — the bridge starts at its callers; a path helper with one `return`;",
+    "a wrapper picked by the caller's call edge among two of the same name; `self.backend.get` (bound in __init__) with `%`/`.format` (GET /indexes/* meets the router's `/indexes/health`);",
+    "TS: a wrapper of a wrapper (getJson → request) carrying the method, an imported constant in front as a base and one at the end (TAGS), a name-only guess giving way to the wrapper (apiFetch → /v2);",
+    "none from the wrappers themselves, none from a caller of a plain endpoint function (tagsOf), none for a glued unused wrapper (raw), none across languages or through super()",
+  ].join(" "));
+});
+
+// After the review: a same-file constant in front keeps its text (the part after it only as a fallback), a guess with a parameter
+// gives way, generics, `as const`, `+` chains, an imported constant handed to a wrapper, an id slot, class attributes, comments.
+const R_API = [
+  'export const USERS = "/api/users" as const;',
+  "export function api(path: string) {",
+  '  return fetch("/api" + path);',
+  "}",
+  "export async function request<T>(path: string): Promise<T> {",
+  "  return (await fetch(`/svc${path}`)).json();",
+  "}",
+  "",
+].join("\n");
+const R_CALLER = [
+  'import { USERS, api, request } from "./api";',
+  'const API = "/api";',
+  "export function list() {",
+  "  return fetch(`${API}/users`);",
+  "}",
+  "export function getUser(id: string) {",
+  "  return api(`/users/${id}`);",
+  "}",
+  "export function generic() {",
+  '  return request<User[]>("/things");',
+  "}",
+  "export function loadUsers() {",
+  "  return loadJson(USERS);",
+  "}",
+  "export function loadJson(path: string) {",
+  "  return fetch(path);",
+  "}",
+  "export function getFile(p: string) {",
+  "  return fetch(`/files/${p}`);",
+  "}",
+  "export function readme() {",
+  '  return getFile("docs/a.txt");',
+  "}",
+  "export function long(a, b, c) {",
+  '  return fetch("/api/users/" + a + "/posts/" + b + "/comments/" + c + "/x");',
+  "}",
+  "",
+].join("\n");
+const R_SRV = [
+  'const express = require("express");',
+  "const router = express.Router();",
+  ...["usersList", "apiUsersList", "userShow", "apiUserShow", "things", "files", "longRoute"].flatMap((n) => [`function ${n}(req, res) {`, "}"]),
+  'router.get("/users", usersList);',
+  'router.get("/api/users", apiUsersList);',
+  'router.get("/users/:id", userShow);',
+  'router.get("/api/users/:id", apiUserShow);',
+  'router.get("/svc/things", things);',
+  'router.get("/files/:p", files);',
+  'router.get("/api/users/:a/posts/:b/comments/:c/x", longRoute);',
+  "module.exports = router;",
+  "",
+].join("\n");
+test("(22b) after the review: constants in front, guesses with a parameter, generics, chains, id slots, class attributes, comments", () => {
+  const g = buildGraph({ root: "/r", version: 1, entries: p2Entries({
+    "r/api.ts": [R_API, ["api", "request"]],
+    "r/caller.ts": [R_CALLER, ["list", "getUser", "generic", "loadUsers", "loadJson", "getFile", "readme", "long"]],
+    "r/srv.js": [R_SRV, ["usersList", "apiUsersList", "userShow", "apiUserShow", "things", "files", "longRoute"]],
+  }) });
+  assert.deepEqual(sortBridges(g.bridges).map((b) => `${b.method || "ANY"} ${b.path} ${b.from} -> ${b.to}`), [
+    "GET /svc/things r/caller.ts#generic -> r/srv.js#things",
+    "GET /files/* r/caller.ts#getFile -> r/srv.js#files",
+    "GET /api/users/* r/caller.ts#getUser -> r/srv.js#apiUserShow",
+    "GET /api/users r/caller.ts#list -> r/srv.js#apiUsersList",
+    "GET /api/users r/caller.ts#loadUsers -> r/srv.js#apiUsersList",
+    "GET /api/users/*/posts/*/comments/*/x r/caller.ts#long -> r/srv.js#longRoute",
+  ], "the full path of a same-file constant first; the guess `api(…)` gives way to the wrapper; `request<T>` is the wrapper; an imported `as const` handed to a wrapper; a path in an id slot stays the callee's own call; a long `+` chain keeps its head");
+  const calls = (text, language = "typescript") => httpCalls(text, language).map(({ offset, ...h }) => h);
+  assert.deepEqual(calls('BASE = "/outer"\n\n\nclass C:\n    BASE = "/inner"\n    def f(self):\n        return requests.get(BASE + "/x")\n', "python").map((h) => h.path), ["/outer/x"], "a class attribute is no module constant");
+  assert.deepEqual(calls('fetch("/api/" /* c */ + id);\n'), [{ path: "/api/*", method: "GET" }], "a comment between operands");
+  assert.deepEqual(calls('class A { p() { return "/a"; } }\nclass B { p() { return "/b"; } go() { return fetch(this.p() + "/x"); } }\n').map((h) => h.path), ["/b/x"], "this.p() is the method of the caller's class");
+  assert.deepEqual(calls('api?.get("/z");\n'), [{ path: "/z", method: "GET" }], "optional chaining");
+  assert.equal(factsOf("export default async function (id) {\n  return fetch(`/users/${id}`);\n}\n", "typescript").clients[0].fn, undefined, "an anonymous function has no name");
+  assert.deepEqual(Object.keys(factsOf('const A = "hello";\nconst B = "/b";\n', "typescript").consts), ["B"], "only path-like constants are kept");
+  // mounts.js after importBindings was split off: an inline `require("./x")` mount still resolves
+  const inline = routePaths({
+    "s/app.js": { language: "javascript", mounts: mountFacts('const express = require("express");\nconst app = express();\napp.use("/svc", require("./docs"));\n', "javascript") },
+    "s/docs.js": { language: "javascript", routes: routeDeclarations(EXPRESS_DOCS, "javascript").map(({ offset, ...r }) => r), mounts: mountFacts(EXPRESS_DOCS, "javascript") },
+  });
+  assert.deepEqual(inline.get("s/docs.js"), [["/svc/documents/:id"]], "app.use(\"/svc\", require(\"./docs\"))");
 });

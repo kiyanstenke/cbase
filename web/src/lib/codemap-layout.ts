@@ -161,7 +161,7 @@ export function nodeSize(kind: SizedKind, label: string, rows: number, more: num
   if (kind === "file") return { w: Math.max(220, text), h: HEADER_H + (rows + (more > 0 ? 1 : 0)) * ROW_H + (rows || more ? 8 : 0) };
   if (kind === "folder") return { w: Math.max(190, text), h: 62 };
   if (kind === "function") return { w: Math.max(170, text), h: 48 };
-  // An entry point is as wide as its name (mono, with its kind badge) and its path line — never cut (Kiyan, 09.12.2026).
+  // An entry point is as wide as its name (mono, with its kind badge) and its path line — never cut.
   if (kind === "entry") return { w: Math.ceil(Math.max(190, label.length * 7.7 + 130, sub.length * 6.3 + 36)), h: 48 };
   return { w: Math.min(220, text), h: 34 };
 }

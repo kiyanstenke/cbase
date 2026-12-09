@@ -8,8 +8,11 @@
 //              target inside the project, `external: true` + `where` (module or path hint) for one outside
 //   passes     [{ at, name }]   identifiers passed as an argument that can name an in-project function (source.js
 //              passedNames, kept only for a function name of the file or an imported name)
-//   http       [{ at, path, method?, base? }]   client calls with a recognisable path (http.js httpCalls; `base` = it starts with
-//              a base-URL expression)
+//   http       [{ at, path?|pieces?, method?, methodParam?, base?, guess?, fn? }]   client calls (syntax.js): `path` when the file
+//              alone knows it, else `pieces` with a parameter or an imported name; `fn` the function it stands in (name, parameters);
+//              `base` = a base URL in front; `guess` = recognised by the callee's name only
+//   forwards?  [{ at, callee, args, kwargs?, fn? }]   calls handing on a path or a parameter (wrapper candidates' callers)
+//   consts?    { NAME: pieces }   the file's module-level string constants
 //   routes     [{ at, path, method?, handler?, enclosing?, receiver? }]   server routes (http.js routeDeclarations; `receiver`
 //              = the router object the route hangs on)
 //   mainGuard? mainCalls? topCalls? scheduled?   the entry facts of entries.js entryFacts (program marks, calls of a program's
@@ -25,7 +28,8 @@
 import path from "node:path";
 import { indexReading } from "../lsp/actions.js";
 import { declaredExported, exportedNames, importedNames, lineStarts, looksLikeFunction, passedNames, positionAt } from "./source.js";
-import { httpCalls, mountFacts, routeDeclarations } from "./http.js";
+import { mountFacts, routeDeclarations } from "./http.js";
+import { factsOf, pathOfPieces } from "./syntax.js";
 import { entryFacts } from "./entries.js";
 
 // LSP SymbolKind numbers the map reads.
@@ -111,6 +115,23 @@ export function callOf(fromId, c, listed) {
   return { from: fromId, name: String(item.name), file, sel: pos((item.selectionRange || item.range)?.start), sites };
 }
 
+// The client calls (`http`: a `path` when the file alone knows it, else the `pieces` with parameters or imported names, plus the
+// function the call stands in), the forwards and the string constants — clients.js resolves them over the project (syntax.js).
+const pieceOk = (p) => p.param !== undefined || p.ref;
+function httpFacts(text, language, file, at) {
+  const f = factsOf(text, language, file);
+  const fnOf = (fn) => (fn ? { fn: { name: fn.name, params: fn.params } } : {});
+  const http = [];
+  for (const c of f.clients) {
+    const open = c.pieces.some(pieceOk) || c.methodParam !== undefined;
+    const p = open ? null : pathOfPieces(c.pieces);
+    if (!open && !p) continue;
+    http.push({ at: at(c.offset), ...(p ? { path: p.path, ...(p.alt ? { alt: p.alt } : {}) } : { pieces: c.pieces }), ...(c.method ? { method: c.method } : {}), ...(c.methodParam !== undefined ? { methodParam: c.methodParam } : {}), ...(c.base || p?.base ? { base: true } : {}), ...(c.guess ? { guess: true } : {}), ...fnOf(c.fn) });
+  }
+  const forwards = f.forwards.map((x) => ({ at: at(x.offset), callee: x.callee, ...(x.recv ? { recv: x.recv } : {}), args: x.args, ...(x.kwargs ? { kwargs: x.kwargs } : {}), ...fnOf(x.fn) }));
+  return { http, ...(forwards.length ? { forwards } : {}), ...(Object.keys(f.consts).length ? { consts: f.consts } : {}) };
+}
+
 /** The text heuristics of a file (positions, not offsets). `ownNames`: the function names of the file. */
 export function sourceFacts(file, language, text, ownNames = new Set(), ranges = []) {
   const starts = lineStarts(text);
@@ -119,7 +140,7 @@ export function sourceFacts(file, language, text, ownNames = new Set(), ranges =
   const mounts = mountFacts(text, language);
   return {
     passes: passedNames(text, language).filter((p) => ownNames.has(p.name) || imported.has(p.name)).map((p) => ({ at: at(p.offset), name: p.name })),
-    http: httpCalls(text, language).map((h) => ({ at: at(h.offset), path: h.path, ...(h.method ? { method: h.method } : {}), ...(h.base ? { base: true } : {}) })),
+    ...httpFacts(text, language, file, at),
     routes: routeDeclarations(text, language, file).map((r) => ({ at: at(r.offset), path: r.path, ...(r.method ? { method: r.method } : {}), ...(r.handler ? { handler: r.handler } : {}), ...(r.enclosing ? { enclosing: true } : {}), ...(r.receiver ? { receiver: r.receiver } : {}) })),
     ...(mounts ? { mounts } : {}),
     ...entryFacts(text, language, ranges),

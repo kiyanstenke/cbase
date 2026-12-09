@@ -26,7 +26,9 @@ export function joinPath(...parts) {
   return `/${segs.join("/")}`;
 }
 
-export function routePaths(entries) {
+/** The imports of every file resolved to project files (also used by clients.js for imported constants):
+ *  → (file) → Map(local name → { file, attr }) — attr null = the module itself, "default" = its default export. */
+export function importBindings(entries) {
   const files = Object.keys(entries || {}).sort();
   const fileSet = new Set(files);
   const facts = (f) => entries[f]?.mounts || null;
@@ -72,6 +74,15 @@ export function routePaths(entries) {
     bindingsMemo.set(file, out);
     return out;
   }
+  bindings.jsModule = jsModule; // routePaths resolves `require("./x")` mounts with it
+  return bindings;
+}
+
+export function routePaths(entries) {
+  const files = Object.keys(entries || {}).sort();
+  const facts = (f) => entries[f]?.mounts || null;
+  const bindings = importBindings(entries);
+  const jsModule = bindings.jsModule;
   const defines = (file, name) => (facts(file)?.routers || []).some((r) => r.name === name);
   // A name in a file → the router it is: defined there, or followed through that file's imports (re-exports).
   function named(file, name, depth = 0) {

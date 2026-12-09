@@ -16,7 +16,8 @@
 //                 same target exists.
 //   route kind    a route declaration's `handler` names a function of its file; cbase's own style (`enclosing`) takes the
 //                 innermost function containing the declaration; any other route without a handler name has no handler.
-//   bridges       (E14a) a client call inside a function × the routes with a handler it reaches (http.js matchRoutes): an exact
+//   bridges       (E14a) a client call inside a function (clients.js resolveClients: also through the project's wrappers and
+//                 imported constants) × the routes with a handler it reaches (http.js matchRoutes): an exact
 //                 match first; a base-URL call (`${BASE}/x`, `new URL(...)`) also on a suffix of the route's path, the longest
 //                 suffix wins and a tie keeps all — across files, folders and repos. The method must agree when both are known.
 //                 A route's full paths come from its mount prefixes (mounts.js routePaths over ALL entries, also files not shown).
@@ -32,7 +33,8 @@
 //                 A name resolves like a callback: a function of the same file, else the ONE exported function of that name.
 import { markOf } from "./changes.js";
 import { matchRoutes } from "./http.js";
-import { routePaths } from "./mounts.js";
+import { importBindings, routePaths } from "./mounts.js";
+import { resolveClients } from "./clients.js";
 
 const before = (a, b) => a.line < b.line || (a.line === b.line && a.character <= b.character);
 const contains = (fn, p) => before(fn.start, p) && before(p, fn.end);
@@ -73,7 +75,8 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
 
   // Route kinds first: a bridge leads to a handler.
   const routes = [];
-  const full = routePaths(Object.fromEntries(Object.entries(entries || {}).filter(([, e]) => e && !e.generated)));
+  const live = Object.fromEntries(Object.entries(entries || {}).filter(([, e]) => e && !e.generated));
+  const full = routePaths(live);
   for (const [rel, e] of shown) {
     (e.routes || []).forEach((r, i) => {
       const handler = r.handler ? sameFileByName(rel, r.handler) : r.enclosing ? innermost(byFile.get(rel), r.at) : null;
@@ -119,16 +122,24 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
   }
   const bridges = [];
   const seen = new Set();
-  for (const [rel, e] of shown) {
-    for (const h of e.http || []) {
+  const edgesFrom = new Map();
+  for (const x of edges.values()) { if (!edgesFrom.has(x.from)) edgesFrom.set(x.from, new Set()); edgesFrom.get(x.from).add(x.to); }
+  const clientCalls = resolveClients({ shown, byFile, innermost, edgesFrom, bindings: importBindings(live), consts: (f) => live[f]?.consts || null });
+  {
+    for (const h of clientCalls) {
+      const rel = h.file;
       const from = innermost(byFile.get(rel), h.at);
       if (!from) continue;
-      for (const r of matchRoutes(routes, h)) {
+      // The full path first; the part after a leading constant (a proxy prefix) only when the full one meets no route.
+      let call = h;
+      let hits = matchRoutes(routes, h);
+      if (!hits.length && h.alt) { call = { ...h, path: h.alt, base: true }; hits = matchRoutes(routes, call); }
+      for (const r of hits) {
         const method = h.method || r.method;
-        const k = `${from.id}\0${r.handler.id}\0${method || ""}\0${h.path}`;
+        const k = `${from.id}\0${r.handler.id}\0${method || ""}\0${call.path}`;
         if (seen.has(k)) continue;
         seen.add(k);
-        bridges.push({ from: from.id, to: r.handler.id, ...(method ? { method } : {}), path: h.path });
+        bridges.push({ from: from.id, to: r.handler.id, ...(method ? { method } : {}), path: call.path });
       }
     }
   }
