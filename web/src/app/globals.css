@@ -777,6 +777,39 @@ textarea {
 .cb-chat-text {
   font-size: 15.5px;
 }
+
+/* ── Font of the chat (Settings → Appearance, lib/chatFont.ts) ──────────────────────────────
+   `data-chat-font` on <html> picks one of the bundled variable fonts (web/public/fonts, SIL Open Font License 1.1). Own family
+   names: `--font-sans` names "Inter" first, a face called "Inter" would switch the whole app. Without a choice no rule below
+   applies and the chat keeps the app's font. Code inside the chat sets `font-mono` itself and stays monospaced. */
+@font-face {
+  font-family: "cbase Inter";
+  src: url("/fonts/Inter.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "cbase Geist";
+  src: url("/fonts/Geist.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "cbase Manrope";
+  src: url("/fonts/Manrope.ttf") format("truetype");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+:root[data-chat-font="inter"] { --font-chat: "cbase Inter", var(--font-sans); }
+:root[data-chat-font="geist"] { --font-chat: "cbase Geist", var(--font-sans); }
+:root[data-chat-font="manrope"] { --font-chat: "cbase Manrope", var(--font-sans); }
+:root[data-chat-font] .cb-chat-text,
+:root[data-chat-font] .cb-chat-font {
+  font-family: var(--font-chat);
+}
 .cb-cs-10 { font-size: 10px; }
 .cb-cs-10-5 { font-size: 10.5px; }
 .cb-cs-11 { font-size: 11px; }

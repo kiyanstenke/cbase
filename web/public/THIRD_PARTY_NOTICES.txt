@@ -156,6 +156,14 @@ Further attributions
     web/src/components/settings/IntegrationsSettings.tsx
     mobile/CbaseMobile/Assets.xcassets/IntegrationGitLab.imageset/gitlab.svg
     mobile/CbaseMobile/Assets.xcassets/IntegrationNgrok.imageset/ngrok.svg
+  Inter, Geist, Manrope — The Inter Project Authors, The Geist Project Authors, The Manrope Project Authors — SIL Open Font License 1.1 — https://openfontlicense.org/open-font-license-official-text/ — https://github.com/google/fonts
+    Fonts Inter, Geist and Manrope for the chat (unmodified variable fonts; license texts next to the files)
+    web/public/fonts/Inter.ttf
+    web/public/fonts/Geist.ttf
+    web/public/fonts/Manrope.ttf
+    mobile/CbaseMobile/Fonts/Inter.ttf
+    mobile/CbaseMobile/Fonts/Geist.ttf
+    mobile/CbaseMobile/Fonts/Manrope.ttf
 
 ------------------------------------------------------------------------------
 Backend packages

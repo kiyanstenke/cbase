@@ -331,7 +331,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   // holds that). The text starts 24 px from the edge (form 10 + field 14). Same font as the history, 15.5 px like `.cb-chat-text`
   // in globals.css, and flat: ONE line high in a running chat, three in the hero. The text size from Settings → Appearance is
   // injected into EVERY size, this one too, by the plugin web/postcss-text-scale.cjs.
-  const fieldBox = `max-h-[34vh] ${hero ? "min-h-[72px]" : "min-h-[40px]"} px-3.5 pb-1 pt-2 text-[15.5px] leading-[1.5]`;
+  const fieldBox = `cb-chat-font max-h-[34vh] ${hero ? "min-h-[72px]" : "min-h-[40px]"} px-3.5 pb-1 pt-2 text-[15.5px] leading-[1.5]`;
   // Model and level are ONE trigger "<model> <level> ⌄": two adjacent buttons, each with its own menu (`data-pop="model"` /
   // `"effort"`, the click catcher in ChatPane knows both). The level button carries the one chevron; it always shows (the
   // ultracode toggle lives in its sheet, even on a model without levels).

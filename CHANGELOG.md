@@ -8,6 +8,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- The web app has a chat font too (Settings → Appearance → Chat font): Inter, Geist or Manrope for messages, replies and the
+  input field, stored on this device like the text size.
 - On iOS the chat offers seven more fonts: the bundled Inter, Geist and Manrope (SIL Open Font License) and the built-in Futura,
   Gill Sans, Optima and SF Mono (Settings → Appearance → Chat font).
 - Code map in the coding chat ("+" behind the last tab → "Code map"): the project of the chat's instance as folders and files

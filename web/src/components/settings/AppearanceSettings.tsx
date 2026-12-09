@@ -6,6 +6,7 @@ import { Overline } from "@/components/CbKit";
 import { TextSizeSlider, useTextSizeHint } from "@/components/TextSize";
 import { Preview, ChoiceCard } from "@/components/settings/SettingsKit";
 import { AccentColorSection } from "@/components/settings/AccentColorSection";
+import { CHAT_FONTS, setChatFont, useChatFont } from "@/lib/chatFont";
 import { useT } from "@/lib/i18n";
 
 // Settings page "Appearance": the text size of the whole app and the colour scheme. Both are device preferences (localStorage),
@@ -29,6 +30,7 @@ export function AppearanceSettings() {
   const t = useT();
   const mode = useThemeMode();
   const textSizeHint = useTextSizeHint();
+  const chatFont = useChatFont();
 
   return (
     <div>
@@ -92,6 +94,27 @@ export function AppearanceSettings() {
               // Measuring mark: a DOM probe in a real browser clicks the button through it. A mark that silently disappears with a
               // rebuild takes the statement away from the test stand.
               data={{ "data-design": m }}
+            />
+          ))}
+        </div>
+      </section>
+
+      {/* ── Font of the chat (lib/chatFont.ts): each card shows its name IN its font; the preview above shows a reply in the
+          chosen one (it carries `cb-chat-text`). ── */}
+      <section className="mt-6">
+        <Overline>{t("Chat font")}</Overline>
+        <p className="-mt-0.5 mb-2 text-[11.5px] leading-relaxed text-dim">
+          {t("Applies to messages, replies and the input field on this device. Code stays monospaced, the rest of the app keeps its font.")}
+        </p>
+        <div className="grid grid-cols-2 gap-2.5">
+          {CHAT_FONTS.map((f) => (
+            <ChoiceCard
+              key={f.value}
+              title={<span className="text-[15px]" style={{ fontFamily: f.family }}>{t(f.label)}</span>}
+              hint={t(f.hint)}
+              active={chatFont === f.value}
+              onClick={() => setChatFont(f.value)}
+              data={{ "data-chat-font-choice": f.value }}
             />
           ))}
         </div>

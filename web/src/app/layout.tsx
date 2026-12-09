@@ -11,6 +11,7 @@ import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import { LANG_INIT_SCRIPT } from "@/lib/i18n";
 import { APPEARANCE_INIT_SCRIPT } from "@/lib/appearance";
 import { ACCENT_INIT_SCRIPT } from "@/lib/accent";
+import { CHAT_FONT_INIT_SCRIPT } from "@/lib/chatFont";
 
 export const metadata: Metadata = {
   title: "cbase",
@@ -36,6 +37,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: LANG_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: APPEARANCE_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: ACCENT_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: CHAT_FONT_INIT_SCRIPT }} />
         <BootSplash />
         {/* ⌘+ / ⌘− / ⌘0 in the client: BEFORE the GatewayGate so the text size gets the keys during login and environment
             start too (else only zoom would work there). Renders only the pill. */}

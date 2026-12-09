@@ -189,6 +189,22 @@ export const ATTRIBUTIONS: readonly Attribution[] = [
       "mobile/CbaseMobile/Assets.xcassets/IntegrationNgrok.imageset/ngrok.svg",
     ],
   },
+  {
+    name: "Inter, Geist, Manrope",
+    originator: "The Inter Project Authors, The Geist Project Authors, The Manrope Project Authors",
+    license: "SIL Open Font License 1.1",
+    licenseUrl: "https://openfontlicense.org/open-font-license-official-text/",
+    source: "https://github.com/google/fonts",
+    what: "Fonts Inter, Geist and Manrope for the chat (unmodified variable fonts; license texts next to the files)",
+    files: [
+      "web/public/fonts/Inter.ttf",
+      "web/public/fonts/Geist.ttf",
+      "web/public/fonts/Manrope.ttf",
+      "mobile/CbaseMobile/Fonts/Inter.ttf",
+      "mobile/CbaseMobile/Fonts/Geist.ttf",
+      "mobile/CbaseMobile/Fonts/Manrope.ttf",
+    ],
+  },
 ];
 /** An attribution's row — the same on the page and in the file. */
 export const attributionRow = (a: Attribution): string => `${a.name} — ${a.originator} — ${a.license} — ${a.licenseUrl} — ${a.source}`;
