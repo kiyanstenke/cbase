@@ -115,16 +115,53 @@ export function layered(nodes: readonly LayoutNode[], edges: readonly LayoutEdge
   return placed;
 }
 
+// ── Bands (the entry-points view) ────────────────────────────────────────────────────────────────────────────────────────────────
+// Columns as in `layered` (callers left, the same rank over ALL bands so a column lines up across them), but every band is a
+// horizontal strip of its own: its nodes stack per column inside it, in input order (the order the chains were walked), the strip
+// as tall as its fullest column plus a header for its label. Bands follow `order`; a band not in `order` comes after.
+export const BAND_HEAD = 30;
+export const BAND_PAD = 18;
+export const BAND_GAP = 26;
+export function banded(nodes: readonly (LayoutNode & { band: string })[], edges: readonly LayoutEdge[], order: readonly string[], o: { gapX?: number; gapY?: number } = {}): { placed: Placed; bands: { key: string; y: number; h: number }[] } {
+  const gapX = o.gapX ?? GAP_X, gapY = o.gapY ?? GAP_Y;
+  const rank = ranks(nodes, edges);
+  const cols = Math.max(0, ...[...rank.values()].map((r) => r + 1));
+  const widths = new Array<number>(cols).fill(0);
+  for (const n of nodes) widths[rank.get(n.key)!] = Math.max(widths[rank.get(n.key)!], n.w);
+  const xs: number[] = [];
+  let x = 0;
+  for (let c = 0; c < cols; c++) { xs.push(x); x += widths[c] + gapX; }
+  const keys = [...order, ...[...new Set(nodes.map((n) => n.band))].filter((b) => !order.includes(b))];
+  const placed: Placed = {};
+  const bands: { key: string; y: number; h: number }[] = [];
+  let y = 0;
+  for (const b of keys) {
+    const inBand = nodes.filter((n) => n.band === b);
+    if (!inBand.length) continue;
+    const fill = new Array<number>(cols).fill(0);
+    for (const n of inBand) {
+      const c = rank.get(n.key)!;
+      placed[n.key] = { x: xs[c], y: y + BAND_HEAD + fill[c] };
+      fill[c] += n.h + gapY;
+    }
+    const h = BAND_HEAD + Math.max(...fill) - gapY + BAND_PAD;
+    bands.push({ key: b, y: y - BAND_PAD / 2, h });
+    y += h + BAND_GAP;
+  }
+  return { placed, bands };
+}
+
 // ── Geometry ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const HEADER_H = 34;
 export const ROW_H = 24;
-export type SizedKind = "folder" | "file" | "function" | "outside" | "external";
+export type SizedKind = "folder" | "file" | "function" | "outside" | "external" | "entry";
 /** The size of a node: a file box grows with its rows (and the "+n more" row). */
 export function nodeSize(kind: SizedKind, label: string, rows: number, more: number): { w: number; h: number } {
   const text = Math.min(260, Math.max(150, label.length * 7.2 + 56));
   if (kind === "file") return { w: Math.max(220, text), h: HEADER_H + (rows + (more > 0 ? 1 : 0)) * ROW_H + (rows || more ? 8 : 0) };
   if (kind === "folder") return { w: Math.max(190, text), h: 62 };
   if (kind === "function") return { w: Math.max(170, text), h: 48 };
+  if (kind === "entry") return { w: Math.min(320, Math.max(190, label.length * 7.2 + 40)), h: 48 };
   return { w: Math.min(220, text), h: 34 };
 }
 

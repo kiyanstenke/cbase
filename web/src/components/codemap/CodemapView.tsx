@@ -13,8 +13,8 @@ import { projectIdOf, type TabTarget } from "@/lib/chat-tabs";
 import type { MapFocusRequest } from "@/components/chat/chatTabs";
 import { statusLines, type Sentence } from "@/lib/codemap-sync";
 import {
-  DEFAULT_FILTERS, baseOf, degrees, existingLevel, filterGraph, focusAt, levelKind, levelTrail, levelView, openFileFocus, searchMap, unusedSet,
-  type CodemapFilters, type MapFocus, type MapNode,
+  DEFAULT_ENTRY_GROUPS, DEFAULT_FILTERS, ENTRY_GROUPS, EXTERNAL_BAND, baseOf, degrees, entriesView, existingLevel, filterGraph, focusAt, levelKind, levelTrail,
+  levelView, openFileFocus, searchMap, unusedSet, type CodemapFilters, type EntryGroup, type MapFocus, type MapNode,
 } from "@/lib/codemap";
 import { useCodemapData } from "@/components/codemap/codemapData";
 import { CodemapCanvas, type CanvasMemo } from "@/components/codemap/CodemapCanvas";
@@ -22,6 +22,11 @@ import { CodemapFlow } from "@/components/codemap/CodemapFlow";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 const FILTER_KEY = "cbase-codemap-filters";
+const MODE_KEY = "cbase-codemap-mode";
+/** The two views of the map (spec Fassung 3, N1): by files, or by entry points. */
+type Mode = "files" | "entries";
+const GROUP_LABEL: Record<EntryGroup, string> = { http: "HTTP", main: "Programs", scheduled: "Scheduled jobs", roots: "Other roots" };
+const readMode = (): Mode => { try { return localStorage.getItem(MODE_KEY) === "entries" ? "entries" : "files"; } catch { return "files"; } };
 
 const readFilters = (): CodemapFilters => {
   try {
@@ -67,6 +72,9 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const [center, setCenter] = useState<{ seq: number; key: string | null }>({ seq: 0, key: null });
   const [flow, setFlow] = useState<string[] | null>(null);
   const canvasMemo = useRef<CanvasMemo>({});
+  const [mode, setModeRaw] = useState<Mode>(() => (typeof window === "undefined" ? "files" : readMode()));
+  const setMode = useCallback((m: Mode) => { setModeRaw(m); setFlow(null); try { localStorage.setItem(MODE_KEY, m); } catch { /* the switch still applies */ } }, []);
+  const [groups, setGroups] = useState<Record<EntryGroup, boolean>>({ ...DEFAULT_ENTRY_GROUPS });
   const patch = data.patch;
   // Opens at the stored last level once the layout answered (or failed: then the root), the first time at the root.
   const layoutAnswered = layout.loaded || layout.error !== null;
@@ -75,6 +83,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
     setLevelRaw(layout.last && levelKind(graph, layout.last) ? layout.last : "");
   }, [layoutAnswered, layout.last, graph, level]);
   const go = useCallback((f: MapFocus) => {
+    setModeRaw("files");
     setLevelRaw(f.level);
     setSelection(f.select);
     setFlow(null);
@@ -99,6 +108,13 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
     if (ok !== level) { setLevelRaw(ok); setSelection(null); }
   }, [fg, level]);
   const view = useMemo(() => (fg && level !== null ? levelView(fg, level) : null), [fg, level]);
+  // The entry-points view: chains over the graph filtered by tests and external code (changed-only works on whole chains there).
+  const entries = useMemo(() => (graph && mode === "entries" ? entriesView(filterGraph(graph, { ...filters, changedOnly: false }), groups, filters) : null), [graph, filters, groups, mode]);
+  const entryPositions = useMemo(() => {
+    const o: Record<string, { x: number; y: number }> = {};
+    for (const [k, p] of Object.entries(layout.positions)) if (k.startsWith("e:")) o[k.slice(2)] = p;
+    return o;
+  }, [layout.positions]);
   const fns = useMemo(() => new Map((graph?.functions ?? []).map((f) => [f.id, f])), [graph]);
 
   // Search (⌘F inside the view).
@@ -114,10 +130,19 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
       setSearchOpen(true);
     }
   };
-  const pick = (f: MapFocus) => { go(f); setSearchOpen(false); setQuery(""); };
+  const pick = (f: MapFocus) => {
+    // In the entry-points view a function that is on it is selected there; anything else opens in the files view.
+    if (mode === "entries" && !flow && f.select && entries?.view.nodes.some((n) => n.key === f.select)) {
+      setSelection(f.select);
+      setCenter((c) => ({ seq: c.seq + 1, key: f.select }));
+    } else go(f);
+    setSearchOpen(false);
+    setQuery("");
+  };
 
   const openFileHit = graph && openFile ? openFileFocus(graph, openFile) : null;
   const resetLayout = () => {
+    if (mode === "entries") { if (entries) data.reset(entries.view.nodes.filter((n) => n.saved).map((n) => `e:${n.key}`)); return; }
     if (!view) return;
     data.reset(view.nodes.filter((n) => n.saved).map((n) => n.key));
   };
@@ -144,9 +169,17 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   return (
     <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-none" onKeyDown={onKey} data-codemap>
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-edge px-3 text-[12.5px]" data-codemap-head>
+        <div className="flex shrink-0 items-center rounded-lg border border-edge p-0.5" role="tablist" data-codemap-mode={mode}>
+          {(["files", "entries"] as const).map((m) => (
+            <button key={m} type="button" role="tab" aria-selected={mode === m} className={`rounded-md px-2 py-0.5 text-[12px] ${mode === m ? "bg-hover font-medium text-fg" : "text-dim hover:text-fg"}`} onClick={() => { if (m === mode) return; setMode(m); setCenter((c) => ({ seq: c.seq + 1, key: selection })); }} data-codemap-mode-option={m}>
+              {m === "files" ? t("Files") : t("Entry points")}
+            </button>
+          ))}
+        </div>
         <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap text-dim" aria-label={t("Code map")} data-codemap-crumbs>
-          <button type="button" className="shrink-0 rounded px-1 hover:text-fg" onClick={() => setLevel("")}>{t("Map")}</button>
-          {(flow ? levelTrail(flowFile ?? "").slice(1) : trail.slice(1)).map((p, i, all) => (
+          {mode === "files" && <button type="button" className="shrink-0 rounded px-1 hover:text-fg" onClick={() => setLevel("")}>{t("Map")}</button>}
+          {mode === "entries" && <button type="button" className="shrink-0 rounded px-1 hover:text-fg" onClick={() => setFlow(null)}>{t("Entry points")}</button>}
+          {(mode === "entries" ? [] : flow ? levelTrail(flowFile ?? "").slice(1) : trail.slice(1)).map((p, i, all) => (
             <span key={p} className="flex min-w-0 items-center gap-1">
               <span aria-hidden className="text-dim/70">›</span>
               <button type="button" className={`truncate rounded px-1 hover:text-fg ${!flow && i === all.length - 1 ? "text-fg" : ""}`} onClick={() => setLevel(p)}>{baseOf(p)}</button>
@@ -160,7 +193,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               </button>
             </span>
           ))}
-          {!flow && level === null && <span className="truncate">› {targetName}</span>}
+          {mode === "files" && !flow && level === null && <span className="truncate">› {targetName}</span>}
         </nav>
         <div ref={searchBox} className="relative w-56 shrink" onFocus={() => setSearchOpen(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSearchOpen(false); }} data-codemap-search>
           <Search value={query} onChange={(v) => { setQuery(v); setSearchOpen(true); }} placeholder={t("Find function or file (⌘F)")} onSubmit={() => { if (hits[0]) pick(hits[0].focus); }} />
@@ -180,7 +213,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         <div className="flex shrink-0 items-center gap-1" data-codemap-toggles>
           <FilterChip label={t("Tests")} active={filters.tests} onClick={() => toggle("tests")} title={t("Show test files")} />
           <FilterChip label={t("External code")} active={filters.external} onClick={() => toggle("external")} title={t("Show calls into code outside the project as grey end blocks")} />
-          <FilterChip label={t("Changed only")} active={filters.changedOnly} onClick={() => toggle("changedOnly")} title={t("Only functions changed in this branch and their direct neighbours")} />
+          <FilterChip label={t("Changed only")} active={filters.changedOnly} onClick={() => toggle("changedOnly")} title={mode === "entries" ? t("Only entry points whose chain reaches a function changed in this branch") : t("Only functions changed in this branch and their direct neighbours")} />
         </div>
         <button type="button" className={ghostSm} disabled={!openFileHit} onClick={() => openFileHit && go(openFileHit)} title={openFile ?? t("No file tab is open")} data-codemap-open-file>{t("Go to open file")}</button>
         {!flow && <button type="button" className={ghostSm} onClick={resetLayout} data-codemap-reset>{t("Reset layout")}</button>}
@@ -188,6 +221,33 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
       <div className="relative flex min-h-0 flex-1">
         {flow ? (
           <CodemapFlow key={flow.join(">")} t={t} target={target} graph={graph} trail={flow} onTrail={setFlow} onOpenInCode={onOpenInCode} />
+        ) : mode === "entries" && entries ? (
+          <>
+            <CodemapCanvas
+              t={t}
+              view={entries.view}
+              fns={fns}
+              unused={unused}
+              degree={degree}
+              glow={data.glow}
+              positions={entryPositions}
+              onMove={(key, p) => patch({ positions: { [`e:${key}`]: p } })}
+              selection={selection}
+              onSelect={setSelection}
+              center={center}
+              onEnter={(n) => { if (n.kind === "function" && n.fn) setFlow([n.fn]); }}
+              onFlow={(id) => setFlow([id])}
+              onOpenInCode={onOpenInCode}
+              memo={canvasMemo}
+              bandLabel={(k) => (k === EXTERNAL_BAND ? t("External code") : k === "" ? targetName : k)}
+            />
+            <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1" data-codemap-groups>
+              {ENTRY_GROUPS.map((gk) => (
+                <FilterChip key={gk} label={t(GROUP_LABEL[gk])} n={entries.counts[gk]} active={groups[gk]} onClick={() => { setGroups((o) => ({ ...o, [gk]: !o[gk] })); setCenter((c) => ({ seq: c.seq + 1, key: null })); }}
+                  title={gk === "roots" ? t("Functions no one in the project calls and no entry point starts") : t("Show or hide this kind of entry point")} />
+              ))}
+            </div>
+          </>
         ) : view && fg ? (
           <CodemapCanvas
             t={t}

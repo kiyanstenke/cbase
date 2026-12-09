@@ -13,14 +13,14 @@
 //   - EDGES are per anchor pair (rows included) and kind; BUNDLED edges are per node pair with the count of the function edges in
 //     them (the zoomed-out view). Dashed: kind "callback" (a function passed as an argument) and the HTTP bridges (E14).
 //   - External calls (E9) become grey end blocks per `where` (module), not enterable, only with the toggle.
-import type { CodemapGraph, CodemapFunction, CodemapLanguage } from "./api/codemap.js";
+import type { CodemapGraph, CodemapFunction, CodemapLanguage, CodemapEntryKind } from "./api/codemap.js";
 
 export type CodemapFilters = { tests: boolean; external: boolean; changedOnly: boolean };
 export const DEFAULT_FILTERS: CodemapFilters = { tests: false, external: false, changedOnly: false };
 /** How many function rows a file box shows; the rest is one "+n more" row and their arrows end at the box. */
 export const ROW_CAP = 24;
 
-export type NodeKind = "folder" | "file" | "function" | "outside" | "external";
+export type NodeKind = "folder" | "file" | "function" | "outside" | "external" | "entry";
 export type MapNode = {
   /** Folder/file path, function id, `out:<path>` or `ext:<where>`. Only folder, file and function keys are stored positions. */
   key: string;
@@ -44,11 +44,20 @@ export type MapNode = {
   /** Number of functions with a change mark under it (a function block: 0 or 1). */
   changed: number;
   test: boolean;
+  /** An entry node (the entry-points view): its kind and the 0-based line of its declaration. */
+  entry?: CodemapEntryKind;
+  line?: number;
 };
 export type Anchor = { node: string; row: string | null };
 export type EdgeKind = "call" | "callback" | "bridge" | "external";
 export type MapEdge = { key: string; from: Anchor; to: Anchor; kind: EdgeKind; count: number; dashed: boolean };
-export type LevelView = { level: string; kind: "folder" | "file"; nodes: MapNode[]; edges: MapEdge[]; bundled: MapEdge[] };
+export type LevelView = {
+  level: string; kind: "folder" | "file"; nodes: MapNode[]; edges: MapEdge[]; bundled: MapEdge[];
+  /** The entry-points view places by bands (codemap-layout.ts `banded`) and highlights whole chains, see entriesView. */
+  bandOf?: ReadonlyMap<string, string>;
+  bandOrder?: readonly string[];
+  chain?: (key: string) => { nodes: Set<string>; edges: Set<string> };
+};
 
 // ── Paths ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const parentOf = (p: string): string => { const i = p.lastIndexOf("/"); return i > 0 ? p.slice(0, i) : ""; };
@@ -240,7 +249,7 @@ export function levelView(g: CodemapGraph, level0: string): LevelView {
     else bundle.set(key, { key, from: { node: e.from.node, row: null }, to: { node: e.to.node, row: null }, kind: e.kind, count: e.count, dashed: e.dashed });
   }
   // Order: folders, files, function blocks by line, then outside and external (stable for the layout).
-  const rank: Record<NodeKind, number> = { folder: 0, file: 1, function: 2, outside: 3, external: 4 };
+  const rank: Record<NodeKind, number> = { folder: 0, file: 1, function: 2, outside: 3, external: 4, entry: 5 };
   const list = [...nodes.values()].sort((a, b) => rank[a.kind] - rank[b.kind] || (a.kind === "function" ? 0 : a.label.localeCompare(b.label)));
   return { level, kind, nodes: list, edges, bundled: [...bundle.values()] };
 }
@@ -319,4 +328,138 @@ export function changedKeys(old: CodemapGraph | null, fresh: CodemapGraph): Set<
     for (const p of levelTrail(f.file)) if (p) out.add(p);
   }
   return out;
+}
+
+// ── The entry-points view (spec Fassung 3, N1–N8) ────────────────────────────────────────────────────────────────────────────────
+//   - SEEDS are the entry points of the graph (routes, programs, scheduled) plus the OTHER ROOTS: functions no one calls (no call,
+//     callback or bridge ends at them) that no entry starts. Each group opens and closes as a whole; roots start closed.
+//   - An entry is a node of its own (`entry:<key>`) with an arrow to every function it starts; a root is its own function block.
+//     Left of an HTTP entry stand the functions that call it over the HTTP bridge (dashed). From the started functions on, every
+//     callee is followed to the end (calls, callbacks, bridges into other repos); a cycle draws its arrow back. Every function
+//     appears ONCE, chains that meet share it. External calls become grey end blocks with the toggle.
+//   - BANDS: one per top folder of the project (the code repos of a project, or the top folders of a single repo), in the order of
+//     their first node; external blocks in a band of their own.
+//   - "Changed only" keeps the entries whose chain reaches a changed or new function.
+//   - chain(key): an entry or a root → everything it reaches and its bridge callers; a function → every chain through it: what it
+//     reaches and everything that reaches it, up to the entries.
+export type EntryGroup = CodemapEntryKind | "roots";
+export const ENTRY_GROUPS: readonly EntryGroup[] = ["http", "main", "scheduled", "roots"];
+export const DEFAULT_ENTRY_GROUPS: Readonly<Record<EntryGroup, boolean>> = { http: true, main: true, scheduled: true, roots: false };
+export const EXTERNAL_BAND = "\u0000external";
+export type EntriesModel = { view: LevelView; counts: Record<EntryGroup, number> };
+export const bandOf = (file: string): string => (file.includes("/") ? file.slice(0, file.indexOf("/")) : "");
+
+type Seed = { key: string; group: EntryGroup; node: string; targets: string[]; label: string; file: string; line: number };
+
+export function entriesSeeds(g: CodemapGraph): Seed[] {
+  const called = new Set<string>();
+  for (const e of g.edges) if (e.from !== e.to) called.add(e.to);
+  for (const b of g.bridges) called.add(b.to);
+  const started = new Set(g.entries.flatMap((e) => e.targets));
+  const seeds: Seed[] = g.entries.map((e) => ({ key: e.key, group: e.kind, node: `entry:${e.key}`, targets: e.targets, label: e.label, file: e.file, line: e.line }));
+  for (const f of g.functions) if (!called.has(f.id) && !started.has(f.id)) seeds.push({ key: `root:${f.id}`, group: "roots", node: f.id, targets: [f.id], label: fnLabel(f), file: f.file, line: f.start.line });
+  return seeds;
+}
+
+/** `g` is filtered by tests and external code only (changed-only is applied here, on whole chains). */
+export function entriesView(g: CodemapGraph, open: Readonly<Record<EntryGroup, boolean>>, f: CodemapFilters): EntriesModel {
+  const fns = new Map(g.functions.map((x) => [x.id, x]));
+  const out = new Map<string, { to: string; kind: EdgeKind }[]>();
+  const push = (from: string, to: string, kind: EdgeKind) => { if (from === to) return; let l = out.get(from); if (!l) out.set(from, (l = [])); if (!l.some((x) => x.to === to && x.kind === kind)) l.push({ to, kind }); };
+  for (const e of g.edges) push(e.from, e.to, e.kind === "callback" ? "callback" : "call");
+  for (const b of g.bridges) push(b.from, b.to, "bridge");
+  const reach = (start: string[]): string[] => {
+    const seen = new Set<string>(), order: string[] = [];
+    const queue = start.filter((x) => fns.has(x));
+    for (const x of queue) seen.add(x);
+    for (let i = 0; i < queue.length; i++) { order.push(queue[i]); for (const { to } of out.get(queue[i]) ?? []) if (!seen.has(to) && fns.has(to)) { seen.add(to); queue.push(to); } }
+    return order;
+  };
+  let seeds = entriesSeeds(g);
+  const counts: Record<EntryGroup, number> = { http: 0, main: 0, scheduled: 0, roots: 0 };
+  if (f.changedOnly) {
+    // one walk backwards from the changed functions: everything that reaches a change (instead of a walk per seed)
+    const back = new Map<string, string[]>();
+    for (const [from, list] of out) for (const { to } of list) { let l = back.get(to); if (!l) back.set(to, (l = [])); l.push(from); }
+    const hits = new Set(g.changed.ok ? g.functions.filter((x) => x.change).map((x) => x.id) : []);
+    const queue = [...hits];
+    for (let i = 0; i < queue.length; i++) for (const p of back.get(queue[i]) ?? []) if (!hits.has(p)) { hits.add(p); queue.push(p); }
+    seeds = seeds.filter((sd) => sd.targets.some((id) => hits.has(id)));
+  }
+  for (const sd of seeds) counts[sd.group] += 1;
+  const shown = seeds.filter((sd) => open[sd.group]);
+
+  const nodes = new Map<string, MapNode>();
+  const blank = (key: string, k: NodeKind, label: string, path: string): MapNode => ({
+    key, kind: k, label, path, rows: [], more: 0, fn: null, files: 0, functions: 0, language: null, enterable: false, saved: false, changed: 0, test: false,
+  });
+  const fileOf = new Map(g.files.map((z) => [z.path, z]));
+  const fnNode = (id: string) => {
+    if (nodes.has(id)) return;
+    const x = fns.get(id)!;
+    const d = fileOf.get(x.file);
+    nodes.set(id, { ...blank(id, "function", fnLabel(x), x.file), fn: id, saved: true, changed: x.change ? 1 : 0, language: d?.language ?? null, test: d?.test ?? false });
+  };
+  const fine = new Map<string, MapEdge>();
+  const add = (from: string, to: string, k: EdgeKind) => {
+    const key = `${from}\u0000${to}\u0000${k}`;
+    if (!fine.has(key)) fine.set(key, { key, from: { node: from, row: null }, to: { node: to, row: null }, kind: k, count: 1, dashed: k === "callback" || k === "bridge" });
+  };
+  const byTarget = new Map<string, string[]>();
+  for (const b of g.bridges) { let l = byTarget.get(b.to); if (!l) byTarget.set(b.to, (l = [])); if (!l.includes(b.from)) l.push(b.from); }
+  for (const sd of shown) {
+    if (sd.group !== "roots") {
+      nodes.set(sd.node, { ...blank(sd.node, "entry", sd.label, sd.file), entry: sd.group, line: sd.line });
+      // a scheduled or queued start is recognised, not proven: dashed (spec N2)
+      for (const t of sd.targets) if (fns.has(t)) { fnNode(t); add(sd.node, t, sd.group === "scheduled" ? "callback" : "call"); }
+      if (sd.group === "http") for (const t of sd.targets) for (const c of byTarget.get(t) ?? []) if (fns.has(c)) { fnNode(c); add(c, sd.node, "bridge"); }
+    }
+  }
+  const reached = reach(shown.flatMap((sd) => sd.targets));
+  const reachedSet = new Set(reached);
+  for (const id of reached) fnNode(id);
+  for (const id of reached) for (const { to, kind } of out.get(id) ?? []) if (nodes.has(to)) add(id, to, kind);
+  // a bridge call from a caller node that is not itself in a chain still reaches its entry (above); its own callees are not followed
+  if (f.external) {
+    for (const x of g.external) {
+      if (!reachedSet.has(x.from)) continue;
+      const key = `ext:${x.where}`;
+      if (!nodes.has(key)) nodes.set(key, blank(key, "external", x.where, x.where));
+      add(x.from, key, "external");
+    }
+  }
+  const edges = [...fine.values()];
+  const band = new Map<string, string>();
+  for (const n of nodes.values()) band.set(n.key, n.kind === "external" ? EXTERNAL_BAND : bandOf(n.path));
+  // chain highlight
+  const fwd = new Map<string, MapEdge[]>(), bwd = new Map<string, MapEdge[]>();
+  for (const e of edges) {
+    let a = fwd.get(e.from.node); if (!a) fwd.set(e.from.node, (a = [])); a.push(e);
+    let b = bwd.get(e.to.node); if (!b) bwd.set(e.to.node, (b = [])); b.push(e);
+  }
+  const walk = (start: string, dir: Map<string, MapEdge[]>, side: "to" | "from", nodesOut: Set<string>, edgesOut: Set<string>) => {
+    const queue = [start];
+    const seen = new Set(queue);
+    for (let i = 0; i < queue.length; i++) {
+      for (const e of dir.get(queue[i]) ?? []) {
+        edgesOut.add(e.key);
+        const n = e[side].node;
+        nodesOut.add(n);
+        if (!seen.has(n)) { seen.add(n); queue.push(n); }
+      }
+    }
+  };
+  const chain = (key: string) => {
+    const ns = new Set<string>([key]), es = new Set<string>();
+    const n = nodes.get(key);
+    if (!n) return { nodes: ns, edges: es };
+    walk(key, fwd, "to", ns, es);
+    const seed = n.kind === "entry" || shown.some((sd) => sd.group === "roots" && sd.node === key);
+    if (seed) { for (const e of bwd.get(key) ?? []) if (e.kind === "bridge") { es.add(e.key); ns.add(e.from.node); } }
+    else walk(key, bwd, "from", ns, es);
+    return { nodes: ns, edges: es };
+  };
+  const list = [...nodes.values()];
+  const bandOrder = [...new Set(list.map((n) => band.get(n.key)!))];
+  return { view: { level: "@entries", kind: "file", nodes: list, edges, bundled: edges, chain, bandOf: band, bandOrder }, counts };
 }

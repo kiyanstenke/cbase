@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
 import { touching, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
-import { anchorPoint, edgeMiddle, edgePath, layered, nodeSize, ROW_H, HEADER_H, type Point } from "@/lib/codemap-layout";
+import { anchorPoint, banded, edgeMiddle, edgePath, layered, nodeSize, ROW_H, HEADER_H, type Point } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -24,7 +24,7 @@ const KIND_MARK: Record<CodemapFunction["kind"], string> = { function: "ƒ", met
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpenInCode, memo }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpenInCode, memo, bandLabel }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -42,9 +42,19 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   onOpenInCode: (path: string, line: number, character: number) => void;
   /** Pan and zoom per level, kept by the parent across an unmount (the flow diagram replaces the canvas) — V4. */
   memo?: { current: CanvasMemo };
+  /** The label of a band (the entry-points view). */
+  bandLabel?: (key: string) => string;
 }) {
   const sizes = useMemo(() => new Map(view.nodes.map((n) => [n.key, nodeSize(n.kind, n.label, n.rows.length, n.more)])), [view]);
-  const auto = useMemo(() => layered(view.nodes.map((n) => ({ key: n.key, ...sizes.get(n.key)! })), view.bundled.map((e) => ({ from: e.from.node, to: e.to.node }))), [view, sizes]);
+  const { auto, bands } = useMemo(() => {
+    const ns = view.nodes.map((n) => ({ key: n.key, ...sizes.get(n.key)! }));
+    const es = view.bundled.map((e) => ({ from: e.from.node, to: e.to.node }));
+    if (view.bandOf) {
+      const b = banded(ns.map((n) => ({ ...n, band: view.bandOf!.get(n.key) ?? "" })), es, view.bandOrder ?? []);
+      return { auto: b.placed, bands: b.bands };
+    }
+    return { auto: layered(ns, es), bands: [] as { key: string; y: number; h: number }[] };
+  }, [view, sizes]);
   const [dragged, setDragged] = useState<Record<string, Point>>({});
   // A new level starts clean. A stored position (after a drag, or "Reset layout" removing it) replaces the drag's own — except for
   // the box being dragged right now, which a reload of the layout must not snap back (V3).
@@ -171,13 +181,17 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   // Highlight of the selection.
   const bundled = tf.k < BUNDLE_BELOW;
   const edges = bundled ? view.bundled : view.edges;
-  const lit = useMemo(() => (selection ? touching(edges, selection) : null), [edges, selection]);
+  // A selection this view does not show (kept across the switch between the two views) lights nothing.
+  const shownSel = useMemo(() => (selection && view.nodes.some((n) => n.key === selection || n.rows.includes(selection)) ? selection : null), [view, selection]);
+  const chained = useMemo(() => (shownSel && view.chain ? view.chain(shownSel) : null), [view, shownSel]);
+  const lit = useMemo(() => (chained ? chained.edges : shownSel ? touching(edges, shownSel) : null), [chained, edges, shownSel]);
   const near = useMemo(() => {
-    if (!selection || !lit) return null;
-    const s = new Set<string>([selection]);
+    if (chained) return chained.nodes;
+    if (!shownSel || !lit) return null;
+    const s = new Set<string>([shownSel]);
     for (const e of edges) if (lit.has(e.key)) for (const a of [e.from, e.to]) { s.add(a.node); if (a.row) s.add(a.row); }
     return s;
-  }, [edges, lit, selection]);
+  }, [chained, edges, lit, shownSel]);
   const pale = (key: string, rows: string[] = []) => near !== null && !near.has(key) && !rows.some((r) => near.has(r));
 
   // Arrow ends.
@@ -252,6 +266,15 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
       data-codemap-canvas={bundled ? "bundled" : "detail"}
     >
       <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${tf.x}px, ${tf.y}px) scale(${tf.k})` }}>
+        {bands.length > 0 && (() => {
+          let x0 = Infinity, x1 = -Infinity;
+          for (const n of view.nodes) { const p = place(n), sz = sizes.get(n.key)!; x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x + sz.w); }
+          return bands.map((b) => (
+            <div key={b.key} className="pointer-events-none absolute rounded-2xl border border-edge/70 bg-hover/40" style={{ left: x0 - 28, top: b.y, width: x1 - x0 + 56, height: b.h }} data-codemap-band={b.key}>
+              <div className="px-3 pt-1.5 text-[11.5px] font-medium uppercase tracking-wide text-dim">{bandLabel ? bandLabel(b.key) : b.key}</div>
+            </div>
+          ));
+        })()}
         <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width={1} height={1} aria-hidden>
           <defs>
             <marker id="cm-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" style={{ fill: "var(--color-dim)" }} /></marker>
@@ -272,6 +295,18 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
             "data-codemap-node": n.kind,
             "data-codemap-key": n.key,
           };
+          if (n.kind === "entry") {
+            return (
+              <div key={n.key} {...common} title={`${n.path}:${(n.line ?? 0) + 1}`}
+                className={`${base} flex cursor-pointer flex-col justify-center gap-0.5 border-accent/50 bg-accent/10 px-3`}>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="shrink-0 rounded bg-accent/20 px-1 text-[10px] font-semibold uppercase text-accent" data-codemap-entry={n.entry}>{n.entry === "http" ? t("HTTP") : n.entry === "main" ? t("Program") : t("Scheduled jobs")}</span>
+                  <span className="min-w-0 truncate font-mono text-[12.5px] font-semibold text-fg">{n.label}</span>
+                </div>
+                <div className="truncate pl-0.5 text-[11px] text-dim">{n.path}</div>
+              </div>
+            );
+          }
           if (n.kind === "function" && f) {
             return (
               <div key={n.key} {...common} onMouseEnter={hoverOn(f.id)} onMouseLeave={hoverOff}
@@ -345,10 +380,10 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
       })()}
       {(selFn || selNode) && (
         <div className={`${popSurface} absolute bottom-3 left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-2 px-3 py-1.5`} onPointerDown={(e) => e.stopPropagation()} data-codemap-bar>
-          <span className="min-w-0 truncate font-mono text-[12px]">{selFn ? `${selFn.file}:${selFn.start.line + 1}` : selNode!.path}</span>
+          <span className="min-w-0 truncate font-mono text-[12px]">{selFn ? `${selFn.file}:${selFn.start.line + 1}` : selNode!.kind === "entry" ? `${selNode!.path}:${(selNode!.line ?? 0) + 1}` : selNode!.path}</span>
           {selFn && <button type="button" className={ghostSm} onClick={() => onFlow(selFn.id)} data-codemap-show-flow>{t("Show flow")}</button>}
-          {(selFn || selNode?.kind === "file") && (
-            <button type="button" className={ghostSm} onClick={() => selFn ? onOpenInCode(selFn.file, selFn.selection.line, selFn.selection.character) : onOpenInCode(selNode!.path, 0, 0)} data-codemap-open-code>
+          {(selFn || selNode?.kind === "file" || selNode?.kind === "entry") && (
+            <button type="button" className={ghostSm} onClick={() => selFn ? onOpenInCode(selFn.file, selFn.selection.line, selFn.selection.character) : onOpenInCode(selNode!.path, selNode!.line ?? 0, 0)} data-codemap-open-code>
               {t("Open in code")}
             </button>
           )}

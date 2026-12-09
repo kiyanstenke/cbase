@@ -35,8 +35,9 @@ import { listFiles, readText, stamps } from "./files.js";
 import { changesOf } from "./changes.js";
 import { indexFile } from "./extract.js";
 import { buildGraph } from "./graph.js";
+import { isManifest, programsOf } from "./entries.js";
 
-export const CACHE_SCHEMA = 3; // 3: route receivers, mount facts, base-URL calls
+export const CACHE_SCHEMA = 4; // 3: route receivers, mount facts, base-URL calls; 4: entry facts and manifest programs (entries.js)
 export const STATES = Object.freeze(["idle", "indexing", "paused", "ready", "unavailable"]);
 /** The language server behind a language of the contract (TS and JS share one). */
 const SERVER_OF = Object.freeze({ typescript: "ts", javascript: "ts", python: "python" });
@@ -153,6 +154,7 @@ async function scan(s) {
   const files = s.cache.files;
   const listed = new Set();
   const supported = [];
+  const manifests = [];
   for (const f of listing.files) {
     if (isGeneratedPath(f.path)) continue;
     listed.add(f.path);
@@ -160,13 +162,24 @@ async function scan(s) {
     const test = isTestPath(f.path);
     if (!language) {
       const e = files[f.path];
+      if (isManifest(f.path)) { manifests.push(f.path); if (!e || e.language !== null || e.test !== test) { files[f.path] = { language: null, test }; bump(s); } continue; }
       if (!e || e.language !== null || e.test !== test) { files[f.path] = { language: null, test }; bump(s); }
       continue;
     }
     supported.push(f.path);
   }
   for (const rel of Object.keys(files)) if (!listed.has(rel)) { delete files[rel]; bump(s); }
-  const st = await stamps(t, supported);
+  const st = await stamps(t, [...supported, ...manifests]);
+  // Manifests (package.json, pyproject.toml): only the programs they name (entries.js programsOf), read again when the stamp changed.
+  for (const rel of manifests) {
+    const stamp = st.get(rel);
+    const e = files[rel];
+    if (!stamp || e?.stamp === stamp) continue;
+    const text = await readText(t, rel);
+    const fresh = { language: null, test: isTestPath(rel), stamp, ...(text !== null ? { programs: programsOf(rel, text) } : {}) };
+    if (resultOf(e) !== resultOf(fresh)) bump(s); else s.dirty = true;
+    files[rel] = fresh;
+  }
   if (seams.afterStamp) await seams.afterStamp();
   const now = Date.now();
   const queue = [];
@@ -323,7 +336,8 @@ function readLayout(projectId) {
 const validKey = (k) => typeof k === "string" && k.length <= LAYOUT_KEY_MAX;
 const validPoint = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y);
 const point = (p) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
-// The node keys of the current graph: "" (the root), every folder and file, every function id — null while nothing is indexed
+// The node keys of the current graph: "" (the root), every folder and file, every function id and its `e:<id>` (its position in the
+// entry-points view, spec Fassung 3 N1) — null while nothing is indexed
 // (then nothing is pruned: an empty index is not "everything is gone").
 function graphKeys(target) {
   const files = stateOf(target).cache.files;
@@ -333,7 +347,7 @@ function graphKeys(target) {
   for (const rel of rels) {
     keys.add(rel);
     for (let i = rel.indexOf("/"); i >= 0; i = rel.indexOf("/", i + 1)) keys.add(rel.slice(0, i));
-    for (const fn of files[rel].functions || []) keys.add(fn.id);
+    for (const fn of files[rel].functions || []) { keys.add(fn.id); keys.add(`e:${fn.id}`); } // `e:` = the same function in the entry-points view
   }
   return keys;
 }

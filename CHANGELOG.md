@@ -27,6 +27,13 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   HTTP links also cross repos: a call to a base URL (`${RAG_URL}/crawling/tasks`, `BASE + "/x/" + id`, `new URL(…)`) reaches
   the route whose full path ends with it, prefixes included (FastAPI `include_router`/`APIRouter(prefix=…)`, Express
   `app.use("/p", router)`, Flask blueprints); worktrees and copies of a repo inside the project are left out of the map.
+  A second view, "Entry points" (switch "Files | Entry points" in the map's head), shows every way into the application with
+  the whole chain behind it: HTTP routes (also SSE and FastAPI websockets), programs (a shebang, `require.main`, `__main__`,
+  `package.json` bin/scripts, `pyproject.toml` scripts), scheduled and queued functions (cron, setInterval, BullMQ, Celery,
+  APScheduler, …) and, folded away, the other roots (functions nobody calls). Left of a route stand the frontend functions
+  that call it; to the right every callee to the end, across repos over the HTTP links, each function once, in a band per
+  repo or top folder. Click an entry to light its chain, a function to light every chain through it; "Changed only" keeps
+  the entry points whose chain reaches a change. The graph answer gains `entries`.
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`

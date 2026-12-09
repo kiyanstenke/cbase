@@ -15,7 +15,7 @@
 //
 // SERVER ROUTES — routeDeclarations(text, language, file) → [{ offset, path, method?, handler?, enclosing?, receiver? }]
 //   express style `app.get("/x", handler)` (receiver `app`, `router`, `server`, `fastify`, `…Router`, `…App`; without a handler NAME
-//   no handler block), FastAPI/Flask decorators `@router.get("/x")`/`@bp.route("/x", methods=["POST"])` (handler = the next `def`),
+//   no handler block), FastAPI/Flask decorators `@router.get("/x")`/`@bp.route("/x", methods=["POST"])`/`@app.websocket("/ws")` (method "WS"; handler = the next `def`),
 //   cbase's own style (a path compared with `p` or `sub`, then the method with `m`; `enclosing: true` — the enclosing function),
 //   Next.js `app/**/api/**/route.ts` (handlers = the exported functions named after an HTTP method). `receiver` names the router
 //   object the route hangs on — its mount prefixes come from mounts.js.
@@ -224,9 +224,9 @@ export function routeDeclarations(text, language, file = "") {
   const { code } = maskSource(String(text ?? ""), language);
   const out = [];
   if (isPython(language)) {
-    const re = /^[ \t]*@([A-Za-z_][\w]*)\.(get|post|put|patch|delete|route|api_route)\(\s*(["'])(\/[^"'\s]*)\3([^\n]*)$/gm;
+    const re = /^[ \t]*@([A-Za-z_][\w]*)\.(get|post|put|patch|delete|route|api_route|websocket)\(\s*(["'])(\/[^"'\s]*)\3([^\n]*)$/gm;
     for (let m; (m = re.exec(code));) {
-      let method = m[2] === "route" || m[2] === "api_route" ? null : m[2].toUpperCase();
+      let method = m[2] === "route" || m[2] === "api_route" ? null : m[2] === "websocket" ? "WS" : m[2].toUpperCase();
       const ms = /methods\s*=\s*\[\s*(["'])([A-Za-z]+)\1\s*\]/.exec(m[5]);
       if (ms) method = ms[2].toUpperCase();
       const def = /^[ \t]*(?:async\s+)?def\s+([A-Za-z_]\w*)/m.exec(code.slice(m.index + m[0].length));

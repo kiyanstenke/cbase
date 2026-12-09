@@ -11,7 +11,7 @@
 //       touched file is read but costs no outline; a changed file is indexed again and `version` grows; the change marks alone
 //       move the version too
 //   (6) paused while an agent works in the instance (busy setter), then ready
-//   (7) layout get/set/patch: keys the graph does not know are pruned, `null` deletes, the cap keeps the newest writes; a body
+//   (7) layout get/set/patch: keys the graph does not know are pruned (`e:<function id>` of the entry-points view is known), `null` deletes, the cap keeps the newest writes; a body
 //       without get/set/patch => 400; the workspace level => 400; an unknown action => 404
 //   (8) source heuristics: exports, arrow functions (an opened list only with a later `) =>`, never Python), client calls (`api`
 //       is a client), route styles, route matching, callbacks, imported names, the generated marker only in a comment line
@@ -32,6 +32,11 @@
 //        a tie keeps all, method mismatch => none, params `{id}` `:id` `<id>` `[id]`, "*" in the call
 //   (20) cross-repo bridges (Next.js frontend → FastAPI, Express (a tie: both), Flask) in the pure graph and through the route over
 //        four real repos; a linked worktree of a listed repo and a repo in the top-level `worktrees/` folder are not in the files
+//   (21) entry points (spec Fassung 3, N2): Python `__main__` block calls only, JS program marks (shebang, require.main) and
+//        top-level calls outside the function ranges, schedulers and queues (cron, setInterval, Worker, process, websocket
+//        connection; Celery/startup decorators, add_job, schedule.every…do), FastAPI websocket = route "WS", package.json
+//        bin/scripts and pyproject scripts, the graph's `entries` (routes, programs by manifest and by guard, names resolved
+//        like callbacks, a file nobody runs is no program); through the real route: the scan reads a pyproject manifest
 // Counter-tests (ONE sabotage each, this file run, then restored byte-exactly — sha256 before/after; all seen red):
 //   graph.js `if (c.external)` → false => (1) · index.js scan without the isGeneratedPath skip => (1) · indexQueue without the
 //   isGeneratedText branch => (1) · extract.js site without `end` => (1) · graph.js `(tests || !e.test)` → true => (2) ·
@@ -54,7 +59,11 @@
 //   dropped => (19)(20) · suffix counted as exact => (19) · a higher score not replacing => (19) · method check dropped =>
 //   (19)(20) · no params => (19) · suffix for every call => (19) · files.js worktrees-folder rule dropped => (20) · common-dir
 //   rule dropped => (20) · graph.js without routePaths => (20) · extract.js without mounts => (18)(20) · without `base` => (20) ·
-//   without `receiver` => (18)(20). The anchors of the older counter-tests were checked after the move to http.js.
+//   without `receiver` => (18)(20) · graph.js programs by guard dropped => (21) · entries.js top-level calls without the range
+//   check => (21) · index.js manifests not read => (20) · http.js websocket without "WS" => (21) · graph.js entry names without the
+//   exported fallback => (21) · Python on_event without the startup check => (21) · graphKeys without `e:` => (7) · after the review: the one-line guard tail
+//   dropped => (21) · mainGuard read on `code` (strings kept) => (21) · setInterval inside functions kept => (21) · `.process` without
+//   the queue receiver => (21) · graph.js without `alts` => (21) · the decorator over several lines not read => (21). The anchors of the older counter-tests were checked after the move to http.js.
 //
 // Run (from the repo root): node --test --test-timeout=120000 server/backend/test/codemap.test.js
 import assert from "node:assert/strict";
@@ -77,6 +86,7 @@ import { httpCalls, matchRoutes, mountFacts, routeDeclarations, routeMatches } f
 import { routePaths } from "../electron/server/codemap/mounts.js";
 import { functionsOf, sourceFacts } from "../electron/server/codemap/extract.js";
 import { buildGraph } from "../electron/server/codemap/graph.js";
+import { entryFacts, programsOf } from "../electron/server/codemap/entries.js";
 import { markOf, parseDiff } from "../electron/server/codemap/changes.js";
 import { isGeneratedPath, isGeneratedText, isTestPath, languageOfPath } from "../electron/server/codemap/classify.js";
 
@@ -405,6 +415,9 @@ test("(7) layout get/set/patch: pruning of unknown keys, null deletes, the cap k
     assert.equal(capped.body.clipped, true, "clipped");
     assert.deepEqual(Object.keys(capped.body.positions), ["tool.py", "src/api.ts#listItems"], "the oldest write fell");
   } finally { setCodemapSeams({ layoutMax: LAYOUT_MAX }); }
+  // the entry-points view stores its own positions as `e:<function id>`; an unknown one is pruned
+  const ev = await route("layout", { patch: { positions: { "e:src/api.ts#listItems": { x: 4, y: 4 }, "e:src/nowhere.ts#x": { x: 1, y: 1 } } } });
+  assert.deepEqual([ev.body.positions["e:src/api.ts#listItems"], ev.body.positions["e:src/nowhere.ts#x"]], [{ x: 4, y: 4 }, undefined], "e: keys of known functions stay");
   assert.equal((await route("layout", {})).status, 400, "neither get, set nor patch");
   const ws = await route("status", {}, { workspaceId: "w1" });
   assert.equal(ws.status, 400, "the workspace level has no code map");
@@ -701,7 +714,7 @@ function p2Entries(files = P2_FILES) {
   for (const [rel, [text, names]] of Object.entries(files)) {
     const language = languageOf(rel);
     const functions = functionsOf(rel, language, names.map((n) => fnSym(text, n)), text);
-    entries[rel] = { language, test: false, functions, calls: [], ...sourceFacts(rel, language, text, new Set(names)) };
+    entries[rel] = { language, test: false, functions, calls: [], ...sourceFacts(rel, language, text, new Set(names), functions) };
   }
   return entries;
 }
@@ -778,6 +791,7 @@ test("(20) cross-repo bridges in the graph; nested worktrees and copies are left
   // the real route over real repos
   const sh = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_CONFIG_NOSYSTEM: "1", HOME: root } });
   for (const [rel, [text]] of Object.entries(P2_FILES)) { fs.mkdirSync(path.dirname(path.join(P2, rel)), { recursive: true }); fs.writeFileSync(path.join(P2, rel), text); }
+  fs.writeFileSync(path.join(P2, "mcp-server", "pyproject.toml"), "[project]\nname = \"mcp\"\n\n[project.scripts]\nmcp-tool = \"views:run_tool\"\n");
   for (const repo of ["frontend", "rag-service", "agent-runtime", "mcp-server"]) {
     const dir = path.join(P2, repo);
     sh(dir, "init", "-q", "-b", "main");
@@ -802,7 +816,66 @@ test("(20) cross-repo bridges in the graph; nested worktrees and copies are left
     assert.ok(!paths.some((p) => p.startsWith("frontend-wt/")), `a linked worktree of a listed repo is left out (${paths.filter((p) => p.startsWith("frontend-wt/")).join(", ")})`);
     assert.ok(!paths.some((p) => p.startsWith("worktrees/")), `the worktrees folder is left out (${paths.filter((p) => p.startsWith("worktrees/")).join(", ")})`);
     assert.deepEqual(sortBridges(g.bridges), want, "the bridges through the route, each once");
+    // (21) the scan reads a manifest: the pyproject script is an entry
+    assert.ok(g.entries.some((e) => e.kind === "main" && e.key === "main:mcp-server/views.py#run_tool" && e.targets[0] === "mcp-server/views.py#run_tool"), `pyproject script entry (${JSON.stringify(g.entries.filter((e) => e.kind === "main"))})`);
+    assert.ok(g.entries.some((e) => e.kind === "http" && e.label === "POST /mcp/run" && e.targets[0] === "mcp-server/views.py#run_tool"), "a route is an http entry");
   } finally {
     await codemapSettled(P2_TARGET);
   }
+});
+
+test("(21) entry points: program marks, __main__ and top-level calls, schedulers and queues, manifests, the graph's entries", () => {
+  // Python: the __main__ block, nothing above it
+  const PY = "import sys\nsetup_logging()\n\ndef main():\n    run()\n\ndef run():\n    pass\n\nif __name__ == \"__main__\":\n    main()\n    sys.exit(0)\nprint('after')\n";
+  const py = entryFacts(PY, "python");
+  assert.equal(py.mainGuard, true);
+  assert.deepEqual(py.mainCalls.map((c) => c.name), ["main"], "only bare calls in the block (sys.exit is a member call, setup_logging is above it)");
+  assert.equal(entryFacts("def f():\n    pass\nf()\n", "python").mainGuard, undefined, "no guard, no program");
+  assert.deepEqual(entryFacts("def main():\n    pass\nif __name__ == '__main__': main()\n", "python").mainCalls.map((c) => c.name), ["main"], "a one-line guard keeps its call");
+  // JS: shebang / require.main; top-level calls outside function ranges only
+  const JS = "#!/usr/bin/env node\nimport { serve } from './srv.js';\nfunction boot() {\n  helper();\n}\nboot();\nawait serve();\n";
+  const js = entryFacts(JS, "javascript", [{ start: { line: 2, character: 0 }, end: { line: 4, character: 1 } }]);
+  assert.equal(js.mainGuard, true);
+  assert.deepEqual(js.topCalls.map((c) => c.name), ["boot", "serve"], "helper() is inside boot: not a top-level call; the declaration is no call");
+  assert.equal(entryFacts("if (require.main === module) main();\n", "javascript").mainGuard, true);
+  assert.equal(entryFacts("const hint = 'use require.main === module';\n", "javascript").mainGuard, undefined, "inside a string it is no mark");
+  assert.equal(entryFacts("export function a() {}\n", "javascript").mainGuard, undefined);
+  // schedulers and queues
+  const SJ = "cron.schedule('*/5 * * * *', sweep);\nsetInterval(tick, 1000);\nnew Worker('mail', sendMail);\nwss.on('connection', onSocket);\nqueue.process(5, handleJob);\nsetInterval(() => x(), 5);\n";
+  assert.deepEqual(entryFacts(SJ, "javascript").scheduled.map((x) => [x.how, x.name, x.arg ?? null]), [
+    ["cron", "sweep", "*/5 * * * *"], ["setInterval", "tick", null], ["queue", "sendMail", "mail"], ["queue", "handleJob", null], ["websocket", "onSocket", null],
+  ], "every mechanism, an inline arrow has no name");
+  // a timer inside a function (a polling component) and a `.process(` of anything but a queue are no entries
+  const UI = "function Poll() {\n  useEffect(() => { const t = setInterval(refresh, 1000); return () => clearInterval(t); }, []);\n}\nconst out = remark().process(file);\nschedule.scheduleJob('nightly', '0 2 * * *', cleanup);\n";
+  assert.deepEqual((entryFacts(UI, "javascript", [{ start: { line: 0, character: 0 }, end: { line: 2, character: 1 } }]).scheduled ?? []).map((x) => [x.how, x.name]), [["schedule", "cleanup"]], "only the named job");
+  const SP = "@shared_task\ndef cleanup():\n    pass\n\n" + "@app.on_event(\"startup\")\nasync def warm():\n    pass\n\n" + "@app.on_event(\"shutdown\")\nasync def bye():\n    pass\n\nscheduler.add_job(nightly, 'cron', hour=2)\nschedule.every(10).minutes.do(poll)\n";
+  assert.deepEqual(entryFacts(SP, "python").scheduled.map((x) => [x.how, x.name]).sort(), [["add_job", "nightly"], ["schedule", "poll"], ["shared_task", "cleanup"], ["startup", "warm"]].sort(), "shutdown is no entry");
+  assert.deepEqual(entryFacts("@app.task(\n    bind=True,\n)\ndef send(self):\n    pass\n", "python").scheduled.map((x) => [x.how, x.name]), [["task", "send"]], "a decorator over several lines");
+  // FastAPI websocket is a route with method WS
+  assert.deepEqual(routeDeclarations("@app.websocket(\"/ws\")\nasync def sock(ws):\n    pass\n", "python").map((r) => [r.method, r.path, r.handler]), [["WS", "/ws", "sock"]]);
+  // manifests
+  assert.deepEqual(programsOf("tools/package.json", JSON.stringify({ bin: { t: "./bin/t.js" }, scripts: { dev: "tsx watch src/main.ts", start: "node ./dist/x.js --port 3", lint: "eslint ." } })),
+    [{ file: "tools/bin/t.js" }, { file: "tools/src/main.ts" }, { file: "tools/dist/x.js" }]);
+  assert.deepEqual(programsOf("package.json", JSON.stringify({ scripts: { start: "node -r dotenv/config server.js" } })), [{ file: "server.js" }], "a flag with its own argument");
+  assert.deepEqual(programsOf("svc/pyproject.toml", "[project]\nname='x'\n[project.scripts]\nsvc = \"svc.cli:main\"\n[tool.other]\nz = \"a:b\"\n"), [{ file: "svc/svc/cli.py", name: "main", alts: ["svc/src/svc/cli.py", "svc/svc/cli/__init__.py", "svc/src/svc/cli/__init__.py"] }], "the alternatives beside the manifest");
+  assert.deepEqual(programsOf("package.json", "{ not json"), []);
+  // the graph's entries
+  const fn = (file, name, a, b, exported = false) => ({ id: `${file}#${name}`, file, name, kind: "function", exported, start: { line: a, character: 0 }, end: { line: b, character: 1 }, selection: { line: a, character: 9 }, lines: b - a + 1 });
+  const g = buildGraph({ root: "/r", version: 1, entries: {
+    "package.json": { language: null, test: false, programs: [{ file: "src/cli.js" }] },
+    "src/cli.js": { language: "javascript", test: false, functions: [fn("src/cli.js", "boot", 0, 3)], topCalls: [{ at: { line: 5, character: 0 }, name: "boot" }, { at: { line: 6, character: 0 }, name: "serve" }] },
+    "src/srv.js": { language: "javascript", test: false, functions: [fn("src/srv.js", "serve", 0, 3, true), fn("src/srv.js", "list", 4, 6)], routes: [{ at: { line: 1, character: 0 }, path: "/items", method: "GET", handler: "list" }], scheduled: [{ at: { line: 8, character: 0 }, name: "serve", how: "cron", arg: "0 * * * *" }, { at: { line: 9, character: 0 }, name: "list", how: "websocket" }] },
+    "lib/notprog.js": { language: "javascript", test: false, functions: [fn("lib/notprog.js", "x", 0, 2)], topCalls: [{ at: { line: 3, character: 0 }, name: "x" }] },
+    "job.py": { language: "python", test: false, mainGuard: true, functions: [fn("job.py", "main", 0, 2)], mainCalls: [{ at: { line: 5, character: 4 }, name: "main" }] },
+    "svc/pyproject.toml": { language: null, test: false, programs: programsOf("svc/pyproject.toml", "[project.scripts]\nsvc = \"pkg.cli:run\"\n") },
+    "svc/src/pkg/cli.py": { language: "python", test: false, functions: [fn("svc/src/pkg/cli.py", "run", 0, 2)] },
+  } });
+  assert.deepEqual(g.entries.map((e) => [e.kind, e.label, e.targets]), [
+    ["http", "GET /items", ["src/srv.js#list"]],
+    ["http", "WS connection", ["src/srv.js#list"]],
+    ["main", "job.py", ["job.py#main"]],
+    ["main", "src/cli.js", ["src/cli.js#boot", "src/srv.js#serve"]],
+    ["main", "svc/src/pkg/cli.py → run", ["svc/src/pkg/cli.py#run"]],
+    ["scheduled", "cron 0 * * * * → serve", ["src/srv.js#serve"]],
+  ], "routes, programs (manifest and guard; an imported exported name resolves), scheduled; a file no one runs is no program");
 });

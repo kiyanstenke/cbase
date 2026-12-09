@@ -2,7 +2,7 @@
 // (ops spec 2026-12-05 "Vertrag"), held by server/backend/test/codemap.test.js.
 //
 // buildGraph({ root, version, entries, tests, changes, clipped }) → { version, root, files, functions, edges, external, bridges,
-//   changed: { base, ok, sha? }, clipped? }
+//   entries, changed: { base, ok, sha? }, clipped? }
 //   entries   { [rel]: cache entry } (index.js) — `generated` entries never appear, `test` ones only with `tests: true`
 //   changes   changes.js changesOf (or null: not computed — `changed.ok` false)
 // Resolution, all within the files SHOWN:
@@ -20,6 +20,16 @@
 //                 match first; a base-URL call (`${BASE}/x`, `new URL(...)`) also on a suffix of the route's path, the longest
 //                 suffix wins and a tie keeps all — across files, folders and repos. The method must agree when both are known.
 //                 A route's full paths come from its mount prefixes (mounts.js routePaths over ALL entries, also files not shown).
+//   entries       (Fassung 3, N2) the entry points: [{ key, kind: "http"|"main"|"scheduled", label, file, line, method?, path?,
+//                 targets: [function id] }], sorted by kind, then label —
+//                   http       every route with a handler (one per declaration, its first full path; a FastAPI websocket is
+//                              method "WS"), and a function handed to `…on("connection", f)` (method "WS")
+//                   main       a program file — it says so itself (entries.js mainGuard) or a package.json `bin`/script runs it:
+//                              targets = the functions its top level calls (JS) or its `__main__` block calls (Python); a
+//                              pyproject script `pkg.mod:func` → that function (at the first of the manifest's file and
+//                              `alts` that is indexed)
+//                   scheduled  a function handed to a scheduler or a queue (entries.js scheduled)
+//                 A name resolves like a callback: a function of the same file, else the ONE exported function of that name.
 import { markOf } from "./changes.js";
 import { matchRoutes } from "./http.js";
 import { routePaths } from "./mounts.js";
@@ -122,8 +132,57 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
       }
     }
   }
+  // Entry points.
+  const resolve = (rel, name) => {
+    const own = sameFileByName(rel, name);
+    if (own) return own;
+    const exported = (byName.get(name) || []).filter((fn) => fn.exported);
+    return exported.length === 1 ? exported[0] : null;
+  };
+  const entryList = [];
+  const entryKeys = new Set();
+  const addEntry = (e) => { if (entryKeys.has(e.key)) return; entryKeys.add(e.key); entryList.push(e); };
+  for (const r of routes) {
+    const method = r.method || null;
+    addEntry({ key: `http:${r.handler.id}:${method || ""}:${r.paths[0]}`, kind: "http", label: `${method || "ANY"} ${r.paths[0]}`, file: r.handler.file, line: r.at?.line ?? r.handler.start.line, ...(method ? { method } : {}), path: r.paths[0], targets: [r.handler.id] });
+  }
+  const programs = new Map(); // rel → [function names] (empty = the whole top level)
+  for (const e of Object.values(entries || {})) {
+    for (const p of e?.programs || []) {
+      const tries = [p.file, ...(Array.isArray(p.alts) ? p.alts : [])];
+      const hit = tries.find((f) => byFile.has(f));
+      if (!hit) continue;
+      if (!programs.has(hit)) programs.set(hit, []);
+      if (p.name) programs.get(hit).push(p.name);
+      else programs.get(hit).push("");
+    }
+  }
+  for (const [rel, e] of shown) if (e.mainGuard && !programs.has(rel)) programs.set(rel, [""]);
+  for (const [rel, names] of programs) {
+    const e = entries[rel];
+    const targets = [];
+    const add = (fn) => { if (fn && !targets.includes(fn.id)) targets.push(fn.id); };
+    for (const n of names.filter(Boolean)) {
+      const fn = sameFileByName(rel, n);
+      if (fn) addEntry({ key: `main:${rel}#${n}`, kind: "main", label: `${rel} → ${n}`, file: rel, line: fn.start.line, targets: [fn.id] });
+    }
+    if (names.includes("") || e?.mainGuard) {
+      for (const c of e?.mainCalls || e?.topCalls || []) add(resolve(rel, c.name));
+      addEntry({ key: `main:${rel}`, kind: "main", label: rel, file: rel, line: 0, targets });
+    }
+  }
+  for (const [rel, e] of shown) {
+    for (const sc of e.scheduled || []) {
+      const fn = resolve(rel, sc.name);
+      if (!fn) continue;
+      if (sc.how === "websocket") { addEntry({ key: `http:${fn.id}:WS:connection`, kind: "http", label: "WS connection", file: rel, line: sc.at.line, method: "WS", targets: [fn.id] }); continue; }
+      addEntry({ key: `scheduled:${rel}:${sc.at.line}:${fn.id}`, kind: "scheduled", label: `${sc.how}${sc.arg ? ` ${sc.arg}` : ""} → ${fn.name}`, file: rel, line: sc.at.line, targets: [fn.id] });
+    }
+  }
+  const KIND_ORDER = { http: 0, main: 1, scheduled: 2 };
+  entryList.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.label.localeCompare(b.label));
   return {
-    version, root, files, functions, edges: [...edges.values()], external: [...external.values()], bridges,
+    version, root, files, functions, edges: [...edges.values()], external: [...external.values()], bridges, entries: entryList,
     changed: { base: changes?.base ?? null, ok: Boolean(changes?.ok), ...(changes?.sha ? { sha: changes.sha } : {}) },
     ...(clipped ? { clipped: true } : {}),
   };

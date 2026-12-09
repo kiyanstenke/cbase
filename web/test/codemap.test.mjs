@@ -39,6 +39,12 @@
 //   gesture (spec Fassung 3, V1–V4): a box body drags the box; the middle button ignored; pointercancel not heard; a stuck gesture
 //        pans on; pointer capture on the pressed element; a layout reload clears every drag; the dragged box snaps back; a kept pan
 //        refitted; pan lost after the flow diagram.
+//   entries (spec Fassung 3, N2–N8): api: entry targets unchecked; an entry of an unknown kind kept. map: roots open by default; no
+//        bridge callers; changed-only ignored; called functions are roots; a function lights only what it calls; chains not
+//        followed; one band for all; scheduled starts solid; changed-only walks forward only. wiring (after the review): a
+//        foreign selection lights the chain; the switch drops the selection. layout: bands overlap; columns differ per band. wiring: entries with the changed-only cut;
+//        entries read the files view's positions; write into it; reset clears it; a focus request stays in the entries view; the
+//        canvas lights only direct arrows; ignores bands.
 //   wiring: VIEWS without CODEMAP; no icon; no German-named view; code area under the map; stage without the map; title row over the map;
 //        jump to every target; CodePane ignores the jump; command also outside the chat; command not registered; the hook does not ask
 //        shouldAsk; the hook does not ask wantGraph; no flush on unmount; the hook writes without takePatch; the view keeps a vanished
@@ -68,10 +74,10 @@ const SABOTAGES = {
   "api: a missing number becomes 0": { mod: "api", old: "    done: num(o.done),", fresh: "    done: num(o.done) ?? 0,", catches: "api" },
   "map: tests not filtered": { mod: "map", old: "let files = f.tests ? g.files : g.files.filter((d) => !d.test);", fresh: "let files = g.files;", catches: "filters" },
   "map: changed-only without callers": { mod: "map", old: "      if (marked.has(e.to)) near.add(e.from);\n", fresh: "", catches: "filters" },
-  "map: changed-only ignores changed.ok": { mod: "map", old: "g.changed.ok ? g.functions.filter(", fresh: "true ? g.functions.filter(", catches: "filters" },
+  "map: changed-only ignores changed.ok": { mod: "map", old: "g.changed.ok ? g.functions.filter((x) => keep.has(x.id)", fresh: "true ? g.functions.filter((x) => keep.has(x.id)", catches: "filters" },
   "map: unused ignores exported": { mod: "map", old: "!x.exported && x.kind !== \"route\" && !called.has(x.id)", fresh: "x.kind !== \"route\" && !called.has(x.id)", catches: "unused" },
   "map: unused ignores routes": { mod: "map", old: "!x.exported && x.kind !== \"route\" && !called.has(x.id)", fresh: "!x.exported && !called.has(x.id)", catches: "unused" },
-  "map: unused ignores bridges": { mod: "map", old: "  for (const b of g.bridges) called.add(b.to);\n", fresh: "", catches: "unused" },
+  "map: unused ignores bridges": { mod: "map", old: "  for (const b of g.bridges) called.add(b.to);\n  return new Set(", fresh: "  return new Set(", catches: "unused" },
   "map: bundled count not summed": { mod: "map", old: "if (b) { b.count += e.count;", fresh: "if (b) { b.count = e.count;", catches: "level" },
   "map: outside box always at the top folder": { mod: "map", old: "const top = isUnder(f.file, base) ? base : commonFolder(base, f.file);", fresh: "const top = \"\";", catches: "level" },
   "map: callback not dashed": { mod: "map", old: "const dashed = k === \"callback\" || k === \"bridge\";", fresh: "const dashed = k === \"bridge\";", catches: "level" },
@@ -97,6 +103,19 @@ const SABOTAGES = {
   "sync: unavailable languages not listed": { mod: "sync", old: "    if (l.state === \"ok\") continue;", fresh: "    continue;", catches: "sync" },
   "map: a moved function glows": { mod: "map", old: "if (o && o.lines === f.lines", fresh: "if (o && o.start.line === f.start.line && o.lines === f.lines", catches: "live" },
   "map: a vanished level stays": { mod: "map", old: "  for (const p of levelTrail(level).reverse()) if (levelKind(g, p)) return p;", fresh: "  return level;", catches: "level" },
+  "api: entry targets unchecked": { mod: "api", old: "typeof t === \"string\" && ids.has(t)", fresh: "typeof t === \"string\"", catches: "entriesApi" },
+  "api: entry of an unknown kind kept": { mod: "api", old: "if (!key || !kind || !label || !file || entryKeys.has(key)) continue;", fresh: "if (!key || !label || !file || entryKeys.has(key)) continue;", catches: "entriesApi" },
+  "entries: roots open by default": { mod: "map", old: "scheduled: true, roots: false }", fresh: "scheduled: true, roots: true }", catches: "entries" },
+  "entries: no bridge callers": { mod: "map", old: "      if (sd.group === \"http\") for (const t of sd.targets) for (const c of byTarget.get(t) ?? []) if (fns.has(c)) { fnNode(c); add(c, sd.node, \"bridge\"); }\n", fresh: "", catches: "entries" },
+  "entries: changed-only ignored": { mod: "map", old: "    seeds = seeds.filter((sd) => sd.targets.some((id) => hits.has(id)));\n", fresh: "\n", catches: "entries" },
+  "entries: called functions are roots": { mod: "map", old: "if (!called.has(f.id) && !started.has(f.id)) seeds.push", fresh: "if (!started.has(f.id)) seeds.push", catches: "entries" },
+  "entries: a function lights only what it calls": { mod: "map", old: "    else walk(key, bwd, \"from\", ns, es);\n", fresh: "\n", catches: "entries" },
+  "entries: chains not followed": { mod: "map", old: "for (const { to } of out.get(queue[i]) ?? []) if (!seen.has(to) && fns.has(to))", fresh: "for (const { to } of [] as { to: string }[]) if (!seen.has(to) && fns.has(to))", catches: "entries" },
+  "entries: scheduled starts solid": { mod: "map", old: "sd.group === \"scheduled\" ? \"callback\" : \"call\"", fresh: "\"call\"", catches: "entries" },
+  "entries: changed-only walks forward only": { mod: "map", old: "    for (let i = 0; i < queue.length; i++) for (const p of back.get(queue[i]) ?? []) if (!hits.has(p)) { hits.add(p); queue.push(p); }\n", fresh: "\n", catches: "entries" },
+  "entries: one band for all": { mod: "map", old: "export const bandOf = (file: string): string => (file.includes(\"/\") ? file.slice(0, file.indexOf(\"/\")) : \"\");", fresh: "export const bandOf = (file: string): string => \"\";", catches: "entries" },
+  "layout: bands overlap": { mod: "lay", old: "    y += h + BAND_GAP;", fresh: "    y += BAND_GAP;", catches: "bands" },
+  "layout: columns differ per band": { mod: "lay", old: "      placed[n.key] = { x: xs[c], y: y + BAND_HEAD + fill[c] };", fresh: "      placed[n.key] = { x: xs[c] + bands.length * 37, y: y + BAND_HEAD + fill[c] };", catches: "bands" },
   "layout: back edges rank": { mod: "lay", old: "      if (s === 1) continue; // back edge\n", fresh: "      if (s === 1) { forward.get(top.k)!.push(next); continue; }\n", catches: "layout" },
   "layout: columns overlap": { mod: "lay", old: "    x += w + gapX;", fresh: "    x += gapX;", catches: "layout" },
   "layout: loose nodes unplaced": { mod: "lay", old: "  if (loose.length) {", fresh: "  if (false) {", catches: "layout" },
@@ -357,7 +376,50 @@ CHECKS.sync = ({ sync, api }) => {
   assert.deepEqual(sync.statusLines(api.normCodemapStatus({ state: "unavailable", reason: "weird" }), null)[0], { key: sync.UNKNOWN_REASON, values: { reason: "weird" }, tone: "warn" }, "an unknown code says itself");
   assert.equal(sync.statusLines(api.normCodemapStatus({ state: "paused", reason: "agent" }), null)[0].key, "Index paused, agent working");
 };
-const WHICH = { api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync" };
+const WHICH = { api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay" };
+// The entry-points view (spec Fassung 3).
+const RAW_E = { ...RAW, entries: [
+  { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id, "nowhere#x"] },
+  { key: "odd", kind: "weird", label: "x", file: "y", targets: [] },
+  { key: "sched:lonely", kind: "scheduled", label: "cron → lonely", file: "src/a.ts", line: 20, targets: [FN.lonely.id] },
+] };
+CHECKS.entriesApi = ({ api }) => {
+  const g = api.normCodemapGraph(RAW_E);
+  assert.deepEqual(g.entries.map((e) => [e.key, e.targets]), [["http:served", [FN.served.id]], ["sched:lonely", [FN.lonely.id]]], "an unknown kind drops, an unknown target drops");
+  assert.deepEqual(g.entries[0], { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id] });
+};
+CHECKS.entries = ({ api, map }) => {
+  const g = map.filterGraph(api.normCodemapGraph(RAW_E), OFF);
+  assert.deepEqual({ ...map.DEFAULT_ENTRY_GROUPS }, { http: true, main: true, scheduled: true, roots: false }, "the other roots start closed");
+  let m = map.entriesView(g, map.DEFAULT_ENTRY_GROUPS, OFF);
+  assert.deepEqual(m.counts, { http: 1, main: 0, scheduled: 1, roots: 2 }, "roots = no caller, no entry starts it: a1, getItems (lonely is started by its timer)");
+  assert.deepEqual(new Set(keysOf(m.view)), new Set(["entry:http:served", FN.served.id, FN.a2.id, "entry:sched:lonely", FN.lonely.id]), "the entries, their functions and the bridge caller");
+  assert.ok(m.view.edges.some((e) => e.from.node === "entry:sched:lonely" && e.to.node === FN.lonely.id && e.dashed), "a scheduled start is dashed (recognised, not proven)");
+  assert.ok(m.view.edges.some((e) => e.from.node === FN.a2.id && e.to.node === "entry:http:served" && e.kind === "bridge" && e.dashed), "the caller reaches the entry over the dashed bridge");
+  assert.ok(m.view.edges.some((e) => e.from.node === "entry:http:served" && e.to.node === FN.served.id && !e.dashed), "the entry starts its handler (solid)");
+  m = map.entriesView(g, { ...map.DEFAULT_ENTRY_GROUPS, roots: true }, OFF);
+  for (const k of ["a1", "a2", "b1", "c1", "d1", "lonely", "route"]) assert.ok(keysOf(m.view).includes(FN[k].id), `${k} on the map`);
+  assert.equal(keysOf(m.view).filter((k) => k === FN.c1.id).length, 1, "a function reached twice is there once");
+  assert.ok(m.view.edges.some((e) => e.from.node === FN.b1.id && e.to.node === FN.d1.id), "the chain goes on to the end, into lib/");
+  assert.deepEqual([m.view.bandOf.get(FN.b1.id), m.view.bandOf.get(FN.d1.id)], ["src", "lib"], "a band per top folder");
+  const lit = m.view.chain(FN.b1.id);
+  assert.ok(lit.nodes.has(FN.a1.id) && lit.nodes.has(FN.d1.id) && !lit.nodes.has(FN.lonely.id), "a function: what reaches it and what it reaches");
+  const fromEntry = m.view.chain("entry:http:served");
+  assert.ok(fromEntry.nodes.has(FN.a2.id) && fromEntry.nodes.has(FN.served.id) && !fromEntry.nodes.has(FN.a1.id), "an entry: its chain and its bridge callers, not the caller's callers");
+  const ch = map.entriesView(g, { ...map.DEFAULT_ENTRY_GROUPS, roots: true }, { ...OFF, changedOnly: true });
+  assert.deepEqual(ch.counts, { http: 0, main: 0, scheduled: 0, roots: 1 }, "changed only: just a1, whose chain reaches the changed b1 (over a1 → b1); the timer's lonely changes nothing");
+};
+CHECKS.bands = ({ lay }) => {
+  const N = (key, band, h = 40) => ({ key, w: 100, h, band });
+  const r = lay.banded([N("a", "web"), N("b", "server"), N("c", "web"), N("d", "server", 60), N("e", "server")], [{ from: "a", to: "b" }, { from: "c", to: "d" }], ["web", "server"]);
+  assert.deepEqual(r.bands.map((b) => b.key), ["web", "server"]);
+  const web = r.bands[0], server = r.bands[1];
+  assert.ok(server.y >= web.y + web.h, "bands do not overlap");
+  assert.ok(r.placed.a.y >= web.y && r.placed.c.y + 40 <= web.y + web.h, "a band holds its nodes");
+  assert.ok(r.placed.b.y >= server.y && r.placed.d.y + 60 <= server.y + server.h, "the second band too");
+  assert.equal(r.placed.e.x, r.placed.a.x, "one column across the bands (rank 0 in both)");
+  assert.ok(r.placed.a.x < r.placed.b.x, "callers left");
+};
 
 test("(1) the modules: API seam, levels, filters, unused, search, focus, glow, layout", async () => {
   for (const [name, check] of Object.entries(CHECKS)) {
@@ -436,7 +498,19 @@ const SOURCE_CHECKS = {
     has(w, C, "useEffect(() => { setDragged({}); }, [view.level]);", "only a new level clears the drags (V3)");
     has(w, C, "setDragged((d) => (k && d[k] ? { [k]: d[k] }", "a layout reload keeps the box being dragged (V3)");
     has(w, C, "const fitFor = useRef<string | null>(kept && kept.seq === center.seq ? `${view.level}|${center.seq}` : null);", "a kept pan is not refitted (V4)");
-    has(w, "components/codemap/CodemapView.tsx", "memo={canvasMemo}", "the view keeps pan and zoom across the flow diagram (V4)");
+    has(w, "components/codemap/CodemapView.tsx", "memo={canvasMemo}\n          />", "the view keeps pan and zoom across the flow diagram (V4)");
+  },
+  entriesWire(w) {
+    const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
+    has(w, V, "graph && mode === \"entries\" ? entriesView(filterGraph(graph, { ...filters, changedOnly: false }), groups, filters)", "only in its mode, and the entries view gets the graph without the changed-only cut");
+    has(w, V, "if (k.startsWith(\"e:\")) o[k.slice(2)] = p;", "the entries view reads its own positions");
+    has(w, V, "onMove={(key, p) => patch({ positions: { [`e:${key}`]: p } })}", "and writes them under e:");
+    has(w, V, "data.reset(entries.view.nodes.filter((n) => n.saved).map((n) => `e:${n.key}`))", "reset in the entries view clears only its own");
+    has(w, V, "setModeRaw(\"files\");", "a focus request opens the files view");
+    has(w, C, "chained ? chained.edges :", "the canvas lights whole chains");
+    has(w, C, "if (view.bandOf) {", "the canvas places by bands");
+    has(w, C, "const chained = useMemo(() => (shownSel && view.chain ? view.chain(shownSel) : null), [view, shownSel]);", "a selection the view does not show lights nothing");
+    has(w, V, "setCenter((c) => ({ seq: c.seq + 1, key: selection }));", "the switch keeps the selection and centres on it");
   },
   fallback(w) {
     has(w, "components/codemap/CodemapView.tsx", "const ok = existingLevel(fg, level);", "a vanished level falls back");
@@ -467,7 +541,16 @@ const SOURCE_SABOTAGES = {
   "a layout reload clears every drag": { file: "components/codemap/CodemapCanvas.tsx", old: "useEffect(() => { setDragged({}); }, [view.level]);", fresh: "useEffect(() => { setDragged({}); }, [view.level, positions]);", catches: "gesture" },
   "the dragged box snaps back": { file: "components/codemap/CodemapCanvas.tsx", old: "setDragged((d) => (k && d[k] ? { [k]: d[k] }", fresh: "setDragged((d) => (false ? { [k]: d[k] }", catches: "gesture" },
   "a kept pan refitted": { file: "components/codemap/CodemapCanvas.tsx", old: "const fitFor = useRef<string | null>(kept && kept.seq === center.seq ? `${view.level}|${center.seq}` : null);", fresh: "const fitFor = useRef<string | null>(null);", catches: "gesture" },
-  "pan lost after the flow diagram": { file: "components/codemap/CodemapView.tsx", old: "memo={canvasMemo}", fresh: "", catches: "gesture" },
+  "pan lost after the flow diagram": { file: "components/codemap/CodemapView.tsx", old: "memo={canvasMemo}\n          />", fresh: "\n          />", catches: "gesture" },
+  "entries with the changed-only cut": { file: "components/codemap/CodemapView.tsx", old: "graph && mode === \"entries\" ? entriesView(filterGraph(graph, { ...filters, changedOnly: false }), groups, filters)", fresh: "graph && mode === \"entries\" ? entriesView(filterGraph(graph, filters), groups, filters)", catches: "entriesWire" },
+  "entries read the files view's positions": { file: "components/codemap/CodemapView.tsx", old: "if (k.startsWith(\"e:\")) o[k.slice(2)] = p;", fresh: "o[k] = p;", catches: "entriesWire" },
+  "entries write into the files view": { file: "components/codemap/CodemapView.tsx", old: "onMove={(key, p) => patch({ positions: { [`e:${key}`]: p } })}", fresh: "onMove={(key, p) => patch({ positions: { [key]: p } })}", catches: "entriesWire" },
+  "entries reset clears the files view": { file: "components/codemap/CodemapView.tsx", old: "data.reset(entries.view.nodes.filter((n) => n.saved).map((n) => `e:${n.key}`))", fresh: "data.reset(entries.view.nodes.filter((n) => n.saved).map((n) => n.key))", catches: "entriesWire" },
+  "a focus request stays in the entries view": { file: "components/codemap/CodemapView.tsx", old: "setModeRaw(\"files\");", fresh: "", catches: "entriesWire" },
+  "the canvas lights only direct arrows": { file: "components/codemap/CodemapCanvas.tsx", old: "chained ? chained.edges :", fresh: "false ? chained.edges :", catches: "entriesWire" },
+  "a foreign selection lights the chain": { file: "components/codemap/CodemapCanvas.tsx", old: "const chained = useMemo(() => (shownSel && view.chain ? view.chain(shownSel) : null), [view, shownSel]);", fresh: "const chained = useMemo(() => (selection && view.chain ? view.chain(selection) : null), [view, selection]);", catches: "entriesWire" },
+  "the switch drops the selection": { file: "components/codemap/CodemapView.tsx", old: "setCenter((c) => ({ seq: c.seq + 1, key: selection }));", fresh: "setSelection(null);", catches: "entriesWire" },
+  "the canvas ignores bands": { file: "components/codemap/CodemapCanvas.tsx", old: "if (view.bandOf) {", fresh: "if (false) {", catches: "entriesWire" },
   "the view keeps a vanished level": { file: "components/codemap/CodemapView.tsx", old: "const ok = existingLevel(fg, level);", fresh: "const ok = level;", catches: "fallback" },
   "the source error shown raw": { file: "components/codemap/CodemapFlow.tsx", old: "t(\"Could not read the file.\")", fresh: "source.error", catches: "fallback" },
 };
