@@ -8,7 +8,7 @@
 // Thin on purpose: what a level shows, the filters, search, focus and "unused?" are lib/codemap.ts; the layout is lib/codemap-layout.ts;
 // the flow model lib/codemap-flow.ts; the data (polling, graph per version, layout writes) components/codemap/codemapData.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FilterChip, Search, ghostSm, menuRow, popSurface } from "@/components/CbKit";
+import { FilterChip, Search, Toggle, ghostSm, menuRow, popSurface } from "@/components/CbKit";
 import { projectIdOf, type TabTarget } from "@/lib/chat-tabs";
 import type { MapFocusRequest } from "@/components/chat/chatTabs";
 import { statusLines, type Sentence } from "@/lib/codemap-sync";
@@ -25,6 +25,18 @@ const FILTER_KEY = "cbase-codemap-filters";
 const MODE_KEY = "cbase-codemap-mode";
 const SHEET_KEY = "cbase-codemap-sheet-width";
 const MARK_KEY = "cbase-codemap-marks";
+const SETTINGS_KEY = "cbase-codemap-settings";
+type MapSettings = { onlySelected: boolean; markedEdges: boolean };
+const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false };
+function readSettings(): MapSettings {
+  try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"); return { onlySelected: v?.onlySelected === true, markedEdges: v?.markedEdges === true }; } catch { return { ...DEFAULT_SETTINGS }; }
+}
+const GearIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6 1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.14.35.4.64.73.83.3.17.63.26.97.26H21a2 2 0 1 1 0 4h-.09c-.7 0-1.32.42-1.6 1.06Z" />
+  </svg>
+);
 function readMarks(key: string): Set<string> {
   try { const v = JSON.parse(localStorage.getItem(key) ?? "[]"); return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []); } catch { return new Set(); }
 }
@@ -79,6 +91,23 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const [center, setCenter] = useState<{ seq: number; key: string | null }>({ seq: 0, key: null });
   const [flow, setFlow] = useState<string[] | null>(null);
   const canvasMemo = useRef<CanvasMemo>({});
+  // Map settings (the gear beside "Reset layout"): kept in this browser, the same for every project and both views.
+  const [settings, setSettingsRaw] = useState<MapSettings>(() => (typeof window === "undefined" ? { ...DEFAULT_SETTINGS } : readSettings()));
+  const setting = (k: keyof MapSettings) => setSettingsRaw((s) => {
+    const next = { ...s, [k]: !s[k] };
+    try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch { /* the setting still applies */ }
+    return next;
+  });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRoot = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const beside = (e: MouseEvent) => { if (!settingsRoot.current?.contains(e.target as Node)) setSettingsOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setSettingsOpen(false); } };
+    document.addEventListener("mousedown", beside);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", beside); document.removeEventListener("keydown", esc); };
+  }, [settingsOpen]);
   // Marked boxes (right-click toggles a red outline): per project and copy, kept in this browser, the same keys in both views.
   const markKey = `${MARK_KEY}:${projectIdOf(target) ?? ""}:${target.instance ?? ""}`;
   const [marked, setMarked] = useState<Set<string>>(() => readMarks(markKey));
@@ -258,6 +287,25 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         </div>
         <button type="button" className={ghostSm} disabled={!openFileHit} onClick={() => openFileHit && go(openFileHit)} title={openFile ?? t("No file tab is open")} data-codemap-open-file>{t("Go to open file")}</button>
         <button type="button" className={ghostSm} onClick={resetLayout} data-codemap-reset>{t("Reset layout")}</button>
+        <div ref={settingsRoot} className="relative">
+          <button type="button" className={`${ghostSm} px-1.5!`} onClick={() => setSettingsOpen((v) => !v)} aria-label={t("Map settings")} title={t("Map settings")} aria-expanded={settingsOpen} data-codemap-settings-button><GearIcon /></button>
+          {settingsOpen && (
+            <div className={`${popSurface} absolute right-0 top-[calc(100%+4px)] w-80 p-1.5`} role="dialog" aria-label={t("Map settings")} data-codemap-settings>
+              {([
+                ["onlySelected", t("Show only the selection's connections"), t("Lines appear when you click a box.")],
+                ["markedEdges", t("Highlight the connections of marked boxes"), t("Boxes marked with a right-click; their lines in red.")],
+              ] as const).map(([k, label, hint]) => (
+                <div key={k} className="flex items-center gap-3 rounded-lg px-2.5 py-2" data-codemap-setting={k}>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12.5px] text-fg">{label}</div>
+                    <div className="text-[11.5px] text-dim">{hint}</div>
+                  </div>
+                  <Toggle on={settings[k]} onClick={() => setting(k)} title={label} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       <div className="relative flex min-h-0 flex-1">
         {mode === "entries" && entries ? (
@@ -280,6 +328,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               onOpenInCode={onOpenInCode}
               memo={canvasMemo}
               marked={marked}
+              onlySelected={settings.onlySelected}
+              markedEdges={settings.markedEdges}
               onMark={toggleMark}
               bandLabel={(k) => (k === EXTERNAL_BAND ? t("External code") : k === "" ? targetName : k)}
             />
@@ -309,6 +359,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onOpenInCode={onOpenInCode}
             memo={canvasMemo}
             marked={marked}
+            onlySelected={settings.onlySelected}
+            markedEdges={settings.markedEdges}
             onMark={toggleMark}
           />
         ) : (

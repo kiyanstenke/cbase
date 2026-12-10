@@ -26,7 +26,7 @@ const KIND_MARK: Record<CodemapFunction["kind"], string> = { function: "ƒ", met
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, marked, onMark }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, marked, onMark, onlySelected = false, markedEdges = false }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -46,6 +46,10 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   /** Boxes the user marked with a right-click (a red outline); a right-click again unmarks. */
   marked?: ReadonlySet<string>;
   onMark?: (key: string) => void;
+  /** Map settings: draw a connection only when it touches the selection (or a marked box, with `markedEdges`). */
+  onlySelected?: boolean;
+  /** Map settings: the connections of marked boxes in red, also beside a selection. */
+  markedEdges?: boolean;
   onOpenInCode: (path: string, line: number, character: number) => void;
   /** Pan and zoom per level, kept by the parent across an unmount (the flow diagram replaces the canvas) — V4. */
   memo?: { current: CanvasMemo };
@@ -220,9 +224,12 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     const i = a.row ? n.rows.indexOf(a.row) : -1;
     return anchorPoint(place(n), sizes.get(n.key)!, i >= 0 ? i : null, side);
   };
+  const touchesMark = (a: { node: string; row: string | null }) => Boolean(marked && (marked.has(a.node) || (a.row !== null && marked.has(a.row))));
   const drawEdge = (e: MapEdge) => {
     const on = lit?.has(e.key) ?? false;
-    const dim = lit !== null && !on;
+    const markHit = markedEdges && !on && (touchesMark(e.from) || touchesMark(e.to));
+    if (onlySelected && !on && !markHit) return null;
+    const dim = lit !== null && !on && !markHit;
     let d: string, mid: Point;
     if (e.from.node === e.to.node) {
       // Row to row inside one box: a loop on its right edge.
@@ -237,10 +244,10 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
       d = edgePath(a, b);
       mid = edgeMiddle(a, b);
     }
-    const color = on ? "var(--color-accent)" : "var(--color-dim)";
+    const color = on ? "var(--color-accent)" : markHit ? "var(--color-danger)" : "var(--color-dim)";
     return (
-      <g key={e.key} opacity={dim ? 0.12 : on ? 1 : 0.55} data-codemap-edge={e.kind} data-codemap-edge-count={e.count}>
-        <path d={d} fill="none" stroke={color} strokeWidth={on ? 1.8 : 1.2} strokeDasharray={e.dashed ? "5 4" : undefined} markerEnd={`url(#cm-arrow${on ? "-on" : ""})`} />
+      <g key={e.key} opacity={dim ? 0.12 : on || markHit ? 1 : 0.55} data-codemap-edge={e.kind} data-codemap-edge-count={e.count} data-codemap-edge-marked={markHit ? "" : undefined}>
+        <path d={d} fill="none" stroke={color} strokeWidth={on || markHit ? 1.8 : 1.2} strokeDasharray={e.dashed ? "5 4" : undefined} markerEnd={`url(#cm-arrow${on ? "-on" : markHit ? "-mark" : ""})`} />
         {bundled && e.count > 1 && (
           <g transform={`translate(${mid.x},${mid.y})`}>
             <rect x={-12} y={-9} width={24} height={18} rx={9} fill="var(--color-panel)" stroke={color} strokeWidth={1} />
@@ -297,6 +304,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           <defs>
             <marker id="cm-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" style={{ fill: "var(--color-dim)" }} /></marker>
             <marker id="cm-arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" style={{ fill: "var(--color-accent)" }} /></marker>
+            <marker id="cm-arrow-mark" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" style={{ fill: "var(--color-danger)" }} /></marker>
           </defs>
           {edges.map(drawEdge)}
         </svg>
