@@ -51,7 +51,8 @@
 //   graph.js `if (c.external)` → false => (1) · index.js scan without the isGeneratedPath skip => (1) · indexQueue without the
 //   isGeneratedText branch => (1) · extract.js site without `end` => (1) · graph.js `(tests || !e.test)` → true => (2) ·
 //   changes.js markOf without the "new" return => (3)(9) · the rescan without force, with the touched-only shortcut, without its
-//   route, lost during a pass or never ending => (5b) · no branch per repo, or not in the graph => (3)(5) · changesOf without the untracked marks => (3) · graph.js bridge
+//   route, lost during a pass or never ending => (5b) · the base ignored per mode, a ref read as an option or "..", a refused set
+//   still stored, a new base waiting for the next scan => (5c) · no branch per repo, or not in the graph => (3)(5) · changesOf without the untracked marks => (3) · graph.js bridge
 //   matching dropped => (4) · callback loop dropped => (4) · scan stamp comparison → false => (5) · indexQueue sha256 shortcut →
 //   false => (5) · the result comparison before bump dropped (always no bump) => (5)(14) · the change-marks bump dropped => (5) ·
 //   pass sets "indexing" unconditionally => (5)(16) · yieldToAgent without the busy loop => (6) · layout prune dropped,
@@ -392,7 +393,7 @@ test("(5) the cache: no language-server call for unchanged files after a restart
     await indexed();
     g3 = (await route("graph")).body;
   } finally { git("branch", "-m", "trunk", "main"); }
-  assert.deepEqual(g3.changed, { base: null, ok: false, branches: { "": "feature" } }, "no main branch: the marks are unknown, the branch stays");
+  assert.deepEqual(g3.changed, { base: null, ok: false, branches: { "": "feature" }, kind: "auto" }, "no main branch: the marks are unknown, the branch stays");
   assert.equal(byName(g3, "render").change, undefined, "no mark from an unknown base");
   assert.equal(byName(g3, "helper").change, "new", "an untracked file stays new");
   assert.ok(g3.version > v2, `the version grows when only the change marks change (${v2} → ${g3.version})`);
@@ -424,6 +425,57 @@ test("(5b) rescan: every code file is indexed again although nothing changed; as
   const calm = outlines().length;
   await indexed();
   assert.equal(outlines().length, calm, "a plain pass after a rescan reads no outline");
+});
+
+test("(5c) the base of the change marks: per project, auto | head | ref; a bad ref is refused or unknown, never an option", async () => {
+  const marks = (g) => ["render", "showItems", "helper"].map((n) => byName(g, n).change);
+  const use = async (set) => { const r = await route("base", { set }); await indexed(); return r; };
+  try {
+    assert.deepEqual((await route("base", { get: true })).body, { kind: "auto" }, "auto by default");
+    let r = await use({ kind: "head" });
+    assert.deepEqual(r.body, { kind: "head" });
+    let g = (await route("graph")).body;
+    assert.deepEqual([g.changed.kind, g.changed.base, g.changed.ok], ["head", "HEAD", true]);
+    assert.deepEqual(marks(g), [undefined, "changed", "new"], "head: only the uncommitted work and the untracked file");
+    assert.deepEqual((await route("base", { get: true })).body, { kind: "head" }, "kept");
+    await use({ kind: "ref", ref: "main" });
+    g = (await route("graph")).body;
+    assert.deepEqual([g.changed.kind, g.changed.ref, g.changed.base, g.changed.ok], ["ref", "main", "main", true]);
+    assert.deepEqual(marks(g), ["changed", "changed", "new"], "ref main: everything since the branch-off point, like auto");
+    await use({ kind: "ref", ref: "feature" });
+    g = (await route("graph")).body;
+    assert.deepEqual(marks(g), [undefined, "changed", "new"], "ref of the branch itself: its tip is the branch-off point");
+    await use({ kind: "ref", ref: "nope" });
+    g = (await route("graph")).body;
+    assert.deepEqual([g.changed.ok, byName(g, "render").change], [false, undefined], "an unknown ref: unknown, no marks");
+    assert.deepEqual(g.changed.branches, { "": "feature" }, "the branch stays known");
+    for (const bad of [{ kind: "ref", ref: "--output=/tmp/x" }, { kind: "ref", ref: "-p" }, { kind: "ref", ref: "main..feature" }, { kind: "ref" }, { kind: "weird" }, null]) {
+      const x = await route("base", { set: bad });
+      assert.equal(x.status, 400, `refused: ${JSON.stringify(bad)}`);
+    }
+    assert.deepEqual((await route("base", { get: true })).body, { kind: "ref", ref: "nope" }, "a refused set changes nothing");
+    // a new base recomputes at once, without waiting for the next scan — also when it comes during a running pass
+    setCodemapSeams({ rescanMs: 3_600_000 });
+    try {
+      await route("base", { set: { kind: "head" } });
+      await codemapSettled(TARGET);
+      assert.deepEqual(marks((await route("graph")).body), [undefined, "changed", "new"], "recomputed without a scan being due");
+      // hold a pass AFTER it read the base (the agent pause sits between scan and index), then change the base
+      const paused = new Promise((res) => { const off = onCodemapState((e) => { if (e.state === "paused") { off(); res(); } }); });
+      setCodemapBusy(() => true);
+      try {
+        await route("rescan");
+        await paused;
+        await route("base", { set: { kind: "ref", ref: "main" } });
+      } finally { setCodemapBusy(null); }
+      await codemapSettled(TARGET);
+      await codemapSettled(TARGET);
+      g = (await route("graph")).body;
+      assert.deepEqual([g.changed.ref, marks(g)], ["main", ["changed", "changed", "new"]], "a base set during a pass is applied right after it");
+    } finally { setCodemapSeams({ rescanMs: 0 }); }
+  } finally { await use({ kind: "auto" }); }
+  const g = (await route("graph")).body;
+  assert.deepEqual([g.changed.kind, g.changed.base, marks(g)], ["auto", "main", ["changed", "changed", "new"]], "back to auto");
 });
 
 test("(6) paused while an agent works in the instance, then ready", async () => {

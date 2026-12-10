@@ -56,6 +56,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   The name of a band in the entry-points view keeps its size at every zoom and shows the branch its code repo stands on.
   A "Rescan" button indexes every file of the project again (new endpoint `POST …/lsp/codemap/rescan`); the header
   buttons carry small icons, and the map settings gain "Move boxes" (off: boxes stay, dragging them pans the map).
+  The map settings choose what the change marks compare against, for the whole project: the main branch (detected as
+  before), the last commit (only the uncommitted work), or a named branch, tag or commit (new endpoint
+  `POST …/lsp/codemap/base`). A base the repo does not know shows no marks and says so.
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`

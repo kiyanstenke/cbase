@@ -681,7 +681,7 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null) 
     try { return done(201, { ...createTerminal({ cwd, cols: b.cols, rows: b.rows, tag: session, instance: inst }), available: true }); } catch (e) { return done(200, { available: false, error: String(e.message || e) }); }
   }
 
-  // The code map (codemap/): `POST /lsp/codemap/<status|graph|layout|rescan>` — BEFORE the generic `/lsp/<action>` below, project
+  // The code map (codemap/): `POST /lsp/codemap/<status|graph|layout|rescan|base>` — BEFORE the generic `/lsp/<action>` below, project
   // level only (the target of the project in the route's instance, lspTargetFor without a file). The index reads the
   // instance through the language service and git; the backend writes only its cache and the layout setting: no setup lock.
   if (sub.startsWith("/lsp/codemap/") && m === "POST") {

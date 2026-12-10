@@ -46,6 +46,7 @@
 //        foreign selection lights the chain; the switch drops the selection; unsaved nodes stacked at `false`; a NaN fit applied. layout: bands overlap; columns differ per band. wiring: entries with the changed-only cut;
 //        entries read the files view's positions; write into it; reset clears it; a focus request stays in the entries view; the
 //        canvas lights only direct arrows; ignores bands.
+//   base: base choice stays local; base shown ignores the server; a ref with dots sent. api: base kind dropped; a dash ref passes.
 //   header: band label scales with the map; no branch after the band name; rescan button does nothing; boxes move despite the
 //        setting; moving off by default.
 //   quiet (⌘-click): a quiet click lights the path; a quiet click is a plain one; Ctrl-click on the Mac.
@@ -101,8 +102,10 @@ const SABOTAGES = {
   "api: site end dropped": { mod: "api", old: "end: end && (end.line > start.line || (end.line === start.line && end.character >= start.character)) ? end :", fresh: "end: false ? end :", catches: "api" },
   "api: languages not read": { mod: "api", old: "  if (isObj(o.languages)) {", fresh: "  if (false) {", catches: "api" },
   "api: patch sent as set": { mod: "api", old: "await post<unknown>(target, \"layout\", { patch });", fresh: "await post<unknown>(target, \"layout\", { set: patch });", catches: "api" },
-  "api: graph clipped ignored": { mod: "api", old: "branches: branchesOf(ch.branches) }, clipped: clippedOf(o.clipped),", fresh: "branches: branchesOf(ch.branches) }, clipped: false,", catches: "api" },
-  "api: branches dropped": { mod: "api", old: "branches: branchesOf(ch.branches) }", fresh: "branches: {} }", catches: "api" },
+  "api: graph clipped ignored": { mod: "api", old: "spec: baseOf(ch.kind, ch.ref) }, clipped: clippedOf(o.clipped),", fresh: "spec: baseOf(ch.kind, ch.ref) }, clipped: false,", catches: "api" },
+  "api: base kind dropped": { mod: "api", old: "spec: baseOf(ch.kind, ch.ref) }", fresh: "spec: { kind: \"auto\" } as CodemapBase }", catches: "api" },
+  "api: a dash ref passes": { mod: "api", old: "export const CODEMAP_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;", fresh: "export const CODEMAP_REF_RE = /^.{1,200}$/;", catches: "api" },
+  "api: branches dropped": { mod: "api", old: "branches: branchesOf(ch.branches), spec", fresh: "branches: {}, spec", catches: "api" },
   "api: duplicate ids kept": { mod: "api", old: "if (f && !ids.has(f.id)) { ids.add(f.id); functions.push(f); }", fresh: "if (f) { ids.add(f.id); functions.push(f); }", catches: "api" },
   "sync: polling while hidden": { mod: "sync", old: "return o.visible && (o.shown || !o.hasGraph);", fresh: "return o.visible;", catches: "sync" },
   "sync: no graph while unavailable": { mod: "sync", old: "  if (status.version === null) return false;", fresh: "  if (status.version === null || status.state === \"unavailable\") return false;", catches: "sync" },
@@ -208,7 +211,7 @@ const edge = (v, from, to, kind) => v.edges.find((e) => (e.from.row ?? e.from.no
 // ── Checks (each throws on a broken module) ───────────────────────────────────────────────────────────────────────────────────────
 const CHECKS = {
   async api({ api }) {
-    assert.deepEqual([...api.CODEMAP_ACTIONS], ["status", "graph", "layout", "rescan"]);
+    assert.deepEqual([...api.CODEMAP_ACTIONS], ["status", "graph", "layout", "rescan", "base"]);
     assert.deepEqual([...api.CODEMAP_STATES], ["idle", "indexing", "paused", "ready", "unavailable"], "the states of the spec");
     assert.equal(api.CODEMAP_POLL_MS, 3000, "status every 3 s while visible");
     for (const a of ["status", "graph", "layout"]) assert.equal(api.codemapPath(T, a), `/api/projects/p1/lsp/codemap/${a}`, `path of ${a} as in the spec`);
@@ -259,8 +262,11 @@ const CHECKS = {
     assert.deepEqual(g.functions.map((f) => f.name), ["a1", "z"], "a function without id drops");
     assert.deepEqual(g.edges.map((e) => [e.to, e.kind]), [[F("src/z.ts", "z", 3).id, "call"]], "an edge to an unknown function drops, an unknown kind is a call");
     assert.deepEqual(g.files.map((f) => [f.path, f.language, f.functions.length]), [["src/a.ts", null, 1], ["src/z.ts", null, 1]], "unknown language null, unknown ids out, a missing file derived");
-    assert.deepEqual([g.version, g.changed, g.clipped], [null, { base: null, ok: false, branches: {} }, false], "no version is null, no change marks is ok:false");
+    assert.deepEqual([g.version, g.changed, g.clipped], [null, { base: null, ok: false, branches: {}, spec: { kind: "auto" } }, false], "no version is null, no change marks is ok:false");
     assert.deepEqual(api.normCodemapGraph({ changed: { base: "main", ok: true, branches: { "": "feature", web: "wt", bad: 7, empty: "" } } }).changed.branches, { "": "feature", web: "wt" }, "only named branches");
+    const spec = (ch) => api.normCodemapGraph({ changed: ch }).changed.spec;
+    assert.deepEqual([spec({ kind: "head" }), spec({ kind: "ref", ref: "develop" }), spec({ kind: "ref", ref: "-p" }), spec({ kind: "ref" }), spec({ kind: "x" })],
+      [{ kind: "head" }, { kind: "ref", ref: "develop" }, { kind: "auto" }, { kind: "auto" }, { kind: "auto" }], "the base in force; a bad one is auto");
   },
   level({ map }) {
     const g = map.filterGraph(G(), OFF);
@@ -566,6 +572,14 @@ const SOURCE_CHECKS = {
     has(w, V, "onClick={() => setSettingsOpen((v) => !v)}", "the gear opens the settings");
     if ((w[V].match(/onlySelected=\{settings\.onlySelected\}/g) || []).length !== 2 || (w[V].match(/markedEdges=\{settings\.markedEdges\}/g) || []).length !== 2) throw new Error(`${V}: both maps take the settings`);
   },
+  base(w) {
+    const V = "components/codemap/CodemapView.tsx", D = "components/codemap/codemapData.ts";
+    has(w, V, "const chooseBase = (b: CodemapBase) => { setBaseWish(b); void data.setBase(b); };", "a choice goes to the server");
+    has(w, D, "try { await codemapBaseSet({ apiBase, instance }, base); setError(null); }", "setBase asks the server");
+    has(w, V, "const baseNow: CodemapBase = baseWish ?? data.graph?.changed.spec ?? { kind: \"auto\" };", "the base shown is the server's (or the choice on its way)");
+    has(w, V, "const refOk = CODEMAP_REF_RE.test(refDraft.trim()) && !refDraft.includes(\"..\");", "a ref is checked before it is sent");
+    has(w, V, "{data.graph && !data.graph.changed.ok && <div", "an unknown base says so");
+  },
   header(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", D = "components/codemap/codemapData.ts";
     has(w, C, "style={{ transform: `scale(${1 / tf.k})` }} data-codemap-band-label", "a band's name keeps its size at every zoom");
@@ -642,6 +656,9 @@ const SOURCE_SABOTAGES = {
   "the sheet dims and blocks the map": { file: "components/codemap/CodemapView.tsx", old: "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", fresh: "className=\"absolute inset-0 z-30 flex justify-end bg-black/35\"", catches: "panel" },
   "Escape keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); }", fresh: "if (e.key === \"Escape\") { e.stopPropagation(); }", catches: "panel" },
   "the edge unclamped": { file: "components/codemap/CodemapView.tsx", old: "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", fresh: "w = Math.round(w0 + (x0 - ev.clientX));", catches: "panel" },
+  "base choice stays local": { file: "components/codemap/CodemapView.tsx", old: "setBaseWish(b); void data.setBase(b); };", fresh: "setBaseWish(b); };", catches: "base" },
+  "base shown ignores the server": { file: "components/codemap/CodemapView.tsx", old: "baseWish ?? data.graph?.changed.spec ?? { kind: \"auto\" };", fresh: "baseWish ?? { kind: \"auto\" };", catches: "base" },
+  "a ref with dots sent": { file: "components/codemap/CodemapView.tsx", old: " && !refDraft.includes(\"..\");", fresh: ";", catches: "base" },
   "band label scales with the map": { file: "components/codemap/CodemapCanvas.tsx", old: "style={{ transform: `scale(${1 / tf.k})` }} data-codemap-band-label", fresh: "data-codemap-band-label", catches: "header" },
   "no branch after the band name": { file: "components/codemap/CodemapView.tsx", old: "bandBranch={(k) => (k === EXTERNAL_BAND ? null : graph?.changed.branches[k] ?? graph?.changed.branches[\"\"] ?? null)}", fresh: "bandBranch={() => null}", catches: "header" },
   "rescan button does nothing": { file: "components/codemap/CodemapView.tsx", old: "onClick={() => void data.rescan()}", fresh: "onClick={() => undefined}", catches: "header" },

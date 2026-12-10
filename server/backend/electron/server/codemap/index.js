@@ -32,7 +32,7 @@ import * as store from "../store.js";
 import { LspNot } from "../lsp/sessions.js";
 import { isGeneratedPath, isGeneratedText, isTestPath, languageOfPath } from "./classify.js";
 import { listFiles, readText, stamps } from "./files.js";
-import { changesOf } from "./changes.js";
+import { changesOf, normBase } from "./changes.js";
 import { indexFile } from "./extract.js";
 import { buildGraph } from "./graph.js";
 import { isManifest, programsOf } from "./entries.js";
@@ -198,7 +198,7 @@ async function scan(s) {
     }
     queue.push({ rel, stamp });
   }
-  const changes = await changesOf(t, listing.repos, listing.files.filter((f) => f.untracked).map((f) => f.path));
+  const changes = await changesOf(t, listing.repos, listing.files.filter((f) => f.untracked).map((f) => f.path), readBase(t.projectId));
   if (JSON.stringify(changes) !== JSON.stringify(s.cache.changes)) { s.cache.changes = changes; bump(s); }
   return { queue, listed, supported, force };
 }
@@ -300,7 +300,8 @@ function snapshot(s) {
 
 // One pass at a time; a rescan asked for during a pass runs right after it (while the key is wanted).
 function kick(s) {
-  s.running = pass(s).finally(() => { s.running = null; if (s.forceAll && wanted(s)) kick(s); else scheduleDrop(s); });
+  s.again = false;
+  s.running = pass(s).finally(() => { s.running = null; if ((s.forceAll || s.again) && wanted(s)) kick(s); else scheduleDrop(s); });
 }
 
 /** `POST …/codemap/status` — marks the key wanted, starts a pass if due, answers the state. */
@@ -335,6 +336,30 @@ export function codemapGraph(target, { tests = false } = {}) {
 export function codemapSettled(target) { return states.get(keyOf(target))?.running || Promise.resolve(); }
 /** Test seam: forget every in-memory state (as after a restart — the cache files stay). */
 export function forgetCodemaps() { for (const s of states.values()) if (s.dropTimer) clearTimeout(s.dropTimer); states.clear(); }
+
+// ── Base of the change marks (per project) ───────────────────────────────────────────────────────────────────────────────────────
+export const baseSetting = (projectId) => `codemap.base.${projectId}`;
+function readBase(projectId) {
+  try { return normBase(JSON.parse(store.getSetting(baseSetting(projectId), "") || "{}")); } catch { return normBase(null); }
+}
+/** `POST …/codemap/base` — `{ get: true }` or `{ set: { kind: "auto" | "head" | "ref", ref? } }` → the base in force. A new base
+ *  recomputes the marks of every open map of the project at once (now or right after the running pass). */
+export function codemapBase(target, body) {
+  if (body?.get === true) return { status: 200, body: readBase(target.projectId) };
+  const v = body?.set;
+  const spec = normBase(v);
+  if (!v || typeof v !== "object" || spec.kind !== v.kind) {
+    return { status: 400, body: { error: T("The base needs `set: { kind }` with kind auto, head or ref, and for ref a branch, tag or commit name.") } };
+  }
+  store.setSetting(baseSetting(target.projectId), JSON.stringify(spec));
+  for (const s of states.values()) {
+    if (s.target?.projectId !== target.projectId) continue;
+    if (s.running) s.again = true;
+    else if (wanted(s)) kick(s);
+    else s.lastScan = 0;
+  }
+  return { status: 200, body: spec };
+}
 
 // ── Layout (E6, E16) ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 /** At most this many stored positions per project (the newest writes survive), keys at most LAYOUT_KEY_MAX characters — a cap
@@ -414,5 +439,6 @@ export function codemapResponse(action, body, target) {
   }
   if (action === "layout") return codemapLayout(target, b);
   if (action === "rescan") return { status: 200, body: codemapRescan(target) };
+  if (action === "base") return codemapBase(target, b);
   return { status: 404, body: { error: T`Unknown code map action "${action}"` } };
 }

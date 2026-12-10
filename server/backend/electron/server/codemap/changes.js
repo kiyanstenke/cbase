@@ -80,7 +80,19 @@ export function markOf(fn, change) {
   return "changed";
 }
 
-export async function changesOf(target, repos, untracked = []) {
+/** The base the marks compare against (per project, codemap/index.js `codemap.base.<id>`): "auto" the branch-off point from the
+ *  main branch, "head" only the uncommitted work, "ref" the branch-off point from a named branch, tag or commit (a commit of the
+ *  branch's own history is its own branch-off point). A ref never starts with "-" (no git option) and carries no "..". */
+export const BASE_KINDS = Object.freeze(["auto", "head", "ref"]);
+export const REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+export function normBase(v) {
+  if (v?.kind === "head") return { kind: "head" };
+  if (v?.kind === "ref" && typeof v.ref === "string" && REF_RE.test(v.ref) && !v.ref.includes("..")) return { kind: "ref", ref: v.ref };
+  return { kind: "auto" };
+}
+
+export async function changesOf(target, repos, untracked = [], spec = { kind: "auto" }) {
+  const want = normBase(spec);
   const files = {};
   const names = new Set();
   const branches = {};
@@ -97,19 +109,29 @@ export async function changesOf(target, repos, untracked = []) {
       if (name) branches[prefix.split("/")[0]] = name;
     } catch { /* no branch to show: the label stays bare */ }
     try {
-      const refs = String(await codemapGit(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"], { instance: inst })).split("\n").filter(Boolean);
-      let originHead = null;
-      try { originHead = String(await codemapGit(cwd, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], { instance: inst })).trim() || null; } catch { originHead = null; }
-      const main = selectMainBranch({ originHead, refs });
-      if (!main) { ok = false; continue; }
-      const base = String(await codemapGit(cwd, ["merge-base", "HEAD", main.ref], { instance: inst })).trim();
+      let against, label;
+      if (want.kind === "head") { against = "HEAD"; label = "HEAD"; }
+      else if (want.kind === "ref") {
+        // the ref must name a commit in THIS repo; `--end-of-options` keeps it from ever being read as an option
+        const sha = String(await codemapGit(cwd, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${want.ref}^{commit}`], { instance: inst })).trim();
+        if (!/^[0-9a-f]{7,64}$/.test(sha)) { ok = false; continue; }
+        against = sha; label = want.ref;
+      } else {
+        const refs = String(await codemapGit(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"], { instance: inst })).split("\n").filter(Boolean);
+        let originHead = null;
+        try { originHead = String(await codemapGit(cwd, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], { instance: inst })).trim() || null; } catch { originHead = null; }
+        const main = selectMainBranch({ originHead, refs });
+        if (!main) { ok = false; continue; }
+        against = main.ref; label = main.ref.replace(/^refs\/(remotes|heads)\//, "");
+      }
+      const base = String(await codemapGit(cwd, ["merge-base", "HEAD", against], { instance: inst })).trim(); // head: HEAD itself
       if (!/^[0-9a-f]{7,64}$/.test(base)) { ok = false; continue; }
-      names.add(main.ref.replace(/^refs\/(remotes|heads)\//, ""));
+      names.add(label);
       sha = repos.length === 1 ? base : null;
       const out = await codemapGit(cwd, ["-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--relative", base, "--"], { instance: inst });
       for (const [rel, change] of Object.entries(parseDiff(out))) files[`${prefix}${rel}`] = change;
     } catch { ok = false; }
   }
   for (const rel of untracked) files[rel] = { new: true };
-  return { base: names.size ? [...names].sort().join(", ") : null, ...(sha ? { sha } : {}), ok: ok && names.size > 0, files, branches };
+  return { base: names.size ? [...names].sort().join(", ") : null, ...(sha ? { sha } : {}), ok: ok && names.size > 0, files, branches, kind: want.kind, ...(want.ref ? { ref: want.ref } : {}) };
 }

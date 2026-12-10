@@ -8,7 +8,8 @@
 // Thin on purpose: what a level shows, the filters, search, focus and "unused?" are lib/codemap.ts; the layout is lib/codemap-layout.ts;
 // the flow model lib/codemap-flow.ts; the data (polling, graph per version, layout writes) components/codemap/codemapData.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FilterChip, Search, Toggle, ghostSm, menuRow, popSurface } from "@/components/CbKit";
+import { FilterChip, Search, Toggle, field, ghostSm, menuRow, popSurface } from "@/components/CbKit";
+import { CODEMAP_REF_RE, type CodemapBase } from "@/lib/api";
 import { projectIdOf, type TabTarget } from "@/lib/chat-tabs";
 import type { MapFocusRequest } from "@/components/chat/chatTabs";
 import { statusLines, type Sentence } from "@/lib/codemap-sync";
@@ -111,6 +112,19 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
     return next;
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The base of the change marks (per project, on the server): the choice shows at once, the marks follow with the next graph.
+  const [baseWish, setBaseWish] = useState<CodemapBase | null>(null);
+  const [refDraft, setRefDraft] = useState("");
+  const baseNow: CodemapBase = baseWish ?? data.graph?.changed.spec ?? { kind: "auto" };
+  useEffect(() => {
+    const now = data.graph?.changed.spec;
+    if (baseWish && now && now.kind === baseWish.kind && (now.kind !== "ref" || (baseWish.kind === "ref" && now.ref === baseWish.ref))) setBaseWish(null);
+  }, [data.graph, baseWish]);
+  useEffect(() => { const s = data.graph?.changed.spec; if (s?.kind === "ref") setRefDraft((d) => d || s.ref); }, [data.graph]);
+  const chooseBase = (b: CodemapBase) => { setBaseWish(b); void data.setBase(b); };
+  // "A branch or commit" picked but nothing applied: closing the settings drops that half choice.
+  useEffect(() => { if (!settingsOpen) setBaseWish((w) => (w?.kind === "ref" && !w.ref ? null : w)); }, [settingsOpen]);
+  const refOk = CODEMAP_REF_RE.test(refDraft.trim()) && !refDraft.includes("..");
   const settingsRoot = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!settingsOpen) return;
@@ -318,6 +332,32 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
                   <Toggle on={settings[k]} onClick={() => setting(k)} title={label} />
                 </div>
               ))}
+              <div className="mt-1 border-t border-edge/60 px-2.5 pb-1 pt-2.5" role="radiogroup" aria-label={t("Changes compared with")} data-codemap-base={baseNow.kind}>
+                <div className="text-[12.5px] text-fg">{t("Changes compared with")}</div>
+                <div className="mb-1.5 text-[11.5px] text-dim">{t("For the whole project: what the map marks as changed.")}</div>
+                {([
+                  ["auto", t("The main branch"), baseNow.kind === "auto" && data.graph?.changed.base ? t("detected: {name}", { name: data.graph.changed.base }) : t("origin/HEAD, else main or master")],
+                  ["head", t("The last commit"), t("Only the uncommitted work")],
+                  ["ref", t("A branch or commit"), t("Since it branched off from it")],
+                ] as const).map(([kind, label, hint]) => (
+                  <button key={kind} type="button" role="radio" aria-checked={baseNow.kind === kind} className={`${menuRow} w-full items-start!`}
+                    onClick={() => { if (kind === "ref") { if (refOk) chooseBase({ kind: "ref", ref: refDraft.trim() }); else setBaseWish({ kind: "ref", ref: "" }); } else chooseBase({ kind }); }}
+                    data-codemap-base-option={kind}>
+                    <span className={`mt-1 h-3 w-3 shrink-0 rounded-full border ${baseNow.kind === kind ? "border-accent bg-accent" : "border-edge"}`} aria-hidden />
+                    <span className="min-w-0 flex-1 text-left">
+                      <span className="block text-[12.5px] text-fg">{label}</span>
+                      <span className="block text-[11.5px] text-dim">{hint}</span>
+                    </span>
+                  </button>
+                ))}
+                {baseNow.kind === "ref" && (
+                  <form className="mt-1 flex items-center gap-1.5 pl-6" onSubmit={(e) => { e.preventDefault(); if (refOk) chooseBase({ kind: "ref", ref: refDraft.trim() }); }}>
+                    <input className={`${field} min-w-0 flex-1 py-1! font-mono text-[12px]!`} value={refDraft} onChange={(e) => setRefDraft(e.target.value)} placeholder={t("develop, v2.0 or a commit")} spellCheck={false} autoFocus data-codemap-base-ref />
+                    <button type="submit" className={ghostSm} disabled={!refOk || (data.graph?.changed.spec.kind === "ref" && data.graph.changed.spec.ref === refDraft.trim())}>{t("Apply")}</button>
+                  </form>
+                )}
+                {data.graph && !data.graph.changed.ok && <div className="mt-1 pl-6 text-[11.5px] text-warn" data-codemap-base-unknown>{t("This base is unknown in the repo: no change marks.")}</div>}
+              </div>
             </div>
           )}
         </div>

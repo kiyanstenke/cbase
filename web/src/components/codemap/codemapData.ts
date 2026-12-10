@@ -5,8 +5,8 @@
 // Paths and shapes: lib/api/codemap.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  codemapGraph, codemapLayoutGet, codemapLayoutPatch, codemapRescan, codemapStatus, CODEMAP_POLL_MS,
-  type CodemapGraph, type CodemapLayoutPatch, type CodemapPoint, type CodemapStatus, type CodemapTarget,
+  codemapGraph, codemapLayoutGet, codemapLayoutPatch, codemapRescan, codemapBaseSet, codemapStatus, CODEMAP_POLL_MS,
+  type CodemapBase, type CodemapGraph, type CodemapLayoutPatch, type CodemapPoint, type CodemapStatus, type CodemapTarget,
 } from "@/lib/api";
 import { changedKeys } from "@/lib/codemap";
 import {
@@ -31,6 +31,8 @@ export type CodemapData = {
   reset: (keys: Iterable<string>) => void;
   /** "Rescan": index every file again; the poll then shows the progress. */
   rescan: () => Promise<void>;
+  /** The base of the change marks (per project); the marks follow with the next graph. */
+  setBase: (base: CodemapBase) => Promise<void>;
 };
 
 export function useCodemapData(target: CodemapTarget | null, visible: boolean, tests: boolean, shown: () => boolean = () => true): CodemapData {
@@ -129,10 +131,16 @@ export function useCodemapData(target: CodemapTarget | null, visible: boolean, t
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }, [apiBase, instance]);
 
+  const setBase = useCallback(async (base: CodemapBase) => {
+    if (!apiBase) return;
+    try { await codemapBaseSet({ apiBase, instance }, base); setError(null); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [apiBase, instance]);
+
   const view = useMemo(() => layoutView(sync), [sync]); // a stable object: the canvas resets its drags when it changes
   return {
     status, graph, error, glow,
     layout: { positions: view.positions, last: view.last, loaded: sync.loaded, error: sync.error, clipped: sync.clipped },
-    patch, reset, rescan,
+    patch, reset, rescan, setBase,
   };
 }
