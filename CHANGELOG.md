@@ -87,6 +87,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- Breaking: the browser view's HTTP API changed. The picture now comes as a WebSocket stream (`GET /api/browsers/<id>/stream`);
+  the old single-image stream and its input route are gone, and `GET/PUT /api/browser-background` is new. An iOS app older
+  than 0.8.0 shows no picture in the browser view: update the app. The API level stays 1, so such an app is not told it is
+  too old.
+
 - Your own messages in the chat stand in a rounder bubble tinted with the accent color at low opacity instead of a grey one,
   on the web and on iOS; on iOS the "›" in front of the text is gone.
 - The task list above the composer no longer carries an "Agent's tasks" title (web and iOS); only the progress stands above it once a step is done.
