@@ -148,6 +148,8 @@ async function yieldToAgent(s) {
 
 async function scan(s) {
   const t = s.target;
+  const force = Boolean(s.forceAll);
+  s.forceAll = false;
   const listing = await listFiles(t);
   if (!listing) return null;
   if (s.cache.clipped !== listing.clipped) { s.cache.clipped = listing.clipped; bump(s); }
@@ -174,7 +176,7 @@ async function scan(s) {
   for (const rel of manifests) {
     const stamp = st.get(rel);
     const e = files[rel];
-    if (!stamp || e?.stamp === stamp) continue;
+    if (!stamp || (e?.stamp === stamp && !force)) continue;
     const text = await readText(t, rel);
     const fresh = { language: null, test: isTestPath(rel), stamp, ...(text !== null ? { programs: programsOf(rel, text) } : {}) };
     if (resultOf(e) !== resultOf(fresh)) bump(s); else s.dirty = true;
@@ -188,7 +190,7 @@ async function scan(s) {
     const e = files[rel];
     const language = languageOfPath(rel);
     if (!stamp) { if (e) { delete files[rel]; bump(s); } listed.delete(rel); continue; }
-    if (e && e.sha && e.stamp === stamp && !(due(e, now))) continue;
+    if (!force && e && e.sha && e.stamp === stamp && !(due(e, now))) continue;
     if (languageDown(s, language)) {
       // the file stays visible as a box until its language has a service again
       if (!e) { files[rel] = { language, test: isTestPath(rel), pending: true }; bump(s); }
@@ -198,7 +200,7 @@ async function scan(s) {
   }
   const changes = await changesOf(t, listing.repos, listing.files.filter((f) => f.untracked).map((f) => f.path));
   if (JSON.stringify(changes) !== JSON.stringify(s.cache.changes)) { s.cache.changes = changes; bump(s); }
-  return { queue, listed, supported };
+  return { queue, listed, supported, force };
 }
 
 async function indexQueue(s, work) {
@@ -219,7 +221,7 @@ async function indexQueue(s, work) {
       const e = s.cache.files[rel];
       if (text === null) { if (e) { delete s.cache.files[rel]; bump(s); } s.done++; continue; } // gone between stamp and read
       const sha = sha256(text);
-      if (e && e.sha === sha && !(due(e, Date.now()))) { e.stamp = stamp; s.dirty = true; s.done++; continue; } // touched only
+      if (!work.force && e && e.sha === sha && !(due(e, Date.now()))) { e.stamp = stamp; s.dirty = true; s.done++; continue; } // touched only
       let fresh;
       if (isGeneratedText(text)) fresh = { language, test, stamp, sha, generated: true };
       else {
@@ -266,6 +268,7 @@ async function pass(s) {
     s.scanned = true;
     if (!work) { setState(s, "unavailable", "no_repo"); return; }
     const complete = await indexQueue(s, work);
+    if (!complete && work.force) s.forceAll = true; // stopped halfway: the rest of the rescan stays due
     if (!complete) setState(s, "idle");
     else setState(s, ...finalState(s, work));
   } catch (e) {
@@ -295,13 +298,26 @@ function snapshot(s) {
   };
 }
 
+// One pass at a time; a rescan asked for during a pass runs right after it (while the key is wanted).
+function kick(s) {
+  s.running = pass(s).finally(() => { s.running = null; if (s.forceAll && wanted(s)) kick(s); else scheduleDrop(s); });
+}
+
 /** `POST …/codemap/status` — marks the key wanted, starts a pass if due, answers the state. */
 export function codemapStatus(target) {
   const s = stateOf(target);
   s.wantedUntil = Date.now() + seams.wantedMs;
-  if (!s.running && Date.now() - s.lastScan >= seams.rescanMs) {
-    s.running = pass(s).finally(() => { s.running = null; scheduleDrop(s); });
-  }
+  if (!s.running && Date.now() - s.lastScan >= seams.rescanMs) kick(s);
+  return snapshot(s);
+}
+
+/** `POST …/codemap/rescan` — index EVERY file again (also unchanged ones: the language servers are asked anew), now or right
+ *  after the running pass. The map keeps showing the old facts until each file is redone. */
+export function codemapRescan(target) {
+  const s = stateOf(target);
+  s.wantedUntil = Date.now() + seams.wantedMs;
+  s.forceAll = true;
+  if (!s.running) kick(s);
   return snapshot(s);
 }
 
@@ -397,5 +413,6 @@ export function codemapResponse(action, body, target) {
     return { status: 200, body: codemapGraph(target, { tests: b.tests === true }) };
   }
   if (action === "layout") return codemapLayout(target, b);
+  if (action === "rescan") return { status: 200, body: codemapRescan(target) };
   return { status: 404, body: { error: T`Unknown code map action "${action}"` } };
 }

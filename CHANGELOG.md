@@ -53,6 +53,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   A gear beside "Reset layout" opens the map settings: show only the connections of the selected box, and let every
   marked box light the same path a click on it would, in red (visible beside a selection and in the selection-only mode).
   ⌘-click (Ctrl-click off the Mac) on a box selects it quietly: its flow panel opens without lighting its path.
+  The name of a band in the entry-points view keeps its size at every zoom and shows the branch its code repo stands on.
+  A "Rescan" button indexes every file of the project again (new endpoint `POST …/lsp/codemap/rescan`); the header
+  buttons carry small icons, and the map settings gain "Move boxes" (off: boxes stay, dragging them pans the map).
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`

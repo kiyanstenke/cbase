@@ -8,6 +8,7 @@
 //   POST <apiBase>/lsp/codemap/graph   { tests }      -> { version, root, files, functions, edges, external, bridges, entries, classes, constructs, changed, clipped? }
 //        Function ids carry no line: `<file>#<container.>name`, `~2`, `~3` … for the same name again in one file. Call sites carry
 //        their whole range (`{ line, character, end }`; tsserver: the callee expression, Pyright: the name).
+//   POST <apiBase>/lsp/codemap/rescan  {}             -> like status; every file is indexed again (now or after the running pass)
 //   POST <apiBase>/lsp/codemap/layout  { get: true }  -> { positions, last?, clipped? }
 //                                      { patch: { positions?: { [key]: {x,y} | null }, last? } } -> merges, null deletes a key
 //        The web writes only by `patch`, and only after a successful `get` (`set` stays for tools).
@@ -18,7 +19,7 @@
 import { api } from "./core.js";
 
 // ── Contract (mirrored from the spec) ─────────────────────────────────────────────────────────────────────────────────────────────
-export const CODEMAP_ACTIONS = ["status", "graph", "layout"] as const;
+export const CODEMAP_ACTIONS = ["status", "graph", "layout", "rescan"] as const;
 export type CodemapAction = (typeof CODEMAP_ACTIONS)[number];
 export const CODEMAP_STATES = ["idle", "indexing", "paused", "ready", "unavailable"] as const;
 export type CodemapState = (typeof CODEMAP_STATES)[number];
@@ -86,7 +87,7 @@ export type CodemapGraph = {
   classes: CodemapClass[];
   constructs: CodemapConstruct[];
   /** The base the change marks are computed against, and whether that worked (`ok: false`: no marks, not "nothing changed"). */
-  changed: { base: string | null; ok: boolean };
+  changed: { base: string | null; ok: boolean; branches: Record<string, string> };
   /** The file list was capped: the map shows part of the project. */
   clipped: boolean;
 };
@@ -226,8 +227,16 @@ export function normCodemapGraph(raw: unknown): CodemapGraph {
   const ch = isObj(o.changed) ? o.changed : {};
   return {
     version: num(o.version), root: typeof o.root === "string" ? o.root : "", files, functions, edges, external, bridges, entries, classes, constructs,
-    changed: { base: str(ch.base), ok: ch.ok === true }, clipped: clippedOf(o.clipped),
+    changed: { base: str(ch.base), ok: ch.ok === true, branches: branchesOf(ch.branches) }, clipped: clippedOf(o.clipped),
   };
+}
+
+/** The branch per top folder ("" = the project root); only string names, at most 200. */
+function branchesOf(v: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!isObj(v)) return out;
+  for (const [k, b] of Object.entries(v).slice(0, 200)) if (typeof b === "string" && b) out[k] = b.slice(0, 200);
+  return out;
 }
 
 export function normCodemapLayout(raw: unknown): CodemapLayout {
@@ -260,6 +269,10 @@ export type CodemapGraphBody = { tests: boolean };
 
 export async function codemapStatus(target: CodemapTarget): Promise<CodemapStatus> {
   return normCodemapStatus(await post(target, "status", {}));
+}
+/** Index every file again (the button "Rescan"); answers the state like `status`. */
+export async function codemapRescan(target: CodemapTarget): Promise<CodemapStatus> {
+  return normCodemapStatus(await post(target, "rescan", {}));
 }
 export async function codemapGraph(target: CodemapTarget, body: CodemapGraphBody): Promise<CodemapGraph> {
   return normCodemapGraph(await post(target, "graph", { tests: body.tests }));

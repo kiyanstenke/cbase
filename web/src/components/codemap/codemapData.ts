@@ -5,7 +5,7 @@
 // Paths and shapes: lib/api/codemap.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  codemapGraph, codemapLayoutGet, codemapLayoutPatch, codemapStatus, CODEMAP_POLL_MS,
+  codemapGraph, codemapLayoutGet, codemapLayoutPatch, codemapRescan, codemapStatus, CODEMAP_POLL_MS,
   type CodemapGraph, type CodemapLayoutPatch, type CodemapPoint, type CodemapStatus, type CodemapTarget,
 } from "@/lib/api";
 import { changedKeys } from "@/lib/codemap";
@@ -29,6 +29,8 @@ export type CodemapData = {
   patch: (p: CodemapLayoutPatch) => void;
   /** "Reset layout": delete these keys. */
   reset: (keys: Iterable<string>) => void;
+  /** "Rescan": index every file again; the poll then shows the progress. */
+  rescan: () => Promise<void>;
 };
 
 export function useCodemapData(target: CodemapTarget | null, visible: boolean, tests: boolean, shown: () => boolean = () => true): CodemapData {
@@ -121,10 +123,16 @@ export function useCodemapData(target: CodemapTarget | null, visible: boolean, t
   // A write still pending when the view goes away leaves at once (never before a successful get: `takePatch` says null then).
   useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); flush(); }, [flush]);
 
+  const rescan = useCallback(async () => {
+    if (!apiBase) return;
+    try { setStatus(await codemapRescan({ apiBase, instance })); setError(null); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  }, [apiBase, instance]);
+
   const view = useMemo(() => layoutView(sync), [sync]); // a stable object: the canvas resets its drags when it changes
   return {
     status, graph, error, glow,
     layout: { positions: view.positions, last: view.last, loaded: sync.loaded, error: sync.error, clipped: sync.clipped },
-    patch, reset,
+    patch, reset, rescan,
   };
 }

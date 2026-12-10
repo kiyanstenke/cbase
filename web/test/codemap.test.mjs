@@ -46,6 +46,8 @@
 //        foreign selection lights the chain; the switch drops the selection; unsaved nodes stacked at `false`; a NaN fit applied. layout: bands overlap; columns differ per band. wiring: entries with the changed-only cut;
 //        entries read the files view's positions; write into it; reset clears it; a focus request stays in the entries view; the
 //        canvas lights only direct arrows; ignores bands.
+//   header: band label scales with the map; no branch after the band name; rescan button does nothing; boxes move despite the
+//        setting; moving off by default.
 //   quiet (⌘-click): a quiet click lights the path; a quiet click is a plain one; Ctrl-click on the Mac.
 //   settings (gear beside "Reset layout"): all connections despite the setting; marked connections hidden by the setting; marked
 //        connections not red; marked connections paled; settings not kept; a marked box lights only its own lines; marked paths
@@ -99,7 +101,8 @@ const SABOTAGES = {
   "api: site end dropped": { mod: "api", old: "end: end && (end.line > start.line || (end.line === start.line && end.character >= start.character)) ? end :", fresh: "end: false ? end :", catches: "api" },
   "api: languages not read": { mod: "api", old: "  if (isObj(o.languages)) {", fresh: "  if (false) {", catches: "api" },
   "api: patch sent as set": { mod: "api", old: "await post<unknown>(target, \"layout\", { patch });", fresh: "await post<unknown>(target, \"layout\", { set: patch });", catches: "api" },
-  "api: graph clipped ignored": { mod: "api", old: "changed: { base: str(ch.base), ok: ch.ok === true }, clipped: clippedOf(o.clipped),", fresh: "changed: { base: str(ch.base), ok: ch.ok === true }, clipped: false,", catches: "api" },
+  "api: graph clipped ignored": { mod: "api", old: "branches: branchesOf(ch.branches) }, clipped: clippedOf(o.clipped),", fresh: "branches: branchesOf(ch.branches) }, clipped: false,", catches: "api" },
+  "api: branches dropped": { mod: "api", old: "branches: branchesOf(ch.branches) }", fresh: "branches: {} }", catches: "api" },
   "api: duplicate ids kept": { mod: "api", old: "if (f && !ids.has(f.id)) { ids.add(f.id); functions.push(f); }", fresh: "if (f) { ids.add(f.id); functions.push(f); }", catches: "api" },
   "sync: polling while hidden": { mod: "sync", old: "return o.visible && (o.shown || !o.hasGraph);", fresh: "return o.visible;", catches: "sync" },
   "sync: no graph while unavailable": { mod: "sync", old: "  if (status.version === null) return false;", fresh: "  if (status.version === null || status.state === \"unavailable\") return false;", catches: "sync" },
@@ -205,7 +208,7 @@ const edge = (v, from, to, kind) => v.edges.find((e) => (e.from.row ?? e.from.no
 // ── Checks (each throws on a broken module) ───────────────────────────────────────────────────────────────────────────────────────
 const CHECKS = {
   async api({ api }) {
-    assert.deepEqual([...api.CODEMAP_ACTIONS], ["status", "graph", "layout"]);
+    assert.deepEqual([...api.CODEMAP_ACTIONS], ["status", "graph", "layout", "rescan"]);
     assert.deepEqual([...api.CODEMAP_STATES], ["idle", "indexing", "paused", "ready", "unavailable"], "the states of the spec");
     assert.equal(api.CODEMAP_POLL_MS, 3000, "status every 3 s while visible");
     for (const a of ["status", "graph", "layout"]) assert.equal(api.codemapPath(T, a), `/api/projects/p1/lsp/codemap/${a}`, `path of ${a} as in the spec`);
@@ -256,7 +259,8 @@ const CHECKS = {
     assert.deepEqual(g.functions.map((f) => f.name), ["a1", "z"], "a function without id drops");
     assert.deepEqual(g.edges.map((e) => [e.to, e.kind]), [[F("src/z.ts", "z", 3).id, "call"]], "an edge to an unknown function drops, an unknown kind is a call");
     assert.deepEqual(g.files.map((f) => [f.path, f.language, f.functions.length]), [["src/a.ts", null, 1], ["src/z.ts", null, 1]], "unknown language null, unknown ids out, a missing file derived");
-    assert.deepEqual([g.version, g.changed, g.clipped], [null, { base: null, ok: false }, false], "no version is null, no change marks is ok:false");
+    assert.deepEqual([g.version, g.changed, g.clipped], [null, { base: null, ok: false, branches: {} }, false], "no version is null, no change marks is ok:false");
+    assert.deepEqual(api.normCodemapGraph({ changed: { base: "main", ok: true, branches: { "": "feature", web: "wt", bad: 7, empty: "" } } }).changed.branches, { "": "feature", web: "wt" }, "only named branches");
   },
   level({ map }) {
     const g = map.filterGraph(G(), OFF);
@@ -513,7 +517,7 @@ const SOURCE_CHECKS = {
   },
   gesture(w) {
     const C = "components/codemap/CodemapCanvas.tsx";
-    has(w, C, "const drag = !!(n && opts?.handle && e.button === 0 && !space.current);", "only a box's header moves the box, a press elsewhere pans (V1)");
+    has(w, C, "const drag = !!(n && opts?.handle && e.button === 0 && !space.current && latest.current.movable);", "only a box's header moves the box, a press elsewhere pans (V1)");
     has(w, C, "onPointerDown={(e) => down(e, n, { handle: true })} data-codemap-handle", "the header is the handle");
     has(w, C, "if (e.button !== 0 && e.button !== 1) return;", "the middle button pans too");
     has(w, C, "window.addEventListener(\"pointercancel\", cancel);", "a cancelled pointer ends the gesture (V2)");
@@ -522,7 +526,7 @@ const SOURCE_CHECKS = {
     has(w, C, "useEffect(() => { setDragged({}); }, [view.level]);", "only a new level clears the drags (V3)");
     has(w, C, "setDragged((d) => (k && d[k] ? { [k]: d[k] }", "a layout reload keeps the box being dragged (V3)");
     has(w, C, "const fitFor = useRef<string | null>(kept && kept.seq === center.seq ? `${view.level}|${center.seq}` : null);", "a kept pan is not refitted (V4)");
-    has(w, "components/codemap/CodemapView.tsx", "memo={canvasMemo}\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            onMark={toggleMark}\n          />", "the view keeps pan and zoom across the flow diagram (V4)");
+    has(w, "components/codemap/CodemapView.tsx", "memo={canvasMemo}\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            movable={settings.movable}\n            onMark={toggleMark}\n          />", "the view keeps pan and zoom across the flow diagram (V4)");
   },
   panel(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", F = "components/codemap/CodemapFlow.tsx";
@@ -561,6 +565,17 @@ const SOURCE_CHECKS = {
     has(w, V, "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", "the settings are kept");
     has(w, V, "onClick={() => setSettingsOpen((v) => !v)}", "the gear opens the settings");
     if ((w[V].match(/onlySelected=\{settings\.onlySelected\}/g) || []).length !== 2 || (w[V].match(/markedEdges=\{settings\.markedEdges\}/g) || []).length !== 2) throw new Error(`${V}: both maps take the settings`);
+  },
+  header(w) {
+    const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", D = "components/codemap/codemapData.ts";
+    has(w, C, "style={{ transform: `scale(${1 / tf.k})` }} data-codemap-band-label", "a band's name keeps its size at every zoom");
+    has(w, C, "{bandBranch?.(b.key) && <span className=\"font-mono text-[11px] text-dim/80\" data-codemap-band-branch>{bandBranch(b.key)}</span>}", "the branch after the name");
+    has(w, V, "bandBranch={(k) => (k === EXTERNAL_BAND ? null : graph?.changed.branches[k] ?? graph?.changed.branches[\"\"] ?? null)}", "the branch of the band's repo (else the project's)");
+    has(w, V, "onClick={() => void data.rescan()}", "the rescan button");
+    has(w, D, "try { setStatus(await codemapRescan({ apiBase, instance })); setError(null); }", "rescan asks the server");
+    has(w, C, "const drag = !!(n && opts?.handle && e.button === 0 && !space.current && latest.current.movable);", "boxes move only with the setting on");
+    has(w, V, "movable: v?.movable !== false", "moving is on by default");
+    for (const icon of ["<FileIcon />", "<RescanIcon spin={indexing} />", "<ResetIcon />", "<GearIcon />"]) has(w, V, icon, `the header button carries ${icon}`);
   },
   quiet(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
@@ -604,7 +619,7 @@ const SOURCE_SABOTAGES = {
   "the hook does not ask wantGraph": { file: "components/codemap/codemapData.ts", old: "if (!wantGraph(loaded.current, s, asked)) return;", fresh: "", catches: "data" },
   "no flush on unmount": { file: "components/codemap/codemapData.ts", old: "clearTimeout(saveTimer.current); flush(); }, [flush]);", fresh: "clearTimeout(saveTimer.current); }, [flush]);", catches: "data" },
   "the hook writes without takePatch": { file: "components/codemap/codemapData.ts", old: "const t = takePatch(syncRef.current);", fresh: "const t = { patch: syncRef.current.pending, next: syncRef.current };", catches: "data" },
-  "a box body drags the box": { file: "components/codemap/CodemapCanvas.tsx", old: "const drag = !!(n && opts?.handle && e.button === 0 && !space.current);", fresh: "const drag = !!(n && e.button === 0 && !space.current);", catches: "gesture" },
+  "a box body drags the box": { file: "components/codemap/CodemapCanvas.tsx", old: "const drag = !!(n && opts?.handle && e.button === 0 && !space.current", fresh: "const drag = !!(n && e.button === 0 && !space.current", catches: "gesture" },
   "the middle button ignored": { file: "components/codemap/CodemapCanvas.tsx", old: "if (e.button !== 0 && e.button !== 1) return;", fresh: "if (e.button !== 0) return;", catches: "gesture" },
   "pointercancel not heard": { file: "components/codemap/CodemapCanvas.tsx", old: "window.addEventListener(\"pointercancel\", cancel);", fresh: "", catches: "gesture" },
   "a stuck gesture pans on": { file: "components/codemap/CodemapCanvas.tsx", old: "if (ev.pointerType === \"mouse\" && ev.buttons === 0) { end(false); return; }", fresh: "", catches: "gesture" },
@@ -612,7 +627,7 @@ const SOURCE_SABOTAGES = {
   "a layout reload clears every drag": { file: "components/codemap/CodemapCanvas.tsx", old: "useEffect(() => { setDragged({}); }, [view.level]);", fresh: "useEffect(() => { setDragged({}); }, [view.level, positions]);", catches: "gesture" },
   "the dragged box snaps back": { file: "components/codemap/CodemapCanvas.tsx", old: "setDragged((d) => (k && d[k] ? { [k]: d[k] }", fresh: "setDragged((d) => (false ? { [k]: d[k] }", catches: "gesture" },
   "a kept pan refitted": { file: "components/codemap/CodemapCanvas.tsx", old: "const fitFor = useRef<string | null>(kept && kept.seq === center.seq ? `${view.level}|${center.seq}` : null);", fresh: "const fitFor = useRef<string | null>(null);", catches: "gesture" },
-  "pan lost after the flow diagram": { file: "components/codemap/CodemapView.tsx", old: "memo={canvasMemo}\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            onMark={toggleMark}\n          />", fresh: "\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            onMark={toggleMark}\n          />", catches: "gesture" },
+  "pan lost after the flow diagram": { file: "components/codemap/CodemapView.tsx", old: "memo={canvasMemo}\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            movable={settings.movable}\n            onMark={toggleMark}\n          />", fresh: "\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            movable={settings.movable}\n            onMark={toggleMark}\n          />", catches: "gesture" },
   "entries with the changed-only cut": { file: "components/codemap/CodemapView.tsx", old: "graph && mode === \"entries\" ? entriesView(filterGraph(graph, { ...filters, changedOnly: false }), groups, filters)", fresh: "graph && mode === \"entries\" ? entriesView(filterGraph(graph, filters), groups, filters)", catches: "entriesWire" },
   "entries read the files view's positions": { file: "components/codemap/CodemapView.tsx", old: "if (k.startsWith(\"e:\")) o[k.slice(2)] = p;", fresh: "o[k] = p;", catches: "entriesWire" },
   "entries write into the files view": { file: "components/codemap/CodemapView.tsx", old: "onMove={(key, p) => patch({ positions: { [`e:${key}`]: p } })}", fresh: "onMove={(key, p) => patch({ positions: { [key]: p } })}", catches: "entriesWire" },
@@ -627,6 +642,11 @@ const SOURCE_SABOTAGES = {
   "the sheet dims and blocks the map": { file: "components/codemap/CodemapView.tsx", old: "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", fresh: "className=\"absolute inset-0 z-30 flex justify-end bg-black/35\"", catches: "panel" },
   "Escape keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); }", fresh: "if (e.key === \"Escape\") { e.stopPropagation(); }", catches: "panel" },
   "the edge unclamped": { file: "components/codemap/CodemapView.tsx", old: "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", fresh: "w = Math.round(w0 + (x0 - ev.clientX));", catches: "panel" },
+  "band label scales with the map": { file: "components/codemap/CodemapCanvas.tsx", old: "style={{ transform: `scale(${1 / tf.k})` }} data-codemap-band-label", fresh: "data-codemap-band-label", catches: "header" },
+  "no branch after the band name": { file: "components/codemap/CodemapView.tsx", old: "bandBranch={(k) => (k === EXTERNAL_BAND ? null : graph?.changed.branches[k] ?? graph?.changed.branches[\"\"] ?? null)}", fresh: "bandBranch={() => null}", catches: "header" },
+  "rescan button does nothing": { file: "components/codemap/CodemapView.tsx", old: "onClick={() => void data.rescan()}", fresh: "onClick={() => undefined}", catches: "header" },
+  "boxes move despite the setting": { file: "components/codemap/CodemapCanvas.tsx", old: " && latest.current.movable);", fresh: ");", catches: "header" },
+  "moving off by default": { file: "components/codemap/CodemapView.tsx", old: "movable: v?.movable !== false", fresh: "movable: v?.movable === true", catches: "header" },
   "a quiet click lights the path": { file: "components/codemap/CodemapCanvas.tsx", old: "const pathSel = solo ? null : shownSel;", fresh: "const pathSel = shownSel;", catches: "quiet" },
   "a quiet click is a plain one": { file: "components/codemap/CodemapCanvas.tsx", old: "latest.current.onSelect(n.key, quiet ? { solo: true } : undefined);", fresh: "latest.current.onSelect(n.key);", catches: "quiet" },
   "Ctrl-click on the Mac": { file: "components/codemap/CodemapCanvas.tsx", old: "(IS_MAC ? e.metaKey : e.ctrlKey)", fresh: "(e.metaKey || e.ctrlKey)", catches: "quiet" },

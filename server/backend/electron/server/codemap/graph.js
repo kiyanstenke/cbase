@@ -2,7 +2,7 @@
 // (ops spec 2026-12-05 "Vertrag"), held by server/backend/test/codemap.test.js.
 //
 // buildGraph({ root, version, entries, tests, changes, clipped }) → { version, root, files, functions, edges, external, bridges,
-//   entries, classes, constructs, changed: { base, ok, sha? }, clipped? }
+//   entries, classes, constructs, changed: { base, ok, sha?, branches }, clipped? }
 //   entries   { [rel]: cache entry } (index.js) — `generated` entries never appear, `test` ones only with `tests: true`
 //   changes   changes.js changesOf (or null: not computed — `changed.ok` false)
 // Resolution, all within the files SHOWN:
@@ -235,7 +235,7 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
   return {
     version, root, files, functions, edges: [...edges.values()], external: [...external.values()], bridges, entries: entryList,
     classes: [...classList.values()], constructs: [...constructs.values()],
-    changed: { base: changes?.base ?? null, ok: Boolean(changes?.ok), ...(changes?.sha ? { sha: changes.sha } : {}) },
+    changed: { base: changes?.base ?? null, ok: Boolean(changes?.ok), ...(changes?.sha ? { sha: changes.sha } : {}), branches: { ...(changes?.branches ?? {}) } },
     ...(clipped ? { clipped: true } : {}),
   };
 }

@@ -26,11 +26,22 @@ const MODE_KEY = "cbase-codemap-mode";
 const SHEET_KEY = "cbase-codemap-sheet-width";
 const MARK_KEY = "cbase-codemap-marks";
 const SETTINGS_KEY = "cbase-codemap-settings";
-type MapSettings = { onlySelected: boolean; markedEdges: boolean };
-const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false };
+type MapSettings = { onlySelected: boolean; markedEdges: boolean; movable: boolean };
+const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false, movable: true };
 function readSettings(): MapSettings {
-  try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"); return { onlySelected: v?.onlySelected === true, markedEdges: v?.markedEdges === true }; } catch { return { ...DEFAULT_SETTINGS }; }
+  try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"); return { onlySelected: v?.onlySelected === true, markedEdges: v?.markedEdges === true, movable: v?.movable !== false }; } catch { return { ...DEFAULT_SETTINGS }; }
 }
+// Small line icons of the header buttons (14 px, the stroke of the gear).
+const glyph = (body: React.ReactNode) => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0">{body}</svg>
+);
+const FileIcon = () => glyph(<><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /></>);
+const ResetIcon = () => glyph(<><path d="M3 12a9 9 0 1 0 3-6.7" /><path d="M3 4v5h5" /></>);
+const RescanIcon = ({ spin }: { spin: boolean }) => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden className={`shrink-0 ${spin ? "animate-spin" : ""}`}>
+    <path d="M21 12a9 9 0 0 1-15.5 6.2" /><path d="M3 12a9 9 0 0 1 15.5-6.2" /><path d="M18.5 2v4h-4" /><path d="M5.5 22v-4h4" />
+  </svg>
+);
 const GearIcon = () => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
     <circle cx="12" cy="12" r="3" />
@@ -80,6 +91,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   // Coming to the front, the view takes the keyboard (⌘F, Escape) without scrolling anything.
   useEffect(() => { if (visible) root.current?.focus({ preventScroll: true }); }, [visible]);
   const { graph, layout } = data;
+  const indexing = data.status?.state === "indexing";
 
   const fg = useMemo(() => (graph ? filterGraph(graph, filters) : null), [graph, filters]);
   const unused = useMemo(() => (graph ? unusedSet(filterGraph(graph, { ...DEFAULT_FILTERS, tests: filters.tests })) : new Set<string>()), [graph, filters.tests]);
@@ -286,8 +298,9 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
           <FilterChip label={t("External code")} active={filters.external} onClick={() => toggle("external")} title={t("Show calls into code outside the project as grey end blocks")} />
           <FilterChip label={t("Changed only")} active={filters.changedOnly} onClick={() => toggle("changedOnly")} title={mode === "entries" ? t("Only entry points whose chain reaches a function changed in this branch") : t("Only functions changed in this branch and their direct neighbours")} />
         </div>
-        <button type="button" className={ghostSm} disabled={!openFileHit} onClick={() => openFileHit && go(openFileHit)} title={openFile ?? t("No file tab is open")} data-codemap-open-file>{t("Go to open file")}</button>
-        <button type="button" className={ghostSm} onClick={resetLayout} data-codemap-reset>{t("Reset layout")}</button>
+        <button type="button" className={`${ghostSm} inline-flex items-center gap-1.5`} disabled={!openFileHit} onClick={() => openFileHit && go(openFileHit)} title={openFile ?? t("No file tab is open")} data-codemap-open-file><FileIcon />{t("Go to open file")}</button>
+        <button type="button" className={`${ghostSm} inline-flex items-center gap-1.5`} disabled={indexing} onClick={() => void data.rescan()} title={t("Index every file of the project again")} data-codemap-rescan><RescanIcon spin={indexing} />{t("Rescan")}</button>
+        <button type="button" className={`${ghostSm} inline-flex items-center gap-1.5`} onClick={resetLayout} data-codemap-reset><ResetIcon />{t("Reset layout")}</button>
         <div ref={settingsRoot} className="relative">
           <button type="button" className={`${ghostSm} px-1.5!`} onClick={() => setSettingsOpen((v) => !v)} aria-label={t("Map settings")} title={t("Map settings")} aria-expanded={settingsOpen} data-codemap-settings-button><GearIcon /></button>
           {settingsOpen && (
@@ -295,6 +308,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               {([
                 ["onlySelected", t("Show only the selection's connections"), t("Lines appear when you click a box.")],
                 ["markedEdges", t("Highlight the connections of marked boxes"), t("Each box marked with a right-click shows the path a click on it would, in red.")],
+                ["movable", t("Move boxes"), t("Off: boxes stay in place; dragging them moves the map.")],
               ] as const).map(([k, label, hint]) => (
                 <div key={k} className="flex items-center gap-3 rounded-lg px-2.5 py-2" data-codemap-setting={k}>
                   <div className="min-w-0 flex-1">
@@ -332,8 +346,10 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               marked={marked}
               onlySelected={settings.onlySelected}
               markedEdges={settings.markedEdges}
+              movable={settings.movable}
               onMark={toggleMark}
               bandLabel={(k) => (k === EXTERNAL_BAND ? t("External code") : k === "" ? targetName : k)}
+              bandBranch={(k) => (k === EXTERNAL_BAND ? null : graph?.changed.branches[k] ?? graph?.changed.branches[""] ?? null)}
             />
             <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1" data-codemap-groups>
               {ENTRY_GROUPS.map((gk) => (
@@ -364,6 +380,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             marked={marked}
             onlySelected={settings.onlySelected}
             markedEdges={settings.markedEdges}
+            movable={settings.movable}
             onMark={toggleMark}
           />
         ) : (

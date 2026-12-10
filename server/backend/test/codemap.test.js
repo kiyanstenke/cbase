@@ -50,7 +50,8 @@
 // Counter-tests (ONE sabotage each, this file run, then restored byte-exactly — sha256 before/after; all seen red):
 //   graph.js `if (c.external)` → false => (1) · index.js scan without the isGeneratedPath skip => (1) · indexQueue without the
 //   isGeneratedText branch => (1) · extract.js site without `end` => (1) · graph.js `(tests || !e.test)` → true => (2) ·
-//   changes.js markOf without the "new" return => (3)(9) · changesOf without the untracked marks => (3) · graph.js bridge
+//   changes.js markOf without the "new" return => (3)(9) · the rescan without force, with the touched-only shortcut, without its
+//   route, lost during a pass or never ending => (5b) · no branch per repo, or not in the graph => (3)(5) · changesOf without the untracked marks => (3) · graph.js bridge
 //   matching dropped => (4) · callback loop dropped => (4) · scan stamp comparison → false => (5) · indexQueue sha256 shortcut →
 //   false => (5) · the result comparison before bump dropped (always no bump) => (5)(14) · the change-marks bump dropped => (5) ·
 //   pass sets "indexing" unconditionally => (5)(16) · yieldToAgent without the busy loop => (6) · layout prune dropped,
@@ -334,6 +335,7 @@ test("(3) change marks against the branch-off point from main", async () => {
   assert.equal(g.changed.base, "main");
   assert.match(g.changed.sha, /^[0-9a-f]{40}$/);
   assert.equal(g.changed.sha, git("rev-parse", "main").trim());
+  assert.deepEqual(g.changed.branches, { "": "feature" }, "the branch the repo stands on (the label of its band)");
   assert.equal(byName(g, "showItems").change, "changed", "a line added inside (uncommitted)");
   assert.equal(byName(g, "render").change, "changed", "a line changed (committed on the branch)");
   assert.equal(byName(g, "refresh").change, "new", "refresh is a pure addition");
@@ -390,11 +392,38 @@ test("(5) the cache: no language-server call for unchanged files after a restart
     await indexed();
     g3 = (await route("graph")).body;
   } finally { git("branch", "-m", "trunk", "main"); }
-  assert.deepEqual(g3.changed, { base: null, ok: false }, "no main branch: the marks are unknown");
+  assert.deepEqual(g3.changed, { base: null, ok: false, branches: { "": "feature" } }, "no main branch: the marks are unknown, the branch stays");
   assert.equal(byName(g3, "render").change, undefined, "no mark from an unknown base");
   assert.equal(byName(g3, "helper").change, "new", "an untracked file stays new");
   assert.ok(g3.version > v2, `the version grows when only the change marks change (${v2} → ${g3.version})`);
   assert.equal(count("textDocument/documentSymbol"), outlinesBefore + 1, "the change marks cost no outline");
+});
+
+test("(5b) rescan: every code file is indexed again although nothing changed; asked during a pass it runs right after", { timeout: 60_000 }, async () => {
+  await indexed();
+  const before = outlines().length;
+  const g0 = (await route("graph")).body;
+  const files = [...new Set(g0.functions.map((f) => f.file))].sort();
+  const r = await route("rescan");
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(["indexing", "ready"].includes(r.body.state), r.body.state);
+  await codemapSettled(TARGET);
+  const again = [...new Set(outlines().slice(before))].sort();
+  for (const f of files) assert.ok(again.includes(f), `${f} asked again (${again.join(", ")})`);
+  const g1 = (await route("graph")).body;
+  assert.equal(g1.functions.length, g0.functions.length, "the same facts after the rescan");
+  // a second rescan while one runs: the running pass ends, then every file once more
+  const mid = outlines().length;
+  await route("rescan");
+  await route("rescan");
+  await codemapSettled(TARGET);
+  await codemapSettled(TARGET);
+  const twice = outlines().slice(mid);
+  for (const f of files) assert.ok(twice.includes(f), `${f} asked by the queued rescan`);
+  // a plain status after it asks nothing new
+  const calm = outlines().length;
+  await indexed();
+  assert.equal(outlines().length, calm, "a plain pass after a rescan reads no outline");
 });
 
 test("(6) paused while an agent works in the instance, then ready", async () => {

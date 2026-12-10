@@ -29,7 +29,7 @@ const KIND_MARK: Record<CodemapFunction["kind"], string> = { function: "ƒ", met
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, marked, onMark, onlySelected = false, markedEdges = false, solo = false }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -60,6 +60,10 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   memo?: { current: CanvasMemo };
   /** The label of a band (the entry-points view). */
   bandLabel?: (key: string) => string;
+  /** The branch the band's code repo stands on, shown after its name. */
+  bandBranch?: (key: string) => string | null;
+  /** Map settings: false = boxes stay where they are (a drag on them pans the map). */
+  movable?: boolean;
 }) {
   const sizes = useMemo(() => new Map(view.nodes.map((n) => [n.key, nodeSize(n.kind, n.label, n.rows.length, n.more, n.kind === "entry" ? n.path : "")])), [view]);
   const { auto, bands } = useMemo(() => {
@@ -148,8 +152,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     window.addEventListener("blur", bl);
     return () => { window.removeEventListener("keydown", kd); window.removeEventListener("keyup", ku); window.removeEventListener("blur", bl); stopGesture.current?.(); };
   }, []);
-  const latest = useRef({ view, dragged, onMove, onSelect, onOpen });
-  latest.current = { view, dragged, onMove, onSelect, onOpen };
+  const latest = useRef({ view, dragged, onMove, onSelect, onOpen, movable });
+  latest.current = { view, dragged, onMove, onSelect, onOpen, movable };
   // A click on a function opens its panel a moment later; a double-click in between cancels it (the double-click opens it wide).
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const openSoon = (fnId: string) => {
@@ -164,7 +168,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     if (e.button === 1) e.preventDefault();
     box.current?.focus({ preventScroll: true });
     stopGesture.current?.();
-    const drag = !!(n && opts?.handle && e.button === 0 && !space.current);
+    const drag = !!(n && opts?.handle && e.button === 0 && !space.current && latest.current.movable);
     const p = drag ? place(n!) : { x: tfRef.current.x, y: tfRef.current.y };
     const quiet = quietClick(e);
     const click = e.button !== 0 ? undefined : opts?.click ?? (n ? () => { latest.current.onSelect(n.key, quiet ? { solo: true } : undefined); if (n.kind === "function" && n.fn) openSoon(n.fn); } : () => latest.current.onSelect(null));
@@ -314,7 +318,11 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           for (const n of view.nodes) { const p = place(n), sz = sizes.get(n.key)!; x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x + sz.w); }
           return bands.map((b) => (
             <div key={b.key} className="pointer-events-none absolute rounded-2xl border border-edge/70 bg-hover/40" style={{ left: x0 - 28, top: b.y, width: x1 - x0 + 56, height: b.h }} data-codemap-band={b.key}>
-              <div className="px-3 pt-1.5 text-[11.5px] font-medium uppercase tracking-wide text-dim">{bandLabel ? bandLabel(b.key) : b.key}</div>
+              {/* The same size at every zoom: the label undoes the map's scale. */}
+              <div className="flex origin-top-left items-baseline gap-2 whitespace-nowrap px-3 pt-1.5" style={{ transform: `scale(${1 / tf.k})` }} data-codemap-band-label>
+                <span className="text-[12px] font-semibold uppercase tracking-wide text-dim">{bandLabel ? bandLabel(b.key) : b.key}</span>
+                {bandBranch?.(b.key) && <span className="font-mono text-[11px] text-dim/80" data-codemap-band-branch>{bandBranch(b.key)}</span>}
+              </div>
             </div>
           ));
         })()}
@@ -357,7 +365,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
             return (
               <div key={n.key} {...common} onMouseEnter={hoverOn(f.id)} onMouseLeave={hoverOff}
                 className={`${base} flex cursor-pointer flex-col justify-center gap-0.5 border-edge bg-panel px-3 ${unused.has(f.id) ? "opacity-60" : ""}`}>
-                <div className="flex min-w-0 cursor-move items-center gap-1.5" onPointerDown={(e) => down(e, n, { handle: true })} data-codemap-handle>
+                <div className={`flex min-w-0 ${movable ? "cursor-move" : "cursor-pointer"} items-center gap-1.5`} onPointerDown={(e) => down(e, n, { handle: true })} data-codemap-handle>
                   <span className="w-3 shrink-0 text-center font-mono text-[10.5px] text-dim">{KIND_MARK[f.kind]}</span>
                   <span className={`min-w-0 truncate font-mono text-[12.5px] ${f.exported ? "font-semibold text-fg" : "text-fg/80"}`}>{n.label}</span>
                   {marks(f)}
@@ -370,7 +378,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
             const grey = n.kind === "file" && n.language === null;
             return (
               <div key={n.key} {...common} className={`${base} cursor-pointer overflow-hidden ${grey ? "border-edge bg-hover text-dim" : "border-edge bg-panel"}`}>
-                <div className="flex cursor-move items-center gap-1.5 px-2.5" style={{ height: HEADER_H }} onPointerDown={(e) => down(e, n, { handle: true })} data-codemap-handle>
+                <div className={`flex ${movable ? "cursor-move" : "cursor-pointer"} items-center gap-1.5 px-2.5`} style={{ height: HEADER_H }} onPointerDown={(e) => down(e, n, { handle: true })} data-codemap-handle>
                   <span className="shrink-0 text-dim">{n.kind === "folder" ? <FolderGlyph /> : <FileGlyph />}</span>
                   <span className={`min-w-0 truncate font-medium ${grey ? "" : "text-fg"}`}>{n.label}</span>
                   {n.changed > 0 && <span className="shrink-0 rounded-full bg-warn/15 px-1.5 text-[10px] font-medium text-warn">{n.changed}</span>}

@@ -4,7 +4,7 @@
 //   base          `git merge-base HEAD <main>` (on the main branch itself: HEAD — then only the uncommitted work counts)
 //   diff          `git diff -U0 --no-renames --relative <base> --` — working tree against the base, committed AND uncommitted;
 //                 untracked files (from the listing) are new as a whole.
-// → { base, sha, ok, files: { [rel]: { new: true } | { hunks: [{ start, count, oldCount }] } } }: `base` the main branch's short
+// → { base, sha, ok, branches: { [top folder or ""]: branch (detached: the short sha) }, files: { [rel]: { new: true } | { hunks: [{ start, count, oldCount }] } } }: `base` the main branch's short
 //   name (several repos with different names: joined with ", "), `sha` the merge base (one repo) — `ok` false if a repo has no
 //   main branch, no common history or a git call failed (its files then carry no marks: unknown is not "unchanged").
 //
@@ -83,12 +83,19 @@ export function markOf(fn, change) {
 export async function changesOf(target, repos, untracked = []) {
   const files = {};
   const names = new Set();
+  const branches = {};
   let sha = null;
   let ok = true;
   const inst = target.instance || null;
   for (const r of repos || []) {
     const cwd = r.relPath ? r.root : target.root;
     const prefix = r.relPath ? `${r.relPath.split(path.sep).join("/")}/` : "";
+    // The branch the repo stands on, keyed by its top folder ("" for the project root): the label of its band on the map.
+    try {
+      const head = String(await codemapGit(cwd, ["rev-parse", "--abbrev-ref", "HEAD"], { instance: inst })).trim();
+      const name = head === "HEAD" ? String(await codemapGit(cwd, ["rev-parse", "--short", "HEAD"], { instance: inst })).trim() : head;
+      if (name) branches[prefix.split("/")[0]] = name;
+    } catch { /* no branch to show: the label stays bare */ }
     try {
       const refs = String(await codemapGit(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"], { instance: inst })).split("\n").filter(Boolean);
       let originHead = null;
@@ -104,5 +111,5 @@ export async function changesOf(target, repos, untracked = []) {
     } catch { ok = false; }
   }
   for (const rel of untracked) files[rel] = { new: true };
-  return { base: names.size ? [...names].sort().join(", ") : null, ...(sha ? { sha } : {}), ok: ok && names.size > 0, files };
+  return { base: names.size ? [...names].sort().join(", ") : null, ...(sha ? { sha } : {}), ok: ok && names.size > 0, files, branches };
 }
