@@ -47,7 +47,8 @@
 //        entries read the files view's positions; write into it; reset clears it; a focus request stays in the entries view; the
 //        canvas lights only direct arrows; ignores bands.
 //   settings (gear beside "Reset layout"): all connections despite the setting; marked connections hidden by the setting; marked
-//        connections not red; marked connections paled; settings not kept.
+//        connections not red; marked connections paled; settings not kept; a marked box lights only its own lines; marked paths
+//        without the setting.
 //   marks: a right-click shows the browser menu; a mark without outline; a mark never lifted; marks not kept; marks shared by all
 //        projects.
 //   panel (spec Fassung 4): a click opens no panel; a row click opens no panel; a double-click keeps the pending panel; the panel
@@ -551,7 +552,9 @@ const SOURCE_CHECKS = {
   settings(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
     has(w, C, "if (onlySelected && !on && !markHit) return null;", "only the selection's (and marked boxes') connections are drawn");
-    has(w, C, "const markHit = markedEdges && !on && (touchesMark(e.from) || touchesMark(e.to));", "the connections of a marked box");
+    has(w, C, "const path = view.chain ? view.chain(k)?.edges : touching(edges, k);", "a marked box lights the path a click would (the chain in the entry-points view)");
+    has(w, C, "const markHit = !on && (markLit?.has(e.key) ?? false);", "its edges are the marked ones");
+    has(w, C, "if (!markedEdges || !marked?.size) return null;", "only with the setting on");
     has(w, C, "const color = on ? \"var(--color-accent)\" : markHit ? \"var(--color-danger)\" : \"var(--color-dim)\";", "in red");
     has(w, C, "const dim = lit !== null && !on && !markHit;", "not paled beside a selection");
     has(w, V, "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", "the settings are kept");
@@ -618,6 +621,8 @@ const SOURCE_SABOTAGES = {
   "the edge unclamped": { file: "components/codemap/CodemapView.tsx", old: "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", fresh: "w = Math.round(w0 + (x0 - ev.clientX));", catches: "panel" },
   "all connections despite the setting": { file: "components/codemap/CodemapCanvas.tsx", old: "if (onlySelected && !on && !markHit) return null;", fresh: "", catches: "settings" },
   "marked connections hidden by the setting": { file: "components/codemap/CodemapCanvas.tsx", old: "if (onlySelected && !on && !markHit) return null;", fresh: "if (onlySelected && !on) return null;", catches: "settings" },
+  "a marked box lights only its own lines": { file: "components/codemap/CodemapCanvas.tsx", old: "const path = view.chain ? view.chain(k)?.edges : touching(edges, k);", fresh: "const path = touching(edges, k);", catches: "settings" },
+  "marked paths without the setting": { file: "components/codemap/CodemapCanvas.tsx", old: "if (!markedEdges || !marked?.size) return null;", fresh: "if (!marked?.size) return null;", catches: "settings" },
   "marked connections not red": { file: "components/codemap/CodemapCanvas.tsx", old: ": markHit ? \"var(--color-danger)\" : \"var(--color-dim)\"", fresh: ": \"var(--color-dim)\"", catches: "settings" },
   "marked connections paled": { file: "components/codemap/CodemapCanvas.tsx", old: "const dim = lit !== null && !on && !markHit;", fresh: "const dim = lit !== null && !on;", catches: "settings" },
   "settings not kept": { file: "components/codemap/CodemapView.tsx", old: "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", fresh: "try { void SETTINGS_KEY; }", catches: "settings" },

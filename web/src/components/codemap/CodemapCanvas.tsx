@@ -224,10 +224,20 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     const i = a.row ? n.rows.indexOf(a.row) : -1;
     return anchorPoint(place(n), sizes.get(n.key)!, i >= 0 ? i : null, side);
   };
-  const touchesMark = (a: { node: string; row: string | null }) => Boolean(marked && (marked.has(a.node) || (a.row !== null && marked.has(a.row))));
+  // Map settings: every marked box lights the same path a click on it would (the whole chain in the entry-points view).
+  const markLit = useMemo(() => {
+    if (!markedEdges || !marked?.size) return null;
+    const out = new Set<string>();
+    for (const k of marked) {
+      if (!view.nodes.some((n) => n.key === k || n.rows.includes(k))) continue;
+      const path = view.chain ? view.chain(k)?.edges : touching(edges, k);
+      for (const x of path ?? []) out.add(x);
+    }
+    return out;
+  }, [markedEdges, marked, view, edges]);
   const drawEdge = (e: MapEdge) => {
     const on = lit?.has(e.key) ?? false;
-    const markHit = markedEdges && !on && (touchesMark(e.from) || touchesMark(e.to));
+    const markHit = !on && (markLit?.has(e.key) ?? false);
     if (onlySelected && !on && !markHit) return null;
     const dim = lit !== null && !on && !markHit;
     let d: string, mid: Point;

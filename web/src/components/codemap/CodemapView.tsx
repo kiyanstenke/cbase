@@ -293,7 +293,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             <div className={`${popSurface} absolute right-0 top-[calc(100%+4px)] w-80 p-1.5`} role="dialog" aria-label={t("Map settings")} data-codemap-settings>
               {([
                 ["onlySelected", t("Show only the selection's connections"), t("Lines appear when you click a box.")],
-                ["markedEdges", t("Highlight the connections of marked boxes"), t("Boxes marked with a right-click; their lines in red.")],
+                ["markedEdges", t("Highlight the connections of marked boxes"), t("Each box marked with a right-click shows the path a click on it would, in red.")],
               ] as const).map(([k, label, hint]) => (
                 <div key={k} className="flex items-center gap-3 rounded-lg px-2.5 py-2" data-codemap-setting={k}>
                   <div className="min-w-0 flex-1">

@@ -50,8 +50,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   opens the class in the code.
   A right-click on a box of the code map marks it with a red outline, a right-click again lifts the mark; marks are kept
   per project in the browser and show in both views.
-  A gear beside "Reset layout" opens the map settings: show only the connections of the selected box, and draw the
-  connections of marked boxes in red (they stay visible beside a selection and in the selection-only mode).
+  A gear beside "Reset layout" opens the map settings: show only the connections of the selected box, and let every
+  marked box light the same path a click on it would, in red (visible beside a selection and in the selection-only mode).
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`

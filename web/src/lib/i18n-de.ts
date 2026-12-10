@@ -4436,7 +4436,7 @@ export const DE: Record<string, string> = {
   "Show only the selection's connections": "Nur Verbindungen der Auswahl zeigen",
   "Lines appear when you click a box.": "Linien erscheinen beim Klick auf einen Kasten.",
   "Highlight the connections of marked boxes": "Verbindungen markierter Kästen hervorheben",
-  "Boxes marked with a right-click; their lines in red.": "Per Rechtsklick markierte Kästen; ihre Linien in Rot.",
+  "Each box marked with a right-click shows the path a click on it would, in red.": "Jeder per Rechtsklick markierte Kasten zeigt den Pfad wie beim Anklicken, in Rot.",
   "class": "Klasse",
   "Double-click to open the class {name} in the code": "Doppelklick öffnet die Klasse {name} im Code",
   "Open the class {name} in the code": "Klasse {name} im Code öffnen",
