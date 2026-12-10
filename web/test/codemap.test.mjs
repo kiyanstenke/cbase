@@ -46,6 +46,8 @@
 //        foreign selection lights the chain; the switch drops the selection; unsaved nodes stacked at `false`; a NaN fit applied. layout: bands overlap; columns differ per band. wiring: entries with the changed-only cut;
 //        entries read the files view's positions; write into it; reset clears it; a focus request stays in the entries view; the
 //        canvas lights only direct arrows; ignores bands.
+//   marks: a right-click shows the browser menu; a mark without outline; a mark never lifted; marks not kept; marks shared by all
+//        projects.
 //   panel (spec Fassung 4): a click opens no panel; a row click opens no panel; a double-click keeps the pending panel; the panel
 //        always wide; a class goes deeper like a function; constructs not linked; an empty-map click keeps the sheet; the sheet dims and blocks the map; Escape keeps the sheet; the edge unclamped; both on a narrow pane.
 //   wiring: VIEWS without CODEMAP; no icon; no German-named view; code area under the map; stage without the map; title row over the map;
@@ -516,7 +518,7 @@ const SOURCE_CHECKS = {
     has(w, C, "useEffect(() => { setDragged({}); }, [view.level]);", "only a new level clears the drags (V3)");
     has(w, C, "setDragged((d) => (k && d[k] ? { [k]: d[k] }", "a layout reload keeps the box being dragged (V3)");
     has(w, C, "const fitFor = useRef<string | null>(kept && kept.seq === center.seq ? `${view.level}|${center.seq}` : null);", "a kept pan is not refitted (V4)");
-    has(w, "components/codemap/CodemapView.tsx", "memo={canvasMemo}\n          />", "the view keeps pan and zoom across the flow diagram (V4)");
+    has(w, "components/codemap/CodemapView.tsx", "memo={canvasMemo}\n            marked={marked}\n            onMark={toggleMark}\n          />", "the view keeps pan and zoom across the flow diagram (V4)");
   },
   panel(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", F = "components/codemap/CodemapFlow.tsx";
@@ -534,6 +536,15 @@ const SOURCE_CHECKS = {
     has(w, F, "...graph.edges.filter((e) => e.from === fn.id), ...constructs]", "a constructed class links its flow step");
     has(w, F, "for (const e of [...graph.edges, ...graph.bridges, ...graph.constructs]) {", "a constructed class is a callee chip");
     has(w, F, "onClick={(e) => { e.stopPropagation(); open(x); }}", "a chip opens through the same way");
+  },
+  marks(w) {
+    const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
+    has(w, C, "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); onMark?.(n.key); },", "a right-click on a box marks it (no browser menu)");
+    has(w, C, "${marked?.has(n.key) ? \"outline-2 outline-offset-2 outline-danger\" : \"\"}", "a marked box has a red outline");
+    has(w, V, "if (next.has(k)) next.delete(k); else next.add(k);", "a right-click again unmarks");
+    has(w, V, "try { localStorage.setItem(markKey, JSON.stringify([...next])); }", "the marks are kept");
+    has(w, V, "const markKey = `${MARK_KEY}:${projectIdOf(target) ?? \"\"}:${target.instance ?? \"\"}`;", "per project and copy");
+    if ((w[V].match(/onMark=\{toggleMark\}/g) || []).length !== 2) throw new Error(`${V}: both maps mark through toggleMark`);
   },
   entriesWire(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
@@ -578,7 +589,7 @@ const SOURCE_SABOTAGES = {
   "a layout reload clears every drag": { file: "components/codemap/CodemapCanvas.tsx", old: "useEffect(() => { setDragged({}); }, [view.level]);", fresh: "useEffect(() => { setDragged({}); }, [view.level, positions]);", catches: "gesture" },
   "the dragged box snaps back": { file: "components/codemap/CodemapCanvas.tsx", old: "setDragged((d) => (k && d[k] ? { [k]: d[k] }", fresh: "setDragged((d) => (false ? { [k]: d[k] }", catches: "gesture" },
   "a kept pan refitted": { file: "components/codemap/CodemapCanvas.tsx", old: "const fitFor = useRef<string | null>(kept && kept.seq === center.seq ? `${view.level}|${center.seq}` : null);", fresh: "const fitFor = useRef<string | null>(null);", catches: "gesture" },
-  "pan lost after the flow diagram": { file: "components/codemap/CodemapView.tsx", old: "memo={canvasMemo}\n          />", fresh: "\n          />", catches: "gesture" },
+  "pan lost after the flow diagram": { file: "components/codemap/CodemapView.tsx", old: "memo={canvasMemo}\n            marked={marked}\n            onMark={toggleMark}\n          />", fresh: "\n            marked={marked}\n            onMark={toggleMark}\n          />", catches: "gesture" },
   "entries with the changed-only cut": { file: "components/codemap/CodemapView.tsx", old: "graph && mode === \"entries\" ? entriesView(filterGraph(graph, { ...filters, changedOnly: false }), groups, filters)", fresh: "graph && mode === \"entries\" ? entriesView(filterGraph(graph, filters), groups, filters)", catches: "entriesWire" },
   "entries read the files view's positions": { file: "components/codemap/CodemapView.tsx", old: "if (k.startsWith(\"e:\")) o[k.slice(2)] = p;", fresh: "o[k] = p;", catches: "entriesWire" },
   "entries write into the files view": { file: "components/codemap/CodemapView.tsx", old: "onMove={(key, p) => patch({ positions: { [`e:${key}`]: p } })}", fresh: "onMove={(key, p) => patch({ positions: { [key]: p } })}", catches: "entriesWire" },
@@ -593,6 +604,11 @@ const SOURCE_SABOTAGES = {
   "the sheet dims and blocks the map": { file: "components/codemap/CodemapView.tsx", old: "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", fresh: "className=\"absolute inset-0 z-30 flex justify-end bg-black/35\"", catches: "panel" },
   "Escape keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); }", fresh: "if (e.key === \"Escape\") { e.stopPropagation(); }", catches: "panel" },
   "the edge unclamped": { file: "components/codemap/CodemapView.tsx", old: "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", fresh: "w = Math.round(w0 + (x0 - ev.clientX));", catches: "panel" },
+  "a right-click shows the browser menu": { file: "components/codemap/CodemapCanvas.tsx", old: "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); onMark?.(n.key); },", fresh: "", catches: "marks" },
+  "a mark without outline": { file: "components/codemap/CodemapCanvas.tsx", old: "outline-2 outline-offset-2 outline-danger", fresh: "", catches: "marks" },
+  "a mark never lifted": { file: "components/codemap/CodemapView.tsx", old: "if (next.has(k)) next.delete(k); else next.add(k);", fresh: "next.add(k);", catches: "marks" },
+  "marks not kept": { file: "components/codemap/CodemapView.tsx", old: "try { localStorage.setItem(markKey, JSON.stringify([...next])); }", fresh: "try { void markKey; }", catches: "marks" },
+  "marks shared by all projects": { file: "components/codemap/CodemapView.tsx", old: "const markKey = `${MARK_KEY}:${projectIdOf(target) ?? \"\"}:${target.instance ?? \"\"}`;", fresh: "const markKey = MARK_KEY;", catches: "marks" },
   "a class goes deeper like a function": { file: "components/codemap/CodemapFlow.tsx", old: "if (c) onOpenInCode(c.file, c.line, c.character); else onTrail", fresh: "if (c) onTrail([...trail, id]); else onTrail", catches: "panel" },
   "constructs not linked": { file: "components/codemap/CodemapFlow.tsx", old: "...graph.edges.filter((e) => e.from === fn.id), ...constructs]", fresh: "...graph.edges.filter((e) => e.from === fn.id)]", catches: "panel" },
   "both on a narrow pane": { file: "components/codemap/CodemapFlow.tsx", old: "const shown: FlowPane = pane === \"both\" && !bothFits ? \"flow\" : pane;", fresh: "const shown: FlowPane = pane;", catches: "panel" },

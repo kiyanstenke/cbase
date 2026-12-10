@@ -26,7 +26,7 @@ const KIND_MARK: Record<CodemapFunction["kind"], string> = { function: "ƒ", met
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, marked, onMark }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -43,6 +43,9 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   onFlow: (fnId: string) => void;
   /** A single click on a function: its flow in the panel (after OPEN_DELAY, so a double-click goes to onEnter/onFlow alone). */
   onOpen?: (fnId: string) => void;
+  /** Boxes the user marked with a right-click (a red outline); a right-click again unmarks. */
+  marked?: ReadonlySet<string>;
+  onMark?: (key: string) => void;
   onOpenInCode: (path: string, line: number, character: number) => void;
   /** Pan and zoom per level, kept by the parent across an unmount (the flow diagram replaces the canvas) — V4. */
   memo?: { current: CanvasMemo };
@@ -302,11 +305,13 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           const selected = selection === n.key;
           const lightUp = glow.has(n.key) || n.rows.some((r) => glow.has(r));
           const f = n.fn ? fns.get(n.fn) : null;
-          const base = `absolute rounded-xl border text-[12.5px] transition-[opacity,box-shadow] duration-300 ${pale(n.key, n.rows) ? "opacity-35" : ""} ${selected ? "ring-2 ring-accent" : lightUp ? "ring-2 ring-accent/50" : ""}`;
+          const base = `absolute rounded-xl border text-[12.5px] transition-[opacity,box-shadow] duration-300 ${pale(n.key, n.rows) ? "opacity-35" : ""} ${selected ? "ring-2 ring-accent" : lightUp ? "ring-2 ring-accent/50" : ""} ${marked?.has(n.key) ? "outline-2 outline-offset-2 outline-danger" : ""}`;
           const common = {
             style: { left: p.x, top: p.y, width: s.w, height: s.h },
             onPointerDown: (e: React.PointerEvent) => down(e, n),
             onDoubleClick: (e: React.MouseEvent) => { e.stopPropagation(); cancelOpen(); if (n.enterable || n.kind === "function") onEnter(n); },
+            onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); onMark?.(n.key); },
+            "data-codemap-marked": marked?.has(n.key) ? "" : undefined,
             "data-codemap-node": n.kind,
             "data-codemap-key": n.key,
           };

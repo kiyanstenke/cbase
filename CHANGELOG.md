@@ -48,6 +48,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   A call that creates an object links to the class's constructor on the code map (its own, or one inherited from a class of
   the project); a class without one, such as a dataclass or a model, is a linked step and callee in the flow panel that
   opens the class in the code.
+  A right-click on a box of the code map marks it with a red outline, a right-click again lifts the mark; marks are kept
+  per project in the browser and show in both views.
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`

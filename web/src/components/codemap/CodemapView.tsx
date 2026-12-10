@@ -24,6 +24,10 @@ type T = (key: string, params?: Record<string, string | number>) => string;
 const FILTER_KEY = "cbase-codemap-filters";
 const MODE_KEY = "cbase-codemap-mode";
 const SHEET_KEY = "cbase-codemap-sheet-width";
+const MARK_KEY = "cbase-codemap-marks";
+function readMarks(key: string): Set<string> {
+  try { const v = JSON.parse(localStorage.getItem(key) ?? "[]"); return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []); } catch { return new Set(); }
+}
 const SHEET_MIN = 380;
 const SHEET_DEFAULT = 860;
 /** The two views of the map (spec Fassung 3, N1): by files, or by entry points. */
@@ -75,6 +79,16 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const [center, setCenter] = useState<{ seq: number; key: string | null }>({ seq: 0, key: null });
   const [flow, setFlow] = useState<string[] | null>(null);
   const canvasMemo = useRef<CanvasMemo>({});
+  // Marked boxes (right-click toggles a red outline): per project and copy, kept in this browser, the same keys in both views.
+  const markKey = `${MARK_KEY}:${projectIdOf(target) ?? ""}:${target.instance ?? ""}`;
+  const [marked, setMarked] = useState<Set<string>>(() => readMarks(markKey));
+  useEffect(() => { setMarked(readMarks(markKey)); }, [markKey]);
+  const toggleMark = useCallback((k: string) => setMarked((prev) => {
+    const next = new Set(prev);
+    if (next.has(k)) next.delete(k); else next.add(k);
+    try { localStorage.setItem(markKey, JSON.stringify([...next])); } catch { /* the mark still applies */ }
+    return next;
+  }), [markKey]);
   const [mode, setModeRaw] = useState<Mode>(() => (typeof window === "undefined" ? "files" : readMode()));
   const setMode = useCallback((m: Mode) => { setModeRaw(m); setFlow(null); try { localStorage.setItem(MODE_KEY, m); } catch { /* the switch still applies */ } }, []);
   const [groups, setGroups] = useState<Record<EntryGroup, boolean>>({ ...DEFAULT_ENTRY_GROUPS });
@@ -265,6 +279,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               onOpen={(id) => openFlow(id, false)}
               onOpenInCode={onOpenInCode}
               memo={canvasMemo}
+              marked={marked}
+              onMark={toggleMark}
               bandLabel={(k) => (k === EXTERNAL_BAND ? t("External code") : k === "" ? targetName : k)}
             />
             <div className="absolute left-3 top-3 flex flex-wrap items-center gap-1" data-codemap-groups>
@@ -292,6 +308,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onOpen={(id) => openFlow(id, false)}
             onOpenInCode={onOpenInCode}
             memo={canvasMemo}
+            marked={marked}
+            onMark={toggleMark}
           />
         ) : (
           <div className="grid flex-1 place-items-center text-[13px] text-dim">{data.status?.state === "unavailable" ? st.text : t("The map fills while the index runs.")}</div>
