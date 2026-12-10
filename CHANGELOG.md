@@ -52,6 +52,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   per project in the browser and show in both views.
   A gear beside "Reset layout" opens the map settings: show only the connections of the selected box, and let every
   marked box light the same path a click on it would, in red (visible beside a selection and in the selection-only mode).
+  ⌘-click (Ctrl-click off the Mac) on a box selects it quietly: its flow panel opens without lighting its path.
 
 - The project memory understands more of the CLAUDE.md format, the same for Claude, Codex and OpenRouter: `@path` imports
   (up to four hops, only within the project), `CLAUDE.local.md`, and rules in `.claude/rules/**/*.md`. A rule without `paths:`

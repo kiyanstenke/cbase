@@ -126,7 +126,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const openFlow = useCallback((id: string, wide: boolean) => { setFlow([id]); setFlowWide(wide); }, []);
   const closeFlow = useCallback(() => setFlow(null), []);
   // A click on the map: select; on empty map (null) the flow sheet closes too.
-  const selectOnMap = useCallback((k: string | null) => { setSelection(k); if (k === null) setFlow(null); }, []);
+  const [soloKey, setSoloKey] = useState<string | null>(null);
+  const selectOnMap = useCallback((k: string | null, o?: { solo?: boolean }) => { setSelection(k); setSoloKey(o?.solo ? k : null); if (k === null) setFlow(null); }, []);
   const [sheetW, setSheetW] = useState<number | null>(() => { try { const v = Number(localStorage.getItem(SHEET_KEY)); return Number.isFinite(v) && v >= SHEET_MIN ? v : null; } catch { return null; } });
   const sheetRef = useRef<HTMLDivElement>(null);
   const resize = (e: React.PointerEvent) => {
@@ -321,6 +322,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               onMove={(key, p) => patch({ positions: { [`e:${key}`]: p } })}
               selection={selection}
               onSelect={selectOnMap}
+              solo={soloKey !== null && soloKey === selection}
               center={center}
               onEnter={(n) => { if (n.kind === "function" && n.fn) openFlow(n.fn, true); }}
               onFlow={(id) => openFlow(id, true)}
@@ -352,6 +354,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onMove={(key, p) => patch({ positions: { [key]: p } })}
             selection={selection}
             onSelect={selectOnMap}
+            solo={soloKey !== null && soloKey === selection}
             center={center}
             onEnter={enter}
             onFlow={(id) => openFlow(id, true)}

@@ -21,12 +21,15 @@ const BUNDLE_BELOW = 0.55;
 const MIN_K = 0.15, MAX_K = 2.5;
 const HOVER_MS = 380;
 const OPEN_DELAY = 240;
+// ⌘ on the Mac (Ctrl-click there is the context menu, which marks a box), Ctrl elsewhere.
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const quietClick = (e: { metaKey: boolean; ctrlKey: boolean }) => (IS_MAC ? e.metaKey : e.ctrlKey);
 
 const KIND_MARK: Record<CodemapFunction["kind"], string> = { function: "ƒ", method: "m", route: "R" };
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, marked, onMark, onlySelected = false, markedEdges = false }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, marked, onMark, onlySelected = false, markedEdges = false, solo = false }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -37,7 +40,9 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   /** A stored node was dragged to `p` (written as a layout patch). */
   onMove: (key: string, p: Point) => void;
   selection: string | null;
-  onSelect: (key: string | null) => void;
+  /** `solo`: a quiet selection (⌘-click, Ctrl-click off the Mac) — the box is selected and its flow opens, no path lights up. */
+  onSelect: (key: string | null, opts?: { solo?: boolean }) => void;
+  solo?: boolean;
   center: { seq: number; key: string | null };
   onEnter: (n: MapNode) => void;
   onFlow: (fnId: string) => void;
@@ -161,7 +166,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     stopGesture.current?.();
     const drag = !!(n && opts?.handle && e.button === 0 && !space.current);
     const p = drag ? place(n!) : { x: tfRef.current.x, y: tfRef.current.y };
-    const click = e.button !== 0 ? undefined : opts?.click ?? (n ? () => { latest.current.onSelect(n.key); if (n.kind === "function" && n.fn) openSoon(n.fn); } : () => latest.current.onSelect(null));
+    const quiet = quietClick(e);
+    const click = e.button !== 0 ? undefined : opts?.click ?? (n ? () => { latest.current.onSelect(n.key, quiet ? { solo: true } : undefined); if (n.kind === "function" && n.fn) openSoon(n.fn); } : () => latest.current.onSelect(null));
     const g: Gesture = { kind: drag ? "node" : "pan", key: drag ? n!.key : undefined, click, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false, id: e.pointerId };
     gesture.current = g;
     const end = (commit: boolean) => {
@@ -205,8 +211,10 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   const edges = bundled ? view.bundled : view.edges;
   // A selection this view does not show (kept across the switch between the two views) lights nothing.
   const shownSel = useMemo(() => (selection && view.nodes.some((n) => n.key === selection || n.rows.includes(selection)) ? selection : null), [view, selection]);
-  const chained = useMemo(() => (shownSel && view.chain ? view.chain(shownSel) : null), [view, shownSel]);
-  const lit = useMemo(() => (chained ? chained.edges : shownSel ? touching(edges, shownSel) : null), [chained, edges, shownSel]);
+  // A quiet selection (⌘-click) lights no path: the box keeps its ring, nothing else changes.
+  const pathSel = solo ? null : shownSel;
+  const chained = useMemo(() => (pathSel && view.chain ? view.chain(pathSel) : null), [view, pathSel]);
+  const lit = useMemo(() => (chained ? chained.edges : pathSel ? touching(edges, pathSel) : null), [chained, edges, pathSel]);
   const near = useMemo(() => {
     if (chained) return chained.nodes;
     if (!shownSel || !lit) return null;
@@ -377,7 +385,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                     <div key={id}
                       className={`mx-1 flex items-center gap-1.5 rounded-md px-1.5 ${rowSel ? "bg-accent/15" : "hover:bg-hover"} ${pale(id) && !pale(n.key) ? "opacity-40" : ""} ${unused.has(id) ? "opacity-55" : ""} ${glow.has(id) ? "bg-accent/10" : ""}`}
                       style={{ height: ROW_H }}
-                      onPointerDown={(e) => down(e, n, { click: () => { onSelect(id); openSoon(id); } })}
+                      onPointerDown={(e) => { const quiet = quietClick(e); down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } }); }}
                       onDoubleClick={(e) => { e.stopPropagation(); cancelOpen(); onFlow(id); }}
                       onMouseEnter={hoverOn(id)} onMouseLeave={hoverOff}
                       data-codemap-row={id}

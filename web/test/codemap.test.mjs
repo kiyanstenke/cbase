@@ -46,6 +46,7 @@
 //        foreign selection lights the chain; the switch drops the selection; unsaved nodes stacked at `false`; a NaN fit applied. layout: bands overlap; columns differ per band. wiring: entries with the changed-only cut;
 //        entries read the files view's positions; write into it; reset clears it; a focus request stays in the entries view; the
 //        canvas lights only direct arrows; ignores bands.
+//   quiet (⌘-click): a quiet click lights the path; a quiet click is a plain one; Ctrl-click on the Mac.
 //   settings (gear beside "Reset layout"): all connections despite the setting; marked connections hidden by the setting; marked
 //        connections not red; marked connections paled; settings not kept; a marked box lights only its own lines; marked paths
 //        without the setting.
@@ -526,10 +527,10 @@ const SOURCE_CHECKS = {
   panel(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", F = "components/codemap/CodemapFlow.tsx";
     has(w, C, "if (n.kind === \"function\" && n.fn) openSoon(n.fn);", "a click on a function block opens its panel");
-    has(w, C, "onPointerDown={(e) => down(e, n, { click: () => { onSelect(id); openSoon(id); } })}", "a click on a function row too");
+    has(w, C, "down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } });", "a click on a function row too");
     has(w, C, "cancelOpen(); if (n.enterable || n.kind === \"function\") onEnter(n);", "a double-click cancels the pending panel");
     has(w, V, "const openFlow = useCallback((id: string, wide: boolean) => { setFlow([id]); setFlowWide(wide); }, []);", "side or wide as asked");
-    has(w, V, "const selectOnMap = useCallback((k: string | null) => { setSelection(k); if (k === null) setFlow(null); }, []);", "a click on empty map closes the sheet");
+    has(w, V, "const selectOnMap = useCallback((k: string | null, o?: { solo?: boolean }) => { setSelection(k); setSoloKey(o?.solo ? k : null); if (k === null) setFlow(null); }, []);", "a click on empty map closes the sheet; a quiet click is remembered");
     if ((w[V].match(/onSelect=\{selectOnMap\}/g) || []).length !== 2) throw new Error(`${V}: both maps select through selectOnMap`);
     has(w, V, "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", "the map stays usable beside the sheet (no dimming, pointers pass)");
     has(w, V, "const k = (e: KeyboardEvent) => { if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); } };", "Escape closes it");
@@ -561,6 +562,13 @@ const SOURCE_CHECKS = {
     has(w, V, "onClick={() => setSettingsOpen((v) => !v)}", "the gear opens the settings");
     if ((w[V].match(/onlySelected=\{settings\.onlySelected\}/g) || []).length !== 2 || (w[V].match(/markedEdges=\{settings\.markedEdges\}/g) || []).length !== 2) throw new Error(`${V}: both maps take the settings`);
   },
+  quiet(w) {
+    const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
+    has(w, C, "const pathSel = solo ? null : shownSel;", "a quiet selection lights no path");
+    has(w, C, "latest.current.onSelect(n.key, quiet ? { solo: true } : undefined); if (n.kind === \"function\" && n.fn) openSoon(n.fn);", "⌘-click on a box selects quietly and opens its flow");
+    has(w, C, "const quietClick = (e: { metaKey: boolean; ctrlKey: boolean }) => (IS_MAC ? e.metaKey : e.ctrlKey);", "⌘ on the Mac (Ctrl-click is the context menu there)");
+    if ((w[V].match(/solo=\{soloKey !== null && soloKey === selection\}/g) || []).length !== 2) throw new Error(`${V}: both maps take the quiet selection`);
+  },
   entriesWire(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
     has(w, V, "graph && mode === \"entries\" ? entriesView(filterGraph(graph, { ...filters, changedOnly: false }), groups, filters)", "only in its mode, and the entries view gets the graph without the changed-only cut");
@@ -572,7 +580,7 @@ const SOURCE_CHECKS = {
     has(w, C, "if (view.bandOf) {", "the canvas places by bands");
     has(w, C, "const place = (n: MapNode): Point => dragged[n.key] ?? (n.saved ? positions[n.key] : undefined) ?? auto[n.key] ?? { x: 0, y: 0 };", "an unsaved node (entry, outside, external) takes its automatic position");
     has(w, C, "if (Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k)) setTf(next);", "a broken fit never freezes the map");
-    has(w, C, "const chained = useMemo(() => (shownSel && view.chain ? view.chain(shownSel) : null), [view, shownSel]);", "a selection the view does not show lights nothing");
+    has(w, C, "const pathSel = solo ? null : shownSel;\n  const chained = useMemo(() => (pathSel && view.chain ? view.chain(pathSel) : null), [view, pathSel]);", "a selection the view does not show lights nothing");
     has(w, V, "setCenter((c) => ({ seq: c.seq + 1, key: selection }));", "the switch keeps the selection and centres on it");
   },
   fallback(w) {
@@ -612,13 +620,16 @@ const SOURCE_SABOTAGES = {
   "a focus request stays in the entries view": { file: "components/codemap/CodemapView.tsx", old: "setModeRaw(\"files\");", fresh: "", catches: "entriesWire" },
   "the canvas lights only direct arrows": { file: "components/codemap/CodemapCanvas.tsx", old: "chained ? chained.edges :", fresh: "false ? chained.edges :", catches: "entriesWire" },
   "a click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "if (n.kind === \"function\" && n.fn) openSoon(n.fn);", fresh: "", catches: "panel" },
-  "a row click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerDown={(e) => down(e, n, { click: () => { onSelect(id); openSoon(id); } })}", fresh: "onPointerDown={(e) => down(e, n, { click: () => onSelect(id) })}", catches: "panel" },
+  "a row click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } });", fresh: "down(e, n, { click: () => onSelect(id, quiet ? { solo: true } : undefined) });", catches: "panel" },
   "a double-click keeps the pending panel": { file: "components/codemap/CodemapCanvas.tsx", old: "cancelOpen(); if (n.enterable || n.kind === \"function\") onEnter(n);", fresh: "if (n.enterable || n.kind === \"function\") onEnter(n);", catches: "panel" },
   "the panel always wide": { file: "components/codemap/CodemapView.tsx", old: "setFlow([id]); setFlowWide(wide); }, []);", fresh: "setFlow([id]); setFlowWide(true); }, []);", catches: "panel" },
-  "an empty-map click keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "setSelection(k); if (k === null) setFlow(null); }, []);", fresh: "setSelection(k); }, []);", catches: "panel" },
+  "an empty-map click keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "setSoloKey(o?.solo ? k : null); if (k === null) setFlow(null); }, []);", fresh: "setSoloKey(o?.solo ? k : null); }, []);", catches: "panel" },
   "the sheet dims and blocks the map": { file: "components/codemap/CodemapView.tsx", old: "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", fresh: "className=\"absolute inset-0 z-30 flex justify-end bg-black/35\"", catches: "panel" },
   "Escape keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); }", fresh: "if (e.key === \"Escape\") { e.stopPropagation(); }", catches: "panel" },
   "the edge unclamped": { file: "components/codemap/CodemapView.tsx", old: "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", fresh: "w = Math.round(w0 + (x0 - ev.clientX));", catches: "panel" },
+  "a quiet click lights the path": { file: "components/codemap/CodemapCanvas.tsx", old: "const pathSel = solo ? null : shownSel;", fresh: "const pathSel = shownSel;", catches: "quiet" },
+  "a quiet click is a plain one": { file: "components/codemap/CodemapCanvas.tsx", old: "latest.current.onSelect(n.key, quiet ? { solo: true } : undefined);", fresh: "latest.current.onSelect(n.key);", catches: "quiet" },
+  "Ctrl-click on the Mac": { file: "components/codemap/CodemapCanvas.tsx", old: "(IS_MAC ? e.metaKey : e.ctrlKey)", fresh: "(e.metaKey || e.ctrlKey)", catches: "quiet" },
   "all connections despite the setting": { file: "components/codemap/CodemapCanvas.tsx", old: "if (onlySelected && !on && !markHit) return null;", fresh: "", catches: "settings" },
   "marked connections hidden by the setting": { file: "components/codemap/CodemapCanvas.tsx", old: "if (onlySelected && !on && !markHit) return null;", fresh: "if (onlySelected && !on) return null;", catches: "settings" },
   "a marked box lights only its own lines": { file: "components/codemap/CodemapCanvas.tsx", old: "const path = view.chain ? view.chain(k)?.edges : touching(edges, k);", fresh: "const path = touching(edges, k);", catches: "settings" },
@@ -634,7 +645,7 @@ const SOURCE_SABOTAGES = {
   "a class goes deeper like a function": { file: "components/codemap/CodemapFlow.tsx", old: "if (c) onOpenInCode(c.file, c.line, c.character); else onTrail", fresh: "if (c) onTrail([...trail, id]); else onTrail", catches: "panel" },
   "constructs not linked": { file: "components/codemap/CodemapFlow.tsx", old: "...graph.edges.filter((e) => e.from === fn.id), ...constructs]", fresh: "...graph.edges.filter((e) => e.from === fn.id)]", catches: "panel" },
   "both on a narrow pane": { file: "components/codemap/CodemapFlow.tsx", old: "const shown: FlowPane = pane === \"both\" && !bothFits ? \"flow\" : pane;", fresh: "const shown: FlowPane = pane;", catches: "panel" },
-  "a foreign selection lights the chain": { file: "components/codemap/CodemapCanvas.tsx", old: "const chained = useMemo(() => (shownSel && view.chain ? view.chain(shownSel) : null), [view, shownSel]);", fresh: "const chained = useMemo(() => (selection && view.chain ? view.chain(selection) : null), [view, selection]);", catches: "entriesWire" },
+  "a foreign selection lights the chain": { file: "components/codemap/CodemapCanvas.tsx", old: "const pathSel = solo ? null : shownSel;", fresh: "const pathSel = solo ? null : selection;", catches: "entriesWire" },
   "the switch drops the selection": { file: "components/codemap/CodemapView.tsx", old: "setCenter((c) => ({ seq: c.seq + 1, key: selection }));", fresh: "setSelection(null);", catches: "entriesWire" },
   "unsaved nodes stacked at false": { file: "components/codemap/CodemapCanvas.tsx", old: "(n.saved ? positions[n.key] : undefined) ?? auto[n.key]", fresh: "(n.saved && positions[n.key]) ?? auto[n.key]", catches: "entriesWire" },
   "a NaN fit applied": { file: "components/codemap/CodemapCanvas.tsx", old: "if (Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k)) setTf(next);", fresh: "setTf(next);", catches: "entriesWire" },
