@@ -25,7 +25,8 @@ const OPEN_DELAY = 240;
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const quietClick = (e: { metaKey: boolean; ctrlKey: boolean }) => (IS_MAC ? e.metaKey : e.ctrlKey);
 
-const KIND_MARK: Record<CodemapFunction["kind"], string> = { function: "ƒ", method: "m", route: "R" };
+const KIND_MARK: Record<CodemapFunction["kind"], string> = { function: "ƒ", method: "m", route: "R", module: "≡" };
+const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP", page: "Page", main: "Program", hook: "Hook", tool: "Tool", scheduled: "Scheduled jobs" };
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
@@ -354,7 +355,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
               <div key={n.key} {...common} title={`${n.path}:${(n.line ?? 0) + 1}`}
                 className={`${base} flex cursor-pointer flex-col justify-center gap-0.5 border-accent/50 bg-accent/10 px-3`}>
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="shrink-0 rounded bg-accent/20 px-1 text-[10px] font-semibold uppercase text-accent" data-codemap-entry={n.entry}>{n.entry === "http" ? t("HTTP") : n.entry === "main" ? t("Program") : t("Scheduled jobs")}</span>
+                  <span className="shrink-0 rounded bg-accent/20 px-1 text-[10px] font-semibold uppercase text-accent" data-codemap-entry={n.entry}>{t(ENTRY_CHIP[n.entry ?? "main"])}</span>
                   <span className="whitespace-nowrap font-mono text-[12.5px] font-semibold text-fg" data-codemap-entry-label>{n.label}</span>
                 </div>
                 <div className="whitespace-nowrap pl-0.5 text-[11px] text-dim">{n.path}</div>

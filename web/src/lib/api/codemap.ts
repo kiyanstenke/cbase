@@ -30,7 +30,8 @@ export const CODEMAP_STATES = ["idle", "indexing", "paused", "ready", "unavailab
 export type CodemapState = (typeof CODEMAP_STATES)[number];
 export const CODEMAP_LANGUAGES = ["typescript", "javascript", "python"] as const;
 export type CodemapLanguage = (typeof CODEMAP_LANGUAGES)[number];
-export const CODEMAP_KINDS = ["function", "method", "route"] as const;
+// "module" (Fassung 7): the module level of a file (`<file>#<module>`) — what runs on import.
+export const CODEMAP_KINDS = ["function", "method", "route", "module"] as const;
 export type CodemapKind = (typeof CODEMAP_KINDS)[number];
 export const CODEMAP_EDGE_KINDS = ["call", "callback"] as const;
 export type CodemapEdgeKind = (typeof CODEMAP_EDGE_KINDS)[number];
@@ -76,7 +77,9 @@ export type CodemapBridge = { from: string; to: string; method: string | null; p
 /** A class a function constructs that has no constructor of its own (spec Fassung 6): no box on the map, opened in the code. */
 export type CodemapClass = { id: string; file: string; name: string; line: number; character: number };
 export type CodemapConstruct = { from: string; to: string; sites: CodemapSite[] };
-export const CODEMAP_ENTRY_KINDS = ["http", "main", "scheduled"] as const;
+// page/hook/tool (Fassung 7): Next.js pages and layouts, functions a framework calls (lifespan, middleware, handlers), functions an
+// agent framework hands to a language model.
+export const CODEMAP_ENTRY_KINDS = ["http", "page", "main", "hook", "tool", "scheduled"] as const;
 export type CodemapEntryKind = (typeof CODEMAP_ENTRY_KINDS)[number];
 /** An entry point (spec Fassung 3, N2): a route, a program, a scheduled or queued function — `targets` are the functions it starts. */
 export type CodemapEntry = { key: string; kind: CodemapEntryKind; label: string; file: string; line: number; method: string | null; path: string | null; targets: string[] };

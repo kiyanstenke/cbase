@@ -129,6 +129,13 @@ export function routeDeclarations(text, language, file = "") {
   if (next) {
     const ex = /\bexport\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b|\bexport\s+const\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s*=/g;
     for (let m; (m = ex.exec(code));) { const method = m[1] || m[2]; out.push({ offset: m.index, path: next, method, handler: method }); }
+    // `export { handler as POST, GET }` — the handler is the alias (graph.js follows it to the function)
+    for (const m of code.matchAll(/\bexport\s*\{([^}]*)\}/g)) {
+      for (const part of m[1].split(",")) {
+        const method = part.trim().split(/\s+as\s+/).pop()?.trim();
+        if (/^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method || "") && !out.some((r) => r.method === method && r.path === next)) out.push({ offset: m.index, path: next, method, handler: method });
+      }
+    }
   }
   return out;
 }

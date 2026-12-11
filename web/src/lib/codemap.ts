@@ -135,7 +135,9 @@ export function unusedSet(g: CodemapGraph): Set<string> {
   const called = new Set<string>();
   for (const e of g.edges) if (e.from !== e.to) called.add(e.to);
   for (const b of g.bridges) called.add(b.to);
-  return new Set(g.functions.filter((x) => !x.exported && x.kind !== "route" && !called.has(x.id)).map((x) => x.id));
+  // an entry's target is started from outside; a dunder is called by the language itself (Fassung 7)
+  for (const e of g.entries) for (const t of e.targets) called.add(t);
+  return new Set(g.functions.filter((x) => !x.exported && x.kind !== "route" && x.kind !== "module" && !/^__\w+__$/.test(x.name) && !called.has(x.id)).map((x) => x.id));
 }
 
 /** Callers and callees per function (distinct functions; bridges count, self-calls do not): the hover card (E8). */
@@ -343,8 +345,10 @@ export function changedKeys(old: CodemapGraph | null, fresh: CodemapGraph): Set<
 //   - chain(key): an entry or a root → everything it reaches and its bridge callers; a function → every chain through it: what it
 //     reaches and everything that reaches it, up to the entries.
 export type EntryGroup = CodemapEntryKind | "roots";
-export const ENTRY_GROUPS: readonly EntryGroup[] = ["http", "main", "scheduled", "roots"];
-export const DEFAULT_ENTRY_GROUPS: Readonly<Record<EntryGroup, boolean>> = { http: true, main: true, scheduled: true, roots: false };
+export const ENTRY_GROUPS: readonly EntryGroup[] = ["http", "page", "main", "hook", "tool", "scheduled", "roots"];
+export const DEFAULT_ENTRY_GROUPS: Readonly<Record<EntryGroup, boolean>> = { http: true, page: true, main: true, hook: true, tool: true, scheduled: true, roots: false };
+// a start the framework, a scheduler or a language model makes is recognised, not proven: its arrow is dashed (spec N2)
+const INDIRECT_START: ReadonlySet<EntryGroup> = new Set<EntryGroup>(["scheduled", "hook", "tool"]);
 export const EXTERNAL_BAND = "\u0000external";
 export type EntriesModel = { view: LevelView; counts: Record<EntryGroup, number> };
 export const bandOf = (file: string): string => (file.includes("/") ? file.slice(0, file.indexOf("/")) : "");
@@ -376,7 +380,7 @@ export function entriesView(g: CodemapGraph, open: Readonly<Record<EntryGroup, b
     return order;
   };
   let seeds = entriesSeeds(g);
-  const counts: Record<EntryGroup, number> = { http: 0, main: 0, scheduled: 0, roots: 0 };
+  const counts: Record<EntryGroup, number> = { http: 0, page: 0, main: 0, hook: 0, tool: 0, scheduled: 0, roots: 0 };
   if (f.changedOnly) {
     // one walk backwards from the changed functions: everything that reaches a change (instead of a walk per seed)
     const back = new Map<string, string[]>();
@@ -410,8 +414,7 @@ export function entriesView(g: CodemapGraph, open: Readonly<Record<EntryGroup, b
   for (const sd of shown) {
     if (sd.group !== "roots") {
       nodes.set(sd.node, { ...blank(sd.node, "entry", sd.label, sd.file), entry: sd.group, line: sd.line });
-      // a scheduled or queued start is recognised, not proven: dashed (spec N2)
-      for (const t of sd.targets) if (fns.has(t)) { fnNode(t); add(sd.node, t, sd.group === "scheduled" ? "callback" : "call"); }
+      for (const t of sd.targets) if (fns.has(t)) { fnNode(t); add(sd.node, t, INDIRECT_START.has(sd.group) ? "callback" : "call"); }
       if (sd.group === "http") for (const t of sd.targets) for (const c of byTarget.get(t) ?? []) if (fns.has(c)) { fnNode(c); add(c, sd.node, "bridge"); }
     }
   }

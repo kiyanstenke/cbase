@@ -6,6 +6,7 @@
 //   mainGuard   the file declares itself a program: a shebang (`#!`), `require.main === module`, `import.meta.main`, a comparison
 //               of `import.meta.url` with `process.argv[1]` (JS/TS), `if __name__ == "__main__":` (Python)
 //   mainCalls   Python: the calls inside the `__main__` block, [{ at, name }]
+//   serves      Python: modules a server runner is handed as a string (`uvicorn.run("app.main:app")`) → ["app.main"]
 //   topCalls    JS/TS: calls of a bare name OUTSIDE every function range (`ranges` = the outline's functions), [{ at, name }] —
 //               they count only when the file is a program (mainGuard, or named by a manifest)
 //   scheduled   [{ at, name, how, arg? }] a function handed to a scheduler or a queue: `cron.schedule(expr, f)`, `new CronJob(expr, f)`,
@@ -75,6 +76,9 @@ export function entryFacts(text, language, ranges = []) {
       if (def) push(m.index, def[1], what === "on_event" ? "startup" : what, m[3] ? firstLiteral(code, s, m.index + m[0].indexOf("(") + 1) : null);
     }
     if (scheduled.length) out.scheduled = scheduled;
+    // Fassung 7: a server started from the code (`uvicorn.run("app.main:app")`) — the module it serves runs as a whole
+    const serves = [...code.matchAll(/\b(?:uvicorn|hypercorn|granian)\.run\(\s*/g)].map((m) => /^(["'])([A-Za-z_][\w.]*):[A-Za-z_]\w*\1/.exec(s.slice(m.index + m[0].length, m.index + m[0].length + 120))?.[2]).filter(Boolean);
+    if (serves.length) out.serves = [...new Set(serves)];
     return out;
   }
 
@@ -139,13 +143,14 @@ export function programsOf(rel, text) {
   const dir = dirOf(rel);
   const out = [];
   const seen = new Set();
-  const add = (file, fn, alts = []) => {
+  const add = (file, fn, alts = [], module = false) => {
     const f = join(dir, file);
     const k = `${f}\0${fn || ""}`;
     if (!f || seen.has(k)) return;
     seen.add(k);
-    out.push({ file: f, ...(fn ? { name: fn } : {}), ...(alts.length ? { alts: alts.map((a) => join(dir, a)) } : {}) });
+    out.push({ file: f, ...(fn ? { name: fn } : {}), ...(alts.length ? { alts: alts.map((a) => join(dir, a)) } : {}), ...(module ? { module: true } : {}) });
   };
+  if (name === "Procfile" || isContainerFile(rel)) { serversOf(rel, text, add); return out; }
   if (name === "package.json") {
     let pkg;
     try { pkg = JSON.parse(String(text ?? "")); } catch { return out; }
@@ -170,4 +175,49 @@ export function programsOf(rel, text) {
   return out;
 }
 
-export const isManifest = (rel) => /(^|\/)(package\.json|pyproject\.toml)$/.test(rel) && !/(^|\/)node_modules\//.test(rel);
+export const isManifest = (rel) => (/(^|\/)(package\.json|pyproject\.toml|Procfile)$/.test(rel) || isContainerFile(rel)) && !/(^|\/)node_modules\//.test(rel);
+const isContainerFile = (rel) => /(^|\/)(Dockerfile([.-][\w.-]+)?|[\w.-]+\.Dockerfile|(docker-)?compose([.-][\w.-]+)?\.ya?ml)$/i.test(rel);
+
+// Fassung 7: the command lines that start a SERVER — an ASGI/WSGI runner with `module:app`, `fastapi run|dev file.py`,
+// `python -m pkg.mod`, or a script (SCRIPT_FILE). The module runs as a whole: the program is its top level (`module: true`).
+const ASGI = /\b(?:uvicorn|gunicorn|hypercorn|daphne|granian)\b(?:\s+(?:-[\w-]+(?:(?:=|\s+)(?!-)\S+)?))*\s+([A-Za-z_][\w.]*):[A-Za-z_]\w*(?:\(\))?/g;
+const FASTAPI_RUN = /\bfastapi\s+(?:run|dev)\s+((?:\.{0,2}\/)?[\w./-]+\.py)\b/g;
+const PY_MODULE = /\bpython(?:3(?:\.\d+)?)?\s+(?:-[\w]+\s+)*-m\s+([A-Za-z_][\w.]*)/g;
+// `python -m` of a tool, not of the project
+const PY_TOOL_MODULE = /^(pip|venv|ensurepip|pytest|unittest|uvicorn|gunicorn|http\.server|alembic|celery|black|ruff|mypy|coverage)(\.|$)/;
+function commandsOf(rel, text) {
+  const s = String(text ?? "");
+  const name = rel.split("/").pop();
+  if (/^Procfile$/.test(name)) return s.split("\n").map((l) => l.replace(/^[\w-]+:\s*/, ""));
+  if (/compose/i.test(name)) {
+    const out = [];
+    const lines = s.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const m = /^\s*(?:command|entrypoint)\s*:\s*(.*)$/.exec(lines[i]);
+      if (!m) continue;
+      const v = m[1].trim();
+      if (v && !/^[>|][+-]?$/.test(v)) { out.push(m[1].replace(/[[\]"',]/g, " ")); continue; }
+      if (v) { // a block scalar (`>` / `|`): the more indented lines below it
+        const indent = /^\s*/.exec(lines[i])[0].length;
+        const parts = [];
+        for (let j = i + 1; j < lines.length && (!lines[j].trim() || /^\s*/.exec(lines[j])[0].length > indent); j++) parts.push(lines[j].trim());
+        out.push(parts.join(" "));
+        continue;
+      }
+      const parts = [];
+      for (let j = i + 1; j < lines.length && /^\s*-\s/.test(lines[j]); j++) parts.push(lines[j].replace(/^\s*-\s*/, "").replace(/["']/g, ""));
+      out.push(parts.join(" "));
+    }
+    return out;
+  }
+  // Dockerfile: CMD / ENTRYPOINT (shell or JSON form), continued lines joined
+  return s.replace(/\\\n/g, " ").split("\n").filter((l) => /^\s*(CMD|ENTRYPOINT)\b/i.test(l)).map((l) => l.replace(/^\s*(CMD|ENTRYPOINT)\s*/i, "").replace(/[[\]"',]/g, " "));
+}
+function serversOf(rel, text, add) {
+  for (const cmd of commandsOf(rel, text)) {
+    for (const m of cmd.matchAll(ASGI)) { const mod = m[1].replace(/\./g, "/"); add(`${mod}.py`, null, [`src/${mod}.py`, `${mod}/__init__.py`], true); }
+    for (const m of cmd.matchAll(FASTAPI_RUN)) add(m[1], null, [], true);
+    for (const m of cmd.matchAll(PY_MODULE)) { if (PY_TOOL_MODULE.test(m[1])) continue; const mod = m[1].replace(/\./g, "/"); add(`${mod}.py`, null, [`${mod}/__main__.py`, `src/${mod}.py`, `src/${mod}/__main__.py`], true); }
+    for (const m of cmd.matchAll(SCRIPT_FILE)) add(m[1], null, [], true);
+  }
+}

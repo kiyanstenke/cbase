@@ -32,6 +32,7 @@ import { declaredExported, exportedNames, importedNames, lineStarts, looksLikeFu
 import { mountFacts, routeDeclarations } from "./http.js";
 import { factsOf, pathOfPieces } from "./syntax.js";
 import { entryFacts } from "./entries.js";
+import { structureOf } from "./structure.js";
 
 // LSP SymbolKind numbers the map reads.
 const K = Object.freeze({ CLASS: 5, METHOD: 6, PROPERTY: 7, FIELD: 8, CONSTRUCTOR: 9, INTERFACE: 11, FUNCTION: 12, VARIABLE: 13, CONSTANT: 14 });
@@ -49,6 +50,10 @@ function pythonPublic(chain) { return chain.every((n) => !n.startsWith("_") || /
 export function functionsOf(file, language, symbols, text) {
   const rows = String(text ?? "").split("\n");
   const names = exportedNames(text, language);
+  // Fassung 7: the syntax tree says which variables hold a function (also wrapped ones and parameter lists over several lines);
+  // the line heuristic stays as the fallback for a file the parser cannot read.
+  const starts = lineStarts(text);
+  const bound = new Set(language === "python" ? [] : structureOf(text, language, file).fnBindings.map((b) => `${b.name}@${positionAt(starts, b.offset).line}`));
   const out = [];
   const walk = (list, chain, parentKind, topExported) => {
     for (const s of Array.isArray(list) ? list : []) {
@@ -60,7 +65,7 @@ export function functionsOf(file, language, symbols, text) {
       const selLine = rows[pos(sel.start).line] ?? "";
       const variable = s.kind === K.VARIABLE || s.kind === K.CONSTANT || s.kind === K.PROPERTY || s.kind === K.FIELD;
       const following = variable ? rows.slice(pos(sel.start).line + 1, Math.min(pos(range.end).line + 1, pos(sel.start).line + 31)).join("\n") : "";
-      const isFn = named && (s.kind === K.FUNCTION || s.kind === K.METHOD || s.kind === K.CONSTRUCTOR || (variable && looksLikeFunction(selLine, name, { language, following })));
+      const isFn = named && (s.kind === K.FUNCTION || s.kind === K.METHOD || s.kind === K.CONSTRUCTOR || (variable && (bound.has(`${name}@${pos(sel.start).line}`) || looksLikeFunction(selLine, name, { language, following }))));
       const top = chain.length === 0;
       const ownExported = language === "python" ? pythonPublic([...chain, name])
         : top ? declaredExported(line) || declaredExported(selLine) || names.has(name)
@@ -134,6 +139,23 @@ function httpFacts(text, language, file, at) {
   return { http, ...(forwards.length ? { forwards } : {}), ...(Object.keys(f.consts).length ? { consts: f.consts } : {}), ...(classes.length ? { classes } : {}) };
 }
 
+// The structure facts (structure.js) with positions; empty lists stay out of the cache entry.
+function structureFacts(text, language, file, at) {
+  const s = structureOf(text, language, file);
+  const pos_ = (list) => list.map(({ offset, ...rest }) => ({ at: at(offset), ...rest }));
+  const out = { lineCount: s.lineCount };
+  if (Object.keys(s.aliases).length) out.aliases = s.aliases;
+  if (s.moduleCalls.length) out.moduleCalls = pos_(s.moduleCalls);
+  if (s.hooks.length) out.hooks = pos_(s.hooks);
+  if (s.tools.length) out.tools = pos_(s.tools);
+  if (s.decorated.length) out.decorated = pos_(s.decorated);
+  if (s.registries.length) out.registries = s.registries;
+  if (s.selfRefs.length) out.selfRefs = pos_(s.selfRefs);
+  if (s.implicit.length) out.implicit = s.implicit;
+  if (s.defaultFn) out.defaultFn = s.defaultFn;
+  return out;
+}
+
 /** The text heuristics of a file (positions, not offsets). `ownNames`: the function names of the file. */
 export function sourceFacts(file, language, text, ownNames = new Set(), ranges = []) {
   const starts = lineStarts(text);
@@ -146,6 +168,7 @@ export function sourceFacts(file, language, text, ownNames = new Set(), ranges =
     routes: routeDeclarations(text, language, file).map((r) => ({ at: at(r.offset), path: r.path, ...(r.method ? { method: r.method } : {}), ...(r.handler ? { handler: r.handler } : {}), ...(r.enclosing ? { enclosing: true } : {}), ...(r.receiver ? { receiver: r.receiver } : {}) })),
     ...(mounts ? { mounts } : {}),
     ...entryFacts(text, language, ranges),
+    ...structureFacts(text, language, file, at),
   };
 }
 

@@ -6,6 +6,24 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- Code map, entry points: three new kinds of start — Pages (Next.js `page`/`layout` files of the app and pages router, labelled
+  with their route), Framework hooks (FastAPI middleware, exception handlers, `lifespan=`, app-level `Depends(…)`, Express
+  `app.use(…)`, Next.js `middleware`/`proxy`) and Agent tools (functions in a `tools=[…]` list, `@tool`, and functions decorated
+  with a project decorator that registers them). Servers started from a Dockerfile, a compose file, a Procfile or
+  `uvicorn.run("app.main:app")` count as programs.
+
+### Fixed
+
+- Code map: functions bound through a wrapper (`forwardRef`, `memo`, `useCallback`, `withX(async …)`), arrow functions whose
+  parameters span several lines and generic arrows in TSX now appear on the map; Next.js route handlers exported under another
+  name (`export const GET = handler`, `export { handler as POST }`) are linked.
+- Code map: code that runs when a file is imported (module-level calls, functions handed on there, imported modules) shows as the
+  file's module level, so a program reaches what its imports set up; a nested function hangs on the function that defines it, a
+  method handed on as `self.method`/`this.method` gets its arrow, and Python validators, properties and dunder methods hang on
+  the class's constructor instead of being marked "unused?".
+
 ## [0.8.0] - 2026-12-10
 
 ### Added

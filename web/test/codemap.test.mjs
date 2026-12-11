@@ -87,9 +87,9 @@ const SABOTAGES = {
   "map: tests not filtered": { mod: "map", old: "let files = f.tests ? g.files : g.files.filter((d) => !d.test);", fresh: "let files = g.files;", catches: "filters" },
   "map: changed-only without callers": { mod: "map", old: "      if (marked.has(e.to)) near.add(e.from);\n", fresh: "", catches: "filters" },
   "map: changed-only ignores changed.ok": { mod: "map", old: "g.changed.ok ? g.functions.filter((x) => keep.has(x.id)", fresh: "true ? g.functions.filter((x) => keep.has(x.id)", catches: "filters" },
-  "map: unused ignores exported": { mod: "map", old: "!x.exported && x.kind !== \"route\" && !called.has(x.id)", fresh: "x.kind !== \"route\" && !called.has(x.id)", catches: "unused" },
-  "map: unused ignores routes": { mod: "map", old: "!x.exported && x.kind !== \"route\" && !called.has(x.id)", fresh: "!x.exported && !called.has(x.id)", catches: "unused" },
-  "map: unused ignores bridges": { mod: "map", old: "  for (const b of g.bridges) called.add(b.to);\n  return new Set(", fresh: "  return new Set(", catches: "unused" },
+  "map: unused ignores exported": { mod: "map", old: "!x.exported && x.kind !== \"route\" && x.kind", fresh: "x.kind !== \"route\" && x.kind", catches: "unused" },
+  "map: unused ignores routes": { mod: "map", old: "!x.exported && x.kind !== \"route\" && x.kind", fresh: "!x.exported && x.kind", catches: "unused" },
+  "map: unused ignores bridges": { mod: "map", old: "  for (const b of g.bridges) called.add(b.to);\n  // an entry's", fresh: "\n  // an entry's", catches: "unused" },
   "map: bundled count not summed": { mod: "map", old: "if (b) { b.count += e.count;", fresh: "if (b) { b.count = e.count;", catches: "level" },
   "map: outside box always at the top folder": { mod: "map", old: "const top = isUnder(f.file, base) ? base : commonFolder(base, f.file);", fresh: "const top = \"\";", catches: "level" },
   "map: callback not dashed": { mod: "map", old: "const dashed = k === \"callback\" || k === \"bridge\";", fresh: "const dashed = k === \"bridge\";", catches: "level" },
@@ -122,13 +122,20 @@ const SABOTAGES = {
   "api: a construct of an unknown class kept": { mod: "api", old: "if (!from || !to || !ids.has(from) || !classIds.has(to)) continue;", fresh: "if (!from || !to || !ids.has(from)) continue;", catches: "classesApi" },
   "api: entry targets unchecked": { mod: "api", old: "typeof t === \"string\" && ids.has(t)", fresh: "typeof t === \"string\"", catches: "entriesApi" },
   "api: entry of an unknown kind kept": { mod: "api", old: "if (!key || !kind || !label || !file || entryKeys.has(key)) continue;", fresh: "if (!key || !label || !file || entryKeys.has(key)) continue;", catches: "entriesApi" },
+  "map: unused counts the module level": { mod: "map", old: " && x.kind !== \"module\" && !/^__", fresh: " && !/^__", catches: "fassung7" },
+  "map: unused counts dunders": { mod: "map", old: "!/^__\\w+__$/.test(x.name) && ", fresh: "", catches: "fassung7" },
+  "map: unused ignores entry targets": { mod: "map", old: "  for (const e of g.entries) for (const t of e.targets) called.add(t);\n", fresh: "\n", catches: "fassung7" },
+  "entries: hooks and tools start solid": { mod: "map", old: "[\"scheduled\", \"hook\", \"tool\"]", fresh: "[\"scheduled\"]", catches: "fassung7" },
+  "entries: new groups start closed": { mod: "map", old: "page: true, main: true, hook: true, tool: true, scheduled: true, roots: false }", fresh: "page: false, main: true, hook: false, tool: false, scheduled: true, roots: false }", catches: "entries" },
+  "api: module kind dropped": { mod: "api", old: "\"route\", \"module\"] as const", fresh: "\"route\"] as const", catches: "fassung7Api" },
+  "api: tool entries dropped": { mod: "api", old: "\"hook\", \"tool\", \"scheduled\"] as const", fresh: "\"hook\", \"scheduled\"] as const", catches: "fassung7Api" },
   "entries: roots open by default": { mod: "map", old: "scheduled: true, roots: false }", fresh: "scheduled: true, roots: true }", catches: "entries" },
   "entries: no bridge callers": { mod: "map", old: "      if (sd.group === \"http\") for (const t of sd.targets) for (const c of byTarget.get(t) ?? []) if (fns.has(c)) { fnNode(c); add(c, sd.node, \"bridge\"); }\n", fresh: "", catches: "entries" },
   "entries: changed-only ignored": { mod: "map", old: "    seeds = seeds.filter((sd) => sd.targets.some((id) => hits.has(id)));\n", fresh: "\n", catches: "entries" },
   "entries: called functions are roots": { mod: "map", old: "if (!called.has(f.id) && !started.has(f.id)) seeds.push", fresh: "if (!started.has(f.id)) seeds.push", catches: "entries" },
   "entries: a function lights only what it calls": { mod: "map", old: "    else walk(key, bwd, \"from\", ns, es);\n", fresh: "\n", catches: "entries" },
   "entries: chains not followed": { mod: "map", old: "for (const { to } of out.get(queue[i]) ?? []) if (!seen.has(to) && fns.has(to))", fresh: "for (const { to } of [] as { to: string }[]) if (!seen.has(to) && fns.has(to))", catches: "entries" },
-  "entries: scheduled starts solid": { mod: "map", old: "sd.group === \"scheduled\" ? \"callback\" : \"call\"", fresh: "\"call\"", catches: "entries" },
+  "entries: scheduled starts solid": { mod: "map", old: "INDIRECT_START.has(sd.group) ? \"callback\" : \"call\"", fresh: "\"call\"", catches: "entries" },
   "entries: changed-only walks forward only": { mod: "map", old: "    for (let i = 0; i < queue.length; i++) for (const p of back.get(queue[i]) ?? []) if (!hits.has(p)) { hits.add(p); queue.push(p); }\n", fresh: "\n", catches: "entries" },
   "entries: one band for all": { mod: "map", old: "export const bandOf = (file: string): string => (file.includes(\"/\") ? file.slice(0, file.indexOf(\"/\")) : \"\");", fresh: "export const bandOf = (file: string): string => \"\";", catches: "entries" },
   "layout: bands overlap": { mod: "lay", old: "    y += h + BAND_GAP;", fresh: "    y += BAND_GAP;", catches: "bands" },
@@ -399,7 +406,37 @@ CHECKS.sync = ({ sync, api }) => {
   assert.deepEqual(sync.statusLines(api.normCodemapStatus({ state: "unavailable", reason: "weird" }), null)[0], { key: sync.UNKNOWN_REASON, values: { reason: "weird" }, tone: "warn" }, "an unknown code says itself");
   assert.equal(sync.statusLines(api.normCodemapStatus({ state: "paused", reason: "agent" }), null)[0].key, "Index paused, agent working");
 };
-const WHICH = { api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api" };
+// Fassung 7: the module level, framework hooks and agent tools.
+const raw7 = () => {
+  const mod = F("src/a.ts", "<module>", 0, { kind: "module", len: 30 });
+  const dunder = { ...F("lib/d.py", "__repr__", 8), container: "M" };
+  const raw = { ...RAW, functions: [...Object.values(FN), mod, dunder],
+    files: RAW.files.map((f) => f.path === "src/a.ts" ? { ...f, functions: [mod.id, ...f.functions] } : f.path === "lib/d.py" ? { ...f, functions: [...f.functions, dunder.id] } : f),
+    entries: [
+      { key: "hook:x", kind: "hook", label: "lifespan → lonely", file: "src/a.ts", line: 20, targets: [FN.lonely.id] },
+      { key: "tool:y", kind: "tool", label: "tool → c1", file: "src/sub/c.ts", line: 0, targets: [FN.c1.id] },
+      { key: "main:a", kind: "main", label: "src/a.ts (server)", file: "src/a.ts", line: 0, targets: [mod.id] },
+    ] };
+  return { raw, mod };
+};
+CHECKS.fassung7Api = ({ api }) => {
+  const { raw, mod } = raw7();
+  const g = api.normCodemapGraph(raw);
+  assert.equal(g.functions.find((f) => f.id === mod.id)?.kind, "module", "the module level survives the normalisation");
+  assert.deepEqual(g.entries.map((e) => e.kind), ["hook", "tool", "main"], "hook and tool entries survive");
+};
+CHECKS.fassung7 = ({ api, map }) => {
+  const { raw, mod } = raw7();
+  const g = map.filterGraph(api.normCodemapGraph(raw), OFF);
+  // without the program (whose start would count the module level as called): the module level is never "unused" by itself
+  assert.deepEqual([...map.unusedSet({ ...g, entries: g.entries.filter((e) => e.kind !== "main") })], [], "neither the module level, a dunder nor an entry's target is unused");
+  const m = map.entriesView(g, map.DEFAULT_ENTRY_GROUPS, OFF);
+  assert.deepEqual([m.counts.hook, m.counts.tool, m.counts.main], [1, 1, 1], "each kind is its own group, open by default");
+  assert.ok(m.view.edges.some((e) => e.from.node === "entry:hook:x" && e.to.node === FN.lonely.id && e.dashed), "a framework hook's start is dashed");
+  assert.ok(m.view.edges.some((e) => e.from.node === "entry:tool:y" && e.to.node === FN.c1.id && e.dashed), "an agent tool's start is dashed");
+  assert.ok(m.view.edges.some((e) => e.from.node === "entry:main:a" && e.to.node === mod.id && !e.dashed), "a program starts its module level (solid)");
+};
+const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api" };
 // The entry-points view (spec Fassung 3).
 const RAW_E = { ...RAW, entries: [
   { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id, "nowhere#x"] },
@@ -421,9 +458,9 @@ CHECKS.classesApi = ({ api }) => {
 };
 CHECKS.entries = ({ api, map }) => {
   const g = map.filterGraph(api.normCodemapGraph(RAW_E), OFF);
-  assert.deepEqual({ ...map.DEFAULT_ENTRY_GROUPS }, { http: true, main: true, scheduled: true, roots: false }, "the other roots start closed");
+  assert.deepEqual({ ...map.DEFAULT_ENTRY_GROUPS }, { http: true, page: true, main: true, hook: true, tool: true, scheduled: true, roots: false }, "the other roots start closed");
   let m = map.entriesView(g, map.DEFAULT_ENTRY_GROUPS, OFF);
-  assert.deepEqual(m.counts, { http: 1, main: 0, scheduled: 1, roots: 2 }, "roots = no caller, no entry starts it: a1, getItems (lonely is started by its timer)");
+  assert.deepEqual(m.counts, { http: 1, page: 0, main: 0, hook: 0, tool: 0, scheduled: 1, roots: 2 }, "roots = no caller, no entry starts it: a1, getItems (lonely is started by its timer)");
   assert.deepEqual(new Set(keysOf(m.view)), new Set(["entry:http:served", FN.served.id, FN.a2.id, "entry:sched:lonely", FN.lonely.id]), "the entries, their functions and the bridge caller");
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:sched:lonely" && e.to.node === FN.lonely.id && e.dashed), "a scheduled start is dashed (recognised, not proven)");
   assert.ok(m.view.edges.some((e) => e.from.node === FN.a2.id && e.to.node === "entry:http:served" && e.kind === "bridge" && e.dashed), "the caller reaches the entry over the dashed bridge");
@@ -438,7 +475,7 @@ CHECKS.entries = ({ api, map }) => {
   const fromEntry = m.view.chain("entry:http:served");
   assert.ok(fromEntry.nodes.has(FN.a2.id) && fromEntry.nodes.has(FN.served.id) && !fromEntry.nodes.has(FN.a1.id), "an entry: its chain and its bridge callers, not the caller's callers");
   const ch = map.entriesView(g, { ...map.DEFAULT_ENTRY_GROUPS, roots: true }, { ...OFF, changedOnly: true });
-  assert.deepEqual(ch.counts, { http: 0, main: 0, scheduled: 0, roots: 1 }, "changed only: just a1, whose chain reaches the changed b1 (over a1 → b1); the timer's lonely changes nothing");
+  assert.deepEqual(ch.counts, { http: 0, page: 0, main: 0, hook: 0, tool: 0, scheduled: 0, roots: 1 }, "changed only: just a1, whose chain reaches the changed b1 (over a1 → b1); the timer's lonely changes nothing");
 };
 CHECKS.bands = ({ lay }) => {
   const N = (key, band, h = 40) => ({ key, w: 100, h, band });

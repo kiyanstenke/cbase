@@ -47,6 +47,16 @@
 //        one tsserver reports directly; a dataclass and a class with a base outside the project lead to the class itself
 //        (`constructs`, `classes` with the place of the name). Counter-tests, each red alone: no inherited constructor · the base's
 //        before the own one · class calls dropped · Python bases not read · classes not stored in the entry.
+//   (24) structure facts (spec Fassung 7): functions bound through a wrapper, over several lines, generic in TSX — not a value
+//        call; Next.js aliases (`export const GET = forward`, `export { h as POST }`); the module level as a node with its calls,
+//        handed-on functions and imports; servers from Dockerfile/compose/Procfile and `uvicorn.run("m:app")`; pages, framework
+//        hooks (middleware, exception handler, lifespan, Depends, app.use), agent tools (`tools=[…]`, `@tool`, registry
+//        decorators); nested functions, `self.m` handed on, validators and dunders hung on the constructor. Counter-tests, each red
+//        alone: wrappers not read · aliases not followed · no module node · served module ignored · no pages · no hooks · no
+//        tools · no registries · nested not hung · selfRefs dropped · implicit members dropped · container files not manifests ·
+//        pages or middleware without a next.config · a registry matched by name project-wide · a registry of any arity · an option
+//        value with a colon · a compose block scalar · `-m pip` as a program · the module node sized by lines or cut short · a
+//        served named program twice.
 // Counter-tests (ONE sabotage each, this file run, then restored byte-exactly — sha256 before/after; all seen red):
 //   graph.js `if (c.external)` → false => (1) · index.js scan without the isGeneratedPath skip => (1) · indexQueue without the
 //   isGeneratedText branch => (1) · extract.js site without `end` => (1) · graph.js `(tests || !e.test)` → true => (2) ·
@@ -112,7 +122,8 @@ import { factsOf } from "../electron/server/codemap/syntax.js";
 import { routePaths } from "../electron/server/codemap/mounts.js";
 import { functionsOf, sourceFacts } from "../electron/server/codemap/extract.js";
 import { buildGraph } from "../electron/server/codemap/graph.js";
-import { entryFacts, programsOf } from "../electron/server/codemap/entries.js";
+import { entryFacts, isManifest, programsOf } from "../electron/server/codemap/entries.js";
+import { structureOf } from "../electron/server/codemap/structure.js";
 import { markOf, parseDiff } from "../electron/server/codemap/changes.js";
 import { isGeneratedPath, isGeneratedText, isTestPath, languageOfPath } from "../electron/server/codemap/classify.js";
 
@@ -349,7 +360,8 @@ test("(3) change marks against the branch-off point from main", async () => {
 test("(4) HTTP bridge to the route handler and the callback edge", async () => {
   const g = first;
   assert.deepEqual(g.bridges, [{ from: "src/client.ts#showItems", to: "src/api.ts#listItems", method: "GET", path: "/api/items" }], "bridge");
-  const cb = g.edges.filter((e) => e.kind === "callback");
+  const cb = g.edges.filter((e) => e.kind === "callback" && !e.from.endsWith("#<module>"));
+  assert.ok(g.edges.some((e) => e.from === "src/api.ts#<module>" && e.to === "src/api.ts#listItems" && e.kind === "callback"), "the module level hands the handler to the router (Fassung 7)");
   assert.deepEqual(cb, [{ from: "src/client.ts#showItems", to: "src/client.ts#refresh", kind: "callback", sites: [{ line: 3, character: 13, end: { line: 3, character: 20 } }] }], "callback");
 });
 
@@ -685,7 +697,7 @@ test("(14) a failed file backs off; the same failure again moves no version; a f
     write("src/api.ts", `${apiNow}// fixed\n`);
     await indexed();
     const g2 = (await route("graph")).body;
-    assert.deepEqual(g2.files.find((f) => f.path === "src/api.ts").functions, ["src/api.ts#listItems", "src/api.ts#extra", "src/api.ts#loadItems"]);
+    assert.deepEqual(g2.files.find((f) => f.path === "src/api.ts").functions, ["src/api.ts#<module>", "src/api.ts#listItems", "src/api.ts#extra", "src/api.ts#loadItems"], "the module level registers the route");
     assert.ok(!g2.edges.some((e) => e.from === "src/api.ts#listItems"), "the failed function's calls are missing");
     assert.ok(g2.version > g1.version);
   } finally {
@@ -1326,4 +1338,163 @@ test("(23) a call of a class leads to its constructor (own or inherited), else t
   assert.deepEqual(g.constructs.map((c) => `${c.from} -> ${c.to}`).sort(), ["run.py#go -> class:models.py#Lauf", "run.py#go -> class:models.py#Model"], "a dataclass and a class whose base is outside the project: the class itself");
   assert.deepEqual(g.classes.map((c) => [c.id, c.line, c.character]).sort(), [["class:models.py#Lauf", 4, 6], ["class:models.py#Model", 22, 6]], "the classes with their place in the code");
   assert.deepEqual(g.constructs[0].sites.length, 1);
+});
+
+// ── (24) structure facts (spec Fassung 7) ─────────────────────────────────────────────────────────────────────────────────────────
+test("(24) structure facts: wrapped functions, aliases, the module level, servers, pages, hooks, tools, nested and implicit members", () => {
+  const TSX = [
+    "export const GET = forward;",                                    // 0
+    "export { handler as POST };",                                     // 1
+    "const Box = React.forwardRef<A, B>((p, ref) => <div/>);",          // 2
+    "export const PATCH = withAuth(async (req) => ok());",              // 3
+    "const Header = ({",                                               // 4
+    "  title,",                                                        // 5
+    "}: P) => <h1>{title}</h1>;",                                      // 6
+    "const total = useMemo(() => 1, []);",                             // 7
+    "const ids = list.map((x) => x.id);",                              // 8
+    "const run = async <T,>(f: () => T): Promise<T> => f();",          // 9
+    "export default function Page() { return <Box/>; }",               // 10
+    "const onSave = useCallback(async () => save(), []);",            // 11
+  ].join("\n");
+  const st = structureOf(TSX, "typescript", "app/x/page.tsx");
+  assert.deepEqual(st.fnBindings.map((b) => b.name), ["Box", "PATCH", "Header", "run", "onSave"], "wrapped, multi-line and generic arrows; useMemo and .map are values");
+  // a registering decorator returns what it is given; a wrapping one returns another function (it stores, but is no registry)
+  assert.deepEqual(structureOf("def reg(fn):\n    REG.append(fn)\n    return fn\ndef traced(fn):\n    LOG.append(fn)\n    def wrapper(*a):\n        return fn(*a)\n    return wrapper\n", "python", "d.py").registries, ["reg"]);
+  // container files are manifests; a plain source file is not
+  assert.deepEqual(["svc/Dockerfile", "a/docker-compose.prod.yml", "compose.yaml", "Procfile", "b/Dockerfile.dev", "svc/app.py", "node_modules/x/Dockerfile"].map(isManifest), [true, true, true, true, true, false, false]);
+  assert.deepEqual(programsOf("a/compose.yaml", "services:\n  api:\n    command: gunicorn -w 4 app.main:app\n  w:\n    command:\n      - python\n      - -m\n      - worker.run\n").map((p) => p.file), ["a/app/main.py", "a/worker/run.py"], "both command forms");
+  assert.deepEqual(programsOf("Procfile", "web: fastapi run app/main.py\n").map((p) => [p.file, p.module]), [["app/main.py", true]]);
+  assert.deepEqual(programsOf("Dockerfile", "CMD [\"gunicorn\", \"--bind\", \"0.0.0.0:8000\", \"-k\", \"uvicorn.workers.UvicornWorker\", \"app.main:app\"]\n").map((p) => p.file), ["app/main.py"], "an option value with a colon");
+  assert.deepEqual(programsOf("compose.yml", "services:\n  a:\n    command: >\n      sh -c \"python -m pip install x && python3.12 -m app.run\"\n").map((p) => p.file), ["app/run.py"], "a block scalar; pip is a tool, python3.12 a python");
+  assert.deepEqual(structureOf("def check(v, rule):\n    rule.match(v)\n    return v\n", "python", "v.py").registries, [], "two parameters: no decorator");
+  assert.deepEqual(st.aliases, { GET: "forward", POST: "handler" });
+  assert.equal(st.defaultFn, "Page");
+  const r = (sl, sc, el, ec) => ({ start: { line: sl, character: sc }, end: { line: el, character: ec } });
+  const sym = (name, kind, range, sel, children) => ({ name, kind, range, selectionRange: sel, ...(children ? { children } : {}) });
+  const tsxFns = functionsOf("app/x/page.tsx", "typescript", [
+    sym("GET", 13, r(0, 13, 0, 26), r(0, 13, 0, 16)), sym("Box", 13, r(2, 6, 2, 55), r(2, 6, 2, 9)), sym("PATCH", 13, r(3, 13, 3, 51), r(3, 13, 3, 18)),
+    sym("Header", 13, r(4, 6, 6, 26), r(4, 6, 4, 12)), sym("total", 13, r(7, 6, 7, 35), r(7, 6, 7, 11)), sym("ids", 13, r(8, 6, 8, 34), r(8, 6, 8, 9)),
+    sym("run", 13, r(9, 6, 9, 55), r(9, 6, 9, 9)), sym("Page", 12, r(10, 15, 10, 49), r(10, 24, 10, 28)),
+  ], TSX);
+  assert.deepEqual(tsxFns.map((f) => f.name), ["Box", "PATCH", "Header", "run", "Page"], "the outline's variables that hold a function; GET is an alias, not a function");
+
+  // the graph: one project with a Python service and a Next.js app
+  const PY_MAIN = [
+    "from fastapi import FastAPI, Depends",                // 0
+    "from .tools import REG",                              // 1
+    "def require_key():",                                  // 2
+    "    pass",                                            // 3
+    "def lifespan(app):",                                  // 4
+    "    pass",                                            // 5
+    "def build():",                                        // 6
+    "    return 1",                                        // 7
+    "app = FastAPI(lifespan=lifespan, dependencies=[Depends(require_key)])", // 8
+    "agent = build()",                                     // 9
+    "@app.middleware(\"http\")",                          // 10
+    "async def mw(req, nxt):",                             // 11
+    "    return 1",                                        // 12
+    "@app.exception_handler(ValueError)",                  // 13
+    "async def on_error(req, exc):",                       // 14
+    "    return 1",                                        // 15
+  ].join("\n");
+  const PY_TOOLS = [
+    "class Reg:",                                          // 0
+    "    def __init__(self):",                             // 1
+    "        self.items = []",                             // 2
+    "    def declare(self, **kw):",                        // 3
+    "        def decorator(fn):",                          // 4
+    "            self.items.append(fn)",                   // 5
+    "            return fn",                               // 6
+    "        return decorator",                            // 7
+    "REG = Reg()",                                         // 8
+    "@REG.declare(title=\"x\")",                          // 9
+    "def sums(a):",                                        // 10
+    "    return a",                                        // 11
+    "def helpdesk(q):",                                    // 12
+    "    return q",                                        // 13
+    "agent = Agent(tools=[helpdesk])",                     // 14
+  ].join("\n");
+  const PY_MODEL = [
+    "class M(BaseModel):",                                 // 0
+    "    def __init__(self, **kw):",                       // 1
+    "        super().__init__(**kw)",                      // 2
+    "    @field_validator(\"x\")",                         // 3
+    "    def check(cls, v):",                              // 4
+    "        return v",                                    // 5
+    "    def __repr__(self):",                             // 6
+    "        return \"m\"",                                // 7
+    "class Job:",                                          // 8
+    "    def start(self):",                                // 9
+    "        self.sched.add_job(self._tick, \"interval\")", // 10
+    "    def _tick(self):",                                // 11
+    "        pass",                                        // 12
+    "def outer():",                                        // 13
+    "    def inner():",                                    // 14
+    "        pass",                                        // 15
+    "    return inner",                                    // 16
+  ].join("\n");
+  const RUN = "import uvicorn\nif __name__ == \"__main__\":\n    uvicorn.run(\"app.main:app\", port=8000)\n";
+  const PROXY = "export async function middleware(req) {\n  return 1;\n}\n";
+  const entry = (rel, language, text, syms) => {
+    const functions = functionsOf(rel, language, syms, text);
+    return { language, test: false, functions, calls: [], ...sourceFacts(rel, language, text, new Set(functions.map((f) => f.name)), functions) };
+  };
+  const fn12 = (name, a, b, sc = 4) => sym(name, 12, r(a, 0, b, 10), r(a, sc, a, sc + name.length));
+  const entries = {
+    "svc/Dockerfile": { language: null, test: false, programs: programsOf("svc/Dockerfile", "FROM python\nCMD [\"uvicorn\", \"app.main:app\", \"--port\", \"8000\"]\n") },
+    "svc/app/main.py": entry("svc/app/main.py", "python", PY_MAIN, [fn12("require_key", 2, 3), fn12("lifespan", 4, 5), fn12("build", 6, 7), fn12("mw", 11, 12, 10), fn12("on_error", 14, 15, 10)]),
+    "svc/app/tools.py": entry("svc/app/tools.py", "python", PY_TOOLS, [
+      sym("Reg", 5, r(0, 0, 7, 24), r(0, 6, 0, 9), [sym("__init__", 6, r(1, 4, 2, 23), r(1, 8, 1, 16)), sym("declare", 6, r(3, 4, 7, 24), r(3, 8, 3, 15), [sym("decorator", 12, r(4, 8, 6, 21), r(4, 12, 4, 21))])]),
+      fn12("sums", 10, 11), fn12("helpdesk", 12, 13)]),
+    "svc/app/model.py": entry("svc/app/model.py", "python", PY_MODEL, [
+      sym("M", 5, r(0, 0, 7, 18), r(0, 6, 0, 7), [sym("__init__", 6, r(1, 4, 2, 30), r(1, 8, 1, 16)), sym("check", 6, r(3, 4, 5, 16), r(4, 8, 4, 13)), sym("__repr__", 6, r(6, 4, 7, 18), r(6, 8, 6, 16))]),
+      sym("Job", 5, r(8, 0, 12, 12), r(8, 6, 8, 9), [sym("start", 6, r(9, 4, 10, 50), r(9, 8, 9, 13)), sym("_tick", 6, r(11, 4, 12, 12), r(11, 8, 11, 13))]),
+      sym("outer", 12, r(13, 0, 16, 16), r(13, 4, 13, 9), [sym("inner", 12, r(14, 4, 15, 12), r(14, 8, 14, 13))])]),
+    "svc/run.py": entry("svc/run.py", "python", RUN, []),
+    "web/next.config.mjs": { language: null, test: false },
+    "web/app/x/page.tsx": entry("web/app/x/page.tsx", "typescript", TSX, [sym("Page", 12, r(10, 15, 10, 49), r(10, 24, 10, 28))]),
+    "web/app/(shop)/cart/layout.tsx": entry("web/app/(shop)/cart/layout.tsx", "typescript", "export default function CartLayout() { return 1; }\n", [sym("CartLayout", 12, r(0, 15, 0, 50), r(0, 24, 0, 34))]),
+    "web/middleware.ts": entry("web/middleware.ts", "typescript", PROXY, [sym("middleware", 12, r(0, 7, 2, 1), r(0, 22, 0, 32))]),
+    "web/app/api/p/route.ts": entry("web/app/api/p/route.ts", "typescript", "async function forward(req) {\n  return 1;\n}\nexport const GET = forward;\nexport { forward as POST };\n", [sym("forward", 12, r(0, 0, 2, 1), r(0, 15, 0, 22))]),
+  };
+  const g = buildGraph({ root: "/r", version: 1, entries });
+  const has = (from, to, kind) => g.edges.some((e) => e.from === from && e.to === to && (!kind || e.kind === kind));
+  const ent = (kind) => g.entries.filter((e) => e.kind === kind).map((e) => [e.label, e.targets]);
+  // fix 2: the module level and the servers
+  assert.ok(g.functions.some((f) => f.id === "svc/app/main.py#<module>" && f.kind === "module"), "the served module has a module node");
+  assert.ok(has("svc/app/main.py#<module>", "svc/app/main.py#build", "call"), "its top-level call");
+  assert.ok(has("svc/app/main.py#<module>", "svc/app/tools.py#<module>", "callback"), "the module it imports runs on import");
+  assert.deepEqual(ent("main"), [["svc/app/main.py (server)", ["svc/app/main.py#<module>"]], ["svc/run.py", ["svc/app/main.py#<module>"]]], "the Dockerfile's server and the program that runs uvicorn.run(\"app.main:app\")");
+  // fix 1: aliases
+  assert.deepEqual(g.entries.filter((e) => e.kind === "http").map((e) => [e.label, e.targets]), [["GET /api/p", ["web/app/api/p/route.ts#forward"]], ["POST /api/p", ["web/app/api/p/route.ts#forward"]]], "both aliases lead to the function");
+  // fix 3: pages, hooks, tools
+  assert.deepEqual(ent("page"), [["/cart (layout)", ["web/app/(shop)/cart/layout.tsx#CartLayout"]], ["/x", ["web/app/x/page.tsx#Page"]]], "a route group is no segment");
+  assert.deepEqual(ent("hook").map(([l]) => l).sort(), ["Next.js middleware", "dependency → require_key", "exception_handler → on_error", "lifespan → lifespan", "middleware → mw"]);
+  assert.deepEqual(ent("tool").map(([l, t]) => [l, t[0]]).sort(), [["@declare → sums", "svc/app/tools.py#sums"], ["tool → helpdesk", "svc/app/tools.py#helpdesk"]], "a registry decorator and a tools list");
+  // fix 4: nested functions, self.m handed on
+  assert.ok(has("svc/app/model.py#outer", "svc/app/model.py#outer.inner", "callback"), "a nested function hangs on its parent");
+  assert.ok(has("svc/app/model.py#Job.start", "svc/app/model.py#Job._tick", "callback"), "self._tick handed to add_job");
+  // fix 5: implicit members
+  assert.ok(has("svc/app/model.py#M.__init__", "svc/app/model.py#M.check", "callback"), "a validator runs with the constructor");
+  assert.ok(has("svc/app/model.py#M.__init__", "svc/app/model.py#M.__repr__", "callback"), "a dunder hangs on the constructor");
+  // no module node for a file that only defines
+  assert.ok(!g.functions.some((f) => f.id === "svc/app/model.py#<module>"), "a file without top-level calls has no module node");
+  const modNode = g.functions.find((f) => f.id === "svc/app/main.py#<module>");
+  assert.equal(modNode.end.line, PY_MAIN.split("\n").length + 1, "its range reaches the end of the file");
+  const longer = buildGraph({ root: "/r", version: 1, entries: { ...entries, "svc/app/main.py": { ...entries["svc/app/main.py"], lineCount: 400 } } });
+  assert.equal(longer.functions.find((f) => f.id === modNode.id).lines, modNode.lines, "its size counts module facts, not lines: a longer file does not make it glow as changed");
+  // without a next.config, `pages/` and `middleware.ts` belong to another framework (a Vite app); a registry's namesake elsewhere
+  // is another decorator; a module served by a program it also is gets no second program entry
+  const vite = buildGraph({ root: "/r", version: 1, entries: {
+    "ui/src/pages/Home.tsx": entry("ui/src/pages/Home.tsx", "typescript", "export default function Home() { return 1; }\n", [sym("Home", 12, r(0, 15, 0, 45), r(0, 24, 0, 28))]),
+    "ui/src/middleware.ts": entry("ui/src/middleware.ts", "typescript", PROXY, [sym("middleware", 12, r(0, 7, 2, 1), r(0, 22, 0, 32))]),
+    "cli/reg.py": entry("cli/reg.py", "python", "def command(fn):\n    CMDS.append(fn)\n    return fn\n", [fn12("command", 0, 2)]),
+    "cli/other.py": entry("cli/other.py", "python", "@app.command()\ndef hello():\n    pass\n", [fn12("hello", 1, 2)]),
+    "cli/own.py": entry("cli/own.py", "python", "from .reg import command\n@command\ndef mine():\n    pass\n", [fn12("mine", 2, 3)]),
+    "srv/pyproject.toml": { language: null, test: false, programs: programsOf("srv/pyproject.toml", "[project.scripts]\nsrv = \"app.main:run\"\n") },
+    "srv/app/main.py": entry("srv/app/main.py", "python", "def run():\n    pass\n", [fn12("run", 0, 1)]),
+    "srv/serve.py": entry("srv/serve.py", "python", RUN.replace("app.main:app", "app.main:api"), []),
+  } });
+  assert.deepEqual(vite.entries.map((e) => [e.kind, e.label]), [["main", "srv/app/main.py → run"], ["main", "srv/serve.py"], ["tool", "@command → mine"]],
+    "no pages or middleware without Next.js; only the importing file's @command is the registry; a named program that is also served stays one entry");
 });

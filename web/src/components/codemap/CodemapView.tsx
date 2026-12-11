@@ -56,7 +56,7 @@ const SHEET_MIN = 380;
 const SHEET_DEFAULT = 860;
 /** The two views of the map (spec Fassung 3, N1): by files, or by entry points. */
 type Mode = "files" | "entries";
-const GROUP_LABEL: Record<EntryGroup, string> = { http: "HTTP", main: "Programs", scheduled: "Scheduled jobs", roots: "Other roots" };
+const GROUP_LABEL: Record<EntryGroup, string> = { http: "HTTP", page: "Pages", main: "Programs", hook: "Framework hooks", tool: "Agent tools", scheduled: "Scheduled jobs", roots: "Other roots" };
 const readMode = (): Mode => { try { return localStorage.getItem(MODE_KEY) === "entries" ? "entries" : "files"; } catch { return "files"; } };
 
 const readFilters = (): CodemapFilters => {
