@@ -637,9 +637,12 @@ const EDITOR = {
  * done (didClose — no 10-minute lease per indexed file); a disk document opened before stays open, reconciled with `text`.
  * A failing call of one position is `{ error }` in its slot, the others go on. `between()` runs before every call (the
  * index yields to an agent there; a throw ends the reading — the document is closed all the same).
- * → `{ symbols, calls: [{ calls } | { error }], onBuffer }`; throws LspNot without a service, the server's error on the outline.
+ * `sitesOf(symbols)` (optional): positions whose DEFINITION is asked — the call sites inside an anonymous callback, which has no
+ * call-hierarchy item of its own (codemap/extract.js); per position `{ file, range, external? }` of the first target, or null.
+ * → `{ symbols, calls: [{ calls } | { error }], defs: [location | null | { error }], onBuffer }`; throws LspNot without a service, the
+ * server's error on the outline.
  */
-export async function indexReading(target, text, positionsOf, { between = null } = {}) {
+export async function indexReading(target, text, positionsOf, { between = null, sitesOf = null } = {}) {
   if (target?.reason) throw new LspNot(target.reason);
   const kind = languageOf(target?.abs);
   if (!kind) throw new LspNot("no_language");
@@ -659,7 +662,16 @@ export async function indexReading(target, text, positionsOf, { between = null }
         out.push({ calls: raw ? await calls(s, target, raw, "outgoing") : [] });
       } catch (e) { out.push({ error: String(e?.message || e) }); }
     }
-    return { symbols, calls: out, onBuffer };
+    const defs = [];
+    for (const position of sitesOf ? sitesOf(symbols) || [] : []) {
+      if (between) await between();
+      try {
+        const r = await s.v.request("textDocument/definition", { textDocument: td(d), position });
+        const first = locationsOf2(r)[0];
+        defs.push(first ? locationOf(s, target, first.uri, first.range) : null);
+      } catch (e) { defs.push({ error: String(e?.message || e) }); }
+    }
+    return { symbols, calls: out, defs, onBuffer };
   } finally {
     if (!before && s.documents.get(uri) === d) closeDocument(s, target.abs, null);
   }

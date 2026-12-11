@@ -48,10 +48,22 @@ export function importBindings(entries) {
     if (!tail) return null;
     return closest(from, files.filter((f) => f === `${tail}.py` || f.endsWith(`/${tail}.py`) || f === `${tail}/__init__.py` || f.endsWith(`/${tail}/__init__.py`)));
   }
+  // Fassung 8: the project's workspace packages by name (package.json `name`, entries.js packageOf) — a bare specifier of one
+  // resolves to its SOURCE, also where no node_modules are installed (the language server then knows nothing of it)
+  const packages = files.filter((f) => !entries[f]?.test && !/(^|\/)(node_modules|fixtures?|examples?|__fixtures__|test|tests|__tests__)\//.test(f))
+    .map((f) => entries[f]?.package && { ...entries[f].package, dir: path.posix.dirname(f) }).filter(Boolean).sort((a, b) => b.name.length - a.name.length);
+  const withExt = (base) => [base, ...JS_EXT.map((e) => `${base}${e}`), ...JS_EXT.map((e) => `${base}/index${e}`)].find((f) => fileSet.has(f)) || null;
   function jsModule(from, spec) {
-    if (!String(spec).startsWith(".")) return null;
-    const base = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec)).replace(/^\.\//, "");
-    return [base, ...JS_EXT.map((e) => `${base}${e}`), ...JS_EXT.map((e) => `${base}/index${e}`)].find((f) => fileSet.has(f)) || null;
+    const s = String(spec);
+    if (!s.startsWith(".")) {
+      const p = packages.find((x) => s === x.name || s.startsWith(`${x.name}/`));
+      if (!p) return null;
+      const sub = s.slice(p.name.length + 1);
+      const dir = p.dir === "." ? "" : `${p.dir}/`;
+      if (sub) return withExt(`${dir}src/${sub}`) || withExt(`${dir}${sub}`);
+      return p.entries.find((f) => fileSet.has(f)) || null;
+    }
+    return withExt(path.posix.normalize(path.posix.join(path.posix.dirname(from), s)).replace(/^\.\//, ""));
   }
   // local name → { file, attr } (attr null = the module itself, "default" = its default export)
   const bindingsMemo = new Map();
@@ -133,11 +145,18 @@ export function routePaths(entries) {
     if (!seen.size) memo.set(k, out);
     return out;
   }
+  // Fassung 8: a decorator route (NestJS) stands under its app's global prefix — the closest file that sets one
+  // — within the controller's own package (the closest folder with a package.json), never another app's
+  const globals = files.filter((f) => typeof facts(f)?.globalPrefix === "string");
+  const pkgDirs = new Set(files.filter((f) => path.posix.basename(f) === "package.json").map((f) => path.posix.dirname(f)));
+  const pkgRoot = (f) => { for (let d = path.posix.dirname(f); ; d = path.posix.dirname(d)) { if (pkgDirs.has(d)) return d; if (d === "." || d === "/" || !d) return null; } };
+  const globalOf = (f) => { const root = pkgRoot(f); if (root === null) return ""; const own = globals.filter((g) => pkgRoot(g) === root).sort(); return own.length ? facts(own[0]).globalPrefix : ""; };
   const result = new Map();
   for (const f of files) {
     const routes = entries[f]?.routes;
     if (!Array.isArray(routes) || !routes.length) continue;
     result.set(f, routes.map((r) => {
+      if (r.decorated) return [joinPath(globalOf(f), r.path)];
       if (!r.receiver) return [joinPath(r.path)];
       const router = resolve(f, r.receiver) || { file: f, name: r.receiver };
       return prefixes(router).map((p) => joinPath(p, r.path));

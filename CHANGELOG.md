@@ -13,6 +13,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   `app.use(…)`, Next.js `middleware`/`proxy`) and Agent tools (functions in a `tools=[…]` list, `@tool`, and functions decorated
   with a project decorator that registers them). Servers started from a Dockerfile, a compose file, a Procfile or
   `uvicorn.run("app.main:app")` count as programs.
+- Code map: anonymous callbacks handed to a call on the module level (`router.get("/x", async (req, res) => …)`, an MCP
+  server's `registerTool`/`setRequestHandler` handler, `app.use((req, res, next) => …)`) are functions of their own, with the
+  calls they make, and route handlers, agent tools and hooks point at them.
+- Code map, entry points: decorator routes of controller classes (NestJS `@Controller`/`@Get`, under the app's
+  `setGlobalPrefix`), single-page apps (the script of `index.html`, a file that mounts the UI with `createRoot` and friends,
+  Expo's `App` and `expo-router` screens) and Alembic migrations (`env.py`, each revision's `upgrade`/`downgrade`).
 
 ### Fixed
 
@@ -23,6 +29,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   file's module level, so a program reaches what its imports set up; a nested function hangs on the function that defines it, a
   method handed on as `self.method`/`this.method` gets its arrow, and Python validators, properties and dunder methods hang on
   the class's constructor instead of being marked "unused?".
+- Code map: Next.js pages and middleware under `src/` are found; a script that runs build output (`node dist/main`) leads to its
+  source; calls into a workspace package resolve to its source through re-exports, also without installed `node_modules`;
+  components handed on as JSX attributes and functions in module-level lookup tables count as used; `Class.method` handlers
+  resolve; a Python program reaches the plugins its packages load on import.
 
 ## [0.8.0] - 2026-12-10
 

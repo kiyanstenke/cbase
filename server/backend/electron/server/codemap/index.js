@@ -35,9 +35,9 @@ import { listFiles, readText, stamps } from "./files.js";
 import { changesOf, normBase } from "./changes.js";
 import { indexFile } from "./extract.js";
 import { buildGraph } from "./graph.js";
-import { isManifest, programsOf } from "./entries.js";
+import { isManifest, packageOf, programsOf } from "./entries.js";
 
-export const CACHE_SCHEMA = 7; // 3: route receivers, mount facts, base-URL calls; 4: entry facts and manifest programs (entries.js); 5: syntax-tree HTTP facts (pieces, forwards, consts); 6: classes; 7: structure facts (structure.js)
+export const CACHE_SCHEMA = 8; // 8: anonymous callbacks, decorator routes, pages of single-page apps, workspace packages, Python import chains; 3: route receivers, mount facts, base-URL calls; 4: entry facts and manifest programs (entries.js); 5: syntax-tree HTTP facts (pieces, forwards, consts); 6: classes; 7: structure facts (structure.js)
 export const STATES = Object.freeze(["idle", "indexing", "paused", "ready", "unavailable"]);
 /** The language server behind a language of the contract (TS and JS share one). */
 const SERVER_OF = Object.freeze({ typescript: "ts", javascript: "ts", python: "python" });
@@ -178,7 +178,8 @@ async function scan(s) {
     const e = files[rel];
     if (!stamp || (e?.stamp === stamp && !force)) continue;
     const text = await readText(t, rel);
-    const fresh = { language: null, test: isTestPath(rel), stamp, ...(text !== null ? { programs: programsOf(rel, text) } : {}) };
+    const pkg = text !== null ? packageOf(rel, text) : null;
+    const fresh = { language: null, test: isTestPath(rel), stamp, ...(text !== null ? { programs: programsOf(rel, text) } : {}), ...(pkg ? { package: pkg } : {}) };
     if (resultOf(e) !== resultOf(fresh)) bump(s); else s.dirty = true;
     files[rel] = fresh;
   }

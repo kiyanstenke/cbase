@@ -36,7 +36,10 @@ import { parser as jsParser } from "@lezer/javascript";
 import { parser as pyParser } from "@lezer/python";
 
 export const HTTP_METHODS = ["get", "post", "put", "patch", "delete", "head", "options"];
-export const ROUTE_RECEIVER = /^(app|router|server|fastify|[A-Za-z_$][\w$]*Router|[A-Za-z_$][\w$]*App)$/;
+// Fassung 8: class decorators that carry a route prefix, method decorators named after an HTTP method (`All` = any)
+const CONTROLLER_DECO = /^(Controller|[A-Z]\w*Controller|Route)$/;
+const DECO_VERB = { Get: "GET", Post: "POST", Put: "PUT", Patch: "PATCH", Delete: "DELETE", Head: "HEAD", Options: "OPTIONS", Sse: "GET", All: null };
+export const ROUTE_RECEIVER =/^(app|router|server|fastify|[A-Za-z_$][\w$]*Router|[A-Za-z_$][\w$]*App)$/;
 export const HELPER_NAME = /^(fetch|[A-Za-z_$]*[Ff]etch[\w$]*|api[\w$]*|[A-Za-z_$][\w$]*Api|request|http|axios|ky|get|post|put|patch|delete|del)$/;
 const CLIENT_RECEIVER = /(^|_)(client|session|http|api|axios)$|Client$|Session$|Http$|Api$/i;
 const PY_CLIENT_MODULE = /^(requests|httpx)$/;
@@ -413,6 +416,13 @@ function compute(src, language, file) {
         const fullCallee = parts.join(".");
         const isFetch = fullCallee === "fetch" || fullCallee === "window.fetch" || fullCallee === "globalThis.fetch";
         if (recv && isRouteDecl(recv, last, args)) { jsRoute(call, recv, last, args); return; }
+        // Fassung 8: a chain (`app.get("/a", f).post("/b", g)`, Hono, Fastify) — the receiver is the chain's root
+        if (callee.name === "MemberExpression" && callee.firstChild?.name === "CallExpression") {
+          let root = callee.firstChild;
+          for (let i = 0; i < 20 && root && root.name !== "VariableName"; i++) root = root.name === "CallExpression" || root.name === "MemberExpression" ? root.firstChild : null;
+          const r0 = root?.name === "VariableName" ? text(root) : null;
+          if (r0 && isRouteDecl(r0, last, args)) { jsRoute(call, r0, last, args); return; }
+        }
         const b = recv ? bound.get(recv) : null;
         const helperRecv = recv && (HELPER_NAME.test(recv) || CLIENT_RECEIVER.test(recv) || b);
         const opts = args[1]?.name === "ObjectExpression" ? args[1] : null;
@@ -494,7 +504,51 @@ function compute(src, language, file) {
     if (!path) return;
     const lastArg = args.at(-1);
     const handler = lastArg?.name === "VariableName" ? text(lastArg) : null;
-    routes.push({ offset: call.from, path, ...(verb === "all" ? {} : { method: verb.toUpperCase() }), ...(handler ? { handler } : {}), receiver });
+    const argList = kids(call).find((k) => k.name === "ArgList");
+    // `argsAt`: the call's own argument list — in a chain (`app.get(…).post(…)`) every call starts at the same offset
+    routes.push({ offset: call.from, path, ...(verb === "all" ? {} : { method: verb.toUpperCase() }), ...(handler ? { handler } : {}), receiver, ...(argList ? { argsAt: argList.from } : {}) });
+  }
+
+  // ── Fassung 8: decorator routes of a controller class (NestJS, routing-controllers, tsoa) ──────────────────────────────────
+  // `@Controller("users")` (or `…Controller`, `@Route`) on the class gives the prefix, `@Get(":id")` & co. on a method the route:
+  // GET /users/:id, handler `Class.method`. `decorated: true` — mounts.js puts an app's `setGlobalPrefix("api")` in front.
+  if (!py) {
+    const prefixes = new Map();
+    for (const m of src.matchAll(/((?:@[A-Za-z_$][\w$]*(?:\((?:[^()]|\([^()]*\))*\))?\s*)+)(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)/g)) {
+      for (const d of m[1].matchAll(/@([A-Za-z_$][\w$]*)(?:\(((?:[^()]|\([^()]*\))*)\))?/g)) {
+        if (!CONTROLLER_DECO.test(d[1])) continue;
+        const a = String(d[2] || "").trim();
+        prefixes.set(m[2], /^(["'`])([^"'`]*)\1/.exec(a)?.[2] ?? /\bpath\s*:\s*(["'`])([^"'`]*)\1/.exec(a)?.[2] ?? "");
+      }
+    }
+    if (prefixes.size) {
+      tree.iterate({
+        enter(r) {
+          if (r.name !== "MethodDeclaration") return;
+          const md = r.node;
+          const body = md.parent;
+          if (body?.name !== "ClassBody") return;
+          const cn = kids(body.parent).find((k) => k.name === "VariableDefinition");
+          const cls = cn ? text(cn) : null;
+          if (!cls || !prefixes.has(cls)) return;
+          const ks = kids(md);
+          const mn = ks.find((k) => k.name === "PropertyDefinition");
+          if (!mn) return;
+          for (const d of ks.filter((k) => k.name === "Decorator")) {
+            const call = kids(d).find((k) => k.name === "CallExpression");
+            const id = call ? call.firstChild : kids(d).find((k) => k.name === "VariableName");
+            const verb = id?.name === "VariableName" ? text(id) : "";
+            if (!Object.hasOwn(DECO_VERB, verb)) continue;
+            const al = call ? kids(call).find((k) => k.name === "ArgList") : null;
+            const a0 = al ? callArgs(al).args[0] : null;
+            const sub = a0?.name === "String" ? text(a0).slice(1, -1) : "";
+            const path = `/${[prefixes.get(cls), sub].flatMap((s) => s.split("/")).filter(Boolean).join("/")}`;
+            const method = DECO_VERB[verb];
+            routes.push({ offset: d.from, path, ...(method ? { method } : {}), handler: `${cls}.${text(mn)}`, decorated: true });
+          }
+        },
+      });
+    }
   }
 
   // ── Module constants ────────────────────────────────────────────────────────────────────────────────────────────────────

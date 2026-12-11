@@ -57,6 +57,12 @@
 //        pages or middleware without a next.config · a registry matched by name project-wide · a registry of any arity · an option
 //        value with a colon · a compose block scalar · `-m pip` as a program · the module node sized by lines or cut short · a
 //        served named program twice.
+//   (25) Fassung 8: anonymous callbacks on the module level are functions (their calls from the definitions of their call sites,
+//       one language-server request each), an inline route handler, MCP `tool`/`registerTool`/`setRequestHandler` and `app.use`
+//       with an inline function; decorator routes of a controller class under the app's global prefix, `nest start` and build
+//       output mapped to the source; `index.html`, a file that mounts the UI, Expo's App, a JSX attribute, a dispatch table;
+//       Next.js under `src/`; `Class.method` names; workspace packages without node_modules through `export *`; Alembic
+//       revisions; Python import chains through packages and submodule loaders — each with a sabotage that turns it red
 // Counter-tests (ONE sabotage each, this file run, then restored byte-exactly — sha256 before/after; all seen red):
 //   graph.js `if (c.external)` → false => (1) · index.js scan without the isGeneratedPath skip => (1) · indexQueue without the
 //   isGeneratedText branch => (1) · extract.js site without `end` => (1) · graph.js `(tests || !e.test)` → true => (2) ·
@@ -120,9 +126,9 @@ import { declaredExported, exportedNames, importedNames, looksLikeFunction, pass
 import { httpCalls, matchRoutes, mountFacts, routeDeclarations, routeMatches } from "../electron/server/codemap/http.js";
 import { factsOf } from "../electron/server/codemap/syntax.js";
 import { routePaths } from "../electron/server/codemap/mounts.js";
-import { functionsOf, sourceFacts } from "../electron/server/codemap/extract.js";
+import { callbackSites, functionsOf, siteCall, sourceFacts } from "../electron/server/codemap/extract.js";
 import { buildGraph } from "../electron/server/codemap/graph.js";
-import { entryFacts, isManifest, programsOf } from "../electron/server/codemap/entries.js";
+import { entryFacts, isManifest, packageOf, programsOf } from "../electron/server/codemap/entries.js";
 import { structureOf } from "../electron/server/codemap/structure.js";
 import { markOf, parseDiff } from "../electron/server/codemap/changes.js";
 import { isGeneratedPath, isGeneratedText, isTestPath, languageOfPath } from "../electron/server/codemap/classify.js";
@@ -552,12 +558,12 @@ test("(8) source heuristics", () => {
   assert.equal(looksLikeFunction("const n = 3;", "n"), false);
   assert.deepEqual(httpCalls(`fetch("/api/a");\nfetch("/api/b", { method: "POST" });\napi(\`/api/c?x=1\`);\nfetch(\`/api/\${id}\`);\nfetch("/api/d/" + id);\naxios.delete("/api/e");\napp.get("/api/f", h);\n// fetch("/api/g")\n`, "typescript").map(({ offset, ...h }) => h),
     [{ path: "/api/a", method: "GET" }, { path: "/api/b", method: "POST" }, { path: "/api/c" }, { path: "/api/*", method: "GET" }, { path: "/api/d/*", method: "GET" }, { path: "/api/e", method: "DELETE" }]);
-  assert.deepEqual(routeDeclarations(`router.post("/x/:id", save);\napp.all("/y", (req, res) => {});\nfoo.get("/z", h);\n`, "javascript").map(({ offset, ...r }) => r),
+  assert.deepEqual(routeDeclarations(`router.post("/x/:id", save);\napp.all("/y", (req, res) => {});\nfoo.get("/z", h);\n`, "javascript").map(({ offset, argsAt, ...r }) => r),
     [{ path: "/x/:id", method: "POST", handler: "save", receiver: "router" }, { path: "/y", receiver: "app" }]);
-  assert.deepEqual(routeDeclarations(['@app.get("/items/{id}")', "async def read_item(id):", "    pass", '@bp.route("/f", methods=["POST"])', "def flask_f():", "    pass", ""].join("\n"), "python").map(({ offset, ...r }) => r),
+  assert.deepEqual(routeDeclarations(['@app.get("/items/{id}")', "async def read_item(id):", "    pass", '@bp.route("/f", methods=["POST"])', "def flask_f():", "    pass", ""].join("\n"), "python").map(({ offset, argsAt, ...r }) => r),
     [{ path: "/items/{id}", method: "GET", handler: "read_item", receiver: "app" }, { path: "/f", method: "POST", handler: "flask_f", receiver: "bp" }]);
-  assert.deepEqual(routeDeclarations(`if (p === "/api/runs/active" && m === "GET") {}\n`, "javascript").map(({ offset, ...r }) => r), [{ path: "/api/runs/active", method: "GET", enclosing: true }], "cbase's own style");
-  assert.deepEqual(routeDeclarations(`export async function GET() {}\nexport const POST = async () => {};\n`, "typescript", "web/app/api/items/[id]/route.ts").map(({ offset, ...r }) => r),
+  assert.deepEqual(routeDeclarations(`if (p === "/api/runs/active" && m === "GET") {}\n`, "javascript").map(({ offset, argsAt, ...r }) => r), [{ path: "/api/runs/active", method: "GET", enclosing: true }], "cbase's own style");
+  assert.deepEqual(routeDeclarations(`export async function GET() {}\nexport const POST = async () => {};\n`, "typescript", "web/app/api/items/[id]/route.ts").map(({ offset, argsAt, ...r }) => r),
     [{ path: "/api/items/[id]", method: "GET", handler: "GET" }, { path: "/api/items/[id]", method: "POST", handler: "POST" }]);
   assert.equal(routeMatches({ path: "/api/items/[id]", method: "GET" }, { path: "/api/items/7", method: "GET" }), true);
   assert.equal(routeMatches({ path: "/api/items/:id" }, { path: "/api/items/7", method: "PUT" }), true, "a route without method takes any");
@@ -867,7 +873,7 @@ test("(18) full route paths through mount prefixes: FastAPI include_router (nest
   const es = routePaths({
     "s/app.ts": { language: "typescript", mounts: mountFacts('import express from "express";\nimport api from "./api";\nconst app = express();\napp.use("/v2", api);\napp.use("/legacy", api);\n', "typescript") },
     "s/api/index.ts": { language: "typescript", mounts: mountFacts('import { Router } from "express";\nimport { usersRouter } from "./users";\nconst api = Router();\napi.use("/users", usersRouter);\nexport default api;\n', "typescript") },
-    "s/api/users.ts": { language: "typescript", routes: routeDeclarations('import { Router } from "express";\nexport const usersRouter = Router();\nusersRouter.get("/:id", show);\n', "typescript").map(({ offset, ...r }) => r), mounts: mountFacts('import { Router } from "express";\nexport const usersRouter = Router();\n', "typescript") },
+    "s/api/users.ts": { language: "typescript", routes: routeDeclarations('import { Router } from "express";\nexport const usersRouter = Router();\nusersRouter.get("/:id", show);\n', "typescript").map(({ offset, argsAt, ...r }) => r), mounts: mountFacts('import { Router } from "express";\nexport const usersRouter = Router();\n', "typescript") },
   });
   assert.deepEqual(es.get("s/api/users.ts").map((p) => [...p].sort()), [["/legacy/users/:id", "/v2/users/:id"]], "router.use nested, default and named imports, two mounts");
 });
@@ -972,7 +978,7 @@ test("(21) entry points: program marks, __main__ and top-level calls, schedulers
   assert.deepEqual(routeDeclarations("@app.websocket(\"/ws\")\nasync def sock(ws):\n    pass\n", "python").map((r) => [r.method, r.path, r.handler]), [["WS", "/ws", "sock"]]);
   // manifests
   assert.deepEqual(programsOf("tools/package.json", JSON.stringify({ bin: { t: "./bin/t.js" }, scripts: { dev: "tsx watch src/main.ts", start: "node ./dist/x.js --port 3", lint: "eslint ." } })),
-    [{ file: "tools/bin/t.js" }, { file: "tools/src/main.ts" }, { file: "tools/dist/x.js" }]);
+    [{ file: "tools/bin/t.js" }, { file: "tools/src/main.ts" }, { file: "tools/dist/x.js", alts: ["src/x.ts", "src/x.tsx", "src/x.mts", "src/x.js", "src/x/index.ts", "x.ts", "x.js"].map((a) => `tools/${a}`) }]);
   assert.deepEqual(programsOf("package.json", JSON.stringify({ scripts: { start: "node -r dotenv/config server.js" } })), [{ file: "server.js" }], "a flag with its own argument");
   assert.deepEqual(programsOf("svc/pyproject.toml", "[project]\nname='x'\n[project.scripts]\nsvc = \"svc.cli:main\"\n[tool.other]\nz = \"a:b\"\n"), [{ file: "svc/svc/cli.py", name: "main", alts: ["svc/src/svc/cli.py", "svc/svc/cli/__init__.py", "svc/src/svc/cli/__init__.py"] }], "the alternatives beside the manifest");
   assert.deepEqual(programsOf("package.json", "{ not json"), []);
@@ -1160,7 +1166,7 @@ const W_FILES = {
 };
 test("(22) syntax-tree HTTP facts: Python clients and routes over several lines, wrappers across files, imported constants", () => {
   // routes from the tree: a decorator over several lines, an empty path (the router's prefix alone), add_api_route
-  assert.deepEqual(routeDeclarations(W_INDEXES, "python").map(({ offset, ...r }) => r), [
+  assert.deepEqual(routeDeclarations(W_INDEXES, "python").map(({ offset, argsAt, ...r }) => r), [
     { path: "", method: "POST", handler: "create_index_route", receiver: "router" },
     { path: "/{index_id}/fragen", method: "POST", handler: "answer_question", receiver: "router" },
     { path: "/{index_id}", method: "DELETE", handler: "delete_index_route", receiver: "router" },
@@ -1273,7 +1279,7 @@ test("(22b) after the review: constants in front, guesses with a parameter, gene
   // mounts.js after importBindings was split off: an inline `require("./x")` mount still resolves
   const inline = routePaths({
     "s/app.js": { language: "javascript", mounts: mountFacts('const express = require("express");\nconst app = express();\napp.use("/svc", require("./docs"));\n', "javascript") },
-    "s/docs.js": { language: "javascript", routes: routeDeclarations(EXPRESS_DOCS, "javascript").map(({ offset, ...r }) => r), mounts: mountFacts(EXPRESS_DOCS, "javascript") },
+    "s/docs.js": { language: "javascript", routes: routeDeclarations(EXPRESS_DOCS, "javascript").map(({ offset, argsAt, ...r }) => r), mounts: mountFacts(EXPRESS_DOCS, "javascript") },
   });
   assert.deepEqual(inline.get("s/docs.js"), [["/svc/documents/:id"]], "app.use(\"/svc\", require(\"./docs\"))");
 });
@@ -1497,4 +1503,241 @@ test("(24) structure facts: wrapped functions, aliases, the module level, server
   } });
   assert.deepEqual(vite.entries.map((e) => [e.kind, e.label]), [["main", "srv/app/main.py → run"], ["main", "srv/serve.py"], ["tool", "@command → mine"]],
     "no pages or middleware without Next.js; only the importing file's @command is the registry; a named program that is also served stays one entry");
+});
+
+test("(25) Fassung 8: inline callbacks, decorator routes, pages of single-page apps, workspace packages, Alembic, import chains", async (t) => {
+  const r = (sl, sc, el, ec) => ({ start: { line: sl, character: sc }, end: { line: el, character: ec } });
+  const sym = (name, kind, range, sel, children) => ({ name, kind, range, selectionRange: sel || range, ...(children ? { children } : {}) });
+  const fn12 = (name, a, b, sc = 4) => sym(name, 12, r(a, 0, b, 10), r(a, sc, a, sc + name.length));
+  const entry = (rel, language, text, syms) => {
+    const functions = functionsOf(rel, language, syms, text);
+    return { language, test: false, functions, calls: [], ...sourceFacts(rel, language, text, new Set(functions.map((f) => f.name)), functions) };
+  };
+  const manifest = (rel, text) => ({ language: null, test: false, programs: programsOf(rel, text), ...(packageOf(rel, text) ? { package: packageOf(rel, text) } : {}) });
+
+  // ── B2: an anonymous callback on the module level is a function of its own; nested ones and those inside a named function are not
+  const SRV = [
+    "function helper(x) {",                          // 0
+    "  return x;",                                   // 1
+    "}",                                             // 2
+    "router.get(\"/r\", auth, async (req, res) => {", // 3
+    "  res.json(helper(db.load()));",                // 4
+    "  list.map((x) => helper(x));",                 // 5
+    "});",                                           // 6
+    "server.setRequestHandler(CallToolRequestSchema, async (request) => helper(2));", // 7
+    "app.use((req, res, next) => next());",          // 8
+    "export function outer() { setTimeout(() => helper(3), 1); }", // 9
+    "server.registerTool(\"weather\", { description: \"w\" }, async (a) => helper(4));", // 10
+    "app.get(\"/a\", (c) => helper(5)).post(\"/b\", (c) => helper(6));", // 11 a chain: one start, two calls
+    "app.use((req, res, next) => next(), (err, req, res, next) => next());", // 12 two middlewares in one call
+  ].join("\n");
+  const cbSym = (label, line, col, endLine, endCol, children) => sym(`${label} callback`, 12, r(line, col, endLine, endCol), null, children);
+  const col = (line, needle) => SRV.split("\n")[line].indexOf(needle);
+  const endOf = (line) => SRV.split("\n")[line].length;
+  const srvSyms = [
+    fn12("helper", 0, 2, 9),
+    cbSym("router.get(\"/r\")", 3, col(3, "async"), 6, 1, [cbSym("map()", 5, col(5, "(x)"), 5, col(5, "));") + 1)]),
+    cbSym("server.setRequestHandler()", 7, col(7, "async"), 7, endOf(7) - 2),
+    cbSym("app.use()", 8, col(8, "(req"), 8, endOf(8) - 2),
+    sym("outer", 12, r(9, 7, 9, endOf(9)), r(9, 16, 9, 21), [cbSym("setTimeout()", 9, col(9, "() =>"), 9, col(9, ", 1)"))]),
+    cbSym("server.registerTool(\"weather\")", 10, col(10, "async"), 10, endOf(10) - 2),
+    cbSym("app.get(\"/a\")", 11, col(11, "(c)"), 11, col(11, ").post")),
+    cbSym("app.get(\"/a\").post(\"/b\")", 11, SRV.split("\n")[11].lastIndexOf("(c)"), 11, endOf(11) - 2),
+    cbSym("app.use()", 12, col(12, "(req"), 12, col(12, ", (err")),
+    cbSym("app.use()", 12, col(12, "(err"), 12, endOf(12) - 2),
+  ];
+  const srvFns = functionsOf("api/server.ts", "typescript", srvSyms, SRV);
+  assert.deepEqual(srvFns.map((f) => [f.id, Boolean(f.callback), f.callAt ? `${f.callAt.line}:${f.callAt.character}` : null]), [
+    ["api/server.ts#helper", false, null],
+    ["api/server.ts#router.get(\"/r\")", true, "3:10"],
+    ["api/server.ts#server.setRequestHandler()", true, "7:24"],
+    ["api/server.ts#app.use()", true, "8:7"],
+    ["api/server.ts#outer", false, null],
+    ["api/server.ts#server.registerTool(\"weather\")", true, "10:19"],
+    ["api/server.ts#app.get(\"/a\")", true, "11:7"],
+    ["api/server.ts#app.get(\"/a\").post(\"/b\")", true, `11:${SRV.split("\n")[11].indexOf(".post(") + 5}`],
+    ["api/server.ts#app.use()~2", true, "12:7"],
+    ["api/server.ts#app.use()~3", true, "12:7"],
+  ], "module-level callbacks with the call they are handed to; a nested one and one inside a named function are not");
+  const sites = callbackSites("api/server.ts", "typescript", SRV, srvFns);
+  assert.deepEqual(sites.map((s) => [s.from.split("#")[1], s.name]), [
+    ["router.get(\"/r\")", "json"], ["router.get(\"/r\")", "helper"], ["router.get(\"/r\")", "load"], ["router.get(\"/r\")", "map"], ["router.get(\"/r\")", "helper"],
+    ["server.setRequestHandler()", "helper"], ["app.use()", "next"], ["server.registerTool(\"weather\")", "helper"],
+    ["app.get(\"/a\")", "helper"], ["app.get(\"/a\").post(\"/b\")", "helper"], ["app.use()~2", "next"], ["app.use()~3", "next"],
+  ], "the call sites inside the callbacks (also a nested callback's); none inside the named function");
+  const listed = (f) => f.startsWith("api/");
+  const call = siteCall(sites[1], { file: "api/server.ts", range: r(0, 9, 0, 15) }, listed);
+  assert.deepEqual([call.from, call.name, call.file, call.sel], ["api/server.ts#router.get(\"/r\")", "helper", "api/server.ts", { line: 0, character: 9 }]);
+  assert.equal(siteCall(sites[0], { file: "/usr/lib/node_modules/express/index.d.ts", range: r(0, 0, 0, 4), external: true }, listed).external, true, "a definition outside is an external call");
+  assert.equal(siteCall(sites[0], null, listed), null, "no definition, no call");
+
+  const srvEntry = entry("api/server.ts", "typescript", SRV, srvSyms);
+  srvEntry.calls = [call, siteCall(sites[5], { file: "api/server.ts", range: r(0, 9, 0, 15) }, listed)];
+  const MCP_PY = [
+    "from fastmcp import FastMCP",                                   // 0
+    "from .api import CasaviAPI",                                    // 1
+    "mcp = FastMCP(\"x\")",                                          // 2
+    "def casavi_tool(m):",                                           // 3
+    "    return m",                                                  // 4
+    "mcp.tool(name=\"props\")(casavi_tool(CasaviAPI.get_properties))", // 5
+    "def fallback(m):",                                              // 6
+    "    return m",                                                  // 7
+    "HANDLERS = {\"a\": fallback}",                                   // 8
+  ].join("\n");
+  const API_PY = "class CasaviAPI:\n    def get_properties(self):\n        return 1\n";
+
+  // ── B3: decorator routes with the app's global prefix; `nest start` and `node dist/main` lead to the source
+  const CTRL = [
+    "@ApiTags('users')",                     // 0
+    "@Controller('users')",                  // 1
+    "export class UsersController {",        // 2
+    "  constructor(private s: UsersService) {}", // 3
+    "  @Get(':id')",                         // 4
+    "  async one(@Param('id') id: string) { return this.s.find(id); }", // 5
+    "  @Post()",                             // 6
+    "  create() { return 1; }",              // 7
+    "}",                                     // 8
+  ].join("\n");
+  const MAIN_TS = "async function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  app.setGlobalPrefix('api');\n}\nbootstrap();\n";
+  const ctrlSyms = [sym("UsersController", 5, r(2, 0, 8, 1), r(2, 13, 2, 28), [sym("constructor", 9, r(3, 2, 3, 42), r(3, 2, 3, 13)), sym("one", 6, r(4, 2, 5, 66), r(5, 8, 5, 11)), sym("create", 6, r(6, 2, 7, 24), r(7, 2, 7, 8))])];
+
+  // ── B4: index.html, a file that mounts the UI, Expo's App, JSX attributes and dispatch tables
+  const MAIN_JSX = "import { createRoot } from 'react-dom/client';\nimport App from './App';\nconst root = createRoot(document.getElementById('root'));\nroot.render(<App />);\n";
+  const APP_JSX = "import Login from './Login';\nconst PANELS = { login: Login };\nexport default function App() {\n  return <Stack.Screen component={Login} />;\n}\n";
+  const LOGIN_JSX = "export default function Login() {\n  return 1;\n}\n";
+
+  // ── B7: a workspace package without node_modules — its name leads to its source, through `export *`
+  const PKG_INDEX = "export * from './headers';\nexport { deriveBaseURL as baseUrl } from './url';\n";
+  const PKG_HEADERS = "export function resolveHeaders(h) {\n  return h;\n}\n";
+  const PKG_URL = "export function deriveBaseURL(u) {\n  return u;\n}\n";
+  const CONSUMER = "const { resolveHeaders, baseUrl } = require('@scope/api');\nimport * as api from '@scope/api';\nfunction send() {\n  resolveHeaders({});\n  api.resolveHeaders({});\n  return baseUrl('x');\n}\n";
+
+  // ── B6 Alembic, B8 a package that loads its plugins, Python packages run on import
+  const PLUGINS_INIT = "import importlib, pkgutil\nfor m in pkgutil.iter_modules(__path__):\n    importlib.import_module(f\"{__name__}.{m.name}\")\n";
+  const PLUGIN = "from ...core.registry import register\ndef build():\n    return 1\nPLUGIN = register(build())\n";
+  const REGISTRY = "def register(p):\n    return p\n";
+  const WORKER = "from agents.core.registry import register\nif __name__ == \"__main__\":\n    pass\n";
+
+  const entries = {
+    "api/server.ts": srvEntry,
+    "api/package.json": manifest("api/package.json", JSON.stringify({ name: "srv", scripts: { dev: "tsx server.ts" } })),
+    "mcp/app/server.py": entry("mcp/app/server.py", "python", MCP_PY, [fn12("casavi_tool", 3, 4), fn12("fallback", 6, 7)]),
+    "mcp/app/api.py": entry("mcp/app/api.py", "python", API_PY, [sym("CasaviAPI", 5, r(0, 0, 2, 16), r(0, 6, 0, 15), [sym("get_properties", 6, r(1, 4, 2, 16), r(1, 8, 1, 22))])]),
+    "nest/package.json": manifest("nest/package.json", JSON.stringify({ name: "nest-app", scripts: { start: "nest start", "start:prod": "node dist/main" } })),
+    "nest/src/main.ts": entry("nest/src/main.ts", "typescript", MAIN_TS, [sym("bootstrap", 12, r(0, 0, 3, 1), r(0, 15, 0, 24))]),
+    "nest/src/users.controller.ts": entry("nest/src/users.controller.ts", "typescript", CTRL, ctrlSyms),
+    "admin/package.json": manifest("admin/package.json", JSON.stringify({ name: "admin" })),
+    "admin/src/users.controller.ts": entry("admin/src/users.controller.ts", "typescript", CTRL.replace("@Controller('users')", "@Controller('staff')"), ctrlSyms),
+    "chat/fixtures/api/package.json": manifest("chat/fixtures/api/package.json", JSON.stringify({ name: "@scope/api", main: "index.js" })),
+    "chat/fixtures/api/index.js": entry("chat/fixtures/api/index.js", "javascript", PKG_HEADERS, [sym("resolveHeaders", 12, r(0, 0, 2, 1), r(0, 16, 0, 30))]),
+    "web/index.html": manifest("web/index.html", "<html><body><script type=\"module\" src=\"/src/main.jsx\"></script></body></html>"),
+    "boot/index.html": manifest("boot/index.html", "<script src=\"./boot.js\"></script>"),
+    "boot/boot.js": entry("boot/boot.js", "javascript", "import { start } from './start';\nstart();\n", []),
+    "boot/start.js": entry("boot/start.js", "javascript", "export function start() {\n  return 1;\n}\n", [sym("start", 12, r(0, 7, 2, 1), r(0, 16, 0, 21))]),
+    "web/src/main.jsx": entry("web/src/main.jsx", "javascript", MAIN_JSX, []),
+    "web/src/App.jsx": entry("web/src/App.jsx", "javascript", APP_JSX, [sym("App", 12, r(2, 15, 4, 1), r(2, 24, 2, 27))]),
+    "web/src/Login.jsx": entry("web/src/Login.jsx", "javascript", LOGIN_JSX, [sym("Login", 12, r(0, 15, 2, 1), r(0, 24, 0, 29))]),
+    "mobile/package.json": manifest("mobile/package.json", JSON.stringify({ name: "mobile", main: "node_modules/expo/AppEntry.js" })),
+    "mobile/App.tsx": entry("mobile/App.tsx", "typescript", "export default function App() {\n  return 1;\n}\n", [sym("App", 12, r(0, 15, 2, 1), r(0, 24, 0, 27))]),
+    "next/next.config.ts": { language: null, test: false },
+    "next/src/app/page.tsx": entry("next/src/app/page.tsx", "typescript", "export default function Home() {\n  return 1;\n}\n", [sym("Home", 12, r(0, 15, 2, 1), r(0, 24, 0, 28))]),
+    "next/src/middleware.ts": entry("next/src/middleware.ts", "typescript", "export function middleware(req) {\n  return 1;\n}\n", [sym("middleware", 12, r(0, 7, 2, 1), r(0, 16, 0, 26))]),
+    "packages/api/package.json": manifest("packages/api/package.json", JSON.stringify({ name: "@scope/api", main: "dist/index.js" })),
+    "packages/api/src/index.ts": entry("packages/api/src/index.ts", "typescript", PKG_INDEX, []),
+    "packages/api/src/headers.ts": entry("packages/api/src/headers.ts", "typescript", PKG_HEADERS, [sym("resolveHeaders", 12, r(0, 0, 2, 1), r(0, 16, 0, 30))]),
+    "packages/api/src/url.ts": entry("packages/api/src/url.ts", "typescript", PKG_URL, [sym("deriveBaseURL", 12, r(0, 0, 2, 1), r(0, 16, 0, 29))]),
+    "chat/api/client.js": entry("chat/api/client.js", "javascript", CONSUMER, [sym("send", 12, r(2, 0, 6, 1), r(2, 9, 2, 13))]),
+    "db/alembic/env.py": entry("db/alembic/env.py", "python", "def run_migrations_online():\n    pass\nrun_migrations_online()\n", [fn12("run_migrations_online", 0, 1)]),
+    "db/alembic/versions/0001_init.py": entry("db/alembic/versions/0001_init.py", "python", "def upgrade():\n    pass\ndef downgrade():\n    pass\n", [fn12("upgrade", 0, 1), fn12("downgrade", 2, 3)]),
+    "agents/__init__.py": entry("agents/__init__.py", "python", "from . import plugins\n", []),
+    "agents/core/__init__.py": entry("agents/core/__init__.py", "python", "", []),
+    "agents/core/registry.py": entry("agents/core/registry.py", "python", REGISTRY, [fn12("register", 0, 1)]),
+    "agents/plugins/__init__.py": entry("agents/plugins/__init__.py", "python", PLUGINS_INIT, []),
+    "agents/plugins/jet/__init__.py": entry("agents/plugins/jet/__init__.py", "python", "from . import plugin\n", []),
+    "agents/plugins/jet/plugin.py": entry("agents/plugins/jet/plugin.py", "python", PLUGIN, [fn12("build", 1, 2)]),
+    "svc/worker.py": entry("svc/worker.py", "python", WORKER, []),
+  };
+  const g = buildGraph({ root: "/r", version: 1, entries });
+  const has = (from, to, kind) => g.edges.some((e) => e.from === from && e.to === to && (!kind || e.kind === kind));
+  const ent = (kind) => g.entries.filter((e) => e.kind === kind).map((e) => [e.label, e.targets]);
+  const label = (kind, l) => g.entries.find((e) => e.kind === kind && e.label === l);
+
+  // B2
+  assert.deepEqual(label("http", "GET /r")?.targets, ["api/server.ts#router.get(\"/r\")"], "the inline handler is the route's target (not the middleware name before it)");
+  assert.ok(has("api/server.ts#router.get(\"/r\")", "api/server.ts#helper", "call"), "the callback's calls from the definitions of its sites");
+  assert.ok(has("api/server.ts#<module>", "api/server.ts#router.get(\"/r\")", "callback"), "the module level hands the callback on");
+  assert.deepEqual(label("tool", "mcp tools → server.setRequestHandler()")?.targets, ["api/server.ts#server.setRequestHandler()"], "an MCP server's tool handler");
+  assert.deepEqual(label("tool", "mcp tool → weather")?.targets, ["api/server.ts#server.registerTool(\"weather\")"], "registerTool with an inline handler, labelled with the tool's name");
+  assert.deepEqual(label("http", "GET /a")?.targets, ["api/server.ts#app.get(\"/a\")"], "in a chain each route gets its own inline handler");
+  assert.deepEqual(label("http", "POST /b")?.targets, ["api/server.ts#app.get(\"/a\").post(\"/b\")"]);
+  assert.deepEqual(g.entries.filter((e) => e.kind === "hook" && e.file === "api/server.ts").flatMap((e) => e.targets).sort(), ["api/server.ts#app.use()", "api/server.ts#app.use()~2", "api/server.ts#app.use()~3"], "every middleware of one app.use call");
+  assert.deepEqual(label("hook", "middleware → app.use()")?.targets, ["api/server.ts#app.use()"], "an inline middleware");
+  // B5
+  assert.deepEqual(label("tool", "@mcp.tool → get_properties")?.targets, ["mcp/app/api.py#CasaviAPI.get_properties"], "the call form of a decorator, through a wrapper, to a method of an imported class");
+  assert.ok(has("mcp/app/server.py#<module>", "mcp/app/server.py#fallback", "callback"), "a dispatch table hands its functions on");
+  // B3
+  assert.deepEqual(ent("http").filter(([l]) => l.includes("/users")), [["GET /api/users/:id", ["nest/src/users.controller.ts#UsersController.one"]], ["POST /api/users", ["nest/src/users.controller.ts#UsersController.create"]]], "controller prefix, method decorators, the global prefix");
+  assert.ok(ent("main").some(([l, tg]) => l === "nest/src/main.ts (server)" && tg.includes("nest/src/main.ts#bootstrap")), `nest start / node dist/main → src/main.ts (${JSON.stringify(ent("main"))})`);
+  assert.ok(label("http", "GET /staff/:id"), `another app's global prefix stays out (${JSON.stringify(ent("http").map(([l]) => l))})`);
+  assert.deepEqual([isManifest("build/docker/Dockerfile"), isManifest("infra/build/Procfile"), isManifest("web/dist/index.html"), isManifest("web/index.html")], [true, true, false, true], "output folders only hide index.html");
+  // B4
+  assert.deepEqual(label("page", "web/src/main.jsx (app)")?.targets, ["web/src/main.jsx#<module>"], "index.html's script is a page");
+  assert.deepEqual(label("page", "boot/boot.js (app)")?.targets, ["boot/boot.js#<module>"], "a script of index.html that mounts nothing is a page too");
+  assert.ok(has("boot/boot.js#<module>", "boot/start.js#start", "call"), "and runs what it calls");
+  assert.ok(has("web/src/main.jsx#<module>", "web/src/App.jsx#App", "call"), "JSX on the module level renders the imported component");
+  assert.ok(has("web/src/App.jsx#App", "web/src/Login.jsx#Login", "callback"), "a component handed on as a JSX attribute");
+  assert.deepEqual(label("page", "mobile/App.tsx (app)")?.targets, ["mobile/App.tsx#<module>", "mobile/App.tsx#App"], "Expo's App: its module level and its default component");
+  // B1
+  assert.deepEqual(label("page", "/")?.targets, ["next/src/app/page.tsx#Home"], "a Next.js page under src/");
+  assert.deepEqual(label("hook", "Next.js middleware")?.targets, ["next/src/middleware.ts#middleware"], "and its middleware");
+  // B7
+  assert.ok(has("chat/api/client.js#send", "packages/api/src/headers.ts#resolveHeaders", "call"), "a require of a workspace package, through export *");
+  assert.ok(!g.edges.some((e) => e.to.startsWith("chat/fixtures/")), "a fixture package of the same name is no workspace package");
+  assert.ok(has("chat/api/client.js#send", "packages/api/src/url.ts#deriveBaseURL", "call"), "a renamed re-export");
+  // B6
+  assert.deepEqual(ent("hook").filter(([l]) => l.startsWith("alembic")).map(([l]) => l).sort(), ["alembic downgrade → 0001_init.py", "alembic env → db/alembic/env.py", "alembic upgrade → 0001_init.py"]);
+  // B8
+  const worker = label("main", "svc/worker.py");
+  assert.ok(worker?.targets.includes("agents/plugins/jet/plugin.py#<module>"), `a program reaches the plugins its imports load (${JSON.stringify(worker)})`);
+  assert.ok(has("agents/plugins/jet/plugin.py#<module>", "agents/plugins/jet/plugin.py#build", "call"), "the plugin registers itself");
+
+  // ── B2 through the real route: the definitions of the call sites come from the language server
+  const P25 = path.join(root, "proj25");
+  const TARGET25 = { projectId: "p25", instance: null };
+  const SERVER = [
+    "function helper(x) {",                          // 0
+    "  return x;",                                   // 1
+    "}",                                             // 2
+    "class Db {",                                    // 3
+    "  load() {",                                    // 4
+    "    return 1;",                                 // 5
+    "  }",                                           // 6
+    "}",                                             // 7
+    "const db = new Db();",                          // 8
+    "router.get(\"/r\", async (req, res) => {",      // 9
+    "  res.json(helper(db.load()));",                // 10
+    "});",                                           // 11
+  ].join("\n") + "\n";
+  fs.mkdirSync(path.join(P25, "src"), { recursive: true });
+  fs.writeFileSync(path.join(P25, "src", "server.ts"), SERVER);
+  const sh = (...args) => execFileSync("git", args, { cwd: P25, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com", GIT_CONFIG_NOSYSTEM: "1", HOME: root } });
+  sh("init", "-q", "-b", "main"); sh("add", "-A"); sh("commit", "-q", "-m", "init");
+  const sc = JSON.parse(fs.readFileSync(SCENARIO, "utf8"));
+  sc.symbols[path.join(P25, "src", "server.ts")] = [
+    fnSym(SERVER, "helper"),
+    sym("Db", 5, r(3, 0, 7, 1), r(3, 6, 3, 8), [sym("load", 6, r(4, 2, 6, 3), r(4, 2, 4, 6))]),
+    sym("router.get(\"/r\") callback", 12, r(9, SERVER.split("\n")[9].indexOf("async"), 11, 1)),
+  ];
+  fs.writeFileSync(SCENARIO, JSON.stringify(sc));
+  try {
+    await indexed(P25, "p25");
+    const g25 = (await route("graph", {}, { projectId: "p25" }, P25)).body;
+    const cb = "src/server.ts#router.get(\"/r\")";
+    assert.ok(g25.functions.some((f) => f.id === cb), "the callback is a function of the map");
+    assert.ok(g25.edges.some((e) => e.from === cb && e.to === "src/server.ts#helper" && e.kind === "call"), "its call of helper, through the definition");
+    assert.ok(g25.edges.some((e) => e.from === cb && e.to === "src/server.ts#Db.load" && e.kind === "call"), "its call of a method on an object");
+    assert.deepEqual(g25.entries.filter((e) => e.kind === "http").map((e) => [e.label, e.targets]), [["GET /r", [cb]]], "the route's handler");
+  } finally {
+    await codemapSettled(TARGET25);
+  }
 });

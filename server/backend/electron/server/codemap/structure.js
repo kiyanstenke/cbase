@@ -24,6 +24,24 @@
 //   implicit    [{ cls, name }] Python methods the language calls itself: dunders (not the constructors), validators, properties
 //   lineCount   the number of lines (the module level of a file reaches to its end)
 //   defaultFn   name JS/TS: the default export when it names a function (`export default function Page`, `export default Page`)
+//   ── Fassung 8 ──
+//   callbacks   [{ offset, callAt }] JS/TS: an anonymous function handed to a call (`router.get("/x", async (req, res) => …)`) —
+//               `offset` its start, `callAt` the start of the call it is an argument of (a route of that call takes it as handler)
+//   callSites   [{ offset, name }] JS/TS: the callee name of every call and `new` (`db.get(…)` → `get`, `new X()` → `X`) — the
+//               index asks their definition inside an anonymous callback, which has no call hierarchy of its own
+//   pkgCalls    [{ offset, local, prop? }] JS/TS: inside a function, a call of a name imported from a PACKAGE (a bare specifier,
+//               `foo()` or `ns.foo()`) — graph.js resolves it when the package is one of the project's workspace packages
+//   jsxPasses   [{ offset, name }] JS/TS: a bare name as the value of a JSX attribute (`<Stack.Screen component={Login} />`,
+//               `onPress={save}`) — handed on like an argument (extract.js adds it to `passes`)
+//   moduleRefs  [{ offset, name }] a bare name as a VALUE of an object/dict or an element of an array/list outside every function
+//               (`const PANELS = { annotation: AnnotationPanel }`, `HANDLERS = {"a": handle_a}`) — a dispatch table hands it on
+//   reexports   [{ spec, names? }] JS/TS: `export * from "x"` (no names) and `export { a, b as c } from "x"` ([{ name, as }])
+//   importsSubmodules  Python: the package loads all its submodules (`importlib.import_module(f"{__name__}.…")` over
+//               `pkgutil.iter_modules(__path__)`) — plugins that register themselves on import
+//   JSX on the module level (`createRoot(el).render(<App />)`) counts as a module call of the component; the call form of a
+//   decorator (`mcp.tool(name="x")(f)`, also through a wrapper `(wrap(Api.get))`) is a tool like `@mcp.tool`; an MCP server's
+//   `x.tool(…, f)` / `x.registerTool(…, f)` / `x.setRequestHandler(CallTool…, f)` and `app.use(f)` take an inline function too
+//   (`callAt` instead of `name`).
 // }
 import { parser as jsParser } from "@lezer/javascript";
 import { parser as pyParser } from "@lezer/python";
@@ -57,7 +75,10 @@ export function structureOf(text, language, file = "") {
   memo = { key, value };
   return value;
 }
-const empty = () => ({ lineCount: 0, fnBindings: [], aliases: {}, moduleCalls: [], hooks: [], tools: [], decorated: [], registries: [], selfRefs: [], implicit: [], defaultFn: null });
+const empty = () => ({ lineCount: 0, fnBindings: [], aliases: {}, moduleCalls: [], hooks: [], tools: [], decorated: [], registries: [], selfRefs: [], implicit: [], defaultFn: null,
+  callbacks: [], callSites: [], pkgCalls: [], jsxPasses: [], moduleRefs: [], reexports: [], importsSubmodules: false });
+const SITE_CAP = 400; // call sites inside callbacks per file: each costs one definition request
+const MCP_TOOL_CALL = /^(tool|registerTool)$/;
 
 function compute(src, language, file) {
   const py = language === "python";
@@ -84,6 +105,49 @@ function compute(src, language, file) {
     return res;
   };
   const bareNames = (list) => kids(list).filter((k) => k.name === "VariableName");
+  // Fassung 8: names a JS/TS file imports from a PACKAGE (bare specifier) — `import a, { b as c } from "p"`, `import * as ns`,
+  // `const x = require("p")`, `const { y } = require("p")`
+  const bareLocals = new Set();
+  const bare = (s) => { const v = stringValue(s); return v !== null && !v.startsWith(".") && !v.startsWith("/"); };
+  const stringValue = (s) => (s && s.name === "String" ? text(s).slice(1, -1) : null);
+  if (!py) {
+    tree.iterate({
+      enter(ref) {
+        const n = ref.node;
+        if (n.name === "ImportDeclaration") {
+          const ks = kids(n);
+          if (!bare(ks.find((k) => k.name === "String"))) return false;
+          const collect = (m) => { for (const k of kids(m)) { if (k.name === "VariableDefinition") bareLocals.add(text(k)); else if (k.name === "ImportGroup") collect(k); } };
+          collect(n);
+          return false;
+        }
+        if (n.name === "VariableDeclaration") {
+          const ks = kids(n);
+          const eq = ks.findIndex((k) => k.name === "Equals");
+          const v = ks[eq + 1];
+          if (eq < 1 || v?.name !== "CallExpression" || text(v.firstChild) !== "require" || !bare(argsOf(v)[0])) return undefined;
+          const target = ks[eq - 1];
+          if (target.name === "VariableDefinition") bareLocals.add(text(target));
+          else if (target.name === "ObjectPattern") for (const p of kids(target)) if (p.name === "PatternProperty") { const id = kids(p).filter((k) => k.name === "VariableDefinition" || k.name === "PropertyName").at(-1); if (id) bareLocals.add(text(id)); }
+        }
+        return undefined;
+      },
+    });
+    for (const m of src.matchAll(/\bexport\s+\*\s+from\s+["']([^"']+)["']/g)) push(out.reexports, { spec: m[1] });
+    for (const m of src.matchAll(/\bexport\s+(?:type\s+)?\{([^}]*)\}\s*from\s+["']([^"']+)["']/g)) {
+      const names = m[1].split(",").map((p) => p.trim().replace(/^type\s+/, "")).filter(Boolean).map((p) => { const [name, as] = p.split(/\s+as\s+/); return { name: name.trim(), as: (as || name).trim() }; });
+      push(out.reexports, { spec: m[2], names });
+    }
+  }
+  // the target of a decorator in call form: `f`, `Cls.method`, or the same inside a wrapper `wrap(…)` (up to three deep)
+  const callTarget = (a, depth = 0) => {
+    if (!a || depth > 3) return null;
+    if (a.name === "VariableName") return text(a);
+    if (a.name === "MemberExpression") return text(a).replace(/^(self|cls|this)\./, "").replace(/\s+/g, "");
+    if (a.name === "CallExpression") return callTarget(argsOf(a)[0], depth + 1);
+    return null;
+  };
+  const firstString = (args) => { const s = args[0]?.name === "String" ? text(args[0]).slice(1, -1) : null; return s && s.length <= 60 ? s : null; };
 
   tree.iterate({
     enter(ref) {
@@ -121,6 +185,26 @@ function compute(src, language, file) {
         if (d?.name === "FunctionDeclaration") { const v = kids(d).find((k) => k.name === "VariableDefinition"); if (v) out.defaultFn = text(v); }
         else if (d?.name === "VariableName") out.defaultFn = text(d);
       }
+      // a dispatch table on the module level: names as values of an object/dict or elements of an array/list
+      if ((n.name === "ObjectExpression" || n.name === "ArrayExpression" || n.name === "DictionaryExpression") && !insideFn(n)) {
+        const ks = kids(n);
+        for (let i = 0; i < ks.length; i++) {
+          const k = ks[i];
+          if (n.name === "ObjectExpression" && k.name === "Property") { const v = kids(k).at(-1); if (v?.name === "VariableName" && kids(k).length > 1) push(out.moduleRefs, { offset: v.from, name: text(v) }); }
+          else if (n.name === "ArrayExpression" && k.name === "VariableName") push(out.moduleRefs, { offset: k.from, name: text(k) });
+          else if (n.name === "DictionaryExpression" && k.name === "VariableName" && ks[i - 1]?.name === ":") push(out.moduleRefs, { offset: k.from, name: text(k) });
+        }
+      }
+      if (!py && n.name === "JSXAttribute") {
+        const esc = kids(n).find((k) => k.name === "JSXEscape");
+        const v = esc ? kids(esc).filter((k) => k.name !== "{" && k.name !== "}") : [];
+        if (v.length === 1 && v[0].name === "VariableName") push(out.jsxPasses, { offset: v[0].from, name: text(v[0]) });
+      }
+      // ── JSX on the module level renders a component: a module call of it (`createRoot(el).render(<App />)`) ──────────────────
+      if (!py && (n.name === "JSXSelfClosingTag" || n.name === "JSXOpenTag") && !insideFn(n)) {
+        const id = kids(n).find((k) => k.name === "JSXIdentifier");
+        if (id && /^[A-Z]/.test(text(id))) push(out.moduleCalls, { offset: id.from, name: text(id) });
+      }
       // ── calls: module level, hooks, tools, method references ───────────────────────────────────────────────────────────────
       if (n.name === "CallExpression" || n.name === "NewExpression") {
         const callee = n.name === "NewExpression" ? kids(n).find((k) => k.name !== "new") : n.firstChild;
@@ -129,6 +213,33 @@ function compute(src, language, file) {
         if (!fn && n.name === "CallExpression" && callee?.name === "VariableName") push(out.moduleCalls, { offset: callee.from, name });
         const argList = kids(n).find((k) => k.name === "ArgList");
         const args = argsOf(n);
+        if (!py) {
+          // Fassung 8: call sites, anonymous callbacks, package calls, MCP tools and inline middleware
+          const site = callee?.name === "VariableName" ? callee : callee?.name === "MemberExpression" ? kids(callee).filter((k) => k.name === "PropertyName" || k.name === "VariableName").at(-1) : null;
+          if (site && name !== "require" && out.callSites.length < SITE_CAP) out.callSites.push({ offset: site.from, name: text(site) });
+          // `callAt`: the call's own argument list, unique per call also in a chain (`app.get(…, f).post(…, g)`)
+          const callAt = kids(n).find((k) => k.name === "ArgList")?.from ?? n.from;
+          for (const a of args) if (isFnNode(a)) push(out.callbacks, { offset: a.from, callAt });
+          if (fn && callee?.name === "VariableName" && bareLocals.has(name)) push(out.pkgCalls, { offset: callee.from, local: name });
+          if (fn && callee?.name === "MemberExpression") {
+            const mk = kids(callee);
+            if (mk.length === 3 && mk[0].name === "VariableName" && bareLocals.has(text(mk[0])) && mk[2].name === "PropertyName") push(out.pkgCalls, { offset: mk[2].from, local: text(mk[0]), prop: text(mk[2]) });
+          }
+          if (callee?.name === "MemberExpression" && n.name === "CallExpression") {
+            const last = args.at(-1);
+            const label = firstString(args);
+            const handed = (how) => { if (last?.name === "VariableName") push(out.tools, { offset: last.from, name: text(last), how, ...(label ? { label } : {}) }); else if (isFnNode(last)) push(out.tools, { offset: n.from, callAt, how, ...(label ? { label } : {}) }); };
+            if (MCP_TOOL_CALL.test(name) && args.length >= 2) handed("mcp tool");
+            if (name === "setRequestHandler" && args[0] && /CallTool/.test(text(args[0]))) handed("mcp tools");
+            if (name === "use") for (const a of args) if (isFnNode(a)) push(out.hooks, { offset: a.from, fnAt: a.from, how: "middleware" });
+          }
+        }
+        // the call form of a decorator: `mcp.tool(name="x")(f)` / `…(wrap(Api.get))`
+        if (py && callee?.name === "CallExpression" && TOOL_DECO.test(lastName(callee.firstChild) || "")) {
+          const target = callTarget(args[0]);
+          if (target) push(out.tools, { offset: n.from, name: target, how: `@${text(callee.firstChild).replace(/\s+/g, "")}` });
+        }
+        if (py && name === "import_module" && args[0] && /__name__/.test(text(args[0]))) out.importsSubmodules = true;
         if (py) {
           for (const kw of kwargs(argList)) {
             if (kw.key === "lifespan" && kw.value.name === "VariableName") push(out.hooks, { offset: kw.value.from, name: text(kw.value), how: "lifespan" });

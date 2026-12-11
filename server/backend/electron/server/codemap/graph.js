@@ -74,6 +74,9 @@ function nextRootOf(rel) {
   const m = NEXT_APP.exec(rel) || NEXT_PAGES.exec(rel);
   return m ? m[1] : null;
 }
+// Fassung 8: the greedy prefix swallows a `src/` folder (`src/app/page.tsx` → "src/") — the project root is the folder of the
+// next.config, so a prefix ending in `src/` also counts for the folder above it
+const underNext = (projects, prefix) => prefix !== null && prefix !== undefined && (projects.has(prefix) || (/(^|\/)src\/$/.test(prefix) && projects.has(prefix.slice(0, -4))));
 
 export function buildGraph({ root, version, entries, tests = false, changes = null, clipped = false }) {
   const shown = Object.entries(entries || {}).filter(([, e]) => e && !e.generated && (tests || !e.test)).sort(([a], [b]) => a.localeCompare(b));
@@ -106,21 +109,27 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
   const live = Object.fromEntries(Object.entries(entries || {}).filter(([, e]) => e && !e.generated));
   const bindings = importBindings(live);
   // Fassung 7: an ALIAS (`export const GET = forward`) is the function it names.
-  const ownFn = (rel, name) => sameFileByName(rel, name) || (live[rel]?.aliases?.[name] ? sameFileByName(rel, live[rel].aliases[name]) : null);
+  // Fassung 8: `Class.method` (a decorator route's handler, a tool in call form) is the method of that class in the file
+  const dotted = (rel, name) => { const i = String(name).lastIndexOf("."); if (i < 1) return null; const cls = name.slice(0, i), m = name.slice(i + 1); return (byFile.get(rel) || []).find((f) => f.name === m && f.container && (f.container === cls || f.container.endsWith(`.${cls}`))) || null; };
+  const ownFn = (rel, name) => sameFileByName(rel, name) || dotted(rel, name) || (live[rel]?.aliases?.[name] ? sameFileByName(rel, live[rel].aliases[name]) : null);
 
   // Fassung 7: the MODULE LEVEL of a file as a node of its own (`<file>#<module>`, kind "module"): what runs on import — calls
   // outside every function, functions handed on there, the modules it imports. Made for a file whose top level calls or hands on
   // a function of the project, and for every server module (a program run as `module:app`); `innermost` falls back to it for a position outside every function.
   const programs = new Map(); // rel → [{ name, module }]
+  const routerDirs = []; // Fassung 8: expo-router's `app/` folders — every screen in them is a page
   for (const e of Object.values(entries || {})) {
     for (const p of e?.programs || []) {
+      if (p.router) { routerDirs.push(p.file); continue; }
       const hit = [p.file, ...(Array.isArray(p.alts) ? p.alts : [])].find((f) => byFile.has(f));
       if (!hit) continue;
       if (!programs.has(hit)) programs.set(hit, []);
-      programs.get(hit).push({ name: p.name || "", module: Boolean(p.module) });
+      programs.get(hit).push({ name: p.name || "", module: Boolean(p.module), ...(p.page ? { page: true } : {}) });
     }
   }
   for (const [rel, e] of shown) if (e.mainGuard && !programs.has(rel)) programs.set(rel, [{ name: "", module: false }]);
+  // Fassung 8: a file that mounts a user interface (`createRoot(…).render(<App />)`) is a page of its own
+  for (const [rel, e] of shown) if (e.appRoot) { if (!programs.has(rel)) programs.set(rel, []); programs.get(rel).push({ name: "", module: false, page: true }); }
   // `uvicorn.run("app.main:app")` in a program: the served module is a server module of that program (closest file of that path)
   const served = new Map(); // program rel → [served rel]
   const common = (a, b) => { const x = a.split("/"), y = b.split("/"); let n = 0; while (n < x.length - 1 && n < y.length - 1 && x[n] === y[n]) n++; return n; };
@@ -135,20 +144,24 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
       programs.get(hits[0]).push({ name: null, module: true, servedOnly: true });
     }
   }
-  const topLevel = (rel, at) => !(byFile.get(rel) || []).some((fn) => contains(fn, at));
+  const topLevel = (rel, at) => !(byFile.get(rel) || []).some((fn) => fn.kind !== "module" && contains(fn, at));
   const exportedOnly = (name) => { const l = (byName.get(name) || []).filter((fn) => fn.exported); return l.length === 1 ? l[0] : null; };
   const moduleOf = new Map();
+  const exportMemo = new Map(), importsMemo = new Map(), reachedMemo = new Map(), subOf = new Map(); // Fassung 8 memos
   for (const [rel, e] of shown) {
     if (!e.language) continue;
-    const handsOn = (e.moduleCalls || []).some((c) => sameFileByName(rel, c.name) || exportedOnly(c.name) || classesNamed(c.name))
-      || (e.passes || []).some((p) => topLevel(rel, p.at) && (sameFileByName(rel, p.name) || exportedOnly(p.name)));
-    if (!handsOn && !(programs.get(rel) || []).some((p) => p.module)) continue;
+    const named = (n) => sameFileByName(rel, n) || importedFn(rel, n) || exportedOnly(n);
+    const handsOn = (e.moduleCalls || []).some((c) => named(c.name) || classesNamed(c.name))
+      || (e.passes || []).some((p) => topLevel(rel, p.at) && named(p.name))
+      || (e.moduleRefs || []).some((p) => topLevel(rel, p.at) && named(p.name));
+    const callbacks = (byFile.get(rel) || []).some((f) => f.callback);
+    if (!handsOn && !callbacks && !(programs.get(rel) || []).some((p) => p.module || p.page)) continue;
     const list = byFile.get(rel);
     let last = Number.isInteger(e.lineCount) ? e.lineCount : 0;
     for (const fn of list) last = Math.max(last, fn.end.line);
     for (const c of [...(e.moduleCalls || []), ...(e.passes || [])]) last = Math.max(last, c.at.line);
     // `lines` counts the module level's facts, not the file: an edit inside a function must not make it glow as changed
-    const facts = (e.moduleCalls || []).length + (e.passes || []).filter((p) => topLevel(rel, p.at)).length;
+    const facts = (e.moduleCalls || []).length + (e.passes || []).filter((p) => topLevel(rel, p.at)).length + (e.moduleRefs || []).length + (byFile.get(rel) || []).filter((f) => f.callback).length;
     const mod = { id: `${rel}#<module>`, file: rel, name: "<module>", kind: "module", exported: false, start: { line: 0, character: 0 }, end: { line: last + 1, character: 0 }, selection: { line: 0, character: 0 }, lines: facts };
     list.unshift(mod);
     functions.push(mod);
@@ -156,13 +169,20 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
     moduleOf.set(rel, mod);
   }
 
+  // Fassung 8: the anonymous callback (`router.get("/x") callback`) handed to the call that starts at `at` — the last one
+  const same = (a, b) => a && b && a.line === b.line && a.character === b.character;
+  const callbackOf = (rel, at) => (byFile.get(rel) || []).filter((f) => f.callback && same(f.callAt, at)).at(-1) || null;
+  // a callback by its own start (a middleware of `app.use(f1, f2)` names its own function)
+  const callbackAt = (rel, at) => (byFile.get(rel) || []).find((f) => f.callback && same(f.start, at)) || null;
   // Route kinds first: a bridge leads to a handler.
   const routes = [];
   const full = routePaths(live);
   for (const [rel, e] of shown) {
     (e.routes || []).forEach((r, i) => {
       const enclosing = r.enclosing ? innermost(byFile.get(rel), r.at) : null;
-      const handler = r.handler ? ownFn(rel, r.handler) : enclosing?.kind === "module" ? null : enclosing;
+      // Fassung 8: an inline handler is the LAST anonymous callback of the route's call
+      const inline = !r.handler && !r.enclosing ? callbackOf(rel, r.argsAt || r.at) : null;
+      const handler = r.handler ? ownFn(rel, r.handler) : inline || (enclosing?.kind === "module" ? null : enclosing);
       if (!handler) return;
       handler.kind = "route";
       routes.push({ ...r, paths: full.get(rel)?.[i] || [r.path], handler });
@@ -241,14 +261,95 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
   // Fassung 7: what the call hierarchy does not report.
   const span = (at, name) => [{ ...at, end: { line: at.line, character: at.character + String(name).length } }];
   const indirect = (from, to, at, name) => { if (from && to && from.id !== to.id && !calls.has(`${from.id}\0${to.id}`)) edge(from.id, to.id, "callback", at ? span(at, name) : []); };
-  const resolveName = (rel, name) => ownFn(rel, name) || exportedOnly(name);
+  const resolveName = (rel, name) => ownFn(rel, name) || importedFn(rel, name) || exportedOnly(name);
+  // Fassung 8: what runs on import, through the imports of files that have no module node themselves (a package's
+  // `__init__.py` that only imports), the packages a Python import runs (`a.b.c` runs `a/__init__.py` and `a/b/__init__.py`)
+  // and the submodules a package loads itself (`importlib.import_module(f"{__name__}.…")`) — the module nodes reached first
+  const pyPackages = (f) => {
+    const out = [];
+    if (live[f]?.language !== "python") return out;
+    let dir = f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "";
+    if (f.endsWith("/__init__.py")) dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : "";
+    while (dir && live[`${dir}/__init__.py`]) { out.push(`${dir}/__init__.py`); dir = dir.includes("/") ? dir.slice(0, dir.lastIndexOf("/")) : ""; }
+    return out;
+  };
+  const submodules = (f) => {
+    if (!live[f]?.importsSubmodules || !f.endsWith("__init__.py")) return [];
+    if (subOf.has(f)) return subOf.get(f);
+    const dir = f.slice(0, -"__init__.py".length);
+    const list = Object.keys(live).filter((x) => x !== f && x.startsWith(dir) && /^[^/]+\.py$|^[^/]+\/__init__\.py$/.test(x.slice(dir.length)) && live[x]?.language === "python");
+    subOf.set(f, list);
+    return list;
+  };
+  const importsOf = (f) => {
+    if (importsMemo.has(f)) return importsMemo.get(f);
+    const direct = [...bindings(f).values()].map((b) => b.file);
+    const list = [...new Set([...direct, ...direct.flatMap(pyPackages), ...submodules(f)])];
+    importsMemo.set(f, list);
+    return list;
+  };
+  function reachedModules(rel) {
+    if (reachedMemo.has(rel)) return reachedMemo.get(rel);
+    const out = new Set(), seenF = new Set([rel]);
+    reachedMemo.set(rel, out);
+    let frontier = importsOf(rel);
+    for (let depth = 0; depth < 8 && frontier.length; depth++) {
+      const next = [];
+      for (const f of frontier) {
+        if (seenF.has(f)) continue;
+        if (seenF.size >= 400) break;
+        seenF.add(f);
+        if (moduleOf.has(f)) { out.add(f); continue; }
+        next.push(...importsOf(f));
+      }
+      frontier = next;
+    }
+    return out;
+  }
+  // Fassung 8: a name imported from another file of the project — the function it is there, also through re-exports
+  // (`export * from`, `export { a as b } from`) and a workspace package's entry
+  function exportOf(file, name, depth = 0, seenX = new Set()) {
+    if (!file || !name || depth > 6 || seenX.has(`${file}\0${name}`)) return null;
+    const key = `${file}\0${name}`;
+    if (depth === 0 && exportMemo.has(key)) return exportMemo.get(key);
+    seenX.add(key);
+    const hit = exportFrom(file, name, depth, seenX);
+    if (depth === 0) exportMemo.set(key, hit);
+    return hit;
+  }
+  function exportFrom(file, name, depth, seenX) {
+    if (name === "default") { const d = live[file]?.defaultFn || live[file]?.mounts?.defaultExport; return d ? exportOf(file, d, depth + 1, seenX) : null; }
+    const own = sameFileByName(file, name) || dotted(file, name) || (live[file]?.aliases?.[name] ? sameFileByName(file, live[file].aliases[name]) : null);
+    if (own) return own;
+    const again = bindings(file).get(name);
+    if (again?.attr) return exportOf(again.file, again.attr, depth + 1, seenX);
+    for (const r of live[file]?.reexports || []) {
+      const target = bindings.jsModule(file, r.spec);
+      if (!target) continue;
+      if (!r.names) { const hit = exportOf(target, name, depth + 1, seenX); if (hit) return hit; continue; }
+      const n = r.names.find((x) => x.as === name);
+      if (n) return exportOf(target, n.name, depth + 1, seenX);
+    }
+    return null;
+  }
+  function importedFn(rel, name) {
+    const i = String(name).indexOf(".");
+    const head = i > 0 ? name.slice(0, i) : name;
+    const b = bindings(rel).get(head);
+    if (!b) return null;
+    if (i > 0) return b.attr === null ? exportOf(b.file, name.slice(i + 1)) : (b.attr ? exportOf(b.file, `${b.attr === "default" ? (live[b.file]?.defaultFn || head) : b.attr}.${name.slice(i + 1)}`) : null);
+    return b.attr ? exportOf(b.file, b.attr) : null;
+  }
   const classCtor = (rel, name) => { const k = classAt(rel, null, name) || ((classesByName.get(name) || []).length === 1 ? classesByName.get(name)[0] : null); return k ? ctorOf(k) : null; };
   for (const [rel, e] of shown) {
     const mod = moduleOf.get(rel);
     // the module level: its calls (a class call to the constructor) and the modules it imports
     if (mod) {
       for (const c of e.moduleCalls || []) { const to = resolveName(rel, c.name) || classCtor(rel, c.name); if (to && to.id !== mod.id) edge(mod.id, to.id, "call", span(c.at, c.name)); }
-      for (const b of bindings(rel).values()) { const m = moduleOf.get(b.file); if (m && m !== mod) indirect(mod, m, null, null); }
+      for (const f of reachedModules(rel)) { const m = moduleOf.get(f); if (m && m !== mod) indirect(mod, m, null, null); }
+      // Fassung 8: the anonymous callbacks it hands on (a route handler, a request handler, a middleware) and its dispatch tables
+      for (const cb of (byFile.get(rel) || []).filter((f) => f.callback)) indirect(mod, cb, null, null);
+      for (const r of e.moduleRefs || []) if (topLevel(rel, r.at)) indirect(mod, resolveName(rel, r.name) || null, r.at, r.name);
     }
     // a nested function hangs on the function that defines it (it is returned, handed on or called later)
     const qualified = new Map();
@@ -282,6 +383,17 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
       const ctor = cls ? ctorOf(cls) : null;
       if (ctor && ctor.id !== member.id) indirect(ctor, member, null, null);
       for (const c of constructsTo.get(`class:${rel}#${m.cls}`) || []) indirect({ id: c.from }, member, null, null);
+    }
+  }
+
+  // Fassung 8: calls of names imported from a workspace PACKAGE (`import { x } from "@scope/api"`) — the language server knows
+  // nothing of them where no node_modules are installed; the package's source does
+  for (const [rel, e] of shown) {
+    for (const c of e.pkgCalls || []) {
+      const from = innermost(byFile.get(rel), c.at);
+      if (!from || from.kind === "module") continue;
+      const to = importedFn(rel, c.prop ? `${c.local}.${c.prop}` : c.local);
+      if (to && to.id !== from.id && !calls.has(`${from.id}\0${to.id}`)) edge(from.id, to.id, "call", span(c.at, c.prop || c.local));
     }
   }
 
@@ -321,6 +433,14 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
     const e = entries[rel];
     const targets = [];
     const add = (fn) => { if (fn && !targets.includes(fn.id)) targets.push(fn.id); };
+    // Fassung 8: a page of a single-page app (index.html's script, Expo's App, a file that mounts the UI): its module level and
+    // its default component
+    if (list.some((x) => x.page)) {
+      const pt = [];
+      for (const fn of [moduleOf.get(rel), e?.defaultFn ? ownFn(rel, e.defaultFn) : null]) if (fn && !pt.includes(fn.id)) pt.push(fn.id);
+      if (pt.length) addEntry({ key: `page:${rel}`, kind: "page", label: `${rel} (app)`, file: rel, line: 0, targets: pt });
+      if (list.every((x) => x.page)) continue;
+    }
     for (const p of list.filter((x) => x.name)) {
       const fn = sameFileByName(rel, p.name);
       if (fn) addEntry({ key: `main:${rel}#${p.name}`, kind: "main", label: `${rel} → ${p.name}`, file: rel, line: fn.start.line, targets: [fn.id] });
@@ -330,6 +450,8 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
       // a program runs its module level (imports included), then its `__main__` block or, in JS, its top-level calls, and the
       // module a server runner in it is handed
       add(moduleOf.get(rel));
+      // Fassung 8: a program without a module node of its own still runs what it imports
+      if (!moduleOf.has(rel)) for (const f of reachedModules(rel)) add(moduleOf.get(f));
       for (const f of served.get(rel) || []) add(moduleOf.get(f));
       for (const c of e?.mainCalls || e?.topCalls || []) add(resolve(rel, c.name));
       addEntry({ key: `main:${rel}`, kind: "main", label: list.some((x) => x.module && !x.servedOnly) ? `${rel} (server)` : rel, file: rel, line: 0, targets });
@@ -338,7 +460,7 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
   // Fassung 7: pages (Next.js app and pages router), framework hooks, agent tools.
   const nextProjects = new Set(Object.keys(entries || {}).map((f) => NEXT_CONFIG.exec(f)?.[1]).filter((x) => x !== undefined));
   for (const [rel] of shown) {
-    const page = nextProjects.has(nextRootOf(rel)) ? nextPage(rel) : null;
+    const page = underNext(nextProjects, nextRootOf(rel)) ? nextPage(rel) : null;
     if (!page) continue;
     const e = entries[rel];
     const fn = (e.defaultFn && ownFn(rel, e.defaultFn)) || (byFile.get(rel) || []).find((f) => f.exported && f.kind !== "module" && !f.container) || null;
@@ -346,9 +468,33 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
   }
   for (const [rel] of shown) {
     const m = /^((?:.*\/)?)(?:src\/)?(middleware|proxy)\.[cm]?[jt]s$/.exec(rel);
-    if (!m || !nextProjects.has(m[1])) continue;
+    if (!m || !underNext(nextProjects, m[1])) continue;
     const fn = ownFn(rel, m[2]) || (entries[rel].defaultFn && ownFn(rel, entries[rel].defaultFn));
     if (fn) addEntry({ key: `hook:${fn.id}:next`, kind: "hook", label: `Next.js ${m[2]}`, file: rel, line: fn.start.line, targets: [fn.id] });
+  }
+  // Fassung 8: expo-router — every screen file under `app/` is a page (route groups and `_layout` like Next.js)
+  for (const dir of routerDirs) {
+    for (const [rel] of shown) {
+      if (!rel.startsWith(`${dir}/`) || !/\.[jt]sx?$/.test(rel) || /(^|\/)\+/.test(rel.slice(dir.length + 1))) continue;
+      const segs = rel.slice(dir.length + 1).replace(/\.[jt]sx?$/, "").split("/").filter((s) => !/^\(.*\)$/.test(s));
+      const layout = segs.at(-1) === "_layout";
+      const route = `/${segs.filter((s) => s !== "index" && s !== "_layout").join("/")}`;
+      const fn = (live[rel]?.defaultFn && ownFn(rel, live[rel].defaultFn)) || (byFile.get(rel) || []).find((f) => f.exported && f.kind !== "module" && !f.container);
+      if (fn) addEntry({ key: `page:${rel}`, kind: "page", label: layout ? `${route} (layout)` : route, file: rel, line: fn.start.line, targets: [fn.id] });
+    }
+  }
+  // Fassung 8: Alembic runs `env.py` and the `upgrade`/`downgrade` of every revision in `versions/` beside it
+  for (const [rel] of shown) {
+    const m = /^((?:.*\/)?)versions\/[^/]+\.py$/.exec(rel);
+    if (!m || !live[`${m[1]}env.py`]) continue;
+    for (const fn of (byFile.get(rel) || []).filter((f) => !f.container && (f.name === "upgrade" || f.name === "downgrade"))) {
+      addEntry({ key: `hook:${fn.id}:alembic`, kind: "hook", label: `alembic ${fn.name} → ${rel.split("/").pop()}`, file: rel, line: fn.start.line, targets: [fn.id] });
+    }
+  }
+  for (const [rel] of shown) {
+    if (!/(^|\/)env\.py$/.test(rel) || !Object.keys(live).some((f) => f.startsWith(rel.replace(/env\.py$/, "versions/")))) continue;
+    const targets = [moduleOf.get(rel), ...(byFile.get(rel) || []).filter((f) => !f.container && /^run_migrations_(online|offline)$/.test(f.name))].filter(Boolean).map((f) => f.id);
+    if (targets.length) addEntry({ key: `hook:${rel}:alembic-env`, kind: "hook", label: `alembic env → ${rel}`, file: rel, line: 0, targets });
   }
   const registries = new Map(); // decorator name → files defining it
   for (const [f, e] of Object.entries(live)) for (const n of e.registries || []) { if (!registries.has(n)) registries.set(n, new Set()); registries.get(n).add(f); }
@@ -356,12 +502,12 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
   const registryReaches = (rel, name) => { const at = registries.get(name); if (!at) return false; if (at.has(rel)) return true; for (const b of bindings(rel).values()) if (at.has(b.file)) return true; return false; };
   for (const [rel, e] of shown) {
     for (const h of e.hooks || []) {
-      const fn = resolve(rel, h.name);
+      const fn = h.fnAt ? callbackAt(rel, h.fnAt) : h.callAt ? callbackOf(rel, h.callAt) : resolve(rel, h.name);
       if (fn) addEntry({ key: `hook:${fn.id}:${h.how}`, kind: "hook", label: `${h.how} → ${fn.name}`, file: rel, line: h.at.line, targets: [fn.id] });
     }
     for (const t of e.tools || []) {
-      const fn = resolve(rel, t.name);
-      if (fn) addEntry({ key: `tool:${fn.id}`, kind: "tool", label: `${t.how === "tools" ? "tool" : t.how} → ${fn.name}`, file: rel, line: t.at.line, targets: [fn.id] });
+      const fn = t.callAt ? callbackOf(rel, t.callAt) : resolve(rel, t.name);
+      if (fn) addEntry({ key: `tool:${fn.id}`, kind: "tool", label: `${t.how === "tools" ? "tool" : t.how} → ${t.label || fn.name}`, file: rel, line: t.at.line, targets: [fn.id] });
     }
     for (const d of e.decorated || []) {
       if (!registryReaches(rel, d.deco)) continue;

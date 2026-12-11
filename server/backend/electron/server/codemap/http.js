@@ -144,6 +144,7 @@ export function mountFacts(text, language) {
   const { code } = maskSource(String(text ?? ""), language);
   const routers = [], includes = [], imports = [];
   let defaultExport = null;
+  let globalPrefix = null;
   const childOk = (c) => IDENT.test(c) || /^[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*$/.test(c) || /^require\(\s*["'][^"']+["']\s*\)$/.test(c);
   if (isPython(language)) {
     for (const m of code.matchAll(/^[ \t]*([A-Za-z_]\w*)\s*(?::[^=\n]+)?=\s*(?:[\w.]+\.)?(APIRouter|FastAPI|Blueprint|Flask)\s*\(/gm)) {
@@ -184,10 +185,12 @@ export function mountFacts(text, language) {
       if (m[1].startsWith("{")) for (const part of m[1].slice(1, -1).split(",")) { const [name, as] = part.trim().split(/\s*:\s*/); if (name && IDENT.test(name)) imports.push({ local: as || name, module: m[2], name }); }
       else imports.push({ local: m[1], module: m[2], name: "default" });
     }
+    // Fassung 8: NestJS `app.setGlobalPrefix("api")` — in front of every decorator route of that app (mounts.js)
+    globalPrefix = /\.setGlobalPrefix\(\s*["'`]([^"'`]*)["'`]/.exec(code)?.[1] ?? null;
     defaultExport = /\bexport\s+default\s+([A-Za-z_$][\w$]*)\s*;?\s*$/m.exec(code)?.[1] || /\bmodule\.exports\s*=\s*([A-Za-z_$][\w$]*)\s*;?\s*$/m.exec(code)?.[1] || null;
   }
-  if (!routers.length && !includes.length && !defaultExport && !imports.length) return null;
-  return { routers, includes, imports, ...(defaultExport ? { defaultExport } : {}) };
+  if (!routers.length && !includes.length && !defaultExport && !imports.length && globalPrefix === null) return null;
+  return { routers, includes, imports, ...(defaultExport ? { defaultExport } : {}), ...(globalPrefix !== null ? { globalPrefix } : {}) };
 }
 
 // ── Matching ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

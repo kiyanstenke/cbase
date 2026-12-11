@@ -33,10 +33,13 @@ import { mountFacts, routeDeclarations } from "./http.js";
 import { factsOf, pathOfPieces } from "./syntax.js";
 import { entryFacts } from "./entries.js";
 import { structureOf } from "./structure.js";
+import { isTestPath } from "./classify.js";
 
 // LSP SymbolKind numbers the map reads.
 const K = Object.freeze({ CLASS: 5, METHOD: 6, PROPERTY: 7, FIELD: 8, CONSTRUCTOR: 9, INTERFACE: 11, FUNCTION: 12, VARIABLE: 13, CONSTANT: 14 });
 const NAME = /^[A-Za-z_$][\w$]*$/;
+// tsserver names an anonymous function handed to a call after the call: `router.get("/x") callback`, `app.use() callback`
+const CALLBACK = /^(.+?) callback$/;
 
 const pos = (p) => ({ line: Number(p?.line) || 0, character: Number(p?.character) || 0 });
 const site = (r) => ({ ...pos(r?.start), end: pos(r?.end || r?.start) });
@@ -53,13 +56,30 @@ export function functionsOf(file, language, symbols, text) {
   // Fassung 7: the syntax tree says which variables hold a function (also wrapped ones and parameter lists over several lines);
   // the line heuristic stays as the fallback for a file the parser cannot read.
   const starts = lineStarts(text);
-  const bound = new Set(language === "python" ? [] : structureOf(text, language, file).fnBindings.map((b) => `${b.name}@${positionAt(starts, b.offset).line}`));
+  const st = language === "python" ? null : structureOf(text, language, file);
+  const bound = new Set(st ? st.fnBindings.map((b) => `${b.name}@${positionAt(starts, b.offset).line}`) : []);
+  // Fassung 8: an anonymous function handed to a call on the module level (tsserver's outline: `router.get("/x") callback`)
+  const callbacksAt = (st?.callbacks || []).map((c) => ({ at: positionAt(starts, c.offset), callAt: positionAt(starts, c.callAt) }));
   const out = [];
-  const walk = (list, chain, parentKind, topExported) => {
+  const walk = (list, chain, parentKind, topExported, inCallback = false) => {
     for (const s of Array.isArray(list) ? list : []) {
       const name = String(s?.name ?? "");
       const range = s?.range, sel = s?.selectionRange || s?.range;
       if (!range?.start || !range?.end) continue;
+      const cb = s.kind === K.FUNCTION && !NAME.test(name) ? CALLBACK.exec(name) : null;
+      if (cb) {
+        // only on the module level (inside a named function the call hierarchy of that function holds its calls); a callback in a
+        // callback belongs to the outer one
+        if (!chain.length && !inCallback && language !== "python") {
+          const start = pos(range.start), end = pos(range.end);
+          const hit = callbacksAt.find((c) => c.at.line === start.line && c.at.character === start.character)
+            || callbacksAt.find((c) => before(start, c.at) <= 0 && before(c.at, end) <= 0);
+          const label = cb[1].replace(/\s+/g, " ").slice(0, 120);
+          out.push({ id: functionId(file, undefined, label), file, name: label, kind: "function", exported: false, callback: true, start, end, selection: start, lines: end.line - start.line + 1, ...(hit ? { callAt: hit.callAt } : {}) });
+        }
+        if (Array.isArray(s.children) && s.children.length) walk(s.children, chain, s.kind, topExported, true);
+        continue;
+      }
       const named = NAME.test(name);
       const line = rows[pos(range.start).line] ?? "";
       const selLine = rows[pos(sel.start).line] ?? "";
@@ -81,7 +101,7 @@ export function functionsOf(file, language, symbols, text) {
         });
       }
       if (Array.isArray(s.children) && s.children.length) {
-        walk(s.children, named ? [...chain, name] : chain, s.kind, top ? Boolean(ownExported) : topExported);
+        walk(s.children, named ? [...chain, name] : chain, s.kind, top ? Boolean(ownExported) : topExported, inCallback);
       }
     }
   };
@@ -109,6 +129,30 @@ export function whereOf(file) {
   return parts.at(-1) || String(file || "");
 }
 const outsideInProject = (rel) => /(^|\/)(node_modules|site-packages|\.venv|venv)\//.test(rel);
+
+/** Fassung 8: the call sites inside the module-level callbacks of `functions` (the innermost callback holding the site; a site
+ *  inside a named function belongs to that function's call hierarchy) → [{ at, end, name, from }]. */
+export function callbackSites(file, language, text, functions) {
+  const cbs = functions.filter((fn) => fn.callback);
+  if (!cbs.length || language === "python") return [];
+  const starts = lineStarts(text);
+  const named = functions.filter((fn) => !fn.callback);
+  const within = (fn, p) => before(fn.start, p) <= 0 && before(p, fn.end) <= 0;
+  const out = [];
+  for (const s of structureOf(text, language, file).callSites) {
+    const at = positionAt(starts, s.offset);
+    if (named.some((fn) => within(fn, at))) continue;
+    let cb = null;
+    for (const fn of cbs) if (within(fn, at) && (!cb || before(cb.start, fn.start) <= 0)) cb = fn;
+    if (cb) out.push({ at, end: { line: at.line, character: at.character + s.name.length }, name: s.name, from: cb.id });
+  }
+  return out;
+}
+/** A call site's definition (lsp/actions.js indexReading `defs`) → the stored call of its callback (or null). */
+export function siteCall(site, def, listed) {
+  if (!site || !def?.file || !def.range) return null;
+  return callOf(site.from, { item: { name: site.name, file: def.file, range: def.range, selectionRange: def.range, ...(def.external ? { external: def.external } : {}) }, ranges: [{ start: site.at, end: site.end }] }, listed);
+}
 
 /** One outgoing call (`{ item, ranges }` of lsp/actions.js) → the stored call (or null). `listed(rel)`: a file of the map? */
 export function callOf(fromId, c, listed) {
@@ -142,7 +186,7 @@ function httpFacts(text, language, file, at) {
 // The structure facts (structure.js) with positions; empty lists stay out of the cache entry.
 function structureFacts(text, language, file, at) {
   const s = structureOf(text, language, file);
-  const pos_ = (list) => list.map(({ offset, ...rest }) => ({ at: at(offset), ...rest }));
+  const pos_ = (list) => list.map(({ offset, callAt, fnAt, ...rest }) => ({ at: at(offset), ...(callAt !== undefined ? { callAt: at(callAt) } : {}), ...(fnAt !== undefined ? { fnAt: at(fnAt) } : {}), ...rest }));
   const out = { lineCount: s.lineCount };
   if (Object.keys(s.aliases).length) out.aliases = s.aliases;
   if (s.moduleCalls.length) out.moduleCalls = pos_(s.moduleCalls);
@@ -153,6 +197,10 @@ function structureFacts(text, language, file, at) {
   if (s.selfRefs.length) out.selfRefs = pos_(s.selfRefs);
   if (s.implicit.length) out.implicit = s.implicit;
   if (s.defaultFn) out.defaultFn = s.defaultFn;
+  if (s.pkgCalls.length) out.pkgCalls = pos_(s.pkgCalls);
+  if (s.moduleRefs.length) out.moduleRefs = pos_(s.moduleRefs);
+  if (s.reexports.length) out.reexports = s.reexports;
+  if (s.importsSubmodules) out.importsSubmodules = true;
   return out;
 }
 
@@ -163,9 +211,9 @@ export function sourceFacts(file, language, text, ownNames = new Set(), ranges =
   const imported = importedNames(text, language);
   const mounts = mountFacts(text, language);
   return {
-    passes: passedNames(text, language).filter((p) => ownNames.has(p.name) || imported.has(p.name)).map((p) => ({ at: at(p.offset), name: p.name })),
+    passes: [...passedNames(text, language), ...(language === "python" ? [] : structureOf(text, language, file).jsxPasses)].filter((p) => ownNames.has(p.name) || imported.has(p.name)).sort((a, b) => a.offset - b.offset).map((p) => ({ at: at(p.offset), name: p.name })),
     ...httpFacts(text, language, file, at),
-    routes: routeDeclarations(text, language, file).map((r) => ({ at: at(r.offset), path: r.path, ...(r.method ? { method: r.method } : {}), ...(r.handler ? { handler: r.handler } : {}), ...(r.enclosing ? { enclosing: true } : {}), ...(r.receiver ? { receiver: r.receiver } : {}) })),
+    routes: routeDeclarations(text, language, file).map((r) => ({ at: at(r.offset), path: r.path, ...(r.method ? { method: r.method } : {}), ...(r.handler ? { handler: r.handler } : {}), ...(r.enclosing ? { enclosing: true } : {}), ...(r.receiver ? { receiver: r.receiver } : {}), ...(r.decorated ? { decorated: true } : {}), ...(r.argsAt !== undefined ? { argsAt: at(r.argsAt) } : {}) })),
     ...(mounts ? { mounts } : {}),
     ...entryFacts(text, language, ranges),
     ...structureFacts(text, language, file, at),
@@ -179,14 +227,22 @@ export function sourceFacts(file, language, text, ownNames = new Set(), ranges =
  */
 export async function indexFile(target, file, language, text, listed, { between = null } = {}) {
   const t = { ...target, abs: path.join(target.root, file) };
-  let functions = [];
-  const r = await indexReading(t, text, (symbols) => { functions = functionsOf(file, language, symbols, text); return functions.map((fn) => fn.selection); }, { between });
+  let functions = [], asked = [], sites = [];
+  const r = await indexReading(t, text, (symbols) => {
+    functions = functionsOf(file, language, symbols, text);
+    // an anonymous callback has no call-hierarchy item: its calls come from the definitions of its call sites (below)
+    asked = functions.filter((fn) => !fn.callback);
+    return asked.map((fn) => fn.selection);
+  }, { between, sitesOf: () => { sites = isTestPath(file) ? [] : callbackSites(file, language, text, functions); return sites.map((x) => x.at); } });
   const calls = [];
   let failedCalls = 0;
-  functions.forEach((fn, i) => {
+  asked.forEach((fn, i) => {
     const slot = r.calls[i];
     if (!slot || slot.error) { failedCalls++; return; }
     for (const c of slot.calls || []) { const call = callOf(fn.id, c, listed); if (call) calls.push(call); }
   });
+  let failedSites = 0;
+  (r.defs || []).forEach((d, i) => { if (d?.error) { failedSites++; return; } const call = siteCall(sites[i], d, listed); if (call) calls.push(call); });
+  if (failedSites) failedCalls++; // a callback's calls are missing: the file is asked again like a failed call hierarchy
   return { functions, calls, ...sourceFacts(file, language, text, new Set(functions.map((fn) => fn.name)), functions), ...(failedCalls ? { failedCalls } : {}), ...(r.onBuffer ? { onBuffer: true } : {}) };
 }

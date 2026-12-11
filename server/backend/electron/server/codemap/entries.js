@@ -15,12 +15,18 @@
 //               `@x.scheduled_job(…)`, `@x.task`, `@shared_task`, `@x.on_event("startup")`, `@Cron(…)`, `@Interval(…)`,
 //               `@x.websocket(…)` is a route (http.js). `how` names the mechanism, `arg` its first literal argument.
 //
-// PER MANIFEST — programsOf(rel, text) → [{ file, name? }]
+//   appRoot     JS/TS (Fassung 8): the file mounts a user interface — `createRoot(`, `ReactDOM.render(`, `hydrateRoot(`,
+//               `registerRootComponent(`, `AppRegistry.registerComponent(`, `createApp(…).mount(`, `new Vue(` — a page entry
+//
+// PER MANIFEST — programsOf(rel, text) → [{ file, name?, alts?, module?, page?, router? }]
 //   package.json   `bin` (string or object) and the files a script runs (`node x.js`, `tsx [watch] x.ts`, `ts-node x.ts`, `bun x`,
 //                  `deno run … x`, `python x.py`), relative to the manifest's folder
 //   pyproject.toml `[project.scripts]` / `[tool.poetry.scripts]` `name = "pkg.mod:func"` → { file: "pkg/mod.py", name: "func",
 //                  alts: ["src/pkg/mod.py", "pkg/mod/__init__.py", "src/pkg/mod/__init__.py"] } (all beside the manifest; graph.js
 //                  takes the first that is indexed)
+//   Fassung 8: a script that runs BUILD OUTPUT (`node dist/main`, `node build/index.js`) → the source (`src/main.ts`, … as `alts`);
+//   `nest start` → `src/main.ts`; Expo's `main` (`expo/AppEntry` → `App.tsx` beside the manifest, `expo-router/entry` → the
+//   `app/` folder, `router: true`) and `index.html` (`<script src="/src/main.tsx">`) are PAGES (`page: true`).
 import { lineStarts, maskSource, positionAt } from "./source.js";
 
 const isPython = (language) => language === "python";
@@ -96,6 +102,7 @@ export function entryFacts(text, language, ranges = []) {
     top.push({ at: p, name });
   }
   if (top.length) out.topCalls = top.slice(0, 200);
+  if (APP_ROOT.test(bare)) out.appRoot = true;
   const handed = [
     [/\bcron\.schedule\(\s*(["'`])[^"'`]*\1\s*,\s*([A-Za-z_$][\w$]*)\s*[,)]/g, "cron", 2],
     [/\bnew\s+CronJob\(\s*(["'`])[^"'`]*\1\s*,\s*([A-Za-z_$][\w$]*)\s*[,)]/g, "cron", 2],
@@ -135,7 +142,12 @@ const norm = (p) => {
 };
 const dirOf = (rel) => (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
 const join = (dir, p) => norm(dir ? `${dir}/${p}` : p);
-const SCRIPT_FILE = /(?:^|\s)(?:node|nodemon|tsx|ts-node|ts-node-dev|bun|deno\s+run|python3?|uv\s+run|poetry\s+run\s+python)(?:\s+(?:watch|run|(?:-r|--require|--import|--loader|--env-file)\s+\S+|-[\w-]+(?:=\S+)?|--[\w-]+(?:=\S+)?))*\s+((?:\.{0,2}\/)?[\w@./-]+\.(?:[cm]?[jt]sx?|py))\b/g;
+// a file that mounts a user interface (a React, React Native, Vue root)
+const APP_ROOT = /\b(?:createRoot|hydrateRoot)\(|\bReactDOM\.(?:render|hydrate)\(|\bregisterRootComponent\(|\bAppRegistry\.registerComponent\(|\bcreateApp\([\s\S]{0,2000}?\.mount\(|\bnew\s+Vue\(/;
+// build output → its source: `dist/main` → `src/main.ts` and friends
+const OUT_DIR = /^(?:\.\/)?(?:dist|build|out|lib)\/(.+?)(?:\.[cm]?js)?$/;
+const sourceAlts = (p) => { const m = OUT_DIR.exec(p); if (!m) return []; const b = m[1]; return [`src/${b}.ts`, `src/${b}.tsx`, `src/${b}.mts`, `src/${b}.js`, `src/${b}/index.ts`, `${b}.ts`, `${b}.js`]; };
+const SCRIPT_FILE = /(?:^|\s)(?:node|nodemon|tsx|ts-node|ts-node-dev|bun|deno\s+run|python3?|uv\s+run|poetry\s+run\s+python)(?:\s+(?:watch|run|(?:-r|--require|--import|--loader|--env-file)\s+\S+|-[\w-]+(?:=\S+)?|--[\w-]+(?:=\S+)?))*\s+((?:\.{0,2}\/)?[\w@./-]+\.(?:[cm]?[jt]sx?|py)|(?:\.\/)?(?:dist|build|out|lib)\/[\w@./-]+)(?![\w@./-])/g;
 
 /** The programs a manifest names. */
 export function programsOf(rel, text) {
@@ -143,13 +155,19 @@ export function programsOf(rel, text) {
   const dir = dirOf(rel);
   const out = [];
   const seen = new Set();
-  const add = (file, fn, alts = [], module = false) => {
+  const add = (file, fn, alts = [], module = false, extra = {}) => {
     const f = join(dir, file);
     const k = `${f}\0${fn || ""}`;
     if (!f || seen.has(k)) return;
     seen.add(k);
-    out.push({ file: f, ...(fn ? { name: fn } : {}), ...(alts.length ? { alts: alts.map((a) => join(dir, a)) } : {}), ...(module ? { module: true } : {}) });
+    const all = [...alts, ...sourceAlts(file)];
+    out.push({ file: f, ...(fn ? { name: fn } : {}), ...(all.length ? { alts: all.map((a) => join(dir, a)) } : {}), ...(module ? { module: true } : {}), ...extra });
   };
+  if (name === "index.html") {
+    // `<script type="module" src="/src/main.tsx">` — a leading "/" is the page's own folder (Vite's root)
+    for (const m of String(text ?? "").matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"':?#]+\.(?:[cm]?[jt]sx?))["'][^>]*>/gi)) add(m[1].replace(/^\//, ""), null, [], false, { page: true });
+    return out;
+  }
   if (name === "Procfile" || isContainerFile(rel)) { serversOf(rel, text, add); return out; }
   if (name === "package.json") {
     let pkg;
@@ -159,7 +177,11 @@ export function programsOf(rel, text) {
     for (const v of Object.values(pkg?.scripts && typeof pkg.scripts === "object" ? pkg.scripts : {})) {
       if (typeof v !== "string") continue;
       for (const m of v.matchAll(SCRIPT_FILE)) add(m[1]);
+      if (/\bnest\s+start\b/.test(v)) add("src/main.ts", null, ["src/main.js", "main.ts"], true);
     }
+    // Expo: the app component beside the manifest, or expo-router's `app/` folder
+    if (/(^|\/)expo\/AppEntry(\.js)?$/.test(String(pkg?.main || ""))) add("App.tsx", null, ["App.ts", "App.jsx", "App.js"], false, { page: true });
+    if (/^expo-router\/entry/.test(String(pkg?.main || ""))) add("app", null, [], false, { page: true, router: true });
     return out;
   }
   if (name === "pyproject.toml") {
@@ -175,7 +197,25 @@ export function programsOf(rel, text) {
   return out;
 }
 
-export const isManifest = (rel) => (/(^|\/)(package\.json|pyproject\.toml|Procfile)$/.test(rel) || isContainerFile(rel)) && !/(^|\/)node_modules\//.test(rel);
+/** Fassung 8: a workspace PACKAGE (package.json with a `name`) → { name, entries: [source files, first that exists wins] } —
+ *  `source`, `exports["."]`, `module`, `main`, `types` (build output mapped to its source), then `src/index.*`, `index.*`. */
+export function packageOf(rel, text) {
+  if (rel.split("/").pop() !== "package.json") return null;
+  let pkg;
+  try { pkg = JSON.parse(String(text ?? "")); } catch { return null; }
+  if (typeof pkg?.name !== "string" || !pkg.name) return null;
+  const dir = dirOf(rel);
+  const dot = pkg.exports && typeof pkg.exports === "object" ? (pkg.exports["."] ?? pkg.exports) : pkg.exports;
+  const fromExports = typeof dot === "string" ? [dot] : dot && typeof dot === "object" ? ["source", "import", "require", "default", "types"].map((k) => (typeof dot[k] === "string" ? dot[k] : dot[k]?.default)).filter((x) => typeof x === "string") : [];
+  const raw = [pkg.source, ...fromExports, pkg.module, pkg.main, pkg.types].filter((x) => typeof x === "string");
+  const files = [];
+  for (const r of raw) files.push(...sourceAlts(r.replace(/\.d\.ts$/, ".js")), r);
+  files.push(...["src/index.ts", "src/index.tsx", "src/index.js", "src/index.mjs", "index.ts", "index.js"]);
+  return { name: pkg.name, entries: [...new Set(files.map((f) => join(dir, f)))] };
+}
+
+export const isManifest = (rel) => !/(^|\/)node_modules\//.test(rel) && (/(^|\/)(package\.json|pyproject\.toml|Procfile)$/.test(rel) || isContainerFile(rel)
+  || (/(^|\/)index\.html$/.test(rel) && !/(^|\/)(dist|build|out|coverage|htmlcov|public)\//.test(rel)));
 const isContainerFile = (rel) => /(^|\/)(Dockerfile([.-][\w.-]+)?|[\w.-]+\.Dockerfile|(docker-)?compose([.-][\w.-]+)?\.ya?ml)$/i.test(rel);
 
 // Fassung 7: the command lines that start a SERVER — an ASGI/WSGI runner with `module:app`, `fastapi run|dev file.py`,
