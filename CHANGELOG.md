@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-11
+
 ### Added
 
 - Code map, entry points: three new kinds of start — Pages (Next.js `page`/`layout` files of the app and pages router, labelled
@@ -383,7 +385,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/kiyanstenke/cbase/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/kiyanstenke/cbase/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/kiyanstenke/cbase/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/kiyanstenke/cbase/compare/v0.6.0...v0.6.1
