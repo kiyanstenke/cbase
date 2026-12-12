@@ -33,6 +33,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- Switching between the chat and the code map no longer makes the map (or the chat) jump down and back up for a frame: the
+  header is measured again before paint when its title row comes or goes.
 - The agent's task list no longer vanishes for a moment when an item is checked off: a task-list call that is still
   streaming its arguments no longer counts as an empty list (web and iOS).
 

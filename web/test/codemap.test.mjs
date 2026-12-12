@@ -557,6 +557,7 @@ const SOURCE_CHECKS = {
   stage(w) {
     has(w, "components/chat/chatTabs.ts", "const codeVisible = chatObscured && viewFront === null && !mapVisible;", "the code area is not shown under the map");
     has(w, "components/chat/ChatStage.tsx", "{chatTabs.mapMounted && (", "the stage mounts the map");
+    has(w, "components/chat/ChatStage.tsx", "    if (el) setHeaderH(el.getBoundingClientRect().height);\n  }, [codeFront, chatTabs.mapVisible, chatTabs.tabView.kind]);", "switching to or from the map measures the header before paint (no jump)");
     has(w, "components/chat/ChatStage.tsx", "<CodemapView key={targetKey(chatTabs.chatTarget)}", "the map per target");
     has(w, "components/chat/ChatStage.tsx", "chatTabs.tabView.kind || chatTabs.mapVisible ? null", "no title row over the map (it brings its own head)");
   },
@@ -707,6 +708,7 @@ const SOURCE_SABOTAGES = {
   "no icon": { file: "components/chat/ChatTabBar.tsx", old: "[CODEMAP]: CodemapIcon", fresh: "[CODEMAP]: FolderIcon", catches: "view" },
   "no German-named view": { file: "components/chat/ChatTabBar.tsx", old: "a === CODEMAP ? t(\"Code map\")", fresh: "a === CODEMAP ? \"Code map\"", catches: "view" },
   "code area under the map": { file: "components/chat/chatTabs.ts", old: " && !mapVisible;", fresh: ";", catches: "stage" },
+  "header measured after paint on a tab switch": { file: "components/chat/ChatStage.tsx", old: "  }, [codeFront, chatTabs.mapVisible, chatTabs.tabView.kind]);", fresh: "  }, [codeFront, chatTabs.tabView.kind]);", catches: "stage" },
   "stage without the map": { file: "components/chat/ChatStage.tsx", old: "{chatTabs.mapMounted && (", fresh: "{false && (", catches: "stage" },
   "title row over the map": { file: "components/chat/ChatStage.tsx", old: "chatTabs.tabView.kind || chatTabs.mapVisible ? null", fresh: "chatTabs.tabView.kind ? null", catches: "stage" },
   "jump to every target": { file: "components/chat/ChatCodeArea.tsx", old: "jump: tabs.jump && targetEqual(tabs.jump.target, z) ? tabs.jump : null,", fresh: "jump: tabs.jump,", catches: "jump" },

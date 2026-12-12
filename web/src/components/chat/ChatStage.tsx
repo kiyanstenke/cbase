@@ -300,6 +300,12 @@ export function ChatStage(props: ChatStageProps) {
   // otherwise a covered input field would keep typing, and Tab would jump into a surface nobody sees. `codeFront`: the chat is
   // covered (code area, terminal or browser as a tab); history and dock are then unreachable.
   const codeFront = chatTabs.chatObscured;
+  // The title row comes and goes with the tab in front (chat, code, map, view): measure the header again BEFORE paint, or the
+  // first frame lays the map, code area and history out at the old height and they jump once the ResizeObserver catches up.
+  useLayoutEffect(() => {
+    const el = headerRef.current;
+    if (el) setHeaderH(el.getBoundingClientRect().height);
+  }, [codeFront, chatTabs.mapVisible, chatTabs.tabView.kind]);
   // The file name of an Edit/Write row in the history opens a file tab (AssistantBlocks.tsx `FileTabContext`).
   const fileRoot = targetRoot(workspace, chatTabs.chatTarget);
   const fileTab = useMemo(() => ({ chatKey: chatTabs.chatKey, root: fileRoot, cwd: workspace.path }), [chatTabs.chatKey, fileRoot, workspace.path]);
