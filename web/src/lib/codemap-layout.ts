@@ -118,8 +118,15 @@ export function layered(nodes: readonly LayoutNode[], edges: readonly LayoutEdge
 // ── Bands (the entry-points view) ────────────────────────────────────────────────────────────────────────────────────────────────
 // Columns as in `layered` (callers left, the same rank over ALL bands so a column lines up across them), but every band is a
 // horizontal strip of its own: its nodes stack per column inside it, in input order (the order the chains were walked), the strip
-// as tall as its fullest column plus a header for its label. Bands follow `order`; a band not in `order` comes after.
-export const BAND_HEAD = 30;
+// as tall as its fullest column (the label stands outside, left of the strip). Bands follow `order`; a band not in `order` comes after.
+export const BAND_HEAD = 0;
+/** The strip's frame reaches this far beyond its outermost boxes, left and right (map units). */
+export const BAND_SIDE = 28;
+/** The screen width (px) the band labels need left of the strips: they keep their size at every zoom. */
+export function bandLabelWidth(labels: readonly { label: string; branch: string | null }[]): number {
+  if (!labels.length) return 0;
+  return Math.ceil(Math.max(...labels.map((l) => Math.max(l.label.length * 8.2, (l.branch?.length ?? 0) * 6.7))) + 22);
+}
 export const BAND_PAD = 18;
 export const BAND_GAP = 26;
 export function banded(nodes: readonly (LayoutNode & { band: string })[], edges: readonly LayoutEdge[], order: readonly string[], o: { gapX?: number; gapY?: number } = {}): { placed: Placed; bands: { key: string; y: number; h: number }[] } {

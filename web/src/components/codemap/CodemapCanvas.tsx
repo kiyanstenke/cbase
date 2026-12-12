@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
 import { touching, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
-import { anchorPoint, banded, edgeMiddle, edgePath, layered, nodeSize, ROW_H, HEADER_H, type Point } from "@/lib/codemap-layout";
+import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, edgeMiddle, edgePath, layered, nodeSize, ROW_H, HEADER_H, type Point } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -118,8 +118,11 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const n of view.nodes) { const p = place(n), s = sizes.get(n.key)!; x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + s.w); y1 = Math.max(y1, p.y + s.h); }
-    const k = Math.min(1, Math.max(MIN_K, Math.min((r.width - 80) / Math.max(1, x1 - x0), (r.height - 80) / Math.max(1, y1 - y0))));
-    const next = { k, x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k };
+    // Bands: their frames widen the map, and their labels stand left of them at a fixed screen width (`lead`).
+    const lead = bands.length ? bandLabelWidth(bands.map((b) => ({ label: bandLabel ? bandLabel(b.key) : b.key, branch: bandBranch?.(b.key) ?? null }))) : 0;
+    if (bands.length) { x0 -= BAND_SIDE; x1 += BAND_SIDE; }
+    const k = Math.min(1, Math.max(MIN_K, Math.min((r.width - 80 - lead) / Math.max(1, x1 - x0), (r.height - 80) / Math.max(1, y1 - y0))));
+    const next = { k, x: lead + (r.width - lead - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k };
     if (Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k)) setTf(next); // a NaN would freeze pan and zoom
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -323,11 +326,14 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           let x0 = Infinity, x1 = -Infinity;
           for (const n of view.nodes) { const p = place(n), sz = sizes.get(n.key)!; x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x + sz.w); }
           return bands.map((b) => (
-            <div key={b.key} className="pointer-events-none absolute rounded-2xl border border-edge/70 bg-hover/40" style={{ left: x0 - 28, top: b.y, width: x1 - x0 + 56, height: b.h }} data-codemap-band={b.key}>
-              {/* The same size at every zoom: the label undoes the map's scale. */}
-              <div className="flex origin-top-left items-baseline gap-2 whitespace-nowrap px-3 pt-1.5" style={{ transform: `scale(${1 / tf.k})` }} data-codemap-band-label>
-                <span className="text-[12px] font-semibold uppercase tracking-wide text-dim">{bandLabel ? bandLabel(b.key) : b.key}</span>
-                {bandBranch?.(b.key) && <span className="font-mono text-[11px] text-dim/80" data-codemap-band-branch>{bandBranch(b.key)}</span>}
+            <div key={b.key} className="pointer-events-none absolute rounded-2xl border border-edge/70 bg-hover/40" style={{ left: x0 - BAND_SIDE, top: b.y, width: x1 - x0 + 2 * BAND_SIDE, height: b.h }} data-codemap-band={b.key}>
+              {/* Left of the strip, centred on it, the same size at every zoom: a point at the strip's left edge undoes the map's
+                  scale, and the label hangs from it to the left. */}
+              <div className="absolute left-0 top-1/2 h-0 w-0" style={{ transform: `scale(${1 / tf.k})` }}>
+                <div className="absolute right-0 top-0 flex -translate-y-1/2 flex-col items-end gap-0.5 whitespace-nowrap pr-3" data-codemap-band-label>
+                  <span className="text-[12px] font-semibold uppercase tracking-wide text-dim">{bandLabel ? bandLabel(b.key) : b.key}</span>
+                  {bandBranch?.(b.key) && <span className="font-mono text-[11px] text-dim/80" data-codemap-band-branch>{bandBranch(b.key)}</span>}
+                </div>
               </div>
             </div>
           ));

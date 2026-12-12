@@ -17,6 +17,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- Code map, entry points: a module's name (and its branch) now stands left of its strip, centred on it, instead of in the
+  strip's top-left corner; the strips lose their header row, and fitting the map leaves room for the names.
 - The backend image ships Codex 0.177.3 (was 0.172.0). Every switch cbase passes to Codex was re-measured against the new
   binary: delegation, Codex's own goal, question, plan, skill and plugin tools stay off, the project-memory and tool-name
   prefix behave as before, and every `-c` key cbase sets is accepted by the CLI's new strict config check.

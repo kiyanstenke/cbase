@@ -142,6 +142,8 @@ const SABOTAGES = {
   "layout: columns differ per band": { mod: "lay", old: "      placed[n.key] = { x: xs[c], y: y + BAND_HEAD + fill[c] };", fresh: "      placed[n.key] = { x: xs[c] + bands.length * 37, y: y + BAND_HEAD + fill[c] };", catches: "bands" },
   "layout: entry width capped": { mod: "lay", old: "w: Math.ceil(Math.max(190, label.length * 7.7 + 130, sub.length * 6.3 + 36))", fresh: "w: Math.min(320, Math.ceil(Math.max(190, label.length * 7.7 + 130, sub.length * 6.3 + 36)))", catches: "bands" },
   "layout: entry path ignored": { mod: "lay", old: "label.length * 7.7 + 130, sub.length * 6.3 + 36)", fresh: "label.length * 7.7 + 130)", catches: "bands" },
+  "layout: band names without room": { mod: "lay", old: "  if (!labels.length) return 0;\n", fresh: "  return 0;\n", catches: "bands" },
+  "layout: band room ignores the branch": { mod: "lay", old: "Math.max(l.label.length * 8.2, (l.branch?.length ?? 0) * 6.7)", fresh: "l.label.length * 8.2", catches: "bands" },
   "layout: full names still capped": { mod: "lay", old: "  if (fit && kind !== \"entry\") {", fresh: "  if (false) {", catches: "bands" },
   "layout: full names ignore the rows": { mod: "lay", old: "    return Math.ceil(Math.max(kind === \"file\" ? 220 : 190, head, rows));", fresh: "    return Math.ceil(Math.max(kind === \"file\" ? 220 : 190, head));", catches: "bands" },
   "layout: no room for a row's badge": { mod: "lay", old: "r.length * 7.2 + 38 + MARK_RESERVE", fresh: "r.length * 7.2 + 38", catches: "bands" },
@@ -494,6 +496,9 @@ CHECKS.bands = ({ lay }) => {
   assert.ok(lay.nodeSize("entry", long, 0, 0).w >= long.length * 7.5 + 100, "an entry point is as wide as its whole name");
   assert.ok(lay.nodeSize("entry", "GET /x", 0, 0, "rag-service/app/worker/feedback_summary_handler.py").w >= 50 * 6, "and its whole path");
   assert.ok(r.placed.a.x < r.placed.b.x, "callers left");
+  assert.equal(lay.bandLabelWidth([]), 0, "no bands, no room for names");
+  assert.ok(lay.bandLabelWidth([{ label: "rag-service", branch: "feature/very-long-branch-name" }]) >= "feature/very-long-branch-name".length * 6.7, "the room fits the branch under the name");
+  assert.ok(lay.bandLabelWidth([{ label: "web", branch: null }, { label: "rag-service-worker", branch: null }]) >= 18 * 8.2, "and the longest name");
   // The "Full names" setting: no cap, the longest function row counts too; off it stays as before.
   const fn = "handleProjectAnalysisFeedbackSummaryRequestWithRetries";
   assert.equal(lay.nodeSize("function", fn, 0, 0).w, 260, "without the setting a long name is capped");
@@ -638,7 +643,9 @@ const SOURCE_CHECKS = {
   },
   header(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", D = "components/codemap/codemapData.ts";
-    has(w, C, "style={{ transform: `scale(${1 / tf.k})` }} data-codemap-band-label", "a band's name keeps its size at every zoom");
+    has(w, C, "<div className=\"absolute left-0 top-1/2 h-0 w-0\" style={{ transform: `scale(${1 / tf.k})` }}>", "a band's name keeps its size at every zoom, anchored at the strip's left edge");
+    has(w, C, "<div className=\"absolute right-0 top-0 flex -translate-y-1/2 flex-col items-end gap-0.5 whitespace-nowrap pr-3\" data-codemap-band-label>", "and stands left of the strip, centred on it");
+    has(w, C, "const next = { k, x: lead + (r.width - lead - (x1 - x0) * k) / 2 - x0 * k,", "fitting the map leaves room for the names on the left");
     has(w, C, "{bandBranch?.(b.key) && <span className=\"font-mono text-[11px] text-dim/80\" data-codemap-band-branch>{bandBranch(b.key)}</span>}", "the branch after the name");
     has(w, V, "bandBranch={(k) => (k === EXTERNAL_BAND ? null : graph?.changed.branches[k] ?? graph?.changed.branches[\"\"] ?? null)}", "the branch of the band's repo (else the project's)");
     has(w, V, "onClick={() => void data.rescan()}", "the rescan button");
@@ -715,7 +722,9 @@ const SOURCE_SABOTAGES = {
   "base choice stays local": { file: "components/codemap/CodemapView.tsx", old: "setBaseWish(b); void data.setBase(b); };", fresh: "setBaseWish(b); };", catches: "base" },
   "base shown ignores the server": { file: "components/codemap/CodemapView.tsx", old: "baseWish ?? data.graph?.changed.spec ?? { kind: \"auto\" };", fresh: "baseWish ?? { kind: \"auto\" };", catches: "base" },
   "a ref with dots sent": { file: "components/codemap/CodemapView.tsx", old: " && !refDraft.includes(\"..\");", fresh: ";", catches: "base" },
-  "band label scales with the map": { file: "components/codemap/CodemapCanvas.tsx", old: "style={{ transform: `scale(${1 / tf.k})` }} data-codemap-band-label", fresh: "data-codemap-band-label", catches: "header" },
+  "band label scales with the map": { file: "components/codemap/CodemapCanvas.tsx", old: "<div className=\"absolute left-0 top-1/2 h-0 w-0\" style={{ transform: `scale(${1 / tf.k})` }}>", fresh: "<div className=\"absolute left-0 top-1/2 h-0 w-0\">", catches: "header" },
+  "band label back inside the strip": { file: "components/codemap/CodemapCanvas.tsx", old: "absolute right-0 top-0 flex -translate-y-1/2", fresh: "absolute left-0 top-0 flex -translate-y-1/2", catches: "header" },
+  "fit cuts off the band names": { file: "components/codemap/CodemapCanvas.tsx", old: "const next = { k, x: lead + (r.width - lead - (x1 - x0) * k) / 2 - x0 * k,", fresh: "const next = { k, x: (r.width - (x1 - x0) * k) / 2 - x0 * k,", catches: "header" },
   "no branch after the band name": { file: "components/codemap/CodemapView.tsx", old: "bandBranch={(k) => (k === EXTERNAL_BAND ? null : graph?.changed.branches[k] ?? graph?.changed.branches[\"\"] ?? null)}", fresh: "bandBranch={() => null}", catches: "header" },
   "rescan button does nothing": { file: "components/codemap/CodemapView.tsx", old: "onClick={() => void data.rescan()}", fresh: "onClick={() => undefined}", catches: "header" },
   "boxes move despite the setting": { file: "components/codemap/CodemapCanvas.tsx", old: " && latest.current.movable);", fresh: ");", catches: "header" },
