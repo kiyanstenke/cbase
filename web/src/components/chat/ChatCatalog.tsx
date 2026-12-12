@@ -33,8 +33,8 @@ const MODEL_ALIAS: Record<string, string> = {
   "haiku5.5": "claude-haiku-5-5", "haiku4.5": "claude-haiku-4-5-20251001",
   fable: "claude-fable-5-2", "fable5.2": "claude-fable-5-2", "fable5.1": "claude-fable-5-1", "fable5": "claude-fable-5",
   // Codex: one shorthand suffices, /model finds the other models by id or label ("gpt-6-sol"). Like the Claude families,
-  // `astra` points to the newest Astra; the predecessor stays under `astra6`.
-  astra: "gpt-6.2-astra", astra6: "gpt-6-astra",
+  // `astra` points to the newest Astra; the predecessors stay under `astra6.2` and `astra6`.
+  astra: "gpt-6.3-astra", "astra6.2": "gpt-6.2-astra", astra6: "gpt-6-astra",
 };
 // Which provider an alias belongs to is told by its id — the alias table mixes both.
 const aliasProvider = (id: string) => (/^(gpt-|codex-|o[0-9])/i.test(id) ? "codex" : "claude");
@@ -157,6 +157,7 @@ const CLAUDE_MODELS: { id: string; label: string; context: number; efforts?: str
 // gpt-6-sol (`account/model-migration.js`).
 const CODEX_MODELS: { id: string; label: string; context: number; efforts?: string[] }[] = [
   { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", context: 872_000, efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", context: 872_000, efforts: ["low", "medium", "high", "xhigh", "max"] },
   { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", context: 872_000, efforts: ["low", "medium", "high", "xhigh", "max"] },
   { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", context: 872_000, efforts: ["low", "medium", "high", "xhigh", "max"] },
   { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", context: 872_000, efforts: ["low", "medium", "high", "xhigh", "max"] },

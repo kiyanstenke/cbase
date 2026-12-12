@@ -6,6 +6,18 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- Codex: GPT-6.3 Astra. OpenAI's account catalog only lists it to a newer Codex CLI, so it appears in the model picker once
+  the backend runs the new CLI; the built-in fallback list carries it too. `/model astra` now points at GPT-6.3 Astra
+  (`astra6.2` for GPT-6.2 Astra, `astra6` for GPT-6 Astra).
+
+### Changed
+
+- The backend image ships Codex 0.177.3 (was 0.172.0). Every switch cbase passes to Codex was re-measured against the new
+  binary: delegation, Codex's own goal, question, plan, skill and plugin tools stay off, the project-memory and tool-name
+  prefix behave as before, and every `-c` key cbase sets is accepted by the CLI's new strict config check.
+
 ## [0.8.1] - 2026-12-11
 
 ### Added

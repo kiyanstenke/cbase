@@ -95,6 +95,11 @@ export const CODEX_WITHOUT_DELEGATION = Object.freeze(["--disable", "multi_agent
 // (`<codex_internal_context source="goal">` as a user message before the task, "Continue working toward the active
 // thread goal"); with switches never. What such a thread already carries in its history stays history.
 // A CLI jump re-measures them (the three scripts).
+// At 0.177.3 the same holds in the coding-chat form, with new names: the goal tools sit in a namespace
+// (`goals__create_goal`/`__get_goal`/`__update_goal`) and the question as `message_user__request_user_input`, both
+// deferred — without switches they appear in `ALL_TOOLS` only, with switches nowhere. Since 0.177 an UNKNOWN `-c` key
+// is a hard error (exit 1, "unknown configuration field … for -c/--config") instead of being ignored: every `-c` key
+// of this file was checked against 0.177.3 and accepted, a new one must be checked the same way before it ships.
 //
 // Codex's OWN skill, plugin and app catalog belongs to it too. Otherwise every Codex run carries a developer message
 // `<skills_instructions>` (~9.1k characters in real rollouts): the system skills that the CLI itself puts into
@@ -121,7 +126,8 @@ export const CODEX_WITHOUT_DELEGATION = Object.freeze(["--disable", "multi_agent
 // still was); `-c tools.update_plan.enabled=true` brings it back (counter-test), `-c tools.update_plan.enabled=false` keeps it
 // off. The explicit switch holds when a config.toml in the container or a CLI jump turns it on again. Without effect or broken:
 // `include_plan_tool=false`, `tools.plan_tool=false`; `tools.update_plan=false` breaks config loading (a struct),
-// `--disable plan_tool`/`update_plan` are unknown feature flags (exit 1). Re-measured with the maintainers' measurement tooling on every CLI jump.
+// `--disable plan_tool`/`update_plan` are unknown feature flags (exit 1). Unchanged at 0.177.3 (the ineffective `-c` keys
+// are now refused there with exit 1). Re-measured with the maintainers' measurement tooling on every CLI jump.
 export const CODEX_WITHOUT_OWN_TOOLS = Object.freeze(["--disable", "goals", "-c", "tools.experimental_request_user_input.enabled=false",
   "--disable", "plugins", "--disable", "apps", "-c", "skills.include_instructions=false", "-c", "tools.update_plan.enabled=false"]);
 // The cut of a run without file access: the three file switches PLUS CODEX_WITHOUT_OWN_TOOLS — a run gets EXACTLY ONE
@@ -199,8 +205,11 @@ export function cleanCodexEnv() {
 // with the CLI's account catalog (../native-catalog.js) `codexModels()` below takes the models from there.
 export const CODEX_MODELS = [
   // GPT-6.2 Sol/Astra and GPT-6.1 Terra need Codex ≥ 0.166 (catalog `minimal_client_version`); measured at the pin 0.172.0
-  // with real oneshots on the ChatGPT account at `low` and `max` (with the 872k window) — all ran.
+  // with real oneshots on the ChatGPT account at `low` and `max` (with the 872k window) — all ran. GPT-6.3 Astra: the
+  // account catalog lists it only to a newer CLI (absent for 0.172.0, present for 0.177.3, no `minimal_client_version`
+  // field — the server filters by the requesting version); measured at the pin 0.177.3 the same way — ran.
   { id: "gpt-6.2-sol", label: "GPT-6.2 Sol", context: 872000, efforts: ["low", "medium", "high", "xhigh", "max"], catalogLevel: "medium" },
+  { id: "gpt-6.3-astra", label: "GPT-6.3 Astra", context: 872000, efforts: ["low", "medium", "high", "xhigh", "max"], catalogLevel: "low" },
   { id: "gpt-6.2-astra", label: "GPT-6.2 Astra", context: 872000, efforts: ["low", "medium", "high", "xhigh", "max"], catalogLevel: "low" },
   { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", context: 872000, efforts: ["low", "medium", "high", "xhigh", "max"], catalogLevel: "medium" },
   { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", context: 872000, efforts: ["low", "medium", "high", "xhigh", "max"], catalogLevel: "low" },
