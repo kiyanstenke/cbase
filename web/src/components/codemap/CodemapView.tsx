@@ -32,6 +32,51 @@ const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false,
 function readSettings(): MapSettings {
   try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"); return { onlySelected: v?.onlySelected === true, markedEdges: v?.markedEdges === true, movable: v?.movable !== false, fullNames: v?.fullNames === true }; } catch { return { ...DEFAULT_SETTINGS }; }
 }
+// While the map has nothing to show and something is coming (first load, a fresh index, the graph on its way — not when the
+// index is paused or the map unavailable, which say so in plain text): a small layered graph drawing its arrows in turn — the map
+// building itself — over the status sentence and, while indexing, the files done. Animated in globals.css (`cb-cm-*`, still
+// with reduced motion).
+const LOAD_NODES = [{ x: 2, y: 34 }, { x: 70, y: 8 }, { x: 70, y: 60 }, { x: 138, y: 34 }];
+const LOAD_EDGES = [[0, 1], [0, 2], [1, 3], [2, 3]] as const;
+const NODE_W = 44, NODE_H = 22;
+function CodemapLoading({ text, done, total }: { text: string; done: number | null; total: number | null }) {
+  return (
+    <div className="grid flex-1 place-items-center" data-codemap-loading>
+      <div className="flex flex-col items-center gap-4">
+        <svg width={186} height={92} viewBox="0 0 186 92" aria-hidden>
+          {LOAD_EDGES.map(([a, b], i) => {
+            const p = LOAD_NODES[a], q = LOAD_NODES[b];
+            const x1 = p.x + NODE_W, y1 = p.y + NODE_H / 2, x2 = q.x, y2 = q.y + NODE_H / 2, m = (x1 + x2) / 2;
+            return <path key={i} className="cb-cm-edge" d={`M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`} pathLength={1} fill="none" strokeWidth={1.5} strokeLinecap="round"
+              style={{ stroke: "var(--color-accent)", animationDelay: `${(i < 2 ? 0 : 0.45) + (i % 2) * 0.12}s` }} />;
+          })}
+          {LOAD_NODES.map((n, i) => (
+            <g key={i} className="cb-cm-node" style={{ animationDelay: `${i === 0 ? 0 : i === 3 ? 0.9 : 0.45}s` }}>
+              <rect x={n.x} y={n.y} width={NODE_W} height={NODE_H} rx={6} strokeWidth={1.25} style={{ fill: "var(--color-panel)", stroke: "var(--color-edge)" }} />
+              <rect x={n.x + 8} y={n.y + 9} width={i === 0 ? 20 : 26} height={4} rx={2} style={{ fill: "var(--color-dim)", opacity: 0.55 }} />
+            </g>
+          ))}
+        </svg>
+        <div className="flex flex-col items-center gap-2">
+          <div className="text-[12.5px] text-dim" role="status">{text}</div>
+          {(done !== null || total !== null) && <IndexBar done={done} total={total} className="w-44" />}
+        </div>
+      </div>
+    </div>
+  );
+}
+/** The indexing progress: filled to done/total, or a sliding band while the count is unknown. */
+function IndexBar({ done, total, className = "" }: { done: number | null; total: number | null; className?: string }) {
+  const share = done !== null && total ? Math.min(1, Math.max(0, done / total)) : null;
+  return (
+    <div className={`relative h-1 shrink-0 overflow-hidden rounded-full bg-edge/70 ${className}`} data-codemap-index-bar={share === null ? "unknown" : Math.round(share * 100)}>
+      {share === null
+        ? <div className="cb-cm-slide absolute inset-y-0 left-0 w-2/5 rounded-full bg-accent/70" />
+        : <div className="absolute inset-y-0 left-0 rounded-full bg-accent transition-[width] duration-500" style={{ width: `${share * 100}%` }} />}
+    </div>
+  );
+}
+
 // Small line icons of the header buttons (14 px, the stroke of the gear).
 const glyph = (body: React.ReactNode) => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0">{body}</svg>
@@ -426,8 +471,10 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             fullNames={settings.fullNames}
             onMark={toggleMark}
           />
+        ) : data.error || data.status?.state === "unavailable" || data.status?.state === "paused" ? (
+          <div className="grid flex-1 place-items-center text-[13px] text-dim" data-codemap-empty="unavailable">{st.text}</div>
         ) : (
-          <div className="grid flex-1 place-items-center text-[13px] text-dim">{data.status?.state === "unavailable" ? st.text : t("The map fills while the index runs.")}</div>
+          <CodemapLoading text={st.text} done={data.status?.done ?? null} total={data.status?.total ?? null} />
         )}
       </div>
       {flow && (
@@ -457,6 +504,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         </div>
       )}
       <div className={`flex h-7 shrink-0 items-center gap-2 border-t border-edge px-3 text-[11.5px] ${st.tone === "danger" ? "text-danger" : st.tone === "warn" ? "text-warn" : "text-dim"}`} role="status" data-codemap-status={data.status?.state ?? ""}>
+        {indexing && <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className="w-16" />}
         <span className="truncate">{st.text}</span>
         {notes.map((n, i) => <span key={i} className="min-w-0 truncate text-dim" data-codemap-note>· {n}</span>)}
         {fg && <span className="ml-auto shrink-0 tabular-nums">{t("{files} files · {functions} functions", { files: fg.files.length, functions: fg.functions.length })}</span>}

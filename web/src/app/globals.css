@@ -251,6 +251,16 @@
    clip them. Whoever builds an element that deliberately protrudes measures the overhang instead of taking 4 px as "enough". */
 .cb-contain-bleed { margin-inline: -4px; padding-inline: 4px; }
 
+/* The code map while it loads or indexes (CodemapLoading in components/codemap/CodemapView.tsx): a small layered graph whose
+   arrows draw one after another (each path has pathLength 1) while its boxes light up in turn, on a 2.4 s loop; the indexing bar
+   slides while the file count is unknown. Only stroke-dashoffset, opacity and transform animate. */
+@keyframes cb-cm-edge { 0% { stroke-dashoffset: 1; opacity: 1; } 45%, 80% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+@keyframes cb-cm-node { 0%, 100% { opacity: 0.45; } 35%, 60% { opacity: 1; } }
+@keyframes cb-cm-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+.cb-cm-edge { stroke-dasharray: 1; stroke-dashoffset: 1; animation: cb-cm-edge 2.4s ease-in-out infinite; }
+.cb-cm-node { animation: cb-cm-node 2.4s ease-in-out infinite; }
+.cb-cm-slide { animation: cb-cm-slide 1.4s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   /* The switch fade-in: the variables to `none` so the switchers' inline style (`var(--cb-switch)`) plays nothing either; inline
      style would beat any class rule here. The switchers also ask the preference themselves. */
@@ -258,6 +268,10 @@
   .cb-tab-enter, .cb-fade-in, .cb-fade-in-fast, .cb-overlay-in, .cb-pop-in, .cb-pop-in-fast, .cb-chat-in,
   .cb-send-dot, .cb-send-hop, .cb-effort-word, .cb-ultra-flow, .cb-ultra-text, .cb-ultra-puls,
   .cb-ultra-spark { animation: none; }
+  /* The code map's loading graph stands drawn and lit; the sliding indexing bar rests at the left. */
+  .cb-cm-edge { animation: none; stroke-dashoffset: 0; }
+  .cb-cm-node { animation: none; opacity: 1; }
+  .cb-cm-slide { animation: none; }
   /* The light effect of a running row: no band, readable text. Only `animation: none` would leave a half-lit, frozen band. */
   .cb-shimmer { animation: none; background: none; color: var(--color-fg); }
   /* Hide the send button's one-shot overlays entirely: with animation:none they would stay, since only their animationend event removes them. */

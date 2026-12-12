@@ -4476,7 +4476,6 @@ export const DE: Record<string, string> = {
   "No file tab is open": "Kein Datei-Tab ist offen",
   "Go to open file": "Zur offenen Datei",
   "Reset layout": "Anordnung zurücksetzen",
-  "The map fills while the index runs.": "Die Karte füllt sich, während der Index läuft.",
   "Could not read the file.": "Die Datei konnte nicht gelesen werden.",
   "Only part of the project is on the map (file limit).": "Nur ein Teil des Projekts ist auf der Karte (Dateigrenze).",
   "Not every position could be kept (layout limit).": "Nicht jede Position konnte behalten werden (Grenze der Anordnung).",

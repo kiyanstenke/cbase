@@ -544,6 +544,7 @@ const WIRES = {
   "components/codemap/CodemapView.tsx": read("components", "codemap", "CodemapView.tsx"),
   "components/codemap/CodemapFlow.tsx": read("components", "codemap", "CodemapFlow.tsx"),
   "components/codemap/CodemapCanvas.tsx": read("components", "codemap", "CodemapCanvas.tsx"),
+  "app/globals.css": read("app", "globals.css"),
 };
 const has = (w, file, needle, what) => { if (!w[file].includes(needle)) throw new Error(`${file}: ${what} (anchor ${JSON.stringify(needle)} missing)`); };
 const SOURCE_CHECKS = {
@@ -675,6 +676,14 @@ const SOURCE_CHECKS = {
     has(w, C, "const pathSel = solo ? null : shownSel;\n  const chained = useMemo(() => (pathSel && view.chain ? view.chain(pathSel) : null), [view, pathSel]);", "a selection the view does not show lights nothing");
     has(w, V, "setCenter((c) => ({ seq: c.seq + 1, key: selection }));", "the switch keeps the selection and centres on it");
   },
+  loading(w) {
+    const V = "components/codemap/CodemapView.tsx";
+    has(w, V, "data.error || data.status?.state === \"unavailable\" || data.status?.state === \"paused\" ? (", "a paused or unavailable map says so in plain text");
+    has(w, V, "<CodemapLoading text={st.text} done={data.status?.done ?? null} total={data.status?.total ?? null} />", "everything else on the way shows the loading graph");
+    has(w, V, "{indexing && <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className=\"w-16\" />}", "a rescan over a shown map gets the bar in the status line");
+    has(w, V, "const share = done !== null && total ? Math.min(1, Math.max(0, done / total)) : null;", "the bar fills to done/total, clamped");
+    has(w, "app/globals.css", ".cb-cm-edge { animation: none; stroke-dashoffset: 0; }", "reduced motion shows the graph drawn, not empty");
+  },
   fallback(w) {
     has(w, "components/codemap/CodemapView.tsx", "const ok = existingLevel(fg, level);", "a vanished level falls back");
     has(w, "components/codemap/CodemapFlow.tsx", "t(\"Could not read the file.\")", "the source error is translated");
@@ -738,6 +747,11 @@ const SOURCE_SABOTAGES = {
   "marked paths without the setting": { file: "components/codemap/CodemapCanvas.tsx", old: "if (!markedEdges || !marked?.size) return null;", fresh: "if (!marked?.size) return null;", catches: "settings" },
   "marked connections not red": { file: "components/codemap/CodemapCanvas.tsx", old: ": markHit ? \"var(--color-danger)\" : \"var(--color-dim)\"", fresh: ": \"var(--color-dim)\"", catches: "settings" },
   "marked connections paled": { file: "components/codemap/CodemapCanvas.tsx", old: "const dim = lit !== null && !on && !markHit;", fresh: "const dim = lit !== null && !on;", catches: "settings" },
+  "loading graph while paused": { file: "components/codemap/CodemapView.tsx", old: " || data.status?.state === \"paused\" ? (", fresh: " ? (", catches: "loading" },
+  "no loading graph": { file: "components/codemap/CodemapView.tsx", old: "<CodemapLoading text={st.text} done={data.status?.done ?? null} total={data.status?.total ?? null} />", fresh: "<div>{st.text}</div>", catches: "loading" },
+  "no bar during a rescan": { file: "components/codemap/CodemapView.tsx", old: "{indexing && <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className=\"w-16\" />}", fresh: "", catches: "loading" },
+  "bar overflows": { file: "components/codemap/CodemapView.tsx", old: "Math.min(1, Math.max(0, done / total))", fresh: "done / total", catches: "loading" },
+  "reduced motion hides the arrows": { file: "app/globals.css", old: ".cb-cm-edge { animation: none; stroke-dashoffset: 0; }", fresh: ".cb-cm-edge { animation: none; }", catches: "loading" },
   "full names ignored by the canvas": { file: "components/codemap/CodemapCanvas.tsx", old: "fullNames ? { rows: n.rows.map(rowName) } : null", fresh: "null", catches: "settings" },
   "sizes not redone when full names flip": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, fns, fullNames]);", fresh: "}, [view, fns]);", catches: "settings" },
   "full names on by default": { file: "components/codemap/CodemapView.tsx", old: "fullNames: v?.fullNames === true", fresh: "fullNames: v?.fullNames !== false", catches: "settings" },
