@@ -108,3 +108,19 @@ export function statusLines(s: CodemapStatus | null, error: string | null): Sent
   }
   return out;
 }
+
+// ── Crumbs that morph ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** The flow panel's path as it changes: what stays keeps its place, what left stays a moment (`leaving`) where it stood, so it
+ *  can shrink away while the new parts grow in. `prev` is what was last shown (leaving ones included). */
+export type Crumb<T> = { key: string; item: T; leaving: boolean };
+export function withLeaving<T>(prev: readonly Crumb<T>[], next: readonly { key: string; item: T }[]): Crumb<T>[] {
+  const now = new Set(next.map((n) => n.key));
+  const out: Crumb<T>[] = next.map((n) => ({ ...n, leaving: false }));
+  let at = 0; // where the next leaving one goes: after the last kept one seen so far
+  for (const p of prev) {
+    if (now.has(p.key)) { at = out.findIndex((o) => o.key === p.key) + 1; continue; }
+    out.splice(at, 0, { key: p.key, item: p.item, leaving: true });
+    at += 1;
+  }
+  return out;
+}

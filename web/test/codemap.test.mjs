@@ -109,6 +109,9 @@ const SABOTAGES = {
   "api: duplicate ids kept": { mod: "api", old: "if (f && !ids.has(f.id)) { ids.add(f.id); functions.push(f); }", fresh: "if (f) { ids.add(f.id); functions.push(f); }", catches: "api" },
   "sync: polling while hidden": { mod: "sync", old: "return o.visible && (o.shown || !o.hasGraph);", fresh: "return o.visible;", catches: "sync" },
   "sync: no graph while unavailable": { mod: "sync", old: "  if (status.version === null) return false;", fresh: "  if (status.version === null || status.state === \"unavailable\") return false;", catches: "sync" },
+  "sync: left crumbs vanish at once": { mod: "sync", old: "    out.splice(at, 0, { key: p.key, item: p.item, leaving: true });\n    at += 1;", fresh: "", catches: "sync" },
+  "sync: left crumbs go to the end": { mod: "sync", old: "    out.splice(at, 0, { key: p.key, item: p.item, leaving: true });", fresh: "    out.push({ key: p.key, item: p.item, leaving: true });", catches: "sync" },
+  "sync: left crumbs pile up at the start": { mod: "sync", old: "    at += 1;\n", fresh: "", catches: "sync" },
   "sync: graph on every poll": { mod: "sync", old: "return !loaded || loaded.tests !== tests || loaded.version !== status.version;", fresh: "return true;", catches: "sync" },
   "sync: write before get": { mod: "sync", old: "  if (!s.loaded) return null;\n  const keys", fresh: "  const keys", catches: "sync" },
   "sync: patch replaces instead of merging": { mod: "sync", old: "pending: { ...s.pending, ...(p.positions ?? {}) }", fresh: "pending: { ...(p.positions ?? {}) }", catches: "sync" },
@@ -403,6 +406,14 @@ CHECKS.sync = ({ sync, api }) => {
   assert.deepEqual(t1.patch, { positions: { "src/a.ts": { x: 5, y: 5 }, "src/b.ts": null }, last: "src/sub" }, "ONE merged patch, the drag from before the get included");
   assert.equal(sync.takePatch(t1.next), null, "afterwards nothing pending");
   assert.deepEqual(sync.resetPatch(t1.next, ["src/a.ts", "src/never"]), { positions: { "src/a.ts": null } }, "reset deletes only stored keys");
+  // Crumbs that morph: shared ones keep their place, the left ones stay where they stood (marked leaving), new ones in order.
+  const cr = (keys) => keys.map((key) => ({ key, item: key }));
+  const view = (cs) => cs.map((c) => (c.leaving ? `-${c.key}` : c.key));
+  const shown = sync.withLeaving(cr(["src", "a.ts", "f"]).map((c) => ({ ...c, leaving: false })), cr(["src", "b.ts", "g"]));
+  assert.deepEqual(view(shown), ["src", "-a.ts", "-f", "b.ts", "g"], "another file: the folder stands, the old file and function shrink where they stood, the new grow after them");
+  assert.deepEqual(view(sync.withLeaving(shown.filter((c) => !c.leaving), cr(["src", "b.ts", "g", "h"]))), ["src", "b.ts", "g", "h"], "one level deeper: only the new crumb comes");
+  assert.deepEqual(view(sync.withLeaving(cr(["x", "y"]).map((c) => ({ ...c, leaving: false })), cr(["y"]))), ["-x", "y"], "a left one before a kept one stays before it");
+  assert.equal(sync.withLeaving(shown, cr(["src"])).filter((c) => c.key === "a.ts").length, 1, "a crumb still leaving is not doubled");
   // Status line.
   const lines = sync.statusLines(api.normCodemapStatus({ state: "unavailable", reason: "no_repo", version: 2, languages: { python: { state: "unavailable", reason: "memory" }, ts: { state: "ok" } } }), null);
   assert.deepEqual(lines.map((l) => [l.key, l.sub?.key ?? null, l.values?.language ?? null]), [
@@ -689,6 +700,10 @@ const SOURCE_CHECKS = {
     has(w, V, "<CodemapLoading text={st.text} done={data.status?.done ?? null} total={data.status?.total ?? null} />", "everything else on the way shows the loading graph");
     has(w, V, "{indexing ? <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className=\"w-16\" />", "a rescan over a shown map gets the bar in the status line");
     has(w, V, "const share = done !== null && total ? Math.min(1, Math.max(0, done / total)) : null;", "the bar fills to done/total, clamped");
+    has(w, V, "setCrumbs((c) => (opening || !crumbsNow.length ? crumbsNow.map((x) => ({ ...x, leaving: false })) : withLeaving(c, crumbsNow)));", "the path morphs from one function to the next (and stands at once when the panel opens)");
+    has(w, V, "const motion = leaving ? \"cb-cm-crumb-out\" : crumbsFirst.current.has(key) ? \"\" : \"cb-cm-crumb-in\";", "new crumbs grow in, left ones shrink away");
+    has(w, V, "const timer = setTimeout(() => setCrumbs((c) => c.filter((x) => !x.leaving)), CRUMB_OUT_MS);", "a left crumb goes once it has shrunk");
+    has(w, "app/globals.css", "  .cb-cm-crumb-out { animation: none; display: none; }", "reduced motion drops a left crumb at once");
     has(w, "app/globals.css", ".cb-cm-edge { animation: none; stroke-dashoffset: 0; }", "reduced motion shows the graph drawn, not empty");
   },
   fallback(w) {
@@ -707,7 +722,7 @@ const SOURCE_CHECKS = {
     has(w, F, "title={t(\"Open in code\")} aria-label={t(\"Open in code\")} data-codemap-open-code>", "\"Open in code\" is an icon button with its name");
     has(w, F, "aria-label={t(\"Loading…\")}><CodeSkeleton /></div>", "code on its way keeps the pane's shape");
     has(w, F, "data-codemap-flow-loading>", "and so does the flow");
-    has(w, "app/globals.css", "  .cb-cm-swap, .cb-cm-pulse { animation: none; }", "reduced motion keeps still");
+    has(w, "app/globals.css", "  .cb-cm-swap, .cb-cm-pulse, .cb-cm-crumb-in { animation: none; }", "reduced motion keeps still");
   },
 };
 const SOURCE_SABOTAGES = {
@@ -780,6 +795,10 @@ const SOURCE_SABOTAGES = {
   "old unknown-base warning while pending": { file: "components/codemap/CodemapView.tsx", old: "{!basePending && data.graph && !data.graph.changed.ok && <div", fresh: "{data.graph && !data.graph.changed.ok && <div", catches: "base" },
   "status line silent on base switch": { file: "components/codemap/CodemapView.tsx", old: ": basePending && <IndexBar done={null} total={null} className=\"w-16\" />}", fresh: ": null}", catches: "base" },
   "reduced motion spins the ring": { file: "app/globals.css", old: "  .cb-cm-spin { animation: none; }\n", fresh: "", catches: "base" },
+  "path swaps hard": { file: "components/codemap/CodemapView.tsx", old: ": withLeaving(c, crumbsNow)));", fresh: ": crumbsNow.map((x) => ({ ...x, leaving: false }))));", catches: "loading" },
+  "new crumbs pop in": { file: "components/codemap/CodemapView.tsx", old: ": \"cb-cm-crumb-in\";", fresh: ": \"\";", catches: "loading" },
+  "left crumbs never go": { file: "components/codemap/CodemapView.tsx", old: "const timer = setTimeout(() => setCrumbs((c) => c.filter((x) => !x.leaving)), CRUMB_OUT_MS);", fresh: "const timer = setTimeout(() => undefined, CRUMB_OUT_MS);", catches: "loading" },
+  "reduced motion keeps left crumbs": { file: "app/globals.css", old: "  .cb-cm-crumb-out { animation: none; display: none; }\n", fresh: "", catches: "loading" },
   "bar overflows": { file: "components/codemap/CodemapView.tsx", old: "Math.min(1, Math.max(0, done / total))", fresh: "done / total", catches: "loading" },
   "reduced motion hides the arrows": { file: "app/globals.css", old: ".cb-cm-edge { animation: none; stroke-dashoffset: 0; }", fresh: ".cb-cm-edge { animation: none; }", catches: "loading" },
   "full names ignored by the canvas": { file: "components/codemap/CodemapCanvas.tsx", old: "fullNames ? { rows: n.rows.map(rowName) } : null", fresh: "null", catches: "settings" },
@@ -813,7 +832,7 @@ const SOURCE_SABOTAGES = {
   "open in code without a name": { file: "components/codemap/CodemapFlow.tsx", old: "title={t(\"Open in code\")} aria-label={t(\"Open in code\")} data-codemap-open-code>", fresh: "data-codemap-open-code>", catches: "fallback" },
   "empty code pane while loading": { file: "components/codemap/CodemapFlow.tsx", old: "aria-label={t(\"Loading…\")}><CodeSkeleton /></div>", fresh: "aria-label={t(\"Loading…\")} />", catches: "fallback" },
   "flow loading as text": { file: "components/codemap/CodemapFlow.tsx", old: " data-codemap-flow-loading>", fresh: ">", catches: "fallback" },
-  "reduced motion fades the panel": { file: "app/globals.css", old: "  .cb-cm-swap, .cb-cm-pulse { animation: none; }\n", fresh: "", catches: "fallback" },
+  "reduced motion fades the panel": { file: "app/globals.css", old: "  .cb-cm-swap, .cb-cm-pulse, .cb-cm-crumb-in { animation: none; }\n", fresh: "", catches: "fallback" },
   "the source error shown raw": { file: "components/codemap/CodemapFlow.tsx", old: "t(\"Could not read the file.\")", fresh: "source.error", catches: "fallback" },
 };
 

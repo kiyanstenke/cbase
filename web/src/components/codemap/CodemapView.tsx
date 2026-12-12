@@ -12,7 +12,7 @@ import { FilterChip, Search, Toggle, field, ghostSm, menuRow, popSurface } from 
 import { CODEMAP_REF_RE, type CodemapBase } from "@/lib/api";
 import { projectIdOf, type TabTarget } from "@/lib/chat-tabs";
 import type { MapFocusRequest } from "@/components/chat/chatTabs";
-import { statusLines, type Sentence } from "@/lib/codemap-sync";
+import { statusLines, withLeaving, type Crumb, type Sentence } from "@/lib/codemap-sync";
 import {
   DEFAULT_ENTRY_GROUPS, DEFAULT_FILTERS, ENTRY_GROUPS, EXTERNAL_BAND, baseOf, degrees, entriesView, existingLevel, filterGraph, focusAt, levelKind, levelTrail,
   levelView, openFileFocus, searchMap, unusedSet, type CodemapFilters, type EntryGroup, type MapFocus, type MapNode,
@@ -27,6 +27,7 @@ const MODE_KEY = "cbase-codemap-mode";
 const SHEET_KEY = "cbase-codemap-sheet-width";
 const MARK_KEY = "cbase-codemap-marks";
 const SETTINGS_KEY = "cbase-codemap-settings";
+const CRUMB_OUT_MS = 200; // the crumb shrinking away (globals.css `cb-cm-crumb-out`)
 type MapSettings = { onlySelected: boolean; markedEdges: boolean; movable: boolean; fullNames: boolean };
 const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false, movable: true, fullNames: false };
 function readSettings(): MapSettings {
@@ -319,6 +320,28 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   }
   const trail = level !== null ? levelTrail(level) : [""];
   const flowFile = flow ? fns.get(flow[0])?.file ?? null : null;
+  // The flow panel's path: folders, file, then the functions walked; between two paths the shared part stands, the rest morphs.
+  type CrumbItem = { kind: "dir"; label: string } | { kind: "fn"; label: string; i: number; last: boolean };
+  const crumbsNow = useMemo(() => (flow ? [
+    ...levelTrail(flowFile ?? "").slice(1).map((p) => ({ key: `d:${p}`, item: { kind: "dir", label: baseOf(p) } as CrumbItem })),
+    ...flow.map((id, i) => ({ key: `f:${id}:${i}`, item: { kind: "fn", label: fns.get(id)?.name ?? id, i, last: i === flow.length - 1 } as CrumbItem })),
+  ] : []), [flow, flowFile, fns]);
+  const [crumbs, setCrumbs] = useState<Crumb<CrumbItem>[]>(() => crumbsNow.map((c) => ({ ...c, leaving: false })));
+  const crumbsFirst = useRef(new Set(crumbsNow.map((c) => c.key))); // what stood when the panel opened does not grow in
+  const crumbsSeen = useRef(crumbsNow);
+  // In the render (not an effect), so no frame shows the old path: opening the panel stands its path at once, closing it clears,
+  // a change in between morphs.
+  if (crumbsSeen.current !== crumbsNow) {
+    const opening = crumbsSeen.current.length === 0;
+    crumbsSeen.current = crumbsNow;
+    if (opening || !crumbsNow.length) crumbsFirst.current = new Set(crumbsNow.map((c) => c.key));
+    setCrumbs((c) => (opening || !crumbsNow.length ? crumbsNow.map((x) => ({ ...x, leaving: false })) : withLeaving(c, crumbsNow)));
+  }
+  useEffect(() => {
+    if (!crumbs.some((c) => c.leaving)) return;
+    const timer = setTimeout(() => setCrumbs((c) => c.filter((x) => !x.leaving)), CRUMB_OUT_MS);
+    return () => clearTimeout(timer);
+  }, [crumbs]);
   return (
     <div ref={root} tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col outline-none" onKeyDown={onKey} data-codemap>
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-edge px-3 text-[12.5px]" data-codemap-head>
@@ -497,15 +520,18 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             {!flowWide && <div className="absolute inset-y-3 left-0 z-10 w-1.5 cursor-col-resize rounded-full hover:bg-accent/40" onPointerDown={resize} role="separator" aria-orientation="vertical" data-codemap-modal-edge />}
             <div className="flex h-10 shrink-0 items-center gap-1 border-b border-edge px-3 text-[12.5px]">
               <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap text-dim" aria-label={t("Flow")} data-codemap-flow-crumbs>
-                {levelTrail(flowFile ?? "").slice(1).map((p) => <span key={p} className="flex shrink-0 items-center gap-1"><span>{baseOf(p)}</span><span aria-hidden className="text-dim/70">›</span></span>)}
-                {flow.map((id, i) => (
-                  <span key={`${id}:${i}`} className="flex min-w-0 items-center gap-1">
-                    {i > 0 && <span aria-hidden className="text-dim/70">›</span>}
-                    <button type="button" className={`truncate rounded px-1 font-mono text-[12px] hover:text-fg ${i === flow.length - 1 ? "text-fg" : ""}`} onClick={() => setFlow(flow.slice(0, i + 1))}>
-                      {fns.get(id)?.name ?? id}
-                    </button>
-                  </span>
-                ))}
+                {crumbs.map(({ key, item, leaving }) => {
+                  const motion = leaving ? "cb-cm-crumb-out" : crumbsFirst.current.has(key) ? "" : "cb-cm-crumb-in";
+                  if (item.kind === "dir") return <span key={key} className={`flex shrink-0 items-center gap-1 ${motion}`} data-codemap-crumb={leaving ? "leaving" : "dir"}><span>{item.label}</span><span aria-hidden className="text-dim/70">›</span></span>;
+                  return (
+                    <span key={key} className={`flex min-w-0 items-center gap-1 ${motion}`} data-codemap-crumb={leaving ? "leaving" : "fn"}>
+                      {item.i > 0 && <span aria-hidden className="text-dim/70">›</span>}
+                      <button type="button" disabled={leaving} className={`truncate rounded px-1 font-mono text-[12px] hover:text-fg ${item.last ? "text-fg" : ""}`} onClick={() => setFlow(flow.slice(0, item.i + 1))}>
+                        {item.label}
+                      </button>
+                    </span>
+                  );
+                })}
               </nav>
               <button type="button" className={ghostSm} onClick={() => setFlowWide((v) => !v)} data-codemap-modal-wide>{flowWide ? t("Side panel") : t("Full width")}</button>
               <button type="button" className={ghostSm} onClick={closeFlow} aria-label={t("Close")} data-codemap-modal-close>×</button>
