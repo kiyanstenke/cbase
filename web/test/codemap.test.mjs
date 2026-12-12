@@ -693,6 +693,13 @@ const SOURCE_CHECKS = {
   fallback(w) {
     has(w, "components/codemap/CodemapView.tsx", "const ok = existingLevel(fg, level);", "a vanished level falls back");
     has(w, "components/codemap/CodemapFlow.tsx", "t(\"Could not read the file.\")", "the source error is translated");
+    const F = "components/codemap/CodemapFlow.tsx";
+    has(w, F, "p.then((text) => { TEXTS.set(k, text); }, () => SOURCES.delete(k));", "a read file is kept as text");
+    has(w, F, "useState<{ text: string | null; error: string | null }>(() => ({ text: fn ? sourceNow(target, fn.file, graph?.version ?? null) : null, error: null }));", "another function of a read file shows its code in the first frame");
+    has(w, F, "<div ref={root} className=\"cb-cm-swap flex", "the new function fades in");
+    has(w, F, "aria-label={t(\"Loading…\")}><CodeSkeleton /></div>", "code on its way keeps the pane's shape");
+    has(w, F, "data-codemap-flow-loading>", "and so does the flow");
+    has(w, "app/globals.css", "  .cb-cm-swap, .cb-cm-pulse { animation: none; }", "reduced motion keeps still");
   },
 };
 const SOURCE_SABOTAGES = {
@@ -785,6 +792,12 @@ const SOURCE_SABOTAGES = {
   "a NaN fit applied": { file: "components/codemap/CodemapCanvas.tsx", old: "if (Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k)) setTf(next);", fresh: "setTf(next);", catches: "entriesWire" },
   "the canvas ignores bands": { file: "components/codemap/CodemapCanvas.tsx", old: "if (view.bandOf) {", fresh: "if (false) {", catches: "entriesWire" },
   "the view keeps a vanished level": { file: "components/codemap/CodemapView.tsx", old: "const ok = existingLevel(fg, level);", fresh: "const ok = level;", catches: "fallback" },
+  "a read file loads again on every click": { file: "components/codemap/CodemapFlow.tsx", old: "(() => ({ text: fn ? sourceNow(target, fn.file, graph?.version ?? null) : null, error: null }))", fresh: "({ text: null, error: null })", catches: "fallback" },
+  "texts never kept": { file: "components/codemap/CodemapFlow.tsx", old: "p.then((text) => { TEXTS.set(k, text); }, () => SOURCES.delete(k));", fresh: "p.catch(() => SOURCES.delete(k));", catches: "fallback" },
+  "flow panel swaps hard": { file: "components/codemap/CodemapFlow.tsx", old: "className=\"cb-cm-swap flex", fresh: "className=\"flex", catches: "fallback" },
+  "empty code pane while loading": { file: "components/codemap/CodemapFlow.tsx", old: "aria-label={t(\"Loading…\")}><CodeSkeleton /></div>", fresh: "aria-label={t(\"Loading…\")} />", catches: "fallback" },
+  "flow loading as text": { file: "components/codemap/CodemapFlow.tsx", old: " data-codemap-flow-loading>", fresh: ">", catches: "fallback" },
+  "reduced motion fades the panel": { file: "app/globals.css", old: "  .cb-cm-swap, .cb-cm-pulse { animation: none; }\n", fresh: "", catches: "fallback" },
   "the source error shown raw": { file: "components/codemap/CodemapFlow.tsx", old: "t(\"Could not read the file.\")", fresh: "source.error", catches: "fallback" },
 };
 

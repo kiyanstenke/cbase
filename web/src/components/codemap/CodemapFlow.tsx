@@ -22,19 +22,34 @@ const PANE_KEY = "cbase-codemap-flow-pane";
 const readPane = (): FlowPane => { try { const v = localStorage.getItem(PANE_KEY); return v === "code" || v === "both" ? v : "flow"; } catch { return "flow"; } };
 const NEIGHBOURS_SHOWN = 12;
 
-// File text per target, path and graph version: going one level deeper and back does not read again.
+// File text per target, path and graph version: going one level deeper and back does not read again. TEXTS holds what
+// arrived, so a click on another function of a file already read shows its code in the first frame (no "loading" flash).
 const SOURCES = new Map<string, Promise<string>>();
+const TEXTS = new Map<string, string>();
+const sourceKey = (target: CodemapTarget, path: string, version: number | null) => JSON.stringify([target.apiBase, target.instance, path, version]);
 const sourceOf = (target: CodemapTarget, path: string, version: number | null): Promise<string> => {
-  const k = JSON.stringify([target.apiBase, target.instance, path, version]);
+  const k = sourceKey(target, path, version);
   let p = SOURCES.get(k);
   if (!p) {
-    if (SOURCES.size > 40) SOURCES.clear();
+    if (SOURCES.size > 40) { SOURCES.clear(); TEXTS.clear(); }
     p = codemapSource(target, path);
-    p.catch(() => SOURCES.delete(k));
+    p.then((text) => { TEXTS.set(k, text); }, () => SOURCES.delete(k));
     SOURCES.set(k, p);
   }
   return p;
 };
+const sourceNow = (target: CodemapTarget, path: string, version: number | null): string | null => TEXTS.get(sourceKey(target, path, version)) ?? null;
+
+/** Lines that pulse where code is on its way (the pane keeps its shape instead of a line of text). */
+function CodeSkeleton({ rows = 9 }: { rows?: number }) {
+  return (
+    <div className="flex flex-col gap-2 px-4 py-3" aria-hidden data-codemap-skeleton>
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="cb-cm-pulse h-2.5 rounded-full bg-edge" style={{ width: `${[62, 48, 74, 36, 58, 80, 44, 66, 30][i % 9]}%`, marginLeft: `${[0, 6, 6, 12, 12, 6, 12, 6, 0][i % 9]}%`, animationDelay: `${i * 60}ms` }} />
+      ))}
+    </div>
+  );
+}
 
 export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: {
   t: T;
@@ -47,7 +62,7 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
   const id = trail[trail.length - 1];
   const fn = graph?.functions.find((f) => f.id === id) ?? null;
   const language = fn ? graph?.files.find((d) => d.path === fn.file)?.language ?? null : null;
-  const [source, setSource] = useState<{ text: string | null; error: string | null }>({ text: null, error: null });
+  const [source, setSource] = useState<{ text: string | null; error: string | null }>(() => ({ text: fn ? sourceNow(target, fn.file, graph?.version ?? null) : null, error: null }));
   useEffect(() => {
     if (!fn) return;
     let alive = true;
@@ -201,7 +216,9 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
     <div className="min-w-0 flex-1 overflow-auto p-6">
       {source.error ? <div className="text-[12.5px] text-danger" title={source.error}>{t("Could not read the file.")}</div>
         : !language ? <div className="text-[12.5px] text-dim">{t("No flow diagram for this language.")}</div>
-        : source.text === null ? <div className="text-[12.5px] text-dim">{t("Loading…")}</div>
+        : source.text === null ? <div className="flex flex-col items-center gap-3" role="status" aria-label={t("Loading…")} data-codemap-flow-loading>
+            {[96, 150, 120, 84].map((w, i) => <div key={i} className="cb-cm-pulse h-6 rounded-lg bg-edge" style={{ width: w, animationDelay: `${i * 90}ms` }} />)}
+          </div>
         : !model ? <div className="text-[12.5px] text-dim">{t("The function was not found in the file; the index may be catching up.")}</div>
         : (
           <div className="flex flex-col items-center">
@@ -214,7 +231,9 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
         )}
     </div>
   );
-  const code = source.text !== null && (
+  const code = source.text === null ? (!source.error && (
+    <div className={`${shown === "both" ? "w-[min(50%,640px)] shrink-0 border-l border-edge" : "min-w-0 flex-1"} bg-code`} role="status" aria-label={t("Loading…")}><CodeSkeleton /></div>
+  )) : (
     <div className={`${shown === "both" ? "w-[min(50%,640px)] shrink-0 border-l border-edge" : "min-w-0 flex-1"} overflow-auto bg-code py-2 font-mono text-[12px] leading-[19px]`} data-codemap-code>
       {lines.slice(fn.start.line, fn.end.line + 1).map((text, i) => {
         const line = fn.start.line + i;
@@ -234,7 +253,7 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
     </div>
   );
   return (
-    <div ref={root} className="flex min-h-0 min-w-0 flex-1 flex-col" onClick={() => setPinned(null)} data-codemap-flow={fn.id} data-codemap-pane={shown}>
+    <div ref={root} className="cb-cm-swap flex min-h-0 min-w-0 flex-1 flex-col" onClick={() => setPinned(null)} data-codemap-flow={fn.id} data-codemap-pane={shown}>
       <div className="flex shrink-0 flex-col gap-1.5 border-b border-edge px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="font-mono text-[13px] font-semibold">{names.get(fn.id)}</span>
