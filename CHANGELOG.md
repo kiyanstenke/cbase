@@ -21,6 +21,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   the bar has rounder corners and keeps a gap to the input field.
 - Code map: while it loads or indexes, the empty map shows a small graph drawing its arrows in turn with the status and an
   indexing bar, instead of a line of text; a rescan over a map already shown puts the bar into the status line.
+- Code map settings: switching "Changes compared with" spins a ring on the chosen option and says the changes are being
+  marked again, in the settings and the status line, until the new marks arrive; a refused switch goes back.
 - Code map, entry points: a module's name (and its branch) now stands left of its strip, centred on it, instead of in the
   strip's top-left corner; the strips lose their header row, and fitting the map leaves room for the names.
 - The backend image ships Codex 0.177.3 (was 0.172.0). Every switch cbase passes to Codex was re-measured against the new

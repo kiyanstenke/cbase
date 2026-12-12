@@ -166,7 +166,10 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
     if (baseWish && now && now.kind === baseWish.kind && (now.kind !== "ref" || (baseWish.kind === "ref" && now.ref === baseWish.ref))) setBaseWish(null);
   }, [data.graph, baseWish]);
   useEffect(() => { const s = data.graph?.changed.spec; if (s?.kind === "ref") setRefDraft((d) => d || s.ref); }, [data.graph]);
-  const chooseBase = (b: CodemapBase) => { setBaseWish(b); void data.setBase(b); };
+  // A refused choice goes back to what the server has (unless another choice came meanwhile).
+  const chooseBase = (b: CodemapBase) => { setBaseWish(b); void data.setBase(b).then((ok) => { if (!ok) setBaseWish((w) => (w === b ? null : w)); }); };
+  // A full choice the next graph has not carried yet: the marks are on their way.
+  const basePending = !!baseWish && (baseWish.kind !== "ref" || !!baseWish.ref);
   // "A branch or commit" picked but nothing applied: closing the settings drops that half choice.
   useEffect(() => { if (!settingsOpen) setBaseWish((w) => (w?.kind === "ref" && !w.ref ? null : w)); }, [settingsOpen]);
   const refOk = CODEMAP_REF_RE.test(refDraft.trim()) && !refDraft.includes("..");
@@ -389,7 +392,9 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
                   <button key={kind} type="button" role="radio" aria-checked={baseNow.kind === kind} className={`${menuRow} w-full items-start!`}
                     onClick={() => { if (kind === "ref") { if (refOk) chooseBase({ kind: "ref", ref: refDraft.trim() }); else setBaseWish({ kind: "ref", ref: "" }); } else chooseBase({ kind }); }}
                     data-codemap-base-option={kind}>
-                    <span className={`mt-1 h-3 w-3 shrink-0 rounded-full border ${baseNow.kind === kind ? "border-accent bg-accent" : "border-edge"}`} aria-hidden />
+                    {basePending && baseNow.kind === kind
+                      ? <span className="cb-cm-spin mt-1 h-3 w-3 shrink-0 rounded-full border-[1.5px] border-accent/25 border-t-accent" aria-hidden data-codemap-base-spin />
+                      : <span className={`mt-1 h-3 w-3 shrink-0 rounded-full border ${baseNow.kind === kind ? "border-accent bg-accent" : "border-edge"}`} aria-hidden />}
                     <span className="min-w-0 flex-1 text-left">
                       <span className="block text-[12.5px] text-fg">{label}</span>
                       <span className="block text-[11.5px] text-dim">{hint}</span>
@@ -402,7 +407,13 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
                     <button type="submit" className={ghostSm} disabled={!refOk || (data.graph?.changed.spec.kind === "ref" && data.graph.changed.spec.ref === refDraft.trim())}>{t("Apply")}</button>
                   </form>
                 )}
-                {data.graph && !data.graph.changed.ok && <div className="mt-1 pl-6 text-[11.5px] text-warn" data-codemap-base-unknown>{t("This base is unknown in the repo: no change marks.")}</div>}
+                {basePending && (
+                  <div className="mt-1.5 flex items-center gap-2 pl-6 text-[11.5px] text-dim" role="status" data-codemap-base-pending>
+                    <IndexBar done={null} total={null} className="w-12" />
+                    {t("Marking the changes again…")}
+                  </div>
+                )}
+                {!basePending && data.graph && !data.graph.changed.ok && <div className="mt-1 pl-6 text-[11.5px] text-warn" data-codemap-base-unknown>{t("This base is unknown in the repo: no change marks.")}</div>}
               </div>
             </div>
           )}
@@ -504,8 +515,10 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         </div>
       )}
       <div className={`flex h-7 shrink-0 items-center gap-2 border-t border-edge px-3 text-[11.5px] ${st.tone === "danger" ? "text-danger" : st.tone === "warn" ? "text-warn" : "text-dim"}`} role="status" data-codemap-status={data.status?.state ?? ""}>
-        {indexing && <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className="w-16" />}
+        {indexing ? <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className="w-16" />
+          : basePending && <IndexBar done={null} total={null} className="w-16" />}
         <span className="truncate">{st.text}</span>
+        {basePending && !indexing && <span className="min-w-0 truncate text-dim" data-codemap-base-pending-note>· {t("Marking the changes again…")}</span>}
         {notes.map((n, i) => <span key={i} className="min-w-0 truncate text-dim" data-codemap-note>· {n}</span>)}
         {fg && <span className="ml-auto shrink-0 tabular-nums">{t("{files} files · {functions} functions", { files: fg.files.length, functions: fg.functions.length })}</span>}
       </div>

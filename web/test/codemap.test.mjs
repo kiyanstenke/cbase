@@ -636,11 +636,17 @@ const SOURCE_CHECKS = {
   },
   base(w) {
     const V = "components/codemap/CodemapView.tsx", D = "components/codemap/codemapData.ts";
-    has(w, V, "const chooseBase = (b: CodemapBase) => { setBaseWish(b); void data.setBase(b); };", "a choice goes to the server");
-    has(w, D, "try { await codemapBaseSet({ apiBase, instance }, base); setError(null); }", "setBase asks the server");
+    has(w, V, "const chooseBase = (b: CodemapBase) => { setBaseWish(b); void data.setBase(b).then((ok) => { if (!ok) setBaseWish((w) => (w === b ? null : w)); }); };", "a choice goes to the server, a refused one goes back");
+    has(w, D, "try { await codemapBaseSet({ apiBase, instance }, base); setError(null); return true; }", "setBase asks the server");
+    has(w, D, "catch (e) { setError(e instanceof Error ? e.message : String(e)); return false; }", "and says when it was refused");
+    has(w, V, "const basePending = !!baseWish && (baseWish.kind !== \"ref\" || !!baseWish.ref);", "a full choice not yet in the graph is on its way");
+    has(w, V, "{basePending && baseNow.kind === kind\n", "the chosen option spins while its marks come");
+    has(w, V, "{basePending && (\n                  <div className=\"mt-1.5 flex items-center gap-2 pl-6 text-[11.5px] text-dim\" role=\"status\" data-codemap-base-pending>", "the settings say the marks are coming");
+    has(w, V, ": basePending && <IndexBar done={null} total={null} className=\"w-16\" />}", "and so does the status line");
+    has(w, "app/globals.css", "  .cb-cm-spin { animation: none; }", "reduced motion stops the ring");
     has(w, V, "const baseNow: CodemapBase = baseWish ?? data.graph?.changed.spec ?? { kind: \"auto\" };", "the base shown is the server's (or the choice on its way)");
     has(w, V, "const refOk = CODEMAP_REF_RE.test(refDraft.trim()) && !refDraft.includes(\"..\");", "a ref is checked before it is sent");
-    has(w, V, "{data.graph && !data.graph.changed.ok && <div", "an unknown base says so");
+    has(w, V, "{!basePending && data.graph && !data.graph.changed.ok && <div", "an unknown base says so (not the old one while the new is on its way)");
   },
   header(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", D = "components/codemap/codemapData.ts";
@@ -680,7 +686,7 @@ const SOURCE_CHECKS = {
     const V = "components/codemap/CodemapView.tsx";
     has(w, V, "data.error || data.status?.state === \"unavailable\" || data.status?.state === \"paused\" ? (", "a paused or unavailable map says so in plain text");
     has(w, V, "<CodemapLoading text={st.text} done={data.status?.done ?? null} total={data.status?.total ?? null} />", "everything else on the way shows the loading graph");
-    has(w, V, "{indexing && <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className=\"w-16\" />}", "a rescan over a shown map gets the bar in the status line");
+    has(w, V, "{indexing ? <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className=\"w-16\" />", "a rescan over a shown map gets the bar in the status line");
     has(w, V, "const share = done !== null && total ? Math.min(1, Math.max(0, done / total)) : null;", "the bar fills to done/total, clamped");
     has(w, "app/globals.css", ".cb-cm-edge { animation: none; stroke-dashoffset: 0; }", "reduced motion shows the graph drawn, not empty");
   },
@@ -728,7 +734,7 @@ const SOURCE_SABOTAGES = {
   "the sheet dims and blocks the map": { file: "components/codemap/CodemapView.tsx", old: "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", fresh: "className=\"absolute inset-0 z-30 flex justify-end bg-black/35\"", catches: "panel" },
   "Escape keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); }", fresh: "if (e.key === \"Escape\") { e.stopPropagation(); }", catches: "panel" },
   "the edge unclamped": { file: "components/codemap/CodemapView.tsx", old: "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", fresh: "w = Math.round(w0 + (x0 - ev.clientX));", catches: "panel" },
-  "base choice stays local": { file: "components/codemap/CodemapView.tsx", old: "setBaseWish(b); void data.setBase(b); };", fresh: "setBaseWish(b); };", catches: "base" },
+  "base choice stays local": { file: "components/codemap/CodemapView.tsx", old: "setBaseWish(b); void data.setBase(b).then(", fresh: "setBaseWish(b); void Promise.resolve(true).then(", catches: "base" },
   "base shown ignores the server": { file: "components/codemap/CodemapView.tsx", old: "baseWish ?? data.graph?.changed.spec ?? { kind: \"auto\" };", fresh: "baseWish ?? { kind: \"auto\" };", catches: "base" },
   "a ref with dots sent": { file: "components/codemap/CodemapView.tsx", old: " && !refDraft.includes(\"..\");", fresh: ";", catches: "base" },
   "band label scales with the map": { file: "components/codemap/CodemapCanvas.tsx", old: "<div className=\"absolute left-0 top-1/2 h-0 w-0\" style={{ transform: `scale(${1 / tf.k})` }}>", fresh: "<div className=\"absolute left-0 top-1/2 h-0 w-0\">", catches: "header" },
@@ -749,7 +755,15 @@ const SOURCE_SABOTAGES = {
   "marked connections paled": { file: "components/codemap/CodemapCanvas.tsx", old: "const dim = lit !== null && !on && !markHit;", fresh: "const dim = lit !== null && !on;", catches: "settings" },
   "loading graph while paused": { file: "components/codemap/CodemapView.tsx", old: " || data.status?.state === \"paused\" ? (", fresh: " ? (", catches: "loading" },
   "no loading graph": { file: "components/codemap/CodemapView.tsx", old: "<CodemapLoading text={st.text} done={data.status?.done ?? null} total={data.status?.total ?? null} />", fresh: "<div>{st.text}</div>", catches: "loading" },
-  "no bar during a rescan": { file: "components/codemap/CodemapView.tsx", old: "{indexing && <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className=\"w-16\" />}", fresh: "", catches: "loading" },
+  "no bar during a rescan": { file: "components/codemap/CodemapView.tsx", old: "{indexing ? <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className=\"w-16\" />", fresh: "{indexing ? null", catches: "loading" },
+  "base switch without a spinner": { file: "components/codemap/CodemapView.tsx", old: "{basePending && baseNow.kind === kind\n", fresh: "{false && baseNow.kind === kind\n", catches: "base" },
+  "base switch says nothing": { file: "components/codemap/CodemapView.tsx", old: "{basePending && (\n                  <div", fresh: "{false && (\n                  <div", catches: "base" },
+  "base switch never pending": { file: "components/codemap/CodemapView.tsx", old: "const basePending = !!baseWish && (baseWish.kind !== \"ref\" || !!baseWish.ref);", fresh: "const basePending = false;", catches: "base" },
+  "half ref choice spins forever": { file: "components/codemap/CodemapView.tsx", old: "(baseWish.kind !== \"ref\" || !!baseWish.ref)", fresh: "true", catches: "base" },
+  "refused base keeps spinning": { file: "components/codemap/CodemapView.tsx", old: "void data.setBase(b).then((ok) => { if (!ok) setBaseWish((w) => (w === b ? null : w)); });", fresh: "void data.setBase(b);", catches: "base" },
+  "old unknown-base warning while pending": { file: "components/codemap/CodemapView.tsx", old: "{!basePending && data.graph && !data.graph.changed.ok && <div", fresh: "{data.graph && !data.graph.changed.ok && <div", catches: "base" },
+  "status line silent on base switch": { file: "components/codemap/CodemapView.tsx", old: ": basePending && <IndexBar done={null} total={null} className=\"w-16\" />}", fresh: ": null}", catches: "base" },
+  "reduced motion spins the ring": { file: "app/globals.css", old: "  .cb-cm-spin { animation: none; }\n", fresh: "", catches: "base" },
   "bar overflows": { file: "components/codemap/CodemapView.tsx", old: "Math.min(1, Math.max(0, done / total))", fresh: "done / total", catches: "loading" },
   "reduced motion hides the arrows": { file: "app/globals.css", old: ".cb-cm-edge { animation: none; stroke-dashoffset: 0; }", fresh: ".cb-cm-edge { animation: none; }", catches: "loading" },
   "full names ignored by the canvas": { file: "components/codemap/CodemapCanvas.tsx", old: "fullNames ? { rows: n.rows.map(rowName) } : null", fresh: "null", catches: "settings" },

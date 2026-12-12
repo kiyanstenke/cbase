@@ -4446,6 +4446,7 @@ export const DE: Record<string, string> = {
   "A branch or commit": "Einem Branch oder Commit",
   "Since it branched off from it": "Seit dem Abzweig davon",
   "develop, v2.0 or a commit": "develop, v2.0 oder ein Commit",
+  "Marking the changes again…": "Änderungen werden neu markiert…",
   "This base is unknown in the repo: no change marks.": "Diese Basis ist im Repo unbekannt: keine Änderungsmarken.",
   "Off: boxes stay in place; dragging them moves the map.": "Aus: Kästen bleiben stehen; Ziehen verschiebt die Karte.",
   "Show only the selection's connections": "Nur Verbindungen der Auswahl zeigen",

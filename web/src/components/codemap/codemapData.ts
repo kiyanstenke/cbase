@@ -32,7 +32,7 @@ export type CodemapData = {
   /** "Rescan": index every file again; the poll then shows the progress. */
   rescan: () => Promise<void>;
   /** The base of the change marks (per project); the marks follow with the next graph. */
-  setBase: (base: CodemapBase) => Promise<void>;
+  setBase: (base: CodemapBase) => Promise<boolean>; // false: the server did not take it
 };
 
 export function useCodemapData(target: CodemapTarget | null, visible: boolean, tests: boolean, shown: () => boolean = () => true): CodemapData {
@@ -132,9 +132,9 @@ export function useCodemapData(target: CodemapTarget | null, visible: boolean, t
   }, [apiBase, instance]);
 
   const setBase = useCallback(async (base: CodemapBase) => {
-    if (!apiBase) return;
-    try { await codemapBaseSet({ apiBase, instance }, base); setError(null); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    if (!apiBase) return false;
+    try { await codemapBaseSet({ apiBase, instance }, base); setError(null); return true; }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); return false; }
   }, [apiBase, instance]);
 
   const view = useMemo(() => layoutView(sync), [sync]); // a stable object: the canvas resets its drags when it changes
