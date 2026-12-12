@@ -339,7 +339,6 @@ let LocDEBase: [String: String] = [
     "Monitor running": "Monitor läuft",
     "Background agent running": "Hintergrund-Agent läuft",
     "Background command running": "Hintergrund-Befehl läuft",
-    "{done} of {all} done": "{done} von {all} erledigt",
     "+{n} more": "+{n} weitere",
     "Scheduled to continue": "Geplante Fortsetzung",
     "you can keep typing": "du kannst weiter schreiben",

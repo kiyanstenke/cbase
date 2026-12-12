@@ -86,10 +86,14 @@ final class ChatRowsUITests: CbaseUITestBase {
         // The third task is open and carries its title — together that shows the state was
         // collected over several calls.
         XCTAssertTrue(contains("MR aufmachen").waitForExistence(timeout: 5), "The open task is missing")
-        // The finished one disappears from the bar and stays only as a counter — so with long
-        // lists the actual work stays visible.
+        // The finished one disappears from the bar, without a counter — so with long lists the
+        // actual work stays visible.
         XCTAssertFalse(contains("Zusammenfassung kürzen").exists, "The finished task is still in the bar")
-        XCTAssertTrue(contains("1 of 3 done").exists, "The counter of the finished tasks is missing")
+        XCTAssertFalse(contains("1 of 3 done").exists, "The bar still counts the finished tasks")
+        // The task in work turns a ring, an element of its own labelled "in progress" (the bar's identifier covers its
+        // children, so the label finds it).
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "in progress")).firstMatch.exists,
+                      "The task in work carries no spinner")
 
         // And it sticks ABOVE the composer instead of moving along in the history — otherwise it
         // jumped to a different place with every tick (that was the flicker). firstMatch: the bar

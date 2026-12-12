@@ -142,6 +142,7 @@ struct ChatComposer: View {
             // strips: it is multi-line and has a shape of its own.
             NativeTaskBar(tasks: model.nativeTasks)
                 .padding(.horizontal, 10)
+                .padding(.bottom, model.nativeTasks.contains { $0.status != "completed" } ? 8 : 0)
             // With glass (iOS 26) ONE glass body: the stack slides under the island by `stripDeep`, and
             // two glasses on top of each other would sample each other and turn murky — in a group they flow together.
             CbGlassGroup {

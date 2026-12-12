@@ -173,23 +173,18 @@ export { isTaskCall, nativeTaskList } from "@/lib/task-list";
 export type { NativeTask } from "@/lib/task-list";
 
 // Fixed bar above the composer while the list is RELEVANT — i.e. at least one item is open. When all are done it disappears (as
-// in the CLI). The open items are shown; the done ones appear only as a counter, else they would push the actual work out of
-// long lists. Rows carry the task id as key — with the index everything flickered on ticking.
+// in the CLI). Only the open items are shown, no count of the done ones: they would push the actual work out of long lists. Rows carry the task id as key — with the index everything flickered on ticking.
 const NATIVE_TASKS_SHOWN = 5;
 export function NativeTaskBar({ tasks }: { tasks: NativeTask[] }) {
   const t = useT();
   const open = tasks.filter((task) => task.status !== "completed");
   if (!open.length) return null;
-  const done = tasks.length - open.length;
   const shown = open.slice(0, NATIVE_TASKS_SHOWN);
   return (
     // The same opaque, flat surface as the strip base below (`.cb-strip-surface` in globals.css) — everything above the
     // composer looks the same.
     <div className="cb-strip-surface mb-1.5 flex flex-col gap-1 px-3 py-2">
-      {/* No title: the list speaks for itself. Only the progress stands above it once a step is done. */}
-      {done > 0 && (
-        <div className="cb-cs-10 text-dim">{t("{done} of {all} done", { done, all: tasks.length })}</div>
-      )}
+      {/* No title and no count: the list speaks for itself. */}
       {shown.map((task) => {
         const active = task.status === "in_progress";
         return (

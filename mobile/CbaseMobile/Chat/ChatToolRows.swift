@@ -437,9 +437,12 @@ func isNativeTaskCall(_ block: ChatBlock) -> Bool {
 }
 
 /// The list of the LAST `cbase_task_list` call, or nil if the timeline has none. The id is position plus text: a status
-/// change keeps it (SwiftUI changes only that row), a reordered list rebuilds — acceptable.
+/// change keeps it (SwiftUI changes only that row), a reordered list rebuilds — acceptable. A call whose input carries no
+/// `tasks` yet is still streaming (the engine announces a tool with `input: {}` before its arguments): it does not count, or
+/// the bar vanished for a moment on every check-off. An explicit empty list still clears it.
 private func taskListOf(_ blocks: [ChatBlock]) -> [NativeTask]? {
-    guard let block = blocks.last(where: { isNativeTaskCall($0) && isTaskListTool($0.toolName) }) else { return nil }
+    guard let block = blocks.last(where: { isNativeTaskCall($0) && isTaskListTool($0.toolName) && $0.input?["tasks"]?.arrayValue != nil })
+    else { return nil }
     let values = block.input?["tasks"]?.arrayValue ?? []
     return values.enumerated().compactMap { index, value -> NativeTask? in
         guard let content = value["content"]?.stringValue, !content.isEmpty else { return nil }
@@ -498,8 +501,8 @@ private func parsedTaskId(_ result: String) -> String? {
 }
 
 /// Fixed bar above the composer while the list is RELEVANT — i.e. at least one item is open; once all are done it
-/// disappears (as in the CLI). The OPEN items are shown, the finished ones only as a count: otherwise they would crowd
-/// out the actual work in long lists. NO `chatFont` in here, on purpose: this bar sits in the `ChatComposer`
+/// disappears (as in the CLI). Only the OPEN items are shown, no count of the finished ones: they would crowd out the
+/// actual work in long lists. The item in work turns a ring (`TaskActiveSpinner`). NO `chatFont` in here, on purpose: this bar sits in the `ChatComposer`
 /// (ChatView.swift), not in the timeline — the environment factor never reaches it, and `chatFont` would read as a
 /// promise of scaling that does not exist here. The conversation's frame stays fixed.
 struct NativeTaskBar: View {
@@ -510,26 +513,21 @@ struct NativeTaskBar: View {
 
     var body: some View {
         if !open.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                // No title: the list speaks for itself. Only the progress stands above it once a step is done.
-                if open.count < tasks.count {
-                    Text(L("{done} of {all} done",
-                           ["done": tasks.count - open.count, "all": tasks.count]))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+            VStack(alignment: .leading, spacing: 5) {
+                // No title and no count: the list speaks for itself.
                 ForEach(open.prefix(Self.shownLimit)) { task in
-                    HStack(alignment: .top, spacing: 7) {
+                    HStack(alignment: .top, spacing: 8) {
                         let active = task.status == "in_progress"
-                        RoundedRectangle(cornerRadius: 4)
-                            .strokeBorder(active ? Color.accentColor : Color.secondary.opacity(0.45), lineWidth: 1)
-                            .frame(width: 14, height: 14)
-                            .overlay {
-                                if active {
-                                    Circle().fill(Color.accentColor).frame(width: 6, height: 6)
-                                }
+                        Group {
+                            if active {
+                                TaskActiveSpinner()
+                            } else {
+                                RoundedRectangle(cornerRadius: 4)
+                                    .strokeBorder(Color.secondary.opacity(0.45), lineWidth: 1)
                             }
-                            .padding(.top, 1)
+                        }
+                        .frame(width: 14, height: 14)
+                        .padding(.top, 1)
                         Text(task.status == "in_progress" ? (task.activeForm ?? task.subject) : task.subject)
                             .font(.caption)
                             .fontWeight(task.status == "in_progress" ? .medium : .regular)
@@ -543,15 +541,39 @@ struct NativeTaskBar: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
             // With glass like the island below — glass of its own, not in its group: it sits at a distance above and must not
-            // merge with it.
-            .cbGlass(RoundedRectangle(cornerRadius: 12, style: .continuous)) {
-                RoundedRectangle(cornerRadius: 9).fill(CbColor.elevated)
+            // merge with it. Continuous corners close to the island's (28) so the two read as one family.
+            .cbGlass(RoundedRectangle(cornerRadius: Self.radius, style: .continuous)) {
+                RoundedRectangle(cornerRadius: Self.radius, style: .continuous).fill(CbColor.elevated)
             }
             .accessibilityIdentifier("native-task-bar")
         }
+    }
+
+    static let radius: CGFloat = 20
+}
+
+/// The mark of the item in work: a short arc turning on a faint ring. Driven by the clock (`TimelineView`), so it keeps its
+/// pace across re-renders and does not animate the row's position; with Reduce Motion it stands still.
+struct TaskActiveSpinner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
+            ZStack {
+                Circle().stroke(Color.accentColor.opacity(0.22), lineWidth: 1.75)
+                Circle()
+                    .trim(from: 0, to: 0.3)
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 1.75, lineCap: .round))
+                    .rotationEffect(.degrees(reduceMotion ? 0 : turn * 360))
+            }
+            .padding(1)
+        }
+        .accessibilityElement()
+        .accessibilityLabel(L("in progress"))
     }
 }
 

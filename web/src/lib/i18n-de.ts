@@ -1414,7 +1414,6 @@ export const DE: Record<string, string> = {
   "No workspace yet": "Noch kein Workspace",
   "Overwrite": "Überschreiben",
   "Your answer decides: “looks good” moves on, findings go back into the fix.": "Deine Antwort entscheidet: „passt“ führt weiter, Befunde gehen zurück in die Behebung.",
-  "{done} of {all} done": "{done} von {all} erledigt",
   "+{n} more": "+{n} weitere",
   "By project": "Nach Projekt",
 

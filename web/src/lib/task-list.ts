@@ -20,12 +20,15 @@ export const isTaskCall = (bl?: ToolLike) =>
   Boolean(bl && bl.kind === "tool" && (TASK_TOOLS.has(bl.name || "") || isTaskListTool(bl.name || "")) && !bl.resultIsError);
 
 // The list of the LAST `cbase_task_list` call, or null if the history has none. The id is position plus text: a status change
-// keeps the key (no flicker on ticking), a reordered list re-renders — acceptable.
+// keeps the key (no flicker on ticking), a reordered list re-renders — acceptable. A call whose input carries no `tasks` yet is
+// still streaming (the engine announces a tool with `input: {}` before its arguments): it does not count, or the bar vanished
+// for a moment on every check-off. An explicit empty list still clears it.
 function taskListOf(blocks: ToolLike[]): NativeTask[] | null {
   for (let i = blocks.length - 1; i >= 0; i--) {
     const bl = blocks[i];
     if (!isTaskCall(bl) || !isTaskListTool(bl.name || "")) continue;
-    const tasks: unknown[] = Array.isArray(bl.input?.tasks) ? bl.input!.tasks : [];
+    if (!Array.isArray(bl.input?.tasks)) continue;
+    const tasks: unknown[] = bl.input!.tasks;
     const list: NativeTask[] = [];
     tasks.forEach((x, n) => {
       if (!x || typeof x !== "object") return;

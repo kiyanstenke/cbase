@@ -1,6 +1,6 @@
 // The agent's task list in the bar above the composer — web side. No browser: lib/task-list.ts, compiled with the local tsc:
 //   1. the last successful `cbase_task_list` call is the list (any prefix, Claude/Codex `mcp__cbase__…`, the engine bare); a
-//      failed call does not count, an empty list clears it;
+//      failed call does not count, an empty list clears it, a call still streaming (no `tasks` yet) keeps the last list;
 //   2. a history without `cbase_task_list` still derives the Claude CLI's TaskCreate/TaskUpdate (older chats);
 //   3. AssistantBlocks hides the call from the history (it lives in the bar) and ChatStage feeds the bar from it.
 //
@@ -46,6 +46,13 @@ test("last call: the last successful cbase_task_list is the list, under every pr
   assert.deepEqual(nativeTaskList(blocks.slice(0, 1)).map((t) => t.id), nativeTaskList(blocks.slice(0, 3)).map((t) => t.id),
     "a status change keeps the ids (no flicker on ticking)");
   assert.deepEqual(nativeTaskList([...blocks, call("mcp__cbase__cbase_task_list", [])]), [], "an empty list clears it");
+  // While a call streams, the engine announces it with `input: {}` (providers/contract.js toolStart): it must not empty the bar.
+  const streaming = { kind: "tool", name: "mcp__cbase__cbase_task_list", input: {} };
+  assert.deepEqual(nativeTaskList([...blocks, streaming]).map((t) => t.status), ["completed", "in_progress"], "a call still streaming keeps the last list (no blink on check-off)");
+  assert.deepEqual(nativeTaskList([{ kind: "tool", name: "cbase_task_list" }]), [], "a lone call without input is no list yet");
+  // The iOS mirror carries the same guard (ChatToolRows.swift taskListOf).
+  const swift = fs.readFileSync(path.join(webDir, "..", "mobile", "CbaseMobile", "Chat", "ChatToolRows.swift"), "utf8");
+  assert.ok(swift.includes('isTaskListTool($0.toolName) && $0.input?["tasks"]?.arrayValue != nil })'), "iOS: a streaming call does not count either");
   assert.deepEqual(nativeTaskList([call("mcp__cbase__cbase_task_list", [{ status: "pending" }, null, { content: "ok", status: "pending" }])]).map((t) => t.content), ["ok"], "items without text drop out");
   assert.equal(isTaskCall(call("mcp__cbase__cbase_task_listing", [])), false, "only the exact name");
   assert.equal(isTaskCall(call("mcp__cbase__cbase_task_list", [], { resultIsError: true })), false, "a failed call stays an ordinary block");
