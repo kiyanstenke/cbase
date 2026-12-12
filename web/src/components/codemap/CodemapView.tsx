@@ -510,7 +510,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               <button type="button" className={ghostSm} onClick={() => setFlowWide((v) => !v)} data-codemap-modal-wide>{flowWide ? t("Side panel") : t("Full width")}</button>
               <button type="button" className={ghostSm} onClick={closeFlow} aria-label={t("Close")} data-codemap-modal-close>×</button>
             </div>
-            <CodemapFlow key={flow.join(">")} t={t} target={target} graph={graph} trail={flow} onTrail={setFlow} onOpenInCode={onOpenInCode} />
+            <CodemapFlow t={t} target={target} graph={graph} trail={flow} onTrail={setFlow} onOpenInCode={onOpenInCode} />
           </div>
         </div>
       )}

@@ -7,8 +7,7 @@
 // BOTH_MIN px wide, the choice is kept on this device): hovering or clicking a step marks its lines, hovering a line marks its step.
 // Above: the callers and callees of the function, each a jump one level deeper. The text comes from the editor's file route
 // (lib/api/codemap.ts `codemapSource`).
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ghostSm } from "@/components/CbKit";
+import { useEffect, useMemo, useState } from "react";
 import { codemapSource, type CodemapGraph, type CodemapTarget } from "@/lib/api";
 import { flowModel, highlightLines, stepAtLine, type FlowArm, type FlowStep } from "@/lib/codemap-flow";
 import { DARK_MODERN, LIGHT_MODERN } from "@/components/code/codeTheme";
@@ -62,13 +61,18 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
   const id = trail[trail.length - 1];
   const fn = graph?.functions.find((f) => f.id === id) ?? null;
   const language = fn ? graph?.files.find((d) => d.path === fn.file)?.language ?? null : null;
-  const [source, setSource] = useState<{ text: string | null; error: string | null }>(() => ({ text: fn ? sourceNow(target, fn.file, graph?.version ?? null) : null, error: null }));
+  // The panel stays mounted while the trail changes (no remount, no flash): the text belongs to its file, and a function of
+  // another file takes that file's text in the same render, read already or null until it comes.
+  const wantKey = fn ? sourceKey(target, fn.file, graph?.version ?? null) : null;
+  const [source, setSource] = useState<{ key: string | null; text: string | null; error: string | null }>(() => ({ key: wantKey, text: fn ? sourceNow(target, fn.file, graph?.version ?? null) : null, error: null }));
+  if (source.key !== wantKey) setSource({ key: wantKey, text: fn ? sourceNow(target, fn.file, graph?.version ?? null) : null, error: null });
   useEffect(() => {
     if (!fn) return;
     let alive = true;
+    const key = sourceKey(target, fn.file, graph?.version ?? null);
     sourceOf(target, fn.file, graph?.version ?? null).then(
-      (text) => { if (alive) setSource({ text, error: null }); },
-      (e) => { if (alive) setSource({ text: null, error: e instanceof Error ? e.message : String(e) }); },
+      (text) => { if (alive) setSource({ key, text, error: null }); },
+      (e) => { if (alive) setSource({ key, text: null, error: e instanceof Error ? e.message : String(e) }); },
     );
     return () => { alive = false; };
   }, [target.apiBase, target.instance, fn?.file, graph?.version]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -89,19 +93,23 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
 
   const [hoverMark, setHoverMark] = useState<Mark>(null);
   const [pinned, setPinned] = useState<Mark>(null);
+  // Marks belong to one function: another one starts unmarked.
+  const [markFor, setMarkFor] = useState(id);
+  if (markFor !== id) { setMarkFor(id); setHoverMark(null); setPinned(null); }
   const mark = hoverMark ?? pinned;
   const [pane, setPaneRaw] = useState<FlowPane>(() => (typeof window === "undefined" ? "flow" : readPane()));
   const setPane = (v: FlowPane) => { setPaneRaw(v); try { localStorage.setItem(PANE_KEY, v); } catch { /* the choice still applies */ } };
-  const root = useRef<HTMLDivElement>(null);
+  // A callback ref: the root element changes when the function leaves the index and comes back, the observer follows it.
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
-    const el = root.current;
+    const el = root;
     if (!el) return;
     const ro = new ResizeObserver(() => setWidth(el.clientWidth));
     ro.observe(el);
     setWidth(el.clientWidth);
     return () => ro.disconnect();
-  }, []);
+  }, [root]);
   const bothFits = width >= BOTH_MIN;
   // "Both" chosen on a wide pane shows the flow alone when the pane is narrow (the choice stays for the next wide pane).
   const shown: FlowPane = pane === "both" && !bothFits ? "flow" : pane;
@@ -197,8 +205,8 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
   };
 
   // Gone only when a loaded graph lacks the id (ids carry no line: an edit above the function keeps it).
-  if (!graph) return <div ref={root} className="grid flex-1 place-items-center text-[13px] text-dim">{t("Loading…")}</div>;
-  if (!fn) return <div ref={root} className="grid flex-1 place-items-center text-[13px] text-dim" data-codemap-flow-gone>{t("This function is no longer in the index.")}</div>;
+  if (!graph) return <div ref={setRoot} className="grid flex-1 place-items-center text-[13px] text-dim">{t("Loading…")}</div>;
+  if (!fn) return <div ref={setRoot} className="grid flex-1 place-items-center text-[13px] text-dim" data-codemap-flow-gone>{t("This function is no longer in the index.")}</div>;
   const lines = source.text?.split("\n") ?? [];
   const chips = (ids: string[], label: string, what: string) => (
     <div className="flex min-w-0 flex-wrap items-center gap-1" data-codemap-neighbours={what}>
@@ -253,11 +261,14 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
     </div>
   );
   return (
-    <div ref={root} className="cb-cm-swap flex min-h-0 min-w-0 flex-1 flex-col" onClick={() => setPinned(null)} data-codemap-flow={fn.id} data-codemap-pane={shown}>
+    <div ref={setRoot} className="flex min-h-0 min-w-0 flex-1 flex-col" onClick={() => setPinned(null)} data-codemap-flow={fn.id} data-codemap-pane={shown}>
       <div className="flex shrink-0 flex-col gap-1.5 border-b border-edge px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="font-mono text-[13px] font-semibold">{names.get(fn.id)}</span>
-          <span className="min-w-0 truncate text-[11.5px] text-dim">{`${fn.file}:${fn.start.line + 1}`}</span>
+          {/* What belongs to the function fades over (keyed by it); the pane switch and the buttons stand still. */}
+          <div key={fn.id} className="cb-cm-swap flex min-w-0 items-center gap-2" data-codemap-swap="head">
+            <span className="font-mono text-[13px] font-semibold">{names.get(fn.id)}</span>
+            <span className="min-w-0 truncate text-[11.5px] text-dim">{`${fn.file}:${fn.start.line + 1}`}</span>
+          </div>
           <div className="ml-auto flex shrink-0 items-center rounded-lg border border-edge p-0.5" role="tablist" data-codemap-pane-switch>
             {(["code", "flow", "both"] as const).map((v) => (
               <button key={v} type="button" role="tab" aria-selected={shown === v} disabled={v === "both" && !bothFits}
@@ -268,19 +279,30 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
               </button>
             ))}
           </div>
-          <button type="button" className={ghostSm} onClick={() => onOpenInCode(fn.file, fn.selection.line, fn.selection.character)}>{t("Open in code")}</button>
+          <button type="button" className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-dim transition-colors hover:bg-hover hover:text-fg"
+            onClick={(e) => { e.stopPropagation(); onOpenInCode(fn.file, fn.selection.line, fn.selection.character); }}
+            title={t("Open in code")} aria-label={t("Open in code")} data-codemap-open-code>
+            <OpenInCodeGlyph />
+          </button>
         </div>
-        {fn.detail && <div className="min-w-0 truncate font-mono text-[11.5px] text-dim">{fn.detail}</div>}
-        {chips(neighbours.callers, t("Callers"), "callers")}
-        {chips(neighbours.callees, t("Callees"), "callees")}
+        <div key={fn.id} className="cb-cm-swap flex min-w-0 flex-col gap-1.5" data-codemap-swap="neighbours">
+          {fn.detail && <div className="min-w-0 truncate font-mono text-[11.5px] text-dim">{fn.detail}</div>}
+          {chips(neighbours.callers, t("Callers"), "callers")}
+          {chips(neighbours.callees, t("Callees"), "callees")}
+        </div>
       </div>
-      <div className="flex min-h-0 flex-1">
+      <div key={fn.id} className="cb-cm-swap flex min-h-0 flex-1" data-codemap-swap="body">
         {shown !== "code" && diagram}
         {shown !== "flow" && code}
       </div>
     </div>
   );
 }
+
+// Code brackets with an arrow out: open this function in the editor.
+const OpenInCodeGlyph = () => (
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m8 8-4 4 4 4" /><path d="m14 4-4 16" /><path d="M17 4h4v4" /><path d="m21 4-5 5" /></svg>
+);
 
 const LoopGlyph = () => (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" /></svg>

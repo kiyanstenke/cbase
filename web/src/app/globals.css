@@ -262,8 +262,8 @@
 .cb-cm-slide { animation: cb-cm-slide 1.4s ease-in-out infinite; }
 @keyframes cb-cm-spin { to { transform: rotate(360deg); } }
 .cb-cm-spin { animation: cb-cm-spin 0.9s linear infinite; }
-@keyframes cb-cm-swap { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-.cb-cm-swap { animation: cb-cm-swap 0.18s ease-out; }
+@keyframes cb-cm-swap { from { opacity: 0; } to { opacity: 1; } }
+.cb-cm-swap { animation: cb-cm-swap 0.16s ease-out; }
 @keyframes cb-cm-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
 .cb-cm-pulse { animation: cb-cm-pulse 1.4s ease-in-out infinite; }
 

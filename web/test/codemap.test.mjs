@@ -696,8 +696,13 @@ const SOURCE_CHECKS = {
     has(w, "components/codemap/CodemapFlow.tsx", "t(\"Could not read the file.\")", "the source error is translated");
     const F = "components/codemap/CodemapFlow.tsx";
     has(w, F, "p.then((text) => { TEXTS.set(k, text); }, () => SOURCES.delete(k));", "a read file is kept as text");
-    has(w, F, "useState<{ text: string | null; error: string | null }>(() => ({ text: fn ? sourceNow(target, fn.file, graph?.version ?? null) : null, error: null }));", "another function of a read file shows its code in the first frame");
-    has(w, F, "<div ref={root} className=\"cb-cm-swap flex", "the new function fades in");
+    has(w, F, "if (source.key !== wantKey) setSource({ key: wantKey, text: fn ? sourceNow(target, fn.file, graph?.version ?? null) : null, error: null });", "another function of a read file shows its code in the same render");
+    has(w, "components/codemap/CodemapView.tsx", "<CodemapFlow t={t} target={target}", "the panel stays mounted when the function changes");
+    has(w, F, "if (markFor !== id) { setMarkFor(id); setHoverMark(null); setPinned(null); }", "marks do not carry over to another function");
+    has(w, F, "}, [root]);", "the width follows the root element");
+    for (const part of ["head", "neighbours", "body"]) has(w, F, `<div key={fn.id} className="cb-cm-swap flex`, `what belongs to the function fades over (${part})`);
+    if ((w[F].match(/key=\{fn\.id\} className="cb-cm-swap/g) || []).length !== 3) throw new Error(`${F}: head, neighbours and body fade over`);
+    has(w, F, "title={t(\"Open in code\")} aria-label={t(\"Open in code\")} data-codemap-open-code>", "\"Open in code\" is an icon button with its name");
     has(w, F, "aria-label={t(\"Loading…\")}><CodeSkeleton /></div>", "code on its way keeps the pane's shape");
     has(w, F, "data-codemap-flow-loading>", "and so does the flow");
     has(w, "app/globals.css", "  .cb-cm-swap, .cb-cm-pulse { animation: none; }", "reduced motion keeps still");
@@ -794,9 +799,14 @@ const SOURCE_SABOTAGES = {
   "a NaN fit applied": { file: "components/codemap/CodemapCanvas.tsx", old: "if (Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k)) setTf(next);", fresh: "setTf(next);", catches: "entriesWire" },
   "the canvas ignores bands": { file: "components/codemap/CodemapCanvas.tsx", old: "if (view.bandOf) {", fresh: "if (false) {", catches: "entriesWire" },
   "the view keeps a vanished level": { file: "components/codemap/CodemapView.tsx", old: "const ok = existingLevel(fg, level);", fresh: "const ok = level;", catches: "fallback" },
-  "a read file loads again on every click": { file: "components/codemap/CodemapFlow.tsx", old: "(() => ({ text: fn ? sourceNow(target, fn.file, graph?.version ?? null) : null, error: null }))", fresh: "({ text: null, error: null })", catches: "fallback" },
+  "a read file loads again on every click": { file: "components/codemap/CodemapFlow.tsx", old: "  if (source.key !== wantKey) setSource({ key: wantKey, text: fn ? sourceNow(target, fn.file, graph?.version ?? null) : null, error: null });", fresh: "  if (source.key !== wantKey) setSource({ key: wantKey, text: null, error: null });", catches: "fallback" },
   "texts never kept": { file: "components/codemap/CodemapFlow.tsx", old: "p.then((text) => { TEXTS.set(k, text); }, () => SOURCES.delete(k));", fresh: "p.catch(() => SOURCES.delete(k));", catches: "fallback" },
-  "flow panel swaps hard": { file: "components/codemap/CodemapFlow.tsx", old: "className=\"cb-cm-swap flex", fresh: "className=\"flex", catches: "fallback" },
+  "flow panel swaps hard": { file: "components/codemap/CodemapFlow.tsx", old: "<div key={fn.id} className=\"cb-cm-swap flex min-h-0 flex-1\"", fresh: "<div key={fn.id} className=\"flex min-h-0 flex-1\"", catches: "fallback" },
+  "flow panel remounts per function": { file: "components/codemap/CodemapView.tsx", old: "<CodemapFlow t={t}", fresh: "<CodemapFlow key={flow.join(\">\")} t={t}", catches: "fallback" },
+  "old file text shown for another file": { file: "components/codemap/CodemapFlow.tsx", old: "  if (source.key !== wantKey) setSource(", fresh: "  if (false) setSource(", catches: "fallback" },
+  "marks carry over": { file: "components/codemap/CodemapFlow.tsx", old: "if (markFor !== id) { setMarkFor(id); setHoverMark(null); setPinned(null); }", fresh: "", catches: "fallback" },
+  "width observes a stale root": { file: "components/codemap/CodemapFlow.tsx", old: "}, [root]);", fresh: "}, []);", catches: "fallback" },
+  "open in code without a name": { file: "components/codemap/CodemapFlow.tsx", old: "title={t(\"Open in code\")} aria-label={t(\"Open in code\")} data-codemap-open-code>", fresh: "data-codemap-open-code>", catches: "fallback" },
   "empty code pane while loading": { file: "components/codemap/CodemapFlow.tsx", old: "aria-label={t(\"Loading…\")}><CodeSkeleton /></div>", fresh: "aria-label={t(\"Loading…\")} />", catches: "fallback" },
   "flow loading as text": { file: "components/codemap/CodemapFlow.tsx", old: " data-codemap-flow-loading>", fresh: ">", catches: "fallback" },
   "reduced motion fades the panel": { file: "app/globals.css", old: "  .cb-cm-swap, .cb-cm-pulse { animation: none; }\n", fresh: "", catches: "fallback" },
