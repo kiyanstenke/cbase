@@ -7,7 +7,7 @@
 //
 // Thin on purpose: what a level shows, the filters, search, focus and "unused?" are lib/codemap.ts; the layout is lib/codemap-layout.ts;
 // the flow model lib/codemap-flow.ts; the data (polling, graph per version, layout writes) components/codemap/codemapData.ts.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FilterChip, Search, Toggle, field, ghostSm, menuRow, popSurface } from "@/components/CbKit";
 import { CODEMAP_REF_RE, type CodemapBase } from "@/lib/api";
 import { projectIdOf, type TabTarget } from "@/lib/chat-tabs";
@@ -27,7 +27,8 @@ const MODE_KEY = "cbase-codemap-mode";
 const SHEET_KEY = "cbase-codemap-sheet-width";
 const MARK_KEY = "cbase-codemap-marks";
 const SETTINGS_KEY = "cbase-codemap-settings";
-const CRUMB_OUT_MS = 200; // the crumb shrinking away (globals.css `cb-cm-crumb-out`)
+const CRUMB_MORPH_MS = 220; // a path place gliding from its old width to the new
+const CRUMB_OUT_MS = CRUMB_MORPH_MS + 20; // a place shrinking away is dropped once shut
 type MapSettings = { onlySelected: boolean; markedEdges: boolean; movable: boolean; fullNames: boolean };
 const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false, movable: true, fullNames: false };
 function readSettings(): MapSettings {
@@ -67,6 +68,43 @@ function CodemapLoading({ text, done, total }: { text: string; done: number | nu
   );
 }
 /** The indexing progress: filled to done/total, or a sliding band while the count is unknown. */
+/** One place of the flow path, gliding its width in pixels (never max-width: that held a place at full width and snapped it
+ *  shut at the end): when its content changes (`id`) from the old width to the new while the text fades over, when it comes
+ *  (`grow`) from 0, when it goes (`leaving`) to 0. Measured before paint; the resting width is kept by a ResizeObserver, so a
+ *  place that has just grown in starts its next glide from where it really stands. */
+function MorphCrumb({ id, grow, leaving, className, children, ...rest }: { id: string; grow: boolean; leaving: boolean; className: string; children: React.ReactNode } & Record<`data-${string}`, string>) {
+  const el = useRef<HTMLSpanElement>(null);
+  const was = useRef<number | null>(grow ? 0 : null);
+  useEffect(() => {
+    const e = el.current;
+    if (!e) return;
+    const ro = new ResizeObserver(() => { if (!e.style.width) was.current = e.getBoundingClientRect().width; });
+    ro.observe(e);
+    return () => ro.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    const e = el.current;
+    if (!e) return;
+    const from = e.style.width ? e.getBoundingClientRect().width : was.current; // mid-glide: from where it stands now
+    e.style.transition = "";
+    e.style.width = "";
+    const to = leaving ? 0 : e.getBoundingClientRect().width;
+    if (!leaving) was.current = to;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { if (leaving) e.style.display = "none"; return; }
+    if (from === null || Math.abs(from - to) < 0.5) return;
+    e.style.width = `${from}px`;
+    e.style.opacity = from === 0 ? "0" : "1";
+    void e.offsetWidth; // the old width is laid out before the glide starts
+    e.style.transition = `width ${CRUMB_MORPH_MS}ms ease, opacity ${CRUMB_MORPH_MS}ms ease`;
+    e.style.width = `${to}px`;
+    e.style.opacity = to === 0 ? "0" : "1";
+    if (leaving) return; // stays shut until the path drops it
+    const timer = setTimeout(() => { e.style.transition = ""; e.style.width = ""; e.style.opacity = ""; }, CRUMB_MORPH_MS + 40);
+    return () => clearTimeout(timer);
+  }, [id, leaving]);
+  return <span ref={el} className={className} {...rest}>{children}</span>;
+}
+
 function IndexBar({ done, total, className = "" }: { done: number | null; total: number | null; className?: string }) {
   const share = done !== null && total ? Math.min(1, Math.max(0, done / total)) : null;
   return (
@@ -320,12 +358,14 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   }
   const trail = level !== null ? levelTrail(level) : [""];
   const flowFile = flow ? fns.get(flow[0])?.file ?? null : null;
-  // The flow panel's path: folders, file, then the functions walked; between two paths the shared part stands, the rest morphs.
+  // The flow panel's path: folders, file, then the functions walked. Keyed by POSITION: from one path to the next each place
+  // morphs its width and text in place (MorphCrumb), so the path goes straight from its old length to the new one; only places
+  // past the shorter path grow in or shrink away (never old and new side by side, which first lengthened the path).
   type CrumbItem = { kind: "dir"; label: string } | { kind: "fn"; label: string; i: number; last: boolean };
   const crumbsNow = useMemo(() => (flow ? [
-    ...levelTrail(flowFile ?? "").slice(1).map((p) => ({ key: `d:${p}`, item: { kind: "dir", label: baseOf(p) } as CrumbItem })),
-    ...flow.map((id, i) => ({ key: `f:${id}:${i}`, item: { kind: "fn", label: fns.get(id)?.name ?? id, i, last: i === flow.length - 1 } as CrumbItem })),
-  ] : []), [flow, flowFile, fns]);
+    ...levelTrail(flowFile ?? "").slice(1).map((p) => ({ kind: "dir", label: baseOf(p) } as CrumbItem)),
+    ...flow.map((id, i) => ({ kind: "fn", label: fns.get(id)?.name ?? id, i, last: i === flow.length - 1 } as CrumbItem)),
+  ].map((item, n) => ({ key: `c:${n}`, item })) : []), [flow, flowFile, fns]);
   const [crumbs, setCrumbs] = useState<Crumb<CrumbItem>[]>(() => crumbsNow.map((c) => ({ ...c, leaving: false })));
   const crumbsFirst = useRef(new Set(crumbsNow.map((c) => c.key))); // what stood when the panel opened does not grow in
   const crumbsSeen = useRef(crumbsNow);
@@ -339,7 +379,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   }
   useEffect(() => {
     if (!crumbs.some((c) => c.leaving)) return;
-    const timer = setTimeout(() => setCrumbs((c) => c.filter((x) => !x.leaving)), CRUMB_OUT_MS);
+    const timer = setTimeout(() => setCrumbs((c) => { for (const x of c) if (x.leaving) crumbsFirst.current.delete(x.key); return c.filter((x) => !x.leaving); }), CRUMB_OUT_MS);
     return () => clearTimeout(timer);
   }, [crumbs]);
   return (
@@ -521,15 +561,16 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             <div className="flex h-10 shrink-0 items-center gap-1 border-b border-edge px-3 text-[12.5px]">
               <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap text-dim" aria-label={t("Flow")} data-codemap-flow-crumbs>
                 {crumbs.map(({ key, item, leaving }) => {
-                  const motion = leaving ? "cb-cm-crumb-out" : crumbsFirst.current.has(key) ? "" : "cb-cm-crumb-in";
-                  if (item.kind === "dir") return <span key={key} className={`flex shrink-0 items-center gap-1 ${motion}`} data-codemap-crumb={leaving ? "leaving" : "dir"}><span>{item.label}</span><span aria-hidden className="text-dim/70">›</span></span>;
+                  const grow = !crumbsFirst.current.has(key);
+                  const id = item.kind === "dir" ? `d:${item.label}` : `f:${item.label}:${item.i}:${item.last}`;
+                  if (item.kind === "dir") return <MorphCrumb key={key} id={id} grow={grow} leaving={leaving} className="flex shrink-0 items-center gap-1 overflow-hidden" data-codemap-crumb={leaving ? "leaving" : "dir"}><span key={item.label} className="cb-cm-swap">{item.label}</span><span aria-hidden className="text-dim/70">›</span></MorphCrumb>;
                   return (
-                    <span key={key} className={`flex min-w-0 items-center gap-1 ${motion}`} data-codemap-crumb={leaving ? "leaving" : "fn"}>
+                    <MorphCrumb key={key} id={id} grow={grow} leaving={leaving} className={`flex min-w-0 items-center gap-1 overflow-hidden ${leaving ? "pointer-events-none" : ""}`} data-codemap-crumb={leaving ? "leaving" : "fn"}>
                       {item.i > 0 && <span aria-hidden className="text-dim/70">›</span>}
-                      <button type="button" disabled={leaving} className={`truncate rounded px-1 font-mono text-[12px] hover:text-fg ${item.last ? "text-fg" : ""}`} onClick={() => setFlow(flow.slice(0, item.i + 1))}>
+                      <button key={item.label} type="button" disabled={leaving} className={`cb-cm-swap truncate rounded px-1 font-mono text-[12px] hover:text-fg ${item.last ? "text-fg" : ""}`} onClick={() => setFlow(flow.slice(0, item.i + 1))}>
                         {item.label}
                       </button>
-                    </span>
+                    </MorphCrumb>
                   );
                 })}
               </nav>
