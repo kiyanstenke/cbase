@@ -27,10 +27,10 @@ const MODE_KEY = "cbase-codemap-mode";
 const SHEET_KEY = "cbase-codemap-sheet-width";
 const MARK_KEY = "cbase-codemap-marks";
 const SETTINGS_KEY = "cbase-codemap-settings";
-type MapSettings = { onlySelected: boolean; markedEdges: boolean; movable: boolean };
-const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false, movable: true };
+type MapSettings = { onlySelected: boolean; markedEdges: boolean; movable: boolean; fullNames: boolean };
+const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false, movable: true, fullNames: false };
 function readSettings(): MapSettings {
-  try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"); return { onlySelected: v?.onlySelected === true, markedEdges: v?.markedEdges === true, movable: v?.movable !== false }; } catch { return { ...DEFAULT_SETTINGS }; }
+  try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"); return { onlySelected: v?.onlySelected === true, markedEdges: v?.markedEdges === true, movable: v?.movable !== false, fullNames: v?.fullNames === true }; } catch { return { ...DEFAULT_SETTINGS }; }
 }
 // Small line icons of the header buttons (14 px, the stroke of the gear).
 const glyph = (body: React.ReactNode) => (
@@ -323,6 +323,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
                 ["onlySelected", t("Show only the selection's connections"), t("Lines appear when you click a box.")],
                 ["markedEdges", t("Highlight the connections of marked boxes"), t("Each box marked with a right-click shows the path a click on it would, in red.")],
                 ["movable", t("Move boxes"), t("Off: boxes stay in place; dragging them moves the map.")],
+                ["fullNames", t("Show full names"), t("Boxes grow as wide as the names of their functions, so no name is cut off.")],
               ] as const).map(([k, label, hint]) => (
                 <div key={k} className="flex items-center gap-3 rounded-lg px-2.5 py-2" data-codemap-setting={k}>
                   <div className="min-w-0 flex-1">
@@ -387,6 +388,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               onlySelected={settings.onlySelected}
               markedEdges={settings.markedEdges}
               movable={settings.movable}
+              fullNames={settings.fullNames}
               onMark={toggleMark}
               bandLabel={(k) => (k === EXTERNAL_BAND ? t("External code") : k === "" ? targetName : k)}
               bandBranch={(k) => (k === EXTERNAL_BAND ? null : graph?.changed.branches[k] ?? graph?.changed.branches[""] ?? null)}
@@ -421,6 +423,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onlySelected={settings.onlySelected}
             markedEdges={settings.markedEdges}
             movable={settings.movable}
+            fullNames={settings.fullNames}
             onMark={toggleMark}
           />
         ) : (

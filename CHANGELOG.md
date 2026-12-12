@@ -11,6 +11,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - Codex: GPT-6.3 Astra. OpenAI's account catalog only lists it to a newer Codex CLI, so it appears in the model picker once
   the backend runs the new CLI; the built-in fallback list carries it too. `/model astra` now points at GPT-6.3 Astra
   (`astra6.2` for GPT-6.2 Astra, `astra6` for GPT-6 Astra).
+- Code map: a "Show full names" map setting. With it on, every box grows as wide as its whole name — a file box also as wide
+  as its longest function row — so no name is cut off. Off by default; boxes placed by hand keep their spot, "Reset layout"
+  spaces them out again.
 
 ### Changed
 

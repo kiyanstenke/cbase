@@ -30,7 +30,7 @@ const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP"
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -65,8 +65,13 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   bandBranch?: (key: string) => string | null;
   /** Map settings: false = boxes stay where they are (a drag on them pans the map). */
   movable?: boolean;
+  /** Map settings: every box as wide as its whole name (and its function rows' names), nothing cut. */
+  fullNames?: boolean;
 }) {
-  const sizes = useMemo(() => new Map(view.nodes.map((n) => [n.key, nodeSize(n.kind, n.label, n.rows.length, n.more, n.kind === "entry" ? n.path : "")])), [view]);
+  const sizes = useMemo(() => {
+    const rowName = (id: string) => { const g = fns.get(id); return g ? (g.container ? `${g.container}.${g.name}` : g.name) : ""; };
+    return new Map(view.nodes.map((n) => [n.key, nodeSize(n.kind, n.label, n.rows.length, n.more, n.kind === "entry" ? n.path : "", fullNames ? { rows: n.rows.map(rowName) } : null)]));
+  }, [view, fns, fullNames]);
   const { auto, bands } = useMemo(() => {
     const ns = view.nodes.map((n) => ({ key: n.key, ...sizes.get(n.key)! }));
     const es = view.bundled.map((e) => ({ from: e.from.node, to: e.to.node }));

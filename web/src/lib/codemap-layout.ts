@@ -155,9 +155,29 @@ export function banded(nodes: readonly (LayoutNode & { band: string })[], edges:
 export const HEADER_H = 34;
 export const ROW_H = 24;
 export type SizedKind = "folder" | "file" | "function" | "outside" | "external" | "entry";
-/** The size of a node: a file box grows with its rows (and the "+n more" row). */
-export function nodeSize(kind: SizedKind, label: string, rows: number, more: number, sub = ""): { w: number; h: number } {
+/** Map setting "Full names": a box as wide as its whole name and, for a file, every function row's name — no cap, never cut.
+ *  The widths are estimates for the fonts the canvas draws with (mono 12–12.5 px is 0.6 em a character); `MARK_RESERVE` keeps
+ *  room for a row's "changed"/"unused?" badge and its line count. */
+export const MARK_RESERVE = 64;
+export type FitNames = { rows: readonly string[] };
+function fullWidth(kind: SizedKind, label: string, fit: FitNames): number {
+  if (kind === "file" || kind === "folder") {
+    const head = label.length * 7.4 + 96;
+    const rows = fit.rows.reduce((w, r) => Math.max(w, r.length * 7.2 + 38 + MARK_RESERVE), 0);
+    return Math.ceil(Math.max(kind === "file" ? 220 : 190, head, rows));
+  }
+  if (kind === "function") return Math.ceil(Math.max(170, label.length * 7.5 + 46 + MARK_RESERVE));
+  return Math.ceil(Math.max(120, label.length * 7.2 + 32));
+}
+/** The size of a node: a file box grows with its rows (and the "+n more" row). With `fit` (the "Full names" setting) the width
+ *  follows the whole names instead of the capped estimate. */
+export function nodeSize(kind: SizedKind, label: string, rows: number, more: number, sub = "", fit: FitNames | null = null): { w: number; h: number } {
   const text = Math.min(260, Math.max(150, label.length * 7.2 + 56));
+  if (fit && kind !== "entry") {
+    const w = fullWidth(kind, label, fit);
+    if (kind === "file") return { w, h: HEADER_H + (rows + (more > 0 ? 1 : 0)) * ROW_H + (rows || more ? 8 : 0) };
+    return { w, h: kind === "folder" ? 62 : kind === "function" ? 48 : 34 };
+  }
   if (kind === "file") return { w: Math.max(220, text), h: HEADER_H + (rows + (more > 0 ? 1 : 0)) * ROW_H + (rows || more ? 8 : 0) };
   if (kind === "folder") return { w: Math.max(190, text), h: 62 };
   if (kind === "function") return { w: Math.max(170, text), h: 48 };

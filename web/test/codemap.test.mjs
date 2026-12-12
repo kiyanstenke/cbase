@@ -142,6 +142,10 @@ const SABOTAGES = {
   "layout: columns differ per band": { mod: "lay", old: "      placed[n.key] = { x: xs[c], y: y + BAND_HEAD + fill[c] };", fresh: "      placed[n.key] = { x: xs[c] + bands.length * 37, y: y + BAND_HEAD + fill[c] };", catches: "bands" },
   "layout: entry width capped": { mod: "lay", old: "w: Math.ceil(Math.max(190, label.length * 7.7 + 130, sub.length * 6.3 + 36))", fresh: "w: Math.min(320, Math.ceil(Math.max(190, label.length * 7.7 + 130, sub.length * 6.3 + 36)))", catches: "bands" },
   "layout: entry path ignored": { mod: "lay", old: "label.length * 7.7 + 130, sub.length * 6.3 + 36)", fresh: "label.length * 7.7 + 130)", catches: "bands" },
+  "layout: full names still capped": { mod: "lay", old: "  if (fit && kind !== \"entry\") {", fresh: "  if (false) {", catches: "bands" },
+  "layout: full names ignore the rows": { mod: "lay", old: "    return Math.ceil(Math.max(kind === \"file\" ? 220 : 190, head, rows));", fresh: "    return Math.ceil(Math.max(kind === \"file\" ? 220 : 190, head));", catches: "bands" },
+  "layout: no room for a row's badge": { mod: "lay", old: "r.length * 7.2 + 38 + MARK_RESERVE", fresh: "r.length * 7.2 + 38", catches: "bands" },
+  "layout: full names grow the file box": { mod: "lay", old: "    if (kind === \"file\") return { w, h: HEADER_H", fresh: "    if (kind === \"file\") return { w, h: 8 + HEADER_H", catches: "bands" },
   "layout: back edges rank": { mod: "lay", old: "      if (s === 1) continue; // back edge\n", fresh: "      if (s === 1) { forward.get(top.k)!.push(next); continue; }\n", catches: "layout" },
   "layout: columns overlap": { mod: "lay", old: "    x += w + gapX;", fresh: "    x += gapX;", catches: "layout" },
   "layout: loose nodes unplaced": { mod: "lay", old: "  if (loose.length) {", fresh: "  if (false) {", catches: "layout" },
@@ -490,6 +494,17 @@ CHECKS.bands = ({ lay }) => {
   assert.ok(lay.nodeSize("entry", long, 0, 0).w >= long.length * 7.5 + 100, "an entry point is as wide as its whole name");
   assert.ok(lay.nodeSize("entry", "GET /x", 0, 0, "rag-service/app/worker/feedback_summary_handler.py").w >= 50 * 6, "and its whole path");
   assert.ok(r.placed.a.x < r.placed.b.x, "callers left");
+  // The "Full names" setting: no cap, the longest function row counts too; off it stays as before.
+  const fn = "handleProjectAnalysisFeedbackSummaryRequestWithRetries";
+  assert.equal(lay.nodeSize("function", fn, 0, 0).w, 260, "without the setting a long name is capped");
+  assert.ok(lay.nodeSize("function", fn, 0, 0, "", { rows: [] }).w >= fn.length * 7.5 + 46, "with it the function box holds the whole name");
+  const row = "FeedbackSummaryService.summarizeAllProjectAnalysesInBackground";
+  const file = lay.nodeSize("file", "a.ts", 2, 0, "", { rows: ["x", row] });
+  assert.ok(file.w >= row.length * 7.2 + 38 + lay.MARK_RESERVE, "a file box as wide as its longest row with room for badge and count");
+  assert.equal(file.h, lay.nodeSize("file", "a.ts", 2, 0).h, "the height does not change");
+  assert.equal(lay.nodeSize("file", "a.ts", 2, 0, "", { rows: ["x", "y"] }).w, 220, "short names keep the usual width");
+  const longFile = "feedback_summary_handler_for_project_analyses.py";
+  assert.ok(lay.nodeSize("file", longFile, 0, 0, "", { rows: [] }).w >= longFile.length * 7.4 + 96, "and the file name in the header");
 };
 
 test("(1) the modules: API seam, levels, filters, unused, search, focus, glow, layout", async () => {
@@ -569,7 +584,7 @@ const SOURCE_CHECKS = {
     has(w, C, "useEffect(() => { setDragged({}); }, [view.level]);", "only a new level clears the drags (V3)");
     has(w, C, "setDragged((d) => (k && d[k] ? { [k]: d[k] }", "a layout reload keeps the box being dragged (V3)");
     has(w, C, "const fitFor = useRef<string | null>(kept && kept.seq === center.seq ? `${view.level}|${center.seq}` : null);", "a kept pan is not refitted (V4)");
-    has(w, "components/codemap/CodemapView.tsx", "memo={canvasMemo}\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            movable={settings.movable}\n            onMark={toggleMark}\n          />", "the view keeps pan and zoom across the flow diagram (V4)");
+    has(w, "components/codemap/CodemapView.tsx", "memo={canvasMemo}\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            movable={settings.movable}\n            fullNames={settings.fullNames}\n            onMark={toggleMark}\n          />", "the view keeps pan and zoom across the flow diagram (V4)");
   },
   panel(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", F = "components/codemap/CodemapFlow.tsx";
@@ -607,6 +622,10 @@ const SOURCE_CHECKS = {
     has(w, C, "const dim = lit !== null && !on && !markHit;", "not paled beside a selection");
     has(w, V, "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", "the settings are kept");
     has(w, V, "onClick={() => setSettingsOpen((v) => !v)}", "the gear opens the settings");
+    has(w, C, "fullNames ? { rows: n.rows.map(rowName) } : null", "the canvas sizes by the whole names with the setting on");
+    has(w, C, "}, [view, fns, fullNames]);", "and sizes again when it flips");
+    has(w, V, "fullNames: v?.fullNames === true", "full names are off by default");
+    if ((w[V].match(/fullNames=\{settings\.fullNames\}/g) || []).length !== 2) throw new Error(`${V}: both maps take the full-names setting`);
     if ((w[V].match(/onlySelected=\{settings\.onlySelected\}/g) || []).length !== 2 || (w[V].match(/markedEdges=\{settings\.markedEdges\}/g) || []).length !== 2) throw new Error(`${V}: both maps take the settings`);
   },
   base(w) {
@@ -678,7 +697,7 @@ const SOURCE_SABOTAGES = {
   "a layout reload clears every drag": { file: "components/codemap/CodemapCanvas.tsx", old: "useEffect(() => { setDragged({}); }, [view.level]);", fresh: "useEffect(() => { setDragged({}); }, [view.level, positions]);", catches: "gesture" },
   "the dragged box snaps back": { file: "components/codemap/CodemapCanvas.tsx", old: "setDragged((d) => (k && d[k] ? { [k]: d[k] }", fresh: "setDragged((d) => (false ? { [k]: d[k] }", catches: "gesture" },
   "a kept pan refitted": { file: "components/codemap/CodemapCanvas.tsx", old: "const fitFor = useRef<string | null>(kept && kept.seq === center.seq ? `${view.level}|${center.seq}` : null);", fresh: "const fitFor = useRef<string | null>(null);", catches: "gesture" },
-  "pan lost after the flow diagram": { file: "components/codemap/CodemapView.tsx", old: "memo={canvasMemo}\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            movable={settings.movable}\n            onMark={toggleMark}\n          />", fresh: "\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            movable={settings.movable}\n            onMark={toggleMark}\n          />", catches: "gesture" },
+  "pan lost after the flow diagram": { file: "components/codemap/CodemapView.tsx", old: "memo={canvasMemo}\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            movable={settings.movable}\n            fullNames={settings.fullNames}\n            onMark={toggleMark}\n          />", fresh: "\n            marked={marked}\n            onlySelected={settings.onlySelected}\n            markedEdges={settings.markedEdges}\n            movable={settings.movable}\n            fullNames={settings.fullNames}\n            onMark={toggleMark}\n          />", catches: "gesture" },
   "entries with the changed-only cut": { file: "components/codemap/CodemapView.tsx", old: "graph && mode === \"entries\" ? entriesView(filterGraph(graph, { ...filters, changedOnly: false }), groups, filters)", fresh: "graph && mode === \"entries\" ? entriesView(filterGraph(graph, filters), groups, filters)", catches: "entriesWire" },
   "entries read the files view's positions": { file: "components/codemap/CodemapView.tsx", old: "if (k.startsWith(\"e:\")) o[k.slice(2)] = p;", fresh: "o[k] = p;", catches: "entriesWire" },
   "entries write into the files view": { file: "components/codemap/CodemapView.tsx", old: "onMove={(key, p) => patch({ positions: { [`e:${key}`]: p } })}", fresh: "onMove={(key, p) => patch({ positions: { [key]: p } })}", catches: "entriesWire" },
@@ -710,6 +729,10 @@ const SOURCE_SABOTAGES = {
   "marked paths without the setting": { file: "components/codemap/CodemapCanvas.tsx", old: "if (!markedEdges || !marked?.size) return null;", fresh: "if (!marked?.size) return null;", catches: "settings" },
   "marked connections not red": { file: "components/codemap/CodemapCanvas.tsx", old: ": markHit ? \"var(--color-danger)\" : \"var(--color-dim)\"", fresh: ": \"var(--color-dim)\"", catches: "settings" },
   "marked connections paled": { file: "components/codemap/CodemapCanvas.tsx", old: "const dim = lit !== null && !on && !markHit;", fresh: "const dim = lit !== null && !on;", catches: "settings" },
+  "full names ignored by the canvas": { file: "components/codemap/CodemapCanvas.tsx", old: "fullNames ? { rows: n.rows.map(rowName) } : null", fresh: "null", catches: "settings" },
+  "sizes not redone when full names flip": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, fns, fullNames]);", fresh: "}, [view, fns]);", catches: "settings" },
+  "full names on by default": { file: "components/codemap/CodemapView.tsx", old: "fullNames: v?.fullNames === true", fresh: "fullNames: v?.fullNames !== false", catches: "settings" },
+  "entries map without full names": { file: "components/codemap/CodemapView.tsx", old: "              fullNames={settings.fullNames}\n", fresh: "", catches: "settings" },
   "settings not kept": { file: "components/codemap/CodemapView.tsx", old: "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", fresh: "try { void SETTINGS_KEY; }", catches: "settings" },
   "a right-click shows the browser menu": { file: "components/codemap/CodemapCanvas.tsx", old: "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); onMark?.(n.key); },", fresh: "", catches: "marks" },
   "a mark without outline": { file: "components/codemap/CodemapCanvas.tsx", old: "outline-2 outline-offset-2 outline-danger", fresh: "", catches: "marks" },

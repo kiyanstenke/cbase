@@ -4435,6 +4435,8 @@ export const DE: Record<string, string> = {
   "Map settings": "Karteneinstellungen",
   "Index every file of the project again": "Alle Dateien des Projekts neu einlesen",
   "Move boxes": "Knoten verschieben",
+  "Show full names": "Namen ganz zeigen",
+  "Boxes grow as wide as the names of their functions, so no name is cut off.": "Kästen werden so breit wie die Namen ihrer Funktionen, damit kein Name abgeschnitten wird.",
   "Changes compared with": "Änderungen verglichen mit",
   "For the whole project: what the map marks as changed.": "Für das ganze Projekt: was die Karte als geändert markiert.",
   "The main branch": "Dem Hauptzweig",
