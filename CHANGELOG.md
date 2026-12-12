@@ -23,8 +23,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   indexing bar, instead of a line of text; a rescan over a map already shown puts the bar into the status line.
 - Code map settings: switching "Changes compared with" spins a ring on the chosen option and says the changes are being
   marked again, in the settings and the status line, until the new marks arrive; a refused switch goes back.
-- Code map flow panel: clicking another function keeps the panel in place and only fades over what belongs to the function
-  (name, neighbours, code and flow); a function of a file already read shows at once, and code still on its way shows
+- Code map flow panel: clicking another function keeps the panel, its head and the grey code ground in place and only
+  fades over the code lines and the flow drawing; a function of a file already read shows at once, and code still on its way shows
   pulsing placeholder lines instead of "Loading…". "Open in code" is now an icon button.
 - Code map, entry points: a module's name (and its branch) now stands left of its strip, centred on it, instead of in the
   strip's top-left corner; the strips lose their header row, and fitting the map leaves room for the names.

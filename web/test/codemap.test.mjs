@@ -700,8 +700,10 @@ const SOURCE_CHECKS = {
     has(w, "components/codemap/CodemapView.tsx", "<CodemapFlow t={t} target={target}", "the panel stays mounted when the function changes");
     has(w, F, "if (markFor !== id) { setMarkFor(id); setHoverMark(null); setPinned(null); }", "marks do not carry over to another function");
     has(w, F, "}, [root]);", "the width follows the root element");
-    for (const part of ["head", "neighbours", "body"]) has(w, F, `<div key={fn.id} className="cb-cm-swap flex`, `what belongs to the function fades over (${part})`);
-    if ((w[F].match(/key=\{fn\.id\} className="cb-cm-swap/g) || []).length !== 3) throw new Error(`${F}: head, neighbours and body fade over`);
+    has(w, F, "<div className=\"cb-cm-swap\" data-codemap-swap=\"code\">", "only the code lines fade over, not their grey ground");
+    has(w, F, "<div className=\"cb-cm-swap flex flex-col items-center\" data-codemap-swap=\"flow\">", "and the flow's drawing");
+    if ((w[F].match(/cb-cm-swap/g) || []).length !== 2) throw new Error(`${F}: nothing else fades (a faded ground or head flashes)`);
+    has(w, "app/globals.css", "@keyframes cb-cm-swap { from { opacity: 0.35; }", "the fade starts half-seen, not from nothing");
     has(w, F, "title={t(\"Open in code\")} aria-label={t(\"Open in code\")} data-codemap-open-code>", "\"Open in code\" is an icon button with its name");
     has(w, F, "aria-label={t(\"Loading…\")}><CodeSkeleton /></div>", "code on its way keeps the pane's shape");
     has(w, F, "data-codemap-flow-loading>", "and so does the flow");
@@ -801,7 +803,9 @@ const SOURCE_SABOTAGES = {
   "the view keeps a vanished level": { file: "components/codemap/CodemapView.tsx", old: "const ok = existingLevel(fg, level);", fresh: "const ok = level;", catches: "fallback" },
   "a read file loads again on every click": { file: "components/codemap/CodemapFlow.tsx", old: "  if (source.key !== wantKey) setSource({ key: wantKey, text: fn ? sourceNow(target, fn.file, graph?.version ?? null) : null, error: null });", fresh: "  if (source.key !== wantKey) setSource({ key: wantKey, text: null, error: null });", catches: "fallback" },
   "texts never kept": { file: "components/codemap/CodemapFlow.tsx", old: "p.then((text) => { TEXTS.set(k, text); }, () => SOURCES.delete(k));", fresh: "p.catch(() => SOURCES.delete(k));", catches: "fallback" },
-  "flow panel swaps hard": { file: "components/codemap/CodemapFlow.tsx", old: "<div key={fn.id} className=\"cb-cm-swap flex min-h-0 flex-1\"", fresh: "<div key={fn.id} className=\"flex min-h-0 flex-1\"", catches: "fallback" },
+  "code swaps hard": { file: "components/codemap/CodemapFlow.tsx", old: "<div className=\"cb-cm-swap\" data-codemap-swap=\"code\">", fresh: "<div data-codemap-swap=\"code\">", catches: "fallback" },
+  "grey ground fades again": { file: "components/codemap/CodemapFlow.tsx", old: "      <div className=\"flex min-h-0 flex-1\">", fresh: "      <div key={fn.id} className=\"cb-cm-swap flex min-h-0 flex-1\">", catches: "fallback" },
+  "fade from nothing": { file: "app/globals.css", old: "from { opacity: 0.35; }", fresh: "from { opacity: 0; }", catches: "fallback" },
   "flow panel remounts per function": { file: "components/codemap/CodemapView.tsx", old: "<CodemapFlow t={t}", fresh: "<CodemapFlow key={flow.join(\">\")} t={t}", catches: "fallback" },
   "old file text shown for another file": { file: "components/codemap/CodemapFlow.tsx", old: "  if (source.key !== wantKey) setSource(", fresh: "  if (false) setSource(", catches: "fallback" },
   "marks carry over": { file: "components/codemap/CodemapFlow.tsx", old: "if (markFor !== id) { setMarkFor(id); setHoverMark(null); setPinned(null); }", fresh: "", catches: "fallback" },

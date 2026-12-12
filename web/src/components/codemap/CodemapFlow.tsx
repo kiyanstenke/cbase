@@ -221,7 +221,7 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
     </div>
   );
   const diagram = (
-    <div className="min-w-0 flex-1 overflow-auto p-6">
+    <div key={fn.id} className="min-w-0 flex-1 overflow-auto p-6">
       {source.error ? <div className="text-[12.5px] text-danger" title={source.error}>{t("Could not read the file.")}</div>
         : !language ? <div className="text-[12.5px] text-dim">{t("No flow diagram for this language.")}</div>
         : source.text === null ? <div className="flex flex-col items-center gap-3" role="status" aria-label={t("Loading…")} data-codemap-flow-loading>
@@ -229,7 +229,7 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
           </div>
         : !model ? <div className="text-[12.5px] text-dim">{t("The function was not found in the file; the index may be catching up.")}</div>
         : (
-          <div className="flex flex-col items-center">
+          <div className="cb-cm-swap flex flex-col items-center" data-codemap-swap="flow">
             <div className="rounded-full bg-accent px-3 py-0.5 font-mono text-[11.5px] text-white">{fn.name}</div>
             <div className="h-3 w-px bg-edge" aria-hidden />
             {model.steps.length ? list(model.steps) : <span className="text-[11px] text-dim">{t("Empty function")}</span>}
@@ -242,7 +242,8 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
   const code = source.text === null ? (!source.error && (
     <div className={`${shown === "both" ? "w-[min(50%,640px)] shrink-0 border-l border-edge" : "min-w-0 flex-1"} bg-code`} role="status" aria-label={t("Loading…")}><CodeSkeleton /></div>
   )) : (
-    <div className={`${shown === "both" ? "w-[min(50%,640px)] shrink-0 border-l border-edge" : "min-w-0 flex-1"} overflow-auto bg-code py-2 font-mono text-[12px] leading-[19px]`} data-codemap-code>
+    <div className={`${shown === "both" ? "w-[min(50%,640px)] shrink-0 border-l border-edge" : "min-w-0 flex-1"} overflow-auto bg-code py-2 font-mono text-[12px] leading-[19px]`} key={fn.id} data-codemap-code>
+      <div className="cb-cm-swap" data-codemap-swap="code">
       {lines.slice(fn.start.line, fn.end.line + 1).map((text, i) => {
         const line = fn.start.line + i;
         const on = mark !== null && line >= mark.from && line <= mark.to;
@@ -258,14 +259,14 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
           </div>
         );
       })}
+      </div>
     </div>
   );
   return (
     <div ref={setRoot} className="flex min-h-0 min-w-0 flex-1 flex-col" onClick={() => setPinned(null)} data-codemap-flow={fn.id} data-codemap-pane={shown}>
       <div className="flex shrink-0 flex-col gap-1.5 border-b border-edge px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          {/* What belongs to the function fades over (keyed by it); the pane switch and the buttons stand still. */}
-          <div key={fn.id} className="cb-cm-swap flex min-w-0 items-center gap-2" data-codemap-swap="head">
+          <div className="flex min-w-0 items-center gap-2">
             <span className="font-mono text-[13px] font-semibold">{names.get(fn.id)}</span>
             <span className="min-w-0 truncate text-[11.5px] text-dim">{`${fn.file}:${fn.start.line + 1}`}</span>
           </div>
@@ -285,13 +286,15 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
             <OpenInCodeGlyph />
           </button>
         </div>
-        <div key={fn.id} className="cb-cm-swap flex min-w-0 flex-col gap-1.5" data-codemap-swap="neighbours">
+        <div className="flex min-w-0 flex-col gap-1.5">
           {fn.detail && <div className="min-w-0 truncate font-mono text-[11.5px] text-dim">{fn.detail}</div>}
           {chips(neighbours.callers, t("Callers"), "callers")}
           {chips(neighbours.callees, t("Callees"), "callees")}
         </div>
       </div>
-      <div key={fn.id} className="cb-cm-swap flex min-h-0 flex-1" data-codemap-swap="body">
+      {/* Panes, their grey ground and the head stand still; only what is drawn on them fades over (keyed by the function, which
+          also starts each scroll area at the top). Fading the ground flashed it dark. */}
+      <div className="flex min-h-0 flex-1">
         {shown !== "code" && diagram}
         {shown !== "flow" && code}
       </div>
