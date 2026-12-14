@@ -341,6 +341,11 @@ final class AppState: ObservableObject {
     @Published var openChatFolders: Set<String> = [] {
         didSet { defaults.set(Array(openChatFolders), forKey: "cbase.mobile.chats.open-folders") }
     }
+    /// Collapsed parents of child chats (`Chat/ChatTree.swift`): remembered per chat on this device, default expanded. Chat
+    /// identifiers are globally unique, so one key serves every workspace.
+    @Published var collapsedChats: Set<String> = [] {
+        didSet { defaults.set(Array(collapsedChats), forKey: "cbase.mobile.chats.collapsed-parents") }
+    }
     /// The values of the open draft (project, folder, model, level, instance): what the "New chat" entry chose. Deliberately
     /// transient; they apply only to the draft that is open right now. `nil` means no entry chose (app start, after opening a chat);
     /// `draftDefault` with the entered project then applies.
@@ -526,6 +531,14 @@ final class AppState: ObservableObject {
         if let saved = defaults.stringArray(forKey: "cbase.mobile.chats.open-folders") {
             openChatFolders = Set(saved)
         }
+        if let saved = defaults.stringArray(forKey: "cbase.mobile.chats.collapsed-parents") {
+            collapsedChats = Set(saved)
+        }
+    }
+
+    // ── Child chats ──
+    func toggleChildChats(_ id: String) {
+        if collapsedChats.contains(id) { collapsedChats.remove(id) } else { collapsedChats.insert(id) }
     }
 
     // ── Chat folders ──

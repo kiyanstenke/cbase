@@ -19,13 +19,14 @@ struct ArchiveJob: Identifiable {
 
 private enum ArchiveDialog: Identifiable {
     case locked(ArchiveJob, ArchiveHint)
-    case shells(ArchiveJob, count: Int, dismiss: Bool)
+    /// The confirmation: open shells end, child chats go along (either may be 0).
+    case shells(ArchiveJob, count: Int, children: Int, dismiss: Bool)
     case error(String)
 
     var id: String {
         switch self {
         case .locked(let a, _): return "locked:\(a.id)"
-        case .shells(let a, _, _): return "shells:\(a.id)"
+        case .shells(let a, _, _, _): return "shells:\(a.id)"
         case .error(let text): return "error:\(text)"
         }
     }
@@ -52,11 +53,11 @@ struct ArchiveProcedure: ViewModifier {
                 case .locked(let a, let h):
                     if h.onlyQuestion {
                         Button(L("Discard the question and archive"), role: .destructive) {
-                            Task { await further(a, terminals: h.terminals, dismiss: true) }
+                            Task { await further(a, h, dismiss: true) }
                         }
                     }
                     Button(L("OK"), role: .cancel) {}
-                case .shells(let a, _, let dismiss):
+                case .shells(let a, _, _, let dismiss):
                     Button(L("Archive")) { Task { await run(a, dismiss: dismiss) } }
                     Button(L("Cancel"), role: .cancel) {}
                 case .error:
@@ -76,8 +77,12 @@ struct ArchiveProcedure: ViewModifier {
         case .locked(let a, _):
             if case .folder = a.target { return L("Work is still open in this folder — nothing archived") }
             return L("Work is still open in this chat — not archived")
-        case .shells(_, let n, _):
-            return n == 1 ? L("Archive? 1 open shell will be ended.") : L("Archive? {n} open shells will be ended.", ["n": n])
+        case .shells(_, let n, let k, _):
+            // As the web (`archiveProcedure` in web/src/lib/archive.ts): the shell sentence, then the child chats that go along.
+            let shells = n == 0 ? "" : n == 1 ? L("Archive? 1 open shell will be ended.") : L("Archive? {n} open shells will be ended.", ["n": n])
+            let children = k == 0 ? "" : k == 1 ? L("Its 1 child chat goes to the archive with it.") : L("Its {n} child chats go to the archive with it.", ["n": k])
+            if shells.isEmpty { return L("Archive?") + " " + children }
+            return children.isEmpty ? shells : shells + " " + children
         case .error: return L("Archiving failed")
         case nil: return ""
         }
@@ -95,11 +100,11 @@ struct ArchiveProcedure: ViewModifier {
         // Without a pre-check (network, older server) the way stays open — the PUT checks on its own.
         guard let h = try? await hint(a) else { return await run(a, dismiss: false) }
         if h.locked { dialog = .locked(a, h); return }
-        await further(a, terminals: h.terminals, dismiss: false)
+        await further(a, h, dismiss: false)
     }
 
-    private func further(_ a: ArchiveJob, terminals: Int, dismiss: Bool) async {
-        if terminals > 0 { dialog = .shells(a, count: terminals, dismiss: dismiss); return }
+    private func further(_ a: ArchiveJob, _ h: ArchiveHint, dismiss: Bool) async {
+        if h.terminals > 0 || h.children > 0 { dialog = .shells(a, count: h.terminals, children: h.children, dismiss: dismiss); return }
         await run(a, dismiss: dismiss)
     }
 

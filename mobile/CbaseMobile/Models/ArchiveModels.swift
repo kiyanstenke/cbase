@@ -33,12 +33,15 @@ struct ArchivePrecheck: Decodable, Sendable {
     let open: [ArchiveOpen]
     /// Open shells of the chat rail. Archiving ends them, so the app asks first.
     let terminals: Int
+    /// Child chats (descendants) that go to the archive with it; 0 on a server without child chats.
+    let children: Int
 
-    init(archived: Bool = false, archivedAt: Double? = nil, open: [ArchiveOpen] = [], terminals: Int = 0) {
+    init(archived: Bool = false, archivedAt: Double? = nil, open: [ArchiveOpen] = [], terminals: Int = 0, children: Int = 0) {
         self.archived = archived
         self.archivedAt = archivedAt
         self.open = open
         self.terminals = terminals
+        self.children = children
     }
 
     init(from decoder: Decoder) throws {
@@ -47,9 +50,10 @@ struct ArchivePrecheck: Decodable, Sendable {
         archivedAt = c.dblOpt(.archivedAt)
         open = c.list(.open, ArchiveOpen.self)
         terminals = c.int(.terminals)
+        children = c.int(.children)
     }
 
-    enum CodingKeys: String, CodingKey { case archived, archivedAt, open, terminals }
+    enum CodingKeys: String, CodingKey { case archived, archivedAt, open, terminals, children }
 }
 
 /// A chat that blocks archiving its folder, with its title and its reasons.
@@ -198,12 +202,15 @@ struct ArchiveHint: Sendable {
     let onlyQuestion: Bool
     let rows: [String]
     let terminals: Int
+    /// Child chats that go along (only on a chat; a folder's chats take theirs along anyway).
+    let children: Int
 
     init(chat v: ArchivePrecheck) {
         locked = !v.open.isEmpty
         onlyQuestion = v.open.count == 1 && v.open[0].reason == "question"
         rows = v.open.map(\.text)
         terminals = v.terminals
+        children = v.children
     }
 
     init(folder v: ArchiveFolderPrecheck) {
@@ -214,6 +221,7 @@ struct ArchiveHint: Sendable {
             return "\(title): " + g.open.map(\.text).joined(separator: " · ")
         }
         terminals = v.terminals
+        children = 0
     }
 }
 

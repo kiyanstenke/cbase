@@ -173,6 +173,50 @@ struct ChatFolderChildren<Content: View>: View {
     }
 }
 
+/// A chat row of the tree (`ChatTree.rows`): indented by `ChatTree.indent` per level with a faint guide line (the folder's
+/// own, one pt thin), and on a parent a chevron at the right edge that collapses its children. The chevron is a button of
+/// its OWN beside the row: a button inside the row's label gets no touch in SwiftUI (see `ChatFolderRow`).
+struct ChatTreeIndent<Content: View>: View {
+    let id: String
+    let depth: Int
+    let children: Int
+    let expanded: Bool
+    let compact: Bool
+    /// The accessibility identifier's prefix ("overview", "sidebar").
+    let place: String
+    let onToggle: () -> Void
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        HStack(spacing: 0) {
+            content
+            if children > 0 {
+                Button(action: onToggle) {
+                    Image(systemName: "chevron.right")
+                        .font(.symbol(compact ? 9.5 : 10, weight: .semibold))
+                        .foregroundStyle(CbColor.textMuted)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .frame(width: compact ? 30 : 34, height: compact ? 30 : 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? L("Collapse child chats") : L("Expand child chats"))
+                .accessibilityIdentifier("\(place)-chat-toggle-\(id)")
+            }
+        }
+        .padding(.leading, CGFloat(depth) * ChatTree.indent)
+        .overlay(alignment: .leading) {
+            if depth > 0 {
+                RoundedRectangle(cornerRadius: 0.5)
+                    .fill(CbColor.textMuted.opacity(0.3))
+                    .frame(width: 1)
+                    .padding(.vertical, 2)
+                    .padding(.leading, CGFloat(depth) * ChatTree.indent - ChatTree.indent / 2)
+            }
+        }
+    }
+}
+
 /// Actions of a folder (context menu and ellipsis carry the same entries).
 struct ChatFolderActions: View {
     let folder: ChatFolder

@@ -159,6 +159,8 @@ private struct ChatsOverviewList: View {
     @State private var chatToDelete: Chat?
     /// A failed deletion (409: the chat is running) — the card stays, the server's message stands here.
     @State private var deleteError: String?
+    /// Deleting a chat with child chats: delete them too, or keep them (they move up one level).
+    @State private var childDelete: ChildDeleteAsk?
 
     private var chats: [Chat] {
         state.visibleChats(model.chats, projects: workspace.projects, folders: model.folders)
@@ -282,7 +284,7 @@ private struct ChatsOverviewList: View {
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 8)
                                         }
-                                        ForEach(inside) { chat in chatRow(chat) }
+                                        ForEach(ChatTree.rows(inside, collapsed: state.collapsedChats)) { row in chatRow(row) }
                                     }
                                 }
                             }
@@ -292,12 +294,12 @@ private struct ChatsOverviewList: View {
                         let sections = ChatListSections(loose: looseChats)
                         if !sections.pinned.isEmpty {
                             ChatListSection(title: L("Pinned"))
-                            ForEach(sections.pinned) { chat in chatRow(chat) }
+                            ForEach(ChatTree.rows(sections.pinned, collapsed: state.collapsedChats)) { row in chatRow(row) }
                         }
                         if sections.chatsHeader(byFolders: !folders.isEmpty) {
                             ChatListSection(title: L("Chats"))
                         }
-                        ForEach(sections.leftOver) { chat in chatRow(chat) }
+                        ForEach(ChatTree.rows(sections.leftOver, collapsed: state.collapsedChats)) { row in chatRow(row) }
 
                         if !model.error.isEmpty {
                             VStack(spacing: 8) {
@@ -367,6 +369,26 @@ private struct ChatsOverviewList: View {
         } message: {
             Text(L("The history, attachments, and artifacts will be removed."))
         }
+        .confirmationDialog(
+            L("Delete chat \"{title}\"?", ["title": childDelete?.chat.title ?? ""]),
+            isPresented: Binding(get: { childDelete != nil }, set: { if !$0 { childDelete = nil } }),
+            titleVisibility: .visible,
+            presenting: childDelete
+        ) { ask in
+            Button(L("Delete with child chats"), role: .destructive) {
+                childDelete = nil
+                Task { await delete(ask.chat, children: .delete) }
+            }
+            .accessibilityIdentifier("chat-delete-children-delete")
+            Button(L("Delete, keep child chats"), role: .destructive) {
+                childDelete = nil
+                Task { await delete(ask.chat, children: .detach) }
+            }
+            .accessibilityIdentifier("chat-delete-children-detach")
+            Button(L("Cancel"), role: .cancel) { childDelete = nil }
+        } message: { ask in
+            Text(ask.message)
+        }
         .alert(
             L("Delete failed"),
             isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } }),
@@ -380,46 +402,61 @@ private struct ChatsOverviewList: View {
 
     /// A chat row of the overview (identical in a folder and outside). It used to be a card per
     /// chat — now the same row as in the drawer,
-    /// plus the time small on the right; pressed it lies in `CbColor.marked` (`ChatRowStyle`).
+    /// plus the time small on the right; pressed it lies in `CbColor.marked` (`ChatRowStyle`). A child chat stands indented
+    /// below its parent, a parent carries the chevron (`ChatTree`, `ChatTreeIndent`).
     @ViewBuilder
-    private func chatRow(_ chat: Chat) -> some View {
-        Button {
-            state.openChat(chat.id)
-        } label: {
-            ChatRow(
-                chat: chat,
-                project: workspace.projects.first(where: { $0.id == chat.projectId }),
-                running: state.chatWorking(chat.id),
-                unread: state.unreadChats.contains(chat.id),
-                time: chatRowsTime(chat.updatedAt)
-            )
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(ChatRowStyle())
-        .contentShape(.contextMenuPreview, ChatRowStyle.form)
-        .accessibilityIdentifier("overview-chat-\(chat.id)")
-        .contextMenu {
-            Button(L("Open"), systemImage: "arrow.right.circle") {
+    private func chatRow(_ row: ChatTreeRow<Chat>) -> some View {
+        let chat = row.chat
+        ChatTreeIndent(id: chat.id, depth: row.depth, children: row.children, expanded: row.expanded, compact: false, place: "overview",
+                       onToggle: { state.toggleChildChats(chat.id) }) {
+            Button {
                 state.openChat(chat.id)
+            } label: {
+                ChatRow(
+                    chat: chat,
+                    project: workspace.projects.first(where: { $0.id == chat.projectId }),
+                    running: state.chatWorking(chat.id),
+                    unread: state.unreadChats.contains(chat.id),
+                    time: chatRowsTime(chat.updatedAt)
+                )
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button(chat.pinned ? L("Detach") : L("Pin"), systemImage: chat.pinned ? "pin.slash" : "pin") {
-                Task { await togglePin(chat) }
-            }
-            Button(L("Notifications"), systemImage: "bell") { notifyFor = chat }
-            ChatFolderPicker(chat: chat, folders: model.folders) { folderId in
-                Task {
-                    try? await model.moveChat(chat, toFolder: folderId)
-                    if let folderId { state.revealChatFolder(folderId) }
+            .buttonStyle(ChatRowStyle())
+            .contentShape(.contextMenuPreview, ChatRowStyle.form)
+            .accessibilityIdentifier("overview-chat-\(chat.id)")
+            .contextMenu {
+                Button(L("Open"), systemImage: "arrow.right.circle") {
+                    state.openChat(chat.id)
+                }
+                Button(chat.pinned ? L("Detach") : L("Pin"), systemImage: chat.pinned ? "pin.slash" : "pin") {
+                    Task { await togglePin(chat) }
+                }
+                Button(L("Notifications"), systemImage: "bell") { notifyFor = chat }
+                ChatFolderPicker(chat: chat, folders: model.folders) { folderId in
+                    Task {
+                        try? await model.moveChat(chat, toFolder: folderId)
+                        if let folderId { state.revealChatFolder(folderId) }
+                    }
+                }
+                Button(L("Archive"), systemImage: "archivebox") {
+                    archiveJob = chatJob(chat, model: model, state: state)
+                }
+                Button(L("Delete"), systemImage: "trash", role: .destructive) {
+                    askDelete(chat)
                 }
             }
-            Button(L("Archive"), systemImage: "archivebox") {
-                archiveJob = chatJob(chat, model: model, state: state)
-            }
-            Button(L("Delete"), systemImage: "trash", role: .destructive) {
-                chatToDelete = chat
-            }
+        }
+    }
+
+    /// Deleting asks: a chat with child chats the list knows asks at once whether they go too or move up one level; any other
+    /// asks plainly, and a 409 HAS_CHILDREN (children the list does not show) asks again with the server's number.
+    private func askDelete(_ chat: Chat) {
+        if ChatTree.descendants(model.chats, of: chat.id).isEmpty {
+            chatToDelete = chat
+        } else {
+            childDelete = ChildDeleteAsk(chat: chat, count: nil)
         }
     }
 
@@ -444,16 +481,42 @@ private struct ChatsOverviewList: View {
     }
 
     /// The card is removed only after a 2xx response: a 409 (the chat is running) used to make it disappear
-    /// although the chat stayed — and on the next load it was there again.
-    private func delete(_ chat: Chat) async {
+    /// although the chat stayed — and on the next load it was there again. `children`: what happens to the descendants
+    /// (`nil` = the plain DELETE; the server refuses it with 409 HAS_CHILDREN for a chat with descendants, which asks).
+    private func delete(_ chat: Chat, children: ChildrenChoice? = nil) async {
+        let below = ChatTree.descendants(model.chats, of: chat.id)
+        let request = ChatTree.deleteRequest(chat.id, children)
         do {
-            _ = try await client.send("/api/chats/\(chat.id)", method: .delete)
+            _ = try await client.send(request.path, method: .delete, query: request.query)
         } catch {
+            if let e = error as? APIError, let n = ChatTree.hasChildren(code: e.code, children: e.body?["children"]?.doubleValue) {
+                childDelete = ChildDeleteAsk(chat: chat, count: n)
+                return
+            }
             deleteError = error.localizedDescription
             return
         }
         model.remove(chat.id)
-        if state.selectedChatId == chat.id { state.showChatOverview() }
+        if children == .delete { below.forEach(model.remove) }
+        if let open = state.selectedChatId, open == chat.id || (children == .delete && below.contains(open)) { state.showChatOverview() }
+        // Detached children moved up a level, deleted ones are gone: the list reads the server's state.
+        if children != nil { await model.load() }
+    }
+}
+
+/// The question before deleting a chat with child chats; `count` from the server (409 HAS_CHILDREN), `nil` = unknown (the
+/// list's own count is no promise: it does not see archived descendants).
+struct ChildDeleteAsk: Identifiable {
+    let chat: Chat
+    let count: Int?
+    var id: String { chat.id }
+
+    var message: String {
+        let removed = L("The history, attachments, and artifacts will be removed.")
+        guard let n = count else { return removed + " " + L("It has child chats: keep them (they move up one level) or delete them too.") }
+        return removed + " " + (n == 1
+            ? L("It has 1 child chat: keep it (it moves up one level) or delete it too.")
+            : L("It has {n} child chats: keep them (they move up one level) or delete them too.", ["n": n]))
     }
 }
 
@@ -679,7 +742,7 @@ struct ChatsSidebar: View {
                                                 .padding(.horizontal, 11)
                                                 .padding(.vertical, 5)
                                         }
-                                        ForEach(inside) { chat in sidebarRow(chat) }
+                                        ForEach(ChatTree.rows(inside, collapsed: state.collapsedChats)) { row in sidebarRow(row) }
                                     }
                                 }
                             }
@@ -689,12 +752,12 @@ struct ChatsSidebar: View {
                         let sections = ChatListSections(loose: looseChats)
                         if !sections.pinned.isEmpty {
                             ChatListSection(title: L("Pinned"), compact: true)
-                            ForEach(sections.pinned) { chat in sidebarRow(chat) }
+                            ForEach(ChatTree.rows(sections.pinned, collapsed: state.collapsedChats)) { row in sidebarRow(row) }
                         }
                         if sections.chatsHeader(byFolders: !folders.isEmpty) {
                             ChatListSection(title: L("Chats"), compact: true)
                         }
-                        ForEach(sections.leftOver) { chat in sidebarRow(chat) }
+                        ForEach(ChatTree.rows(sections.leftOver, collapsed: state.collapsedChats)) { row in sidebarRow(row) }
                     }
                     .padding(.horizontal, 8)
                     .padding(.bottom, 10)
@@ -712,36 +775,40 @@ struct ChatsSidebar: View {
         .archiveProcedure($archiveJob, client: model.client)
     }
 
-    /// A chat row of the drawer (identical in a folder and outside).
+    /// A chat row of the drawer (identical in a folder and outside); a child chat indented below its parent (`ChatTree`).
     @ViewBuilder
-    private func sidebarRow(_ chat: Chat) -> some View {
-        Button {
-            state.openChat(chat.id)
-        } label: {
-            ChatRow(
-                chat: chat,
-                project: workspace.projects.first(where: { $0.id == chat.projectId }),
-                running: state.chatWorking(chat.id),
-                unread: state.unreadChats.contains(chat.id)
-            )
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        // Selected as before in `CbColor.marked`, now also pressed — the same style as the rows
-        // of the "Recent chats" page.
-        .buttonStyle(ChatRowStyle(selected: state.selectedChatId == chat.id && !state.showingChatOverview))
-        .contentShape(.contextMenuPreview, ChatRowStyle.form)
-        .accessibilityIdentifier("sidebar-chat-\(chat.id)")
-        .contextMenu {
-            ChatFolderPicker(chat: chat, folders: model.folders) { folderId in
-                Task {
-                    try? await model.moveChat(chat, toFolder: folderId)
-                    if let folderId { state.revealChatFolder(folderId) }
-                }
+    private func sidebarRow(_ row: ChatTreeRow<Chat>) -> some View {
+        let chat = row.chat
+        ChatTreeIndent(id: chat.id, depth: row.depth, children: row.children, expanded: row.expanded, compact: true, place: "sidebar",
+                       onToggle: { state.toggleChildChats(chat.id) }) {
+            Button {
+                state.openChat(chat.id)
+            } label: {
+                ChatRow(
+                    chat: chat,
+                    project: workspace.projects.first(where: { $0.id == chat.projectId }),
+                    running: state.chatWorking(chat.id),
+                    unread: state.unreadChats.contains(chat.id)
+                )
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button(L("Archive"), systemImage: "archivebox") {
-                archiveJob = chatJob(chat, model: model, state: state)
+            // Selected as before in `CbColor.marked`, now also pressed — the same style as the rows
+            // of the "Recent chats" page.
+            .buttonStyle(ChatRowStyle(selected: state.selectedChatId == chat.id && !state.showingChatOverview))
+            .contentShape(.contextMenuPreview, ChatRowStyle.form)
+            .accessibilityIdentifier("sidebar-chat-\(chat.id)")
+            .contextMenu {
+                ChatFolderPicker(chat: chat, folders: model.folders) { folderId in
+                    Task {
+                        try? await model.moveChat(chat, toFolder: folderId)
+                        if let folderId { state.revealChatFolder(folderId) }
+                    }
+                }
+                Button(L("Archive"), systemImage: "archivebox") {
+                    archiveJob = chatJob(chat, model: model, state: state)
+                }
             }
         }
     }

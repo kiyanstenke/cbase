@@ -312,10 +312,10 @@ struct Chat: Codable, Identifiable, Hashable, Sendable {
     /// knows main), otherwise "copy-<name>". Set in the composer (draft, sent with creation) and in the chat header
     /// (`PATCH /api/chats/:id {instance}`).
     var instance: String? = nil
-    /// The orchestrator, if this chat is the child chat of a graph run (server `parentChatId`; only `GET /api/chats/:id`
-    /// carries it, hence `SelectedChatHost.fetchPerId`; child chats appear in no list). A child chat works pinned in the
-    /// instance where its run began; the chat header offers it no instance choice (the server answers 409 INSTANCE_PINNED).
-    /// If the field is missing, it is not a child chat.
+    /// The parent chat (server `parentChatId`): the chat whose agent created this one, or the orchestrator of a graph
+    /// workflow's background run. The lists and `GET /api/chats/:id` carry it; the chat lists nest a child below its parent
+    /// (`Chat/ChatTree.swift`). The chat header offers a child chat no instance choice (a graph run's child works pinned in
+    /// the instance where its run began; the server answers 409 INSTANCE_PINNED). If the field is missing, it is not a child.
     var parentChatId: String? = nil
     /// Why the chat is in the archive (server `archiveReason`): "user" | "auto", nil while it is active. Only the archive view
     /// reads it (label "archived automatically"). Read optionally: an older server does not know the field, and a missing

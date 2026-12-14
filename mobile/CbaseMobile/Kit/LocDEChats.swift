@@ -42,4 +42,15 @@ let LocDEChats: [String: String] = [
     "_Runs via your Claude subscription._": "_Läuft über dein Claude-Abo._",
     // Stream
     "Unknown error": "Unbekannter Fehler",
+    // Child chats (Chat/ChatTree.swift, the chat lists, deleting and archiving)
+    "Collapse child chats": "Unter-Chats einklappen",
+    "Expand child chats": "Unter-Chats ausklappen",
+    "Delete with child chats": "Mit Unter-Chats löschen",
+    "Delete, keep child chats": "Löschen, Unter-Chats behalten",
+    "It has child chats: keep them (they move up one level) or delete them too.": "Er hat Unter-Chats: behalten (sie rücken eine Ebene nach oben) oder mitlöschen.",
+    "It has 1 child chat: keep it (it moves up one level) or delete it too.": "Er hat 1 Unter-Chat: behalten (er rückt eine Ebene nach oben) oder mitlöschen.",
+    "It has {n} child chats: keep them (they move up one level) or delete them too.": "Er hat {n} Unter-Chats: behalten (sie rücken eine Ebene nach oben) oder mitlöschen.",
+    "Archive?": "Archivieren?",
+    "Its 1 child chat goes to the archive with it.": "Sein Unter-Chat geht mit ins Archiv.",
+    "Its {n} child chats go to the archive with it.": "Seine {n} Unter-Chats gehen mit ins Archiv.",
 ]
