@@ -54,6 +54,8 @@ struct MobileChatView: View {
     @State private var agendaSheet = false
     /// The timeline of this chat's project (header button `chat-timeline-button`, Chat/ProjectTimelineSheet.swift) — only with a project.
     @State private var timelineSheet = false
+    /// The code map of this chat's project in the chat's instance (header button `chat-codemap`, Code/CodemapSheet.swift) — only with a project.
+    @State private var codemapSheet = false
     // Cells of the UIKit list do NOT inherit SwiftUI's environment — so the effective colour scheme is read and handed to
     // the list as `overrideUserInterfaceStyle`, otherwise the rows would ignore the app's theme switch.
     @Environment(\.colorScheme) private var colorScheme
@@ -190,6 +192,14 @@ struct MobileChatView: View {
                                      projectName: model.projects(in: state).first(where: { $0.id == pid })?.name ?? "",
                                      chatId: model.isDraft ? nil : model.chat.id,
                                      openAgenda: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { agendaSheet = true } })
+                    .cbSheet(.half, chatOperable: true)
+            }
+        }
+        .sheet(isPresented: $codemapSheet) {
+            if let client = state.client, let pid = timelineProjectId {
+                CodemapSheet(client: client, projectId: pid,
+                             projectName: model.projects(in: state).first(where: { $0.id == pid })?.name ?? "",
+                             chatInstance: model.chat.instance)
                     .cbSheet(.half, chatOperable: true)
             }
         }
@@ -371,6 +381,14 @@ struct MobileChatView: View {
                     instanceEvent: state.instanceEvents[projectId] ?? 0
                 )
                 .id("\(projectId)|\(model.isDraft ? "" : model.chat.id)")
+            }
+
+            // The code map (read version: search, callers/callees, code) of the chat's project in the chat's instance — the web
+            // offers it in the chat's tab bar. Without a project none, like the timeline.
+            if timelineProjectId != nil {
+                HeaderButton(systemImage: "point.3.connected.trianglepath.dotted", label: L("Code map"), identifier: "chat-codemap") {
+                    codemapSheet = true
+                }
             }
 
             // The project timeline — the chat is the origin, not the scope; without a project none. Without a project the place stays empty — the bar knows that
