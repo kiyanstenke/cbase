@@ -75,22 +75,22 @@ function CodemapLoading({ text, done, total }: { text: string; done: number | nu
  *  place that has just grown in starts its next glide from where it really stands. */
 function MorphCrumb({ id, grow, leaving, className, children, ...rest }: { id: string; grow: boolean; leaving: boolean; className: string; children: React.ReactNode } & Record<`data-${string}`, string>) {
   const el = useRef<HTMLSpanElement>(null);
-  const was = useRef<number | null>(grow ? 0 : null);
+  const resting = useRef<number | null>(grow ? 0 : null);
   useEffect(() => {
     const e = el.current;
     if (!e) return;
-    const ro = new ResizeObserver(() => { if (!e.style.width) was.current = e.getBoundingClientRect().width; });
+    const ro = new ResizeObserver(() => { if (!e.style.width) resting.current = e.getBoundingClientRect().width; });
     ro.observe(e);
     return () => ro.disconnect();
   }, []);
   useLayoutEffect(() => {
     const e = el.current;
     if (!e) return;
-    const from = e.style.width ? e.getBoundingClientRect().width : was.current; // mid-glide: from where it stands now
+    const from = e.style.width ? e.getBoundingClientRect().width : resting.current; // mid-glide: from where it stands now
     e.style.transition = "";
     e.style.width = "";
     const to = leaving ? 0 : e.getBoundingClientRect().width;
-    if (!leaving) was.current = to;
+    if (!leaving) resting.current = to;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { if (leaving) e.style.display = "none"; return; }
     if (from === null || Math.abs(from - to) < 0.5) return;
     e.style.width = `${from}px`;

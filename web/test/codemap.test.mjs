@@ -872,9 +872,9 @@ const SOURCE_CHECKS = {
     has(w, V, "{indexing ? <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className=\"w-16\" />", "a rescan over a shown map gets the bar in the status line");
     has(w, V, "const share = done !== null && total ? Math.min(1, Math.max(0, done / total)) : null;", "the bar fills to done/total, clamped");
     has(w, V, "setCrumbs((c) => (opening || !crumbsNow.length ? crumbsNow.map((x) => ({ ...x, leaving: false })) : withLeaving(c, crumbsNow)));", "the path morphs from one function to the next (and stands at once when the panel opens)");
-    has(w, V, "const ro = new ResizeObserver(() => { if (!e.style.width) was.current = e.getBoundingClientRect().width; });", "a place's resting width is kept, so a place that just grew in glides from where it stands");
+    has(w, V, "const ro = new ResizeObserver(() => { if (!e.style.width) resting.current = e.getBoundingClientRect().width; });", "a place's resting width is kept, so a place that just grew in glides from where it stands");
     has(w, V, "const to = leaving ? 0 : e.getBoundingClientRect().width;", "a place glides to its new width, a leaving one to 0");
-    has(w, V, "const was = useRef<number | null>(grow ? 0 : null);", "a new place grows from 0, the panel's first path stands");
+    has(w, V, "const resting = useRef<number | null>(grow ? 0 : null);", "a new place grows from 0, the panel's first path stands");
     has(w, V, "    e.style.width = `${from}px`;\n    e.style.opacity", "the glide starts at the old width in pixels (max-width held places at full width and snapped them)");
     has(w, V, "  ].map((item, n) => ({ key: `c:${n}`, item })) : []), [flow, flowFile, fns]);", "places are keyed by position: old and new never stand side by side");
     has(w, V, "if (x.leaving) crumbsFirst.current.delete(x.key); return c.filter((x) => !x.leaving); }), CRUMB_OUT_MS);", "a left place goes once it has shrunk");
@@ -1150,7 +1150,7 @@ const SOURCE_SABOTAGES = {
   "path swaps hard": { file: "components/codemap/CodemapView.tsx", old: ": withLeaving(c, crumbsNow)));", fresh: ": crumbsNow.map((x) => ({ ...x, leaving: false }))));", catches: "loading" },
   "new crumbs pop in": { file: "components/codemap/CodemapView.tsx", old: "useRef<number | null>(grow ? 0 : null);", fresh: "useRef<number | null>(null);", catches: "loading" },
   "crumbs keyed by content again": { file: "components/codemap/CodemapView.tsx", old: "].map((item, n) => ({ key: `c:${n}`, item }))", fresh: "].map((item, n) => ({ key: `c:${n}:${item.label}`, item }))", catches: "loading" },
-  "glide from a stale width": { file: "components/codemap/CodemapView.tsx", old: "    const ro = new ResizeObserver(() => { if (!e.style.width) was.current = e.getBoundingClientRect().width; });\n    ro.observe(e);", fresh: "    const ro = new ResizeObserver(() => undefined);", catches: "loading" },
+  "glide from a stale width": { file: "components/codemap/CodemapView.tsx", old: "    const ro = new ResizeObserver(() => { if (!e.style.width) resting.current = e.getBoundingClientRect().width; });\n    ro.observe(e);", fresh: "    const ro = new ResizeObserver(() => undefined);", catches: "loading" },
   "left crumbs keep their width": { file: "components/codemap/CodemapView.tsx", old: "const to = leaving ? 0 : e.getBoundingClientRect().width;", fresh: "const to = e.getBoundingClientRect().width;", catches: "loading" },
   "left crumbs never go": { file: "components/codemap/CodemapView.tsx", old: "return c.filter((x) => !x.leaving); }), CRUMB_OUT_MS);", fresh: "return c; }), CRUMB_OUT_MS);", catches: "loading" },
   "reduced motion keeps left crumbs": { file: "components/codemap/CodemapView.tsx", old: "{ if (leaving) e.style.display = \"none\"; return; }", fresh: "{ return; }", catches: "loading" },
