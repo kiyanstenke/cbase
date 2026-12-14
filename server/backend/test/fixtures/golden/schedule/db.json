@@ -57,7 +57,8 @@
       "upstream_provider": "",
       "upstream_window": 0,
       "instance": null,
-      "job_id": "<job-1>"
+      "job_id": "<job-1>",
+      "parent_chat_id": null
     }
   ],
   "messages": [

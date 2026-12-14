@@ -15,3 +15,4 @@
 {"kind":"beforeRunBroadcast","name":"captures-show","index":2,"wait":false,"phase":"start","chat":"<chat-1>"}
 {"kind":"end","name":"outer-loop","index":0,"wait":false,"phase":"start","chat":"<chat-1>"}
 {"kind":"end","name":"scheduled","index":1,"wait":false,"phase":"start","chat":"<chat-1>"}
+{"kind":"end","name":"child-chats","index":2,"wait":false,"phase":"start","chat":"<chat-1>"}

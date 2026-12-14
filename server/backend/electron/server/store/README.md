@@ -28,6 +28,7 @@ by the domain folders — here are only rows.
 | Library of dynamic workflows (`dyn_workflows`, adoption per project) | `dynworkflows.js` |
 | Runs and journal of dynamic workflows (`dyn_workflow_runs`, `dyn_workflow_journal`, `dyn_workflow_agent_history`, `dyn_workflow_events`) | `dynworkflow-runs.js` |
 | Starts of graph workflows from the chat (`graph_starts`, child chat `child_chat_id`, queued messages `graph_messages`) | `graph-starts.js` |
+| Child chats: `chats.parent_chat_id` (backfilled from `graph_starts`), the family's archive triggers, descendants, the own worktree of an agent's child (`chat_worktrees`) | `child-chats.js` |
 | Ultracode reminder state per chat | `ultracode-reminder.js` |
 | Agenda per Coding chat (`chat_agenda`), log of the agenda keeper (`agenda_upkeep`) | `agenda.js`, `agenda-upkeep.js` |
 | Skill history, trash and deletion requests | `skill-history.js` |

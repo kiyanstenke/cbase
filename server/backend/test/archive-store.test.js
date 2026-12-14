@@ -87,7 +87,9 @@ test("schema: old DB (without column, without triggers) — a second initStore r
     folder("f");
     chat("old", { folderId: "f" });
     // This is how a store lay on disk before the archive.
+    // The child-chat triggers (store/child-chats.js) came after the archive and name `archived_at` — they go first.
     raw.exec(`${TRIGGER.map((t) => `DROP TRIGGER ${t};`).join("\n")}
+      DROP TRIGGER chats_archive_takes_children; DROP TRIGGER chats_active_restores_parent; DROP TRIGGER chats_active_restores_parent_new;
       ALTER TABLE chats DROP COLUMN archived_at;
       ALTER TABLE chat_folders DROP COLUMN archived_at;`);
     assert.ok(!columns(raw, "chats").includes("archived_at") && !columns(raw, "chat_folders").includes("archived_at"), "old state produced");
@@ -143,17 +145,17 @@ test("fetched-back chat takes its folder along, the other chats of the folder st
     folder("f");
     for (const c of ["a", "b", "c"]) chat(c, { folderId: "f" });
     assert.deepEqual(store.archiveFolder("f", T0 + 100), ["a", "b", "c"]);
-    assert.deepEqual(store.fetchChatBack("b"), { changed: true, folderBack: "f" });
+    assert.deepEqual(store.fetchChatBack("b"), { changed: true, folderBack: "f", chatIds: ["b"], folderIds: ["f"] });
     assert.equal(store.getChatFolder("f").archivedAt, null, "folder active");
     assert.equal(at("b"), null);
     assert.equal(at("a"), T0 + 100, "a stays archived");
     assert.equal(at("c"), T0 + 100, "c stays archived");
     // A second time is a no-op, and an active chat reports nothing.
-    assert.deepEqual(store.fetchChatBack("b"), { changed: false, folderBack: null });
+    assert.deepEqual(store.fetchChatBack("b"), { changed: false, folderBack: null, chatIds: [], folderIds: [] });
     // A chat archived individually in an ACTIVE folder comes back without reporting a folder.
     assert.equal(store.archiveChat("b", T0 + 200), true);
-    assert.deepEqual(store.fetchChatBack("b"), { changed: true, folderBack: null });
-    assert.deepEqual(store.fetchChatBack("exists-not"), { changed: false, folderBack: null });
+    assert.deepEqual(store.fetchChatBack("b"), { changed: true, folderBack: null, chatIds: ["b"], folderIds: [] });
+    assert.deepEqual(store.fetchChatBack("exists-not"), { changed: false, folderBack: null, chatIds: [], folderIds: [] });
   });
 });
 

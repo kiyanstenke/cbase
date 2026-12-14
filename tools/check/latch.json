@@ -69,6 +69,7 @@
     "chat-compact.test.js",
     "chat-folders.test.js",
     "chat-instance.test.js",
+    "child-chats.test.js",
     "chat-list-without-empty.test.js",
     "chat-log-delta.test.js",
     "chat-skills.test.js",

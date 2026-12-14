@@ -1,7 +1,7 @@
 // Forking a chat as ONE function — a new chat with the copied history and the inherited CLI session (`fork_pending` makes the
 // first run split off a session of its own via --fork-session; the original stays untouched). Two callers: the route
 // `POST /api/chats/:id/fork` (runs/routes.js — the human's fork, with the genus check `forkRefusal` before it) and the start of
-// any later path that forks. The checks stay with the callers; this only creates.
+// an agent's child chat with `fork: true` (./child-chats.js). The checks stay with the callers; this only creates.
 
 import crypto from "node:crypto";
 import * as store from "../store.js";
@@ -13,8 +13,13 @@ import { depositHint } from "../runs/hints.js";
 import { deleteChatPermanently } from "./erase.js";
 import { ultracodeFollowUp } from "./ultracode.js";
 
-/** Fork `chat`. → the new chat row (title "Fork: …", it begins in main). */
-export function forkChat(chat) {
+/**
+ * Fork `chat`. → the new chat row.
+ * `child` (an agent's child chat, ./child-chats.js): `{ title, parentChatId }` — the fork then carries that title and parent,
+ * and it works in the original's instance (a child inherits it), so no hint about a copy is deposited. Without it the human's
+ * fork as before: title "Fork: …", no parent, it begins in main.
+ */
+export function forkChat(chat, { child = null } = {}) {
   const id = chat.id;
   const now = Date.now();
   const parentSession = chat.claudeSessionId || null;
@@ -35,9 +40,10 @@ export function forkChat(chat) {
   // the first run — in the system prompt, with judge and continuation — without the human having resumed it.
   const forked = store.createFork(id, ultracodeFollowUp(null, {
     id: crypto.randomUUID(), workspaceId: chat.workspaceId, projectId: chat.projectId, folderId: forkFolder,
-    title: `Fork: ${chat.title}`.slice(0, 120), profile: chat.profile, kind: "normal",
+    title: child ? child.title : `Fork: ${chat.title}`.slice(0, 120), profile: chat.profile, kind: "normal",
     model: chat.model, permissionMode: chat.permissionMode, effort: chat.effort, ultracode: !!chat.ultracode,
-    provider: providerForChat(chat), createdAt: now, updatedAt: now,
+    provider: providerForChat(chat), browserMode: child ? chat.browserMode : "",
+    ...(child ? { instance: chat.instance || null, parentChatId: child.parentChatId } : {}), createdAt: now, updatedAt: now,
   }), { claudeSessionId: parentSession, forkPending: parentSession ? 1 : 0, goal: chat.goal || "", goalPaused: chat.goalPaused && String(chat.goal || "").trim() ? 1 : 0, titled: 1, effortOwn: chat.effortOwn ? 1 : 0, updatedAt: now });
   // The agenda goes along as a copy: the fork keeps working on the same plan, and from here each keeps its own.
   try { artifactStore.copyChatArtifacts(id, forked.id); store.copyAgenda(id, forked.id); }
@@ -47,6 +53,7 @@ export function forkChat(chat) {
     deleteChatPermanently(forked);
     throw e;
   }
+  if (child) return store.getChat(forked.id);
   // A fork begins in main — even if the original works in a copy (it does not inherit `chats.instance`); the
   // silent hint says so (its files and git states are main's, not the copy's): where the original works, where
   // the fork works, and how it switches (cbase_switch_instance; the human via the instance choice in the chat).

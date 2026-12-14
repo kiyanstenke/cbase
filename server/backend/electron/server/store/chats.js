@@ -19,6 +19,7 @@ import { chatSearchCauseBelongsIn, exemptChatSearch } from "./chat-search.js";
 import { db, inOneTransaction, columnWithBackfill } from "./db.js";
 import { getSetting, setSetting } from "./workspaces.js";
 import { parseJson } from "./_util.js";
+import { archivedAncestorIds, childChatsMoveUp, descendantsArchivedWith, fetchDescendantsBack } from "./child-chats.js";
 
 
 // ── Chats ────────────────────────────────────────────────────────────────────
@@ -65,6 +66,9 @@ const mapChat = (r) => r && {
   // The scheduled job this chat carries (see initChatJobSchema): null = none. The ONE binding — the job does not
   // copy the chat's run values.
   jobId: r.job_id || null,
+  // The parent chat (store/child-chats.js): the orchestrator of a background graph workflow's child chat, or the chat whose
+  // agent started this one (chats/child-chats.js). null = a top-level chat. Every chat JSON of the API carries it.
+  parentChatId: r.parent_chat_id || null,
 };
 
 // "Has at least one row in the history OR a queued input" — as a condition over `chats` without alias, ONE
@@ -81,9 +85,9 @@ const WITH_MESSAGE_OR_QUEUED_SQL = "(EXISTS (SELECT 1 FROM messages m WHERE m.ch
   + " OR EXISTS (SELECT 1 FROM run_inputs q WHERE q.chat_id = chats.id)"
   + " OR chats.job_id IS NOT NULL)";
 
-export function createChat({ id, workspaceId, projectId = null, folderId = null, title = "New chat", profile = "default", kind = "normal", model = "", permissionMode = "", effort = "", ultracode = false, provider = "", browserMode = "", agentId = null, scheduleId = null, scheduleRunId = null, instance = null, jobId = null, createdAt, updatedAt }) {
-  db.prepare(`INSERT INTO chats (id, workspace_id, project_id, folder_id, title, profile, kind, model, permission_mode, effort, ultracode, provider, browser_mode, agent_id, schedule_id, schedule_run_id, instance, job_id, created_at, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, workspaceId, projectId, folderId, title, profile, kind, model, permissionMode, effort, ultracode ? 1 : 0, provider, browserMode, agentId, scheduleId, scheduleRunId, instance || null, jobId || null, createdAt, updatedAt);
+export function createChat({ id, workspaceId, projectId = null, folderId = null, title = "New chat", profile = "default", kind = "normal", model = "", permissionMode = "", effort = "", ultracode = false, provider = "", browserMode = "", agentId = null, scheduleId = null, scheduleRunId = null, instance = null, jobId = null, parentChatId = null, createdAt, updatedAt }) {
+  db.prepare(`INSERT INTO chats (id, workspace_id, project_id, folder_id, title, profile, kind, model, permission_mode, effort, ultracode, provider, browser_mode, agent_id, schedule_id, schedule_run_id, instance, job_id, parent_chat_id, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, workspaceId, projectId, folderId, title, profile, kind, model, permissionMode, effort, ultracode ? 1 : 0, provider, browserMode, agentId, scheduleId, scheduleRunId, instance || null, jobId || null, parentChatId || null, createdAt, updatedAt);
   return getChat(id);
 }
 export const getChat = (id) => mapChat(db.prepare("SELECT * FROM chats WHERE id = ?").get(id));
@@ -226,10 +230,11 @@ function createFork(ofChatId, chat, afterwards) {
 // Deliberately WITHOUT `archivedAt`: archiving only goes through the four archive functions at the end of the
 // file — a PATCH that sends the field changes nothing.
 export function updateChat(id, fields) {
-  const map = { title: "title", profile: "profile", projectId: "project_id", folderId: "folder_id", pinned: "pinned", claudeSessionId: "claude_session_id", model: "model", permissionMode: "permission_mode", effort: "effort", ultracode: "ultracode", effortOwn: "effort_own", contextTokens: "context_tokens", goal: "goal", goalPaused: "goal_paused", contextSummary: "context_summary", forkPending: "fork_pending", titled: "titled", provider: "provider", browserMode: "browser_mode", briefing: "briefing", agentId: "agent_id", scheduleId: "schedule_id", scheduleRunId: "schedule_run_id", notify: "notify", autocompact: "autocompact", autocompactMax: "autocompact_max", specialRole: "specialRole", upstreamProvider: "upstream_provider", upstreamWindow: "upstream_window", instance: "instance", jobId: "job_id", updatedAt: "updated_at" };
+  const map = { title: "title", profile: "profile", projectId: "project_id", folderId: "folder_id", pinned: "pinned", claudeSessionId: "claude_session_id", model: "model", permissionMode: "permission_mode", effort: "effort", ultracode: "ultracode", effortOwn: "effort_own", contextTokens: "context_tokens", goal: "goal", goalPaused: "goal_paused", contextSummary: "context_summary", forkPending: "fork_pending", titled: "titled", provider: "provider", browserMode: "browser_mode", briefing: "briefing", agentId: "agent_id", scheduleId: "schedule_id", scheduleRunId: "schedule_run_id", notify: "notify", autocompact: "autocompact", autocompactMax: "autocompact_max", specialRole: "specialRole", upstreamProvider: "upstream_provider", upstreamWindow: "upstream_window", instance: "instance", jobId: "job_id", parentChatId: "parent_chat_id", updatedAt: "updated_at" };
   const sets = [], vals = [];
-  // `instance` and `jobId`: empty means NULL — a '' in `job_id` would collide with the next '' on the unique partial index.
-  for (const [k, col] of Object.entries(map)) if (k in fields) { sets.push(`${col} = ?`); vals.push(k === "instance" || k === "jobId" ? (fields[k] || null) : k === "goalPaused" ? (fields.goalPaused ? 1 : 0) : fields[k]); }
+  // `instance`, `jobId` and `parentChatId`: empty means NULL — a '' in `job_id` would collide with the next '' on the unique
+  // partial index, a '' parent would be a parent nobody has.
+  for (const [k, col] of Object.entries(map)) if (k in fields) { sets.push(`${col} = ?`); vals.push(k === "instance" || k === "jobId" || k === "parentChatId" ? (fields[k] || null) : k === "goalPaused" ? (fields.goalPaused ? 1 : 0) : fields[k]); }
   // The pause belongs to THE goal that was paused (see initTargetPauseSchema): every write of `goal` — newly set, the
   // same again or cleared (the judge on "reached", /goal clear) — without `goalPaused` in the same call takes it back
   // in the SAME UPDATE, in ONE place for every path (PATCH, target gate, future writers). Whoever sets both (PATCH
@@ -266,6 +271,8 @@ export function deleteChat(id) {
     // their chat is gone (chat_gone) — an open run is closed in the process, otherwise resumeInterruptedWork would try
     // to resume it forever. The note is a stored value that workflows/graph-background.js compares.
     abandonWorkflowRuns(id, CHAT_DELETED_NOTE);
+    // Its child chats that are still standing move up one level (store/child-chats.js) — no row names a missing parent.
+    childChatsMoveUp(id);
     return db.prepare("DELETE FROM chats WHERE id = ?").run(id).changes > 0;
   });
 }
@@ -520,6 +527,7 @@ const AUTO_ARCHIVE_SQL = `SELECT c.*, MAX(
       AND c.id NOT IN (SELECT child_chat_id FROM graph_starts WHERE child_chat_id IS NOT NULL)
       AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = c.id)
       AND c.job_id IS NULL
+      AND NOT EXISTS (SELECT 1 FROM chats k WHERE k.parent_chat_id = c.id AND k.archived_at IS NULL)
       AND last_activity < ?`;
 const limitCheck = (who, limit) => {
   if (!Number.isSafeInteger(limit)) throw new Error(`${who}: limit must be an integer (ms), not ${JSON.stringify(limit)}`);
@@ -578,24 +586,38 @@ function archiveChat(id, at = Date.now(), reason = "user") {
 }
 
 /**
- * Restore a chat. `{ changed, folderBack }`: `folderBack` is the folder id if the trigger
+ * Restore a chat. `{ changed, folderBack, chatIds, folderIds }`: `folderBack` is the folder id if the trigger
  * `chats_active_holt_folder` brought the archived folder back with it, otherwise null. The folder state is read
  * BEFORE the write and confirmed afterwards — the answer says what happened, not what the trigger was supposed to
  * do. An active chat costs one read (the path from doRun).
  * In the same UPDATE the reason falls and `restored_at` = `at` — the auto-archive clock restarts, otherwise the
  * next tick would take it again at once. BOTH restore paths go through here: the route and runs/archive.js
  * fetchBack (doRun).
+ * The family (store/child-chats.js): an archived ancestor comes back with it (trigger `chats_active_restores_parent`);
+ * with `children: true` (ONLY the human's restore, the route) also the descendants that went into the archive with it —
+ * the same timestamp. `chatIds` = every chat that came back (this one first), `folderIds` = every folder that came back.
  */
-function fetchChatBack(id, at = Date.now()) {
+function fetchChatBack(id, at = Date.now(), { children = false } = {}) {
   archiveTime(at);
-  const before = db.prepare(`SELECT c.folder_id AS folderId, f.archived_at AS folderAt FROM chats c
-    LEFT JOIN chat_folders f ON f.id = c.folder_id WHERE c.id = ? AND c.archived_at IS NOT NULL`).get(id);
-  if (!before) return { changed: false, folderBack: null };
-  const changed = db.prepare("UPDATE chats SET archived_at = NULL, archive_reason = NULL, restored_at = ? WHERE id = ? AND archived_at IS NOT NULL").run(at, id).changes > 0;
-  const folderBack = changed && before.folderId && before.folderAt != null
-    && db.prepare("SELECT archived_at FROM chat_folders WHERE id = ?").get(before.folderId)?.archived_at == null
-    ? before.folderId : null;
-  return { changed, folderBack };
+  return inOneTransaction(() => {
+    const own = db.prepare("SELECT archived_at FROM chats WHERE id = ? AND archived_at IS NOT NULL").get(id);
+    if (!own) return { changed: false, folderBack: null, chatIds: [], folderIds: [] };
+    // BEFORE the writes: who comes back with it, and which of their folders are archived now.
+    const ancestors = archivedAncestorIds(id);
+    const archivedFolderOf = (cid) => db.prepare(`SELECT c.folder_id AS f FROM chats c JOIN chat_folders d ON d.id = c.folder_id
+      WHERE c.id = ? AND d.archived_at IS NOT NULL`).get(cid)?.f || null;
+    const candidates = new Set([id, ...ancestors].map(archivedFolderOf).filter(Boolean));
+    const ownFolder = archivedFolderOf(id);
+    const changed = db.prepare("UPDATE chats SET archived_at = NULL, archive_reason = NULL, restored_at = ? WHERE id = ? AND archived_at IS NOT NULL").run(at, id).changes > 0;
+    // The way down only on the human's restore — and before it the descendants' folders (they come back with the same rule).
+    let below = [];
+    if (changed && children) {
+      for (const f of descendantsArchivedWith(id, own.archived_at).map(archivedFolderOf)) if (f) candidates.add(f);
+      below = fetchDescendantsBack(id, own.archived_at, at);
+    }
+    const folderIds = [...candidates].filter((f) => db.prepare("SELECT archived_at FROM chat_folders WHERE id = ?").get(f)?.archived_at == null);
+    return { changed, folderBack: ownFolder && folderIds.includes(ownFolder) ? ownFolder : null, chatIds: changed ? [id, ...ancestors, ...below] : [], folderIds };
+  });
 }
 
 /**

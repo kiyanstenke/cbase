@@ -323,7 +323,8 @@ async function startPerTool(chat, body) {
  * The child chat of a background start: a coding chat (`kind = 'normal'`) in the orchestrator's workspace, in the
  * project it is focused on (without a project: none), in no folder, with the workflow name as its title (`titled`: no
  * title oneshot renames it). It inherits the orchestrator's settings — persona, model, permissions, effort, ultracode,
- * provider, browser —, through the ONE ultracode rule; beginWorkflow lays the workflow's on top.
+ * provider, browser —, through the ONE ultracode rule; beginWorkflow lays the workflow's on top. `parentChatId` names the
+ * orchestrator (store/child-chats.js); the link that makes it a graph child stays the row in `graph_starts`.
  */
 function childChatCreate(chat, flow) {
   const now = Date.now();
@@ -333,7 +334,7 @@ function childChatCreate(chat, flow) {
     projectId: focusedProject(chat)?.id ?? null, folderId: null,
     title, profile: chat.profile, kind: "normal",
     model: chat.model, permissionMode: chat.permissionMode, effort: chat.effort, ultracode: chat.ultracode,
-    provider: chat.provider, browserMode: chat.browserMode, createdAt: now, updatedAt: now,
+    provider: chat.provider, browserMode: chat.browserMode, parentChatId: chat.id, createdAt: now, updatedAt: now,
   }));
   return store.updateChat(child.id, { titled: 1 });
 }

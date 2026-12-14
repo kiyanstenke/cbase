@@ -8,6 +8,7 @@ import { agendaTools } from "./tools/agenda.js";
 import { appTools } from "./tools/app.js";
 import { artifactTools } from "./tools/artifacts.js";
 import { captureTools } from "./tools/captures.js";
+import { childChatTools } from "./tools/childchats.js";
 import { dynWorkflowTools } from "./tools/dynworkflows.js";
 import { graphWorkflowTools } from "./tools/graphworkflows.js";
 import { outerLoopTools } from "./tools/outerloop.js";
@@ -52,6 +53,8 @@ export const TOOLS = [
   // The agent's own task list (every run with the full catalog except the outer loop, visibility.js OUTER_LOOP_LOCKED); last
   // again, for the same reason.
   ...taskTools,
+  // Child chats: only the main agent of a coding chat (visibility.js); last again, for the same reason.
+  ...childChatTools,
 ];
 
 export const CATALOG_NAMES = Object.freeze(TOOLS.map((t) => t.name));

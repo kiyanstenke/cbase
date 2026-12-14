@@ -190,6 +190,7 @@ import { agentScanRoots, foreignProfileLock, setBrowserChatInstance } from "./pr
 import { setSupersededSource, setServicesSeam, startDesiredServices, stopService } from "./services.js";
 import { servicesSeam, nativeServicesStatus } from "./projectbox/services.js";
 import { setBackendAccess } from "./runs/backend-access.js";
+import { childWorktreeClosed, reportToParent } from "./chats/child-chats.js";
 import { graphChatClosed, graphApprovalRequestHook, graphApprovalRulingHook, graphRunSeen, graphRowChanged, letExpire } from "./workflows/graph-background.js";
 import { setExpiredConsumer } from "./workflows/graph-message.js";
 import { ultracodePreamble } from "./dynworkflows/reminder.js";
@@ -644,6 +645,11 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     registerHook("end", outerLoopEndHook, { name: "outer-loop" });
     registerHook("end", scheduledWorkEnd, { name: "scheduled" });                   // an occurrence that delegated closes at work end
     registerHook("turnEnd", outerLoopEndHook, { name: "outer-loop" });
+    // An agent's child chat reports to its direct parent at EVERY turn end — "end" and "turnEnd" alike (a child with background
+    // work still open has ended its turn too); the parent wakes if it is idle (chats/child-chats.js). After the outer loop and
+    // the scheduled end: their places stay.
+    registerHook("end", reportToParent, { name: "child-chats" });
+    registerHook("turnEnd", reportToParent, { name: "child-chats" });
     registerHook("afterLimitCancel", scheduledDismissedHook, { name: "scheduled-end" });    // the parked continuation of an occurrence
     registerHook("inputDismissed", scheduledInputDismissed, { name: "scheduled" });       // queue.js cancelRunInpu
     registerHook("afterLimitCancel", workflowDismissedHook, { name: "workflow-end" });
@@ -708,6 +714,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     // A child chat deleted by hand — its row becomes "stopped" (from "delete"), the orchestrator gets a silent hint, no completion
     // notice.
     registerHook("chatClosed", graphChatClosed, { name: "graph-workflows" });
+    // The own worktree of a deleted agent child chat: removed if unchanged, otherwise it stays (chats/child-chats.js).
+    registerHook("chatClosed", childWorktreeClosed, { name: "child-chats" });
     // The cores of outer-loop runs on this chat go silent, quiet clocks and follow-up marks are dropped — chats/delete.js cleanUp
     // deletes the rows afterwards; a returning run writes nothing.
     registerHook("chatClosed", outerLoopChatClosed, { name: "outer-loop" });

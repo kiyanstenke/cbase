@@ -210,12 +210,13 @@ function staysInArchive(chatId, cause) {
 function fetchBack(chatId, { cause = "user" } = {}) {
   if (NOT_FETCHED_BACK.has(cause)) return false;
   try {
+    // Work brings back this chat and (trigger) its archived ancestors — never its archived children (no `children`).
     const r = store.fetchChatBack(chatId);
     if (!r.changed) return false;
     const chat = store.getChat(chatId);
     reportArchive({
       workspaceId: chat?.workspaceId || "", kind: chat?.kind,
-      chatIds: [chatId], folderIds: r.folderBack ? [r.folderBack] : [],
+      chatIds: r.chatIds, folderIds: r.folderIds,
       archived: false, reason: "work", cause: CAUSES.has(cause) ? cause : "user",
     });
     return true;

@@ -52,7 +52,8 @@
       "archived_at": null,
       "upstream_provider": "",
       "upstream_window": 0,
-      "instance": null
+      "instance": null,
+      "parent_chat_id": null
     }
   ],
   "graph_starts": [

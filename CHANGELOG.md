@@ -8,6 +8,14 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Child chats: the agent of a coding chat can start chats of its own with the `cbase_child_chat` tool (Claude, Codex and
+  OpenRouter). A child is a full coding chat with the parent's provider, model and effort, in the same project, folder and
+  instance; its task is its first message and it starts at once — fresh, or as a fork with the parent's history, and on request
+  in its own git worktree and branch. At the end of every turn its last answer reaches the parent as a message (an idle parent
+  wakes up); follow-ups go through `cbase_agent_send` to `chat:<id>`, and the parent can list its children and stop one. Every
+  chat in the API now carries `parentChatId`. Archiving a chat takes its children along (a running child holds the archive) and
+  restoring it brings them back; deleting a chat with children asks whether to delete them too or move them up a level; moving
+  a chat to another folder moves its children, and moving a child on its own detaches it.
 - Code map: "What depends on this?" in the selection bar lights every function that calls the chosen function, file or folder,
   directly or through others (calls, callbacks, HTTP bridges, constructions), up to the entry points; a list beside the map
   counts what is affected per depth and shows each entry point reached with its chain.

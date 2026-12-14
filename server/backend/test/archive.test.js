@@ -164,7 +164,7 @@ test("route: required fields (400, nothing changed), only coding and manager cha
     // Order, updatedAt and pinned before archiving …
     const prior = (await ok(`${base}/api/chats?workspaceId=${ws.id}`)).map((c) => c.id);
     const old = store.getChat(a.id);
-    assert.deepEqual((await precheck(base, a.id)), { archived: false, archivedAt: null, open: [], terminals: 0 });
+    assert.deepEqual((await precheck(base, a.id)), { archived: false, archivedAt: null, open: [], terminals: 0, children: 0 });
     const r = await archive(base, a.id);
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(typeof r.body.chat.archivedAt, "number");

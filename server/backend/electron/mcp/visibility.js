@@ -39,6 +39,8 @@ export const VIEW_BY_DEPTH = Object.freeze({
     // Writing skills: only the main agent of a coding chat — a subagent READS them (cbase_skill). The server checks the same
     // (toolchain/skill-routes.js, 403); mcp-config.js never writes the marker CBASE_SKILL_WRITE for a subagent.
     "cbase_skill_write",
+    // Child chats belong to the chat: only its main agent starts, lists and stops them (server: chats/child-chats.js, 403).
+    "cbase_child_chat",
   ]),
   onlyAtTheLimit: Object.freeze([
     "cbase_agent",
@@ -61,7 +63,7 @@ export const WORKFLOW_AGENT_FAMILIES = Object.freeze(["cbase_agent", "cbase_dyna
 // one: an inset in the middle of a workflow would split its agents across two instances). Likewise cbase_switch_instance — switching
 // the chat's instance mid-workflow would split its agents across two instances just the same.
 // The agenda: a workflow agent reads the agenda of its chat (cbase_agenda), the main agent writes it.
-export const WORKFLOW_AGENT_INDIVIDUAL = Object.freeze(["cbase_ask", "cbase_wakeup", "cbase_copy_stack", "cbase_copy_stack_fetch", "cbase_copy_stack_remove", "cbase_switch_instance", "cbase_agenda_write", "cbase_skill_write"]);
+export const WORKFLOW_AGENT_INDIVIDUAL = Object.freeze(["cbase_ask", "cbase_wakeup", "cbase_copy_stack", "cbase_copy_stack_fetch", "cbase_copy_stack_remove", "cbase_switch_instance", "cbase_agenda_write", "cbase_skill_write", "cbase_child_chat"]);
 
 /** Is `name` locked for a workflow agent? Independent of any depth. */
 export function lockedForWorkflowAgent(name) {
@@ -181,6 +183,8 @@ export const OUTER_LOOP_LOCKED = Object.freeze([
   "cbase_skill_write",
   // The task list shows a session's steps to the human above the composer; an outer-loop run has no such session.
   "cbase_task_list",
+  // Child chats are started by the main agent of a coding chat.
+  "cbase_child_chat",
 ]);
 const OUTER_LOOP_LOCK = new Set(OUTER_LOOP_LOCKED);
 
@@ -200,7 +204,7 @@ export const OUTER_LOOP_REJECTION = "Rejected without a question: you are an out
 // know the name. What remains are the special runs with the FULL catalog at depth 0: the app-agent chats — their chat is no coding
 // chat, the route answered 409. Recognised by the same marker with which cbase_agent_send restricts them to their own subagents
 // (CBASE_ONLY_SUBAGENTS, toolchain/mcp-config.js from communication/sender.js: role "special"). Description side = execution side.
-export const ONLY_CODING_MAIN_RUN = Object.freeze(["cbase_agenda_write", "cbase_skill_write"]);
+export const ONLY_CODING_MAIN_RUN = Object.freeze(["cbase_agenda_write", "cbase_skill_write", "cbase_child_chat"]);
 
 // Writing skills: the tool additionally depends on the marker CBASE_SKILL_WRITE (offering.js) — toolchain/mcp-config.js writes it
 // only for the main run of a coding chat with the switch on.

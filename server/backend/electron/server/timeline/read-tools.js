@@ -32,7 +32,7 @@ export const INTERN_TOOLS = Object.freeze([
   "cbase_ask", "AskUserQuestion", "ExitPlanMode", "EnterPlanMode",
   // starting and stopping — "started" is no event
   "Task", "cbase_agent", "cbase_agent_stop", "cbase_dynamic_workflow", "cbase_dynamic_workflow_stop",
-  "cbase_dynamic_workflow_save", "cbase_workflow_start", "cbase_workflow_stop",
+  "cbase_dynamic_workflow_save", "cbase_workflow_start", "cbase_workflow_stop", "cbase_child_chat",
   // wakeups, monitors, subscriptions, screenshots
   "ScheduleWakeup", "Monitor", "cbase_wakeup", "cbase_monitor", "cbase_monitor_stop",
   "cbase_screenshot", "cbase_recording_start", "cbase_recording_stop",

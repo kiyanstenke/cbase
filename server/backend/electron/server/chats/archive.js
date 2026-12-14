@@ -6,6 +6,9 @@
 // (archivable, child chat) are the caller's — the route answers them with 400 in its own wording, the cycle never admits
 // such chats.
 //
+// Child chats (store/child-chats.js): the trigger takes every active descendant along; their open work is the parent's
+// (archiveOpenWork below), and their shells and browsers end with the parent's.
+//
 // Shells of the chat rail: archiving by hand ends them (the pre-check `GET …/archive` counts them first, `terminals`, and
 // the person sees the number in the confirmation). The AUTOMATIC path asks nobody: there an open terminal is open work
 // (reason "terminal", counted with the same function as the pre-check, `countTerminalsByTag`) and the chat stays until the
@@ -35,7 +38,7 @@ import { dismissAsk } from "../runs/ask.js";
 export function chatArchive(chatId, { reason = "user", dismissQuestion = false } = {}) {
   const now = store.getChat(chatId); // fresh — a passed-in object could carry a stale state
   if (!now || now.archivedAt) return { archived: false, open: [] };
-  const open = openWork(chatId);
+  const open = archiveOpenWork(chatId);
   if (reason === "auto") {
     const shells = countTerminalsByTag(`chat:${chatId}`);
     if (shells) {
@@ -49,10 +52,31 @@ export function chatArchive(chatId, { reason = "user", dismissQuestion = false }
     if (!(dismissQuestion === true && onlyQuestion)) return { archived: false, open };
     dismissAsk(chatId, "archive");
   }
+  // Before the write: the active descendants the trigger `chats_archive_takes_children` takes along (store/child-chats.js).
+  const children = store.chatDescendantIds(chatId);
   if (!store.archiveChat(chatId, Date.now(), reason)) return { archived: false, open: [] };
+  for (const k of children) { killTerminalsByTag(`chat:${k}`); void closeChatBrowser(k); }
   const terminalsEnded = killTerminalsByTag(`chat:${chatId}`); // the shells of the chat rail (none on the auto path)
   void closeChatBrowser(chatId); // the chat's browser (profile and tabs stay — restoring reopens it as before)
   // `kind` as genus (folder value) — the clients sort the event by it.
-  reportArchive({ workspaceId: now.workspaceId, kind: "normal", chatIds: [chatId], folderIds: [], archived: true, reason });
-  return { archived: true, open: [], terminalsEnded };
+  reportArchive({ workspaceId: now.workspaceId, kind: "normal", chatIds: [chatId, ...children], folderIds: [], archived: true, reason });
+  return { archived: true, open: [], terminalsEnded, children };
+}
+
+/**
+ * A chat's open work as the archive sees it: its own (runs/archive.js openWork) plus that of its active descendants — they go
+ * into the archive with it, and nothing ever runs in the archive. A running child is NOT stopped here: it is open work of the
+ * parent, reason "children", one entry per child with its title and its reasons; whoever archives stops it first (the child's
+ * own stop), like the parent's own run. Not in ARCHIVE_REASONS: idle (projectbox/idle.js) and deleting ask every chat on its
+ * own, the child counts there itself. The pre-check (GET …/archive) and the archive itself read THIS function.
+ */
+export function archiveOpenWork(chatId) {
+  const open = openWork(chatId);
+  for (const k of store.chatDescendantIds(chatId)) {
+    const own = openWork(k);
+    if (!own.length) continue;
+    const c = store.getChat(k);
+    open.push({ reason: "children", chatId: k, text: T`Child chat “${c?.title || T("Untitled")}”: ${own.map((o) => o.text).join(", ")}` });
+  }
+  return open;
 }

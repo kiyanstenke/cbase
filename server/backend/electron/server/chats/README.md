@@ -33,6 +33,17 @@
   only itself. Candidates (`store/chats.js:autoArchiveCandidates`): archivable, active, not pinned, with a message, last
   activity = max(last message, `created_at`, `restored_at`) older than `days` days. Guard
   `server/backend/test/chat-auto-archive.test.js`.
+- **Child chats an agent starts** (`child-chats.js`, routes `child-routes.js` → `childChatRoutes` in the sub-table): MCP
+  `cbase_child_chat` — `POST /api/chats/:id/child-chats` (start: same place and run values as the parent, the task as a
+  `<cbase-message>` from `chat:<parent>`, optional `fork`/`worktree`), `GET …/child-chats` (the direct children with state),
+  `POST …/child-chats/:child/stop`; only the role "coding" (`../communication/sender.js`). `reportToParent` (hooks "end" and
+  "turnEnd") sends every turn end's last answer to the DIRECT parent; `childWorktreeClosed` (hook "chatClosed") removes an
+  unchanged own worktree. The link is `chats.parent_chat_id` (`../store/child-chats.js`: archive triggers, descendants); a
+  graph run's child chat shares the column but stays `isChildChat` and is never handled here. Archive (`archive.js`
+  `archiveOpenWork`: a child's open work holds the parent), delete (`?children=delete|detach`, 409 `HAS_CHILDREN`) and folder
+  moves in `routes.js`. Guard `server/backend/test/child-chats.test.js`.
+- **Fork** (`fork.js`): `forkChat(chat, { child })` — the ONE fork (copied history, inherited session, artifacts, agenda), for
+  `POST /api/chats/:id/fork` (`../runs/routes.js`) and a child chat with `fork: true`.
 - **The ONE closing path** (`erase.js`): `closeChats(chats, deleteRows)` and `deleteChatPermanently(chat)` — rows gone,
   then everything on disk and in the process. Every delete path goes through here (`DELETE
   /api/chats/:id`, `DELETE /api/chat-folders/:id?permanently=1`, `DELETE /api/workspaces/:id`, the rollback of a

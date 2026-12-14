@@ -1,11 +1,13 @@
 // The own worktree of a graph workflow run. A leaf: it knows neither rows nor runs — creating, checking and removing is
 // driven by `graph-start.js`/`graph-background.js`.
 //
-// createGraphWorktree({ startId, project, root })   from EVERY repo of the project (git.js:projectRepos, the same
+// createGraphWorktree({ startId, project, root, kind })   from EVERY repo of the project (git.js:projectRepos, the same
 //                                  resolution as the git tree and a subagent's worktree) a worktree in ONE run folder
 //                                  `<root>/graph-<startId>` — each repo under its usual relative path, the repo of
 //                                  the project folder itself as the run folder. Branch per repo
-//                                  `cbase/graph-<startId[0..8]>`, branched off the HEAD of the main folder. In addition
+//                                  `cbase/graph-<startId[0..8]>`, branched off the HEAD of the main folder. `kind:
+//                                  "child"` (an agent's child chat, chats/child-chats.js) names folder and branch
+//                                  `child-…` instead. In addition
 //                                  the ignored `.env*` files down to depth 2 are COPIED and `node_modules`/`.venv`
 //                                  LINKED absolutely (each link anchored in `info/exclude`, otherwise `git add -A`
 //                                  would commit it); both are listed in `info.own`. No repo ⇒ error `reason: "repo"`.
@@ -109,7 +111,10 @@ async function gitInB(cwd, args) {
   }
 }
 
-const branchFor = (startId) => `cbase/graph-${String(startId).slice(0, 8)}`;
+// `kind`: "graph" (a graph workflow run, startId = its row) or "child" (an agent's child chat, startId = the chat id —
+// chats/child-chats.js); folder `<kind>-<startId>`, branch `cbase/<kind>-<first 8>`.
+const WORKTREE_KINDS = Object.freeze(["graph", "child"]);
+const branchFor = (startId, kind = "graph") => `cbase/${kind}-${String(startId).slice(0, 8)}`;
 
 // Does HEAD carry not a single entry? Only a yes that was actually read counts — if the question fails, creation
 // proceeds as usual (the error then shows up there).
@@ -257,18 +262,19 @@ export async function graphWorktreeRepos(project, inst = instanceOf(project?.id)
  * folders (required; the caller takes the worktree root of the runtime folder, runs/runtime-location.js — the same as
  * for the subagents' worktrees).
  */
-export async function createGraphWorktree({ startId, project, root, instance = undefined } = {}) {
+export async function createGraphWorktree({ startId, project, root, instance = undefined, kind = "graph" } = {}) {
   if (!startId) throw new Error("createGraphWorktree: startId missing");
+  if (!WORKTREE_KINDS.includes(kind)) throw new Error(`createGraphWorktree: kind ${JSON.stringify(kind)} — allowed: ${WORKTREE_KINDS.join(", ")}`);
   const baseValue = root || "";
   if (!baseValue) throw new Error("createGraphWorktree: no root for worktrees");
   const inst = instance !== undefined ? instance : instanceOf(project?.id); // asked once, for the whole build-up
   const candidates = await graphWorktreeRepos(project, inst);
-  const dir = path.join(baseValue, `graph-${startId}`);
+  const dir = path.join(baseValue, `${kind}-${startId}`);
   // An existing folder does not belong to this call — it is neither used nor (on failure) removed.
   if (fs.existsSync(dir)) throw new Error(T`The worktree folder ${dir} already exists.`);
   // Inside the runtime folder without a link leading out (runs/runtime-location.js createWorktreeRoot).
   createWorktreeRoot(baseValue);
-  const info = { dir, branch: branchFor(startId), repos: [], own: [], ...(project?.id ? { projectId: String(project.id) } : {}) };
+  const info = { dir, branch: branchFor(startId, kind), repos: [], own: [], ...(project?.id ? { projectId: String(project.id) } : {}) };
   if (inst && inst.instance && inst.instance !== "main") info.identifier = inst.identifier || `${inst.projectId}/${inst.instance}`; // the copy
   try {
     for (const k of candidates) {

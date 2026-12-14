@@ -475,7 +475,8 @@ async function listInCopy(instance, { kind, folder }, w) {
 // in the workspace on purpose so the agent has its skills/conventions — the project focus comes via the system prompt
 // (see projectFocusPrompt), not via the cwd.
 // The exceptions, in this order:
-//   1. The child chat of a background graph run with its own worktree works IN that worktree as long as the folder
+//   1. The child chat of a background graph run with its own worktree (and an agent's child chat with one, store.chatWorktree)
+//      works IN that worktree as long as the folder
 //      exists (also after a restart, also after the run if a changed worktree stays). If it was deleted by hand, the
 //      next case applies again, with a log line. A foreground run keeps its cwd (its session lives there); it gets the
 //      worktree via the add-dirs of do-run.js.
@@ -492,6 +493,15 @@ function resolveCwd(chat, { instance } = {}) {
     if (!missingWorktrees.has(wt.path)) {
       missingWorktrees.add(wt.path);
       console.log(`[graph-worktree] ${chat.id}: the worktree ${wt.path} is missing (deleted by hand?) — the chat works in the workspace again`);
+    }
+  }
+  // The own worktree of an agent's child chat (chats/child-chats.js) — the same rule as a background graph child.
+  const own = store.chatWorktree(chat.id);
+  if (own) {
+    if (fs.existsSync(own.dir)) return own.dir;
+    if (!missingWorktrees.has(own.dir)) {
+      missingWorktrees.add(own.dir);
+      console.log(`[child-worktree] ${chat.id}: the worktree ${own.dir} is missing (deleted by hand?) — the chat works in the workspace again`);
     }
   }
   const inContainer = projectInContainer(chat, { instance });
@@ -766,7 +776,9 @@ async function projectMemory(chat, { cwd, instance, identifier = null, agentCwd 
 // branches off. Only while the run is open (do-run.js, behind projectFocusPrompt) — without a worktree nothing stands
 // here (golden). No sentence about the stack. `info` from workflows/worktree.js, `foreground`: the chat drives the
 // run itself (cwd stays), otherwise the worktree is its working folder.
-function worktreePrompt(info, { foreground = false, project = null } = {}) {
+// `childChat`: the own worktree of an agent's child chat (chats/child-chats.js) — it is the chat's working folder for good, and
+// the work goes onto its branch (the parent merges it if its task needs it, never automatically).
+function worktreePrompt(info, { foreground = false, project = null, childChat = false } = {}) {
   const repos = (info?.repos || []).map((r) => `${r.name} → ${r.target}`).join("; ");
   const where = foreground ? "Change files ONLY there." : "Your working folder is this worktree.";
   const main = project?.path ? ` The project folder ${project.path} is the main folder of other runs — read only.` : "";
@@ -775,8 +787,9 @@ function worktreePrompt(info, { foreground = false, project = null } = {}) {
   const empty = (info?.skipped || []).map((r) => `${r.name} (${r.root})`).join("; ");
   return [
     "# Own worktree",
-    `This workflow run works in its own Git worktree: ${info.dir} (branch ${info.branch}, branched off the HEAD of the main folder).${repos ? ` Repos: ${repos}.` : ""}`,
+    `${childChat ? "This chat" : "This workflow run"} works in its own Git worktree: ${info.dir} (branch ${info.branch}, branched off the HEAD of the main folder).${repos ? ` Repos: ${repos}.` : ""}`,
     `${where}${main}`,
+    ...(childChat ? [`Commit your work on the branch ${info.branch}. The chat that started you merges it if its task needs that — do not merge it into another branch yourself.`] : []),
     ...(empty ? [`Without a checkout of their own because no file is checked in yet: ${empty} — you read these folders in the main folder (read only).`] : []),
     "You do not check out the base branch: to branch off use `git fetch` and `git switch -c <branch> origin/<BASE>` (BASE = the base branch your task names).",
   ].join("\n");

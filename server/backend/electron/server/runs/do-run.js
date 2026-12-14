@@ -306,6 +306,9 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // foreground (this chat drives it, the worktree comes via runAddDirs) as in the child chat (cwd, resolveCwd).
     const runWorktree = activeGraphWorktree(chat.id);
     if (runWorktree) systemPrompt += "\n\n" + worktreePrompt(runWorktree.info, { foreground: !runWorktree.background, project: focusProj });
+    // An agent's child chat in its own worktree (chats/child-chats.js): the path rule for good, while the folder exists.
+    const ownWorktree = runWorktree ? null : store.chatWorktree(chat.id);
+    if (ownWorktree && fs.existsSync(ownWorktree.dir)) systemPrompt += "\n\n" + worktreePrompt(ownWorktree, { project: focusProj, childChat: true });
     // This chat's scheduled job: its instructions apply EVERY turn, without a time of day (prompt cache).
     const jobValue = chat.jobId ? store.jobOfTheChat(chat.id) : null;
     if (jobValue) systemPrompt += "\n\n" + scheduledPrompt(jobValue, { name: chat.title });

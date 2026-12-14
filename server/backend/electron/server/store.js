@@ -35,6 +35,7 @@ export * from "./store/scheduled.js";
 export * from "./store/agenda-upkeep.js";
 export * from "./store/timeline.js";
 export * from "./store/instructions.js";
+export * from "./store/child-chats.js";
 export { slugifyTitle } from "./store/_util.js";
 
 // ── The registration list of the schemas ─────────────────────────────────────────────────────────
@@ -71,6 +72,7 @@ import { initScheduledSchema } from "./store/scheduled.js";
 import { initAgendaUpkeepSchema } from "./store/agenda-upkeep.js";
 import { initTimelineSchema } from "./store/timeline.js";
 import { initInstructionsSchema } from "./store/instructions.js";
+import { initChildChatSchema } from "./store/child-chats.js";
 
 // Removed with Managing: "aufnahme" (store/ingest-schema.js), "managing" (store/managing.js; the chat columns `agent_id`,
 // `schedule_id`, `schedule_run_id` its ALTER carried are created by the chat schema in store/db.js since), "channel-hooks-cleared"
@@ -223,3 +225,8 @@ registerSchema("timeline", initTimelineSchema);
 // (store/instructions.js). Without this line the block would be missing in EVERY run (no such table when building the prompt), and
 // deleting a project or workspace would throw (store/workspaces.js cleans them up).
 registerSchema("instructions", initInstructionsSchema);
+// Child chats: column `chats.parent_chat_id` with its index (backfilled from the background rows of `graph_starts` in the same
+// transaction), the two archive triggers of a family and the table `chat_worktrees` (store/child-chats.js). AFTER "graph-starts"
+// (the backfill reads it) and "chat-archive-reason" (the triggers write `archive_reason` and `restored_at`). Without this line EVERY
+// chat creation would fail (no such column in createChat) — no chat could be written any more.
+registerSchema("child-chats", initChildChatSchema);

@@ -58,15 +58,16 @@ import { archivePage, archivePageError, reportArchive, openWork } from "../runs/
 import { deleteObstacles, deleteLock } from "../runs/archive.js"; // ONE truth about open work
 import { onlyReadable, onlyReadableLock } from "../runs/only-readable.js";
 import { managerAllowed, managerLocked, managerLock } from "../runs/manager-lock.js";
-import { deleteChatPermanently } from "./erase.js";
+import { closeChats, deleteChatPermanently } from "./erase.js";
 import { archivable, chatKind, isChildChat } from "./genus.js";
-import { chatArchive } from "./archive.js";
+import { archiveOpenWork, chatArchive } from "./archive.js";
 import { dynWorkflowChatRoutes } from "../dynworkflows/routes.js";
 import { agendaChatRoutes } from "../agenda/routes.js";
 import { skillWriteChatRoutes } from "../toolchain/skill-routes.js";
 import { airlockChatRoutes } from "../toolchain/airlock-routes.js";
 import { userBrowserChatRoutes, closeChatBrowser } from "../devtools/user-browser.js";
 import { outputsChatRoutes } from "./outputs-routes.js";
+import { childChatRoutes } from "./child-routes.js";
 
 export async function chatFolderRoutes(ctx) {
   const { req, res, url, p, m } = ctx;
@@ -367,6 +368,7 @@ export async function chatRoutes(ctx) {
           fileChatRoutes,
           dynWorkflowChatRoutes, // library of the dynamic workflows (tools _list/_save)
           communicationChatRoutes, // agent communication (cbase_agents_list)
+          childChatRoutes, // an agent's child chats: start, list, stop (tool cbase_child_chat, ./child-routes.js)
           outerLoopChatRoutes, // /outer-loop… (analysis route behind the chat analysis tool, chat info)
           agendaChatRoutes, // agenda per coding chat: GET/PUT /agenda (tools cbase_agenda, cbase_agenda_write; the rail)
           skillWriteChatRoutes, // write skills (tool cbase_skill_write, only the main agent of a coding chat)
@@ -464,6 +466,8 @@ function finalSet(folder) {
 function contextFilesCount(folderId) {
   try { return artifactStore.listContextFiles(folderId).length; } catch { return null; }
 }
+// The two answers to "this chat has child chats" on DELETE (`?children=`).
+const CHILDREN_DELETE_MODES = Object.freeze(["delete", "detach"]);
 // A missing field is not an instruction: `archived` is required and boolean, nothing is guessed.
 const archiveFieldError = () => ({ error: T("archived (true/false) required") });
 
@@ -477,9 +481,15 @@ export async function archiveChatRoutes(ctx) {
             return send(res, 400, { error: T("Only coding chats can be archived") });
           }
           if (m === "GET") {
+            // `children`: how many agent-started descendants go along (active ones on archiving; on an archived chat those
+            // that went with it and come back on restore) — the number the confirmation names (store/child-chats.js).
+            const agentChildren = new Set(store.chatDescendantIds(id, { archive: chat.archivedAt ? "only" : "without" }));
+            const children = chat.archivedAt
+              ? store.descendantsArchivedWith(id, chat.archivedAt).filter((k) => agentChildren.has(k)).length
+              : agentChildren.size;
             return send(res, 200, {
               archived: Boolean(chat.archivedAt), archivedAt: chat.archivedAt ?? null,
-              open: openWork(id), terminals: countTerminalsByTag(`chat:${id}`),
+              open: archiveOpenWork(id), terminals: countTerminalsByTag(`chat:${id}`), children,
             });
           }
           // Read the body BEFORE any check; from here to the response no more await (no gap for a run start between
@@ -496,11 +506,12 @@ export async function archiveChatRoutes(ctx) {
           if (b.archived === Boolean(now.archivedAt)) return send(res, 200, { ok: true, unchanged: true, chat: now });
           if (!b.archived) {
             // Restore; if the chat is in an archived folder, the trigger restores the folder too — the other chats of
-            // the folder stay in the archive.
-            const r = store.fetchChatBack(id);
-            const folderIds = r.folderBack ? [r.folderBack] : [];
-            if (r.changed) reportArchive({ workspaceId: now.workspaceId, kind, chatIds: [id], folderIds, archived: false, reason: "user" });
-            return send(res, 200, { ok: true, chat: store.getChat(id), folderIds, terminalsEnded: 0 });
+            // the folder stay in the archive. The family (store/child-chats.js): archived ancestors come back (trigger),
+            // and the human's restore brings back the descendants that went into the archive with it (`children`).
+            const r = store.fetchChatBack(id, Date.now(), { children: true });
+            const folderIds = r.folderIds;
+            if (r.changed) reportArchive({ workspaceId: now.workspaceId, kind, chatIds: r.chatIds, folderIds, archived: false, reason: "user" });
+            return send(res, 200, { ok: true, chat: store.getChat(id), folderIds, chatIds: r.chatIds, terminalsEnded: 0 });
           }
           // Archive through the ONE archive path (./archive.js — the same the auto-archive tick takes with
           // `reason: "auto"`): open work ⇒ 409 with all reasons. If the open question card is the ONLY reason, the PERSON
@@ -511,16 +522,16 @@ export async function archiveChatRoutes(ctx) {
           if (r.open.length) {
             return send(res, 409, { error: T("Work is still open in this chat — not archived"), open: r.open });
           }
-          return send(res, 200, { ok: true, chat: store.getChat(id), folderIds: [], terminalsEnded: r.terminalsEnded ?? 0 });
+          return send(res, 200, { ok: true, chat: store.getChat(id), folderIds: [], chatIds: [id, ...(r.children || [])], terminalsEnded: r.terminalsEnded ?? 0 });
         }
   return NEXT;
 }
 
 export async function coreChatRoutes(ctx) {
   const { req, res, url, p, m, id, sub, chat } = ctx;
-        // `parentChatId`: the orchestrator if this chat is the child chat of a background run — else null (the field is
-        // always present).
-        if (sub === "" && m === "GET") return send(res, 200, { ...chat, parentChatId: store.graphStartOfChild(id)?.chatId ?? null });
+        // `parentChatId` (the column, store/child-chats.js): the orchestrator of a background run's child chat or the chat whose
+        // agent started this one — else null. Every chat JSON carries it (mapChat).
+        if (sub === "" && m === "GET") return send(res, 200, chat);
         if (sub === "" && m === "PATCH") {
           const b = await readBody(req);
           if (archivedNow(id)) return send(res, 409, archiveLock());
@@ -683,9 +694,23 @@ export async function coreChatRoutes(ctx) {
             try { instanceNew = instanceChoice("projectId" in fields ? fields.projectId : chat.projectId, b.instance, { chatId: id, ofHuman: !ctx.fence }); }
             catch (e) { if (e instanceof InstanceChoiceError) return send(res, e.status, { error: e.message, code: e.code }); throw e; }
           }
+          // Child chats and folders (store/child-chats.js): a child that is MOVED on its own (a `folderId` in the body that
+          // changes its folder) leaves its parent — it becomes a top-level chat in its new place. Its own descendants stay
+          // with it and follow it below.
+          const folderMoved = "folderId" in b && "folderId" in fields && (fields.folderId || null) !== (chat.folderId || null);
+          if (folderMoved && chat.parentChatId && !isChildChat(chat)) fields.parentChatId = null;
           // Metadata edits (title/profile/project/pin) do NOT bump updatedAt — the "recent" sort stays on the last real
           // message/activity.
           let updated = store.updateChat(id, ultracodeFollowUp(chat, fields));
+          // A moved chat takes its agent-started descendants into the new folder (they would otherwise hang under a parent
+          // the folder view does not show). Only those of the same project scope — the folder rule above applies to them too;
+          // one of another project keeps its folder.
+          if (folderMoved) {
+            for (const k of store.chatDescendantIds(id, { archive: "including" })) {
+              const kc = store.getChat(k);
+              if (kc && (kc.projectId || null) === (updated.projectId || null)) store.updateChat(k, { folderId: fields.folderId || null });
+            }
+          }
           // If the project switched mid-turn, the turn carries the marker — the next turn learns where that one ran
           // (silent hint, runs/agents.js). Without a running turn this does nothing. updateChat set `chats.instance` to
           // NULL in the SAME UPDATE — if the chat worked in a copy, the silent hint to the next turn says so, and a
@@ -718,26 +743,47 @@ export async function coreChatRoutes(ctx) {
           return send(res, 200, updated);
         }
         if (sub === "" && m === "DELETE") {
+          // Child chats (store/child-chats.js): a chat with agent-started descendants is not deleted without a choice —
+          // `?children=delete` deletes them too, `?children=detach` moves its direct children up one level (to this chat's
+          // parent; store.deleteChat does it in its transaction). Without the parameter ⇒ 409 HAS_CHILDREN with the number of
+          // descendants, the clients ask. Any other value ⇒ 400 — "children=yes" must not silently become one of the two.
+          // The child chats of a background graph run are not asked about: they go with their orchestrator as before.
+          const childrenMode = url.searchParams.get("children");
+          if (childrenMode !== null && !CHILDREN_DELETE_MODES.includes(childrenMode)) {
+            return send(res, 400, { error: T("children must be \"delete\" or \"detach\"") });
+          }
+          const descendants = () => store.chatDescendantIds(id, { archive: "including" });
+          if (childrenMode === null && descendants().length) {
+            return send(res, 409, { error: T("This chat has child chats — delete them too or detach them"), code: "HAS_CHILDREN", children: descendants().length });
+          }
+          const family = () => (childrenMode === "delete" ? [id, ...descendants()] : [id]);
           // Do not delete while something would still write afterwards — a run, a compaction, a target verdict —,
           // otherwise orphaned rows remain. The same query as the archive (runs/archive.js deleteObstacles); what the
-          // closing path ends itself (subagents, workflows, queue, question …) does not hold the delete back.
-          let obstacles = deleteObstacles(id);
+          // closing path ends itself (subagents, workflows, queue, question …) does not hold the delete back. With
+          // `children=delete` every chat that falls is asked.
+          const obstaclesOf = () => family().flatMap((k) => deleteObstacles(k).map((o) => (k === id ? o : { ...o, chatId: k })));
+          let obstacles = obstaclesOf();
           if (obstacles.length) return send(res, 409, deleteLock(obstacles));
           // The background runs of this chat: first abort their workflows and let their turns end (at most 15 s), then
           // the child chats fall with it (closeChats, it first). If one is still stopping, nothing changes — 409, and
           // the person tries again in a moment.
-          if (!(await stopKindRuns(id))) {
-            return send(res, 409, { error: T("A background run of this chat is still stopping — try again in a moment.") });
+          for (const k of family()) {
+            if (!(await stopKindRuns(k))) {
+              return send(res, 409, { error: T("A background run of this chat is still stopping — try again in a moment.") });
+            }
           }
           // After waiting: if it has started running itself in the meantime, the first check applies again; if it is
           // already gone (a second DELETE was faster), nothing is left to do.
           if (!store.getChat(id)) return send(res, 200, { ok: true });
-          obstacles = deleteObstacles(id);
+          obstacles = obstaclesOf();
           if (obstacles.length) return send(res, 409, deleteLock(obstacles));
           // The cascade (history, shells, queue, scratch, attachments, artifacts, browser profile) is ONE
           // function — the second caller is the permanent deletion of an archived folder.
-          deleteChatPermanently(chat);
-          return send(res, 200, { ok: true });
+          // With `children=delete` the family goes through the same closing path in ONE call (it first, then its descendants).
+          const falling = family().map((k) => store.getChat(k)).filter(Boolean);
+          if (falling.length > 1) closeChats(falling);
+          else deleteChatPermanently(chat);
+          return send(res, 200, { ok: true, deleted: falling.map((c) => c.id) });
         }
         // Without `window=1` the full history (old contract); with it the window with truncation — chats/log-window.js.
         if (sub === "/log" && m === "GET") return send(res, 200, willWindow(url.searchParams) ? logWindow(id, url.searchParams) : store.listMessages(id));
