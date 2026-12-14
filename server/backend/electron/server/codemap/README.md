@@ -11,7 +11,7 @@ Routes (`devtools/code-route.js`, project level only, in the route's instance li
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST …/lsp/codemap/status` | `{}` | `{ state: "idle"\|"indexing"\|"paused"\|"ready"\|"unavailable", done, total, version, languages: { [language]: { state: "ok"\|"unavailable", reason? } }, reason?, clipped? }` — marks the index wanted for 60 s and starts a pass when due; `indexing` only while files are recomputed (done/total count them), `unavailable` only when NO language has a service |
+| `POST …/lsp/codemap/status` | `{}` or `{ wait: { state, reason, version, done, total } }` (long-poll: held until one of them differs, at most `STATUS_HOLD_MS` = 25 s; while held the key stays wanted and a rescan starts when due; a client that leaves ends the hold) | `{ state: "idle"\|"indexing"\|"paused"\|"ready"\|"unavailable", done, total, version, languages: { [language]: { state: "ok"\|"unavailable", reason? } }, reason?, clipped? }` — marks the index wanted for 60 s and starts a pass when due; `indexing` only while files are recomputed (done/total count them), `unavailable` only when NO language has a service |
 | `POST …/lsp/codemap/graph` | `{ tests?: boolean }` | `{ version, root, files, functions, edges, external, bridges, entries, changed: { base, ok, sha? }, clipped? }` (shapes in `graph.js`; `entries` = the entry points: routes, programs, scheduled) |
 | `POST …/lsp/codemap/query` | `{ action: "search"\|"callers"\|"callees"\|"entries"\|"file", query?, function?, file?, depth?, limit?, tests? }` | `{ text }` — compact text for an agent (MCP `cbase_codemap`), first line = state, version, size; answered from the STORED index: never marks the key wanted, never starts a pass; not built ⇒ says so. The only code map action the fence releases to a project container (`code-map-query`, own project, `?chat` of its instance) |
 | `POST …/lsp/codemap/layout` | `{ get: true }`, `{ set: { positions?, last? } }` or `{ patch: { positions?: { [key]: {x,y} \| null }, last? } }` | `{ positions: { [nodeKey]: { x, y } }, last?, clipped? }` — setting `codemap.<projectId>`; keys the current graph does not know (folders, files, function ids) are pruned before the cap, the newest writes survive it |
@@ -32,7 +32,7 @@ Routes (`devtools/code-route.js`, project level only, in the route's instance li
 | `graph.js` | the graph response from the cache entries: shown files, resolution of call/callback edges, route kind, bridges, marks | `index.js` |
 | `query.js` | the agents' questions over the graph (`queryText`): search (exact name, prefix, substring; files), callers/callees (depth ≤ 5, a function expanded once, at its lowest level), entries (one shortest chain per entry point, ≤ 12 calls), file; caps of 80 lines / 8,000 characters that say what they cut | `index.js` |
 
-**Terms.** *Wanted* — a `status` within the last 60 s; without it no pass runs. *Pass* — scan (list, stamp, sha256) and index
+**Terms.** *Wanted* — a `status` within the last 60 s (or one held right now); without it no pass runs. *Pass* — scan (list, stamp, sha256) and index
 the queue. *Stamp* — `f:<size>:<mtimeMs>`; only a changed stamp reads the file, only a changed sha256 asks the language server.
 *Version* — grows when the index really changed (a file's result, a file added/removed, the marks); an identical result of a
 retried file moves nothing; persisted with the cache. *Retry* — a failed file, a file read on an editor buffer or with failed

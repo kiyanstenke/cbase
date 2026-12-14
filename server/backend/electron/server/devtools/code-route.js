@@ -690,7 +690,10 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null) 
     let target;
     try { target = lspTargetFor(root, opts, null); }
     catch (e) { return done(Number(e?.status) || 409, { error: String(e?.message || e) }); }
-    const r = codemapResponse(sub.slice("/lsp/codemap/".length), b, target);
+    // A `status` with `wait` is a long-poll (codemap/index.js codemapStatus): held until the index changes; a client that leaves ends it.
+    const signal = abortOf(res);
+    const r = await codemapResponse(sub.slice("/lsp/codemap/".length), b, target, { signal });
+    if (signal.aborted) return true; // answered: nobody is reading any more
     return done(r.status, r.body);
   }
 
