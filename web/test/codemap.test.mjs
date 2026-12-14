@@ -255,7 +255,7 @@ const CHECKS = {
   async api({ api }) {
     assert.deepEqual([...api.CODEMAP_ACTIONS], ["status", "graph", "layout", "rescan", "base"]);
     assert.deepEqual([...api.CODEMAP_STATES], ["idle", "indexing", "paused", "ready", "unavailable"], "the states of the spec");
-    assert.equal(api.CODEMAP_POLL_MS, 3000, "status every 3 s while visible");
+    assert.equal(api.CODEMAP_POLL_MS, 3000, "the floor between two status questions");
     for (const a of ["status", "graph", "layout"]) assert.equal(api.codemapPath(T, a), `/api/projects/p1/lsp/codemap/${a}`, `path of ${a} as in the spec`);
     assert.equal(api.codemapPath({ apiBase: "/api/projects/p1", instance: "p1/copy-a" }, "graph"), "/api/projects/p1/lsp/codemap/graph?instance=p1%2Fcopy-a", "a copy goes as ?instance=");
     const calls = [];
@@ -687,7 +687,7 @@ const SOURCE_CHECKS = {
     has(w, "components/codemap/codemapData.ts", "if (!apiBase || !visible) return;", "no polling while hidden");
     has(w, "components/codemap/codemapData.ts", "if (!shouldAsk({ visible: true, shown: shownRef.current(), hasGraph: graphRef.current !== null })) return;", "the hook asks shouldAsk");
     has(w, "components/codemap/codemapData.ts", "if (!wantGraph(loaded.current, s, asked)) return;", "the hook asks wantGraph");
-    has(w, "components/codemap/codemapData.ts", "timer = setTimeout(() => { void round(); }, CODEMAP_POLL_MS);", "every 3 s");
+    has(w, "components/codemap/codemapData.ts", "if (alive) timer = setTimeout(() => { void round(); }, wait);", "the next question after nextAsk");
     has(w, "components/codemap/codemapData.ts", "useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); flush(); }, [flush]);", "a pending write is flushed on unmount");
     has(w, "components/codemap/codemapData.ts", "const t = takePatch(syncRef.current);", "writes go through takePatch (never before a get)");
     if (/codemapLayoutSet|\bset:/.test(w["components/codemap/codemapData.ts"])) throw new Error("the hook writes a full set");
