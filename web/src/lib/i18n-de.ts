@@ -4436,6 +4436,7 @@ export const DE: Record<string, string> = {
   "Move boxes": "Knoten verschieben",
   "Show full names": "Namen ganz zeigen",
   "Boxes grow as wide as the names of their functions, so no name is cut off.": "Kästen werden so breit wie die Namen ihrer Funktionen, damit kein Name abgeschnitten wird.",
+  "{n} functions": "{n} Funktionen",
   "Changes compared with": "Änderungen verglichen mit",
   "For the whole project: what the map marks as changed.": "Für das ganze Projekt: was die Karte als geändert markiert.",
   "The main branch": "Dem Hauptzweig",

@@ -151,6 +151,10 @@ const SABOTAGES = {
   "layout: full names ignore the rows": { mod: "lay", old: "    return Math.ceil(Math.max(kind === \"file\" ? 220 : 190, head, rows));", fresh: "    return Math.ceil(Math.max(kind === \"file\" ? 220 : 190, head));", catches: "bands" },
   "layout: no room for a row's badge": { mod: "lay", old: "r.length * 7.2 + 38 + MARK_RESERVE", fresh: "r.length * 7.2 + 38", catches: "bands" },
   "layout: full names grow the file box": { mod: "lay", old: "    if (kind === \"file\") return { w, h: HEADER_H", fresh: "    if (kind === \"file\") return { w, h: 8 + HEADER_H", catches: "bands" },
+  "viewport: margin not scaled": { mod: "lay", old: "  const m = margin / tf.k;", fresh: "  const m = margin;", catches: "viewport" },
+  "viewport: pan ignored": { mod: "lay", old: "return { x: -tf.x / tf.k - m, y: -tf.y / tf.k - m,", fresh: "return { x: -m, y: -m,", catches: "viewport" },
+  "viewport: a touching edge counts": { mod: "lay", old: "a.x < b.x + b.w && b.x < a.x + a.w", fresh: "a.x <= b.x + b.w && b.x <= a.x + a.w", catches: "viewport" },
+  "viewport: only the left end": { mod: "lay", old: "w: Math.abs(b.x - a.x) + 2 * pad", fresh: "w: 2 * pad", catches: "viewport" },
   "layout: back edges rank": { mod: "lay", old: "      if (s === 1) continue; // back edge\n", fresh: "      if (s === 1) { forward.get(top.k)!.push(next); continue; }\n", catches: "layout" },
   "layout: columns overlap": { mod: "lay", old: "    x += w + gapX;", fresh: "    x += gapX;", catches: "layout" },
   "layout: loose nodes unplaced": { mod: "lay", old: "  if (loose.length) {", fresh: "  if (false) {", catches: "layout" },
@@ -453,7 +457,7 @@ CHECKS.fassung7 = ({ api, map }) => {
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:tool:y" && e.to.node === FN.c1.id && e.dashed), "an agent tool's start is dashed");
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:main:a" && e.to.node === mod.id && !e.dashed), "a program starts its module level (solid)");
 };
-const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api" };
+const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay" };
 // The entry-points view (spec Fassung 3).
 const RAW_E = { ...RAW, entries: [
   { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id, "nowhere#x"] },
@@ -521,6 +525,19 @@ CHECKS.bands = ({ lay }) => {
   assert.equal(lay.nodeSize("file", "a.ts", 2, 0, "", { rows: ["x", "y"] }).w, 220, "short names keep the usual width");
   const longFile = "feedback_summary_handler_for_project_analyses.py";
   assert.ok(lay.nodeSize("file", longFile, 0, 0, "", { rows: [] }).w >= longFile.length * 7.4 + 96, "and the file name in the header");
+};
+
+// Big projects: only what lies in the pane is drawn.
+CHECKS.viewport = ({ lay }) => {
+  assert.deepEqual(lay.viewRect({ x: -200, y: -100, k: 2 }, 800, 600), { x: 100, y: 50, w: 400, h: 300 }, "the pane in map units");
+  assert.deepEqual(lay.viewRect({ x: 0, y: 0, k: 0.5 }, 100, 100, 50), { x: -100, y: -100, w: 400, h: 400 }, "the margin is in screen pixels");
+  const v = { x: 0, y: 0, w: 100, h: 100 };
+  assert.equal(lay.overlaps({ x: 90, y: 90, w: 50, h: 50 }, v), true, "a box at the corner is drawn");
+  assert.equal(lay.overlaps({ x: 100, y: 0, w: 50, h: 50 }, v), false, "a box just beside is not");
+  assert.equal(lay.overlaps({ x: -60, y: 10, w: 50, h: 50 }, v), false, "nor one left of it");
+  assert.equal(lay.overlaps({ x: 10, y: -60, w: 50, h: 50 }, v), false, "nor one above it");
+  assert.equal(lay.overlaps({ x: -500, y: 40, w: 1200, h: 10 }, v), true, "a long arrow across the pane is drawn although both ends are outside");
+  assert.deepEqual(lay.spanRect({ x: 50, y: 80 }, { x: 10, y: 20 }, 5), { x: 5, y: 15, w: 50, h: 70 }, "an arrow's rect, either way round");
 };
 
 test("(1) the modules: API seam, levels, filters, unused, search, focus, glow, layout", async () => {
@@ -728,8 +745,25 @@ const SOURCE_CHECKS = {
     has(w, F, "data-codemap-flow-loading>", "and so does the flow");
     has(w, "app/globals.css", "  .cb-cm-swap, .cb-cm-pulse { animation: none; }", "reduced motion keeps still");
   },
+  // Big projects: only boxes and arrows in the pane are drawn, and zoomed far out a file box drops its rows.
+  perf(w) {
+    const C = "components/codemap/CodemapCanvas.tsx";
+    has(w, C, "const seen = pane.w > 0 ? viewRect(tf, pane.w, pane.h, CULL_MARGIN) : null;", "the pane in map units, with a margin");
+    has(w, C, "if (!inView({ x: p.x, y: p.y, w: s.w, h: s.h })) return null;", "a box outside the pane is not drawn");
+    if ((w[C].match(/if \(!a \|\| !b \|\| !inView\(spanRect\(a, b, EDGE_PAD\)\)\) return null;/g) || []).length !== 2) throw new Error(`${C}: both kinds of arrows are culled`);
+    has(w, C, "const ro = new ResizeObserver(() => setPane({ w: el.clientWidth, h: el.clientHeight }));", "the pane's size follows the pane");
+    has(w, C, "{!compact && n.rows.map((id) => {", "zoomed far out a file box drops its rows");
+    has(w, C, "{compact && n.kind === \"file\" && n.functions > 0 && <div", "and says how many functions it holds");
+    has(w, C, "const compact = tf.k < ROWS_BELOW;", "below the threshold only");
+  },
 };
 const SOURCE_SABOTAGES = {
+  "every box drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "if (!inView({ x: p.x, y: p.y, w: s.w, h: s.h })) return null;", fresh: "", catches: "perf" },
+  "every row-loop arrow drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "const a = end(e.from, \"out\"), b = end(e.to, \"out\");\n      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;", fresh: "const a = end(e.from, \"out\"), b = end(e.to, \"out\");\n      if (!a || !b) return null;", catches: "perf" },
+  "every arrow drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "const a = end(e.from, \"out\"), b = end(e.to, \"in\");\n      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;", fresh: "const a = end(e.from, \"out\"), b = end(e.to, \"in\");\n      if (!a || !b) return null;", catches: "perf" },
+  "culled without a margin": { file: "components/codemap/CodemapCanvas.tsx", old: "viewRect(tf, pane.w, pane.h, CULL_MARGIN)", fresh: "viewRect(tf, pane.w, pane.h)", catches: "perf" },
+  "rows at every zoom": { file: "components/codemap/CodemapCanvas.tsx", old: "{!compact && n.rows.map((id) => {", fresh: "{n.rows.map((id) => {", catches: "perf" },
+  "a compact box says nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "{compact && n.kind === \"file\" && n.functions > 0 && <div", fresh: "{false && <div", catches: "perf" },
   "VIEWS without CODEMAP": { file: "lib/chat-tabs.ts", old: "export const VIEWS = [FILES, BROWSER, TERMINAL, CODEMAP] as const;", fresh: "export const VIEWS = [FILES, BROWSER, TERMINAL] as const;", catches: "view" },
   "no icon": { file: "components/chat/ChatTabBar.tsx", old: "[CODEMAP]: CodemapIcon", fresh: "[CODEMAP]: FolderIcon", catches: "view" },
   "no German-named view": { file: "components/chat/ChatTabBar.tsx", old: "a === CODEMAP ? t(\"Code map\")", fresh: "a === CODEMAP ? \"Code map\"", catches: "view" },

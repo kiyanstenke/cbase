@@ -13,11 +13,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
 import { touching, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
-import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, edgeMiddle, edgePath, layered, nodeSize, ROW_H, HEADER_H, type Point } from "@/lib/codemap-layout";
+import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, edgeMiddle, edgePath, layered, nodeSize, overlaps, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 const BUNDLE_BELOW = 0.55;
+// Big projects: zoomed out this far, a file box drops its function rows (its size stays, the body says how many); and only what
+// lies in the pane (plus a margin in screen pixels, so a pan uncovers nothing undrawn) is drawn at all.
+const ROWS_BELOW = 0.4;
+const CULL_MARGIN = 320;
+const EDGE_PAD = 260; // an arrow's bend and loop stay inside the rect of its ends widened by this
 const MIN_K = 0.15, MAX_K = 2.5;
 const HOVER_MS = 380;
 const OPEN_DELAY = 240;
@@ -94,6 +99,15 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   const place = (n: MapNode): Point => dragged[n.key] ?? (n.saved ? positions[n.key] : undefined) ?? auto[n.key] ?? { x: 0, y: 0 };
 
   const box = useRef<HTMLDivElement>(null);
+  // The pane's size (for culling); 0 until measured, and then nothing is culled.
+  const [pane, setPane] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setPane({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const kept = memo?.current[view.level];
   const [tf, setTf] = useState(() => (kept && kept.seq === center.seq ? { x: kept.x, y: kept.y, k: kept.k } : { x: 40, y: 40, k: 1 }));
   const tfRef = useRef(tf);
@@ -221,6 +235,9 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
 
   // Highlight of the selection.
   const bundled = tf.k < BUNDLE_BELOW;
+  const compact = tf.k < ROWS_BELOW;
+  const seen = pane.w > 0 ? viewRect(tf, pane.w, pane.h, CULL_MARGIN) : null;
+  const inView = (r: Rect) => seen === null || overlaps(r, seen);
   const edges = bundled ? view.bundled : view.edges;
   // A selection this view does not show (kept across the switch between the two views) lights nothing.
   const shownSel = useMemo(() => (selection && view.nodes.some((n) => n.key === selection || n.rows.includes(selection)) ? selection : null), [view, selection]);
@@ -265,13 +282,13 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     if (e.from.node === e.to.node) {
       // Row to row inside one box: a loop on its right edge.
       const a = end(e.from, "out"), b = end(e.to, "out");
-      if (!a || !b) return null;
+      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;
       const bulge = 36 + Math.abs(b.y - a.y) / 6;
       d = `M${a.x},${a.y} C${a.x + bulge},${a.y} ${b.x + bulge},${b.y} ${b.x + 4},${b.y}`;
       mid = { x: a.x + bulge * 0.75, y: (a.y + b.y) / 2 };
     } else {
       const a = end(e.from, "out"), b = end(e.to, "in");
-      if (!a || !b) return null;
+      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;
       d = edgePath(a, b);
       mid = edgeMiddle(a, b);
     }
@@ -319,7 +336,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
       onPointerDown={(e) => down(e)}
       onAuxClick={(e) => e.preventDefault()}
       onKeyDown={(e) => { if (e.key === "Escape") onSelect(null); }}
-      data-codemap-canvas={bundled ? "bundled" : "detail"}
+      data-codemap-canvas={compact ? "compact" : bundled ? "bundled" : "detail"}
     >
       <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${tf.x}px, ${tf.y}px) scale(${tf.k})` }}>
         {bands.length > 0 && (() => {
@@ -348,6 +365,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
         </svg>
         {view.nodes.map((n) => {
           const p = place(n), s = sizes.get(n.key)!;
+          if (!inView({ x: p.x, y: p.y, w: s.w, h: s.h })) return null;
           const selected = selection === n.key;
           const lightUp = glow.has(n.key) || n.rows.some((r) => glow.has(r));
           const f = n.fn ? fns.get(n.fn) : null;
@@ -397,7 +415,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                   <span className="ml-auto shrink-0 text-[11px] tabular-nums text-dim">{n.kind === "folder" ? "" : n.functions || ""}</span>
                 </div>
                 {n.kind === "folder" && <div className="px-2.5 text-[11px] text-dim">{t("{files} files · {functions} functions", { files: n.files, functions: n.functions })}</div>}
-                {n.rows.map((id) => {
+                {compact && n.kind === "file" && n.functions > 0 && <div className="px-2.5 pt-1 text-[11px] text-dim" data-codemap-compact>{t("{n} functions", { n: n.functions })}</div>}
+                {!compact && n.rows.map((id) => {
                   const g = fns.get(id);
                   if (!g) return null;
                   const rowSel = selection === id;
@@ -417,7 +436,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                     </div>
                   );
                 })}
-                {n.more > 0 && <div className="mx-1 flex items-center px-1.5 text-[11px] text-dim" style={{ height: ROW_H }}>{t("+{n} more", { n: n.more })}</div>}
+                {!compact && n.more > 0 && <div className="mx-1 flex items-center px-1.5 text-[11px] text-dim" style={{ height: ROW_H }}>{t("+{n} more", { n: n.more })}</div>}
               </div>
             );
           }

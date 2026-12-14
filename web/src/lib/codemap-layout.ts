@@ -213,3 +213,17 @@ export function edgeMiddle(a: Point, b: Point): Point {
   const c1 = { x: a.x + bend, y: a.y }, c2 = { x: b.x - bend, y: b.y };
   return { x: 0.125 * a.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * b.x, y: 0.125 * a.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * b.y };
 }
+
+// ── Viewport (only what the pane shows is drawn) ─────────────────────────────────────────────────────────────────────────────────
+export type Rect = { x: number; y: number; w: number; h: number };
+export type View = { x: number; y: number; k: number };
+/** The part of the map the pane shows, in map units, widened by `margin` SCREEN pixels on every side (so a pan does not uncover
+ *  undrawn boxes before the next frame). */
+export function viewRect(tf: View, w: number, h: number, margin = 0): Rect {
+  const m = margin / tf.k;
+  return { x: -tf.x / tf.k - m, y: -tf.y / tf.k - m, w: w / tf.k + 2 * m, h: h / tf.k + 2 * m };
+}
+export const overlaps = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+/** The rect between two arrow ends, widened by `pad` (an arrow's bend, a detour through a gap, stays inside it). */
+export const spanRect = (a: Point, b: Point, pad = 0): Rect =>
+  ({ x: Math.min(a.x, b.x) - pad, y: Math.min(a.y, b.y) - pad, w: Math.abs(b.x - a.x) + 2 * pad, h: Math.abs(b.y - a.y) + 2 * pad });
