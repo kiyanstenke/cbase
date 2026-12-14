@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
 import { hotspots, levelStep, neighbourhood, touching, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
-import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeThrough, nodeSize, overlaps, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
+import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeThrough, nodeSize, overlaps, snapOut, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -162,10 +162,12 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   }
   // A glide of pan and zoom (the zoom buttons, "Fit", entering a box); any wheel or drag stops it. None with reduced motion.
   const glideRaf = useRef<number | null>(null);
+  const glideGoal = useRef<View | null>(null); // where a running glide ends (quick clicks on + add up from there)
   const entering = useRef(false);
   const [zooming, setZooming] = useState<string | null>(null);
   const stopGlide = () => {
     if (glideRaf.current !== null) { cancelAnimationFrame(glideRaf.current); glideRaf.current = null; }
+    glideGoal.current = null;
     if (entering.current) { entering.current = false; setZooming(null); }
   };
   const glideTo = (next: View, ms: number, done?: () => void) => {
@@ -173,11 +175,12 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     if (!(Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k))) return;
     if (ms <= 0 || reducedMotion()) { setTf(next); done?.(); return; }
     const from = tfRef.current, t0 = performance.now();
+    glideGoal.current = next;
     const step = (now: number) => {
       const u = Math.min(1, (now - t0) / ms), e = u < 0.5 ? 2 * u * u : 1 - (2 - 2 * u) ** 2 / 2;
       setTf({ k: from.k + (next.k - from.k) * e, x: from.x + (next.x - from.x) * e, y: from.y + (next.y - from.y) * e });
       if (u < 1) glideRaf.current = requestAnimationFrame(step);
-      else { glideRaf.current = null; done?.(); }
+      else { glideRaf.current = null; glideGoal.current = null; done?.(); }
     };
     glideRaf.current = requestAnimationFrame(step);
   };
@@ -203,8 +206,9 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   const step = useRef<LevelStep>("same");
   if (shownLevel.current !== view.level) { step.current = levelStep(shownLevel.current, view.level); shownLevel.current = view.level; }
   const zoomBy = (f: number) => {
-    const k = Math.min(MAX_K, Math.max(MIN_K, tfRef.current.k * f));
-    glideTo(zoomAt(tfRef.current, k, pane.w / 2, pane.h / 2), GLIDE_MS);
+    const now = glideGoal.current ?? tfRef.current;
+    const k = Math.min(MAX_K, Math.max(MIN_K, now.k * f));
+    glideTo(zoomAt(now, k, pane.w / 2, pane.h / 2), GLIDE_MS);
   };
 
   // Wheel: native and not passive, so the page does not scroll along.
@@ -304,7 +308,11 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   // Highlight of the selection.
   const bundled = tf.k < BUNDLE_BELOW;
   const compact = tf.k < ROWS_BELOW;
-  const seen = pane.w > 0 ? viewRect(tf, pane.w, pane.h, CULL_MARGIN) : null;
+  // The drawn part: the pane plus CULL_MARGIN, snapped outward to a grid of half that margin — panning within a cell keeps the
+  // rect (and the memoised arrows below), so a pan frame moves the layer instead of drawing thousands of arrows again.
+  const cut = pane.w > 0 ? snapOut(viewRect(tf, pane.w, pane.h, CULL_MARGIN), CULL_MARGIN / 2 / tf.k) : null;
+  const cutKey = cut ? `${cut.x},${cut.y},${cut.w},${cut.h}` : "";
+  const seen = useMemo(() => cut, [cutKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const inView = (r: Rect) => seen === null || overlaps(r, seen);
   const edges = bundled ? view.bundled : view.edges;
   // A selection this view does not show (kept across the switch between the two views) lights nothing.
@@ -401,6 +409,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     );
   };
 
+  const edgeLayer = useMemo(() => edges.map(drawEdge), [edges, seen, lit, hood, markLit, onlySelected, bundled, routes, nodeBy, sizes]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Hover card (E8).
   const [hover, setHover] = useState<{ id: string; x: number; y: number } | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -470,7 +480,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
             <marker id="cm-arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" style={{ fill: "var(--color-accent)" }} /></marker>
             <marker id="cm-arrow-mark" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" style={{ fill: "var(--color-danger)" }} /></marker>
           </defs>
-          {edges.map(drawEdge)}
+          {edgeLayer}
         </svg>
         {view.nodes.map((n) => {
           const p = place(n), s = sizes.get(n.key)!;
@@ -620,9 +630,10 @@ const glyphPath = (d: string) => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
 );
 
-/** The overview in the corner: every box as a small rect, the pane as a frame; a press or drag in it moves the pane there. */
+/** The overview in the corner: every box as a small rect, the pane as a frame; a press or drag in it moves the pane there. It
+ *  spans the boxes AND the pane, so the frame never leaves it (and a pane showing everything is a frame around the boxes). */
 function Minimap({ rects, seen, onJump, label }: { rects: { key: string; r: Rect; tone: "sel" | "mark" | null }[]; seen: Rect | null; onJump: (p: Point) => void; label: string }) {
-  const b = boundsOf(rects.map((x) => x.r));
+  const b = boundsOf(seen ? [...rects.map((x) => x.r), seen] : rects.map((x) => x.r));
   if (!b) return null;
   const m = minimapFit(b, MINI_W, MINI_H);
   // A drag follows on the window (no pointer capture in this file: see the map's own gesture), until the button is up.

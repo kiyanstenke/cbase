@@ -223,6 +223,12 @@ export function viewRect(tf: View, w: number, h: number, margin = 0): Rect {
   const m = margin / tf.k;
   return { x: -tf.x / tf.k - m, y: -tf.y / tf.k - m, w: w / tf.k + 2 * m, h: h / tf.k + 2 * m };
 }
+/** `r` widened outward to the grid of `g` (map units): a pan smaller than a cell keeps the same rect, so what is drawn stays the
+ *  same and need not be drawn again on every frame. */
+export function snapOut(r: Rect, g: number): Rect {
+  const x = Math.floor(r.x / g) * g, y = Math.floor(r.y / g) * g;
+  return { x, y, w: Math.ceil((r.x + r.w) / g) * g - x, h: Math.ceil((r.y + r.h) / g) * g - y };
+}
 export const overlaps = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 /** The rect between two arrow ends, widened by `pad` (an arrow's bend, a detour through a gap, stays inside it). */
 export const spanRect = (a: Point, b: Point, pad = 0): Rect =>

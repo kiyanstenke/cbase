@@ -151,6 +151,7 @@ const SABOTAGES = {
   "layout: full names ignore the rows": { mod: "lay", old: "    return Math.ceil(Math.max(kind === \"file\" ? 220 : 190, head, rows));", fresh: "    return Math.ceil(Math.max(kind === \"file\" ? 220 : 190, head));", catches: "bands" },
   "layout: no room for a row's badge": { mod: "lay", old: "r.length * 7.2 + 38 + MARK_RESERVE", fresh: "r.length * 7.2 + 38", catches: "bands" },
   "layout: full names grow the file box": { mod: "lay", old: "    if (kind === \"file\") return { w, h: HEADER_H", fresh: "    if (kind === \"file\") return { w, h: 8 + HEADER_H", catches: "bands" },
+  "viewport: snapped inward": { mod: "lay", old: "w: Math.ceil((r.x + r.w) / g) * g - x, h: Math.ceil((r.y + r.h) / g) * g - y };", fresh: "w: Math.floor((r.x + r.w) / g) * g - x, h: Math.floor((r.y + r.h) / g) * g - y };", catches: "viewport" },
   "viewport: margin not scaled": { mod: "lay", old: "  const m = margin / tf.k;", fresh: "  const m = margin;", catches: "viewport" },
   "viewport: pan ignored": { mod: "lay", old: "return { x: -tf.x / tf.k - m, y: -tf.y / tf.k - m,", fresh: "return { x: -m, y: -m,", catches: "viewport" },
   "viewport: a touching edge counts": { mod: "lay", old: "a.x < b.x + b.w && b.x < a.x + a.w", fresh: "a.x <= b.x + b.w && b.x <= a.x + a.w", catches: "viewport" },
@@ -559,6 +560,8 @@ CHECKS.viewport = ({ lay }) => {
   assert.equal(lay.overlaps({ x: 10, y: -60, w: 50, h: 50 }, v), false, "nor one above it");
   assert.equal(lay.overlaps({ x: -500, y: 40, w: 1200, h: 10 }, v), true, "a long arrow across the pane is drawn although both ends are outside");
   assert.deepEqual(lay.spanRect({ x: 50, y: 80 }, { x: 10, y: 20 }, 5), { x: 5, y: 15, w: 50, h: 70 }, "an arrow's rect, either way round");
+  assert.deepEqual(lay.snapOut({ x: 15, y: -5, w: 30, h: 10 }, 10), { x: 10, y: -10, w: 40, h: 20 }, "snapped outward: it still holds the pane");
+  assert.deepEqual(lay.snapOut({ x: 12, y: 1, w: 30, h: 8 }, 10), lay.snapOut({ x: 15, y: 3, w: 30, h: 6 }, 10), "a small pan keeps the same rect");
 };
 
 // Arrows that skip columns go through the gaps.
@@ -865,9 +868,11 @@ const SOURCE_CHECKS = {
     has(w, C, "const mv = (ev: PointerEvent) => { if (ev.pointerId !== e.pointerId) return; if (ev.buttons === 0) up(); else at(ev.clientX, ev.clientY); };", "and dragging in it follows");
     has(w, C, "onPointerDown={press}>", "from a press in it");
     has(w, C, "seen={pane.w > 0 ? viewRect(tf, pane.w, pane.h) : null}", "the frame is the pane");
+    has(w, C, "const b = boundsOf(seen ? [...rects.map((x) => x.r), seen] : rects.map((x) => x.r));", "the minimap spans the boxes and the pane (the frame stays in it)");
     has(w, C, "onClick={() => zoomBy(1 / ZOOM_STEP)}", "minus zooms out");
     has(w, C, "onClick={() => zoomBy(ZOOM_STEP)}", "plus zooms in");
-    has(w, C, "glideTo(zoomAt(tfRef.current, k, pane.w / 2, pane.h / 2), GLIDE_MS);", "around the pane's middle");
+    has(w, C, "glideTo(zoomAt(now, k, pane.w / 2, pane.h / 2), GLIDE_MS);", "around the pane's middle");
+    has(w, C, "const now = glideGoal.current ?? tfRef.current;", "quick clicks add up (from where the running glide ends)");
     has(w, C, "if (el) glideTo(fitAll(el.getBoundingClientRect()), GLIDE_MS);", "Fit shows the whole level");
     has(w, C, "{`${Math.round(tf.k * 100)}%`}", "the zoom in percent");
     has(w, C, "setTf(zoomAt(cur, k, e.clientX - r.left, e.clientY - r.top));", "the wheel zooms the same way");
@@ -891,13 +896,16 @@ const SOURCE_CHECKS = {
   // Big projects: only boxes and arrows in the pane are drawn, and zoomed far out a file box drops its rows.
   perf(w) {
     const C = "components/codemap/CodemapCanvas.tsx";
-    has(w, C, "const seen = pane.w > 0 ? viewRect(tf, pane.w, pane.h, CULL_MARGIN) : null;", "the pane in map units, with a margin");
     has(w, C, "if (!inView({ x: p.x, y: p.y, w: s.w, h: s.h })) return null;", "a box outside the pane is not drawn");
     if ((w[C].match(/if \(!a \|\| !b \|\| !inView\(spanRect\(a, b, EDGE_PAD\)\)\) return null;/g) || []).length !== 2) throw new Error(`${C}: both kinds of arrows are culled`);
     has(w, C, "const ro = new ResizeObserver(() => setPane({ w: el.clientWidth, h: el.clientHeight }));", "the pane's size follows the pane");
     has(w, C, "{!compact && n.rows.map((id) => {", "zoomed far out a file box drops its rows");
     has(w, C, "{compact && n.kind === \"file\" && n.functions > 0 && <div", "and says how many functions it holds");
     has(w, C, "const compact = tf.k < ROWS_BELOW;", "below the threshold only");
+    has(w, C, "const cut = pane.w > 0 ? snapOut(viewRect(tf, pane.w, pane.h, CULL_MARGIN), CULL_MARGIN / 2 / tf.k) : null;", "the drawn part is snapped to a grid");
+    has(w, C, "const seen = useMemo(() => cut, [cutKey]);", "and keeps its identity while a pan stays in the cell");
+    has(w, C, "const edgeLayer = useMemo(() => edges.map(drawEdge), [edges, seen, lit, hood, markLit, onlySelected, bundled, routes, nodeBy, sizes]);", "so the arrows are not drawn again on every pan frame, but on every change they show");
+    has(w, C, "          {edgeLayer}", "the memoised arrows are drawn");
   },
 };
 const SOURCE_SABOTAGES = {
@@ -924,9 +932,11 @@ const SOURCE_SABOTAGES = {
   "minimap click does nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "setTf(centreOn(p, tfRef.current.k, pane.w, pane.h));", fresh: "void p;", catches: "minimapWire" },
   "minimap drag not followed": { file: "components/codemap/CodemapCanvas.tsx", old: "if (ev.buttons === 0) up(); else at(ev.clientX, ev.clientY); };", fresh: "up(); };", catches: "minimapWire" },
   "minimap not pressable": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerDown={press}>", fresh: ">", catches: "minimapWire" },
+  "minimap frame can leave it": { file: "components/codemap/CodemapCanvas.tsx", old: "const b = boundsOf(seen ? [...rects.map((x) => x.r), seen] : rects.map((x) => x.r));", fresh: "const b = boundsOf(rects.map((x) => x.r));", catches: "minimapWire" },
   "minimap frame without the pane": { file: "components/codemap/CodemapCanvas.tsx", old: "seen={pane.w > 0 ? viewRect(tf, pane.w, pane.h) : null}", fresh: "seen={null}", catches: "minimapWire" },
   "minus zooms in": { file: "components/codemap/CodemapCanvas.tsx", old: "onClick={() => zoomBy(1 / ZOOM_STEP)}", fresh: "onClick={() => zoomBy(ZOOM_STEP)}", catches: "minimapWire" },
-  "zoom buttons around the corner": { file: "components/codemap/CodemapCanvas.tsx", old: "zoomAt(tfRef.current, k, pane.w / 2, pane.h / 2)", fresh: "zoomAt(tfRef.current, k, 0, 0)", catches: "minimapWire" },
+  "zoom buttons around the corner": { file: "components/codemap/CodemapCanvas.tsx", old: "zoomAt(now, k, pane.w / 2, pane.h / 2)", fresh: "zoomAt(now, k, 0, 0)", catches: "minimapWire" },
+  "quick zoom clicks get lost": { file: "components/codemap/CodemapCanvas.tsx", old: "const now = glideGoal.current ?? tfRef.current;", fresh: "const now = tfRef.current;", catches: "minimapWire" },
   "fit does nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "if (el) glideTo(fitAll(el.getBoundingClientRect()), GLIDE_MS);", fresh: "void el;", catches: "minimapWire" },
   "zoom shown as a factor": { file: "components/codemap/CodemapCanvas.tsx", old: "{`${Math.round(tf.k * 100)}%`}", fresh: "{tf.k}", catches: "minimapWire" },
   "a press on the corner pans": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} data-codemap-corner>", fresh: "data-codemap-corner>", catches: "minimapWire" },
@@ -940,10 +950,14 @@ const SOURCE_SABOTAGES = {
   "arrows straight across boxes": { file: "components/codemap/CodemapCanvas.tsx", old: "d = r ? r.d : edgePath(a, b);", fresh: "d = edgePath(a, b);", catches: "hoverFade" },
   "routes around the loose grid": { file: "components/codemap/CodemapCanvas.tsx", old: "view.nodes.filter((n) => linked.has(n.key))", fresh: "view.nodes", catches: "hoverFade" },
   "routes stale after a drag": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, sizes, auto, positions, dragged]);", fresh: "}, [view, sizes, auto, positions]);", catches: "hoverFade" },
+  "arrows drawn again on every pan frame": { file: "components/codemap/CodemapCanvas.tsx", old: "const seen = useMemo(() => cut, [cutKey]);", fresh: "const seen = cut;", catches: "perf" },
+  "arrows stale after a pan": { file: "components/codemap/CodemapCanvas.tsx", old: "[edges, seen, lit, hood, markLit, onlySelected, bundled, routes, nodeBy, sizes]", fresh: "[edges, lit, hood, markLit, onlySelected, bundled, routes, nodeBy, sizes]", catches: "perf" },
+  "arrows stale after a hover": { file: "components/codemap/CodemapCanvas.tsx", old: "[edges, seen, lit, hood, markLit,", fresh: "[edges, seen, lit, markLit,", catches: "perf" },
+  "culling not snapped": { file: "components/codemap/CodemapCanvas.tsx", old: "snapOut(viewRect(tf, pane.w, pane.h, CULL_MARGIN), CULL_MARGIN / 2 / tf.k)", fresh: "viewRect(tf, pane.w, pane.h, CULL_MARGIN)", catches: "perf" },
   "every box drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "if (!inView({ x: p.x, y: p.y, w: s.w, h: s.h })) return null;", fresh: "", catches: "perf" },
   "every row-loop arrow drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "const a = end(e.from, \"out\"), b = end(e.to, \"out\");\n      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;", fresh: "const a = end(e.from, \"out\"), b = end(e.to, \"out\");\n      if (!a || !b) return null;", catches: "perf" },
   "every arrow drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "const a = end(e.from, \"out\"), b = end(e.to, \"in\");\n      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;", fresh: "const a = end(e.from, \"out\"), b = end(e.to, \"in\");\n      if (!a || !b) return null;", catches: "perf" },
-  "culled without a margin": { file: "components/codemap/CodemapCanvas.tsx", old: "viewRect(tf, pane.w, pane.h, CULL_MARGIN)", fresh: "viewRect(tf, pane.w, pane.h)", catches: "perf" },
+  "culled without a margin": { file: "components/codemap/CodemapCanvas.tsx", old: "viewRect(tf, pane.w, pane.h, CULL_MARGIN), CULL_MARGIN / 2", fresh: "viewRect(tf, pane.w, pane.h), CULL_MARGIN / 2", catches: "perf" },
   "rows at every zoom": { file: "components/codemap/CodemapCanvas.tsx", old: "{!compact && n.rows.map((id) => {", fresh: "{n.rows.map((id) => {", catches: "perf" },
   "a compact box says nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "{compact && n.kind === \"file\" && n.functions > 0 && <div", fresh: "{false && <div", catches: "perf" },
   "VIEWS without CODEMAP": { file: "lib/chat-tabs.ts", old: "export const VIEWS = [FILES, BROWSER, TERMINAL, CODEMAP] as const;", fresh: "export const VIEWS = [FILES, BROWSER, TERMINAL] as const;", catches: "view" },
