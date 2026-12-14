@@ -2,7 +2,7 @@
 
 **What lives here:** the tool array of the server cut into contiguous groups, one file per area: `export const <x>Tools = [ … ]`,
 each entry `{ name, description, inputSchema, handler }`. `../catalog.js` spreads them back together into `TOOLS` in THIS order
-(73 tools).
+(74 tools).
 
 | File | Area | Tools |
 |---|---|---|
@@ -10,7 +10,7 @@ each entry `{ name, description, inputSchema, handler }`. `../catalog.js` spread
 | `artifacts.js` | Chat artifacts, folder context | `cbase_artifacts_list/read/write/delete`, `folder_context_list/read` |
 | `services.js` | Ports, services, monitor, wakeup | `cbase_ports_list/running/free`, `service_add/update/delete/log/command_history/start/stop`, `monitor`, `monitor_stop`, `wakeup` |
 | `agents.js` | Subagents, communication, question | `cbase_agent`, `agent_output/send/stop`, `agents_list`, `ask` |
-| `workspace.js` | Variables, workspace context, LSP | `cbase_vars_list/get`, `workspace_context_search/update/add`, `lsp`, `lsp_edit` |
+| `workspace.js` | Variables, workspace context, LSP, code map | `cbase_vars_list/get`, `workspace_context_search/update/add`, `lsp`, `lsp_edit`, `codemap` (read-only questions to the code map index of the chat's project in its instance: search, callers, callees, entries, file — answered as text by `server/codemap/query.js`; never starts indexing) |
 | `captures.js` | Recordings of the chat browser (the end of the turn shows them) | `cbase_screenshot`, `recording_start/stop` |
 | `app.js` | App plumbing | `cbase_permission_prompt` (called by Claude Code via `--permission-prompt-tool`), `cbase_skill` |
 | `dynworkflows.js` | Dynamic workflows | `cbase_dynamic_workflow_list/_save` (workspace library), `cbase_dynamic_workflow` (inputs 1:1 like Claude Code's Workflow tool; returns immediately, without opt-in with "waiting for approval" and a card in the chat), `cbase_dynamic_workflow_stop`, plus the messenger `StructuredOutput` (visible only with `CBASE_SCHEMA`). The description of `cbase_dynamic_workflow` ends with the size guideline (`sizesSet`, environment `CBASE_DYNWF_SIZE`) |

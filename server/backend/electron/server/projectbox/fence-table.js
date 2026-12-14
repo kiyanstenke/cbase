@@ -290,6 +290,10 @@ export const FENCE_TABLE = Object.freeze([
 
   // ── language service: only files under the project folder (after realpath) ─────────────────────
   Z("language-service", "POST", "/api/lsp", "allowed", { body: "fileInProject", ...MCP }),
+  // The code map's index of the project (MCP cbase_codemap): only the reading `query` action, in the token's instance (the route
+  // takes the instance from the token, devtools/routes.js targetInstance); `?chat` must be a chat of this instance. The other
+  // code map actions (status starts indexing, layout and base write settings) stay closed to a project container.
+  Z("code-map-query", "POST", "/api/projects/:project/lsp/codemap/query", "allowed", { query: { chat: "chat" }, ...MCP }),
 
   // ── what no MCP tool calls, but is regulated explicitly ────────────────────────────────────────
   Z("runs-counter", "GET", "/api/runs/active", "filtered", {

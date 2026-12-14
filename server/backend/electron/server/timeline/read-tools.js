@@ -23,7 +23,7 @@ export const READ_TOOLS = Object.freeze([
   "cbase_ports_running", "cbase_ports_free", "cbase_service_log", "cbase_service_command_history", "cbase_agent_output",
   "cbase_agents_list", "cbase_vars_list", "cbase_vars_get", "cbase_workspace_context_search", "cbase_lsp",
   "cbase_skill", "cbase_dynamic_workflow_list", "cbase_workflow_status", "cbase_copy_stack_list", "cbase_chat_analysis",
-  "cbase_agenda", "cbase_timeline",
+  "cbase_agenda", "cbase_timeline", "cbase_codemap",
 ]);
 export const INTERN_TOOLS = Object.freeze([
   // the agent's agenda and task list ("done" in the agenda is no evidence)

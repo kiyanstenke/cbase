@@ -1,8 +1,8 @@
-// MCP tools: variables, workspace context and LSP (cbase_vars_*, workspace_context_*, lsp, lsp_edit).
+// MCP tools: variables, workspace context, LSP and the code map (cbase_vars_*, workspace_context_*, lsp, lsp_edit, codemap).
 // One contiguous slice of the tool array, in source order: cbase-mcp.js spreads the groups back together into TOOLS; the order
 // is part of the prompt prefix (cache), guard: server/backend/test/mcp-catalog.test.js.
 
-import { api, enc, int, needWorkspace, obj, qs, scopeWorkspace, str, varsBase } from "../lib.js";
+import { PROJECT_ID_FIELD, api, enc, int, needWorkspace, obj, pidFor, qs, scopeWorkspace, str, varsBase } from "../lib.js";
 import { CREDENTIALS_AREA } from "../credentials-set.js";
 
 // The actions of the agents' language service: the second copy of `AGENT_READ`/`AGENT_CHANGE` from server/lsp/contract.js (this
@@ -10,6 +10,10 @@ import { CREDENTIALS_AREA } from "../credentials-set.js";
 const LSP_READ = Object.freeze(["diagnostics", "definition", "type_definition", "implementations", "references", "call_hierarchy", "hover", "outline", "completions", "workspace_symbols", "code_actions"]);
 const LSP_CHANGE = Object.freeze(["rename", "format", "code_action"]);
 const LSP_KINDS = Object.freeze(["quickfix", "refactor", "source"]);
+// The questions of the code map: the second copy of `QUERY_ACTIONS`/`DEPTH_MAX` from server/codemap/query.js (bound via tools/list
+// in test/codemap-query.test.js).
+const CODEMAP_ACTIONS = Object.freeze(["search", "callers", "callees", "entries", "file"]);
+const CODEMAP_DEPTH_MAX = 5;
 
 const workspaceTools = [
   {
@@ -113,6 +117,36 @@ const workspaceTools = [
       });
     },
   },
+  {
+    // The code map's index (server/codemap/query.js) of the project in the instance of THIS chat: the route
+    // `POST /api/projects/<id>/lsp/codemap/query?chat=<chat>` — with a token the token's instance (devtools/routes.js targetInstance).
+    // Reads the stored index only: never starts indexing (codemap/index.js codemapQuery). The answer is text (`__content`).
+    name: "cbase_codemap",
+    description: "Answers questions about the project's call graph from the code map index — faster and more complete than grepping for a name."
+      + " search: functions and files by name (file:line, number of callers and callees). callers / callees: who calls a function and what it calls, direct or transitive (depth)."
+      + " entries: which routes, programs, pages, hooks, tools or schedulers reach a function, each with one call chain. file: the functions of one file with their counts."
+      + " Edges are calls, callbacks and HTTP bridges (a client call matched to a server route). Read-only; it never starts indexing:"
+      + " the index is built while the code map is open in the app, and the first line of every answer says how fresh it is."
+      + " If the index is missing, use cbase_lsp (call_hierarchy, references) instead. Lines are 1-based, paths relative to the project.",
+    inputSchema: obj({
+      action: { type: "string", enum: [...CODEMAP_ACTIONS], description: "search | callers | callees | entries | file" },
+      query: str("search only: part of a function name, an id or a file path"),
+      function: str("callers, callees, entries: the function id as the answers print it (<file>#<container.>name) or a bare name"),
+      file: str("file: the file (relative path or its tail); callers/callees/entries: narrows a bare function name to this file"),
+      depth: { type: "integer", minimum: 1, maximum: CODEMAP_DEPTH_MAX, description: `callers, callees: levels to follow, 1 (default, direct) to ${CODEMAP_DEPTH_MAX}` },
+      limit: { type: "integer", minimum: 1, maximum: 80, description: "search only: at most this many hits per kind (default 20)" },
+      tests: { type: "boolean", description: "Include test files (default false)" },
+      projectId: str(PROJECT_ID_FIELD),
+    }, ["action"]),
+    handler: async (a) => {
+      if (!CODEMAP_ACTIONS.includes(a.action)) throw new Error(`cbase_codemap knows ${CODEMAP_ACTIONS.join(", ")}.`);
+      const projectId = await pidFor(a);
+      const r = await api("POST", `/api/projects/${enc(projectId)}/lsp/codemap/query${qs({ chat: process.env.CBASE_CHAT_ID })}`, {
+        action: a.action, query: a.query, function: a.function, file: a.file, depth: a.depth, limit: a.limit, tests: a.tests,
+      });
+      return { __content: [{ type: "text", text: String(r?.text ?? "") }] };
+    },
+  },
 ];
 
-export { LSP_CHANGE, LSP_READ, workspaceTools };
+export { CODEMAP_ACTIONS, CODEMAP_DEPTH_MAX, LSP_CHANGE, LSP_READ, workspaceTools };

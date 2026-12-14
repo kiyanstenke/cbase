@@ -42,6 +42,7 @@ cbase_workspace_context_update
 cbase_workspace_context_add
 cbase_lsp
 cbase_lsp_edit
+cbase_codemap
 cbase_screenshot
 cbase_recording_start
 cbase_recording_stop

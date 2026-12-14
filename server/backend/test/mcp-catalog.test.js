@@ -78,7 +78,7 @@ test("MCP catalog: tools/list delivers the tools in the frozen order", async () 
   // The order is the order of the group modules; groups that only some runs see (outer-loop, run-binding, copy tools, skill write,
   // timeline) stand at the end, so the prefix before them stays the same for every other run. A tool added, dropped or
   // moved changes the prompt prefix of every run once: update the snapshot knowingly.
-  assert.equal(EXPECTED.length, 70, "the snapshot carries 70 names");
+  assert.equal(EXPECTED.length, 71, "the snapshot carries 71 names");
   // The catalog itself against the snapshot: the query below loads CBASE_TOOLS = snapshot, so a NEW tool the snapshot does not
   // know would go unnoticed there.
   assert.deepEqual([...CATALOG_NAMES], EXPECTED, "catalog.js carries exactly the names of the snapshot, in this order");
@@ -108,10 +108,10 @@ test("MCP catalog: tools/list delivers the tools in the frozen order", async () 
 test("MCP catalog: the coding catalog (no set, no skills, no schema, no instance) is the order minus cbase_skill, StructuredOutput and the copy tools", async () => {
   const tools = await toolsList({});
   const expected = EXPECTED.filter((n) => n !== "cbase_skill" && n !== "StructuredOutput" && !COPY_TOOLS.includes(n) && !ONLY_WITH_OUTER_LOOP_MARKER.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n) && !SKILLS_WRITE.includes(n));
-  // 57 tools: the full snapshot minus what a plain coding chat does not see: the run-binding tools (only their own run has them;
+  // 58 tools: the full snapshot minus what a plain coding chat does not see: the run-binding tools (only their own run has them;
   // every call failed in a coding chat), the copy tools (only in a relocated project), the outer-loop-only tools (cbase_agenda_maintain,
   // cbase_chat_analyse, timeline) and the skill write tool (needs CBASE_SKILL_WRITE).
-  assert.equal(expected.length, 57);
+  assert.equal(expected.length, 58);
   assert.ok(tools.some((t) => t.name === "cbase_task_list"), "the main run of a coding chat has the task list");
   assert.deepEqual(tools.map((t) => t.name), expected);
 });
@@ -137,7 +137,7 @@ test("MCP catalog: the four copy tools stand last and only in the relocated proj
   // The agenda of a run without an outer-loop marker: without the keeper tool (agenda-keeper-only set).
   // The task list stands behind the agenda (catalog order), so it rides along at the end.
   const AGENDA_WITHOUT_MARKER = [...AGENDA.filter((n) => !ONLY_WITH_OUTER_LOOP_MARKER.includes(n)), ...TASKS];
-  assert.equal(coding.length, 54);
+  assert.equal(coding.length, 55);
   const inMain = await toolsList({ CBASE_INSTANCE: INSTANCE_MAIN });
   assert.deepEqual(inMain.map((t) => t.name), [...coding, ...COPY_TOOLS, ...AGENDA_WITHOUT_MARKER], "main: the coding catalog + the four copy tools + the agenda last");
   const inCopy = await toolsList({ CBASE_INSTANCE: INSTANCE_COPY });

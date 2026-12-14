@@ -36,6 +36,7 @@ import { changesOf, normBase } from "./changes.js";
 import { indexFile } from "./extract.js";
 import { buildGraph } from "./graph.js";
 import { isManifest, packageOf, programsOf } from "./entries.js";
+import { queryText } from "./query.js";
 
 export const CACHE_SCHEMA = 8; // 8: anonymous callbacks, decorator routes, pages of single-page apps, workspace packages, Python import chains; 3: route receivers, mount facts, base-URL calls; 4: entry facts and manifest programs (entries.js); 5: syntax-tree HTTP facts (pieces, forwards, consts); 6: classes; 7: structure facts (structure.js)
 export const STATES = Object.freeze(["idle", "indexing", "paused", "ready", "unavailable"]);
@@ -333,6 +334,15 @@ export function codemapGraph(target, { tests = false } = {}) {
   return s.memo.value;
 }
 
+/** `POST …/codemap/query` (MCP `cbase_codemap`, query.js) — an agent's question, answered from the STORED index: it never marks the
+ *  key wanted and never starts a pass (an agent turn would pause it anyway); the first line says how fresh the index is. */
+export function codemapQuery(target, body) {
+  const s = stateOf(target);
+  const tests = body?.tests === true;
+  const r = queryText(codemapGraph(target, { tests }), body, snapshot(s));
+  return r.status === 200 ? { status: 200, body: { text: r.text } } : { status: r.status, body: { error: r.error } };
+}
+
 /** Test seam: the running pass of the target's key (resolves at once without one). */
 export function codemapSettled(target) { return states.get(keyOf(target))?.running || Promise.resolve(); }
 /** Test seam: forget every in-memory state (as after a restart — the cache files stay). */
@@ -430,7 +440,7 @@ export function codemapLayout(target, body) {
   return { status: 200, body: { ...value, ...(clipped ? { clipped: true } : {}) } };
 }
 
-/** The route's answer: `action` = status | graph | layout, `target` from devtools/code-route.js lspTargetFor (project level). */
+/** The route's answer: `action` = status | graph | layout | rescan | base | query, `target` from devtools/code-route.js lspTargetFor (project level). */
 export function codemapResponse(action, body, target) {
   const b = body && typeof body === "object" && !Array.isArray(body) ? body : {};
   if (action === "status") return { status: 200, body: codemapStatus(target) };
@@ -441,5 +451,9 @@ export function codemapResponse(action, body, target) {
   if (action === "layout") return codemapLayout(target, b);
   if (action === "rescan") return { status: 200, body: codemapRescan(target) };
   if (action === "base") return codemapBase(target, b);
+  if (action === "query") {
+    if (b.tests !== undefined && typeof b.tests !== "boolean") return { status: 400, body: { error: T("`tests` must be true or false.") } };
+    return codemapQuery(target, b);
+  }
   return { status: 404, body: { error: T`Unknown code map action "${action}"` } };
 }
