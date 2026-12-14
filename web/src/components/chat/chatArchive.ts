@@ -20,8 +20,9 @@
 //   workspace, kind `normal` (`archiveTargetMatches` in lib/archive.ts). Only the preselection checks the project (address
 //   and event also open an ACTIVE chat in any project). The metadata stand BEFORE switching (`setMeta` before `open`):
 //   otherwise the composer with its draft would show for one fetch, and an Enter would run into the write lock. The same
-//   holds for the CHILD chat of a background run (`parentChatId`): not archived, in no list; metadata before switching, the
-//   composer stays open (`archived` asks only `archivedAt`).
+//   holds for a CHILD chat (`parentChatId`) outside this list (another project in focus): not archived; metadata before
+//   switching, the composer stays open (`archived` asks only `archivedAt`). Child chats otherwise stand in the list, nested
+//   below their parent (lib/chat-tree.ts).
 // - `CHATS_DELETED`: an archived folder was removed for good (archive view); for each deleted id the hook calls `chatAway`
 //   from ChatPane (cache, terminal layout, draft, and the open chat closes), as after deleting a single chat. The server
 //   reports a deletion to no window; a SECOND window learns of it through the recheck (next point).
@@ -160,8 +161,8 @@ export function useArchive(deps: ArchiveDeps) {
   // jump to the defaults and back for one fetch.
   const holdOpen = useCallback((c: Chat) => setMeta(c), []);
 
-  // `archiveChat` is every open chat the list does not carry: archived (read-only, with bar), child chat of a graph run, or
-  // still empty; `archived` asks only `archivedAt`.
+  // `archiveChat` is every open chat the list does not carry: archived (read-only, with bar), a child chat outside this list,
+  // or still empty; `archived` asks only `archivedAt`.
   const archiveChat: Chat | undefined = !inList && activeId && meta?.id === activeId ? meta : undefined;
   return {
     archived: archiveChat?.archivedAt != null,

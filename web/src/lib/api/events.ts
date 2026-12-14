@@ -346,8 +346,8 @@ export interface Chat {
   /** Who archived: "user" (by hand) or "auto" (the "Archive chats automatically" tick); null = active. Absent on an older
    *  server: then unknown, never "auto". */
   archiveReason?: "user" | "auto" | null;
-  /** Graph workflows: the chat that started this one as a background run; only `GET /api/chats/:id` of a child chat carries it;
-   *  child chats appear in no list (lib/archive.ts `openTargetProcedure` sets their metadata). */
+  /** The parent chat: the chat whose agent created this one, or the orchestrator of a graph workflow's background run; `null` on a
+   *  top-level chat. The lists and `GET /api/chats/:id` carry it; the list nests children below their parent (lib/chat-tree.ts). */
   parentChatId?: string | null;
   /** The provider BEHIND a router that delivered the last answer, and its window (0 = unknown); only for the context bar
    *  (`lib/context-display.ts`); the catalog number is used for calculation. Live: `harness/provider`. */

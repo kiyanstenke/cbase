@@ -239,6 +239,18 @@ export function archiveShellQuestion(v: { terminals?: unknown } | null | undefin
   return n === 1 ? t("Archive? 1 open shell will be ended.") : t("Archive? {n} open shells will be ended.", { n });
 }
 
+/**
+ * The sentence about the child chats that go to the archive with a chat (spec KC9: archiving a parent takes its descendants along).
+ * The number is the precheck's `children`; a reported 0 and a server without the field say nothing (no child chats there). A FAILED
+ * precheck (`null`) is not 0: the sentence then names them without a number.
+ */
+export function archiveChildrenSentence(v: { children?: unknown } | null | undefined, t: Translator = fill): string {
+  if (v == null) return t("Child chats, if any, go to the archive with it.");
+  const n = count(v.children);
+  if (!n) return "";
+  return n === 1 ? t("Its 1 child chat goes to the archive with it.") : t("Its {n} child chats go to the archive with it.", { n });
+}
+
 /** What the server counts on a folder (`GET /api/chat-folders/:id/archive`). */
 export interface FolderCounts { chats?: unknown; contextFiles?: unknown }
 
@@ -312,15 +324,18 @@ export function loadPrecheck<V>(load: () => Promise<V>): Promise<V | null> {
 }
 
 /**
- * The "Archive" flow: await the precheck (a still-running fetch is awaited, a failed one is `null`), then `archiveShellQuestion`, then
- * the PUT. `false` = aborted. No substitute value for the state: `null` asks without a number.
+ * The "Archive" flow: await the precheck (a still-running fetch is awaited, a failed one is `null`), then `archiveShellQuestion` with
+ * `archiveChildrenSentence` (child chats that go along also ask, without open shells), then the PUT. `false` = aborted. No substitute
+ * value for the state: `null` asks without a number.
  */
 export async function archiveProcedure(
-  state: Promise<{ terminals?: unknown } | null> | { terminals?: unknown } | null | undefined,
+  state: Promise<{ terminals?: unknown; children?: unknown } | null> | { terminals?: unknown; children?: unknown } | null | undefined,
   { question, execute, t = fill }: { question: (text: string) => Promise<boolean>; execute: () => Promise<unknown>; t?: Translator },
 ): Promise<boolean> {
   const v = await state;
-  const text = archiveShellQuestion(v, t);
+  const shells = archiveShellQuestion(v, t);
+  const children = archiveChildrenSentence(v, t);
+  const text = shells ? [shells, children].filter(Boolean).join(" ") : children ? `${t("Archive?")} ${children}` : null;
   if (text && !(await question(text))) return false;
   await execute();
   return true;
@@ -385,7 +400,7 @@ export function lastWins(): () => () => boolean {
 export interface TargetChat {
   id: string;
   archivedAt?: number | null;
-  /** The chat that started this one as a background run of a graph workflow; set only on a child chat. */
+  /** The parent chat (a coding agent's child chat or a graph workflow's background run); set only on a child chat. */
   parentChatId?: string | null;
   kind?: string | null;
   workspaceId?: string | null;
@@ -397,9 +412,10 @@ export interface TargetChat {
  * the moment of the click, BEFORE its list fetch. After every fetch the flow asks `applies()`: a meanwhile newer request (or another
  * switch) wins, this one opens nothing anymore. The metadata stand BEFORE switching (`setMeta` before `open`). `false` = not opened.
  *
- * Also for a CHILD chat (`parentChatId` set): it is not archived but appears in no chat list; without metadata it would stand untitled
- * for the length of a fetch. It arrives via the event route (`openOtherwise`: card in "Background Tasks", bell, push);
- * `archiveTargetMatches` stays unchanged, so the preselection does not open it. Not archived ⇒ the composer stays open.
+ * Also for a CHILD chat (`parentChatId` set) that is not in THIS list (another project in focus): it is not archived; without
+ * metadata it would stand untitled for the length of a fetch. It arrives via the event route (`openOtherwise`: card in "Background
+ * Tasks", bell, push); `archiveTargetMatches` stays unchanged, so the preselection does not open it. Not archived ⇒ the composer stays
+ * open. (Child chats stand in the chat lists since the child chats of agents, lib/chat-tree.ts; one in the list opens directly.)
  *
  * `openId`: the chat that is OPEN right now (ChatPane `activeIdRef.current`). If it is the target, the flow opens nothing anew and reports
  * `true`: `open()` would otherwise empty pending attachments and approval cards, reset `busy` and rebuild the stream just because a jump

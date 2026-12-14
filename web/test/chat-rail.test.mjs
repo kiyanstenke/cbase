@@ -52,7 +52,8 @@ function installCheck(rail, pane) {
   assert.match(rail, /onContextMenu=\{\(e\) => \{ e\.preventDefault\(\); g\.onContextMenu\(\); onMenu\(c, e\.clientX, e\.clientY\); \}\}/);
   assert.match(rail, /onClick=\{\(\) => onOpen\(c\.id\)\}/);
   assert.match(rail, /tabIndex=\{visible \? 0 : -1\}/);
-  assert.match(pane, /const railChats = useMemo\(\(\) => sections\.flatMap\(\(sec\) => sec\.chats\), \[sections\]\);/, "order of the list");
+  // The rows of the list (child chats below their parent, lib/chat-tree.ts), in the list's order.
+  assert.match(pane, /const railChats = useMemo\(\(\) => sections\.flatMap\(\(sec\) => sec\.rows\.map\(\(r\) => r\.chat\)\), \[sections\]\);/, "order of the list");
   assert.match(pane, /<RailChats\n\s+chats=\{railChats\}[\s\S]{0,400}handles=\{short\.handles\}[\s\S]{0,200}onMenu=\{openMenu\}\n\s+visible=\{listCollapsed\}/, "same handles, same menu");
 }
 const RAIL = read("components", "chat", "ChatRail.tsx");
@@ -71,7 +72,7 @@ const SABOTAGES = [
   { name: "no handles", q: "s", old: "onPointerEnter={g.onPointerEnter}", fresh: "" },
   { name: "no menu", q: "s", old: "onMenu(c, e.clientX, e.clientY);", fresh: "" },
   { name: "always tab stop", q: "s", old: "tabIndex={visible ? 0 : -1}", fresh: "tabIndex={0}" },
-  { name: "other order", q: "p", old: "sections.flatMap((sec) => sec.chats)", fresh: "[...scopedChats]" },
+  { name: "other order", q: "p", old: "sections.flatMap((sec) => sec.rows.map((r) => r.chat))", fresh: "[...scopedChats]" },
   { name: "not mounted", q: "p", old: "handles={short.handles}", fresh: "handles={() => ({} as never)}" },
 ];
 

@@ -482,6 +482,7 @@
     "chat-rail.test.mjs",
     "chat-scrollbar.test.mjs",
     "chat-tabs.test.mjs",
+    "chat-tree.test.mjs",
     "code-instance-binding.test.mjs",
     "code-instance.test.mjs",
     "code-tabs-ways.test.mjs",

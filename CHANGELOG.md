@@ -34,6 +34,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - Code map: a "Show full names" map setting. With it on, every box grows as wide as its whole name — a file box also as wide
   as its longest function row — so no name is cut off. Off by default; boxes placed by hand keep their spot, "Reset layout"
   spaces them out again.
+- Chat list: child chats — chats a coding agent started, and the child chats of background graph workflows — stand slightly
+  indented directly below their parent chat, whatever their age; a chevron on the parent collapses them (remembered per chat on
+  this device). Deleting a parent asks whether its child chats go too or move up one level; archiving names the child chats
+  that go to the archive with it.
 
 ### Changed
 

@@ -461,11 +461,14 @@ test("loadPrecheck + archiveProcedure: a failed precheck is null (never { termin
   assert.equal(await loadPrecheck(async () => v), v, "succeeded ⇒ the value, unchanged");
   // Failed (null) ⇒ question without a number; cancel ⇒ no PUT. The sabotage `?? { terminals: 0 }` would archive here at
   // once — and end a running shell without a word.
-  for (const state of [null, Promise.resolve(null), loadPrecheck(async () => { throw new Error("x"); }), undefined, {}]) {
+  // A failed precheck also names the child chats that may go along, without a number (lib/chat-tree.ts, chat-tree.test.mjs).
+  const unknownShells = "Archive? Open shells could not be checked — any open shell will be ended.";
+  const unknownChildren = `${unknownShells} Child chats, if any, go to the archive with it.`;
+  for (const [state, text] of [[null, unknownChildren], [Promise.resolve(null), unknownChildren], [loadPrecheck(async () => { throw new Error("x"); }), unknownChildren], [undefined, unknownChildren], [{}, unknownShells]]) {
     const p = logValue();
     const r = await archiveProcedure(state, { question: p.question(false), execute: p.perform("put") });
     assert.equal(r, false, "aborted");
-    assert.deepEqual(p.log, [["question", "Archive? Open shells could not be checked — any open shell will be ended."]], `asked without a number, no PUT: ${JSON.stringify(state)}`);
+    assert.deepEqual(p.log, [["question", text]], `asked without a number, no PUT: ${JSON.stringify(state)}`);
   }
   // A REPORTED 0 does not ask; a number asks with the number; yes ⇒ PUT.
   const null0 = logValue();

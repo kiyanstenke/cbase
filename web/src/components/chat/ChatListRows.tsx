@@ -8,6 +8,7 @@ import { BubblePlusIcon, CheckIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon
 import { ArchiveEntry } from "@/components/ArchiveEntry";
 import { MenuSeparator, menuHeader, menuSymbol, menuRow, menuRowDanger } from "@/components/CbKit";
 import type { TooltipHandles, TooltipButtonHandles } from "@/components/chat/ChatTooltip";
+import { CHAT_TREE_INDENT, chatTree, type ChatTreeRow } from "@/lib/chat-tree";
 
 /** The clock on the row of a job chat: the same icon as the "Scheduled" tab (app/workspaces/page.tsx `TabIcon`). */
 const ClockIcon = () => (
@@ -21,16 +22,24 @@ interface Section {
   key: string;
   label: string;
   chats: Chat[];
+  /** The section's chats as rows: child chats directly below their parent (lib/chat-tree.ts), collapsed children left out. */
+  rows: ChatTreeRow<Chat>[];
 }
 
-function buildSections(chats: Chat[], mode: "recent" | "project", projects: Project[]): Section[] {
+// The sections in their order, each nested by `chatTree`: a child stands below its parent within the SAME section; a child whose
+// parent stands in another section (pinned alone, another project) is a top-level row of its own section.
+function buildSections(chats: Chat[], mode: "recent" | "project", projects: Project[], collapsed: ReadonlySet<string> = new Set()): Section[] {
+  return sortSections(chats, mode, projects).map((sec) => ({ ...sec, rows: chatTree(sec.chats, collapsed) }));
+}
+
+function sortSections(chats: Chat[], mode: "recent" | "project", projects: Project[]): Omit<Section, "rows">[] {
   const byDate = (a: Chat, b: Chat) => b.updatedAt - a.updatedAt;
   const pinnedFirst = (a: Chat, b: Chat) => Number(b.pinned) - Number(a.pinned) || byDate(a, b);
 
   if (mode === "recent") {
     const pinned = chats.filter((c) => c.pinned).sort(byDate);
     const rest = chats.filter((c) => !c.pinned).sort(byDate);
-    const secs: Section[] = [];
+    const secs: Omit<Section, "rows">[] = [];
     if (pinned.length) secs.push({ key: "pinned", label: "Pinned", chats: pinned });
     if (rest.length) secs.push({ key: "recent", label: pinned.length ? "History" : "", chats: rest });
     return secs;
@@ -39,7 +48,7 @@ function buildSections(chats: Chat[], mode: "recent" | "project", projects: Proj
   // Grouped by project. A chat whose project no longer exists (deleted, the chat outlived it: legacy data) goes under
   // "No project" instead of in no section, so it does not vanish from the list.
   // `projects` is the project list of the loaded workspace (ChatListPane: workspace.projects), never a half-loaded state.
-  const secs: Section[] = [];
+  const secs: Omit<Section, "rows">[] = [];
   const known = new Set(projects.map((p) => p.id));
   for (const p of projects) {
     const cs = chats.filter((c) => c.projectId === p.id).sort(pinnedFirst);
@@ -59,6 +68,10 @@ function ChatRow({
   onMenu,
   tooltip,
   tooltipButton,
+  depth = 0,
+  childCount = 0,
+  expanded = true,
+  onToggle,
 }: {
   chat: Chat;
   active: boolean;
@@ -66,6 +79,12 @@ function ChatRow({
   unread: boolean;
   onOpen: () => void;
   onMenu: (x: number, y: number) => void;
+  /** Child chats (lib/chat-tree.ts): the level (indented by `CHAT_TREE_INDENT` each, with a faint guide line), the number of direct
+   *  children in the list (> 0 ⇒ the chevron that collapses them), whether they are shown, and the toggle. */
+  depth?: number;
+  childCount?: number;
+  expanded?: boolean;
+  onToggle?: () => void;
   /** The list's tooltip (components/chat/ChatTooltip.tsx): pointer and press on the row, focus on the ⋯. Only the VISIBLE
    *  variant of the list (docked or preview) gets the keyboard handles (`tooltipButton`): the other one sits invisibly in
    *  the DOM, and its ⋯ would show the card next to a foreign row or none via Tab. */
@@ -100,9 +119,21 @@ function ChatRow({
     const inner = innerRef.current;
     if (inner) { inner.style.transition = "transform 0.35s ease"; inner.style.transform = "translateX(0)"; }
   };
+  // Running → spinning hexagon; finished, unread reply → glowing hexagon.
+  const indicator = running ? (
+    <span className="inline-flex animate-[spin_2.6s_linear_infinite]" data-row-running>
+      <CbIcon size={13} />
+    </span>
+  ) : (
+    <span className="inline-flex drop-shadow-[0_0_4px_currentColor]">
+      <CbIcon size={13} filled />
+    </span>
+  );
   return (
     <div
       data-tooltip-row={chat.id}
+      data-tree-depth={depth}
+      style={depth > 0 ? { marginLeft: depth * CHAT_TREE_INDENT } : undefined}
       onClick={onOpen}
       onMouseEnter={startMarquee}
       onMouseLeave={stopMarquee}
@@ -120,21 +151,30 @@ function ChatRow({
       // unread content indents its title; pin, clock and notification mark stay on the right.
       className={`group relative flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 transition-colors ${active ? "bg-edge" : "hover:bg-hover"}`}
     >
-      {/* Working indicator: running → spinning hexagon; finished, unread reply → glowing hexagon. No `title`: the row's tooltip
-          says what it means, and two hints on top of each other would be one too many. It does not yield on hover: the ⋯ is on
-          the right. */}
-      {(running || unread) && (
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-accent">
-          {running ? (
-            <span className="inline-flex animate-[spin_2.6s_linear_infinite]" data-row-running>
-              <CbIcon size={13} />
-            </span>
-          ) : (
-            <span className="inline-flex drop-shadow-[0_0_4px_currentColor]">
-              <CbIcon size={13} filled />
-            </span>
-          )}
-        </span>
+      {/* A child chat's faint guide line, in the middle of the indentation, as the folder's children have their own. */}
+      {depth > 0 && (
+        <span aria-hidden data-tree-guide className="pointer-events-none absolute -bottom-px -top-px w-px bg-edge" style={{ left: -CHAT_TREE_INDENT / 2 }} />
+      )}
+      {/* A parent's chevron collapses its children. It shares the left slot with the working indicator, like the folder row's icon
+          and arrow: with a running or unread chat the indicator stands there and the chevron replaces it on hover. */}
+      {childCount > 0 ? (
+        <button
+          type="button"
+          data-tree-toggle={chat.id}
+          aria-expanded={expanded}
+          aria-label={expanded ? t("Collapse child chats") : t("Expand child chats")}
+          onClick={(e) => { e.stopPropagation(); onToggle?.(); }}
+          className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-dim hover:text-fg"
+        >
+          {(running || unread) && <span className="inline-flex text-accent transition-opacity group-hover:opacity-0">{indicator}</span>}
+          <span className={`${running || unread ? "absolute inset-0 grid place-items-center opacity-0 group-hover:opacity-100" : "inline-flex"} transition-[opacity,transform] duration-200 ${expanded ? "rotate-90" : ""}`}>
+            <ChevronRightIcon />
+          </span>
+        </button>
+      ) : (running || unread) && (
+        // Working indicator. No `title`: the row's tooltip says what it means, and two hints on top of each other would be one too
+        // many. It does not yield on hover: the ⋯ is on the right.
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-accent">{indicator}</span>
       )}
       {/* The title fades out to the right (`cb-fade-r`) instead of ending in "…", and the fade is dropped during the hover
           marquee, otherwise the end of the title would stay blurred. */}

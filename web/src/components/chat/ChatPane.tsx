@@ -6,6 +6,7 @@ import {
   subscribeGlobalEvents, type WorkflowRun, type Workspace,
 } from "@/lib/api";
 import { useConfirm, usePrompt } from "@/components/Prompts";
+import { chatDeleteProcedure, chatDescendants } from "@/lib/chat-tree";
 import { FlatContext } from "@/components/CbKit";
 import { resultToText } from "@/components/AssistantBlocks";
 import { isGateWaitRow } from "@/lib/credit";
@@ -1492,15 +1493,28 @@ export function ChatPane({
     newChat({ folder: folder });
   }
 
+  // A chat with child chats asks whether they go too (the box) or move up one level (lib/chat-tree.ts `chatDeleteProcedure`).
   async function deleteChat(chat: Chat) {
-    if (!(await question(t("Delete chat? History, attachments, and artifacts will be permanently removed."), { ok: t("Delete"), danger: true }))) return;
+    const below = chatDescendants(chats, chat.id);
+    let r;
     try {
-      await api(`/api/chats/${chat.id}`, { method: "DELETE" });
+      r = await chatDeleteProcedure(chat.id, {
+        known: below.length,
+        ask: (text, box) => {
+          let ticked = false;
+          const checkMark = box ? { text: box, onConfirm: (v: boolean) => { ticked = v; } } : undefined;
+          return question(text, { ok: t("Delete"), danger: true, checkMark }).then((yes) => (yes ? { box: ticked } : null));
+        },
+        erase: (path) => api(path, { method: "DELETE" }),
+        t,
+      });
     } catch (e) {
       // A running chat is protected on the server (409): inform the user instead of failing silently.
       alert((e as Error).message || t("Delete failed"));
       return;
     }
+    if (r.status !== "deleted") return;
+    if (r.children === "delete") below.forEach(chatAway);
     chatAway(chat.id);
     loadList().catch(console.error);
     onChanged?.();

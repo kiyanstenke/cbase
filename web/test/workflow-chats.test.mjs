@@ -87,7 +87,9 @@ test("(d) wiring: ChatPane holds the state from init and event, every row and fo
   assert.match(pane, /workflowChats=\{workflowChats\}/);
   const list = read("components/chat/ChatListPane.tsx");
   assert.doesNotMatch(list, /running=\{[^}]*runningChats\.has\(/, "a row or folder asks only runningChats");
-  assert.equal((list.match(/running=\{[^}]*chatWorking\(c\.id, runningChats, workflowChats\)/g) || []).length, 3, "two rows and a folder");
+  // Every chat row of the list (sections and folders, nested by lib/chat-tree.ts) comes from ONE `renderRow`; plus the folder row.
+  assert.equal((list.match(/running=\{[^}]*chatWorking\(c\.id, runningChats, workflowChats\)/g) || []).length, 2, "the row renderer and a folder");
+  assert.equal((list.match(/<ChatRow\b/g) || []).length, 1, "one row renderer");
 });
 
 test("(e) iOS: AppState reads init and event like the web, counted per runId; the coding chat list asks chatWorking", () => {

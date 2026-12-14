@@ -4521,4 +4521,16 @@ export const DE: Record<string, string> = {
   "Changed by the agent in this chat: show it in the chat": "Vom Agenten in diesem Chat geändert: im Chat zeigen",
   "Show in the chat": "Im Chat zeigen",
   "Show on the map": "Auf der Karte zeigen",
+  // Child chats (lib/chat-tree.ts, lib/archive.ts)
+  "Collapse child chats": "Unter-Chats einklappen",
+  "Expand child chats": "Unter-Chats ausklappen",
+  "Delete chat? History, attachments, and artifacts will be permanently removed. It has child chats: keep them (they move up one level) or delete them too.": "Chat löschen? Verlauf, Anhänge und Artefakte werden dauerhaft entfernt. Er hat Unter-Chats: behalten (sie rücken eine Ebene nach oben) oder mitlöschen.",
+  "Delete chat? History, attachments, and artifacts will be permanently removed. It has 1 child chat: keep it (it moves up one level) or delete it too.": "Chat löschen? Verlauf, Anhänge und Artefakte werden dauerhaft entfernt. Er hat 1 Unter-Chat: behalten (er rückt eine Ebene nach oben) oder mitlöschen.",
+  "Delete chat? History, attachments, and artifacts will be permanently removed. It has {n} child chats: keep them (they move up one level) or delete them too.": "Chat löschen? Verlauf, Anhänge und Artefakte werden dauerhaft entfernt. Er hat {n} Unter-Chats: behalten (sie rücken eine Ebene nach oben) oder mitlöschen.",
+  "Also delete the child chat": "Unter-Chat mitlöschen",
+  "Also delete the child chats": "Unter-Chats mitlöschen",
+  "Archive?": "Archivieren?",
+  "Child chats, if any, go to the archive with it.": "Vorhandene Unter-Chats gehen mit ins Archiv.",
+  "Its 1 child chat goes to the archive with it.": "Sein Unter-Chat geht mit ins Archiv.",
+  "Its {n} child chats go to the archive with it.": "Seine {n} Unter-Chats gehen mit ins Archiv.",
 };

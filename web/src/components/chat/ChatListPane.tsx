@@ -26,6 +26,7 @@ import { relative } from "@/lib/chat-format";
 import { dateLocale } from "@/lib/i18n";
 import { chatWorking, type WorkflowChats } from "@/lib/workflow-chats";
 import { contextFilesSentence } from "@/lib/archive";
+import { CHAT_TREE_COLLAPSED_KEY, chatTree, parseCollapsed, toggleCollapsed, type ChatTreeRow } from "@/lib/chat-tree";
 
 // The chat list of the Coding chat: the WHOLE left side as ONE fragment: the docked list (`<aside>`, animated width), the rail of
 // the collapsed list (expand with hover preview, new chat) and the preview as a floating overlay, plus the three sheets that
@@ -221,6 +222,17 @@ export function ChatListPane(props: ChatListPaneProps) {
     };
   }, []);
   const [listSearchOpen, setListSearchOpen] = useState(false);
+  // Collapsed parents of child chats (lib/chat-tree.ts): remembered per chat on this device, default expanded.
+  const [treeCollapsed, setTreeCollapsed] = useState<Set<string>>(() => {
+    try { return parseCollapsed(localStorage.getItem(CHAT_TREE_COLLAPSED_KEY)); } catch { return new Set(); }
+  });
+  const toggleTree = useCallback((id: string) => {
+    setTreeCollapsed((cur) => {
+      const next = toggleCollapsed(cur, id);
+      try { localStorage.setItem(CHAT_TREE_COLLAPSED_KEY, JSON.stringify([...next])); } catch { /* local preference is optional */ }
+      return next;
+    });
+  }, []);
   // The archive view: the header button toggles the column, the normal list shows none of it.
   const [archiveOpen, setArchiveOpen] = useState(false);
   // … and everything that is in no (visible) folder stays in the normal sections.
@@ -230,11 +242,11 @@ export function ChatListPane(props: ChatListPaneProps) {
   }, [scopedChats, visibleFolders]);
   // In project focus there is only one project, so grouping by project makes no sense.
   const sections = useMemo(
-    () => buildSections(looseChats, focusProjectId ? "recent" : sortMode, workspace.projects),
-    [looseChats, sortMode, focusProjectId, workspace.projects],
+    () => buildSections(looseChats, focusProjectId ? "recent" : sortMode, workspace.projects, treeCollapsed),
+    [looseChats, sortMode, focusProjectId, workspace.projects, treeCollapsed],
   );
-  // The rail of the collapsed list: the same chats in the same order, without sections.
-  const railChats = useMemo(() => sections.flatMap((sec) => sec.chats), [sections]);
+  // The rail of the collapsed list: the same rows in the same order (children below their parent), without sections.
+  const railChats = useMemo(() => sections.flatMap((sec) => sec.rows.map((r) => r.chat)), [sections]);
 
   // Fork a chat: a new chat with copied history that splits off its own Claude session from the origin on the first prompt (the
   // original stays untouched). Then open it.
@@ -368,6 +380,28 @@ export function ChatListPane(props: ChatListPaneProps) {
   // the preview with opacity 0). If the search field carried `autoFocus` in both, React would focus one, then the other on
   // showing; the first lost focus, its `onBlur` closed the empty search again, and no field ever appeared. Focus and
   // blur-closing belong only to the VISIBLE instance.
+  // ONE chat row of the list, in a folder or a section: a row of `chatTree` (level, children, collapsed).
+  const renderRow = (r: ChatTreeRow<Chat>, active: boolean) => {
+    const c = r.chat;
+    return (
+      <ChatRow
+        key={c.id}
+        chat={c}
+        active={c.id === activeId}
+        running={chatWorking(c.id, runningChats, workflowChats)}
+        unread={unreadChats.has(c.id)}
+        onOpen={() => open(c.id)}
+        onMenu={(x, y) => openMenu(c, x, y)}
+        tooltip={short.handles(c.id)}
+        tooltipButton={active ? short.buttonHandles(c.id) : undefined}
+        depth={r.depth}
+        childCount={r.children}
+        expanded={r.expanded}
+        onToggle={() => toggleTree(c.id)}
+      />
+    );
+  };
+
   const renderList = (location: "dock" | "peek") => {
     const active = listCollapsed ? location === "peek" : location === "dock";
     // The archive appears only in the VISIBLE instance: two views would load and listen twice.
@@ -569,19 +603,7 @@ export function ChatListPane(props: ChatListPaneProps) {
                         {inside.length === 0 ? (
                           <div className="px-2.5 py-1.5 text-[13px] text-dim">{t("Folder is empty")}</div>
                         ) : (
-                          inside.map((c) => (
-                            <ChatRow
-                              key={c.id}
-                              chat={c}
-                              active={c.id === activeId}
-                              running={chatWorking(c.id, runningChats, workflowChats)}
-                              unread={unreadChats.has(c.id)}
-                              onOpen={() => open(c.id)}
-                              onMenu={(x, y) => openMenu(c, x, y)}
-                              tooltip={short.handles(c.id)}
-                              tooltipButton={active ? short.buttonHandles(c.id) : undefined}
-                            />
-                          ))
+                          chatTree(inside, treeCollapsed).map((r) => renderRow(r, active))
                         )}
                       </div>
                     )}
@@ -647,19 +669,7 @@ export function ChatListPane(props: ChatListPaneProps) {
                   {t(sec.label)}
                 </div>
               )}
-              {sec.chats.map((c) => (
-                <ChatRow
-                  key={c.id}
-                  chat={c}
-                  active={c.id === activeId}
-                  running={chatWorking(c.id, runningChats, workflowChats)}
-                  unread={unreadChats.has(c.id)}
-                  onOpen={() => open(c.id)}
-                  onMenu={(x, y) => openMenu(c, x, y)}
-                  tooltip={short.handles(c.id)}
-                  tooltipButton={active ? short.buttonHandles(c.id) : undefined}
-                />
-              ))}
+              {sec.rows.map((r) => renderRow(r, active))}
             </div>
           ))}
         </AnimatedSwitch>

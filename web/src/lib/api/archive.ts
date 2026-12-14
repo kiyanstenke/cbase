@@ -9,7 +9,14 @@ import type { Chat, ChatFolder } from "./events.js";
 /** A reason for open work as the server writes it (`text` is already translated). */
 export interface ArchiveReasonDoc { reason: string; text: string }
 /** Pre-check on the chat: `GET /api/chats/:id/archive`. */
-export interface ArchivePrecheckChat { archived: boolean; archivedAt: number | null; open: ArchiveReasonDoc[]; terminals: number }
+export interface ArchivePrecheckChat {
+  archived: boolean;
+  archivedAt: number | null;
+  open: ArchiveReasonDoc[];
+  terminals: number;
+  /** Descendants (child chats) that go to the archive with it; missing on a server without child chats. */
+  children?: number;
+}
 /**
  * Pre-check on the folder: `GET /api/chat-folders/:id/archive`. The numbers name what the NEXT action hits: on the
  * active folder `chats` is the number of chats that `PUT {archived:true}` would take along; on the ARCHIVED one exactly

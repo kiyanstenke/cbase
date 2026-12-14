@@ -23,8 +23,9 @@
 // reloads the state; every other error is the line `data-graph-response-error`.
 //
 // "Open" shows the CHILD chat via `cbase-open-chat`, the path of the bell and the agent message card (ChatPane `openTarget` with
-// `openOtherwise`); the child chat is in no chat list, and `openTargetProcedure` (lib/archive.ts) sets its metadata even
-// without `archivedAt` when `parentChatId` is set, so the composer stays open. Stop goes to the chat of the START
+// `openOtherwise`); the child chat stands nested below its orchestrator in the chat list (lib/chat-tree.ts), and where it is not
+// in the list `openTargetProcedure` (lib/archive.ts) sets its metadata even without `archivedAt` when `parentChatId` is set, so the
+// composer stays open. Stop goes to the chat of the START
 // (`POST .../graph-workflows/:startId/stop { from: "human" }`, via `useGraphRuns.stopGraphStart`, which reloads after an
 // error); the end state comes from the `graph_run` event.
 //
