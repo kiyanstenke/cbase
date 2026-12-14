@@ -1,0 +1,62 @@
+// Forking a chat as ONE function — a new chat with the copied history and the inherited CLI session (`fork_pending` makes the
+// first run split off a session of its own via --fork-session; the original stays untouched). Two callers: the route
+// `POST /api/chats/:id/fork` (runs/routes.js — the human's fork, with the genus check `forkRefusal` before it) and the start of
+// any later path that forks. The checks stay with the callers; this only creates.
+
+import crypto from "node:crypto";
+import * as store from "../store.js";
+import * as artifactStore from "../artifacts.js";
+import { T } from "../i18n.js";
+import { providerForChat } from "../providers/index.js";
+import { instanceNameForChat } from "../runs/instance.js";
+import { depositHint } from "../runs/hints.js";
+import { deleteChatPermanently } from "./erase.js";
+import { ultracodeFollowUp } from "./ultracode.js";
+
+/** Fork `chat`. → the new chat row (title "Fork: …", it begins in main). */
+export function forkChat(chat) {
+  const id = chat.id;
+  const now = Date.now();
+  const parentSession = chat.claudeSessionId || null;
+  // The fork is a Coding chat like its original and stays in its folder — it keeps working on the same thing.
+  // The schedule binding (`scheduleId`/`scheduleRunId`) does NOT go along: a fork is no run of the schedule —
+  // otherwise it would stand as a second chat of the same run in its list, carry the clock marker and die
+  // with the schedule. It stays in its folder as an ordinary conversation.
+  // The folder goes along only if it is a Coding folder: a manager folder (legacy of a mixed folder) is not
+  // continued — then the folder drops instead of refusing the fork (it was not chosen, only inherited).
+  const inheritedFolder = chat.folderId ? store.getChatFolder(chat.folderId) : null;
+  const forkFolder = inheritedFolder && inheritedFolder.kind !== "manager" ? inheritedFolder.id : null;
+  // The fork inherits level and ultracode toggle each on its own — through the ONE rule.
+  // Row, history and fork marker in ONE go (store/chats.js createFork): row by row in autocommit would be one
+  // fsync per row, the event loop would stall linearly with the history's length, and an error midway would
+  // leave half a fork without `fork_pending`.
+  // The own choice of level goes along (`effortOwn`).
+  // The target goes along with its pause (`goalPaused`): otherwise a paused target would wake in the fork at
+  // the first run — in the system prompt, with judge and continuation — without the human having resumed it.
+  const forked = store.createFork(id, ultracodeFollowUp(null, {
+    id: crypto.randomUUID(), workspaceId: chat.workspaceId, projectId: chat.projectId, folderId: forkFolder,
+    title: `Fork: ${chat.title}`.slice(0, 120), profile: chat.profile, kind: "normal",
+    model: chat.model, permissionMode: chat.permissionMode, effort: chat.effort, ultracode: !!chat.ultracode,
+    provider: providerForChat(chat), createdAt: now, updatedAt: now,
+  }), { claudeSessionId: parentSession, forkPending: parentSession ? 1 : 0, goal: chat.goal || "", goalPaused: chat.goalPaused && String(chat.goal || "").trim() ? 1 : 0, titled: 1, effortOwn: chat.effortOwn ? 1 : 0, updatedAt: now });
+  // The agenda goes along as a copy: the fork keeps working on the same plan, and from here each keeps its own.
+  try { artifactStore.copyChatArtifacts(id, forked.id); store.copyAgenda(id, forked.id); }
+  catch (e) {
+    // The half-created fork goes through the ONE closing path like every deleted chat — it has no shells and
+    // no subagents yet, but a second, shorter list would be the one forgotten at the next attachment.
+    deleteChatPermanently(forked);
+    throw e;
+  }
+  // A fork begins in main — even if the original works in a copy (it does not inherit `chats.instance`); the
+  // silent hint says so (its files and git states are main's, not the copy's): where the original works, where
+  // the fork works, and how it switches (cbase_switch_instance; the human via the instance choice in the chat).
+  // A copy belongs to no chat — the fork agent must not take it for foreign property.
+  try {
+    const copy = chat.projectId ? instanceNameForChat(id, chat.projectId) : "main";
+    if (copy !== "main") {
+      const name = copy.replace(/^copy-/, "");
+      depositHint(forked.id, T`This chat is a fork of a chat that works in ${copy} (the project's copy "${name}"). This fork works in main; what is in the copy shows up there only after fetching (copy/${name}/… in the main instance). Switching into the copy works with cbase_switch_instance (instance "${copy}").`, { source: "stack-copy" });
+    }
+  } catch (e) { console.error(`[fork] ${forked.id}: hint about the original's copy not deposited:`, e?.message || e); }
+  return store.getChat(forked.id);
+}
