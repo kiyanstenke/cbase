@@ -8,6 +8,18 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Code map: "What depends on this?" in the selection bar lights every function that calls the chosen function, file or folder,
+  directly or through others (calls, callbacks, HTTP bridges, constructions), up to the entry points; a list beside the map
+  counts what is affected per depth and shows each entry point reached with its chain.
+- Code map: functions the agent of the chat changed carry a pen mark ("Show agent changes", on by default); a click on it, or
+  on an entry of the "Agent changes" list in the status line, brings the chat to the front at the message that wrote it.
+- Code map: "Unused: n" in the status line lists the functions nothing calls, by file; a click shows the function on the map.
+- Code map: a minimap and a zoom bar (−, zoom, +, fit) in the corner; "Show the minimap" in the map settings, on by default.
+- Code map on iOS: a read-only sheet from the coding chat's header — search functions and files, a function's callers, callees,
+  the entry points that reach it and its code, and the index status.
+- Agents: the `cbase_codemap` tool asks the code map index for a project — search, callers and callees (up to five deep), the
+  entry points that reach a function with their chains, and a file's functions — instead of searching the code by hand. It
+  reads the stored index only and never starts an indexing pass.
 - Codex: GPT-6.3 Astra. OpenAI's account catalog only lists it to a newer Codex CLI, so it appears in the model picker once
   the backend runs the new CLI; the built-in fallback list carries it too. `/model astra` now points at GPT-6.3 Astra
   (`astra6.2` for GPT-6.2 Astra, `astra6` for GPT-6 Astra).
@@ -17,6 +29,14 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- Code map: hovering a box fades the arrows it does not touch; arrows that skip columns run through the gaps between boxes with
+  rounded bends, and arrows through the same gap share it. Entering a box glides toward it and fades the new level in.
+- Code map: functions with many callers carry a caller count and tint their file's header, entry points stand out, test files
+  are muted.
+- Code map on big projects: only the boxes and arrows in view are drawn, and below 40 % zoom a file box shows its function count
+  instead of its rows; on a test graph of 4,000 functions a pan frame no longer blocks for 140–230 ms.
+- Code map: the status is long-polled — the server answers when the index changes (or after 25 s) instead of being asked every
+  3 seconds; while indexing, the whole graph is fetched again at most every 4 seconds.
 - The agent's task list above the composer: the item in work turns a small ring, and the "n of m done" count is gone. On iOS
   the bar has rounder corners and keeps a gap to the input field.
 - Code map: while it loads or indexes, the empty map shows a small graph drawing its arrows in turn with the status and an
