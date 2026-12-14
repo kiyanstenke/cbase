@@ -412,7 +412,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   }, [crumbs]);
   return (
     <div ref={root} tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col outline-none" onKeyDown={onKey} data-codemap>
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-edge px-3 text-[12.5px]" data-codemap-head>
+      <div className="@container/cmhead flex h-10 shrink-0 items-center gap-2 border-b border-edge px-3 text-[12.5px]" data-codemap-head>
         <div className="flex shrink-0 items-center rounded-lg border border-edge p-0.5" role="tablist" data-codemap-mode={mode}>
           {(["files", "entries"] as const).map((m) => (
             <button key={m} type="button" role="tab" aria-selected={mode === m} className={`rounded-md px-2 py-0.5 text-[12px] ${mode === m ? "bg-hover font-medium text-fg" : "text-dim hover:text-fg"}`} onClick={() => { if (m === mode) return; setMode(m); setCenter((c) => ({ seq: c.seq + 1, key: selection })); }} data-codemap-mode-option={m}>
@@ -431,7 +431,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
           ))}
           {mode === "files" && level === null && <span className="truncate">› {targetName}</span>}
         </nav>
-        <div ref={searchBox} className="relative w-56 shrink" onFocus={() => setSearchOpen(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSearchOpen(false); }} data-codemap-search>
+        <div ref={searchBox} className="relative w-56 min-w-28 shrink" onFocus={() => setSearchOpen(true)} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSearchOpen(false); }} data-codemap-search>
           <Search value={query} onChange={(v) => { setQuery(v); setSearchOpen(true); }} placeholder={t("Find function or file (⌘F)")} onSubmit={() => { if (hits[0]) pick(hits[0].focus); }} />
           {searchOpen && query && (
             <div className={`${popSurface} absolute right-0 top-[calc(100%+4px)] w-80 p-1.5`} role="listbox" data-codemap-hits>
@@ -446,15 +446,15 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             </div>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1" data-codemap-toggles>
+        <div className="flex shrink-0 items-center gap-1 whitespace-nowrap" data-codemap-toggles>
           <FilterChip label={t("Tests")} active={filters.tests} onClick={() => toggle("tests")} title={t("Show test files")} />
           <FilterChip label={t("External code")} active={filters.external} onClick={() => toggle("external")} title={t("Show calls into code outside the project as grey end blocks")} />
           <FilterChip label={t("Changed only")} active={filters.changedOnly} onClick={() => toggle("changedOnly")} title={mode === "entries" ? t("Only entry points whose chain reaches a function changed in this branch") : t("Only functions changed in this branch and their direct neighbours")} />
         </div>
-        <button type="button" className={`${ghostSm} inline-flex items-center gap-1.5`} disabled={!openFileHit} onClick={() => openFileHit && go(openFileHit)} title={openFile ?? t("No file tab is open")} data-codemap-open-file><FileIcon />{t("Go to open file")}</button>
-        <button type="button" className={`${ghostSm} inline-flex items-center gap-1.5`} disabled={indexing} onClick={() => void data.rescan()} title={t("Index every file of the project again")} data-codemap-rescan><RescanIcon spin={indexing} />{t("Rescan")}</button>
-        <button type="button" className={`${ghostSm} inline-flex items-center gap-1.5`} onClick={resetLayout} data-codemap-reset><ResetIcon />{t("Reset layout")}</button>
-        <div ref={settingsRoot} className="relative">
+        <button type="button" className={`${ghostSm} inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap`} aria-label={t("Go to open file")} disabled={!openFileHit} onClick={() => openFileHit && go(openFileHit)} title={openFile ?? t("No file tab is open")} data-codemap-open-file><FileIcon /><span className="hidden @min-[1320px]/cmhead:inline">{t("Go to open file")}</span></button>
+        <button type="button" className={`${ghostSm} inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap`} aria-label={t("Rescan")} disabled={indexing} onClick={() => void data.rescan()} title={t("Index every file of the project again")} data-codemap-rescan><RescanIcon spin={indexing} /><span className="hidden @min-[1320px]/cmhead:inline">{t("Rescan")}</span></button>
+        <button type="button" className={`${ghostSm} inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap`} aria-label={t("Reset layout")} title={t("Reset layout")} onClick={resetLayout} data-codemap-reset><ResetIcon /><span className="hidden @min-[1320px]/cmhead:inline">{t("Reset layout")}</span></button>
+        <div ref={settingsRoot} className="relative shrink-0">
           <button type="button" className={`${ghostSm} px-1.5!`} onClick={() => setSettingsOpen((v) => !v)} aria-label={t("Map settings")} title={t("Map settings")} aria-expanded={settingsOpen} data-codemap-settings-button><GearIcon /></button>
           {settingsOpen && (
             <div className={`${popSurface} absolute right-0 top-[calc(100%+4px)] w-80 p-1.5`} role="dialog" aria-label={t("Map settings")} data-codemap-settings>

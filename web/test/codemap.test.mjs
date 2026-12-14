@@ -915,6 +915,9 @@ const SOURCE_CHECKS = {
     has(w, F, "aria-label={t(\"Loading…\")}><CodeSkeleton /></div>", "code on its way keeps the pane's shape");
     has(w, F, "data-codemap-flow-loading>", "and so does the flow");
     has(w, "app/globals.css", "  .cb-cm-swap, .cb-cm-pulse { animation: none; }", "reduced motion keeps still");
+    has(w, "components/codemap/CodemapView.tsx", "<div className=\"@container/cmhead flex h-10", "the head is the frame its narrow layout measures");
+    if ((w["components/codemap/CodemapView.tsx"].match(/<span className="hidden @min-\[1320px\]\/cmhead:inline">/g) || []).length !== 3) throw new Error("components/codemap/CodemapView.tsx: on a narrow head the three action buttons show only their icon");
+    if ((w["components/codemap/CodemapView.tsx"].match(/inline-flex shrink-0 items-center gap-1\.5 whitespace-nowrap`\} aria-label=/g) || []).length !== 3) throw new Error("components/codemap/CodemapView.tsx: the action buttons never wrap or squeeze and keep their name");
   },
   // Meaning by form: hotspots, entry points, test files.
   meaningWire(w) {
@@ -1210,6 +1213,8 @@ const SOURCE_SABOTAGES = {
   "old file text shown for another file": { file: "components/codemap/CodemapFlow.tsx", old: "  if (source.key !== wantKey) setSource(", fresh: "  if (false) setSource(", catches: "fallback" },
   "marks carry over": { file: "components/codemap/CodemapFlow.tsx", old: "if (markFor !== id) { setMarkFor(id); setHoverMark(null); setPinned(null); }", fresh: "", catches: "fallback" },
   "width observes a stale root": { file: "components/codemap/CodemapFlow.tsx", old: "}, [root]);", fresh: "}, []);", catches: "fallback" },
+  "narrow head keeps the labels": { file: "components/codemap/CodemapView.tsx", old: "<span className=\"hidden @min-[1320px]/cmhead:inline\">{t(\"Rescan\")}</span>", fresh: "{t(\"Rescan\")}", catches: "fallback" },
+  "action buttons wrap": { file: "components/codemap/CodemapView.tsx", old: "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap`} aria-label={t(\"Rescan\")}", fresh: "inline-flex items-center gap-1.5`} aria-label={t(\"Rescan\")}", catches: "fallback" },
   "open in code without a name": { file: "components/codemap/CodemapFlow.tsx", old: "title={t(\"Open in code\")} aria-label={t(\"Open in code\")} data-codemap-open-code>", fresh: "data-codemap-open-code>", catches: "fallback" },
   "empty code pane while loading": { file: "components/codemap/CodemapFlow.tsx", old: "aria-label={t(\"Loading…\")}><CodeSkeleton /></div>", fresh: "aria-label={t(\"Loading…\")} />", catches: "fallback" },
   "flow loading as text": { file: "components/codemap/CodemapFlow.tsx", old: " data-codemap-flow-loading>", fresh: ">", catches: "fallback" },

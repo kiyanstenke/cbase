@@ -57,6 +57,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- The code map's toolbar no longer breaks its buttons over two lines on narrow windows: below a certain width "Go to open
+  file", "Rescan" and "Reset layout" show only their icon, and no button squeezes.
 - Switching between the chat and the code map no longer makes the map (or the chat) jump down and back up for a frame: the
   header is measured again before paint when its title row comes or goes.
 - The agent's task list no longer vanishes for a moment when an item is checked off: a task-list call that is still
