@@ -28,3 +28,5 @@ let LocDE: [String: String] = LocDEBase
     .merging(LocDEGit) { _, git in git }
     // Project timeline
     .merging(LocDETimeline) { _, timeline in timeline }
+    // Code map
+    .merging(LocDECodemap) { _, codemap in codemap }

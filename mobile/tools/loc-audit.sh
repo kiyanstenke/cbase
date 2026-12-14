@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks that every translation key L("…") used in the code (English) has a German counterpart in LocDEBase, LocDEMobile,
 # LocDECommunication, LocDEOuterLoop, LocDEProjects, LocDEPreview, LocDEInstances, LocDESkills, LocDEChats, LocDEAgenda,
-# LocDEAdministration, LocDEUsage, LocDEMcp, LocDEScheduled, LocDEGit or LocDETimeline. The English UI string IS the key — if it is
+# LocDEAdministration, LocDEUsage, LocDEMcp, LocDEScheduled, LocDEGit, LocDETimeline or LocDECodemap. The English UI string IS the key — if it is
 # missing from the dictionary, the German version shows English.
 #
 #   bash tools/loc-audit.sh          # missing keys only
@@ -36,7 +36,7 @@ entry_pattern = re.compile(r'^\s*"((?:[^"\\]|\\.)*)"\s*:\s*"', re.MULTILINE)
 # (otherwise the order in LocDE.swift would silently decide). The same holds for LocDEOuterLoop.swift: it may carry no key of the
 # three other tables.
 tables = {}
-for name in ("LocDEBase.swift", "LocDEMobile.swift", "LocDECommunication.swift", "LocDEOuterLoop.swift", "LocDEProjects.swift", "LocDEPreview.swift", "LocDEInstances.swift", "LocDESkills.swift", "LocDEChats.swift", "LocDEAgenda.swift", "LocDEAdministration.swift", "LocDEUsage.swift", "LocDEMcp.swift", "LocDEScheduled.swift", "LocDEGit.swift", "LocDETimeline.swift"):
+for name in ("LocDEBase.swift", "LocDEMobile.swift", "LocDECommunication.swift", "LocDEOuterLoop.swift", "LocDEProjects.swift", "LocDEPreview.swift", "LocDEInstances.swift", "LocDESkills.swift", "LocDEChats.swift", "LocDEAgenda.swift", "LocDEAdministration.swift", "LocDEUsage.swift", "LocDEMcp.swift", "LocDEScheduled.swift", "LocDEGit.swift", "LocDETimeline.swift", "LocDECodemap.swift"):
     file = next(iter(sorted(source.rglob(name))), None)  # may live under Kit/
     if file is None:
         continue
@@ -104,6 +104,11 @@ for key in sorted(tables.get("LocDEGit.swift", set()) & _other_git):
 _other_timeline = _other_git | tables.get("LocDEGit.swift", set())
 for key in sorted(tables.get("LocDETimeline.swift", set()) & _other_timeline):
     duplicates.append(f"LocDETimeline.swift (already in one of the fifteen other tables): {key}")
+
+# LocDECodemap.swift: the same rule — no key of the sixteen other tables.
+_other_codemap = _other_timeline | tables.get("LocDETimeline.swift", set())
+for key in sorted(tables.get("LocDECodemap.swift", set()) & _other_codemap):
+    duplicates.append(f"LocDECodemap.swift (already in one of the sixteen other tables): {key}")
 
 if duplicates:
     print(f"{len(duplicates)} DUPLICATE keys (crash at start!):")
