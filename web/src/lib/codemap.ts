@@ -57,7 +57,12 @@ export type LevelView = {
   bandOf?: ReadonlyMap<string, string>;
   bandOrder?: readonly string[];
   chain?: (key: string) => { nodes: Set<string>; edges: Set<string> };
+  /** The files view: where each function at the end of a drawn arrow ends on this level (impactLit maps function links to arrows). */
+  anchors?: ReadonlyMap<string, Anchor>;
 };
+/** The key of a fine arrow (per anchor pair and kind) and of a bundled one (per node pair). */
+const fineKey = (a: Anchor, b: Anchor, k: EdgeKind): string => `${a.node}\u0000${a.row ?? ""}\u0000${b.node}\u0000${b.row ?? ""}\u0000${k}`;
+const bundleKey = (a: Anchor, b: Anchor): string => `${a.node}\u0000${b.node}`;
 
 // ── Paths ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export const parentOf = (p: string): string => { const i = p.lastIndexOf("/"); return i > 0 ? p.slice(0, i) : ""; };
@@ -232,9 +237,10 @@ export function levelView(g: CodemapGraph, level0: string): LevelView {
     return { node: key, row: null };
   };
   const fine = new Map<string, MapEdge>();
+  const anchors = new Map<string, Anchor>();
   const add = (from: Anchor, to: Anchor, k: EdgeKind) => {
     const dashed = k === "callback" || k === "bridge";
-    const key = `${from.node}\u0000${from.row ?? ""}\u0000${to.node}\u0000${to.row ?? ""}\u0000${k}`;
+    const key = fineKey(from, to, k);
     const e = fine.get(key);
     if (e) e.count += 1; else fine.set(key, { key, from, to, kind: k, count: 1, dashed });
   };
@@ -246,6 +252,8 @@ export function levelView(g: CodemapGraph, level0: string): LevelView {
     const inLevel = (f: CodemapFunction) => (kind === "file" ? f.file === level : isUnder(f.file, level));
     if (!inLevel(a0) && !inLevel(b0)) return;
     const a = anchorOf(fromId)!, b = anchorOf(toId)!;
+    anchors.set(fromId, a);
+    anchors.set(toId, b);
     if (a.node === b.node && (a.row === null || b.row === null || a.row === b.row)) return; // inside one closed box
     add(a, b, k);
   };
@@ -264,7 +272,7 @@ export function levelView(g: CodemapGraph, level0: string): LevelView {
   const bundle = new Map<string, MapEdge>();
   for (const e of edges) {
     if (e.from.node === e.to.node) continue;
-    const key = `${e.from.node}\u0000${e.to.node}`;
+    const key = bundleKey(e.from, e.to);
     const b = bundle.get(key);
     if (b) { b.count += e.count; b.dashed = b.dashed && e.dashed; if (b.kind !== e.kind) b.kind = "call"; }
     else bundle.set(key, { key, from: { node: e.from.node, row: null }, to: { node: e.to.node, row: null }, kind: e.kind, count: e.count, dashed: e.dashed });
@@ -272,7 +280,7 @@ export function levelView(g: CodemapGraph, level0: string): LevelView {
   // Order: folders, files, function blocks by line, then outside and external (stable for the layout).
   const rank: Record<NodeKind, number> = { folder: 0, file: 1, function: 2, outside: 3, external: 4, entry: 5 };
   const list = [...nodes.values()].sort((a, b) => rank[a.kind] - rank[b.kind] || (a.kind === "function" ? 0 : a.label.localeCompare(b.label)));
-  return { level, kind, nodes: list, edges, bundled: [...bundle.values()] };
+  return { level, kind, nodes: list, edges, bundled: [...bundle.values()], anchors };
 }
 
 /** The arrows that touch `key` (a node, or a function row inside a node): the highlight of a single click (E7). */
@@ -324,6 +332,12 @@ export function searchMap(g: CodemapGraph, query: string, limit = 20): SearchHit
     hits.push({ kind: "file", key: d.path, label: baseOf(d.path), detail: d.path, focus: { level: parentOf(d.path), select: d.path }, s: s + 0.5 });
   }
   return hits.sort((a, b) => a.s - b.s || a.label.length - b.label.length || a.label.localeCompare(b.label)).slice(0, limit).map(({ s: _s, ...h }) => h);
+}
+
+/** The focus for a function by id (the lists of the view: unused, impact, agent changes); null if the map does not know it. */
+export function focusOn(g: CodemapGraph, id: string): MapFocus | null {
+  const f = g.functions.find((x) => x.id === id);
+  return f ? fileFocus(g, f.file, id) : null;
 }
 
 /** The focus for a function or a file: a file with a language is entered (its functions as blocks), another one is selected in its folder. */
@@ -499,4 +513,147 @@ export function entriesView(g: CodemapGraph, open: Readonly<Record<EntryGroup, b
   const list = [...nodes.values()];
   const bandOrder = [...new Set(list.map((n) => band.get(n.key)!))];
   return { view: { level: "@entries", kind: "file", nodes: list, edges, bundled: edges, chain, bandOf: band, bandOrder }, counts };
+}
+
+// ── The lists of the view: unused, what depends on a function, what the agent changed ────────────────────────────────────────────
+/** The "unused?" candidates (unusedSet) per file: files by path, functions by line within. */
+export function unusedList(g: CodemapGraph, unused: ReadonlySet<string>): { file: string; fns: string[] }[] {
+  const per = new Map<string, CodemapFunction[]>();
+  for (const f of g.functions) {
+    if (!unused.has(f.id)) continue;
+    let l = per.get(f.file); if (!l) per.set(f.file, (l = [])); l.push(f);
+  }
+  return [...per].sort(([a], [b]) => a.localeCompare(b)).map(([file, fs]) => ({ file, fns: fs.sort((a, b) => a.start.line - b.start.line).map((f) => f.id) }));
+}
+
+// What depends on a function, a file or a folder (the IMPACT): every function that calls into it, directly (depth 1) or through
+// others (depth n), over calls, callbacks, HTTP bridges and constructions of its classes; the entry points that start one of them
+// (the graph's entries, routes, and the roots no one calls), each with its CHAIN: the started function first, the target last.
+export type ImpactEntry = { key: string; kind: EntryGroup | "route"; label: string; file: string; line: number; chain: string[] };
+export type Impact = {
+  key: string;
+  /** Every function in the impact and its depth: the target's own functions 0, their callers 1, and so on. */
+  depth: Map<string, number>;
+  /** Per depth from 1: how many functions and files. */
+  levels: { depth: number; functions: number; files: number }[];
+  /** The functions and files that depend on the target (depth ≥ 1). */
+  functions: number;
+  files: number;
+  /** The files of every function in the impact (the target's included): the boxes that light up. */
+  touched: Set<string>;
+  /** The function links inside the impact (caller → callee, the callee in the impact) as the map draws them. */
+  links: { from: string; to: string; kind: EdgeKind }[];
+  entries: ImpactEntry[];
+};
+const IMPACT_ORDER: readonly (EntryGroup | "route")[] = ["http", "route", "page", "main", "hook", "tool", "scheduled", "roots"];
+
+/** `key`: a function id, or a file or folder path (its functions). Null when the graph knows no function under it. */
+export function impactOf(g: CodemapGraph, key: string): Impact | null {
+  const fns = new Map(g.functions.map((f) => [f.id, f]));
+  const seeds = fns.has(key) ? [key] : g.functions.filter((f) => isUnder(f.file, key)).map((f) => f.id);
+  if (!seeds.length) return null;
+  const callers = new Map<string, { from: string; kind: EdgeKind }[]>();
+  const add = (to: string, from: string, kind: EdgeKind) => { let l = callers.get(to); if (!l) callers.set(to, (l = [])); l.push({ from, kind }); };
+  for (const e of g.edges) if (e.from !== e.to) add(e.to, e.from, e.kind === "callback" ? "callback" : "call");
+  for (const b of g.bridges) add(b.to, b.from, "bridge");
+  // a class without a constructor of its own: whoever constructs it depends on the file that holds it
+  const classes = fns.has(key) ? [] : g.classes.filter((c) => isUnder(c.file, key)).map((c) => c.id);
+  for (const c of g.constructs) add(c.to, c.from, "call");
+  const depth = new Map<string, number>(), next = new Map<string, string>();
+  const queue = [...seeds, ...classes];
+  for (const id of queue) depth.set(id, 0);
+  const links: Impact["links"] = [];
+  for (let i = 0; i < queue.length; i++) {
+    const x = queue[i];
+    for (const { from, kind } of callers.get(x) ?? []) {
+      if (!fns.has(from)) continue;
+      if (fns.has(x)) links.push({ from, to: x, kind });
+      if (depth.has(from)) continue;
+      depth.set(from, depth.get(x)! + 1);
+      next.set(from, x);
+      queue.push(from);
+    }
+  }
+  for (const c of classes) depth.delete(c);
+  const chainOf = (id: string): string[] => { const out = [id]; for (let x = next.get(id); x !== undefined && fns.has(x); x = next.get(x)) out.push(x); return out; };
+  const per = new Map<number, { functions: number; files: Set<string> }>();
+  const touched = new Set<string>(), files = new Set<string>();
+  for (const [id, d] of depth) {
+    const f = fns.get(id)!;
+    touched.add(f.file);
+    if (d === 0) continue;
+    files.add(f.file);
+    let p = per.get(d); if (!p) per.set(d, (p = { functions: 0, files: new Set() }));
+    p.functions += 1;
+    p.files.add(f.file);
+  }
+  const entries: ImpactEntry[] = [];
+  const started = new Set<string>();
+  for (const e of g.entries) {
+    for (const t of e.targets) started.add(t);
+    const hit = e.targets.filter((t) => depth.has(t)).sort((a, b) => depth.get(a)! - depth.get(b)!)[0];
+    if (hit) entries.push({ key: e.key, kind: e.kind, label: e.label, file: e.file, line: e.line, chain: chainOf(hit) });
+  }
+  const called = new Set<string>();
+  for (const e of g.edges) if (e.from !== e.to) called.add(e.to);
+  for (const b of g.bridges) called.add(b.to);
+  for (const [id, d] of depth) {
+    const f = fns.get(id)!;
+    if (started.has(id)) continue;
+    if (f.kind === "route") entries.push({ key: `route:${id}`, kind: "route", label: fnLabel(f), file: f.file, line: f.start.line, chain: chainOf(id) });
+    else if (d > 0 && !called.has(id)) entries.push({ key: `root:${id}`, kind: "roots", label: fnLabel(f), file: f.file, line: f.start.line, chain: chainOf(id) });
+  }
+  entries.sort((a, b) => IMPACT_ORDER.indexOf(a.kind) - IMPACT_ORDER.indexOf(b.kind) || a.chain.length - b.chain.length || a.label.localeCompare(b.label));
+  const levels = [...per].sort(([a], [b]) => a - b).map(([d, p]) => ({ depth: d, functions: p.functions, files: p.files.size }));
+  return { key, depth, levels, functions: depth.size - seeds.length, files: files.size, touched, links, entries };
+}
+
+/** What of a level the impact lights: the boxes, rows and blocks holding one of its functions, the entries that start one, and the
+ *  arrows its links run on (fine and bundled keys; in the entry-points view every function is a node, so an arrow between two lit
+ *  nodes is one of its links). */
+export function impactLit(view: LevelView, imp: Impact): { nodes: Set<string>; edges: Set<string> } {
+  const nodes = new Set<string>(), edges = new Set<string>();
+  const entryKeys = new Set(imp.entries.map((e) => `entry:${e.key}`));
+  for (const n of view.nodes) {
+    if (n.fn ? imp.depth.has(n.fn) : n.kind === "entry" ? entryKeys.has(n.key) : n.kind !== "external" && [...imp.touched].some((f) => isUnder(f, n.path))) nodes.add(n.key);
+    for (const r of n.rows) if (imp.depth.has(r)) nodes.add(r);
+  }
+  if (view.anchors) {
+    for (const l of imp.links) {
+      const a = view.anchors.get(l.from), b = view.anchors.get(l.to);
+      if (!a || !b) continue;
+      edges.add(fineKey(a, b, l.kind));
+      edges.add(bundleKey(a, b));
+    }
+  } else for (const e of view.edges) if (nodes.has(e.from.node) && nodes.has(e.to.node)) edges.add(e.key);
+  return { nodes, edges };
+}
+
+/** A file an agent tool wrote (relative to the project) and WHERE in the chat: the place (the history's bubble index). */
+export type AgentWrite = { path: string; at: number };
+export type AgentMarks = {
+  /** Functions with a change mark in a file the agent wrote → the places, ascending. */
+  fns: Map<string, number[]>;
+  /** Every file of the map the agent wrote → the places, ascending. */
+  files: Map<string, number[]>;
+  /** Per file (by path): its marked functions (by line; none = the file itself carries the mark) and the places. */
+  list: { file: string; fns: string[]; at: number[] }[];
+};
+/** Which functions the agent of a chat touched: in each file it wrote, the functions the graph marks as changed; a written file
+ *  without one is marked as a whole. Files the map does not know drop. */
+export function agentMarks(g: CodemapGraph, writes: readonly AgentWrite[]): AgentMarks {
+  const known = new Map(g.files.map((d) => [d.path, d]));
+  const at = new Map<string, Set<number>>();
+  for (const w of writes) { if (!known.has(w.path)) continue; let s = at.get(w.path); if (!s) at.set(w.path, (s = new Set())); s.add(w.at); }
+  const byId = new Map(g.functions.map((f) => [f.id, f]));
+  const fns = new Map<string, number[]>(), files = new Map<string, number[]>();
+  const list: AgentMarks["list"] = [];
+  for (const [path, s] of [...at].sort(([a], [b]) => a.localeCompare(b))) {
+    const places = [...s].sort((a, b) => a - b);
+    files.set(path, places);
+    const marked = g.changed.ok ? known.get(path)!.functions.filter((id) => byId.get(id)?.change).sort((a, b) => byId.get(a)!.start.line - byId.get(b)!.start.line) : [];
+    for (const id of marked) fns.set(id, places);
+    list.push({ file: path, fns: marked, at: places });
+  }
+  return { fns, files, list };
 }

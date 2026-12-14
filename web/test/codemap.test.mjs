@@ -177,6 +177,23 @@ const SABOTAGES = {
   "hot: one level only": { mod: "map", old: "d.callers >= 2 * bar ? 2 : 1", fresh: "1", catches: "meaning" },
   "entry marks: routes forgotten": { mod: "map", old: "  for (const f of g.functions) if (f.kind === \"route\") { fns.add(f.id); files.add(f.file); }\n", fresh: "", catches: "meaning" },
   "entry marks: entry targets forgotten": { mod: "map", old: "for (const e of g.entries) { files.add(e.file); for (const t of e.targets) fns.add(t); }", fresh: "for (const e of g.entries) { files.add(e.file); }", catches: "meaning" },
+  "unused list unsorted": { mod: "map", old: "[...per].sort(([a], [b]) => a.localeCompare(b)).map(([file, fs])", fresh: "[...per].map(([file, fs])", catches: "lists" },
+  "list focus on the folder": { mod: "map", old: "return f ? fileFocus(g, f.file, id) : null;", fresh: "return f ? { level: parentOf(f.file), select: id } : null;", catches: "lists" },
+  "impact without bridges": { mod: "map", old: "  for (const b of g.bridges) add(b.to, b.from, \"bridge\");\n", fresh: "", catches: "impact" },
+  "impact without callbacks": { mod: "map", old: "if (e.from !== e.to) add(e.to, e.from, e.kind === \"callback\" ? \"callback\" : \"call\");", fresh: "if (e.from !== e.to && e.kind !== \"callback\") add(e.to, e.from, \"call\");", catches: "impact" },
+  "impact stops at the direct callers": { mod: "map", old: "      queue.push(from);\n    }", fresh: "    }", catches: "impact" },
+  "impact without constructions": { mod: "map", old: "  for (const c of g.constructs) add(c.to, c.from, \"call\");\n", fresh: "", catches: "impact" },
+  "impact counts the target": { mod: "map", old: "functions: depth.size - seeds.length,", fresh: "functions: depth.size,", catches: "impact" },
+  "impact chain upside down": { mod: "map", old: "out.push(x); return out; };", fresh: "out.push(x); return out.reverse(); };", catches: "impact" },
+  "impact without roots": { mod: "map", old: "    else if (d > 0 && !called.has(id)) entries.push(", fresh: "    else if (false) entries.push(", catches: "impact" },
+  "impact without routes": { mod: "map", old: "    if (f.kind === \"route\") entries.push(", fresh: "    if (false) entries.push(", catches: "impact" },
+  "impact lights every arrow between lit boxes": { mod: "map", old: "  if (view.anchors) {", fresh: "  if (false) {", catches: "impact" },
+  "impact lights no bundle": { mod: "map", old: "      edges.add(bundleKey(a, b));\n", fresh: "", catches: "impact" },
+  "impact boxes stay dark": { mod: "map", old: "n.kind !== \"external\" && [...imp.touched].some((f) => isUnder(f, n.path))", fresh: "false", catches: "impact" },
+  "agent marks every function of the file": { mod: "map", old: "known.get(path)!.functions.filter((id) => byId.get(id)?.change)", fresh: "known.get(path)!.functions.filter(Boolean)", catches: "agentMarks" },
+  "agent marks trust invalid marks": { mod: "map", old: "const marked = g.changed.ok ? known", fresh: "const marked = true ? known", catches: "agentMarks" },
+  "agent marks keep unknown files": { mod: "map", old: "if (!known.has(w.path)) continue; let s", fresh: "if (!w.path) continue; let s", catches: "agentMarks" },
+  "agent places unsorted": { mod: "map", old: "const places = [...s].sort((a, b) => a - b);", fresh: "const places = [...s];", catches: "agentMarks" },
   "layout: back edges rank": { mod: "lay", old: "      if (s === 1) continue; // back edge\n", fresh: "      if (s === 1) { forward.get(top.k)!.push(next); continue; }\n", catches: "layout" },
   "layout: columns overlap": { mod: "lay", old: "    x += w + gapX;", fresh: "    x += gapX;", catches: "layout" },
   "layout: loose nodes unplaced": { mod: "lay", old: "  if (loose.length) {", fresh: "  if (false) {", catches: "layout" },
@@ -623,6 +640,58 @@ CHECKS.meaning = ({ map, api }) => {
   assert.deepEqual([...e.fns].sort(), [id("lonely"), id("route"), id("served")].sort(), "routes and what an entry starts");
   assert.deepEqual([...e.files].sort(), ["src/a.ts", "src/b.ts"], "and the files that hold one");
 };
+
+// The lists of the view: unused per file, what depends on a function (impact), what the agent of the chat changed.
+CHECKS.lists = ({ map, api }) => {
+  const g = map.filterGraph(api.normCodemapGraph(RAW), OFF);
+  assert.deepEqual(map.unusedList(g, new Set([id("lonely"), id("served"), id("a2"), id("d1")])), [{ file: "lib/d.py", fns: [id("d1")] }, { file: "src/a.ts", fns: [id("a2"), id("lonely")] }, { file: "src/b.ts", fns: [id("served")] }], "files by path, functions by line");
+  assert.deepEqual(map.focusOn(g, id("c1")), { level: "src/sub/c.ts", select: id("c1") }, "a function of the list lands in its file");
+  assert.equal(map.focusOn(g, "nowhere#x"), null, "an unknown function goes nowhere");
+};
+CHECKS.impact = ({ map, api }) => {
+  const g = map.filterGraph(api.normCodemapGraph(RAW_E), OFF);
+  let imp = map.impactOf(g, id("c1"));
+  assert.deepEqual([...imp.depth].sort(), [[id("a1"), 1], [id("a2"), 1], [id("c1"), 0]].sort(), "direct callers over a call and a callback, at depth 1");
+  assert.deepEqual([imp.functions, imp.files, imp.levels], [2, 1, [{ depth: 1, functions: 2, files: 1 }]], "two functions in one file depend on it");
+  assert.deepEqual(imp.entries.map((e) => [e.kind, e.chain]), [["roots", [id("a1"), id("c1")]]], "no entry reaches c1; a1 is a root no one calls");
+  imp = map.impactOf(g, id("served"));
+  assert.deepEqual([imp.depth.get(id("a2")), imp.depth.get(id("a1"))], [1, 2], "over the HTTP bridge, then on to its caller");
+  assert.deepEqual(imp.levels, [{ depth: 1, functions: 1, files: 1 }, { depth: 2, functions: 1, files: 1 }], "the count per depth");
+  assert.deepEqual(imp.entries.map((e) => [e.key, e.chain]), [["http:served", [id("served")]], [`root:${id("a1")}`, [id("a1"), id("a2"), id("served")]]], "the HTTP entry first, then the root with its chain down to the target");
+  imp = map.impactOf(g, id("route"));
+  assert.deepEqual(imp.entries.map((e) => e.key), [`route:${id("route")}`], "a route is its own entry point");
+  assert.deepEqual([...map.impactOf(g, "src/sub").depth.keys()].sort(), [...map.impactOf(g, id("c1")).depth.keys()].sort(), "a folder: the functions under it");
+  assert.equal(map.impactOf(g, "nowhere"), null, "nothing under it, no impact");
+  const withTests = map.impactOf(map.filterGraph(api.normCodemapGraph(RAW_E), { ...OFF, tests: true }), id("c1"));
+  assert.equal(withTests.depth.get(id("t1")), 2, "a test calling a1 counts when tests are on");
+  assert.deepEqual(withTests.entries.map((e) => e.key), [`root:${id("t1")}`], "and a1 is no root then");
+  const gc = map.filterGraph(api.normCodemapGraph({ ...RAW, classes: [{ id: "class:src/sub/c.ts#Box", file: "src/sub/c.ts", name: "Box", line: 9, character: 6 }], constructs: [{ from: FN.d1.id, to: "class:src/sub/c.ts#Box", sites: [] }] }), OFF);
+  assert.equal(map.impactOf(gc, "src/sub/c.ts").depth.get(id("d1")), 1, "constructing a class of the file depends on it");
+  assert.equal(map.impactOf(gc, "src/sub/c.ts").depth.has("class:src/sub/c.ts#Box"), false, "the class itself is no function of the impact");
+  // On a level: the boxes, rows and arrows its links run on.
+  const v = map.levelView(g, "src");
+  const lit = map.impactLit(v, map.impactOf(g, id("d1")));
+  for (const k of ["src/a.ts", "src/b.ts", "out:lib", id("a1"), id("b1")]) assert.ok(lit.nodes.has(k), `${k} lights`);
+  assert.equal(lit.nodes.has("src/sub"), false, "a box with no function of the impact stays");
+  assert.ok(lit.edges.has(edge(v, id("a1"), id("b1")).key) && lit.edges.has(edge(v, id("b1"), "out:lib").key), "the fine arrows of the chain");
+  assert.equal(lit.edges.has(edge(v, id("a1"), "src/sub").key), false, "an arrow between lit boxes that is no link stays");
+  assert.ok(v.bundled.filter((e) => lit.edges.has(e.key)).map((e) => `${e.from.node}>${e.to.node}`).sort().join() === "src/a.ts>src/b.ts,src/b.ts>out:lib", "and the bundled ones");
+  const ev = map.entriesView(g, { ...map.DEFAULT_ENTRY_GROUPS, roots: true }, OFF).view;
+  const el = map.impactLit(ev, map.impactOf(g, id("served")));
+  assert.ok(el.nodes.has("entry:http:served") && el.nodes.has(id("a2")), "the entry and its bridge caller light in the entry-points view");
+  assert.ok(ev.edges.filter((e) => el.edges.has(e.key)).some((e) => e.from.node === id("a2") && e.to.node === "entry:http:served"), "the bridge into the entry lights");
+  assert.equal(ev.edges.filter((e) => el.edges.has(e.key)).some((e) => e.to.node === id("b1")), false, "a callee outside the impact stays");
+};
+CHECKS.agentMarks = ({ map, api }) => {
+  const g = api.normCodemapGraph(RAW);
+  const m = map.agentMarks(g, [{ path: "src/b.ts", at: 3 }, { path: "src/a.ts", at: 5 }, { path: "src/b.ts", at: 1 }, { path: "nope.ts", at: 2 }, { path: "src/b.ts", at: 3 }]);
+  assert.deepEqual([...m.fns], [[id("b1"), [1, 3]]], "in a written file the functions with a change mark, with every place");
+  assert.deepEqual([...m.files], [["src/a.ts", [5]], ["src/b.ts", [1, 3]]], "every written file the map knows");
+  assert.deepEqual(m.list, [{ file: "src/a.ts", fns: [], at: [5] }, { file: "src/b.ts", fns: [id("b1")], at: [1, 3] }], "a file without a marked function carries the mark itself");
+  const off = map.agentMarks({ ...g, changed: { ...g.changed, ok: false } }, [{ path: "src/b.ts", at: 1 }]);
+  assert.deepEqual([off.fns.size, off.list[0].fns], [0, []], "without valid change marks only the file");
+};
+Object.assign(WHICH, { lists: "map", impact: "map", agentMarks: "map" });
 
 test("(1) the modules: API seam, levels, filters, unused, search, focus, glow, layout", async () => {
   for (const [name, check] of Object.entries(CHECKS)) {
