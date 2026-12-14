@@ -170,6 +170,12 @@ const SABOTAGES = {
   "zoom: the point under the pointer moves": { mod: "lay", old: "({ k, x: px - ((px - tf.x) * k) / tf.k, y: py - ((py - tf.y) * k) / tf.k })", fresh: "({ k, x: tf.x, y: tf.y })", catches: "minimap" },
   "step: up comes in like down": { mod: "map", old: "  if (isUnder(prev, next)) return \"out\";\n", fresh: "", catches: "step" },
   "step: everything goes in": { mod: "map", old: "  if (isUnder(next, prev)) return \"in\";\n", fresh: "  if (next.startsWith(prev)) return \"in\";\n", catches: "step" },
+  "hot: no floor": { mod: "map", old: "const bar = called.length < HOT_SAMPLE ? HOT_MIN : Math.max(HOT_MIN, called[Math.floor(called.length * 0.95)]);", fresh: "const bar = called.length < HOT_SAMPLE ? 1 : Math.max(1, called[Math.floor(called.length * 0.95)]);", catches: "meaning" },
+  "hot: bar not the project's": { mod: "map", old: "const bar = called.length < HOT_SAMPLE ? HOT_MIN : Math.max(HOT_MIN, called[Math.floor(called.length * 0.95)]);", fresh: "const bar = HOT_MIN;", catches: "meaning" },
+  "hot: a small project's top is the bar": { mod: "map", old: "const bar = called.length < HOT_SAMPLE ? HOT_MIN : Math.max(", fresh: "const bar = false ? HOT_MIN : Math.max(", catches: "meaning" },
+  "hot: one level only": { mod: "map", old: "d.callers >= 2 * bar ? 2 : 1", fresh: "1", catches: "meaning" },
+  "entry marks: routes forgotten": { mod: "map", old: "  for (const f of g.functions) if (f.kind === \"route\") { fns.add(f.id); files.add(f.file); }\n", fresh: "", catches: "meaning" },
+  "entry marks: entry targets forgotten": { mod: "map", old: "for (const e of g.entries) { files.add(e.file); for (const t of e.targets) fns.add(t); }", fresh: "for (const e of g.entries) { files.add(e.file); }", catches: "meaning" },
   "layout: back edges rank": { mod: "lay", old: "      if (s === 1) continue; // back edge\n", fresh: "      if (s === 1) { forward.get(top.k)!.push(next); continue; }\n", catches: "layout" },
   "layout: columns overlap": { mod: "lay", old: "    x += w + gapX;", fresh: "    x += gapX;", catches: "layout" },
   "layout: loose nodes unplaced": { mod: "lay", old: "  if (loose.length) {", fresh: "  if (false) {", catches: "layout" },
@@ -472,7 +478,7 @@ CHECKS.fassung7 = ({ api, map }) => {
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:tool:y" && e.to.node === FN.c1.id && e.dashed), "an agent tool's start is dashed");
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:main:a" && e.to.node === mod.id && !e.dashed), "a program starts its module level (solid)");
 };
-const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay", route: "lay", hover: "map", minimap: "lay", step: "map" };
+const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay", route: "lay", hover: "map", minimap: "lay", step: "map", meaning: "map" };
 // The entry-points view (spec Fassung 3).
 const RAW_E = { ...RAW, entries: [
   { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id, "nowhere#x"] },
@@ -599,6 +605,20 @@ CHECKS.step = ({ map }) => {
   assert.deepEqual([map.levelStep("src", "src"), map.levelStep("", "src"), map.levelStep("src", "src/sub/c.ts"), map.levelStep("src/sub", "src"), map.levelStep("src/sub", ""), map.levelStep("src/a.ts", "lib")],
     ["same", "in", "in", "out", "out", "jump"], "into a box, up the path, elsewhere");
   assert.equal(map.levelStep("src", "srcx"), "jump", "a sibling with the same prefix is not inside");
+};
+
+// Meaning by form: hotspots and entry points.
+CHECKS.meaning = ({ map, api }) => {
+  const deg = (list) => new Map(list.map((callers, i) => [`f${i}`, { callers, callees: 0 }]));
+  const h = map.hotspots(deg([1, 1, 1, 4, 6, 12, 0]));
+  assert.deepEqual([...h].sort(), [["f4", 1], ["f5", 2]], "at least five callers; twice the bar is level 2");
+  assert.equal(map.hotspots(deg([0, 0])).size, 0, "nothing called, nothing hot");
+  const busy = map.hotspots(deg([...Array(90).fill(1), 12, ...Array(10).fill(20)]));
+  assert.equal(busy.has("f90"), false, "a project full of busy functions raises the bar (its own top 5 %)");
+  assert.equal(busy.get("f91"), 1, "the busiest stay hot");
+  const e = map.entryMarks(api.normCodemapGraph(RAW_E));
+  assert.deepEqual([...e.fns].sort(), [id("lonely"), id("route"), id("served")].sort(), "routes and what an entry starts");
+  assert.deepEqual([...e.files].sort(), ["src/a.ts", "src/b.ts"], "and the files that hold one");
 };
 
 test("(1) the modules: API seam, levels, filters, unused, search, focus, glow, layout", async () => {
@@ -806,6 +826,20 @@ const SOURCE_CHECKS = {
     has(w, F, "data-codemap-flow-loading>", "and so does the flow");
     has(w, "app/globals.css", "  .cb-cm-swap, .cb-cm-pulse { animation: none; }", "reduced motion keeps still");
   },
+  // Meaning by form: hotspots, entry points, test files.
+  meaningWire(w) {
+    const C = "components/codemap/CodemapCanvas.tsx", V = "components/codemap/CodemapView.tsx";
+    has(w, C, "const hot = useMemo(() => hotspots(degree), [degree]);", "hotspots from the callers");
+    if ((w[C].match(/\{hotBadge\((id|f\.id)\)\}/g) || []).length !== 2) throw new Error(`${C}: rows and blocks both show their callers`);
+    has(w, C, "title={t(\"{n} callers\", { n })} data-codemap-hot={level}>", "the badge says what it counts");
+    has(w, C, "${heat === 2 ? \"bg-accent/[0.09]\" : heat === 1 ? \"bg-accent/[0.05]\" : \"\"}", "a file with a hotspot has a warm header");
+    has(w, C, "${entry?.fns.has(id) ? ENTRY_EDGE : \"\"}", "an entry row has an accent edge");
+    has(w, C, "${entry?.fns.has(f.id) ? ENTRY_EDGE : \"\"}", "and an entry block");
+    has(w, C, "{isEntry && <span className=\"shrink-0 text-accent\" title={t(\"Entry point\")} data-codemap-entry-file><EntryGlyph /></span>}", "a file with an entry point says so");
+    has(w, C, "n.test ? \"border-edge/70 bg-hover/60 text-dim\" : \"border-edge bg-panel\"", "a test file is muted");
+    has(w, C, "{n.test && <span", "and labelled");
+    has(w, V, "entry={entryOf}", "the view hands the entry marks over");
+  },
   // Entering a box zooms toward it, then the new level fades in; reduced motion skips both.
   enter(w) {
     const C = "components/codemap/CodemapCanvas.tsx", S = "app/globals.css";
@@ -867,6 +901,13 @@ const SOURCE_CHECKS = {
   },
 };
 const SOURCE_SABOTAGES = {
+  "no hotspots": { file: "components/codemap/CodemapCanvas.tsx", old: "const hot = useMemo(() => hotspots(degree), [degree]);", fresh: "const hot = useMemo(() => new Map<string, 1 | 2>(), []);", catches: "meaningWire" },
+  "rows without their callers": { file: "components/codemap/CodemapCanvas.tsx", old: "                      {hotBadge(id)}\n", fresh: "", catches: "meaningWire" },
+  "a cold header": { file: "components/codemap/CodemapCanvas.tsx", old: "${heat === 2 ? \"bg-accent/[0.09]\" : heat === 1 ? \"bg-accent/[0.05]\" : \"\"}", fresh: "", catches: "meaningWire" },
+  "entry rows plain": { file: "components/codemap/CodemapCanvas.tsx", old: "${entry?.fns.has(id) ? ENTRY_EDGE : \"\"}", fresh: "", catches: "meaningWire" },
+  "entry files plain": { file: "components/codemap/CodemapCanvas.tsx", old: "{isEntry && <span", fresh: "{false && <span", catches: "meaningWire" },
+  "test files loud": { file: "components/codemap/CodemapCanvas.tsx", old: "n.test ? \"border-edge/70 bg-hover/60 text-dim\" : \"border-edge bg-panel\"", fresh: "\"border-edge bg-panel\"", catches: "meaningWire" },
+  "entry marks never handed over": { file: "components/codemap/CodemapView.tsx", old: "            entry={entryOf}\n", fresh: "", catches: "meaningWire" },
   "zooms with reduced motion": { file: "components/codemap/CodemapCanvas.tsx", old: "|| !el || reducedMotion()) { onEnter(n); return; }", fresh: "|| !el) { onEnter(n); return; }", catches: "enter" },
   "enters without zooming": { file: "components/codemap/CodemapCanvas.tsx", old: "cancelOpen(); if (n.enterable || n.kind === \"function\") enterBox(n);", fresh: "cancelOpen(); if (n.enterable || n.kind === \"function\") onEnter(n);", catches: "panel" },
   "zoom never enters": { file: "components/codemap/CodemapCanvas.tsx", old: "if (still) onEnter(n);", fresh: "void still;", catches: "enter" },

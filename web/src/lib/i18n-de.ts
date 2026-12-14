@@ -4440,6 +4440,8 @@ export const DE: Record<string, string> = {
   "Show the minimap": "Übersichtskarte zeigen",
   "An overview in the corner; click or drag in it to move the map.": "Eine Übersicht in der Ecke; Klicken oder Ziehen darin verschiebt die Karte.",
   "Minimap": "Übersichtskarte",
+  "{n} callers": "{n} Aufrufer",
+  "Entry point": "Einstieg",
   "Changes compared with": "Änderungen verglichen mit",
   "For the whole project: what the map marks as changed.": "Für das ganze Projekt: was die Karte als geändert markiert.",
   "The main branch": "Dem Hauptzweig",

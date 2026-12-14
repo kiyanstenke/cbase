@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
-import { levelStep, neighbourhood, touching, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
+import { hotspots, levelStep, neighbourhood, touching, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
 import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeThrough, nodeSize, overlaps, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 
@@ -46,7 +46,7 @@ const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP"
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -85,6 +85,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   fullNames?: boolean;
   /** Map settings: the overview in the bottom-right corner (the zoom bar stays). */
   minimap?: boolean;
+  /** Entry points (lib/codemap.ts `entryMarks`): their rows and blocks carry an accent edge, their files a mark. */
+  entry?: { fns: ReadonlySet<string>; files: ReadonlySet<string> };
 }) {
   const sizes = useMemo(() => {
     const rowName = (id: string) => { const g = fns.get(id); return g ? (g.container ? `${g.container}.${g.name}` : g.name) : ""; };
@@ -411,6 +413,19 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   const hoverOff = () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); setHover(null); };
   useEffect(() => () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); }, []);
 
+  // Meaning by form: many callers (lib/codemap.ts `hotspots`) show their count, entry points an accent edge, test files stay muted.
+  const hot = useMemo(() => hotspots(degree), [degree]);
+  const hotBadge = (id: string) => {
+    const level = hot.get(id);
+    if (!level) return null;
+    const n = degree.get(id)?.callers ?? 0;
+    return (
+      <span className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-1 text-[10px] font-medium tabular-nums ${level === 2 ? "bg-accent/20 text-accent" : "bg-accent/10 text-accent/80"}`} title={t("{n} callers", { n })} data-codemap-hot={level}>
+        <svg width="8" height="8" viewBox="0 0 10 10" aria-hidden><path d="M1 5h6M4.5 2 7.5 5 4.5 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>{n}
+      </span>
+    );
+  };
+  const ENTRY_EDGE = "shadow-[inset_3px_0_0_var(--color-accent)]";
   const selFn = selection ? fns.get(selection) ?? null : null;
   const selNode = selection ? nodeBy.get(selection) ?? null : null;
   const marks = (f: CodemapFunction) => (
@@ -490,10 +505,11 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           if (n.kind === "function" && f) {
             return (
               <div key={n.key} {...common} onMouseEnter={hoverOn(f.id)} onMouseLeave={hoverOff}
-                className={`${base} flex cursor-pointer flex-col justify-center gap-0.5 border-edge bg-panel px-3 ${unused.has(f.id) ? "opacity-60" : ""}`}>
+                className={`${base} flex cursor-pointer flex-col justify-center gap-0.5 px-3 ${n.test ? "border-edge/70 bg-hover/60" : "border-edge bg-panel"} ${entry?.fns.has(f.id) ? ENTRY_EDGE : ""} ${unused.has(f.id) ? "opacity-60" : ""}`} data-codemap-test={n.test ? "" : undefined}>
                 <div className={`flex min-w-0 ${movable ? "cursor-move" : "cursor-pointer"} items-center gap-1.5`} onPointerDown={(e) => down(e, n, { handle: true })} data-codemap-handle>
-                  <span className="w-3 shrink-0 text-center font-mono text-[10.5px] text-dim">{KIND_MARK[f.kind]}</span>
-                  <span className={`min-w-0 truncate font-mono text-[12.5px] ${f.exported ? "font-semibold text-fg" : "text-fg/80"}`}>{n.label}</span>
+                  <span className={`w-3 shrink-0 text-center font-mono text-[10.5px] ${entry?.fns.has(f.id) ? "font-semibold text-accent" : "text-dim"}`}>{KIND_MARK[f.kind]}</span>
+                  <span className={`min-w-0 truncate font-mono text-[12.5px] ${n.test ? "text-dim" : f.exported ? "font-semibold text-fg" : "text-fg/80"}`}>{n.label}</span>
+                  {hotBadge(f.id)}
                   {marks(f)}
                 </div>
                 <div className="pl-[18px] text-[11px] text-dim">{t("{n} lines", { n: f.lines })}</div>
@@ -502,11 +518,16 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           }
           if (n.kind === "file" || n.kind === "folder") {
             const grey = n.kind === "file" && n.language === null;
+            const muted = grey || n.test;
+            const heat = n.rows.reduce((m, id) => Math.max(m, hot.get(id) ?? 0), 0);
+            const isEntry = n.kind === "file" && !!entry?.files.has(n.path);
             return (
-              <div key={n.key} {...common} className={`${base} cursor-pointer overflow-hidden ${grey ? "border-edge bg-hover text-dim" : "border-edge bg-panel"}`}>
-                <div className={`flex ${movable ? "cursor-move" : "cursor-pointer"} items-center gap-1.5 px-2.5`} style={{ height: HEADER_H }} onPointerDown={(e) => down(e, n, { handle: true })} data-codemap-handle>
+              <div key={n.key} {...common} className={`${base} cursor-pointer overflow-hidden ${grey ? "border-edge bg-hover text-dim" : n.test ? "border-edge/70 bg-hover/60 text-dim" : "border-edge bg-panel"}`} data-codemap-test={n.test ? "" : undefined}>
+                <div className={`flex ${movable ? "cursor-move" : "cursor-pointer"} items-center gap-1.5 px-2.5 ${heat === 2 ? "bg-accent/[0.09]" : heat === 1 ? "bg-accent/[0.05]" : ""}`} style={{ height: HEADER_H }} onPointerDown={(e) => down(e, n, { handle: true })} data-codemap-handle data-codemap-heat={heat || undefined}>
                   <span className="shrink-0 text-dim">{n.kind === "folder" ? <FolderGlyph /> : <FileGlyph />}</span>
-                  <span className={`min-w-0 truncate font-medium ${grey ? "" : "text-fg"}`}>{n.label}</span>
+                  <span className={`min-w-0 truncate font-medium ${muted ? "" : "text-fg"}`}>{n.label}</span>
+                  {isEntry && <span className="shrink-0 text-accent" title={t("Entry point")} data-codemap-entry-file><EntryGlyph /></span>}
+                  {n.test && <span className="shrink-0 rounded px-1 text-[10px] font-medium uppercase tracking-wide text-dim ring-1 ring-edge" data-codemap-test-chip>{t("Test")}</span>}
                   {n.changed > 0 && <span className="shrink-0 rounded-full bg-warn/15 px-1.5 text-[10px] font-medium text-warn">{n.changed}</span>}
                   <span className="ml-auto shrink-0 text-[11px] tabular-nums text-dim">{n.kind === "folder" ? "" : n.functions || ""}</span>
                 </div>
@@ -518,15 +539,16 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                   const rowSel = selection === id;
                   return (
                     <div key={id}
-                      className={`mx-1 flex items-center gap-1.5 rounded-md px-1.5 ${rowSel ? "bg-accent/15" : "hover:bg-hover"} ${pale(id) && !pale(n.key) ? "opacity-40" : ""} ${unused.has(id) ? "opacity-55" : ""} ${glow.has(id) ? "bg-accent/10" : ""}`}
+                      className={`mx-1 flex items-center gap-1.5 rounded-md px-1.5 ${entry?.fns.has(id) ? ENTRY_EDGE : ""} ${rowSel ? "bg-accent/15" : "hover:bg-hover"} ${pale(id) && !pale(n.key) ? "opacity-40" : ""} ${unused.has(id) ? "opacity-55" : ""} ${glow.has(id) ? "bg-accent/10" : ""}`}
                       style={{ height: ROW_H }}
                       onPointerDown={(e) => { const quiet = quietClick(e); down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } }); }}
                       onDoubleClick={(e) => { e.stopPropagation(); cancelOpen(); onFlow(id); }}
                       onMouseEnter={hoverOn(id)} onMouseLeave={hoverOff}
                       data-codemap-row={id}
                     >
-                      <span className="w-3 shrink-0 text-center font-mono text-[10px] text-dim">{KIND_MARK[g.kind]}</span>
-                      <span className={`min-w-0 truncate font-mono text-[12px] ${g.exported ? "font-semibold text-fg" : "text-fg/75"}`}>{g.container ? `${g.container}.${g.name}` : g.name}</span>
+                      <span className={`w-3 shrink-0 text-center font-mono text-[10px] ${entry?.fns.has(id) ? "font-semibold text-accent" : "text-dim"}`}>{KIND_MARK[g.kind]}</span>
+                      <span className={`min-w-0 truncate font-mono text-[12px] ${n.test ? "text-dim" : g.exported ? "font-semibold text-fg" : "text-fg/75"}`}>{g.container ? `${g.container}.${g.name}` : g.name}</span>
+                      {hotBadge(id)}
                       {marks(g)}
                       <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-dim">{g.lines}</span>
                     </div>
@@ -629,6 +651,9 @@ function Minimap({ rects, seen, onJump, label }: { rects: { key: string; r: Rect
   );
 }
 
+const EntryGlyph = () => (
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 12h11M10 7l5 5-5 5" /><path d="M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" /></svg>
+);
 const FolderGlyph = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
 );

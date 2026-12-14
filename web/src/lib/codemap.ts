@@ -152,6 +152,25 @@ export function degrees(g: CodemapGraph): Map<string, { callers: number; callees
 
 // ── One level ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const byLine = (fns: Map<string, CodemapFunction>) => (a: string, b: string) => (fns.get(a)?.start.line ?? 0) - (fns.get(b)?.start.line ?? 0);
+/** Hotspots (meaning by form): functions many others call. The bar is HOT_MIN callers; in a project with at least HOT_SAMPLE
+ *  called functions it is the project's own top 5 % when that is higher. Twice the bar is level 2. */
+export const HOT_MIN = 5;
+const HOT_SAMPLE = 40;
+export function hotspots(degree: ReadonlyMap<string, { callers: number }>): Map<string, 1 | 2> {
+  const called = [...degree.values()].map((d) => d.callers).filter((c) => c > 0).sort((a, b) => a - b);
+  const out = new Map<string, 1 | 2>();
+  if (!called.length) return out;
+  const bar = called.length < HOT_SAMPLE ? HOT_MIN : Math.max(HOT_MIN, called[Math.floor(called.length * 0.95)]);
+  for (const [id, d] of degree) if (d.callers >= bar) out.set(id, d.callers >= 2 * bar ? 2 : 1);
+  return out;
+}
+/** Entry points (meaning by form): routes and the functions an entry starts, and the files that hold one. */
+export function entryMarks(g: CodemapGraph): { fns: Set<string>; files: Set<string> } {
+  const fns = new Set<string>(), files = new Set<string>();
+  for (const f of g.functions) if (f.kind === "route") { fns.add(f.id); files.add(f.file); }
+  for (const e of g.entries) { files.add(e.file); for (const t of e.targets) fns.add(t); }
+  return { fns, files };
+}
 export const fnLabel = (f: CodemapFunction): string => (f.container ? `${f.container}.${f.name}` : f.name);
 
 /** The nodes and arrows of one level of the (already filtered) graph. An unknown level is shown as the root. */

@@ -14,7 +14,7 @@ import { projectIdOf, type TabTarget } from "@/lib/chat-tabs";
 import type { MapFocusRequest } from "@/components/chat/chatTabs";
 import { statusLines, withLeaving, type Crumb, type Sentence } from "@/lib/codemap-sync";
 import {
-  DEFAULT_ENTRY_GROUPS, DEFAULT_FILTERS, ENTRY_GROUPS, EXTERNAL_BAND, baseOf, degrees, entriesView, existingLevel, filterGraph, focusAt, levelKind, levelTrail,
+  DEFAULT_ENTRY_GROUPS, DEFAULT_FILTERS, ENTRY_GROUPS, EXTERNAL_BAND, baseOf, degrees, entriesView, entryMarks, existingLevel, filterGraph, focusAt, levelKind, levelTrail,
   levelView, openFileFocus, searchMap, unusedSet, type CodemapFilters, type EntryGroup, type MapFocus, type MapNode,
 } from "@/lib/codemap";
 import { useCodemapData } from "@/components/codemap/codemapData";
@@ -181,6 +181,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const fg = useMemo(() => (graph ? filterGraph(graph, filters) : null), [graph, filters]);
   const unused = useMemo(() => (graph ? unusedSet(filterGraph(graph, { ...DEFAULT_FILTERS, tests: filters.tests })) : new Set<string>()), [graph, filters.tests]);
   const degree = useMemo(() => (fg ? degrees(fg) : new Map()), [fg]);
+  const entryOf = useMemo(() => (fg ? entryMarks(fg) : undefined), [fg]);
 
   // Where the map stands: the stored last level on first open, else the root (E16).
   const [level, setLevelRaw] = useState<string | null>(null);
@@ -540,6 +541,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onOpen={(id) => openFlow(id, false)}
             onOpenInCode={onOpenInCode}
             minimap={settings.minimap}
+            entry={entryOf}
             memo={canvasMemo}
             marked={marked}
             onlySelected={settings.onlySelected}
