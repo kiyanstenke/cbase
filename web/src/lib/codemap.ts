@@ -261,6 +261,14 @@ export function touching(edges: readonly MapEdge[], key: string): Set<string> {
   const hit = (a: Anchor) => a.node === key || a.row === key;
   return new Set(edges.filter((e) => hit(e.from) || hit(e.to)).map((e) => e.key));
 }
+/** How the map moves from one level to the next: into a box below ("in"), up to a level above ("out"), sideways ("jump"). */
+export type LevelStep = "same" | "in" | "out" | "jump";
+export function levelStep(prev: string, next: string): LevelStep {
+  if (prev === next) return "same";
+  if (isUnder(next, prev)) return "in";
+  if (isUnder(prev, next)) return "out";
+  return "jump";
+}
 /** What a hovered box touches: its arrows, and the boxes and rows at their other ends (itself included). The rest fades. */
 export function neighbourhood(edges: readonly MapEdge[], key: string): { edges: Set<string>; nodes: Set<string> } {
   const lit = touching(edges, key);

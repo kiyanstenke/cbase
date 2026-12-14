@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
-import { neighbourhood, touching, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
+import { levelStep, neighbourhood, touching, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
 import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeThrough, nodeSize, overlaps, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 
@@ -26,6 +26,10 @@ const EDGE_PAD = 260; // an arrow's bend and loop stay inside the rect of its en
 const MIN_K = 0.15, MAX_K = 2.5;
 const ZOOM_STEP = 1.25;
 const GLIDE_MS = 200; // the zoom buttons and "Fit" glide there
+// A double-click on a folder or file box zooms toward it for ENTER_MS, the rest fading, before the level changes; the new level
+// then fades in, slightly growing when it came from above, slightly shrinking when it came from below (globals.css `cb-cm-level-*`).
+const ENTER_MS = 250;
+const LEVEL_ANIM: Record<LevelStep, string> = { same: "", in: "cb-cm-level-in", out: "cb-cm-level-out", jump: "cb-cm-level-fade" };
 const MINI_W = 184, MINI_H = 120;
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const HOVER_MS = 380;
@@ -156,7 +160,12 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   }
   // A glide of pan and zoom (the zoom buttons, "Fit", entering a box); any wheel or drag stops it. None with reduced motion.
   const glideRaf = useRef<number | null>(null);
-  const stopGlide = () => { if (glideRaf.current !== null) { cancelAnimationFrame(glideRaf.current); glideRaf.current = null; } };
+  const entering = useRef(false);
+  const [zooming, setZooming] = useState<string | null>(null);
+  const stopGlide = () => {
+    if (glideRaf.current !== null) { cancelAnimationFrame(glideRaf.current); glideRaf.current = null; }
+    if (entering.current) { entering.current = false; setZooming(null); }
+  };
   const glideTo = (next: View, ms: number, done?: () => void) => {
     stopGlide();
     if (!(Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k))) return;
@@ -171,6 +180,26 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     glideRaf.current = requestAnimationFrame(step);
   };
   useEffect(() => () => stopGlide(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const enterBox = (n: MapNode) => {
+    const el = box.current;
+    if ((n.kind !== "folder" && n.kind !== "file") || !el || reducedMotion()) { onEnter(n); return; }
+    if (entering.current) return;
+    const p = place(n), s = sizes.get(n.key)!, r = el.getBoundingClientRect(), from = view.level;
+    const k = Math.min(MAX_K, Math.max(tfRef.current.k * 1.6, Math.min(r.width / s.w, r.height / s.h) * 0.9));
+    if (!Number.isFinite(k)) { onEnter(n); return; }
+    glideTo(centreOn({ x: p.x + s.w / 2, y: p.y + s.h / 2 }, k, r.width, r.height), ENTER_MS, () => {
+      const still = latest.current.view.level === from;
+      entering.current = false;
+      setZooming(null);
+      if (still) onEnter(n);
+    });
+    entering.current = true;
+    setZooming(n.key);
+  };
+  // The step from the level shown before (for the fade-in of the new one).
+  const shownLevel = useRef(view.level);
+  const step = useRef<LevelStep>("same");
+  if (shownLevel.current !== view.level) { step.current = levelStep(shownLevel.current, view.level); shownLevel.current = view.level; }
   const zoomBy = (f: number) => {
     const k = Math.min(MAX_K, Math.max(MIN_K, tfRef.current.k * f));
     glideTo(zoomAt(tfRef.current, k, pane.w / 2, pane.h / 2), GLIDE_MS);
@@ -402,6 +431,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
       onKeyDown={(e) => { if (e.key === "Escape") onSelect(null); }}
       data-codemap-canvas={compact ? "compact" : bundled ? "bundled" : "detail"}
     >
+      <div key={view.level} className={`absolute inset-0 ${LEVEL_ANIM[step.current]}`} data-codemap-level-step={step.current}>
       <div className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${tf.x}px, ${tf.y}px) scale(${tf.k})` }}>
         {bands.length > 0 && (() => {
           let x0 = Infinity, x1 = -Infinity;
@@ -419,7 +449,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
             </div>
           ));
         })()}
-        <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width={1} height={1} aria-hidden>
+        <svg className="pointer-events-none absolute left-0 top-0 overflow-visible transition-opacity duration-200" style={{ opacity: zooming ? 0.1 : 1 }} width={1} height={1} aria-hidden>
           <defs>
             <marker id="cm-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" style={{ fill: "var(--color-dim)" }} /></marker>
             <marker id="cm-arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" style={{ fill: "var(--color-accent)" }} /></marker>
@@ -433,11 +463,11 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           const selected = selection === n.key;
           const lightUp = glow.has(n.key) || n.rows.some((r) => glow.has(r));
           const f = n.fn ? fns.get(n.fn) : null;
-          const base = `absolute rounded-xl border text-[12.5px] transition-[opacity,box-shadow] duration-300 ${pale(n.key, n.rows) ? "opacity-35" : faded(n.key, n.rows) ? "opacity-60" : ""} ${selected ? "ring-2 ring-accent" : lightUp ? "ring-2 ring-accent/50" : ""} ${marked?.has(n.key) ? "outline-2 outline-offset-2 outline-danger" : ""}`;
+          const base = `absolute rounded-xl border text-[12.5px] transition-[opacity,box-shadow] duration-300 ${zooming && zooming !== n.key ? "opacity-15" : pale(n.key, n.rows) ? "opacity-35" : faded(n.key, n.rows) ? "opacity-60" : ""} ${selected ? "ring-2 ring-accent" : lightUp ? "ring-2 ring-accent/50" : ""} ${marked?.has(n.key) ? "outline-2 outline-offset-2 outline-danger" : ""}`;
           const common = {
             style: { left: p.x, top: p.y, width: s.w, height: s.h },
             onPointerDown: (e: React.PointerEvent) => down(e, n),
-            onDoubleClick: (e: React.MouseEvent) => { e.stopPropagation(); cancelOpen(); if (n.enterable || n.kind === "function") onEnter(n); },
+            onDoubleClick: (e: React.MouseEvent) => { e.stopPropagation(); cancelOpen(); if (n.enterable || n.kind === "function") enterBox(n); },
             onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); onMark?.(n.key); },
             onPointerEnter: () => hoverBox(n.key),
             onPointerLeave: () => hoverBox(null),
@@ -514,6 +544,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
             </div>
           );
         })}
+      </div>
       </div>
       {hover && (() => {
         const f = fns.get(hover.id);

@@ -168,6 +168,8 @@ const SABOTAGES = {
   "minimap: bounds miss a box": { mod: "lay", old: "y1 = Math.max(y1, r.y + r.h); }", fresh: "y1 = Math.max(y1, r.y); }", catches: "minimap" },
   "minimap: click lands off centre": { mod: "lay", old: "({ k, x: w / 2 - p.x * k, y: h / 2 - p.y * k })", fresh: "({ k, x: -p.x * k, y: -p.y * k })", catches: "minimap" },
   "zoom: the point under the pointer moves": { mod: "lay", old: "({ k, x: px - ((px - tf.x) * k) / tf.k, y: py - ((py - tf.y) * k) / tf.k })", fresh: "({ k, x: tf.x, y: tf.y })", catches: "minimap" },
+  "step: up comes in like down": { mod: "map", old: "  if (isUnder(prev, next)) return \"out\";\n", fresh: "", catches: "step" },
+  "step: everything goes in": { mod: "map", old: "  if (isUnder(next, prev)) return \"in\";\n", fresh: "  if (next.startsWith(prev)) return \"in\";\n", catches: "step" },
   "layout: back edges rank": { mod: "lay", old: "      if (s === 1) continue; // back edge\n", fresh: "      if (s === 1) { forward.get(top.k)!.push(next); continue; }\n", catches: "layout" },
   "layout: columns overlap": { mod: "lay", old: "    x += w + gapX;", fresh: "    x += gapX;", catches: "layout" },
   "layout: loose nodes unplaced": { mod: "lay", old: "  if (loose.length) {", fresh: "  if (false) {", catches: "layout" },
@@ -470,7 +472,7 @@ CHECKS.fassung7 = ({ api, map }) => {
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:tool:y" && e.to.node === FN.c1.id && e.dashed), "an agent tool's start is dashed");
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:main:a" && e.to.node === mod.id && !e.dashed), "a program starts its module level (solid)");
 };
-const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay", route: "lay", hover: "map", minimap: "lay" };
+const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay", route: "lay", hover: "map", minimap: "lay", step: "map" };
 // The entry-points view (spec Fassung 3).
 const RAW_E = { ...RAW, entries: [
   { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id, "nowhere#x"] },
@@ -592,6 +594,13 @@ CHECKS.minimap = ({ lay }) => {
   assert.deepEqual(z, { k: 2, x: -90, y: -30 }, "zooming keeps the point under the pointer");
 };
 
+// Entering a level and going up: which way the new level comes in.
+CHECKS.step = ({ map }) => {
+  assert.deepEqual([map.levelStep("src", "src"), map.levelStep("", "src"), map.levelStep("src", "src/sub/c.ts"), map.levelStep("src/sub", "src"), map.levelStep("src/sub", ""), map.levelStep("src/a.ts", "lib")],
+    ["same", "in", "in", "out", "out", "jump"], "into a box, up the path, elsewhere");
+  assert.equal(map.levelStep("src", "srcx"), "jump", "a sibling with the same prefix is not inside");
+};
+
 test("(1) the modules: API seam, levels, filters, unused, search, focus, glow, layout", async () => {
   for (const [name, check] of Object.entries(CHECKS)) {
     try { await check(REAL); } catch (e) { e.message = `${name}: ${e.message}`; throw e; }
@@ -677,7 +686,7 @@ const SOURCE_CHECKS = {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", F = "components/codemap/CodemapFlow.tsx";
     has(w, C, "if (n.kind === \"function\" && n.fn) openSoon(n.fn);", "a click on a function block opens its panel");
     has(w, C, "down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } });", "a click on a function row too");
-    has(w, C, "cancelOpen(); if (n.enterable || n.kind === \"function\") onEnter(n);", "a double-click cancels the pending panel");
+    has(w, C, "cancelOpen(); if (n.enterable || n.kind === \"function\") enterBox(n);", "a double-click cancels the pending panel");
     has(w, V, "const openFlow = useCallback((id: string, wide: boolean) => { setFlow([id]); setFlowWide(wide); }, []);", "side or wide as asked");
     has(w, V, "const selectOnMap = useCallback((k: string | null, o?: { solo?: boolean }) => { setSelection(k); setSoloKey(o?.solo ? k : null); if (k === null) setFlow(null); }, []);", "a click on empty map closes the sheet; a quiet click is remembered");
     if ((w[V].match(/onSelect=\{selectOnMap\}/g) || []).length !== 2) throw new Error(`${V}: both maps select through selectOnMap`);
@@ -797,6 +806,20 @@ const SOURCE_CHECKS = {
     has(w, F, "data-codemap-flow-loading>", "and so does the flow");
     has(w, "app/globals.css", "  .cb-cm-swap, .cb-cm-pulse { animation: none; }", "reduced motion keeps still");
   },
+  // Entering a box zooms toward it, then the new level fades in; reduced motion skips both.
+  enter(w) {
+    const C = "components/codemap/CodemapCanvas.tsx", S = "app/globals.css";
+    has(w, C, "if ((n.kind !== \"folder\" && n.kind !== \"file\") || !el || reducedMotion()) { onEnter(n); return; }", "reduced motion (and a function) enters at once");
+    has(w, C, "glideTo(centreOn({ x: p.x + s.w / 2, y: p.y + s.h / 2 }, k, r.width, r.height), ENTER_MS, () => {", "the view zooms toward the box first");
+    has(w, C, "if (still) onEnter(n);", "then the level changes (not after a jump elsewhere meanwhile)");
+    has(w, C, "if (entering.current) { entering.current = false; setZooming(null); }", "a press or a refit cancels the zoom");
+    has(w, C, "${zooming && zooming !== n.key ? \"opacity-15\"", "the other boxes fade while it zooms");
+    has(w, C, "<div key={view.level} className={`absolute inset-0 ${LEVEL_ANIM[step.current]}`}", "the new level comes in with its own animation");
+    has(w, C, "if (shownLevel.current !== view.level) { step.current = levelStep(shownLevel.current, view.level);", "which way depends on where it came from");
+    has(w, S, "@keyframes cb-cm-level-in { from { opacity: 0; transform: scale(0.94); }", "into a box: grows in");
+    has(w, S, "@keyframes cb-cm-level-out { from { opacity: 0; transform: scale(1.06); }", "going up: shrinks in");
+    has(w, S, "  .cb-cm-level-in, .cb-cm-level-out, .cb-cm-level-fade { animation: none; }", "reduced motion: no level animation");
+  },
   // The minimap and the zoom bar (bottom right).
   minimapWire(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
@@ -844,6 +867,15 @@ const SOURCE_CHECKS = {
   },
 };
 const SOURCE_SABOTAGES = {
+  "zooms with reduced motion": { file: "components/codemap/CodemapCanvas.tsx", old: "|| !el || reducedMotion()) { onEnter(n); return; }", fresh: "|| !el) { onEnter(n); return; }", catches: "enter" },
+  "enters without zooming": { file: "components/codemap/CodemapCanvas.tsx", old: "cancelOpen(); if (n.enterable || n.kind === \"function\") enterBox(n);", fresh: "cancelOpen(); if (n.enterable || n.kind === \"function\") onEnter(n);", catches: "panel" },
+  "zoom never enters": { file: "components/codemap/CodemapCanvas.tsx", old: "if (still) onEnter(n);", fresh: "void still;", catches: "enter" },
+  "zoom stuck after a press": { file: "components/codemap/CodemapCanvas.tsx", old: "if (entering.current) { entering.current = false; setZooming(null); }", fresh: "", catches: "enter" },
+  "others stay while zooming": { file: "components/codemap/CodemapCanvas.tsx", old: "${zooming && zooming !== n.key ? \"opacity-15\"", fresh: "${false ? \"opacity-15\"", catches: "enter" },
+  "new level without animation": { file: "components/codemap/CodemapCanvas.tsx", old: "className={`absolute inset-0 ${LEVEL_ANIM[step.current]}`}", fresh: "className=\"absolute inset-0\"", catches: "enter" },
+  "level direction never computed": { file: "components/codemap/CodemapCanvas.tsx", old: "step.current = levelStep(shownLevel.current, view.level);", fresh: "step.current = \"jump\";", catches: "enter" },
+  "going up grows in too": { file: "app/globals.css", old: "@keyframes cb-cm-level-out { from { opacity: 0; transform: scale(1.06); }", fresh: "@keyframes cb-cm-level-out { from { opacity: 0; transform: scale(0.94); }", catches: "enter" },
+  "level animates with reduced motion": { file: "app/globals.css", old: "  .cb-cm-level-in, .cb-cm-level-out, .cb-cm-level-fade { animation: none; }\n", fresh: "", catches: "enter" },
   "minimap off by default": { file: "components/codemap/CodemapView.tsx", old: "minimap: v?.minimap !== false", fresh: "minimap: v?.minimap === true", catches: "minimapWire" },
   "minimap setting not offered": { file: "components/codemap/CodemapView.tsx", old: "[\"minimap\", t(\"Show the minimap\"),", fresh: "[\"fullNames\", t(\"Show the minimap\"),", catches: "minimapWire" },
   "entries map ignores the minimap setting": { file: "components/codemap/CodemapView.tsx", old: "              minimap={settings.minimap}\n", fresh: "", catches: "minimapWire" },
@@ -906,7 +938,7 @@ const SOURCE_SABOTAGES = {
   "the canvas lights only direct arrows": { file: "components/codemap/CodemapCanvas.tsx", old: "chained ? chained.edges :", fresh: "false ? chained.edges :", catches: "entriesWire" },
   "a click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "if (n.kind === \"function\" && n.fn) openSoon(n.fn);", fresh: "", catches: "panel" },
   "a row click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } });", fresh: "down(e, n, { click: () => onSelect(id, quiet ? { solo: true } : undefined) });", catches: "panel" },
-  "a double-click keeps the pending panel": { file: "components/codemap/CodemapCanvas.tsx", old: "cancelOpen(); if (n.enterable || n.kind === \"function\") onEnter(n);", fresh: "if (n.enterable || n.kind === \"function\") onEnter(n);", catches: "panel" },
+  "a double-click keeps the pending panel": { file: "components/codemap/CodemapCanvas.tsx", old: "cancelOpen(); if (n.enterable || n.kind === \"function\") enterBox(n);", fresh: "if (n.enterable || n.kind === \"function\") enterBox(n);", catches: "panel" },
   "the panel always wide": { file: "components/codemap/CodemapView.tsx", old: "setFlow([id]); setFlowWide(wide); }, []);", fresh: "setFlow([id]); setFlowWide(true); }, []);", catches: "panel" },
   "an empty-map click keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "setSoloKey(o?.solo ? k : null); if (k === null) setFlow(null); }, []);", fresh: "setSoloKey(o?.solo ? k : null); }, []);", catches: "panel" },
   "the sheet dims and blocks the map": { file: "components/codemap/CodemapView.tsx", old: "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", fresh: "className=\"absolute inset-0 z-30 flex justify-end bg-black/35\"", catches: "panel" },
