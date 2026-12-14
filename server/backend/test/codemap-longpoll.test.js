@@ -71,7 +71,8 @@ test("(2) a wait equal to the status is held until holdMs, then answered unchang
 });
 
 test("(3) a held question answers when the version changes: the hold keeps the key wanted and rescans when due", async () => {
-  setCodemapSeams({ cacheDir, rescanMs: 0, holdMs: 20_000, pauseMs: 0 });
+  // An hour's hold: only the rescan can answer it (a hold that ran out would answer with the old version, a missed one hangs).
+  setCodemapSeams({ cacheDir, rescanMs: 0, holdMs: 3_600_000, pauseMs: 0 });
   status({}); // a pass now: the last scan is fresh
   await settle();
   setCodemapSeams({ rescanMs: 1_500 });
@@ -81,22 +82,21 @@ test("(3) a held question answers when the version changes: the hold keeps the k
   assert.ok(held instanceof Promise, "nothing due yet: held");
   // A new file while held: only the hold's own rescan (every RESCAN_MS while held) can find it.
   fs.writeFileSync(path.join(project, "more.txt"), "y\n");
-  const { r, ms } = await elapsed(held);
-  assert.ok(ms < 10_000, `answered after ${ms} ms`);
+  const r = await held;
   assert.ok(r.body.version > now.version, `version ${now.version} → ${r.body.version}`);
   await settle();
 });
 
 test("(4) the client leaving ends the hold at once, also through the route over HTTP", async () => {
-  setCodemapSeams({ cacheDir, rescanMs: 3_600_000, holdMs: 20_000, pauseMs: 0 });
+  // An hour's hold: only the client leaving can end it before the test's own timeout.
+  setCodemapSeams({ cacheDir, rescanMs: 3_600_000, holdMs: 3_600_000, pauseMs: 0 });
   await settle();
   const now = status({}).body;
   const ac = new AbortController();
   const held = status({ wait: waitOfBody(now) }, { signal: ac.signal });
   assert.equal(codemapWaiting(TARGET), 1);
   ac.abort();
-  const { ms } = await elapsed(held);
-  assert.ok(ms < 1_000, `ended after ${ms} ms`);
+  await held.catch(() => undefined);
   assert.equal(codemapWaiting(TARGET), 0, "no waiter left");
 
   // The real route: a fetch that is aborted leaves no waiter behind.

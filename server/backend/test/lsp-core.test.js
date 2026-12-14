@@ -634,5 +634,6 @@ test("(28) over HTTP: if the client leaves before the answer, the server gets $/
   const source = fs.readFileSync(path.join(HERE, "..", "electron", "server", "devtools", "code-route.js"), "utf8");
   const suffices = (q) => /const signal = abortOf\(res\);/.test(q) && /lspEditorResponse\([^;]*\{ signal \}\);/.test(q);
   assert.ok(suffices(source), "devtools/code-route.js passes abortOf(res) to lspEditorResponse");
-  assert.equal(suffices(source.replace("{ signal });", "{});")), false, "sabotage: without signal");
+  // The sabotage hits the editor call itself (the code map's route passes its own signal the same way, further up).
+  assert.equal(suffices(source.replace(/(lspEditorResponse\([^;]*)\{ signal \}\);/, "$1{});")), false, "sabotage: without signal");
 });

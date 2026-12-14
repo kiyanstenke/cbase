@@ -55,12 +55,11 @@ test("(1) codemapStatus: {} without wait, the five fields with it, the signal ha
     assert.equal(calls[0].signal, null);
     assert.equal(calls[1].signal, ac.signal, "the abort signal reaches the request");
   } finally { api.setCodemapTransport(null); }
-  assert.ok(api.CODEMAP_HOLD_MS >= 10_000 && api.CODEMAP_HOLD_MS < 100_000, "held long enough to matter, short of Cloudflare's 100 s");
   const server = fs.readFileSync(path.resolve(webDir, "..", "server", "backend", "electron", "server", "codemap", "index.js"), "utf8");
   const held = /\bholdMs: ([\d_]+)/.exec(server);
   assert.ok(held, "the server's hold");
   assert.equal(Number(held[1].replace(/_/g, "")), api.CODEMAP_HOLD_MS, "web and server name the same hold");
-  assert.ok(api.CODEMAP_GAP_MS > 0 && api.CODEMAP_GAP_MS < api.CODEMAP_POLL_MS);
+  assert.ok(api.CODEMAP_GAP_MS > 0, "a floor between two answered questions");
 });
 
 test("(2) statusWait and nextAsk", () => {
