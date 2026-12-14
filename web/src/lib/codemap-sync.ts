@@ -5,6 +5,10 @@
 //     no graph is loaded yet, so the map can fill); without a question the server's index is not kept "wanted" for nobody.
 //   - `wantGraph`: the graph is fetched as soon as a `version` exists and it is new (or the "Tests" toggle changed) — also when the
 //     state is "unavailable" (one language may be missing while the others are indexed).
+//   - The long-poll (`statusWait`, `nextAsk`): a question carries the status of the last round that went through completely (status
+//     AND, if wanted, the graph) as `wait`, so the server holds it until something changes; the first question of a view, and the one
+//     after a failure, carries none (answered at once). After an answer the next question follows at once, but not sooner than
+//     `gapMs` after the previous one started; a round that did not ask or failed waits `pollMs`.
 //   - The layout as a small state machine (`LayoutSync`): positions are local until the first successful `get`; a write is a merged
 //     `patch` (null deletes a key) and leaves only after that `get` (`takePatch` returns null before); a failed `get` keeps dragging
 //     local and is retried; the view shows base + pending (`layoutView`).
@@ -17,6 +21,15 @@ import type { CodemapLayout, CodemapLayoutPatch, CodemapPoint, CodemapStatus } f
 // ── Polling ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 export function shouldAsk(o: { visible: boolean; shown: boolean; hasGraph: boolean }): boolean {
   return o.visible && (o.shown || !o.hasGraph);
+}
+/** The `wait` of the next question: the last status of a round that went through completely, or null (ask without holding). */
+export function statusWait(last: CodemapStatus | null): Pick<CodemapStatus, "state" | "reason" | "version" | "done" | "total"> | null {
+  return last ? { state: last.state, reason: last.reason, version: last.version, done: last.done, total: last.total } : null;
+}
+/** The pause before the next question: `pollMs` when this round did not ask or failed, else what is left of `gapMs` since it began. */
+export function nextAsk(o: { asked: boolean; failed: boolean; elapsedMs: number; pollMs: number; gapMs: number }): number {
+  if (!o.asked || o.failed) return o.pollMs;
+  return Math.max(0, o.gapMs - Math.max(0, o.elapsedMs));
 }
 export type Loaded = { version: number; tests: boolean } | null;
 export function wantGraph(loaded: Loaded, status: CodemapStatus, tests: boolean): boolean {

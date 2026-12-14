@@ -5,6 +5,9 @@
 //   POST <apiBase>/lsp/codemap/status  {}             -> { state, done, total, version, reason?, languages?, clipped? }
 //        Asking wakes the index and keeps it "wanted" for about a minute; without a question no index runs. `state` is "unavailable"
 //        only if NO language works; a single missing language server shows in `languages[<language>] = { state, reason? }`.
+//                                      { wait: { state, reason, version, done, total } } -> the same, as a LONG-POLL: the server holds
+//        the answer until one of these differs from what the client last saw, at most CODEMAP_HOLD_MS (under the idle limits of the
+//        gateway and Cloudflare); while held the index stays wanted. Aborting the request (`signal`) ends the hold on the server.
 //   POST <apiBase>/lsp/codemap/graph   { tests }      -> { version, root, files, functions, edges, external, bridges, entries, classes, constructs, changed, clipped? }
 //        Function ids carry no line: `<file>#<container.>name`, `~2`, `~3` … for the same name again in one file. Call sites carry
 //        their whole range (`{ line, character, end }`; tsserver: the callee expression, Pyright: the name).
@@ -37,8 +40,12 @@ export const CODEMAP_EDGE_KINDS = ["call", "callback"] as const;
 export type CodemapEdgeKind = (typeof CODEMAP_EDGE_KINDS)[number];
 export const CODEMAP_CHANGES = ["new", "changed"] as const;
 export type CodemapChange = (typeof CODEMAP_CHANGES)[number];
-/** How often the view asks `status` while it is visible (spec: every 3 s). */
+/** The pause before the next `status` when the view did not ask (hidden, off screen) or the question failed. */
 export const CODEMAP_POLL_MS = 3000;
+/** How long the server holds a `status` with `wait` at most (codemap/index.js STATUS_HOLD_MS). */
+export const CODEMAP_HOLD_MS = 25_000;
+/** The shortest gap between two answered questions: during indexing every finished file is a change, so at most one question a second. */
+export const CODEMAP_GAP_MS = 1000;
 
 export type CodemapTarget = { apiBase: string; instance: string | null };
 /** 0-based like LSP. */
@@ -274,14 +281,19 @@ export function setCodemapTransport(t: CodemapTransport | null): void { transpor
 const withInstance = (url: string, instance: string | null): string =>
   instance ? `${url}${url.includes("?") ? "&" : "?"}instance=${encodeURIComponent(instance)}` : url;
 export const codemapPath = (target: CodemapTarget, action: CodemapAction): string => withInstance(`${target.apiBase}/lsp/codemap/${action}`, target.instance);
-const post = <T,>(target: CodemapTarget, action: CodemapAction, body: Record<string, unknown>): Promise<T> =>
-  transport<T>(codemapPath(target, action), { method: "POST", body: JSON.stringify(body) });
+const post = <T,>(target: CodemapTarget, action: CodemapAction, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> =>
+  transport<T>(codemapPath(target, action), { method: "POST", body: JSON.stringify(body), ...(signal ? { signal } : {}) });
 
 /** Body of `graph`: `tests` always present (a missing field is no statement). */
 export type CodemapGraphBody = { tests: boolean };
 
-export async function codemapStatus(target: CodemapTarget): Promise<CodemapStatus> {
-  return normCodemapStatus(await post(target, "status", {}));
+/** What a long-poll waits on: the fields of the last status seen (the server answers when one of them differs). */
+export type CodemapStatusWait = Pick<CodemapStatus, "state" | "reason" | "version" | "done" | "total">;
+/** `status`; with `wait` a long-poll (held up to CODEMAP_HOLD_MS until the status differs), ended early by `signal`. */
+export async function codemapStatus(target: CodemapTarget, opts: { wait?: CodemapStatusWait | null; signal?: AbortSignal } = {}): Promise<CodemapStatus> {
+  const w = opts.wait;
+  const body = w ? { wait: { state: w.state, reason: w.reason, version: w.version, done: w.done, total: w.total } } : {};
+  return normCodemapStatus(await post(target, "status", body, opts.signal));
 }
 /** Index every file again (the button "Rescan"); answers the state like `status`. */
 export async function codemapRescan(target: CodemapTarget): Promise<CodemapStatus> {

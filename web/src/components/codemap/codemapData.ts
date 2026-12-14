@@ -1,16 +1,18 @@
 // The code map's data as a hook: `useCodemapData(target, visible, tests, shown)`. It carries out the rules of lib/codemap-sync.ts with
-// timers and requests: `status` every 3 s while asking makes sense (`shouldAsk`), `graph` when a new version exists (`wantGraph`, also
+// timers and requests: `status` as a long-poll while asking makes sense (`shouldAsk`; the question carries the last complete round's
+// status as `wait` and the server holds it until something changes — `statusWait`, `nextAsk`; the held request is aborted when the view
+// hides or unmounts), `graph` when a new version exists (`wantGraph`, also
 // when the state is "unavailable"), the layout as `LayoutSync` (local until a `get` succeeded, written as a debounced `patch`, flushed
 // on unmount; a failed `get` is retried with the next round). Which blocks changed against the previous graph glows briefly (E12).
 // Paths and shapes: lib/api/codemap.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  codemapGraph, codemapLayoutGet, codemapLayoutPatch, codemapRescan, codemapBaseSet, codemapStatus, CODEMAP_POLL_MS,
+  codemapGraph, codemapLayoutGet, codemapLayoutPatch, codemapRescan, codemapBaseSet, codemapStatus, CODEMAP_GAP_MS, CODEMAP_POLL_MS,
   type CodemapBase, type CodemapGraph, type CodemapLayoutPatch, type CodemapPoint, type CodemapStatus, type CodemapTarget,
 } from "@/lib/api";
 import { changedKeys } from "@/lib/codemap";
 import {
-  LAYOUT_EMPTY, layoutFailed, layoutLoaded, layoutPatch, layoutView, resetPatch, shouldAsk, takePatch, wantGraph,
+  LAYOUT_EMPTY, layoutFailed, layoutLoaded, layoutPatch, layoutView, nextAsk, resetPatch, shouldAsk, statusWait, takePatch, wantGraph,
   type LayoutSync, type Loaded,
 } from "@/lib/codemap-sync";
 
@@ -79,23 +81,30 @@ export function useCodemapData(target: CodemapTarget | null, visible: boolean, t
   }, [setSync, schedule]);
   useEffect(() => { if (apiBase) void getLayout({ apiBase, instance }); }, [apiBase, instance, getLayout]);
 
-  // Poll.
+  // Long-poll: one held question at a time; hiding or unmounting aborts it (the server then ends its hold).
   const tick = useRef(0);
   useEffect(() => {
     if (!apiBase || !visible) return;
     const t: CodemapTarget = { apiBase, instance };
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const abort = new AbortController();
+    // The status of the last round that went through completely — the `wait` of the next question (none for the first one).
+    let settled: CodemapStatus | null = null;
     const round = async () => {
       const mine = ++tick.current;
+      const began = Date.now();
+      let questioned = false, failed = false;
       try {
         if (!shouldAsk({ visible: true, shown: shownRef.current(), hasGraph: graphRef.current !== null })) return;
+        questioned = true;
         if (!syncRef.current.loaded) void getLayout(t); // retried until a get succeeds
-        const s = await codemapStatus(t);
+        const s = await codemapStatus(t, { wait: statusWait(settled), signal: abort.signal });
         if (!alive || mine !== tick.current) return;
         setStatus(s);
         setError(null);
         const asked = testsRef.current;
+        settled = s; // the next question waits on this status; a graph that fails below resets it (catch), so it is asked at once
         if (!wantGraph(loaded.current, s, asked)) return;
         const prior = loaded.current;
         const g = await codemapGraph(t, { tests: asked });
@@ -111,13 +120,16 @@ export function useCodemapData(target: CodemapTarget | null, visible: boolean, t
           setTimeout(() => { if (alive) setGlow(new Set()); }, GLOW_MS);
         }
       } catch (e) {
+        failed = true;
+        settled = null; // the next question is answered at once
         if (alive) setError(e instanceof Error ? e.message : String(e));
       } finally {
-        if (alive) timer = setTimeout(() => { void round(); }, CODEMAP_POLL_MS);
+        const wait = nextAsk({ asked: questioned, failed, elapsedMs: Date.now() - began, pollMs: CODEMAP_POLL_MS, gapMs: CODEMAP_GAP_MS });
+        if (alive) timer = setTimeout(() => { void round(); }, wait);
       }
     };
     void round();
-    return () => { alive = false; if (timer) clearTimeout(timer); };
+    return () => { alive = false; abort.abort(); if (timer) clearTimeout(timer); };
   }, [apiBase, instance, visible, tests, getLayout]);
 
   const patch = useCallback((p: CodemapLayoutPatch) => { setSync((s) => layoutPatch(s, p)); schedule(); }, [setSync, schedule]);
