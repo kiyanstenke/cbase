@@ -56,22 +56,35 @@ export function useRowsJump({ activeId, chatLoading, count, msgsRef, stickRef, w
     const bubbles = [...m.querySelectorAll<HTMLElement>("[data-row]")];
     const i = targetIndex(bubbles.map((b) => Number(b.dataset.row)), w.row);
     if (i < 0) return;
-    const target = bubbles[i];
     stickRef.current = false;
-    // Twice: the wrappers carry `content-visibility` with an estimated height; after the first scroll the bubbles around the
-    // target measure their real height and the target shifts. The second call puts it at the measured position.
-    target.scrollIntoView({ block: "center" });
-    requestAnimationFrame(() => requestAnimationFrame(() => target.scrollIntoView({ block: "center" })));
-    // The highlight clears itself; no cleanup in the effect, because a new render (the stream grows) would leave the mark.
-    target.setAttribute("data-row-target", "");
-    target.style.outline = "2px solid color-mix(in srgb, var(--color-accent) 45%, transparent)";
-    target.style.outlineOffset = "4px";
-    target.style.borderRadius = "12px";
-    setTimeout(() => {
-      target.removeAttribute("data-row-target");
-      target.style.outline = "";
-      target.style.outlineOffset = "";
-      target.style.borderRadius = "";
-    }, HIGHLIGHTING_MS);
+    showTarget(bubbles[i]);
   }, [tick, activeId, chatLoading, count, msgsRef, stickRef, timeWindow.older, timeWindow.firstRow, loadOlder]);
+}
+
+/** Scrolls the history to the bubble at index `i` (its `Contained` wrapper, live bubbles too) and highlights it — the code map's
+ *  agent marks ("show it in the chat"). False if the history does not hold it. */
+export function showBubble(m: HTMLElement | null, i: number, stickRef: React.RefObject<boolean>): boolean {
+  const target = m?.querySelector("[data-history-column]")?.querySelectorAll<HTMLElement>(":scope > [data-contain]")[i];
+  if (!target) return false;
+  stickRef.current = false;
+  showTarget(target);
+  return true;
+}
+
+function showTarget(target: HTMLElement): void {
+  // Twice: the wrappers carry `content-visibility` with an estimated height; after the first scroll the bubbles around the
+  // target measure their real height and the target shifts. The second call puts it at the measured position.
+  target.scrollIntoView({ block: "center" });
+  requestAnimationFrame(() => requestAnimationFrame(() => target.scrollIntoView({ block: "center" })));
+  // The highlight clears itself; no cleanup in the effect, because a new render (the stream grows) would leave the mark.
+  target.setAttribute("data-row-target", "");
+  target.style.outline = "2px solid color-mix(in srgb, var(--color-accent) 45%, transparent)";
+  target.style.outlineOffset = "4px";
+  target.style.borderRadius = "12px";
+  setTimeout(() => {
+    target.removeAttribute("data-row-target");
+    target.style.outline = "";
+    target.style.outlineOffset = "";
+    target.style.borderRadius = "";
+  }, HIGHLIGHTING_MS);
 }
