@@ -163,6 +163,11 @@ const SABOTAGES = {
   "route: through the next column": { mod: "lay", old: "  if (!between.length) return null;\n", fresh: "  if (!between.length) return { d: \"\", mid: a, lanes: [] };\n", catches: "route" },
   "hover: other ends fade": { mod: "map", old: "for (const a of [e.from, e.to]) { nodes.add(a.node); if (a.row) nodes.add(a.row); }", fresh: "for (const a of [e.from, e.to]) { if (a.row) nodes.add(a.row); }", catches: "hover" },
   "hover: rows fade": { mod: "map", old: "for (const a of [e.from, e.to]) { nodes.add(a.node); if (a.row) nodes.add(a.row); }", fresh: "for (const a of [e.from, e.to]) { nodes.add(a.node); }", catches: "hover" },
+  "minimap: shape stretched": { mod: "lay", old: "const k = Math.min((maxW - 2 * pad) / Math.max(1, bounds.w), (maxH - 2 * pad) / Math.max(1, bounds.h));", fresh: "const k = (maxW - 2 * pad) / Math.max(1, bounds.w);", catches: "minimap" },
+  "minimap: map offset ignored": { mod: "lay", old: "return { k, x: pad - bounds.x * k, y: pad - bounds.y * k, w, h };", fresh: "return { k, x: pad, y: pad, w, h };", catches: "minimap" },
+  "minimap: bounds miss a box": { mod: "lay", old: "y1 = Math.max(y1, r.y + r.h); }", fresh: "y1 = Math.max(y1, r.y); }", catches: "minimap" },
+  "minimap: click lands off centre": { mod: "lay", old: "({ k, x: w / 2 - p.x * k, y: h / 2 - p.y * k })", fresh: "({ k, x: -p.x * k, y: -p.y * k })", catches: "minimap" },
+  "zoom: the point under the pointer moves": { mod: "lay", old: "({ k, x: px - ((px - tf.x) * k) / tf.k, y: py - ((py - tf.y) * k) / tf.k })", fresh: "({ k, x: tf.x, y: tf.y })", catches: "minimap" },
   "layout: back edges rank": { mod: "lay", old: "      if (s === 1) continue; // back edge\n", fresh: "      if (s === 1) { forward.get(top.k)!.push(next); continue; }\n", catches: "layout" },
   "layout: columns overlap": { mod: "lay", old: "    x += w + gapX;", fresh: "    x += gapX;", catches: "layout" },
   "layout: loose nodes unplaced": { mod: "lay", old: "  if (loose.length) {", fresh: "  if (false) {", catches: "layout" },
@@ -465,7 +470,7 @@ CHECKS.fassung7 = ({ api, map }) => {
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:tool:y" && e.to.node === FN.c1.id && e.dashed), "an agent tool's start is dashed");
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:main:a" && e.to.node === mod.id && !e.dashed), "a program starts its module level (solid)");
 };
-const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay", route: "lay", hover: "map" };
+const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay", route: "lay", hover: "map", minimap: "lay" };
 // The entry-points view (spec Fassung 3).
 const RAW_E = { ...RAW, entries: [
   { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id, "nowhere#x"] },
@@ -570,6 +575,21 @@ CHECKS.hover = ({ map }) => {
   assert.deepEqual([...h.edges].sort(), [...map.touching(v.edges, "src/a.ts")].sort(), "the box's arrows");
   for (const k of ["src/a.ts", "src/b.ts", "src/sub", id("b1"), id("a2")]) assert.ok(h.nodes.has(k), `${k} stays`);
   assert.equal(h.nodes.has("out:lib"), false, "a box only its neighbour calls fades");
+};
+
+// The minimap and the zoom bar.
+CHECKS.minimap = ({ lay }) => {
+  assert.equal(lay.boundsOf([]), null, "no boxes, no bounds");
+  const b = lay.boundsOf([{ x: 100, y: 50, w: 200, h: 100 }, { x: -100, y: 300, w: 50, h: 50 }]);
+  assert.deepEqual(b, { x: -100, y: 50, w: 400, h: 300 }, "the rect around every box");
+  const m = lay.minimapFit(b, 184, 120, 6);
+  assert.ok(m.w <= 184 && m.h <= 120, `the minimap fits its corner (${m.w}x${m.h})`);
+  assert.ok(Math.abs(m.k - 108 / 300) < 1e-9, "the tighter side decides, the shape is kept");
+  assert.deepEqual([m.x + b.x * m.k, m.y + b.y * m.k], [6, 6], "the map's corner sits at the padding");
+  assert.ok(Math.abs(m.x + (b.x + b.w) * m.k - (m.w - 6)) < 1, "its far side at the other padding");
+  assert.deepEqual(lay.centreOn({ x: 100, y: 50 }, 2, 800, 600), { k: 2, x: 200, y: 200 }, "a minimap click puts its map point in the middle");
+  const z = lay.zoomAt({ x: 10, y: 20, k: 1 }, 2, 110, 70);
+  assert.deepEqual(z, { k: 2, x: -90, y: -30 }, "zooming keeps the point under the pointer");
 };
 
 test("(1) the modules: API seam, levels, filters, unused, search, focus, glow, layout", async () => {
@@ -777,6 +797,26 @@ const SOURCE_CHECKS = {
     has(w, F, "data-codemap-flow-loading>", "and so does the flow");
     has(w, "app/globals.css", "  .cb-cm-swap, .cb-cm-pulse { animation: none; }", "reduced motion keeps still");
   },
+  // The minimap and the zoom bar (bottom right).
+  minimapWire(w) {
+    const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
+    has(w, V, "minimap: v?.minimap !== false", "the minimap is on by default, and kept");
+    has(w, V, "[\"minimap\", t(\"Show the minimap\"),", "the settings can hide it");
+    if ((w[V].match(/minimap=\{settings\.minimap\}/g) || []).length !== 2) throw new Error(`${V}: both maps take the minimap setting`);
+    has(w, C, "{minimap && view.nodes.length > 0 && (", "hidden by the setting");
+    has(w, C, "onJump={(p) => { stopGlide(); setTf(centreOn(p, tfRef.current.k, pane.w, pane.h)); }}", "a press in it moves the pane there");
+    has(w, C, "const mv = (ev: PointerEvent) => { if (ev.pointerId !== e.pointerId) return; if (ev.buttons === 0) up(); else at(ev.clientX, ev.clientY); };", "and dragging in it follows");
+    has(w, C, "onPointerDown={press}>", "from a press in it");
+    has(w, C, "seen={pane.w > 0 ? viewRect(tf, pane.w, pane.h) : null}", "the frame is the pane");
+    has(w, C, "onClick={() => zoomBy(1 / ZOOM_STEP)}", "minus zooms out");
+    has(w, C, "onClick={() => zoomBy(ZOOM_STEP)}", "plus zooms in");
+    has(w, C, "glideTo(zoomAt(tfRef.current, k, pane.w / 2, pane.h / 2), GLIDE_MS);", "around the pane's middle");
+    has(w, C, "if (el) glideTo(fitAll(el.getBoundingClientRect()), GLIDE_MS);", "Fit shows the whole level");
+    has(w, C, "{`${Math.round(tf.k * 100)}%`}", "the zoom in percent");
+    has(w, C, "setTf(zoomAt(cur, k, e.clientX - r.left, e.clientY - r.top));", "the wheel zooms the same way");
+    has(w, C, "onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} data-codemap-corner>", "the corner does not pan or deselect the map");
+    has(w, C, "if (ms <= 0 || reducedMotion()) { setTf(next); done?.(); return; }", "reduced motion jumps instead of gliding");
+  },
   // Hover and arrows through the gaps.
   hoverFade(w) {
     const C = "components/codemap/CodemapCanvas.tsx";
@@ -804,6 +844,20 @@ const SOURCE_CHECKS = {
   },
 };
 const SOURCE_SABOTAGES = {
+  "minimap off by default": { file: "components/codemap/CodemapView.tsx", old: "minimap: v?.minimap !== false", fresh: "minimap: v?.minimap === true", catches: "minimapWire" },
+  "minimap setting not offered": { file: "components/codemap/CodemapView.tsx", old: "[\"minimap\", t(\"Show the minimap\"),", fresh: "[\"fullNames\", t(\"Show the minimap\"),", catches: "minimapWire" },
+  "entries map ignores the minimap setting": { file: "components/codemap/CodemapView.tsx", old: "              minimap={settings.minimap}\n", fresh: "", catches: "minimapWire" },
+  "minimap despite the setting": { file: "components/codemap/CodemapCanvas.tsx", old: "{minimap && view.nodes.length > 0 && (", fresh: "{view.nodes.length > 0 && (", catches: "minimapWire" },
+  "minimap click does nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "setTf(centreOn(p, tfRef.current.k, pane.w, pane.h));", fresh: "void p;", catches: "minimapWire" },
+  "minimap drag not followed": { file: "components/codemap/CodemapCanvas.tsx", old: "if (ev.buttons === 0) up(); else at(ev.clientX, ev.clientY); };", fresh: "up(); };", catches: "minimapWire" },
+  "minimap not pressable": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerDown={press}>", fresh: ">", catches: "minimapWire" },
+  "minimap frame without the pane": { file: "components/codemap/CodemapCanvas.tsx", old: "seen={pane.w > 0 ? viewRect(tf, pane.w, pane.h) : null}", fresh: "seen={null}", catches: "minimapWire" },
+  "minus zooms in": { file: "components/codemap/CodemapCanvas.tsx", old: "onClick={() => zoomBy(1 / ZOOM_STEP)}", fresh: "onClick={() => zoomBy(ZOOM_STEP)}", catches: "minimapWire" },
+  "zoom buttons around the corner": { file: "components/codemap/CodemapCanvas.tsx", old: "zoomAt(tfRef.current, k, pane.w / 2, pane.h / 2)", fresh: "zoomAt(tfRef.current, k, 0, 0)", catches: "minimapWire" },
+  "fit does nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "if (el) glideTo(fitAll(el.getBoundingClientRect()), GLIDE_MS);", fresh: "void el;", catches: "minimapWire" },
+  "zoom shown as a factor": { file: "components/codemap/CodemapCanvas.tsx", old: "{`${Math.round(tf.k * 100)}%`}", fresh: "{tf.k}", catches: "minimapWire" },
+  "a press on the corner pans": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} data-codemap-corner>", fresh: "data-codemap-corner>", catches: "minimapWire" },
+  "glides with reduced motion": { file: "components/codemap/CodemapCanvas.tsx", old: "if (ms <= 0 || reducedMotion()) {", fresh: "if (ms <= 0) {", catches: "minimapWire" },
   "hover lights nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerEnter: () => hoverBox(n.key),", fresh: "", catches: "hoverFade" },
   "hover stays after leaving": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerLeave: () => hoverBox(null),", fresh: "", catches: "hoverFade" },
   "hover beats the selection": { file: "components/codemap/CodemapCanvas.tsx", old: "if (lit !== null || !hovered ||", fresh: "if (!hovered ||", catches: "hoverFade" },

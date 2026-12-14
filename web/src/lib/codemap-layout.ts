@@ -291,3 +291,23 @@ export function routeThrough(a: Point, b: Point, cols: readonly Column[]): Route
   const m = lanes[Math.floor((lanes.length - 1) / 2)];
   return { d, mid: { x: (m.x0 + m.x1) / 2, y: m.y }, lanes };
 }
+
+// ── Minimap and zoom ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/** The rect around all boxes (null without any). */
+export function boundsOf(rects: readonly Rect[]): Rect | null {
+  if (!rects.length) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const r of rects) { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h); }
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+/** How the minimap draws the map: `bounds` scaled into at most `maxW` × `maxH` (keeping its shape) with `pad` around it.
+ *  Map point p sits at (x + p.x * k, y + p.y * k) of the minimap. */
+export function minimapFit(bounds: Rect, maxW: number, maxH: number, pad = 6): { k: number; x: number; y: number; w: number; h: number } {
+  const k = Math.min((maxW - 2 * pad) / Math.max(1, bounds.w), (maxH - 2 * pad) / Math.max(1, bounds.h));
+  const w = Math.round(bounds.w * k + 2 * pad), h = Math.round(bounds.h * k + 2 * pad);
+  return { k, x: pad - bounds.x * k, y: pad - bounds.y * k, w, h };
+}
+/** The pan that puts map point p in the middle of a w × h pane at zoom k. */
+export const centreOn = (p: Point, k: number, w: number, h: number): View => ({ k, x: w / 2 - p.x * k, y: h / 2 - p.y * k });
+/** Zoom to k around the pane point (px, py): the map point under it stays under it. */
+export const zoomAt = (tf: View, k: number, px: number, py: number): View => ({ k, x: px - ((px - tf.x) * k) / tf.k, y: py - ((py - tf.y) * k) / tf.k });

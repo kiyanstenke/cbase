@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
 import { neighbourhood, touching, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
-import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, columnsOf, edgeMiddle, edgePath, layered, routeThrough, nodeSize, overlaps, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route } from "@/lib/codemap-layout";
+import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeThrough, nodeSize, overlaps, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -24,6 +24,10 @@ const ROWS_BELOW = 0.4;
 const CULL_MARGIN = 320;
 const EDGE_PAD = 260; // an arrow's bend and loop stay inside the rect of its ends widened by this
 const MIN_K = 0.15, MAX_K = 2.5;
+const ZOOM_STEP = 1.25;
+const GLIDE_MS = 200; // the zoom buttons and "Fit" glide there
+const MINI_W = 184, MINI_H = 120;
+const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const HOVER_MS = 380;
 // Hovering a box fades the arrows it does not touch: after a short rest (a pointer crossing the map lights nothing), and leaving
 // waits a moment too, so moving from one box to the next does not flash every arrow in between.
@@ -38,7 +42,7 @@ const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP"
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -75,6 +79,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   movable?: boolean;
   /** Map settings: every box as wide as its whole name (and its function rows' names), nothing cut. */
   fullNames?: boolean;
+  /** Map settings: the overview in the bottom-right corner (the zoom bar stays). */
+  minimap?: boolean;
 }) {
   const sizes = useMemo(() => {
     const rowName = (id: string) => { const g = fns.get(id); return g ? (g.container ? `${g.container}.${g.name}` : g.name) : ""; };
@@ -126,6 +132,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     if (fitFor.current === `${view.level}|${center.seq}`) return;
     fitFor.current = `${view.level}|${center.seq}`;
     const r = el.getBoundingClientRect();
+    stopGlide();
     if (want) {
       const n = view.nodes.find((x) => x.key === want || x.rows.includes(want))!;
       const p = place(n), s = sizes.get(n.key)!;
@@ -133,6 +140,11 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
       setTf({ k, x: r.width / 2 - (p.x + s.w / 2) * k, y: r.height / 2 - (p.y + s.h / 2) * k });
       return;
     }
+    const next = fitAll(r);
+    if (Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k)) setTf(next); // a NaN would freeze pan and zoom
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+  // The whole level in a pane of r's size (also the "Fit" button).
+  function fitAll(r: { width: number; height: number }): View {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const n of view.nodes) { const p = place(n), s = sizes.get(n.key)!; x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x + s.w); y1 = Math.max(y1, p.y + s.h); }
     // Bands: their frames widen the map, and their labels stand left of them at a fixed screen width (`lead`).
@@ -140,8 +152,29 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     if (bands.length) { x0 -= BAND_SIDE; x1 += BAND_SIDE; }
     const k = Math.min(1, Math.max(MIN_K, Math.min((r.width - 80 - lead) / Math.max(1, x1 - x0), (r.height - 80) / Math.max(1, y1 - y0))));
     const next = { k, x: lead + (r.width - lead - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - (y1 - y0) * k) / 2 - y0 * k };
-    if (Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k)) setTf(next); // a NaN would freeze pan and zoom
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+    return next;
+  }
+  // A glide of pan and zoom (the zoom buttons, "Fit", entering a box); any wheel or drag stops it. None with reduced motion.
+  const glideRaf = useRef<number | null>(null);
+  const stopGlide = () => { if (glideRaf.current !== null) { cancelAnimationFrame(glideRaf.current); glideRaf.current = null; } };
+  const glideTo = (next: View, ms: number, done?: () => void) => {
+    stopGlide();
+    if (!(Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k))) return;
+    if (ms <= 0 || reducedMotion()) { setTf(next); done?.(); return; }
+    const from = tfRef.current, t0 = performance.now();
+    const step = (now: number) => {
+      const u = Math.min(1, (now - t0) / ms), e = u < 0.5 ? 2 * u * u : 1 - (2 - 2 * u) ** 2 / 2;
+      setTf({ k: from.k + (next.k - from.k) * e, x: from.x + (next.x - from.x) * e, y: from.y + (next.y - from.y) * e });
+      if (u < 1) glideRaf.current = requestAnimationFrame(step);
+      else { glideRaf.current = null; done?.(); }
+    };
+    glideRaf.current = requestAnimationFrame(step);
+  };
+  useEffect(() => () => stopGlide(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const zoomBy = (f: number) => {
+    const k = Math.min(MAX_K, Math.max(MIN_K, tfRef.current.k * f));
+    glideTo(zoomAt(tfRef.current, k, pane.w / 2, pane.h / 2), GLIDE_MS);
+  };
 
   // Wheel: native and not passive, so the page does not scroll along.
   useEffect(() => {
@@ -149,12 +182,12 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     if (!el) return;
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
+      stopGlide();
       const r = el.getBoundingClientRect();
       const cur = tfRef.current;
       if (e.ctrlKey || e.metaKey) {
         const k = Math.min(MAX_K, Math.max(MIN_K, cur.k * Math.exp(-e.deltaY * 0.01)));
-        const px = e.clientX - r.left, py = e.clientY - r.top;
-        setTf({ k, x: px - ((px - cur.x) * k) / cur.k, y: py - ((py - cur.y) * k) / cur.k });
+        setTf(zoomAt(cur, k, e.clientX - r.left, e.clientY - r.top));
       } else setTf({ ...cur, x: cur.x - e.deltaX, y: cur.y - e.deltaY });
     };
     el.addEventListener("wheel", wheel, { passive: false });
@@ -194,6 +227,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     if (e.button === 1) e.preventDefault();
     box.current?.focus({ preventScroll: true });
     stopGesture.current?.();
+    stopGlide();
     const drag = !!(n && opts?.handle && e.button === 0 && !space.current && latest.current.movable);
     const p = drag ? place(n!) : { x: tfRef.current.x, y: tfRef.current.y };
     const quiet = quietClick(e);
@@ -495,6 +529,24 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           </div>
         );
       })()}
+      <div className="absolute bottom-3 right-3 flex flex-col items-end gap-1.5" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} data-codemap-corner>
+        <div className={`${popSurface} flex items-center gap-0.5 p-0.5`} data-codemap-zoombar>
+          <button type="button" className={ZOOM_BTN} onClick={() => zoomBy(1 / ZOOM_STEP)} disabled={tf.k <= MIN_K + 1e-6} aria-label={t("Zoom out")} title={t("Zoom out")} data-codemap-zoom-out>{glyphPath("M5 12h14")}</button>
+          <span className="w-10 text-center text-[11px] tabular-nums text-dim" data-codemap-zoom>{`${Math.round(tf.k * 100)}%`}</span>
+          <button type="button" className={ZOOM_BTN} onClick={() => zoomBy(ZOOM_STEP)} disabled={tf.k >= MAX_K - 1e-6} aria-label={t("Zoom in")} title={t("Zoom in")} data-codemap-zoom-in>{glyphPath("M5 12h14M12 5v14")}</button>
+          <button type="button" className={ZOOM_BTN} onClick={() => { const el = box.current; if (el) glideTo(fitAll(el.getBoundingClientRect()), GLIDE_MS); }} disabled={!view.nodes.length} aria-label={t("Fit to view")} title={t("Fit to view")} data-codemap-fit>
+            {glyphPath("M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5")}
+          </button>
+        </div>
+        {minimap && view.nodes.length > 0 && (
+          <Minimap
+            rects={view.nodes.map((n) => ({ key: n.key, r: { ...place(n), ...sizes.get(n.key)! }, tone: selection === n.key || n.rows.includes(selection ?? "\u0000") ? "sel" : marked?.has(n.key) ? "mark" : null }))}
+            seen={pane.w > 0 ? viewRect(tf, pane.w, pane.h) : null}
+            onJump={(p) => { stopGlide(); setTf(centreOn(p, tfRef.current.k, pane.w, pane.h)); }}
+            label={t("Minimap")}
+          />
+        )}
+      </div>
       {(selFn || selNode) && (
         <div className={`${popSurface} absolute bottom-3 left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-2 px-3 py-1.5`} onPointerDown={(e) => e.stopPropagation()} data-codemap-bar>
           <span className="min-w-0 truncate font-mono text-[12px]">{selFn ? `${selFn.file}:${selFn.start.line + 1}` : selNode!.kind === "entry" ? `${selNode!.path}:${(selNode!.line ?? 0) + 1}` : selNode!.path}</span>
@@ -507,6 +559,42 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
       )}
       {view.nodes.length === 0 && <div className="pointer-events-none absolute inset-0 grid place-items-center text-[13px] text-dim">{t("Nothing to show on this level.")}</div>}
     </div>
+  );
+}
+
+const ZOOM_BTN = "grid h-6 w-6 place-items-center rounded-md text-dim transition-colors hover:bg-hover hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent";
+const glyphPath = (d: string) => (
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={d} /></svg>
+);
+
+/** The overview in the corner: every box as a small rect, the pane as a frame; a press or drag in it moves the pane there. */
+function Minimap({ rects, seen, onJump, label }: { rects: { key: string; r: Rect; tone: "sel" | "mark" | null }[]; seen: Rect | null; onJump: (p: Point) => void; label: string }) {
+  const b = boundsOf(rects.map((x) => x.r));
+  if (!b) return null;
+  const m = minimapFit(b, MINI_W, MINI_H);
+  // A drag follows on the window (no pointer capture in this file: see the map's own gesture), until the button is up.
+  const press = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const r = e.currentTarget.getBoundingClientRect();
+    const at = (x: number, y: number) => onJump({ x: (x - r.left - m.x) / m.k, y: (y - r.top - m.y) / m.k });
+    at(e.clientX, e.clientY);
+    const mv = (ev: PointerEvent) => { if (ev.pointerId !== e.pointerId) return; if (ev.buttons === 0) up(); else at(ev.clientX, ev.clientY); };
+    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); };
+    window.addEventListener("pointermove", mv);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+  return (
+    <svg width={m.w} height={m.h} role="img" aria-label={label} className="cb-pop block cursor-pointer rounded-xl" data-codemap-minimap
+      onPointerDown={press}>
+      {rects.map(({ key, r, tone }) => (
+        <rect key={key} x={m.x + r.x * m.k} y={m.y + r.y * m.k} width={Math.max(1.5, r.w * m.k)} height={Math.max(1.5, r.h * m.k)} rx={1.5}
+          style={{ fill: tone === "sel" ? "var(--color-accent)" : tone === "mark" ? "var(--color-danger)" : "var(--color-dim)", opacity: tone ? 0.9 : 0.35 }} />
+      ))}
+      {seen && <rect x={m.x + seen.x * m.k} y={m.y + seen.y * m.k} width={seen.w * m.k} height={seen.h * m.k} rx={2} strokeWidth={1.25}
+        style={{ fill: "color-mix(in srgb, var(--color-accent) 8%, transparent)", stroke: "var(--color-accent)" }} data-codemap-minimap-frame />}
+    </svg>
   );
 }
 

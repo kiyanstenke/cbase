@@ -29,10 +29,10 @@ const MARK_KEY = "cbase-codemap-marks";
 const SETTINGS_KEY = "cbase-codemap-settings";
 const CRUMB_MORPH_MS = 220; // a path place gliding from its old width to the new
 const CRUMB_OUT_MS = CRUMB_MORPH_MS + 20; // a place shrinking away is dropped once shut
-type MapSettings = { onlySelected: boolean; markedEdges: boolean; movable: boolean; fullNames: boolean };
-const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false, movable: true, fullNames: false };
+type MapSettings = { onlySelected: boolean; markedEdges: boolean; movable: boolean; fullNames: boolean; minimap: boolean };
+const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false, movable: true, fullNames: false, minimap: true };
 function readSettings(): MapSettings {
-  try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"); return { onlySelected: v?.onlySelected === true, markedEdges: v?.markedEdges === true, movable: v?.movable !== false, fullNames: v?.fullNames === true }; } catch { return { ...DEFAULT_SETTINGS }; }
+  try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"); return { onlySelected: v?.onlySelected === true, markedEdges: v?.markedEdges === true, movable: v?.movable !== false, fullNames: v?.fullNames === true, minimap: v?.minimap !== false }; } catch { return { ...DEFAULT_SETTINGS }; }
 }
 // While the map has nothing to show and something is coming (first load, a fresh index, the graph on its way — not when the
 // index is paused or the map unavailable, which say so in plain text): a small layered graph drawing its arrows in turn — the map
@@ -435,6 +435,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
                 ["markedEdges", t("Highlight the connections of marked boxes"), t("Each box marked with a right-click shows the path a click on it would, in red.")],
                 ["movable", t("Move boxes"), t("Off: boxes stay in place; dragging them moves the map.")],
                 ["fullNames", t("Show full names"), t("Boxes grow as wide as the names of their functions, so no name is cut off.")],
+                ["minimap", t("Show the minimap"), t("An overview in the corner; click or drag in it to move the map.")],
               ] as const).map(([k, label, hint]) => (
                 <div key={k} className="flex items-center gap-3 rounded-lg px-2.5 py-2" data-codemap-setting={k}>
                   <div className="min-w-0 flex-1">
@@ -502,6 +503,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               onFlow={(id) => openFlow(id, true)}
               onOpen={(id) => openFlow(id, false)}
               onOpenInCode={onOpenInCode}
+              minimap={settings.minimap}
               memo={canvasMemo}
               marked={marked}
               onlySelected={settings.onlySelected}
@@ -537,6 +539,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onFlow={(id) => openFlow(id, true)}
             onOpen={(id) => openFlow(id, false)}
             onOpenInCode={onOpenInCode}
+            minimap={settings.minimap}
             memo={canvasMemo}
             marked={marked}
             onlySelected={settings.onlySelected}
