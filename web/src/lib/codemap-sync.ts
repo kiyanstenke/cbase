@@ -32,8 +32,12 @@ export function nextAsk(o: { asked: boolean; failed: boolean; elapsedMs: number;
   return Math.max(0, o.gapMs - Math.max(0, o.elapsedMs));
 }
 export type Loaded = { version: number; tests: boolean } | null;
-export function wantGraph(loaded: Loaded, status: CodemapStatus, tests: boolean): boolean {
+/** While indexing, every finished file is a new version: a shown graph is fetched again at most every INDEXING_GRAPH_MS (the whole
+ *  graph each time competes with the indexer on the server); leaving indexing fetches at once. */
+export const INDEXING_GRAPH_MS = 4000;
+export function wantGraph(loaded: Loaded, status: CodemapStatus, tests: boolean, sinceGraphMs = Infinity): boolean {
   if (status.version === null) return false;
+  if (status.state === "indexing" && loaded && loaded.tests === tests && sinceGraphMs < INDEXING_GRAPH_MS) return false;
   return !loaded || loaded.tests !== tests || loaded.version !== status.version;
 }
 

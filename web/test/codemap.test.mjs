@@ -112,6 +112,8 @@ const SABOTAGES = {
   "sync: left crumbs vanish at once": { mod: "sync", old: "    out.splice(at, 0, { key: p.key, item: p.item, leaving: true });\n    at += 1;", fresh: "", catches: "sync" },
   "sync: left crumbs go to the end": { mod: "sync", old: "    out.splice(at, 0, { key: p.key, item: p.item, leaving: true });", fresh: "    out.push({ key: p.key, item: p.item, leaving: true });", catches: "sync" },
   "sync: left crumbs pile up at the start": { mod: "sync", old: "    at += 1;\n", fresh: "", catches: "sync" },
+  "sync: whole graph every second while indexing": { mod: "sync", old: "  if (status.state === \"indexing\" && loaded && loaded.tests === tests && sinceGraphMs < INDEXING_GRAPH_MS) return false;\n", fresh: "", catches: "sync" },
+  "sync: indexing holds back a Tests toggle": { mod: "sync", old: " && loaded.tests === tests && sinceGraphMs", fresh: " && sinceGraphMs", catches: "sync" },
   "sync: graph on every poll": { mod: "sync", old: "return !loaded || loaded.tests !== tests || loaded.version !== status.version;", fresh: "return true;", catches: "sync" },
   "sync: write before get": { mod: "sync", old: "  if (!s.loaded) return null;\n  const keys", fresh: "  const keys", catches: "sync" },
   "sync: patch replaces instead of merging": { mod: "sync", old: "pending: { ...s.pending, ...(p.positions ?? {}) }", fresh: "pending: { ...(p.positions ?? {}) }", catches: "sync" },
@@ -155,11 +157,13 @@ const SABOTAGES = {
   "viewport: margin not scaled": { mod: "lay", old: "  const m = margin / tf.k;", fresh: "  const m = margin;", catches: "viewport" },
   "viewport: pan ignored": { mod: "lay", old: "return { x: -tf.x / tf.k - m, y: -tf.y / tf.k - m,", fresh: "return { x: -m, y: -m,", catches: "viewport" },
   "viewport: a touching edge counts": { mod: "lay", old: "a.x < b.x + b.w && b.x < a.x + a.w", fresh: "a.x <= b.x + b.w && b.x <= a.x + a.w", catches: "viewport" },
-  "viewport: only the left end": { mod: "lay", old: "w: Math.abs(b.x - a.x) + 2 * pad", fresh: "w: 2 * pad", catches: "viewport" },
+  "viewport: only the left end": { mod: "lay", old: "({ x: Math.min(a.x, b.x) - pad, y: Math.min(a.y, b.y) - pad, w: Math.abs(b.x - a.x) + 2 * pad,", fresh: "({ x: Math.min(a.x, b.x) - pad, y: Math.min(a.y, b.y) - pad, w: 2 * pad,", catches: "viewport" },
+  "route box: only the ends": { mod: "lay", old: "const ys = [a.y, b.y, ...r.lanes.map((l) => l.y)];", fresh: "const ys = [a.y, b.y];", catches: "route" },
+  "route: free lanes ignore a tall box": { mod: "lay", old: "      reach = Math.max(reach, c.boxes[i].y1);\n", fresh: "      reach = c.boxes[i].y1;\n", catches: "route" },
   "route: never": { mod: "lay", old: "return blockedAt(c, Math.min(y0, y1), Math.max(y0, y1)); })) return null;", fresh: "return false; })) return null;", catches: "route" },
   "route: always": { mod: "lay", old: "return blockedAt(c, Math.min(y0, y1), Math.max(y0, y1)); })) return null;", fresh: "return true; })) return null;", catches: "route" },
   "route: a lane into a box": { mod: "lay", old: "    if (!blockedAt(c, wish, wish)) return { x0: c.x0, x1: c.x1, y: wish };", fresh: "    return { x0: c.x0, x1: c.x1, y: wish };", catches: "route" },
-  "route: always over the top": { mod: "lay", old: "const y = free.filter((f) => !blockedAt(c, f, f)).reduce((best, f) => (Math.abs(f - wish) < Math.abs(best - wish) ? f : best), free[0]);", fresh: "const y = free[0];", catches: "route" },
+  "route: always over the top": { mod: "lay", old: "const y = c.free.reduce((best, f) => (Math.abs(f - wish) < Math.abs(best - wish) ? f : best), c.free[0] ?? wish);", fresh: "const y = c.free[0] ?? wish;", catches: "route" },
   "route: columns never merge": { mod: "lay", old: "if (last && r.x < last.x1) {", fresh: "if (false) {", catches: "route" },
   "route: through the next column": { mod: "lay", old: "  if (!between.length) return null;\n", fresh: "  if (!between.length) return { d: \"\", mid: a, lanes: [] };\n", catches: "route" },
   "hover: other ends fade": { mod: "map", old: "for (const a of [e.from, e.to]) { nodes.add(a.node); if (a.row) nodes.add(a.row); }", fresh: "for (const a of [e.from, e.to]) { if (a.row) nodes.add(a.row); }", catches: "hover" },
@@ -437,6 +441,11 @@ CHECKS.sync = ({ sync, api }) => {
   assert.equal(sync.wantGraph({ version: 3, tests: false }, st({}), false), false, "the same version: no fetch");
   assert.equal(sync.wantGraph({ version: 3, tests: false }, st({ version: 4 }), false), true, "a new version: fetch");
   assert.equal(sync.wantGraph({ version: 3, tests: false }, st({}), true), true, "another Tests toggle: fetch");
+  assert.equal(sync.wantGraph({ version: 3, tests: false }, st({ state: "indexing", version: 4 }), false, 1000), false, "indexing: a graph a second ago, the next waits");
+  assert.equal(sync.wantGraph({ version: 3, tests: false }, st({ state: "indexing", version: 4 }), false, sync.INDEXING_GRAPH_MS), true, "indexing: after the gap, fetch");
+  assert.equal(sync.wantGraph({ version: 3, tests: false }, st({ version: 4 }), false, 10), true, "indexing over: fetch at once");
+  assert.equal(sync.wantGraph({ version: 3, tests: false }, st({ state: "indexing", version: 4 }), true, 10), true, "a Tests toggle while indexing: fetch at once");
+  assert.equal(sync.wantGraph(null, st({ state: "indexing", version: 1 }), false, 10), true, "the first graph while indexing: fetch");
   // Layout: local until the get, then merged patches.
   let s = sync.layoutPatch(sync.LAYOUT_EMPTY, { positions: { "src/a.ts": { x: 5, y: 5 } } });
   assert.equal(sync.takePatch(s), null, "nothing leaves before a successful get");
@@ -594,7 +603,14 @@ CHECKS.route = ({ lay }) => {
   assert.ok(free(r.lanes[0].y), `the lane is free (${r.lanes[0].y})`);
   assert.ok(r.d.startsWith("M100,12") && r.d.endsWith("400,12"), "it starts and ends at the arrow's ends");
   assert.equal(lay.routeThrough({ x: 100, y: 18 }, { x: 400, y: 18 }, cols).lanes[0].y, r.lanes[0].y, "arrows through the same gap share it");
-  assert.equal(lay.routeThrough({ x: 100, y: 100 }, { x: 400, y: 100 }, cols).lanes[0].y, 134, "the nearest gap, here below the column");
+  const below = lay.routeThrough({ x: 100, y: 100 }, { x: 400, y: 100 }, cols);
+  assert.equal(below.lanes[0].y, 134, "the nearest gap, here below the column");
+  const box = lay.routeBox(below, { x: 100, y: 100 }, { x: 400, y: 100 }, 0);
+  assert.ok(box.y + box.h >= 134, "a route's box reaches its lanes, not only its ends");
+  // A tall box reaching past the next one's top closes the gap between them.
+  const tall = lay.columnsOf([{ x: 0, y: 0, w: 100, h: 200 }, { x: 0, y: 60, w: 100, h: 40 }, { x: 0, y: 260, w: 100, h: 40 }]);
+  assert.ok(!tall[0].free.some((f) => f > 0 && f < 200), `no lane inside the tall box (${tall[0].free})`);
+  assert.ok(tall[0].free.includes(230), `the gap below the tall box is a lane (${tall[0].free})`);
 };
 // Hovering a box: its arrows and what they reach stay, the rest fades.
 CHECKS.hover = ({ map }) => {
@@ -756,7 +772,8 @@ const SOURCE_CHECKS = {
   data(w) {
     has(w, "components/codemap/codemapData.ts", "if (!apiBase || !visible) return;", "no polling while hidden");
     has(w, "components/codemap/codemapData.ts", "if (!shouldAsk({ visible: true, shown: shownRef.current(), hasGraph: graphRef.current !== null })) return;", "the hook asks shouldAsk");
-    has(w, "components/codemap/codemapData.ts", "if (!wantGraph(loaded.current, s, asked)) return;", "the hook asks wantGraph");
+    has(w, "components/codemap/codemapData.ts", "if (!wantGraph(loaded.current, s, asked, Date.now() - graphAt.current)) return;", "the hook asks wantGraph, with the time since the last graph");
+    has(w, "components/codemap/codemapData.ts", "        graphAt.current = Date.now();", "and notes when a graph arrived");
     has(w, "components/codemap/codemapData.ts", "if (alive) timer = setTimeout(() => { void round(); }, wait);", "the next question after nextAsk");
     has(w, "components/codemap/codemapData.ts", "useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); flush(); }, [flush]);", "a pending write is flushed on unmount");
     has(w, "components/codemap/codemapData.ts", "const t = takePatch(syncRef.current);", "writes go through takePatch (never before a get)");
@@ -961,13 +978,18 @@ const SOURCE_CHECKS = {
     has(w, C, "faded(n.key, n.rows) ? \"opacity-60\"", "unrelated boxes pale slightly");
     has(w, C, "d = r ? r.d : edgePath(a, b);", "an arrow that skips columns goes through the gaps");
     has(w, C, "const cols = columnsOf(view.nodes.filter((n) => linked.has(n.key))", "the columns of the boxes with arrows (not the loose grid)");
-    has(w, C, "}, [view, sizes, auto, positions, dragged]);", "routes follow a moved box");
+    has(w, C, "}, [view, sizes, auto, positions]); // eslint-disable-line react-hooks/exhaustive-deps\n  const routeOf", "routes follow stored positions, not every pointer move of a drag");
+    has(w, C, "const r = moving ? null : routeOf(e.key, a, b);", "a dragged box's arrows draw plain until it is dropped");
+    has(w, C, "if (!inView(r ? routeBox(r, a, b, EDGE_PAD) : spanRect(a, b, EDGE_PAD))) return null;", "a routed arrow is culled by its whole route, lanes included");
+    has(w, C, "<g transform={`translate(${m.x} ${m.y}) scale(${m.k})`}>{boxes}</g>", "the minimap's boxes are drawn once and only scaled on a pan");
+    has(w, C, "[view, sizes, auto, positions, dragged, selection, marked]); // eslint-disable-line react-hooks/exhaustive-deps", "the minimap's boxes do not change with a pan or zoom");
   },
   // Big projects: only boxes and arrows in the pane are drawn, and zoomed far out a file box drops its rows.
   perf(w) {
     const C = "components/codemap/CodemapCanvas.tsx";
     has(w, C, "if (!inView({ x: p.x, y: p.y, w: s.w, h: s.h })) return null;", "a box outside the pane is not drawn");
-    if ((w[C].match(/if \(!a \|\| !b \|\| !inView\(spanRect\(a, b, EDGE_PAD\)\)\) return null;/g) || []).length !== 2) throw new Error(`${C}: both kinds of arrows are culled`);
+    has(w, C, "const a = end(e.from, \"out\"), b = end(e.to, \"out\");\n      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;", "a row loop outside the pane is not drawn");
+    has(w, C, "if (!inView({ ...spanRect(a, b, EDGE_PAD), y: -1e9, h: 2e9 })) return null;", "an arrow whose x range misses the pane is not drawn (or routed)");
     has(w, C, "const ro = new ResizeObserver(() => setPane({ w: el.clientWidth, h: el.clientHeight }));", "the pane's size follows the pane");
     has(w, C, "{!compact && n.rows.map((id) => {", "zoomed far out a file box drops its rows");
     has(w, C, "{compact && n.kind === \"file\" && n.functions > 0 && <div", "and says how many functions it holds");
@@ -1067,14 +1089,17 @@ const SOURCE_SABOTAGES = {
   "hover keeps boxes": { file: "components/codemap/CodemapCanvas.tsx", old: "faded(n.key, n.rows) ? \"opacity-60\"", fresh: "false ? \"opacity-60\"", catches: "hoverFade" },
   "arrows straight across boxes": { file: "components/codemap/CodemapCanvas.tsx", old: "d = r ? r.d : edgePath(a, b);", fresh: "d = edgePath(a, b);", catches: "hoverFade" },
   "routes around the loose grid": { file: "components/codemap/CodemapCanvas.tsx", old: "view.nodes.filter((n) => linked.has(n.key))", fresh: "view.nodes", catches: "hoverFade" },
-  "routes stale after a drag": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, sizes, auto, positions, dragged]);", fresh: "}, [view, sizes, auto, positions]);", catches: "hoverFade" },
+  "routes rebuilt on every drag move": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, sizes, auto, positions]); // eslint-disable-line react-hooks/exhaustive-deps\n  const routeOf", fresh: "}, [view, sizes, auto, positions, dragged]); // eslint-disable-line react-hooks/exhaustive-deps\n  const routeOf", catches: "hoverFade" },
+  "a dragged box's arrows routed": { file: "components/codemap/CodemapCanvas.tsx", old: "const r = moving ? null : routeOf(e.key, a, b);", fresh: "const r = routeOf(e.key, a, b);", catches: "hoverFade" },
+  "a route culled by its ends": { file: "components/codemap/CodemapCanvas.tsx", old: "inView(r ? routeBox(r, a, b, EDGE_PAD) : spanRect(a, b, EDGE_PAD))", fresh: "inView(spanRect(a, b, EDGE_PAD))", catches: "hoverFade" },
+  "minimap boxes redrawn per pan": { file: "components/codemap/CodemapCanvas.tsx", old: "[view, sizes, auto, positions, dragged, selection, marked]); // eslint-disable-line react-hooks/exhaustive-deps", fresh: "[view, sizes, auto, positions, dragged, selection, marked, tf]); // eslint-disable-line react-hooks/exhaustive-deps", catches: "hoverFade" },
   "arrows drawn again on every pan frame": { file: "components/codemap/CodemapCanvas.tsx", old: "const seen = useMemo(() => cut, [cutKey]);", fresh: "const seen = cut;", catches: "perf" },
   "arrows stale after a pan": { file: "components/codemap/CodemapCanvas.tsx", old: "[edges, seen, lit, hood, markLit, onlySelected, bundled, routes, nodeBy, sizes]", fresh: "[edges, lit, hood, markLit, onlySelected, bundled, routes, nodeBy, sizes]", catches: "perf" },
   "arrows stale after a hover": { file: "components/codemap/CodemapCanvas.tsx", old: "[edges, seen, lit, hood, markLit,", fresh: "[edges, seen, lit, markLit,", catches: "perf" },
   "culling not snapped": { file: "components/codemap/CodemapCanvas.tsx", old: "snapOut(viewRect(tf, pane.w, pane.h, CULL_MARGIN), CULL_MARGIN / 2 / tf.k)", fresh: "viewRect(tf, pane.w, pane.h, CULL_MARGIN)", catches: "perf" },
   "every box drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "if (!inView({ x: p.x, y: p.y, w: s.w, h: s.h })) return null;", fresh: "", catches: "perf" },
   "every row-loop arrow drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "const a = end(e.from, \"out\"), b = end(e.to, \"out\");\n      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;", fresh: "const a = end(e.from, \"out\"), b = end(e.to, \"out\");\n      if (!a || !b) return null;", catches: "perf" },
-  "every arrow drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "const a = end(e.from, \"out\"), b = end(e.to, \"in\");\n      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;", fresh: "const a = end(e.from, \"out\"), b = end(e.to, \"in\");\n      if (!a || !b) return null;", catches: "perf" },
+  "every arrow routed and drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "      if (!inView({ ...spanRect(a, b, EDGE_PAD), y: -1e9, h: 2e9 })) return null;\n", fresh: "", catches: "perf" },
   "culled without a margin": { file: "components/codemap/CodemapCanvas.tsx", old: "viewRect(tf, pane.w, pane.h, CULL_MARGIN), CULL_MARGIN / 2", fresh: "viewRect(tf, pane.w, pane.h), CULL_MARGIN / 2", catches: "perf" },
   "rows at every zoom": { file: "components/codemap/CodemapCanvas.tsx", old: "{!compact && n.rows.map((id) => {", fresh: "{n.rows.map((id) => {", catches: "perf" },
   "a compact box says nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "{compact && n.kind === \"file\" && n.functions > 0 && <div", fresh: "{false && <div", catches: "perf" },
@@ -1091,7 +1116,8 @@ const SOURCE_SABOTAGES = {
   "command not registered": { file: "components/chat/chatTabs.ts", old: "\nregisterCodemapCommand();", fresh: "\n", catches: "command" },
   "polling while hidden": { file: "components/codemap/codemapData.ts", old: "if (!apiBase || !visible) return;", fresh: "if (!apiBase) return;", catches: "data" },
   "the hook does not ask shouldAsk": { file: "components/codemap/codemapData.ts", old: "if (!shouldAsk({ visible: true, shown: shownRef.current(), hasGraph: graphRef.current !== null })) return;", fresh: "", catches: "data" },
-  "the hook does not ask wantGraph": { file: "components/codemap/codemapData.ts", old: "if (!wantGraph(loaded.current, s, asked)) return;", fresh: "", catches: "data" },
+  "the hook does not ask wantGraph": { file: "components/codemap/codemapData.ts", old: "if (!wantGraph(loaded.current, s, asked, Date.now() - graphAt.current)) return;", fresh: "", catches: "data" },
+  "graph not spaced while indexing": { file: "components/codemap/codemapData.ts", old: "        graphAt.current = Date.now();\n", fresh: "", catches: "data" },
   "no flush on unmount": { file: "components/codemap/codemapData.ts", old: "clearTimeout(saveTimer.current); flush(); }, [flush]);", fresh: "clearTimeout(saveTimer.current); }, [flush]);", catches: "data" },
   "the hook writes without takePatch": { file: "components/codemap/codemapData.ts", old: "const t = takePatch(syncRef.current);", fresh: "const t = { patch: syncRef.current.pending, next: syncRef.current };", catches: "data" },
   "a box body drags the box": { file: "components/codemap/CodemapCanvas.tsx", old: "const drag = !!(n && opts?.handle && e.button === 0 && !space.current", fresh: "const drag = !!(n && e.button === 0 && !space.current", catches: "gesture" },

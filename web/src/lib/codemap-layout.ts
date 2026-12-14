@@ -238,20 +238,32 @@ export const spanRect = (a: Point, b: Point, pad = 0): Rect =>
 // An arrow that skips columns would run as one long curve straight across the boxes in between. Instead it leaves its box
 // horizontally, passes every column in between at a free height — where it would pass anyway if that is free, else in the nearest
 // gap (arrows through the same gap share its middle, which bundles them) — and bends smoothly in the gutters between the columns.
-export type Column = { x0: number; x1: number; boxes: { y0: number; y1: number }[] };
+/** `free`: the heights an arrow may pass this column at when its own height is blocked — above, below, and the middle of every gap
+ *  wide enough — computed once with the column (per arrow it was a scan of the boxes above each gap: quadratic per column). */
+export type Column = { x0: number; x1: number; boxes: { y0: number; y1: number }[]; free: number[] };
+const LANE_PAD = 6;
+const blockedAt = (c: Column, y0: number, y1: number) => c.boxes.some((r) => y1 > r.y0 - LANE_PAD && y0 < r.y1 + LANE_PAD);
 /** The columns of placed boxes: boxes whose x ranges overlap form one column, its boxes top-down. */
 export function columnsOf(rects: readonly Rect[]): Column[] {
   const cols: Column[] = [];
   for (const r of [...rects].sort((a, b) => a.x - b.x)) {
     const last = cols[cols.length - 1];
     if (last && r.x < last.x1) { last.x1 = Math.max(last.x1, r.x + r.w); last.boxes.push({ y0: r.y, y1: r.y + r.h }); }
-    else cols.push({ x0: r.x, x1: r.x + r.w, boxes: [{ y0: r.y, y1: r.y + r.h }] });
+    else cols.push({ x0: r.x, x1: r.x + r.w, boxes: [{ y0: r.y, y1: r.y + r.h }], free: [] });
   }
-  for (const c of cols) c.boxes.sort((a, b) => a.y0 - b.y0);
+  for (const c of cols) {
+    c.boxes.sort((a, b) => a.y0 - b.y0);
+    const free = [c.boxes[0].y0 - GAP_Y / 2, c.boxes[c.boxes.length - 1].y1 + GAP_Y / 2];
+    let reach = c.boxes[0].y1; // the lowest bottom of the boxes so far (a tall box may reach past the next one's top)
+    for (let i = 1; i < c.boxes.length; i++) {
+      const g0 = reach, g1 = c.boxes[i].y0;
+      if (g1 - g0 >= 2 * LANE_PAD) free.push((g0 + g1) / 2);
+      reach = Math.max(reach, c.boxes[i].y1);
+    }
+    c.free = free.filter((f) => !blockedAt(c, f, f));
+  }
   return cols;
 }
-const LANE_PAD = 6;
-const blockedAt = (c: Column, y0: number, y1: number) => c.boxes.some((r) => y1 > r.y0 - LANE_PAD && y0 < r.y1 + LANE_PAD);
 /** The y of `edgePath(a, b)` at x (a forward curve: x grows with t). */
 function curveY(a: Point, b: Point, x: number): number {
   const bend = Math.max(40, (b.x - a.x) / 2);
@@ -265,6 +277,12 @@ function curveY(a: Point, b: Point, x: number): number {
   return a.y + (b.y - a.y) * (3 * t * t - 2 * t * t * t);
 }
 export type Route = { d: string; mid: Point; lanes: { x0: number; x1: number; y: number }[] };
+/** The rect a routed arrow covers: its ends and every lane (a lane may run far above or below the ends), widened by `pad`. */
+export function routeBox(r: Route, a: Point, b: Point, pad = 0): Rect {
+  const ys = [a.y, b.y, ...r.lanes.map((l) => l.y)];
+  const y0 = Math.min(...ys), y1 = Math.max(...ys);
+  return { x: Math.min(a.x, b.x) - pad, y: y0 - pad, w: Math.abs(b.x - a.x) + 2 * pad, h: y1 - y0 + 2 * pad };
+}
 /** The detour of a forward arrow from `a` (a box's right edge) to `b` (a box's left edge); null when the plain curve crosses no box
  *  of the columns in between (then `edgePath` draws it). */
 export function routeThrough(a: Point, b: Point, cols: readonly Column[]): Route | null {
@@ -278,12 +296,7 @@ export function routeThrough(a: Point, b: Point, cols: readonly Column[]): Route
   const lanes = between.map((c) => {
     const wish = s.y + ((e.y - s.y) * ((c.x0 + c.x1) / 2 - s.x)) / Math.max(1, e.x - s.x);
     if (!blockedAt(c, wish, wish)) return { x0: c.x0, x1: c.x1, y: wish };
-    const free = [c.boxes[0].y0 - GAP_Y / 2, c.boxes[c.boxes.length - 1].y1 + GAP_Y / 2];
-    for (let i = 1; i < c.boxes.length; i++) {
-      const g0 = Math.max(...c.boxes.slice(0, i).map((r) => r.y1)), g1 = c.boxes[i].y0;
-      if (g1 - g0 >= 2 * LANE_PAD) free.push((g0 + g1) / 2);
-    }
-    const y = free.filter((f) => !blockedAt(c, f, f)).reduce((best, f) => (Math.abs(f - wish) < Math.abs(best - wish) ? f : best), free[0]);
+    const y = c.free.reduce((best, f) => (Math.abs(f - wish) < Math.abs(best - wish) ? f : best), c.free[0] ?? wish);
     return { x0: c.x0, x1: c.x1, y };
   });
   let d = `M${a.x},${a.y}`;

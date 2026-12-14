@@ -83,6 +83,7 @@ export function useCodemapData(target: CodemapTarget | null, visible: boolean, t
 
   // Long-poll: one held question at a time; hiding or unmounting aborts it (the server then ends its hold).
   const tick = useRef(0);
+  const graphAt = useRef(0); // when the last graph arrived (wantGraph spaces them while indexing)
   useEffect(() => {
     if (!apiBase || !visible) return;
     const t: CodemapTarget = { apiBase, instance };
@@ -105,11 +106,12 @@ export function useCodemapData(target: CodemapTarget | null, visible: boolean, t
         setError(null);
         const asked = testsRef.current;
         settled = s; // the next question waits on this status; a graph that fails below resets it (catch), so it is asked at once
-        if (!wantGraph(loaded.current, s, asked)) return;
+        if (!wantGraph(loaded.current, s, asked, Date.now() - graphAt.current)) return;
         const prior = loaded.current;
         const g = await codemapGraph(t, { tests: asked });
         if (!alive) return;
         loaded.current = { version: g.version ?? s.version!, tests: asked };
+        graphAt.current = Date.now();
         const old = graphRef.current;
         graphRef.current = g;
         setGraph(g);

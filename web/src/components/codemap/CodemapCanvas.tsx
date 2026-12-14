@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
 import { hotspots, isUnder, levelStep, neighbourhood, touching, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
-import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeThrough, nodeSize, overlaps, snapOut, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
+import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeBox, routeThrough, nodeSize, overlaps, snapOut, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -360,16 +360,21 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     return anchorPoint(place(n), sizes.get(n.key)!, i >= 0 ? i : null, side);
   };
   // Arrows that skip columns go through the gaps (codemap-layout.ts `routeThrough`); the columns are those of the boxes with arrows
-  // (the loose grid below stays out), the routes are kept per arrow until a box moves.
+  // (the loose grid below stays out), the routes are kept per arrow until a stored position changes. A box being DRAGGED does not
+  // re-route: every pointer move would rebuild the columns and route every arrow again; its own arrows draw as plain curves until
+  // it is dropped (then its position is stored and everything routes once).
   const routes = useMemo(() => {
     const linked = new Set(view.bundled.flatMap((e) => [e.from.node, e.to.node]));
     const cols = columnsOf(view.nodes.filter((n) => linked.has(n.key)).map((n) => ({ ...place(n), ...sizes.get(n.key)! })));
     return { cols, cache: new Map<string, Route | null>() };
-  }, [view, sizes, auto, positions, dragged]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, sizes, auto, positions]); // eslint-disable-line react-hooks/exhaustive-deps
   const routeOf = (key: string, a: Point, b: Point): Route | null => {
     if (!routes.cache.has(key)) routes.cache.set(key, routeThrough(a, b, routes.cols));
     return routes.cache.get(key)!;
   };
+  // The minimap's boxes change with the layout, the selection and the marks — not with a pan or zoom (only its frame does).
+  const miniRects = useMemo(() => view.nodes.map((n) => ({ key: n.key, r: { ...place(n), ...sizes.get(n.key)! }, tone: (selection === n.key || n.rows.includes(selection ?? "\u0000") ? "sel" : marked?.has(n.key) ? "mark" : null) as "sel" | "mark" | null })),
+    [view, sizes, auto, positions, dragged, selection, marked]); // eslint-disable-line react-hooks/exhaustive-deps
   // Map settings: every marked box lights the same path a click on it would (the whole chain in the entry-points view).
   const markLit = useMemo(() => {
     if (!markedEdges || !marked?.size) return null;
@@ -398,8 +403,12 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
       mid = { x: a.x + bulge * 0.75, y: (a.y + b.y) / 2 };
     } else {
       const a = end(e.from, "out"), b = end(e.to, "in");
-      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;
-      const r = routeOf(e.key, a, b);
+      if (!a || !b) return null;
+      // A routed arrow stays between its ends' x, but a lane may run far above or below them: cull by its whole route.
+      if (!inView({ ...spanRect(a, b, EDGE_PAD), y: -1e9, h: 2e9 })) return null;
+      const moving = !!(dragged[e.from.node] || dragged[e.to.node]);
+      const r = moving ? null : routeOf(e.key, a, b);
+      if (!inView(r ? routeBox(r, a, b, EDGE_PAD) : spanRect(a, b, EDGE_PAD))) return null;
       d = r ? r.d : edgePath(a, b);
       mid = r ? r.mid : edgeMiddle(a, b);
     }
@@ -632,7 +641,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
         </div>
         {minimap && view.nodes.length > 0 && (
           <Minimap
-            rects={view.nodes.map((n) => ({ key: n.key, r: { ...place(n), ...sizes.get(n.key)! }, tone: selection === n.key || n.rows.includes(selection ?? "\u0000") ? "sel" : marked?.has(n.key) ? "mark" : null }))}
+            rects={miniRects}
             seen={pane.w > 0 ? viewRect(tf, pane.w, pane.h) : null}
             onJump={(p) => { stopGlide(); setTf(centreOn(p, tfRef.current.k, pane.w, pane.h)); }}
             label={t("Minimap")}
@@ -667,6 +676,11 @@ const glyphPath = (d: string) => (
 /** The overview in the corner: every box as a small rect, the pane as a frame; a press or drag in it moves the pane there. It
  *  spans the boxes AND the pane, so the frame never leaves it (and a pane showing everything is a frame around the boxes). */
 function Minimap({ rects, seen, onJump, label }: { rects: { key: string; r: Rect; tone: "sel" | "mark" | null }[]; seen: Rect | null; onJump: (p: Point) => void; label: string }) {
+  // The boxes in world coordinates, built once per `rects` (a pan only moves the frame and, at most, the group's transform).
+  const boxes = useMemo(() => rects.map(({ key, r, tone }) => (
+    <rect key={key} x={r.x} y={r.y} width={r.w} height={r.h} rx={12}
+      style={{ fill: tone === "sel" ? "var(--color-accent)" : tone === "mark" ? "var(--color-danger)" : "var(--color-dim)", opacity: tone ? 0.9 : 0.35 }} />
+  )), [rects]);
   const b = boundsOf(seen ? [...rects.map((x) => x.r), seen] : rects.map((x) => x.r));
   if (!b) return null;
   const m = minimapFit(b, MINI_W, MINI_H);
@@ -686,10 +700,7 @@ function Minimap({ rects, seen, onJump, label }: { rects: { key: string; r: Rect
   return (
     <svg width={m.w} height={m.h} role="img" aria-label={label} className="cb-pop block cursor-pointer rounded-xl" data-codemap-minimap
       onPointerDown={press}>
-      {rects.map(({ key, r, tone }) => (
-        <rect key={key} x={m.x + r.x * m.k} y={m.y + r.y * m.k} width={Math.max(1.5, r.w * m.k)} height={Math.max(1.5, r.h * m.k)} rx={1.5}
-          style={{ fill: tone === "sel" ? "var(--color-accent)" : tone === "mark" ? "var(--color-danger)" : "var(--color-dim)", opacity: tone ? 0.9 : 0.35 }} />
-      ))}
+      <g transform={`translate(${m.x} ${m.y}) scale(${m.k})`}>{boxes}</g>
       {seen && <rect x={m.x + seen.x * m.k} y={m.y + seen.y * m.k} width={seen.w * m.k} height={seen.h * m.k} rx={2} strokeWidth={1.25}
         style={{ fill: "color-mix(in srgb, var(--color-accent) 8%, transparent)", stroke: "var(--color-accent)" }} data-codemap-minimap-frame />}
     </svg>
