@@ -14,8 +14,9 @@ import { projectIdOf, type TabTarget } from "@/lib/chat-tabs";
 import type { MapFocusRequest } from "@/components/chat/chatTabs";
 import { statusLines, withLeaving, type Crumb, type Sentence } from "@/lib/codemap-sync";
 import {
-  DEFAULT_ENTRY_GROUPS, DEFAULT_FILTERS, ENTRY_GROUPS, EXTERNAL_BAND, baseOf, degrees, entriesView, entryMarks, existingLevel, filterGraph, focusAt, levelKind, levelTrail,
-  levelView, openFileFocus, searchMap, unusedSet, type CodemapFilters, type EntryGroup, type MapFocus, type MapNode,
+  DEFAULT_ENTRY_GROUPS, DEFAULT_FILTERS, ENTRY_GROUPS, EXTERNAL_BAND, agentMarks, baseOf, degrees, entriesView, entryMarks, existingLevel, filterGraph, fnLabel, focusAt, focusOn,
+  impactLit, impactOf, levelKind, levelTrail, levelView, openFileFocus, searchMap, unusedList, unusedSet,
+  type AgentWrite, type CodemapFilters, type EntryGroup, type ImpactEntry, type MapFocus, type MapNode,
 } from "@/lib/codemap";
 import { useCodemapData } from "@/components/codemap/codemapData";
 import { CodemapCanvas, type CanvasMemo } from "@/components/codemap/CodemapCanvas";
@@ -29,10 +30,10 @@ const MARK_KEY = "cbase-codemap-marks";
 const SETTINGS_KEY = "cbase-codemap-settings";
 const CRUMB_MORPH_MS = 220; // a path place gliding from its old width to the new
 const CRUMB_OUT_MS = CRUMB_MORPH_MS + 20; // a place shrinking away is dropped once shut
-type MapSettings = { onlySelected: boolean; markedEdges: boolean; movable: boolean; fullNames: boolean; minimap: boolean };
-const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false, movable: true, fullNames: false, minimap: true };
+type MapSettings = { onlySelected: boolean; markedEdges: boolean; movable: boolean; fullNames: boolean; minimap: boolean; agentMarks: boolean };
+const DEFAULT_SETTINGS: MapSettings = { onlySelected: false, markedEdges: false, movable: true, fullNames: false, minimap: true, agentMarks: true };
 function readSettings(): MapSettings {
-  try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"); return { onlySelected: v?.onlySelected === true, markedEdges: v?.markedEdges === true, movable: v?.movable !== false, fullNames: v?.fullNames === true, minimap: v?.minimap !== false }; } catch { return { ...DEFAULT_SETTINGS }; }
+  try { const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"); return { onlySelected: v?.onlySelected === true, markedEdges: v?.markedEdges === true, movable: v?.movable !== false, fullNames: v?.fullNames === true, minimap: v?.minimap !== false, agentMarks: v?.agentMarks !== false }; } catch { return { ...DEFAULT_SETTINGS }; }
 }
 // While the map has nothing to show and something is coming (first load, a fresh index, the graph on its way — not when the
 // index is paused or the map unavailable, which say so in plain text): a small layered graph drawing its arrows in turn — the map
@@ -136,6 +137,11 @@ const GearIcon = () => (
 function readMarks(key: string): Set<string> {
   try { const v = JSON.parse(localStorage.getItem(key) ?? "[]"); return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []); } catch { return new Set(); }
 }
+const NO_WRITES: readonly AgentWrite[] = [];
+// The chip of an entry point in the impact list (the canvas's own chips, plus routes and roots).
+const IMPACT_CHIP: Record<ImpactEntry["kind"], string> = { http: "HTTP", route: "Route", page: "Page", main: "Program", hook: "Hook", tool: "Tool", scheduled: "Scheduled jobs", roots: "Root" };
+/** The lists left over the map: what depends on the selection, the unused candidates, what the agent of this chat changed. */
+type Panel = "impact" | "unused" | "agent";
 const SHEET_MIN = 380;
 const SHEET_DEFAULT = 860;
 /** The two views of the map (spec Fassung 3, N1): by files, or by entry points. */
@@ -153,7 +159,7 @@ const readFilters = (): CodemapFilters => {
 /** A sentence of lib/codemap-sync.ts translated (keys from its tables; a nested sentence fills `{reason}`). */
 const say = (t: T, s: Sentence): string => t(s.key, { ...(s.values ?? {}), ...(s.sub ? { reason: say(t, s.sub) } : {}) });
 
-export function CodemapView({ t, target, targetName, visible, focus, openFile, onOpenInCode }: {
+export function CodemapView({ t, target, targetName, visible, focus, openFile, onOpenInCode, agentWrites = NO_WRITES, onShowInChat }: {
   t: T;
   target: TabTarget;
   targetName: string;
@@ -161,6 +167,10 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   focus: MapFocusRequest | null;
   openFile: string | null;
   onOpenInCode: (path: string, line: number, character: number) => void;
+  /** The files the agent of this chat wrote and where in the chat (the stage derives them from the history, chat/ChatStage.tsx). */
+  agentWrites?: readonly AgentWrite[];
+  /** Back to the chat at that place (the history's bubble index). */
+  onShowInChat?: (at: number) => void;
 }) {
   const project = projectIdOf(target) !== null;
   const [filters, setFilters] = useState<CodemapFilters>(() => (typeof window === "undefined" ? DEFAULT_FILTERS : readFilters()));
@@ -179,7 +189,9 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const indexing = data.status?.state === "indexing";
 
   const fg = useMemo(() => (graph ? filterGraph(graph, filters) : null), [graph, filters]);
-  const unused = useMemo(() => (graph ? unusedSet(filterGraph(graph, { ...DEFAULT_FILTERS, tests: filters.tests })) : new Set<string>()), [graph, filters.tests]);
+  // Unused and impact look at the whole project (only "Tests" applies): "Changed only" must not hide a caller.
+  const whole = useMemo(() => (graph ? filterGraph(graph, { ...DEFAULT_FILTERS, tests: filters.tests }) : null), [graph, filters.tests]);
+  const unused = useMemo(() => (whole ? unusedSet(whole) : new Set<string>()), [whole]);
   const degree = useMemo(() => (fg ? degrees(fg) : new Map()), [fg]);
   const entryOf = useMemo(() => (fg ? entryMarks(fg) : undefined), [fg]);
 
@@ -241,7 +253,14 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const closeFlow = useCallback(() => setFlow(null), []);
   // A click on the map: select; on empty map (null) the flow sheet closes too.
   const [soloKey, setSoloKey] = useState<string | null>(null);
-  const selectOnMap = useCallback((k: string | null, o?: { solo?: boolean }) => { setSelection(k); setSoloKey(o?.solo ? k : null); if (k === null) setFlow(null); }, []);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [impactKey, setImpactKey] = useState<string | null>(null);
+  // A click on empty map (or Escape) also puts out "What depends on this?"; another box keeps it (the list says what it is for).
+  const selectOnMap = useCallback((k: string | null, o?: { solo?: boolean }) => {
+    setSelection(k); setSoloKey(o?.solo ? k : null);
+    if (k === null) { setFlow(null); setPanel((p) => (p === "impact" ? null : p)); }
+  }, []);
+  const openImpact = useCallback((key: string) => { setImpactKey(key); setPanel("impact"); }, []);
   const [sheetW, setSheetW] = useState<number | null>(() => { try { const v = Number(localStorage.getItem(SHEET_KEY)); return Number.isFinite(v) && v >= SHEET_MIN ? v : null; } catch { return null; } });
   const sheetRef = useRef<HTMLDivElement>(null);
   const resize = (e: React.PointerEvent) => {
@@ -309,6 +328,14 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
     return o;
   }, [layout.positions]);
   const fns = useMemo(() => new Map((graph?.functions ?? []).map((f) => [f.id, f])), [graph]);
+  // "What depends on this?": the impact over the whole project, lit on whatever the map shows now.
+  const impact = useMemo(() => (whole && impactKey && panel === "impact" ? impactOf(whole, impactKey) : null), [whole, impactKey, panel]);
+  const shownView = mode === "entries" ? entries?.view ?? null : view;
+  const impactHi = useMemo(() => (impact && shownView ? impactLit(shownView, impact) : null), [impact, shownView]);
+  // What the agent of this chat changed (map setting "Show agent changes").
+  const agent = useMemo(() => (graph && settings.agentMarks && agentWrites.length ? agentMarks(graph, agentWrites) : null), [graph, settings.agentMarks, agentWrites]);
+  const agentCount = agent ? agent.fns.size + agent.list.filter((x) => !x.fns.length).length : 0;
+  const unusedFiles = useMemo(() => (whole && panel === "unused" ? unusedList(whole, unused) : []), [whole, unused, panel]);
 
   // Search (⌘F inside the view).
   const [query, setQuery] = useState("");
@@ -437,6 +464,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
                 ["movable", t("Move boxes"), t("Off: boxes stay in place; dragging them moves the map.")],
                 ["fullNames", t("Show full names"), t("Boxes grow as wide as the names of their functions, so no name is cut off.")],
                 ["minimap", t("Show the minimap"), t("An overview in the corner; click or drag in it to move the map.")],
+                ["agentMarks", t("Show agent changes"), t("Mark what this chat's agent changed; a click on the mark shows the place in the chat.")],
               ] as const).map(([k, label, hint]) => (
                 <div key={k} className="flex items-center gap-3 rounded-lg px-2.5 py-2" data-codemap-setting={k}>
                   <div className="min-w-0 flex-1">
@@ -512,6 +540,10 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               movable={settings.movable}
               fullNames={settings.fullNames}
               onMark={toggleMark}
+              impact={impactHi}
+              onImpact={openImpact}
+              agent={agent}
+              onAgentJump={onShowInChat}
               bandLabel={(k) => (k === EXTERNAL_BAND ? t("External code") : k === "" ? targetName : k)}
               bandBranch={(k) => (k === EXTERNAL_BAND ? null : graph?.changed.branches[k] ?? graph?.changed.branches[""] ?? null)}
             />
@@ -542,6 +574,10 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onOpenInCode={onOpenInCode}
             minimap={settings.minimap}
             entry={entryOf}
+            impact={impactHi}
+            onImpact={openImpact}
+            agent={agent}
+            onAgentJump={onShowInChat}
             memo={canvasMemo}
             marked={marked}
             onlySelected={settings.onlySelected}
@@ -554,6 +590,93 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
           <div className="grid flex-1 place-items-center text-[13px] text-dim" data-codemap-empty="unavailable">{st.text}</div>
         ) : (
           <CodemapLoading text={st.text} done={data.status?.done ?? null} total={data.status?.total ?? null} />
+        )}
+        {panel && graph && (shownView || flow) && (panel !== "agent" || agent) && (
+          <div className={`${popSurface} absolute bottom-3 left-3 ${mode === "entries" ? "top-12" : "top-3"} z-20 flex w-80 flex-col overflow-hidden`} onPointerDown={(e) => e.stopPropagation()}
+            role="dialog" aria-label={panel === "impact" ? t("What depends on this?") : panel === "unused" ? t("Unused functions") : t("Agent changes")} data-codemap-panel={panel}>
+            <div className="flex shrink-0 items-start gap-2 border-b border-edge/60 px-3 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[12.5px] font-medium text-fg">
+                  {panel === "impact" ? t("What depends on {name}", { name: impactKey ? (fns.get(impactKey) ? fnLabel(fns.get(impactKey)!) : baseOf(impactKey)) : "" })
+                    : panel === "unused" ? t("Unused functions") : t("Agent changes")}
+                </div>
+                <div className="text-[11.5px] text-dim">
+                  {panel === "impact" ? (impact ? (impact.functions ? t("{functions} functions in {files} files depend on it.", { functions: impact.functions, files: impact.files }) : t("Nothing in the project calls it.")) : t("Nothing on the map under it."))
+                    : panel === "unused" ? t("Not exported, no entry point, and nothing in the project calls them.")
+                      : t("Files this chat's agent wrote; in them, the functions marked as changed. A click shows the place in the chat.")}
+                </div>
+              </div>
+              <button type="button" className={`${ghostSm} px-1.5!`} onClick={() => setPanel(null)} aria-label={t("Close")} data-codemap-panel-close>×</button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-1.5 text-[12px]">
+              {panel === "impact" && impact && (
+                <>
+                  {impact.levels.map((l) => (
+                    <div key={l.depth} className="flex items-center gap-2 px-2 py-1" data-codemap-impact-level={l.depth}>
+                      <span className="text-fg">{l.depth === 1 ? t("Direct callers") : t("Depth {n}", { n: l.depth })}</span>
+                      <span className="ml-auto tabular-nums text-dim">{t("{functions} functions · {files} files", { functions: l.functions, files: l.files })}</span>
+                    </div>
+                  ))}
+                  <div className="mt-2 px-2 pb-1 text-[11px] font-medium uppercase tracking-wide text-dim">{t("Entry points reached")} <span className="tabular-nums">{impact.entries.length}</span></div>
+                  {impact.entries.length === 0 && <div className="px-2 py-1 text-dim">{t("No entry point reaches it.")}</div>}
+                  {impact.entries.map((e) => {
+                    const at = focusOn(graph, e.chain[0]);
+                    const chain = e.chain.map((id) => fns.get(id)?.name ?? id).join(" › ");
+                    return (
+                      <button key={e.key} type="button" className={`${menuRow} w-full flex-col items-start! gap-0.5`} onClick={() => at && pick(at)} title={chain} data-codemap-impact-entry={e.key}>
+                        <span className="flex w-full min-w-0 items-center gap-1.5">
+                          <span className="shrink-0 rounded bg-accent/15 px-1 text-[10px] font-semibold uppercase text-accent">{t(IMPACT_CHIP[e.kind])}</span>
+                          <span className="min-w-0 truncate font-mono text-fg">{e.label}</span>
+                        </span>
+                        <span className="w-full truncate text-left font-mono text-[11px] text-dim">{chain}</span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+              {panel === "unused" && unusedFiles.map((u) => (
+                <div key={u.file} className="mb-1.5" data-codemap-unused-file={u.file}>
+                  <div className="truncate px-2 pb-0.5 pt-1 font-mono text-[11px] text-dim">{u.file}</div>
+                  {u.fns.map((id) => {
+                    const f = fns.get(id);
+                    const at = focusOn(graph, id);
+                    return f && (
+                      <button key={id} type="button" className={`${menuRow} w-full`} onClick={() => at && pick(at)} data-codemap-unused-row={id}>
+                        <span className="min-w-0 truncate font-mono">{fnLabel(f)}</span>
+                        <span className="ml-auto shrink-0 pl-2 text-[11px] tabular-nums text-dim">{f.start.line + 1}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+              {panel === "agent" && agent?.list.map((a) => {
+                const last = a.at[a.at.length - 1];
+                const fileAt = openFileFocus(graph, a.file);
+                return (
+                  <div key={a.file} className="mb-1.5" data-codemap-agent-file={a.file}>
+                    <div className="flex items-center gap-1">
+                      <button type="button" className={`${menuRow} min-w-0 flex-1`} onClick={() => onShowInChat?.(last)} title={t("Show in the chat")} data-codemap-agent-row={a.file}>
+                        <span className="min-w-0 truncate font-mono text-[11.5px]">{a.file}</span>
+                      </button>
+                      <button type="button" className={`${ghostSm} px-1.5!`} onClick={() => fileAt && pick(fileAt)} title={t("Show on the map")} aria-label={t("Show on the map")}><FileIcon /></button>
+                    </div>
+                    {a.fns.map((id) => {
+                      const f = fns.get(id);
+                      const at = focusOn(graph, id);
+                      return f && (
+                        <div key={id} className="flex items-center gap-1 pl-3">
+                          <button type="button" className={`${menuRow} min-w-0 flex-1`} onClick={() => onShowInChat?.(last)} title={t("Show in the chat")} data-codemap-agent-row={id}>
+                            <span className="min-w-0 truncate font-mono">{fnLabel(f)}</span>
+                          </button>
+                          <button type="button" className={`${ghostSm} px-1.5!`} onClick={() => at && pick(at)} title={t("Show on the map")} aria-label={t("Show on the map")}><FileIcon /></button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         )}
       </div>
       {flow && (
@@ -592,7 +715,13 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         <span className="truncate">{st.text}</span>
         {basePending && !indexing && <span className="min-w-0 truncate text-dim" data-codemap-base-pending-note>· {t("Marking the changes again…")}</span>}
         {notes.map((n, i) => <span key={i} className="min-w-0 truncate text-dim" data-codemap-note>· {n}</span>)}
-        {fg && <span className="ml-auto shrink-0 tabular-nums">{t("{files} files · {functions} functions", { files: fg.files.length, functions: fg.functions.length })}</span>}
+        {fg && (
+          <span className="ml-auto flex shrink-0 items-center gap-2">
+            {agentCount > 0 && <button type="button" className={`rounded px-1 hover:text-fg ${panel === "agent" ? "text-fg" : ""}`} onClick={() => setPanel((p) => (p === "agent" ? null : "agent"))} data-codemap-agent-list>{t("Agent changes: {n}", { n: agentCount })}</button>}
+            {unused.size > 0 && <button type="button" className={`rounded px-1 hover:text-fg ${panel === "unused" ? "text-fg" : ""}`} onClick={() => setPanel((p) => (p === "unused" ? null : "unused"))} data-codemap-unused-list>{t("Unused: {n}", { n: unused.size })}</button>}
+            <span className="tabular-nums">{t("{files} files · {functions} functions", { files: fg.files.length, functions: fg.functions.length })}</span>
+          </span>
+        )}
       </div>
     </div>
   );

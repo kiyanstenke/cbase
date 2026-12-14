@@ -718,6 +718,7 @@ const WIRES = {
   "components/chat/ChatTabBar.tsx": read("components", "chat", "ChatTabBar.tsx"),
   "components/chat/chatTabs.ts": read("components", "chat", "chatTabs.ts"),
   "components/chat/ChatStage.tsx": read("components", "chat", "ChatStage.tsx"),
+  "components/chat/chatRowsJump.ts": read("components", "chat", "chatRowsJump.ts"),
   "components/chat/ChatCodeArea.tsx": read("components", "chat", "ChatCodeArea.tsx"),
   "components/CodePane.tsx": read("components", "CodePane.tsx"),
   "components/code/codemap-command.ts": read("components", "code", "codemap-command.ts"),
@@ -780,7 +781,7 @@ const SOURCE_CHECKS = {
     has(w, C, "down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } });", "a click on a function row too");
     has(w, C, "cancelOpen(); if (n.enterable || n.kind === \"function\") enterBox(n);", "a double-click cancels the pending panel");
     has(w, V, "const openFlow = useCallback((id: string, wide: boolean) => { setFlow([id]); setFlowWide(wide); }, []);", "side or wide as asked");
-    has(w, V, "const selectOnMap = useCallback((k: string | null, o?: { solo?: boolean }) => { setSelection(k); setSoloKey(o?.solo ? k : null); if (k === null) setFlow(null); }, []);", "a click on empty map closes the sheet; a quiet click is remembered");
+    has(w, V, "    setSelection(k); setSoloKey(o?.solo ? k : null);\n    if (k === null) { setFlow(null); setPanel((p) => (p === \"impact\" ? null : p)); }", "a click on empty map closes the sheet and the impact; a quiet click is remembered");
     if ((w[V].match(/onSelect=\{selectOnMap\}/g) || []).length !== 2) throw new Error(`${V}: both maps select through selectOnMap`);
     has(w, V, "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", "the map stays usable beside the sheet (no dimming, pointers pass)");
     has(w, V, "const k = (e: KeyboardEvent) => { if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); } };", "Escape closes it");
@@ -861,7 +862,7 @@ const SOURCE_CHECKS = {
     has(w, C, "if (view.bandOf) {", "the canvas places by bands");
     has(w, C, "const place = (n: MapNode): Point => dragged[n.key] ?? (n.saved ? positions[n.key] : undefined) ?? auto[n.key] ?? { x: 0, y: 0 };", "an unsaved node (entry, outside, external) takes its automatic position");
     has(w, C, "if (Number.isFinite(next.x) && Number.isFinite(next.y) && Number.isFinite(next.k)) setTf(next);", "a broken fit never freezes the map");
-    has(w, C, "const pathSel = solo ? null : shownSel;\n  const chained = useMemo(() => (pathSel && view.chain ? view.chain(pathSel) : null), [view, pathSel]);", "a selection the view does not show lights nothing");
+    has(w, C, "const pathSel = solo ? null : shownSel;\n  const chained = useMemo(() => impact ?? (pathSel && view.chain ? view.chain(pathSel) : null), [impact, view, pathSel]);", "a selection the view does not show lights nothing");
     has(w, V, "setCenter((c) => ({ seq: c.seq + 1, key: selection }));", "the switch keeps the selection and centres on it");
   },
   loading(w) {
@@ -977,7 +978,55 @@ const SOURCE_CHECKS = {
     has(w, C, "          {edgeLayer}", "the memoised arrows are drawn");
   },
 };
+// "What depends on this?", the agent's marks with the way back into the chat, the list of unused functions.
+Object.assign(SOURCE_CHECKS, {
+  impactWire(w) {
+    const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
+    has(w, C, "const chained = useMemo(() => impact ?? (", "an open impact lights instead of the selection's own path");
+    has(w, C, "onClick={() => onImpact(selFn ? selFn.id : selNode!.path)}", "the selection bar asks for a function, a file or a folder");
+    has(w, V, "impactOf(whole, impactKey)", "over the whole project (only Tests applies), not the changed-only graph");
+    has(w, V, "const shownView = mode === \"entries\" ? entries?.view ?? null : view;", "lit on the view in front");
+    if ((w[V].match(/^ +impact=\{impactHi\}$/gm) || []).length !== 2) throw new Error(`${V}: both canvases get the impact`);
+    has(w, V, "onClick={() => at && pick(at)} title={chain}", "an entry point of the list goes to the function it starts");
+  },
+  agentWire(w) {
+    const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", S = "components/chat/ChatStage.tsx", J = "components/chat/chatRowsJump.ts";
+    has(w, S, "for (const w of writtenFiles([b])) { const rel = relativeToRoot(w.path, fileRoot, workspace.path); if (rel) list.push({ path: rel, at: i }); }", "each write tool's file, relative to the target, with the bubble that holds the call");
+    has(w, S, "agentWrites={agentWrites} onShowInChat={showInChat}", "handed to the map");
+    has(w, S, "    activateTab(CHAT);\n", "showing it in the chat brings the chat to the front");
+    has(w, S, "showBubble(msgsRef.current, at, stickRef)", "and scrolls to the bubble");
+    has(w, J, "querySelectorAll<HTMLElement>(\":scope > [data-contain]\")[i]", "the bubble by its index among the history's wrappers (live ones carry no row)");
+    has(w, J, "  stickRef.current = false;\n  showTarget(target);", "stick-to-the-end lets go, or the next delta pulls back down");
+    has(w, V, "agentMarks: v?.agentMarks !== false", "the setting is on by default");
+    has(w, V, "graph && settings.agentMarks && agentWrites.length ? agentMarks(graph, agentWrites)", "off: no marks");
+    has(w, C, "onClick={(e) => { e.stopPropagation(); onAgentJump(last); }}", "the mark goes to the latest place");
+    has(w, C, "                      {agentAt(agent?.fns.get(id))}", "rows carry the mark");
+    has(w, C, "{agentAt(n.kind === \"file\" ? agent?.files.get(n.path) : agentFolder(n.path))}", "file and folder boxes carry it");
+  },
+  unusedWire(w) {
+    const V = "components/codemap/CodemapView.tsx";
+    has(w, V, "unusedList(whole, unused)", "the candidates per file over the whole project");
+    has(w, V, "onClick={() => setPanel((p) => (p === \"unused\" ? null : \"unused\"))}", "the count in the status line opens the list");
+    has(w, V, "{t(\"Unused: {n}\", { n: unused.size })}", "with the count");
+    has(w, V, "onClick={() => at && pick(at)} data-codemap-unused-row={id}", "a row focuses its function on the map");
+  },
+});
 const SOURCE_SABOTAGES = {
+  "impact never lit": { file: "components/codemap/CodemapCanvas.tsx", old: "const chained = useMemo(() => impact ?? (", fresh: "const chained = useMemo(() => (", catches: "impactWire" },
+  "no impact button": { file: "components/codemap/CodemapCanvas.tsx", old: "onClick={() => onImpact(selFn ? selFn.id : selNode!.path)}", fresh: "", catches: "impactWire" },
+  "impact over the filtered graph": { file: "components/codemap/CodemapView.tsx", old: "impactOf(whole, impactKey)", fresh: "impactOf(fg, impactKey)", catches: "impactWire" },
+  "entry-points view without impact": { file: "components/codemap/CodemapView.tsx", old: "              impact={impactHi}\n", fresh: "", catches: "impactWire" },
+  "impact entry goes nowhere": { file: "components/codemap/CodemapView.tsx", old: "onClick={() => at && pick(at)} title={chain}", fresh: "title={chain}", catches: "impactWire" },
+  "agent writes absolute": { file: "components/chat/ChatStage.tsx", old: "const rel = relativeToRoot(w.path, fileRoot, workspace.path);", fresh: "const rel = w.path;", catches: "agentWire" },
+  "shown in the chat behind the map": { file: "components/chat/ChatStage.tsx", old: "    activateTab(CHAT);\n", fresh: "", catches: "agentWire" },
+  "a bubble found by its row": { file: "components/chat/chatRowsJump.ts", old: "querySelectorAll<HTMLElement>(\":scope > [data-contain]\")[i]", fresh: "querySelectorAll<HTMLElement>(\"[data-row]\")[i]", catches: "agentWire" },
+  "the chat sticks to the end": { file: "components/chat/chatRowsJump.ts", old: "  stickRef.current = false;\n  showTarget(target);", fresh: "  showTarget(target);", catches: "agentWire" },
+  "agent marks off by default": { file: "components/codemap/CodemapView.tsx", old: "agentMarks: v?.agentMarks !== false", fresh: "agentMarks: v?.agentMarks === true", catches: "agentWire" },
+  "agent marks ignore the setting": { file: "components/codemap/CodemapView.tsx", old: "graph && settings.agentMarks && agentWrites.length", fresh: "graph && agentWrites.length", catches: "agentWire" },
+  "the mark goes nowhere": { file: "components/codemap/CodemapCanvas.tsx", old: "onClick={(e) => { e.stopPropagation(); onAgentJump(last); }}", fresh: "onClick={(e) => e.stopPropagation()}", catches: "agentWire" },
+  "rows without the agent's mark": { file: "components/codemap/CodemapCanvas.tsx", old: "                      {agentAt(agent?.fns.get(id))}\n", fresh: "", catches: "agentWire" },
+  "unused list over the filtered graph": { file: "components/codemap/CodemapView.tsx", old: "unusedList(whole, unused)", fresh: "unusedList(fg, unused)", catches: "unusedWire" },
+  "unused rows go nowhere": { file: "components/codemap/CodemapView.tsx", old: "onClick={() => at && pick(at)} data-codemap-unused-row={id}", fresh: "data-codemap-unused-row={id}", catches: "unusedWire" },
   "no hotspots": { file: "components/codemap/CodemapCanvas.tsx", old: "const hot = useMemo(() => hotspots(degree), [degree]);", fresh: "const hot = useMemo(() => new Map<string, 1 | 2>(), []);", catches: "meaningWire" },
   "rows without their callers": { file: "components/codemap/CodemapCanvas.tsx", old: "                      {hotBadge(id)}\n", fresh: "", catches: "meaningWire" },
   "a cold header": { file: "components/codemap/CodemapCanvas.tsx", old: "${heat === 2 ? \"bg-accent/[0.09]\" : heat === 1 ? \"bg-accent/[0.05]\" : \"\"}", fresh: "", catches: "meaningWire" },
@@ -1064,7 +1113,7 @@ const SOURCE_SABOTAGES = {
   "a row click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } });", fresh: "down(e, n, { click: () => onSelect(id, quiet ? { solo: true } : undefined) });", catches: "panel" },
   "a double-click keeps the pending panel": { file: "components/codemap/CodemapCanvas.tsx", old: "cancelOpen(); if (n.enterable || n.kind === \"function\") enterBox(n);", fresh: "if (n.enterable || n.kind === \"function\") enterBox(n);", catches: "panel" },
   "the panel always wide": { file: "components/codemap/CodemapView.tsx", old: "setFlow([id]); setFlowWide(wide); }, []);", fresh: "setFlow([id]); setFlowWide(true); }, []);", catches: "panel" },
-  "an empty-map click keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "setSoloKey(o?.solo ? k : null); if (k === null) setFlow(null); }, []);", fresh: "setSoloKey(o?.solo ? k : null); }, []);", catches: "panel" },
+  "an empty-map click keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "    if (k === null) { setFlow(null); setPanel(", fresh: "    if (k === null) { setPanel(", catches: "panel" },
   "the sheet dims and blocks the map": { file: "components/codemap/CodemapView.tsx", old: "className=\"pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end\"", fresh: "className=\"absolute inset-0 z-30 flex justify-end bg-black/35\"", catches: "panel" },
   "Escape keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); }", fresh: "if (e.key === \"Escape\") { e.stopPropagation(); }", catches: "panel" },
   "the edge unclamped": { file: "components/codemap/CodemapView.tsx", old: "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", fresh: "w = Math.round(w0 + (x0 - ev.clientX));", catches: "panel" },

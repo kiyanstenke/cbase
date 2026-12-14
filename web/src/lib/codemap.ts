@@ -1,5 +1,6 @@
 // The code map as pure calculations (spec "Codekarte", slices 2 and 4): what one LEVEL of the map shows, how the toggles filter the
-// graph, which functions are "unused?", where a search hit or a focus request lands, and which blocks changed between two graphs.
+// graph, which functions are "unused?", where a search hit or a focus request lands, which blocks changed between two graphs, and
+// the view's lists: what depends on a function (impact), what the agent of the chat changed, the unused candidates per file.
 // No React, no import except types (web/test/codemap.test.mjs compiles it alone with tsc and runs it). The component
 // (components/codemap/) only draws what comes out of here; the layout is lib/codemap-layout.ts, the flow diagram lib/codemap-flow.ts.
 //

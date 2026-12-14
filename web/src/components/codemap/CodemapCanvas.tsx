@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
-import { hotspots, levelStep, neighbourhood, touching, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
+import { hotspots, isUnder, levelStep, neighbourhood, touching, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
 import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeThrough, nodeSize, overlaps, snapOut, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 
@@ -46,7 +46,7 @@ const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP"
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -87,6 +87,14 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   minimap?: boolean;
   /** Entry points (lib/codemap.ts `entryMarks`): their rows and blocks carry an accent edge, their files a mark. */
   entry?: { fns: ReadonlySet<string>; files: ReadonlySet<string> };
+  /** "What depends on this?" (lib/codemap.ts `impactLit`): lit instead of the selection's own path while its panel is open. */
+  impact?: { nodes: ReadonlySet<string>; edges: ReadonlySet<string> } | null;
+  /** The button in the selection bar: a function id, or a file or folder path. */
+  onImpact?: (key: string) => void;
+  /** What the agent of this chat changed (lib/codemap.ts `agentMarks`): a mark on the functions and files; a click on it goes to the
+   *  latest place in the chat (`onAgentJump`). */
+  agent?: { fns: ReadonlyMap<string, number[]>; files: ReadonlyMap<string, number[]> } | null;
+  onAgentJump?: (at: number) => void;
 }) {
   const sizes = useMemo(() => {
     const rowName = (id: string) => { const g = fns.get(id); return g ? (g.container ? `${g.container}.${g.name}` : g.name) : ""; };
@@ -319,7 +327,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   const shownSel = useMemo(() => (selection && view.nodes.some((n) => n.key === selection || n.rows.includes(selection)) ? selection : null), [view, selection]);
   // A quiet selection (⌘-click) lights no path: the box keeps its ring, nothing else changes.
   const pathSel = solo ? null : shownSel;
-  const chained = useMemo(() => (pathSel && view.chain ? view.chain(pathSel) : null), [view, pathSel]);
+  const chained = useMemo(() => impact ?? (pathSel && view.chain ? view.chain(pathSel) : null), [impact, view, pathSel]);
   const lit = useMemo(() => (chained ? chained.edges : pathSel ? touching(edges, pathSel) : null), [chained, edges, pathSel]);
   const near = useMemo(() => {
     if (chained) return chained.nodes;
@@ -445,6 +453,24 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     </>
   );
 
+  // The agent's mark: a small pen; a click goes to the latest place in the chat (it does not select or drag the box).
+  const agentAt = (places: readonly number[] | undefined) => {
+    if (!places?.length || !onAgentJump) return null;
+    const last = places[places.length - 1];
+    return (
+      <button type="button" className="inline-flex shrink-0 items-center rounded-full bg-accent/15 px-1 py-px text-accent hover:bg-accent/30" title={t("Changed by the agent in this chat: show it in the chat")}
+        aria-label={t("Show in the chat")} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onAgentJump(last); }} data-codemap-agent={last}>
+        <PenGlyph />
+      </button>
+    );
+  };
+  const agentFolder = (path: string): number[] | undefined => {
+    if (!agent) return undefined;
+    const all: number[] = [];
+    for (const [f, at] of agent.files) if (isUnder(f, path)) all.push(...at);
+    return all.length ? [...new Set(all)].sort((a, b) => a - b) : undefined;
+  };
+
   return (
     <div
       ref={box}
@@ -521,6 +547,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                   <span className={`min-w-0 truncate font-mono text-[12.5px] ${n.test ? "text-dim" : f.exported ? "font-semibold text-fg" : "text-fg/80"}`}>{n.label}</span>
                   {hotBadge(f.id)}
                   {marks(f)}
+                  {agentAt(agent?.fns.get(f.id))}
                 </div>
                 <div className="pl-[18px] text-[11px] text-dim">{t("{n} lines", { n: f.lines })}</div>
               </div>
@@ -539,6 +566,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                   {isEntry && <span className="shrink-0 text-accent" title={t("Entry point")} data-codemap-entry-file><EntryGlyph /></span>}
                   {n.test && <span className="shrink-0 rounded px-1 text-[10px] font-medium uppercase tracking-wide text-dim ring-1 ring-edge" data-codemap-test-chip>{t("Test")}</span>}
                   {n.changed > 0 && <span className="shrink-0 rounded-full bg-warn/15 px-1.5 text-[10px] font-medium text-warn">{n.changed}</span>}
+                  {agentAt(n.kind === "file" ? agent?.files.get(n.path) : agentFolder(n.path))}
                   <span className="ml-auto shrink-0 text-[11px] tabular-nums text-dim">{n.kind === "folder" ? "" : n.functions || ""}</span>
                 </div>
                 {n.kind === "folder" && <div className="px-2.5 text-[11px] text-dim">{t("{files} files · {functions} functions", { files: n.files, functions: n.functions })}</div>}
@@ -560,6 +588,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                       <span className={`min-w-0 truncate font-mono text-[12px] ${n.test ? "text-dim" : g.exported ? "font-semibold text-fg" : "text-fg/75"}`}>{g.container ? `${g.container}.${g.name}` : g.name}</span>
                       {hotBadge(id)}
                       {marks(g)}
+                      {agentAt(agent?.fns.get(id))}
                       <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-dim">{g.lines}</span>
                     </div>
                   );
@@ -618,6 +647,11 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
               {t("Open in code")}
             </button>
           )}
+          {onImpact && (selFn || selNode?.kind === "file" || selNode?.kind === "folder") && (
+            <button type="button" className={`${ghostSm} inline-flex items-center gap-1.5`} onClick={() => onImpact(selFn ? selFn.id : selNode!.path)} title={t("Light up every function that calls it, directly or through others, up to the entry points")} data-codemap-impact-button>
+              <ImpactGlyph />{t("What depends on this?")}
+            </button>
+          )}
         </div>
       )}
       {view.nodes.length === 0 && <div className="pointer-events-none absolute inset-0 grid place-items-center text-[13px] text-dim">{t("Nothing to show on this level.")}</div>}
@@ -662,6 +696,12 @@ function Minimap({ rects, seen, onJump, label }: { rects: { key: string; r: Rect
   );
 }
 
+const PenGlyph = () => (
+  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" /></svg>
+);
+const ImpactGlyph = () => (
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="18" cy="12" r="3" /><path d="M3 5h4l4 7M3 19h4l4-7h4" /></svg>
+);
 const EntryGlyph = () => (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 12h11M10 7l5 5-5 5" /><path d="M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" /></svg>
 );

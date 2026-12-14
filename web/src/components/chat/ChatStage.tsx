@@ -17,7 +17,7 @@ import { Contained, ContainScope, useHeightMemory } from "@/lib/contain";
 import { memoryKey, rowOfTheBubble } from "@/lib/bubbles-key";
 import { dayMarkers, timeOfTheBubble } from "@/lib/day-separator";
 import { DaySeparator } from "@/components/chat/DaySeparator";
-import { useRowsJump } from "@/components/chat/chatRowsJump";
+import { showBubble, useRowsJump } from "@/components/chat/chatRowsJump";
 import { useOlderReload } from "@/components/chat/chatOlder";
 import { EndAnchor, useUserInput } from "@/lib/scroll";
 import { useMarginWheel } from "@/lib/margin-wheel";
@@ -36,7 +36,7 @@ import { BASE_VEIL_PX, lastResponseIdx, type AgentState } from "@/lib/history-st
 import { ChatInstanceChoice } from "@/components/chat/ChatInstanceChoice";
 import { targetName, targetRoot } from "@/components/chat/ChatTabBar";
 import { CodemapView } from "@/components/codemap/CodemapView";
-import { targetKey } from "@/lib/chat-tabs";
+import { CHAT, relativeToRoot, targetKey, writtenFiles } from "@/lib/chat-tabs";
 import type { InstanceOption } from "@/lib/instances-tree";
 import { CaretDown, CheckIcon, CompressIcon, FolderIcon, KebabIcon, PinIcon } from "@/components/chat/ChatIcons";
 import { contextWindowFor, fmtRunTime, fmtTokens, greeting } from "@/components/chat/ChatCatalog";
@@ -309,6 +309,23 @@ export function ChatStage(props: ChatStageProps) {
   // The file name of an Edit/Write row in the history opens a file tab (AssistantBlocks.tsx `FileTabContext`).
   const fileRoot = targetRoot(workspace, chatTabs.chatTarget);
   const fileTab = useMemo(() => ({ chatKey: chatTabs.chatKey, root: fileRoot, cwd: workspace.path }), [chatTabs.chatKey, fileRoot, workspace.path]);
+  // The code map's agent marks: the files this chat's write tools wrote (lib/chat-tabs.ts `writtenFiles`, relative to the target like
+  // the file buttons above) with the bubble that holds each call. Only while the map is mounted; the same list keeps its identity, so
+  // a streaming answer does not redraw the map. "Show it in the chat" brings the chat to the front and scrolls to that bubble.
+  const writesNow = useMemo(() => {
+    const list: { path: string; at: number }[] = [];
+    if (!chatTabs.mapMounted || !fileRoot) return list;
+    bubbles.forEach((b, i) => { for (const w of writtenFiles([b])) { const rel = relativeToRoot(w.path, fileRoot, workspace.path); if (rel) list.push({ path: rel, at: i }); } });
+    return list;
+  }, [bubbles, chatTabs.mapMounted, fileRoot, workspace.path]);
+  const writesSig = writesNow.map((w) => `${w.at}:${w.path}`).join("\n");
+  const agentWrites = useMemo(() => writesNow, [writesSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const activateTab = chatTabs.activate;
+  const showInChat = useCallback((at: number) => {
+    activateTab(CHAT);
+    // the history lies under the map until the switch is drawn
+    requestAnimationFrame(() => requestAnimationFrame(() => showBubble(msgsRef.current, at, stickRef)));
+  }, [activateTab, msgsRef, stickRef]);
   useEffect(() => {
     for (const el of [msgsRef.current, dockRef.current]) if (el) el.inert = codeFront;
   }, [codeFront, empty, activeId, msgsRef]);
@@ -619,7 +636,8 @@ export function ChatStage(props: ChatStageProps) {
         {chatTabs.mapMounted && (
           <div className={`absolute inset-0 z-[15] flex flex-col overflow-hidden rounded-[11px] bg-panel ${chatTabs.mapVisible ? "" : "hidden"}`} style={{ paddingTop: headerH }} data-chat-view="codemap">
             <CodemapView key={targetKey(chatTabs.chatTarget)} t={t} target={chatTabs.chatTarget} targetName={targetName(workspace, chatTabs.chatTarget)}
-              visible={chatTabs.mapVisible} focus={chatTabs.mapFocus} openFile={chatTabs.openFile} onOpenInCode={chatTabs.openAt} />
+              visible={chatTabs.mapVisible} focus={chatTabs.mapFocus} openFile={chatTabs.openFile} onOpenInCode={chatTabs.openAt}
+              agentWrites={agentWrites} onShowInChat={showInChat} />
           </div>
         )}
         {/* Terminal or browser as a tab (the bar's ... menu): only the PLACE; the right bar draws the content into it via a portal
