@@ -227,3 +227,67 @@ export const overlaps = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && b.x < 
 /** The rect between two arrow ends, widened by `pad` (an arrow's bend, a detour through a gap, stays inside it). */
 export const spanRect = (a: Point, b: Point, pad = 0): Rect =>
   ({ x: Math.min(a.x, b.x) - pad, y: Math.min(a.y, b.y) - pad, w: Math.abs(b.x - a.x) + 2 * pad, h: Math.abs(b.y - a.y) + 2 * pad });
+
+// ── Arrows through the gaps ──────────────────────────────────────────────────────────────────────────────────────────────────────
+// An arrow that skips columns would run as one long curve straight across the boxes in between. Instead it leaves its box
+// horizontally, passes every column in between at a free height — where it would pass anyway if that is free, else in the nearest
+// gap (arrows through the same gap share its middle, which bundles them) — and bends smoothly in the gutters between the columns.
+export type Column = { x0: number; x1: number; boxes: { y0: number; y1: number }[] };
+/** The columns of placed boxes: boxes whose x ranges overlap form one column, its boxes top-down. */
+export function columnsOf(rects: readonly Rect[]): Column[] {
+  const cols: Column[] = [];
+  for (const r of [...rects].sort((a, b) => a.x - b.x)) {
+    const last = cols[cols.length - 1];
+    if (last && r.x < last.x1) { last.x1 = Math.max(last.x1, r.x + r.w); last.boxes.push({ y0: r.y, y1: r.y + r.h }); }
+    else cols.push({ x0: r.x, x1: r.x + r.w, boxes: [{ y0: r.y, y1: r.y + r.h }] });
+  }
+  for (const c of cols) c.boxes.sort((a, b) => a.y0 - b.y0);
+  return cols;
+}
+const LANE_PAD = 6;
+const blockedAt = (c: Column, y0: number, y1: number) => c.boxes.some((r) => y1 > r.y0 - LANE_PAD && y0 < r.y1 + LANE_PAD);
+/** The y of `edgePath(a, b)` at x (a forward curve: x grows with t). */
+function curveY(a: Point, b: Point, x: number): number {
+  const bend = Math.max(40, (b.x - a.x) / 2);
+  const c1x = a.x + bend, c2x = b.x - bend;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 24; i++) {
+    const t = (lo + hi) / 2, u = 1 - t;
+    if (u * u * u * a.x + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * b.x < x) lo = t; else hi = t;
+  }
+  const t = (lo + hi) / 2;
+  return a.y + (b.y - a.y) * (3 * t * t - 2 * t * t * t);
+}
+export type Route = { d: string; mid: Point; lanes: { x0: number; x1: number; y: number }[] };
+/** The detour of a forward arrow from `a` (a box's right edge) to `b` (a box's left edge); null when the plain curve crosses no box
+ *  of the columns in between (then `edgePath` draws it). */
+export function routeThrough(a: Point, b: Point, cols: readonly Column[]): Route | null {
+  if (b.x - a.x < 40) return null;
+  const from = cols.find((c) => c.x0 < a.x && a.x <= c.x1 + 0.5);
+  const to = cols.find((c) => c.x0 - 0.5 <= b.x && b.x < c.x1);
+  const s = { x: Math.max(a.x, from?.x1 ?? a.x), y: a.y }, e = { x: Math.min(b.x, to?.x0 ?? b.x), y: b.y };
+  const between = cols.filter((c) => c.x0 >= s.x && c.x1 <= e.x);
+  if (!between.length) return null;
+  if (!between.some((c) => { const y0 = curveY(a, b, c.x0), y1 = curveY(a, b, c.x1); return blockedAt(c, Math.min(y0, y1), Math.max(y0, y1)); })) return null;
+  const lanes = between.map((c) => {
+    const wish = s.y + ((e.y - s.y) * ((c.x0 + c.x1) / 2 - s.x)) / Math.max(1, e.x - s.x);
+    if (!blockedAt(c, wish, wish)) return { x0: c.x0, x1: c.x1, y: wish };
+    const free = [c.boxes[0].y0 - GAP_Y / 2, c.boxes[c.boxes.length - 1].y1 + GAP_Y / 2];
+    for (let i = 1; i < c.boxes.length; i++) {
+      const g0 = Math.max(...c.boxes.slice(0, i).map((r) => r.y1)), g1 = c.boxes[i].y0;
+      if (g1 - g0 >= 2 * LANE_PAD) free.push((g0 + g1) / 2);
+    }
+    const y = free.filter((f) => !blockedAt(c, f, f)).reduce((best, f) => (Math.abs(f - wish) < Math.abs(best - wish) ? f : best), free[0]);
+    return { x0: c.x0, x1: c.x1, y };
+  });
+  let d = `M${a.x},${a.y}`;
+  let cur = a;
+  const line = (p: Point) => { if (p.x !== cur.x || p.y !== cur.y) d += ` L${p.x},${p.y}`; cur = p; };
+  const bend = (p: Point) => { const m = (cur.x + p.x) / 2; d += ` C${m},${cur.y} ${m},${p.y} ${p.x},${p.y}`; cur = p; };
+  line(s);
+  for (const l of lanes) { bend({ x: l.x0, y: l.y }); line({ x: l.x1, y: l.y }); }
+  bend(e);
+  line(b);
+  const m = lanes[Math.floor((lanes.length - 1) / 2)];
+  return { d, mid: { x: (m.x0 + m.x1) / 2, y: m.y }, lanes };
+}

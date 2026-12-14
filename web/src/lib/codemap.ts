@@ -261,6 +261,13 @@ export function touching(edges: readonly MapEdge[], key: string): Set<string> {
   const hit = (a: Anchor) => a.node === key || a.row === key;
   return new Set(edges.filter((e) => hit(e.from) || hit(e.to)).map((e) => e.key));
 }
+/** What a hovered box touches: its arrows, and the boxes and rows at their other ends (itself included). The rest fades. */
+export function neighbourhood(edges: readonly MapEdge[], key: string): { edges: Set<string>; nodes: Set<string> } {
+  const lit = touching(edges, key);
+  const nodes = new Set<string>([key]);
+  for (const e of edges) if (lit.has(e.key)) for (const a of [e.from, e.to]) { nodes.add(a.node); if (a.row) nodes.add(a.row); }
+  return { edges: lit, nodes };
+}
 
 // ── Search, focus, "go to open file" ──────────────────────────────────────────────────────────────────────────────────────────────
 /** Where a jump lands: the level to show and the node or row to select. */

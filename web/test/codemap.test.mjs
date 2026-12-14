@@ -155,6 +155,14 @@ const SABOTAGES = {
   "viewport: pan ignored": { mod: "lay", old: "return { x: -tf.x / tf.k - m, y: -tf.y / tf.k - m,", fresh: "return { x: -m, y: -m,", catches: "viewport" },
   "viewport: a touching edge counts": { mod: "lay", old: "a.x < b.x + b.w && b.x < a.x + a.w", fresh: "a.x <= b.x + b.w && b.x <= a.x + a.w", catches: "viewport" },
   "viewport: only the left end": { mod: "lay", old: "w: Math.abs(b.x - a.x) + 2 * pad", fresh: "w: 2 * pad", catches: "viewport" },
+  "route: never": { mod: "lay", old: "return blockedAt(c, Math.min(y0, y1), Math.max(y0, y1)); })) return null;", fresh: "return false; })) return null;", catches: "route" },
+  "route: always": { mod: "lay", old: "return blockedAt(c, Math.min(y0, y1), Math.max(y0, y1)); })) return null;", fresh: "return true; })) return null;", catches: "route" },
+  "route: a lane into a box": { mod: "lay", old: "    if (!blockedAt(c, wish, wish)) return { x0: c.x0, x1: c.x1, y: wish };", fresh: "    return { x0: c.x0, x1: c.x1, y: wish };", catches: "route" },
+  "route: always over the top": { mod: "lay", old: "const y = free.filter((f) => !blockedAt(c, f, f)).reduce((best, f) => (Math.abs(f - wish) < Math.abs(best - wish) ? f : best), free[0]);", fresh: "const y = free[0];", catches: "route" },
+  "route: columns never merge": { mod: "lay", old: "if (last && r.x < last.x1) {", fresh: "if (false) {", catches: "route" },
+  "route: through the next column": { mod: "lay", old: "  if (!between.length) return null;\n", fresh: "  if (!between.length) return { d: \"\", mid: a, lanes: [] };\n", catches: "route" },
+  "hover: other ends fade": { mod: "map", old: "for (const a of [e.from, e.to]) { nodes.add(a.node); if (a.row) nodes.add(a.row); }", fresh: "for (const a of [e.from, e.to]) { if (a.row) nodes.add(a.row); }", catches: "hover" },
+  "hover: rows fade": { mod: "map", old: "for (const a of [e.from, e.to]) { nodes.add(a.node); if (a.row) nodes.add(a.row); }", fresh: "for (const a of [e.from, e.to]) { nodes.add(a.node); }", catches: "hover" },
   "layout: back edges rank": { mod: "lay", old: "      if (s === 1) continue; // back edge\n", fresh: "      if (s === 1) { forward.get(top.k)!.push(next); continue; }\n", catches: "layout" },
   "layout: columns overlap": { mod: "lay", old: "    x += w + gapX;", fresh: "    x += gapX;", catches: "layout" },
   "layout: loose nodes unplaced": { mod: "lay", old: "  if (loose.length) {", fresh: "  if (false) {", catches: "layout" },
@@ -457,7 +465,7 @@ CHECKS.fassung7 = ({ api, map }) => {
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:tool:y" && e.to.node === FN.c1.id && e.dashed), "an agent tool's start is dashed");
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:main:a" && e.to.node === mod.id && !e.dashed), "a program starts its module level (solid)");
 };
-const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay" };
+const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay", route: "lay", hover: "map" };
 // The entry-points view (spec Fassung 3).
 const RAW_E = { ...RAW, entries: [
   { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id, "nowhere#x"] },
@@ -538,6 +546,30 @@ CHECKS.viewport = ({ lay }) => {
   assert.equal(lay.overlaps({ x: 10, y: -60, w: 50, h: 50 }, v), false, "nor one above it");
   assert.equal(lay.overlaps({ x: -500, y: 40, w: 1200, h: 10 }, v), true, "a long arrow across the pane is drawn although both ends are outside");
   assert.deepEqual(lay.spanRect({ x: 50, y: 80 }, { x: 10, y: 20 }, 5), { x: 5, y: 15, w: 50, h: 70 }, "an arrow's rect, either way round");
+};
+
+// Arrows that skip columns go through the gaps.
+CHECKS.route = ({ lay }) => {
+  const cols = lay.columnsOf([{ x: 400, y: 0, w: 100, h: 40 }, { x: 0, y: 0, w: 100, h: 40 }, { x: 200, y: 80, w: 120, h: 40 }, { x: 200, y: 0, w: 100, h: 40 }]);
+  assert.deepEqual(cols.map((c) => [c.x0, c.x1, c.boxes.map((b) => b.y0)]), [[0, 100, [0]], [200, 320, [0, 80]], [400, 500, [0]]], "overlapping boxes form one column, top-down");
+  const free = (y) => !cols[1].boxes.some((b) => y > b.y0 - 6 && y < b.y1 + 6);
+  assert.equal(lay.routeThrough({ x: 100, y: 60 }, { x: 400, y: 60 }, cols), null, "a curve through a gap stays the plain curve");
+  assert.equal(lay.routeThrough({ x: 100, y: 20 }, { x: 200, y: 20 }, cols), null, "an arrow to the next column is never routed");
+  const r = lay.routeThrough({ x: 100, y: 12 }, { x: 400, y: 12 }, cols);
+  assert.ok(r, "a curve across a box is routed");
+  assert.equal(r.lanes.length, 1, "one lane per column in between");
+  assert.ok(free(r.lanes[0].y), `the lane is free (${r.lanes[0].y})`);
+  assert.ok(r.d.startsWith("M100,12") && r.d.endsWith("400,12"), "it starts and ends at the arrow's ends");
+  assert.equal(lay.routeThrough({ x: 100, y: 18 }, { x: 400, y: 18 }, cols).lanes[0].y, r.lanes[0].y, "arrows through the same gap share it");
+  assert.equal(lay.routeThrough({ x: 100, y: 100 }, { x: 400, y: 100 }, cols).lanes[0].y, 134, "the nearest gap, here below the column");
+};
+// Hovering a box: its arrows and what they reach stay, the rest fades.
+CHECKS.hover = ({ map }) => {
+  const v = map.levelView(map.filterGraph(G(), OFF), "src");
+  const h = map.neighbourhood(v.edges, "src/a.ts");
+  assert.deepEqual([...h.edges].sort(), [...map.touching(v.edges, "src/a.ts")].sort(), "the box's arrows");
+  for (const k of ["src/a.ts", "src/b.ts", "src/sub", id("b1"), id("a2")]) assert.ok(h.nodes.has(k), `${k} stays`);
+  assert.equal(h.nodes.has("out:lib"), false, "a box only its neighbour calls fades");
 };
 
 test("(1) the modules: API seam, levels, filters, unused, search, focus, glow, layout", async () => {
@@ -745,6 +777,20 @@ const SOURCE_CHECKS = {
     has(w, F, "data-codemap-flow-loading>", "and so does the flow");
     has(w, "app/globals.css", "  .cb-cm-swap, .cb-cm-pulse { animation: none; }", "reduced motion keeps still");
   },
+  // Hover and arrows through the gaps.
+  hoverFade(w) {
+    const C = "components/codemap/CodemapCanvas.tsx";
+    has(w, C, "onPointerEnter: () => hoverBox(n.key),", "hovering a box lights its arrows");
+    has(w, C, "onPointerLeave: () => hoverBox(null),", "leaving restores");
+    has(w, C, "if (lit !== null || !hovered || !view.nodes.some((n) => n.key === hovered)) return null;", "a selection's path wins over the hover");
+    has(w, C, "return view.chain ? view.chain(hovered) : neighbourhood(edges, hovered);", "in the entry-points view the whole chain");
+    has(w, C, "const fade = hood !== null && !touched && !markHit;", "other arrows fade, marked ones stay");
+    has(w, C, "opacity: dim ? 0.12 : fade ? 0.06 :", "faded arrows nearly vanish");
+    has(w, C, "faded(n.key, n.rows) ? \"opacity-60\"", "unrelated boxes pale slightly");
+    has(w, C, "d = r ? r.d : edgePath(a, b);", "an arrow that skips columns goes through the gaps");
+    has(w, C, "const cols = columnsOf(view.nodes.filter((n) => linked.has(n.key))", "the columns of the boxes with arrows (not the loose grid)");
+    has(w, C, "}, [view, sizes, auto, positions, dragged]);", "routes follow a moved box");
+  },
   // Big projects: only boxes and arrows in the pane are drawn, and zoomed far out a file box drops its rows.
   perf(w) {
     const C = "components/codemap/CodemapCanvas.tsx";
@@ -758,6 +804,15 @@ const SOURCE_CHECKS = {
   },
 };
 const SOURCE_SABOTAGES = {
+  "hover lights nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerEnter: () => hoverBox(n.key),", fresh: "", catches: "hoverFade" },
+  "hover stays after leaving": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerLeave: () => hoverBox(null),", fresh: "", catches: "hoverFade" },
+  "hover beats the selection": { file: "components/codemap/CodemapCanvas.tsx", old: "if (lit !== null || !hovered ||", fresh: "if (!hovered ||", catches: "hoverFade" },
+  "hover fades marked arrows": { file: "components/codemap/CodemapCanvas.tsx", old: "const fade = hood !== null && !touched && !markHit;", fresh: "const fade = hood !== null && !touched;", catches: "hoverFade" },
+  "hover does not fade arrows": { file: "components/codemap/CodemapCanvas.tsx", old: "opacity: dim ? 0.12 : fade ? 0.06 :", fresh: "opacity: dim ? 0.12 : false ? 0.06 :", catches: "hoverFade" },
+  "hover keeps boxes": { file: "components/codemap/CodemapCanvas.tsx", old: "faded(n.key, n.rows) ? \"opacity-60\"", fresh: "false ? \"opacity-60\"", catches: "hoverFade" },
+  "arrows straight across boxes": { file: "components/codemap/CodemapCanvas.tsx", old: "d = r ? r.d : edgePath(a, b);", fresh: "d = edgePath(a, b);", catches: "hoverFade" },
+  "routes around the loose grid": { file: "components/codemap/CodemapCanvas.tsx", old: "view.nodes.filter((n) => linked.has(n.key))", fresh: "view.nodes", catches: "hoverFade" },
+  "routes stale after a drag": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, sizes, auto, positions, dragged]);", fresh: "}, [view, sizes, auto, positions]);", catches: "hoverFade" },
   "every box drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "if (!inView({ x: p.x, y: p.y, w: s.w, h: s.h })) return null;", fresh: "", catches: "perf" },
   "every row-loop arrow drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "const a = end(e.from, \"out\"), b = end(e.to, \"out\");\n      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;", fresh: "const a = end(e.from, \"out\"), b = end(e.to, \"out\");\n      if (!a || !b) return null;", catches: "perf" },
   "every arrow drawn": { file: "components/codemap/CodemapCanvas.tsx", old: "const a = end(e.from, \"out\"), b = end(e.to, \"in\");\n      if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;", fresh: "const a = end(e.from, \"out\"), b = end(e.to, \"in\");\n      if (!a || !b) return null;", catches: "perf" },

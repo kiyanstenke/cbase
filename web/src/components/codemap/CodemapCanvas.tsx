@@ -12,8 +12,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
-import { touching, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
-import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, edgeMiddle, edgePath, layered, nodeSize, overlaps, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect } from "@/lib/codemap-layout";
+import { neighbourhood, touching, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
+import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, columnsOf, edgeMiddle, edgePath, layered, routeThrough, nodeSize, overlaps, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -25,6 +25,9 @@ const CULL_MARGIN = 320;
 const EDGE_PAD = 260; // an arrow's bend and loop stay inside the rect of its ends widened by this
 const MIN_K = 0.15, MAX_K = 2.5;
 const HOVER_MS = 380;
+// Hovering a box fades the arrows it does not touch: after a short rest (a pointer crossing the map lights nothing), and leaving
+// waits a moment too, so moving from one box to the next does not flash every arrow in between.
+const FADE_IN_MS = 90, FADE_OUT_MS = 70;
 const OPEN_DELAY = 240;
 // ⌘ on the Mac (Ctrl-click there is the context menu, which marks a box), Ctrl elsewhere.
 const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -253,6 +256,19 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     return s;
   }, [chained, edges, lit, shownSel]);
   const pale = (key: string, rows: string[] = []) => near !== null && !near.has(key) && !rows.some((r) => near.has(r));
+  // Hover (no click): only while nothing is selected; the selection's path wins.
+  const [hovered, setHovered] = useState<string | null>(null);
+  const fadeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverBox = (key: string | null) => {
+    if (fadeTimer.current) clearTimeout(fadeTimer.current);
+    fadeTimer.current = setTimeout(() => { if (!gesture.current?.moved) setHovered(key); }, key ? FADE_IN_MS : FADE_OUT_MS);
+  };
+  useEffect(() => () => { if (fadeTimer.current) clearTimeout(fadeTimer.current); }, []);
+  const hood = useMemo(() => {
+    if (lit !== null || !hovered || !view.nodes.some((n) => n.key === hovered)) return null;
+    return view.chain ? view.chain(hovered) : neighbourhood(edges, hovered);
+  }, [lit, hovered, view, edges]);
+  const faded = (key: string, rows: string[] = []) => hood !== null && !hood.nodes.has(key) && !rows.some((r) => hood.nodes.has(r));
 
   // Arrow ends.
   const nodeBy = useMemo(() => new Map(view.nodes.map((n) => [n.key, n])), [view]);
@@ -261,6 +277,17 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     if (!n) return null;
     const i = a.row ? n.rows.indexOf(a.row) : -1;
     return anchorPoint(place(n), sizes.get(n.key)!, i >= 0 ? i : null, side);
+  };
+  // Arrows that skip columns go through the gaps (codemap-layout.ts `routeThrough`); the columns are those of the boxes with arrows
+  // (the loose grid below stays out), the routes are kept per arrow until a box moves.
+  const routes = useMemo(() => {
+    const linked = new Set(view.bundled.flatMap((e) => [e.from.node, e.to.node]));
+    const cols = columnsOf(view.nodes.filter((n) => linked.has(n.key)).map((n) => ({ ...place(n), ...sizes.get(n.key)! })));
+    return { cols, cache: new Map<string, Route | null>() };
+  }, [view, sizes, auto, positions, dragged]); // eslint-disable-line react-hooks/exhaustive-deps
+  const routeOf = (key: string, a: Point, b: Point): Route | null => {
+    if (!routes.cache.has(key)) routes.cache.set(key, routeThrough(a, b, routes.cols));
+    return routes.cache.get(key)!;
   };
   // Map settings: every marked box lights the same path a click on it would (the whole chain in the entry-points view).
   const markLit = useMemo(() => {
@@ -278,6 +305,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     const markHit = !on && (markLit?.has(e.key) ?? false);
     if (onlySelected && !on && !markHit) return null;
     const dim = lit !== null && !on && !markHit;
+    const touched = hood?.edges.has(e.key) ?? false;
+    const fade = hood !== null && !touched && !markHit;
     let d: string, mid: Point;
     if (e.from.node === e.to.node) {
       // Row to row inside one box: a loop on its right edge.
@@ -289,13 +318,14 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     } else {
       const a = end(e.from, "out"), b = end(e.to, "in");
       if (!a || !b || !inView(spanRect(a, b, EDGE_PAD))) return null;
-      d = edgePath(a, b);
-      mid = edgeMiddle(a, b);
+      const r = routeOf(e.key, a, b);
+      d = r ? r.d : edgePath(a, b);
+      mid = r ? r.mid : edgeMiddle(a, b);
     }
     const color = on ? "var(--color-accent)" : markHit ? "var(--color-danger)" : "var(--color-dim)";
     return (
-      <g key={e.key} opacity={dim ? 0.12 : on || markHit ? 1 : 0.55} data-codemap-edge={e.kind} data-codemap-edge-count={e.count} data-codemap-edge-marked={markHit ? "" : undefined}>
-        <path d={d} fill="none" stroke={color} strokeWidth={on || markHit ? 1.8 : 1.2} strokeDasharray={e.dashed ? "5 4" : undefined} markerEnd={`url(#cm-arrow${on ? "-on" : markHit ? "-mark" : ""})`} />
+      <g key={e.key} className="transition-opacity duration-150" style={{ opacity: dim ? 0.12 : fade ? 0.06 : on || markHit || touched ? 1 : 0.55 }} data-codemap-edge={e.kind} data-codemap-edge-hover={touched ? "" : undefined} data-codemap-edge-count={e.count} data-codemap-edge-marked={markHit ? "" : undefined}>
+        <path d={d} fill="none" stroke={color} strokeWidth={on || markHit ? 1.8 : touched ? 1.5 : 1.2} strokeDasharray={e.dashed ? "5 4" : undefined} markerEnd={`url(#cm-arrow${on ? "-on" : markHit ? "-mark" : ""})`} />
         {bundled && e.count > 1 && (
           <g transform={`translate(${mid.x},${mid.y})`}>
             <rect x={-12} y={-9} width={24} height={18} rx={9} fill="var(--color-panel)" stroke={color} strokeWidth={1} />
@@ -369,12 +399,14 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           const selected = selection === n.key;
           const lightUp = glow.has(n.key) || n.rows.some((r) => glow.has(r));
           const f = n.fn ? fns.get(n.fn) : null;
-          const base = `absolute rounded-xl border text-[12.5px] transition-[opacity,box-shadow] duration-300 ${pale(n.key, n.rows) ? "opacity-35" : ""} ${selected ? "ring-2 ring-accent" : lightUp ? "ring-2 ring-accent/50" : ""} ${marked?.has(n.key) ? "outline-2 outline-offset-2 outline-danger" : ""}`;
+          const base = `absolute rounded-xl border text-[12.5px] transition-[opacity,box-shadow] duration-300 ${pale(n.key, n.rows) ? "opacity-35" : faded(n.key, n.rows) ? "opacity-60" : ""} ${selected ? "ring-2 ring-accent" : lightUp ? "ring-2 ring-accent/50" : ""} ${marked?.has(n.key) ? "outline-2 outline-offset-2 outline-danger" : ""}`;
           const common = {
             style: { left: p.x, top: p.y, width: s.w, height: s.h },
             onPointerDown: (e: React.PointerEvent) => down(e, n),
             onDoubleClick: (e: React.MouseEvent) => { e.stopPropagation(); cancelOpen(); if (n.enterable || n.kind === "function") onEnter(n); },
             onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); onMark?.(n.key); },
+            onPointerEnter: () => hoverBox(n.key),
+            onPointerLeave: () => hoverBox(null),
             "data-codemap-marked": marked?.has(n.key) ? "" : undefined,
             "data-codemap-node": n.kind,
             "data-codemap-key": n.key,
