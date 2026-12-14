@@ -154,7 +154,12 @@ export function hasChildrenError(e: unknown): number | null | undefined {
   return typeof n === "number" && Number.isInteger(n) && n >= 0 ? n : null;
 }
 
-export type ChatDeleteResult = { status: "deleted"; children: ChildrenChoice } | { status: "aborted" };
+/** `deleted`: the ids the server reports as deleted (`{deleted: [...]}`, archived descendants included); empty if it named none. */
+export type ChatDeleteResult = { status: "deleted"; children: ChildrenChoice; deleted: string[] } | { status: "aborted" };
+const deletedIds = (body: unknown): string[] => {
+  const d = (body as { deleted?: unknown } | null)?.deleted;
+  return Array.isArray(d) ? d.filter((x): x is string => typeof x === "string") : [];
+};
 
 /**
  * The "Delete" flow of a chat. `known` = how many descendants the LIST knows (`chatDescendants`): with any, ONE question with the box
@@ -179,19 +184,20 @@ export async function chatDeleteProcedure(
     const a = await ask(q.text, q.box);
     if (!a) return { status: "aborted" };
     const children: ChildrenChoice = a.box ? "delete" : "detach";
-    await erase(chatDeletePath(id, children));
-    return { status: "deleted", children };
+    const body = await erase(chatDeletePath(id, children));
+    return { status: "deleted", children, deleted: deletedIds(body) };
   };
   // The list's number is not the server's (archived descendants are not in it, and `?children=delete` takes them too): the
   // question then names no number.
   if (known > 0) return withChildren(null);
   if (!(await ask(chatDeleteQuestion(t), null))) return { status: "aborted" };
+  let body: unknown;
   try {
-    await erase(chatDeletePath(id, null));
+    body = await erase(chatDeletePath(id, null));
   } catch (e) {
     const n = hasChildrenError(e);
     if (n === undefined) throw e;
     return withChildren(n);
   }
-  return { status: "deleted", children: null };
+  return { status: "deleted", children: null, deleted: deletedIds(body) };
 }

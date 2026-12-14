@@ -240,9 +240,9 @@ extension ChatViewModel {
     }
 
     /// The instance choice of the chat: the options of its project from the live list (empty = no choice). Never for the child chat of a
-    /// graph run (`parentChatId`): it does not switch (409 INSTANCE_PINNED).
+    /// graph run (`instancePinned`): it does not switch (409 INSTANCE_PINNED). An agent's child chat switches like any chat.
     func instanceOptions(in state: AppState) -> [InstancesTree.Option] {
-        guard chat.parentChatId == nil else { return [] }
+        guard !chat.instancePinned else { return [] }
         guard let pid = chat.projectId, let p = projects(in: state).first(where: { $0.id == pid }) else { return [] }
         return InstancesTree.chatInstanceOptions(p.instance?.treeField)
     }

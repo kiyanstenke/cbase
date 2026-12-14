@@ -1514,8 +1514,10 @@ export function ChatPane({
       return;
     }
     if (r.status !== "deleted") return;
-    if (r.children === "delete") below.forEach(chatAway);
-    chatAway(chat.id);
+    // What the server deleted (archived descendants too, which the list never showed); the list's own view if it named none.
+    const gone = new Set([chat.id, ...r.deleted]);
+    if (r.children === "delete") below.forEach((id) => gone.add(id));
+    gone.forEach(chatAway);
     loadList().catch(console.error);
     onChanged?.();
   }

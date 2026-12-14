@@ -349,6 +349,9 @@ export interface Chat {
   /** The parent chat: the chat whose agent created this one, or the orchestrator of a graph workflow's background run; `null` on a
    *  top-level chat. The lists and `GET /api/chats/:id` carry it; the list nests children below their parent (lib/chat-tree.ts). */
   parentChatId?: string | null;
+  /** True only on a graph run's child chat (`GET /api/chats/:id`): it works fixed in its run's instance, the chat header offers no
+   *  instance choice. An agent's child chat switches like any chat. */
+  instancePinned?: boolean;
   /** The provider BEHIND a router that delivered the last answer, and its window (0 = unknown); only for the context bar
    *  (`lib/context-display.ts`); the catalog number is used for calculation. Live: `harness/provider`. */
   upstreamProvider?: string;

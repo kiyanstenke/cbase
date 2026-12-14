@@ -54,7 +54,7 @@ import { graphWorkflowChatRoutes } from "../workflows/graph-routes.js";
 import { stopKindRuns } from "../workflows/graph-start.js";
 import { workflowMeta } from "../workflows/definitions.js";
 import { withShortNames } from "../workflows/shortName.js";
-import { archivePage, archivePageError, reportArchive, openWork } from "../runs/archive.js";
+import { archivePage, archivePageError, reportArchive } from "../runs/archive.js";
 import { deleteObstacles, deleteLock } from "../runs/archive.js"; // ONE truth about open work
 import { onlyReadable, onlyReadableLock } from "../runs/only-readable.js";
 import { managerAllowed, managerLocked, managerLock } from "../runs/manager-lock.js";
@@ -436,7 +436,9 @@ function folderLocks(active) {
     chatId: c.id, title: c.title || "",
     open: [
       ...(archivable(c) ? [] : [{ reason: "not_archivable", text: T`${chatKind(c)} — cannot be archived and is in no chat list; the folder stays active until the chat is taken out (PATCH /api/chats/${c.id} with {"folderId": null})` }]),
-      ...openWork(c.id),
+      // archiveOpenWork, not openWork: archiving a chat takes its descendants (store/child-chats.js trigger) — also one that
+      // sits outside this folder — so open work in any of them holds the folder like work in the chat itself.
+      ...archiveOpenWork(c.id),
     ],
   })).filter((x) => x.open.length);
 }
@@ -530,8 +532,10 @@ export async function archiveChatRoutes(ctx) {
 export async function coreChatRoutes(ctx) {
   const { req, res, url, p, m, id, sub, chat } = ctx;
         // `parentChatId` (the column, store/child-chats.js): the orchestrator of a background run's child chat or the chat whose
-        // agent started this one — else null. Every chat JSON carries it (mapChat).
-        if (sub === "" && m === "GET") return send(res, 200, chat);
+        // agent started this one — else null. Every chat JSON carries it (mapChat). `instancePinned`: only GET says it — true for
+        // a graph run's child, which works fixed in the instance its run began in (runs/instance-switch.js, 409 INSTANCE_PINNED);
+        // an agent's child switches like any chat. The lists never hold a graph child, so they leave the field out.
+        if (sub === "" && m === "GET") return send(res, 200, { ...chat, instancePinned: isChildChat(chat) });
         if (sub === "" && m === "PATCH") {
           const b = await readBody(req);
           if (archivedNow(id)) return send(res, 409, archiveLock());
@@ -697,8 +701,10 @@ export async function coreChatRoutes(ctx) {
           // Child chats and folders (store/child-chats.js): a child that is MOVED on its own (a `folderId` in the body that
           // changes its folder) leaves its parent — it becomes a top-level chat in its new place. Its own descendants stay
           // with it and follow it below.
+          // The same for a child moved into ANOTHER PROJECT: it left its family's place (and its folder), so it leaves the family.
           const folderMoved = "folderId" in b && "folderId" in fields && (fields.folderId || null) !== (chat.folderId || null);
-          if (folderMoved && chat.parentChatId && !isChildChat(chat)) fields.parentChatId = null;
+          const projectMoved = "projectId" in fields && (fields.projectId || null) !== (chat.projectId || null);
+          if ((folderMoved || projectMoved) && chat.parentChatId && !isChildChat(chat)) fields.parentChatId = null;
           // Metadata edits (title/profile/project/pin) do NOT bump updatedAt — the "recent" sort stays on the last real
           // message/activity.
           let updated = store.updateChat(id, ultracodeFollowUp(chat, fields));

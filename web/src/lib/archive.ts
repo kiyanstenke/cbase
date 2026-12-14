@@ -402,6 +402,8 @@ export interface TargetChat {
   archivedAt?: number | null;
   /** The parent chat (a coding agent's child chat or a graph workflow's background run); set only on a child chat. */
   parentChatId?: string | null;
+  /** True on a graph run's child chat (fixed instance). */
+  instancePinned?: boolean;
   kind?: string | null;
   workspaceId?: string | null;
   projectId?: string | null;

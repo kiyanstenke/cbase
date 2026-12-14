@@ -363,31 +363,14 @@ private struct ChatsOverviewList: View {
             Button(L("Delete permanently"), role: .destructive) {
                 guard let chat = chatToDelete else { return }
                 chatToDelete = nil
-                Task { await delete(chat) }
+                Task { await delete(chat.id) }
             }
             Button(L("Cancel"), role: .cancel) { chatToDelete = nil }
         } message: {
             Text(L("The history, attachments, and artifacts will be removed."))
         }
-        .confirmationDialog(
-            L("Delete chat \"{title}\"?", ["title": childDelete?.chat.title ?? ""]),
-            isPresented: Binding(get: { childDelete != nil }, set: { if !$0 { childDelete = nil } }),
-            titleVisibility: .visible,
-            presenting: childDelete
-        ) { ask in
-            Button(L("Delete with child chats"), role: .destructive) {
-                childDelete = nil
-                Task { await delete(ask.chat, children: .delete) }
-            }
-            .accessibilityIdentifier("chat-delete-children-delete")
-            Button(L("Delete, keep child chats"), role: .destructive) {
-                childDelete = nil
-                Task { await delete(ask.chat, children: .detach) }
-            }
-            .accessibilityIdentifier("chat-delete-children-detach")
-            Button(L("Cancel"), role: .cancel) { childDelete = nil }
-        } message: { ask in
-            Text(ask.message)
+        .childDeleteQuestion($childDelete) { ask, choice in
+            Task { await delete(ask.id, children: choice) }
         }
         .alert(
             L("Delete failed"),
@@ -456,7 +439,7 @@ private struct ChatsOverviewList: View {
         if ChatTree.descendants(model.chats, of: chat.id).isEmpty {
             chatToDelete = chat
         } else {
-            childDelete = ChildDeleteAsk(chat: chat, count: nil)
+            childDelete = ChildDeleteAsk(id: chat.id, title: chat.title, count: nil)
         }
     }
 
@@ -483,33 +466,27 @@ private struct ChatsOverviewList: View {
     /// The card is removed only after a 2xx response: a 409 (the chat is running) used to make it disappear
     /// although the chat stayed — and on the next load it was there again. `children`: what happens to the descendants
     /// (`nil` = the plain DELETE; the server refuses it with 409 HAS_CHILDREN for a chat with descendants, which asks).
-    private func delete(_ chat: Chat, children: ChildrenChoice? = nil) async {
-        let below = ChatTree.descendants(model.chats, of: chat.id)
-        let request = ChatTree.deleteRequest(chat.id, children)
+    private func delete(_ id: String, children: ChildrenChoice? = nil) async {
+        let below = ChatTree.descendants(model.chats, of: id)
         do {
-            _ = try await client.send(request.path, method: .delete, query: request.query)
-        } catch {
-            if let e = error as? APIError, let n = ChatTree.hasChildren(code: e.code, children: e.body?["children"]?.doubleValue) {
-                childDelete = ChildDeleteAsk(chat: chat, count: n)
+            if case .askChildren(let n) = try await ChatDelete.send(client, chat: id, children: children) {
+                childDelete = ChildDeleteAsk(id: id, title: model.chats.first(where: { $0.id == id })?.title ?? "", count: n)
                 return
             }
+        } catch {
             deleteError = error.localizedDescription
             return
         }
-        model.remove(chat.id)
-        if children == .delete { below.forEach(model.remove) }
-        if let open = state.selectedChatId, open == chat.id || (children == .delete && below.contains(open)) { state.showChatOverview() }
-        // Detached children moved up a level, deleted ones are gone: the list reads the server's state.
-        if children != nil { await model.load() }
+        await ChatDelete.settle(id, below: below, children: children, list: model, state: state)
     }
 }
 
 /// The question before deleting a chat with child chats; `count` from the server (409 HAS_CHILDREN), `nil` = unknown (the
 /// list's own count is no promise: it does not see archived descendants).
 struct ChildDeleteAsk: Identifiable {
-    let chat: Chat
+    let id: String
+    let title: String
     let count: Int?
-    var id: String { chat.id }
 
     var message: String {
         let removed = L("The history, attachments, and artifacts will be removed.")
@@ -517,6 +494,66 @@ struct ChildDeleteAsk: Identifiable {
         return removed + " " + (n == 1
             ? L("It has 1 child chat: keep it (it moves up one level) or delete it too.")
             : L("It has {n} child chats: keep them (they move up one level) or delete them too.", ["n": n]))
+    }
+}
+
+/// The ONE delete flow of a chat on iOS, shared by every path (overview and drawer menu, the chat screen's menu, the permanent
+/// delete in the archive): `send` sends the request of `ChatTree.deleteRequest` and turns a 409 HAS_CHILDREN into the child
+/// question (`childDeleteQuestion`), which retries with `?children=delete` or `?children=detach`; `settle` updates the list.
+enum ChatDelete {
+    enum Outcome {
+        case deleted
+        /// The server refused the plain DELETE: the chat has child chats (count, `nil` = unknown). Ask, then retry with a choice.
+        case askChildren(Int?)
+    }
+
+    static func send(_ client: APIClient, chat id: String, children: ChildrenChoice?) async throws -> Outcome {
+        let request = ChatTree.deleteRequest(id, children)
+        do {
+            _ = try await client.send(request.path, method: .delete, query: request.query)
+        } catch {
+            if let e = error as? APIError, let n = ChatTree.hasChildren(code: e.code, children: e.body?["children"]?.doubleValue) {
+                return .askChildren(n)
+            }
+            throw error
+        }
+        return .deleted
+    }
+
+    /// After a 2xx: the chat (and with `.delete` its known descendants `below`) leaves the list; an open deleted chat closes.
+    /// Detached children moved up a level, deleted ones are gone: with a choice the list reads the server's state.
+    @MainActor
+    static func settle(_ id: String, below: [String], children: ChildrenChoice?, list: WorkspaceChatsViewModel?, state: AppState) async {
+        list?.remove(id)
+        if children == .delete { below.forEach { list?.remove($0) } }
+        if let open = state.selectedChatId, open == id || (children == .delete && below.contains(open)) { state.showChatOverview() }
+        if children != nil { await list?.load() }
+    }
+}
+
+extension View {
+    /// The child question of `ChatDelete`: delete the child chats too, or keep them (they move up one level).
+    func childDeleteQuestion(_ ask: Binding<ChildDeleteAsk?>, perform: @escaping (ChildDeleteAsk, ChildrenChoice) -> Void) -> some View {
+        confirmationDialog(
+            L("Delete chat \"{title}\"?", ["title": ask.wrappedValue?.title ?? ""]),
+            isPresented: Binding(get: { ask.wrappedValue != nil }, set: { if !$0 { ask.wrappedValue = nil } }),
+            titleVisibility: .visible,
+            presenting: ask.wrappedValue
+        ) { current in
+            Button(L("Delete with child chats"), role: .destructive) {
+                ask.wrappedValue = nil
+                perform(current, .delete)
+            }
+            .accessibilityIdentifier("chat-delete-children-delete")
+            Button(L("Delete, keep child chats"), role: .destructive) {
+                ask.wrappedValue = nil
+                perform(current, .detach)
+            }
+            .accessibilityIdentifier("chat-delete-children-detach")
+            Button(L("Cancel"), role: .cancel) { ask.wrappedValue = nil }
+        } message: { current in
+            Text(current.message)
+        }
     }
 }
 

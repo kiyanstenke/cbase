@@ -314,9 +314,11 @@ struct Chat: Codable, Identifiable, Hashable, Sendable {
     var instance: String? = nil
     /// The parent chat (server `parentChatId`): the chat whose agent created this one, or the orchestrator of a graph
     /// workflow's background run. The lists and `GET /api/chats/:id` carry it; the chat lists nest a child below its parent
-    /// (`Chat/ChatTree.swift`). The chat header offers a child chat no instance choice (a graph run's child works pinned in
-    /// the instance where its run began; the server answers 409 INSTANCE_PINNED). If the field is missing, it is not a child.
+    /// (`Chat/ChatTree.swift`). If the field is missing, it is not a child.
     var parentChatId: String? = nil
+    /// True only on a graph run's child chat (server `instancePinned`, `GET /api/chats/:id`): it works pinned in the instance where its
+    /// run began (409 INSTANCE_PINNED), so the chat header offers no instance choice. An agent's child chat switches like any chat.
+    var instancePinned: Bool = false
     /// Why the chat is in the archive (server `archiveReason`): "user" | "auto", nil while it is active. Only the archive view
     /// reads it (label "archived automatically"). Read optionally: an older server does not know the field, and a missing
     /// field must not make the list unreadable.
@@ -407,6 +409,7 @@ struct Chat: Codable, Identifiable, Hashable, Sendable {
         upstreamWindow = (try? c.decodeIfPresent(Int.self, forKey: .upstreamWindow)) ?? 0
         instance = (try? c.decodeIfPresent(String.self, forKey: .instance)) ?? nil
         parentChatId = (try? c.decodeIfPresent(String.self, forKey: .parentChatId)) ?? nil
+        instancePinned = (try? c.decodeIfPresent(Bool.self, forKey: .instancePinned)) ?? false
         archiveReason = c.strOpt(.archiveReason)
         job = (try? c.decodeIfPresent(ChatJob.self, forKey: .job)) ?? nil
     }

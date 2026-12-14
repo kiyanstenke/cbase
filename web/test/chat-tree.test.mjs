@@ -93,7 +93,7 @@ const CHECKS = {
       const r = await m.chatDeleteProcedure("id 1", {
         known,
         ask: async (text, box) => { asked.push([text, box]); return answers.shift() ?? null; },
-        erase: async (p) => { paths.push(p); const e = server.shift(); if (e) throw e; },
+        erase: async (p) => { paths.push(p); const e = server.shift(); if (e) throw e; return { ok: true, deleted: ["id 1", "kid"] }; },
       });
       return { r, asked, paths };
     };
@@ -103,7 +103,7 @@ const CHECKS = {
     assert.equal(x.asked.length, 1);
     assert.equal(x.asked[0][1], "Also delete the child chats");
     assert.match(x.asked[0][0], /It has child chats: keep them/);
-    assert.deepEqual(x.r, { status: "deleted", children: "delete" });
+    assert.deepEqual(x.r, { status: "deleted", children: "delete", deleted: ["id 1", "kid"] }, "the server's deleted ids come back");
     x = await run(1, [{ box: false }]);
     assert.deepEqual(x.paths, ["/api/chats/id%201?children=detach"], "not ticked ⇒ the children move up");
     x = await run(3, [null]);
@@ -114,7 +114,7 @@ const CHECKS = {
     assert.deepEqual(x.paths, ["/api/chats/id%201"]);
     assert.equal(x.asked[0][1], null);
     assert.equal(x.asked[0][0], "Delete chat? History, attachments, and artifacts will be permanently removed.");
-    assert.deepEqual(x.r, { status: "deleted", children: null });
+    assert.deepEqual(x.r, { status: "deleted", children: null, deleted: ["id 1", "kid"] });
     x = await run(0, [null]);
     assert.deepEqual(x.paths, [], "plain question cancelled ⇒ no DELETE");
     // The server knows children the list did not show: the question with ITS number, then the DELETE with the choice.
@@ -186,7 +186,8 @@ const WIRING = {
     has(body, "known: below.length,", "the procedure learns the known children");
     has(body, "erase: (path) => api(path, { method: \"DELETE\" }),", "the DELETE goes to the procedure's path");
     has(body, "checkMark", "the question carries the box");
-    has(body, "if (r.children === \"delete\") below.forEach(chatAway);", "deleted children are let go of");
+    has(body, "const gone = new Set([chat.id, ...r.deleted]);", "what the server deleted is let go of (archived descendants too)");
+    has(body, "if (r.children === \"delete\") below.forEach((id) => gone.add(id));", "deleted children are let go of");
     assert.ok(!/api\(`\/api\/chats\/\$\{chat\.id\}`, \{ method: "DELETE" \}\)/.test(body), "a plain DELETE beside the procedure");
     has(t.apiArchive, "children?: number;", "the chat precheck carries `children`");
   },
@@ -237,7 +238,8 @@ const SOURCE_SABOTAGES = {
   "row without indentation": { file: "rows", old: "style={depth > 0 ? { marginLeft: depth * CHAT_TREE_INDENT } : undefined}", fresh: "", catches: "row" },
   "chevron opens the chat": { file: "rows", old: "onClick={(e) => { e.stopPropagation(); onToggle?.(); }}", fresh: "onClick={() => onToggle?.()}", catches: "row" },
   "delete beside the procedure": { file: "chat", old: "erase: (path) => api(path, { method: \"DELETE\" }),", fresh: "erase: () => api(`/api/chats/${chat.id}`, { method: \"DELETE\" }),", catches: "delete" },
-  "deleted children kept in the caches": { file: "chat", old: "if (r.children === \"delete\") below.forEach(chatAway);", fresh: "", catches: "delete" },
+  "deleted children kept in the caches": { file: "chat", old: "if (r.children === \"delete\") below.forEach((id) => gone.add(id));", fresh: "", catches: "delete" },
+  "the server's deleted ids ignored": { file: "chat", old: "const gone = new Set([chat.id, ...r.deleted]);", fresh: "const gone = new Set([chat.id]);", catches: "delete" },
 };
 
 test("SABOTAGE: each changed spot breaks its check", async () => {

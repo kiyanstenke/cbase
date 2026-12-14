@@ -152,6 +152,8 @@ struct ArchiveList: View {
     @State private var closed: Set<String> = []
     @State private var chatToDelete: ArchiveEntry?
     @State private var folderDelete: FolderQuestion?
+    /// Deleting a chat with child chats: the shared question (`childDeleteQuestion`).
+    @State private var childDelete: ChildDeleteAsk?
 
     private struct FolderQuestion: Identifiable {
         let folder: ChatFolder
@@ -206,9 +208,12 @@ struct ArchiveList: View {
             Button(L("Delete permanently"), role: .destructive) {
                 guard let c = chatToDelete else { return }
                 chatToDelete = nil
-                Task { await deleteChat(c) }
+                Task { await deleteChat(c.id, title: c.title) }
             }
             Button(L("Cancel"), role: .cancel) { chatToDelete = nil }
+        }
+        .childDeleteQuestion($childDelete) { ask, choice in
+            Task { await deleteChat(ask.id, title: ask.title, children: choice) }
         }
         .confirmationDialog(
             folderDelete?.text ?? "",
@@ -445,12 +450,20 @@ struct ArchiveList: View {
         await after()
     }
 
-    private func deleteChat(_ c: ArchiveEntry) async {
-        do { _ = try await client.send("/api/chats/\(c.id)", method: .delete) } catch {
+    /// The shared delete flow (`ChatDelete`): a 409 HAS_CHILDREN asks with the server's number and retries with the choice;
+    /// afterwards the archive and the normal list reload (detached children moved up, deleted ones are gone).
+    private func deleteChat(_ id: String, title: String, children: ChildrenChoice? = nil) async {
+        let below = state.chatList.map { ChatTree.descendants($0.chats, of: id) } ?? []
+        do {
+            if case .askChildren(let n) = try await ChatDelete.send(client, chat: id, children: children) {
+                childDelete = ChildDeleteAsk(id: id, title: title.isEmpty ? L("Untitled") : title, count: n)
+                return
+            }
+        } catch {
             self.error = error.localizedDescription
             return
         }
-        closeDeleted([c.id])
+        closeDeleted(children == .delete ? [id] + below : [id])
         await after()
     }
 

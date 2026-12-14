@@ -147,6 +147,7 @@ test("main seam: child chat arises and runs, is missing from the list, carries p
       assert.equal(child.folderId, null);
       for (const k of ["provider", "model", "permissionMode", "profile"]) assert.equal(child[k], orch[k], k);
       assert.equal((await json(`${base}/api/chats/${childId}`)).parentChatId, chat.id);
+      assert.equal((await json(`${base}/api/chats/${childId}`)).instancePinned, true, "a graph child works pinned in its run's instance");
       assert.equal((await json(`${base}/api/chats/${chat.id}`)).parentChatId, null, "the field is always there");
       // Not in the chat list — on no archive page. Precondition: it has rows, otherwise its emptiness alone would keep it out.
       assert.ok(store.listMessages(childId).length > 0, "precondition: the child chat has rows");

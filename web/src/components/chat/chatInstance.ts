@@ -7,7 +7,7 @@
 //     field has been read; without a ready copy, main alone (lib/instances-tree.ts chatInstanceOptions; the copies as in
 //     runs/instance-switch.js LIVE_INSTANCE). Below it "Create copy …" (`copyCreate`): the jump to the tab "Instances" of
 //     this project (lib/project-jump.ts `showInstances`), where the dialog opens with the CURRENT instance (the chat's, or the
-//     preselection without a chat) as base. Never for the child chat of a graph run (`parentChatId`): it does not switch
+//     preselection without a chat) as base. Never for the child chat of a graph run (`instancePinned`): it does not switch
 //     (409 INSTANCE_PINNED); neither the choice nor the entry shows there.
 //   - The source is the field `instance` of GET /api/projects, fresh for the project in question (the open chat's, else the
 //     next one's preselection), and after the events `project/instance` and `project/copy` of this project. It is only asked
@@ -58,9 +58,10 @@ export function useChatInstance({ workspace, projectId, activeChat, setChats, pu
     });
     return () => { alive = false; off(); };
   }, [projectId, converted]);
-  // The child chat of a graph run (`parentChatId`, GET /api/chats/:id) works fixed in the instance its run began in; the
-  // server answers every switch with 409 INSTANCE_PINNED, so the choice is not offered.
-  const pinned = Boolean(activeChat?.parentChatId);
+  // The child chat of a graph run (`instancePinned`, GET /api/chats/:id) works fixed in the instance its run began in; the
+  // server answers every switch with 409 INSTANCE_PINNED, so the choice is not offered. An agent's child chat (`parentChatId`
+  // alone) switches like any chat.
+  const pinned = Boolean(activeChat?.instancePinned);
   const instanceOptions = useMemo(
     () => (!pinned && converted && read && read.pid === projectId ? chatInstanceOptions(read.field) : []),
     [pinned, converted, read, projectId],

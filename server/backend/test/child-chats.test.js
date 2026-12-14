@@ -10,14 +10,16 @@
 //       runs a turn; a grandchild reports to the child, never to the grandparent; an archived parent gets nothing
 //   (4) refusals: role (subagent, workflow agent) 403, task missing/too long, title of 60 characters, unknown field, non-boolean
 //       fork 400; list and stop reach only descendants; an agent's title stays, without one the title model names the child
-//   (5) fork: true copies the parent's history before the task; a graph child is not forked (400)
+//   (5) fork: true copies the parent's history before the task, but not the parent's goal; a turn that parks before answering
+//       reports "no final answer" and the limit — never the copied parent answer; a graph child is not forked (400)
 //   (6) archive: a running child is open work of the parent (409 reason "children"); the precheck names `children`; archiving
 //       takes every descendant along (same timestamp); the human's restore brings them back, an individually archived child
 //       stays; work in the parent (fetchBack) does not resurrect them; restoring a child brings its parent back; auto-archive
-//       skips a parent with an active child
+//       skips a parent with an active child; a graph run's child under the same parent is not archived with it
 //   (7) delete: 409 HAS_CHILDREN with the number of descendants, `children=detach` moves the children up one level,
 //       `children=delete` deletes the family, another value 400
-//   (8) folder: moving the parent moves its descendants; moving a child on its own detaches it
+//   (8) folder: moving the parent moves its descendants; moving a child on its own (folder or project) detaches it; a working
+//       descendant outside the folder holds the folder's archive
 //   (9) visibility: only the main run of a coding chat is offered cbase_child_chat (not a subagent, a workflow agent, the outer
 //       loop, a special run)
 //   (10) worktree: `worktree: true` creates `cbase/child-<id>` in the project's repo, the chat works in it (cwd), the report
@@ -37,6 +39,11 @@
 //   chats/routes.js DELETE: HAS_CHILDREN check removed                            => (7) red (200 instead of 409)
 //   store/chats.js deleteChat: childChatsMoveUp removed                           => (7) red (detached child names a missing parent)
 //   chats/routes.js PATCH: descendants not moved                                  => (8) red
+//   chats/fork.js: the goal copied into a child                                  => (5) red
+//   chats/child-chats.js reportToParent: newest assistant row of the history     => (5) red (stale answer in the report)
+//   store/child-chats.js descendantsSql: NOT_GRAPH_CHILD dropped                 => (6) red (the graph child is archived)
+//   chats/routes.js PATCH: projectMoved not detaching                            => (8) red
+//   chats/routes.js folderLocks: openWork instead of archiveOpenWork             => (8) red (folder archived over the child)
 //   mcp/visibility.js: cbase_child_chat out of alwaysLocked                       => (9) red (a subagent sees it)
 //   chats/child-chats.js: createGraphWorktree with kind "graph"                   => (10) red (branch cbase/graph-…)
 // The creation of a graph child with `parentChatId` is held by graph-background.test.js ("main seam": GET …/parentChatId).
@@ -58,6 +65,7 @@ import { running } from "../electron/server/runs/state.js";
 import { resolveCwd } from "../electron/server/runs/system-prompt.js";
 import { offeringNames } from "../electron/mcp/offering.js";
 import { isMessage, readMessage } from "../electron/server/runs/message-marker.js";
+import { T } from "../electron/server/i18n.js";
 import { json, makeChat, makeProject, makeWorkspace, ok, waitFor, withMcp, withServer } from "./server-harness.mjs";
 
 const TOOL = "cbase_child_chat";
@@ -124,6 +132,7 @@ test("(2)+(3) start through the MCP server: inherits run values and place, a <cb
     assert.equal(c.title, "Research");
     assert.equal(c.parentChatId, parent.id);
     assert.equal((await ok(`${base}/api/chats/${c.id}`)).parentChatId, parent.id, "GET carries the column");
+    assert.equal((await ok(`${base}/api/chats/${c.id}`)).instancePinned, false, "an agent's child switches instance like any chat");
     assert.equal(isChildChat(c), false, "an agent's child is no graph child");
     assert.ok(!store.graphStartOfChild(c.id), "no graph row names it");
     assert.equal(archivable(c), true);
@@ -199,11 +208,23 @@ test("(5) fork: true begins with the parent's history; a graph child is not fork
     const parent = await makeChat(base, ws.id);
     store.addMessage(parent.id, "user", "PARENT-HISTORY");
     store.addMessage(parent.id, "assistant", "PARENT-ANSWER");
+    store.updateChat(parent.id, { goal: "PARENT-GOAL" });
     const kid = await child(base, parent.id, { fork: true, task: "continue FORK-TASK" });
     await waitForQuiet();
+    assert.equal(store.getChat(kid.id).goal || "", "", "a forked child does not take the parent's goal (its task is its own)");
     const rows = (await log(base, kid.id)).map((z) => z.text);
     assert.ok(rows.indexOf("PARENT-HISTORY") >= 0 && rows.indexOf("PARENT-HISTORY") < rows.findIndex((t) => t.includes("FORK-TASK")), "history first, then the task");
     assert.equal(store.getChat(kid.id).parentChatId, parent.id);
+    // A turn that parks before answering reports no answer — never the previous one, never the parent's copied one.
+    store.addMessage(kid.id, "user", "NEXT-INPUT");
+    const seen = (await reportsFrom(base, parent.id, kid.id)).length;
+    reportToParent({ chat: store.getChat(kid.id), parked: true });
+    const reports = await waitFor(async () => { const r = await reportsFrom(base, parent.id, kid.id); return r.length > seen ? r : null; }, "the parked turn's report");
+    const parkedReport = reports.at(-1).text;
+    assert.ok(parkedReport.includes(T("It gave no final answer.")), parkedReport);
+    assert.ok(parkedReport.includes(T("It stopped at a usage limit and continues on its own once the limit resets.")), parkedReport);
+    assert.doesNotMatch(parkedReport, /PARENT-ANSWER|\bOK\b/, "no stale answer");
+    await waitForQuiet();
     // A graph child (a background row names it) is refused.
     const g = await makeChat(base, ws.id);
     store.createGraphStart({ id: "gs-x", chatId: parent.id, childChatId: g.id, background: true, workflowId: "w", workflowName: "W", shortName: "w", status: "stopped" });
@@ -235,8 +256,13 @@ test("(6) archive: a running child holds it, archiving takes the family, the hum
     assert.equal(store.autoArchiveCandidate(parent.id, Date.now() + 86_400_000), null, "a parent with an active child is no auto-archive candidate");
     assert.equal((await archive(base, solo.id)).status, 200, "a child can be archived on its own");
     const soloAt = store.getChat(solo.id).archivedAt;
+    // A graph run's child under the same parent: it follows its orchestrator by its own rules and is never archived.
+    const graphKid = await makeChat(base, ws.id);
+    store.updateChat(graphKid.id, { parentChatId: parent.id });
+    store.createGraphStart({ id: "gs-arch", chatId: parent.id, childChatId: graphKid.id, background: true, workflowId: "w", workflowName: "W", shortName: "w", status: "stopped" });
     assert.equal((await archive(base, parent.id)).status, 200);
     const at = store.getChat(parent.id).archivedAt;
+    assert.equal(store.getChat(graphKid.id).archivedAt, null, "the archive trigger does not take a graph child");
     assert.equal(store.getChat(busy.id).archivedAt, at, "the child goes with the same timestamp");
     assert.equal(store.getChat(grand.id).archivedAt, at, "the grandchild too");
     assert.equal(store.getChat(solo.id).archivedAt, soloAt, "the one archived before keeps its own");
@@ -282,8 +308,8 @@ test("(7) delete: HAS_CHILDREN, detach moves the children up one level, delete t
   });
 });
 
-test("(8) folder: the parent's move takes its descendants, a child's own move detaches it", async () => {
-  await withServer(async ({ base, wsPath, waitForQuiet }) => {
+test("(8) folder: the parent's move takes its descendants, a child's own move (folder or project) detaches it", async () => {
+  await withServer(async ({ base, wsPath, projPath, waitForQuiet }) => {
     const ws = await makeWorkspace(base, "Fold", wsPath);
     const f1 = await ok(`${base}/api/chat-folders`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, name: "One" }) });
     const f2 = await ok(`${base}/api/chat-folders`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, name: "Two" }) });
@@ -297,6 +323,24 @@ test("(8) folder: the parent's move takes its descendants, a child's own move de
     assert.equal(store.getChat(kid.id).parentChatId, null, "moved on its own: detached");
     assert.equal(store.getChat(grand.id).folderId, f2.id, "its own child follows it");
     assert.equal(store.getChat(grand.id).parentChatId, kid.id);
+    // Moved into another project: it leaves its family too.
+    const proj = await makeProject(base, ws.id, projPath);
+    assert.equal((await patch(base, grand.id, { projectId: proj.id })).status, 200);
+    assert.equal(store.getChat(grand.id).parentChatId, null, "a project move detaches the child");
+    // A descendant OUTSIDE the folder (the parent moved into another project, its child stayed) still holds the folder's
+    // archive while it works — archiving the parent would take it along through the trigger.
+    const p2 = await makeChat(base, ws.id);
+    const busy = await child(base, p2.id, { task: "STAY-OPEN", title: "Busy" });
+    await waitFor(() => running.has(busy.id), "the child runs");
+    const pf = await ok(`${base}/api/chat-folders`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, projectId: proj.id, name: "P" }) });
+    assert.equal((await patch(base, p2.id, { projectId: proj.id, folderId: pf.id })).status, 200);
+    assert.equal(store.getChat(busy.id).folderId, null, "precondition: the child is outside the folder");
+    store.addMessage(p2.id, "user", "hello");
+    const held = await json(`${base}/api/chat-folders/${pf.id}/archive`, { method: "PUT", body: JSON.stringify({ archived: true }) });
+    assert.equal(held.status, 409, JSON.stringify(held.body));
+    assert.equal(store.getChat(busy.id).archivedAt, null, "the running child is not archived");
+    assert.equal((await stop(base, p2.id, busy.id)).body.stopped, true);
+    await waitForQuiet();
   });
 });
 

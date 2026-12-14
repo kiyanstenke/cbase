@@ -2406,6 +2406,8 @@ export const DE = {
   "Its last answer": "Seine letzte Antwort",
   "[… cut — read the rest with cbase_agents_list, view 'chat']": "[… gekürzt — den Rest liest du mit cbase_agents_list, Sicht 'chat']",
   "It gave no final answer.": "Er gab keine abschließende Antwort.",
+  "It stopped at a usage limit and continues on its own once the limit resets.": "Er hielt an einem Nutzungslimit an und macht von selbst weiter, sobald das Limit zurückgesetzt ist.",
+  "It ended with an error: {}": "Er endete mit einem Fehler: {0}",
   "Child chat “{}”: {}": "Kind-Chat „{0}“: {1}",
   "children must be \"delete\" or \"detach\"": "children muss „delete“ oder „detach“ sein",
   "This chat has child chats — delete them too or detach them": "Dieser Chat hat Kind-Chats — mitlöschen oder lösen",

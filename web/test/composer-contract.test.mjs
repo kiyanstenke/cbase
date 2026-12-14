@@ -312,12 +312,13 @@ test("chat list \"By project\": a chat with a deleted project stands under \"No 
   const { createRequire } = await import("node:module");
   const ts = createRequire(path.resolve(here, "..", "package.json"))("typescript");
   const q = read("src/components/chat/ChatListRows.tsx");
-  const start = q.indexOf("function buildSections(");
+  // The sorting into sections (`sortSections`; `buildSections` only adds the child tree on top, lib/chat-tree.ts).
+  const start = q.indexOf("function sortSections(");
   const end = q.indexOf("\n}\n", start);
-  assert.ok(start >= 0 && end > start, "buildSections not found in ChatListRows.tsx — moved? Then follow here.");
+  assert.ok(start >= 0 && end > start, "sortSections not found in ChatListRows.tsx — moved? Then follow here.");
   const js = ts.transpileModule(q.slice(start, end + 3), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   // eslint-disable-next-line no-new-func
-  const buildSections = new Function(`${js}\nreturn buildSections;`)();
+  const buildSections = new Function(`${js}\nreturn sortSections;`)();
   const chats = [
     { id: "a", projectId: "p1", pinned: false, updatedAt: 3 },
     { id: "b", projectId: "deleted", pinned: false, updatedAt: 2 },

@@ -30,9 +30,12 @@ extension ChatViewModel {
         return child
     }
 
-    func delete() async throws {
-        let _: OKResponse = try await client.delete("/api/chats/\(chat.id)")
-        onChanged()
+    /// The shared delete flow (`ChatDelete`): a chat with child chats answers `.askChildren`, the screen asks and retries with
+    /// a choice.
+    func delete(children: ChildrenChoice? = nil) async throws -> ChatDelete.Outcome {
+        let outcome = try await ChatDelete.send(client, chat: chat.id, children: children)
+        if case .deleted = outcome { onChanged() }
+        return outcome
     }
 
     func updateSettings(

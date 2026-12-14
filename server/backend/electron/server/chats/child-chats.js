@@ -166,8 +166,8 @@ export function stopChildChat(parent, childId, markers = {}) {
 // work ended on its own) must not send the same answer twice. In memory: after a restart at most one repetition.
 const reportedUntil = new Map();
 
-/** Hooks "end"/"turnEnd": the child's last answer to its direct parent. */
-export function reportToParent({ chat } = {}) {
+/** Hooks "end"/"turnEnd": the child's last answer to its direct parent — only an answer of THIS turn (after its input). */
+export function reportToParent({ chat, error, parked } = {}) {
   const child = chat?.id ? store.getChat(chat.id) : null;
   if (!isAgentChild(child)) return;
   const parent = store.getChat(child.parentChatId);
@@ -175,12 +175,18 @@ export function reportToParent({ chat } = {}) {
   const last = store.messageStats(child.id).lastId;
   if (!last || reportedUntil.get(child.id) === last) return;
   reportedUntil.set(child.id, last);
-  const answerId = store.lastLimitUntil(child.id, Number.MAX_SAFE_INTEGER, ["assistant"]);
+  // The newest assistant row counts only if it is newer than the newest user row (the turn's input): a turn that failed
+  // or parked before answering must not pass off the previous turn's answer — or, in a `fork: true` child, the parent's
+  // own copied one — as its result.
+  const answerRow = store.lastLimitUntil(child.id, Number.MAX_SAFE_INTEGER, ["assistant"]);
+  const answerId = answerRow > store.lastLimitUntil(child.id, Number.MAX_SAFE_INTEGER, ["user"]) ? answerRow : 0;
   const answer = answerId ? String(store.getMessageRow(child.id, answerId)?.text || "").trim() : "";
   const cut = answer.length > CHILD_REPORT_MAX;
   const wt = store.chatWorktree(child.id);
   const text = [
     T("The child chat ended its turn."),
+    ...(parked ? [T("It stopped at a usage limit and continues on its own once the limit resets.")] : []),
+    ...(error && !parked ? [T`It ended with an error: ${String(error).slice(0, 500)}`] : []),
     ...(wt ? [T`It works in its own worktree on the branch ${wt.branch} (${wt.dir}) — merge it if your task needs that.`] : []),
     answer ? `${T("Its last answer")}:\n${cut ? `${answer.slice(0, CHILD_REPORT_MAX)}\n${T("[… cut — read the rest with cbase_agents_list, view 'chat']")}` : answer}` : T("It gave no final answer."),
   ].join("\n");

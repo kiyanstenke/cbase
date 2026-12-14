@@ -250,7 +250,7 @@ export const EDGES = [
   { file: "server/workflows/worktree.js", row: "const inst = instance !== undefined ? instance : instanceOf(project?.id);", purpose: "graph worktree: create" },
   { file: "server/workflows/worktree.js", row: "const inst = instanceOfThe(info);", purpose: "graph worktree: check" },
   { file: "server/workflows/worktree.js", row: "try { inst = instanceOfThe(info); } catch (e) {", purpose: "graph worktree: remove" },
-  { file: "server/workflows/worktree.js", row: "const info = { dir, branch: branchFor(startId), repos: [], own: [], ...(project?.id ? { projectId: String(project.id) } : {}) };", purpose: "graph worktree: info carries projectId (remove and check ask the instance with it)" },
+  { file: "server/workflows/worktree.js", row: "const info = { dir, branch: branchFor(startId, kind), repos: [], own: [], ...(project?.id ? { projectId: String(project.id) } : {}) };", purpose: "graph worktree: info carries projectId (remove and check ask the instance with it)" },
 ];
 
 // The files of the start paths: no child process may come into being here past inProject, except the named ones. services.js

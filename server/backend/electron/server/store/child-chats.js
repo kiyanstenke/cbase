@@ -29,12 +29,17 @@ import { db, columnWithBackfill } from "./db.js";
 
 // The epoch in ms inside a trigger (no `unixepoch('subsec')` — older SQLite builds lack it).
 const NOW_MS_SQL = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
-// Every descendant of `:root` (not the root itself), through archived ones too.
-const descendantsSql = (root) => `WITH RECURSIVE d(id) AS (SELECT id FROM chats WHERE parent_chat_id = ${root}
-  UNION SELECT c.id FROM chats c JOIN d ON c.parent_chat_id = d.id) SELECT id FROM d`;
-// Every ancestor of `:start` (the parent first), whatever its state.
+// A graph child (a row in graph_starts names it) is no agent child: it follows its orchestrator by its own rules — never
+// archived (chats/genus.js `archivable`), so neither archive trigger walks through it.
+const NOT_GRAPH_CHILD = "id NOT IN (SELECT child_chat_id FROM graph_starts WHERE child_chat_id IS NOT NULL)";
+// Every agent-started descendant of `:root` (not the root itself), through archived ones too; a graph child and what
+// hangs below it are not part of the walk (as in chatDescendantIds).
+const descendantsSql = (root) => `WITH RECURSIVE d(id) AS (SELECT id FROM chats WHERE parent_chat_id = ${root} AND ${NOT_GRAPH_CHILD}
+  UNION SELECT c.id FROM chats c JOIN d ON c.parent_chat_id = d.id WHERE c.${NOT_GRAPH_CHILD}) SELECT id FROM d`;
+// Every ancestor of `:start` (the parent first), whatever its state; the walk stops at a graph child (its orchestrator is
+// not an agent parent).
 const ancestorsSql = (start) => `WITH RECURSIVE a(id) AS (SELECT ${start}
-  UNION SELECT c.parent_chat_id FROM chats c JOIN a ON c.id = a.id WHERE c.parent_chat_id IS NOT NULL) SELECT id FROM a`;
+  UNION SELECT c.parent_chat_id FROM chats c JOIN a ON c.id = a.id WHERE c.parent_chat_id IS NOT NULL AND c.${NOT_GRAPH_CHILD}) SELECT id FROM a`;
 
 function initChildChatSchema() {
   // The column, and in the SAME transaction the backfill: every background graph child names its orchestrator.
@@ -52,12 +57,14 @@ function initChildChatSchema() {
     END;
     CREATE TRIGGER IF NOT EXISTS chats_active_restores_parent AFTER UPDATE OF archived_at, parent_chat_id ON chats
     WHEN NEW.archived_at IS NULL AND NEW.parent_chat_id IS NOT NULL
+      AND NEW.id NOT IN (SELECT child_chat_id FROM graph_starts WHERE child_chat_id IS NOT NULL)
     BEGIN
       UPDATE chats SET archived_at = NULL, archive_reason = NULL, restored_at = ${NOW_MS_SQL}
       WHERE archived_at IS NOT NULL AND id IN (${ancestorsSql("NEW.parent_chat_id")});
     END;
     CREATE TRIGGER IF NOT EXISTS chats_active_restores_parent_new AFTER INSERT ON chats
     WHEN NEW.archived_at IS NULL AND NEW.parent_chat_id IS NOT NULL
+      AND NEW.id NOT IN (SELECT child_chat_id FROM graph_starts WHERE child_chat_id IS NOT NULL)
     BEGIN
       UPDATE chats SET archived_at = NULL, archive_reason = NULL, restored_at = ${NOW_MS_SQL}
       WHERE archived_at IS NOT NULL AND id IN (${ancestorsSql("NEW.parent_chat_id")});
@@ -69,9 +76,6 @@ function initChildChatSchema() {
     );
   `);
 }
-
-// A graph child (a row in graph_starts names it) is no agent child: it follows its orchestrator by its own rules.
-const NOT_GRAPH_CHILD = "id NOT IN (SELECT child_chat_id FROM graph_starts WHERE child_chat_id IS NOT NULL)";
 
 /**
  * The agent-started descendants of a chat — children, grandchildren, … —, parents before their children, oldest first per

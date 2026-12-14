@@ -44,9 +44,11 @@ export function forkChat(chat, { child = null } = {}) {
     model: chat.model, permissionMode: chat.permissionMode, effort: chat.effort, ultracode: !!chat.ultracode,
     provider: providerForChat(chat), browserMode: child ? chat.browserMode : "",
     ...(child ? { instance: chat.instance || null, parentChatId: child.parentChatId } : {}), createdAt: now, updatedAt: now,
-  }), { claudeSessionId: parentSession, forkPending: parentSession ? 1 : 0, goal: chat.goal || "", goalPaused: chat.goalPaused && String(chat.goal || "").trim() ? 1 : 0, titled: 1, effortOwn: chat.effortOwn ? 1 : 0, updatedAt: now });
-  // The agenda goes along as a copy: the fork keeps working on the same plan, and from here each keeps its own.
-  try { artifactStore.copyChatArtifacts(id, forked.id); store.copyAgenda(id, forked.id); }
+  }), { claudeSessionId: parentSession, forkPending: parentSession ? 1 : 0, goal: child ? "" : chat.goal || "", goalPaused: !child && chat.goalPaused && String(chat.goal || "").trim() ? 1 : 0, titled: 1, effortOwn: chat.effortOwn ? 1 : 0, updatedAt: now });
+  // The agenda goes along as a copy: the fork keeps working on the same plan, and from here each keeps its own. Not into a
+  // child chat — like the target (goal) above: the child has its own task; the parent's goal and plan would let the goal
+  // gate and the agenda's review gate drive it toward the parent's work.
+  try { artifactStore.copyChatArtifacts(id, forked.id); if (!child) store.copyAgenda(id, forked.id); }
   catch (e) {
     // The half-created fork goes through the ONE closing path like every deleted chat — it has no shells and
     // no subagents yet, but a second, shorter list would be the one forgotten at the next attachment.

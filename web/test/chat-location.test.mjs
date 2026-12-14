@@ -9,7 +9,7 @@
 //       not to the creator (`msg.chatId`), not to a same-named copy of another project; without a change the same list.
 //   (c) `removed` stays as a state (as GET /api/chats reports a binding without a live row) and has a word.
 //   (d) the callers: ChatListPane computes `location` via `chatCopyLocation`, ChatPane applies `project/copy` via `applyCopyEvent`
-//       (no `msg.chatId` any more in this branch), and chatInstance.ts offers the child chat of a graph run (`parentChatId`) no
+//       (no `msg.chatId` any more in this branch), and chatInstance.ts offers the child chat of a graph run (`instancePinned`) no
 //       instance choice (the server answers 409 INSTANCE_PINNED).
 //
 // Run:  node --test web/test/chat-location.test.mjs
@@ -104,6 +104,6 @@ test("(d) the callers: list via chatCopyLocation, event via applyCopyEvent, no i
   assert.match(branch, /setChats\(\(prev\) => applyCopyEvent\(prev, msg\)\)/, branch);
   assert.doesNotMatch(branch.replace(/\/\/.*$/gm, ""), /msg\.chatId/, "the branch assigns via the creator again");
   const instance = read("components", "chat", "chatInstance.ts");
-  assert.match(instance, /const pinned = Boolean\(activeChat\?\.parentChatId\);/);
+  assert.match(instance, /const pinned = Boolean\(activeChat\?\.instancePinned\);/);
   assert.match(instance, /\(\) => \(!pinned && converted && read/, "the choice is offered to the child chat");
 });

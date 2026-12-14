@@ -11,6 +11,8 @@ struct MobileChatView: View {
     @State private var showingSettings = false
     @State private var showingRename = false
     @State private var showingDelete = false
+    /// Deleting a chat with child chats: the shared question (`childDeleteQuestion`).
+    @State private var childDelete: ChildDeleteAsk?
     @State private var showingGoal = false
     @State private var showingArtifacts = false
     @State private var showingFiles = false
@@ -252,18 +254,13 @@ struct MobileChatView: View {
         .archiveProcedure($archiveJob, client: model.client)
         .confirmationDialog(L("Delete chat?"), isPresented: $showingDelete, titleVisibility: .visible) {
             Button(L("Delete permanently"), role: .destructive) {
-                Task {
-                    do {
-                        try await model.delete()
-                        state.chatList?.remove(model.chat.id)
-                        state.showChatOverview()
-                    } catch {
-                        model.error = error.localizedDescription
-                    }
-                }
+                Task { await deleteChat() }
             }
         } message: {
             Text(L("The history, attachments, and artifacts will be removed."))
+        }
+        .childDeleteQuestion($childDelete) { _, choice in
+            Task { await deleteChat(children: choice) }
         }
         .task {
             // A draft that is created on the first send stays open in THIS view and counts from then on as the open chat;
@@ -478,7 +475,7 @@ struct MobileChatView: View {
         }
         Divider()
         Button(L("Delete permanently"), systemImage: "trash", role: .destructive) {
-            showingDelete = true
+            askDelete()
         }
     }
 
@@ -562,9 +559,36 @@ struct MobileChatView: View {
         }
         .disabled(model.isDraft)
         Button(L("Delete"), systemImage: "trash", role: .destructive) {
-            showingDelete = true
+            askDelete()
         }
         .disabled(model.isDraft || model.busy)
+    }
+
+    /// Deleting asks: a chat with child chats the list knows asks at once whether they go too or move up one level (as the
+    /// overview); any other asks plainly, and a 409 HAS_CHILDREN asks again with the server's number.
+    private func askDelete() {
+        if let list = state.chatList, !ChatTree.descendants(list.chats, of: model.chat.id).isEmpty {
+            childDelete = ChildDeleteAsk(id: model.chat.id, title: model.chat.title, count: nil)
+        } else {
+            showingDelete = true
+        }
+    }
+
+    /// The shared delete flow (`ChatDelete`), then the list settles as in the overview and the screen closes.
+    private func deleteChat(children: ChildrenChoice? = nil) async {
+        let id = model.chat.id
+        let below = state.chatList.map { ChatTree.descendants($0.chats, of: id) } ?? []
+        do {
+            if case .askChildren(let n) = try await model.delete(children: children) {
+                childDelete = ChildDeleteAsk(id: id, title: model.chat.title, count: n)
+                return
+            }
+        } catch {
+            model.error = error.localizedDescription
+            return
+        }
+        await ChatDelete.settle(id, below: below, children: children, list: state.chatList, state: state)
+        state.showChatOverview()
     }
 
     /// No message yet, nothing loading, nothing running, not archived: the free area carries the greeting.
