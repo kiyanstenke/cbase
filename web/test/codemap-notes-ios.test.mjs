@@ -89,10 +89,10 @@ const MESSY = { notes: [
 ] };
 const TEXTS = [
   "# Heading\nbody", "\n\n   \n> quoted **bold** line", "- [x] done item", "  * [ ] open", "12) numbered `code` here", "~~gone~~ and __u__",
-  "## > - nested markers", "plain", "", "   \n\t", `${"word ".repeat(30)}end`, `${"a".repeat(98)}     b`, "Ä ö ü ß längere Zeile mit Umlauten bis hier",
+  "## > - nested markers", "plain", "", "   \n\t", `${"word ".repeat(30)}end`, `${"a".repeat(98)}     b`, "\u00c4 \u00f6 \u00fc \u00df a longer line with umlauts up to here",
   "-no space list", "#nospace", "1.5 is a number", "+ plus item\nsecond",
 ];
-const OKS = ["", "   ", "a", " a ", "x".repeat(8000), "x".repeat(8001), ` ${"x".repeat(8000)} \n`, "ä".repeat(8000), "\u{1F600}".repeat(4000), "\u{1F600}".repeat(4001)];
+const OKS = ["", "   ", "a", " a ", "x".repeat(8000), "x".repeat(8001), ` ${"x".repeat(8000)} \n`, "\u00e4".repeat(8000), "\u{1F600}".repeat(4000), "\u{1F600}".repeat(4001)];
 
 // ── Swift run (real core + sabotaged copies) ─────────────────────────────────────────────────────────────────────────────────────
 const SABOTAGES = {

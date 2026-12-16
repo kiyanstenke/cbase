@@ -62,5 +62,6 @@ export async function noteRoutes(ctx) {
     return send(res, 200, { note: view(store.updateCodeNote(id, t.text)) });
   }
   if (m === "DELETE") { store.deleteCodeNote(id); res.writeHead(204); res.end(); return; }
-  return send(res, 405, { error: "method not allowed" });
+  // Another method on a note: not ours — the next route function (and in the end the 404) answers.
+  return NEXT;
 }
