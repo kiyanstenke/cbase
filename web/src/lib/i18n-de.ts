@@ -4478,8 +4478,6 @@ export const DE: Record<string, string> = {
   "Map settings": "Karteneinstellungen",
   "Index every file of the project again": "Alle Dateien des Projekts neu einlesen",
   "Move boxes": "Knoten verschieben",
-  "Show full names": "Namen ganz zeigen",
-  "Boxes grow as wide as the names of their functions, so no name is cut off.": "Kästen werden so breit wie die Namen ihrer Funktionen, damit kein Name abgeschnitten wird.",
   "{n} functions": "{n} Funktionen",
   "Show the minimap": "Übersichtskarte zeigen",
   "An overview in the corner; click or drag in it to move the map.": "Eine Übersicht in der Ecke; Klicken oder Ziehen darin verschiebt die Karte.",

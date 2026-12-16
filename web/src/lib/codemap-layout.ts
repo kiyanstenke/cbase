@@ -166,20 +166,22 @@ export type SizedKind = "folder" | "file" | "function" | "outside" | "external" 
  *  The widths are estimates for the fonts the canvas draws with (mono 12–12.5 px is 0.6 em a character); `MARK_RESERVE` keeps
  *  room for a row's "changed"/"unused?" badge and its line count. */
 export const MARK_RESERVE = 64;
-export type FitNames = { rows: readonly string[] };
+/** The names a box must hold, and the room its marks take beside them (px: change chip, "unused?", agent pen, question and note
+ *  counts) — `marks` for a function block, `rowMarks[i]` for row i of a file box; below MARK_RESERVE the reserve counts. */
+export type FitNames = { rows: readonly string[]; rowMarks?: readonly number[]; marks?: number };
 function fullWidth(kind: SizedKind, label: string, fit: FitNames, sub: string): number {
   if (kind === "file" || kind === "folder") {
     const head = label.length * 7.4 + 96;
-    const rows = fit.rows.reduce((w, r) => Math.max(w, r.length * 7.2 + 38 + MARK_RESERVE), 0);
+    const rows = fit.rows.reduce((w, r, i) => Math.max(w, r.length * 7.2 + 38 + Math.max(MARK_RESERVE, fit.rowMarks?.[i] ?? 0)), 0);
     return Math.ceil(Math.max(kind === "file" ? 220 : 190, head, rows));
   }
-  if (kind === "function") return Math.ceil(Math.max(170, label.length * 7.5 + 46 + MARK_RESERVE, endpointWidth(sub)));
+  if (kind === "function") return Math.ceil(Math.max(170, label.length * 7.5 + 46 + Math.max(MARK_RESERVE, fit.marks ?? 0), endpointWidth(sub)));
   return Math.ceil(Math.max(120, label.length * 7.2 + 32));
 }
 /** A function block's second line when it serves an endpoint: the endpoint label (mono 10.5 px) in its chip, never cut. */
 const endpointWidth = (sub: string): number => (sub ? Math.ceil(sub.length * 6.4 + 52) : 0);
-/** The size of a node: a file box grows with its rows (and the "+n more" row). With `fit` (the "Full names" setting) the width
- *  follows the whole names instead of the capped estimate. */
+/** The size of a node: a file box grows with its rows (and the "+n more" row). With `fit` (the map always passes it: names are
+ *  never cut) the width follows the whole names and their marks instead of the capped estimate. */
 export function nodeSize(kind: SizedKind, label: string, rows: number, more: number, sub = "", fit: FitNames | null = null): { w: number; h: number } {
   const text = Math.min(260, Math.max(150, label.length * 7.2 + 56));
   if (fit && kind !== "entry") {

@@ -86,6 +86,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- The code map never cuts a name: every box is as wide as its whole name and the marks beside it (change chip, question and note counts); the "Show full names" setting is gone.
 - Code map: hovering a box fades the arrows it does not touch; arrows that skip columns run through the gaps between boxes with
   rounded bends, and arrows through the same gap share it. Entering a box glides toward it and fades the new level in.
 - Code map: functions with many callers carry a caller count and tint their file's header, entry points stand out, test files
