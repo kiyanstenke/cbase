@@ -379,7 +379,7 @@ const wordsCheck = (sheet, loc) => {
 };
 const WORD_SABOTAGES = {
   "a reason worded differently": { sheet: ["case \"property\": return L(\"via @property\")", "case \"property\": return L(\"via property\")"] },
-  "a German pair differs": { loc: ["\"via setter\": \"über Setter\",", "\"via setter\": \"per Setter\","] },
+  "a German pair differs": { loc: ["\"via setter\": \"\u00fcber Setter\",", "\"via setter\": \"per Setter\","] },
   "no reason beside the rows": { sheet: ["let why = reasons[other].map { Self.reasonWords($0) } ?? (f.synthetic ? Self.generatedWords(f) : nil)", "let why: String? = nil"] },
   "generated words without the fields": { sheet: [", n.map { $0 == 1 ? L(\"1 field\") : L(\"{n} fields\", [\"n\": $0]) }]", "]"] },
 };
