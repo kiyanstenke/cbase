@@ -29,6 +29,20 @@ or opens a function's flow diagram. The server builds the index from the languag
    to the chat at the latest place: the stage brings the chat tab to the front and `showBubble` (`chat/chatRowsJump.ts`) scrolls to
    that bubble and highlights it.
 
+5. **How do I ask about the code?** (spec "Fragen zur Codekarte", FK1–FK16) A question thread is a chat of its own kind on the server,
+   per project, bound to the instance the map showed at the first question. Collapsed, a slim field at the bottom centre ("Ask about
+   the code…", ⌘L; typing suggests old threads, Enter asks anew); open, a right column that shares the flow sheet's place as the tab
+   "Flow | Questions" (never a second panel): model and effort (the shared pickers; the choice is kept per user for new threads, a
+   thread keeps its own), the instance, the thread list (search, pin, rename, archive, delete only from the archive), the open
+   thread and the field. Context comes as chips: the selection (or the opened level) by itself, more boxes or rows by ⌥-click or the
+   context menu's "Add to question", the open flow as one chip. Answers link `path:LINE` and backticked names (`refParts`): hover
+   lights the box through the map's glow, a click focuses it, ⌘-click opens the place in the code tab. "Take into the chat" puts the
+   question, the answer's key point and the context into this chat's composer as a draft. A function with threads carries a grey
+   speech bubble with the count; a click opens the questions filtered to it. Paths and shapes: `lib/api/questions.ts`; the pure
+   rules (chips, references, suggestions, hand-over, warm-up gate): `lib/codemap-questions.ts`; the data: `questionsData.ts`
+   (answers are read again every 800 ms while one runs; the field warms the agent on focus, at most once a minute). Guard
+   `web/test/codemap-questions.test.mjs`.
+
 ## Map
 
 | File | What |
@@ -37,5 +51,7 @@ or opens a function's flow diagram. The server builds the index from the languag
 | `CodemapCanvas.tsx` | One level: boxes and blocks, SVG arrows (bundled with a count below 55 % zoom, per function row above), pan (wheel, dragging the background), zoom (⌘/Ctrl + wheel, trackpad pinch), dragging boxes (stored), click = highlight + bar with file:line and "Open in code", hover card, glow of changed blocks; hovering a box (nothing selected) fades the arrows it does not touch and pales the boxes they do not reach; an arrow that skips columns passes through the gaps between the boxes (`routeThrough`), arrows through the same gap share it. A double-click on a folder or file box zooms toward it for 250 ms (the rest fading) before its level opens; a new level fades in, growing after going down, shrinking after going up (`levelStep`; none with reduced motion). Meaning by form: a function with many callers (`hotspots`) shows its caller count and warms its file's header, entry points (`entryMarks`: routes and what an entry starts) carry an accent edge and their file a mark, a function that serves an HTTP endpoint carries its label (`endpointsOf`, on the row and as the block's second line; in the entry-points view the endpoint is no box of its own), test files are muted and labelled. Bottom right: the zoom bar (−, zoom in %, +, fit) and the minimap (every box as a rect, the pane as a frame; a press or drag in it moves the pane; the map setting "Show the minimap" hides it). The selection bar carries "What depends on this?"; the agent's pen marks what this chat's agent changed (a click goes to the chat). Big projects: only boxes and arrows in the pane (plus a margin, snapped to a grid so a pan within a cell redraws no arrow) are drawn, and below 40 % zoom a file box drops its rows for its function count. |
 | `CodemapFlow.tsx` | The flow diagram of one function: steps top-down, linked calls double-clickable (breadcrumbs Map › file › fnA › fnB), the code on the right (collapsible), step ↔ lines marked both ways. |
 | `codemapData.ts` | The data hook (see above). |
+| `CodemapQuestions.tsx` | The questions' field (collapsed) and column (open): head with model, effort and instance, thread list, thread, chips (question 5). |
+| `questionsData.ts` | The questions' data hook: threads, turns while an answer runs, marks per function, prefs, warm-up. |
 
 Checked by hand in a real browser (not in the gate): pan/zoom feel, dragging, the hover card's position.

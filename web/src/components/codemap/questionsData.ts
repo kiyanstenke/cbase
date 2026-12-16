@@ -1,0 +1,151 @@
+// The data of the code map's questions (spec "Fragen zur Codekarte"): the threads of the project, the open thread's turns (read again
+// every QUESTION_POLL_MS while its answer is coming), the marks per function (FK13), the user's model choice (FK8) and the warm-up on
+// focus (FK14). Paths and shapes: lib/api/questions.ts; the pure rules: lib/codemap-questions.ts.
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  QUESTION_POLL_MS, QUESTION_PREFS_DEFAULT, QUESTION_WARM_GAP_MS, api, questionsAsk, questionsCreate, questionsDelete, questionsList, questionsMarks,
+  questionsPatch, questionsPrefsGet, questionsPrefsPut, questionsStop, questionsTurns, questionsWarm,
+  type QuestionChip, type QuestionPatch, type QuestionPrefs, type QuestionThread, type QuestionTurn,
+} from "@/lib/api";
+import { warmDue } from "@/lib/codemap-questions";
+import type { ProviderMeta } from "@/components/ProviderModel";
+
+/** A provider of `/api/providers` with what the effort choice reads (lib/effort.ts `EffortCatalog`). */
+export type QuestionProvider = ProviderMeta & { defaultModel?: string; defaultEffort?: string; caps?: { effort?: boolean }; models: { id: string; label: string; efforts?: string[] }[] };
+
+export function useQuestions(projectId: string | null, instance: string | null, active: boolean) {
+  const [prefs, setPrefsRaw] = useState<QuestionPrefs>(QUESTION_PREFS_DEFAULT);
+  const [providers, setProviders] = useState<QuestionProvider[]>([]);
+  const [globalProvider, setGlobalProvider] = useState("");
+  const [marks, setMarks] = useState<ReadonlyMap<string, number>>(new Map());
+  const [threads, setThreads] = useState<QuestionThread[]>([]);
+  const [listQuery, setListQuery] = useState<{ archived: boolean; q: string; fn: string | null }>({ archived: false, q: "", fn: null });
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [opened, setOpened] = useState<QuestionThread | null>(null);
+  const [turns, setTurns] = useState<QuestionTurn[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0); // reload list and marks
+  const [poll, setPoll] = useState(0); // read the open thread's turns again
+  const refresh = useCallback(() => setTick((n) => n + 1), []);
+  const fail = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+
+  // The marks on the map: once per project, again after every finished answer, archive or delete.
+  useEffect(() => {
+    if (!projectId) return;
+    let off = false;
+    questionsMarks(projectId).then((m) => { if (!off) setMarks(m); }).catch(() => { /* no marks is no error to show */ });
+    return () => { off = true; };
+  }, [projectId, tick]);
+
+  // Prefs and the model list: once the column is used.
+  const loadedMeta = useRef(false);
+  useEffect(() => {
+    if (!active || loadedMeta.current) return;
+    loadedMeta.current = true;
+    questionsPrefsGet().then(setPrefsRaw).catch(() => { /* the default stays */ });
+    api<{ active?: string; providers?: QuestionProvider[] }>("/api/providers")
+      .then((d) => { setProviders(d.providers ?? []); setGlobalProvider(d.active ?? ""); })
+      .catch(() => { /* the picker shows the stored value */ });
+  }, [active]);
+
+  // The thread list for the query (archive, search, function filter).
+  useEffect(() => {
+    if (!projectId || !active) return;
+    let off = false;
+    questionsList(projectId, { archived: listQuery.archived, q: listQuery.q, fn: listQuery.fn ?? undefined })
+      .then((l) => { if (!off) { setThreads(l); setError(null); } })
+      .catch((e) => { if (!off) fail(e); });
+    return () => { off = true; };
+  }, [projectId, active, listQuery, tick]);
+  useEffect(() => { const t = threads.find((x) => x.id === openId); if (t) setOpened(t); }, [threads, openId]);
+
+  // The open thread's turns; while the last one runs, again after QUESTION_POLL_MS (the contract's polling fallback).
+  useEffect(() => {
+    if (!openId) { setTurns([]); return; }
+    let off = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const read = () => {
+      questionsTurns(openId).then((list) => {
+        if (off) return;
+        setTurns(list);
+        if (list[list.length - 1]?.status === "running") timer = setTimeout(read, QUESTION_POLL_MS);
+        else refresh();
+      }).catch((e) => { if (!off) fail(e); });
+    };
+    read();
+    return () => { off = true; if (timer) clearTimeout(timer); };
+  }, [openId, poll, refresh]);
+
+  const open = useCallback((id: string | null) => {
+    setOpenId(id);
+    setOpened(id ? threads.find((x) => x.id === id) ?? null : null);
+    setError(null);
+  }, [threads]);
+
+  /** Ask: a follow-up in the open thread, else (or with `fresh`, the collapsed field) a new thread bound to the map's instance (FK9). */
+  const ask = useCallback(async (text: string, context: QuestionChip[], fresh = false): Promise<boolean> => {
+    if (!projectId || !text.trim()) return false;
+    setError(null);
+    const pending: QuestionTurn = { question: text, context, answer: "", at: new Date().toISOString(), status: "running" };
+    try {
+      if (openId && !fresh) {
+        await questionsAsk(openId, { text, context });
+        setTurns((l) => [...l, pending]);
+        setPoll((n) => n + 1);
+      } else {
+        const thread = await questionsCreate(projectId, { text, context, instance, ...prefs });
+        setOpened(thread);
+        setOpenId(thread.id);
+        setTurns([pending]);
+        refresh();
+      }
+      return true;
+    } catch (e) { fail(e); return false; }
+  }, [projectId, openId, instance, prefs, refresh]);
+
+  const stop = useCallback(async () => {
+    if (!openId) return;
+    try { await questionsStop(openId); setPoll((n) => n + 1); } catch (e) { fail(e); }
+  }, [openId]);
+
+  const patch = useCallback(async (id: string, p: QuestionPatch) => {
+    try {
+      const t = await questionsPatch(id, p);
+      if (t && id === openId) setOpened(t);
+      if (p.archived !== undefined && id === openId) { setOpenId(null); setOpened(null); }
+      refresh();
+    } catch (e) { fail(e); }
+  }, [openId, refresh]);
+
+  const remove = useCallback(async (id: string) => {
+    try {
+      await questionsDelete(id);
+      if (id === openId) { setOpenId(null); setOpened(null); }
+      refresh();
+    } catch (e) { fail(e); }
+  }, [openId, refresh]);
+
+  /** FK8: the choice for new threads, kept per user on the server; in an open thread it changes that thread only. */
+  const choose = useCallback(async (p: QuestionPrefs) => {
+    if (openId) { await patch(openId, { provider: p.provider, model: p.model, effort: p.effort }); return; }
+    setPrefsRaw(p);
+    try { setPrefsRaw(await questionsPrefsPut(p)); } catch (e) { fail(e); }
+  }, [openId, patch]);
+
+  // FK14: warm the agent on focus, at most once a minute for the same project, instance and model.
+  const lastWarm = useRef<{ key: string; at: number } | null>(null);
+  const warm = useCallback(() => {
+    if (!projectId || openId) return;
+    const key = `${projectId}|${instance ?? ""}|${prefs.provider}|${prefs.model}|${prefs.effort}`;
+    const now = Date.now();
+    if (!warmDue(lastWarm.current, key, now, QUESTION_WARM_GAP_MS)) return;
+    lastWarm.current = { key, at: now };
+    questionsWarm(projectId, { instance, ...prefs }).catch(() => { /* warming is a speed-up, never an error */ });
+  }, [projectId, openId, instance, prefs]);
+
+  return {
+    prefs, providers, globalProvider, marks, threads, listQuery, setListQuery, openId, opened, turns, error, setError,
+    open, ask, stop, patch, remove, choose, warm,
+  };
+}
+export type QuestionsState = ReturnType<typeof useQuestions>;

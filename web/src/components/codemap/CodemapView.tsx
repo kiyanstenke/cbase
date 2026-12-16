@@ -21,11 +21,18 @@ import {
 import { useCodemapData } from "@/components/codemap/codemapData";
 import { CodemapCanvas, type CanvasMemo } from "@/components/codemap/CodemapCanvas";
 import { CodemapFlow } from "@/components/codemap/CodemapFlow";
+import { QuestionField, QuestionsColumn } from "@/components/codemap/CodemapQuestions";
+import { useQuestions } from "@/components/codemap/questionsData";
+import { addChip, autoChip, chipKey, chipOf, flowChip, questionContext, refParts } from "@/lib/codemap-questions";
+import type { MarkdownReferences } from "@/components/Markdown";
+import type { QuestionChip } from "@/lib/api";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 const FILTER_KEY = "cbase-codemap-filters";
 const MODE_KEY = "cbase-codemap-mode";
 const SHEET_KEY = "cbase-codemap-sheet-width";
+const ASK_SHEET_KEY = "cbase-codemap-questions-width";
+const ASK_DEFAULT = 440;
 const MARK_KEY = "cbase-codemap-marks";
 const SETTINGS_KEY = "cbase-codemap-settings";
 const CRUMB_MORPH_MS = 220; // a path place gliding from its old width to the new
@@ -159,7 +166,7 @@ const readFilters = (): CodemapFilters => {
 /** A sentence of lib/codemap-sync.ts translated (keys from its tables; a nested sentence fills `{reason}`). */
 const say = (t: T, s: Sentence): string => t(s.key, { ...(s.values ?? {}), ...(s.sub ? { reason: say(t, s.sub) } : {}) });
 
-export function CodemapView({ t, target, targetName, visible, focus, openFile, onOpenInCode, agentWrites = NO_WRITES, onShowInChat }: {
+export function CodemapView({ t, target, targetName, visible, focus, openFile, onOpenInCode, agentWrites = NO_WRITES, onShowInChat, onDraft }: {
   t: T;
   target: TabTarget;
   targetName: string;
@@ -171,6 +178,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   agentWrites?: readonly AgentWrite[];
   /** Back to the chat at that place (the history's bubble index). */
   onShowInChat?: (at: number) => void;
+  /** FK2: put a draft into this chat's composer (never sends). */
+  onDraft?: (text: string) => void;
 }) {
   const project = projectIdOf(target) !== null;
   const [filters, setFilters] = useState<CodemapFilters>(() => (typeof window === "undefined" ? DEFAULT_FILTERS : readFilters()));
@@ -262,6 +271,13 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   }, []);
   const openImpact = useCallback((key: string) => { setImpactKey(key); setPanel("impact"); }, []);
   const [sheetW, setSheetW] = useState<number | null>(() => { try { const v = Number(localStorage.getItem(SHEET_KEY)); return Number.isFinite(v) && v >= SHEET_MIN ? v : null; } catch { return null; } });
+  const [askW, setAskW] = useState<number | null>(() => { try { const v = Number(localStorage.getItem(ASK_SHEET_KEY)); return Number.isFinite(v) && v >= SHEET_MIN ? v : null; } catch { return null; } });
+  // Questions (spec "Fragen zur Codekarte"): the column shares the flow sheet's place as the tab "Questions" (FK6), never a second panel.
+  const [asking, setAsking] = useState(false);
+  const [sideTab, setSideTab] = useState<"flow" | "questions">("flow");
+  const askTab = asking && (sideTab === "questions" || !flow);
+  // With the questions in front a single click only swaps the flow behind its tab (the click picks context); a double-click shows it.
+  useEffect(() => { if (flow && flowWide) setSideTab("flow"); }, [flow, flowWide]);
   const sheetRef = useRef<HTMLDivElement>(null);
   const resize = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -270,23 +286,24 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
     if (!sheet || !box) return;
     const x0 = e.clientX, w0 = sheet.getBoundingClientRect().width, max = box.getBoundingClientRect().width - 24;
     let w = w0;
-    const mv = (ev: PointerEvent) => { w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX)))); setSheetW(w); };
+    const ask = askTab;
+    const mv = (ev: PointerEvent) => { w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX)))); (ask ? setAskW : setSheetW)(w); };
     const up = () => {
       window.removeEventListener("pointermove", mv);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
-      try { localStorage.setItem(SHEET_KEY, String(w)); } catch { /* the width still applies */ }
+      try { localStorage.setItem(ask ? ASK_SHEET_KEY : SHEET_KEY, String(w)); } catch { /* the width still applies */ }
     };
     window.addEventListener("pointermove", mv);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
   };
   useEffect(() => {
-    if (!flow) return;
+    if (!flow || askTab) return;
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); closeFlow(); } };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [flow, closeFlow]);
+  }, [flow, closeFlow, askTab]);
   const patch = data.patch;
   // Opens at the stored last level once the layout answered (or failed: then the root), the first time at the root.
   const layoutAnswered = layout.loaded || layout.error !== null;
@@ -337,6 +354,57 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const agentCount = agent ? agent.fns.size + agent.list.filter((x) => !x.fns.length).length : 0;
   const unusedFiles = useMemo(() => (whole && panel === "unused" ? unusedList(whole, unused) : []), [whole, unused, panel]);
 
+  // ── Questions (spec "Fragen zur Codekarte") ──
+  const q = useQuestions(projectIdOf(target), target.instance, visible);
+  const [askDraft, setAskDraft] = useState("");
+  const [extraChips, setExtraChips] = useState<QuestionChip[]>([]);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const fieldInput = useRef<HTMLInputElement>(null);
+  const columnInput = useRef<HTMLTextAreaElement>(null);
+  // FK7: the selection (else the opened level) comes by itself; × dismisses it until it changes.
+  const auto = useMemo(() => (graph ? autoChip(graph, selection, mode === "files" ? level : null) : null), [graph, selection, level, mode]);
+  useEffect(() => { setDismissed(null); }, [auto ? chipKey(auto) : ""]); // eslint-disable-line react-hooks/exhaustive-deps
+  const askChips = useMemo(() => questionContext(auto, dismissed, extraChips), [auto, dismissed, extraChips]);
+  const addAsk = useCallback((key: string) => { const c = graph ? chipOf(graph, key) : null; if (c) setExtraChips((l) => addChip(l, c)); }, [graph]);
+  const removeChip = (key: string) => {
+    if (auto && chipKey(auto) === key) setDismissed(key);
+    setExtraChips((l) => l.filter((c) => chipKey(c) !== key));
+  };
+  const openAsk = useCallback((thread: string | null) => {
+    setAsking(true);
+    setSideTab("questions");
+    if (thread) q.open(thread);
+    requestAnimationFrame(() => columnInput.current?.focus({ preventScroll: true }));
+  }, [q]);
+  // FK13: the grey mark on a box opens the questions filtered to its function.
+  const openAsked = useCallback((fnId: string) => { q.setListQuery({ archived: false, q: "", fn: fnId }); q.open(null); openAsk(null); }, [q, openAsk]);
+  const askFromField = async () => { const text = askDraft.trim(); if (!text) return; openAsk(null); q.open(null); if (await q.ask(text, askChips, true)) setAskDraft(""); };
+  // FK12: references in an answer — hover lights the box, a click focuses it, ⌘-click opens the place in the code tab.
+  const [refHot, setRefHot] = useState<string | null>(null);
+  const refs = useMemo<MarkdownReferences | null>(() => (graph ? {
+    image: () => null,
+    link: () => null,
+    path: (text: string) => refParts(graph, text).map((p) => {
+      const r = p.ref;
+      if (!r) return { text: p.text };
+      const key = r.kind === "function" ? r.id : r.file;
+      return {
+        text: p.text,
+        title: r.kind === "function" ? `${r.file}:${r.line + 1}` : r.file,
+        hover: (on: boolean) => setRefHot(on ? key : null),
+        open: (e?: React.MouseEvent) => {
+          if (e && (e.metaKey || e.ctrlKey)) { onOpenInCode(r.file, r.line, 0); return; }
+          const at = r.kind === "function" ? focusOn(graph, r.id) : openFileFocus(graph, r.file);
+          if (at) go(at);
+        },
+      };
+    }),
+  } : null), [graph, onOpenInCode, go]);
+  const glow = useMemo(() => (refHot ? new Set([...data.glow, refHot]) : data.glow), [data.glow, refHot]);
+  // FK6: collapsed, the field at the bottom centre — only while no sheet stands on the right (then the tab "Questions" is the way in).
+  const fieldShown = !asking && !flow && !!graph;
+  const flowAsChip = flow && graph ? () => { const c = flowChip(graph, flow); if (c) setExtraChips((l) => addChip(l, c)); } : null;
+
   // Search (⌘F inside the view).
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -348,6 +416,11 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
       e.stopPropagation();
       searchBox.current?.querySelector("input")?.focus();
       setSearchOpen(true);
+    }
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "l") {
+      e.preventDefault();
+      e.stopPropagation();
+      openAsk(null);
     }
   };
   const pick = (f: MapFocus) => {
@@ -522,7 +595,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               fns={fns}
               unused={unused}
               degree={degree}
-              glow={data.glow}
+              glow={glow}
               positions={entryPositions}
               onMove={(key, p) => patch({ positions: { [`e:${key}`]: p } })}
               selection={selection}
@@ -541,6 +614,10 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               movable={settings.movable}
               fullNames={settings.fullNames}
               onMark={toggleMark}
+              onAsk={addAsk}
+              asked={q.marks}
+              onAsked={openAsked}
+              barRaised={fieldShown}
               entry={entryOf}
               impact={impactHi}
               onImpact={openImpact}
@@ -563,7 +640,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             fns={fns}
             unused={unused}
             degree={degree}
-            glow={data.glow}
+            glow={glow}
             positions={layout.positions}
             onMove={(key, p) => patch({ positions: { [key]: p } })}
             selection={selection}
@@ -580,6 +657,10 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onImpact={openImpact}
             agent={agent}
             onAgentJump={onShowInChat}
+            onAsk={addAsk}
+            asked={q.marks}
+            onAsked={openAsked}
+            barRaised={fieldShown}
             memo={canvasMemo}
             marked={marked}
             onlySelected={settings.onlySelected}
@@ -680,16 +761,25 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             </div>
           </div>
         )}
+        {fieldShown && (
+          <QuestionField t={t} draft={askDraft} setDraft={setAskDraft} context={askChips} threads={q.threads} inputRef={fieldInput}
+            onOpen={(id) => openAsk(id)} onAsk={() => void askFromField()} onFocus={q.warm} />
+        )}
       </div>
-      {flow && (
+      {(flow || asking) && (
         // A floating sheet, the map stays usable beside and under it: no dimming, the frame lets every pointer
         // through to the map; a click on empty map closes the sheet (selectOnMap), one on another function swaps its content.
         <div className="pointer-events-none absolute inset-x-3 bottom-10 top-[52px] z-30 flex justify-end" data-codemap-modal={flowWide ? "wide" : "side"}>
           <div ref={sheetRef} role="dialog" aria-label={t("Flow")} className="pointer-events-auto relative flex h-full max-w-full flex-col overflow-hidden rounded-2xl border border-edge bg-panel shadow-2xl"
-            style={{ width: flowWide ? "100%" : sheetW !== null ? sheetW : `min(${SHEET_DEFAULT}px, 66%)`, minWidth: flowWide ? undefined : SHEET_MIN }}>
-            {!flowWide && <div className="absolute inset-y-3 left-0 z-10 w-1.5 cursor-col-resize rounded-full hover:bg-accent/40" onPointerDown={resize} role="separator" aria-orientation="vertical" data-codemap-modal-edge />}
+            style={askTab ? { width: askW ?? ASK_DEFAULT, minWidth: SHEET_MIN } : { width: flowWide ? "100%" : sheetW !== null ? sheetW : `min(${SHEET_DEFAULT}px, 66%)`, minWidth: flowWide ? undefined : SHEET_MIN }}>
+            {(askTab || !flowWide) && <div className="absolute inset-y-3 left-0 z-10 w-1.5 cursor-col-resize rounded-full hover:bg-accent/40" onPointerDown={resize} role="separator" aria-orientation="vertical" data-codemap-modal-edge />}
             <div className="flex h-10 shrink-0 items-center gap-1 border-b border-edge px-3 text-[12.5px]">
-              <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap text-dim" aria-label={t("Flow")} data-codemap-flow-crumbs>
+              {/* FK6: Flow | Questions — one place on the right, two tabs. */}
+              <div className="flex shrink-0 items-center rounded-lg border border-edge p-0.5" role="tablist" data-codemap-side-tabs>
+                <button type="button" role="tab" aria-selected={!askTab} disabled={!flow} className={`rounded-md px-2 py-0.5 text-[12px] disabled:opacity-40 ${!askTab ? "bg-hover font-medium text-fg" : "text-dim hover:text-fg"}`} onClick={() => setSideTab("flow")} data-codemap-side-tab="flow">{t("Flow")}</button>
+                <button type="button" role="tab" aria-selected={askTab} className={`rounded-md px-2 py-0.5 text-[12px] ${askTab ? "bg-hover font-medium text-fg" : "text-dim hover:text-fg"}`} onClick={() => openAsk(null)} data-codemap-side-tab="questions">{t("Questions")}</button>
+              </div>
+              {askTab ? <span className="min-w-0 flex-1" /> : <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap text-dim" aria-label={t("Flow")} data-codemap-flow-crumbs>
                 {crumbs.map(({ key, item, leaving }) => {
                   const grow = !crumbsFirst.current.has(key);
                   const id = item.kind === "dir" ? `d:${item.label}` : `f:${item.label}:${item.i}:${item.last}`;
@@ -697,17 +787,19 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
                   return (
                     <MorphCrumb key={key} id={id} grow={grow} leaving={leaving} className={`flex min-w-0 items-center gap-1 overflow-hidden ${leaving ? "pointer-events-none" : ""}`} data-codemap-crumb={leaving ? "leaving" : "fn"}>
                       {item.i > 0 && <span aria-hidden className="text-dim/70">›</span>}
-                      <button key={item.label} type="button" disabled={leaving} className={`cb-cm-swap truncate rounded px-1 font-mono text-[12px] hover:text-fg ${item.last ? "text-fg" : ""}`} onClick={() => setFlow(flow.slice(0, item.i + 1))}>
+                      <button key={item.label} type="button" disabled={leaving} className={`cb-cm-swap truncate rounded px-1 font-mono text-[12px] hover:text-fg ${item.last ? "text-fg" : ""}`} onClick={() => setFlow((f) => f && f.slice(0, item.i + 1))}>
                         {item.label}
                       </button>
                     </MorphCrumb>
                   );
                 })}
-              </nav>
-              <button type="button" className={ghostSm} onClick={() => setFlowWide((v) => !v)} data-codemap-modal-wide>{flowWide ? t("Side panel") : t("Full width")}</button>
-              <button type="button" className={ghostSm} onClick={closeFlow} aria-label={t("Close")} data-codemap-modal-close>×</button>
+              </nav>}
+              {!askTab && <button type="button" className={ghostSm} onClick={() => setFlowWide((v) => !v)} data-codemap-modal-wide>{flowWide ? t("Side panel") : t("Full width")}</button>}
+              <button type="button" className={ghostSm} onClick={askTab ? () => { setAsking(false); setSideTab("flow"); } : closeFlow} aria-label={t("Close")} data-codemap-modal-close>×</button>
             </div>
-            <CodemapFlow t={t} target={target} graph={graph} trail={flow} onTrail={setFlow} onOpenInCode={onOpenInCode} />
+            {askTab
+              ? <QuestionsColumn t={t} q={q} instance={target.instance} chips={askChips} onRemoveChip={removeChip} onAddFlow={flowAsChip} draft={askDraft} setDraft={setAskDraft} refs={refs} onHandover={onDraft ?? null} inputRef={columnInput} />
+              : flow && <CodemapFlow t={t} target={target} graph={graph} trail={flow} onTrail={setFlow} onOpenInCode={onOpenInCode} />}
           </div>
         </div>
       )}

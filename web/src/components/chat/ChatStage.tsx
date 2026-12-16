@@ -166,6 +166,7 @@ export type ChatStageProps = {
   selectionInMessages: () => { text: string; rect: DOMRect } | null; // follow the selection on scroll
   onMessagesMouseUp: () => void;
   askAboutSelection: () => void; // selection menu
+  toComposer: (text: string) => void; // the code map's "Take into the chat" (FK2): a draft into the composer, never sent
   copySelection: () => Promise<void>;
   clearGoal: () => Promise<void>; // strip dock
   pauseGoal: (p: boolean) => Promise<void>; // pause/resume of the goal row (PATCH { goalPaused })
@@ -218,7 +219,7 @@ export function ChatStage(props: ChatStageProps) {
     compacting, goal, goalPaused, wfRun, limitWait, wfBusy, wfNow, wfTicking, permReqs, providers,
     runStartRef, msgsRef, stickRef, headerMenu, setHeaderMenu, activeIdRef, folderChats,
     open, addFiles, pushInfo, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow,
-    copyBubble, selectionInMessages, onMessagesMouseUp, askAboutSelection, copySelection, clearGoal, pauseGoal, compact,
+    copyBubble, selectionInMessages, onMessagesMouseUp, askAboutSelection, toComposer, copySelection, clearGoal, pauseGoal, compact,
     control, dismissQueued, decidePermission, answerAsk, renameChat, togglePin, deleteChat, activeChat,
     pickHeroProject, instanceOptions, activeInstance, pickInstance, copyCreate, currentProvider, providerDefault, currentModel, onAgentOpen, agentStates, empty,
     archived, archive, restore, draftFolder, chatTabs, children,
@@ -326,6 +327,8 @@ export function ChatStage(props: ChatStageProps) {
     // the history lies under the map until the switch is drawn
     requestAnimationFrame(() => requestAnimationFrame(() => showBubble(msgsRef.current, at, stickRef)));
   }, [activateTab, msgsRef, stickRef]);
+  // FK2: the code map's answer as a draft — the chat comes to the front, its field takes the text.
+  const draftToChat = useCallback((text: string) => { activateTab(CHAT); toComposer(text); }, [activateTab, toComposer]);
   useEffect(() => {
     for (const el of [msgsRef.current, dockRef.current]) if (el) el.inert = codeFront;
   }, [codeFront, empty, activeId, msgsRef]);
@@ -637,7 +640,7 @@ export function ChatStage(props: ChatStageProps) {
           <div className={`absolute inset-0 z-[15] flex flex-col overflow-hidden rounded-[11px] bg-panel ${chatTabs.mapVisible ? "" : "hidden"}`} style={{ paddingTop: headerH }} data-chat-view="codemap">
             <CodemapView key={targetKey(chatTabs.chatTarget)} t={t} target={chatTabs.chatTarget} targetName={targetName(workspace, chatTabs.chatTarget)}
               visible={chatTabs.mapVisible} focus={chatTabs.mapFocus} openFile={chatTabs.openFile} onOpenInCode={chatTabs.openAt}
-              agentWrites={agentWrites} onShowInChat={showInChat} />
+              agentWrites={agentWrites} onShowInChat={showInChat} onDraft={archived ? undefined : draftToChat} />
           </div>
         )}
         {/* Terminal or browser as a tab (the bar's ... menu): only the PLACE; the right bar draws the content into it via a portal

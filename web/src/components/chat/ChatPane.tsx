@@ -1258,6 +1258,12 @@ export function ChatPane({
     });
   }
 
+  // "Take into the chat" from the code map's questions (FK2): a draft after what is typed, never sent; the field takes the focus.
+  function toComposer(text: string) {
+    setInput((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${text}` : text));
+    requestAnimationFrame(() => { const ta = taRef.current; if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } });
+  }
+
   // Close the menu again: Escape, or a click that starts a new selection (a click INSIDE the bar is exempt; it prevents the
   // default behaviour itself).
   useEffect(() => {
@@ -1811,6 +1817,7 @@ export function ChatPane({
         selectionInMessages={selectionInMessages}
         onMessagesMouseUp={onMessagesMouseUp}
         askAboutSelection={askAboutSelection}
+        toComposer={toComposer}
         copySelection={copySelection}
         clearGoal={clearGoal}
         pauseGoal={pauseGoal}

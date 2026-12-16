@@ -490,6 +490,7 @@
     "code-tabs-ways.test.mjs",
     "codemap.test.mjs",
     "codemap-flow.test.mjs",
+    "codemap-questions.test.mjs",
     "codemap-longpoll.test.mjs",
     "coding-tab.test.mjs",
     "composer-form.test.mjs",

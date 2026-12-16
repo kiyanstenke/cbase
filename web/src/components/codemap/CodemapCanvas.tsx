@@ -10,7 +10,7 @@
 // box or opens a function's flow at full width; hovering a function
 // shows its card (E8).
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ghostSm, popSurface } from "@/components/CbKit";
+import { ghostSm, menuRow, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
 import { hotspots, isUnder, levelStep, neighbourhood, touching, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
 import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeBox, routeThrough, nodeSize, hoverCardPlace, overlaps, snapOut, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
@@ -51,7 +51,7 @@ const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP"
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump, onAsk, asked, onAsked, barRaised = false }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -100,6 +100,13 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
    *  latest place in the chat (`onAgentJump`). */
   agent?: { fns: ReadonlyMap<string, number[]>; files: ReadonlyMap<string, number[]> } | null;
   onAgentJump?: (at: number) => void;
+  /** Questions (spec "Fragen zur Codekarte", FK7): ⌥-click or the context menu's "Add to question" hands a box or row in as a chip. */
+  onAsk?: (key: string) => void;
+  /** FK13: the question threads per function (grey speech bubble with the count); a click opens the questions filtered to it. */
+  asked?: ReadonlyMap<string, number>;
+  onAsked?: (fnId: string) => void;
+  /** The question field stands at the bottom centre: the selection bar sits above it. */
+  barRaised?: boolean;
 }) {
   // The endpoint a function serves (lib/codemap.ts `endpointsOf`): its label, with "+n" for more; the chip of a row or block.
   const endpointOf = (id: string): string => { const l = entry?.endpoints?.get(id); return l?.length ? (l.length > 1 ? `${l[0]} +${l.length - 1}` : l[0]) : ""; };
@@ -272,8 +279,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     window.addEventListener("blur", bl);
     return () => { window.removeEventListener("keydown", kd); window.removeEventListener("keyup", ku); window.removeEventListener("blur", bl); stopGesture.current?.(); };
   }, []);
-  const latest = useRef({ view, dragged, onMove, onSelect, onOpen, movable });
-  latest.current = { view, dragged, onMove, onSelect, onOpen, movable };
+  const latest = useRef({ view, dragged, onMove, onSelect, onOpen, movable, onAsk });
+  latest.current = { view, dragged, onMove, onSelect, onOpen, movable, onAsk };
   // A click on a function opens its panel a moment later; a double-click in between cancels it (the double-click opens it wide).
   const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const openSoon = (fnId: string) => {
@@ -292,7 +299,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     const drag = !!(n && opts?.handle && e.button === 0 && !space.current && latest.current.movable);
     const p = drag ? place(n!) : { x: tfRef.current.x, y: tfRef.current.y };
     const quiet = quietClick(e);
-    const click = e.button !== 0 ? undefined : opts?.click ?? (n ? () => { latest.current.onSelect(n.key, quiet ? { solo: true } : undefined); if (n.kind === "function" && n.fn) openSoon(n.fn); } : () => latest.current.onSelect(null));
+    const ask = e.altKey && n && !opts?.click && latest.current.onAsk ? () => latest.current.onAsk?.(n.key) : undefined;
+    const click = e.button !== 0 ? undefined : ask ?? opts?.click ?? (n ? () => { latest.current.onSelect(n.key, quiet ? { solo: true } : undefined); if (n.kind === "function" && n.fn) openSoon(n.fn); } : () => latest.current.onSelect(null));
     const g: Gesture = { kind: drag ? "node" : "pan", key: drag ? n!.key : undefined, click, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false, id: e.pointerId };
     gesture.current = g;
     const end = (commit: boolean) => {
@@ -491,6 +499,31 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
       </button>
     );
   };
+  // FK13: the question threads about a function — grey, no colour; a click opens the questions filtered to it.
+  const askedAt = (id: string) => {
+    const n = asked?.get(id);
+    if (!n || !onAsked) return null;
+    return (
+      <button type="button" className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-1 text-[10px] tabular-nums text-dim hover:bg-hover hover:text-fg" title={t("{n} questions about it", { n })}
+        aria-label={t("{n} questions about it", { n })} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onAsked(id); }} data-codemap-asked={n}>
+        <BubbleGlyph />{n}
+      </button>
+    );
+  };
+  // The context menu (only with questions): mark the box, or hand the box or row in as a chip.
+  const [menu, setMenu] = useState<{ mark: string; ask: string; x: number; y: number } | null>(null);
+  const openMenu = (e: React.MouseEvent, mark: string, ask: string) => {
+    const r = box.current?.getBoundingClientRect();
+    setMenu({ mark, ask, x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) });
+  };
+  useEffect(() => {
+    if (!menu) return;
+    const beside = (e: MouseEvent) => { if (!(e.target as Element | null)?.closest?.("[data-codemap-menu]")) setMenu(null); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setMenu(null); } };
+    document.addEventListener("mousedown", beside);
+    document.addEventListener("keydown", esc, true);
+    return () => { document.removeEventListener("mousedown", beside); document.removeEventListener("keydown", esc, true); };
+  }, [menu]);
   const agentFolder = (path: string): number[] | undefined => {
     if (!agent) return undefined;
     const all: number[] = [];
@@ -546,7 +579,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
             style: { left: p.x, top: p.y, width: s.w, height: s.h },
             onPointerDown: (e: React.PointerEvent) => down(e, n),
             onDoubleClick: (e: React.MouseEvent) => { e.stopPropagation(); cancelOpen(); if (n.enterable || n.kind === "function") enterBox(n); },
-            onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); onMark?.(n.key); },
+            onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (onAsk) openMenu(e, n.key, n.key); else onMark?.(n.key); },
             onPointerEnter: () => hoverBox(n.key),
             onPointerLeave: () => hoverBox(null),
             "data-codemap-marked": marked?.has(n.key) ? "" : undefined,
@@ -575,6 +608,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                   {hotBadge(f.id)}
                   {marks(f)}
                   {agentAt(agent?.fns.get(f.id))}
+                  {askedAt(f.id)}
                 </div>
                 {entry?.endpoints?.has(f.id)
                   ? <div className="flex min-w-0 pl-[18px]" title={t("{n} lines", { n: f.lines })}>{endpointChip(f.id, "text-[10.5px]")}</div>
@@ -608,7 +642,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                     <div key={id}
                       className={`mx-1 flex items-center gap-1.5 rounded-md px-1.5 ${entry?.fns.has(id) ? ENTRY_EDGE : ""} ${rowSel ? "bg-accent/15" : "hover:bg-hover"} ${pale(id) && !pale(n.key) ? "opacity-40" : ""} ${unused.has(id) ? "opacity-55" : ""} ${glow.has(id) ? "bg-accent/10" : ""}`}
                       style={{ height: ROW_H }}
-                      onPointerDown={(e) => { const quiet = quietClick(e); down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } }); }}
+                      onPointerDown={(e) => { const quiet = quietClick(e); if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; } down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } }); }}
+                      onContextMenu={(e) => { if (!onAsk) return; e.preventDefault(); e.stopPropagation(); openMenu(e, n.key, id); }}
                       onDoubleClick={(e) => { e.stopPropagation(); cancelOpen(); onFlow(id); }}
                       onMouseEnter={hoverOn(id)} onMouseLeave={hoverOff}
                       data-codemap-row={id}
@@ -619,6 +654,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                       {hotBadge(id)}
                       {marks(g)}
                       {agentAt(agent?.fns.get(id))}
+                      {askedAt(id)}
                       <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-dim">{g.lines}</span>
                     </div>
                   );
@@ -691,7 +727,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
         )}
       </div>
       {(selFn || selNode) && (
-        <div className={`${popSurface} absolute bottom-3 left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-2 px-3 py-1.5`} onPointerDown={(e) => e.stopPropagation()} data-codemap-bar>
+        <div className={`${popSurface} absolute ${barRaised ? "bottom-[60px]" : "bottom-3"} left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-2 px-3 py-1.5`} onPointerDown={(e) => e.stopPropagation()} data-codemap-bar>
           <span className="min-w-0 truncate font-mono text-[12px]">{selFn ? `${selFn.file}:${selFn.start.line + 1}` : selNode!.kind === "entry" ? `${selNode!.path}:${(selNode!.line ?? 0) + 1}` : selNode!.path}</span>
           {(selFn || selNode?.kind === "file" || selNode?.kind === "entry") && (
             <button type="button" className={ghostSm} onClick={() => selFn ? onOpenInCode(selFn.file, selFn.selection.line, selFn.selection.character) : onOpenInCode(selNode!.path, selNode!.line ?? 0, 0)} data-codemap-open-code>
@@ -703,6 +739,17 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
               <ImpactGlyph />{t("What depends on this?")}
             </button>
           )}
+        </div>
+      )}
+      {menu && (
+        <div className={`${popSurface} absolute z-40 w-52 p-1.5`} style={{ left: Math.min(menu.x, (box.current?.clientWidth ?? 600) - 216), top: menu.y }} role="menu"
+          onPointerDown={(e) => e.stopPropagation()} data-codemap-menu>
+          <button type="button" role="menuitem" className={`${menuRow} w-full`} onClick={() => { onAsk?.(menu.ask); setMenu(null); }} data-codemap-menu-ask>
+            <BubbleGlyph /><span>{t("Add to question")}</span><span className="ml-auto pl-2 text-[11px] text-dim">{t("⌥-click")}</span>
+          </button>
+          <button type="button" role="menuitem" className={`${menuRow} w-full`} onClick={() => { onMark?.(menu.mark); setMenu(null); }} data-codemap-menu-mark>
+            <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm outline-1 outline-danger" aria-hidden /><span>{marked?.has(menu.mark) ? t("Remove the mark") : t("Mark the box")}</span>
+          </button>
         </div>
       )}
       {view.nodes.length === 0 && <div className="pointer-events-none absolute inset-0 grid place-items-center text-[13px] text-dim">{t("Nothing to show on this level.")}</div>}
@@ -749,6 +796,9 @@ function Minimap({ rects, seen, onJump, label }: { rects: { key: string; r: Rect
   );
 }
 
+const BubbleGlyph = () => (
+  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z" /></svg>
+);
 const PenGlyph = () => (
   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" /></svg>
 );

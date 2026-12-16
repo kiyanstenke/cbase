@@ -8,6 +8,14 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Code map: ask an AI about the code without leaving the map. A slim field at the bottom ("Ask about the code…", ⌘L) opens a
+  column that shares the flow sheet's place as the tab "Questions". The selected box comes along as context; ⌥-click or the
+  context menu's "Add to question" adds more boxes, and the open flow joins as one chip. Model and effort are chosen in the
+  column's head (a fast model by default, kept per user). Answers are short and name their places: `path:LINE` and function
+  names are links that light, focus or (⌘-click) open the function. Threads are kept per project — searchable, pinnable,
+  archivable — and suggested again while typing a similar question; an answer whose functions changed since is marked. "Take
+  into the chat" puts the question and the answer's key point into the chat's field as a draft. Functions with threads carry a
+  grey speech bubble with the count.
 - Code map questions (server side): a question thread is a chat of its own kind (`question`) per project, bound to the instance
   the map shows, and never listed in the sidebar, the chat search or the push notices. New routes under
   `/api/projects/:id/questions` (list with search and a function filter, marks per function, create with the first question,
