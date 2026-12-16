@@ -82,8 +82,11 @@ export type MarkdownReferences = {
   /** Outputs visible: split free text and inline code into parts; a part with `open` becomes a
    *  button in cbase (a path into the chat's output location). `null` => the text stays as it was.
    *  No link to the outside: `href` stays `#`, LINK_TARGET is not touched. */
-  path?: (text: string) => { text: string; open?: () => void; title?: string }[] | null;
+  path?: (text: string) => MarkdownPathPart[] | null;
 };
+/** A part of free text or inline code. With `open` a button: the click hands its event in (the code map's answers tell a ⌘-click
+ *  apart, lib/codemap-questions.ts); `hover` hears the pointer coming and going (the answer lights the box it names). */
+export type MarkdownPathPart = { text: string; open?: (e: React.MouseEvent<HTMLAnchorElement>) => void; hover?: (on: boolean) => void; title?: string };
 export const MarkdownReferenceContext = createContext<MarkdownReferences | null>(null);
 /** The marker of every heading in the preview (`preview`): the rendering draws headings as <div>, not h1-h6, so a `#anchor`
  *  searches by this marker (components/code/MarkdownPreview.tsx). Each top-level block also carries its source line
@@ -92,10 +95,11 @@ export const HEADING_MARKER = "data-md-heading";
 type BlockKind = { preview?: boolean; top?: boolean };
 
 // A path into the output location (MarkdownReferences.path): a link button without an outside target; `href="#"`, the click opens in cbase.
-function PathButton({ part, children }: { part: { open?: () => void; title?: string }; children: ReactNode }) {
+function PathButton({ part, children }: { part: MarkdownPathPart; children: ReactNode }) {
   return (
     <a href="#" role="button" data-output-reference title={part.title} className={linkClass}
-      onClick={(e) => { e.preventDefault(); part.open?.(); }}>{children}</a>
+      onMouseEnter={part.hover && (() => part.hover?.(true))} onMouseLeave={part.hover && (() => part.hover?.(false))}
+      onClick={(e) => { e.preventDefault(); part.open?.(e); }}>{children}</a>
   );
 }
 function freeText(text: string, references: MarkdownReferences | null): ReactNode {
