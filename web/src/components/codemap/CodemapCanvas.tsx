@@ -51,7 +51,7 @@ const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP"
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump, onAsk, asked, onAsked, barInField = false, onBar }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump, onAsk, asked, onAsked, barInField = false, onBar, cornerHidden = false }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -110,6 +110,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
    *  of a bar of their own — one bar at the bottom, never two. */
   barInField?: boolean;
   onBar?: (bar: SelectionBar | null) => void;
+  /** A sheet stands on the right (CodemapView): zoom bar and minimap step aside instead of peeking out under it. */
+  cornerHidden?: boolean;
 }) {
   // The endpoint a function serves (lib/codemap.ts `endpointsOf`): its label, with "+n" for more; the chip of a row or block.
   const endpointOf = (id: string): string => { const l = entry?.endpoints?.get(id); return l?.length ? (l.length > 1 ? `${l[0]} +${l.length - 1}` : l[0]) : ""; };
@@ -715,7 +717,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           </div>
         );
       })()}
-      <div className="absolute bottom-3 right-3 flex flex-col items-end gap-1.5" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} data-codemap-corner>
+      <div className={`absolute bottom-3 right-3 flex flex-col items-end gap-1.5 transition-opacity duration-150 ${cornerHidden ? "pointer-events-none opacity-0" : ""}`} aria-hidden={cornerHidden || undefined} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} data-codemap-corner={cornerHidden ? "hidden" : "shown"}>
         <div className={`${popSurface} flex items-center gap-0.5 p-0.5`} data-codemap-zoombar>
           <button type="button" className={ZOOM_BTN} onClick={() => zoomBy(1 / ZOOM_STEP)} disabled={tf.k <= MIN_K + 1e-6} aria-label={t("Zoom out")} title={t("Zoom out")} data-codemap-zoom-out>{glyphPath("M5 12h14")}</button>
           <span className="w-10 text-center text-[11px] tabular-nums text-dim" data-codemap-zoom>{`${Math.round(tf.k * 100)}%`}</span>

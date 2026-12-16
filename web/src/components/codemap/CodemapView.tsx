@@ -627,6 +627,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               asked={q.marks}
               onAsked={openAsked}
               barInField={fieldShown}
+              cornerHidden={sideOpen}
               onBar={setBar}
               entry={entryOf}
               impact={impactHi}
@@ -671,6 +672,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             asked={q.marks}
             onAsked={openAsked}
             barInField={fieldShown}
+              cornerHidden={sideOpen}
               onBar={setBar}
             memo={canvasMemo}
             marked={marked}

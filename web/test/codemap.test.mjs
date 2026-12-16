@@ -1002,7 +1002,9 @@ const SOURCE_CHECKS = {
     has(w, C, "if (el) glideTo(fitAll(el.getBoundingClientRect()), GLIDE_MS);", "Fit shows the whole level");
     has(w, C, "{`${Math.round(tf.k * 100)}%`}", "the zoom in percent");
     has(w, C, "setTf(zoomAt(cur, k, e.clientX - r.left, e.clientY - r.top));", "the wheel zooms the same way");
-    has(w, C, "onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} data-codemap-corner>", "the corner does not pan or deselect the map");
+    has(w, C, "onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} data-codemap-corner={cornerHidden ? \"hidden\" : \"shown\"}>", "the corner does not pan or deselect the map");
+    has(w, C, "${cornerHidden ? \"pointer-events-none opacity-0\" : \"\"}", "the corner steps aside while a sheet stands on the right");
+    if (w["components/codemap/CodemapView.tsx"].split("cornerHidden={sideOpen}").length - 1 !== 2) throw new Error("both maps hide their corner beside the sheet");
     has(w, C, "if (ms <= 0 || reducedMotion()) { setTf(next); done?.(); return; }", "reduced motion jumps instead of gliding");
   },
   // Hover and arrows through the gaps.
@@ -1133,7 +1135,8 @@ const SOURCE_SABOTAGES = {
   "quick zoom clicks get lost": { file: "components/codemap/CodemapCanvas.tsx", old: "const now = glideGoal.current ?? tfRef.current;", fresh: "const now = tfRef.current;", catches: "minimapWire" },
   "fit does nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "if (el) glideTo(fitAll(el.getBoundingClientRect()), GLIDE_MS);", fresh: "void el;", catches: "minimapWire" },
   "zoom shown as a factor": { file: "components/codemap/CodemapCanvas.tsx", old: "{`${Math.round(tf.k * 100)}%`}", fresh: "{tf.k}", catches: "minimapWire" },
-  "a press on the corner pans": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} data-codemap-corner>", fresh: "data-codemap-corner>", catches: "minimapWire" },
+  "the corner peeks out under the sheet": { file: "components/codemap/CodemapCanvas.tsx", old: "${cornerHidden ? \"pointer-events-none opacity-0\" : \"\"}", fresh: "", catches: "minimapWire" },
+  "a press on the corner pans": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} data-codemap-corner={cornerHidden ? \"hidden\" : \"shown\"}>", fresh: "data-codemap-corner>", catches: "minimapWire" },
   "glides with reduced motion": { file: "components/codemap/CodemapCanvas.tsx", old: "if (ms <= 0 || reducedMotion()) {", fresh: "if (ms <= 0) {", catches: "minimapWire" },
   "hover lights nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerEnter: () => hoverBox(n.key),", fresh: "", catches: "hoverFade" },
   "hover stays after leaving": { file: "components/codemap/CodemapCanvas.tsx", old: "onPointerLeave: () => hoverBox(null),", fresh: "", catches: "hoverFade" },
