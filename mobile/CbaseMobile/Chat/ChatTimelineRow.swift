@@ -204,6 +204,19 @@ struct MessageActionsBar: View {
     }
 }
 
+/// The user bubble's ground — the ONE look of "what I asked": the chat's own message and a question in the code map's threads
+/// (Code/CodemapQuestions.swift, smaller). The accent at low opacity (09.12.2026: rounder and accent-tinted, like the web's
+/// `cb-bubble`). Real opacity over the ground, so the bubble follows the chosen accent; dark needs more of it to read as a color.
+struct ChatUserBubble: ViewModifier {
+    var radius: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        content.background(Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.13),
+                           in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+}
+
 private struct UserMessageView: View {
     let item: TimelineItem
     let loadAttachment: (Attachment) async throws -> Data
@@ -229,10 +242,7 @@ private struct UserMessageView: View {
             .padding(.horizontal, 13)
             .padding(.vertical, 10)
             .foregroundStyle(CbColor.text)
-            // The accent at low opacity (09.12.2026: rounder and accent-tinted, like the web's `cb-bubble`). Real
-            // opacity over the ground, so the bubble follows the chosen accent; dark needs more of it to read as a color.
-            .background(Color.accentColor.opacity(colorScheme == .dark ? 0.24 : 0.13),
-                        in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .modifier(ChatUserBubble(radius: 22))
             .chatMessageActions(text: text)
             // Reference case of the spacing measurement in the UI test: a surface with its own ground over a text block —
             // the run indicator is built the same way.
