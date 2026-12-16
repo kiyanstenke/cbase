@@ -389,6 +389,10 @@ export function codemapQuery(target, body) {
   return r.status === 200 ? { status: 200, body: { text: r.text } } : { status: r.status, body: { error: r.error } };
 }
 
+/** The stored entries per file (`{ [rel]: { sha, functions, … } }`, read only) — questions/references.js digests a function's lines
+ *  from them. Like codemapQuery: loads the cache, never marks the key wanted, never starts a pass. */
+export function codemapFiles(target) { return stateOf(target).cache.files; }
+
 /** Test seam: the running pass of the target's key (resolves at once without one). */
 export function codemapSettled(target) { return states.get(keyOf(target))?.running || Promise.resolve(); }
 /** Test seam: how many `status` questions of the target's key are held right now (long-poll). */
