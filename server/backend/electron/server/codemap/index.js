@@ -385,7 +385,8 @@ export function codemapGraph(target, { tests = false } = {}) {
 export function codemapQuery(target, body) {
   const s = stateOf(target);
   const tests = body?.tests === true;
-  const r = queryText(codemapGraph(target, { tests }), body, snapshot(s));
+  // The notes of the project (store/notes.js): per project, not per instance — every instance reads the same.
+  const r = queryText(codemapGraph(target, { tests }), body, snapshot(s), store.codeNotes(target.projectId));
   return r.status === 200 ? { status: 200, body: { text: r.text } } : { status: r.status, body: { error: r.error } };
 }
 

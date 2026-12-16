@@ -1,5 +1,8 @@
-// The contract of the code map's questions — a LEAF without imports: the names, caps and shapes the routes, the run kind, the MCP
-// side and the tests read. The web client binds its copy against this file (shapes in questions/README.md).
+// The contract of the code map's questions — a LEAF (its one import is the notes' leaf contract): the names, caps and shapes the
+// routes, the run kind, the MCP side and the tests read. The web client binds its copy against this file (shapes in
+// questions/README.md).
+
+import { noteLines, notesByFn } from "../notes/contract.js";
 
 /** The chat kind of a question thread (`chats.kind`). Not in runs/only-readable.js: the thread stays writable. */
 export const QUESTION_KIND = "question";
@@ -66,15 +69,25 @@ export function chipFunctionIds(chips) {
   return [...out];
 }
 
-/** The chips as the context block of the turn: one line per chip — the agent need not look up what the map already knows (FK7). */
-export function chipsText(chips) {
-  const lines = (chips || []).map((c) => {
-    if (c.kind === "function") {
-      return [`function ${c.label} (id ${c.id}) at ${c.file}:${c.line}`, c.detail ? `signature: ${c.detail}` : "",
-        c.callers.length ? `called by: ${c.callers.join(", ")}` : "", c.callees.length ? `calls: ${c.callees.join(", ")}` : ""].filter(Boolean).join(" · ");
-    }
-    if (c.kind === "file") return `file ${c.file}${c.functions.length ? ` with functions: ${c.functions.join(", ")}` : ""}`;
-    return `flow ${c.label}${c.entry ? ` from ${c.entry}` : ""}: ${c.ids.join(" → ")}`;
+/**
+ * The chips as the context block of the turn: one line per chip — the agent need not look up what the map already knows (FK7).
+ * `notes` = the project's notes on functions (store/notes.js, newest first): under each chip the notes of its function(s), quoted
+ * (spec NO3 — agents read the notes, only people write them).
+ */
+export function chipsText(chips, notes = []) {
+  const byFn = notesByFn(notes);
+  const under = (ids, named) => ids.flatMap((id) => {
+    const list = byFn.get(id);
+    if (!list?.length) return [];
+    return [`  notes on ${named ? id : "it"} (${list.length}, newest first; written by the human):`, ...noteLines(list, { indent: "    " })];
   });
-  return lines.length ? ["The human asks about this part of the code map:", ...lines.map((l) => `- ${l}`)].join("\n") : "";
+  const blocks = (chips || []).map((c) => {
+    if (c.kind === "function") {
+      return [[`function ${c.label} (id ${c.id}) at ${c.file}:${c.line}`, c.detail ? `signature: ${c.detail}` : "",
+        c.callers.length ? `called by: ${c.callers.join(", ")}` : "", c.callees.length ? `calls: ${c.callees.join(", ")}` : ""].filter(Boolean).join(" · "), ...under([c.id], false)];
+    }
+    if (c.kind === "file") return [`file ${c.file}${c.functions.length ? ` with functions: ${c.functions.join(", ")}` : ""}`, ...under(c.functions, true)];
+    return [`flow ${c.label}${c.entry ? ` from ${c.entry}` : ""}: ${c.ids.join(" → ")}`, ...under(c.ids, true)];
+  });
+  return blocks.length ? ["The human asks about this part of the code map:", ...blocks.flatMap(([l, ...rest]) => [`- ${l}`, ...rest])].join("\n") : "";
 }

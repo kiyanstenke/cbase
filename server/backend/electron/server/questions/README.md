@@ -8,7 +8,7 @@ the timeline observe only coding chats (`outerloop/activation.js areaMatches`, `
 
 | File | What | Called by |
 |---|---|---|
-| `contract.js` | leaf: kind, toolset name, builtins, default settings (claude / Haiku 5.5 / low), caps, chip normalisation (`chipsFrom`), the chips as context text (`chipsText`), the HTTP tool's limits | everything here, tests |
+| `contract.js` | leaf: kind, toolset name, builtins, default settings (claude / Haiku 5.5 / low), caps, chip normalisation (`chipsFrom`), the chips as context text (`chipsText`, with the notes people wrote on their functions, `../notes/`), the HTTP tool's limits | everything here, tests |
 | `run-kind.js` | the run kind: toolset `question`, builtins Read/Grep/Glob, permission mode (`plan` for Codex — its read-only sandbox — else `bypassPermissions`), the role prompt, `push: false` | `server.js` (registerRunKind) |
 | `threads.js` | settings per user, thread view (`stale` FK3), list, marks, create + first turn, follow-up, patch (title, pin, archive, provider/model/effort), delete (archive only), stop, turns, warm; the end of a turn is settled on the next read (`settleThread`: answer = the assistant rows after the last question or tool row, then the references) — no hook | `routes.js` |
 | `references.js` | what an answer leans on: the code map target of a thread, the index's functions, digests of a function's lines (memo per file sha), the citations of an answer (`path:LINE`, backticked names), `staleOf` | `threads.js` |

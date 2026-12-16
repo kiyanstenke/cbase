@@ -125,7 +125,8 @@ function questionText(raw) {
 /** Start a turn of `chat` with `text` and the context chips (already normalised). */
 function startTurn(chat, text, chips) {
   const askId = store.addQuestionAsk(chat.id, { question: text, context: chips });
-  const block = chipsText(chips);
+  // The notes people wrote on the chips' functions go along (store/notes.js, per project).
+  const block = chipsText(chips, chips.length && chat.projectId ? store.codeNotes(chat.projectId) : []);
   if (block) depositHint(chat.id, block, { source: CONTEXT_SOURCE });
   store.updateChat(chat.id, { updatedAt: Date.now() });
   const r = deliverUserPrompt(store.getChat(chat.id), { prompt: text, display: text, cause: "user" });

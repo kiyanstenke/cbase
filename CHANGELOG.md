@@ -35,6 +35,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   logs, credentials, Read/Grep/Glob, and the new `cbase_instance_http` tool (GET, HEAD and OPTIONS to the project's registered
   ports in the thread's instance, 10 s, the body cut after 64 KB), which no other run is offered. Each answer remembers the
   functions it leans on; a thread is marked stale once one of them changed.
+- Code map notes (server side): people can keep several short markdown notes on a function, per project (every instance and
+  device sees the same). New routes `GET`/`POST /api/projects/:id/notes` and `PATCH`/`DELETE /api/notes/:id`; a note on a function
+  the map no longer has is kept. Agents read notes but never write them: `cbase_codemap` marks every listed function that has
+  notes, quotes the notes of the function a question names and has a new `notes` action (one function or the whole project, with
+  orphaned notes marked); a code map question carries the notes of its context chips. A project container cannot reach the note
+  routes.
 - Child chats: the agent of a coding chat can start chats of its own with the `cbase_child_chat` tool (Claude, Codex and
   OpenRouter). A child is a full coding chat with the parent's provider, model and effort, in the same project, folder and
   instance; its task is its first message and it starts at once — fresh, or as a fork with the parent's history, and on request

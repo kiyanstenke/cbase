@@ -300,6 +300,14 @@ export const FENCE_TABLE = Object.freeze([
   // The HTTP tool of a code map question thread (MCP cbase_instance_http): `:chat` = the thread, a chat of this instance; the route
   // itself admits only a running question thread and only the registered ports of its project (server/questions/http.js).
   Z("question-http", "POST", "/api/questions/:chat/http", "allowed", MCP),
+  // The notes on the code map's functions (notes/routes.js): only people write them (web, iOS). An agent reads them through
+  // cbase_codemap (row "code-map-query" — the route reads the store itself), so both note routes stay closed to a project container.
+  Z("code-notes", "*", "/api/projects/:project/notes", "rejected", {
+    reason: "notes on functions are written only by people in the code map — agents read them through cbase_codemap",
+    withoutMcp: "notes UI of the code map (web and iOS)" }),
+  Z("code-note", "*", "/api/notes/**", "rejected", {
+    reason: "notes on functions are written only by people in the code map — agents read them through cbase_codemap",
+    withoutMcp: "notes UI of the code map (web and iOS)" }),
 
   // ── what no MCP tool calls, but is regulated explicitly ────────────────────────────────────────
   Z("runs-counter", "GET", "/api/runs/active", "filtered", {

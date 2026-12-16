@@ -71,6 +71,7 @@
     "chat-instance.test.js",
     "child-chats.test.js",
     "questions.test.js",
+    "code-notes.test.js",
     "chat-list-without-empty.test.js",
     "chat-log-delta.test.js",
     "chat-skills.test.js",

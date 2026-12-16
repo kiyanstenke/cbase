@@ -9,11 +9,12 @@
 //   (6) caps: at most LINE_MAX lines, the cut said ("… N more lines cut"); bad `depth`/`limit`/action => 400
 //   (7) the index: not built => NOT_BUILT; the first line names the state; the query reads the stored cache and NEVER starts a
 //       pass (no state change, not wanted)
+//       and it reads the project's notes from the store (what query.js does with them: code-notes.test.js (2))
 //   (8) the fence: only `query` is released from a project container, only for its own project
 //   (9) the MCP tool: the route of the chat's project with `?chat=`, the answer as plain text; the action list = QUERY_ACTIONS
 // Counter-probes (each run once, seen red, restored): query.js search sort without the rank tiers => (1) · tree without the `seen`
 // check (expands again) => (2) · chains without the shortest-first sort => (3) · capped without the line cap => (6) · codemapQuery
-// through codemapStatus (marks wanted, starts a pass) => (7) · fence row without `query/` (a `**` pattern) => (8) · the tool without
+// through codemapStatus (marks wanted, starts a pass) => (7) · codemapQuery without the store's notes => (7b) · fence row without `query/` (a `**` pattern) => (8) · the tool without
 // `?chat=` => (9).
 //
 // Run (from the repo root): node --test server/backend/test/codemap-query.test.js
@@ -30,6 +31,7 @@ import { CACHE_SCHEMA, codemapResponse, codemapSettled, forgetCodemaps, onCodema
 import { DEPTH_MAX, LINE_MAX, NOT_BUILT, QUERY_ACTIONS, queryText } from "../electron/server/codemap/query.js";
 import { fenceVerdict, checkScope } from "../electron/server/projectbox/fence.js";
 import { CODEMAP_ACTIONS, CODEMAP_DEPTH_MAX } from "../electron/mcp/tools/workspace.js";
+import * as store from "../electron/server/store.js";
 
 // ── A graph in the shape of graph.js ─────────────────────────────────────────────────────────────────────────────────────────
 const P = (line, character = 0) => ({ line, character });
@@ -169,6 +171,7 @@ test("(7b) the route answers from the stored cache and never starts a pass", asy
   const cacheDir = path.join(root, "cache");
   fs.mkdirSync(cacheDir);
   setCodemapSeams({ cacheDir, rescanMs: 0 });
+  store.initStore(root); // the route reads the project's notes from the store (code-notes.test.js holds what it does with them)
   const target = { projectId: "pq", instance: null, root, base: root };
   const entry = (functions, calls = []) => ({ language: "typescript", test: false, stamp: "f:1:1", sha: "x", functions, calls });
   const a = fn("a.ts", "alpha", 0, { exported: true });
@@ -186,6 +189,11 @@ test("(7b) the route answers from the stored cache and never starts a pass", asy
     await new Promise((r2) => setImmediate(r2));
     await codemapSettled(target);
     assert.deepEqual(events, [], "no pass ran (a pass in a folder without git would turn unavailable)");
+    // The notes of the project come from the store: a note on beta stands under the title, the `notes` action lists it.
+    store.addCodeNote("pq", { id: "n1", fn: "b.ts#beta", file: "b.ts", name: "beta", text: "Beta retries twice." });
+    assert.match(codemapResponse("query", { action: "callers", function: "beta" }, target).body.text, /\nNotes on b\.ts#beta \(1, newest first[^\n]*\n {2}note of \d{4}-\d\d-\d\d:\n {2}> Beta retries twice\.\nCallers of b\.ts#beta/);
+    assert.match(codemapResponse("query", { action: "notes" }, target).body.text, /b\.ts#beta {2}b\.ts:5 {2}\(1 note\)\n {2}note of [\d-]+:\n {2}> Beta retries twice\./);
+    assert.match(codemapResponse("query", { action: "notes" }, { ...target, projectId: "other" }).body.text, /No notes in this project\./, "per project");
     assert.equal(codemapResponse("query", { action: "search", query: "x", tests: "yes" }, target).status, 400);
     assert.equal(codemapResponse("query", { action: "nope" }, target).status, 400);
     // an unknown project: nothing stored, nothing started

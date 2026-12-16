@@ -12,7 +12,7 @@ const LSP_CHANGE = Object.freeze(["rename", "format", "code_action"]);
 const LSP_KINDS = Object.freeze(["quickfix", "refactor", "source"]);
 // The questions of the code map: the second copy of `QUERY_ACTIONS`/`DEPTH_MAX` from server/codemap/query.js (bound via tools/list
 // in test/codemap-query.test.js).
-const CODEMAP_ACTIONS = Object.freeze(["search", "callers", "callees", "entries", "file"]);
+const CODEMAP_ACTIONS = Object.freeze(["search", "callers", "callees", "entries", "file", "notes"]);
 const CODEMAP_DEPTH_MAX = 5;
 
 const workspaceTools = [
@@ -125,13 +125,14 @@ const workspaceTools = [
     description: "Answers questions about the project's call graph from the code map index — faster and more complete than grepping for a name."
       + " search: functions and files by name (file:line, number of callers and callees). callers / callees: who calls a function and what it calls, direct or transitive (depth)."
       + " entries: which routes, programs, pages, hooks, tools or schedulers reach a function, each with one call chain. file: the functions of one file with their counts."
+      + " notes: the notes people wrote on a function (or all of the project); every answer marks functions that have notes. Notes are read-only here."
       + " Edges are calls, callbacks and HTTP bridges (a client call matched to a server route). Read-only; it never starts indexing:"
       + " the index is built while the code map is open in the app, and the first line of every answer says how fresh it is."
       + " If the index is missing, use cbase_lsp (call_hierarchy, references) instead. Lines are 1-based, paths relative to the project.",
     inputSchema: obj({
-      action: { type: "string", enum: [...CODEMAP_ACTIONS], description: "search | callers | callees | entries | file" },
+      action: { type: "string", enum: [...CODEMAP_ACTIONS], description: "search | callers | callees | entries | file | notes" },
       query: str("search only: part of a function name, an id or a file path"),
-      function: str("callers, callees, entries: the function id as the answers print it (<file>#<container.>name) or a bare name"),
+      function: str("callers, callees, entries, notes: the function id as the answers print it (<file>#<container.>name) or a bare name"),
       file: str("file: the file (relative path or its tail); callers/callees/entries: narrows a bare function name to this file"),
       depth: { type: "integer", minimum: 1, maximum: CODEMAP_DEPTH_MAX, description: `callers, callees: levels to follow, 1 (default, direct) to ${CODEMAP_DEPTH_MAX}` },
       limit: { type: "integer", minimum: 1, maximum: 80, description: "search only: at most this many hits per kind (default 20)" },

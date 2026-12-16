@@ -2437,4 +2437,10 @@ export const DE = {
   "pinned must be a boolean": "pinned muss ein Wahrheitswert sein",
   "archived must be a boolean": "archived muss ein Wahrheitswert sein",
   "Only an archived thread can be deleted": "Nur ein archivierter Faden lässt sich löschen",
+  // The code map's notes on functions (notes/routes.js).
+  "the note is empty": "die Notiz ist leer",
+  "the note is longer than {} characters": "die Notiz ist länger als {0} Zeichen",
+  "fn is missing: the function id of the code map": "fn fehlt: die Funktions-Id der Codekarte",
+  "fn is longer than {} characters": "fn ist länger als {0} Zeichen",
+  "note not found": "Notiz nicht gefunden",
 };

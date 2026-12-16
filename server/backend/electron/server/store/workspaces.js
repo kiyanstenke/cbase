@@ -144,6 +144,8 @@ export function deleteProject(workspaceId, projectId) {
     db.prepare("DELETE FROM workflow_trigger_state WHERE workflow_id IN (SELECT id FROM workflows WHERE project_id = ?)").run(projectId);
     db.prepare("DELETE FROM workflows WHERE project_id = ?").run(projectId);
     db.prepare("DELETE FROM project_context_adopt WHERE project_id = ?").run(projectId);
+    // The notes on the code map's functions (store/notes.js): per project, nobody would find them under a new project id.
+    db.prepare("DELETE FROM code_notes WHERE project_id = ?").run(projectId);
     // The outer loop: the project agents with runs, notes and activation, plus the takeover of the workspace agents
     // into this project. The caller aborts running runs of these agents BEFORE (outerloop/abort.js).
     const projectAgents = "agent_id IN (SELECT id FROM outer_loop_agents WHERE project_id = ?)";
@@ -235,6 +237,7 @@ export function deleteWorkspace(id) {
     db.prepare(`DELETE FROM project_dyn_workflow_enabled WHERE project_id ${inProjects}`).run(id);
     db.prepare("DELETE FROM dyn_workflows WHERE workspace_id = ?").run(id);
     db.prepare(`DELETE FROM project_context_adopt WHERE project_id ${inProjects}`).run(id);
+    db.prepare(`DELETE FROM code_notes WHERE project_id ${inProjects}`).run(id); // as in deleteProject
     db.prepare("DELETE FROM workflow_trigger_state WHERE workflow_id IN (SELECT id FROM workflows WHERE workspace_id = ?)").run(id);
     db.prepare("DELETE FROM workflows WHERE workspace_id = ?").run(id);
     db.prepare("DELETE FROM mcp_servers WHERE workspace_id = ?").run(id);

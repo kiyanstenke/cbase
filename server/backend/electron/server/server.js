@@ -193,6 +193,7 @@ import { setBackendAccess } from "./runs/backend-access.js";
 import { childWorktreeClosed, reportToParent } from "./chats/child-chats.js";
 import { isQuestionChat, questionRunKind } from "./questions/run-kind.js";
 import { questionRoutes } from "./questions/routes.js";
+import { noteRoutes } from "./notes/routes.js";
 import { graphChatClosed, graphApprovalRequestHook, graphApprovalRulingHook, graphRunSeen, graphRowChanged, letExpire } from "./workflows/graph-background.js";
 import { setExpiredConsumer } from "./workflows/graph-message.js";
 import { ultracodePreamble } from "./dynworkflows/reminder.js";
@@ -900,6 +901,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     skillHistoryRoutes, // /api/skill-history/:id/revert, /api/skill-requests/:id[/decide]
     previewRoutes, // preview links: /api/preview-links, /api/integrations/ngrok
     questionRoutes, // the code map's question threads: /api/projects/:pid/questions…, /api/questions/… (questions/routes.js)
+    noteRoutes, // the code map's notes on functions: /api/projects/:pid/notes, /api/notes/:id (notes/routes.js)
     projectListRoutes,
     serviceGlobalRoutes,
     projectRoutes,
