@@ -13,7 +13,7 @@
 //       chips' functions rank, never archived, nothing without a word); the hand-over draft (FK2: question, key statement without
 //       code blocks, context); the warm-up gate (FK14).
 // (2) The wiring, read BY PATH with anchors that throw: the field at the bottom centre only while no sheet stands on the right, ONE
-//     sheet with the tabs Flow | Questions (FK6), ⌘L; ⌥-click and the context menu hand a box or row in (FK7); the grey count mark on
+//     sheet with the tabs Code | Chat (FK6), the chat over the field, ⌘L; ⌥-click and the context menu hand a box or row in (FK7); the grey count mark on
 //     rows and function blocks, no accent (FK13); references hover-light, click-focus, ⌘-click open (FK12, Markdown hands the event
 //     in); the hand-over goes into the composer as a draft and brings the chat to the front (FK2); the model and effort pickers are
 //     the shared ones (FK8); the instance in the head (FK9); warm on focus (FK14); polling while running; delete only from the archive.
@@ -280,7 +280,16 @@ const SOURCE_CHECKS = {
     has(w, Q, "style={{ left: area.left, right: area.right }} data-codemap-ask-strip>", "the field stands in that strip");
     has(w, V, "{fieldShown && (\n          <QuestionField", "the field over the map");
     has(w, Q, "\"pointer-events-none absolute bottom-3 z-20 flex justify-center\"", "at the bottom, centred in its strip");
-    has(w, Q, "<div className=\"mb-2 flex justify-end\">\n              <div className=\"cb-bubble min-w-0 max-w-[85%]", "a question stands as the chat's bubble on the right");
+    has(w, Q, "<div className=\"mb-2 flex justify-end\">\n            <div className=\"cb-bubble min-w-0 max-w-[85%]", "a question stands as the chat's bubble on the right");
+    // The chat over the bottom field: the first question starts a thread there, the next follow up in it; it grows to a cap and
+    // follows the stream; ⌘L or its button move it to the side; Escape puts it away.
+    has(w, V, "const followUp = docked && Boolean(q.openId);\n    if (!followUp) q.open(null);\n    setDocked(true);\n    if (await q.ask(text, askChips, !followUp)) setAskDraft(\"\");", "a question from the field answers over it, follow-ups stay in that thread");
+    has(w, V, "if (docked) expandDock();\n      else openAsk(null);", "⌘L moves the chat over the field into the side column");
+    has(w, V, "dock={docked && q.openId ? { q, refs, onHandover: onDraft ?? null, onClose: () => setDocked(false), onExpand: expandDock } : null}", "the field carries the chat");
+    has(w, Q, "{dock ? <DockedChat t={t} {...dock} /> : <Suggestions", "the chat stands over the field");
+    has(w, Q, "style={{ maxHeight: DOCK_MAX }}", "it grows only up to its cap");
+    has(w, Q, "useEffect(() => { const el = body.current; if (el) el.scrollTop = el.scrollHeight; }, [q.turns.length, lastAnswer.length]);", "and follows the streaming answer");
+    has(w, Q, "if (e.key === \"Escape\" && dock) { e.preventDefault(); e.stopPropagation(); dock.onClose(); }", "Escape puts it away");
     has(w, V, "const askTab = asking && (sideTab === \"questions\" || !flow);", "the questions in front when asked for, or alone");
     has(w, V, "{(flow || asking) && (", "ONE sheet for flow and questions");
     has(w, V, "{askTab\n              ? <QuestionsColumn", "the column inside that sheet");
@@ -288,7 +297,7 @@ const SOURCE_CHECKS = {
     has(w, V, "data-codemap-side-tab=\"questions\"", "the tab Questions");
     if (count(w, V, "<QuestionsColumn") !== 1) throw new Error(`${V}: one column`);
     has(w, V, "e.key.toLowerCase() === \"l\"", "⌘L");
-    has(w, V, "      openAsk(null);\n    }\n  };", "⌘L opens the column");
+    has(w, V, "      else openAsk(null);\n    }\n  };", "⌘L opens the column");
     has(w, V, "data-codemap-side-tab=\"flow\">{t(\"Code\")}</button>", "the side tabs read Code");
     has(w, V, "data-codemap-side-tab=\"questions\">{t(\"Chat\")}</button>", "and Chat");
     has(w, C, "{bar && !barInField && (", "the canvas draws no bar of its own while the question field stands at the bottom");
@@ -308,7 +317,7 @@ const SOURCE_CHECKS = {
     has(w, V, "const auto = useMemo(() => (graph ? autoChip(graph, selection, mode === \"files\" ? level : null) : null)", "the selection or level comes by itself");
     has(w, V, "questionContext(auto, dismissed, extraChips)", "the chips a question goes out with");
     has(w, Q, "if (await q.ask(text, chips)) setDraft(\"\");", "the column asks with the chips");
-    has(w, V, "if (await q.ask(text, askChips, true)) setAskDraft(\"\");", "the field asks with the chips, always anew");
+    has(w, V, "if (await q.ask(text, askChips, !followUp)) setAskDraft(\"\");", "the field asks with the chips (anew, or on in the chat over it)");
     has(w, D, "if (openId && !fresh) {", "anew means a new thread even when one was open");
   },
   boxMark(w) {
@@ -366,6 +375,11 @@ const SOURCE_CHECKS = {
 };
 const SOURCE_SABOTAGES = {
   "a click on a function hides the field": { file: V, old: "const fieldShown = !askTab && !(sideOpen && flowWide) && !!graph;", fresh: "const fieldShown = !asking && !flow && !!graph;", catches: "place" },
+  "every field question is a new thread": { file: V, old: "const followUp = docked && Boolean(q.openId);", fresh: "const followUp = false;", catches: "place" },
+  "⌘L ignores the chat over the field": { file: V, old: "if (docked) expandDock();\n      else openAsk(null);", fresh: "openAsk(null);", catches: "place" },
+  "the chat grows without a cap": { file: Q, old: "style={{ maxHeight: DOCK_MAX }}", fresh: "style={{}}", catches: "place" },
+  "the chat does not follow the stream": { file: Q, old: "if (el) el.scrollTop = el.scrollHeight;", fresh: "void el;", catches: "place" },
+  "Escape keeps the chat": { file: Q, old: "if (e.key === \"Escape\" && dock) {", fresh: "if (false) {", catches: "place" },
   "the question as plain text": { file: Q, old: "<div className=\"cb-bubble min-w-0 max-w-[85%]", fresh: "<div className=\"min-w-0 max-w-[85%]", catches: "place" },
   "the field under the flow sheet": { file: V, old: "sideOpen ? (sheetW !== null", fresh: "false ? (sheetW !== null", catches: "place" },
   "the bar under the chat": { file: V, old: "right: askTab ? `${(askW ?? ASK_DEFAULT) + 24}px` :", fresh: "right:", catches: "place" },

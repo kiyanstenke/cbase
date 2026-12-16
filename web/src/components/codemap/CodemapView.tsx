@@ -378,7 +378,18 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   }, [q]);
   // FK13: the grey mark on a box opens the questions filtered to its function.
   const openAsked = useCallback((fnId: string) => { q.setListQuery({ archived: false, q: "", fn: fnId }); q.open(null); openAsk(null); }, [q, openAsk]);
-  const askFromField = async () => { const text = askDraft.trim(); if (!text) return; openAsk(null); q.open(null); if (await q.ask(text, askChips, true)) setAskDraft(""); };
+  // A question from the bottom field answers in the chat over it (`docked`): the first one starts a thread, the next ones follow up
+  // in it. ⌘L or the chat's button move the thread into the side column.
+  const [docked, setDocked] = useState(false);
+  const askFromField = async () => {
+    const text = askDraft.trim();
+    if (!text) return;
+    const followUp = docked && Boolean(q.openId);
+    if (!followUp) q.open(null);
+    setDocked(true);
+    if (await q.ask(text, askChips, !followUp)) setAskDraft("");
+  };
+  const expandDock = useCallback(() => { setDocked(false); openAsk(q.openId); }, [openAsk, q.openId]);
   // FK12: references in an answer — hover lights the box, a click focuses it, ⌘-click opens the place in the code tab.
   const [refHot, setRefHot] = useState<string | null>(null);
   const refs = useMemo<MarkdownReferences | null>(() => (graph ? {
@@ -429,7 +440,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "l") {
       e.preventDefault();
       e.stopPropagation();
-      openAsk(null);
+      if (docked) expandDock();
+      else openAsk(null);
     }
   };
   const pick = (f: MapFocus) => {
@@ -779,6 +791,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         {fieldShown && (
           <QuestionField t={t} draft={askDraft} setDraft={setAskDraft} context={askChips} threads={q.threads} inputRef={fieldInput}
             onOpen={(id) => openAsk(id)} onAsk={() => void askFromField()} onFocus={q.warm} area={fieldArea}
+            dock={docked && q.openId ? { q, refs, onHandover: onDraft ?? null, onClose: () => setDocked(false), onExpand: expandDock } : null}
             selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} compact /> }} />
         )}
       </div>

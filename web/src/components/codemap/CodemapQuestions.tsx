@@ -41,20 +41,22 @@ function Suggestions({ t, list, onPick, className }: { t: T; list: QuestionThrea
 }
 
 /** FK6, collapsed: the slim field at the bottom centre. */
-export function QuestionField({ t, draft, setDraft, context, threads, onOpen, onAsk, onFocus, inputRef, selection = null, area }: {
+export function QuestionField({ t, draft, setDraft, context, threads, onOpen, onAsk, onFocus, inputRef, selection = null, area, dock = null }: {
   t: T; draft: string; setDraft: (v: string) => void; context: QuestionChip[]; threads: QuestionThread[];
   onOpen: (threadId: string | null) => void; onAsk: () => void; onFocus: () => void; inputRef: React.RefObject<HTMLInputElement | null>;
   /** The selected box: its place and actions ("Open in code", "What depends on this?") stand in the field — one bar, not two. */
   selection?: { place: string; actions: React.ReactNode } | null;
   /** The free strip of the map at the bottom (left and right insets): beside an open panel or the flow sheet. */
   area: { left: string; right: string };
+  /** The chat over the field: a question asked here answers in it, follow-ups go on in it (CodemapView). */
+  dock?: DockProps | null;
 }) {
   const [focused, setFocused] = useState(false);
-  const hits = useMemo(() => (focused ? suggestThreads(threads, draft, context) : []), [focused, threads, draft, context]);
+  const hits = useMemo(() => (focused && !dock ? suggestThreads(threads, draft, context) : []), [focused, dock, threads, draft, context]);
   return (
     <div className="pointer-events-none absolute bottom-3 z-20 flex justify-center" style={{ left: area.left, right: area.right }} data-codemap-ask-strip>
-    <div className={`pointer-events-auto relative ${selection ? "w-[min(600px,100%)]" : "w-[min(460px,100%)]"} min-w-60`} onPointerDown={(e) => e.stopPropagation()} data-codemap-ask-field={selection ? "selection" : "plain"}>
-      <Suggestions t={t} list={hits} onPick={(id) => onOpen(id)} className="absolute bottom-[calc(100%+6px)] left-0 right-0" />
+    <div className={`pointer-events-auto relative ${selection || dock ? "w-[min(600px,100%)]" : "w-[min(460px,100%)]"} min-w-60`} onPointerDown={(e) => e.stopPropagation()} data-codemap-ask-field={selection ? "selection" : "plain"}>
+      {dock ? <DockedChat t={t} {...dock} /> : <Suggestions t={t} list={hits} onPick={(id) => onOpen(id)} className="absolute bottom-[calc(100%+6px)] left-0 right-0" />}
       {/* One card: with a selection, its place and actions sit on top of the field as a slim head, joined by a hairline. */}
       <div className={`cb-pop overflow-hidden ${selection ? "rounded-[18px]" : "rounded-full"}`}>
         {selection && (
@@ -67,7 +69,8 @@ export function QuestionField({ t, draft, setDraft, context, threads, onOpen, on
         )}
         <form className="flex items-center gap-2 py-1 pl-3.5 pr-1" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onAsk(); else onOpen(null); }}>
           <BubbleIcon />
-          <input ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("Ask about the code…")} aria-label={t("Ask about the code…")}
+          <input ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={dock ? t("Ask a follow-up…") : t("Ask about the code…")} aria-label={t("Ask about the code…")}
+            onKeyDown={(e) => { if (e.key === "Escape" && dock) { e.preventDefault(); e.stopPropagation(); dock.onClose(); } }}
             onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)} spellCheck={false}
             className="min-w-0 flex-1 bg-transparent py-1 text-[12.5px] text-fg outline-none placeholder:text-dim" data-codemap-ask-input />
           {context.length > (selection ? 1 : 0) && <span className="shrink-0 text-[11px] tabular-nums text-dim" title={context.map(chipText).join(", ")} data-codemap-ask-count>{t("{n} in context", { n: context.length })}</span>}
@@ -75,6 +78,35 @@ export function QuestionField({ t, draft, setDraft, context, threads, onOpen, on
         </form>
       </div>
     </div>
+    </div>
+  );
+}
+
+type DockProps = { q: QuestionsState; refs: MarkdownReferences | null; onHandover: ((text: string) => void) | null; onClose: () => void; onExpand: () => void };
+
+/** The chat over the bottom field: it grows with the answer while it streams, up to DOCK_MAX, then scrolls; a button (or ⌘L)
+ *  moves the thread into the side column, × or Escape puts it away (the thread stays saved). */
+const DOCK_MAX = "min(60vh, 520px)";
+function DockedChat({ t, q, refs, onHandover, onClose, onExpand }: { t: T } & DockProps) {
+  const body = useRef<HTMLDivElement>(null);
+  const running = q.turns[q.turns.length - 1]?.status === "running";
+  const lastAnswer = q.turns[q.turns.length - 1]?.answer ?? "";
+  // Follow the answer while it streams: the newest line stays in view once the chat stops growing.
+  useEffect(() => { const el = body.current; if (el) el.scrollTop = el.scrollHeight; }, [q.turns.length, lastAnswer.length]);
+  return (
+    <div className="cb-pop absolute bottom-[calc(100%+8px)] left-0 right-0 flex flex-col overflow-hidden rounded-[18px]" style={{ maxHeight: DOCK_MAX }} role="dialog" aria-label={t("Questions")} data-codemap-dock>
+      <div className="flex shrink-0 items-center gap-1 border-b border-edge/60 py-1 pl-3.5 pr-1.5" data-codemap-dock-head>
+        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-fg">{q.opened?.title || q.opened?.preview || t("Question")}</span>
+        {q.opened?.stale && <span className="shrink-0 rounded-md bg-hover px-1.5 py-0.5 text-[10.5px] text-dim" title={t("A function this answer rests on changed since.")}>{t("Code changed since")}</span>}
+        {running && <button type="button" className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-dim hover:bg-hover hover:text-fg" onClick={() => void q.stop()} data-codemap-dock-stop>{t("Stop")}</button>}
+        <button type="button" className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-dim hover:bg-hover hover:text-fg" onClick={onExpand} title={t("Open in the side panel (⌘L)")} data-codemap-dock-expand>
+          {t("Side panel")}<kbd className="font-sans text-[10.5px] opacity-70">⌘L</kbd>
+        </button>
+        <button type="button" className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-dim hover:bg-hover hover:text-fg" onClick={onClose} aria-label={t("Close")} title={t("Close")} data-codemap-dock-close>×</button>
+      </div>
+      <div ref={body} className="min-h-0 overflow-y-auto px-3.5 pb-1 pt-3" data-codemap-dock-body>
+        <Turns t={t} q={q} refs={refs} onHandover={onHandover} />
+      </div>
     </div>
   );
 }
@@ -174,6 +206,39 @@ function ThreadList({ t, q, lang }: { t: T; q: QuestionsState; lang: string }) {
 }
 
 /** The open column (FK6): list, thread, field. */
+/** The turns of the open thread — the question as the chat's bubble on the right, the answer as text — in the column and in the
+ *  chat over the bottom field alike. */
+function Turns({ t, q, refs, onHandover }: { t: T; q: QuestionsState; refs: MarkdownReferences | null; onHandover: ((text: string) => void) | null }) {
+  return (
+    <>
+      {q.turns.map((turn, i) => (
+        <div key={i} className="mb-4" data-codemap-turn={turn.status}>
+          {/* The question as the chat's own bubble (right, `cb-bubble`), smaller; the answer stays plain text on the left. */}
+          <div className="mb-2 flex justify-end">
+            <div className="cb-bubble min-w-0 max-w-[85%] whitespace-pre-wrap break-words rounded-[18px] px-3 py-1.5 text-[12.5px] leading-snug" data-codemap-turn-question>
+              {turn.question}
+              {turn.context.length > 0 && <div className="mt-0.5 truncate font-mono text-[10.5px] opacity-60">{turn.context.map(chipText).join(" · ")}</div>}
+            </div>
+          </div>
+          {turn.answer
+            ? <div className="text-[12.5px] leading-relaxed text-fg/90 [&_p]:my-1"><MarkdownReferenceContext.Provider value={refs}><Markdown src={turn.answer} /></MarkdownReferenceContext.Provider></div>
+            : turn.status === "running" ? <div className="cb-cm-pulse text-[12px] text-dim" role="status">{t("Answering…")}</div> : null}
+          {turn.status === "failed" && <div className="text-[11.5px] text-danger">{t("The answer failed.")}</div>}
+          {turn.status === "stopped" && <div className="text-[11.5px] text-dim">{t("Stopped.")}</div>}
+          {turn.status === "done" && turn.answer && onHandover && (
+            <button type="button" className="mt-1 rounded px-1.5 py-0.5 text-[11px] text-dim hover:bg-hover hover:text-fg"
+              onClick={() => onHandover(handoverDraft(turn.question, turn.answer, turn.context, { answer: t("From the code map:"), context: t("Context:") }))}
+              title={t("Put the question, the answer's key point and the context into this chat's field as a draft")} data-codemap-handover>
+              {t("Take into the chat")}
+            </button>
+          )}
+        </div>
+      ))}
+      {q.error && <div className="text-[11.5px] text-danger" role="alert">{q.error}</div>}
+    </>
+  );
+}
+
 export function QuestionsColumn({ t, q, instance, chips, onRemoveChip, onAddFlow, draft, setDraft, refs, onHandover, inputRef }: {
   t: T; q: QuestionsState; instance: string | null; chips: QuestionChip[]; onRemoveChip: (key: string) => void; onAddFlow: (() => void) | null;
   draft: string; setDraft: (v: string) => void; refs: MarkdownReferences | null; onHandover: ((text: string) => void) | null;
@@ -208,30 +273,7 @@ export function QuestionsColumn({ t, q, instance, chips, onRemoveChip, onAddFlow
             {t("Ask anything about this code. The selected box comes along as context; ⌥-click adds more.")}
           </div>
         )}
-        {q.turns.map((turn, i) => (
-          <div key={i} className="mb-4" data-codemap-turn={turn.status}>
-            {/* The question as the chat's own bubble (right, `cb-bubble`), smaller; the answer stays plain text on the left. */}
-            <div className="mb-2 flex justify-end">
-              <div className="cb-bubble min-w-0 max-w-[85%] whitespace-pre-wrap break-words rounded-[18px] px-3 py-1.5 text-[12.5px] leading-snug" data-codemap-turn-question>
-                {turn.question}
-                {turn.context.length > 0 && <div className="mt-0.5 truncate font-mono text-[10.5px] opacity-60">{turn.context.map(chipText).join(" · ")}</div>}
-              </div>
-            </div>
-            {turn.answer
-              ? <div className="text-[12.5px] leading-relaxed text-fg/90 [&_p]:my-1"><MarkdownReferenceContext.Provider value={refs}><Markdown src={turn.answer} /></MarkdownReferenceContext.Provider></div>
-              : turn.status === "running" ? <div className="cb-cm-pulse text-[12px] text-dim" role="status">{t("Answering…")}</div> : null}
-            {turn.status === "failed" && <div className="text-[11.5px] text-danger">{t("The answer failed.")}</div>}
-            {turn.status === "stopped" && <div className="text-[11.5px] text-dim">{t("Stopped.")}</div>}
-            {turn.status === "done" && turn.answer && onHandover && (
-              <button type="button" className="mt-1 rounded px-1.5 py-0.5 text-[11px] text-dim hover:bg-hover hover:text-fg"
-                onClick={() => onHandover(handoverDraft(turn.question, turn.answer, turn.context, { answer: t("From the code map:"), context: t("Context:") }))}
-                title={t("Put the question, the answer's key point and the context into this chat's field as a draft")} data-codemap-handover>
-                {t("Take into the chat")}
-              </button>
-            )}
-          </div>
-        ))}
-        {q.error && <div className="text-[11.5px] text-danger" role="alert">{q.error}</div>}
+        <Turns t={t} q={q} refs={refs} onHandover={onHandover} />
         <div ref={end} />
       </div>
       <div className="relative shrink-0 border-t border-edge/60 px-2.5 pb-2.5 pt-2" data-codemap-question-composer>

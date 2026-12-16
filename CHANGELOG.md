@@ -23,6 +23,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   the instance in small print, suggestions of earlier threads while typing, stop while answering and the "Code changed since"
   mark. Each question stands in the chat's user bubble; the answer's places and function names open their page in the map,
   and "Take into the chat" puts the question and the answer's key point into the chat's field as a draft.
+- Code map: a question asked in the bottom field answers in a chat that appears over the field, grows with the streaming answer up
+  to a cap and then scrolls; follow-ups typed in the field go on in it. ⌘L or its "Side panel" button move the thread into the side
+  column, × or Escape put it away.
 - Code map questions (server side): a question thread is a chat of its own kind (`question`) per project, bound to the instance
   the map shows, and never listed in the sidebar, the chat search or the push notices. New routes under
   `/api/projects/:id/questions` (list with search and a function filter, marks per function, create with the first question,

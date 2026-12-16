@@ -4448,6 +4448,8 @@ export const DE: Record<string, string> = {
   "Context:": "Kontext:",
   "Put the question, the answer's key point and the context into this chat's field as a draft": "Frage, Kernaussage der Antwort und Kontext als Entwurf ins Eingabefeld dieses Chats legen",
   "Take into the chat": "In den Chat übernehmen",
+  "Questions": "Fragen",
+  "Open in the side panel (⌘L)": "In der Seitenleiste öffnen (⌘L)",
   "Ask a follow-up…": "Nachfragen …",
   "Tests": "Tests",
   "Show test files": "Testdateien zeigen",
