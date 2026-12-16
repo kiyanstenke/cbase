@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
 import { hotspots, isUnder, levelStep, neighbourhood, touching, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
-import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeBox, routeThrough, nodeSize, overlaps, snapOut, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
+import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeBox, routeThrough, nodeSize, hoverCardPlace, overlaps, snapOut, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -637,8 +637,9 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
         if (!f) return null;
         const dg = degree.get(f.id);
         return (
-          <div className={`${popSurface} pointer-events-none absolute w-72 p-2.5 leading-relaxed`} style={{ left: Math.min(hover.x + 14, (box.current?.clientWidth ?? 600) - 300), top: hover.y + 14 }} data-codemap-card>
-            {/* long names and paths break inside the card instead of running out of it */}
+          <div className={`${popSurface} pointer-events-none absolute w-max min-w-48 p-2.5 leading-relaxed`} style={hoverCardPlace(hover.x, hover.y, box.current?.clientWidth ?? 600)} data-codemap-card>
+            {/* as wide as its longest line (codemap-layout.ts `hoverCardPlace` caps it at the room in the pane); only past that do
+                long names and paths break inside the card */}
             <div className="break-all font-mono text-[12.5px] font-semibold" data-codemap-card-name>{f.container ? `${f.container}.${f.name}` : f.name}</div>
             {f.detail && <div className="mt-0.5 line-clamp-3 break-all font-mono text-[11px] text-dim">{f.detail}</div>}
             {(entry?.endpoints?.get(f.id) ?? []).map((ep) => <div key={ep} className="mt-0.5 break-all font-mono text-[11px] text-accent" data-codemap-card-endpoint>{ep}</div>)}

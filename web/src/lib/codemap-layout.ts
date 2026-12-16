@@ -237,6 +237,18 @@ export const overlaps = (a: Rect, b: Rect): boolean => a.x < b.x + b.w && b.x < 
 export const spanRect = (a: Point, b: Point, pad = 0): Rect =>
   ({ x: Math.min(a.x, b.x) - pad, y: Math.min(a.y, b.y) - pad, w: Math.abs(b.x - a.x) + 2 * pad, h: Math.abs(b.y - a.y) + 2 * pad });
 
+/** Where the hover card goes: right of the pointer and as wide as its longest line up to CARD_MAX; when the room to the right is
+ *  short and the left has more, it sits left of the pointer instead. `maxWidth` is the room it may take, so the card never runs
+ *  out of the pane — its lines break only past that. */
+export const CARD_MAX = 576;
+export const CARD_OFFSET = 14;
+const CARD_EDGE = 12;
+export function hoverCardPlace(x: number, y: number, paneW: number): { left?: number; right?: number; top: number; maxWidth: number } {
+  const roomRight = paneW - x - CARD_OFFSET - CARD_EDGE, roomLeft = x - CARD_OFFSET - CARD_EDGE;
+  if (roomRight < 320 && roomLeft > roomRight) return { right: paneW - x + CARD_OFFSET, top: y + CARD_OFFSET, maxWidth: Math.min(CARD_MAX, roomLeft) };
+  return { left: x + CARD_OFFSET, top: y + CARD_OFFSET, maxWidth: Math.min(CARD_MAX, Math.max(roomRight, 160)) };
+}
+
 // ── Arrows through the gaps ──────────────────────────────────────────────────────────────────────────────────────────────────────
 // An arrow that skips columns would run as one long curve straight across the boxes in between. Instead it leaves its box
 // horizontally, passes every column in between at a free height — where it would pass anyway if that is free, else in the nearest

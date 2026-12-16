@@ -203,6 +203,8 @@ const SABOTAGES = {
   "agent places unsorted": { mod: "map", old: "const places = [...s].sort((a, b) => a - b);", fresh: "const places = [...s];", catches: "agentMarks" },
   "layout: back edges rank": { mod: "lay", old: "      if (s === 1) continue; // back edge\n", fresh: "      if (s === 1) { forward.get(top.k)!.push(next); continue; }\n", catches: "layout" },
   "layout: columns overlap": { mod: "lay", old: "    x += w + gapX;", fresh: "    x += gapX;", catches: "layout" },
+  "hover card never flips": { mod: "lay", old: "  if (roomRight < 320 && roomLeft > roomRight) return", fresh: "  if (false) return", catches: "bands" },
+  "hover card ignores the room": { mod: "lay", old: "maxWidth: Math.min(CARD_MAX, Math.max(roomRight, 160))", fresh: "maxWidth: CARD_MAX", catches: "bands" },
   "layout: loose nodes unplaced": { mod: "lay", old: "  if (loose.length) {", fresh: "  if (false) {", catches: "layout" },
   "layout: no barycentre sort": { mod: "lay", old: "      col.sort((a, b) => bary.get(a)! - bary.get(b)! || index.get(a)! - index.get(b)!);\n", fresh: "", catches: "layout" },
 };
@@ -578,6 +580,18 @@ CHECKS.bands = ({ lay }) => {
   assert.equal(lay.nodeSize("file", "a.ts", 2, 0, "", { rows: ["x", "y"] }).w, 220, "short names keep the usual width");
   const longFile = "feedback_summary_handler_for_project_analyses.py";
   assert.ok(lay.nodeSize("file", longFile, 0, 0, "", { rows: [] }).w >= longFile.length * 7.4 + 96, "and the file name in the header");
+  // The hover card: right of the pointer, as wide as the room allows up to its cap; flipped left when the right is short.
+  const roomy = lay.hoverCardPlace(100, 50, 1400);
+  assert.deepEqual([roomy.left, roomy.right, roomy.top, roomy.maxWidth], [114, undefined, 64, lay.CARD_MAX], "with room the card may grow to its cap");
+  const near = lay.hoverCardPlace(500, 50, 900);
+  assert.equal(near.left, 514, "still right of the pointer while the right has room");
+  assert.ok(near.left + near.maxWidth <= 900, "and it never runs out of the pane");
+  const edge = lay.hoverCardPlace(1200, 50, 1300);
+  assert.equal(edge.left, undefined, "at the right edge the card flips");
+  assert.equal(edge.right, 1300 - 1200 + 14, "to the left of the pointer");
+  assert.ok(1300 - edge.right - edge.maxWidth >= 0, "and does not run out on the left either");
+  const narrow = lay.hoverCardPlace(40, 50, 300);
+  assert.ok(narrow.left !== undefined && narrow.maxWidth >= 160, "a narrow pane with the pointer left keeps the card right");
 };
 
 // Big projects: only what lies in the pane is drawn.
@@ -942,6 +956,7 @@ const SOURCE_CHECKS = {
     has(w, C, "<div className=\"break-all font-mono text-[12.5px] font-semibold\" data-codemap-card-name>", "the hover card breaks a long name");
     has(w, C, "<div className=\"mt-1 break-all text-[11.5px] text-dim\" data-codemap-card-place>", "and a long path, instead of cutting it");
     has(w, C, "{(entry?.endpoints?.get(f.id) ?? []).map((ep) =>", "the hover card names the endpoints");
+    has(w, C, "absolute w-max min-w-48 p-2.5 leading-relaxed`} style={hoverCardPlace(hover.x, hover.y, box.current?.clientWidth ?? 600)} data-codemap-card>", "the hover card is as wide as its content, placed by hoverCardPlace");
     has(w, C, "const sub = (n: MapNode) => (n.kind === \"entry\" ? n.path : n.kind === \"function\" && n.fn ? endpointOf(n.fn) : \"\");", "a block is as wide as its endpoint");
   },
   // Entering a box zooms toward it, then the new level fades in; reduced motion skips both.
@@ -1071,6 +1086,7 @@ const SOURCE_SABOTAGES = {
   "test files loud": { file: "components/codemap/CodemapCanvas.tsx", old: "n.test ? \"border-edge/70 bg-hover/60 text-dim\" : \"border-edge bg-panel\"", fresh: "\"border-edge bg-panel\"", catches: "meaningWire" },
   "entry marks never handed over": { file: "components/codemap/CodemapView.tsx", old: "\n            entry={entryOf}\n", fresh: "\n", catches: "meaningWire" },
   "entry points without the entry marks": { file: "components/codemap/CodemapView.tsx", old: "\n              entry={entryOf}\n", fresh: "\n", catches: "meaningWire" },
+  "hover card of fixed width": { file: "components/codemap/CodemapCanvas.tsx", old: "absolute w-max min-w-48 p-2.5", fresh: "absolute w-72 p-2.5", catches: "meaningWire" },
   "hover card cuts the path": { file: "components/codemap/CodemapCanvas.tsx", old: "mt-1 break-all text-[11.5px] text-dim\" data-codemap-card-place", fresh: "mt-1 text-[11.5px] text-dim\" data-codemap-card-place", catches: "meaningWire" },
   "hover card cuts the name": { file: "components/codemap/CodemapCanvas.tsx", old: "\"break-all font-mono text-[12.5px] font-semibold\" data-codemap-card-name", fresh: "\"truncate font-mono text-[12.5px] font-semibold\" data-codemap-card-name", catches: "meaningWire" },
   "rows without their endpoint": { file: "components/codemap/CodemapCanvas.tsx", old: "                      {endpointChip(id, \"max-w-[60%] text-[10px]\")}\n", fresh: "", catches: "meaningWire" },
