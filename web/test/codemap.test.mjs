@@ -956,6 +956,7 @@ const SOURCE_CHECKS = {
     has(w, C, "<div className=\"break-all font-mono text-[12.5px] font-semibold\" data-codemap-card-name>", "the hover card breaks a long name");
     has(w, C, "<div className=\"mt-1 break-all text-[11.5px] text-dim\" data-codemap-card-place>", "and a long path, instead of cutting it");
     has(w, C, "{(entry?.endpoints?.get(f.id) ?? []).map((ep) =>", "the hover card names the endpoints");
+    has(w, V, "className=\"relative flex min-h-0 flex-1 select-none flex-col outline-none [&_input]:select-text [&_textarea]:select-text\" onKeyDown={onKey} data-codemap>", "nothing on the map can be marked, the fields can");
     has(w, C, "absolute w-max min-w-48 p-2.5 leading-relaxed`} style={hoverCardPlace(hover.x, hover.y, box.current?.clientWidth ?? 600)} data-codemap-card>", "the hover card is as wide as its content, placed by hoverCardPlace");
     has(w, C, "const sub = (n: MapNode) => (n.kind === \"entry\" ? n.path : n.kind === \"function\" && n.fn ? endpointOf(n.fn) : \"\");", "a block is as wide as its endpoint");
   },
@@ -1086,6 +1087,8 @@ const SOURCE_SABOTAGES = {
   "test files loud": { file: "components/codemap/CodemapCanvas.tsx", old: "n.test ? \"border-edge/70 bg-hover/60 text-dim\" : \"border-edge bg-panel\"", fresh: "\"border-edge bg-panel\"", catches: "meaningWire" },
   "entry marks never handed over": { file: "components/codemap/CodemapView.tsx", old: "\n            entry={entryOf}\n", fresh: "\n", catches: "meaningWire" },
   "entry points without the entry marks": { file: "components/codemap/CodemapView.tsx", old: "\n              entry={entryOf}\n", fresh: "\n", catches: "meaningWire" },
+  "map text can be marked": { file: "components/codemap/CodemapView.tsx", old: "flex-1 select-none flex-col outline-none", fresh: "flex-1 flex-col outline-none", catches: "meaningWire" },
+  "map fields cannot be marked": { file: "components/codemap/CodemapView.tsx", old: "outline-none [&_input]:select-text", fresh: "outline-none", catches: "meaningWire" },
   "hover card of fixed width": { file: "components/codemap/CodemapCanvas.tsx", old: "absolute w-max min-w-48 p-2.5", fresh: "absolute w-72 p-2.5", catches: "meaningWire" },
   "hover card cuts the path": { file: "components/codemap/CodemapCanvas.tsx", old: "mt-1 break-all text-[11.5px] text-dim\" data-codemap-card-place", fresh: "mt-1 text-[11.5px] text-dim\" data-codemap-card-place", catches: "meaningWire" },
   "hover card cuts the name": { file: "components/codemap/CodemapCanvas.tsx", old: "\"break-all font-mono text-[12.5px] font-semibold\" data-codemap-card-name", fresh: "\"truncate font-mono text-[12.5px] font-semibold\" data-codemap-card-name", catches: "meaningWire" },

@@ -411,7 +411,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
     return () => clearTimeout(timer);
   }, [crumbs]);
   return (
-    <div ref={root} tabIndex={-1} className="relative flex min-h-0 flex-1 flex-col outline-none" onKeyDown={onKey} data-codemap>
+    // Nothing on the map is text to mark: a drag or double click never paints a selection over chips, names and boxes; fields keep theirs.
+    <div ref={root} tabIndex={-1} className="relative flex min-h-0 flex-1 select-none flex-col outline-none [&_input]:select-text [&_textarea]:select-text" onKeyDown={onKey} data-codemap>
       <div className="@container/cmhead flex h-10 shrink-0 items-center gap-2 border-b border-edge px-3 text-[12.5px]" data-codemap-head>
         <div className="flex shrink-0 items-center rounded-lg border border-edge p-0.5" role="tablist" data-codemap-mode={mode}>
           {(["files", "entries"] as const).map((m) => (
