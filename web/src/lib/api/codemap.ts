@@ -38,6 +38,10 @@ export const CODEMAP_KINDS = ["function", "method", "route", "module"] as const;
 export type CodemapKind = (typeof CODEMAP_KINDS)[number];
 export const CODEMAP_EDGE_KINDS = ["call", "callback"] as const;
 export type CodemapEdgeKind = (typeof CODEMAP_EDGE_KINDS)[number];
+// Spec 2026-12-16 (implicit calls): why the runtime makes a call nobody wrote — on construction (`__post_init__`, a validator, a
+// `default_factory`) or on an attribute access (a property getter or setter). Server: codemap/graph.js.
+export const CODEMAP_VIAS = ["post_init", "validator", "default_factory", "property", "setter"] as const;
+export type CodemapVia = (typeof CODEMAP_VIAS)[number];
 export const CODEMAP_CHANGES = ["new", "changed"] as const;
 export type CodemapChange = (typeof CODEMAP_CHANGES)[number];
 /** The pause before the next `status` when the view did not ask (hidden, off screen) or the question failed. */
@@ -77,8 +81,12 @@ export type CodemapFunction = {
   lines: number;
   detail: string | null;
   change: CodemapChange | null;
+  /** A constructor the index generated for a class without one (spec 2026-12-16, IK1): its range is the class, `detail` the fields. */
+  synthetic: boolean;
+  /** For a generated constructor: what writes it ("dataclass", "pydantic", a library base's name …). */
+  via: string | null;
 };
-export type CodemapEdge = { from: string; to: string; kind: CodemapEdgeKind; sites: CodemapSite[] };
+export type CodemapEdge = { from: string; to: string; kind: CodemapEdgeKind; via: CodemapVia | null; sites: CodemapSite[] };
 export type CodemapExternal = { from: string; name: string; where: string; sites: CodemapSite[] };
 export type CodemapBridge = { from: string; to: string; method: string | null; path: string };
 /** A class a function constructs that has no constructor of its own (spec Fassung 6): no box on the map, opened in the code. */
@@ -168,6 +176,8 @@ function normFunction(x: unknown): CodemapFunction | null {
     lines: num(x.lines) ?? end.line - start.line + 1,
     detail: str(x.detail),
     change: oneOf(CODEMAP_CHANGES, x.change),
+    synthetic: x.synthetic === true,
+    via: str(x.via),
   };
 }
 
@@ -198,7 +208,7 @@ export function normCodemapGraph(raw: unknown): CodemapGraph {
     if (!isObj(x)) continue;
     const from = str(x.from), to = str(x.to);
     if (!from || !to || !ids.has(from) || !ids.has(to)) continue;
-    edges.push({ from, to, kind: oneOf(CODEMAP_EDGE_KINDS, x.kind) ?? "call", sites: sites(x.sites) });
+    edges.push({ from, to, kind: oneOf(CODEMAP_EDGE_KINDS, x.kind) ?? "call", via: oneOf(CODEMAP_VIAS, x.via), sites: sites(x.sites) });
   }
   const external: CodemapExternal[] = [];
   for (const x of arr(o.external)) {

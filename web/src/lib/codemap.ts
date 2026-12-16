@@ -134,7 +134,7 @@ export function filterGraph(g: CodemapGraph, f: CodemapFilters): CodemapGraph {
 }
 
 /**
- * E15: the functions that look unused: not exported, not a route (an entry point), and no caller: no call or callback edge and no
+ * E15: the functions that look unused: not exported, not a route (an entry point), not generated, and no caller: no call or callback edge and no
  * HTTP bridge ends at them. Computed on the graph as delivered (callers in tests count when tests are in the graph).
  */
 export function unusedSet(g: CodemapGraph): Set<string> {
@@ -143,7 +143,8 @@ export function unusedSet(g: CodemapGraph): Set<string> {
   for (const b of g.bridges) called.add(b.to);
   // an entry's target is started from outside; a dunder is called by the language itself (Fassung 7)
   for (const e of g.entries) for (const t of e.targets) called.add(t);
-  return new Set(g.functions.filter((x) => !x.exported && x.kind !== "route" && x.kind !== "module" && !/^__\w+__$/.test(x.name) && !called.has(x.id)).map((x) => x.id));
+  // a generated constructor (spec 2026-12-16) is never a candidate: it exists because something constructs the class
+  return new Set(g.functions.filter((x) => !x.exported && !x.synthetic && x.kind !== "route" && x.kind !== "module" && !/^__\w+__$/.test(x.name) && !called.has(x.id)).map((x) => x.id));
 }
 
 /** Callers and callees per function (distinct functions; bridges count, self-calls do not): the hover card (E8). */

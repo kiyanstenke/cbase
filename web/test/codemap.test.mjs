@@ -87,8 +87,11 @@ const SABOTAGES = {
   "map: tests not filtered": { mod: "map", old: "let files = f.tests ? g.files : g.files.filter((d) => !d.test);", fresh: "let files = g.files;", catches: "filters" },
   "map: changed-only without callers": { mod: "map", old: "      if (marked.has(e.to)) near.add(e.from);\n", fresh: "", catches: "filters" },
   "map: changed-only ignores changed.ok": { mod: "map", old: "g.changed.ok ? g.functions.filter((x) => keep.has(x.id)", fresh: "true ? g.functions.filter((x) => keep.has(x.id)", catches: "filters" },
-  "map: unused ignores exported": { mod: "map", old: "!x.exported && x.kind !== \"route\" && x.kind", fresh: "x.kind !== \"route\" && x.kind", catches: "unused" },
-  "map: unused ignores routes": { mod: "map", old: "!x.exported && x.kind !== \"route\" && x.kind", fresh: "!x.exported && x.kind", catches: "unused" },
+  "map: unused ignores exported": { mod: "map", old: "!x.exported && !x.synthetic && x.kind !== \"route\" && x.kind", fresh: "!x.synthetic && x.kind !== \"route\" && x.kind", catches: "unused" },
+  "map: unused ignores routes": { mod: "map", old: "!x.synthetic && x.kind !== \"route\" && x.kind", fresh: "!x.synthetic && x.kind", catches: "unused" },
+  "map: unused counts a generated constructor": { mod: "map", old: "!x.exported && !x.synthetic && x.kind", fresh: "!x.exported && x.kind", catches: "implicitMap" },
+  "api: generated constructor not kept": { mod: "api", old: "    synthetic: x.synthetic === true,", fresh: "    synthetic: false,", catches: "implicitApi" },
+  "api: edge reason not kept": { mod: "api", old: "via: oneOf(CODEMAP_VIAS, x.via), sites", fresh: "via: null, sites", catches: "implicitApi" },
   "map: unused ignores bridges": { mod: "map", old: "  for (const b of g.bridges) called.add(b.to);\n  // an entry's", fresh: "\n  // an entry's", catches: "unused" },
   "map: bundled count not summed": { mod: "map", old: "if (b) { b.count += e.count;", fresh: "if (b) { b.count = e.count;", catches: "level" },
   "map: outside box always at the top folder": { mod: "map", old: "const top = isUnder(f.file, base) ? base : commonFolder(base, f.file);", fresh: "const top = \"\";", catches: "level" },
@@ -510,7 +513,7 @@ CHECKS.fassung7 = ({ api, map }) => {
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:tool:y" && e.to.node === FN.c1.id && e.dashed), "an agent tool's start is dashed");
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:main:a" && e.to.node === mod.id && !e.dashed), "a program starts its module level (solid)");
 };
-const WHICH = { fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay", route: "lay", hover: "map", minimap: "lay", step: "map", meaning: "map" };
+const WHICH = { implicitApi: "api", implicitMap: "map", fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay", route: "lay", hover: "map", minimap: "lay", step: "map", meaning: "map" };
 // The entry-points view (spec Fassung 3).
 const RAW_E = { ...RAW, entries: [
   { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id, "nowhere#x"] },
@@ -521,6 +524,22 @@ CHECKS.entriesApi = ({ api }) => {
   const g = api.normCodemapGraph(RAW_E);
   assert.deepEqual(g.entries.map((e) => [e.key, e.targets]), [["http:served", [FN.served.id]], ["sched:lonely", [FN.lonely.id]]], "an unknown kind drops, an unknown target drops");
   assert.deepEqual(g.entries[0], { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id] });
+};
+// Implicit calls (spec 2026-12-16): a generated constructor and the reason of an edge survive the normalisation; a generated
+// constructor is never "unused?" (here without its caller, as a filtered map can show it).
+const RAW_IK = () => ({ ...RAW,
+  functions: [...RAW.functions, { id: "src/m.ts#Lauf.constructor", file: "src/m.ts", name: "constructor", container: "Lauf", kind: "method", exported: false, start: { line: 3, character: 0 }, end: { line: 6, character: 9 }, selection: { line: 4, character: 6 }, detail: "()", synthetic: true, via: "Base" }],
+  edges: [...RAW.edges, { from: "src/m.ts#Lauf.constructor", to: FN.lonely.id, kind: "call", via: "default_factory", sites: [] }, { from: FN.served.id, to: FN.lonely.id, kind: "call", via: "telepathy", sites: [] }] });
+CHECKS.implicitApi = ({ api }) => {
+  const g = api.normCodemapGraph(RAW_IK());
+  const f = g.functions.find((x) => x.id === "src/m.ts#Lauf.constructor");
+  assert.deepEqual([f?.synthetic, f?.via, f?.detail], [true, "Base", "()"], "the generated constructor keeps its mark");
+  assert.deepEqual(g.edges.filter((e) => e.to === FN.lonely.id).map((e) => e.via), ["default_factory", null], "a known reason is kept, an unknown one is none");
+  assert.ok(api.normCodemapGraph(RAW).functions.every((x) => x.synthetic === false && x.via === null), "an older server: none");
+};
+CHECKS.implicitMap = ({ api, map }) => {
+  const g = api.normCodemapGraph(RAW_IK());
+  assert.ok(!map.unusedSet({ ...g, edges: [] }).has("src/m.ts#Lauf.constructor"), "a generated constructor is never unused");
 };
 // Classes without a constructor of their own (spec Fassung 6).
 CHECKS.classesApi = ({ api }) => {
