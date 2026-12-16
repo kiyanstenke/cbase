@@ -334,6 +334,7 @@ test("(2) the sheet asks the web's routes, each with the instance", () => {
 
 test("(2) the chat header offers the code map for a chat with a project, in the chat's instance", () => {
   assert.match(CHAT, /if timelineProjectId != nil \{\s*HeaderButton\(systemImage: "[^"]+", label: L\("Code map"\), identifier: "chat-codemap"\) \{\s*codemapSheet = true/);
-  assert.match(CHAT, /\.sheet\(isPresented: \$codemapSheet\) \{\s*if let client = state\.client, let pid = timelineProjectId \{\s*CodemapSheet\(client: client, projectId: pid,[\s\S]{0,200}chatInstance: model\.chat\.instance\)\s*\.cbSheet\(/);
-  assert.match(SHEET, /instance: Codemap\.instanceParam\(projectId: projectId, chatInstance: chatInstance\)/);
+  assert.match(CHAT, /\.sheet\(isPresented: \$codemapSheet\) \{\s*if let client = state\.client, let pid = timelineProjectId \{\s*CodemapSheet\(client: client, projectId: pid,[\s\S]{0,200}chatInstance: model\.chat\.instance,[\s\S]{0,400}?\}\)\s*\.cbSheet\(/);
+  assert.match(SHEET, /let instance = Codemap\.instanceParam\(projectId: projectId, chatInstance: chatInstance\)/);
+  assert.match(SHEET, /CodemapModel\(client: client, apiBase: "\/api\/projects\/\\\(projectId\)", instance: instance\)/);
 });

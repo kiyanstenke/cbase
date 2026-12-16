@@ -27,6 +27,9 @@ enum Codemap {
         let exported: Bool
         let start: Pos
         let end: Pos
+        /// Where the name stands (the web's `selection`; the start when the server names none) — a backticked name in an answer
+        /// points here (Code/CodemapQuestionsCore.swift `resolveRef`).
+        let selection: Pos
         let lines: Int
         let detail: String?
         let change: String?
@@ -163,7 +166,7 @@ enum Codemap {
         else { return nil }
         let end = pos(x["end"]) ?? start
         return Function(id: id, file: file, name: name, container: str(x["container"]), kind: oneOf(kinds, x["kind"]) ?? "function",
-                        exported: x["exported"]?.boolValue == true, start: start, end: end,
+                        exported: x["exported"]?.boolValue == true, start: start, end: end, selection: pos(x["selection"]) ?? start,
                         lines: num(x["lines"]) ?? end.line - start.line + 1, detail: str(x["detail"]), change: oneOf(["new", "changed"], x["change"]))
     }
 

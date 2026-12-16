@@ -17,6 +17,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   archivable — and suggested again while typing a similar question; an answer whose functions changed since is marked. "Take
   into the chat" puts the question and the answer's key point into the chat's field as a draft. Functions with threads carry a
   grey speech bubble with the count.
+- iOS: questions about the code from the code map. A function's page has "Ask about it" (the function comes along as
+  context, with the grey count of its threads); the map's toolbar opens all threads of the project. The sheet shows the same
+  threads as the web — search, archive, swipe to pin, rename, archive or (from the archive) delete — with model and effort,
+  the instance in small print, suggestions of earlier threads while typing, stop while answering and the "Code changed since"
+  mark. Each question stands in the chat's user bubble; the answer's places and function names open their page in the map,
+  and "Take into the chat" puts the question and the answer's key point into the chat's field as a draft.
 - Code map questions (server side): a question thread is a chat of its own kind (`question`) per project, bound to the instance
   the map shows, and never listed in the sidebar, the chat search or the push notices. New routes under
   `/api/projects/:id/questions` (list with search and a function filter, marks per function, create with the first question,

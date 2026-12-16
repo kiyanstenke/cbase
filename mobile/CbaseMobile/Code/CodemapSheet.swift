@@ -6,6 +6,9 @@ import SwiftUI
 //   - a function page: name, file:line, callers and callees (tap = that function's page), the entry points whose chain reaches it,
 //     and the function's code read through the editor's file route (the web's `codemapSource`),
 //   - a file page: its functions,
+//   - questions about the code (Code/CodemapQuestions.swift): "Ask about it" on a function's page (that function as the context
+//     chip, the grey count of its threads), the threads of the project from the toolbar, references in an answer open a page here,
+//     "Take into the chat" hands a draft to the chat's composer (`toChat`),
 //   - the index status line (indexing / up to date / why not available).
 //
 // Data: the web's routes, for the chat's target (`apiBase` = `/api/projects/<id>`, `instance=<project>/copy-<name>` for a copy —
@@ -108,13 +111,18 @@ enum CodemapRoute: Hashable {
 struct CodemapSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model: CodemapModel
+    @StateObject private var questions: CodemapQuestionsModel
     @State private var path: [CodemapRoute] = []
     let projectName: String
+    /// "Take into the chat" (FK2): the chat puts the draft into its composer; nil = no hand-over (an archived chat).
+    let toChat: ((String) -> Void)?
 
-    init(client: APIClient, projectId: String, projectName: String, chatInstance: String?) {
+    init(client: APIClient, projectId: String, projectName: String, chatInstance: String?, toChat: ((String) -> Void)? = nil) {
         self.projectName = projectName
-        _model = StateObject(wrappedValue: CodemapModel(client: client, apiBase: "/api/projects/\(projectId)",
-                                                        instance: Codemap.instanceParam(projectId: projectId, chatInstance: chatInstance)))
+        self.toChat = toChat
+        let instance = Codemap.instanceParam(projectId: projectId, chatInstance: chatInstance)
+        _model = StateObject(wrappedValue: CodemapModel(client: client, apiBase: "/api/projects/\(projectId)", instance: instance))
+        _questions = StateObject(wrappedValue: CodemapQuestionsModel(client: client, projectId: projectId, instance: instance))
     }
 
     var body: some View {
@@ -123,16 +131,37 @@ struct CodemapSheet: View {
                 .cbSheetBase()
                 .navigationTitle(projectName.isEmpty ? L("Code map") : L("Code map") + " · " + projectName)
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { SheetClose(identifier: "chat-codemap-close") { dismiss() } }
+                .toolbar {
+                    SheetClose(identifier: "chat-codemap-close") { dismiss() }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            questions.begin(chip: nil, filter: nil)
+                        } label: {
+                            Image(systemName: "bubble.left")
+                        }
+                        .accessibilityLabel(L("Questions"))
+                        .accessibilityIdentifier("codemap-questions-open")
+                    }
+                }
                 .navigationDestination(for: CodemapRoute.self) { route in
                     switch route {
-                    case .function(let id): CodemapFunctionPage(model: model, id: id).cbSheetBase()
+                    case .function(let id): CodemapFunctionPage(model: model, questions: questions, id: id).cbSheetBase()
                     case .file(let p): CodemapFilePage(model: model, path: p).cbSheetBase()
                     }
                 }
         }
         .accessibilityIdentifier("chat-codemap-sheet")
         .task { await model.watch() }
+        .task { await questions.loadMarks() }
+        .sheet(isPresented: $questions.showing) {
+            CodemapQuestionsSheet(q: questions, graph: model.graph,
+                                  openRoute: { route in
+                                      questions.showing = false
+                                      if path.last != route { path.append(route) }
+                                  },
+                                  toChat: toChat.map { hand in { text in questions.showing = false; hand(text) } })
+                .cbSheet(.whole)
+        }
     }
 }
 
@@ -244,6 +273,7 @@ private struct CodemapSearchPage: View {
 // ── A function ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 private struct CodemapFunctionPage: View {
     @ObservedObject var model: CodemapModel
+    @ObservedObject var questions: CodemapQuestionsModel
     let id: String
     @State private var code: [String]?
     @State private var codeError = ""
@@ -294,6 +324,7 @@ private struct CodemapFunctionPage: View {
                     .lineLimit(3)
             }
         }
+        askRow(graph, fn)
         let n = Codemap.neighbours(graph, of: fn.id)
         neighbourSection(L("Callers"), n.callers, graph, identifier: "codemap-callers")
         // a callee reached over an HTTP bridge names the endpoint the call goes to
@@ -349,6 +380,39 @@ private struct CodemapFunctionPage: View {
             }
         }
         .accessibilityIdentifier(identifier)
+    }
+
+    /// "Ask about it" (FK15): the questions sheet with this function as the chip; the grey count of its threads (FK13) — with
+    /// threads the sheet lists those first (filtered on the function).
+    private func askRow(_ graph: Codemap.Graph, _ fn: Codemap.Function) -> some View {
+        let count = questions.marks[fn.id] ?? 0
+        return Button {
+            questions.begin(chip: CodemapQuestions.functionChip(graph, fn.id), filter: count > 0 ? fn.id : nil)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "bubble.left")
+                    .foregroundStyle(CbColor.textSecondary)
+                Text(L("Ask about it"))
+                    .cbFont(14, weight: .medium)
+                    .foregroundStyle(CbColor.text)
+                Spacer(minLength: 6)
+                if count > 0 {
+                    Text(L("{n} questions about it", ["n": count]))
+                        .cbFont(12)
+                        .foregroundStyle(CbColor.textMuted)
+                        .accessibilityIdentifier("codemap-question-count")
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CbColor.textMuted)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(.cbSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("codemap-ask")
     }
 
     static func entrySymbol(_ kind: String) -> String {

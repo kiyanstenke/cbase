@@ -201,7 +201,12 @@ struct MobileChatView: View {
             if let client = state.client, let pid = timelineProjectId {
                 CodemapSheet(client: client, projectId: pid,
                              projectName: model.projects(in: state).first(where: { $0.id == pid })?.name ?? "",
-                             chatInstance: model.chat.instance)
+                             chatInstance: model.chat.instance,
+                             // FK2: "Take into the chat" puts the draft behind what the composer holds and closes the map
+                             toChat: model.archived ? nil : { text in
+                                 model.input = CodemapQuestions.appendDraft(model.input, text)
+                                 codemapSheet = false
+                             })
                     .cbSheet(.half, chatOperable: true)
             }
         }

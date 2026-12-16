@@ -446,6 +446,10 @@ const CALLER = () => [
     /let active = asChat \? "" : activeProvider\s*EffortSelection\(\s*effort: Binding\([\s\S]{0,200}?\),\s*empty: asChat \? L\("Default"\) : EffortLevels\.standardLabel\(effortCatalog, provider: run\.provider, model: run\.model, active: active\),\s*providers: effortCatalog, provider: run\.provider, model: run\.model, active: active\s*\)/],
   // Outer loop: the level per outer-loop agent — "Default · <level>"; there is no empty provider there (without provider and model it does
   // not run), the building block stands only with both.
+  // Questions about the code map (FK8): the choice for new threads or the open thread; no empty entry (the server always runs a level),
+  // the levels of the provider's default model when the model is "" (the provider's default).
+  ["CodemapQuestions", readIos(path.join(repo, "mobile", "CbaseMobile", "Code", "CodemapQuestions.swift")),
+    /EffortSelection\(effort: effortBinding, empty: nil, providers: q\.effortCatalog, provider: cur\.provider, model: effortModel,\s*active: q\.activeProvider\)/],
   ["OuterLoopEditor", readIos(path.join(repo, "mobile", "CbaseMobile", "Code", "OuterLoopEditor.swift")),
     /EffortSelection\(\s*effort: \$effort,\s*empty: EffortLevels\.standardLabel\(providers, provider: provider, model: model, active: activeProvider\),\s*providers: providers, provider: provider, model: model, active: activeProvider\s*\)/],
 ];
