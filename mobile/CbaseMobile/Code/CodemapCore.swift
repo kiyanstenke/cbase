@@ -8,10 +8,7 @@ import Foundation
 //     identity drops out, an edge to an unknown function drops out, an unknown state is "unavailable" with the server's word as reason.
 //   - `search(_:query:limit:)`: the ranking of the web's `searchMap` (exact name 0, prefix 1, contains 2, path 3; files half a step
 //     behind; ties by label length, then label).
-//   - `neighbours(_:of:)`: callers and callees like the web's flow panel (calls, callbacks, bridges).
-//   - implicit calls (spec 2026-12-16): a generated constructor (`synthetic`, `via`, its fields in `detail`) and the reason of an
-//     edge (`via`); `reasons(_:of:)`, `fieldCount` and `generatedCalls(_:_:)` like the web's lib/codemap.ts. The
-//     server's older `classes`/`constructs` are not read: the generated constructor is reached by an ordinary edge.
+//   - `neighbours(_:of:)`: callers and callees like the web's flow panel (calls, callbacks, bridges; constructed classes as callees).
 //   - `entriesReaching(_:_:)`: the entry points whose chain reaches a function — the backward half of the web's `chain(key)`.
 //   - `endpoints(_:of:)`: the endpoints a function serves, the web's `endpointsOf`.
 //   - `statusLines(_:error:)`: the status line's sentences as cases (the view words them with `L`).
@@ -36,20 +33,8 @@ enum Codemap {
         let lines: Int
         let detail: String?
         let change: String?
-        /// A constructor the index generated for a class without one (its range is the class, `detail` its fields).
-        var synthetic: Bool = false
-        /// For a generated constructor: what writes it ("dataclass", "pydantic", a library base's name …).
-        var via: String? = nil
         /// `container.name` or the name (the web's `fnLabel`).
         var label: String { container.map { "\($0).\(name)" } ?? name }
-        /// The number of fields a generated constructor takes, from `detail` "(a, b, c)" (the web's `fieldCount`); nil otherwise.
-        var fieldCount: Int? {
-            guard synthetic, let detail else { return nil }
-            var inner = Substring(detail.trimmingCharacters(in: .whitespaces))
-            if inner.hasPrefix("(") { inner = inner.dropFirst() }
-            if inner.hasSuffix(")") { inner = inner.dropLast() }
-            return inner.split(separator: ",", omittingEmptySubsequences: false).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
-        }
     }
 
     struct File: Hashable, Sendable {
@@ -63,8 +48,6 @@ enum Codemap {
         let from: String
         let to: String
         let kind: String
-        /// Why the runtime makes this call (one of `vias`), nil for a call written in the code.
-        var via: String? = nil
     }
 
     struct Entry: Hashable, Sendable {
@@ -76,6 +59,13 @@ enum Codemap {
         let targets: [String]
     }
 
+    struct ClassRef: Hashable, Sendable {
+        let id: String
+        let file: String
+        let name: String
+        let line: Int
+    }
+
     struct Graph: Sendable {
         var version: Int?
         var root: String
@@ -85,9 +75,13 @@ enum Codemap {
         /// Bridges (an HTTP call reaching its route), as edges of kind "bridge".
         var bridges: [Edge]
         var entries: [Entry]
+        var classes: [ClassRef]
+        /// `from` constructs the class `to` (a `class:` id).
+        var constructs: [Edge]
         var clipped: Bool
 
-        static let empty = Graph(version: nil, root: "", files: [], functions: [], edges: [], bridges: [], entries: [], clipped: false)
+        static let empty = Graph(version: nil, root: "", files: [], functions: [], edges: [], bridges: [], entries: [], classes: [], constructs: [],
+                                 clipped: false)
 
         func function(_ id: String) -> Function? { functions.first { $0.id == id } }
     }
@@ -111,8 +105,6 @@ enum Codemap {
     static let languages = ["typescript", "javascript", "python"]
     static let kinds = ["function", "method", "route", "module"]
     static let entryKinds = ["http", "page", "main", "hook", "tool", "scheduled"]
-    /// The reasons of implicit calls (the web's CODEMAP_VIAS).
-    static let vias = ["post_init", "validator", "default_factory", "property", "setter"]
 
     /// The `instance` parameter of a chat's target (the web's `chatTarget`): `<project>/<chat.instance>`, nil for the main
     /// (`chat.instance` nil, empty or "main").
@@ -175,8 +167,7 @@ enum Codemap {
         let end = pos(x["end"]) ?? start
         return Function(id: id, file: file, name: name, container: str(x["container"]), kind: oneOf(kinds, x["kind"]) ?? "function",
                         exported: x["exported"]?.boolValue == true, start: start, end: end, selection: pos(x["selection"]) ?? start,
-                        lines: num(x["lines"]) ?? end.line - start.line + 1, detail: str(x["detail"]), change: oneOf(["new", "changed"], x["change"]),
-                        synthetic: x["synthetic"]?.boolValue == true, via: str(x["via"]))
+                        lines: num(x["lines"]) ?? end.line - start.line + 1, detail: str(x["detail"]), change: oneOf(["new", "changed"], x["change"]))
     }
 
     static func graph(_ raw: JSONValue?) -> Graph {
@@ -209,14 +200,14 @@ enum Codemap {
             let i = index[f.file]!
             if !files[i].functions.contains(f.id) { files[i].functions.append(f.id) }
         }
-        func pairs(_ list: JSONValue?, kind: (JSONValue) -> String) -> [Edge] {
+        func pairs(_ list: JSONValue?, to valid: Set<String>, kind: (JSONValue) -> String) -> [Edge] {
             arr(list).compactMap { x in
-                guard x.objectValue != nil, let from = str(x["from"]), let to = str(x["to"]), ids.contains(from), ids.contains(to) else { return nil }
-                return Edge(from: from, to: to, kind: kind(x), via: oneOf(vias, x["via"]))
+                guard x.objectValue != nil, let from = str(x["from"]), let to = str(x["to"]), ids.contains(from), valid.contains(to) else { return nil }
+                return Edge(from: from, to: to, kind: kind(x))
             }
         }
-        let edges = pairs(o["edges"]) { oneOf(["call", "callback"], $0["kind"]) ?? "call" }
-        let bridges = pairs(o["bridges"]) { _ in "bridge" }
+        let edges = pairs(o["edges"], to: ids) { oneOf(["call", "callback"], $0["kind"]) ?? "call" }
+        let bridges = pairs(o["bridges"], to: ids) { _ in "bridge" }
         var entries: [Entry] = []
         var keys = Set<String>()
         for x in arr(o["entries"]) {
@@ -229,10 +220,20 @@ enum Codemap {
             }
             entries.append(Entry(key: key, kind: kind, label: label, file: file, line: max(0, num(x["line"]) ?? 0), targets: targets))
         }
+        var classes: [ClassRef] = []
+        var classIds = Set<String>()
+        for x in arr(o["classes"]) {
+            guard x.objectValue != nil, let id = str(x["id"]), id.hasPrefix("class:"), let file = str(x["file"]), let name = str(x["name"]),
+                  !classIds.contains(id) else { continue }
+            classIds.insert(id)
+            classes.append(ClassRef(id: id, file: file, name: name, line: max(0, num(x["line"]) ?? 0)))
+        }
+        let constructs = pairs(o["constructs"], to: classIds) { _ in "construct" }
         var root = ""
         if case .string(let r)? = o["root"] { root = r }
         return Graph(version: num(o["version"]), root: root,
-                     files: files, functions: functions, edges: edges, bridges: bridges, entries: entries, clipped: clippedOf(o["clipped"]))
+                     files: files, functions: functions, edges: edges, bridges: bridges, entries: entries, classes: classes,
+                     constructs: constructs, clipped: clippedOf(o["clipped"]))
     }
 
     // ── Search (the web's `searchMap`) ──────────────────────────────────────────────────────────────────────────────────────────
@@ -298,41 +299,14 @@ enum Codemap {
     }
 
     // ── A function's neighbourhood ──────────────────────────────────────────────────────────────────────────────────────────────
-    /// Callers and callees in first-seen order (the web's flow panel: calls, callbacks and bridges; a constructed class is a callee
-    /// through its generated constructor).
+    /// Callers and callees in first-seen order (the web's flow panel: calls, callbacks and bridges; a constructed class is a callee).
     static func neighbours(_ g: Graph, of id: String) -> (callers: [String], callees: [String]) {
         var callers: [String] = [], callees: [String] = []
-        for e in g.edges + g.bridges where e.from != e.to {
+        for e in g.edges + g.bridges + g.constructs where e.from != e.to {
             if e.to == id, !callers.contains(e.from) { callers.append(e.from) }
             if e.from == id, !callees.contains(e.to) { callees.append(e.to) }
         }
         return (callers, callees)
-    }
-
-    // ── Implicit calls (spec 2026-12-16) ───────────────────────────────────────────────────────────────────────────────────────
-    /// The reasons beside a function's caller and callee rows (the web's flow chips, `reasonOf` without "constructed": a
-    /// construction shows as the generated constructor's own row): per neighbour the first `via`.
-    static func reasons(_ g: Graph, of id: String) -> (callers: [String: String], callees: [String: String]) {
-        var callers: [String: String] = [:], callees: [String: String] = [:]
-        for e in g.edges where e.from != e.to && (e.from == id || e.to == id) {
-            guard let r = e.via else { continue }
-            if e.to == id, callers[e.from] == nil { callers[e.from] = r }
-            if e.from == id, callees[e.to] == nil { callees[e.to] = r }
-        }
-        return (callers, callees)
-    }
-
-    /// What a generated constructor runs (the web's `generatedCalls`): default factories, validators, then `__post_init__`.
-    static func generatedCalls(_ g: Graph, _ id: String) -> [(to: String, reason: String?)] {
-        guard g.function(id)?.synthetic == true else { return [] }
-        func rank(_ r: String?) -> Int { r == "default_factory" ? 0 : r == "validator" ? 1 : r == "post_init" ? 3 : 2 }
-        var seen = Set<String>()
-        var out: [(to: String, reason: String?, i: Int)] = []
-        for e in g.edges where e.from == id && e.to != id && !seen.contains(e.to) {
-            seen.insert(e.to)
-            out.append((e.to, e.via, out.count))
-        }
-        return out.sorted { rank($0.reason) != rank($1.reason) ? rank($0.reason) < rank($1.reason) : $0.i < $1.i }.map { ($0.to, $0.reason) }
     }
 
     /// The entry points whose chain reaches `id`: everything that reaches it backwards over calls, callbacks and bridges, then every

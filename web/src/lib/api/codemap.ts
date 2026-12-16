@@ -8,11 +8,9 @@
 //                                      { wait: { state, reason, version, done, total } } -> the same, as a LONG-POLL: the server holds
 //        the answer until one of these differs from what the client last saw, at most CODEMAP_HOLD_MS (under the idle limits of the
 //        gateway and Cloudflare); while held the index stays wanted. Aborting the request (`signal`) ends the hold on the server.
-//   POST <apiBase>/lsp/codemap/graph   { tests }      -> { version, root, files, functions, edges, external, bridges, entries, changed, clipped? }
+//   POST <apiBase>/lsp/codemap/graph   { tests }      -> { version, root, files, functions, edges, external, bridges, entries, classes, constructs, changed, clipped? }
 //        Function ids carry no line: `<file>#<container.>name`, `~2`, `~3` … for the same name again in one file. Call sites carry
-//        their whole range (`{ line, character, end }`; tsserver: the callee expression, Pyright: the name). A class constructed
-//        without a constructor of its own has a GENERATED one (`synthetic`, spec 2026-12-16); the server's older `classes` and
-//        `constructs` (for clients from before it) are not read.
+//        their whole range (`{ line, character, end }`; tsserver: the callee expression, Pyright: the name).
 //   POST <apiBase>/lsp/codemap/rescan  {}             -> like status; every file is indexed again (now or after the running pass)
 //   POST <apiBase>/lsp/codemap/base    { get } | { set: { kind: auto|head|ref, ref? } } -> the base of the change marks (per project)
 //   POST <apiBase>/lsp/codemap/layout  { get: true }  -> { positions, last?, clipped? }
@@ -40,10 +38,6 @@ export const CODEMAP_KINDS = ["function", "method", "route", "module"] as const;
 export type CodemapKind = (typeof CODEMAP_KINDS)[number];
 export const CODEMAP_EDGE_KINDS = ["call", "callback"] as const;
 export type CodemapEdgeKind = (typeof CODEMAP_EDGE_KINDS)[number];
-// Spec 2026-12-16 (implicit calls): why the runtime makes a call nobody wrote — on construction (`__post_init__`, a validator, a
-// `default_factory`) or on an attribute access (a property getter or setter). Server: codemap/graph.js.
-export const CODEMAP_VIAS = ["post_init", "validator", "default_factory", "property", "setter"] as const;
-export type CodemapVia = (typeof CODEMAP_VIAS)[number];
 export const CODEMAP_CHANGES = ["new", "changed"] as const;
 export type CodemapChange = (typeof CODEMAP_CHANGES)[number];
 /** The pause before the next `status` when the view did not ask (hidden, off screen) or the question failed. */
@@ -83,14 +77,13 @@ export type CodemapFunction = {
   lines: number;
   detail: string | null;
   change: CodemapChange | null;
-  /** A constructor the index generated for a class without one (spec 2026-12-16, IK1): its range is the class, `detail` the fields. */
-  synthetic: boolean;
-  /** For a generated constructor: what writes it ("dataclass", "pydantic", a library base's name …). */
-  via: string | null;
 };
-export type CodemapEdge = { from: string; to: string; kind: CodemapEdgeKind; via: CodemapVia | null; sites: CodemapSite[] };
+export type CodemapEdge = { from: string; to: string; kind: CodemapEdgeKind; sites: CodemapSite[] };
 export type CodemapExternal = { from: string; name: string; where: string; sites: CodemapSite[] };
 export type CodemapBridge = { from: string; to: string; method: string | null; path: string };
+/** A class a function constructs that has no constructor of its own (spec Fassung 6): no box on the map, opened in the code. */
+export type CodemapClass = { id: string; file: string; name: string; line: number; character: number };
+export type CodemapConstruct = { from: string; to: string; sites: CodemapSite[] };
 // page/hook/tool (Fassung 7): Next.js pages and layouts, functions a framework calls (lifespan, middleware, handlers), functions an
 // agent framework hands to a language model.
 export const CODEMAP_ENTRY_KINDS = ["http", "page", "main", "hook", "tool", "scheduled"] as const;
@@ -106,6 +99,8 @@ export type CodemapGraph = {
   external: CodemapExternal[];
   bridges: CodemapBridge[];
   entries: CodemapEntry[];
+  classes: CodemapClass[];
+  constructs: CodemapConstruct[];
   /** The base the change marks are computed against, and whether that worked (`ok: false`: no marks, not "nothing changed"). */
   changed: { base: string | null; ok: boolean; branches: Record<string, string>; spec: CodemapBase };
   /** The file list was capped: the map shows part of the project. */
@@ -173,8 +168,6 @@ function normFunction(x: unknown): CodemapFunction | null {
     lines: num(x.lines) ?? end.line - start.line + 1,
     detail: str(x.detail),
     change: oneOf(CODEMAP_CHANGES, x.change),
-    synthetic: x.synthetic === true,
-    via: str(x.via),
   };
 }
 
@@ -205,7 +198,7 @@ export function normCodemapGraph(raw: unknown): CodemapGraph {
     if (!isObj(x)) continue;
     const from = str(x.from), to = str(x.to);
     if (!from || !to || !ids.has(from) || !ids.has(to)) continue;
-    edges.push({ from, to, kind: oneOf(CODEMAP_EDGE_KINDS, x.kind) ?? "call", via: oneOf(CODEMAP_VIAS, x.via), sites: sites(x.sites) });
+    edges.push({ from, to, kind: oneOf(CODEMAP_EDGE_KINDS, x.kind) ?? "call", sites: sites(x.sites) });
   }
   const external: CodemapExternal[] = [];
   for (const x of arr(o.external)) {
@@ -230,9 +223,25 @@ export function normCodemapGraph(raw: unknown): CodemapGraph {
     entryKeys.add(key);
     entries.push({ key, kind, label, file, line: Math.max(0, num(x.line) ?? 0), method: str(x.method), path: str(x.path), targets: arr(x.targets).filter((t): t is string => typeof t === "string" && ids.has(t)) });
   }
+  const classes: CodemapClass[] = [];
+  const classIds = new Set<string>();
+  for (const x of arr(o.classes)) {
+    if (!isObj(x)) continue;
+    const id = str(x.id), file = str(x.file), name = str(x.name);
+    if (!id || !id.startsWith("class:") || !file || !name || classIds.has(id)) continue;
+    classIds.add(id);
+    classes.push({ id, file, name, line: Math.max(0, num(x.line) ?? 0), character: Math.max(0, num(x.character) ?? 0) });
+  }
+  const constructs: CodemapConstruct[] = [];
+  for (const x of arr(o.constructs)) {
+    if (!isObj(x)) continue;
+    const from = str(x.from), to = str(x.to);
+    if (!from || !to || !ids.has(from) || !classIds.has(to)) continue;
+    constructs.push({ from, to, sites: sites(x.sites) });
+  }
   const ch = isObj(o.changed) ? o.changed : {};
   return {
-    version: num(o.version), root: typeof o.root === "string" ? o.root : "", files, functions, edges, external, bridges, entries,
+    version: num(o.version), root: typeof o.root === "string" ? o.root : "", files, functions, edges, external, bridges, entries, classes, constructs,
     changed: { base: str(ch.base), ok: ch.ok === true, branches: branchesOf(ch.branches), spec: baseOf(ch.kind, ch.ref) }, clipped: clippedOf(o.clipped),
   };
 }

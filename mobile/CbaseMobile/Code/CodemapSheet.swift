@@ -347,13 +347,6 @@ private struct CodemapFunctionPage: View {
                     .textSelection(.enabled)
                     .accessibilityIdentifier("codemap-endpoint")
             }
-            if fn.synthetic {
-                // a constructor the index generated for a class without one (spec 2026-12-16): its code below is the class
-                Text(Self.generatedWords(fn))
-                    .cbFont(12.5)
-                    .foregroundStyle(CbColor.textMuted)
-                    .accessibilityIdentifier("codemap-generated")
-            }
             if let detail = fn.detail {
                 Text(detail)
                     .cbFont(12, design: .monospaced)
@@ -364,12 +357,10 @@ private struct CodemapFunctionPage: View {
         askRow(graph, fn)
         CodemapNotesSection(notes: notes, target: CodemapNotes.target(fn))
         let n = Codemap.neighbours(graph, of: fn.id)
-        let why = Codemap.reasons(graph, of: fn.id)
-        neighbourSection(L("Callers"), n.callers, graph, identifier: "codemap-callers", reasons: why.callers)
-        // a callee reached over an HTTP bridge names the endpoint the call goes to; a generated constructor's callees are what it
-        // runs, in the order Python runs them
-        neighbourSection(L("Callees"), fn.synthetic ? Codemap.generatedCalls(graph, fn.id).map(\.to) : n.callees, graph, identifier: "codemap-callees",
-                         overHTTP: Set(graph.bridges.filter { $0.from == fn.id }.map(\.to)), reasons: why.callees)
+        neighbourSection(L("Callers"), n.callers, graph, identifier: "codemap-callers")
+        // a callee reached over an HTTP bridge names the endpoint the call goes to
+        neighbourSection(L("Callees"), n.callees, graph, identifier: "codemap-callees",
+                         overHTTP: Set(graph.bridges.filter { $0.from == fn.id }.map(\.to)))
         let entries = Codemap.entriesReaching(graph, fn.id)
         if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
@@ -394,8 +385,7 @@ private struct CodemapFunctionPage: View {
     }
 
     @ViewBuilder
-    private func neighbourSection(_ title: String, _ ids: [String], _ graph: Codemap.Graph, identifier: String, overHTTP: Set<String> = [],
-                                  reasons: [String: String] = [:]) -> some View {
+    private func neighbourSection(_ title: String, _ ids: [String], _ graph: Codemap.Graph, identifier: String, overHTTP: Set<String> = []) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             CbSectionHeader(title: title, count: ids.count)
             if ids.isEmpty {
@@ -407,39 +397,22 @@ private struct CodemapFunctionPage: View {
             ForEach(ids, id: \.self) { other in
                 if let f = graph.function(other) {
                     let ep = overHTTP.contains(other) ? Codemap.endpoints(graph, of: other).first : nil
-                    // the place, then why the runtime makes the call ("via @property") or what a generated constructor is
-                    let place = ep.map { "\($0) · \(f.file):\(f.start.line + 1)" } ?? "\(f.file):\(f.start.line + 1)"
-                    let why = reasons[other].map { Self.reasonWords($0) } ?? (f.synthetic ? Self.generatedWords(f) : nil)
                     NavigationLink(value: CodemapRoute.function(other)) {
-                        CbListRow(character: CbSign(symbol: f.synthetic ? "cube" : ep == nil ? "function" : "globe", tone: .accentColor), title: f.label, titleMono: true,
-                                  shortLine: Text("\(Text(place).monospaced())\(why.map { " · \($0)" } ?? "")")) {
+                        CbListRow(character: CbSign(symbol: ep == nil ? "function" : "globe", tone: .accentColor), title: f.label, titleMono: true,
+                                  shortLine: Text(ep.map { "\($0) · \(f.file):\(f.start.line + 1)" } ?? "\(f.file):\(f.start.line + 1)").monospaced()) {
                             CodemapNoteMark(count: notes.counts[other] ?? 0)
                         }
                     }
                     .cbRowPress()
                     .accessibilityIdentifier("codemap-link-\(other)")
+                } else if let c = graph.classes.first(where: { $0.id == other }) {
+                    // A constructed class has no page of its own (no function); it is named with its place.
+                    CbListRow(character: CbSign(symbol: "cube"), title: c.name, titleMono: true,
+                              shortLine: Text("\(c.file):\(c.line + 1)").monospaced())
                 }
             }
         }
         .accessibilityIdentifier(identifier)
-    }
-
-    /// "generated · dataclass · 3 fields" (the web's `generatedWords`).
-    static func generatedWords(_ f: Codemap.Function) -> String {
-        let n = f.fieldCount
-        return [L("generated"), f.via, n.map { $0 == 1 ? L("1 field") : L("{n} fields", ["n": $0]) }].compactMap { $0 }.joined(separator: " · ")
-    }
-
-    /// The words of a reason (the web's VIA_TEXT; "constructed" is the web's hover card only).
-    static func reasonWords(_ r: String) -> String {
-        switch r {
-        case "post_init": return L("after __init__ (__post_init__)")
-        case "validator": return L("via validator")
-        case "default_factory": return L("via default_factory")
-        case "property": return L("via @property")
-        case "setter": return L("via setter")
-        default: return r
-        }
     }
 
     /// "Ask about it" (FK15): the questions sheet with this function as the chip; the grey count of its threads (FK13) — with
@@ -555,8 +528,8 @@ private struct CodemapFilePage: View {
                 }
                 ForEach(fns) { f in
                     NavigationLink(value: CodemapRoute.function(f.id)) {
-                        CbListRow(character: CbSign(symbol: f.synthetic ? "cube" : "function", tone: .accentColor), title: f.label, titleMono: true,
-                                  shortLine: Text(f.synthetic ? CodemapFunctionPage.generatedWords(f) : L("Line {line}", ["line": f.start.line + 1]))) {
+                        CbListRow(character: CbSign(symbol: "function", tone: .accentColor), title: f.label, titleMono: true,
+                                  shortLine: Text(L("Line {line}", ["line": f.start.line + 1]))) {
                             CodemapNoteMark(count: notes.counts[f.id] ?? 0)
                         }
                     }

@@ -18,9 +18,7 @@
 //             their function: the candidates for a call through a WRAPPER (a function that hands a parameter on as the path or the
 //             method of a client call — resolved over the whole project in clients.js). `args`/`kwargs` are pieces; capped.
 //   consts    { NAME: pieces } module-level string constants (other files resolve imported names through them)
-//   classes   [{ offset, name, start, end, bases?, decos?, scope?, fields? }] — class definitions (offset of the name, the range of the
-//             declaration with its decorators) with the names of their base classes, the last segment of their decorators, the
-//             names of the enclosing classes and functions (`scope`, dotted) and — Python — the annotated fields of the body
+//   classes   [{ offset, name, bases? }] — class definitions (offset of the name) with the names of their base classes
 //   routes    [{ offset, path, method?, handler?, receiver? }] — FastAPI/Flask decorators `@recv.get("/x")`, `@recv.route("/x",
 //             methods=[…])`, `@recv.websocket("/ws")` (method "WS"), also over several lines and with an EMPTY path (`""`: the
 //             router's prefix alone); `recv.add_api_route("/x", handler, methods=[…])`; express-style `recv.get("/x", …, handler)`
@@ -563,8 +561,6 @@ function compute(src, language, file) {
     if (v.some((p) => typeof p.lit === "string" && /\/|^https?:/i.test(p.lit)) && !v.some((p) => p.param !== undefined)) { consts[d.name] = v; kept++; }
   }
   // ── Classes: name and base classes (graph.js resolves a call of a class to its constructor, also an inherited one) ──────
-  // Spec 2026-12-16 (IK1): also the declaration's range (decorators included), the enclosing names, the class decorators and —
-  // Python — the annotated fields of the body (not `ClassVar`), the parameters of a generated constructor
   const classes = [];
   tree.iterate({
     enter(r) {
@@ -575,35 +571,7 @@ function compute(src, language, file) {
       const bases = [];
       if (py) { const al = c.find((x) => x.name === "ArgList"); for (const b of al ? callArgs(al).args : []) if (b.name === "VariableName" || b.name === "MemberExpression") bases.push(text(b).split(".").at(-1)); }
       else { const ext = c.findIndex((x) => x.name === "extends"); const b = ext >= 0 ? c[ext + 1] : null; if (b && (b.name === "VariableName" || b.name === "MemberExpression")) bases.push(text(b).split(".").at(-1)); }
-      const holder = r.node.parent?.name === "DecoratedStatement" ? r.node.parent : null;
-      const decos = [];
-      for (const d of [...(holder ? kids(holder) : []), ...c].filter((x) => x.name === "Decorator")) {
-        const parts = kids(d).filter((k) => k.name === "VariableName" || k.name === "PropertyName" || k.name === "MemberExpression" || k.name === "CallExpression");
-        const head = parts[0]?.name === "CallExpression" ? parts[0].firstChild : parts.at(-1);
-        const name = head ? text(head).replace(/\s+/g, "").split("(")[0].split(".").at(-1) : null;
-        if (name) decos.push(name);
-      }
-      const scope = [];
-      for (let p = (holder || r.node).parent; p; p = p.parent) {
-        if (p.name !== "ClassDefinition" && p.name !== "ClassDeclaration" && p.name !== "FunctionDefinition" && p.name !== "FunctionDeclaration" && p.name !== "MethodDeclaration") continue;
-        const n = kids(p).find((x) => x.name === "VariableName" || x.name === "VariableDefinition" || x.name === "PropertyDefinition");
-        if (n) scope.unshift(text(n));
-      }
-      const fields = [];
-      const body = py ? c.find((x) => x.name === "Body") : null;
-      for (const st of body ? kids(body) : []) {
-        if (st.name !== "AssignStatement") continue;
-        const sk = kids(st);
-        const td = sk[1]?.name === "TypeDef" ? sk[1] : null;
-        // attrs without annotations: `x = attr.ib()` / `attrib()`
-        const attrib = !td && sk[1]?.name === "AssignOp" && sk[2]?.name === "CallExpression" && /(^|\.)(ib|attrib)$/.test(text(sk[2].firstChild).replace(/\s+/g, ""));
-        if (sk[0]?.name !== "VariableName" || (!td && !attrib) || (td && /^:\s*(typing\.)?ClassVar\b/.test(text(td)))) continue;
-        if (fields.length < 60) fields.push(text(sk[0]));
-      }
-      classes.push({
-        name: text(nameNode), offset: nameNode.from, start: (holder || r.node).from, end: r.node.from + text(r.node).trimEnd().length, ...(bases.length ? { bases } : {}),
-        ...(decos.length ? { decos } : {}), ...(scope.length ? { scope: scope.join(".") } : {}), ...(fields.length ? { fields } : {}),
-      });
+      classes.push({ name: text(nameNode), offset: nameNode.from, ...(bases.length ? { bases } : {}) });
     },
   });
   return { clients: clients.sort((a, b) => a.offset - b.offset), forwards, consts, routes: routes.sort((a, b) => a.offset - b.offset), classes };

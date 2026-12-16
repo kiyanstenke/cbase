@@ -12,8 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ghostSm, menuRow, popSurface } from "@/components/CbKit";
 import type { CodemapFunction } from "@/lib/api";
-import { VIA_TEXT, hotspots, isUnder, levelStep, neighbourhood, touching, type CallReason, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
-import { generatedWords } from "@/components/codemap/CodemapFlow";
+import { hotspots, isUnder, levelStep, neighbourhood, touching, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
 import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeBox, routeThrough, nodeSize, hoverCardPlace, overlaps, snapOut, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
 import { NoteGlyph } from "@/components/codemap/CodemapNotes";
@@ -33,8 +32,6 @@ const GLIDE_MS = 200; // the zoom buttons and "Fit" glide there
 const ENTER_MS = 250;
 const LEVEL_ANIM: Record<LevelStep, string> = { same: "", in: "cb-cm-level-in", out: "cb-cm-level-out", jump: "cb-cm-level-fade" };
 const MINI_W = 184, MINI_H = 120;
-/** The stroke of an arrow the runtime makes (spec 2026-12-16): dots, apart from the dashes of callbacks and bridges. */
-export const IMPLICIT_DASH = "0.5 3.5";
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 const HOVER_MS = 380;
 // Hovering a box fades the arrows it does not touch: after a short rest (a pointer crossing the map lights nothing), and leaving
@@ -55,7 +52,7 @@ const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP"
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump, onAsk, asked, onAsked, noted, notePreview, onNotes, reasons, barInField = false, onBar, cornerHidden = false, barArea }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump, onAsk, asked, onAsked, noted, notePreview, onNotes, barInField = false, onBar, cornerHidden = false, barArea }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -115,8 +112,6 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   noted?: ReadonlyMap<string, number>;
   notePreview?: ReadonlyMap<string, string>;
   onNotes?: (fnId: string, at: Point, write: boolean) => void;
-  /** Implicit calls (spec 2026-12-16): why the runtime reaches a function ("via @property"), lib/codemap.ts `reasonsInto` — the card. */
-  reasons?: ReadonlyMap<string, readonly CallReason[]>;
   /** The question field stands at the bottom centre: the selection bar sits above it. */
   /** The question field stands at the bottom (CodemapView): the selection's place and actions go into it (`onBar`) instead
    *  of a bar of their own — one bar at the bottom, never two. */
@@ -459,9 +454,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     }
     const color = on ? "var(--color-accent)" : markHit ? "var(--color-danger)" : "var(--color-dim)";
     return (
-      <g key={e.key} className="transition-opacity duration-150" style={{ opacity: dim ? 0.12 : fade ? 0.06 : on || markHit || touched ? 1 : 0.55 }} data-codemap-edge={e.kind} data-codemap-edge-hover={touched ? "" : undefined} data-codemap-edge-count={e.count} data-codemap-edge-marked={markHit ? "" : undefined} data-codemap-edge-implicit={e.implicit ? "" : undefined}>
-        {/* dashed: a callback or an HTTP bridge; dotted: a call the runtime makes (same colour) */}
-        <path d={d} fill="none" stroke={color} strokeWidth={on || markHit ? 1.8 : touched ? 1.5 : 1.2} strokeDasharray={e.dashed ? "5 4" : e.implicit ? IMPLICIT_DASH : undefined} strokeLinecap={e.implicit && !e.dashed ? "round" : undefined} markerEnd={`url(#cm-arrow${on ? "-on" : markHit ? "-mark" : ""})`} />
+      <g key={e.key} className="transition-opacity duration-150" style={{ opacity: dim ? 0.12 : fade ? 0.06 : on || markHit || touched ? 1 : 0.55 }} data-codemap-edge={e.kind} data-codemap-edge-hover={touched ? "" : undefined} data-codemap-edge-count={e.count} data-codemap-edge-marked={markHit ? "" : undefined}>
+        <path d={d} fill="none" stroke={color} strokeWidth={on || markHit ? 1.8 : touched ? 1.5 : 1.2} strokeDasharray={e.dashed ? "5 4" : undefined} markerEnd={`url(#cm-arrow${on ? "-on" : markHit ? "-mark" : ""})`} />
         {bundled && e.count > 1 && (
           <g transform={`translate(${mid.x},${mid.y})`}>
             <rect x={-12} y={-9} width={24} height={18} rx={9} fill="var(--color-panel)" stroke={color} strokeWidth={1} />
@@ -634,7 +628,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           if (n.kind === "function" && f) {
             return (
               <div key={n.key} {...common} onMouseEnter={hoverOn(f.id)} onMouseLeave={hoverOff}
-                className={`${base} flex cursor-pointer flex-col justify-center gap-0.5 px-3 ${f.synthetic ? "border-dashed" : ""} ${n.test ? "border-edge/70 bg-hover/60" : "border-edge bg-panel"} ${entry?.fns.has(f.id) ? ENTRY_EDGE : ""} ${unused.has(f.id) ? "opacity-60" : ""}`} data-codemap-test={n.test ? "" : undefined} data-codemap-generated={f.synthetic ? "" : undefined}>
+                className={`${base} flex cursor-pointer flex-col justify-center gap-0.5 px-3 ${n.test ? "border-edge/70 bg-hover/60" : "border-edge bg-panel"} ${entry?.fns.has(f.id) ? ENTRY_EDGE : ""} ${unused.has(f.id) ? "opacity-60" : ""}`} data-codemap-test={n.test ? "" : undefined}>
                 <div className={`flex min-w-0 ${movable ? "cursor-move" : "cursor-pointer"} items-center gap-1.5`} onPointerDown={(e) => down(e, n, { handle: true })} data-codemap-handle>
                   <span className={`w-3 shrink-0 text-center font-mono text-[10.5px] ${entry?.fns.has(f.id) ? "font-semibold text-accent" : "text-dim"}`}>{KIND_MARK[f.kind]}</span>
                   <span className={`min-w-0 truncate font-mono text-[12.5px] ${n.test ? "text-dim" : f.exported ? "font-semibold text-fg" : "text-fg/80"}`}>{n.label}</span>
@@ -646,7 +640,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                 </div>
                 {entry?.endpoints?.has(f.id)
                   ? <div className="flex min-w-0 pl-[18px]" title={t("{n} lines", { n: f.lines })}>{endpointChip(f.id, "text-[10.5px]")}</div>
-                  : <div className="truncate pl-[18px] text-[11px] text-dim">{f.synthetic ? generatedWords(t, f) : t("{n} lines", { n: f.lines })}</div>}
+                  : <div className="pl-[18px] text-[11px] text-dim">{t("{n} lines", { n: f.lines })}</div>}
               </div>
             );
           }
@@ -674,14 +668,13 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                   const rowSel = selection === id;
                   return (
                     <div key={id}
-                      className={`mx-1 flex items-center gap-1.5 rounded-md px-1.5 ${g.synthetic ? "border border-dashed border-edge" : ""} ${entry?.fns.has(id) ? ENTRY_EDGE : ""} ${rowSel ? "bg-accent/15" : "hover:bg-hover"} ${pale(id) && !pale(n.key) ? "opacity-40" : ""} ${unused.has(id) ? "opacity-55" : ""} ${glow.has(id) ? "bg-accent/10" : ""}`}
+                      className={`mx-1 flex items-center gap-1.5 rounded-md px-1.5 ${entry?.fns.has(id) ? ENTRY_EDGE : ""} ${rowSel ? "bg-accent/15" : "hover:bg-hover"} ${pale(id) && !pale(n.key) ? "opacity-40" : ""} ${unused.has(id) ? "opacity-55" : ""} ${glow.has(id) ? "bg-accent/10" : ""}`}
                       style={{ height: ROW_H }}
                       onPointerDown={(e) => { const quiet = quietClick(e); if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; } down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } }); }}
                       onContextMenu={(e) => { if (!onAsk) return; e.preventDefault(); e.stopPropagation(); openMenu(e, n.key, id, id); }}
                       onDoubleClick={(e) => { e.stopPropagation(); cancelOpen(); onFlow(id); }}
                       onMouseEnter={hoverOn(id)} onMouseLeave={hoverOff}
                       data-codemap-row={id}
-                      data-codemap-generated={g.synthetic ? "" : undefined}
                     >
                       <span className={`w-3 shrink-0 text-center font-mono text-[10px] ${entry?.fns.has(id) ? "font-semibold text-accent" : "text-dim"}`}>{KIND_MARK[g.kind]}</span>
                       {endpointChip(id, "max-w-[60%] text-[10px]")}
@@ -691,7 +684,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                       {agentAt(agent?.fns.get(id))}
                       {askedAt(id)}
                       {notedAt(id)}
-                      <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-dim" title={g.synthetic ? generatedWords(t, g) : undefined}>{g.synthetic ? t("generated") : g.lines}</span>
+                      <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-dim">{g.lines}</span>
                     </div>
                   );
                 })}
@@ -724,11 +717,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
               </div>
               <span className="shrink-0 font-mono text-[10.5px] text-dim" data-codemap-card-kind>{KIND_WORD[f.kind]}</span>
             </div>
-            {f.synthetic && <div className="mt-1 px-2.5 text-[11px] text-dim" data-codemap-card-generated>{generatedWords(t, f)}</div>}
             {f.detail && <div className="mx-2.5 mt-1.5 line-clamp-3 break-all rounded-md bg-hover px-2 py-1 font-mono text-[11px] text-dim" data-codemap-card-detail>{f.detail}</div>}
-            {!!reasons?.get(f.id)?.length && (
-              <div className="mt-1.5 px-2.5 text-[11px] text-dim" data-codemap-card-reasons>{reasons.get(f.id)!.map((r) => t(VIA_TEXT[r])).join(" · ")}</div>
-            )}
             {(entry?.endpoints?.get(f.id) ?? []).map((ep) => {
               const cut = ep.indexOf(" ");
               return (

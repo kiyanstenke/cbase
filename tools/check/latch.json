@@ -230,7 +230,6 @@
     "codemap.test.js",
     "codemap-longpoll.test.js",
     "codemap-query.test.js",
-    "codemap-implicit.test.js",
     "lsp-markdown.test.js",
     "lsp-vu.test.js",
     "lsp-vv.test.js",

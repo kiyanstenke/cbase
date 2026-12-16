@@ -3,8 +3,7 @@
 // outgoing call hierarchy at the start of its `selectionRange` — the same requests as the editor's `outline`/`call_hierarchy`,
 // as a guest: it never replaces an editor buffer and closes what it opened). What the entry holds stays relative to the file,
 // so it is valid as long as the file's sha256 is:
-//   functions  [{ id, file, name, container?, kind, exported, start, end, selection, lines, detail?, accessor? }]   (contract shape;
-//              `accessor` "get" | "set" | "del": a property getter/setter/deleter, spec 2026-12-16)
+//   functions  [{ id, file, name, container?, kind, exported, start, end, selection, lines, detail? }]   (contract shape)
 //   calls      [{ from, name, file?, sel?, where?, external?, sites }] — `file`+`sel` (the callee's selectionRange start) for a
 //              target inside the project, `external: true` + `where` (module or path hint) for one outside
 //   passes     [{ at, name }]   identifiers passed as an argument that can name an in-project function (source.js
@@ -14,8 +13,7 @@
 //              `base` = a base URL in front; `guess` = recognised by the callee's name only
 //   forwards?  [{ at, callee, args, kwargs?, fn? }]   calls handing on a path or a parameter (wrapper candidates' callers)
 //   consts?    { NAME: pieces }   the file's module-level string constants
-//   classes?   [{ name, at, start, end, bases?, decos?, scope?, fields? }]   class definitions (`at` = the name, `start`/`end` the
-//              declaration) — a call of a class leads to its constructor, a generated one when it has none (graph.js)
+//   classes?   [{ name, at, bases? }]   class definitions (`at` = the name) — a call of a class leads to its constructor (graph.js)
 //   routes     [{ at, path, method?, handler?, enclosing?, receiver? }]   server routes (http.js routeDeclarations; `receiver`
 //              = the router object the route hangs on)
 //   mainGuard? mainCalls? topCalls? scheduled?   the entry facts of entries.js entryFacts (program marks, calls of a program's
@@ -59,8 +57,6 @@ export function functionsOf(file, language, symbols, text) {
   // the line heuristic stays as the fallback for a file the parser cannot read.
   const starts = lineStarts(text);
   const st = language === "python" ? null : structureOf(text, language, file);
-  // spec 2026-12-16: accessors (`@property`, `get x()`) are functions even where the outline calls them a property
-  const accessorAt = new Map(structureOf(text, language, file).accessors.map((a) => { const p = positionAt(starts, a.offset); return [`${p.line}:${p.character}`, a]; }));
   const bound = new Set(st ? st.fnBindings.map((b) => `${b.name}@${positionAt(starts, b.offset).line}`) : []);
   // Fassung 8: an anonymous function handed to a call on the module level (tsserver's outline: `router.get("/x") callback`)
   const callbacksAt = (st?.callbacks || []).map((c) => ({ at: positionAt(starts, c.offset), callAt: positionAt(starts, c.callAt) }));
@@ -89,8 +85,7 @@ export function functionsOf(file, language, symbols, text) {
       const selLine = rows[pos(sel.start).line] ?? "";
       const variable = s.kind === K.VARIABLE || s.kind === K.CONSTANT || s.kind === K.PROPERTY || s.kind === K.FIELD;
       const following = variable ? rows.slice(pos(sel.start).line + 1, Math.min(pos(range.end).line + 1, pos(sel.start).line + 31)).join("\n") : "";
-      const accessor = named ? accessorAt.get(`${pos(sel.start).line}:${pos(sel.start).character}`) : null;
-      const isFn = named && (s.kind === K.FUNCTION || s.kind === K.METHOD || s.kind === K.CONSTRUCTOR || (accessor && accessor.name === name) || (variable && (bound.has(`${name}@${pos(sel.start).line}`) || looksLikeFunction(selLine, name, { language, following }))));
+      const isFn = named && (s.kind === K.FUNCTION || s.kind === K.METHOD || s.kind === K.CONSTRUCTOR || (variable && (bound.has(`${name}@${pos(sel.start).line}`) || looksLikeFunction(selLine, name, { language, following }))));
       const top = chain.length === 0;
       const ownExported = language === "python" ? pythonPublic([...chain, name])
         : top ? declaredExported(line) || declaredExported(selLine) || names.has(name)
@@ -103,7 +98,6 @@ export function functionsOf(file, language, symbols, text) {
           id: functionId(file, container, name), file, name, ...(container ? { container } : {}),
           kind: method ? "method" : "function", exported: Boolean(ownExported), start, end, selection: pos(sel.start),
           lines: end.line - start.line + 1, ...(s.detail ? { detail: String(s.detail).slice(0, 300) } : {}),
-          ...(accessor && accessor.name === name ? { accessor: accessor.kind } : {}),
         });
       }
       if (Array.isArray(s.children) && s.children.length) {
@@ -185,7 +179,7 @@ function httpFacts(text, language, file, at) {
     http.push({ at: at(c.offset), ...(p ? { path: p.path, ...(p.alt ? { alt: p.alt } : {}) } : { pieces: c.pieces }), ...(c.method ? { method: c.method } : {}), ...(c.methodParam !== undefined ? { methodParam: c.methodParam } : {}), ...(c.base || p?.base ? { base: true } : {}), ...(c.guess ? { guess: true } : {}), ...fnOf(c.fn) });
   }
   const forwards = f.forwards.map((x) => ({ at: at(x.offset), callee: x.callee, ...(x.recv ? { recv: x.recv } : {}), args: x.args, ...(x.kwargs ? { kwargs: x.kwargs } : {}), ...fnOf(x.fn) }));
-  const classes = f.classes.map((c) => ({ name: c.name, at: at(c.offset), start: at(c.start), end: at(c.end), ...(c.bases ? { bases: c.bases } : {}), ...(c.decos ? { decos: c.decos } : {}), ...(c.scope ? { scope: c.scope } : {}), ...(c.fields ? { fields: c.fields } : {}) }));
+  const classes = f.classes.map((c) => ({ name: c.name, at: at(c.offset), ...(c.bases ? { bases: c.bases } : {}) }));
   return { http, ...(forwards.length ? { forwards } : {}), ...(Object.keys(f.consts).length ? { consts: f.consts } : {}), ...(classes.length ? { classes } : {}) };
 }
 
@@ -202,13 +196,6 @@ function structureFacts(text, language, file, at) {
   if (s.registries.length) out.registries = s.registries;
   if (s.selfRefs.length) out.selfRefs = pos_(s.selfRefs);
   if (s.implicit.length) out.implicit = s.implicit;
-  if (s.accessors.length) out.accessors = pos_(s.accessors);
-  if (s.factories.length) out.factories = pos_(s.factories);
-  if (s.selfAttrs.length) out.selfAttrs = pos_(s.selfAttrs);
-  // spec 2026-12-16: the ends of assigned member expressions as "line:character" (a call site of an accessor ending there writes)
-  const end = (o) => { const p = at(o); return `${p.line}:${p.character}`; };
-  if (s.writes.length) out.writes = s.writes.map(end);
-  if (s.updates.length) out.updates = s.updates.map(end);
   if (s.defaultFn) out.defaultFn = s.defaultFn;
   if (s.pkgCalls.length) out.pkgCalls = pos_(s.pkgCalls);
   if (s.moduleRefs.length) out.moduleRefs = pos_(s.moduleRefs);

@@ -12,25 +12,9 @@
 //                 (a top-level one first). Not found ⇒ dropped (a class, a variable). A callee in a hidden test file is dropped
 //                 as well (it is not foreign code).
 //   class call    (Fassung 6) a call the server reports on a class: an edge to its constructor (own, else inherited from a base
-//                 class of the project, the base found in the same file or as the one class of that name — never for a dataclass
-//                 or attrs class, whose decorator writes its own); without one (spec 2026-12-16, IK1) a GENERATED constructor
-//                 node { id: "<file>#<scope.>Class.__init__" (TS ".constructor"), name, container, kind "method", synthetic: true,
-//                 start/end = the class declaration, selection = its name, detail "(field, …)" for a dataclass, attrs, pydantic,
-//                 NamedTuple or TypedDict class (bases first; "()" for a class without bases), via?: "dataclass" | "attrs" |
-//                 "pydantic" | "NamedTuple" | "TypedDict" | <the library base's name> } and an ordinary call edge to it. For old
-//                 clients the class still also appears as before: a `constructs` entry { from, to: "class:<file>#<name>", sites }
-//                 and the class in `classes` [{ id, file, name, line, character }] (to be removed once every client draws the node)
-//   implicit      (spec 2026-12-16, IK2) edges the runtime makes, kind "call" with `via`:
-//                   construction  the class's constructor node (own — also when no construction was seen — or generated;
-//                                 for an inherited one: each constructing caller) → `__post_init__` / `__attrs_post_init__` (via "post_init", only from a generated
-//                                 constructor of a dataclass/attrs class), pydantic validators (via "validator"), the project
-//                                 function named by `default_factory=` / `factory=` / `Factory(f)` (via "default_factory") —
-//                                 members looked up in the class and its project bases (own first)
-//                   access        a call site the language server reports on a property getter (via "property") or setter (via
-//                                 "setter"): split by the caller file's `writes`/`updates` (a pure write reaches only the setter,
-//                                 a read only the getter, `+=` both); a deleter gets none; plus `self.x`/`this.x` of the
-//                                 enclosing class in the same file where the language server reported nothing
-//                 An edge only where the target resolves in the project (IK4); an explicit call edge wins.
+//                 class of the project, the base found in the same file or as the one class of that name); without one a
+//                 `constructs` entry { from, to: "class:<file>#<name>", sites } and the class in `classes` [{ id, file, name,
+//                 line, character }] — the class has no box, the panel opens it in the code
 //   callback      (E14b) a passed identifier inside a function → a function of the same file with that name, else the ONE
 //                 exported function with that name in the project; never the function itself, never where a call edge to the
 //                 same target exists.
@@ -56,13 +40,7 @@ import { matchRoutes } from "./http.js";
 import { importBindings, routePaths } from "./mounts.js";
 import { resolveClients } from "./clients.js";
 
-const CTORS = ["__init__", "__new__", "constructor"];
-// class decorators that write the constructor (dataclasses, attrs) and library bases that generate it
-const DATACLASS_DECO = /^(dataclass|dataclasses)$/;
-const ATTRS_DECO = /^(define|frozen|mutable|attrs|s|attributes)$/;
-const LIB_VIA = { BaseModel: "pydantic", BaseSettings: "pydantic", RootModel: "pydantic", NamedTuple: "NamedTuple", TypedDict: "TypedDict" };
-const FIELD_VIA = new Set(["dataclass", "attrs", "pydantic", "NamedTuple", "TypedDict"]);
-const endKey = (s) => (s?.end ? `${s.end.line}:${s.end.character}` : null);
+const CTORS = ["__init__", "__new__", "__post_init__", "constructor"];
 const before = (a, b) => a.line < b.line || (a.line === b.line && a.character <= b.character);
 const contains = (fn, p) => before(fn.start, p) && before(p, fn.end);
 const key = (file, p) => `${file}:${p.line}:${p.character}`;
@@ -213,9 +191,9 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
 
   const edges = new Map();
   const external = new Map();
-  const edge = (from, to, kind, sites, via) => {
-    const k = `${from}\0${to}\0${kind}\0${via || ""}`;
-    if (!edges.has(k)) edges.set(k, { from, to, kind, ...(via ? { via } : {}), sites: [] });
+  const edge = (from, to, kind, sites) => {
+    const k = `${from}\0${to}\0${kind}`;
+    if (!edges.has(k)) edges.set(k, { from, to, kind, sites: [] });
     const target = edges.get(k);
     for (const s of sites || []) if (!target.sites.some((x) => sameSite(x, s))) target.sites.push(s);
   };
@@ -230,91 +208,21 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
     const list = (classesByName.get(name) || []).filter((k) => k.file === file);
     return list.find((k) => sel && k.at.line === sel.line && k.at.character === sel.character) || list[0] || null;
   };
-  // a base class of the project: in the same file, else the ONE class of that name
-  const baseOf = (cls, b) => { const list = classesByName.get(b) || []; const base = list.find((k) => k.file === cls.file) || (list.length === 1 ? list[0] : null); return base && base !== cls ? base : null; };
-  const writesInit = (cls) => (cls.decos || []).some((d) => DATACLASS_DECO.test(d) || ATTRS_DECO.test(d));
   function ctorOf(cls, depth = 0) {
     if (!cls || depth > 4) return null;
     const own = (byFile.get(cls.file) || []).filter((fn) => isCtorOf(fn, cls.name)).sort((a, b) => CTORS.indexOf(a.name) - CTORS.indexOf(b.name))[0];
     if (own) return own;
-    if (writesInit(cls)) return null; // the decorator writes the constructor of THIS class
     for (const b of cls.bases || []) {
-      const base = baseOf(cls, b);
-      const hit = base ? ctorOf(base, depth + 1) : null;
+      const list = classesByName.get(b) || [];
+      const base = list.find((k) => k.file === cls.file) || (list.length === 1 ? list[0] : null);
+      const hit = base && base !== cls ? ctorOf(base, depth + 1) : null;
       if (hit) return hit;
     }
     return null;
   }
-  // the class and its project bases, own first (depth-capped, each once)
-  const chainOf = (cls) => {
-    const out = [], seenC = new Set();
-    const walk = (k, d) => { if (!k || d > 4 || seenC.has(k)) return; seenC.add(k); out.push(k); for (const b of k.bases || []) walk(baseOf(k, b), d + 1); };
-    walk(cls, 0);
-    return out;
-  };
-  // what generates the constructor: the decorator, a library base (also through a project base), or the first library base
-  function genOf(cls) {
-    let lib = null;
-    for (const k of chainOf(cls)) {
-      if ((k.decos || []).some((d) => DATACLASS_DECO.test(d))) return "dataclass";
-      if ((k.decos || []).some((d) => ATTRS_DECO.test(d))) return "attrs";
-      for (const b of k.bases || []) if (!baseOf(k, b)) { if (LIB_VIA[b]) return LIB_VIA[b]; lib ||= b; }
-    }
-    return lib;
-  }
-  // IK1: the generated constructor of a class without one (made once, null if its id is taken)
-  const generated = new Map();
-  const fnIds = new Set(functions.map((fn) => fn.id));
-  function generatedCtor(cls) {
-    const k = `${cls.file}\0${cls.name}\0${cls.at.line}`;
-    if (generated.has(k)) return generated.get(k);
-    const py = live[cls.file]?.language === "python";
-    const container = cls.scope ? `${cls.scope}.${cls.name}` : cls.name;
-    const name = py ? "__init__" : "constructor";
-    const id = `${cls.file}#${container}.${name}`;
-    let fn = null;
-    if (!fnIds.has(id)) {
-      const via = genOf(cls);
-      let detail = null;
-      if (FIELD_VIA.has(via)) {
-        const fields = [];
-        for (const k of chainOf(cls).reverse()) for (const f of k.fields || []) if (!fields.includes(f)) fields.push(f);
-        detail = `(${fields.join(", ")})`.slice(0, 300);
-      } else if (!(cls.bases || []).length) detail = "()";
-      const start = cls.start || cls.at, end = cls.end || cls.at;
-      fn = { id, file: cls.file, name, container, kind: "method", exported: py ? !container.split(".").some((n) => n.startsWith("_")) : false, start, end, selection: cls.at, lines: end.line - start.line + 1, synthetic: true, ...(detail ? { detail } : {}), ...(via ? { via } : {}) };
-      const change = changes?.files ? markOf(fn, changes.files[cls.file]) : undefined;
-      if (change) fn.change = change;
-      fnIds.add(id);
-      functions.push(fn);
-      const row = fileRow.get(cls.file);
-      if (row) { const list = byFile.get(cls.file) || []; const i = list.findIndex((f) => f.kind !== "module" && before(start, f.start)); const at = i < 0 ? row.functions.length : row.functions.indexOf(list[i].id); row.functions.splice(at < 0 ? row.functions.length : at, 0, id); }
-    }
-    generated.set(k, fn);
-    return fn;
-  }
   const constructs = new Map();
   const classList = new Map();
-  const built = new Map(); // class → { cls, ctor, own, callers: [{ from, sites }] } — the classes the project constructs
-  function construct(from, cls, sites) {
-    let ctor = ctorOf(cls), own = Boolean(ctor && ctor.file === cls.file && lastOf(ctor.container) === cls.name);
-    if (!ctor) {
-      const id = `class:${cls.file}#${cls.name}`;
-      if (!classList.has(id)) classList.set(id, { id, file: cls.file, name: cls.name, line: cls.at.line, character: cls.at.character });
-      const k = `${from}\0${id}`;
-      if (!constructs.has(k)) constructs.set(k, { from, to: id, sites: [] });
-      const list = constructs.get(k).sites;
-      for (const s of sites || []) if (!list.some((x) => sameSite(x, s))) list.push(s);
-      ctor = generatedCtor(cls);
-      own = true;
-    }
-    if (!ctor) return;
-    if (ctor.id !== from) edge(from, ctor.id, "call", sites);
-    if (!built.has(cls)) built.set(cls, { cls, ctor, own, callers: [] });
-    built.get(cls).callers.push({ from, sites: sites || [] });
-  }
-  for (const [rel, e] of shown) {
-    const writes = new Set(e.writes || []), updates = new Set(e.updates || []);
+  for (const [, e] of shown) {
     for (const c of e.calls || []) {
       if (c.external) {
         const k = `${c.from}\0${c.name}\0${c.where}`;
@@ -326,17 +234,17 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
       if (!byFile.has(c.file)) continue;
       const at = bySel.get(key(c.file, c.sel)) || innermost(byFile.get(c.file), c.sel);
       const to = at && at.name === c.name ? at : sameFileByName(c.file, c.name);
-      if (to?.accessor) {
-        // IK2: an access of a property — a pure write reaches the setter, a read the getter, `+=` both; a deleter none
-        if (to.accessor === "del") continue;
-        const write = (s) => writes.has(endKey(s)), update = (s) => updates.has(endKey(s));
-        const keep = (c.sites || []).filter((s) => (to.accessor === "get" ? !write(s) : write(s) || update(s)));
-        if (keep.length) edge(c.from, to.id, "call", keep, to.accessor === "get" ? "property" : "setter");
-        continue;
-      }
       if (to) { edge(c.from, to.id, "call", c.sites); continue; }
       const cls = classAt(c.file, c.sel, c.name);
-      if (cls) construct(c.from, cls, c.sites);
+      if (!cls) continue;
+      const ctor = ctorOf(cls);
+      if (ctor) { edge(c.from, ctor.id, "call", c.sites); continue; }
+      const id = `class:${cls.file}#${cls.name}`;
+      if (!classList.has(id)) classList.set(id, { id, file: cls.file, name: cls.name, line: cls.at.line, character: cls.at.character });
+      const k = `${c.from}\0${id}`;
+      if (!constructs.has(k)) constructs.set(k, { from: c.from, to: id, sites: [] });
+      const list = constructs.get(k).sites;
+      for (const s of c.sites || []) if (!list.some((x) => sameSite(x, s))) list.push(s);
     }
   }
   const calls = new Set([...edges.values()].map((x) => `${x.from}\0${x.to}`));
@@ -432,17 +340,12 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
     if (i > 0) return b.attr === null ? exportOf(b.file, name.slice(i + 1)) : (b.attr ? exportOf(b.file, `${b.attr === "default" ? (live[b.file]?.defaultFn || head) : b.attr}.${name.slice(i + 1)}`) : null);
     return b.attr ? exportOf(b.file, b.attr) : null;
   }
-  const classNamed = (rel, name) => classAt(rel, null, name) || ((classesByName.get(name) || []).length === 1 ? classesByName.get(name)[0] : null);
+  const classCtor = (rel, name) => { const k = classAt(rel, null, name) || ((classesByName.get(name) || []).length === 1 ? classesByName.get(name)[0] : null); return k ? ctorOf(k) : null; };
   for (const [rel, e] of shown) {
     const mod = moduleOf.get(rel);
     // the module level: its calls (a class call to the constructor) and the modules it imports
     if (mod) {
-      for (const c of e.moduleCalls || []) {
-        const to = resolveName(rel, c.name);
-        if (to) { if (to.id !== mod.id) edge(mod.id, to.id, "call", span(c.at, c.name)); continue; }
-        const cls = classNamed(rel, c.name);
-        if (cls) construct(mod.id, cls, span(c.at, c.name));
-      }
+      for (const c of e.moduleCalls || []) { const to = resolveName(rel, c.name) || classCtor(rel, c.name); if (to && to.id !== mod.id) edge(mod.id, to.id, "call", span(c.at, c.name)); }
       for (const f of reachedModules(rel)) { const m = moduleOf.get(f); if (m && m !== mod) indirect(mod, m, null, null); }
       // Fassung 8: the anonymous callbacks it hands on (a route handler, a request handler, a middleware) and its dispatch tables
       for (const cb of (byFile.get(rel) || []).filter((f) => f.callback)) indirect(mod, cb, null, null);
@@ -468,68 +371,18 @@ export function buildGraph({ root, version, entries, tests = false, changes = nu
       }
     }
   }
-  // Python members the language calls itself without a reason of stage 1 (dunders, serializers): hung on the constructor (own,
-  // inherited or generated) as before.
-  const memberOf = (k, name) => (byFile.get(k.file) || []).find((f) => lastOf(f.container) === k.name && f.name === name) || null;
+  // Python members the language calls itself (validators, properties, dunders): with the constructor, else with every call that
+  // builds the class.
+  const constructsTo = new Map();
+  for (const c of constructs.values()) { if (!constructsTo.has(c.to)) constructsTo.set(c.to, []); constructsTo.get(c.to).push(c); }
   for (const [rel, e] of shown) {
     for (const m of e.implicit || []) {
-      if (m.via) continue;
       const member = (byFile.get(rel) || []).find((f) => lastOf(f.container) === m.cls && f.name === m.name);
       if (!member) continue;
       const cls = classAt(rel, null, m.cls);
-      const ctor = cls ? ctorOf(cls) || built.get(cls)?.ctor : null;
+      const ctor = cls ? ctorOf(cls) : null;
       if (ctor && ctor.id !== member.id) indirect(ctor, member, null, null);
-    }
-  }
-  // IK2, construction: what the constructor runs — from the class's own (or generated) constructor, else from each caller
-  const implicitOf = (k, via) => (live[k.file]?.implicit || []).filter((m) => m.cls === k.name && m.via === via);
-  const explicit = (from, to) => edges.has(`${from}\0${to}\0call\0`);
-  // a class with its own constructor runs these even where the index saw no construction (it may come from outside)
-  for (const list of classesByName.values()) for (const cls of list) {
-    if (built.has(cls)) continue;
-    const ctor = ctorOf(cls);
-    if (ctor && ctor.file === cls.file && lastOf(ctor.container) === cls.name) built.set(cls, { cls, ctor, own: true, callers: [] });
-  }
-  for (const b of built.values()) {
-    const chain = chainOf(b.cls);
-    const gen = genOf(b.cls);
-    const from = b.own ? [{ from: b.ctor.id, sites: null }] : b.callers;
-    const add = (to, via, ownSites) => { for (const x of from) if (to && to.id !== x.from && !explicit(x.from, to.id)) edge(x.from, to.id, "call", x.sites ?? ownSites ?? [], via); };
-    if (b.ctor.synthetic && (gen === "dataclass" || gen === "attrs")) {
-      let post = null;
-      for (const k of chain) { for (const m of implicitOf(k, "post_init")) post ||= memberOf(k, m.name); if (post) break; }
-      add(post, "post_init");
-    }
-    const names = new Set();
-    for (const k of chain) for (const m of implicitOf(k, "validator")) if (!names.has(m.name)) { names.add(m.name); add(memberOf(k, m.name), "validator"); }
-    for (const k of chain) {
-      for (const f of live[k.file]?.factories || []) {
-        if (f.cls !== k.name) continue;
-        add(resolveName(k.file, f.name), "default_factory", k === b.cls ? span(f.at, f.name) : []);
-      }
-    }
-  }
-  // IK2, access: `self.x` / `this.x` of a property of the enclosing class (same file) the language server did not report
-  const anyEdge = new Set([...edges.values()].map((x) => `${x.from}\0${x.to}`));
-  for (const [rel, e] of shown) {
-    const writes = new Set(e.writes || []), updates = new Set(e.updates || []);
-    for (const r of e.selfAttrs || []) {
-      const from = innermost(byFile.get(rel), r.at);
-      if (!from || from.kind === "module" || !from.container) continue;
-      const site = span(r.at, r.name)[0];
-      const w = writes.has(endKey(site)), u = updates.has(endKey(site));
-      const chain = from.container.split(".");
-      for (let k = chain.length; k > 0; k--) {
-        const cls = chain.slice(0, k).join(".");
-        const list = (byFile.get(rel) || []).filter((f) => f.container === cls && f.name === r.name && f.accessor);
-        if (!list.length) continue;
-        for (const to of list) {
-          const hit = to.accessor === "get" ? !w || u : to.accessor === "set" ? w || u : false;
-          if (!hit || to.id === from.id || anyEdge.has(`${from.id}\0${to.id}`)) continue;
-          edge(from.id, to.id, "call", [site], to.accessor === "get" ? "property" : "setter");
-        }
-        break;
-      }
+      for (const c of constructsTo.get(`class:${rel}#${m.cls}`) || []) indirect({ id: c.from }, member, null, null);
     }
   }
 

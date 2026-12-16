@@ -20,10 +20,7 @@
 // rows of the project, newest first; codemap/index.js codemapQuery) — query.js stays pure.
 // `function` is an id (`<file>#<container.>name`, as the answers print it) or a bare name; a bare name that several functions
 // carry is narrowed by `file` (a path or its tail), else the answer lists the candidates. Edges: calls, callbacks (passed by
-// name, marked "callback"), HTTP bridges (a client call matched to a route, marked "http METHOD /path") and the calls the runtime
-// makes (spec 2026-12-16: marked "via __post_init__", "via validator", "via default_factory", "via @property", "via setter"). A
-// constructor the index generated for a class without one (a dataclass, a model) is marked "(generated)" with its fields.
-// Lines are 1-based.
+// name, marked "callback") and HTTP bridges (a client call matched to a route, marked "http METHOD /path"). Lines are 1-based.
 // Caps: at most LINE_MAX lines and TEXT_MAX characters per answer, the rest named as "… N more"; `entries` at most ENTRY_MAX.
 
 import { NOTE_MAX, noteLines, noteMark, notesByFn } from "../notes/contract.js";
@@ -36,9 +33,6 @@ export const SEARCH_DEFAULT = 20;
 export const ENTRY_MAX = 15;
 const CHAIN_MAX = 12; // the longest chain `entries` follows (a deeper path is not shown)
 
-export const VIA_LABEL = Object.freeze({ post_init: "via __post_init__", validator: "via validator", default_factory: "via default_factory", property: "via @property", setter: "via setter" });
-// a generated constructor: "(generated, via pydantic: (a, b))"
-const gen = (fn) => (fn?.synthetic ? `  (generated${fn.via ? `, via ${fn.via}` : ""}${fn.detail ? `: ${fn.detail}` : ""})` : "");
 const line1 = (p) => (Number.isFinite(p?.line) ? p.line + 1 : "?");
 const at = (fn) => `${fn.file}:${line1(fn.selection || fn.start)}`;
 
@@ -53,7 +47,7 @@ function indexOf(graph, notes = []) {
     out.get(from).push({ id: to, label, site });
     inc.get(to).push({ id: from, label, site });
   };
-  for (const e of graph.edges || []) add(e.from, e.to, e.via ? VIA_LABEL[e.via] || `via ${e.via}` : e.kind === "callback" ? "callback" : "", e.sites?.[0] || null);
+  for (const e of graph.edges || []) add(e.from, e.to, e.kind === "callback" ? "callback" : "", e.sites?.[0] || null);
   for (const b of graph.bridges || []) add(b.from, b.to, `http ${b.method || "ANY"} ${b.path}`, null);
   const external = new Map();
   for (const x of graph.external || []) { if (!external.has(x.from)) external.set(x.from, []); external.get(x.from).push(x); }
@@ -84,7 +78,7 @@ function pick(ix, name, file) {
 }
 
 const counts = (ix, id) => `${(ix.inc.get(id) || []).length} callers, ${(ix.out.get(id) || []).length} callees`;
-const fnLine = (ix, fn) => `${fn.id}  ${at(fn)}${gen(fn)}  (${fn.kind}${fn.exported ? ", exported" : ""}; ${counts(ix, fn.id)})${noteMark(ix.notes.get(fn.id))}`;
+const fnLine = (ix, fn) => `${fn.id}  ${at(fn)}  (${fn.kind}${fn.exported ? ", exported" : ""}; ${counts(ix, fn.id)})${noteMark(ix.notes.get(fn.id))}`;
 
 // The lines under a cap: at most LINE_MAX lines and TEXT_MAX characters, the rest named.
 function capped(head, lines, hint) {
@@ -114,7 +108,7 @@ function tree(ix, fn, dir, depth) {
       const expand = fresh.delete(e.id);
       total++;
       const site = e.site ? ` (call at ${dir === "callers" ? other.file : ix.byId.get(id).file}:${line1(e.site)})` : "";
-      lines.push(`${"  ".repeat(level)}${e.id}  ${at(other)}${gen(other)}${e.label ? `  [${e.label}]` : ""}${site}${expand ? "" : "  (seen)"}${noteMark(ix.notes.get(e.id))}`);
+      lines.push(`${"  ".repeat(level)}${e.id}  ${at(other)}${e.label ? `  [${e.label}]` : ""}${site}${expand ? "" : "  (seen)"}${noteMark(ix.notes.get(e.id))}`);
       if (expand && level < depth) walk(e.id, level + 1);
     }
   };
@@ -246,7 +240,7 @@ export function queryText(graph, body, status, notes = []) {
       const fn = ix.byId.get(id);
       if (!fn) continue;
       const entries = (ix.entriesOf.get(id) || []).map((e) => e.label);
-      lines.push(`  ${fn.container ? `${fn.container}.` : ""}${fn.name}  :${line1(fn.selection || fn.start)}${gen(fn)}  (${fn.kind}${fn.exported ? ", exported" : ""}; ${counts(ix, id)})${entries.length ? `  entry: ${entries.slice(0, 3).join("; ")}` : ""}${noteMark(ix.notes.get(id))}`);
+      lines.push(`  ${fn.container ? `${fn.container}.` : ""}${fn.name}  :${line1(fn.selection || fn.start)}  (${fn.kind}${fn.exported ? ", exported" : ""}; ${counts(ix, id)})${entries.length ? `  entry: ${entries.slice(0, 3).join("; ")}` : ""}${noteMark(ix.notes.get(id))}`);
     }
     return { status: 200, text: capped(head, lines, "ask callers/callees per function") };
   }
