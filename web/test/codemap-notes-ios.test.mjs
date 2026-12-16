@@ -35,13 +35,8 @@ const VIEW = read(app, "Code", "CodemapNotes.swift");
 const SHEET = read(app, "Code", "CodemapSheet.swift");
 const LOCDE = fs.readdirSync(path.join(app, "Kit")).filter((f) => /^LocDE.*\.swift$/.test(f)).map((f) => read(app, "Kit", f)).join("\n");
 
-// The web's sources. Until the web part of the notes is on main they come from its branch (the fallback goes once it is merged).
-const WEB_BRANCH = "worktree-agent-a547ea4c518c679cf";
-function webSource(rel) {
-  const p = path.join(webDir, "src", rel);
-  if (fs.existsSync(p)) return fs.readFileSync(p, "utf8");
-  return execFileSync("git", ["show", `${WEB_BRANCH}:web/src/${rel}`], { cwd: repo, encoding: "utf8" });
-}
+// The web's sources: the Swift rules are held against exactly these files.
+const webSource = (rel) => fs.readFileSync(path.join(webDir, "src", rel), "utf8");
 
 // ── The web's modules, compiled ──────────────────────────────────────────────────────────────────────────────────────────────────
 const tsc = path.join(webDir, "node_modules", "typescript", "bin", "tsc");
