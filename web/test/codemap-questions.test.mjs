@@ -60,6 +60,8 @@ const SABOTAGES = {
   "refs: an inline name stays text": { mod: "q", old: "    if (ref) return [{ text, ref }];\n", fresh: "", catches: "refs" },
   "suggest: archived threads": { mod: "q", old: "    if (t.archived) continue;\n", fresh: "", catches: "suggest" },
   "suggest: no word in common": { mod: "q", old: "if (!hits || hits / ws.length < 0.5) continue;", fresh: "if (false) continue;", catches: "suggest" },
+  "recent: archived threads": { mod: "q", old: "return threads.filter((x) => !x.archived).slice(0, limit);", fresh: "return threads.slice(0, limit);", catches: "suggest" },
+  "recent: no cap": { mod: "q", old: "return threads.filter((x) => !x.archived).slice(0, limit);", fresh: "return threads.filter((x) => !x.archived);", catches: "suggest" },
   "suggest: chips do not rank": { mod: "q", old: "scored.push({ t, s: hits / ws.length + shared });", fresh: "scored.push({ t, s: hits / ws.length });", catches: "suggest" },
   "handover: the answer dropped": { mod: "q", old: "  if (key) parts.push(", fresh: "  if (false) parts.push(", catches: "handover" },
   "handover: code blocks kept": { mod: "q", old: "answer.replace(/```[\\s\\S]*?```/g, \"\")", fresh: "answer", catches: "handover" },
@@ -232,6 +234,8 @@ const CHECKS = {
     assert.deepEqual(q.suggestThreads(threads, "store", []).map((x) => x.id), ["a", "b"], "without chips by recency");
     assert.deepEqual(q.suggestThreads(threads, "", ctx), [], "nothing without a word");
     assert.deepEqual(q.suggestThreads(threads, "kubernetes deploy", ctx), [], "no word in common, no suggestion");
+    assert.deepEqual(q.recentThreads(threads).map((x) => x.id), ["a", "b", "d"], "the recent list: the list's order, never archived");
+    assert.deepEqual(q.recentThreads(threads, 2).map((x) => x.id), ["a", "b"], "and capped");
   },
   handover({ q }) {
     const chip = q.functionChip(G, id("inner"));
@@ -285,11 +289,16 @@ const SOURCE_CHECKS = {
     // follows the stream; ⌘L or its button move it to the side; Escape puts it away.
     has(w, V, "const followUp = docked && Boolean(q.openId);\n    if (!followUp) q.open(null);\n    setDocked(true);\n    if (await q.ask(text, askChips, !followUp)) setAskDraft(\"\");", "a question from the field answers over it, follow-ups stay in that thread");
     has(w, V, "if (docked) expandDock();\n      else openAsk(null);", "⌘L moves the chat over the field into the side column");
-    has(w, V, "dock={docked && q.openId ? { q, refs, onHandover: onDraft ?? null, onClose: () => setDocked(false), onExpand: expandDock } : null}", "the field carries the chat");
-    has(w, Q, "{dock ? <DockedChat t={t} {...dock} /> : <Suggestions", "the chat stands over the field");
+    has(w, V, "dock={q.openId ? { q, refs, onHandover: onDraft ?? null, onClose: () => setDocked(false), onExpand: expandDock, open: docked } : null}", "the field carries the chat, mounted while a thread is open so it can slide out");
+    has(w, V, "onPickRecent={(id) => { q.open(id); setDocked(true); }}", "a recent thread opens in the chat over the field");
+    has(w, Q, "{dock && <Slide open={docked} data=\"dock\"><DockedChat t={t} {...dock} /></Slide>}", "the chat sits in the field's card and slides");
+    has(w, Q, "<Slide open={showRecent} data=\"recent\">", "the recent list slides in the same card");
+    has(w, Q, "onMouseEnter={() => setRecentOpen(true)}", "hovering the bubble opens the recent list");
+    has(w, Q, "onMouseLeave={() => setRecentOpen(false)}", "leaving the field closes it");
+    has(w, Q, "${open ? \"grid-rows-[1fr] opacity-100\" : \"grid-rows-[0fr] opacity-0\"}`} inert={!open}", "a part slides by its row height and is inert while shut");
     has(w, Q, "style={{ maxHeight: DOCK_MAX }}", "it grows only up to its cap");
     has(w, Q, "useEffect(() => { const el = body.current; if (el) el.scrollTop = el.scrollHeight; }, [q.turns.length, lastAnswer.length]);", "and follows the streaming answer");
-    has(w, Q, "if (e.key === \"Escape\" && dock) { e.preventDefault(); e.stopPropagation(); dock.onClose(); }", "Escape puts it away");
+    has(w, Q, "if (e.key === \"Escape\" && (docked || showRecent)) { e.preventDefault(); e.stopPropagation(); if (showRecent) setRecentOpen(false); else dock?.onClose(); }", "Escape puts the list or the chat away");
     has(w, V, "const askTab = asking && (sideTab === \"questions\" || !flow);", "the questions in front when asked for, or alone");
     has(w, V, "{(flow || asking) && (", "ONE sheet for flow and questions");
     has(w, V, "{askTab\n              ? <QuestionsColumn", "the column inside that sheet");
@@ -305,7 +314,7 @@ const SOURCE_CHECKS = {
     if (count(w, V, "barInField={fieldShown}\n              cornerHidden={sideOpen}\n              barArea={fieldArea}\n              onBar={setBar}") !== 2) throw new Error(`${V}: both maps hand their selection to the field`);
     has(w, V, "selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} compact /> }} />", "the field carries the selection's place and actions");
     has(w, Q, "<div className=\"flex shrink-0 items-center gap-0.5\">{selection.actions}</div>", "and shows them in its head");
-    has(w, Q, "<div className={`cb-pop overflow-hidden ${selection ? \"rounded-[18px]\" : \"rounded-full\"}`}>", "head and field are one card");
+    has(w, Q, "<div className={`cb-pop overflow-hidden transition-[border-radius] duration-200 ${tall ? \"rounded-[18px]\" : \"rounded-full\"}`} data-codemap-ask-card>", "list, chat, head and field are one card");
   },
   context(w) {
     has(w, C, "const ask = e.altKey && n && !opts?.click && latest.current.onAsk ? () => latest.current.onAsk?.(n.key) : undefined;", "FK7: ⌥-click on a box");
@@ -379,7 +388,10 @@ const SOURCE_SABOTAGES = {
   "⌘L ignores the chat over the field": { file: V, old: "if (docked) expandDock();\n      else openAsk(null);", fresh: "openAsk(null);", catches: "place" },
   "the chat grows without a cap": { file: Q, old: "style={{ maxHeight: DOCK_MAX }}", fresh: "style={{}}", catches: "place" },
   "the chat does not follow the stream": { file: Q, old: "if (el) el.scrollTop = el.scrollHeight;", fresh: "void el;", catches: "place" },
-  "Escape keeps the chat": { file: Q, old: "if (e.key === \"Escape\" && dock) {", fresh: "if (false) {", catches: "place" },
+  "Escape keeps the chat": { file: Q, old: "if (e.key === \"Escape\" && (docked || showRecent)) {", fresh: "if (false) {", catches: "place" },
+  "the chat floats apart": { file: Q, old: "{dock && <Slide open={docked} data=\"dock\"><DockedChat t={t} {...dock} /></Slide>}", fresh: "{dock?.open && <DockedChat t={t} {...dock} />}", catches: "place" },
+  "no hover list": { file: Q, old: "onMouseEnter={() => setRecentOpen(true)}", fresh: "", catches: "place" },
+  "a shut part stays clickable": { file: Q, old: "`} inert={!open}", fresh: "`}", catches: "place" },
   "the question as plain text": { file: Q, old: "<div className=\"cb-bubble min-w-0 max-w-[85%]", fresh: "<div className=\"min-w-0 max-w-[85%]", catches: "place" },
   "the field under the flow sheet": { file: V, old: "sideOpen ? (sheetW !== null", fresh: "false ? (sheetW !== null", catches: "place" },
   "the bar under the chat": { file: V, old: "right: askTab ? `${(askW ?? ASK_DEFAULT) + 24}px` :", fresh: "right:", catches: "place" },
@@ -389,7 +401,7 @@ const SOURCE_SABOTAGES = {
   "two bars at the bottom": { file: C, old: "{bar && !barInField && (", fresh: "{bar && (", catches: "place" },
   "the field without the selection": { file: V, old: "selection={bar && { place:", fresh: "selection={null && { place:", catches: "place" },
   "the field hides the actions": { file: Q, old: "items-center gap-0.5\">{selection.actions}</div>", fresh: "items-center gap-0.5\"></div>", catches: "place" },
-  "head apart from the field": { file: Q, old: "<div className={`cb-pop overflow-hidden ${selection", fresh: "<div className={`overflow-hidden ${selection", catches: "place" },
+  "head apart from the field": { file: Q, old: "<div className={`cb-pop overflow-hidden transition-[border-radius]", fresh: "<div className={`overflow-hidden transition-[border-radius]", catches: "place" },
   "⌥-click selects": { file: C, old: "const click = e.button !== 0 ? undefined : ask ?? opts?.click", fresh: "const click = e.button !== 0 ? undefined : opts?.click", catches: "context" },
   "⌥-click on a row hands the box in": { file: C, old: "if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; }", fresh: "", catches: "context" },
   "the menu adds nothing": { file: C, old: "onClick={() => { onAsk?.(menu.ask); setMenu(null); }} data-codemap-menu-ask>", fresh: "onClick={() => setMenu(null)} data-codemap-menu-ask>", catches: "context" },

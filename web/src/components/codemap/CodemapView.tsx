@@ -791,7 +791,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         {fieldShown && (
           <QuestionField t={t} draft={askDraft} setDraft={setAskDraft} context={askChips} threads={q.threads} inputRef={fieldInput}
             onOpen={(id) => openAsk(id)} onAsk={() => void askFromField()} onFocus={q.warm} area={fieldArea}
-            dock={docked && q.openId ? { q, refs, onHandover: onDraft ?? null, onClose: () => setDocked(false), onExpand: expandDock } : null}
+            dock={q.openId ? { q, refs, onHandover: onDraft ?? null, onClose: () => setDocked(false), onExpand: expandDock, open: docked } : null}
+            onPickRecent={(id) => { q.open(id); setDocked(true); }}
             selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} compact /> }} />
         )}
       </div>

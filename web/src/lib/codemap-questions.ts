@@ -191,6 +191,11 @@ export function refParts(g: CodemapGraph, text: string): { text: string; ref: Qu
 const words = (s: string): string[] => [...new Set(s.toLowerCase().split(/[^\p{L}\p{N}_]+/u).filter((w) => w.length >= 3))];
 /** Old threads that match what is being typed: by the words of the question (title and first question) and the chips' functions.
  *  A thread needs a word in common; the functions only rank. At most `limit`, the best first. */
+/** The recent threads under the bubble of the bottom field: not archived, pinned first, then the most recent — as the list. */
+export function recentThreads(threads: readonly QuestionThread[], limit = 6): QuestionThread[] {
+  return threads.filter((x) => !x.archived).slice(0, limit);
+}
+
 export function suggestThreads(threads: readonly QuestionThread[], text: string, context: readonly QuestionChip[], limit = 3): QuestionThread[] {
   const ws = words(text);
   if (!ws.length) return [];

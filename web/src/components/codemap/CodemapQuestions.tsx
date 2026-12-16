@@ -13,7 +13,7 @@ import { menuRow, popSurface } from "@/components/CbKit";
 import { ModelChoice } from "@/components/ModelChoice";
 import { Markdown, MarkdownReferenceContext, type MarkdownReferences } from "@/components/Markdown";
 import type { QuestionChip, QuestionThread } from "@/lib/api";
-import { chipKey, handoverDraft, instanceName, suggestThreads } from "@/lib/codemap-questions";
+import { chipKey, handoverDraft, instanceName, recentThreads, suggestThreads } from "@/lib/codemap-questions";
 import { effortEntries, effortPicker, type EffortCatalog } from "@/lib/effort";
 import { relativeTime } from "@/lib/git-card";
 import { useLang } from "@/lib/i18n";
@@ -41,24 +41,46 @@ function Suggestions({ t, list, onPick, className }: { t: T; list: QuestionThrea
 }
 
 /** FK6, collapsed: the slim field at the bottom centre. */
-export function QuestionField({ t, draft, setDraft, context, threads, onOpen, onAsk, onFocus, inputRef, selection = null, area, dock = null }: {
+export function QuestionField({ t, draft, setDraft, context, threads, onOpen, onAsk, onFocus, inputRef, selection = null, area, dock = null, onPickRecent }: {
   t: T; draft: string; setDraft: (v: string) => void; context: QuestionChip[]; threads: QuestionThread[];
   onOpen: (threadId: string | null) => void; onAsk: () => void; onFocus: () => void; inputRef: React.RefObject<HTMLInputElement | null>;
   /** The selected box: its place and actions ("Open in code", "What depends on this?") stand in the field — one bar, not two. */
   selection?: { place: string; actions: React.ReactNode } | null;
   /** The free strip of the map at the bottom (left and right insets): beside an open panel or the flow sheet. */
   area: { left: string; right: string };
-  /** The chat over the field: a question asked here answers in it, follow-ups go on in it (CodemapView). */
+  /** The chat over the field: a question asked here answers in it, follow-ups go on in it (CodemapView). Mounted while a thread is
+   *  open, shown while `open` — so it slides out as smoothly as it slid in. */
   dock?: DockProps | null;
+  /** A thread from the recent list (hover over the bubble): opens in the chat over the field. */
+  onPickRecent: (threadId: string) => void;
 }) {
   const [focused, setFocused] = useState(false);
-  const hits = useMemo(() => (focused && !dock ? suggestThreads(threads, draft, context) : []), [focused, dock, threads, draft, context]);
+  const [recentOpen, setRecentOpen] = useState(false);
+  const docked = Boolean(dock?.open);
+  const recent = useMemo(() => recentThreads(threads), [threads]);
+  const showRecent = recentOpen && recent.length > 0;
+  const hits = useMemo(() => (focused && !docked && !showRecent ? suggestThreads(threads, draft, context) : []), [focused, docked, showRecent, threads, draft, context]);
+  const tall = Boolean(selection) || docked || showRecent;
   return (
     <div className="pointer-events-none absolute bottom-3 z-20 flex justify-center" style={{ left: area.left, right: area.right }} data-codemap-ask-strip>
-    <div className={`pointer-events-auto relative ${selection || dock ? "w-[min(600px,100%)]" : "w-[min(460px,100%)]"} min-w-60`} onPointerDown={(e) => e.stopPropagation()} data-codemap-ask-field={selection ? "selection" : "plain"}>
-      {dock ? <DockedChat t={t} {...dock} /> : <Suggestions t={t} list={hits} onPick={(id) => onOpen(id)} className="absolute bottom-[calc(100%+6px)] left-0 right-0" />}
-      {/* One card: with a selection, its place and actions sit on top of the field as a slim head, joined by a hairline. */}
-      <div className={`cb-pop overflow-hidden ${selection ? "rounded-[18px]" : "rounded-full"}`}>
+    <div className={`pointer-events-auto relative ${tall ? "w-[min(600px,100%)]" : "w-[min(460px,100%)]"} min-w-60 transition-[width] duration-200 ease-out`} onPointerDown={(e) => e.stopPropagation()} onMouseLeave={() => setRecentOpen(false)} data-codemap-ask-field={selection ? "selection" : "plain"}>
+      <Suggestions t={t} list={hits} onPick={(id) => onOpen(id)} className="absolute bottom-[calc(100%+6px)] left-0 right-0" />
+      {/* One card, top to bottom: the recent threads (hover over the bubble), the chat, the selection's head, the field — each part
+          slides in and out inside it, joined by hairlines, so nothing floats apart from the composer. */}
+      <div className={`cb-pop overflow-hidden transition-[border-radius] duration-200 ${tall ? "rounded-[18px]" : "rounded-full"}`} data-codemap-ask-card>
+        <Slide open={showRecent} data="recent">
+          <div className="border-b border-edge/60 p-1.5" role="listbox" aria-label={t("Recent questions")} data-codemap-recent>
+            <div className="px-2 pb-1 pt-0.5 text-[11px] text-dim">{t("Recent questions")}</div>
+            {recent.map((r) => (
+              <button key={r.id} type="button" role="option" aria-selected={dock?.q.openId === r.id} className={`${menuRow} w-full`} onClick={() => { setRecentOpen(false); onPickRecent(r.id); }} data-codemap-recent-row={r.id}>
+                <span className="min-w-0 truncate text-fg">{r.title || r.preview}</span>
+                {r.running ? <span className="cb-cm-pulse ml-auto shrink-0 pl-2 text-[11px] text-dim">{t("Answering…")}</span>
+                  : r.stale ? <span className="ml-auto shrink-0 pl-2 text-[11px] text-dim">{t("Code changed since")}</span> : null}
+              </button>
+            ))}
+          </div>
+        </Slide>
+        {dock && <Slide open={docked} data="dock"><DockedChat t={t} {...dock} /></Slide>}
         {selection && (
           <div className="flex items-center gap-2 border-b border-edge/60 py-1 pl-3.5 pr-1.5" data-codemap-ask-head>
             <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={selection.place} data-codemap-ask-place>
@@ -68,9 +90,10 @@ export function QuestionField({ t, draft, setDraft, context, threads, onOpen, on
           </div>
         )}
         <form className="flex items-center gap-2 py-1 pl-3.5 pr-1" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onAsk(); else onOpen(null); }}>
-          <BubbleIcon />
-          <input ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={dock ? t("Ask a follow-up…") : t("Ask about the code…")} aria-label={t("Ask about the code…")}
-            onKeyDown={(e) => { if (e.key === "Escape" && dock) { e.preventDefault(); e.stopPropagation(); dock.onClose(); } }}
+          <button type="button" className="-m-1 grid shrink-0 place-items-center rounded-md p-1 text-dim hover:text-fg" onMouseEnter={() => setRecentOpen(true)} onClick={() => setRecentOpen((v) => !v)}
+            aria-label={t("Recent questions")} aria-expanded={showRecent} data-codemap-recent-toggle><BubbleIcon /></button>
+          <input ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={docked ? t("Ask a follow-up…") : t("Ask about the code…")} aria-label={t("Ask about the code…")}
+            onKeyDown={(e) => { if (e.key === "Escape" && (docked || showRecent)) { e.preventDefault(); e.stopPropagation(); if (showRecent) setRecentOpen(false); else dock?.onClose(); } }}
             onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)} spellCheck={false}
             className="min-w-0 flex-1 bg-transparent py-1 text-[12.5px] text-fg outline-none placeholder:text-dim" data-codemap-ask-input />
           {context.length > (selection ? 1 : 0) && <span className="shrink-0 text-[11px] tabular-nums text-dim" title={context.map(chipText).join(", ")} data-codemap-ask-count>{t("{n} in context", { n: context.length })}</span>}
@@ -82,19 +105,29 @@ export function QuestionField({ t, draft, setDraft, context, threads, onOpen, on
   );
 }
 
-type DockProps = { q: QuestionsState; refs: MarkdownReferences | null; onHandover: ((text: string) => void) | null; onClose: () => void; onExpand: () => void };
+/** A part of the bottom card that slides open and shut: the row height runs from 0 to its content (grid 0fr → 1fr), so it eases
+ *  in and out at any height; shut, it is inert — no focus, no clicks. */
+function Slide({ open, data, children }: { open: boolean; data: string; children: React.ReactNode }) {
+  return (
+    <div className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${open ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`} inert={!open} data-codemap-slide={data} data-open={open || undefined}>
+      <div className="min-h-0 overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
+type DockProps = { q: QuestionsState; refs: MarkdownReferences | null; onHandover: ((text: string) => void) | null; onClose: () => void; onExpand: () => void; open: boolean };
 
 /** The chat over the bottom field: it grows with the answer while it streams, up to DOCK_MAX, then scrolls; a button (or ⌘L)
  *  moves the thread into the side column, × or Escape puts it away (the thread stays saved). */
 const DOCK_MAX = "min(60vh, 520px)";
-function DockedChat({ t, q, refs, onHandover, onClose, onExpand }: { t: T } & DockProps) {
+function DockedChat({ t, q, refs, onHandover, onClose, onExpand }: { t: T } & Omit<DockProps, "open">) {
   const body = useRef<HTMLDivElement>(null);
   const running = q.turns[q.turns.length - 1]?.status === "running";
   const lastAnswer = q.turns[q.turns.length - 1]?.answer ?? "";
   // Follow the answer while it streams: the newest line stays in view once the chat stops growing.
   useEffect(() => { const el = body.current; if (el) el.scrollTop = el.scrollHeight; }, [q.turns.length, lastAnswer.length]);
   return (
-    <div className="cb-pop absolute bottom-[calc(100%+8px)] left-0 right-0 flex flex-col overflow-hidden rounded-[18px]" style={{ maxHeight: DOCK_MAX }} role="dialog" aria-label={t("Questions")} data-codemap-dock>
+    <div className="flex flex-col border-b border-edge/60" style={{ maxHeight: DOCK_MAX }} role="dialog" aria-label={t("Questions")} data-codemap-dock>
       <div className="flex shrink-0 items-center gap-1 border-b border-edge/60 py-1 pl-3.5 pr-1.5" data-codemap-dock-head>
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-fg">{q.opened?.title || q.opened?.preview || t("Question")}</span>
         {q.opened?.stale && <span className="shrink-0 rounded-md bg-hover px-1.5 py-0.5 text-[10.5px] text-dim" title={t("A function this answer rests on changed since.")}>{t("Code changed since")}</span>}
