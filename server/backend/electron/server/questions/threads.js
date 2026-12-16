@@ -11,6 +11,8 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { getActiveProviderId, isProviderId, providerForChat } from "../providers/index.js";
 import { defaultModelFor } from "../account/providers.js";
+import { deleteChatPermanently } from "../chats/erase.js";
+import { ultracodeFollowUp } from "../chats/ultracode.js";
 import { effortSavable } from "../workflows.js";
 import { InstanceChoiceError, instanceChoice } from "../runs/instance-switch.js";
 import { deliverUserPrompt } from "../runs/queue.js";
@@ -161,8 +163,8 @@ export async function createThread(project, b) {
   const refused = startTurn(chat, q.text, c.chips);
   if (refused) {
     // Nothing was answered: the thread goes again instead of lying in the list with one failed question.
+    deleteChatPermanently(store.getChat(chat.id));
     store.deleteQuestionRows(chat.id);
-    store.deleteChat(chat.id);
     return refused;
   }
   void maybeAutoTitle(store.getChat(chat.id), q.text, "").catch(() => {});
@@ -213,7 +215,7 @@ export async function patchThread(chat, b) {
       store.archiveChat(chat.id, Date.now(), "user");
     } else if (!body.archived && chat.archivedAt) store.fetchChatBack(chat.id);
   }
-  if (Object.keys(fields).length) store.updateChat(chat.id, fields);
+  if (Object.keys(fields).length) store.updateChat(chat.id, ultracodeFollowUp(chat, fields));
   return { status: 200, body: { thread: await threadView(store.getChat(chat.id)) } };
 }
 
