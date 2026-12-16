@@ -815,16 +815,18 @@ export function selectionBarOf(selFn: CodemapFunction | null, selNode: MapNode |
 }
 
 /** "Open in code" and "What depends on this?" of a selection — in the canvas's bar or in the question field. */
-export function SelectionActions({ t, bar, onOpenInCode, onImpact }: { t: T; bar: SelectionBar; onOpenInCode: (path: string, line: number, character: number) => void; onImpact?: (key: string) => void }) {
+export function SelectionActions({ t, bar, onOpenInCode, onImpact, compact = false }: { t: T; bar: SelectionBar; onOpenInCode: (path: string, line: number, character: number) => void; onImpact?: (key: string) => void; compact?: boolean }) {
+  // `compact`: the quiet size of the question field's head — small text buttons without a frame.
+  const btn = compact ? "rounded-md px-1.5 py-0.5 text-[11px] text-dim hover:bg-hover hover:text-fg" : ghostSm;
   return (
     <>
       {bar.code && (
-        <button type="button" className={`${ghostSm} shrink-0 whitespace-nowrap`} onClick={() => bar.code && onOpenInCode(bar.code.path, bar.code.line, bar.code.character)} data-codemap-open-code>
+        <button type="button" className={`${btn} shrink-0 whitespace-nowrap`} onClick={() => bar.code && onOpenInCode(bar.code.path, bar.code.line, bar.code.character)} data-codemap-open-code>
           {t("Open in code")}
         </button>
       )}
       {bar.impact && onImpact && (
-        <button type="button" className={`${ghostSm} inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap`} onClick={() => bar.impact && onImpact(bar.impact)} title={t("Light up every function that calls it, directly or through others, up to the entry points")} data-codemap-impact-button>
+        <button type="button" className={`${btn} inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap`} onClick={() => bar.impact && onImpact(bar.impact)} title={t("Light up every function that calls it, directly or through others, up to the entry points")} data-codemap-impact-button>
           <ImpactGlyph />{t("What depends on this?")}
         </button>
       )}

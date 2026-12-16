@@ -293,8 +293,9 @@ const SOURCE_CHECKS = {
     has(w, C, "{bar && !barInField && (", "the canvas draws no bar of its own while the question field stands at the bottom");
     has(w, C, "useEffect(() => { onBar?.(bar); }, [bar, onBar]);", "it hands its selection to the view");
     if (count(w, V, "barInField={fieldShown}\n              onBar={setBar}") !== 2) throw new Error(`${V}: both maps hand their selection to the field`);
-    has(w, V, "selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} /> }} />", "the field carries the selection's place and actions");
-    has(w, Q, "{selection.place}</span>\n            {selection.actions}", "and shows them");
+    has(w, V, "selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} compact /> }} />", "the field carries the selection's place and actions");
+    has(w, Q, "<div className=\"flex shrink-0 items-center gap-0.5\">{selection.actions}</div>", "and shows them in its head");
+    has(w, Q, "<div className={`cb-pop overflow-hidden ${selection ? \"rounded-[18px]\" : \"rounded-full\"}`}>", "head and field are one card");
   },
   context(w) {
     has(w, C, "const ask = e.altKey && n && !opts?.click && latest.current.onAsk ? () => latest.current.onAsk?.(n.key) : undefined;", "FK7: ⌥-click on a box");
@@ -370,7 +371,8 @@ const SOURCE_SABOTAGES = {
   "the tab still reads Questions": { file: V, old: "data-codemap-side-tab=\"questions\">{t(\"Chat\")}</button>", fresh: "data-codemap-side-tab=\"questions\">{t(\"Questions\")}</button>", catches: "place" },
   "two bars at the bottom": { file: C, old: "{bar && !barInField && (", fresh: "{bar && (", catches: "place" },
   "the field without the selection": { file: V, old: "selection={bar && { place:", fresh: "selection={null && { place:", catches: "place" },
-  "the field hides the actions": { file: Q, old: "{selection.place}</span>\n            {selection.actions}", fresh: "{selection.place}</span>", catches: "place" },
+  "the field hides the actions": { file: Q, old: "items-center gap-0.5\">{selection.actions}</div>", fresh: "items-center gap-0.5\"></div>", catches: "place" },
+  "head apart from the field": { file: Q, old: "<div className={`cb-pop overflow-hidden ${selection", fresh: "<div className={`overflow-hidden ${selection", catches: "place" },
   "⌥-click selects": { file: C, old: "const click = e.button !== 0 ? undefined : ask ?? opts?.click", fresh: "const click = e.button !== 0 ? undefined : opts?.click", catches: "context" },
   "⌥-click on a row hands the box in": { file: C, old: "if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; }", fresh: "", catches: "context" },
   "the menu adds nothing": { file: C, old: "onClick={() => { onAsk?.(menu.ask); setMenu(null); }} data-codemap-menu-ask>", fresh: "onClick={() => setMenu(null)} data-codemap-menu-ask>", catches: "context" },

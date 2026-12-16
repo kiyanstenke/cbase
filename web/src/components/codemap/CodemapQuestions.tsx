@@ -53,22 +53,27 @@ export function QuestionField({ t, draft, setDraft, context, threads, onOpen, on
   const hits = useMemo(() => (focused ? suggestThreads(threads, draft, context) : []), [focused, threads, draft, context]);
   return (
     <div className="pointer-events-none absolute bottom-3 z-20 flex justify-center" style={{ left: area.left, right: area.right }} data-codemap-ask-strip>
-    <div className={`pointer-events-auto relative ${selection ? "w-[min(820px,100%)]" : "w-[min(460px,100%)]"} min-w-60`} onPointerDown={(e) => e.stopPropagation()} data-codemap-ask-field={selection ? "selection" : "plain"}>
+    <div className={`pointer-events-auto relative ${selection ? "w-[min(600px,100%)]" : "w-[min(460px,100%)]"} min-w-60`} onPointerDown={(e) => e.stopPropagation()} data-codemap-ask-field={selection ? "selection" : "plain"}>
       <Suggestions t={t} list={hits} onPick={(id) => onOpen(id)} className="absolute bottom-[calc(100%+6px)] left-0 right-0" />
-      <form className="cb-pop flex items-center gap-2 rounded-full py-1 pl-3.5 pr-1" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onAsk(); else onOpen(null); }}>
-        <BubbleIcon />
-        <input ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("Ask about the code…")} aria-label={t("Ask about the code…")}
-          onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)} spellCheck={false}
-          className="min-w-0 flex-1 bg-transparent py-1 text-[12.5px] text-fg outline-none placeholder:text-dim" data-codemap-ask-input />
-        {context.length > (selection ? 1 : 0) && <span className="shrink-0 text-[11px] tabular-nums text-dim" title={context.map(chipText).join(", ")} data-codemap-ask-count>{t("{n} in context", { n: context.length })}</span>}
-        {selection ? (
-          <>
-            <span className="h-4 w-px shrink-0 bg-edge" aria-hidden />
-            <span className="min-w-0 max-w-[45%] shrink truncate font-mono text-[11.5px] text-dim" title={selection.place} data-codemap-ask-place>{selection.place}</span>
-            {selection.actions}
-          </>
-        ) : <kbd className="shrink-0 rounded-md px-1.5 font-sans text-[11px] text-dim">⌘L</kbd>}
-      </form>
+      {/* One card: with a selection, its place and actions sit on top of the field as a slim head, joined by a hairline. */}
+      <div className={`cb-pop overflow-hidden ${selection ? "rounded-[18px]" : "rounded-full"}`}>
+        {selection && (
+          <div className="flex items-center gap-2 border-b border-edge/60 py-1 pl-3.5 pr-1.5" data-codemap-ask-head>
+            <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={selection.place} data-codemap-ask-place>
+              <span className="text-dim">{selection.place.slice(0, selection.place.lastIndexOf("/") + 1)}</span><span className="text-fg/85">{selection.place.slice(selection.place.lastIndexOf("/") + 1)}</span>
+            </span>
+            <div className="flex shrink-0 items-center gap-0.5">{selection.actions}</div>
+          </div>
+        )}
+        <form className="flex items-center gap-2 py-1 pl-3.5 pr-1" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onAsk(); else onOpen(null); }}>
+          <BubbleIcon />
+          <input ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("Ask about the code…")} aria-label={t("Ask about the code…")}
+            onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)} spellCheck={false}
+            className="min-w-0 flex-1 bg-transparent py-1 text-[12.5px] text-fg outline-none placeholder:text-dim" data-codemap-ask-input />
+          {context.length > (selection ? 1 : 0) && <span className="shrink-0 text-[11px] tabular-nums text-dim" title={context.map(chipText).join(", ")} data-codemap-ask-count>{t("{n} in context", { n: context.length })}</span>}
+          <kbd className="shrink-0 rounded-md px-1.5 font-sans text-[11px] text-dim">⌘L</kbd>
+        </form>
+      </div>
     </div>
     </div>
   );
