@@ -135,18 +135,19 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     // a row that serves an endpoint carries its label in front of the name (the "Full names" width counts it)
     const rowName = (id: string) => { const g = fns.get(id); const ep = endpointOf(id); return g ? `${ep ? `${ep} ` : ""}${g.container ? `${g.container}.${g.name}` : g.name}` : ""; };
     const sub = (n: MapNode) => (n.kind === "entry" ? n.path : n.kind === "function" && n.fn ? endpointOf(n.fn) : "");
-    // The room the marks beside a name take (the same marks `marks`, `agentAt`, `askedAt` and `notedAt` draw), so a box is
+    // The room the marks beside a name take (the same marks `hotBadge`, `marks`, `agentAt`, `askedAt` and `notedAt` draw), so a box is
     // as wide as its whole name AND its marks — names are never cut.
+    const heat = hotspots(degree); // the callers badge (`hotBadge`; `hot` is declared further down)
     const markPx = (id: string): number => {
       const f = fns.get(id);
       if (!f) return 0;
       const count = (n: number | undefined) => (n ? 24 + String(n).length * 6.5 : 0);
-      return Math.ceil((f.change ? t(f.change === "new" ? "new" : "changed").length * 6.2 + 24 : 0) + (unused.has(id) ? t("unused?").length * 6 + 8 : 0)
+      return Math.ceil(8 + (heat.get(id) ? count(degree.get(id)?.callers ?? 0) : 0) + (f.change ? t(f.change === "new" ? "new" : "changed").length * 6.2 + 24 : 0) + (unused.has(id) ? t("unused?").length * 6 + 8 : 0)
         + (agent?.fns.get(id) ? 22 : 0) + (onAsked ? count(asked?.get(id)) : 0) + (onNotes ? count(noted?.get(id)) : 0));
     };
     return new Map(view.nodes.map((n) => [n.key, nodeSize(n.kind, n.label, n.rows.length, n.more, sub(n),
       { rows: n.rows.map(rowName), rowMarks: n.rows.map(markPx), marks: n.kind === "function" && n.fn ? markPx(n.fn) : 0 })]));
-  }, [view, fns, entry, unused, agent, asked, noted, onAsked, onNotes, t]);
+  }, [view, fns, entry, unused, agent, asked, noted, onAsked, onNotes, degree, t]);
   const { auto, bands } = useMemo(() => {
     const ns = view.nodes.map((n) => ({ key: n.key, ...sizes.get(n.key)! }));
     const es = view.bundled.map((e) => ({ from: e.from.node, to: e.to.node }));

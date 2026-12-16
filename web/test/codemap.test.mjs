@@ -856,7 +856,8 @@ const SOURCE_CHECKS = {
     has(w, V, "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", "the settings are kept");
     has(w, V, "onClick={() => setSettingsOpen((v) => !v)}", "the gear opens the settings");
     has(w, C, "{ rows: n.rows.map(rowName), rowMarks: n.rows.map(markPx), marks: n.kind === \"function\" && n.fn ? markPx(n.fn) : 0 })]));", "the canvas always sizes by the whole names and their marks");
-    has(w, C, "}, [view, fns, entry, unused, agent, asked, noted, onAsked, onNotes, t]);", "and sizes again when a mark comes or goes");
+    has(w, C, "}, [view, fns, entry, unused, agent, asked, noted, onAsked, onNotes, degree, t]);", "and sizes again when a mark comes or goes");
+    has(w, C, "(heat.get(id) ? count(degree.get(id)?.callers ?? 0) : 0)", "the callers badge counts too");
     if (/fullNames/.test(w[V]) || /fullNames/.test(w[C])) throw new Error("names are never cut: no full-names setting is left");
     if ((w[V].match(/onlySelected=\{settings\.onlySelected\}/g) || []).length !== 2 || (w[V].match(/markedEdges=\{settings\.markedEdges\}/g) || []).length !== 2) throw new Error(`${V}: both maps take the settings`);
   },
@@ -1245,7 +1246,8 @@ const SOURCE_SABOTAGES = {
   "bar overflows": { file: "components/codemap/CodemapView.tsx", old: "Math.min(1, Math.max(0, done / total))", fresh: "done / total", catches: "loading" },
   "reduced motion hides the arrows": { file: "app/globals.css", old: ".cb-cm-edge { animation: none; stroke-dashoffset: 0; }", fresh: ".cb-cm-edge { animation: none; }", catches: "loading" },
   "names cut again": { file: "components/codemap/CodemapCanvas.tsx", old: "{ rows: n.rows.map(rowName), rowMarks: n.rows.map(markPx), marks: n.kind === \"function\" && n.fn ? markPx(n.fn) : 0 })]));", fresh: "null)]));", catches: "settings" },
-  "sizes not redone when a mark comes": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, fns, entry, unused, agent, asked, noted, onAsked, onNotes, t]);", fresh: "}, [view, fns, entry]);", catches: "settings" },
+  "the callers badge takes no room": { file: "components/codemap/CodemapCanvas.tsx", old: "(heat.get(id) ? count(degree.get(id)?.callers ?? 0) : 0)", fresh: "0", catches: "settings" },
+  "sizes not redone when a mark comes": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, fns, entry, unused, agent, asked, noted, onAsked, onNotes, degree, t]);", fresh: "}, [view, fns, entry]);", catches: "settings" },
   "full-names setting back": { file: "components/codemap/CodemapView.tsx", old: "type MapSettings = { onlySelected: boolean;", fresh: "type MapSettings = { fullNames: boolean; onlySelected: boolean;", catches: "settings" },
   "settings not kept": { file: "components/codemap/CodemapView.tsx", old: "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", fresh: "try { void SETTINGS_KEY; }", catches: "settings" },
   "a right-click shows the browser menu": { file: "components/codemap/CodemapCanvas.tsx", old: "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (onAsk) openMenu(e, n.key, n.key, n.kind === \"function\" ? n.fn ?? null : null); else onMark?.(n.key); },", fresh: "", catches: "marks" },
