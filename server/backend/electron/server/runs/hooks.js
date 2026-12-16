@@ -188,6 +188,8 @@ function log(kind, name, e) {
 //                         DEFAULT, the coding chat) ⇒ the turn ends without its agents, they keep running at their
 //                         owner (runs/agents.js) and report as a completion notice via the wake path. Exception:
 //                         the switch "hold" answers true — an open graph workflow always holds.
+//   push                  false ⇒ the turn's end sends no push notice (a question thread of the code map is read where it
+//                         was asked); true (the default) ⇒ the chat's notification choice decides.
 export function runKindDefault(chat) {
   return {
     chat,
@@ -197,6 +199,7 @@ export function runKindDefault(chat) {
     permissionMode: chat.permissionMode || "bypassPermissions",
     timeZone: "",
     hold: false,
+    push: true,
   };
 }
 

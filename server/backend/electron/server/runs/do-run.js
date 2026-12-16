@@ -215,6 +215,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   // Does a live background agent keep this turn open? A question to the run kind (runs/hooks.js `hold`), not to the
   // core; set from the preparation. Default yes.
   let holdAgents = true;
+  let pushByKind = true; // the run kind's `push` (runs/hooks.js runKindDefault): false ⇒ no push notice at the turn's end
   let runAborted = false; // `/stop`: the turn ends with its foreground agents, see finally
   let atServerEnd = false; // the turn died at the server's end: active_runs stays, the restart continues it
   let drainTimer = null; // deadline after which stdin is closed despite open wake reasons (see below)
@@ -271,6 +272,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // Asked only here, not per tick: the answer is a property of the run (the driver sets "running" before it calls
     // doRun), and a holding run kind does not ask at all — hence the golden runs do not see the switch.
     holdAgents = preparation.hold !== false || turnout("hold", { chat }) === true;
+    pushByKind = preparation.push !== false;
     // This chat's named toolset ('' = the full one). It decides further down on MCP offering, builtinTools and
     // allowedTools — and here on the tool lore in the prompt, so description and execution do not drift apart.
     const { toolset, builtinTools, permissionMode, timeZone } = preparation;
@@ -1509,7 +1511,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         // push right after would be the same required attention twice.
         // A scheduled run reports through its own notification (written by the run end); the human's turns in the
         // same chat do not.
-        push: !openAskOf(chat.id) && !chat.scheduleRunId && !(chat.jobId && cause === "schedule") && finishedAllowed,
+        push: pushByKind && !openAskOf(chat.id) && !chat.scheduleRunId && !(chat.jobId && cause === "schedule") && finishedAllowed,
       });
       // The turn completion: an earmarked graph workflow begins NOW — `running` has fallen, the driver starts its
       // first step as a run of its own. The start turn does not count as a step: `workflowRunning` above was false for

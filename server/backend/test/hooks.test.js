@@ -152,6 +152,8 @@ test("runKindDefault: the default of an ordinary run - exactly the values with w
     // does not hold its turn, the agent reports by completion notice; the special run kinds announce "hold" explicitly,
     // graph chats via the switch "hold".
     hold: false,
+    // The turn's end pushes by the chat's choice; a question thread of the code map says false (questions/run-kind.js).
+    push: true,
   });
   // The permission mode of the chat stays if it has one (do-run.js: `chat.permissionMode || "bypassPermissions"`).
   assert.equal(runKindDefault({ id: "c2", permissionMode: "plan" }).permissionMode, "plan");
