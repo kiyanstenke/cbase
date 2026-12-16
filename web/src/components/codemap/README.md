@@ -42,6 +42,12 @@ or opens a function's flow diagram. The server builds the index from the languag
    rules (chips, references, suggestions, hand-over, warm-up gate): `lib/codemap-questions.ts`; the data: `questionsData.ts`
    (answers are read again every 800 ms while one runs; the field warms the agent on focus, at most once a minute). Guard
    `web/test/codemap-questions.test.mjs`.
+6. **How do notes on a function work?** (spec "Notizen an Funktionen der Codekarte", NO1/NO2) Short Markdown notes per function,
+   kept per project on the server (`lib/api/notes.ts`, data `notesData.ts`, pure rules `lib/codemap-notes.ts`). The context menu's
+   "Add note" or "Notes" in the selection's head over the question field opens a small window beside the box or over the field
+   (`CodemapNotes.tsx` `NoteWindow`: newest first, edit and delete per note, ⌘Enter saves, Escape closes). A function with notes
+   carries a grey note mark with the count beside the speech bubble; the hover card shows the newest note's first line. Notes whose
+   function left the graph stay and are listed under "Orphaned notes: n" in the status line. Guard `web/test/codemap-notes.test.mjs`.
 
 ## Map
 
@@ -53,5 +59,7 @@ or opens a function's flow diagram. The server builds the index from the languag
 | `codemapData.ts` | The data hook (see above). |
 | `CodemapQuestions.tsx` | The questions' field (collapsed) and column (open): head with model, effort and instance, thread list, thread, chips (question 5). |
 | `questionsData.ts` | The questions' data hook: threads, turns while an answer runs, marks per function, prefs, warm-up. |
+| `CodemapNotes.tsx` | The note window of one function and the list of orphaned notes (question 6). |
+| `notesData.ts` | The notes' data hook: all notes of the project, per function, counts; add, edit, delete reload them. |
 
 Checked by hand in a real browser (not in the gate): pan/zoom feel, dragging, the hover card's position.

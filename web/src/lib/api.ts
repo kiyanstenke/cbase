@@ -28,3 +28,4 @@ export * from "./api/instructions.js";
 export * from "./api/log-window.js";
 export * from "./api/codemap.js";
 export * from "./api/questions.js";
+export * from "./api/notes.js";

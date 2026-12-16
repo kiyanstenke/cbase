@@ -8,6 +8,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Code map: notes on functions. Right-click a box or row and choose "Add note", or use "Notes" in the selection's head over the
+  question field; a small window beside the box lists the function's notes newest first (Markdown, each editable and deletable)
+  and takes a new one (⌘Enter saves). A function with notes carries a quiet grey note mark with the count, a click opens the
+  window, and the hover card shows the newest note's first line. Notes are kept per project; a note whose function is gone stays
+  and is listed under "Orphaned notes" in the status line.
 - Code map: ask an AI about the code without leaving the map. A slim field at the bottom ("Ask about the code…", ⌘L) opens a
   column that shares the flow sheet's place as the tabs "Code | Chat". A selected box's place, "Open in code" and "What
   depends on this?" stand inside that field instead of a second bar. The selected box comes along as context; ⌥-click or the

@@ -15,6 +15,7 @@ import type { CodemapFunction } from "@/lib/api";
 import { hotspots, isUnder, levelStep, neighbourhood, touching, type LevelStep, type LevelView, type MapEdge, type MapNode } from "@/lib/codemap";
 import { anchorPoint, banded, bandLabelWidth, BAND_SIDE, boundsOf, centreOn, columnsOf, minimapFit, zoomAt, edgeMiddle, edgePath, layered, routeBox, routeThrough, nodeSize, hoverCardPlace, overlaps, snapOut, spanRect, viewRect, ROW_H, HEADER_H, type Point, type Rect, type Route, type View } from "@/lib/codemap-layout";
 import { textPx } from "@/lib/appearance";
+import { NoteGlyph } from "@/components/codemap/CodemapNotes";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
 const BUNDLE_BELOW = 0.55;
@@ -51,7 +52,7 @@ const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP"
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump, onAsk, asked, onAsked, barInField = false, onBar, cornerHidden = false, barArea }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump, onAsk, asked, onAsked, noted, notePreview, onNotes, barInField = false, onBar, cornerHidden = false, barArea }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -105,6 +106,12 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   /** FK13: the question threads per function (grey speech bubble with the count); a click opens the questions filtered to it. */
   asked?: ReadonlyMap<string, number>;
   onAsked?: (fnId: string) => void;
+  /** Notes (spec "Notizen an Funktionen der Codekarte", NO2): the count per function (a grey note mark beside the speech bubble), the
+   *  first line of the newest note (in the hover card), and the way to the note window at a point of the pane (`write`: opened to
+   *  write a new one — the context menu's "Add note"). */
+  noted?: ReadonlyMap<string, number>;
+  notePreview?: ReadonlyMap<string, string>;
+  onNotes?: (fnId: string, at: Point, write: boolean) => void;
   /** The question field stands at the bottom centre: the selection bar sits above it. */
   /** The question field stands at the bottom (CodemapView): the selection's place and actions go into it (`onBar`) instead
    *  of a bar of their own — one bar at the bottom, never two. */
@@ -521,12 +528,21 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
       </button>
     );
   };
-  // The context menu (only with questions): mark the box, or hand the box or row in as a chip.
-  const [menu, setMenu] = useState<{ mark: string; ask: string; x: number; y: number } | null>(null);
-  const openMenu = (e: React.MouseEvent, mark: string, ask: string) => {
-    const r = box.current?.getBoundingClientRect();
-    setMenu({ mark, ask, x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) });
+  // NO2: the notes on a function — grey like the question mark, with the count; a click opens the note window beside it.
+  const notedAt = (id: string) => {
+    const n = noted?.get(id);
+    if (!n || !onNotes) return null;
+    return (
+      <button type="button" className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-1 text-[10px] tabular-nums text-dim hover:bg-hover hover:text-fg" title={t("{n} notes", { n })}
+        aria-label={t("{n} notes", { n })} onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onNotes(id, at(e), false); }} data-codemap-noted={n}>
+        <NoteGlyph />{n}
+      </button>
+    );
   };
+  const at = (e: React.MouseEvent): Point => { const r = box.current?.getBoundingClientRect(); return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) }; };
+  // The context menu (only with questions): mark the box, hand the box or row in as a chip, or add a note to its function.
+  const [menu, setMenu] = useState<{ mark: string; ask: string; note: string | null; x: number; y: number } | null>(null);
+  const openMenu = (e: React.MouseEvent, mark: string, ask: string, note: string | null) => setMenu({ mark, ask, note, ...at(e) });
   useEffect(() => {
     if (!menu) return;
     const beside = (e: MouseEvent) => { if (!(e.target as Element | null)?.closest?.("[data-codemap-menu]")) setMenu(null); };
@@ -590,7 +606,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
             style: { left: p.x, top: p.y, width: s.w, height: s.h },
             onPointerDown: (e: React.PointerEvent) => down(e, n),
             onDoubleClick: (e: React.MouseEvent) => { e.stopPropagation(); cancelOpen(); if (n.enterable || n.kind === "function") enterBox(n); },
-            onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (onAsk) openMenu(e, n.key, n.key); else onMark?.(n.key); },
+            onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (onAsk) openMenu(e, n.key, n.key, n.kind === "function" ? n.fn ?? null : null); else onMark?.(n.key); },
             onPointerEnter: () => hoverBox(n.key),
             onPointerLeave: () => hoverBox(null),
             "data-codemap-marked": marked?.has(n.key) ? "" : undefined,
@@ -620,6 +636,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                   {marks(f)}
                   {agentAt(agent?.fns.get(f.id))}
                   {askedAt(f.id)}
+                  {notedAt(f.id)}
                 </div>
                 {entry?.endpoints?.has(f.id)
                   ? <div className="flex min-w-0 pl-[18px]" title={t("{n} lines", { n: f.lines })}>{endpointChip(f.id, "text-[10.5px]")}</div>
@@ -654,7 +671,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                       className={`mx-1 flex items-center gap-1.5 rounded-md px-1.5 ${entry?.fns.has(id) ? ENTRY_EDGE : ""} ${rowSel ? "bg-accent/15" : "hover:bg-hover"} ${pale(id) && !pale(n.key) ? "opacity-40" : ""} ${unused.has(id) ? "opacity-55" : ""} ${glow.has(id) ? "bg-accent/10" : ""}`}
                       style={{ height: ROW_H }}
                       onPointerDown={(e) => { const quiet = quietClick(e); if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; } down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } }); }}
-                      onContextMenu={(e) => { if (!onAsk) return; e.preventDefault(); e.stopPropagation(); openMenu(e, n.key, id); }}
+                      onContextMenu={(e) => { if (!onAsk) return; e.preventDefault(); e.stopPropagation(); openMenu(e, n.key, id, id); }}
                       onDoubleClick={(e) => { e.stopPropagation(); cancelOpen(); onFlow(id); }}
                       onMouseEnter={hoverOn(id)} onMouseLeave={hoverOff}
                       data-codemap-row={id}
@@ -666,6 +683,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                       {marks(g)}
                       {agentAt(agent?.fns.get(id))}
                       {askedAt(id)}
+                      {notedAt(id)}
                       <span className="ml-auto shrink-0 text-[10.5px] tabular-nums text-dim">{g.lines}</span>
                     </div>
                   );
@@ -716,6 +734,11 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
               <span aria-label={t("Callees")}>{`→ ${dg?.callees ?? 0}`}</span>
               {f.exported && <span>{`· ${t("Exported")}`}</span>}
             </div>
+            {notePreview?.get(f.id) && (
+              <div className="flex max-w-full items-center gap-1.5 border-t border-edge px-2.5 py-1.5 text-[11px] text-dim" data-codemap-card-note>
+                <span className="shrink-0"><NoteGlyph /></span><span className="min-w-0 truncate">{notePreview.get(f.id)}</span>
+              </div>
+            )}
           </div>
         );
       })()}
@@ -755,6 +778,11 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           <button type="button" role="menuitem" className={`${menuRow} w-full`} onClick={() => { onMark?.(menu.mark); setMenu(null); }} data-codemap-menu-mark>
             <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm outline-1 outline-danger" aria-hidden /><span>{marked?.has(menu.mark) ? t("Remove the mark") : t("Mark the box")}</span>
           </button>
+          {menu.note && onNotes && (
+            <button type="button" role="menuitem" className={`${menuRow} w-full`} onClick={() => { if (menu.note) onNotes(menu.note, { x: menu.x, y: menu.y }, true); setMenu(null); }} data-codemap-menu-note>
+              <NoteGlyph /><span>{t("Add note")}</span>
+            </button>
+          )}
         </div>
       )}
       {view.nodes.length === 0 && <div className="pointer-events-none absolute inset-0 grid place-items-center text-[13px] text-dim">{t("Nothing to show on this level.")}</div>}
@@ -808,21 +836,22 @@ const PenGlyph = () => (
   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" /></svg>
 );
 /** The selection's offer at the bottom of the map (place, open in code, what depends on it). */
-export type SelectionBar = { place: string; code: { path: string; line: number; character: number } | null; impact: string | null };
+export type SelectionBar = { place: string; code: { path: string; line: number; character: number } | null; impact: string | null; fn: string | null };
 
 /** The bar of a selected function or box: null without a selection; `code` for a function, file or entry point; `impact` (the
  *  function id or the path) for a function, file or folder when the map offers the impact. */
 export function selectionBarOf(selFn: CodemapFunction | null, selNode: MapNode | null, canImpact: boolean): SelectionBar | null {
-  if (selFn) return { place: `${selFn.file}:${selFn.start.line + 1}`, code: { path: selFn.file, line: selFn.selection.line, character: selFn.selection.character }, impact: canImpact ? selFn.id : null };
+  if (selFn) return { place: `${selFn.file}:${selFn.start.line + 1}`, code: { path: selFn.file, line: selFn.selection.line, character: selFn.selection.character }, impact: canImpact ? selFn.id : null, fn: selFn.id };
   if (!selNode) return null;
   const place = selNode.kind === "entry" ? `${selNode.path}:${(selNode.line ?? 0) + 1}` : selNode.path;
   const code = selNode.kind === "file" || selNode.kind === "entry" ? { path: selNode.path, line: selNode.line ?? 0, character: 0 } : null;
   const impact = canImpact && (selNode.kind === "file" || selNode.kind === "folder") ? selNode.path : null;
-  return { place, code, impact };
+  const fn = selNode.kind === "function" ? selNode.fn ?? null : null;
+  return { place, code, impact, fn };
 }
 
 /** "Open in code" and "What depends on this?" of a selection — in the canvas's bar or in the question field. */
-export function SelectionActions({ t, bar, onOpenInCode, onImpact, compact = false }: { t: T; bar: SelectionBar; onOpenInCode: (path: string, line: number, character: number) => void; onImpact?: (key: string) => void; compact?: boolean }) {
+export function SelectionActions({ t, bar, onOpenInCode, onImpact, compact = false, onNotes, notes = 0 }: { t: T; bar: SelectionBar; onOpenInCode: (path: string, line: number, character: number) => void; onImpact?: (key: string) => void; compact?: boolean; onNotes?: (fnId: string) => void; notes?: number }) {
   // `compact`: the quiet size of the question field's head — small text buttons without a frame.
   const btn = compact ? "rounded-md px-1.5 py-0.5 text-[11px] text-dim hover:bg-hover hover:text-fg" : ghostSm;
   return (
@@ -835,6 +864,12 @@ export function SelectionActions({ t, bar, onOpenInCode, onImpact, compact = fal
       {bar.impact && onImpact && (
         <button type="button" className={`${btn} inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap`} onClick={() => bar.impact && onImpact(bar.impact)} title={t("Light up every function that calls it, directly or through others, up to the entry points")} data-codemap-impact-button>
           <ImpactGlyph />{t("What depends on this?")}
+        </button>
+      )}
+      {bar.fn && onNotes && (
+        // NO2: the selected function's notes (with their count), or a first one.
+        <button type="button" className={`${btn} inline-flex shrink-0 items-center gap-1 whitespace-nowrap`} onClick={() => bar.fn && onNotes(bar.fn)} title={t("Notes on this function")} data-codemap-notes-button={notes}>
+          <NoteGlyph size={12} />{t("Notes")}{notes > 0 && <span className="tabular-nums">{notes}</span>}
         </button>
       )}
     </>

@@ -23,6 +23,10 @@ import { CodemapCanvas, SelectionActions, type CanvasMemo, type SelectionBar } f
 import { CodemapFlow } from "@/components/codemap/CodemapFlow";
 import { QuestionField, QuestionsColumn } from "@/components/codemap/CodemapQuestions";
 import { useQuestions } from "@/components/codemap/questionsData";
+import { NoteWindow, OrphanNotes } from "@/components/codemap/CodemapNotes";
+import { useNotes } from "@/components/codemap/notesData";
+import { firstLine, notePlace, noteTarget, orphanNotes, NOTE_W } from "@/lib/codemap-notes";
+import type { Point } from "@/lib/codemap-layout";
 import { addChip, autoChip, chipKey, chipOf, flowChip, questionContext, refParts } from "@/lib/codemap-questions";
 import type { MarkdownReferences } from "@/components/Markdown";
 import type { QuestionChip } from "@/lib/api";
@@ -148,7 +152,7 @@ const NO_WRITES: readonly AgentWrite[] = [];
 // The chip of an entry point in the impact list (the canvas's own chips, plus routes and roots).
 const IMPACT_CHIP: Record<ImpactEntry["kind"], string> = { http: "HTTP", route: "Route", page: "Page", main: "Program", hook: "Hook", tool: "Tool", scheduled: "Scheduled jobs", roots: "Root" };
 /** The lists left over the map: what depends on the selection, the unused candidates, what the agent of this chat changed. */
-type Panel = "impact" | "unused" | "agent";
+type Panel = "impact" | "unused" | "agent" | "orphans";
 const SHEET_MIN = 380;
 const SHEET_DEFAULT = 860;
 /** The two views of the map (spec Fassung 3, N1): by files, or by entry points. */
@@ -353,6 +357,29 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const agent = useMemo(() => (graph && settings.agentMarks && agentWrites.length ? agentMarks(graph, agentWrites) : null), [graph, settings.agentMarks, agentWrites]);
   const agentCount = agent ? agent.fns.size + agent.list.filter((x) => !x.fns.length).length : 0;
   const unusedFiles = useMemo(() => (whole && panel === "unused" ? unusedList(whole, unused) : []), [whole, unused, panel]);
+
+  // ── Notes (spec "Notizen an Funktionen der Codekarte", NO1/NO2) ──
+  const nt = useNotes(projectIdOf(target));
+  const setNoteError = nt.setError;
+  const notePreview = useMemo(() => new Map([...nt.byFn].map(([fn, l]) => [fn, firstLine(l[0].text)] as const)), [nt.byFn]);
+  // NO1: the notes whose function the graph (all of it, no filter) no longer has.
+  const orphans = useMemo(() => orphanNotes(nt.notes, graph ? graph.functions : null), [nt.notes, graph]);
+  const stage = useRef<HTMLDivElement>(null);
+  // The window stands where it was opened (lib/codemap-notes.ts `notePlace`, the pane measured at that moment).
+  const [noteOpen, setNoteOpen] = useState<{ fn: string; place: ReturnType<typeof notePlace>; write: boolean } | null>(null);
+  const openNotes = useCallback((fn: string, at: Point, write: boolean) => {
+    const el = stage.current;
+    setNoteError(null);
+    setNoteOpen({ fn, place: notePlace(at.x, at.y, el?.clientWidth ?? 800, el?.clientHeight ?? 600), write });
+  }, [setNoteError]);
+  // From the selection's head over the question field: the window stands centred over the field.
+  const notesFromBar = useCallback((fn: string) => {
+    const el = stage.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect(), f = el.querySelector("[data-codemap-ask-field]")?.getBoundingClientRect();
+    openNotes(fn, { x: r.width / 2 - NOTE_W / 2 - 12, y: (f ? f.top - r.top : r.height - 90) - 8 }, !nt.byFn.get(fn)?.length);
+  }, [openNotes, nt.byFn]);
+  useEffect(() => { setNoteOpen(null); }, [target.apiBase, target.instance]);
 
   // ── Questions (spec "Fragen zur Codekarte") ──
   const q = useQuestions(projectIdOf(target), target.instance, visible);
@@ -607,7 +634,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
           )}
         </div>
       </div>
-      <div className="relative flex min-h-0 flex-1">
+      <div ref={stage} className="relative flex min-h-0 flex-1">
         {mode === "entries" && entries ? (
           <>
             <CodemapCanvas
@@ -638,6 +665,9 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               onAsk={addAsk}
               asked={q.marks}
               onAsked={openAsked}
+              noted={nt.counts}
+              notePreview={notePreview}
+              onNotes={openNotes}
               barInField={fieldShown}
               cornerHidden={sideOpen}
               barArea={fieldArea}
@@ -684,6 +714,9 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onAsk={addAsk}
             asked={q.marks}
             onAsked={openAsked}
+            noted={nt.counts}
+            notePreview={notePreview}
+            onNotes={openNotes}
             barInField={fieldShown}
               cornerHidden={sideOpen}
               barArea={fieldArea}
@@ -703,16 +736,17 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         )}
         {panel && graph && (shownView || flow) && (panel !== "agent" || agent) && (
           <div className={`${popSurface} absolute bottom-3 left-3 ${mode === "entries" ? "top-12" : "top-3"} z-20 flex w-80 flex-col overflow-hidden`} onPointerDown={(e) => e.stopPropagation()}
-            role="dialog" aria-label={panel === "impact" ? t("What depends on this?") : panel === "unused" ? t("Unused functions") : t("Agent changes")} data-codemap-panel={panel}>
+            role="dialog" aria-label={panel === "impact" ? t("What depends on this?") : panel === "unused" ? t("Unused functions") : panel === "orphans" ? t("Orphaned notes") : t("Agent changes")} data-codemap-panel={panel}>
             <div className="flex shrink-0 items-start gap-2 border-b border-edge/60 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[12.5px] font-medium text-fg">
                   {panel === "impact" ? t("What depends on {name}", { name: impactKey ? (fns.get(impactKey) ? fnLabel(fns.get(impactKey)!) : baseOf(impactKey)) : "" })
-                    : panel === "unused" ? t("Unused functions") : t("Agent changes")}
+                    : panel === "unused" ? t("Unused functions") : panel === "orphans" ? t("Orphaned notes") : t("Agent changes")}
                 </div>
                 <div className="text-[11.5px] text-dim">
                   {panel === "impact" ? (impact ? (impact.functions ? t("{functions} functions in {files} files depend on it.", { functions: impact.functions, files: impact.files }) : t("Nothing in the project calls it.")) : t("Nothing on the map under it."))
                     : panel === "unused" ? t("Not exported, no entry point, and nothing in the project calls them.")
+                    : panel === "orphans" ? t("Notes whose function is no longer in the code. They stay until you delete them.")
                       : t("Files this chat's agent wrote; in them, the functions marked as changed. A click shows the place in the chat.")}
                 </div>
               </div>
@@ -759,6 +793,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
                   })}
                 </div>
               ))}
+              {panel === "orphans" && <OrphanNotes t={t} notes={orphans} onRemove={nt.remove} />}
               {panel === "agent" && agent?.list.map((a) => {
                 const last = a.at[a.at.length - 1];
                 const fileAt = openFileFocus(graph, a.file);
@@ -788,12 +823,23 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             </div>
           </div>
         )}
+        {noteOpen && (() => {
+          const f = fns.get(noteOpen.fn);
+          const list = nt.byFn.get(noteOpen.fn) ?? [];
+          const bound = f ? noteTarget(f) : list[0] ? { fn: list[0].fn, file: list[0].file, name: list[0].name } : null;
+          if (!bound) return null;
+          return (
+            <NoteWindow key={noteOpen.fn} t={t} name={bound.name} file={bound.file} notes={list} error={nt.error} focusNew={noteOpen.write}
+              place={noteOpen.place}
+              onAdd={(text) => nt.add(bound, text)} onEdit={nt.edit} onRemove={nt.remove} onClose={() => setNoteOpen(null)} />
+          );
+        })()}
         {fieldShown && (
           <QuestionField t={t} draft={askDraft} setDraft={setAskDraft} context={askChips} threads={q.threads} inputRef={fieldInput}
             onOpen={(id) => openAsk(id)} onAsk={() => void askFromField()} onFocus={q.warm} area={fieldArea}
             dock={q.openId ? { q, refs, onHandover: onDraft ?? null, onClose: () => setDocked(false), onExpand: expandDock, open: docked } : null}
             onPickRecent={(id) => { q.open(id); setDocked(true); }}
-            selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} compact /> }} />
+            selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} compact onNotes={notesFromBar} notes={bar.fn ? nt.counts.get(bar.fn) ?? 0 : 0} /> }} />
         )}
       </div>
       {(flow || asking) && (
@@ -842,6 +888,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         {fg && (
           <span className="ml-auto flex shrink-0 items-center gap-2">
             {agentCount > 0 && <button type="button" className={`rounded px-1 hover:text-fg ${panel === "agent" ? "text-fg" : ""}`} onClick={() => setPanel((p) => (p === "agent" ? null : "agent"))} data-codemap-agent-list>{t("Agent changes: {n}", { n: agentCount })}</button>}
+            {orphans.length > 0 && <button type="button" className={`rounded px-1 hover:text-fg ${panel === "orphans" ? "text-fg" : ""}`} onClick={() => setPanel((p) => (p === "orphans" ? null : "orphans"))} title={t("Notes whose function is no longer in the code")} data-codemap-orphan-list>{t("Orphaned notes: {n}", { n: orphans.length })}</button>}
             {unused.size > 0 && <button type="button" className={`rounded px-1 hover:text-fg ${panel === "unused" ? "text-fg" : ""}`} onClick={() => setPanel((p) => (p === "unused" ? null : "unused"))} data-codemap-unused-list>{t("Unused: {n}", { n: unused.size })}</button>}
             <span className="tabular-nums">{t("{files} files · {functions} functions", { files: fg.files.length, functions: fg.functions.length })}</span>
           </span>
