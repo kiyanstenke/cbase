@@ -402,7 +402,14 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   } : null), [graph, onOpenInCode, go]);
   const glow = useMemo(() => (refHot ? new Set([...data.glow, refHot]) : data.glow), [data.glow, refHot]);
   // FK6: collapsed, the field at the bottom centre — only while no sheet stands on the right (then the tab "Questions" is the way in).
-  const fieldShown = !asking && !flow && !!graph;
+  // The question field stays at the bottom while the side shows the flow (a click on a function opens it), only the chat tab
+  // and the wide flow take its place. Beside an open panel or sheet it keeps to the free strip of the map.
+  const sideOpen = Boolean(flow || asking);
+  const fieldShown = !askTab && !(sideOpen && flowWide) && !!graph;
+  const fieldArea = {
+    left: panel ? "344px" : "12px",
+    right: sideOpen && !askTab ? (sheetW !== null ? `${sheetW + 24}px` : `calc(min(${SHEET_DEFAULT}px, 66%) + 24px)`) : "200px",
+  };
   // The selection's place and actions (CodemapCanvas `onBar`): inside the question field while it stands at the bottom.
   const [bar, setBar] = useState<SelectionBar | null>(null);
   const flowAsChip = flow && graph ? () => { const c = flowChip(graph, flow); if (c) setExtraChips((l) => addChip(l, c)); } : null;
@@ -767,7 +774,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         )}
         {fieldShown && (
           <QuestionField t={t} draft={askDraft} setDraft={setAskDraft} context={askChips} threads={q.threads} inputRef={fieldInput}
-            onOpen={(id) => openAsk(id)} onAsk={() => void askFromField()} onFocus={q.warm}
+            onOpen={(id) => openAsk(id)} onAsk={() => void askFromField()} onFocus={q.warm} area={fieldArea}
             selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} /> }} />
         )}
       </div>

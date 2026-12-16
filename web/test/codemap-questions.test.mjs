@@ -274,9 +274,11 @@ const has = (w, file, needle, what) => { if (!w[file].includes(needle)) throw ne
 const count = (w, file, needle) => w[file].split(needle).length - 1;
 const SOURCE_CHECKS = {
   place(w) {
-    has(w, V, "const fieldShown = !asking && !flow && !!graph;", "FK6: the field only while no sheet stands on the right");
+    has(w, V, "const fieldShown = !askTab && !(sideOpen && flowWide) && !!graph;", "the field stays beside the flow (a click on a function opens it); only the chat tab and the wide flow take its place");
+    has(w, V, "right: sideOpen && !askTab ? (sheetW !== null ? `${sheetW + 24}px` : `calc(min(${SHEET_DEFAULT}px, 66%) + 24px)`) : \"200px\",", "beside the flow sheet it keeps to the free strip");
+    has(w, Q, "style={{ left: area.left, right: area.right }} data-codemap-ask-strip>", "the field stands in that strip");
     has(w, V, "{fieldShown && (\n          <QuestionField", "the field over the map");
-    has(w, Q, "absolute bottom-3 left-1/2 z-20", "at the bottom centre");
+    has(w, Q, "\"pointer-events-none absolute bottom-3 z-20 flex justify-center\"", "at the bottom, centred in its strip");
     has(w, V, "const askTab = asking && (sideTab === \"questions\" || !flow);", "the questions in front when asked for, or alone");
     has(w, V, "{(flow || asking) && (", "ONE sheet for flow and questions");
     has(w, V, "{askTab\n              ? <QuestionsColumn", "the column inside that sheet");
@@ -360,7 +362,8 @@ const SOURCE_CHECKS = {
   },
 };
 const SOURCE_SABOTAGES = {
-  "the field beside the flow sheet": { file: V, old: "const fieldShown = !asking && !flow && !!graph;", fresh: "const fieldShown = !asking && !!graph;", catches: "place" },
+  "a click on a function hides the field": { file: V, old: "const fieldShown = !askTab && !(sideOpen && flowWide) && !!graph;", fresh: "const fieldShown = !asking && !flow && !!graph;", catches: "place" },
+  "the field under the flow sheet": { file: V, old: "right: sideOpen && !askTab ? (sheetW", fresh: "right: false ? (sheetW", catches: "place" },
   "the questions only as a tab": { file: V, old: "const askTab = asking && (sideTab === \"questions\" || !flow);", fresh: "const askTab = asking && sideTab === \"questions\";", catches: "place" },
   "the tab still reads Questions": { file: V, old: "data-codemap-side-tab=\"questions\">{t(\"Chat\")}</button>", fresh: "data-codemap-side-tab=\"questions\">{t(\"Questions\")}</button>", catches: "place" },
   "two bars at the bottom": { file: C, old: "{bar && !barInField && (", fresh: "{bar && (", catches: "place" },

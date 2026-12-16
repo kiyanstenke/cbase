@@ -41,16 +41,19 @@ function Suggestions({ t, list, onPick, className }: { t: T; list: QuestionThrea
 }
 
 /** FK6, collapsed: the slim field at the bottom centre. */
-export function QuestionField({ t, draft, setDraft, context, threads, onOpen, onAsk, onFocus, inputRef, selection = null }: {
+export function QuestionField({ t, draft, setDraft, context, threads, onOpen, onAsk, onFocus, inputRef, selection = null, area }: {
   t: T; draft: string; setDraft: (v: string) => void; context: QuestionChip[]; threads: QuestionThread[];
   onOpen: (threadId: string | null) => void; onAsk: () => void; onFocus: () => void; inputRef: React.RefObject<HTMLInputElement | null>;
   /** The selected box: its place and actions ("Open in code", "What depends on this?") stand in the field — one bar, not two. */
   selection?: { place: string; actions: React.ReactNode } | null;
+  /** The free strip of the map at the bottom (left and right insets): beside an open panel or the flow sheet. */
+  area: { left: string; right: string };
 }) {
   const [focused, setFocused] = useState(false);
   const hits = useMemo(() => (focused ? suggestThreads(threads, draft, context) : []), [focused, threads, draft, context]);
   return (
-    <div className={`absolute bottom-3 left-1/2 z-20 ${selection ? "w-[min(820px,calc(100%-24px))]" : "w-[min(460px,calc(100%-440px))]"} min-w-60 -translate-x-1/2`} onPointerDown={(e) => e.stopPropagation()} data-codemap-ask-field={selection ? "selection" : "plain"}>
+    <div className="pointer-events-none absolute bottom-3 z-20 flex justify-center" style={{ left: area.left, right: area.right }} data-codemap-ask-strip>
+    <div className={`pointer-events-auto relative ${selection ? "w-[min(820px,100%)]" : "w-[min(460px,100%)]"} min-w-60`} onPointerDown={(e) => e.stopPropagation()} data-codemap-ask-field={selection ? "selection" : "plain"}>
       <Suggestions t={t} list={hits} onPick={(id) => onOpen(id)} className="absolute bottom-[calc(100%+6px)] left-0 right-0" />
       <form className="cb-pop flex items-center gap-2 rounded-full py-1 pl-3.5 pr-1" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onAsk(); else onOpen(null); }}>
         <BubbleIcon />
@@ -66,6 +69,7 @@ export function QuestionField({ t, draft, setDraft, context, threads, onOpen, on
           </>
         ) : <kbd className="shrink-0 rounded-md px-1.5 font-sans text-[11px] text-dim">⌘L</kbd>}
       </form>
+    </div>
     </div>
   );
 }
