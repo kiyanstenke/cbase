@@ -42,6 +42,10 @@ export type QuestionPrefs = { provider: string; model: string; effort: string };
 export const QUESTION_PREFS_DEFAULT: QuestionPrefs = { provider: "claude", model: "", effort: "low" };
 /** While a turn runs, its answer is read again this often (the contract's polling fallback). */
 export const QUESTION_POLL_MS = 800;
+/** How long the list waits after the last keystroke of a search before it asks the server. */
+export const QUESTION_SEARCH_PAUSE_MS = 250;
+/** How often the list is read again while a thread other than the open one is still answering. */
+export const QUESTION_LIST_POLL_MS = 2500;
 /** Warming the agent (FK14) at most this often per field. */
 export const QUESTION_WARM_GAP_MS = 60_000;
 export type QuestionListQuery = { archived: boolean; q?: string; fn?: string };

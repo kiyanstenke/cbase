@@ -47,8 +47,9 @@ function runValues(b, { partial = false } = {}) {
     out.provider = b.provider;
   }
   if (b.model !== undefined || !partial) {
-    if (typeof b.model !== "string" || !b.model.trim() || b.model.length > 200) return { error: T("model must be a non-empty string") };
-    out.model = b.model.trim();
+    if (typeof b.model !== "string" || b.model.length > 200) return { error: T("model must be a string") };
+    // "" = the provider's default (the picker's top entry); without a provider here (a partial PATCH) the caller resolves it.
+    out.model = b.model.trim() || (out.provider ? defaultModelFor(out.provider) : "");
   }
   if (b.effort !== undefined || !partial) {
     const e = effortSavable(b.effort);
@@ -158,7 +159,12 @@ export async function createThread(project, b) {
     model: r.values.model, effort: r.values.effort, instance, createdAt: now, updatedAt: now,
   });
   const refused = startTurn(chat, q.text, c.chips);
-  if (refused) return refused;
+  if (refused) {
+    // Nothing was answered: the thread goes again instead of lying in the list with one failed question.
+    store.deleteQuestionRows(chat.id);
+    store.deleteChat(chat.id);
+    return refused;
+  }
   void maybeAutoTitle(store.getChat(chat.id), q.text, "").catch(() => {});
   return { status: 201, body: { thread: await threadView(store.getChat(chat.id)) } };
 }
@@ -198,7 +204,7 @@ export async function patchThread(chat, b) {
     fields.contextTokens = 0;
     if (run.values.model === undefined) fields.model = defaultModelFor(run.values.provider);
   }
-  if (run.values.model !== undefined) fields.model = run.values.model;
+  if (run.values.model !== undefined) fields.model = run.values.model || defaultModelFor(fields.provider ?? providerForChat(chat));
   if (run.values.effort !== undefined) fields.effort = run.values.effort;
   if (body.archived !== undefined) {
     if (typeof body.archived !== "boolean") return fail(400, T("archived must be a boolean"));

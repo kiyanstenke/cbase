@@ -341,6 +341,9 @@ const SOURCE_CHECKS = {
   },
   life(w) {
     has(w, D, "if (list[list.length - 1]?.status === \"running\") timer = setTimeout(read, QUESTION_POLL_MS);", "the answer is read again while it runs");
+    has(w, D, "fail(e);\n        // One failed read (a network blip) must not leave the answer standing at \"Answering…\": try again, more slowly.\n        timer = setTimeout(read, QUESTION_POLL_MS * 4);", "a failed read is tried again");
+    has(w, D, "if (!active || !threads.some((x) => x.running && x.id !== openId)) return;\n    const timer = setTimeout(refresh, QUESTION_LIST_POLL_MS);", "a thread answering in the background is read again");
+    has(w, D, "}, listQuery.q ? QUESTION_SEARCH_PAUSE_MS : 0);\n    return () => { off = true; clearTimeout(timer); };", "a search waits until the typing pauses");
     has(w, D, "return () => { off = true; if (timer) clearTimeout(timer); };", "and no longer once the thread changes");
     has(w, D, "if (!warmDue(lastWarm.current, key, now, QUESTION_WARM_GAP_MS)) return;", "FK14: at most once a minute");
     has(w, Q, "onFocus={() => { setFocused(true); q.warm(); }}", "warm on focus of the column's field");
@@ -369,6 +372,9 @@ const SOURCE_SABOTAGES = {
   "the hand-over overwrites the draft": { file: P, old: "setInput((cur) => (cur.trim() ? `${cur.trimEnd()}\\n\\n${text}` : text));", fresh: "setInput(text);", catches: "handover" },
   "a thread change becomes the default": { file: D, old: "if (openId) { await patch(openId, { provider: p.provider, model: p.model, effort: p.effort }); return; }", fresh: "", catches: "model" },
   "a new thread on main": { file: D, old: "questionsCreate(projectId, { text, context, instance, ...prefs })", fresh: "questionsCreate(projectId, { text, context, instance: null, ...prefs })", catches: "model" },
+  "a failed read ends the polling": { file: D, old: "        timer = setTimeout(read, QUESTION_POLL_MS * 4);\n", fresh: "", catches: "life" },
+  "background threads stand still": { file: D, old: "    const timer = setTimeout(refresh, QUESTION_LIST_POLL_MS);\n", fresh: "    const timer = setTimeout(() => {}, QUESTION_LIST_POLL_MS);\n", catches: "life" },
+  "every keystroke reloads": { file: D, old: "}, listQuery.q ? QUESTION_SEARCH_PAUSE_MS : 0);", fresh: "}, 0);", catches: "life" },
   "the answer is read once": { file: D, old: "if (list[list.length - 1]?.status === \"running\") timer = setTimeout(read, QUESTION_POLL_MS);", fresh: "", catches: "life" },
   "warm on every focus": { file: D, old: "if (!warmDue(lastWarm.current, key, now, QUESTION_WARM_GAP_MS)) return;", fresh: "", catches: "life" },
   "delete beside the live threads": { file: Q, old: "{th.archived && <RowBtn label={t(\"Delete for good\")}", fresh: "{<RowBtn label={t(\"Delete for good\")}", catches: "life" },

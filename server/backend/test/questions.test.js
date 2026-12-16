@@ -37,6 +37,7 @@ import { TOOLSETS } from "../electron/mcp/toolsets.js";
 import { CATALOG_NAMES } from "../electron/mcp/catalog.js";
 import { questionTools } from "../electron/mcp/tools/questions.js";
 import { HTTP_BODY_MAX, HTTP_METHODS, PREFS_DEFAULT, QUESTION_BUILTINS } from "../electron/server/questions/contract.js";
+import { cbasePorts } from "../electron/server/questions/http.js";
 import { QUESTION_ROLE, questionRunKind } from "../electron/server/questions/run-kind.js";
 import { builtinToolDefs } from "../electron/server/providers/tool-runtime.js";
 import { citedFunctions, setReferenceSeams, staleOf } from "../electron/server/questions/references.js";
@@ -123,6 +124,11 @@ test("(3) follow-up 409 while running, stop settles as stopped; prefs per user",
     assert.equal((await json(`${base}/api/questions/prefs`, { method: "PUT", body: JSON.stringify({ provider: "claude", model: "m", effort: "loud" }) })).status, 400);
     assert.deepEqual(await ok(`${base}/api/questions/prefs`, { method: "PUT", body: JSON.stringify({ provider: "claude", model: "claude-sonnet-x", effort: "high" }) }),
       { provider: "claude", model: "claude-sonnet-x", effort: "high" });
+    // "" is the picker's "provider's default": stored as that default, never refused, never empty.
+    const byDefault = await ok(`${base}/api/questions/prefs`, { method: "PUT", body: JSON.stringify({ provider: "claude", model: "", effort: "low" }) });
+    assert.ok(byDefault.model, "the provider's default instead of an empty model");
+    assert.deepEqual(await ok(`${base}/api/questions/prefs`, { method: "PUT", body: JSON.stringify({ provider: "claude", model: "claude-sonnet-x", effort: "high" }) }),
+      { provider: "claude", model: "claude-sonnet-x", effort: "high" });
     const r = await create(base, proj.id, { text: "long STAY-OPEN", context: [], instance: null });
     assert.equal(r.status, 201);
     const id = r.body.thread.id;
@@ -137,6 +143,9 @@ test("(3) follow-up 409 while running, stop settles as stopped; prefs per user",
     assert.equal((await json(`${base}/api/questions/${id}/ask`, { method: "POST", body: JSON.stringify({ text: "next", context: [] }) })).status, 200);
     const both = await settled(base, id);
     assert.deepEqual(both.map((x) => x.status), ["stopped", "done"]);
+    const fresh = await create(base, proj.id, { text: "two", context: [], instance: null, provider: "claude", model: "" });
+    assert.ok(fresh.body.thread?.model, "a thread asked with the provider's default gets that model, not an empty one");
+    await settled(base, fresh.body.thread.id);
     const warm = await ok(`${base}/api/projects/${proj.id}/questions/warm`, { method: "POST", body: JSON.stringify({ instance: null, provider: "claude", model: "m", effort: "low" }) });
     assert.deepEqual(warm, { ok: true, warmed: false });
   });
@@ -150,6 +159,8 @@ test("(4) patch and delete: title, pin, archive; delete only from the archive", 
     await settled(base, id);
     const patched = (await ok(`${base}/api/questions/${id}`, { method: "PATCH", body: JSON.stringify({ title: "Renamed", pinned: true, effort: "medium" }) })).thread;
     assert.deepEqual([patched.title, patched.pinned, patched.effort], ["Renamed", true, "medium"]);
+    const toDefault = (await ok(`${base}/api/questions/${id}`, { method: "PATCH", body: JSON.stringify({ model: "" }) })).thread;
+    assert.ok(toDefault.model, "a thread set to the provider's default carries that model, not an empty one");
     assert.equal(store.getChat(id).titled, true, "a title by hand is never overwritten by the title model");
     assert.equal((await json(`${base}/api/questions/${id}`, { method: "DELETE" })).status, 409, "not archived");
     const archived = (await ok(`${base}/api/questions/${id}`, { method: "PATCH", body: JSON.stringify({ archived: true }) })).thread;
@@ -249,6 +260,12 @@ test("(6) the HTTP tool: only a running question thread, a registered port, read
       assert.equal((await post(id, { method: "GET", port, path: "http://example.com/" })).status, 400, "an absolute URL");
       assert.equal((await post(id, { method: "GET", port: port === 65535 ? 65534 : port + 1, path: "/" })).status, 403, "an unregistered port");
       assert.equal((await post(id, { method: "HEAD", port, path: "/" })).status, 200);
+      // cbase's own backend is never a project service, even when registered as one.
+      const own = Number(new URL(base).port);
+      await ok(`${base}/api/project-services`, { method: "POST", body: JSON.stringify({ projectId: proj.id, name: "backend", port: own }) });
+      const toOwn = await post(id, { method: "GET", port: own, path: "/api/usage" });
+      assert.deepEqual([toOwn.status, toOwn.body.code], [403, "PORT_CBASE"], "the backend's own port");
+      assert.ok(cbasePorts("http://127.0.0.1:1234").has(7718), "and the port an instance redirects to the backend");
       await ok(`${base}/api/questions/${id}/stop`, { method: "POST" });
       await settled(base, id);
       assert.equal((await post(id, { method: "GET", port, path: "/" })).status, 403, "no running turn");

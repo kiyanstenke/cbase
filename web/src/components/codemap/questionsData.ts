@@ -3,7 +3,7 @@
 // focus (FK14). Paths and shapes: lib/api/questions.ts; the pure rules: lib/codemap-questions.ts.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  QUESTION_POLL_MS, QUESTION_PREFS_DEFAULT, QUESTION_WARM_GAP_MS, api, questionsAsk, questionsCreate, questionsDelete, questionsList, questionsMarks,
+  QUESTION_LIST_POLL_MS, QUESTION_POLL_MS, QUESTION_PREFS_DEFAULT, QUESTION_SEARCH_PAUSE_MS, QUESTION_WARM_GAP_MS, api, questionsAsk, questionsCreate, questionsDelete, questionsList, questionsMarks,
   questionsPatch, questionsPrefsGet, questionsPrefsPut, questionsStop, questionsTurns, questionsWarm,
   type QuestionChip, type QuestionPatch, type QuestionPrefs, type QuestionThread, type QuestionTurn,
 } from "@/lib/api";
@@ -52,11 +52,21 @@ export function useQuestions(projectId: string | null, instance: string | null, 
   useEffect(() => {
     if (!projectId || !active) return;
     let off = false;
-    questionsList(projectId, { archived: listQuery.archived, q: listQuery.q, fn: listQuery.fn ?? undefined })
-      .then((l) => { if (!off) { setThreads(l); setError(null); } })
-      .catch((e) => { if (!off) fail(e); });
-    return () => { off = true; };
+    // A search waits until the typing pauses: every reload settles the threads and computes digests on the server.
+    const timer = setTimeout(() => {
+      questionsList(projectId, { archived: listQuery.archived, q: listQuery.q, fn: listQuery.fn ?? undefined })
+        .then((l) => { if (!off) { setThreads(l); setError(null); } })
+        .catch((e) => { if (!off) fail(e); });
+    }, listQuery.q ? QUESTION_SEARCH_PAUSE_MS : 0);
+    return () => { off = true; clearTimeout(timer); };
   }, [projectId, active, listQuery, tick]);
+  // A thread that answers in the background (not the open one, that one is polled below): read the list again until it is
+  // done, so its pulse, answer count and stale mark do not stand still.
+  useEffect(() => {
+    if (!active || !threads.some((x) => x.running && x.id !== openId)) return;
+    const timer = setTimeout(refresh, QUESTION_LIST_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [active, threads, openId, refresh]);
   useEffect(() => { const t = threads.find((x) => x.id === openId); if (t) setOpened(t); }, [threads, openId]);
 
   // The open thread's turns; while the last one runs, again after QUESTION_POLL_MS (the contract's polling fallback).
@@ -70,7 +80,12 @@ export function useQuestions(projectId: string | null, instance: string | null, 
         setTurns(list);
         if (list[list.length - 1]?.status === "running") timer = setTimeout(read, QUESTION_POLL_MS);
         else refresh();
-      }).catch((e) => { if (!off) fail(e); });
+      }).catch((e) => {
+        if (off) return;
+        fail(e);
+        // One failed read (a network blip) must not leave the answer standing at "Answering…": try again, more slowly.
+        timer = setTimeout(read, QUESTION_POLL_MS * 4);
+      });
     };
     read();
     return () => { off = true; if (timer) clearTimeout(timer); };

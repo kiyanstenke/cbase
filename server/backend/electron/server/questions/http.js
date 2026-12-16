@@ -13,6 +13,8 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { running } from "../runs/state.js";
 import { targetFor } from "../preview/links.js";
+import { BASE_URL } from "../app-state.js";
+import { INSTANCE_BACKEND_PORT } from "../ports.js";
 import { HTTP_BODY_MAX, HTTP_HEADERS_MAX, HTTP_METHODS, HTTP_TIMEOUT_MS } from "./contract.js";
 import { isQuestionChat } from "./run-kind.js";
 
@@ -21,6 +23,13 @@ let fetchSeam = (url, init) => fetch(url, init);
 export function setHttpFetch(fn) { fetchSeam = typeof fn === "function" ? fn : (url, init) => fetch(url, init); }
 
 const refused = (status, error, code) => ({ status, body: { error, code } });
+
+/** Ports that are cbase itself, never a project service — even if one was registered by mistake: the backend in the user
+ *  container (its own port) and the port an instance redirects to it. A GET there would reach the backend's API. */
+export function cbasePorts(baseUrl = BASE_URL) {
+  const own = Number(new URL(baseUrl).port);
+  return new Set([INSTANCE_BACKEND_PORT, ...(Number.isInteger(own) && own > 0 ? [own] : [])]);
+}
 
 /** The instance name the preview target needs: the thread's copy, "main" in a converted project, else null (B). */
 function instanceName(chat) {
@@ -39,6 +48,7 @@ export async function instanceHttp(chatId, b) {
   const port = Number(b?.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return refused(400, T("port must be an integer 1–65535"), "PORT");
   const ports = new Set(store.listProjectServices(chat.projectId).map((s) => Number(s.port)).filter((p) => Number.isInteger(p) && p > 0));
+  if (cbasePorts().has(port)) return refused(403, T`rejected: port ${port} is cbase's own backend, not a project service`, "PORT_CBASE");
   if (!ports.has(port)) {
     return refused(403, T`rejected: port ${port} is not registered for this project (registered: ${[...ports].sort((x, y) => x - y).join(", ") || "none"})`, "PORT_FOREIGN");
   }
