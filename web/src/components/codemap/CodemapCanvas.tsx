@@ -42,6 +42,11 @@ const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(naviga
 const quietClick = (e: { metaKey: boolean; ctrlKey: boolean }) => (IS_MAC ? e.metaKey : e.ctrlKey);
 
 const KIND_MARK: Record<CodemapFunction["kind"], string> = { function: "ƒ", method: "m", route: "R", module: "≡" };
+/** The kind spelled out in the hover card, as code words (not UI text). */
+const KIND_WORD: Record<CodemapFunction["kind"], string> = { function: "fn", method: "method", route: "route", module: "module" };
+/** A path's folder part with its last slash ("a/b/" of "a/b/c.py") and its file name. */
+const dirOf = (file: string): string => file.slice(0, file.lastIndexOf("/") + 1);
+const baseOf = (file: string): string => file.slice(file.lastIndexOf("/") + 1);
 const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP", page: "Page", main: "Program", hook: "Hook", tool: "Tool", scheduled: "Scheduled jobs" };
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
@@ -637,15 +642,33 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
         if (!f) return null;
         const dg = degree.get(f.id);
         return (
-          <div className={`${popSurface} pointer-events-none absolute w-max min-w-48 p-2.5 leading-relaxed`} style={hoverCardPlace(hover.x, hover.y, box.current?.clientWidth ?? 600)} data-codemap-card>
-            {/* as wide as its longest line (codemap-layout.ts `hoverCardPlace` caps it at the room in the pane); only past that do
-                long names and paths break inside the card */}
-            <div className="break-all font-mono text-[12.5px] font-semibold" data-codemap-card-name>{f.container ? `${f.container}.${f.name}` : f.name}</div>
-            {f.detail && <div className="mt-0.5 line-clamp-3 break-all font-mono text-[11px] text-dim">{f.detail}</div>}
-            {(entry?.endpoints?.get(f.id) ?? []).map((ep) => <div key={ep} className="mt-0.5 break-all font-mono text-[11px] text-accent" data-codemap-card-endpoint>{ep}</div>)}
-            <div className="mt-1 break-all text-[11.5px] text-dim" data-codemap-card-place>{`${f.file}:${f.start.line + 1}`}</div>
-            <div className="text-[11.5px] text-dim">{t("{callers} callers · {callees} callees", { callers: dg?.callers ?? 0, callees: dg?.callees ?? 0 })}</div>
-            {f.exported && <div className="text-[11.5px] text-dim">{t("Exported")}</div>}
+          <div className={`${popSurface} pointer-events-none absolute w-max min-w-48 p-0 leading-relaxed`} style={hoverCardPlace(hover.x, hover.y, box.current?.clientWidth ?? 600)} data-codemap-card>
+            {/* Three parts — head, code, place — set apart by weight, brightness and type, not by colour: the accent is the endpoint's
+                alone. As wide as its longest line (codemap-layout.ts `hoverCardPlace` caps it at the room in the pane); only past that
+                do long names and paths break. */}
+            <div className="flex items-baseline gap-3 px-2.5 pt-2" data-codemap-card-head>
+              <div className="min-w-0 flex-1 break-all font-mono text-[12.5px]" data-codemap-card-name>
+                {f.container && <span className="text-dim">{`${f.container}.`}</span>}<span className="font-semibold text-fg">{f.name}</span>
+              </div>
+              <span className="shrink-0 font-mono text-[10.5px] text-dim" data-codemap-card-kind>{KIND_WORD[f.kind]}</span>
+            </div>
+            {f.detail && <div className="mx-2.5 mt-1.5 line-clamp-3 break-all rounded-md bg-hover px-2 py-1 font-mono text-[11px] text-dim" data-codemap-card-detail>{f.detail}</div>}
+            {(entry?.endpoints?.get(f.id) ?? []).map((ep) => {
+              const cut = ep.indexOf(" ");
+              return (
+                <div key={ep} className="mt-1.5 break-all px-2.5 font-mono text-[11px] text-accent" data-codemap-card-endpoint>
+                  {cut > 0 ? <><span className="font-semibold">{ep.slice(0, cut)}</span><span className="ml-2">{ep.slice(cut + 1)}</span></> : ep}
+                </div>
+              );
+            })}
+            <div className="mt-1.5 break-all px-2.5 pb-2 font-mono text-[11px]" data-codemap-card-place>
+              <span className="text-dim">{dirOf(f.file)}</span><span className="text-fg">{baseOf(f.file)}</span><span className="text-dim">{`:${f.start.line + 1}`}</span>
+            </div>
+            <div className="flex items-center gap-3 border-t border-edge px-2.5 py-1.5 text-[11px] tabular-nums text-dim" data-codemap-card-foot>
+              <span aria-label={t("Callers")}>{`← ${dg?.callers ?? 0}`}</span>
+              <span aria-label={t("Callees")}>{`→ ${dg?.callees ?? 0}`}</span>
+              {f.exported && <span>{`· ${t("Exported")}`}</span>}
+            </div>
           </div>
         );
       })()}

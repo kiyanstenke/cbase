@@ -4400,7 +4400,6 @@ export const DE: Record<string, string> = {
   "changed": "geändert",
   "unused?": "ungenutzt?",
   "{files} files · {functions} functions": "{files} Dateien · {functions} Funktionen",
-  "{callers} callers · {callees} callees": "{callers} Aufrufer · {callees} Aufgerufene",
   "Exported": "Exportiert",
   "Open in code": "Im Code öffnen",
   "Nothing to show on this level.": "Auf dieser Ebene gibt es nichts zu zeigen.",

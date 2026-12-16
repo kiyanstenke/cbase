@@ -953,11 +953,17 @@ const SOURCE_CHECKS = {
     if ((w[V].match(/\n {12,14}entry=\{entryOf\}\n/g) || []).length !== 2) throw new Error(`${V}: both maps (files and entry points) get the entry marks`);
     if ((w[C].match(/\{endpointChip\((id|f\.id), "/g) || []).length !== 2) throw new Error(`${C}: rows and blocks both carry their endpoint`);
     has(w, C, "{entry?.endpoints?.has(f.id)\n                  ? <div className=\"flex min-w-0 pl-[18px]\"", "a block's second line is its endpoint");
-    has(w, C, "<div className=\"break-all font-mono text-[12.5px] font-semibold\" data-codemap-card-name>", "the hover card breaks a long name");
-    has(w, C, "<div className=\"mt-1 break-all text-[11.5px] text-dim\" data-codemap-card-place>", "and a long path, instead of cutting it");
-    has(w, C, "{(entry?.endpoints?.get(f.id) ?? []).map((ep) =>", "the hover card names the endpoints");
+    has(w, C, "<div className=\"min-w-0 flex-1 break-all font-mono text-[12.5px]\" data-codemap-card-name>", "the hover card breaks a long name");
+    has(w, C, "{f.container && <span className=\"text-dim\">{`${f.container}.`}</span>}<span className=\"font-semibold text-fg\">{f.name}</span>", "the class dim, the function bright and bold");
+    has(w, C, "data-codemap-card-kind>{KIND_WORD[f.kind]}</span>", "the kind as a grey word");
+    has(w, C, "<div className=\"mt-1.5 break-all px-2.5 pb-2 font-mono text-[11px]\" data-codemap-card-place>", "and a long path, instead of cutting it");
+    has(w, C, "<span className=\"text-dim\">{dirOf(f.file)}</span><span className=\"text-fg\">{baseOf(f.file)}</span>", "the folder dim, the file name bright");
+    has(w, C, "const dirOf = (file: string): string => file.slice(0, file.lastIndexOf(\"/\") + 1);\nconst baseOf = (file: string): string => file.slice(file.lastIndexOf(\"/\") + 1);", "folder and file name split at the last slash");
+    has(w, C, "{(entry?.endpoints?.get(f.id) ?? []).map((ep) => {", "the hover card names the endpoints");
+    has(w, C, "<span className=\"font-semibold\">{ep.slice(0, cut)}</span><span className=\"ml-2\">{ep.slice(cut + 1)}</span>", "the method set off by weight, not by colour");
+    has(w, C, "data-codemap-card-foot>", "the counts in a foot of their own");
     has(w, V, "className=\"relative flex min-h-0 flex-1 select-none flex-col outline-none [&_input]:select-text [&_textarea]:select-text\" onKeyDown={onKey} data-codemap>", "nothing on the map can be marked, the fields can");
-    has(w, C, "absolute w-max min-w-48 p-2.5 leading-relaxed`} style={hoverCardPlace(hover.x, hover.y, box.current?.clientWidth ?? 600)} data-codemap-card>", "the hover card is as wide as its content, placed by hoverCardPlace");
+    has(w, C, "absolute w-max min-w-48 p-0 leading-relaxed`} style={hoverCardPlace(hover.x, hover.y, box.current?.clientWidth ?? 600)} data-codemap-card>", "the hover card is as wide as its content, placed by hoverCardPlace");
     has(w, C, "const sub = (n: MapNode) => (n.kind === \"entry\" ? n.path : n.kind === \"function\" && n.fn ? endpointOf(n.fn) : \"\");", "a block is as wide as its endpoint");
   },
   // Entering a box zooms toward it, then the new level fades in; reduced motion skips both.
@@ -1089,9 +1095,12 @@ const SOURCE_SABOTAGES = {
   "entry points without the entry marks": { file: "components/codemap/CodemapView.tsx", old: "\n              entry={entryOf}\n", fresh: "\n", catches: "meaningWire" },
   "map text can be marked": { file: "components/codemap/CodemapView.tsx", old: "flex-1 select-none flex-col outline-none", fresh: "flex-1 flex-col outline-none", catches: "meaningWire" },
   "map fields cannot be marked": { file: "components/codemap/CodemapView.tsx", old: "outline-none [&_input]:select-text", fresh: "outline-none", catches: "meaningWire" },
-  "hover card of fixed width": { file: "components/codemap/CodemapCanvas.tsx", old: "absolute w-max min-w-48 p-2.5", fresh: "absolute w-72 p-2.5", catches: "meaningWire" },
-  "hover card cuts the path": { file: "components/codemap/CodemapCanvas.tsx", old: "mt-1 break-all text-[11.5px] text-dim\" data-codemap-card-place", fresh: "mt-1 text-[11.5px] text-dim\" data-codemap-card-place", catches: "meaningWire" },
-  "hover card cuts the name": { file: "components/codemap/CodemapCanvas.tsx", old: "\"break-all font-mono text-[12.5px] font-semibold\" data-codemap-card-name", fresh: "\"truncate font-mono text-[12.5px] font-semibold\" data-codemap-card-name", catches: "meaningWire" },
+  "hover card of fixed width": { file: "components/codemap/CodemapCanvas.tsx", old: "absolute w-max min-w-48 p-0", fresh: "absolute w-72 p-0", catches: "meaningWire" },
+  "hover card cuts the path": { file: "components/codemap/CodemapCanvas.tsx", old: "mt-1.5 break-all px-2.5 pb-2 font-mono text-[11px]\" data-codemap-card-place", fresh: "mt-1.5 truncate px-2.5 pb-2 font-mono text-[11px]\" data-codemap-card-place", catches: "meaningWire" },
+  "hover card cuts the name": { file: "components/codemap/CodemapCanvas.tsx", old: "\"min-w-0 flex-1 break-all font-mono text-[12.5px]\" data-codemap-card-name", fresh: "\"min-w-0 flex-1 truncate font-mono text-[12.5px]\" data-codemap-card-name", catches: "meaningWire" },
+  "hover card: class as bright as the name": { file: "components/codemap/CodemapCanvas.tsx", old: "<span className=\"text-dim\">{`${f.container}.`}</span>", fresh: "<span>{`${f.container}.`}</span>", catches: "meaningWire" },
+  "hover card: file name split at the first slash": { file: "components/codemap/CodemapCanvas.tsx", old: "file.slice(file.lastIndexOf(\"/\") + 1);\n", fresh: "file.slice(file.indexOf(\"/\") + 1);\n", catches: "meaningWire" },
+  "hover card: endpoint method coloured apart": { file: "components/codemap/CodemapCanvas.tsx", old: "<span className=\"font-semibold\">{ep.slice(0, cut)}</span>", fresh: "<span className=\"font-semibold text-emerald-400\">{ep.slice(0, cut)}</span>", catches: "meaningWire" },
   "rows without their endpoint": { file: "components/codemap/CodemapCanvas.tsx", old: "                      {endpointChip(id, \"max-w-[60%] text-[10px]\")}\n", fresh: "", catches: "meaningWire" },
   "blocks too narrow for their endpoint": { file: "components/codemap/CodemapCanvas.tsx", old: "n.kind === \"function\" && n.fn ? endpointOf(n.fn) : \"\");", fresh: "\"\");", catches: "meaningWire" },
   "zooms with reduced motion": { file: "components/codemap/CodemapCanvas.tsx", old: "|| !el || reducedMotion()) { onEnter(n); return; }", fresh: "|| !el) { onEnter(n); return; }", catches: "enter" },

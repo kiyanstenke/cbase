@@ -75,6 +75,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 - Code map: the hover card grows with its longest name or path instead of cutting it, wraps only past the room in the pane, and
   moves to the left of the pointer near the right edge.
+- Code map: the hover card is set in three parts — name, code and place — told apart by weight and brightness, not by colour: the
+  class dimmed before the bold function name, the folder dimmed before the file name, the counts in a quiet foot.
 - Code map: dragging or double-clicking no longer marks the map's names, chips and boxes as text; search and input fields still can.
 - The code map's toolbar no longer breaks its buttons over two lines on narrow windows: below a certain width "Go to open
   file", "Rescan" and "Reset layout" show only their icon, and no button squeezes.
