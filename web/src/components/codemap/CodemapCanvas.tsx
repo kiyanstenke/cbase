@@ -638,9 +638,11 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
         const dg = degree.get(f.id);
         return (
           <div className={`${popSurface} pointer-events-none absolute w-72 p-2.5 leading-relaxed`} style={{ left: Math.min(hover.x + 14, (box.current?.clientWidth ?? 600) - 300), top: hover.y + 14 }} data-codemap-card>
-            <div className="truncate font-mono text-[12.5px] font-semibold">{f.container ? `${f.container}.${f.name}` : f.name}</div>
+            {/* long names and paths break inside the card instead of running out of it */}
+            <div className="break-all font-mono text-[12.5px] font-semibold" data-codemap-card-name>{f.container ? `${f.container}.${f.name}` : f.name}</div>
             {f.detail && <div className="mt-0.5 line-clamp-3 break-all font-mono text-[11px] text-dim">{f.detail}</div>}
-            <div className="mt-1 text-[11.5px] text-dim">{`${f.file}:${f.start.line + 1}`}</div>
+            {(entry?.endpoints?.get(f.id) ?? []).map((ep) => <div key={ep} className="mt-0.5 break-all font-mono text-[11px] text-accent" data-codemap-card-endpoint>{ep}</div>)}
+            <div className="mt-1 break-all text-[11.5px] text-dim" data-codemap-card-place>{`${f.file}:${f.start.line + 1}`}</div>
             <div className="text-[11.5px] text-dim">{t("{callers} callers · {callees} callees", { callers: dg?.callers ?? 0, callees: dg?.callees ?? 0 })}</div>
             {f.exported && <div className="text-[11.5px] text-dim">{t("Exported")}</div>}
           </div>

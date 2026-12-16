@@ -939,6 +939,9 @@ const SOURCE_CHECKS = {
     if ((w[V].match(/\n {12,14}entry=\{entryOf\}\n/g) || []).length !== 2) throw new Error(`${V}: both maps (files and entry points) get the entry marks`);
     if ((w[C].match(/\{endpointChip\((id|f\.id), "/g) || []).length !== 2) throw new Error(`${C}: rows and blocks both carry their endpoint`);
     has(w, C, "{entry?.endpoints?.has(f.id)\n                  ? <div className=\"flex min-w-0 pl-[18px]\"", "a block's second line is its endpoint");
+    has(w, C, "<div className=\"break-all font-mono text-[12.5px] font-semibold\" data-codemap-card-name>", "the hover card breaks a long name");
+    has(w, C, "<div className=\"mt-1 break-all text-[11.5px] text-dim\" data-codemap-card-place>", "and a long path, instead of cutting it");
+    has(w, C, "{(entry?.endpoints?.get(f.id) ?? []).map((ep) =>", "the hover card names the endpoints");
     has(w, C, "const sub = (n: MapNode) => (n.kind === \"entry\" ? n.path : n.kind === \"function\" && n.fn ? endpointOf(n.fn) : \"\");", "a block is as wide as its endpoint");
   },
   // Entering a box zooms toward it, then the new level fades in; reduced motion skips both.
@@ -1068,6 +1071,8 @@ const SOURCE_SABOTAGES = {
   "test files loud": { file: "components/codemap/CodemapCanvas.tsx", old: "n.test ? \"border-edge/70 bg-hover/60 text-dim\" : \"border-edge bg-panel\"", fresh: "\"border-edge bg-panel\"", catches: "meaningWire" },
   "entry marks never handed over": { file: "components/codemap/CodemapView.tsx", old: "\n            entry={entryOf}\n", fresh: "\n", catches: "meaningWire" },
   "entry points without the entry marks": { file: "components/codemap/CodemapView.tsx", old: "\n              entry={entryOf}\n", fresh: "\n", catches: "meaningWire" },
+  "hover card cuts the path": { file: "components/codemap/CodemapCanvas.tsx", old: "mt-1 break-all text-[11.5px] text-dim\" data-codemap-card-place", fresh: "mt-1 text-[11.5px] text-dim\" data-codemap-card-place", catches: "meaningWire" },
+  "hover card cuts the name": { file: "components/codemap/CodemapCanvas.tsx", old: "\"break-all font-mono text-[12.5px] font-semibold\" data-codemap-card-name", fresh: "\"truncate font-mono text-[12.5px] font-semibold\" data-codemap-card-name", catches: "meaningWire" },
   "rows without their endpoint": { file: "components/codemap/CodemapCanvas.tsx", old: "                      {endpointChip(id, \"max-w-[60%] text-[10px]\")}\n", fresh: "", catches: "meaningWire" },
   "blocks too narrow for their endpoint": { file: "components/codemap/CodemapCanvas.tsx", old: "n.kind === \"function\" && n.fn ? endpointOf(n.fn) : \"\");", fresh: "\"\");", catches: "meaningWire" },
   "zooms with reduced motion": { file: "components/codemap/CodemapCanvas.tsx", old: "|| !el || reducedMotion()) { onEnter(n); return; }", fresh: "|| !el) { onEnter(n); return; }", catches: "enter" },
