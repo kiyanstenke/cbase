@@ -204,9 +204,14 @@ export function QuestionsColumn({ t, q, instance, chips, onRemoveChip, onAddFlow
           </div>
         )}
         {q.turns.map((turn, i) => (
-          <div key={i} className="mb-3" data-codemap-turn={turn.status}>
-            <div className="mb-1 text-[12.5px] font-medium text-fg">{turn.question}</div>
-            {turn.context.length > 0 && <div className="mb-1 truncate font-mono text-[10.5px] text-dim">{turn.context.map(chipText).join(" · ")}</div>}
+          <div key={i} className="mb-4" data-codemap-turn={turn.status}>
+            {/* The question as the chat's own bubble (right, `cb-bubble`), smaller; the answer stays plain text on the left. */}
+            <div className="mb-2 flex justify-end">
+              <div className="cb-bubble min-w-0 max-w-[85%] whitespace-pre-wrap break-words rounded-[18px] px-3 py-1.5 text-[12.5px] leading-snug" data-codemap-turn-question>
+                {turn.question}
+                {turn.context.length > 0 && <div className="mt-0.5 truncate font-mono text-[10.5px] opacity-60">{turn.context.map(chipText).join(" · ")}</div>}
+              </div>
+            </div>
             {turn.answer
               ? <div className="text-[12.5px] leading-relaxed text-fg/90 [&_p]:my-1"><MarkdownReferenceContext.Provider value={refs}><Markdown src={turn.answer} /></MarkdownReferenceContext.Provider></div>
               : turn.status === "running" ? <div className="cb-cm-pulse text-[12px] text-dim" role="status">{t("Answering…")}</div> : null}

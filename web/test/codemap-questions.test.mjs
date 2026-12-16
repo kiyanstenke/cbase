@@ -279,6 +279,7 @@ const SOURCE_CHECKS = {
     has(w, Q, "style={{ left: area.left, right: area.right }} data-codemap-ask-strip>", "the field stands in that strip");
     has(w, V, "{fieldShown && (\n          <QuestionField", "the field over the map");
     has(w, Q, "\"pointer-events-none absolute bottom-3 z-20 flex justify-center\"", "at the bottom, centred in its strip");
+    has(w, Q, "<div className=\"mb-2 flex justify-end\">\n              <div className=\"cb-bubble min-w-0 max-w-[85%]", "a question stands as the chat's bubble on the right");
     has(w, V, "const askTab = asking && (sideTab === \"questions\" || !flow);", "the questions in front when asked for, or alone");
     has(w, V, "{(flow || asking) && (", "ONE sheet for flow and questions");
     has(w, V, "{askTab\n              ? <QuestionsColumn", "the column inside that sheet");
@@ -363,6 +364,7 @@ const SOURCE_CHECKS = {
 };
 const SOURCE_SABOTAGES = {
   "a click on a function hides the field": { file: V, old: "const fieldShown = !askTab && !(sideOpen && flowWide) && !!graph;", fresh: "const fieldShown = !asking && !flow && !!graph;", catches: "place" },
+  "the question as plain text": { file: Q, old: "<div className=\"cb-bubble min-w-0 max-w-[85%]", fresh: "<div className=\"min-w-0 max-w-[85%]", catches: "place" },
   "the field under the flow sheet": { file: V, old: "right: sideOpen && !askTab ? (sheetW", fresh: "right: false ? (sheetW", catches: "place" },
   "the questions only as a tab": { file: V, old: "const askTab = asking && (sideTab === \"questions\" || !flow);", fresh: "const askTab = asking && sideTab === \"questions\";", catches: "place" },
   "the tab still reads Questions": { file: V, old: "data-codemap-side-tab=\"questions\">{t(\"Chat\")}</button>", fresh: "data-codemap-side-tab=\"questions\">{t(\"Questions\")}</button>", catches: "place" },
