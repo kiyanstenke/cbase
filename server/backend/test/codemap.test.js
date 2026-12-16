@@ -1339,8 +1339,8 @@ test("(23) a call of a class leads to its constructor (own or inherited), else t
     "svc.ts": entry("svc.ts", "typescript", C_SVC, svcSyms, [call("svc.ts#make", "Svc", "svc.ts", 1, 2)]),
   };
   const g = buildGraph({ root: "/r", version: 1, entries });
-  assert.deepEqual(g.edges.map((e) => `${e.from} -> ${e.to}`).sort(), ["run.py#go -> models.py#Base.__init__", "run.py#go -> models.py#Own.__init__", "svc.ts#make -> svc.ts#Svc.constructor"],
-    "an inherited constructor (Child → Base.__init__), an own one (Own.__init__, not the base's), a TS constructor reported directly");
+  assert.deepEqual(g.edges.map((e) => `${e.from} -> ${e.to}`).sort(), ["run.py#go -> models.py#Base.__init__", "run.py#go -> models.py#Lauf.__init__", "run.py#go -> models.py#Model.__init__", "run.py#go -> models.py#Own.__init__", "svc.ts#make -> svc.ts#Svc.constructor"],
+    "an inherited constructor (Child → Base.__init__), an own one (Own.__init__, not the base's), a TS constructor reported directly; a dataclass and a model get a generated one (spec 2026-12-16)");
   assert.deepEqual(g.constructs.map((c) => `${c.from} -> ${c.to}`).sort(), ["run.py#go -> class:models.py#Lauf", "run.py#go -> class:models.py#Model"], "a dataclass and a class whose base is outside the project: the class itself");
   assert.deepEqual(g.classes.map((c) => [c.id, c.line, c.character]).sort(), [["class:models.py#Lauf", 4, 6], ["class:models.py#Model", 22, 6]], "the classes with their place in the code");
   assert.deepEqual(g.constructs[0].sites.length, 1);
@@ -1481,7 +1481,7 @@ test("(24) structure facts: wrapped functions, aliases, the module level, server
   assert.ok(has("svc/app/model.py#outer", "svc/app/model.py#outer.inner", "callback"), "a nested function hangs on its parent");
   assert.ok(has("svc/app/model.py#Job.start", "svc/app/model.py#Job._tick", "callback"), "self._tick handed to add_job");
   // fix 5: implicit members
-  assert.ok(has("svc/app/model.py#M.__init__", "svc/app/model.py#M.check", "callback"), "a validator runs with the constructor");
+  assert.ok(g.edges.some((e) => e.from === "svc/app/model.py#M.__init__" && e.to === "svc/app/model.py#M.check" && e.kind === "call" && e.via === "validator"), "a validator runs with the constructor (spec 2026-12-16: a call via validator)");
   assert.ok(has("svc/app/model.py#M.__init__", "svc/app/model.py#M.__repr__", "callback"), "a dunder hangs on the constructor");
   // no module node for a file that only defines
   assert.ok(!g.functions.some((f) => f.id === "svc/app/model.py#<module>"), "a file without top-level calls has no module node");

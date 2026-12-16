@@ -38,7 +38,11 @@ the queue. *Stamp* — `f:<size>:<mtimeMs>`; only a changed stamp reads the file
 retried file moves nothing; persisted with the cache. *Retry* — a failed file, a file read on an editor buffer or with failed
 calls is tried again after 10 min or at once when its stamp changes; a language without a service after 60 s.
 *Bridge* — a client call with a fixed path matched to a server route (dashed on the map); *callback* — an indexed function passed
-by name (dashed).
+by name (dashed). *Generated constructor* (spec 2026-12-16) — a function node `synthetic: true` (`<file>#<Class>.__init__` /
+`.constructor`, the class's range, `detail` = its fields, `via` = what writes it) for a constructed class without a constructor of
+its own or of a project base; *implicit edge* — a call edge with `via` (`post_init`, `validator`, `default_factory`, `property`,
+`setter`) the runtime makes: on construction from the constructor node, on an attribute access from the reading/writing function
+(graph.js header). `constructs`/`classes` are still sent for older clients.
 
 **Three typical questions.**
 1. *Why does the map stay empty / "unavailable"?* `reason`: `no_repo` (no code repo — the index reads what git lists), a language

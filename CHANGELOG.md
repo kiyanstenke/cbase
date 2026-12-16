@@ -8,6 +8,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Code map: calls the language makes by itself now show. A class constructed without a constructor of its own (a dataclass, a
+  pydantic model, a TypeScript class) gets a generated constructor node with its fields as the signature, so constructing it
+  is a step of the flow; from it lead `__post_init__`, pydantic validators and `default_factory` functions of the project. Reading
+  a property leads to its getter, assigning it to its setter (also TypeScript `get`/`set`). Each such edge says why (`via`);
+  `cbase_codemap` names it ("via @property", "(generated)"). Edges appear only where the target is unique in the project.
 - Code map: notes on functions. Right-click a box or row and choose "Add note", or use "Notes" in the selection's head over the
   question field; a small window beside the box lists the function's notes newest first (Markdown, each editable and deletable)
   and takes a new one (⌘Enter saves). A function with notes carries a quiet grey note mark with the count, a click opens the

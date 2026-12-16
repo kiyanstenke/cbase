@@ -38,7 +38,7 @@ import { buildGraph } from "./graph.js";
 import { isManifest, packageOf, programsOf } from "./entries.js";
 import { queryText } from "./query.js";
 
-export const CACHE_SCHEMA = 8; // 8: anonymous callbacks, decorator routes, pages of single-page apps, workspace packages, Python import chains; 3: route receivers, mount facts, base-URL calls; 4: entry facts and manifest programs (entries.js); 5: syntax-tree HTTP facts (pieces, forwards, consts); 6: classes; 7: structure facts (structure.js)
+export const CACHE_SCHEMA = 9; // 9: class ranges/fields/decorators, accessors, factories, writes (spec 2026-12-16, implicit calls); 8: anonymous callbacks, decorator routes, pages of single-page apps, workspace packages, Python import chains; 3: route receivers, mount facts, base-URL calls; 4: entry facts and manifest programs (entries.js); 5: syntax-tree HTTP facts (pieces, forwards, consts); 6: classes; 7: structure facts (structure.js)
 export const STATES = Object.freeze(["idle", "indexing", "paused", "ready", "unavailable"]);
 /** The language server behind a language of the contract (TS and JS share one). */
 const SERVER_OF = Object.freeze({ typescript: "ts", javascript: "ts", python: "python" });

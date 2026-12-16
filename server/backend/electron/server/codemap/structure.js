@@ -21,7 +21,18 @@
 //               (`def reg(fn): REG.append(fn); return fn`, `self.declare(fn, …); return fn`), also the factory around such an
 //               inner decorator — the functions decorated with them are tools
 //   selfRefs    [{ offset, name }] `self.m` / `cls.m` / `this.m` handed on as an argument (a method passed as a callback)
-//   implicit    [{ cls, name }] Python methods the language calls itself: dunders (not the constructors), validators, properties
+//   implicit    [{ cls, name, via? }] Python methods the language calls itself: `via` "post_init" (`__post_init__`,
+//               `__attrs_post_init__`) and "validator" (pydantic `@field_validator`, `@model_validator`, `@validator`,
+//               `@root_validator`) run when the class is constructed (spec 2026-12-16, IK2); without `via` the other dunders (not the
+//               constructors) and the serializers (`computed_field`, `model_serializer`, `field_serializer`)
+//   ── spec 2026-12-16 (implicit calls, IK2) ──
+//   accessors   [{ offset, name, cls, kind }] `kind` "get" | "set" | "del": Python `@property` / `@cached_property` / `@x.getter`,
+//               `@x.setter`, `@x.deleter` methods; JS/TS `get x()` / `set x(v)` in a class (`offset` = the name)
+//   factories   [{ offset, name, cls }] Python: a name handed as `default_factory=` (dataclasses, pydantic `Field`) or `factory=`
+//               (attrs `ib`/`attrib`/`field`) or to `Factory(f)` in a class body — the constructor calls it
+//   writes      [offset] the END of every member expression assigned to (`a.b = …`, `a.b: T = …`); updates [offset] the same for
+//               `a.b += …` / `a.b++` (read and written) — a call site of an accessor ending there writes
+//   selfAttrs   [{ offset, name }] `self.x` / `this.x` not called, where `x` is an accessor of this file (a read or write of it)
 //   lineCount   the number of lines (the module level of a file reaches to its end)
 //   defaultFn   name JS/TS: the default export when it names a function (`export default function Page`, `export default Page`)
 //   ── Fassung 8 ──
@@ -52,8 +63,12 @@ const kids = (n) => { const out = []; for (let c = n?.firstChild; c; c = c.nextS
 export const FN_WRAPPERS = /^(forwardRef|memo|useCallback|observer|debounce|throttle|once|cache|unstable_cache|lazyFn|handler|createHandler|defineEventHandler|eventHandler|withRouter|connect)$/;
 const VALUE_CALLS = /^(useMemo|useState|useRef|useEffect|useLayoutEffect|setTimeout|setInterval|requestAnimationFrame|queueMicrotask|map|filter|find|findIndex|some|every|reduce|forEach|flatMap|sort|then|catch|finally|Promise|all|race)$/;
 const HTTP_VERB = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/;
-const CTOR = /^__(init|new|post_init)__$/;
-const IMPLICIT_DECO = /^(field_validator|model_validator|validator|root_validator|computed_field|model_serializer|field_serializer|property|cached_property|setter|getter|deleter)$/;
+const CTOR = /^__(init|new)__$/;
+const POST_INIT = /^__(post_init|attrs_post_init)__$/;
+const VALIDATOR_DECO = /^(field_validator|model_validator|validator|root_validator)$/;
+const IMPLICIT_DECO = /^(computed_field|model_serializer|field_serializer)$/;
+const ACCESSOR_DECO = { property: "get", cached_property: "get", getter: "get", setter: "set", deleter: "del" };
+const FACTORY_CALL = /^(ib|attrib|field)$/;
 const TOOL_DECO = /^(tool|function_tool)$/;
 const CAP = 400;
 // the usual names of the inner function of a decorator factory — never the name a decorator is used by
@@ -76,7 +91,9 @@ export function structureOf(text, language, file = "") {
   return value;
 }
 const empty = () => ({ lineCount: 0, fnBindings: [], aliases: {}, moduleCalls: [], hooks: [], tools: [], decorated: [], registries: [], selfRefs: [], implicit: [], defaultFn: null,
-  callbacks: [], callSites: [], pkgCalls: [], jsxPasses: [], moduleRefs: [], reexports: [], importsSubmodules: false });
+  callbacks: [], callSites: [], pkgCalls: [], jsxPasses: [], moduleRefs: [], reexports: [], importsSubmodules: false,
+  accessors: [], factories: [], writes: [], updates: [], selfAttrs: [] });
+const WRITE_CAP = 4000; // assigned member expressions per file (an offset each)
 const SITE_CAP = 400; // call sites inside callbacks per file: each costs one definition request
 const MCP_TOOL_CALL = /^(tool|registerTool)$/;
 
@@ -149,9 +166,66 @@ function compute(src, language, file) {
   };
   const firstString = (args) => { const s = args[0]?.name === "String" ? text(args[0]).slice(1, -1) : null; return s && s.length <= 60 ? s : null; };
 
+  // ── spec 2026-12-16: accessors, factories, writes, `self.x` / `this.x` ─────────────────────────────────────────────────────
+  const selfSeen = [];
+  const classNameOf = (body) => (body && (body.parent?.name === "ClassDefinition" || body.parent?.name === "ClassDeclaration" || body.parent?.name === "ClassExpression")
+    ? kids(body.parent).find((k) => k.name === "VariableName" || k.name === "VariableDefinition") : null);
+  const nameOfRef = (v) => (v && (v.name === "VariableName" || v.name === "MemberExpression") ? text(v).replace(/\s+/g, "") : null);
+  const writeTarget = (t, update) => { if (t?.name === "MemberExpression" && out.writes.length + out.updates.length < WRITE_CAP) (update ? out.updates : out.writes).push(t.to); };
+  function implicitFacts(n) {
+    // JS/TS accessors: `get x()` / `set x(v)` in a class body
+    if (!py && n.name === "MethodDeclaration") {
+      const ks = kids(n);
+      const kind = ks.find((k) => k.name === "get" || k.name === "set")?.name;
+      const nm = ks.find((k) => k.name === "PropertyDefinition");
+      const cn = classNameOf(n.parent?.name === "ClassBody" ? n.parent : null);
+      if (kind && nm && cn) push(out.accessors, { offset: nm.from, name: text(nm), cls: text(cn), kind });
+    }
+    // Python class body: `x: T = field(default_factory=f)`, `x = attr.ib(factory=f)`, `x = Factory(f)`
+    if (py && n.name === "AssignStatement" && n.parent?.name === "Body") {
+      const cn = classNameOf(n.parent);
+      const value = kids(n).at(-1);
+      if (cn && value?.name === "CallExpression") {
+        const calls = [value];
+        const al = kids(value).find((k) => k.name === "ArgList");
+        for (const kw of al ? kwargs(al) : []) if (kw.value.name === "CallExpression") calls.push(kw.value);
+        for (const c of calls) {
+          const callee = lastName(c.firstChild);
+          const cal = kids(c).find((k) => k.name === "ArgList");
+          if (!cal) continue;
+          for (const kw of kwargs(cal)) {
+            if (kw.key !== "default_factory" && !(kw.key === "factory" && FACTORY_CALL.test(callee || ""))) continue;
+            const ref = nameOfRef(kw.value);
+            if (ref) push(out.factories, { offset: kw.value.from, name: ref, cls: text(cn) });
+          }
+          const a0 = argsOf(c)[0];
+          if (callee === "Factory" && nameOfRef(a0)) push(out.factories, { offset: a0.from, name: nameOfRef(a0), cls: text(cn) });
+        }
+      }
+    }
+    // writes: the targets of an assignment (Python `a.b = c = …` has several), `+=`, `++`
+    if (py && n.name === "AssignStatement") { const ks = kids(n); for (let i = 0; i < ks.length; i++) if (ks[i + 1]?.name === "AssignOp" || ks[i + 1]?.name === "TypeDef") writeTarget(ks[i], false); }
+    if (py && n.name === "UpdateStatement") writeTarget(kids(n)[0], true);
+    if (!py && n.name === "AssignmentExpression") { const ks = kids(n); writeTarget(ks[0], ks[1]?.name === "UpdateOp"); }
+    if (!py && (n.name === "PostfixExpression" || n.name === "UnaryExpression")) {
+      const op = kids(n).find((k) => k.name === "ArithOp");
+      if (op && /^(\+\+|--)$/.test(text(op))) writeTarget(kids(n).find((k) => k.name === "MemberExpression"), true);
+    }
+    // `self.x` / `this.x` that is not called (filtered by the accessor names of the file at the end)
+    if (n.name === "MemberExpression") {
+      const mk = kids(n);
+      const head = mk[0], prop = mk.at(-1);
+      const called = n.parent?.name === "CallExpression" && n.parent.firstChild?.from === n.from && n.parent.firstChild?.to === n.to;
+      if (mk.length === 3 && head && prop && !called && (py ? head.name === "VariableName" && text(head) === "self" : head.name === "this") && prop.name === "PropertyName" && selfSeen.length < WRITE_CAP) {
+        selfSeen.push({ offset: prop.from, name: text(prop) });
+      }
+    }
+  }
+
   tree.iterate({
     enter(ref) {
       const n = ref.node;
+      implicitFacts(n);
       // ── JS/TS bindings, aliases, default export ─────────────────────────────────────────────────────────────────────────────
       if (!py && n.name === "VariableDeclaration") {
         const ks = kids(n);
@@ -281,6 +355,11 @@ function compute(src, language, file) {
           else if (deco === "exception_handler" && parts.length > 1) push(out.hooks, { offset: d.from, name: fnName, how: "exception_handler" });
           else if (TOOL_DECO.test(deco)) push(out.tools, { offset: d.from, name: fnName, how: `@${parts.join(".")}` });
           if (cls && IMPLICIT_DECO.test(deco)) push(out.implicit, { cls, name: fnName });
+          if (cls && VALIDATOR_DECO.test(deco)) push(out.implicit, { cls, name: fnName, via: "validator" });
+          if (cls && Object.hasOwn(ACCESSOR_DECO, deco) && (deco === "property" || deco === "cached_property" || parts.length > 1)) {
+            const nameNode = kids(def).find((k) => k.name === "VariableName");
+            if (nameNode) push(out.accessors, { offset: nameNode.from, name: fnName, cls, kind: ACCESSOR_DECO[deco] });
+          }
         }
       }
       if (py && n.name === "FunctionDefinition") {
@@ -288,7 +367,7 @@ function compute(src, language, file) {
         const body = n.parent?.name === "Body" ? n.parent : n.parent?.name === "DecoratedStatement" ? n.parent.parent : null;
         if (body?.name === "Body" && body.parent?.name === "ClassDefinition" && /^__\w+__$/.test(name) && !CTOR.test(name)) {
           const cn = kids(body.parent).find((k) => k.name === "VariableName");
-          if (cn) push(out.implicit, { cls: text(cn), name });
+          if (cn) push(out.implicit, { cls: text(cn), name, ...(POST_INIT.test(name) ? { via: "post_init" } : {}) });
         }
         // a registry decorator: an inner function that stores its parameter and returns it
         const params = kids(kids(n).find((k) => k.name === "ParamList")).filter((k) => k.name === "VariableName").map(text).filter((p) => p !== "self" && p !== "cls");
@@ -303,6 +382,8 @@ function compute(src, language, file) {
       return undefined;
     },
   });
+  const accessorNames = new Set(out.accessors.map((a) => a.name));
+  for (const x of selfSeen) if (accessorNames.has(x.name)) push(out.selfAttrs, x);
   return out;
 }
 
