@@ -749,6 +749,7 @@ test("(1) counter-tests: every sabotage hits exactly one spot and its check turn
 
 // ── (2) Wiring, by path ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 const WIRES = {
+  "app/globals.css": read("app", "globals.css"),
   "lib/chat-tabs.ts": read("lib", "chat-tabs.ts"),
   "components/chat/ChatTabBar.tsx": read("components", "chat", "ChatTabBar.tsx"),
   "components/chat/chatTabs.ts": read("components", "chat", "chatTabs.ts"),
@@ -962,6 +963,7 @@ const SOURCE_CHECKS = {
     has(w, C, "{(entry?.endpoints?.get(f.id) ?? []).map((ep) => {", "the hover card names the endpoints");
     has(w, C, "<span className=\"font-semibold\">{ep.slice(0, cut)}</span><span className=\"ml-2\">{ep.slice(cut + 1)}</span>", "the method set off by weight, not by colour");
     has(w, C, "data-codemap-card-foot>", "the counts in a foot of their own");
+    has(w, "app/globals.css", "[data-codemap-canvas]:focus-visible,\n[data-codemap-canvas] :focus-visible,\n[data-codemap]:focus-visible {\n  outline: none;\n}", "a click on the map or a box in it draws no focus ring");
     has(w, V, "className=\"relative flex min-h-0 flex-1 select-none flex-col outline-none [&_input]:select-text [&_textarea]:select-text\" onKeyDown={onKey} data-codemap>", "nothing on the map can be marked, the fields can");
     has(w, C, "absolute w-max min-w-48 p-0 leading-relaxed`} style={hoverCardPlace(hover.x, hover.y, box.current?.clientWidth ?? 600)} data-codemap-card>", "the hover card is as wide as its content, placed by hoverCardPlace");
     has(w, C, "const sub = (n: MapNode) => (n.kind === \"entry\" ? n.path : n.kind === \"function\" && n.fn ? endpointOf(n.fn) : \"\");", "a block is as wide as its endpoint");
@@ -1093,6 +1095,8 @@ const SOURCE_SABOTAGES = {
   "test files loud": { file: "components/codemap/CodemapCanvas.tsx", old: "n.test ? \"border-edge/70 bg-hover/60 text-dim\" : \"border-edge bg-panel\"", fresh: "\"border-edge bg-panel\"", catches: "meaningWire" },
   "entry marks never handed over": { file: "components/codemap/CodemapView.tsx", old: "\n            entry={entryOf}\n", fresh: "\n", catches: "meaningWire" },
   "entry points without the entry marks": { file: "components/codemap/CodemapView.tsx", old: "\n              entry={entryOf}\n", fresh: "\n", catches: "meaningWire" },
+  "map ring on click": { file: "app/globals.css", old: "[data-codemap-canvas]:focus-visible,\n", fresh: "", catches: "meaningWire" },
+  "box ring on click": { file: "app/globals.css", old: "[data-codemap-canvas] :focus-visible,\n", fresh: "", catches: "meaningWire" },
   "map text can be marked": { file: "components/codemap/CodemapView.tsx", old: "flex-1 select-none flex-col outline-none", fresh: "flex-1 flex-col outline-none", catches: "meaningWire" },
   "map fields cannot be marked": { file: "components/codemap/CodemapView.tsx", old: "outline-none [&_input]:select-text", fresh: "outline-none", catches: "meaningWire" },
   "hover card of fixed width": { file: "components/codemap/CodemapCanvas.tsx", old: "absolute w-max min-w-48 p-0", fresh: "absolute w-72 p-0", catches: "meaningWire" },

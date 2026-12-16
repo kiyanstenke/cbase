@@ -652,6 +652,14 @@ textarea {
    (`tabIndex -1`, opened with the mouse) shows no ring.
    `.cb-menu-guided` (`menuRowGuided`): the row of a palette whose marking follows the index: no surface under the pointer, the
    palette paints the chosen row itself. */
+/* The code map: the pane and its boxes take focus on every click (so its keys work), which Chromium paints as `:focus-visible`;
+   the map shows where you are by its own selection, so neither the pane nor what is clicked in it gets a ring. Unlayered, like
+   the global ring it switches off. */
+[data-codemap-canvas]:focus-visible,
+[data-codemap-canvas] :focus-visible,
+[data-codemap]:focus-visible {
+  outline: none;
+}
 .cb-menu-row:focus-visible,
 .cb-pop[role="menu"]:focus-visible,
 .cb-pop[role="listbox"]:focus-visible {
