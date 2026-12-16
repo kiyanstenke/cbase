@@ -167,27 +167,30 @@ export type SizedKind = "folder" | "file" | "function" | "outside" | "external" 
  *  room for a row's "changed"/"unused?" badge and its line count. */
 export const MARK_RESERVE = 64;
 export type FitNames = { rows: readonly string[] };
-function fullWidth(kind: SizedKind, label: string, fit: FitNames): number {
+function fullWidth(kind: SizedKind, label: string, fit: FitNames, sub: string): number {
   if (kind === "file" || kind === "folder") {
     const head = label.length * 7.4 + 96;
     const rows = fit.rows.reduce((w, r) => Math.max(w, r.length * 7.2 + 38 + MARK_RESERVE), 0);
     return Math.ceil(Math.max(kind === "file" ? 220 : 190, head, rows));
   }
-  if (kind === "function") return Math.ceil(Math.max(170, label.length * 7.5 + 46 + MARK_RESERVE));
+  if (kind === "function") return Math.ceil(Math.max(170, label.length * 7.5 + 46 + MARK_RESERVE, endpointWidth(sub)));
   return Math.ceil(Math.max(120, label.length * 7.2 + 32));
 }
+/** A function block's second line when it serves an endpoint: the endpoint label (mono 10.5 px) in its chip, never cut. */
+const endpointWidth = (sub: string): number => (sub ? Math.ceil(sub.length * 6.4 + 52) : 0);
 /** The size of a node: a file box grows with its rows (and the "+n more" row). With `fit` (the "Full names" setting) the width
  *  follows the whole names instead of the capped estimate. */
 export function nodeSize(kind: SizedKind, label: string, rows: number, more: number, sub = "", fit: FitNames | null = null): { w: number; h: number } {
   const text = Math.min(260, Math.max(150, label.length * 7.2 + 56));
   if (fit && kind !== "entry") {
-    const w = fullWidth(kind, label, fit);
+    const w = fullWidth(kind, label, fit, sub);
     if (kind === "file") return { w, h: HEADER_H + (rows + (more > 0 ? 1 : 0)) * ROW_H + (rows || more ? 8 : 0) };
     return { w, h: kind === "folder" ? 62 : kind === "function" ? 48 : 34 };
   }
   if (kind === "file") return { w: Math.max(220, text), h: HEADER_H + (rows + (more > 0 ? 1 : 0)) * ROW_H + (rows || more ? 8 : 0) };
   if (kind === "folder") return { w: Math.max(190, text), h: 62 };
-  if (kind === "function") return { w: Math.max(170, text), h: 48 };
+  // `sub` of a function block: the endpoint it serves (its second line), as wide as it needs
+  if (kind === "function") return { w: Math.max(170, text, endpointWidth(sub)), h: 48 };
   // An entry point is as wide as its name (mono, with its kind badge) and its path line — never cut.
   if (kind === "entry") return { w: Math.ceil(Math.max(190, label.length * 7.7 + 130, sub.length * 6.3 + 36)), h: 48 };
   return { w: Math.min(220, text), h: 34 };

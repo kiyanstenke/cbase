@@ -540,6 +540,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               movable={settings.movable}
               fullNames={settings.fullNames}
               onMark={toggleMark}
+              entry={entryOf}
               impact={impactHi}
               onImpact={openImpact}
               agent={agent}

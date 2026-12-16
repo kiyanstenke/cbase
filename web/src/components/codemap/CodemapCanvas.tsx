@@ -86,7 +86,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   /** Map settings: the overview in the bottom-right corner (the zoom bar stays). */
   minimap?: boolean;
   /** Entry points (lib/codemap.ts `entryMarks`): their rows and blocks carry an accent edge, their files a mark. */
-  entry?: { fns: ReadonlySet<string>; files: ReadonlySet<string> };
+  entry?: { fns: ReadonlySet<string>; files: ReadonlySet<string>; endpoints?: ReadonlyMap<string, readonly string[]> };
   /** "What depends on this?" (lib/codemap.ts `impactLit`): lit instead of the selection's own path while its panel is open. */
   impact?: { nodes: ReadonlySet<string>; edges: ReadonlySet<string> } | null;
   /** The button in the selection bar: a function id, or a file or folder path. */
@@ -96,10 +96,23 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   agent?: { fns: ReadonlyMap<string, number[]>; files: ReadonlyMap<string, number[]> } | null;
   onAgentJump?: (at: number) => void;
 }) {
+  // The endpoint a function serves (lib/codemap.ts `endpointsOf`): its label, with "+n" for more; the chip of a row or block.
+  const endpointOf = (id: string): string => { const l = entry?.endpoints?.get(id); return l?.length ? (l.length > 1 ? `${l[0]} +${l.length - 1}` : l[0]) : ""; };
+  const endpointChip = (id: string, size: string) => {
+    const l = entry?.endpoints?.get(id);
+    if (!l?.length) return null;
+    return (
+      <span className={`shrink-0 truncate rounded bg-accent/15 px-1 font-mono font-medium text-accent ${size}`} title={l.join("\n")} data-codemap-endpoint={l[0]}>
+        {l[0]}{l.length > 1 ? ` +${l.length - 1}` : ""}
+      </span>
+    );
+  };
   const sizes = useMemo(() => {
-    const rowName = (id: string) => { const g = fns.get(id); return g ? (g.container ? `${g.container}.${g.name}` : g.name) : ""; };
-    return new Map(view.nodes.map((n) => [n.key, nodeSize(n.kind, n.label, n.rows.length, n.more, n.kind === "entry" ? n.path : "", fullNames ? { rows: n.rows.map(rowName) } : null)]));
-  }, [view, fns, fullNames]);
+    // a row that serves an endpoint carries its label in front of the name (the "Full names" width counts it)
+    const rowName = (id: string) => { const g = fns.get(id); const ep = endpointOf(id); return g ? `${ep ? `${ep} ` : ""}${g.container ? `${g.container}.${g.name}` : g.name}` : ""; };
+    const sub = (n: MapNode) => (n.kind === "entry" ? n.path : n.kind === "function" && n.fn ? endpointOf(n.fn) : "");
+    return new Map(view.nodes.map((n) => [n.key, nodeSize(n.kind, n.label, n.rows.length, n.more, sub(n), fullNames ? { rows: n.rows.map(rowName) } : null)]));
+  }, [view, fns, fullNames, entry]);
   const { auto, bands } = useMemo(() => {
     const ns = view.nodes.map((n) => ({ key: n.key, ...sizes.get(n.key)! }));
     const es = view.bundled.map((e) => ({ from: e.from.node, to: e.to.node }));
@@ -558,7 +571,9 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                   {marks(f)}
                   {agentAt(agent?.fns.get(f.id))}
                 </div>
-                <div className="pl-[18px] text-[11px] text-dim">{t("{n} lines", { n: f.lines })}</div>
+                {entry?.endpoints?.has(f.id)
+                  ? <div className="flex min-w-0 pl-[18px]" title={t("{n} lines", { n: f.lines })}>{endpointChip(f.id, "text-[10.5px]")}</div>
+                  : <div className="pl-[18px] text-[11px] text-dim">{t("{n} lines", { n: f.lines })}</div>}
               </div>
             );
           }
@@ -594,6 +609,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                       data-codemap-row={id}
                     >
                       <span className={`w-3 shrink-0 text-center font-mono text-[10px] ${entry?.fns.has(id) ? "font-semibold text-accent" : "text-dim"}`}>{KIND_MARK[g.kind]}</span>
+                      {endpointChip(id, "max-w-[60%] text-[10px]")}
                       <span className={`min-w-0 truncate font-mono text-[12px] ${n.test ? "text-dim" : g.exported ? "font-semibold text-fg" : "text-fg/75"}`}>{g.container ? `${g.container}.${g.name}` : g.name}</span>
                       {hotBadge(id)}
                       {marks(g)}

@@ -9,6 +9,7 @@
 //     - callers/callees equal the rule of the web's flow panel (CodemapFlow.tsx: edges, bridges, constructs; anchored below);
 //     - the entry points reaching a function equal the entries of the web's `chain(key)` (fixture ids whose chain reaches no bridge
 //       FORWARD — the web also lights entries a function calls over HTTP; iOS names only the ones that reach it);
+//     - the endpoints a function serves equal the web's `endpointsOf` (the label on a handler's block and row);
 //     - the status line equals `statusLines` sentence by sentence (state, reason code, languages);
 //     - the instance parameter equals the web's `chatTarget` (lib/chat-tabs.ts).
 // (2) TEXT: the sheet asks the web's routes (`/lsp/codemap/status` with the five wait fields, `/lsp/codemap/graph` with `tests`,
@@ -143,6 +144,7 @@ const SABOTAGES = {
   "reaching: bridges not walked back": { old: "for e in g.edges + g.bridges where e.from != e.to { back", fresh: "for e in g.edges where e.from != e.to { back", catches: "reaching" },
   "status: idle reads as up to date": { old: "case \"idle\": out.append(.starting)", fresh: "case \"idle\": out.append(.upToDate)", catches: "status" },
   "instance: main kept as a copy": { old: "name.isEmpty || name == \"main\" ? nil", fresh: "name.isEmpty ? nil", catches: "instance" },
+  "endpoints: every entry kind labels its target": { old: "where e.kind == \"http\" && e.targets.contains(id)", fresh: "where e.targets.contains(id)", catches: "endpoints" },
   "neighbours: constructs dropped": { old: "for e in g.edges + g.bridges + g.constructs where e.from != e.to {", fresh: "for e in g.edges + g.bridges where e.from != e.to {", catches: "neighbours" },
 };
 
@@ -178,6 +180,7 @@ func run_${E}(_ input: JSONValue) -> [String: Any] {
     let search: [[[String]]] = strings(input["queries"]).map { q in ${E}.search(g, query: q, limit: 40).map { [$0.kind, $0.key, $0.label, $0.detail] } }
     let neighbours: [[[String]]] = strings(input["neighbours"]).map { id in let n = ${E}.neighbours(full, of: id); return [n.callers, n.callees] }
     let reaching: [[String]] = strings(input["reaching"]).map { id in ${E}.entriesReaching(g, id).map(\\.key) }
+    let endpoints: [[String]] = full.functions.map { ${E}.endpoints(full, of: $0.id) }
     var status: [[String]] = (input["statuses"]?.arrayValue ?? []).map { s in ${E}.statusLines(${E}.status(s), error: nil).map(word) }
     status.append(${E}.statusLines(nil, error: nil).map(word))
     status.append(${E}.statusLines(nil, error: "boom").map(word))
@@ -187,7 +190,7 @@ func run_${E}(_ input: JSONValue) -> [String: Any] {
         if case .string(let c) = pair[1] { chat = c }
         return ${E}.instanceParam(projectId: pair[0].stringValue ?? "", chatInstance: chat) ?? "-"
     }
-    return ["graph": graph, "search": search, "neighbours": neighbours, "reaching": reaching, "status": status, "instance": instance]
+    return ["graph": graph, "search": search, "neighbours": neighbours, "reaching": reaching, "endpoints": endpoints, "status": status, "instance": instance]
 }
 `;
 
@@ -235,7 +238,9 @@ const WEB = (() => {
   const open = Object.fromEntries(MAP.ENTRY_GROUPS.map((k) => [k, true]));
   const view = MAP.entriesView(g, open, MAP.DEFAULT_FILTERS).view;
   const order = g.entries.map((e) => e.key);
-  const reaching = (id) => [...view.chain(id).nodes].filter((n) => n.startsWith("entry:")).map((n) => n.slice(6)).sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  // an HTTP entry is no node of the entries view: its handler is (lib/codemap.ts `entriesView`), so it counts when its handler lights
+  const reaching = (id) => { const lit = view.chain(id).nodes; return g.entries.filter((e) => lit.has(`entry:${e.key}`) || (e.kind === "http" && e.targets.some((t) => lit.has(t)))).map((e) => e.key); };
+  const eps = MAP.endpointsOf(full);
   const reasonOf = (sentence) => {
     const code = Object.entries(SYNC.REASON_TEXT).find(([, text]) => text === sentence.key)?.[0];
     if (code) return code;
@@ -273,12 +278,13 @@ const WEB = (() => {
     search: QUERIES.map((q) => MAP.searchMap(g, q, 40).map((h) => [h.kind, h.key, h.label, h.detail])),
     neighbours: NEIGHBOURS.map(neighbours),
     reaching: REACHING.map(reaching),
+    endpoints: full.functions.map((f) => eps.get(f.id) ?? []),
     status,
     instance: INSTANCES.map(([p, i]) => chatTarget({ workspaceId: "w", projectId: p, instance: i }).instance ?? "-"),
   };
 })();
 
-const CHECKS = ["graph", "search", "neighbours", "reaching", "status", "instance"];
+const CHECKS = ["graph", "search", "neighbours", "reaching", "endpoints", "status", "instance"];
 for (const k of CHECKS) {
   test(`(1) iOS ${k} equals the web's`, () => {
     assert.deepEqual(RUN.Codemap[k], WEB[k]);
@@ -293,6 +299,7 @@ test("(1) the fixture says something: hits, neighbours, entries and copies are n
   assert.ok(WEB.neighbours.some(([, callees]) => callees.some((c) => c.startsWith("class:"))), "a constructed class is a callee");
   assert.ok(WEB.status.some((l) => l.some((w) => w.startsWith("language:"))), "a broken language is named");
   assert.deepEqual(WEB.instance, ["-", "-", "-", "p1/copy-k1", "p1/copy-k2"]);
+  assert.deepEqual(WEB.endpoints.filter((l) => l.length).sort(), [["GET /users"], ["POST /users"]], "two handlers carry their endpoint, the page and the program none");
 });
 
 Object.entries(SABOTAGES).forEach(([name, s], i) => {
@@ -304,6 +311,12 @@ Object.entries(SABOTAGES).forEach(([name, s], i) => {
 // ── (2) Text bindings ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 test("(2) the web's flow panel still counts callers and callees from edges, bridges and constructs", () => {
   assert.ok(FLOW.includes("for (const e of [...graph.edges, ...graph.bridges, ...graph.constructs]) {"), "CodemapFlow.tsx changed its neighbour rule — follow it in CodemapCore.swift `neighbours`");
+});
+
+test("(2) the function page names the endpoints it serves, and a callee over HTTP the endpoint the call goes to", () => {
+  assert.match(SHEET, /ForEach\(Codemap\.endpoints\(graph, of: fn\.id\), id: \\\.self\) \{ ep in\s*Label\(ep, systemImage: "globe"\)/);
+  assert.match(SHEET, /overHTTP: Set\(graph\.bridges\.filter \{ \$0\.from == fn\.id \}\.map\(\\\.to\)\)\)/);
+  assert.match(SHEET, /let ep = overHTTP\.contains\(other\) \? Codemap\.endpoints\(graph, of: other\)\.first : nil/);
 });
 
 test("(2) the sheet asks the web's routes, each with the instance", () => {

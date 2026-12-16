@@ -279,6 +279,14 @@ private struct CodemapFunctionPage: View {
                 .foregroundStyle(CbColor.textMuted)
                 .textSelection(.enabled)
                 .accessibilityIdentifier("codemap-function-place")
+            // the endpoints it serves: what its callers over HTTP reach (the web's endpoint label on the block)
+            ForEach(Codemap.endpoints(graph, of: fn.id), id: \.self) { ep in
+                Label(ep, systemImage: "globe")
+                    .cbFont(12.5, weight: .medium, design: .monospaced)
+                    .foregroundStyle(Color.accentColor)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("codemap-endpoint")
+            }
             if let detail = fn.detail {
                 Text(detail)
                     .cbFont(12, design: .monospaced)
@@ -288,7 +296,9 @@ private struct CodemapFunctionPage: View {
         }
         let n = Codemap.neighbours(graph, of: fn.id)
         neighbourSection(L("Callers"), n.callers, graph, identifier: "codemap-callers")
-        neighbourSection(L("Callees"), n.callees, graph, identifier: "codemap-callees")
+        // a callee reached over an HTTP bridge names the endpoint the call goes to
+        neighbourSection(L("Callees"), n.callees, graph, identifier: "codemap-callees",
+                         overHTTP: Set(graph.bridges.filter { $0.from == fn.id }.map(\.to)))
         let entries = Codemap.entriesReaching(graph, fn.id)
         if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
@@ -313,7 +323,7 @@ private struct CodemapFunctionPage: View {
     }
 
     @ViewBuilder
-    private func neighbourSection(_ title: String, _ ids: [String], _ graph: Codemap.Graph, identifier: String) -> some View {
+    private func neighbourSection(_ title: String, _ ids: [String], _ graph: Codemap.Graph, identifier: String, overHTTP: Set<String> = []) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             CbSectionHeader(title: title, count: ids.count)
             if ids.isEmpty {
@@ -324,9 +334,10 @@ private struct CodemapFunctionPage: View {
             }
             ForEach(ids, id: \.self) { other in
                 if let f = graph.function(other) {
+                    let ep = overHTTP.contains(other) ? Codemap.endpoints(graph, of: other).first : nil
                     NavigationLink(value: CodemapRoute.function(other)) {
-                        CbListRow(character: CbSign(symbol: "function", tone: .accentColor), title: f.label, titleMono: true,
-                                  shortLine: Text("\(f.file):\(f.start.line + 1)").monospaced())
+                        CbListRow(character: CbSign(symbol: ep == nil ? "function" : "globe", tone: .accentColor), title: f.label, titleMono: true,
+                                  shortLine: Text(ep.map { "\($0) · \(f.file):\(f.start.line + 1)" } ?? "\(f.file):\(f.start.line + 1)").monospaced())
                     }
                     .cbRowPress()
                     .accessibilityIdentifier("codemap-link-\(other)")

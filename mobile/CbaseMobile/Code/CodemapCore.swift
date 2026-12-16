@@ -10,6 +10,7 @@ import Foundation
 //     behind; ties by label length, then label).
 //   - `neighbours(_:of:)`: callers and callees like the web's flow panel (calls, callbacks, bridges; constructed classes as callees).
 //   - `entriesReaching(_:_:)`: the entry points whose chain reaches a function — the backward half of the web's `chain(key)`.
+//   - `endpoints(_:of:)`: the endpoints a function serves, the web's `endpointsOf`.
 //   - `statusLines(_:error:)`: the status line's sentences as cases (the view words them with `L`).
 enum Codemap {
     struct Pos: Hashable, Sendable {
@@ -321,6 +322,14 @@ enum Codemap {
             i += 1
         }
         return g.entries.filter { $0.targets.contains(where: seen.contains) }
+    }
+
+    /// The endpoints `id` serves ("POST /indexes/{id}/fragen"): the labels of the HTTP entries that start it, in graph order — the
+    /// web's `endpointsOf`. The endpoint is no page of its own; it labels its handler (and a caller's callee row).
+    static func endpoints(_ g: Graph, of id: String) -> [String] {
+        var out: [String] = []
+        for e in g.entries where e.kind == "http" && e.targets.contains(id) && !out.contains(e.label) { out.append(e.label) }
+        return out
     }
 
     /// The lines of the function in its file's text (0-based start line, inclusive end; clamped to the text).

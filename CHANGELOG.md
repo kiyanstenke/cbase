@@ -21,6 +21,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   counts what is affected per depth and shows each entry point reached with its chain.
 - Code map: functions the agent of the chat changed carry a pen mark ("Show agent changes", on by default); a click on it, or
   on an entry of the "Agent changes" list in the status line, brings the chat to the front at the message that wrote it.
+- Code map: a function that serves an HTTP endpoint carries the endpoint as a label ("POST /indexes/{id}/answers") on its row
+  and block; the dashed arrows of its callers over HTTP end there. In the entry-points view an endpoint is no longer a box of
+  its own between the caller and the handler: one arrow runs from the caller to the labelled handler. On iOS a function's page
+  names the endpoints it serves, and a callee reached over HTTP names the endpoint the call goes to.
 - Code map: "Unused: n" in the status line lists the functions nothing calls, by file; a click shows the function on the map.
 - Code map: a minimap and a zoom bar (−, zoom, +, fit) in the corner; "Show the minimap" in the map settings, on by default.
 - Code map on iOS: a read-only sheet from the coding chat's header — search functions and files, a function's callers, callees,

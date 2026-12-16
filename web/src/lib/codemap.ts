@@ -171,11 +171,21 @@ export function hotspots(degree: ReadonlyMap<string, { callers: number }>): Map<
   return out;
 }
 /** Entry points (meaning by form): routes and the functions an entry starts, and the files that hold one. */
-export function entryMarks(g: CodemapGraph): { fns: Set<string>; files: Set<string> } {
+export function entryMarks(g: CodemapGraph): { fns: Set<string>; files: Set<string>; endpoints: Map<string, string[]> } {
   const fns = new Set<string>(), files = new Set<string>();
   for (const f of g.functions) if (f.kind === "route") { fns.add(f.id); files.add(f.file); }
   for (const e of g.entries) { files.add(e.file); for (const t of e.targets) fns.add(t); }
-  return { fns, files };
+  return { fns, files, endpoints: endpointsOf(g) };
+}
+/** The endpoints a function serves (its LABELS, "POST /indexes/{id}/fragen"): the HTTP entries that start it, in graph order. The
+ *  endpoint is no box of its own: it is the label on its handler, where the dashed HTTP bridges of its callers end. */
+export function endpointsOf(g: CodemapGraph): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const e of g.entries) {
+    if (e.kind !== "http") continue;
+    for (const t of e.targets) { let l = out.get(t); if (!l) out.set(t, (l = [])); if (!l.includes(e.label)) l.push(e.label); }
+  }
+  return out;
 }
 export const fnLabel = (f: CodemapFunction): string => (f.container ? `${f.container}.${f.name}` : f.name);
 
@@ -385,13 +395,15 @@ export function changedKeys(old: CodemapGraph | null, fresh: CodemapGraph): Set<
 //   - SEEDS are the entry points of the graph (routes, programs, scheduled) plus the OTHER ROOTS: functions no one calls (no call,
 //     callback or bridge ends at them) that no entry starts. Each group opens and closes as a whole; roots start closed.
 //   - An entry is a node of its own (`entry:<key>`) with an arrow to every function it starts; a root is its own function block.
-//     Left of an HTTP entry stand the functions that call it over the HTTP bridge (dashed). From the started functions on, every
+//     An HTTP entry is NO node: its handler is the seed and carries the endpoint as its label (`endpointsOf`); left of it stand
+//     the functions that call it over the HTTP bridge (dashed, one arrow, straight into the handler). An HTTP entry whose handler
+//     is not in the graph stays a node of its own. From the started functions on, every
 //     callee is followed to the end (calls, callbacks, bridges into other repos); a cycle draws its arrow back. Every function
 //     appears ONCE, chains that meet share it. External calls become grey end blocks with the toggle.
 //   - BANDS: one per top folder of the project (the code repos of a project, or the top folders of a single repo), in the order of
 //     their first node; external blocks in a band of their own.
 //   - "Changed only" keeps the entries whose chain reaches a changed or new function.
-//   - chain(key): an entry or a root → everything it reaches and its bridge callers; a function → every chain through it: what it
+//   - chain(key): an entry or a root → everything it reaches and its bridge callers; a function (an HTTP handler too) → every chain through it: what it
 //     reaches and everything that reaches it, up to the entries.
 export type EntryGroup = CodemapEntryKind | "roots";
 export const ENTRY_GROUPS: readonly EntryGroup[] = ["http", "page", "main", "hook", "tool", "scheduled", "roots"];
@@ -461,10 +473,13 @@ export function entriesView(g: CodemapGraph, open: Readonly<Record<EntryGroup, b
   const byTarget = new Map<string, string[]>();
   for (const b of g.bridges) { let l = byTarget.get(b.to); if (!l) byTarget.set(b.to, (l = [])); if (!l.includes(b.from)) l.push(b.from); }
   for (const sd of shown) {
+    if (sd.group === "http" && sd.targets.some((t) => fns.has(t))) {
+      for (const t of sd.targets) if (fns.has(t)) { fnNode(t); for (const c of byTarget.get(t) ?? []) if (fns.has(c)) { fnNode(c); add(c, t, "bridge"); } }
+      continue;
+    }
     if (sd.group !== "roots") {
       nodes.set(sd.node, { ...blank(sd.node, "entry", sd.label, sd.file), entry: sd.group, line: sd.line });
       for (const t of sd.targets) if (fns.has(t)) { fnNode(t); add(sd.node, t, INDIRECT_START.has(sd.group) ? "callback" : "call"); }
-      if (sd.group === "http") for (const t of sd.targets) for (const c of byTarget.get(t) ?? []) if (fns.has(c)) { fnNode(c); add(c, sd.node, "bridge"); }
     }
   }
   const reached = reach(shown.flatMap((sd) => sd.targets));

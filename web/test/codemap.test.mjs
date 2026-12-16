@@ -135,7 +135,10 @@ const SABOTAGES = {
   "api: module kind dropped": { mod: "api", old: "\"route\", \"module\"] as const", fresh: "\"route\"] as const", catches: "fassung7Api" },
   "api: tool entries dropped": { mod: "api", old: "\"hook\", \"tool\", \"scheduled\"] as const", fresh: "\"hook\", \"scheduled\"] as const", catches: "fassung7Api" },
   "entries: roots open by default": { mod: "map", old: "scheduled: true, roots: false }", fresh: "scheduled: true, roots: true }", catches: "entries" },
-  "entries: no bridge callers": { mod: "map", old: "      if (sd.group === \"http\") for (const t of sd.targets) for (const c of byTarget.get(t) ?? []) if (fns.has(c)) { fnNode(c); add(c, sd.node, \"bridge\"); }\n", fresh: "", catches: "entries" },
+  "entries: no bridge callers": { mod: "map", old: " for (const c of byTarget.get(t) ?? []) if (fns.has(c)) { fnNode(c); add(c, t, \"bridge\"); }", fresh: "", catches: "entries" },
+  "entries: an HTTP entry stays a box of its own": { mod: "map", old: "if (sd.group === \"http\" && sd.targets.some((t) => fns.has(t))) {", fresh: "if (false) {", catches: "entries" },
+  "endpoints: every entry kind labels its target": { mod: "map", old: "    if (e.kind !== \"http\") continue;\n", fresh: "", catches: "entries" },
+  "endpoints: not in the entry marks": { mod: "map", old: "return { fns, files, endpoints: endpointsOf(g) };", fresh: "return { fns, files, endpoints: new Map<string, string[]>() };", catches: "entries" },
   "entries: changed-only ignored": { mod: "map", old: "    seeds = seeds.filter((sd) => sd.targets.some((id) => hits.has(id)));\n", fresh: "\n", catches: "entries" },
   "entries: called functions are roots": { mod: "map", old: "if (!called.has(f.id) && !started.has(f.id)) seeds.push", fresh: "if (!started.has(f.id)) seeds.push", catches: "entries" },
   "entries: a function lights only what it calls": { mod: "map", old: "    else walk(key, bwd, \"from\", ns, es);\n", fresh: "\n", catches: "entries" },
@@ -530,10 +533,12 @@ CHECKS.entries = ({ api, map }) => {
   assert.deepEqual({ ...map.DEFAULT_ENTRY_GROUPS }, { http: true, page: true, main: true, hook: true, tool: true, scheduled: true, roots: false }, "the other roots start closed");
   let m = map.entriesView(g, map.DEFAULT_ENTRY_GROUPS, OFF);
   assert.deepEqual(m.counts, { http: 1, page: 0, main: 0, hook: 0, tool: 0, scheduled: 1, roots: 2 }, "roots = no caller, no entry starts it: a1, getItems (lonely is started by its timer)");
-  assert.deepEqual(new Set(keysOf(m.view)), new Set(["entry:http:served", FN.served.id, FN.a2.id, "entry:sched:lonely", FN.lonely.id]), "the entries, their functions and the bridge caller");
+  assert.deepEqual(new Set(keysOf(m.view)), new Set([FN.served.id, FN.a2.id, "entry:sched:lonely", FN.lonely.id]), "the entries, their functions and the bridge caller; an HTTP entry is no box (its handler carries it)");
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:sched:lonely" && e.to.node === FN.lonely.id && e.dashed), "a scheduled start is dashed (recognised, not proven)");
-  assert.ok(m.view.edges.some((e) => e.from.node === FN.a2.id && e.to.node === "entry:http:served" && e.kind === "bridge" && e.dashed), "the caller reaches the entry over the dashed bridge");
-  assert.ok(m.view.edges.some((e) => e.from.node === "entry:http:served" && e.to.node === FN.served.id && !e.dashed), "the entry starts its handler (solid)");
+  assert.deepEqual(m.view.edges.filter((e) => e.to.node === FN.served.id).map((e) => [e.from.node, e.kind, e.dashed]), [[FN.a2.id, "bridge", true]], "ONE arrow: the caller reaches the handler over the dashed bridge");
+  const eps = map.endpointsOf(g);
+  assert.deepEqual([...eps], [[FN.served.id, ["GET /api/served"]]], "the handler carries its endpoint; a scheduled start is no endpoint");
+  assert.deepEqual([...map.entryMarks(g).endpoints], [...eps], "the entry marks hand the endpoints to the canvas");
   m = map.entriesView(g, { ...map.DEFAULT_ENTRY_GROUPS, roots: true }, OFF);
   for (const k of ["a1", "a2", "b1", "c1", "d1", "lonely", "route"]) assert.ok(keysOf(m.view).includes(FN[k].id), `${k} on the map`);
   assert.equal(keysOf(m.view).filter((k) => k === FN.c1.id).length, 1, "a function reached twice is there once");
@@ -541,8 +546,8 @@ CHECKS.entries = ({ api, map }) => {
   assert.deepEqual([m.view.bandOf.get(FN.b1.id), m.view.bandOf.get(FN.d1.id)], ["src", "lib"], "a band per top folder");
   const lit = m.view.chain(FN.b1.id);
   assert.ok(lit.nodes.has(FN.a1.id) && lit.nodes.has(FN.d1.id) && !lit.nodes.has(FN.lonely.id), "a function: what reaches it and what it reaches");
-  const fromEntry = m.view.chain("entry:http:served");
-  assert.ok(fromEntry.nodes.has(FN.a2.id) && fromEntry.nodes.has(FN.served.id) && !fromEntry.nodes.has(FN.a1.id), "an entry: its chain and its bridge callers, not the caller's callers");
+  const fromEntry = m.view.chain(FN.served.id);
+  assert.ok(fromEntry.nodes.has(FN.a2.id) && fromEntry.nodes.has(FN.a1.id), "an HTTP handler is a function: what reaches it, over the bridge and on");
   const ch = map.entriesView(g, { ...map.DEFAULT_ENTRY_GROUPS, roots: true }, { ...OFF, changedOnly: true });
   assert.deepEqual(ch.counts, { http: 0, page: 0, main: 0, hook: 0, tool: 0, scheduled: 0, roots: 1 }, "changed only: just a1, whose chain reaches the changed b1 (over a1 → b1); the timer's lonely changes nothing");
 };
@@ -694,8 +699,8 @@ CHECKS.impact = ({ map, api }) => {
   assert.ok(v.bundled.filter((e) => lit.edges.has(e.key)).map((e) => `${e.from.node}>${e.to.node}`).sort().join() === "src/a.ts>src/b.ts,src/b.ts>out:lib", "and the bundled ones");
   const ev = map.entriesView(g, { ...map.DEFAULT_ENTRY_GROUPS, roots: true }, OFF).view;
   const el = map.impactLit(ev, map.impactOf(g, id("served")));
-  assert.ok(el.nodes.has("entry:http:served") && el.nodes.has(id("a2")), "the entry and its bridge caller light in the entry-points view");
-  assert.ok(ev.edges.filter((e) => el.edges.has(e.key)).some((e) => e.from.node === id("a2") && e.to.node === "entry:http:served"), "the bridge into the entry lights");
+  assert.ok(el.nodes.has(id("served")) && el.nodes.has(id("a2")), "the handler and its bridge caller light in the entry-points view");
+  assert.ok(ev.edges.filter((e) => el.edges.has(e.key)).some((e) => e.from.node === id("a2") && e.to.node === id("served")), "the bridge into the handler lights");
   assert.equal(ev.edges.filter((e) => el.edges.has(e.key)).some((e) => e.to.node === id("b1")), false, "a callee outside the impact stays");
 };
 CHECKS.agentMarks = ({ map, api }) => {
@@ -829,7 +834,7 @@ const SOURCE_CHECKS = {
     has(w, V, "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", "the settings are kept");
     has(w, V, "onClick={() => setSettingsOpen((v) => !v)}", "the gear opens the settings");
     has(w, C, "fullNames ? { rows: n.rows.map(rowName) } : null", "the canvas sizes by the whole names with the setting on");
-    has(w, C, "}, [view, fns, fullNames]);", "and sizes again when it flips");
+    has(w, C, "}, [view, fns, fullNames, entry]);", "and sizes again when it flips (or the endpoints change)");
     has(w, V, "fullNames: v?.fullNames === true", "full names are off by default");
     if ((w[V].match(/fullNames=\{settings\.fullNames\}/g) || []).length !== 2) throw new Error(`${V}: both maps take the full-names setting`);
     if ((w[V].match(/onlySelected=\{settings\.onlySelected\}/g) || []).length !== 2 || (w[V].match(/markedEdges=\{settings\.markedEdges\}/g) || []).length !== 2) throw new Error(`${V}: both maps take the settings`);
@@ -931,7 +936,10 @@ const SOURCE_CHECKS = {
     has(w, C, "{isEntry && <span className=\"shrink-0 text-accent\" title={t(\"Entry point\")} data-codemap-entry-file><EntryGlyph /></span>}", "a file with an entry point says so");
     has(w, C, "n.test ? \"border-edge/70 bg-hover/60 text-dim\" : \"border-edge bg-panel\"", "a test file is muted");
     has(w, C, "{n.test && <span", "and labelled");
-    has(w, V, "entry={entryOf}", "the view hands the entry marks over");
+    if ((w[V].match(/\n {12,14}entry=\{entryOf\}\n/g) || []).length !== 2) throw new Error(`${V}: both maps (files and entry points) get the entry marks`);
+    if ((w[C].match(/\{endpointChip\((id|f\.id), "/g) || []).length !== 2) throw new Error(`${C}: rows and blocks both carry their endpoint`);
+    has(w, C, "{entry?.endpoints?.has(f.id)\n                  ? <div className=\"flex min-w-0 pl-[18px]\"", "a block's second line is its endpoint");
+    has(w, C, "const sub = (n: MapNode) => (n.kind === \"entry\" ? n.path : n.kind === \"function\" && n.fn ? endpointOf(n.fn) : \"\");", "a block is as wide as its endpoint");
   },
   // Entering a box zooms toward it, then the new level fades in; reduced motion skips both.
   enter(w) {
@@ -1058,7 +1066,10 @@ const SOURCE_SABOTAGES = {
   "entry rows plain": { file: "components/codemap/CodemapCanvas.tsx", old: "${entry?.fns.has(id) ? ENTRY_EDGE : \"\"}", fresh: "", catches: "meaningWire" },
   "entry files plain": { file: "components/codemap/CodemapCanvas.tsx", old: "{isEntry && <span", fresh: "{false && <span", catches: "meaningWire" },
   "test files loud": { file: "components/codemap/CodemapCanvas.tsx", old: "n.test ? \"border-edge/70 bg-hover/60 text-dim\" : \"border-edge bg-panel\"", fresh: "\"border-edge bg-panel\"", catches: "meaningWire" },
-  "entry marks never handed over": { file: "components/codemap/CodemapView.tsx", old: "            entry={entryOf}\n", fresh: "", catches: "meaningWire" },
+  "entry marks never handed over": { file: "components/codemap/CodemapView.tsx", old: "\n            entry={entryOf}\n", fresh: "\n", catches: "meaningWire" },
+  "entry points without the entry marks": { file: "components/codemap/CodemapView.tsx", old: "\n              entry={entryOf}\n", fresh: "\n", catches: "meaningWire" },
+  "rows without their endpoint": { file: "components/codemap/CodemapCanvas.tsx", old: "                      {endpointChip(id, \"max-w-[60%] text-[10px]\")}\n", fresh: "", catches: "meaningWire" },
+  "blocks too narrow for their endpoint": { file: "components/codemap/CodemapCanvas.tsx", old: "n.kind === \"function\" && n.fn ? endpointOf(n.fn) : \"\");", fresh: "\"\");", catches: "meaningWire" },
   "zooms with reduced motion": { file: "components/codemap/CodemapCanvas.tsx", old: "|| !el || reducedMotion()) { onEnter(n); return; }", fresh: "|| !el) { onEnter(n); return; }", catches: "enter" },
   "enters without zooming": { file: "components/codemap/CodemapCanvas.tsx", old: "cancelOpen(); if (n.enterable || n.kind === \"function\") enterBox(n);", fresh: "cancelOpen(); if (n.enterable || n.kind === \"function\") onEnter(n);", catches: "panel" },
   "zoom never enters": { file: "components/codemap/CodemapCanvas.tsx", old: "if (still) onEnter(n);", fresh: "void still;", catches: "enter" },
@@ -1186,7 +1197,7 @@ const SOURCE_SABOTAGES = {
   "bar overflows": { file: "components/codemap/CodemapView.tsx", old: "Math.min(1, Math.max(0, done / total))", fresh: "done / total", catches: "loading" },
   "reduced motion hides the arrows": { file: "app/globals.css", old: ".cb-cm-edge { animation: none; stroke-dashoffset: 0; }", fresh: ".cb-cm-edge { animation: none; }", catches: "loading" },
   "full names ignored by the canvas": { file: "components/codemap/CodemapCanvas.tsx", old: "fullNames ? { rows: n.rows.map(rowName) } : null", fresh: "null", catches: "settings" },
-  "sizes not redone when full names flip": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, fns, fullNames]);", fresh: "}, [view, fns]);", catches: "settings" },
+  "sizes not redone when full names flip": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, fns, fullNames, entry]);", fresh: "}, [view, fns, entry]);", catches: "settings" },
   "full names on by default": { file: "components/codemap/CodemapView.tsx", old: "fullNames: v?.fullNames === true", fresh: "fullNames: v?.fullNames !== false", catches: "settings" },
   "entries map without full names": { file: "components/codemap/CodemapView.tsx", old: "              fullNames={settings.fullNames}\n", fresh: "", catches: "settings" },
   "settings not kept": { file: "components/codemap/CodemapView.tsx", old: "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", fresh: "try { void SETTINGS_KEY; }", catches: "settings" },
