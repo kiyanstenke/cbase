@@ -67,7 +67,9 @@ export function QuestionField({ t, draft, setDraft, context, threads, onOpen, on
       <Suggestions t={t} list={hits} onPick={(id) => onOpen(id)} className="absolute bottom-[calc(100%+6px)] left-0 right-0" />
       {/* One card, top to bottom: the recent threads (hover over the bubble), the chat, the selection's head, the field — each part
           slides in and out inside it, joined by hairlines, so nothing floats apart from the composer. */}
-      <div className={`cb-pop overflow-hidden transition-[border-radius] duration-200 ${tall ? "rounded-[18px]" : "rounded-full"}`} data-codemap-ask-card>
+      {/* One radius in both shapes: about half the single row's height, so the field reads as a pill and the tall card keeps the
+          same corners — a change of radius (9999px → 18px) only showed at the end of the slide, as a jump. */}
+      <div className="cb-pop overflow-hidden rounded-[20px]" data-codemap-ask-card>
         <Slide open={showRecent} data="recent">
           <div className="border-b border-edge/60 p-1.5" role="listbox" aria-label={t("Recent questions")} data-codemap-recent>
             <div className="px-2 pb-1 pt-0.5 text-[11px] text-dim">{t("Recent questions")}</div>

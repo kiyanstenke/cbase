@@ -4423,6 +4423,7 @@ export const DE: Record<string, string> = {
   "{n} questions about it": "{n} Fragen dazu",
   "Add to question": "Zur Frage hinzufügen",
   "⌥-click": "⌥-Klick",
+  "⌃-click": "⌃-Klick",
   "Remove the mark": "Markierung entfernen",
   "Mark the box": "Box markieren",
   "{n} notes": "{n} Notizen",

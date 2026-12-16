@@ -837,7 +837,10 @@ const SOURCE_CHECKS = {
   },
   marks(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
-    has(w, C, "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (onAsk) openMenu(e, n.key, n.key, n.kind === \"function\" ? n.fn ?? null : null); else onMark?.(n.key); },", "a right-click on a box marks it, or with questions opens the menu that marks it (no browser menu)");
+    has(w, C, "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else if (onAsk) openMenu(e, n.key, n.key, n.kind === \"function\" ? n.fn ?? null : null); else onMark?.(n.key); },", "a right-click on a box marks it, or with questions opens the menu that marks it (no browser menu)");
+    has(w, C, "onContextMenu={(e) => { if (!onAsk && !e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else openMenu(e, n.key, id, id); }}", "⌃-click on a row marks its box at once");
+    has(w, C, "{hover && !menu && (() => {", "the hover card steps back while the menu is open");
+    has(w, C, "absolute z-40 w-max min-w-52 whitespace-nowrap p-1.5", "the menu is as wide as its longest line, nothing wraps");
     has(w, C, "onClick={() => { onMark?.(menu.mark); setMenu(null); }} data-codemap-menu-mark>", "the menu's entry marks the box");
     has(w, C, "${marked?.has(n.key) ? \"outline-2 outline-offset-2 outline-danger\" : \"\"}", "a marked box has a red outline");
     has(w, V, "if (next.has(k)) next.delete(k); else next.add(k);", "a right-click again unmarks");
@@ -1250,7 +1253,11 @@ const SOURCE_SABOTAGES = {
   "sizes not redone when a mark comes": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, fns, entry, unused, agent, asked, noted, onAsked, onNotes, degree, t]);", fresh: "}, [view, fns, entry]);", catches: "settings" },
   "full-names setting back": { file: "components/codemap/CodemapView.tsx", old: "type MapSettings = { onlySelected: boolean;", fresh: "type MapSettings = { fullNames: boolean; onlySelected: boolean;", catches: "settings" },
   "settings not kept": { file: "components/codemap/CodemapView.tsx", old: "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", fresh: "try { void SETTINGS_KEY; }", catches: "settings" },
-  "a right-click shows the browser menu": { file: "components/codemap/CodemapCanvas.tsx", old: "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (onAsk) openMenu(e, n.key, n.key, n.kind === \"function\" ? n.fn ?? null : null); else onMark?.(n.key); },", fresh: "", catches: "marks" },
+  "⌃-click opens the menu instead of marking": { file: "components/codemap/CodemapCanvas.tsx", old: "e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else if (onAsk) openMenu(e, n.key, n.key,", fresh: "e.stopPropagation(); if (onAsk) openMenu(e, n.key, n.key,", catches: "marks" },
+  "⌃-click on a row opens the menu": { file: "components/codemap/CodemapCanvas.tsx", old: "if (e.ctrlKey) onMark?.(n.key); else openMenu(e, n.key, id, id);", fresh: "openMenu(e, n.key, id, id);", catches: "marks" },
+  "hover card over the menu": { file: "components/codemap/CodemapCanvas.tsx", old: "{hover && !menu && (() => {", fresh: "{hover && (() => {", catches: "marks" },
+  "menu items wrap": { file: "components/codemap/CodemapCanvas.tsx", old: "absolute z-40 w-max min-w-52 whitespace-nowrap p-1.5", fresh: "absolute z-40 w-52 p-1.5", catches: "marks" },
+  "a right-click shows the browser menu": { file: "components/codemap/CodemapCanvas.tsx", old: "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else if (onAsk) openMenu(e, n.key, n.key, n.kind === \"function\" ? n.fn ?? null : null); else onMark?.(n.key); },", fresh: "", catches: "marks" },
   "the menu's mark entry marks nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "onClick={() => { onMark?.(menu.mark); setMenu(null); }} data-codemap-menu-mark>", fresh: "onClick={() => setMenu(null)} data-codemap-menu-mark>", catches: "marks" },
   "a mark without outline": { file: "components/codemap/CodemapCanvas.tsx", old: "outline-2 outline-offset-2 outline-danger", fresh: "", catches: "marks" },
   "a mark never lifted": { file: "components/codemap/CodemapView.tsx", old: "if (next.has(k)) next.delete(k); else next.add(k);", fresh: "next.add(k);", catches: "marks" },

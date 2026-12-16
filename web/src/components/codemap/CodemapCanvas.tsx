@@ -615,7 +615,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
             style: { left: p.x, top: p.y, width: s.w, height: s.h },
             onPointerDown: (e: React.PointerEvent) => down(e, n),
             onDoubleClick: (e: React.MouseEvent) => { e.stopPropagation(); cancelOpen(); if (n.enterable || n.kind === "function") enterBox(n); },
-            onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (onAsk) openMenu(e, n.key, n.key, n.kind === "function" ? n.fn ?? null : null); else onMark?.(n.key); },
+            // ⌃-click (on a Mac a control-click is a context click) marks the box red at once, without the menu
+            onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else if (onAsk) openMenu(e, n.key, n.key, n.kind === "function" ? n.fn ?? null : null); else onMark?.(n.key); },
             onPointerEnter: () => hoverBox(n.key),
             onPointerLeave: () => hoverBox(null),
             "data-codemap-marked": marked?.has(n.key) ? "" : undefined,
@@ -680,7 +681,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                       className={`mx-1 flex items-center gap-1.5 rounded-md px-1.5 ${entry?.fns.has(id) ? ENTRY_EDGE : ""} ${rowSel ? "bg-accent/15" : "hover:bg-hover"} ${pale(id) && !pale(n.key) ? "opacity-40" : ""} ${unused.has(id) ? "opacity-55" : ""} ${glow.has(id) ? "bg-accent/10" : ""}`}
                       style={{ height: ROW_H }}
                       onPointerDown={(e) => { const quiet = quietClick(e); if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; } down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } }); }}
-                      onContextMenu={(e) => { if (!onAsk) return; e.preventDefault(); e.stopPropagation(); openMenu(e, n.key, id, id); }}
+                      onContextMenu={(e) => { if (!onAsk && !e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else openMenu(e, n.key, id, id); }}
                       onDoubleClick={(e) => { e.stopPropagation(); cancelOpen(); onFlow(id); }}
                       onMouseEnter={hoverOn(id)} onMouseLeave={hoverOff}
                       data-codemap-row={id}
@@ -711,7 +712,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
         })}
       </div>
       </div>
-      {hover && (() => {
+      {/* the hover card steps back while the context menu is open, so the two never lie on each other */}
+      {hover && !menu && (() => {
         const f = fns.get(hover.id);
         if (!f) return null;
         const dg = degree.get(f.id);
@@ -779,13 +781,13 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
         </div>
       )}
       {menu && (
-        <div className={`${popSurface} absolute z-40 w-52 p-1.5`} style={{ left: Math.min(menu.x, (box.current?.clientWidth ?? 600) - 216), top: menu.y }} role="menu"
+        <div className={`${popSurface} absolute z-40 w-max min-w-52 whitespace-nowrap p-1.5`} style={{ left: Math.max(8, Math.min(menu.x, (box.current?.clientWidth ?? 600) - 288)), top: menu.y }} role="menu"
           onPointerDown={(e) => e.stopPropagation()} data-codemap-menu>
           <button type="button" role="menuitem" className={`${menuRow} w-full`} onClick={() => { onAsk?.(menu.ask); setMenu(null); }} data-codemap-menu-ask>
             <BubbleGlyph /><span>{t("Add to question")}</span><span className="ml-auto pl-2 text-[11px] text-dim">{t("⌥-click")}</span>
           </button>
           <button type="button" role="menuitem" className={`${menuRow} w-full`} onClick={() => { onMark?.(menu.mark); setMenu(null); }} data-codemap-menu-mark>
-            <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm outline-1 outline-danger" aria-hidden /><span>{marked?.has(menu.mark) ? t("Remove the mark") : t("Mark the box")}</span>
+            <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm outline-1 outline-danger" aria-hidden /><span>{marked?.has(menu.mark) ? t("Remove the mark") : t("Mark the box")}</span><span className="ml-auto pl-4 text-[11px] text-dim">{t("⌃-click")}</span>
           </button>
           {menu.note && onNotes && (
             <button type="button" role="menuitem" className={`${menuRow} w-full`} onClick={() => { if (menu.note) onNotes(menu.note, { x: menu.x, y: menu.y }, true); setMenu(null); }} data-codemap-menu-note>

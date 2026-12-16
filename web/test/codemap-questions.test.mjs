@@ -314,14 +314,14 @@ const SOURCE_CHECKS = {
     if (count(w, V, "barInField={fieldShown}\n              cornerHidden={sideOpen}\n              barArea={fieldArea}\n              onBar={setBar}") !== 2) throw new Error(`${V}: both maps hand their selection to the field`);
     has(w, V, "selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} compact onNotes={notesFromBar} notes={bar.fn ? nt.counts.get(bar.fn) ?? 0 : 0} /> }} />", "the field carries the selection's place and actions");
     has(w, Q, "<div className=\"flex shrink-0 items-center gap-0.5\">{selection.actions}</div>", "and shows them in its head");
-    has(w, Q, "<div className={`cb-pop overflow-hidden transition-[border-radius] duration-200 ${tall ? \"rounded-[18px]\" : \"rounded-full\"}`} data-codemap-ask-card>", "list, chat, head and field are one card");
+    has(w, Q, "<div className=\"cb-pop overflow-hidden rounded-[20px]\" data-codemap-ask-card>", "list, chat, head and field are one card, with one radius (no jump at the end of a slide)");
   },
   context(w) {
     has(w, C, "const ask = e.altKey && n && !opts?.click && latest.current.onAsk ? () => latest.current.onAsk?.(n.key) : undefined;", "FK7: ⌥-click on a box");
     has(w, C, "const click = e.button !== 0 ? undefined : ask ?? opts?.click", "⌥-click asks instead of selecting");
     has(w, C, "if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; }", "⌥-click on a row hands the row in");
     has(w, C, "onClick={() => { onAsk?.(menu.ask); setMenu(null); }} data-codemap-menu-ask>", "the context menu's \"Add to question\"");
-    has(w, C, "onContextMenu={(e) => { if (!onAsk) return; e.preventDefault(); e.stopPropagation(); openMenu(e, n.key, id, id); }}", "the menu on a row asks for the row");
+    has(w, C, "onContextMenu={(e) => { if (!onAsk && !e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else openMenu(e, n.key, id, id); }}", "the menu on a row asks for the row");
     if (count(w, V, "onAsk={addAsk}") !== 2) throw new Error(`${V}: both maps hand boxes in`);
     has(w, V, "const auto = useMemo(() => (graph ? autoChip(graph, selection, mode === \"files\" ? level : null) : null)", "the selection or level comes by itself");
     has(w, V, "questionContext(auto, dismissed, extraChips)", "the chips a question goes out with");
@@ -401,7 +401,8 @@ const SOURCE_SABOTAGES = {
   "two bars at the bottom": { file: C, old: "{bar && !barInField && (", fresh: "{bar && (", catches: "place" },
   "the field without the selection": { file: V, old: "selection={bar && { place:", fresh: "selection={null && { place:", catches: "place" },
   "the field hides the actions": { file: Q, old: "items-center gap-0.5\">{selection.actions}</div>", fresh: "items-center gap-0.5\"></div>", catches: "place" },
-  "head apart from the field": { file: Q, old: "<div className={`cb-pop overflow-hidden transition-[border-radius]", fresh: "<div className={`overflow-hidden transition-[border-radius]", catches: "place" },
+  "head apart from the field": { file: Q, old: "<div className=\"cb-pop overflow-hidden rounded-[20px]\"", fresh: "<div className=\"overflow-hidden rounded-[20px]\"", catches: "place" },
+  "radius jumps again": { file: Q, old: "overflow-hidden rounded-[20px]\" data-codemap-ask-card>", fresh: "overflow-hidden rounded-full\" data-codemap-ask-card>", catches: "place" },
   "⌥-click selects": { file: C, old: "const click = e.button !== 0 ? undefined : ask ?? opts?.click", fresh: "const click = e.button !== 0 ? undefined : opts?.click", catches: "context" },
   "⌥-click on a row hands the box in": { file: C, old: "if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; }", fresh: "", catches: "context" },
   "the menu adds nothing": { file: C, old: "onClick={() => { onAsk?.(menu.ask); setMenu(null); }} data-codemap-menu-ask>", fresh: "onClick={() => setMenu(null)} data-codemap-menu-ask>", catches: "context" },
