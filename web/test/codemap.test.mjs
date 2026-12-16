@@ -39,7 +39,11 @@
 //   gesture (spec Fassung 3, V1–V4): a box body drags the box; the middle button ignored; pointercancel not heard; a stuck gesture
 //        pans on; pointer capture on the pressed element; a layout reload clears every drag; the dragged box snaps back; a kept pan
 //        refitted; pan lost after the flow diagram.
-//   classes (spec Fassung 6): api: a class id without its prefix kept; a construct of an unknown class kept.
+//   implicit calls (spec 2026-12-16): api: the generated mark or an edge's reason dropped. map: a generated constructor counted as
+//        unused; an implicit edge not dotted; a mixed bundle dotted; the entries view loses the dots; a construction without its
+//        reason; reasons unordered; the field count off by one; a generated constructor's calls unordered. wiring: arrows not
+//        dotted; a generated block solid; its lines counted; a row without the mark; the card without the reasons; the flow
+//        without the reason; a generated constructor's flow parsed as code; the view hands no reasons.
 //   entries (spec Fassung 3, N2–N8): api: entry targets unchecked; an entry of an unknown kind kept. map: roots open by default; no
 //        bridge callers; changed-only ignored; called functions are roots; a function lights only what it calls; chains not
 //        followed; one band for all; scheduled starts solid; changed-only walks forward only. wiring (after the review): a
@@ -56,7 +60,7 @@
 //   marks: a right-click shows the browser menu; a mark without outline; a mark never lifted; marks not kept; marks shared by all
 //        projects.
 //   panel (spec Fassung 4): a click opens no panel; a row click opens no panel; a double-click keeps the pending panel; the panel
-//        always wide; a class goes deeper like a function; constructs not linked; an empty-map click keeps the sheet; the sheet dims and blocks the map; Escape keeps the sheet; the edge unclamped; both on a narrow pane.
+//        always wide; an empty-map click keeps the sheet; the sheet dims and blocks the map; Escape keeps the sheet; the edge unclamped; both on a narrow pane.
 //   wiring: VIEWS without CODEMAP; no icon; no German-named view; code area under the map; stage without the map; title row over the map;
 //        jump to every target; CodePane ignores the jump; command also outside the chat; command not registered; the hook does not ask
 //        shouldAsk; the hook does not ask wantGraph; no flush on unmount; the hook writes without takePatch; the view keeps a vanished
@@ -90,6 +94,13 @@ const SABOTAGES = {
   "map: unused ignores exported": { mod: "map", old: "!x.exported && !x.synthetic && x.kind !== \"route\" && x.kind", fresh: "!x.synthetic && x.kind !== \"route\" && x.kind", catches: "unused" },
   "map: unused ignores routes": { mod: "map", old: "!x.synthetic && x.kind !== \"route\" && x.kind", fresh: "!x.synthetic && x.kind", catches: "unused" },
   "map: unused counts a generated constructor": { mod: "map", old: "!x.exported && !x.synthetic && x.kind", fresh: "!x.exported && x.kind", catches: "implicitMap" },
+  "map: implicit edge not dotted": { mod: "map", old: "e.kind === \"callback\" ? \"callback\" : \"call\", e.via !== null);\n  for (const b of g.bridges) link(", fresh: "e.kind === \"callback\" ? \"callback\" : \"call\", false);\n  for (const b of g.bridges) link(", catches: "implicitMap" },
+  "map: a mixed bundle dotted": { mod: "map", old: "b.implicit = b.implicit && e.implicit;", fresh: "b.implicit = b.implicit || e.implicit;", catches: "implicitMap" },
+  "map: the entries view loses the dots": { mod: "map", old: "if (nodes.has(to)) add(id, to, kind, implicit);", fresh: "if (nodes.has(to)) add(id, to, kind);", catches: "implicitMap" },
+  "map: a construction without its reason": { mod: "map", old: "return e.via ?? (fns.get(e.to)?.synthetic ? \"constructed\" : null);", fresh: "return e.via;", catches: "implicitMap" },
+  "map: reasons unordered": { mod: "map", old: "order.filter((r) => s.has(r))", fresh: "[...s]", catches: "implicitMap" },
+  "map: the field count off by one": { mod: "map", old: "return inner.split(\",\").filter((x) => x.trim()).length;", fresh: "return inner.split(\",\").length;", catches: "implicitMap" },
+  "map: a generated constructor's calls unordered": { mod: "map", old: ".sort((a, b) => rank(a.x.reason) - rank(b.x.reason) || a.i - b.i)", fresh: "", catches: "implicitMap" },
   "api: generated constructor not kept": { mod: "api", old: "    synthetic: x.synthetic === true,", fresh: "    synthetic: false,", catches: "implicitApi" },
   "api: edge reason not kept": { mod: "api", old: "via: oneOf(CODEMAP_VIAS, x.via), sites", fresh: "via: null, sites", catches: "implicitApi" },
   "map: unused ignores bridges": { mod: "map", old: "  for (const b of g.bridges) called.add(b.to);\n  // an entry's", fresh: "\n  // an entry's", catches: "unused" },
@@ -126,8 +137,6 @@ const SABOTAGES = {
   "sync: unavailable languages not listed": { mod: "sync", old: "    if (l.state === \"ok\") continue;", fresh: "    continue;", catches: "sync" },
   "map: a moved function glows": { mod: "map", old: "if (o && o.lines === f.lines", fresh: "if (o && o.start.line === f.start.line && o.lines === f.lines", catches: "live" },
   "map: a vanished level stays": { mod: "map", old: "  for (const p of levelTrail(level).reverse()) if (levelKind(g, p)) return p;", fresh: "  return level;", catches: "level" },
-  "api: a class id without its prefix kept": { mod: "api", old: "if (!id || !id.startsWith(\"class:\") || !file || !name || classIds.has(id)) continue;", fresh: "if (!id || !file || !name || classIds.has(id)) continue;", catches: "classesApi" },
-  "api: a construct of an unknown class kept": { mod: "api", old: "if (!from || !to || !ids.has(from) || !classIds.has(to)) continue;", fresh: "if (!from || !to || !ids.has(from)) continue;", catches: "classesApi" },
   "api: entry targets unchecked": { mod: "api", old: "typeof t === \"string\" && ids.has(t)", fresh: "typeof t === \"string\"", catches: "entriesApi" },
   "api: entry of an unknown kind kept": { mod: "api", old: "if (!key || !kind || !label || !file || entryKeys.has(key)) continue;", fresh: "if (!key || !label || !file || entryKeys.has(key)) continue;", catches: "entriesApi" },
   "map: unused counts the module level": { mod: "map", old: " && x.kind !== \"module\" && !/^__", fresh: " && !/^__", catches: "fassung7" },
@@ -192,7 +201,6 @@ const SABOTAGES = {
   "impact without bridges": { mod: "map", old: "  for (const b of g.bridges) add(b.to, b.from, \"bridge\");\n", fresh: "", catches: "impact" },
   "impact without callbacks": { mod: "map", old: "if (e.from !== e.to) add(e.to, e.from, e.kind === \"callback\" ? \"callback\" : \"call\");", fresh: "if (e.from !== e.to && e.kind !== \"callback\") add(e.to, e.from, \"call\");", catches: "impact" },
   "impact stops at the direct callers": { mod: "map", old: "      queue.push(from);\n    }", fresh: "    }", catches: "impact" },
-  "impact without constructions": { mod: "map", old: "  for (const c of g.constructs) add(c.to, c.from, \"call\");\n", fresh: "", catches: "impact" },
   "impact counts the target": { mod: "map", old: "functions: depth.size - seeds.length,", fresh: "functions: depth.size,", catches: "impact" },
   "impact chain upside down": { mod: "map", old: "out.push(x); return out; };", fresh: "out.push(x); return out.reverse(); };", catches: "impact" },
   "impact without roots": { mod: "map", old: "    else if (d > 0 && !called.has(id)) entries.push(", fresh: "    else if (false) entries.push(", catches: "impact" },
@@ -513,7 +521,7 @@ CHECKS.fassung7 = ({ api, map }) => {
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:tool:y" && e.to.node === FN.c1.id && e.dashed), "an agent tool's start is dashed");
   assert.ok(m.view.edges.some((e) => e.from.node === "entry:main:a" && e.to.node === mod.id && !e.dashed), "a program starts its module level (solid)");
 };
-const WHICH = { implicitApi: "api", implicitMap: "map", fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", classesApi: "api", viewport: "lay", route: "lay", hover: "map", minimap: "lay", step: "map", meaning: "map" };
+const WHICH = { implicitApi: "api", implicitMap: "map", fassung7: "map", fassung7Api: "api", api: "api", level: "map", filters: "map", unused: "map", search: "map", focus: "map", live: "map", layout: "lay", sync: "sync", entriesApi: "api", entries: "map", bands: "lay", viewport: "lay", route: "lay", hover: "map", minimap: "lay", step: "map", meaning: "map" };
 // The entry-points view (spec Fassung 3).
 const RAW_E = { ...RAW, entries: [
   { key: "http:served", kind: "http", label: "GET /api/served", file: "src/b.ts", line: 10, method: "GET", path: "/api/served", targets: [FN.served.id, "nowhere#x"] },
@@ -537,17 +545,44 @@ CHECKS.implicitApi = ({ api }) => {
   assert.deepEqual(g.edges.filter((e) => e.to === FN.lonely.id).map((e) => e.via), ["default_factory", null], "a known reason is kept, an unknown one is none");
   assert.ok(api.normCodemapGraph(RAW).functions.every((x) => x.synthetic === false && x.via === null), "an older server: none");
 };
+// The display (IK3): a dataclass `Deps` in src/b.ts constructed by a1, its generated constructor running a validator, a default
+// factory and `__post_init__`; a property getter in src/sub/c.ts read by b1 and written by a2 (its setter edge first).
+const GEN = { id: "src/b.ts#Deps.__init__", file: "src/b.ts", name: "__init__", container: "Deps", kind: "method", start: { line: 30, character: 0 }, end: { line: 36, character: 0 }, selection: { line: 31, character: 6 }, detail: "(store, index_id, items)", synthetic: true, via: "dataclass" };
+const IK = { check: F("src/b.ts", "check", 40), post: F("src/b.ts", "post", 50), getter: F("src/sub/c.ts", "value", 20) };
+const RAW_IK3 = () => ({ ...RAW,
+  functions: [...RAW.functions, GEN, ...Object.values(IK)],
+  edges: [...RAW.edges,
+    { from: id("a1"), to: GEN.id, kind: "call", sites: [{ line: 4, character: 2 }] },
+    { from: GEN.id, to: IK.post.id, kind: "call", via: "post_init", sites: [] },
+    { from: GEN.id, to: IK.check.id, kind: "call", via: "validator", sites: [{ line: 33, character: 4 }] },
+    { from: GEN.id, to: id("a2"), kind: "call", via: "default_factory", sites: [{ line: 32, character: 4 }] },
+    { from: id("a2"), to: IK.getter.id, kind: "call", via: "setter", sites: [] },
+    { from: id("b1"), to: IK.getter.id, kind: "call", via: "property", sites: [] },
+    { from: id("a2"), to: id("b1"), kind: "call", via: "property", sites: [] },
+  ] });
 CHECKS.implicitMap = ({ api, map }) => {
-  const g = api.normCodemapGraph(RAW_IK());
-  assert.ok(!map.unusedSet({ ...g, edges: [] }).has("src/m.ts#Lauf.constructor"), "a generated constructor is never unused");
-};
-// Classes without a constructor of their own (spec Fassung 6).
-CHECKS.classesApi = ({ api }) => {
-  const g = api.normCodemapGraph({ ...RAW, classes: [{ id: "class:src/m.py#Lauf", file: "src/m.py", name: "Lauf", line: 4, character: 6 }, { id: "src/m.py#Odd", file: "src/m.py", name: "Odd", line: 1 }],
-    constructs: [{ from: FN.served.id, to: "class:src/m.py#Lauf", sites: [] }, { from: FN.served.id, to: "class:src/m.py#Gone", sites: [] }, { from: "nowhere#x", to: "class:src/m.py#Lauf", sites: [] }] });
-  assert.deepEqual(g.classes, [{ id: "class:src/m.py#Lauf", file: "src/m.py", name: "Lauf", line: 4, character: 6 }], "a class id without the class: prefix drops");
-  assert.deepEqual(g.constructs.map((c) => [c.from, c.to]), [[FN.served.id, "class:src/m.py#Lauf"]], "an unknown class or caller drops");
-  assert.deepEqual([api.normCodemapGraph(RAW).classes, api.normCodemapGraph(RAW).constructs], [[], []], "an older server: none");
+  assert.ok(!map.unusedSet({ ...api.normCodemapGraph(RAW_IK()), edges: [] }).has("src/m.ts#Lauf.constructor"), "a generated constructor is never unused");
+  const g = map.filterGraph(api.normCodemapGraph(RAW_IK3()), OFF);
+  // arrows: a call the runtime makes is dotted, a written one (also the construction) is not; a bundle only when all of it is
+  const v = map.levelView(g, "src");
+  assert.deepEqual([edge(v, GEN.id, IK.check.id)?.implicit, edge(v, id("a1"), GEN.id)?.implicit, edge(v, id("a1"), id("b1"))?.implicit], [true, false, false], "fine arrows");
+  const bundle = (a, b) => v.bundled.find((e) => e.from.node === a && e.to.node === b);
+  assert.deepEqual([bundle("src/b.ts", "src/sub")?.implicit, bundle("src/a.ts", "src/b.ts")?.implicit], [true, false], "an all-implicit bundle is dotted, a mixed one not");
+  const open = Object.fromEntries(map.ENTRY_GROUPS.map((k) => [k, true]));
+  const ev = map.entriesView(g, open, OFF).view;
+  const ee = (a, b) => ev.edges.find((e) => e.from.node === a && e.to.node === b);
+  assert.deepEqual([ee(id("b1"), IK.getter.id)?.implicit, ee(id("a1"), GEN.id)?.implicit], [true, false], "the entries view dots the same arrows");
+  // reasons
+  const fns = new Map(g.functions.map((f) => [f.id, f]));
+  assert.deepEqual(g.edges.filter((e) => e.from === id("a1") || e.from === GEN.id).map((e) => map.reasonOf(e, fns)), [null, null, null, "constructed", "post_init", "validator", "default_factory"], "a construction reaches a generated constructor");
+  const into = map.reasonsInto(g);
+  assert.deepEqual([into.get(IK.getter.id), into.get(GEN.id), into.get(id("b1")), into.has(id("a1"))], [["property", "setter"], ["constructed"], ["property"], false], "the reasons a function is reached by, in a fixed order");
+  for (const k of Object.keys(map.VIA_TEXT)) assert.ok(k === "constructed" || api.CODEMAP_VIAS.includes(k), `a reason the server knows: ${k}`);
+  // fields and the generated constructor's own flow
+  const gen = fns.get(GEN.id);
+  assert.deepEqual([map.fieldCount(gen), map.fieldCount({ ...gen, detail: "()" }), map.fieldCount({ ...gen, detail: null }), map.fieldCount(fns.get(id("a1")))], [3, 0, null, null], "the field count");
+  assert.deepEqual(map.generatedCalls(g, GEN.id), [{ to: id("a2"), reason: "default_factory", line: 32 }, { to: IK.check.id, reason: "validator", line: 33 }, { to: IK.post.id, reason: "post_init", line: 30 }], "factories, validators, then __post_init__");
+  assert.deepEqual(map.generatedCalls(g, id("a1")), [], "a written function has its code");
 };
 CHECKS.entries = ({ api, map }) => {
   const g = map.filterGraph(api.normCodemapGraph(RAW_E), OFF);
@@ -719,9 +754,12 @@ CHECKS.impact = ({ map, api }) => {
   const withTests = map.impactOf(map.filterGraph(api.normCodemapGraph(RAW_E), { ...OFF, tests: true }), id("c1"));
   assert.equal(withTests.depth.get(id("t1")), 2, "a test calling a1 counts when tests are on");
   assert.deepEqual(withTests.entries.map((e) => e.key), [`root:${id("t1")}`], "and a1 is no root then");
-  const gc = map.filterGraph(api.normCodemapGraph({ ...RAW, classes: [{ id: "class:src/sub/c.ts#Box", file: "src/sub/c.ts", name: "Box", line: 9, character: 6 }], constructs: [{ from: FN.d1.id, to: "class:src/sub/c.ts#Box", sites: [] }] }), OFF);
-  assert.equal(map.impactOf(gc, "src/sub/c.ts").depth.get(id("d1")), 1, "constructing a class of the file depends on it");
-  assert.equal(map.impactOf(gc, "src/sub/c.ts").depth.has("class:src/sub/c.ts#Box"), false, "the class itself is no function of the impact");
+  // a class without a constructor of its own: its generated one is an ordinary function of the file (spec 2026-12-16)
+  const box = { id: "src/sub/c.ts#Box.constructor", file: "src/sub/c.ts", name: "constructor", container: "Box", kind: "method", start: { line: 9, character: 0 }, end: { line: 12, character: 1 }, selection: { line: 9, character: 6 }, detail: "()", synthetic: true };
+  const gc = map.filterGraph(api.normCodemapGraph({ ...RAW, functions: [...RAW.functions, box], edges: [...RAW.edges, { from: FN.d1.id, to: box.id, kind: "call", sites: [] }], classes: [{ id: "class:src/sub/c.ts#Box", file: "src/sub/c.ts", name: "Box", line: 9 }], constructs: [{ from: FN.d1.id, to: "class:src/sub/c.ts#Box", sites: [] }] }), OFF);
+  const ic = map.impactOf(gc, "src/sub/c.ts");
+  assert.equal(ic.depth.get(id("d1")), 1, "constructing a class of the file depends on it");
+  assert.equal(ic.links.filter((l) => l.from === id("d1") && l.to === box.id).length, 1, "once, over the generated constructor (the old side channel is not read)");
   // On a level: the boxes, rows and arrows its links run on.
   const v = map.levelView(g, "src");
   const lit = map.impactLit(v, map.impactOf(g, id("d1")));
@@ -843,9 +881,9 @@ const SOURCE_CHECKS = {
     has(w, V, "const k = (e: KeyboardEvent) => { if (e.key === \"Escape\") { e.stopPropagation(); closeFlow(); } };", "Escape closes it");
     has(w, V, "w = Math.round(Math.min(max, Math.max(SHEET_MIN, w0 + (x0 - ev.clientX))));", "the left edge resizes, clamped");
     has(w, F, "const shown: FlowPane = pane === \"both\" && !bothFits ? \"flow\" : pane;", "both only when wide enough");
-    has(w, F, "const open = (id: string) => { const c = classes.get(id); if (c) onOpenInCode(c.file, c.line, c.character); else onTrail([...trail, id]); };", "a class opens in the code, a function one level deeper");
-    has(w, F, "...graph.edges.filter((e) => e.from === fn.id), ...constructs]", "a constructed class links its flow step");
-    has(w, F, "for (const e of [...graph.edges, ...graph.bridges, ...graph.constructs]) {", "a constructed class is a callee chip");
+    has(w, F, "const open = (id: string) => onTrail([...trail, id]);", "a function, also a generated constructor, goes one level deeper");
+    has(w, F, "const links = { edges: graph.edges.filter((e) => e.from === fn.id), external:", "a construction links its flow step over its ordinary edge");
+    has(w, F, "for (const e of [...graph.edges, ...graph.bridges]) {", "a constructed class's generated constructor is a callee chip (once)");
     has(w, F, "onClick={(e) => { e.stopPropagation(); open(x); }}", "a chip opens through the same way");
   },
   marks(w) {
@@ -1094,7 +1132,38 @@ Object.assign(SOURCE_CHECKS, {
     has(w, V, "onClick={() => at && pick(at)} data-codemap-unused-row={id}", "a row focuses its function on the map");
   },
 });
+// Implicit calls (spec 2026-12-16, IK3): dotted arrows, generated constructors dashed with "generated · n fields", the reason in the
+// card and the flow, a generated constructor's flow from its calls.
+Object.assign(SOURCE_CHECKS, {
+  implicitWire(w) {
+    const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", F = "components/codemap/CodemapFlow.tsx";
+    has(w, C, "strokeDasharray={e.dashed ? \"5 4\" : e.implicit ? IMPLICIT_DASH : undefined}", "an implicit arrow is dotted, in the colour of the others");
+    has(w, C, "export const IMPLICIT_DASH = \"0.5 3.5\";", "dots, not the dashes of callbacks");
+    has(w, C, "flex-col justify-center gap-0.5 px-3 ${f.synthetic ? \"border-dashed\" : \"\"}", "a generated block has a dashed border");
+    has(w, C, "{f.synthetic ? generatedWords(t, f) : t(\"{n} lines\", { n: f.lines })}", "and says generated · n fields instead of its lines");
+    has(w, C, "${g.synthetic ? \"border border-dashed border-edge\" : \"\"}", "a generated row is dashed");
+    has(w, C, "{g.synthetic ? t(\"generated\") : g.lines}", "and says generated instead of its lines");
+    has(w, C, "{f.synthetic && <div className=\"mt-1 px-2.5 text-[11px] text-dim\" data-codemap-card-generated>{generatedWords(t, f)}</div>}", "the card says what generated it");
+    has(w, C, "{reasons.get(f.id)!.map((r) => t(VIA_TEXT[r])).join(\" · \")}", "the card names why the runtime reaches it");
+    if ((w[V].match(/^ +reasons=\{reasons\}$/gm) || []).length !== 2) throw new Error(`${V}: both canvases get the reasons`);
+    has(w, V, "const reasons = useMemo(() => (fg ? reasonsInto(fg) : undefined), [fg]);", "on the shown graph");
+    has(w, F, "{linked && reasons.has(s.target!) && <span className=\"shrink-0 font-sans text-[10px] text-dim\" data-flow-reason={reasons.get(s.target!)}>{t(VIA_TEXT[reasons.get(s.target!)!])}</span>}", "a flow step names its reason");
+    has(w, F, "{why.has(x) && <span", "a neighbour chip names its reason");
+    has(w, F, "if (fn.synthetic) {\n      // A generated constructor: the calls it makes, one step each (its lines are the class's).\n      const steps: FlowStep[] = generatedCalls(graph, fn.id)", "a generated constructor's flow is what it runs, not its class parsed as code");
+    has(w, F, "{generatedWords(t, fn)}", "the flow's head says generated · n fields");
+  },
+});
 const SOURCE_SABOTAGES = {
+  "implicit: arrows not dotted": { file: "components/codemap/CodemapCanvas.tsx", old: "e.dashed ? \"5 4\" : e.implicit ? IMPLICIT_DASH : undefined}", fresh: "e.dashed ? \"5 4\" : undefined}", catches: "implicitWire" },
+  "implicit: dotted like a callback": { file: "components/codemap/CodemapCanvas.tsx", old: "export const IMPLICIT_DASH = \"0.5 3.5\";", fresh: "export const IMPLICIT_DASH = \"5 4\";", catches: "implicitWire" },
+  "implicit: a generated block solid": { file: "components/codemap/CodemapCanvas.tsx", old: "px-3 ${f.synthetic ? \"border-dashed\" : \"\"}", fresh: "px-3 ${\"\"}", catches: "implicitWire" },
+  "implicit: a generated block counts lines": { file: "components/codemap/CodemapCanvas.tsx", old: "{f.synthetic ? generatedWords(t, f) : t(\"{n} lines\", { n: f.lines })}", fresh: "{t(\"{n} lines\", { n: f.lines })}", catches: "implicitWire" },
+  "implicit: a row without the mark": { file: "components/codemap/CodemapCanvas.tsx", old: "{g.synthetic ? t(\"generated\") : g.lines}", fresh: "{g.lines}", catches: "implicitWire" },
+  "implicit: the card without the reasons": { file: "components/codemap/CodemapCanvas.tsx", old: "{reasons.get(f.id)!.map((r) => t(VIA_TEXT[r])).join(\" · \")}", fresh: "", catches: "implicitWire" },
+  "implicit: the view hands no reasons": { file: "components/codemap/CodemapView.tsx", old: "const reasons = useMemo(() => (fg ? reasonsInto(fg) : undefined), [fg]);", fresh: "const reasons = undefined;", catches: "implicitWire" },
+  "implicit: the flow without the reason": { file: "components/codemap/CodemapFlow.tsx", old: "{linked && reasons.has(s.target!) && <span", fresh: "{false && <span", catches: "implicitWire" },
+  "implicit: a generated constructor's flow parsed as code": { file: "components/codemap/CodemapFlow.tsx", old: "    if (fn.synthetic) {\n      // A generated constructor:", fresh: "    if (false) {\n      // A generated constructor:", catches: "implicitWire" },
+  "implicit: constructions counted twice": { file: "components/codemap/CodemapFlow.tsx", old: "for (const e of [...graph.edges, ...graph.bridges]) {", fresh: "for (const e of [...graph.edges, ...graph.bridges, ...graph.edges]) {", catches: "panel" },
   "impact never lit": { file: "components/codemap/CodemapCanvas.tsx", old: "const chained = useMemo(() => impact ?? (", fresh: "const chained = useMemo(() => (", catches: "impactWire" },
   "no impact button": { file: "components/codemap/CodemapCanvas.tsx", old: "onClick={() => bar.impact && onImpact(bar.impact)}", fresh: "", catches: "impactWire" },
   "impact only for functions": { file: "components/codemap/CodemapCanvas.tsx", old: "const impact = canImpact && (selNode.kind === \"file\" || selNode.kind === \"folder\") ? selNode.path : null;", fresh: "const impact = null;", catches: "impactWire" },
@@ -1269,8 +1338,6 @@ const SOURCE_SABOTAGES = {
   "a mark never lifted": { file: "components/codemap/CodemapView.tsx", old: "if (next.has(k)) next.delete(k); else next.add(k);", fresh: "next.add(k);", catches: "marks" },
   "marks not kept": { file: "components/codemap/CodemapView.tsx", old: "try { localStorage.setItem(markKey, JSON.stringify([...next])); }", fresh: "try { void markKey; }", catches: "marks" },
   "marks shared by all projects": { file: "components/codemap/CodemapView.tsx", old: "const markKey = `${MARK_KEY}:${projectIdOf(target) ?? \"\"}:${target.instance ?? \"\"}`;", fresh: "const markKey = MARK_KEY;", catches: "marks" },
-  "a class goes deeper like a function": { file: "components/codemap/CodemapFlow.tsx", old: "if (c) onOpenInCode(c.file, c.line, c.character); else onTrail", fresh: "if (c) onTrail([...trail, id]); else onTrail", catches: "panel" },
-  "constructs not linked": { file: "components/codemap/CodemapFlow.tsx", old: "...graph.edges.filter((e) => e.from === fn.id), ...constructs]", fresh: "...graph.edges.filter((e) => e.from === fn.id)]", catches: "panel" },
   "both on a narrow pane": { file: "components/codemap/CodemapFlow.tsx", old: "const shown: FlowPane = pane === \"both\" && !bothFits ? \"flow\" : pane;", fresh: "const shown: FlowPane = pane;", catches: "panel" },
   "a foreign selection lights the chain": { file: "components/codemap/CodemapCanvas.tsx", old: "const pathSel = solo ? null : shownSel;", fresh: "const pathSel = solo ? null : selection;", catches: "entriesWire" },
   "the switch drops the selection": { file: "components/codemap/CodemapView.tsx", old: "setCenter((c) => ({ seq: c.seq + 1, key: selection }));", fresh: "setSelection(null);", catches: "entriesWire" },
@@ -1325,6 +1392,8 @@ test("(3) every t(\"...\") key of the code map has its German pair", () => {
   for (const k of Object.values(REAL.sync.REASON_TEXT)) keys.add(k);
   for (const m of SRC.sync.matchAll(/key: "((?:[^"\\]|\\.)+)"/g)) keys.add(JSON.parse(`"${m[1]}"`));
   keys.add(REAL.sync.UNKNOWN_REASON);
+  // the reasons of implicit calls (lib/codemap.ts VIA_TEXT, computed keys)
+  for (const k of Object.values(REAL.map.VIA_TEXT)) keys.add(k);
   assert.ok(keys.size > 30, `the anchor found the keys (${keys.size})`);
   const missing = [...keys].filter((k) => !de.includes(`  ${JSON.stringify(k)}: "`));
   assert.deepEqual(missing, [], "German pairs");

@@ -14,7 +14,7 @@
 //   - EDGES are per anchor pair (rows included) and kind; BUNDLED edges are per node pair with the count of the function edges in
 //     them (the zoomed-out view). Dashed: kind "callback" (a function passed as an argument) and the HTTP bridges (E14).
 //   - External calls (E9) become grey end blocks per `where` (module), not enterable, only with the toggle.
-import type { CodemapGraph, CodemapFunction, CodemapLanguage, CodemapEntryKind } from "./api/codemap.js";
+import type { CodemapGraph, CodemapFunction, CodemapLanguage, CodemapEntryKind, CodemapVia } from "./api/codemap.js";
 
 export type CodemapFilters = { tests: boolean; external: boolean; changedOnly: boolean };
 export const DEFAULT_FILTERS: CodemapFilters = { tests: false, external: false, changedOnly: false };
@@ -51,7 +51,8 @@ export type MapNode = {
 };
 export type Anchor = { node: string; row: string | null };
 export type EdgeKind = "call" | "callback" | "bridge" | "external";
-export type MapEdge = { key: string; from: Anchor; to: Anchor; kind: EdgeKind; count: number; dashed: boolean };
+/** `implicit`: every call it stands for is one the runtime makes (an edge with `via`, spec 2026-12-16): drawn dotted. */
+export type MapEdge = { key: string; from: Anchor; to: Anchor; kind: EdgeKind; count: number; dashed: boolean; implicit: boolean };
 export type LevelView = {
   level: string; kind: "folder" | "file"; nodes: MapNode[]; edges: MapEdge[]; bundled: MapEdge[];
   /** The entry-points view places by bands (codemap-layout.ts `banded`) and highlights whole chains, see entriesView. */
@@ -157,6 +158,57 @@ export function degrees(g: CodemapGraph): Map<string, { callers: number; callees
   return r;
 }
 
+// ── Implicit calls (spec 2026-12-16, IK3) ──
+/** Why the runtime makes a call nobody wrote, in words (the hover card and the flow): an edge's `via`, or "constructed" for a call
+ *  that reaches a generated constructor. Keys of the UI (German pairs in i18n-de.ts). */
+export const VIA_TEXT = {
+  constructed: "when constructed",
+  post_init: "after __init__ (__post_init__)",
+  validator: "via validator",
+  default_factory: "via default_factory",
+  property: "via @property",
+  setter: "via setter",
+} as const;
+export type CallReason = keyof typeof VIA_TEXT;
+/** The reason of an edge (null: a call written in the code to a function written in the code). */
+export function reasonOf(e: { to: string; via: CodemapVia | null }, fns: ReadonlyMap<string, CodemapFunction>): CallReason | null {
+  return e.via ?? (fns.get(e.to)?.synthetic ? "constructed" : null);
+}
+/** The reasons a function is reached by (distinct, in VIA_TEXT order) — e.g. a property getter: "via @property". */
+export function reasonsInto(g: CodemapGraph): Map<string, CallReason[]> {
+  const fns = new Map(g.functions.map((f) => [f.id, f]));
+  const sets = new Map<string, Set<CallReason>>();
+  for (const e of g.edges) {
+    const r = e.from === e.to ? null : reasonOf(e, fns);
+    if (!r) continue;
+    let s = sets.get(e.to); if (!s) sets.set(e.to, (s = new Set())); s.add(r);
+  }
+  const order = Object.keys(VIA_TEXT) as CallReason[];
+  return new Map([...sets].map(([id, s]) => [id, order.filter((r) => s.has(r))]));
+}
+/** What a generated constructor runs (it has no code of its own to draw): its outgoing calls in the order Python makes them —
+ *  default factories, validators, then `__post_init__` — each with its reason and the line of its first site (else the class's). */
+export function generatedCalls(g: CodemapGraph, id: string): { to: string; reason: CallReason | null; line: number }[] {
+  const fns = new Map(g.functions.map((f) => [f.id, f]));
+  const fn = fns.get(id);
+  if (!fn?.synthetic) return [];
+  const rank = (r: CallReason | null) => (r === "default_factory" ? 0 : r === "validator" ? 1 : r === "post_init" ? 3 : 2);
+  const seen = new Set<string>();
+  const out: { to: string; reason: CallReason | null; line: number }[] = [];
+  for (const e of g.edges) {
+    if (e.from !== id || e.to === id || seen.has(e.to)) continue;
+    seen.add(e.to);
+    out.push({ to: e.to, reason: reasonOf(e, fns), line: e.sites[0]?.line ?? fn.start.line });
+  }
+  return out.map((x, i) => ({ x, i })).sort((a, b) => rank(a.x.reason) - rank(b.x.reason) || a.i - b.i).map(({ x }) => x);
+}
+/** The number of fields a generated constructor takes, from its `detail` "(a, b, c)"; null for a written function or no detail. */
+export function fieldCount(f: Pick<CodemapFunction, "synthetic" | "detail">): number | null {
+  if (!f.synthetic || f.detail === null) return null;
+  const inner = f.detail.trim().replace(/^\(/, "").replace(/\)$/, "");
+  return inner.split(",").filter((x) => x.trim()).length;
+}
+
 // ── One level ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const byLine = (fns: Map<string, CodemapFunction>) => (a: string, b: string) => (fns.get(a)?.start.line ?? 0) - (fns.get(b)?.start.line ?? 0);
 /** Hotspots (meaning by form): functions many others call. The bar is HOT_MIN callers; in a project with at least HOT_SAMPLE
@@ -250,13 +302,13 @@ export function levelView(g: CodemapGraph, level0: string): LevelView {
   };
   const fine = new Map<string, MapEdge>();
   const anchors = new Map<string, Anchor>();
-  const add = (from: Anchor, to: Anchor, k: EdgeKind) => {
+  const add = (from: Anchor, to: Anchor, k: EdgeKind, implicit = false) => {
     const dashed = k === "callback" || k === "bridge";
     const key = fineKey(from, to, k);
     const e = fine.get(key);
-    if (e) e.count += 1; else fine.set(key, { key, from, to, kind: k, count: 1, dashed });
+    if (e) { e.count += 1; e.implicit = e.implicit && implicit; } else fine.set(key, { key, from, to, kind: k, count: 1, dashed, implicit });
   };
-  const link = (fromId: string, toId: string, k: EdgeKind) => {
+  const link = (fromId: string, toId: string, k: EdgeKind, implicit = false) => {
     if (fromId === toId) return;
     const a0 = fns.get(fromId), b0 = fns.get(toId);
     if (!a0 || !b0) return;
@@ -267,9 +319,9 @@ export function levelView(g: CodemapGraph, level0: string): LevelView {
     anchors.set(fromId, a);
     anchors.set(toId, b);
     if (a.node === b.node && (a.row === null || b.row === null || a.row === b.row)) return; // inside one closed box
-    add(a, b, k);
+    add(a, b, k, implicit);
   };
-  for (const e of g.edges) link(e.from, e.to, e.kind === "callback" ? "callback" : "call");
+  for (const e of g.edges) link(e.from, e.to, e.kind === "callback" ? "callback" : "call", e.via !== null);
   for (const b of g.bridges) link(b.from, b.to, "bridge");
   for (const x of g.external) {
     const a0 = fns.get(x.from);
@@ -286,8 +338,8 @@ export function levelView(g: CodemapGraph, level0: string): LevelView {
     if (e.from.node === e.to.node) continue;
     const key = bundleKey(e.from, e.to);
     const b = bundle.get(key);
-    if (b) { b.count += e.count; b.dashed = b.dashed && e.dashed; if (b.kind !== e.kind) b.kind = "call"; }
-    else bundle.set(key, { key, from: { node: e.from.node, row: null }, to: { node: e.to.node, row: null }, kind: e.kind, count: e.count, dashed: e.dashed });
+    if (b) { b.count += e.count; b.dashed = b.dashed && e.dashed; b.implicit = b.implicit && e.implicit; if (b.kind !== e.kind) b.kind = "call"; }
+    else bundle.set(key, { key, from: { node: e.from.node, row: null }, to: { node: e.to.node, row: null }, kind: e.kind, count: e.count, dashed: e.dashed, implicit: e.implicit });
   }
   // Order: folders, files, function blocks by line, then outside and external (stable for the layout).
   const rank: Record<NodeKind, number> = { folder: 0, file: 1, function: 2, outside: 3, external: 4, entry: 5 };
@@ -430,9 +482,14 @@ export function entriesSeeds(g: CodemapGraph): Seed[] {
 /** `g` is filtered by tests and external code only (changed-only is applied here, on whole chains). */
 export function entriesView(g: CodemapGraph, open: Readonly<Record<EntryGroup, boolean>>, f: CodemapFilters): EntriesModel {
   const fns = new Map(g.functions.map((x) => [x.id, x]));
-  const out = new Map<string, { to: string; kind: EdgeKind }[]>();
-  const push = (from: string, to: string, kind: EdgeKind) => { if (from === to) return; let l = out.get(from); if (!l) out.set(from, (l = [])); if (!l.some((x) => x.to === to && x.kind === kind)) l.push({ to, kind }); };
-  for (const e of g.edges) push(e.from, e.to, e.kind === "callback" ? "callback" : "call");
+  const out = new Map<string, { to: string; kind: EdgeKind; implicit: boolean }[]>();
+  const push = (from: string, to: string, kind: EdgeKind, implicit = false) => {
+    if (from === to) return;
+    let l = out.get(from); if (!l) out.set(from, (l = []));
+    const x = l.find((y) => y.to === to && y.kind === kind);
+    if (x) x.implicit = x.implicit && implicit; else l.push({ to, kind, implicit });
+  };
+  for (const e of g.edges) push(e.from, e.to, e.kind === "callback" ? "callback" : "call", e.via !== null);
   for (const b of g.bridges) push(b.from, b.to, "bridge");
   const reach = (start: string[]): string[] => {
     const seen = new Set<string>(), order: string[] = [];
@@ -467,9 +524,9 @@ export function entriesView(g: CodemapGraph, open: Readonly<Record<EntryGroup, b
     nodes.set(id, { ...blank(id, "function", fnLabel(x), x.file), fn: id, saved: true, changed: x.change ? 1 : 0, language: d?.language ?? null, test: d?.test ?? false });
   };
   const fine = new Map<string, MapEdge>();
-  const add = (from: string, to: string, k: EdgeKind) => {
+  const add = (from: string, to: string, k: EdgeKind, implicit = false) => {
     const key = `${from}\u0000${to}\u0000${k}`;
-    if (!fine.has(key)) fine.set(key, { key, from: { node: from, row: null }, to: { node: to, row: null }, kind: k, count: 1, dashed: k === "callback" || k === "bridge" });
+    if (!fine.has(key)) fine.set(key, { key, from: { node: from, row: null }, to: { node: to, row: null }, kind: k, count: 1, dashed: k === "callback" || k === "bridge", implicit });
   };
   const byTarget = new Map<string, string[]>();
   for (const b of g.bridges) { let l = byTarget.get(b.to); if (!l) byTarget.set(b.to, (l = [])); if (!l.includes(b.from)) l.push(b.from); }
@@ -486,7 +543,7 @@ export function entriesView(g: CodemapGraph, open: Readonly<Record<EntryGroup, b
   const reached = reach(shown.flatMap((sd) => sd.targets));
   const reachedSet = new Set(reached);
   for (const id of reached) fnNode(id);
-  for (const id of reached) for (const { to, kind } of out.get(id) ?? []) if (nodes.has(to)) add(id, to, kind);
+  for (const id of reached) for (const { to, kind, implicit } of out.get(id) ?? []) if (nodes.has(to)) add(id, to, kind, implicit);
   // a bridge call from a caller node that is not itself in a chain still reaches its entry (above); its own callees are not followed
   if (f.external) {
     for (const x of g.external) {
@@ -544,7 +601,7 @@ export function unusedList(g: CodemapGraph, unused: ReadonlySet<string>): { file
 }
 
 // What depends on a function, a file or a folder (the IMPACT): every function that calls into it, directly (depth 1) or through
-// others (depth n), over calls, callbacks, HTTP bridges and constructions of its classes; the entry points that start one of them
+// others (depth n), over calls, callbacks, HTTP bridges and constructions of its classes (their generated constructors); the entry points that start one of them
 // (the graph's entries, routes, and the roots no one calls), each with its CHAIN: the started function first, the target last.
 export type ImpactEntry = { key: string; kind: EntryGroup | "route"; label: string; file: string; line: number; chain: string[] };
 export type Impact = {
@@ -573,25 +630,22 @@ export function impactOf(g: CodemapGraph, key: string): Impact | null {
   const add = (to: string, from: string, kind: EdgeKind) => { let l = callers.get(to); if (!l) callers.set(to, (l = [])); l.push({ from, kind }); };
   for (const e of g.edges) if (e.from !== e.to) add(e.to, e.from, e.kind === "callback" ? "callback" : "call");
   for (const b of g.bridges) add(b.to, b.from, "bridge");
-  // a class without a constructor of its own: whoever constructs it depends on the file that holds it
-  const classes = fns.has(key) ? [] : g.classes.filter((c) => isUnder(c.file, key)).map((c) => c.id);
-  for (const c of g.constructs) add(c.to, c.from, "call");
+  // a class without a constructor of its own has a generated one (spec 2026-12-16) in its file: an ordinary function here
   const depth = new Map<string, number>(), next = new Map<string, string>();
-  const queue = [...seeds, ...classes];
+  const queue = [...seeds];
   for (const id of queue) depth.set(id, 0);
   const links: Impact["links"] = [];
   for (let i = 0; i < queue.length; i++) {
     const x = queue[i];
     for (const { from, kind } of callers.get(x) ?? []) {
       if (!fns.has(from)) continue;
-      if (fns.has(x)) links.push({ from, to: x, kind });
+      links.push({ from, to: x, kind });
       if (depth.has(from)) continue;
       depth.set(from, depth.get(x)! + 1);
       next.set(from, x);
       queue.push(from);
     }
   }
-  for (const c of classes) depth.delete(c);
   const chainOf = (id: string): string[] => { const out = [id]; for (let x = next.get(id); x !== undefined && fns.has(x); x = next.get(x)) out.push(x); return out; };
   const per = new Map<number, { functions: number; files: Set<string> }>();
   const touched = new Set<string>(), files = new Set<string>();

@@ -14,7 +14,7 @@ import { projectIdOf, type TabTarget } from "@/lib/chat-tabs";
 import type { MapFocusRequest } from "@/components/chat/chatTabs";
 import { statusLines, withLeaving, type Crumb, type Sentence } from "@/lib/codemap-sync";
 import {
-  DEFAULT_ENTRY_GROUPS, DEFAULT_FILTERS, ENTRY_GROUPS, EXTERNAL_BAND, agentMarks, baseOf, degrees, entriesView, entryMarks, existingLevel, filterGraph, fnLabel, focusAt, focusOn,
+  DEFAULT_ENTRY_GROUPS, DEFAULT_FILTERS, ENTRY_GROUPS, EXTERNAL_BAND, agentMarks, baseOf, degrees, entriesView, reasonsInto, entryMarks, existingLevel, filterGraph, fnLabel, focusAt, focusOn,
   impactLit, impactOf, levelKind, levelTrail, levelView, openFileFocus, searchMap, unusedList, unusedSet,
   type AgentWrite, type CodemapFilters, type EntryGroup, type ImpactEntry, type MapFocus, type MapNode,
 } from "@/lib/codemap";
@@ -206,6 +206,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const whole = useMemo(() => (graph ? filterGraph(graph, { ...DEFAULT_FILTERS, tests: filters.tests }) : null), [graph, filters.tests]);
   const unused = useMemo(() => (whole ? unusedSet(whole) : new Set<string>()), [whole]);
   const degree = useMemo(() => (fg ? degrees(fg) : new Map()), [fg]);
+  const reasons = useMemo(() => (fg ? reasonsInto(fg) : undefined), [fg]);
   const entryOf = useMemo(() => (fg ? entryMarks(fg) : undefined), [fg]);
 
   // Where the map stands: the stored last level on first open, else the root (E16).
@@ -667,6 +668,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               onAsked={openAsked}
               noted={nt.counts}
               notePreview={notePreview}
+              reasons={reasons}
               onNotes={openNotes}
               barInField={fieldShown}
               cornerHidden={sideOpen}
@@ -716,6 +718,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onAsked={openAsked}
             noted={nt.counts}
             notePreview={notePreview}
+            reasons={reasons}
             onNotes={openNotes}
             barInField={fieldShown}
               cornerHidden={sideOpen}

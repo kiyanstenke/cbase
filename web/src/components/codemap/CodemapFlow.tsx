@@ -6,10 +6,12 @@
 // statements as one grey step "n lines". Beside it the function's code ("Code | Flow | Both" — both only when the pane is at least
 // BOTH_MIN px wide, the choice is kept on this device): hovering or clicking a step marks its lines, hovering a line marks its step.
 // Above: the callers and callees of the function, each a jump one level deeper. The text comes from the editor's file route
-// (lib/api/codemap.ts `codemapSource`).
+// (lib/api/codemap.ts `codemapSource`). A call the runtime makes (spec 2026-12-16) names its reason ("via @property"); a generated
+// constructor has no code of its own: its flow is what it runs (lib/codemap.ts `generatedCalls`), its code the class.
 import { useEffect, useMemo, useState } from "react";
 import { codemapSource, type CodemapGraph, type CodemapTarget } from "@/lib/api";
 import { flowModel, highlightLines, stepAtLine, type FlowArm, type FlowStep } from "@/lib/codemap-flow";
+import { VIA_TEXT, fieldCount, generatedCalls, reasonOf, type CallReason } from "@/lib/codemap";
 import { DARK_MODERN, LIGHT_MODERN } from "@/components/code/codeTheme";
 import { useResolvedTheme } from "@/lib/theme";
 
@@ -76,20 +78,37 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
     );
     return () => { alive = false; };
   }, [target.apiBase, target.instance, fn?.file, graph?.version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fnById = useMemo(() => new Map((graph?.functions ?? []).map((f) => [f.id, f])), [graph]);
+  // A generated constructor is named by its class (`FrageDeps`, not `FrageDeps.__init__`): the code constructs the class.
+  const names = useMemo(() => new Map([...fnById.values()].map((f) => [f.id, f.synthetic && f.container ? f.container : f.container ? `${f.container}.${f.name}` : f.name] as const)), [fnById]);
   const model = useMemo(() => {
     if (!fn || !graph || !language || source.text === null) return null;
-    // A class without a constructor of its own (spec Fassung 6) links like a call; opening it shows the class in the code.
-    const constructs = graph.constructs.filter((x) => x.from === fn.id).map((x) => ({ ...x, kind: "call" as const }));
-    const links = { edges: [...graph.edges.filter((e) => e.from === fn.id), ...constructs], external: graph.external.filter((x) => x.from === fn.id) };
+    if (fn.synthetic) {
+      // A generated constructor: the calls it makes, one step each (its lines are the class's).
+      const steps: FlowStep[] = generatedCalls(graph, fn.id).map((c) => ({ kind: "call", from: c.line, to: c.line, label: names.get(c.to) ?? c.to, await: false, target: c.to, external: null, site: { line: c.line, character: 0 } }));
+      return { from: fn.start.line, to: fn.end.line, steps };
+    }
+    // A constructed class without a constructor of its own reaches its generated one by an ordinary edge (spec 2026-12-16).
+    const links = { edges: graph.edges.filter((e) => e.from === fn.id), external: graph.external.filter((x) => x.from === fn.id) };
     return flowModel(source.text, language, fn, links, { path: fn.file });
-  }, [fn, graph, language, source.text]);
+  }, [fn, graph, language, source.text, names]);
   // The code beside the flow in the editor's colours (Dark/Light Modern).
   const colored = useMemo(() => (fn && language && source.text !== null ? highlightLines(source.text, language, { path: fn.file, from: fn.start.line, to: fn.end.line }) : null), [fn, language, source.text]);
   const palette = useResolvedTheme() === "dark" ? DARK_MODERN : LIGHT_MODERN;
-  const names = useMemo(() => new Map([...(graph?.functions ?? []).map((f) => [f.id, f.container ? `${f.container}.${f.name}` : f.name] as const), ...(graph?.classes ?? []).map((c) => [c.id, c.name] as const)]), [graph]);
-  const classes = useMemo(() => new Map((graph?.classes ?? []).map((c) => [c.id, c])), [graph]);
-  // A function goes one level deeper; a class (no box, no flow) opens in the code.
-  const open = (id: string) => { const c = classes.get(id); if (c) onOpenInCode(c.file, c.line, c.character); else onTrail([...trail, id]); };
+  const generated = (id: string) => fnById.get(id)?.synthetic === true;
+  // The reason of each call out of this function (null: written in the code); a construction says "class" instead.
+  const reasons = useMemo(() => {
+    const m = new Map<string, CallReason>();
+    if (graph && fn) for (const e of graph.edges) { const r = e.from === fn.id ? reasonOf(e, fnById) : null; if (r && r !== "constructed" && !m.has(e.to)) m.set(e.to, r); }
+    return m;
+  }, [graph, fn, fnById]);
+  const reasonsIn = useMemo(() => {
+    const m = new Map<string, CallReason>();
+    if (graph && fn) for (const e of graph.edges) { const r = e.to === fn.id ? reasonOf(e, fnById) : null; if (r && r !== "constructed" && !m.has(e.from)) m.set(e.from, r); }
+    return m;
+  }, [graph, fn, fnById]);
+  // A function, also a generated constructor (what it runs, beside the class's code), goes one level deeper.
+  const open = (id: string) => onTrail([...trail, id]);
 
   const [hoverMark, setHoverMark] = useState<Mark>(null);
   const [pinned, setPinned] = useState<Mark>(null);
@@ -116,7 +135,7 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
   const neighbours = useMemo(() => {
     if (!graph || !fn) return { callers: [] as string[], callees: [] as string[] };
     const callers = new Set<string>(), callees = new Set<string>();
-    for (const e of [...graph.edges, ...graph.bridges, ...graph.constructs]) {
+    for (const e of [...graph.edges, ...graph.bridges]) {
       if (e.from === e.to) continue;
       if (e.to === fn.id) callers.add(e.from);
       if (e.from === fn.id) callees.add(e.to);
@@ -162,12 +181,13 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
         return (
           <div {...stepProps(s)}
             onDoubleClick={linked ? (e) => { e.stopPropagation(); open(s.target!); } : undefined}
-            title={linked ? t(classes.has(s.target!) ? "Double-click to open the class {name} in the code" : "Double-click to open {name}", { name: names.get(s.target!) ?? s.label }) : s.external ?? undefined}
-            className={`flex max-w-[280px] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[12px] ${linked ? "border-accent/50 bg-panel text-fg" : "border-transparent bg-hover text-dim"} ${ring(s)}`}
-            data-flow-call={linked ? (classes.has(s.target!) ? "class" : "linked") : s.external ? "external" : "unlinked"}>
+            title={linked ? t("Double-click to open {name}", { name: names.get(s.target!) ?? s.label }) : s.external ?? undefined}
+            className={`flex max-w-[280px] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[12px] ${linked ? `${generated(s.target!) || reasons.has(s.target!) ? "border-dashed" : ""} border-accent/50 bg-panel text-fg` : "border-transparent bg-hover text-dim"} ${ring(s)}`}
+            data-flow-call={linked ? (generated(s.target!) ? "class" : "linked") : s.external ? "external" : "unlinked"}>
             {s.await && <span className="shrink-0 font-sans text-[10px] text-dim">{t("await")}</span>}
-            {linked && classes.has(s.target!) && <span className="shrink-0 font-sans text-[10px] text-dim">{t("class")}</span>}
+            {linked && generated(s.target!) && <span className="shrink-0 font-sans text-[10px] text-dim">{t("class")}</span>}
             <span className="min-w-0 truncate">{s.label}</span>
+            {linked && reasons.has(s.target!) && <span className="shrink-0 font-sans text-[10px] text-dim" data-flow-reason={reasons.get(s.target!)}>{t(VIA_TEXT[reasons.get(s.target!)!])}</span>}
             {s.external && <span className="shrink-0 font-sans text-[10px] text-dim">{s.external}</span>}
           </div>
         );
@@ -208,13 +228,14 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
   if (!graph) return <div ref={setRoot} className="grid flex-1 place-items-center text-[13px] text-dim">{t("Loading…")}</div>;
   if (!fn) return <div ref={setRoot} className="grid flex-1 place-items-center text-[13px] text-dim" data-codemap-flow-gone>{t("This function is no longer in the index.")}</div>;
   const lines = source.text?.split("\n") ?? [];
-  const chips = (ids: string[], label: string, what: string) => (
+  const chips = (ids: string[], label: string, what: string, why: ReadonlyMap<string, CallReason>) => (
     <div className="flex min-w-0 flex-wrap items-center gap-1" data-codemap-neighbours={what}>
       <span className="mr-1 text-[11px] text-dim">{label}</span>
       {ids.length === 0 && <span className="text-[11px] text-dim">—</span>}
       {ids.slice(0, NEIGHBOURS_SHOWN).map((x) => (
-        <button key={x} type="button" className="max-w-[200px] truncate rounded-md border border-edge px-1.5 py-[1px] font-mono text-[11px] hover:border-accent/60 hover:text-fg" onClick={(e) => { e.stopPropagation(); open(x); }} title={classes.has(x) ? t("Open the class {name} in the code", { name: names.get(x) ?? x }) : x} data-codemap-neighbour={x}>
-          {classes.has(x) && <span className="mr-1 font-sans text-[10px] text-dim">{t("class")}</span>}{names.get(x) ?? x}
+        <button key={x} type="button" className="max-w-[200px] truncate rounded-md border border-edge px-1.5 py-[1px] font-mono text-[11px] hover:border-accent/60 hover:text-fg" onClick={(e) => { e.stopPropagation(); open(x); }} title={x} data-codemap-neighbour={x}>
+          {generated(x) && <span className="mr-1 font-sans text-[10px] text-dim">{t("class")}</span>}{names.get(x) ?? x}
+          {why.has(x) && <span className="ml-1 font-sans text-[10px] text-dim" data-codemap-neighbour-reason={why.get(x)}>{t(VIA_TEXT[why.get(x)!])}</span>}
         </button>
       ))}
       {ids.length > NEIGHBOURS_SHOWN && <span className="text-[11px] text-dim">{t("+{n} more", { n: ids.length - NEIGHBOURS_SHOWN })}</span>}
@@ -230,9 +251,9 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
         : !model ? <div className="text-[12.5px] text-dim">{t("The function was not found in the file; the index may be catching up.")}</div>
         : (
           <div className="cb-cm-swap flex flex-col items-center" data-codemap-swap="flow">
-            <div className="rounded-full bg-accent px-3 py-0.5 font-mono text-[11.5px] text-white">{fn.name}</div>
+            <div className="rounded-full bg-accent px-3 py-0.5 font-mono text-[11.5px] text-white">{fn.synthetic ? names.get(fn.id) : fn.name}</div>
             <div className="h-3 w-px bg-edge" aria-hidden />
-            {model.steps.length ? list(model.steps) : <span className="text-[11px] text-dim">{t("Empty function")}</span>}
+            {model.steps.length ? list(model.steps) : <span className="text-[11px] text-dim">{fn.synthetic ? t("Only assigns the fields") : t("Empty function")}</span>}
             <div className="h-3 w-px bg-edge" aria-hidden />
             <div className="h-2.5 w-2.5 rounded-full border border-edge" aria-hidden />
           </div>
@@ -287,9 +308,14 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
           </button>
         </div>
         <div className="flex min-w-0 flex-col gap-1.5">
+          {fn.synthetic && (
+            <div className="text-[11.5px] text-dim" data-codemap-generated>
+              {generatedWords(t, fn)}
+            </div>
+          )}
           {fn.detail && <div className="min-w-0 truncate font-mono text-[11.5px] text-dim">{fn.detail}</div>}
-          {chips(neighbours.callers, t("Callers"), "callers")}
-          {chips(neighbours.callees, t("Callees"), "callees")}
+          {chips(neighbours.callers, t("Callers"), "callers", reasonsIn)}
+          {chips(neighbours.callees, t("Callees"), "callees", reasons)}
         </div>
       </div>
       {/* Panes, their grey ground and the head stand still; only what is drawn on them fades over (keyed by the function, which
@@ -300,6 +326,13 @@ export function CodemapFlow({ t, target, graph, trail, onTrail, onOpenInCode }: 
       </div>
     </div>
   );
+}
+
+/** "generated · dataclass · 3 fields": what the index made for a class without a constructor (spec 2026-12-16), as the card and
+ *  the block say it. */
+export function generatedWords(t: T, f: { synthetic: boolean; detail: string | null; via: string | null }): string {
+  const n = fieldCount(f);
+  return [t("generated"), f.via, n === null ? null : (n === 1 ? t("1 field") : t("{n} fields", { n }))].filter(Boolean).join(" · ");
 }
 
 // Code brackets with an arrow out: open this function in the editor.
