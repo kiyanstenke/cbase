@@ -321,7 +321,7 @@ const SOURCE_CHECKS = {
     has(w, C, "const click = e.button !== 0 ? undefined : ask ?? opts?.click", "⌥-click asks instead of selecting");
     has(w, C, "if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; }", "⌥-click on a row hands the row in");
     has(w, C, "onClick={() => { onAsk?.(menu.ask); setMenu(null); }} data-codemap-menu-ask>", "the context menu's \"Add to question\"");
-    has(w, C, "onContextMenu={(e) => { if (!onAsk && !e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else openMenu(e, n.key, id, id); }}", "the menu on a row asks for the row");
+    has(w, C, "onContextMenu={(e) => { if (!onAsk && !e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) markBox(n.key); else openMenu(e, n.key, id, id); }}", "the menu on a row asks for the row");
     if (count(w, V, "onAsk={addAsk}") !== 2) throw new Error(`${V}: both maps hand boxes in`);
     has(w, V, "const auto = useMemo(() => (graph ? autoChip(graph, selection, mode === \"files\" ? level : null) : null)", "the selection or level comes by itself");
     has(w, V, "questionContext(auto, dismissed, extraChips)", "the chips a question goes out with");

@@ -821,7 +821,7 @@ const SOURCE_CHECKS = {
   panel(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx", F = "components/codemap/CodemapFlow.tsx";
     has(w, C, "if (n.kind === \"function\" && n.fn) openSoon(n.fn);", "a click on a function block opens its panel");
-    has(w, C, "down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } });", "a click on a function row too");
+    has(w, C, "down(e, n, { click: () => { setRedOnly(null); onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } });", "a click on a function row too");
     has(w, C, "cancelOpen(); if (n.enterable || n.kind === \"function\") enterBox(n);", "a double-click cancels the pending panel");
     has(w, V, "const openFlow = useCallback((id: string, wide: boolean) => { setFlow([id]); setFlowWide(wide); }, []);", "side or wide as asked");
     has(w, V, "    setSelection(k); setSoloKey(o?.solo ? k : null);\n    if (k === null) { setFlow(null); setPanel((p) => (p === \"impact\" ? null : p)); }", "a click on empty map closes the sheet and the impact; a quiet click is remembered");
@@ -837,12 +837,17 @@ const SOURCE_CHECKS = {
   },
   marks(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
-    has(w, C, "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else if (onAsk) openMenu(e, n.key, n.key, n.kind === \"function\" ? n.fn ?? null : null); else onMark?.(n.key); },", "a right-click on a box marks it, or with questions opens the menu that marks it (no browser menu)");
-    has(w, C, "onContextMenu={(e) => { if (!onAsk && !e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else openMenu(e, n.key, id, id); }}", "⌃-click on a row marks its box at once");
+    has(w, C, "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) markBox(n.key); else if (onAsk) openMenu(e, n.key, n.key, n.kind === \"function\" ? n.fn ?? null : null); else markBox(n.key); },", "a right-click on a box marks it, or with questions opens the menu that marks it (no browser menu)");
+    has(w, C, "onContextMenu={(e) => { if (!onAsk && !e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) markBox(n.key); else openMenu(e, n.key, id, id); }}", "⌃-click on a row marks its box at once");
     has(w, C, "{hover && !menu && (() => {", "the hover card steps back while the menu is open");
+    has(w, C, "const selMarked = pathSel !== null && redOnly === pathSel;", "a box just marked or unmarked lights no blue");
+    has(w, C, "const dim = litNow !== null && !on && !markHit;", "and pales nothing else either");
+    has(w, C, "const markBox = (k: string) => { setRedOnly(k); onMark?.(k); };", "marking a box shows its red path alone");
+    has(w, C, "(n ? () => { setRedOnly(null); latest.current.onSelect(n.key,", "a click on the box again brings the blue back");
+    has(w, C, "    const on = !selMarked && (lit?.has(e.key) ?? false);", "shows its path red only, not blue");
     has(w, "components/codemap/CodemapView.tsx", "] as const).map(([k, label]) => (", "the settings carry no descriptions, only their names");
     has(w, C, "absolute z-40 w-max min-w-52 whitespace-nowrap p-1.5", "the menu is as wide as its longest line, nothing wraps");
-    has(w, C, "onClick={() => { onMark?.(menu.mark); setMenu(null); }} data-codemap-menu-mark>", "the menu's entry marks the box");
+    has(w, C, "onClick={() => { markBox(menu.mark); setMenu(null); }} data-codemap-menu-mark>", "the menu's entry marks the box");
     has(w, C, "${marked?.has(n.key) ? \"outline-2 outline-offset-2 outline-danger\" : \"\"}", "a marked box has a red outline");
     has(w, V, "if (next.has(k)) next.delete(k); else next.add(k);", "a right-click again unmarks");
     has(w, V, "try { localStorage.setItem(markKey, JSON.stringify([...next])); }", "the marks are kept");
@@ -856,7 +861,7 @@ const SOURCE_CHECKS = {
     has(w, C, "const markHit = !on && (markLit?.has(e.key) ?? false);", "its edges are the marked ones");
     has(w, C, "if (!markedEdges || !marked?.size) return null;", "only with the setting on");
     has(w, C, "const color = on ? \"var(--color-accent)\" : markHit ? \"var(--color-danger)\" : \"var(--color-dim)\";", "in red");
-    has(w, C, "const dim = lit !== null && !on && !markHit;", "not paled beside a selection");
+    has(w, C, "const dim = litNow !== null && !on && !markHit;", "not paled beside a selection");
     has(w, V, "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", "the settings are kept");
     has(w, V, "onClick={() => setSettingsOpen((v) => !v)}", "the gear opens the settings");
     has(w, C, "{ rows: n.rows.map(rowName), rowMarks: n.rows.map(markPx), marks: n.kind === \"function\" && n.fn ? markPx(n.fn) : 0 })]));", "the canvas always sizes by the whole names and their marks");
@@ -1203,7 +1208,7 @@ const SOURCE_SABOTAGES = {
   "a focus request stays in the entries view": { file: "components/codemap/CodemapView.tsx", old: "setModeRaw(\"files\");", fresh: "", catches: "entriesWire" },
   "the canvas lights only direct arrows": { file: "components/codemap/CodemapCanvas.tsx", old: "chained ? chained.edges :", fresh: "false ? chained.edges :", catches: "entriesWire" },
   "a click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "if (n.kind === \"function\" && n.fn) openSoon(n.fn);", fresh: "", catches: "panel" },
-  "a row click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } });", fresh: "down(e, n, { click: () => onSelect(id, quiet ? { solo: true } : undefined) });", catches: "panel" },
+  "a row click opens no panel": { file: "components/codemap/CodemapCanvas.tsx", old: "down(e, n, { click: () => { setRedOnly(null); onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } });", fresh: "down(e, n, { click: () => onSelect(id, quiet ? { solo: true } : undefined) });", catches: "panel" },
   "a double-click keeps the pending panel": { file: "components/codemap/CodemapCanvas.tsx", old: "cancelOpen(); if (n.enterable || n.kind === \"function\") enterBox(n);", fresh: "if (n.enterable || n.kind === \"function\") enterBox(n);", catches: "panel" },
   "the panel always wide": { file: "components/codemap/CodemapView.tsx", old: "setFlow([id]); setFlowWide(wide); }, []);", fresh: "setFlow([id]); setFlowWide(true); }, []);", catches: "panel" },
   "an empty-map click keeps the sheet": { file: "components/codemap/CodemapView.tsx", old: "    if (k === null) { setFlow(null); setPanel(", fresh: "    if (k === null) { setPanel(", catches: "panel" },
@@ -1228,7 +1233,7 @@ const SOURCE_SABOTAGES = {
   "a marked box lights only its own lines": { file: "components/codemap/CodemapCanvas.tsx", old: "const path = view.chain ? view.chain(k)?.edges : touching(edges, k);", fresh: "const path = touching(edges, k);", catches: "settings" },
   "marked paths without the setting": { file: "components/codemap/CodemapCanvas.tsx", old: "if (!markedEdges || !marked?.size) return null;", fresh: "if (!marked?.size) return null;", catches: "settings" },
   "marked connections not red": { file: "components/codemap/CodemapCanvas.tsx", old: ": markHit ? \"var(--color-danger)\" : \"var(--color-dim)\"", fresh: ": \"var(--color-dim)\"", catches: "settings" },
-  "marked connections paled": { file: "components/codemap/CodemapCanvas.tsx", old: "const dim = lit !== null && !on && !markHit;", fresh: "const dim = lit !== null && !on;", catches: "settings" },
+  "marked connections paled": { file: "components/codemap/CodemapCanvas.tsx", old: "const dim = litNow !== null && !on && !markHit;", fresh: "const dim = litNow !== null && !on;", catches: "settings" },
   "loading graph while paused": { file: "components/codemap/CodemapView.tsx", old: " || data.status?.state === \"paused\" ? (", fresh: " ? (", catches: "loading" },
   "no loading graph": { file: "components/codemap/CodemapView.tsx", old: "<CodemapLoading text={st.text} done={data.status?.done ?? null} total={data.status?.total ?? null} />", fresh: "<div>{st.text}</div>", catches: "loading" },
   "no bar during a rescan": { file: "components/codemap/CodemapView.tsx", old: "{indexing ? <IndexBar done={data.status?.done ?? null} total={data.status?.total ?? null} className=\"w-16\" />", fresh: "{indexing ? null", catches: "loading" },
@@ -1254,13 +1259,17 @@ const SOURCE_SABOTAGES = {
   "sizes not redone when a mark comes": { file: "components/codemap/CodemapCanvas.tsx", old: "}, [view, fns, entry, unused, agent, asked, noted, onAsked, onNotes, degree, t]);", fresh: "}, [view, fns, entry]);", catches: "settings" },
   "full-names setting back": { file: "components/codemap/CodemapView.tsx", old: "type MapSettings = { onlySelected: boolean;", fresh: "type MapSettings = { fullNames: boolean; onlySelected: boolean;", catches: "settings" },
   "settings not kept": { file: "components/codemap/CodemapView.tsx", old: "try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); }", fresh: "try { void SETTINGS_KEY; }", catches: "settings" },
-  "⌃-click opens the menu instead of marking": { file: "components/codemap/CodemapCanvas.tsx", old: "e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else if (onAsk) openMenu(e, n.key, n.key,", fresh: "e.stopPropagation(); if (onAsk) openMenu(e, n.key, n.key,", catches: "marks" },
-  "⌃-click on a row opens the menu": { file: "components/codemap/CodemapCanvas.tsx", old: "if (e.ctrlKey) onMark?.(n.key); else openMenu(e, n.key, id, id);", fresh: "openMenu(e, n.key, id, id);", catches: "marks" },
+  "⌃-click opens the menu instead of marking": { file: "components/codemap/CodemapCanvas.tsx", old: "e.stopPropagation(); if (e.ctrlKey) markBox(n.key); else if (onAsk) openMenu(e, n.key, n.key,", fresh: "e.stopPropagation(); if (onAsk) openMenu(e, n.key, n.key,", catches: "marks" },
+  "⌃-click on a row opens the menu": { file: "components/codemap/CodemapCanvas.tsx", old: "if (e.ctrlKey) markBox(n.key); else openMenu(e, n.key, id, id);", fresh: "openMenu(e, n.key, id, id);", catches: "marks" },
   "hover card over the menu": { file: "components/codemap/CodemapCanvas.tsx", old: "{hover && !menu && (() => {", fresh: "{hover && (() => {", catches: "marks" },
   "setting descriptions back": { file: "components/codemap/CodemapView.tsx", old: "] as const).map(([k, label]) => (", fresh: "] as const).map(([k, label, hint]) => (", catches: "marks" },
+  "unmarking lights blue at once": { file: "components/codemap/CodemapCanvas.tsx", old: "const markBox = (k: string) => { setRedOnly(k);", fresh: "const markBox = (k: string) => { setRedOnly(marked?.has(k) ? null : k);", catches: "marks" },
+  "a click keeps the red alone": { file: "components/codemap/CodemapCanvas.tsx", old: "(n ? () => { setRedOnly(null); latest.current.onSelect(n.key,", fresh: "(n ? () => { latest.current.onSelect(n.key,", catches: "marks" },
+  "red alone forever": { file: "components/codemap/CodemapCanvas.tsx", old: "const selMarked = pathSel !== null && redOnly === pathSel;", fresh: "const selMarked = pathSel !== null;", catches: "marks" },
+  "a marked selection lights blue": { file: "components/codemap/CodemapCanvas.tsx", old: "    const on = !selMarked && (lit?.has(e.key) ?? false);", fresh: "    const on = lit?.has(e.key) ?? false;", catches: "marks" },
   "menu items wrap": { file: "components/codemap/CodemapCanvas.tsx", old: "absolute z-40 w-max min-w-52 whitespace-nowrap p-1.5", fresh: "absolute z-40 w-52 p-1.5", catches: "marks" },
-  "a right-click shows the browser menu": { file: "components/codemap/CodemapCanvas.tsx", old: "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else if (onAsk) openMenu(e, n.key, n.key, n.kind === \"function\" ? n.fn ?? null : null); else onMark?.(n.key); },", fresh: "", catches: "marks" },
-  "the menu's mark entry marks nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "onClick={() => { onMark?.(menu.mark); setMenu(null); }} data-codemap-menu-mark>", fresh: "onClick={() => setMenu(null)} data-codemap-menu-mark>", catches: "marks" },
+  "a right-click shows the browser menu": { file: "components/codemap/CodemapCanvas.tsx", old: "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) markBox(n.key); else if (onAsk) openMenu(e, n.key, n.key, n.kind === \"function\" ? n.fn ?? null : null); else markBox(n.key); },", fresh: "", catches: "marks" },
+  "the menu's mark entry marks nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "onClick={() => { markBox(menu.mark); setMenu(null); }} data-codemap-menu-mark>", fresh: "onClick={() => setMenu(null)} data-codemap-menu-mark>", catches: "marks" },
   "a mark without outline": { file: "components/codemap/CodemapCanvas.tsx", old: "outline-2 outline-offset-2 outline-danger", fresh: "", catches: "marks" },
   "a mark never lifted": { file: "components/codemap/CodemapView.tsx", old: "if (next.has(k)) next.delete(k); else next.add(k);", fresh: "next.add(k);", catches: "marks" },
   "marks not kept": { file: "components/codemap/CodemapView.tsx", old: "try { localStorage.setItem(markKey, JSON.stringify([...next])); }", fresh: "try { void markKey; }", catches: "marks" },

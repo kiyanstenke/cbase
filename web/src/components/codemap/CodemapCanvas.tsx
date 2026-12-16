@@ -323,7 +323,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     const p = drag ? place(n!) : { x: tfRef.current.x, y: tfRef.current.y };
     const quiet = quietClick(e);
     const ask = e.altKey && n && !opts?.click && latest.current.onAsk ? () => latest.current.onAsk?.(n.key) : undefined;
-    const click = e.button !== 0 ? undefined : ask ?? opts?.click ?? (n ? () => { latest.current.onSelect(n.key, quiet ? { solo: true } : undefined); if (n.kind === "function" && n.fn) openSoon(n.fn); } : () => latest.current.onSelect(null));
+    const click = e.button !== 0 ? undefined : ask ?? opts?.click ?? (n ? () => { setRedOnly(null); latest.current.onSelect(n.key, quiet ? { solo: true } : undefined); if (n.kind === "function" && n.fn) openSoon(n.fn); } : () => latest.current.onSelect(null));
     const g: Gesture = { kind: drag ? "node" : "pan", key: drag ? n!.key : undefined, click, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false, id: e.pointerId };
     gesture.current = g;
     const end = (commit: boolean) => {
@@ -425,6 +425,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   const miniRects = useMemo(() => view.nodes.map((n) => ({ key: n.key, r: { ...place(n), ...sizes.get(n.key)! }, tone: (selection === n.key || n.rows.includes(selection ?? "\u0000") ? "sel" : marked?.has(n.key) ? "mark" : null) as "sel" | "mark" | null })),
     [view, sizes, auto, positions, dragged, selection, marked]); // eslint-disable-line react-hooks/exhaustive-deps
   // Map settings: every marked box lights the same path a click on it would (the whole chain in the entry-points view).
+  const [redOnly, setRedOnly] = useState<string | null>(null);
+  const markBox = (k: string) => { setRedOnly(k); onMark?.(k); };
   const markLit = useMemo(() => {
     if (!markedEdges || !marked?.size) return null;
     const out = new Set<string>();
@@ -435,11 +437,15 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
     }
     return out;
   }, [markedEdges, marked, view, edges]);
+  // Right after a box is marked or unmarked it lights no blue path: marked, its path shows in red only (with the red
+  // connections on); unmarked, nothing. A click on it again (`redOnly` goes) brings the selection's blue back.
+  const selMarked = pathSel !== null && redOnly === pathSel;
   const drawEdge = (e: MapEdge) => {
-    const on = lit?.has(e.key) ?? false;
+    const on = !selMarked && (lit?.has(e.key) ?? false);
+    const litNow = selMarked ? null : lit;
     const markHit = !on && (markLit?.has(e.key) ?? false);
     if (onlySelected && !on && !markHit) return null;
-    const dim = lit !== null && !on && !markHit;
+    const dim = litNow !== null && !on && !markHit;
     const touched = hood?.edges.has(e.key) ?? false;
     const fade = hood !== null && !touched && !markHit;
     let d: string, mid: Point;
@@ -616,7 +622,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
             onPointerDown: (e: React.PointerEvent) => down(e, n),
             onDoubleClick: (e: React.MouseEvent) => { e.stopPropagation(); cancelOpen(); if (n.enterable || n.kind === "function") enterBox(n); },
             // ⌃-click (on a Mac a control-click is a context click) marks the box red at once, without the menu
-            onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else if (onAsk) openMenu(e, n.key, n.key, n.kind === "function" ? n.fn ?? null : null); else onMark?.(n.key); },
+            onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) markBox(n.key); else if (onAsk) openMenu(e, n.key, n.key, n.kind === "function" ? n.fn ?? null : null); else markBox(n.key); },
             onPointerEnter: () => hoverBox(n.key),
             onPointerLeave: () => hoverBox(null),
             "data-codemap-marked": marked?.has(n.key) ? "" : undefined,
@@ -680,8 +686,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
                     <div key={id}
                       className={`mx-1 flex items-center gap-1.5 rounded-md px-1.5 ${entry?.fns.has(id) ? ENTRY_EDGE : ""} ${rowSel ? "bg-accent/15" : "hover:bg-hover"} ${pale(id) && !pale(n.key) ? "opacity-40" : ""} ${unused.has(id) ? "opacity-55" : ""} ${glow.has(id) ? "bg-accent/10" : ""}`}
                       style={{ height: ROW_H }}
-                      onPointerDown={(e) => { const quiet = quietClick(e); if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; } down(e, n, { click: () => { onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } }); }}
-                      onContextMenu={(e) => { if (!onAsk && !e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else openMenu(e, n.key, id, id); }}
+                      onPointerDown={(e) => { const quiet = quietClick(e); if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; } down(e, n, { click: () => { setRedOnly(null); onSelect(id, quiet ? { solo: true } : undefined); openSoon(id); } }); }}
+                      onContextMenu={(e) => { if (!onAsk && !e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) markBox(n.key); else openMenu(e, n.key, id, id); }}
                       onDoubleClick={(e) => { e.stopPropagation(); cancelOpen(); onFlow(id); }}
                       onMouseEnter={hoverOn(id)} onMouseLeave={hoverOff}
                       data-codemap-row={id}
@@ -786,7 +792,7 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           <button type="button" role="menuitem" className={`${menuRow} w-full`} onClick={() => { onAsk?.(menu.ask); setMenu(null); }} data-codemap-menu-ask>
             <BubbleGlyph /><span>{t("Add to question")}</span><span className="ml-auto pl-2 text-[11px] text-dim">{t("⌥-click")}</span>
           </button>
-          <button type="button" role="menuitem" className={`${menuRow} w-full`} onClick={() => { onMark?.(menu.mark); setMenu(null); }} data-codemap-menu-mark>
+          <button type="button" role="menuitem" className={`${menuRow} w-full`} onClick={() => { markBox(menu.mark); setMenu(null); }} data-codemap-menu-mark>
             <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm outline-1 outline-danger" aria-hidden /><span>{marked?.has(menu.mark) ? t("Remove the mark") : t("Mark the box")}</span><span className="ml-auto pl-4 text-[11px] text-dim">{t("⌃-click")}</span>
           </button>
           {menu.note && onNotes && (
