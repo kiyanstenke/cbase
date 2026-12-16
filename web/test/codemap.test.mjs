@@ -1044,7 +1044,8 @@ Object.assign(SOURCE_CHECKS, {
   impactWire(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
     has(w, C, "const chained = useMemo(() => impact ?? (", "an open impact lights instead of the selection's own path");
-    has(w, C, "onClick={() => onImpact(selFn ? selFn.id : selNode!.path)}", "the selection bar asks for a function, a file or a folder");
+    has(w, C, "onClick={() => bar.impact && onImpact(bar.impact)}", "the selection's impact button asks for its function, file or folder");
+    has(w, C, "const impact = canImpact && (selNode.kind === \"file\" || selNode.kind === \"folder\") ? selNode.path : null;", "a file or folder asks by its path");
     has(w, V, "impactOf(whole, impactKey)", "over the whole project (only Tests applies), not the changed-only graph");
     has(w, V, "const shownView = mode === \"entries\" ? entries?.view ?? null : view;", "lit on the view in front");
     if ((w[V].match(/^ +impact=\{impactHi\}$/gm) || []).length !== 2) throw new Error(`${V}: both canvases get the impact`);
@@ -1074,7 +1075,8 @@ Object.assign(SOURCE_CHECKS, {
 });
 const SOURCE_SABOTAGES = {
   "impact never lit": { file: "components/codemap/CodemapCanvas.tsx", old: "const chained = useMemo(() => impact ?? (", fresh: "const chained = useMemo(() => (", catches: "impactWire" },
-  "no impact button": { file: "components/codemap/CodemapCanvas.tsx", old: "onClick={() => onImpact(selFn ? selFn.id : selNode!.path)}", fresh: "", catches: "impactWire" },
+  "no impact button": { file: "components/codemap/CodemapCanvas.tsx", old: "onClick={() => bar.impact && onImpact(bar.impact)}", fresh: "", catches: "impactWire" },
+  "impact only for functions": { file: "components/codemap/CodemapCanvas.tsx", old: "const impact = canImpact && (selNode.kind === \"file\" || selNode.kind === \"folder\") ? selNode.path : null;", fresh: "const impact = null;", catches: "impactWire" },
   "impact over the filtered graph": { file: "components/codemap/CodemapView.tsx", old: "impactOf(whole, impactKey)", fresh: "impactOf(fg, impactKey)", catches: "impactWire" },
   "entry-points view without impact": { file: "components/codemap/CodemapView.tsx", old: "              impact={impactHi}\n", fresh: "", catches: "impactWire" },
   "impact entry goes nowhere": { file: "components/codemap/CodemapView.tsx", old: "onClick={() => at && pick(at)} title={chain}", fresh: "title={chain}", catches: "impactWire" },

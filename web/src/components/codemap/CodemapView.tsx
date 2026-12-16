@@ -19,7 +19,7 @@ import {
   type AgentWrite, type CodemapFilters, type EntryGroup, type ImpactEntry, type MapFocus, type MapNode,
 } from "@/lib/codemap";
 import { useCodemapData } from "@/components/codemap/codemapData";
-import { CodemapCanvas, type CanvasMemo } from "@/components/codemap/CodemapCanvas";
+import { CodemapCanvas, SelectionActions, type CanvasMemo, type SelectionBar } from "@/components/codemap/CodemapCanvas";
 import { CodemapFlow } from "@/components/codemap/CodemapFlow";
 import { QuestionField, QuestionsColumn } from "@/components/codemap/CodemapQuestions";
 import { useQuestions } from "@/components/codemap/questionsData";
@@ -403,6 +403,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const glow = useMemo(() => (refHot ? new Set([...data.glow, refHot]) : data.glow), [data.glow, refHot]);
   // FK6: collapsed, the field at the bottom centre — only while no sheet stands on the right (then the tab "Questions" is the way in).
   const fieldShown = !asking && !flow && !!graph;
+  // The selection's place and actions (CodemapCanvas `onBar`): inside the question field while it stands at the bottom.
+  const [bar, setBar] = useState<SelectionBar | null>(null);
   const flowAsChip = flow && graph ? () => { const c = flowChip(graph, flow); if (c) setExtraChips((l) => addChip(l, c)); } : null;
 
   // Search (⌘F inside the view).
@@ -617,7 +619,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               onAsk={addAsk}
               asked={q.marks}
               onAsked={openAsked}
-              barRaised={fieldShown}
+              barInField={fieldShown}
+              onBar={setBar}
               entry={entryOf}
               impact={impactHi}
               onImpact={openImpact}
@@ -660,7 +663,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onAsk={addAsk}
             asked={q.marks}
             onAsked={openAsked}
-            barRaised={fieldShown}
+            barInField={fieldShown}
+              onBar={setBar}
             memo={canvasMemo}
             marked={marked}
             onlySelected={settings.onlySelected}
@@ -763,7 +767,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
         )}
         {fieldShown && (
           <QuestionField t={t} draft={askDraft} setDraft={setAskDraft} context={askChips} threads={q.threads} inputRef={fieldInput}
-            onOpen={(id) => openAsk(id)} onAsk={() => void askFromField()} onFocus={q.warm} />
+            onOpen={(id) => openAsk(id)} onAsk={() => void askFromField()} onFocus={q.warm}
+            selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} /> }} />
         )}
       </div>
       {(flow || asking) && (
@@ -776,8 +781,8 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             <div className="flex h-10 shrink-0 items-center gap-1 border-b border-edge px-3 text-[12.5px]">
               {/* FK6: Flow | Questions — one place on the right, two tabs. */}
               <div className="flex shrink-0 items-center rounded-lg border border-edge p-0.5" role="tablist" data-codemap-side-tabs>
-                <button type="button" role="tab" aria-selected={!askTab} disabled={!flow} className={`rounded-md px-2 py-0.5 text-[12px] disabled:opacity-40 ${!askTab ? "bg-hover font-medium text-fg" : "text-dim hover:text-fg"}`} onClick={() => setSideTab("flow")} data-codemap-side-tab="flow">{t("Flow")}</button>
-                <button type="button" role="tab" aria-selected={askTab} className={`rounded-md px-2 py-0.5 text-[12px] ${askTab ? "bg-hover font-medium text-fg" : "text-dim hover:text-fg"}`} onClick={() => openAsk(null)} data-codemap-side-tab="questions">{t("Questions")}</button>
+                <button type="button" role="tab" aria-selected={!askTab} disabled={!flow} className={`rounded-md px-2 py-0.5 text-[12px] disabled:opacity-40 ${!askTab ? "bg-hover font-medium text-fg" : "text-dim hover:text-fg"}`} onClick={() => setSideTab("flow")} data-codemap-side-tab="flow">{t("Code")}</button>
+                <button type="button" role="tab" aria-selected={askTab} className={`rounded-md px-2 py-0.5 text-[12px] ${askTab ? "bg-hover font-medium text-fg" : "text-dim hover:text-fg"}`} onClick={() => openAsk(null)} data-codemap-side-tab="questions">{t("Chat")}</button>
               </div>
               {askTab ? <span className="min-w-0 flex-1" /> : <nav className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden whitespace-nowrap text-dim" aria-label={t("Flow")} data-codemap-flow-crumbs>
                 {crumbs.map(({ key, item, leaving }) => {

@@ -51,7 +51,7 @@ const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP"
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump, onAsk, asked, onAsked, barRaised = false }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump, onAsk, asked, onAsked, barInField = false, onBar }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -106,7 +106,10 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   asked?: ReadonlyMap<string, number>;
   onAsked?: (fnId: string) => void;
   /** The question field stands at the bottom centre: the selection bar sits above it. */
-  barRaised?: boolean;
+  /** The question field stands at the bottom (CodemapView): the selection's place and actions go into it (`onBar`) instead
+   *  of a bar of their own — one bar at the bottom, never two. */
+  barInField?: boolean;
+  onBar?: (bar: SelectionBar | null) => void;
 }) {
   // The endpoint a function serves (lib/codemap.ts `endpointsOf`): its label, with "+n" for more; the chip of a row or block.
   const endpointOf = (id: string): string => { const l = entry?.endpoints?.get(id); return l?.length ? (l.length > 1 ? `${l[0]} +${l.length - 1}` : l[0]) : ""; };
@@ -481,6 +484,10 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   const ENTRY_EDGE = "shadow-[inset_3px_0_0_var(--color-accent)]";
   const selFn = selection ? fns.get(selection) ?? null : null;
   const selNode = selection ? nodeBy.get(selection) ?? null : null;
+  // What the selection offers at the bottom: its place, "Open in code" and "What depends on this?" — drawn here or, with the
+  // question field shown, inside that field.
+  const bar = useMemo(() => selectionBarOf(selFn, selNode, Boolean(onImpact)), [selFn, selNode, onImpact]);
+  useEffect(() => { onBar?.(bar); }, [bar, onBar]);
   const marks = (f: CodemapFunction) => (
     <>
       {f.change && <span className={`shrink-0 rounded-full px-1.5 text-[10px] font-medium ${f.change === "new" ? "bg-ok/15 text-ok" : "bg-warn/15 text-warn"}`} data-codemap-change={f.change}>{f.change === "new" ? t("new") : t("changed")}</span>}
@@ -726,19 +733,10 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
           />
         )}
       </div>
-      {(selFn || selNode) && (
-        <div className={`${popSurface} absolute ${barRaised ? "bottom-[60px]" : "bottom-3"} left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-2 px-3 py-1.5`} onPointerDown={(e) => e.stopPropagation()} data-codemap-bar>
-          <span className="min-w-0 truncate font-mono text-[12px]">{selFn ? `${selFn.file}:${selFn.start.line + 1}` : selNode!.kind === "entry" ? `${selNode!.path}:${(selNode!.line ?? 0) + 1}` : selNode!.path}</span>
-          {(selFn || selNode?.kind === "file" || selNode?.kind === "entry") && (
-            <button type="button" className={ghostSm} onClick={() => selFn ? onOpenInCode(selFn.file, selFn.selection.line, selFn.selection.character) : onOpenInCode(selNode!.path, selNode!.line ?? 0, 0)} data-codemap-open-code>
-              {t("Open in code")}
-            </button>
-          )}
-          {onImpact && (selFn || selNode?.kind === "file" || selNode?.kind === "folder") && (
-            <button type="button" className={`${ghostSm} inline-flex items-center gap-1.5`} onClick={() => onImpact(selFn ? selFn.id : selNode!.path)} title={t("Light up every function that calls it, directly or through others, up to the entry points")} data-codemap-impact-button>
-              <ImpactGlyph />{t("What depends on this?")}
-            </button>
-          )}
+      {bar && !barInField && (
+        <div className={`${popSurface} absolute bottom-3 left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-2 px-3 py-1.5`} onPointerDown={(e) => e.stopPropagation()} data-codemap-bar>
+          <span className="min-w-0 truncate font-mono text-[12px]">{bar.place}</span>
+          <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={onImpact} />
         </div>
       )}
       {menu && (
@@ -802,6 +800,38 @@ const BubbleGlyph = () => (
 const PenGlyph = () => (
   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" /></svg>
 );
+/** The selection's offer at the bottom of the map (place, open in code, what depends on it). */
+export type SelectionBar = { place: string; code: { path: string; line: number; character: number } | null; impact: string | null };
+
+/** The bar of a selected function or box: null without a selection; `code` for a function, file or entry point; `impact` (the
+ *  function id or the path) for a function, file or folder when the map offers the impact. */
+export function selectionBarOf(selFn: CodemapFunction | null, selNode: MapNode | null, canImpact: boolean): SelectionBar | null {
+  if (selFn) return { place: `${selFn.file}:${selFn.start.line + 1}`, code: { path: selFn.file, line: selFn.selection.line, character: selFn.selection.character }, impact: canImpact ? selFn.id : null };
+  if (!selNode) return null;
+  const place = selNode.kind === "entry" ? `${selNode.path}:${(selNode.line ?? 0) + 1}` : selNode.path;
+  const code = selNode.kind === "file" || selNode.kind === "entry" ? { path: selNode.path, line: selNode.line ?? 0, character: 0 } : null;
+  const impact = canImpact && (selNode.kind === "file" || selNode.kind === "folder") ? selNode.path : null;
+  return { place, code, impact };
+}
+
+/** "Open in code" and "What depends on this?" of a selection — in the canvas's bar or in the question field. */
+export function SelectionActions({ t, bar, onOpenInCode, onImpact }: { t: T; bar: SelectionBar; onOpenInCode: (path: string, line: number, character: number) => void; onImpact?: (key: string) => void }) {
+  return (
+    <>
+      {bar.code && (
+        <button type="button" className={`${ghostSm} shrink-0 whitespace-nowrap`} onClick={() => bar.code && onOpenInCode(bar.code.path, bar.code.line, bar.code.character)} data-codemap-open-code>
+          {t("Open in code")}
+        </button>
+      )}
+      {bar.impact && onImpact && (
+        <button type="button" className={`${ghostSm} inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap`} onClick={() => bar.impact && onImpact(bar.impact)} title={t("Light up every function that calls it, directly or through others, up to the entry points")} data-codemap-impact-button>
+          <ImpactGlyph />{t("What depends on this?")}
+        </button>
+      )}
+    </>
+  );
+}
+
 const ImpactGlyph = () => (
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="18" cy="12" r="3" /><path d="M3 5h4l4 7M3 19h4l4-7h4" /></svg>
 );

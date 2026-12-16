@@ -9,7 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 ### Added
 
 - Code map: ask an AI about the code without leaving the map. A slim field at the bottom ("Ask about the code…", ⌘L) opens a
-  column that shares the flow sheet's place as the tab "Questions". The selected box comes along as context; ⌥-click or the
+  column that shares the flow sheet's place as the tabs "Code | Chat". A selected box's place, "Open in code" and "What
+  depends on this?" stand inside that field instead of a second bar. The selected box comes along as context; ⌥-click or the
   context menu's "Add to question" adds more boxes, and the open flow joins as one chip. Model and effort are chosen in the
   column's head (a fast model by default, kept per user). Answers are short and name their places: `path:LINE` and function
   names are links that light, focus or (⌘-click) open the function. Threads are kept per project — searchable, pinnable,

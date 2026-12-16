@@ -41,22 +41,30 @@ function Suggestions({ t, list, onPick, className }: { t: T; list: QuestionThrea
 }
 
 /** FK6, collapsed: the slim field at the bottom centre. */
-export function QuestionField({ t, draft, setDraft, context, threads, onOpen, onAsk, onFocus, inputRef }: {
+export function QuestionField({ t, draft, setDraft, context, threads, onOpen, onAsk, onFocus, inputRef, selection = null }: {
   t: T; draft: string; setDraft: (v: string) => void; context: QuestionChip[]; threads: QuestionThread[];
   onOpen: (threadId: string | null) => void; onAsk: () => void; onFocus: () => void; inputRef: React.RefObject<HTMLInputElement | null>;
+  /** The selected box: its place and actions ("Open in code", "What depends on this?") stand in the field — one bar, not two. */
+  selection?: { place: string; actions: React.ReactNode } | null;
 }) {
   const [focused, setFocused] = useState(false);
   const hits = useMemo(() => (focused ? suggestThreads(threads, draft, context) : []), [focused, threads, draft, context]);
   return (
-    <div className="absolute bottom-3 left-1/2 z-20 w-[min(460px,calc(100%-440px))] min-w-60 -translate-x-1/2" onPointerDown={(e) => e.stopPropagation()} data-codemap-ask-field>
+    <div className={`absolute bottom-3 left-1/2 z-20 ${selection ? "w-[min(820px,calc(100%-24px))]" : "w-[min(460px,calc(100%-440px))]"} min-w-60 -translate-x-1/2`} onPointerDown={(e) => e.stopPropagation()} data-codemap-ask-field={selection ? "selection" : "plain"}>
       <Suggestions t={t} list={hits} onPick={(id) => onOpen(id)} className="absolute bottom-[calc(100%+6px)] left-0 right-0" />
       <form className="cb-pop flex items-center gap-2 rounded-full py-1 pl-3.5 pr-1" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onAsk(); else onOpen(null); }}>
         <BubbleIcon />
         <input ref={inputRef} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={t("Ask about the code…")} aria-label={t("Ask about the code…")}
           onFocus={() => { setFocused(true); onFocus(); }} onBlur={() => setFocused(false)} spellCheck={false}
           className="min-w-0 flex-1 bg-transparent py-1 text-[12.5px] text-fg outline-none placeholder:text-dim" data-codemap-ask-input />
-        {context.length > 0 && <span className="shrink-0 text-[11px] tabular-nums text-dim" title={context.map(chipText).join(", ")} data-codemap-ask-count>{t("{n} in context", { n: context.length })}</span>}
-        <kbd className="shrink-0 rounded-md px-1.5 font-sans text-[11px] text-dim">⌘L</kbd>
+        {context.length > (selection ? 1 : 0) && <span className="shrink-0 text-[11px] tabular-nums text-dim" title={context.map(chipText).join(", ")} data-codemap-ask-count>{t("{n} in context", { n: context.length })}</span>}
+        {selection ? (
+          <>
+            <span className="h-4 w-px shrink-0 bg-edge" aria-hidden />
+            <span className="min-w-0 max-w-[45%] shrink truncate font-mono text-[11.5px] text-dim" title={selection.place} data-codemap-ask-place>{selection.place}</span>
+            {selection.actions}
+          </>
+        ) : <kbd className="shrink-0 rounded-md px-1.5 font-sans text-[11px] text-dim">⌘L</kbd>}
       </form>
     </div>
   );

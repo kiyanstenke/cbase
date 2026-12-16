@@ -4449,7 +4449,6 @@ export const DE: Record<string, string> = {
   "Put the question, the answer's key point and the context into this chat's field as a draft": "Frage, Kernaussage der Antwort und Kontext als Entwurf ins Eingabefeld dieses Chats legen",
   "Take into the chat": "In den Chat übernehmen",
   "Ask a follow-up…": "Nachfragen …",
-  "Questions": "Fragen",
   "Tests": "Tests",
   "Show test files": "Testdateien zeigen",
   "External code": "Fremdcode",

@@ -285,8 +285,13 @@ const SOURCE_CHECKS = {
     if (count(w, V, "<QuestionsColumn") !== 1) throw new Error(`${V}: one column`);
     has(w, V, "e.key.toLowerCase() === \"l\"", "⌘L");
     has(w, V, "      openAsk(null);\n    }\n  };", "⌘L opens the column");
-    has(w, C, "absolute ${barRaised ? \"bottom-[60px]\" : \"bottom-3\"} left-1/2", "the selection bar steps above the field");
-    if (count(w, V, "barRaised={fieldShown}") !== 2) throw new Error(`${V}: both maps lift their bar`);
+    has(w, V, "data-codemap-side-tab=\"flow\">{t(\"Code\")}</button>", "the side tabs read Code");
+    has(w, V, "data-codemap-side-tab=\"questions\">{t(\"Chat\")}</button>", "and Chat");
+    has(w, C, "{bar && !barInField && (", "the canvas draws no bar of its own while the question field stands at the bottom");
+    has(w, C, "useEffect(() => { onBar?.(bar); }, [bar, onBar]);", "it hands its selection to the view");
+    if (count(w, V, "barInField={fieldShown}\n              onBar={setBar}") !== 2) throw new Error(`${V}: both maps hand their selection to the field`);
+    has(w, V, "selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} /> }} />", "the field carries the selection's place and actions");
+    has(w, Q, "{selection.place}</span>\n            {selection.actions}", "and shows them");
   },
   context(w) {
     has(w, C, "const ask = e.altKey && n && !opts?.click && latest.current.onAsk ? () => latest.current.onAsk?.(n.key) : undefined;", "FK7: ⌥-click on a box");
@@ -357,7 +362,10 @@ const SOURCE_CHECKS = {
 const SOURCE_SABOTAGES = {
   "the field beside the flow sheet": { file: V, old: "const fieldShown = !asking && !flow && !!graph;", fresh: "const fieldShown = !asking && !!graph;", catches: "place" },
   "the questions only as a tab": { file: V, old: "const askTab = asking && (sideTab === \"questions\" || !flow);", fresh: "const askTab = asking && sideTab === \"questions\";", catches: "place" },
-  "the bar under the field": { file: C, old: "absolute ${barRaised ? \"bottom-[60px]\" : \"bottom-3\"} left-1/2", fresh: "absolute bottom-3 left-1/2", catches: "place" },
+  "the tab still reads Questions": { file: V, old: "data-codemap-side-tab=\"questions\">{t(\"Chat\")}</button>", fresh: "data-codemap-side-tab=\"questions\">{t(\"Questions\")}</button>", catches: "place" },
+  "two bars at the bottom": { file: C, old: "{bar && !barInField && (", fresh: "{bar && (", catches: "place" },
+  "the field without the selection": { file: V, old: "selection={bar && { place:", fresh: "selection={null && { place:", catches: "place" },
+  "the field hides the actions": { file: Q, old: "{selection.place}</span>\n            {selection.actions}", fresh: "{selection.place}</span>", catches: "place" },
   "⌥-click selects": { file: C, old: "const click = e.button !== 0 ? undefined : ask ?? opts?.click", fresh: "const click = e.button !== 0 ? undefined : opts?.click", catches: "context" },
   "⌥-click on a row hands the box in": { file: C, old: "if (e.altKey && onAsk) { down(e, n, { click: () => onAsk(id) }); return; }", fresh: "", catches: "context" },
   "the menu adds nothing": { file: C, old: "onClick={() => { onAsk?.(menu.ask); setMenu(null); }} data-codemap-menu-ask>", fresh: "onClick={() => setMenu(null)} data-codemap-menu-ask>", catches: "context" },
