@@ -9,6 +9,8 @@ import SwiftUI
 //   - questions about the code (Code/CodemapQuestions.swift): "Ask about it" on a function's page (that function as the context
 //     chip, the grey count of its threads), the threads of the project from the toolbar, references in an answer open a page here,
 //     "Take into the chat" hands a draft to the chat's composer (`toChat`),
+//   - notes on functions (Code/CodemapNotes.swift, NO4): a function's page lists its notes and adds one, every function row
+//     carries the grey note mark with the count, the toolbar opens the notes whose function is gone (orphans),
 //   - the index status line (indexing / up to date / why not available).
 //
 // Data: the web's routes, for the chat's target (`apiBase` = `/api/projects/<id>`, `instance=<project>/copy-<name>` for a copy —
@@ -112,6 +114,7 @@ struct CodemapSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model: CodemapModel
     @StateObject private var questions: CodemapQuestionsModel
+    @StateObject private var notes: CodemapNotesModel
     @State private var path: [CodemapRoute] = []
     let projectName: String
     /// "Take into the chat" (FK2): the chat puts the draft into its composer; nil = no hand-over (an archived chat).
@@ -123,11 +126,12 @@ struct CodemapSheet: View {
         let instance = Codemap.instanceParam(projectId: projectId, chatInstance: chatInstance)
         _model = StateObject(wrappedValue: CodemapModel(client: client, apiBase: "/api/projects/\(projectId)", instance: instance))
         _questions = StateObject(wrappedValue: CodemapQuestionsModel(client: client, projectId: projectId, instance: instance))
+        _notes = StateObject(wrappedValue: CodemapNotesModel(client: client, projectId: projectId))
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            CodemapSearchPage(model: model)
+            CodemapSearchPage(model: model, notes: notes)
                 .cbSheetBase()
                 .navigationTitle(projectName.isEmpty ? L("Code map") : L("Code map") + " · " + projectName)
                 .navigationBarTitleDisplayMode(.inline)
@@ -142,17 +146,29 @@ struct CodemapSheet: View {
                         .accessibilityLabel(L("Questions"))
                         .accessibilityIdentifier("codemap-questions-open")
                     }
+                    if !orphans.isEmpty {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button {
+                                notes.showingOrphans = true
+                            } label: {
+                                Image(systemName: "note.text")
+                            }
+                            .accessibilityLabel(L("Orphaned notes: {n}", ["n": orphans.count]))
+                            .accessibilityIdentifier("codemap-orphans-open")
+                        }
+                    }
                 }
                 .navigationDestination(for: CodemapRoute.self) { route in
                     switch route {
-                    case .function(let id): CodemapFunctionPage(model: model, questions: questions, id: id).cbSheetBase()
-                    case .file(let p): CodemapFilePage(model: model, path: p).cbSheetBase()
+                    case .function(let id): CodemapFunctionPage(model: model, questions: questions, notes: notes, id: id).cbSheetBase()
+                    case .file(let p): CodemapFilePage(model: model, notes: notes, path: p).cbSheetBase()
                     }
                 }
         }
         .accessibilityIdentifier("chat-codemap-sheet")
         .task { await model.watch() }
         .task { await questions.loadMarks() }
+        .task { await notes.load() }
         .sheet(isPresented: $questions.showing) {
             CodemapQuestionsSheet(q: questions, graph: model.graph,
                                   openRoute: { route in
@@ -162,7 +178,17 @@ struct CodemapSheet: View {
                                   toChat: toChat.map { hand in { text in questions.showing = false; hand(text) } })
                 .cbSheet(.whole)
         }
+        // the editor stands over the map; over the orphans' sheet that sheet presents it itself
+        .sheet(item: notes.showingOrphans ? .constant(nil) : $notes.editing) { e in
+            CodemapNoteEditor(notes: notes, editing: e).cbSheet(.whole)
+        }
+        .sheet(isPresented: $notes.showingOrphans) {
+            CodemapOrphanNotesSheet(notes: notes, functionIds: model.graph?.functions.map(\.id)).cbSheet(.half)
+        }
     }
+
+    /// NO1: notes whose function the graph no longer has (none while the graph is unknown).
+    private var orphans: [CodemapNotes.Note] { CodemapNotes.orphans(notes.all, functionIds: model.graph?.functions.map(\.id)) }
 }
 
 // ── Status line ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -231,6 +257,7 @@ struct CodemapStatusLine: View {
 // ── Search ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 private struct CodemapSearchPage: View {
     @ObservedObject var model: CodemapModel
+    @ObservedObject var notes: CodemapNotesModel
 
     var body: some View {
         ScrollView {
@@ -252,7 +279,9 @@ private struct CodemapSearchPage: View {
                                 NavigationLink(value: hit.kind == "file" ? CodemapRoute.file(hit.key) : CodemapRoute.function(hit.key)) {
                                     CbListRow(character: CbSign(symbol: hit.kind == "file" ? "doc.text" : "function",
                                                                 tone: hit.kind == "file" ? CbColor.textSecondary : .accentColor),
-                                              title: hit.label, titleMono: true, shortLine: Text(hit.detail).monospaced())
+                                              title: hit.label, titleMono: true, shortLine: Text(hit.detail).monospaced()) {
+                                        CodemapNoteMark(count: hit.kind == "file" ? 0 : notes.counts[hit.key] ?? 0)
+                                    }
                                 }
                                 .cbRowPress()
                                 .accessibilityIdentifier("codemap-hit-\(hit.key)")
@@ -274,6 +303,7 @@ private struct CodemapSearchPage: View {
 private struct CodemapFunctionPage: View {
     @ObservedObject var model: CodemapModel
     @ObservedObject var questions: CodemapQuestionsModel
+    @ObservedObject var notes: CodemapNotesModel
     let id: String
     @State private var code: [String]?
     @State private var codeError = ""
@@ -325,6 +355,7 @@ private struct CodemapFunctionPage: View {
             }
         }
         askRow(graph, fn)
+        CodemapNotesSection(notes: notes, target: CodemapNotes.target(fn))
         let n = Codemap.neighbours(graph, of: fn.id)
         neighbourSection(L("Callers"), n.callers, graph, identifier: "codemap-callers")
         // a callee reached over an HTTP bridge names the endpoint the call goes to
@@ -368,7 +399,9 @@ private struct CodemapFunctionPage: View {
                     let ep = overHTTP.contains(other) ? Codemap.endpoints(graph, of: other).first : nil
                     NavigationLink(value: CodemapRoute.function(other)) {
                         CbListRow(character: CbSign(symbol: ep == nil ? "function" : "globe", tone: .accentColor), title: f.label, titleMono: true,
-                                  shortLine: Text(ep.map { "\($0) · \(f.file):\(f.start.line + 1)" } ?? "\(f.file):\(f.start.line + 1)").monospaced())
+                                  shortLine: Text(ep.map { "\($0) · \(f.file):\(f.start.line + 1)" } ?? "\(f.file):\(f.start.line + 1)").monospaced()) {
+                            CodemapNoteMark(count: notes.counts[other] ?? 0)
+                        }
                     }
                     .cbRowPress()
                     .accessibilityIdentifier("codemap-link-\(other)")
@@ -476,6 +509,7 @@ private extension String {
 // ── A file ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 private struct CodemapFilePage: View {
     @ObservedObject var model: CodemapModel
+    @ObservedObject var notes: CodemapNotesModel
     let path: String
 
     var body: some View {
@@ -495,7 +529,9 @@ private struct CodemapFilePage: View {
                 ForEach(fns) { f in
                     NavigationLink(value: CodemapRoute.function(f.id)) {
                         CbListRow(character: CbSign(symbol: "function", tone: .accentColor), title: f.label, titleMono: true,
-                                  shortLine: Text(L("Line {line}", ["line": f.start.line + 1])))
+                                  shortLine: Text(L("Line {line}", ["line": f.start.line + 1]))) {
+                            CodemapNoteMark(count: notes.counts[f.id] ?? 0)
+                        }
                     }
                     .cbRowPress()
                     .accessibilityIdentifier("codemap-link-\(f.id)")

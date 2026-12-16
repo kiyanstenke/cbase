@@ -55,4 +55,16 @@ let LocDECodemap: [String: String] = [
     "Put the question, the answer's key point and the context into this chat's field as a draft": "Frage, Kernaussage der Antwort und Kontext als Entwurf ins Eingabefeld dieses Chats legen",
     "From the code map:": "Aus der Codekarte:",
     "Context:": "Kontext:",
+    // Notes on functions (Code/CodemapNotes.swift), the web's words
+    "{n} notes": "{n} Notizen",
+    "Add note": "Notiz hinzufügen",
+    "Edit note": "Notiz bearbeiten",
+    "edited": "bearbeitet",
+    "Note actions": "Notiz-Aktionen",
+    "Delete this note? This cannot be undone.": "Diese Notiz löschen? Das lässt sich nicht rückgängig machen.",
+    "Add a note… (Markdown)": "Notiz schreiben … (Markdown)",
+    "Orphaned notes": "Verwaiste Notizen",
+    "Orphaned notes: {n}": "Verwaiste Notizen: {n}",
+    "Notes whose function is no longer in the code. They stay until you delete them.": "Notizen, deren Funktion es im Code nicht mehr gibt. Sie bleiben, bis du sie löschst.",
+    "The note could not be saved.": "Die Notiz konnte nicht gespeichert werden.",
 ]

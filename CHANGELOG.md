@@ -28,6 +28,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   the instance in small print, suggestions of earlier threads while typing, stop while answering and the "Code changed since"
   mark. Each question stands in the chat's user bubble; the answer's places and function names open their page in the map,
   and "Take into the chat" puts the question and the answer's key point into the chat's field as a draft.
+- iOS: notes on the code map's functions. A function's page lists its notes newest first (date in small print, Markdown) with
+  "Add note"; each note can be edited or deleted from its menu (delete asks first). Function rows carry a grey note mark with
+  the count, and notes whose function is gone open from the map's toolbar.
 - Code map: a question asked in the bottom field answers in a chat that appears over the field, grows with the streaming answer up
   to a cap and then scrolls; follow-ups typed in the field go on in it. ⌘L or its "Side panel" button move the thread into the side
   column, × or Escape put it away. The chat sits in the field's own card and slides in and out; hovering the field's speech bubble
