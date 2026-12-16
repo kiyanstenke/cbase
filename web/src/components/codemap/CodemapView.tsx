@@ -408,7 +408,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
   const fieldShown = !askTab && !(sideOpen && flowWide) && !!graph;
   const fieldArea = {
     left: panel ? "344px" : "12px",
-    right: sideOpen && !askTab ? (sheetW !== null ? `${sheetW + 24}px` : `calc(min(${SHEET_DEFAULT}px, 66%) + 24px)`) : "200px",
+    right: askTab ? `${(askW ?? ASK_DEFAULT) + 24}px` : sideOpen ? (sheetW !== null ? `${sheetW + 24}px` : `calc(min(${SHEET_DEFAULT}px, 66%) + 24px)`) : "200px",
   };
   // The selection's place and actions (CodemapCanvas `onBar`): inside the question field while it stands at the bottom.
   const [bar, setBar] = useState<SelectionBar | null>(null);
@@ -628,6 +628,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
               onAsked={openAsked}
               barInField={fieldShown}
               cornerHidden={sideOpen}
+              barArea={fieldArea}
               onBar={setBar}
               entry={entryOf}
               impact={impactHi}
@@ -673,6 +674,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
             onAsked={openAsked}
             barInField={fieldShown}
               cornerHidden={sideOpen}
+              barArea={fieldArea}
               onBar={setBar}
             memo={canvasMemo}
             marked={marked}

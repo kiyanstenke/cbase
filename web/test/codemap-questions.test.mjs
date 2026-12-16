@@ -275,7 +275,8 @@ const count = (w, file, needle) => w[file].split(needle).length - 1;
 const SOURCE_CHECKS = {
   place(w) {
     has(w, V, "const fieldShown = !askTab && !(sideOpen && flowWide) && !!graph;", "the field stays beside the flow (a click on a function opens it); only the chat tab and the wide flow take its place");
-    has(w, V, "right: sideOpen && !askTab ? (sheetW !== null ? `${sheetW + 24}px` : `calc(min(${SHEET_DEFAULT}px, 66%) + 24px)`) : \"200px\",", "beside the flow sheet it keeps to the free strip");
+    has(w, V, "right: askTab ? `${(askW ?? ASK_DEFAULT) + 24}px` : sideOpen ? (sheetW !== null ? `${sheetW + 24}px` : `calc(min(${SHEET_DEFAULT}px, 66%) + 24px)`) : \"200px\",", "beside the chat or the flow sheet it keeps to the free strip");
+        has(w, C, "style={{ left: barArea?.left ?? \"12px\", right: barArea?.right ?? \"12px\" }} data-codemap-bar-strip>", "the map's own bar stands in that strip");
     has(w, Q, "style={{ left: area.left, right: area.right }} data-codemap-ask-strip>", "the field stands in that strip");
     has(w, V, "{fieldShown && (\n          <QuestionField", "the field over the map");
     has(w, Q, "\"pointer-events-none absolute bottom-3 z-20 flex justify-center\"", "at the bottom, centred in its strip");
@@ -292,7 +293,7 @@ const SOURCE_CHECKS = {
     has(w, V, "data-codemap-side-tab=\"questions\">{t(\"Chat\")}</button>", "and Chat");
     has(w, C, "{bar && !barInField && (", "the canvas draws no bar of its own while the question field stands at the bottom");
     has(w, C, "useEffect(() => { onBar?.(bar); }, [bar, onBar]);", "it hands its selection to the view");
-    if (count(w, V, "barInField={fieldShown}\n              onBar={setBar}") !== 2) throw new Error(`${V}: both maps hand their selection to the field`);
+    if (count(w, V, "barInField={fieldShown}\n              cornerHidden={sideOpen}\n              barArea={fieldArea}\n              onBar={setBar}") !== 2) throw new Error(`${V}: both maps hand their selection to the field`);
     has(w, V, "selection={bar && { place: bar.place, actions: <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={openImpact} compact /> }} />", "the field carries the selection's place and actions");
     has(w, Q, "<div className=\"flex shrink-0 items-center gap-0.5\">{selection.actions}</div>", "and shows them in its head");
     has(w, Q, "<div className={`cb-pop overflow-hidden ${selection ? \"rounded-[18px]\" : \"rounded-full\"}`}>", "head and field are one card");
@@ -366,7 +367,9 @@ const SOURCE_CHECKS = {
 const SOURCE_SABOTAGES = {
   "a click on a function hides the field": { file: V, old: "const fieldShown = !askTab && !(sideOpen && flowWide) && !!graph;", fresh: "const fieldShown = !asking && !flow && !!graph;", catches: "place" },
   "the question as plain text": { file: Q, old: "<div className=\"cb-bubble min-w-0 max-w-[85%]", fresh: "<div className=\"min-w-0 max-w-[85%]", catches: "place" },
-  "the field under the flow sheet": { file: V, old: "right: sideOpen && !askTab ? (sheetW", fresh: "right: false ? (sheetW", catches: "place" },
+  "the field under the flow sheet": { file: V, old: "sideOpen ? (sheetW !== null", fresh: "false ? (sheetW !== null", catches: "place" },
+  "the bar under the chat": { file: V, old: "right: askTab ? `${(askW ?? ASK_DEFAULT) + 24}px` :", fresh: "right:", catches: "place" },
+  "the bar across the whole pane": { file: C, old: "style={{ left: barArea?.left ?? \"12px\", right: barArea?.right ?? \"12px\" }} data-codemap-bar-strip>", fresh: "style={{ left: \"12px\", right: \"12px\" }} data-codemap-bar-strip>", catches: "place" },
   "the questions only as a tab": { file: V, old: "const askTab = asking && (sideTab === \"questions\" || !flow);", fresh: "const askTab = asking && sideTab === \"questions\";", catches: "place" },
   "the tab still reads Questions": { file: V, old: "data-codemap-side-tab=\"questions\">{t(\"Chat\")}</button>", fresh: "data-codemap-side-tab=\"questions\">{t(\"Questions\")}</button>", catches: "place" },
   "two bars at the bottom": { file: C, old: "{bar && !barInField && (", fresh: "{bar && (", catches: "place" },

@@ -51,7 +51,7 @@ const ENTRY_CHIP: Record<NonNullable<MapNode["entry"]>, string> = { http: "HTTP"
 
 export type CanvasMemo = Record<string, { x: number; y: number; k: number; seq: number }>;
 
-export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump, onAsk, asked, onAsked, barInField = false, onBar, cornerHidden = false }: {
+export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, onMove, selection, onSelect, center, onEnter, onFlow, onOpen, onOpenInCode, memo, bandLabel, bandBranch, marked, onMark, onlySelected = false, markedEdges = false, solo = false, movable = true, fullNames = false, minimap = true, entry, impact = null, onImpact, agent = null, onAgentJump, onAsk, asked, onAsked, barInField = false, onBar, cornerHidden = false, barArea }: {
   t: T;
   view: LevelView;
   fns: ReadonlyMap<string, CodemapFunction>;
@@ -112,6 +112,8 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
   onBar?: (bar: SelectionBar | null) => void;
   /** A sheet stands on the right (CodemapView): zoom bar and minimap step aside instead of peeking out under it. */
   cornerHidden?: boolean;
+  /** The free strip at the bottom (left and right insets beside the panels and sheets), the same as the question field's. */
+  barArea?: { left: string; right: string };
 }) {
   // The endpoint a function serves (lib/codemap.ts `endpointsOf`): its label, with "+n" for more; the chip of a row or block.
   const endpointOf = (id: string): string => { const l = entry?.endpoints?.get(id); return l?.length ? (l.length > 1 ? `${l[0]} +${l.length - 1}` : l[0]) : ""; };
@@ -736,9 +738,12 @@ export function CodemapCanvas({ t, view, fns, unused, degree, glow, positions, o
         )}
       </div>
       {bar && !barInField && (
-        <div className={`${popSurface} absolute bottom-3 left-1/2 flex max-w-[90%] -translate-x-1/2 items-center gap-2 px-3 py-1.5`} onPointerDown={(e) => e.stopPropagation()} data-codemap-bar>
-          <span className="min-w-0 truncate font-mono text-[12px]">{bar.place}</span>
-          <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={onImpact} />
+        // In the free strip beside an open sheet (`barArea`, as the question field), centred there; without it the whole pane.
+        <div className="pointer-events-none absolute bottom-3 flex justify-center" style={{ left: barArea?.left ?? "12px", right: barArea?.right ?? "12px" }} data-codemap-bar-strip>
+          <div className={`${popSurface} pointer-events-auto flex min-w-0 max-w-full items-center gap-2 px-3 py-1.5`} onPointerDown={(e) => e.stopPropagation()} data-codemap-bar>
+            <span className="min-w-0 truncate font-mono text-[12px]">{bar.place}</span>
+            <SelectionActions t={t} bar={bar} onOpenInCode={onOpenInCode} onImpact={onImpact} />
+          </div>
         </div>
       )}
       {menu && (
