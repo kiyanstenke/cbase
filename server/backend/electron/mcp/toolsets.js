@@ -1,4 +1,4 @@
-// Toolsets and filter inputs of the cbase MCP server: ALWAYS, TOOLSETS (currently empty), TOOLSET (from CBASE_TOOLSET),
+// Toolsets and filter inputs of the cbase MCP server: ALWAYS, TOOLSETS (one set: question), TOOLSET (from CBASE_TOOLSET),
 // AGENT_DEPTH, TOOL_LIST (from CBASE_TOOLS). Only names and environment; the filtering itself (VISIBLE_TOOLS) lives in the
 // entry point because it needs the assembled TOOLS.
 
@@ -13,6 +13,13 @@ import process from "node:process";
 // without the CLI flag never calls it.
 const ALWAYS = ["cbase_permission_prompt"];
 const TOOLSETS = {
+  // A question thread of the code map (server/questions/, run kind "question"): read the code, its call graph and the running
+  // instance — never write. `cbase_ports_list` names the service ids `cbase_service_log` asks for. `cbase_instance_http` exists in
+  // NO other set and is locked for every other run (visibility.js lockedForToolset).
+  question: Object.freeze([
+    ...ALWAYS, "cbase_ports_list", "cbase_ports_running", "cbase_service_log", "cbase_vars_list", "cbase_vars_get", "cbase_lsp", "cbase_codemap",
+    "cbase_instance_http",
+  ]),
 };
 // Unknown name = no set (full catalog) instead of a silently empty server.
 const TOOLSET = TOOLSETS[String(process.env.CBASE_TOOLSET || "")] || null;

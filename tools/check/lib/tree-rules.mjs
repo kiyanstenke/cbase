@@ -157,11 +157,11 @@ export function backImports(files, allowed = []) {
 // a false red under (6). Limit of the promise: a call with a literal INSIDE hooks.js itself would stay
 // invisible — the registry does not call itself, and import-direction.test.js keeps it a leaf without imports.
 
-// The run kinds of the spec: currently none. A further one is entered here — and only here: the
+// The run kinds of the spec: "question" (the code map's question threads, server/questions/run-kind.js). A further one is entered here — and only here: the
 // registration in server.js alone turns the guard red, so a new run kind does not arise silently. A name
 // that is missing here but still registered in server.js is equally red (a deleted run kind must not
 // live on silently).
-export const RUN_KINDS_SPEC = Object.freeze([]);
+export const RUN_KINDS_SPEC = Object.freeze(["question"]);
 
 // Call and registration functions with their genus. `turnout` only lowercase and as its own word —
 // `registerSwitch`, `approvalSwitch`, `verdictSwitch` carry the capital S and are no calls of the switch.

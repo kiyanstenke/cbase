@@ -22,6 +22,7 @@ each entry `{ name, description, inputSchema, handler }`. `../catalog.js` spread
 | `skills.js` | Writing skills | `cbase_skill_write` (create/change at once with history, erase only as a request); only the main run of a coding chat with the marker `CBASE_SKILL_WRITE` (`../offering.js`) |
 | `tasks.js` | The agent's task list | `cbase_task_list` (one call = the whole list; every run with the full catalog except the outer loop; the clients show the last call above the composer) |
 | `childchats.js` | Child chats | `cbase_child_chat` (actions `start`, `list`, `stop`): the main agent of a coding chat starts a full chat of its own under its chat (same provider, model, effort, project, instance; optional `fork`, `worktree`), lists its children and stops one; follow-ups go through `cbase_agent_send` `chat:<id>`, each child's turn end reports back by itself (`server/chats/child-chats.js`). Only the main run of a coding chat (`../visibility.js`) |
+| `questions.js` | Code map question threads | `cbase_instance_http`: GET/HEAD/OPTIONS to a registered port of the project in the thread's instance (10 s, body cut after 64 KB; `server/questions/http.js`). Only the run of the named set `question` (`../visibility.js` lockedForToolset) |
 
 **What does NOT live here:** the helpers (everything a group imports comes from `../lib.js`: `api`, `enc`, `qs`, `str`/`int`/`obj`,
 `need*`, the scope checks, `timeText`/`parseSince`, text blocks); the sets and filter inputs (`../toolsets.js`); the catalog

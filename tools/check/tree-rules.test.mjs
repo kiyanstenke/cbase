@@ -318,9 +318,9 @@ test("(d5) runKindProvider(\"…\") in runs/ → red; outside not red but counte
   assert.deepEqual(outside.violations, []);
   assert.deepEqual(outside.outsideRuns, ["managing/runKinds.js:1"]);
   assert.match(hookRegistryText(outside), /1 of them outside runs\/: managing\/runKinds\.js:1/);
-  // A run kind of the spec that is not registered is named. The spec is empty — the mechanism is shown with a probe spec (the same
+  // A run kind of the spec that is not registered is named. The mechanism is shown with a probe spec (the same
   // check a real spec would hit).
-  const five = hookRegistry(MINI, { runKindsSpec: ["context"] });
+  const five = hookRegistry(MINI, { runKindsSpec: [...RUN_KINDS_SPEC, "context"] });
   assert.deepEqual(five.violations, ["Run kind \"context\" (RUN_KINDS_SPEC) is not registered in server.js — a chat of this kind would silently run as an ordinary one"]);
   // A further one: red until it is in RUN_KINDS_SPEC.
   const seven = hookRegistry(including("server.js", (t) => t + 'registerRunKind("sparring", preparation, { detects });\n'));
@@ -331,7 +331,7 @@ test("(d5) runKindProvider(\"…\") in runs/ → red; outside not red but counte
   const back = hookRegistry(including("server.js", (t) => t + 'registerRunKind("registration", preparationRegistration, { detects: isRegistrationAgent });\n'));
   assert.deepEqual(back.violations, ["Run kind \"registration\" is registered, but is not in RUN_KINDS_SPEC (tree-rules.mjs) — a further run kind is entered there so that it does not arise silently"]);
   // (d9) The same twice: a throw at run time, here one line.
-  const duplicate = hookRegistry(including("server.js", (t) => t + 'registerRunKind("context", preparation, { detects });\nregisterRunKind("context", preparation, { detects });\n'), { runKindsSpec: ["context"] });
+  const duplicate = hookRegistry(including("server.js", (t) => t + 'registerRunKind("context", preparation, { detects });\nregisterRunKind("context", preparation, { detects });\n'), { runKindsSpec: [...RUN_KINDS_SPEC, "context"] });
   assert.deepEqual(duplicate.violations, [`server.js:${Z(8)}: registerRunKind("context", …) — run kind is already registered (two providers would mean: one wins silently)`]);
   // The dropped "context" and "ingest" do not silently come back.
   for (const n of ["context", "ingest"]) {
@@ -441,7 +441,7 @@ test("(b) counter-test: four behaviour-neutral spellings of the table stay VISIB
 });
 
 // Pinned. The gate prints the numbers in its row.
-test("(d) real tree: 16 hook kinds / 3 switches / 0 run kinds, registrants == calls, all calls in runs/", () => {
+test("(d) real tree: 16 hook kinds / 3 switches / 1 run kind, registrants == calls, all calls in runs/", () => {
   const r = hookRegistry(treeRoutesInput(SERVER_DIR));
   assert.ok(r, "no register in the working tree — runs/hooks.js without HOOK_KINDS?");
   assert.deepEqual(r.violations, [], `hook register violated:\n  ${r.violations.join("\n  ")}`);
@@ -451,11 +451,11 @@ test("(d) real tree: 16 hook kinds / 3 switches / 0 run kinds, registrants == ca
   // The switch count is a pin as well.
   assert.equal(r.kinds.switches.length, 3);
   // So is the run kind count.
-  assert.equal(r.runKinds.length, 0);
+  assert.equal(r.runKinds.length, 1);
   assert.deepEqual([...r.runKinds].sort(), [...RUN_KINDS_SPEC].sort());
   // Measured: today only the hub fires and asks. A call from the feature side would be no violation (warn in the gate), but a decision — hence the measurement stands here and not silently in a number.
   assert.deepEqual(r.outsideRuns, []);
-  assert.match(hookRegistryText(r), /^16 hook kinds \/ 3 switches \/ 0 run kinds — registrants == calls \(\d+ registrants, \d+ call sites, all in runs\/\)$/);
+  assert.match(hookRegistryText(r), /^16 hook kinds \/ 3 switches \/ 1 run kinds — registrants == calls \(\d+ registrants, \d+ call sites, all in runs\/\)$/);
   // And every registration is in server.js — the list is ONE place.
   assert.ok(r.registrations.every((a) => a.path === "server.js"));
 });
@@ -582,9 +582,9 @@ test("(e) real tree: DDL == registration, the named schemas and topic files", ()
   assert.ok(r, "no register in the working tree — store/schema.js missing?");
   assert.deepEqual(r.violations, [], `schema register violated:\n  ${r.violations.join("\n  ")}`);
   assert.equal(r.ok, true);
-  assert.deepEqual(r.carrier, ["store/account.js", "store/agenda-upkeep.js", "store/agenda.js", "store/chat-search.js", "store/chats.js", "store/child-chats.js", "store/dynworkflow-runs.js", "store/dynworkflows.js", "store/graph-starts.js", "store/instructions.js", "store/outer-loop.js", "store/preview-links.js", "store/project-instances.js", "store/project-layout.js", "store/project-relocations.js", "store/project-setup.js", "store/runs.js", "store/scheduled.js", "store/skill-history.js", "store/stack-copies.js", "store/subagents.js", "store/timeline.js", "store/toolchain.js", "store/ultracode-reminder.js"]);
-  assert.deepEqual(r.topicFiles, ["store/account.js", "store/adjust-removed.js", "store/agenda-upkeep.js", "store/agenda.js", "store/channels-removed.js", "store/chat-search.js", "store/chats.js", "store/child-chats.js", "store/dynworkflow-runs.js", "store/dynworkflows.js", "store/graph-starts.js", "store/instructions.js", "store/outer-loop.js", "store/preview-links.js", "store/project-instances.js", "store/project-layout.js", "store/project-relocations.js", "store/project-setup.js", "store/runs.js", "store/scheduled.js", "store/skill-history.js", "store/stack-copies.js", "store/subagents.js", "store/timeline.js", "store/toolchain.js", "store/ultracode-reminder.js"]);
-  assert.equal(r.schemata.length, 39);
+  assert.deepEqual(r.carrier, ["store/account.js", "store/agenda-upkeep.js", "store/agenda.js", "store/chat-search.js", "store/chats.js", "store/child-chats.js", "store/dynworkflow-runs.js", "store/dynworkflows.js", "store/graph-starts.js", "store/instructions.js", "store/outer-loop.js", "store/preview-links.js", "store/project-instances.js", "store/project-layout.js", "store/project-relocations.js", "store/project-setup.js", "store/questions.js", "store/runs.js", "store/scheduled.js", "store/skill-history.js", "store/stack-copies.js", "store/subagents.js", "store/timeline.js", "store/toolchain.js", "store/ultracode-reminder.js"]);
+  assert.deepEqual(r.topicFiles, ["store/account.js", "store/adjust-removed.js", "store/agenda-upkeep.js", "store/agenda.js", "store/channels-removed.js", "store/chat-search.js", "store/chats.js", "store/child-chats.js", "store/dynworkflow-runs.js", "store/dynworkflows.js", "store/graph-starts.js", "store/instructions.js", "store/outer-loop.js", "store/preview-links.js", "store/project-instances.js", "store/project-layout.js", "store/project-relocations.js", "store/project-setup.js", "store/questions.js", "store/runs.js", "store/scheduled.js", "store/skill-history.js", "store/stack-copies.js", "store/subagents.js", "store/timeline.js", "store/toolchain.js", "store/ultracode-reminder.js"]);
+  assert.equal(r.schemata.length, 40);
   assert.ok(r.schemata.every((s) => s.path === "store.js"), "every registration is in the facade — the list is ONE place");
-  assert.equal(schemaRegistryText(r), "39 schemas from 26 topic files — DDL == registration");
+  assert.equal(schemaRegistryText(r), "40 schemas from 27 topic files — DDL == registration");
 });

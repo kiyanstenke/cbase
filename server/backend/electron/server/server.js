@@ -48,7 +48,7 @@ import { previewRestartGrace, previewServerEnd, targetRemoved } from "./preview/
 import { scheduleNextRoute } from "./scheduled/routes.js";
 import { scheduledApprovalRequest, scheduledApprovalRuling } from "./scheduled/notification.js";
 import { pushVerdictForNote, setGraphRunObserver, setTriggerWakeup } from "./workflows/run-state.js";
-import { registerEmpty, registerHook, registerSwitch } from "./runs/hooks.js";
+import { registerEmpty, registerHook, registerRunKind, registerSwitch } from "./runs/hooks.js";
 import { autoTitleHook } from "./runs/post-run.js";
 import { followUpRunSwitch, graphHoldSwitch, verdictSwitch, workflowAbandonedHook, workflowFailedHook, workflowGateHook, workflowRunsHook, workflowLocksHook } from "./workflows/gates.js";
 import { curateHook } from "./projects/context.js";
@@ -191,6 +191,8 @@ import { setSupersededSource, setServicesSeam, startDesiredServices, stopService
 import { servicesSeam, nativeServicesStatus } from "./projectbox/services.js";
 import { setBackendAccess } from "./runs/backend-access.js";
 import { childWorktreeClosed, reportToParent } from "./chats/child-chats.js";
+import { isQuestionChat, questionRunKind } from "./questions/run-kind.js";
+import { questionRoutes } from "./questions/routes.js";
 import { graphChatClosed, graphApprovalRequestHook, graphApprovalRulingHook, graphRunSeen, graphRowChanged, letExpire } from "./workflows/graph-background.js";
 import { setExpiredConsumer } from "./workflows/graph-message.js";
 import { ultracodePreamble } from "./dynworkflows/reminder.js";
@@ -578,9 +580,9 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // The same pattern as setStartGate above: the domain side registers HERE, `runs/` only asks — no module registers itself on load,
   // no priority numbers. The order of registration IS the order of the call. Kind and run-kind names stand as string literals
   // because the guard (tree-rules.mjs) holds them statically against the calls in `runs/`.
-  // Run kinds: none registered any more (the mechanism — registerRunKind, runKindFor — stays): one provider per special run kind
-  // `(chat, { cause }) → preparation` with its predicate `detects(chat)`; doRun asks `runKindFor(chat)` and takes the FIRST that
-  // applies, so the order of registration is the precedence.
+  // Run kinds: one provider per special run kind `(chat, { cause }) → preparation` with its predicate `detects(chat)`; doRun asks
+  // `runKindFor(chat)` and takes the FIRST that applies, so the order of registration is the precedence. Registered: "question"
+  // (the code map's question threads, questions/run-kind.js — read-only toolset, no push).
   // Hook kinds (time, order and `wait` measured; all acceptors `wait: false` because no site was awaited — a `wait: true` would
   // push a microtask into the order):
   //   afterExit           behind runChat, BEFORE evaluation, at EVERY exit code (no acceptor).
@@ -619,7 +621,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // instead of a server without this guard. The guard reads the REGISTRY (registerEmpty), no mark of its own: a mark could diverge
   // from the registry (after a hooks reset in a test it would stay set, and a context chat would silently run as an ordinary one).
   if (registerEmpty()) {
-    // No run kinds are registered any more — the mechanism stays.
+    // The code map's question threads (chats of kind 'question').
+    registerRunKind("question", questionRunKind, { detects: isQuestionChat });
     // Hooks (time, order and `wait` from the measurement, see above):
     registerHook("afterRun", curateHook, { name: "curate" });
     registerHook("afterRun", autoTitleHook, { name: "auto-title" });
@@ -896,6 +899,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     mcpCatalogRoutes,
     skillHistoryRoutes, // /api/skill-history/:id/revert, /api/skill-requests/:id[/decide]
     previewRoutes, // preview links: /api/preview-links, /api/integrations/ngrok
+    questionRoutes, // the code map's question threads: /api/projects/:pid/questions…, /api/questions/… (questions/routes.js)
     projectListRoutes,
     serviceGlobalRoutes,
     projectRoutes,

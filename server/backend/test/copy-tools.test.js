@@ -151,13 +151,14 @@ test("(1b) The server's sets: full and subagent carry all four names, the workfl
   // Behind them stand the outer-loop group (cbase_chat_analyse, only with a marker), the agenda group (cbase_agenda, cbase_agenda_write,
   // cbase_agenda_maintain), the skill group (cbase_skill_write) and the timeline
   // (cbase_timeline, cbase_timeline_write, only with a marker), the task list (cbase_task_list) and the child chats
-  // (cbase_child_chat) — named in mcp-catalog.test.js.
-  assert.deepEqual(CATALOG_NAMES.slice(-(COPY_TOOLS.length + 9), -9), [...COPY_TOOLS], "the four stand before the outer-loop, agenda, skill, timeline, task-list and child-chat groups (cache prefix)");
-  assert.deepEqual(CATALOG_NAMES.slice(-9, -8), [...ONLY_OUTER_LOOP]);
-  assert.deepEqual(CATALOG_NAMES.slice(-8, -5), ["cbase_agenda", "cbase_agenda_write", "cbase_agenda_maintain"]);
-  assert.deepEqual(CATALOG_NAMES.slice(-5, -4), ["cbase_skill_write"]);
-  assert.deepEqual(CATALOG_NAMES.slice(-4, -2), ["cbase_timeline", "cbase_timeline_write"]);
-  assert.deepEqual(CATALOG_NAMES.slice(-2), ["cbase_task_list", "cbase_child_chat"]);
+  // (cbase_child_chat), the question thread's HTTP tool (cbase_instance_http) — named in mcp-catalog.test.js.
+  assert.deepEqual(CATALOG_NAMES.slice(-(COPY_TOOLS.length + 10), -10), [...COPY_TOOLS], "the four stand before the outer-loop, agenda, skill, timeline, task-list, child-chat and question groups (cache prefix)");
+  assert.deepEqual(CATALOG_NAMES.slice(-10, -9), [...ONLY_OUTER_LOOP]);
+  assert.deepEqual(CATALOG_NAMES.slice(-9, -6), ["cbase_agenda", "cbase_agenda_write", "cbase_agenda_maintain"]);
+  assert.deepEqual(CATALOG_NAMES.slice(-6, -5), ["cbase_skill_write"]);
+  assert.deepEqual(CATALOG_NAMES.slice(-5, -3), ["cbase_timeline", "cbase_timeline_write"]);
+  assert.deepEqual(CATALOG_NAMES.slice(-3, -1), ["cbase_task_list", "cbase_child_chat"]);
+  assert.deepEqual(CATALOG_NAMES.slice(-1), ["cbase_instance_http"]);
   for (const depth of [1, 2, 3]) {
     const s = agentToolset({ parent: { cbase: FULL_SET, builtin: null }, depth });
     assert.deepEqual(copyNames(s.cbase), ALL_FOUR, `subagent depth ${depth}`);

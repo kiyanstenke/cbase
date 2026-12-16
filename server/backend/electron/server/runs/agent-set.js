@@ -28,7 +28,7 @@
 // (providers/contract.js, without imports), no domain.
 
 import { CATALOG_NAMES } from "../../mcp/catalog.js";
-import { ONLY_WITH_RUN_BINDING, ONLY_WITH_OUTER_LOOP_MARKER, STRUCTURE_TOOL, lockedForDepth, lockedForWorkflowAgent } from "../../mcp/visibility.js";
+import { ONLY_QUESTION, ONLY_WITH_RUN_BINDING, ONLY_WITH_OUTER_LOOP_MARKER, STRUCTURE_TOOL, lockedForDepth, lockedForWorkflowAgent } from "../../mcp/visibility.js";
 import { BUILTIN_TOOLS } from "../providers/contract.js";
 
 const CATALOG = new Set(CATALOG_NAMES);
@@ -39,7 +39,7 @@ const PREFIX = "mcp__cbase__";
 // here, every grandchild's explicit list would carry extra names and the golden `spawn.json` would change without
 // any change to the offering) and without the tools with run binding (the permission prompt — the MCP server appends
 // it via ALWAYS where the run's marker requires it).
-const FULL_SET = Object.freeze(CATALOG_NAMES.filter((n) => !ONLY_WITH_OUTER_LOOP_MARKER.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n)));
+const FULL_SET = Object.freeze(CATALOG_NAMES.filter((n) => !ONLY_WITH_OUTER_LOOP_MARKER.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n) && !ONLY_QUESTION.includes(n)));
 
 // Builtin names a list may carry: the canonical set (contract.js) plus the older task tools (the Claude CLI's Task*, the
 // engine's former TodoWrite) — no provider offers them any more (the task list is `cbase_task_list`), but a saved definition

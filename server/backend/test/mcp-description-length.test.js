@@ -72,6 +72,8 @@ const ENVIRONMENTS = {
   "Size guideline small": { CBASE_DYNWF_SIZE: "small" },
   "Size guideline large": { CBASE_DYNWF_SIZE: "large" },
   "Size guideline unrestricted": { CBASE_DYNWF_SIZE: "unrestricted" },
+  // A question thread of the code map: the named set "question" — the only run that sees cbase_instance_http (visibility.js).
+  "Question thread": { CBASE_TOOLSET: "question" },
 };
 
 // tools/list per spawn (a copy of the helper from mcp-schema.test.js: a .test.js never imports another). No deadline: if the server

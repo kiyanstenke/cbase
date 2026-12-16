@@ -297,6 +297,9 @@ export const FENCE_TABLE = Object.freeze([
   // takes the instance from the token, devtools/routes.js targetInstance); `?chat` must be a chat of this instance. The other
   // code map actions (status starts indexing, layout and base write settings) stay closed to a project container.
   Z("code-map-query", "POST", "/api/projects/:project/lsp/codemap/query", "allowed", { query: { chat: "chat" }, ...MCP }),
+  // The HTTP tool of a code map question thread (MCP cbase_instance_http): `:chat` = the thread, a chat of this instance; the route
+  // itself admits only a running question thread and only the registered ports of its project (server/questions/http.js).
+  Z("question-http", "POST", "/api/questions/:chat/http", "allowed", MCP),
 
   // ── what no MCP tool calls, but is regulated explicitly ────────────────────────────────────────
   Z("runs-counter", "GET", "/api/runs/active", "filtered", {

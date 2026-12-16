@@ -46,7 +46,8 @@ const titlingChats = new Set();
 
 // On the FIRST exchange of a normal chat, generates a short title (small model) from the first message (+ answer, if there).
 // Best effort, non-blocking; never overwrites a user-defined or already set title.
-const AUTO_TITLE_KINDS = new Set(["normal"]);
+// A question thread of the code map (questions/) is titled the same way — from its first question.
+const AUTO_TITLE_KINDS = new Set(["normal", "question"]);
 // `approval`: at the end of the turn doRun passes the turn's approval along — the title describes the turn that ran.
 // The first attempt at the message comes without it and asks the gate itself.
 async function maybeAutoTitle(chat, userText, assistantText, { approval = false } = {}) {

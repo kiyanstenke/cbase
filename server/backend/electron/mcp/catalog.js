@@ -13,6 +13,7 @@ import { dynWorkflowTools } from "./tools/dynworkflows.js";
 import { graphWorkflowTools } from "./tools/graphworkflows.js";
 import { outerLoopTools } from "./tools/outerloop.js";
 import { projectTools } from "./tools/projects.js";
+import { questionTools } from "./tools/questions.js";
 import { serviceTools } from "./tools/services.js";
 import { skillTools } from "./tools/skills.js";
 import { stackTools } from "./tools/stacks.js";
@@ -55,6 +56,9 @@ export const TOOLS = [
   ...taskTools,
   // Child chats: only the main agent of a coding chat (visibility.js); last again, for the same reason.
   ...childChatTools,
+  // The HTTP tool of a code map question thread: only the run of the named set "question" (visibility.js lockedForToolset); last
+  // again, for the same reason, and without that set the group drops out of every tools/list.
+  ...questionTools,
 ];
 
 export const CATALOG_NAMES = Object.freeze(TOOLS.map((t) => t.name));

@@ -11,13 +11,13 @@
 //   then    skillGate (cbase_skill only with skills), messengerGate (StructuredOutput only with a schema), depth resp. marker of the
 //           workflow agent (the messenger survives both, an outer-loop run has no depth), outer-loop cut,
 //           instance cut (copy tools), fence cut (with token), special run, and the run binding
-//           (permission prompt — visibility.js ONLY_WITH_RUN_BINDING).
+//           (permission prompt — visibility.js ONLY_WITH_RUN_BINDING), the toolset binding (HTTP tool of a question thread).
 // The reading of every environment variable is that of lib.js/toolsets.js (STRUCTURE_SCHEMA, TOOL_LIST, TOOLSET, AGENT_DEPTH) —
 // guard server/backend/test/codex-prefix.test.js starts the real server with the environment of real runs and holds `tools/list`
 // against this computation.
 
 import { CATALOG_NAMES } from "./catalog.js";
-import { ONLY_OUTER_LOOP, SKILL_WRITE, STRUCTURE_TOOL, lockedForInstance, lockedForRunBinding, lockedForOuterLoop, lockedForSpecialRun, lockedForDepth, lockedForWorkflowAgent, lockedForFence } from "./visibility.js";
+import { ONLY_OUTER_LOOP, SKILL_WRITE, STRUCTURE_TOOL, lockedForInstance, lockedForRunBinding, lockedForOuterLoop, lockedForSpecialRun, lockedForDepth, lockedForWorkflowAgent, lockedForFence, lockedForToolset } from "./visibility.js";
 import { ALWAYS, TOOLSETS } from "./toolsets.js";
 
 const jsonList = (raw, unreadable) => {
@@ -33,6 +33,8 @@ export function offeringEnvironment(env = {}) {
     // Unreadable = EMPTY list (only the app plumbing), never a silent full catalog (toolsets.js TOOL_LIST).
     toolList: e.CBASE_TOOLS ? jsonList(e.CBASE_TOOLS, []) : null,
     toolset: TOOLSETS[String(e.CBASE_TOOLSET || "")] || null,
+    // The NAME of the set too: the question thread's HTTP tool depends on it alone (visibility.js lockedForToolset).
+    toolsetName: String(e.CBASE_TOOLSET || ""),
     depth: Number(e.CBASE_AGENT_DEPTH) || 0,
     skills: jsonList(e.CBASE_SKILLS || "[]", []),
     schema,
@@ -93,7 +95,9 @@ export function offeringNames(env = {}, catalog = CATALOG_NAMES) {
     .filter((n) => !lockedForSpecialRun(n, u.onlySubagents))
     // The run binding: the permission prompt only where the CLI calls it — for EVERY run, also with an explicit list (ALWAYS above
     // included).
-    .filter((n) => !lockedForRunBinding(n, u.runBinding));
+    .filter((n) => !lockedForRunBinding(n, u.runBinding))
+    // The question thread's HTTP tool: only the run of the named set "question" — for EVERY other run, also with an explicit list.
+    .filter((n) => !lockedForToolset(n, u.toolsetName));
 }
 
 /**

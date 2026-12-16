@@ -36,6 +36,7 @@ export * from "./store/agenda-upkeep.js";
 export * from "./store/timeline.js";
 export * from "./store/instructions.js";
 export * from "./store/child-chats.js";
+export * from "./store/questions.js";
 export { slugifyTitle } from "./store/_util.js";
 
 // ── The registration list of the schemas ─────────────────────────────────────────────────────────
@@ -73,6 +74,7 @@ import { initAgendaUpkeepSchema } from "./store/agenda-upkeep.js";
 import { initTimelineSchema } from "./store/timeline.js";
 import { initInstructionsSchema } from "./store/instructions.js";
 import { initChildChatSchema } from "./store/child-chats.js";
+import { initQuestionsSchema } from "./store/questions.js";
 
 // Removed with Managing: "aufnahme" (store/ingest-schema.js), "managing" (store/managing.js; the chat columns `agent_id`,
 // `schedule_id`, `schedule_run_id` its ALTER carried are created by the chat schema in store/db.js since), "channel-hooks-cleared"
@@ -230,3 +232,6 @@ registerSchema("instructions", initInstructionsSchema);
 // (the backfill reads it) and "chat-archive-reason" (the triggers write `archive_reason` and `restored_at`). Without this line EVERY
 // chat creation would fail (no such column in createChat) — no chat could be written any more.
 registerSchema("child-chats", initChildChatSchema);
+// The code map's questions: tables `question_asks` and `question_refs` (store/questions.js), bound to no order (only CREATE TABLE;
+// the threads themselves are chat rows of kind 'question'). Without this line every question route would answer 500 (no such table).
+registerSchema("questions", initQuestionsSchema);

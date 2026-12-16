@@ -215,6 +215,19 @@ export function lockedForSpecialRun(name, onlySubagents) {
   return Boolean(onlySubagents) && ONLY_CODING_MAIN_RUN.includes(name);
 }
 
+// ── Tools of ONE named toolset ──────────────────────────────────────────────────────────────────────────────────────────────
+// ONLY_QUESTION   the HTTP tool of a code map question thread (server/questions/http.js): GET/HEAD/OPTIONS to the registered
+//                 ports of the thread's instance. Offered ONLY to a run with the named set "question" (CBASE_TOOLSET) — never
+//                 to a coding chat's full catalog, a subagent's explicit list, a workflow or outer-loop agent; the full set of a
+//                 coding chat (runs/agent-set.js FULL_SET) excludes it. The server checks the same (the chat must be a running
+//                 question thread, 403). Applies besides every other cut.
+export const ONLY_QUESTION = Object.freeze(["cbase_instance_http"]);
+export const QUESTION_TOOLSET_NAME = "question";
+/** Is `name` locked for a run with this toolset name (`CBASE_TOOLSET`; empty = none)? */
+export function lockedForToolset(name, toolsetName) {
+  return ONLY_QUESTION.includes(name) && String(toolsetName || "") !== QUESTION_TOOLSET_NAME;
+}
+
 // ── Tools bound to ONE run ──────────────────────────────────────────
 // Used to stand in the full catalog of every coding chat (and in the written-out list of every grandchild, runs/agent-set.js
 // FULL_SET) and failed there on EVERY call — description side ≠ execution side:

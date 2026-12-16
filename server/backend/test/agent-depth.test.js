@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { LOCATION, fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
-import { AGENT_DEPTH_MAX, ONLY_WITH_RUN_BINDING, ONLY_WITH_OUTER_LOOP_MARKER, VIEW_BY_DEPTH, lockedForDepth, remainingDepth } from "../electron/mcp/visibility.js";
+import { AGENT_DEPTH_MAX, ONLY_QUESTION, ONLY_WITH_RUN_BINDING, ONLY_WITH_OUTER_LOOP_MARKER, VIEW_BY_DEPTH, lockedForDepth, remainingDepth } from "../electron/mcp/visibility.js";
 import { CATALOG_NAMES } from "../electron/mcp/catalog.js";
 import { agentToolset } from "../electron/server/runs/agent-set.js";
 import { subagentFrame } from "../electron/server/providers/agent-runtime.js";
@@ -110,8 +110,8 @@ test("Computation: parent set ∩ definition ∩ table, catalog order — empty 
   const full = agentToolset({ parent: { cbase: null, builtin: null }, depth: 2 }).cbase;
   // Without the tools with an outer-loop marker: cbase_chat_analysis and cbase_agenda_maintain (agenda maintainer)
   // belong to the outer-loop run alone, never to the full set of a subagent — likewise the run-bound tools
-  // (cbase_permission_prompt).
-  assert.deepEqual(full, CATALOG_NAMES.filter((n) => !ALWAYS.includes(n) && !ONLY_WITH_OUTER_LOOP_MARKER.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n)));
+  // (cbase_permission_prompt) and the question thread's HTTP tool (only the set "question").
+  assert.deepEqual(full, CATALOG_NAMES.filter((n) => !ALWAYS.includes(n) && !ONLY_WITH_OUTER_LOOP_MARKER.includes(n) && !ONLY_WITH_RUN_BINDING.includes(n) && !ONLY_QUESTION.includes(n)));
   assert.equal(full.includes("cbase_agenda_maintain"), false, "a subagent never gets the tool of the agenda maintainer");
   // Catalog order, no matter in which order they were requested.
   const backward = agentToolset({ parent: { cbase: null, builtin: null }, required: ["cbase_artifacts_list", "cbase_projects_list"], depth: 1 });

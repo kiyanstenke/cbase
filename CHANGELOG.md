@@ -8,6 +8,14 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Code map questions (server side): a question thread is a chat of its own kind (`question`) per project, bound to the instance
+  the map shows, and never listed in the sidebar, the chat search or the push notices. New routes under
+  `/api/projects/:id/questions` (list with search and a function filter, marks per function, create with the first question,
+  warm) and `/api/questions/…` (ask, turns, rename, pin, archive, change provider, model and effort, stop, delete from the archive,
+  settings per user — default Haiku 5.5 with effort low). Its agent only reads: the code map, the language service, ports, service
+  logs, credentials, Read/Grep/Glob, and the new `cbase_instance_http` tool (GET, HEAD and OPTIONS to the project's registered
+  ports in the thread's instance, 10 s, the body cut after 64 KB), which no other run is offered. Each answer remembers the
+  functions it leans on; a thread is marked stale once one of them changed.
 - Child chats: the agent of a coding chat can start chats of its own with the `cbase_child_chat` tool (Claude, Codex and
   OpenRouter). A child is a full coding chat with the parent's provider, model and effort, in the same project, folder and
   instance; its task is its first message and it starts at once — fresh, or as a fork with the parent's history, and on request
