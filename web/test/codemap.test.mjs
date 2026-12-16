@@ -840,6 +840,7 @@ const SOURCE_CHECKS = {
     has(w, C, "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else if (onAsk) openMenu(e, n.key, n.key, n.kind === \"function\" ? n.fn ?? null : null); else onMark?.(n.key); },", "a right-click on a box marks it, or with questions opens the menu that marks it (no browser menu)");
     has(w, C, "onContextMenu={(e) => { if (!onAsk && !e.ctrlKey) return; e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else openMenu(e, n.key, id, id); }}", "⌃-click on a row marks its box at once");
     has(w, C, "{hover && !menu && (() => {", "the hover card steps back while the menu is open");
+    has(w, "components/codemap/CodemapView.tsx", "] as const).map(([k, label]) => (", "the settings carry no descriptions, only their names");
     has(w, C, "absolute z-40 w-max min-w-52 whitespace-nowrap p-1.5", "the menu is as wide as its longest line, nothing wraps");
     has(w, C, "onClick={() => { onMark?.(menu.mark); setMenu(null); }} data-codemap-menu-mark>", "the menu's entry marks the box");
     has(w, C, "${marked?.has(n.key) ? \"outline-2 outline-offset-2 outline-danger\" : \"\"}", "a marked box has a red outline");
@@ -996,7 +997,7 @@ const SOURCE_CHECKS = {
   minimapWire(w) {
     const V = "components/codemap/CodemapView.tsx", C = "components/codemap/CodemapCanvas.tsx";
     has(w, V, "minimap: v?.minimap !== false", "the minimap is on by default, and kept");
-    has(w, V, "[\"minimap\", t(\"Show the minimap\"),", "the settings can hide it");
+    has(w, V, "[\"minimap\", t(\"Show the minimap\")]", "the settings can hide it");
     if ((w[V].match(/minimap=\{settings\.minimap\}/g) || []).length !== 2) throw new Error(`${V}: both maps take the minimap setting`);
     has(w, C, "{minimap && view.nodes.length > 0 && (", "hidden by the setting");
     has(w, C, "onJump={(p) => { stopGlide(); setTf(centreOn(p, tfRef.current.k, pane.w, pane.h)); }}", "a press in it moves the pane there");
@@ -1131,7 +1132,7 @@ const SOURCE_SABOTAGES = {
   "going up grows in too": { file: "app/globals.css", old: "@keyframes cb-cm-level-out { from { opacity: 0; transform: scale(1.06); }", fresh: "@keyframes cb-cm-level-out { from { opacity: 0; transform: scale(0.94); }", catches: "enter" },
   "level animates with reduced motion": { file: "app/globals.css", old: "  .cb-cm-level-in, .cb-cm-level-out, .cb-cm-level-fade { animation: none; }\n", fresh: "", catches: "enter" },
   "minimap off by default": { file: "components/codemap/CodemapView.tsx", old: "minimap: v?.minimap !== false", fresh: "minimap: v?.minimap === true", catches: "minimapWire" },
-  "minimap setting not offered": { file: "components/codemap/CodemapView.tsx", old: "[\"minimap\", t(\"Show the minimap\"),", fresh: "[\"fullNames\", t(\"Show the minimap\"),", catches: "minimapWire" },
+  "minimap setting not offered": { file: "components/codemap/CodemapView.tsx", old: "[\"minimap\", t(\"Show the minimap\")]", fresh: "[\"fullNames\", t(\"Show the minimap\")]", catches: "minimapWire" },
   "entries map ignores the minimap setting": { file: "components/codemap/CodemapView.tsx", old: "              minimap={settings.minimap}\n", fresh: "", catches: "minimapWire" },
   "minimap despite the setting": { file: "components/codemap/CodemapCanvas.tsx", old: "{minimap && view.nodes.length > 0 && (", fresh: "{view.nodes.length > 0 && (", catches: "minimapWire" },
   "minimap click does nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "setTf(centreOn(p, tfRef.current.k, pane.w, pane.h));", fresh: "void p;", catches: "minimapWire" },
@@ -1256,6 +1257,7 @@ const SOURCE_SABOTAGES = {
   "⌃-click opens the menu instead of marking": { file: "components/codemap/CodemapCanvas.tsx", old: "e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else if (onAsk) openMenu(e, n.key, n.key,", fresh: "e.stopPropagation(); if (onAsk) openMenu(e, n.key, n.key,", catches: "marks" },
   "⌃-click on a row opens the menu": { file: "components/codemap/CodemapCanvas.tsx", old: "if (e.ctrlKey) onMark?.(n.key); else openMenu(e, n.key, id, id);", fresh: "openMenu(e, n.key, id, id);", catches: "marks" },
   "hover card over the menu": { file: "components/codemap/CodemapCanvas.tsx", old: "{hover && !menu && (() => {", fresh: "{hover && (() => {", catches: "marks" },
+  "setting descriptions back": { file: "components/codemap/CodemapView.tsx", old: "] as const).map(([k, label]) => (", fresh: "] as const).map(([k, label, hint]) => (", catches: "marks" },
   "menu items wrap": { file: "components/codemap/CodemapCanvas.tsx", old: "absolute z-40 w-max min-w-52 whitespace-nowrap p-1.5", fresh: "absolute z-40 w-52 p-1.5", catches: "marks" },
   "a right-click shows the browser menu": { file: "components/codemap/CodemapCanvas.tsx", old: "onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); e.stopPropagation(); if (e.ctrlKey) onMark?.(n.key); else if (onAsk) openMenu(e, n.key, n.key, n.kind === \"function\" ? n.fn ?? null : null); else onMark?.(n.key); },", fresh: "", catches: "marks" },
   "the menu's mark entry marks nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "onClick={() => { onMark?.(menu.mark); setMenu(null); }} data-codemap-menu-mark>", fresh: "onClick={() => setMenu(null)} data-codemap-menu-mark>", catches: "marks" },

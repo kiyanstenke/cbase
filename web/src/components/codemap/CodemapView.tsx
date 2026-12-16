@@ -581,27 +581,23 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
           {settingsOpen && (
             <div className={`${popSurface} absolute right-0 top-[calc(100%+4px)] w-80 p-1.5`} role="dialog" aria-label={t("Map settings")} data-codemap-settings>
               {([
-                ["onlySelected", t("Show only the selection's connections"), t("Lines appear when you click a box.")],
-                ["markedEdges", t("Highlight the connections of marked boxes"), t("Each box marked with a right-click shows the path a click on it would, in red.")],
-                ["movable", t("Move boxes"), t("Off: boxes stay in place; dragging them moves the map.")],
-                ["minimap", t("Show the minimap"), t("An overview in the corner; click or drag in it to move the map.")],
-                ["agentMarks", t("Show agent changes"), t("Mark what this chat's agent changed; a click on the mark shows the place in the chat.")],
-              ] as const).map(([k, label, hint]) => (
+                ["onlySelected", t("Show only the selection's connections")],
+                ["markedEdges", t("Highlight the connections of marked boxes")],
+                ["movable", t("Move boxes")],
+                ["minimap", t("Show the minimap")],
+                ["agentMarks", t("Show agent changes")],
+              ] as const).map(([k, label]) => (
                 <div key={k} className="flex items-center gap-3 rounded-lg px-2.5 py-2" data-codemap-setting={k}>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[12.5px] text-fg">{label}</div>
-                    <div className="text-[11.5px] text-dim">{hint}</div>
-                  </div>
+                  <div className="min-w-0 flex-1 text-[12.5px] text-fg">{label}</div>
                   <Toggle on={settings[k]} onClick={() => setting(k)} title={label} />
                 </div>
               ))}
               <div className="mt-1 border-t border-edge/60 px-2.5 pb-1 pt-2.5" role="radiogroup" aria-label={t("Changes compared with")} data-codemap-base={baseNow.kind}>
-                <div className="text-[12.5px] text-fg">{t("Changes compared with")}</div>
-                <div className="mb-1.5 text-[11.5px] text-dim">{t("For the whole project: what the map marks as changed.")}</div>
+                <div className="mb-1 text-[12.5px] text-fg">{t("Changes compared with")}</div>
                 {([
-                  ["auto", t("The main branch"), baseNow.kind === "auto" && data.graph?.changed.base ? t("detected: {name}", { name: data.graph.changed.base }) : t("origin/HEAD, else main or master")],
-                  ["head", t("The last commit"), t("Only the uncommitted work")],
-                  ["ref", t("A branch or commit"), t("Since it branched off from it")],
+                  ["auto", t("The main branch"), baseNow.kind === "auto" && data.graph?.changed.base ? t("detected: {name}", { name: data.graph.changed.base }) : null],
+                  ["head", t("The last commit"), null],
+                  ["ref", t("A branch or commit"), null],
                 ] as const).map(([kind, label, hint]) => (
                   <button key={kind} type="button" role="radio" aria-checked={baseNow.kind === kind} className={`${menuRow} w-full items-start!`}
                     onClick={() => { if (kind === "ref") { if (refOk) chooseBase({ kind: "ref", ref: refDraft.trim() }); else setBaseWish({ kind: "ref", ref: "" }); } else chooseBase({ kind }); }}
@@ -611,7 +607,7 @@ export function CodemapView({ t, target, targetName, visible, focus, openFile, o
                       : <span className={`mt-1 h-3 w-3 shrink-0 rounded-full border ${baseNow.kind === kind ? "border-accent bg-accent" : "border-edge"}`} aria-hidden />}
                     <span className="min-w-0 flex-1 text-left">
                       <span className="block text-[12.5px] text-fg">{label}</span>
-                      <span className="block text-[11.5px] text-dim">{hint}</span>
+                      {hint && <span className="block text-[11.5px] text-dim">{hint}</span>}
                     </span>
                   </button>
                 ))}
