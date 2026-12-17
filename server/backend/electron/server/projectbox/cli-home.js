@@ -3,8 +3,8 @@
 //
 // THE PLACE, fixed: `<runtime>/home/.claude` (with `CLAUDE_CONFIG_DIR` `.claude.json` lies there too), `<runtime>/home/.codex`,
 // `<runtime>/home/.local` — the same paths that projectbox/creation.js gives the container as environment (`CLAUDE_CONFIG_DIR`,
-// `CODEX_HOME`) and as mount (`~/.local`, exception `cli-local`). Only the login is shared (`~/.claude-login`, `~/.codex/auth.json` —
-// mounts of the creation), not here.
+// `CODEX_HOME`) and as mount (`~/.local`, exception `cli-local`). Only the login is shared (`~/.claude-login`, `~/.codex-login` —
+// mounts of the creation; `.codex/auth.json` is the creation's link into the latter), not here.
 // Next to it lies `<runtime>/home/.vscode-server` (mount `~/.vscode-server`, exception `cli-vscode-server`) — NOT created by this
 // module but by the creation itself (instance.js, without reference, before the reference check): the rule is always in the list with
 // `condition: "create"`, and no older project has the folder. The old versions in it are cleared by projectbox/vscode-server.js.

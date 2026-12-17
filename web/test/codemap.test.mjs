@@ -581,7 +581,7 @@ CHECKS.bands = ({ lay }) => {
   assert.equal(file.h, lay.nodeSize("file", "a.ts", 2, 0).h, "the height does not change");
   assert.equal(lay.nodeSize("file", "a.ts", 2, 0, "", { rows: ["x", "y"] }).w, 220, "short names keep the usual width");
   // Names are never cut: the room the marks beside a name take (a "new" chip, counts) widens the box past the reserve.
-  const marked = "FrageAntwort._werte_match_status";
+  const marked = "QuestionAnswer._values_match_status";
   assert.ok(lay.nodeSize("function", marked, 0, 0, "", { rows: [], marks: 120 }).w >= marked.length * 7.5 + 46 + 120, "a function box holds its whole name and its marks");
   assert.ok(lay.nodeSize("file", "a.ts", 1, 0, "", { rows: [marked], rowMarks: [120] }).w >= marked.length * 7.2 + 38 + 120, "a file row holds its whole name and its marks");
   const longFile = "feedback_summary_handler_for_project_analyses.py";

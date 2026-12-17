@@ -122,6 +122,8 @@ const ALLOWED = [
     reason: "writeAtomic: its own tmp remainder (fixed name with pid and time) next to a file of the CLI home, not recursive — a container mounts the CLI home; a parent folder swapped there would steer the unlink to a file of the same name in B (only this one name, no tree)" },
   { file: "projectbox/instance.js", contains: "fs.rmSync(a.target, { force: true })", count: 1, kind: "individual",
     reason: "an EMPTY placeholder (statSync size 0) before the start, not recursive; first removeInRuntimeFolder (runs/runtime-write.js, if it lies in the runtime folder), rmSync only as fallback — a swapped parent folder would steer this fallback to a file of the same name in B (one fixed name, no tree)" },
+  { file: "projectbox/instance.js", contains: "if (st) { if (!removeInRuntimeFolder(link)) fs.rmSync(link, { force: true }); }", count: 1, kind: "individual",
+    reason: "linkCodexAuth: the old `auth.json` of the project's CODEX_HOME (placeholder, stale copy, foreign link) before the link to the shared Codex login; first removeInRuntimeFolder, rmSync only as fallback outside a runtime folder, not recursive — a swapped parent folder would steer it to a file of the same name in B (one fixed name, no tree)" },
   // Project creation: the project folder that the creation POST itself has just created falls again if something fails afterwards —
   // `rmdirSync` (only an EMPTY folder, not recursive) and BEFORE any container of the project (the instance row comes later or in
   // the same step).

@@ -13,6 +13,7 @@ import http from "node:http";
 import { cleanClaudeEnv } from "../claude.js";
 import { PROVIDERS, DEFAULT_LEVEL_SETTING, codexUsage, effortStandard, getActiveProviderId, getConnector, levelOnWire, isProviderId, modelSelectable, providerAuthStatus, setActiveProviderId, setAccountKind, visibleModels, defaultModelInvalid, forgetAccountKind } from "../providers/index.js";
 import { createTerminal } from "../terminal.js";
+import { healOwnCodexLogin } from "../providers/connectors/codex-login.js";
 import * as limits from "../limits.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
@@ -346,6 +347,7 @@ export async function codexRoutes(ctx) {
         // thus survives a restart — left in place it would take two models away from the next (maybe
         // key) account for no reason. Unknown means show everything.
         forgetAccountKind("codex");
+        healOwnCodexLogin(); // `codex logout` deleted only the LINK — the shared login goes too, every project is logged out
         return send(res, 200, out);
       }
   return NEXT;

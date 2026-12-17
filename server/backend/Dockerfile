@@ -304,7 +304,11 @@ RUN chmod 755 /usr/local/bin/cbase-lfs-access && node --check /usr/local/bin/cba
 # there). PLAYWRIGHT_BROWSERS_PATH: B starts its browser from CBASE_CHROMIUM (toolchain/playwright.js executablePath) and loads none
 # from the cache — the folder stays empty until a run in B itself calls `playwright install`; therefore the build installs nothing
 # here. Guards: projectbox-creation.test.js and tools/check/projectbox-dockerfile.test.mjs.
+# CBASE_CODEX_LOGIN=shared: B keeps its Codex login in ~/.codex-login (the folder every project container mounts) and
+# ~/.codex/auth.json as a link to it (providers/connectors/codex-login.js). Only the image sets it — tests and a desktop run
+# with their own HOME never rearrange a real ~/.codex.
 ENV HOME=/home/agent \
+    CBASE_CODEX_LOGIN=shared \
     SHELL=/bin/bash \
     CBASE_HOST=0.0.0.0 \
     PORT=7718 \

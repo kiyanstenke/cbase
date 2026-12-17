@@ -19,6 +19,7 @@ import { closeStdin } from "../kind-stdin.js";
 import { reportConsumption } from "./consumption.js";
 // The prefix of a run (defaults + tool names), only if the thread does not carry it (see the header there).
 import { codexInput } from "./codex-prefix.js";
+import { healOwnCodexLogin } from "./codex-login.js";
 import { successorOf } from "../retired.js";
 import { codexCatalogModels } from "../native-catalog.js";
 // The ONE start function: without an instance exactly `spawn`, with an instance in the project container (runtime/inProject.js).
@@ -340,6 +341,7 @@ function mapEffort(effort, modelId = "") {
 
 // Login status of the Codex CLI. → { connected, raw, authMethod }.
 export function codexAuthStatus() {
+  healOwnCodexLogin(); // a login or logout in a shell of B is seen here first (codex-login.js)
   return new Promise((resolve) => {
     execFile(codexBin(), ["login", "status"], { env: cleanCodexEnv(), timeout: 15_000 }, (err, stdout, stderr) => {
       const raw = String((stdout || "") + (stderr || "")).trim();
@@ -846,6 +848,7 @@ function errorFromRow(row) {
 // passed as `-i` (buildCodexOnceArgs); the folder goes with the end of the process. Codex takes no documents
 // (caps.documents).
 export function runOnceCodex(prompt, { cwd, timeoutMs = 90_000, model, effort = "", provider = "codex", atConsumption, instance = null, withoutTools = false, images = [] } = {}) {
+  healOwnCodexLogin(); // the project containers read the login through the shared folder (codex-login.js)
   if (instance) return Promise.reject(new Error(T("Detection in the project container only with Claude")));
   return new Promise((resolve, reject) => {
     const outFile = path.join(os.tmpdir(), `cbase-codex-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}.txt`);
@@ -1087,6 +1090,7 @@ function reasoningText(item) {
 
 // ── Chat run: Codex event stream → Claude-shaped events ─────────────────────────
 export function runChatCodex({ spec, onEvent, onSpawn }) {
+  healOwnCodexLogin(); // the project containers read the login through the shared folder (codex-login.js)
   return new Promise((resolve) => {
     // Environment of the child process: the real ~/.codex (skills come via `cbase_skill`) — the rest of the
     // environment is cleaned. Plus the secret values of the cbase server: Codex passes them on via `env_vars`

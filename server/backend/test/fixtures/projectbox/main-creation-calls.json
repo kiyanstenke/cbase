@@ -108,6 +108,8 @@
     "--mount",
     "type=bind,src=<scenario>/home/.claude-login,dst=<scenario>/home/.claude-login",
     "--mount",
+    "type=bind,src=<scenario>/home/.codex-login,dst=<scenario>/home/.codex-login",
+    "--mount",
     "type=bind,src=<root>/data-root/data/projects/<pid>/home/.local,dst=<scenario>/home/.local",
     "--mount",
     "type=bind,src=<root>/data-root/data/projects/<pid>/home/.vscode-server,dst=<scenario>/home/.vscode-server",
@@ -115,8 +117,6 @@
     "type=bind,src=<scenario>/home/.claude/settings.json,dst=<root>/data-root/data/projects/<pid>/home/.claude/settings.json,readonly",
     "--mount",
     "type=bind,src=<scenario>/home/.claude/agents,dst=<root>/data-root/data/projects/<pid>/home/.claude/agents,readonly",
-    "--mount",
-    "type=bind,src=<scenario>/home/.codex/auth.json,dst=<root>/data-root/data/projects/<pid>/home/.codex/auth.json",
     "sha256:<hex>"
   ],
   [

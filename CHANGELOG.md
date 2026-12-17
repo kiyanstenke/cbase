@@ -115,6 +115,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- Codex subagents and chats in a project no longer fail with "refresh token was revoked" after a few days or after signing in again. The Codex login now lives in one shared folder that every project container mounts, and each Codex home links to it: a new sign-in reaches every project at once, and a token refresh inside a project is saved for everyone instead of spending the login. Every project container is recreated once, in its next idle moment.
 - Code map: the hover card grows with its longest name or path instead of cutting it, wraps only past the room in the pane, and
   moves to the left of the pointer near the right edge.
 - Code map: the hover card is set in three parts — name, code and place — told apart by weight and brightness, not by colour: the

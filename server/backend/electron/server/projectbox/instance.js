@@ -113,7 +113,7 @@ import { serverEnds } from "../runs/server-end.js";
 import { removeInRuntimeFolder, createFolderInRuntimeFolder, writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { realRoot } from "../runtime/real-path.js";
 import {
-  MAIN, LABEL_CHAT_WITHOUT, LABEL_INSTANCE, LABEL_PROJECT, PROJECTBOX_IMAGE, SYSTEM_PATHS, creationArgs, creationViolations, exceptionTable, containerName,
+  MAIN, LABEL_CHAT_WITHOUT, LABEL_INSTANCE, LABEL_PROJECT, PROJECTBOX_IMAGE, SYSTEM_PATHS, codexAuthLink, creationArgs, creationViolations, exceptionTable, containerName,
   isCopy, mountsFor, mountsHash, mountsHashV1, networkArgs, networkFromSubnet, networkName, neverMounted, routesFrom, volumeName, selectSubnet,
 } from "./creation.js";
 import { ONLY_IN_OPS, projectboxOps } from "./ops.js";
@@ -604,6 +604,7 @@ async function creation(pid, { ctx }, { state, own, prior, instance = MAIN, buil
     const references = mountSourcesWithReference(mounts, ctx);
     if (references.length) throw error("SOURCE_REFERENCE", `mount source leads through a link or out of its anchor: ${references.join("; ")} — no creation (the container would have mounted a directory of B)`);
     placeholder(mounts, ctx);
+    linkCodexAuth(ctx);
     const hash = mountsHash(mounts, { inode });
     // The older formula stays in the label `cbase.mounts` — a release before the v2 label reads only that.
     const hashV1 = mountsHashV1(mounts, { content, inode });
@@ -774,3 +775,20 @@ function placeholder(mounts, ctx) {
 }
 // Only for the runtime-write test: the placeholders without a whole creation (docker). No caller in the product.
 export const _placeholder = placeholder;
+
+// `auth.json` in the project's CODEX_HOME as the LINK to the shared login (creation.js codexAuthLink; why:
+// providers/connectors/codex-login.js). Whatever stands there otherwise goes — the empty placeholder of the former file bind,
+// a stale copy, a link elsewhere: removed through the descriptor (runs/runtime-write.js, never followed), the folder created
+// without a link outward. The link itself is created by name: if a running copy of the same runtime folder swapped
+// `home/.codex` for a link between the check and `symlink`, the result is a link named auth.json to the shared login in that
+// other folder — it carries no content and B never follows it (B reads the project homes with O_NOFOLLOW, codex.js).
+function linkCodexAuth(ctx) {
+  const { link, target } = codexAuthLink({ home: ctx.home, cliHome: ctx.cliHome });
+  const folder = path.dirname(link);
+  if (!createFolderInRuntimeFolder(folder)) fs.mkdirSync(folder, { recursive: true });
+  let st = null;
+  try { st = fs.lstatSync(link); } catch (e) { if (e?.code !== "ENOENT") throw e; }
+  if (st?.isSymbolicLink() && fs.readlinkSync(link) === target) return;
+  if (st) { if (!removeInRuntimeFolder(link)) fs.rmSync(link, { force: true }); }
+  fs.symlinkSync(target, link);
+}

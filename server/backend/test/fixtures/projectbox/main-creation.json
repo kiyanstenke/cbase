@@ -113,6 +113,13 @@
       "rw": true
     },
     {
+      "rule": "codex-login",
+      "source": "/v/home/.codex-login",
+      "target": "/v/home/.codex-login",
+      "kind": "folder",
+      "rw": true
+    },
+    {
       "rule": "cli-local",
       "source": "/v/cbase/data/projects/p1/home/.local",
       "target": "/v/home/.local",
@@ -153,17 +160,10 @@
       "target": "/v/cbase/data/projects/p1/home/.codex/config.toml",
       "kind": "file",
       "rw": false
-    },
-    {
-      "rule": "cli-codex-auth",
-      "source": "/v/home/.codex/auth.json",
-      "target": "/v/cbase/data/projects/p1/home/.codex/auth.json",
-      "kind": "file",
-      "rw": true
     }
   ],
-  "hash": "48cbc9a282776937bedcd62e4a8c1593d0c76c55c98a87054d5fdb10cff115b6",
-  "hashV1": "2620e805c8ecc9e11cf3474ba00eb25ade112ea1c1479d09aaeebcca8722ce2d",
+  "hash": "35425f46b7b0a49d64a3cb246e61c8e598d7241116642397371ca5f2388d57af",
+  "hashV1": "754e3bce76d878651b9037a34e8cfc634d0ad10167d17dd4593c6c6565542a31",
   "networkArgs": [
     "network",
     "create",
@@ -198,9 +198,9 @@
     "--label",
     "cbase.instance=main",
     "--label",
-    "cbase.mounts=2620e805c8ecc9e11cf3474ba00eb25ade112ea1c1479d09aaeebcca8722ce2d",
+    "cbase.mounts=754e3bce76d878651b9037a34e8cfc634d0ad10167d17dd4593c6c6565542a31",
     "--label",
-    "cbase.mounts.v2=48cbc9a282776937bedcd62e4a8c1593d0c76c55c98a87054d5fdb10cff115b6",
+    "cbase.mounts.v2=35425f46b7b0a49d64a3cb246e61c8e598d7241116642397371ca5f2388d57af",
     "--network",
     "cbase-pn-p1",
     "--ip",
@@ -248,6 +248,8 @@
     "--mount",
     "type=bind,src=/v/home/.claude-login,dst=/v/home/.claude-login",
     "--mount",
+    "type=bind,src=/v/home/.codex-login,dst=/v/home/.codex-login",
+    "--mount",
     "type=bind,src=/v/cbase/data/projects/p1/home/.local,dst=/v/home/.local",
     "--mount",
     "type=bind,src=/v/cbase/data/projects/p1/home/.vscode-server,dst=/v/home/.vscode-server",
@@ -259,8 +261,6 @@
     "type=bind,src=/v/home/.claude/agents,dst=/v/cbase/data/projects/p1/home/.claude/agents,readonly",
     "--mount",
     "type=bind,src=/v/home/.codex/config.toml,dst=/v/cbase/data/projects/p1/home/.codex/config.toml,readonly",
-    "--mount",
-    "type=bind,src=/v/home/.codex/auth.json,dst=/v/cbase/data/projects/p1/home/.codex/auth.json",
     "sha256:4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f"
   ],
   "names": {

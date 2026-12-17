@@ -18,7 +18,7 @@
 //   beginning of a chat of the project (runs/instance.js setTurnObserver `beginning` — a distribution without a swap of B; the check
 //   belongs to the turn: doRun ends only after it, guard in the test). Only a relocated instance in `ready` is checked: `docker
 //   inspect` of the container, `docker image inspect cbase-projectbox:latest` (desired image) and instance.js desiredMounts (desired
-//   mounts: new workspace files, changed ro user files, a new inode of auth.json). A deviation is EARMARKED, never executed at once.
+//   mounts: new workspace files, changed ro user files, a new inode of a single-file mount). A deviation is EARMARKED, never executed at once.
 //   Plus the two requests of the restore (`setRecreateRequest`): entrypoint `phase=error` and a missing container — the same way, in
 //   the next idle.
 //

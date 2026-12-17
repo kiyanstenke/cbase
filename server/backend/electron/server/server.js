@@ -149,6 +149,7 @@ import { thawRestartGrace, dockerChildAfterThaw, isFrozen } from "./projectbox/d
 import { setInstanceSource } from "./runs/instance.js";
 import { bClaudeDir, bCodexDir, projectCodexDir, projectCodexHomes } from "./runs/session-location.js";
 import { setCodexHomeSource } from "./providers/connectors/codex.js";
+import { healOwnCodexLogin } from "./providers/connectors/codex-login.js";
 import { setInProjectSeam } from "./runtime/inProject.js";
 import { projectboxOps } from "./projectbox/ops.js";
 // Follow-up of worktrees at the transition to `ready`, open teardown jobs at server end, git.path for VS Code at start.
@@ -543,6 +544,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // the container name). The same pattern: runs/ and runtime/ do not import projectbox/. Without an instance row nobody asks the
   // seam and every start stays `spawn` — inProject.test.js pins it, the golden proof the byte equality.
   setInstanceSource(runInstance);
+  healOwnCodexLogin(); // B's ~/.codex/auth.json becomes the link to ~/.codex-login (codex-login.js) — before any project container is created
   setCodexHomeSource(projectCodexHomes, projectCodexDir); // the rollout readers (codexSessionRoots) also see the projects' Codex homes; plus the home of ONE project (prefix proof)
   // Address and token of an instance for the MCP configuration of its runs (runs/backend-access.js; without an instance nobody
   // asks, and writeMcpConfig writes byte-identical to today).

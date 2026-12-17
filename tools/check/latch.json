@@ -78,6 +78,7 @@
     "chat-stream-join.test.js",
     "chat-stream-reconcile.test.js",
     "code-scopes.test.js",
+    "codex-login.test.js",
     "codex-own-tools.test.js",
     "codex-prefix.test.js",
     "codex-prefix-relocation.test.js",

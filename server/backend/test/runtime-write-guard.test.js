@@ -178,6 +178,10 @@ const ALLOWED = [
   { file: "projectbox/setup/routes.js", fn: "projectCreateInOps", kind: "b-location",
     rows: ["try { fs.rmdirSync(projPath); } catch { /* stays */ }", "try { fs.rmdirSync(projPath); } catch { /* */ }"],
     reason: "the roll-back of the just created, empty project folder (createProjectFolder) in the synchronous part of the POST, before the 201 — no container yet; `rmdir` follows no link and takes only an empty folder" },
+  // The link of the shared Codex login in the project's CODEX_HOME (projectbox/instance.js linkCodexAuth): the sheet has no `symlink`.
+  { file: "projectbox/instance.js", fn: "linkCodexAuth", kind: "individual",
+    rows: ["fs.symlinkSync(target, link);"],
+    reason: "`<runtime>/home/.codex/auth.json`, created by name after the folder was created without a link outward and the old entry removed through the sheet; a link swapped in between only places a link named auth.json to the shared login in another folder — no content, and B never follows it (project homes are read with O_NOFOLLOW)" },
   // The package caches in projectbox/instance.js are no longer a b-location: the sources with `create` are created by
   // `createSourcesOn` — at the guard (`if (!createFolderInRuntimeFolder(m.source)) fs.mkdirSync(…)`), because `cli-vscode-server`
   // lives in the runtime folder; the caches in the home of B take the old path behind the guard.

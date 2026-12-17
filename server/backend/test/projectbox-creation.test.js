@@ -218,7 +218,7 @@ test("mounts: exactly the list over a tree with decoys — no decoy, no foreign 
       path.join(b.ws, ".claude", "settings.local.json"), b.runtime, h(".npm"), h(".cache/uv"), h(".cache/ms-playwright"),
       h(".cache/pip"), h(".gitconfig"), h(".bashrc"), b.system.usrLocalBin, b.system.usrLocalNodeModules, b.system.mcp,
       h(".claude-login"), path.join(b.cliHome, ".local"), h(".claude", "settings.json"), h(".claude", "CLAUDE.md"),
-      h(".claude", "agents"), h(".codex", "config.toml"), h(".codex", "auth.json"),
+      h(".claude", "agents"), h(".codex", "config.toml"), h(".codex-login"),
       // `~/.vscode-server` per project — the row is ALWAYS there, even if (as here) its source is still missing.
       path.join(b.cliHome, VSCODE_SERVER),
     ].sort());
@@ -234,7 +234,7 @@ test("mounts: exactly the list over a tree with decoys — no decoy, no foreign 
     }
     // only what the contract calls writable is writable
     assert.deepEqual(mounts.filter((m) => m.rw).map((m) => m.rule).sort(),
-      ["cache-.cache/ms-playwright", "cache-.cache/pip", "cache-.cache/uv", "cache-.npm", "cli-codex-auth", "cli-local", "cli-vscode-server", "login", "project", "runtime"]);
+      ["cache-.cache/ms-playwright", "cache-.cache/pip", "cache-.cache/uv", "cache-.npm", "cli-local", "cli-vscode-server", "codex-login", "login", "project", "runtime"]);
     assert.deepEqual(creationViolations(argsFor(b, mounts), b.ctx), [], "the real arguments violate the contract");
   } finally { b.cleanUp(); }
 });
@@ -317,21 +317,29 @@ test("exception table: targets in the project's CLI home, missing sources withou
     const io = { content: (p) => { try { return fs.readFileSync(p); } catch { return null; } }, inode: (p) => { try { return fs.statSync(p).ino; } catch { return null; } } };
     const snapshot = () => { const m = mountsFor({ ...b.ctx, exists: b.exists }); return { rules: m.map((x) => x.rule), hash: mountsHash(m, io) }; };
     const s1 = snapshot();
-    assert.ok(!s1.rules.includes("cli-claude-agents") && !s1.rules.includes("cli-codex-auth"), "a missing source got a mount");
+    assert.ok(!s1.rules.includes("cli-claude-agents"), "a missing source got a mount");
     assert.equal(snapshot().hash, s1.hash, "the same state gives the same hash");
 
-    const auth = path.join(b.home, ".codex", "auth.json");
+    // The Codex login is a FOLDER mount (`codex-login`, always there): neither a new login file in B nor a login that replaces
+    // it by rename changes the hash — it used to recreate every project container (file bind of `cli-codex-auth`, gone).
+    assert.ok(s1.rules.includes("codex-login") && !s1.rules.includes("cli-codex-auth"));
+    const auth = path.join(b.home, ".codex-login", "auth.json");
+    fs.mkdirSync(path.dirname(auth), { recursive: true });
     fs.writeFileSync(auth, "{\"tokens\":1}\n");
     const s2 = snapshot();
-    assert.ok(s2.rules.includes("cli-codex-auth"));
-    assert.notEqual(s2.hash, s1.hash, "a newly appeared source of the exception table does not change the hash");
-
-    fs.appendFileSync(auth, " "); // content in place: same inode — the file bind sees it, no recreate needed
-    assert.equal(snapshot().hash, s2.hash, "a change in place (same inode) changed the hash");
+    assert.equal(s2.hash, s1.hash, "a new login file changed the hash — every login would recreate every project container");
     fs.writeFileSync(`${auth}.new`, "{\"tokens\":2}\n");
-    fs.renameSync(`${auth}.new`, auth); // `codex login` replaces by rename: new inode, the bind would hold the old one
+    fs.renameSync(`${auth}.new`, auth); // `codex login` and a refresh replace by rename
+    assert.equal(snapshot().hash, s2.hash, "a refresh of the login (new inode) changed the hash");
+
+    // A single-file mount still follows its inode (the file bind would hold the old one).
+    const config = path.join(b.home, ".codex", "config.toml");
+    fs.appendFileSync(config, " "); // content in place: same inode — the file bind sees it, no recreate needed
+    assert.equal(snapshot().hash, s2.hash, "a change in place (same inode) changed the hash");
+    fs.writeFileSync(`${config}.new`, "x\n");
+    fs.renameSync(`${config}.new`, config);
     const s3 = snapshot();
-    assert.notEqual(s3.hash, s2.hash, "a new inode of auth.json does not change the hash");
+    assert.notEqual(s3.hash, s2.hash, "a new inode of a single-file mount does not change the hash");
 
     // Also for read-only files the inode, not the content — new content IN PLACE leaves the hash alone (the file bind shows it),
     // only a replace by rename changes it. The old formula (mountsHashV1) followed the content; it remains only as a transition
@@ -583,7 +591,11 @@ test("the project container's name is defined once (cleanUp.js passes creation.j
 //     names in the hash input;
 //   - bridge and hostname `cbp-4` (creation.js BRIDGE_PREFIX; glossary row of the old prefix → `cbp-<n>`) — the two
 //     strings `com.docker.network.bridge.name=cbp-4` and the value of `--hostname`, nothing else (both hashes unchanged: neither
-//     enters the mount list). The same two strings (`cbp-0`) in main-creation-calls.json.
+//     enters the mount list). The same two strings (`cbp-0`) in main-creation-calls.json;
+//   - the Codex login (providers/connectors/codex-login.js): the row `cli-codex-auth` (file `~/.codex/auth.json` →
+//     `<cliHome>/.codex/auth.json`, rw) is gone, the row `codex-login` (folder `~/.codex-login`, source = target, rw) stands behind
+//     `login`; in `creationArgs` the one `--mount` swapped the same way, both hashes new. In main-creation-calls.json the same
+//     `--mount` swap in the `run`, nothing else (the link in the CLI home is no docker call).
 const ANCHOR_DIR = path.join(TESTDIR, "fixtures", "projectbox");
 function virtual() {
   const j = path.posix.join;
@@ -720,7 +732,8 @@ const hostCalls = (fd) => fd.calls({ daemon: "host" }).map((a) => a.args);
 // <id> stat -c %d:%i -- <scenario>/home/.local` (the identity of the only source below an anchor, cli-local); a `--mount
 // type=bind,src=<…>/home/.vscode-server,dst=<scenario>/home/.vscode-server` behind the one of cli-local in the `run` and the
 // target `<scenario>/home/.vscode-server` as the second path of the same `stat`. The sequence of calls stays the same
-// (creating the source is no docker call).
+// (creating the source is no docker call). Later: the `--mount` of `~/.codex/auth.json` replaced by the folder `~/.codex-login`
+// (source = target) behind the one of `.claude-login`.
 function normalized(calls, { s, ctx }) {
   // The placeholders are the ones recorded in the anchor fixture.
   const replace = [[s.path, "<project>"], [path.dirname(s.home), "<scenario>"], [ctx.root, "<root>"], [s.projectId, "<pid>"]];
@@ -1077,7 +1090,7 @@ test("createInstance: preconditions, the way to ready, every failure with rollba
         assert.equal(Object.values(fd2.state().container).length, 1, "the foreign container was removed");
       }
 
-      // ── An empty placeholder whose source is missing goes; a written one stays ──
+      // ── An empty placeholder whose source is missing goes; a written one stays; auth.json becomes the link ──
       {
         const s = scenario(ctx);
         fs.rmSync(path.join(s.home, ".codex", "auth.json"));
@@ -1089,8 +1102,32 @@ test("createInstance: preconditions, the way to ready, every failure with rollba
         const fd = await fakeDocker({ images: { "cbase-projectbox:latest": ID }, programs: s.programs });
         open.push(fd);
         await withOps(fd, () => createInstance(s.projectId, s.opts));
-        assert.equal(fs.existsSync(empty), false, "the empty placeholder stayed (the CLI would read an empty auth.json)");
+        // The former placeholder of the file bind becomes the LINK to the shared Codex login (codexAuthLink) — never an empty file the
+        // CLI would read as a broken login.
+        const shared = path.join(s.home, ".codex-login", "auth.json");
+        assert.ok(fs.lstatSync(empty).isSymbolicLink(), "auth.json in the project's CODEX_HOME is not a link");
+        assert.equal(fs.readlinkSync(empty), shared);
+        assert.ok(fs.statSync(path.dirname(shared)).isDirectory(), "the shared login folder was not created (condition create)");
         assert.equal(fs.readFileSync(described, "utf8"), "from the project itself\n");
+      }
+
+      // ── auth.json in the project's CODEX_HOME: whatever stands there becomes the link — a stale copy, a link elsewhere ──
+      for (const before of ["stale copy", "foreign link", "right link"]) {
+        const s = scenario(ctx);
+        const link = path.join(s.location.home, ".codex", "auth.json");
+        const shared = path.join(s.home, ".codex-login", "auth.json");
+        fs.mkdirSync(path.dirname(link), { recursive: true });
+        fs.mkdirSync(path.dirname(shared), { recursive: true });
+        fs.writeFileSync(shared, "{\"tokens\":\"fresh\"}\n");
+        if (before === "stale copy") fs.writeFileSync(link, "{\"tokens\":\"revoked\"}\n");
+        if (before === "foreign link") fs.symlinkSync(path.join(s.home, ".claude-login", "x"), link);
+        if (before === "right link") fs.symlinkSync(shared, link);
+        const fd = await fakeDocker({ images: { "cbase-projectbox:latest": ID }, programs: s.programs });
+        open.push(fd);
+        await withOps(fd, () => createInstance(s.projectId, s.opts));
+        assert.ok(fs.lstatSync(link).isSymbolicLink(), `${before}: not a link afterwards`);
+        assert.equal(fs.readlinkSync(link), shared, `${before}: the link points elsewhere`);
+        assert.equal(fs.readFileSync(link, "utf8"), "{\"tokens\":\"fresh\"}\n", `${before}: the project reads another login than B`);
       }
     } finally {
       // No working row may outlive the test: the harness's wait for quiet would otherwise last forever.
@@ -1244,12 +1281,16 @@ test("cli-vscode-server: row always there (even without a source), desired creat
 // Re-anchored ONCE (with fixtures/projectbox/main-creation.json): the hash input words became English (`exception`,
 // `content`, projectbox/creation.js) before the first cbase rollout; the label key itself had already moved from the old product's
 // prefix to `cbase.mounts`, so no running container carries a value of the old words.
+// Re-anchored a second time, by hand (with both main fixtures): the Codex login became the folder mount `codex-login` (rw, behind
+// `login`) instead of the single-file bind `cli-codex-auth` — a file bind held the inode that every Codex login and refresh replaces
+// (providers/connectors/codex-login.js). Every main AND every copy is recreated once in its next idle phase; that is the price of
+// the fix, there is no way to swap a mount in a running container.
 const COPY_BEFORE_N56 = Object.freeze({
   rules: ["main-bottom", "copy-root", "ws-CLAUDE.md", "ws-.mcp.json", "ws-.claude/settings.json", "ws-.claude/settings.local.json", "runtime",
     "cache-.npm", "cache-.cache/uv", "cache-.cache/ms-playwright", "cache-.cache/pip", "home-.gitconfig", "home-.bashrc", "system-bin",
-    "system-node_modules", "system-mcp", "login", "cli-claude-settings", "cli-claude-md", "cli-claude-agents", "cli-codex-config", "cli-codex-auth"],
-  v2: "606bc12c95c820aa1afe797d61819fd24874ffcb4181968a57bd3ca24f34aa58",
-  v1: "e02edd22030bce62de7e3e30050fb39f3fa3e07046ba6b5c3b716cb4ec58a134",
+    "system-node_modules", "system-mcp", "login", "codex-login", "cli-claude-settings", "cli-claude-md", "cli-claude-agents", "cli-codex-config"],
+  v2: "a8d6ccc8827dca67f62bc8ccd6b48d8172cc6d590fffec8b647ca1a26ef87282",
+  v1: "58a844dad09873ed9fe6760a42c85c8cbf40441cc6ee3f9acf954b8c34193ecb",
 });
 test("copy keeps its mount list: list and both hashes of a copy are byte-equal with the anchor from before the vscode-server row — the main's are not", () => {
   const b = virtual();
@@ -1258,7 +1299,9 @@ test("copy keeps its mount list: list and both hashes of a copy are byte-equal w
   assert.deepEqual({ rules: mounts.map((m) => m.rule), v2: mountsHash(mounts, io), v1: mountsHashV1(mounts, io) }, COPY_BEFORE_N56,
     "a copy's hash changed — every running copy would be recreated without use");
   // The list of hash rows is the table from before: all rules except `cli-vscode-server`, in the same order.
-  assert.deepEqual([...HASH_EXCEPTION_RULES], EXCEPTION_RULES.filter((r) => r !== "cli-vscode-server"));
+  // `cli-codex-auth` left the table and stays in the frozen hash list (its row reads "missing" from now on).
+  assert.deepEqual([...HASH_EXCEPTION_RULES].filter((r) => r !== "cli-codex-auth"), EXCEPTION_RULES.filter((r) => r !== "cli-vscode-server"));
+  assert.ok(HASH_EXCEPTION_RULES.includes("cli-codex-auth"), "the frozen hash list lost a row — every hash would move");
   // The other side: the main mounts the row, its hash is new (the row is in it via `mount`).
   const main = mountsFor({ ...b.ctx, exists: b.exists });
   assert.ok(main.some((m) => m.rule === "cli-vscode-server"));

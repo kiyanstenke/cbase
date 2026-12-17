@@ -276,10 +276,11 @@ export function exceptionTable({ home, cliHome }) {
     { rule: "cli-claude-md", source: path.join(home, ".claude", "CLAUDE.md"), target: path.join(claude, "CLAUDE.md"), kind: "file", rw: false, reason: "CLAUDE.md of the user" },
     { rule: "cli-claude-agents", source: path.join(home, ".claude", "agents"), target: path.join(claude, "agents"), kind: "folder", rw: false, reason: "own agents of the user" },
     { rule: "cli-codex-config", source: path.join(home, ".codex", "config.toml"), target: path.join(codex, "config.toml"), kind: "file", rw: false, reason: "Codex configuration" },
-    { rule: "cli-codex-auth", source: path.join(home, ".codex", "auth.json"), target: path.join(codex, "auth.json"), kind: "file", rw: true, reason: "Codex login, shared" },
   ];
 }
-export const EXCEPTION_RULES = Object.freeze(["cli-local", "cli-vscode-server", "cli-claude-settings", "cli-claude-md", "cli-claude-agents", "cli-codex-config", "cli-codex-auth"]);
+// `cli-codex-auth` (the single-file bind of `~/.codex/auth.json`) is gone: a file bind holds the inode, and Codex replaces the
+// file on every login and refresh — the rule `codex-login` (mountRules) and the link of codexAuthLink took its place.
+export const EXCEPTION_RULES = Object.freeze(["cli-local", "cli-vscode-server", "cli-claude-settings", "cli-claude-md", "cli-claude-agents", "cli-codex-config"]);
 /**
  * The names over which both hash formulas each write a row "exception <rule> existing|missing" — FROZEN to the table before
  * `cli-vscode-server`. A new rule is in the hash anyway through its `mount` row where it is mounted (`cli-vscode-server` always in
@@ -314,6 +315,19 @@ const HOME_FILES = [".gitconfig", ".bashrc", ".profile"];
 export const SYSTEM_PATHS = Object.freeze({ usrLocalBin: "/usr/local/bin", usrLocalNodeModules: "/usr/local/lib/node_modules", mcp: "/app/electron/mcp" });
 /** The shared login directory of the Claude CLI — at the same path in the container. */
 export const LOGIN_FOLDER = ".claude-login";
+/**
+ * The shared login directory of the Codex CLI — at the same path in the container, rw. The name is CODEX_LOGIN_FOLDER of
+ * providers/connectors/codex-login.js (this leaf imports nothing, bound in projectbox-creation.test.js); why a folder and not
+ * the file: there.
+ */
+export const CODEX_LOGIN_FOLDER = ".codex-login";
+/**
+ * The link the creation puts at `auth.json` of the project's CODEX_HOME: → the shared file in CODEX_LOGIN_FOLDER, an
+ * absolute path that is the same in B and in the container. Codex resolves it and writes next to the target.
+ */
+export function codexAuthLink({ home, cliHome }) {
+  return { link: path.join(cliHome, ".codex", "auth.json"), target: path.join(home, CODEX_LOGIN_FOLDER, "auth.json") };
+}
 
 /**
  * All mounts that MAY exist for this context — the ONE rule table. `condition`: "required" (if the source is missing there is no
@@ -341,6 +355,7 @@ export function mountRules({ home, wsPath, projectPath, runtime, cliHome = path.
   r.push(equal("system-node_modules", system.usrLocalNodeModules, "folder", false, "required", "Node and the pinned CLIs"));
   r.push(equal("system-mcp", system.mcp, "folder", false, "required", "the cbase MCP"));
   r.push(equal("login", path.join(home, LOGIN_FOLDER), "folder", true, "exists", "login directory, shared"));
+  r.push(equal("codex-login", path.join(home, CODEX_LOGIN_FOLDER), "folder", true, "create", "Codex login directory, shared"));
   for (const a of exceptionTable({ home, cliHome })) r.push({ ...a, condition: a.condition || "exists" });
   return r;
 }
@@ -393,8 +408,8 @@ const sha = (x) => crypto.createHash("sha256").update(x ?? "").digest("hex");
 
 /**
  * The desired state of the mounts (label `cbase.mounts.v2`). `inode(path)` → number or null (unreadable). The same mounts and the
- * same inodes give the same hash; a new workspace file, a new inode of any single file (a rename: `codex login` for `auth.json`,
- * an editor that saves by replacing) or a newly appeared source of the exception table give another — a write in place does NOT
+ * same inodes give the same hash; a new workspace file, a new inode of any single file (a rename: an editor that saves by
+ * replacing) or a newly appeared source of the exception table give another — a write in place does NOT
  * (the file bind shows it to the container anyway). `content` is no longer read (only mountsHashV1).
  */
 export function mountsHash(mounts, { inode = () => null } = {}) {
