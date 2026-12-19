@@ -111,6 +111,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-buffer-coordinates-"));
 const src = path.join(tmp, "src"), out = path.join(tmp, "out");
 fs.mkdirSync(path.join(src, "api"), { recursive: true });
 for (const f of ["buffer.ts", "file-status.ts", "code-instance.ts", "diff-tab.ts", "chat-tabs.ts", "commandPalette.ts", "lsp-change.ts"]) fs.writeFileSync(path.join(src, f), read("src", "lib", f));
+fs.mkdirSync(path.join(src, "viewer"), { recursive: true }); fs.writeFileSync(path.join(src, "viewer", "source.ts"), read("src", "lib", "viewer", "source.ts")); // chat-tabs.ts imports the address of a tab "View"
 fs.writeFileSync(path.join(src, "buffer-coordinates.ts"), KQ);
 fs.writeFileSync(path.join(src, "api", "lsp.ts"), LQ);
 fs.writeFileSync(path.join(src, "api", "core.ts"), "export async function api<T = unknown>(p: string, _o?: RequestInit): Promise<T> { throw new Error(`no network in the test: ${p}`); }\n");

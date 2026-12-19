@@ -47,7 +47,8 @@ const SABOTAGES = {
   "read mode shows source": { old: "if (!reading && sel.from <= to", fresh: "if (sel.from <= to", catches: "read" },
   "first line unmarked": { old: "n === first ? CODE_CLASS.first : \"\"", fresh: "\"\"", catches: "marker" },
   "last line unmarked": { old: "n === last ? CODE_CLASS.last : \"\"", fresh: "\"\"", catches: "marker" },
-  "widget equal without editability": { old: "other.model.src === this.model.src && other.editable === this.editable", fresh: "other.model.src === this.model.src", catches: "widget" },
+  "widget field shadows CodeMirror's editable": { old: "constructor(readonly model: CodeBlockModel, readonly writable: boolean) { super(); }", fresh: "constructor(readonly model: CodeBlockModel, readonly writable: boolean, readonly editable = writable) { super(); }", catches: "widget" },
+  "widget equal without editability": { old: "other.model.src === this.model.src && other.writable === this.writable", fresh: "other.model.src === this.model.src", catches: "widget" },
   "widget not as block": { old: "Decoration.replace({ widget, block: true })", fresh: "Decoration.replace({ widget })", catches: "read" },
 };
 
@@ -173,6 +174,9 @@ const CHECKS = {
     assert.equal(new M.CodeBlockWidget(m, true).eq(new M.CodeBlockWidget(m, true)), true);
     assert.equal(new M.CodeBlockWidget(m, true).eq(new M.CodeBlockWidget(m, false)), false, "editable or not is a different DOM (click)");
     assert.equal(new M.CodeBlockWidget(m, true).eq(new M.CodeBlockWidget({ ...m, src: m.src + "x" }, true)), false);
+    // CodeMirror's WidgetType has a getter `editable`; a field of that name shadows it here (class fields define) and THROWS in the
+    // browser bundle (assigned: "Cannot set property editable … which has only a getter") — the widget then never draws.
+    assert.equal(Object.getOwnPropertyDescriptor(new M.CodeBlockWidget(m, true), "editable"), undefined, "the widget overrides CodeMirror's `editable`");
   },
 };
 
@@ -223,6 +227,8 @@ const BINDINGS = {
     assert.match(f, /editable: \(s\) => !s\.facet\(ReadingMode\),/);
     assert.match(f, /fresh: blockNew,/, "the same occasions as the tables");
     assert.match(q, /\|\| syntaxTree\(tr\.state\) !== syntaxTree\(tr\.startState\)/, "the tree delivered later recomputes too");
+    // The tables' widget: no field `editable` either (it shadows CodeMirror's getter and throws in the bundle, see the widget check).
+    assert.doesNotMatch(q, /readonly editable\b/, "a widget of the editor overrides CodeMirror's `editable`");
   },
   roles(q) {
     assert.match(rule(q, PRE), /whiteSpace: "pre"/, "no wrapping in the box");
@@ -249,6 +255,7 @@ const BINDINGS = {
 const BINDING_SABOTAGES = {
   "field missing": { old: "      codeField,\n", fresh: "", catches: "mounted" },
   "focus ignored": { old: "reading: (s) => s.facet(ReadingMode) || !s.field(focusField),", fresh: "reading: (s) => s.facet(ReadingMode),", catches: "reading" },
+  "tables widget shadows editable": { old: "readonly doc: Text, readonly writable: boolean", fresh: "readonly doc: Text, readonly editable: boolean", catches: "reading" },
   "tree forgotten": { old: "  || syntaxTree(tr.state) !== syntaxTree(tr.startState)\n", fresh: "", catches: "reading" },
   "wrapping in the box": { old: "whiteSpace: \"pre\", tabSize", fresh: "whiteSpace: \"pre-wrap\", tabSize", catches: "roles" },
   "whole editor scrolls": { old: " contain: \"inline-size\",", fresh: "", catches: "roles" },

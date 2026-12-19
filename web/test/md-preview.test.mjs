@@ -6,8 +6,8 @@
 //     "markdown" (.markdn and .workbook added, .mkdn not), the title of a locked preview, the identifiers of ALL headings (duplicates
 //     with "-1", "-2" — the anchor searches over them; the rendered HTML is checked by web/test/markdown.test.mjs) and the sync of editor
 //     and preview over the source lines of the blocks (VS Code preview-src/scroll-sync.ts).
-// (2) The sources: the app's rendering is reused (components/Markdown.tsx via `MarkdownReferenceContext` — without context everything as
-//     before), the preview follows the BUFFER (unsaved text), otherwise the disk, images via files/download of the instance, title and
+// (2) The sources: the chat's rendering keeps its references (components/Markdown.tsx via `MarkdownReferenceContext` — without context
+//     everything as before); the preview draws with the file viewer's reading view (components/viewer/ReaderPane.tsx), follows the BUFFER (unsaved text), otherwise the disk, images via files/download of the instance, title and
 //     palette translated. It is its own TAB (components/code/PreviewTab.tsx): Cmd+Shift+V opens it with focus at the editor's line,
 //     Cmd+K V beside it without focus, on it Cmd+Shift+V / "Open Source File" leads to the source; the unlocked one follows the active
 //     Markdown editor (groups and chat), locking in palette and "..." menu; both scroll in step.
@@ -160,6 +160,8 @@ const withoutComments = (s) => s.replace(/^\s*\/\/.*$/gm, "").replace(/\{\/\*[\s
 const Q = {
   md: read("src", "components", "Markdown.tsx"),
   preview: read("src", "components", "code", "MarkdownPreview.tsx"),
+  // Since the file viewer (spec "Datei-Viewer") the preview draws with its reading view: references, anchors and focus live there.
+  reader: read("src", "components", "viewer", "ReaderPane.tsx"),
   tab: read("src", "components", "code", "PreviewTab.tsx"),
   pane: read("src", "components", "CodePane.tsx"),
   input: read("src", "components", "code", "InputParts.tsx"),
@@ -170,20 +172,22 @@ const Q = {
 /** The body of the function `name` (from its line to the next line that closes at the same depth). */
 const body = (q, header) => { const i = q.indexOf(header); if (i < 0) return ""; const j = q.indexOf("\n  }\n", i); return q.slice(i, j < 0 ? undefined : j); };
 function sources(q) {
-  const md = withoutComments(q.md), v = withoutComments(q.preview), tab = withoutComments(q.tab), c = withoutComments(q.pane), chat = withoutComments(q.chat), ct = withoutComments(q.chattabs);
+  const md = withoutComments(q.md), v = withoutComments(q.preview), r = withoutComments(q.reader), tab = withoutComments(q.tab), c = withoutComments(q.pane), chat = withoutComments(q.chat), ct = withoutComments(q.chattabs);
   const one = withoutComments(q.input);
   // The app's rendering, not rebuilt — with context for the references, without it as before.
   assert.ok(md.includes("const references = useContext(MarkdownReferenceContext);"), "the rendering does not know the preview context");
   assert.ok(md.includes("const own = references?.image(image[2]) ?? null;") && md.includes("const href = imageTarget(image[2]);"), "images: the context or the route from before");
   assert.ok(md.includes("const own = references?.link(link[2]) ?? null;") && md.includes("const href = LINK_TARGET.test(link[2]) ? link[2] : \"\";"), "references: the context or the route from before");
-  assert.ok(v.includes("<MarkdownReferenceContext.Provider value={references}>") && v.includes("<Markdown src={text} preview />"), "the preview builds its own rendering");
-  assert.ok(v.includes("onFile(v.path, v.row, v.markdown);"), "a reference to a file does not open it");
-  // The anchor searches via the rendering's marker (headings are <div>) and `anchorIndex`.
-  assert.ok(v.includes("querySelectorAll<HTMLElement>(`[${HEADING_MARKER}]`)") && v.includes("const i = anchorIndex(headings.map((h) => h.textContent || \"\"), anchor);")
-    && v.includes("if (f) anchorTarget(f, v.id)?.scrollIntoView({ block: \"start\" });"), "an anchor does not scroll to the heading");
-  assert.ok(!/querySelectorAll[^;]*h1, h2/.test(v), "the anchor searches h1–h6 — the rendering draws <div>");
+  // The preview draws with the file viewer's reading view (components/viewer/ReaderPane.tsx through the lazy door), its surface marked.
+  assert.ok(v.includes("<Reader text={text} path={path} imageUrl={imageUrl} onFile={onFile} focus={focus} surfaceRef={surface}")
+    && v.includes("surfaceData={{ \"data-md-preview\": path }} onDrawn={onDrawn} />"), "the preview builds its own rendering");
+  assert.ok(r.includes("else if (v.kind === \"file\") onFile(v.path, v.row, v.markdown);"), "a reference to a file does not open it");
+  // The anchor searches via the heading marker (and the id) and `anchorIndex`.
+  assert.ok(r.includes("const hs = [...a.querySelectorAll<HTMLElement>(\"[data-md-heading]\")];") && r.includes("anchorIndex(hs.map(")
+    && r.includes("if (v.kind === \"anchor\") scrollTo(v.id);"), "an anchor does not scroll to the heading");
+  assert.ok(!/querySelectorAll[^;]*h1, h2/.test(r), "the anchor searches h1–h6 instead of the marker");
   // The surface takes the focus — Cmd+Shift+V opens the tab WITH focus (the group focuses its preview), Cmd+K V without.
-  assert.ok(v.includes("<div ref={surface} tabIndex={-1} ") && v.includes("useEffect(() => { if (focus) surface.current?.focus({ preventScroll: true }); }, []);"), "the preview does not take the focus");
+  assert.ok(r.includes("          tabIndex={-1}\n") && r.includes("useEffect(() => { if (focus) surface.current?.focus({ preventScroll: true }); }, []);"), "the preview does not take the focus");
   assert.ok(tab.includes("<MarkdownPreview t={t} path={path} text={text ?? own?.text ?? null} imageUrl={imageUrl} onFile={onFile} focus={focus} row={row}"), "the tab does not pass text, focus or start line to the preview");
   assert.ok(c.includes("el.querySelector<HTMLElement>(\"[data-preview-tab] [data-md-preview]\")") && c.includes("if (view) { view.focus({ preventScroll: true }); return true; }"), "a group's focus does not go into its preview");
   // If the tab is not in front yet (Cmd+Shift+V to the source, which is still loading; a diff that is reading), the focus waits on the
@@ -256,13 +260,13 @@ function sources(q) {
 const SOURCE_SABOTAGES = [
   ["without context", "md", "const references = useContext(MarkdownReferenceContext);", "const references = null as MarkdownReferences | null;"],
   ["route from before gone", "md", "const href = LINK_TARGET.test(link[2]) ? link[2] : \"\";", "const href = link[2];"],
-  ["own rendering", "preview", "<Markdown src={text} preview />", "<pre>{text}</pre>"],
-  ["rendering without markers", "preview", "<Markdown src={text} preview />", "<Markdown src={text} />"],
-  ["file reference dead", "preview", "onFile(v.path, v.row, v.markdown);", ""],
-  ["anchor dead", "preview", "if (f) anchorTarget(f, v.id)?.scrollIntoView({ block: \"start\" });", ""],
-  ["anchor searches h1–h6", "preview", "querySelectorAll<HTMLElement>(`[${HEADING_MARKER}]`)", "querySelectorAll<HTMLElement>(\"h1, h2, h3, h4, h5, h6\")"],
-  ["preview without focus", "preview", "useEffect(() => { if (focus) surface.current?.focus({ preventScroll: true }); }, []);", ""],
-  ["preview not focusable", "preview", "<div ref={surface} tabIndex={-1} ", "<div ref={surface} "],
+  ["own rendering", "preview", "<Reader text={text} path={path}", "<Reader text={\"\"} path={path}"],
+  ["surface unmarked", "preview", "surfaceData={{ \"data-md-preview\": path }}", "surfaceData={{}}"],
+  ["file reference dead", "reader", "else if (v.kind === \"file\") onFile(v.path, v.row, v.markdown);", ""],
+  ["anchor dead", "reader", "if (v.kind === \"anchor\") scrollTo(v.id);", ""],
+  ["anchor searches h1–h6", "reader", "const hs = [...a.querySelectorAll<HTMLElement>(\"[data-md-heading]\")];", "const hs = [...a.querySelectorAll<HTMLElement>(\"h1, h2, h3, h4, h5, h6\")];"],
+  ["preview without focus", "reader", "useEffect(() => { if (focus) surface.current?.focus({ preventScroll: true }); }, []);", ""],
+  ["preview not focusable", "reader", "          tabIndex={-1}\n", ""],
   ["focus not passed on", "tab", "onFile={onFile} focus={focus} row={row}", "onFile={onFile} line={line}"],
   ["start line not passed on", "tab", "focus={focus} row={row}", "focus={focus}"],
   ["focus not into the preview", "pane", "el.querySelector<HTMLElement>(\"[data-preview-tab] [data-md-preview]\")", "null"],

@@ -1,0 +1,156 @@
+/* The file viewer's document (components/viewer/ReaderPane.tsx). Loaded with the viewer's chunk only. Colours are the app's roles
+   (light and dark follow `data-theme`), the code colours Shiki's two themes as variables (`--shiki-light`/`--shiki-dark`). */
+
+.cb-viewer-tool {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 7px;
+  color: var(--color-dim);
+  transition: background-color 120ms, color 120ms;
+}
+.cb-viewer-tool:hover:not(:disabled) { background: var(--color-hover); color: var(--color-fg); }
+.cb-viewer-tool[aria-pressed="true"] { color: var(--color-accent); }
+.cb-viewer-tool:disabled { opacity: 0.35; }
+
+.md-doc {
+  /* A containing block for anything `fixed` a file might still try (the sanitizer already drops styles and foreign classes). */
+  contain: paint;
+  color: var(--color-fg);
+  line-height: 1.65;
+  overflow-wrap: break-word;
+}
+.md-doc > :first-child { margin-top: 0; }
+.md-doc p, .md-doc ul, .md-doc ol, .md-doc blockquote, .md-doc pre, .md-doc .md-table, .md-doc details, .md-doc .markdown-alert,
+.md-doc .md-math-block, .md-doc .md-mermaid, .md-doc hr { margin: 0 0 1em; }
+
+.md-doc h1, .md-doc h2, .md-doc h3, .md-doc h4, .md-doc h5, .md-doc h6 {
+  position: relative;
+  margin: 1.5em 0 0.6em;
+  font-weight: 650;
+  line-height: 1.25;
+  scroll-margin-top: 12px;
+}
+.md-doc h1 { font-size: 1.85em; padding-bottom: 0.3em; border-bottom: 1px solid var(--color-edge); }
+.md-doc h2 { font-size: 1.45em; padding-bottom: 0.25em; border-bottom: 1px solid var(--color-edge); }
+.md-doc h3 { font-size: 1.2em; }
+.md-doc h4 { font-size: 1.05em; }
+.md-doc h5 { font-size: 0.95em; }
+.md-doc h6 { font-size: 0.9em; color: var(--color-dim); }
+
+.md-doc .md-anchor {
+  margin-left: 0.4em;
+  padding: 0 0.25em;
+  border-radius: 5px;
+  font-size: 0.8em;
+  font-weight: 500;
+  color: var(--color-dim);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.md-doc :is(h1, h2, h3, h4, h5, h6):hover .md-anchor, .md-doc .md-anchor:focus-visible { opacity: 1; }
+.md-doc .md-anchor:hover { color: var(--color-accent); background: var(--color-hover); }
+
+.md-doc a { color: var(--color-accent); text-decoration: none; }
+.md-doc a:hover { text-decoration: underline; }
+.md-doc strong { font-weight: 650; }
+
+.md-doc ul, .md-doc ol { padding-left: 1.6em; }
+.md-doc ul { list-style: disc; }
+.md-doc ol { list-style: decimal; }
+.md-doc ul ul { list-style: circle; }
+.md-doc li + li { margin-top: 0.25em; }
+.md-doc li > ul, .md-doc li > ol, .md-doc li > p { margin: 0.25em 0 0; }
+.md-doc .md-task-list { list-style: none; padding-left: 0.4em; }
+.md-doc .md-task-item > .md-task, .md-doc .md-task-item > p > .md-task { margin: 0 0.45em 0.1em -0.1em; vertical-align: middle; accent-color: var(--color-accent); }
+
+.md-doc blockquote { padding: 0 1em; color: var(--color-dim); border-left: 3px solid var(--color-edge); }
+
+.md-doc hr { height: 1px; border: 0; background: var(--color-edge); margin: 1.6em 0; }
+
+.md-doc code { font-family: var(--font-mono); font-size: 0.88em; padding: 0.15em 0.35em; border-radius: 5px; background: var(--color-code); }
+.md-doc pre.md-code {
+  position: relative;
+  overflow-x: auto;
+  padding: 0.85em 1em;
+  border: 1px solid var(--color-edge);
+  border-radius: 10px;
+  background: var(--color-code);
+  font-size: 0.86em;
+  line-height: 1.55;
+}
+.md-doc pre.md-code code { padding: 0; background: none; font-size: 1em; white-space: pre; }
+.md-doc pre.md-code code span { color: var(--shiki-light); }
+:root[data-theme="dark"] .md-doc pre.md-code code span { color: var(--shiki-dark); }
+.md-doc .md-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-edge);
+  border-radius: 6px;
+  background: var(--color-panel);
+  color: var(--color-dim);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.md-doc pre.md-code:hover .md-copy, .md-doc .md-copy:focus-visible { opacity: 1; }
+.md-doc .md-copy:hover { color: var(--color-fg); }
+
+.md-doc .md-table { overflow-x: auto; }
+.md-doc table { border-collapse: collapse; font-size: 0.95em; }
+.md-doc th, .md-doc td { padding: 0.4em 0.8em; border: 1px solid var(--color-edge); text-align: left; vertical-align: top; }
+.md-doc th { font-weight: 600; background: var(--color-hover); }
+.md-doc .md-align-center { text-align: center; }
+.md-doc .md-align-right { text-align: right; }
+
+.md-doc img { max-width: 100%; height: auto; border-radius: 6px; cursor: zoom-in; }
+.md-doc .md-image-missing { color: var(--color-dim); font-style: italic; }
+
+.md-doc details { padding: 0.5em 0.8em; border: 1px solid var(--color-edge); border-radius: 8px; }
+.md-doc details > summary { cursor: pointer; font-weight: 550; }
+.md-doc details[open] > summary { margin-bottom: 0.5em; }
+.md-doc kbd {
+  padding: 0.1em 0.4em;
+  border: 1px solid var(--color-edge);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.82em;
+}
+
+/* Alerts (`> [!NOTE]` …): a coloured bar and title; the marker's icon is a dot in its colour. */
+.md-doc .markdown-alert { padding: 0.5em 1em; border-left: 3px solid var(--alert); border-radius: 0 8px 8px 0; background: color-mix(in srgb, var(--alert) 7%, transparent); }
+.md-doc .markdown-alert > :last-child { margin-bottom: 0; }
+.md-doc .markdown-alert-title { display: flex; align-items: center; gap: 0.45em; margin-bottom: 0.3em; font-weight: 600; color: var(--alert); }
+.md-doc .markdown-alert-title::before { content: ""; width: 0.55em; height: 0.55em; border-radius: 50%; background: var(--alert); }
+.md-doc .markdown-alert-note { --alert: #2f6fed; }
+.md-doc .markdown-alert-tip { --alert: var(--color-ok); }
+.md-doc .markdown-alert-important { --alert: #8250df; }
+.md-doc .markdown-alert-warning { --alert: var(--color-warn); }
+.md-doc .markdown-alert-caution { --alert: var(--color-danger); }
+
+.md-doc .footnotes { font-size: 0.88em; color: var(--color-dim); }
+.md-doc .footnotes-sep { margin-top: 2em; }
+.md-doc .footnote-ref a { font-size: 0.8em; }
+
+.md-doc .md-math-block { overflow-x: auto; text-align: center; }
+.md-doc .md-math-block:not([data-done]), .md-doc .md-math:not([data-done]) { font-family: var(--font-mono); color: var(--color-dim); white-space: pre-wrap; }
+.md-doc .md-mermaid { overflow-x: auto; text-align: center; }
+.md-doc .md-mermaid svg { max-width: 100%; height: auto; }
+.md-doc .md-mermaid-source { text-align: left; padding: 0.8em 1em; border: 1px dashed var(--color-edge); border-radius: 10px; font-family: var(--font-mono); font-size: 0.85em; white-space: pre-wrap; color: var(--color-dim); }
+.md-doc .md-mermaid-error { margin-bottom: 0.4em; text-align: left; font-size: 0.85em; color: var(--color-danger); }
+
+::highlight(cb-find) { background-color: color-mix(in srgb, var(--color-warn) 35%, transparent); }
+::highlight(cb-find-current) { background-color: var(--color-warn); color: #000; }
+
+/* Printing (components/viewer/output.ts): the document alone, light, full width. */
+.cb-viewer-print { margin: 0; padding: 18mm 16mm; background: #fff; }
+.cb-viewer-print .md-doc { font-size: 11pt; }
+@media print {
+  .cb-viewer-print .md-doc pre.md-code, .cb-viewer-print .md-doc .md-table, .cb-viewer-print .md-doc .md-mermaid { break-inside: avoid; }
+}

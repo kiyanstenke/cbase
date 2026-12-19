@@ -586,6 +586,8 @@
     "mcp-tools.test.mjs",
     "md-codeblock.test.mjs",
     "md-preview.test.mjs",
+    "viewer.test.mjs",
+    "web-dependencies.test.mjs",
     "menu-row.test.mjs",
     "minimap-font.test.mjs",
     "model-search.test.mjs",

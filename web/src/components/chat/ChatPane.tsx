@@ -10,7 +10,9 @@ import { chatDeleteProcedure, chatDescendants } from "@/lib/chat-tree";
 import { FlatContext } from "@/components/CbKit";
 import { resultToText } from "@/components/AssistantBlocks";
 import { isGateWaitRow } from "@/lib/credit";
-import { artifactIsText, artifactKey, ArtifactModal, afterTheSave, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
+import { artifactIsText, artifactKey, ArtifactModal, afterTheSave, FULL_MAX, type ArtifactViewer, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
+import { openViewTab } from "@/lib/chat-tabs";
+import { AT_PARAMETER, VIEW_PARAMETER, viewFromAddress, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { type PermReq } from "@/components/PermissionPrompt";
 import { type AskAnswer } from "@/components/AskCard";
 import { type ApprovalRuling } from "@/components/ApprovalCard";
@@ -377,7 +379,7 @@ export function ChatPane({
   // "loading". Otherwise the editor gave way to a "Loading…" in the window and was recreated (cursor, scroll position, undo lost);
   // the server reports it as "artifact_changed". Only content for the state of the selection is then accepted: a later older
   // answer writes nothing back.
-  async function selectArtifact(artifact: ChatArtifact, reload = false) {
+  async function selectArtifact(artifact: ChatArtifact, reload = false, maxBytes = 1048576) {
     setArtifactSelected(artifact);
     artifactSelectedRef.current = artifact;
     if (!reload) setArtifactContent(null);
@@ -386,7 +388,7 @@ export function ChatPane({
     try {
       // Shared artifacts (chat folders) belong to another chat: the server checks via the folder whether this chat may see them.
       const from = artifact.chatId && artifact.chatId !== activeIdRef.current ? `&chatId=${encodeURIComponent(artifact.chatId)}` : "";
-      const content = await api<ChatArtifactContent>(`/api/chats/${activeIdRef.current}/artifacts/file?path=${encodeURIComponent(artifact.path)}${from}&maxBytes=1048576`);
+      const content = await api<ChatArtifactContent>(`/api/chats/${activeIdRef.current}/artifacts/file?path=${encodeURIComponent(artifact.path)}${from}&maxBytes=${maxBytes}`);
       const isOpen = artifactSelectedRef.current;
       if (!reload || (isOpen && artifactKey(isOpen) === artifactKey(artifact) && isOpen.sha256 === content.sha256)) setArtifactContent(content);
     } catch (e) {
@@ -396,6 +398,26 @@ export function ChatPane({
     }
   }
   selectArtifactRef.current = selectArtifact;
+
+  // The file window as a viewer (spec "Datei-Viewer"): images and links relative to the artifact, "Open as tab", the link to a heading,
+  // "Load anyway". A neighbour chat's artifact stays in ITS chat's set (`from`).
+  function artifactViewer(chatId: string, open: ChatArtifact): ArtifactViewer {
+    const from = open.chatId && open.chatId !== chatId ? open.chatId : undefined;
+    const source: ViewSource = from ? { type: "artifact", chatId, path: open.path, from } : { type: "artifact", chatId, path: open.path };
+    const owner = (a: ChatArtifact) => (a.chatId && a.chatId !== chatId ? a.chatId : undefined);
+    return {
+      imageUrl: (p) => artifactUrl(chatId, p, true, open.chatId),
+      open: (p) => {
+        const a = artifacts.find((x) => x.path === p && owner(x) === from);
+        if (!a) return false;
+        void selectArtifact(a);
+        return true;
+      },
+      openAsTab: () => { openViewTab(chatId, source); closeArtifact(); },
+      linkFor: (anchor) => viewLink(window.location.origin, { workspaceId: wsId, chatId, source, anchor }),
+      loadFull: () => { void selectArtifact(open, false, FULL_MAX); },
+    };
+  }
 
   function closeArtifact() {
     setArtifactSelected(null);
@@ -461,10 +483,16 @@ export function ChatPane({
         // afterwards, otherwise every ⌘R jumps there again. Both paths via `openTarget`: an ARCHIVED chat opens too, read-only,
         // with the bar.
         if (onlyChat) return void (await openTarget(onlyChat, list, { projectCheck: false, openOtherwise: true }));
-        const wanted = new URLSearchParams(window.location.search).get("chat");
+        const params = new URLSearchParams(window.location.search);
+        const wanted = params.get("chat");
         if (wanted && (await openTarget(wanted, list, { projectCheck: false }))) {
+          // A link to a file and a heading in it (lib/viewer/source.ts `viewLink`): the chat opens it as a tab "View".
+          const view = viewFromAddress(params);
+          if (view) openViewTab(wanted, view.source, view.anchor);
           const u = new URL(window.location.href);
           u.searchParams.delete("chat");
+          u.searchParams.delete(VIEW_PARAMETER);
+          u.searchParams.delete(AT_PARAMETER);
           return window.history.replaceState({}, "", u.toString());
         }
         const saved = localStorage.getItem(chatKey);
@@ -1945,6 +1973,7 @@ export function ChatPane({
           inlineUrl={artifactUrl(activeId, artifactSelected.path, true, artifactSelected.chatId)}
           onClose={closeArtifact}
           onSave={artifactSelected.own === false || archived ? undefined : saveArtifact}
+          viewer={artifactViewer(activeId, artifactSelected)}
         />
       )}
 

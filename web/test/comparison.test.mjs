@@ -194,6 +194,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-comparison-"));
 const src = path.join(tmp, "src"), out = path.join(tmp, "out");
 fs.mkdirSync(path.join(src, "api"), { recursive: true });
 for (const d of LIB) fs.writeFileSync(path.join(src, d), SOURCES[d]);
+fs.mkdirSync(path.join(src, "viewer"), { recursive: true }); fs.writeFileSync(path.join(src, "viewer", "source.ts"), read("src", "lib", "viewer", "source.ts")); // chat-tabs.ts imports the address of a tab "View"
 fs.writeFileSync(path.join(src, "api", "lsp.ts"), read("src", "lib", "api", "lsp.ts"));
 fs.writeFileSync(path.join(src, "api", "core.ts"), "export async function api<T = unknown>(p: string, _o?: RequestInit): Promise<T> { throw new Error(`no network in the test: ${p}`); }\n");
 const copies = [];

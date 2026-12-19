@@ -145,7 +145,7 @@ test("(d) wiring: bar (folder before the artifact tree, window always), bubble (
   const folder = bar.indexOf("<OutputsFolder chatId={activeId} />");
   assert.ok(folder > 0, "the folder is in the artifact section");
   assert.ok(folder < bar.indexOf("artifacts.length === 0 ?"), "BEFORE the artifact tree — there even without artifacts");
-  assert.match(bar, /<OutputsWindow chatId=\{activeId\} onJump=\{\(\) => openRightSidebar\("artifacts"\)\} \/>/);
+  assert.match(bar, /<OutputsWindow chatId=\{activeId\} workspaceId=\{wsId\} onJump=\{\(\) => openRightSidebar\("artifacts"\)\} \/>/);
   assert.ok(bar.indexOf("<OutputsWindow") > bar.lastIndexOf("</AnimatedSwitch>"), "the window hangs outside the section switch");
   const bubble = withoutComments(read("components", "chat", "ChatBubbleRow.tsx"));
   assert.match(bubble, /useOutputsReferences\(chatId, text,/);

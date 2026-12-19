@@ -8,6 +8,18 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- File viewer (web): Markdown files from a chat's outputs, its artifacts, a chat folder's context and the code tab's preview
+  (⇧⌘V) now open in a full reader: highlighted code with a copy button, a table of contents beside the text that follows the
+  scroll, Mermaid diagrams, KaTeX formulas (`$…$`, `$$…$$`), GitHub alerts (`> [!NOTE]`), footnotes, task lists, `<details>`,
+  find in the document (⌘F), font size and line width, a zoom on images, wide tables that scroll by themselves, print or save
+  as PDF, copy as formatted text, and a link to the file or to one of its headings. Images and links resolve relative to the
+  file (a link to another file opens it in the same window, with Back); images from the web load without a referrer. Embedded
+  HTML is cleaned (no scripts, handlers, styles or forms). The libraries load only when a file is opened.
+- File window (web): drag its right or bottom edge or its corner to resize it (kept per device, a double-click resets it), or
+  switch it to full screen (Esc goes back first). A Markdown file has "Preview", "Source" and, for an own file, "Side by side"
+  (the editor beside the live preview); an own file still opens in the editor. A file over 1 MiB shows its first MiB with
+  "Load anyway" (up to 20 MiB). "Open as tab" puts the file into the chat's tab bar as a "View" tab, which a copied link
+  opens again (with the heading).
 - Code map: notes on functions. Right-click a box or row and choose "Add note", or use "Notes" in the selection's head over the
   question field; a small window beside the box lists the function's notes newest first (Markdown, each editable and deletable)
   and takes a new one (⌘Enter saves). A function with notes carries a quiet grey note mark with the count, a click opens the
@@ -115,6 +127,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- Markdown editor (web): tables and code blocks of an editable Markdown file draw again in the live preview; their widgets
+  declared a field named like CodeMirror's own `editable` getter, which threw in the browser bundle.
 - Codex subagents and chats in a project no longer fail with "refresh token was revoked" after a few days or after signing in again. The Codex login now lives in one shared folder that every project container mounts, and each Codex home links to it: a new sign-in reaches every project at once, and a token refresh inside a project is saved for everyone instead of spending the login. Every project container is recreated once, in its next idle moment.
 - Code map: the hover card grows with its longest name or path instead of cutting it, wraps only past the room in the pane, and
   moves to the left of the pointer near the right edge.

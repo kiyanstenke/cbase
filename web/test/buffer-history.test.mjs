@@ -38,6 +38,7 @@ const src = path.join(tmp, "src"), out = path.join(tmp, "out");
 fs.mkdirSync(path.join(src, "api"), { recursive: true });
 fs.symlinkSync(path.join(webDir, "node_modules"), path.join(tmp, "node_modules"), "dir");
 for (const f of ["file-status.ts", "code-instance.ts", "diff-tab.ts", "chat-tabs.ts", "buffer.ts"]) fs.writeFileSync(path.join(src, f), read("src", "lib", f));
+fs.mkdirSync(path.join(src, "viewer"), { recursive: true }); fs.writeFileSync(path.join(src, "viewer", "source.ts"), read("src", "lib", "viewer", "source.ts")); // chat-tabs.ts imports the address of a tab "View"
 fs.writeFileSync(path.join(src, "api", "core.ts"), "export async function api<T = unknown>(p: string, _o?: RequestInit): Promise<T> { throw new Error(`no network in the test: ${p}`); }\n");
 fs.writeFileSync(path.join(src, "buffer-history.ts"), source);
 const copies = Object.entries(SABOTAGES).map(([name, s], i) => {

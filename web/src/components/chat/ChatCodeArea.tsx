@@ -33,7 +33,8 @@ import { NavContext } from "@/components/code/navigation-connection";
 import { fileDownloadUrl } from "@/lib/api";
 import { targetName } from "@/components/chat/ChatTabBar";
 import { chatIsDeleted, type ChatTabsState } from "@/components/chat/chatTabs";
-import { nudgeFor, fileKey, copyOf, key as keyName, targetEqual, targetKey, type TabFile, type TabPreview, type TabTarget } from "@/lib/chat-tabs";
+import { nudgeFor, fileKey, copyOf, key as keyName, targetEqual, targetKey, inTarget, type TabFile, type TabPreview, type TabTarget } from "@/lib/chat-tabs";
+import { ViewTab } from "@/components/viewer/ViewTab";
 import { findInView, inView, coordinatesOf } from "@/lib/buffer-coordinates";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -43,7 +44,7 @@ export function ChatCodeArea({ t, tabs, workspace }: { t: T; tabs: ChatTabsState
   // The targets in the order they were first needed — a pane never changes its place (otherwise React would remount it).
   const queue = useRef<string[]>([]);
   const targets = new Map<string, TabTarget>();
-  for (const x of state.tabs) targets.set(targetKey(x.target), x.target);
+  for (const x of state.tabs) if (inTarget(x)) targets.set(targetKey(x.target), x.target);
   targets.set(targetKey(treeTarget), treeTarget);
   for (const k of targets.keys()) if (!queue.current.includes(k)) queue.current.push(k);
   const treeKey = targetKey(treeTarget);
@@ -64,7 +65,7 @@ export function ChatCodeArea({ t, tabs, workspace }: { t: T; tabs: ChatTabsState
       paths: state.tabs.filter((x): x is TabFile => x.kind === "file" && targetEqual(x.target, z)).map((x) => x.path),
       active: activeTab?.kind === "file" && targetEqual(activeTab.target, z) ? activeTab.path : null,
       // The front tab as key of the groups (lib/editor-inputs.ts) — the timeline also shows the diff's file.
-      input: activeTab && targetEqual(activeTab.target, z) ? inputFromTab(activeTab) : null,
+      input: activeTab && inTarget(activeTab) && targetEqual(activeTab.target, z) ? inputFromTab(activeTab) : null,
       content: diff ? (
         <DiffTabWrapper
           key={diffKey}
@@ -144,13 +145,21 @@ export function ChatCodeArea({ t, tabs, workspace }: { t: T; tabs: ChatTabsState
   return (
     <div
       ref={areaRef}
-      className="flex min-h-0 min-w-0 flex-1"
+      className="relative flex min-h-0 min-w-0 flex-1"
       // A file dropped over the code area is no chat attachment: the tree uploads it (CodePane), everything else
       // discards it — the stage below never sees the drop.
       onDragOver={(e) => { e.stopPropagation(); if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); } }}
       onDrop={(e) => { e.stopPropagation(); e.preventDefault(); }}
       data-chat-code-area
     >
+      {/* A file of the chat's outputs, artifacts or folder context (spec "Datei-Viewer" E10): it lives in no target, so it stands
+          ABOVE the panes, which stay mounted beneath it. */}
+      {activeTab?.kind === "view" && (
+        <div className="absolute inset-0 z-10 flex min-h-0 min-w-0 bg-panel" data-chat-view-tab>
+          <ViewTab key={keyName(activeTab)} source={activeTab.source} tabKey={keyName(activeTab)} nudge={tabs.nudge.seq}
+            workspaceId={workspace.id} chatId={tabs.chatId} />
+        </div>
+      )}
       {queue.current.filter((k) => targets.has(k)).map((targetK) => {
         const z = targets.get(targetK)!;
         const front = targetK === treeKey;

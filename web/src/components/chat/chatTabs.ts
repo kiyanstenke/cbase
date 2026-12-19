@@ -59,7 +59,7 @@ import {
   openPreview as previewOpen, toggleLock as lockToggle, toSource as sourceBack, switchPreview as previewSwitch,
   asPreview as asPreviewOpen,
   queue, writeDraft, writeStatus, storageKey, tabShortcut, tabOf, rename, dismissesDeletedChat, migrateDrafts, waitingForHuman, targetEqual, targetKey,
-  CODEMAP, CODEMAP_FOCUS_EVENT, codemapFocusFrom, lastFileTab,
+  CODEMAP, CODEMAP_FOCUS_EVENT, codemapFocusFrom, lastFileTab, inTarget, takeWaitingView, putViewAnchor,
   type View, type ChatSign, type CodeTab, type FileDraft, type TabState, type TabTarget,
 } from "@/lib/chat-tabs";
 import { writeFile } from "@/lib/diff-tab";
@@ -201,7 +201,7 @@ const loadStatus = (chatKey: string): TabState => {
 /** The buffer a tab shows: a file tab its file, a diff tab with a writable side that side's file; null: none in the window. The tab
  *  names target and path of its view, the buffer is canonical (lib/buffer-coordinates.ts). */
 const tabBuffer = (tab: CodeTab | null): Buffer | null => {
-  if (!tab || tab.kind === "preview") return null;
+  if (!tab || tab.kind === "preview" || tab.kind === "view") return null;
   const d = tab.kind === "file" ? tab.path : writeFile(tab.source); // a diff: the editable right side (lib/diff-tab.ts)
   return d === null ? null : findInView(coordinatesOf(tab.target), d);
 };
@@ -313,7 +313,7 @@ export function useChatTabs(e: {
   const ownProject = !activeChat || (activeChat.projectId ?? null) === (e.projectId ?? null);
   const chatTarget = useMemo(() => computeChatTarget({ workspaceId, projectId: e.projectId, instance: ownProject ? e.activeInstance : null }), [workspaceId, e.projectId, e.activeInstance, ownProject]);
   const activeTab = tabOf(state, state.active);
-  const treeTarget = activeTab?.target ?? chatTarget;
+  const treeTarget = (activeTab && inTarget(activeTab) ? activeTab.target : null) ?? chatTarget;
   // An unlocked preview follows the Markdown file in front (VS Code: the dynamic preview shows the active Markdown editor;
   // lib/chat-tabs.ts `followUpPreview`).
   const mdFront = activeTab?.kind === "file" && isMarkdown(activeTab.path) ? activeTab : null;
@@ -410,7 +410,7 @@ export function useChatTabs(e: {
     // A file tab whose buffer lies without a holder (the area was unmounted) still carries its unsaved text; asked then too.
     const stale = tab.kind === "file" ? tabBuffer(tab) : null;
     if (unsavedRef.current.has(key) || (stale?.dirty && stale.holders === 0)) {
-      const name = baseName(tab.kind === "diff" ? diffPath(tab.source) ?? tab.title ?? "" : tab.path);
+      const name = baseName(tab.kind === "diff" ? diffPath(tab.source) ?? tab.title ?? "" : tab.kind === "view" ? tab.source.path : tab.path);
       if (!(await question(t("\"{name}\" has unsaved changes. Close anyway?", { name }), { ok: t("Close"), danger: true }))) return false;
     }
     forget([key]);
@@ -608,9 +608,17 @@ export function useChatTabs(e: {
       if (!s || s.chatId !== chatKey) return;
       if (!visible()) return; // only the visible area of the same chat opens (and writes) the tab
       const tab = tabFromJump(s, chatTargetRef.current);
+      if (s.kind === "view") { takeWaitingView(chatKey); putViewAnchor(keyName(tab), s.anchor); }
       setStatus((x) => open(x, tab, { fixed: s.fixed, unsaved: carriesUnsaved(x) }));
     };
     window.addEventListener(CHAT_TAB_EVENT, enabled);
+    // A view asked for before this bar stood (a deep link opens the chat, then this hook mounts).
+    const waiting = takeWaitingView(chatKey);
+    if (waiting) {
+      const tab: CodeTab = { kind: "view", source: waiting.source };
+      putViewAnchor(keyName(tab), waiting.anchor);
+      setStatus((x) => open(x, tab, { fixed: true, unsaved: carriesUnsaved(x) }));
+    }
     return () => window.removeEventListener(CHAT_TAB_EVENT, enabled);
   }, [chatKey, setStatus, carriesUnsaved]);
 

@@ -59,6 +59,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-tab-bar-"));
 const src = path.join(tmp, "src"), out = path.join(tmp, "out");
 fs.mkdirSync(src, { recursive: true });
 fs.writeFileSync(path.join(src, "chat-tabs.ts"), read("src", "lib", "chat-tabs.ts"));
+fs.mkdirSync(path.join(src, "viewer"), { recursive: true }); fs.writeFileSync(path.join(src, "viewer", "source.ts"), read("src", "lib", "viewer", "source.ts")); // chat-tabs.ts imports the address of a tab "View"
 fs.writeFileSync(path.join(src, "explorer-decoration.ts"), read("src", "lib", "explorer-decoration.ts"));
 fs.writeFileSync(path.join(src, "tab-bar.ts"), SOURCE);
 const copies = [];
@@ -68,7 +69,7 @@ for (const [name, s] of Object.entries(SABOTAGES)) {
   copies.push({ name, file, catches: s.catches, places: SOURCE.split(s.old).length - 1 });
 }
 try {
-  execFileSync(process.execPath, [tsc, ...fs.readdirSync(src).map((d) => path.join(src, d)), "--outDir", out, "--rootDir", src, "--module", "es2022", "--target", "es2022", "--moduleResolution", "bundler", "--strict", "--skipLibCheck", "--lib", "es2022,dom"], { stdio: "pipe" });
+  execFileSync(process.execPath, [tsc, ...fs.readdirSync(src).filter((d) => d.endsWith(".ts")).map((d) => path.join(src, d)), "--outDir", out, "--rootDir", src, "--module", "es2022", "--target", "es2022", "--moduleResolution", "bundler", "--strict", "--skipLibCheck", "--lib", "es2022,dom"], { stdio: "pipe" });
 } catch (e) {
   const text = `${String(e.stdout || "")}${String(e.stderr || "")}`;
   const realError = text.split("\n").filter((z) => /error TS\d+/.test(z) && !/-sabotage-\d+\.ts\(/.test(z));
@@ -270,7 +271,7 @@ const SOURCE_CHECKS = {
     assert.ok(k.includes("useRootsUpfront([apiBase]);") && k.includes("root: rootNow(apiBase),"), "the files page does not read the root up front");
     assert.ok(k.includes("const copy = copyShortcut(e, { mac });"), "Alt+Cmd+C on the tab is not bound");
     const c = withoutComments(q.chat);
-    assert.ok(c.includes("useRootsUpfront(state.tabs.map((x) => x.target.apiBase));") && c.includes("root: rootNow(tab.target.apiBase),"), "the chat does not read the root up front");
+    assert.ok(c.includes("useRootsUpfront(state.tabs.filter(inTarget).map((x) => x.target.apiBase));") && c.includes("root: inTarget(tab) ? rootNow(tab.target.apiBase) : null,"), "the chat does not read the root up front");
     assert.ok(c.includes("const copy = copyShortcut(e, { mac: tabs.mac });"), "Alt+Cmd+C on the chat tab is not bound");
     const h = withoutComments(q.hook);
     assert.ok(h.includes("const m = s.active === CHAT ? null : menuShortcut(ev, r.environment, chord.current);"), "Alt+Cmd+T, Cmd+K U, Cmd+K W are not bound in the chat");
@@ -302,7 +303,7 @@ const SOURCE_CHECKS = {
     assert.ok(k.includes("openPreview: onPreview?.(p),"), "the files page does not pass \"Open Preview\" to the menu");
     const c = withoutComments(q.chat);
     assert.ok(c.includes("openPreview: tab.kind === \"file\" && isMarkdown(tab.path) ? () => tabs.openPreview(tab.target, tab.path) : undefined,"), "\"Open Preview\" is missing in the tab menu in the chat");
-    assert.ok(c.includes("showInExplorer: tab.kind === \"file\" ? () => tabs.showInExplorer(k) : undefined,") && c.includes("if (tab.kind === \"preview\") return null;"), "a preview in the chat has \"Copy Path\"/\"Reveal in Explorer View\"");
+    assert.ok(c.includes("showInExplorer: tab.kind === \"file\" ? () => tabs.showInExplorer(k) : undefined,") && c.includes("if (tab.kind === \"preview\" || tab.kind === \"view\") return null;"), "a preview in the chat has \"Copy Path\"/\"Reveal in Explorer View\"");
     const p = withoutComments(q.pane);
     assert.ok(p.includes("onPreview={(p) => (E.isFileTab(p) && isMarkdown(p) ? () => { const s0 = gr.ref.current; if (applyGroups((x) => E.openPreview(G.activateGroup(x, g.id), g.id, p)) !== s0) focusWish.current = g.id; } : undefined)}"), "the files page does not offer \"Open Preview\" (or in the wrong group)");
   },
@@ -345,7 +346,7 @@ const SOURCE_SABOTAGES = {
   "page does not pass the preview": { file: "tile", old: "openPreview: onPreview?.(p),", fresh: "", catches: "previewInMenu" },
   "chat without Open Preview": { file: "chat", old: "openPreview: tab.kind === \"file\" && isMarkdown(tab.path) ? () => tabs.openPreview(tab.target, tab.path) : undefined,", fresh: "", catches: "previewInMenu" },
   "chat preview in the explorer": { file: "chat", old: "showInExplorer: tab.kind === \"file\" ?", fresh: "showInExplorer: tab.kind !== \"diff\" ?", catches: "previewInMenu" },
-  "chat preview copies its path": { file: "chat", old: "  if (tab.kind === \"preview\") return null;\n", fresh: "", catches: "previewInMenu" },
+  "chat preview copies its path": { file: "chat", old: "  if (tab.kind === \"preview\" || tab.kind === \"view\") return null;\n", fresh: "", catches: "previewInMenu" },
   "page without Open Preview": { file: "pane", old: "onPreview={(p) => (E.isFileTab(p) && isMarkdown(p) ?", fresh: "onPreview={(p) => (false ?", catches: "previewInMenu" },
   "rename bypasses the list (page)": { file: "pane", old: "applyGroups((s) => E.followRename(s, (a) => (a === path ? to : a.startsWith(`${path}/`) ? to + a.slice(path.length) : a), followUpLocation, false, dirtyOf));", fresh: "void to;", catches: "listOverTheRule" },
   "delete bypasses the list (page)": { file: "pane", old: "applyGroups((s) => G.remove(s, E.hitsDeleted((a) => a === path || a.startsWith(path + \"/\"), dirtyOf, followUpLocation)));", fresh: "void path;", catches: "listOverTheRule" },

@@ -243,8 +243,8 @@ function inlineDOM(doc: Text, node: SyntaxNode, into: Node) {
 }
 
 class TablesWidget extends WidgetType {
-  constructor(readonly model: TablesModel, readonly doc: Text, readonly editable: boolean) { super(); }
-  eq(other: TablesWidget) { return other.model.src === this.model.src && other.editable === this.editable; }
+  constructor(readonly model: TablesModel, readonly doc: Text, readonly writable: boolean) { super(); }
+  eq(other: TablesWidget) { return other.model.src === this.model.src && other.writable === this.writable; }
   toDOM(view: EditorView) {
     const { header, rows, alignment } = this.model;
     const columns = Math.max(header.length, 1);
@@ -275,7 +275,7 @@ class TablesWidget extends WidgetType {
     }
     table.appendChild(tbody);
     wrap.appendChild(table);
-    if (this.editable) {
+    if (this.writable) {
       // Click into a cell: put the caret there so the source opens EXACTLY at that spot. The
       // position comes from the widget's current location (`posAtDOM`), not from stored numbers,
       // because the DOM is reused for identical source text.

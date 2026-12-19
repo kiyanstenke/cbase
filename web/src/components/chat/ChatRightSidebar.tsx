@@ -922,7 +922,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
       </section>
 
       {/* The open file from "Outputs": always mounted; a path in the chat opens it together with the bar (Artifacts). */}
-      <OutputsWindow chatId={activeId} onJump={() => openRightSidebar("artifacts")} />
+      <OutputsWindow chatId={activeId} workspaceId={wsId} onJump={() => openRightSidebar("artifacts")} />
 
       {/* The activity bar: 40 px, full height, far right. One 36 px button per section with an 18 px icon, counter badge top right and,
           on the shown section, the accent mark at the left edge. The order is BAR_SECTIONS; `aria-pressed` means "the panel shows

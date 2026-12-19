@@ -189,6 +189,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-editor-groups-"));
 const src = path.join(tmp, "src"), out = path.join(tmp, "out");
 fs.mkdirSync(path.join(src, "api"), { recursive: true });
 for (const d of ["editor-raster.ts", "tab-bar.ts", "chat-tabs.ts", "explorer-decoration.ts", "commandPalette.ts"]) fs.writeFileSync(path.join(src, d), read("src", "lib", d));
+fs.mkdirSync(path.join(src, "viewer"), { recursive: true }); fs.writeFileSync(path.join(src, "viewer", "source.ts"), read("src", "lib", "viewer", "source.ts")); // chat-tabs.ts imports the address of a tab "View"
 fs.writeFileSync(path.join(src, "api", "lsp.ts"), read("src", "lib", "api", "lsp.ts"));
 fs.writeFileSync(path.join(src, "api", "core.ts"), "export async function api<T = unknown>(p: string, _o?: RequestInit): Promise<T> { throw new Error(`no network in test: ${p}`); }\n");
 fs.writeFileSync(path.join(src, "editor-groups.ts"), SOURCE);

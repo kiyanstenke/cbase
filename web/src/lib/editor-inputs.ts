@@ -99,6 +99,7 @@ export function diffFile(q: DiffSource): string | null {
 export function inputFromTab(tab: CodeTab): string {
   if (tab.kind === "file") return tab.path;
   if (tab.kind === "preview") return previewKey(tab.path, Boolean(tab.locked));
+  if (tab.kind === "view") return `${MARKER}view:${tab.source.path}`; // no input of the groups (lives in no target)
   return diffKey(tab.source, tab.title);
 }
 /** What a tab is about (relative to the target): the file, the source of a preview, the file of a diff. */

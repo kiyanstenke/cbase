@@ -33,6 +33,8 @@
 // `cbase-chat-tab`, the open chat's hook hears it (`chatTabJumpFrom` checks the detail) and opens the tab. An event for a chat other
 // than the open one lapses silently.
 
+import { checkSource as checkViewSource, sourceKey as viewSourceKey, type ViewSource } from "./viewer/source.js";
+
 export const CHAT = "chat";
 export const FILES = "files";
 export const TERMINAL = "terminal";
@@ -80,8 +82,16 @@ export type TabDiff = { kind: "diff"; target: TabTarget; source: DiffSource; tit
  *  markdown file that is in front (`followUpPreview`; VS Code: a dynamic preview follows the active markdown editor); at most one of
  *  them per target (`openPreview` takes it again). */
 export type TabPreview = { kind: "preview"; target: TabTarget; path: string; locked?: boolean };
-export type CodeTab = TabFile | TabDiff | TabPreview;
+/** A file of the chat's outputs, artifacts or folder context in the file viewer (spec "Datei-Viewer" E10): "Open as tab" from
+ *  the file window or a deep link. It lives in NO target (lib/viewer/source.ts `ViewSource`): the code area draws it above its panes,
+ *  and everything that works on a target's tabs (rename, delete, buffers, git colours) passes it by. */
+export type TabView = { kind: "view"; source: ViewSource };
+/** A tab that lives in a target (file, diff, preview) — everything that maps tabs onto panes works on these. */
+export type TargetTab = TabFile | TabDiff | TabPreview;
+export type CodeTab = TargetTab | TabView;
 export type ChatTab = TabChat | CodeTab;
+/** Whether a tab lives in a target. */
+export const inTarget = (t: CodeTab): t is TargetTab => t.kind !== "view";
 
 /** The state of a chat's bar: the code tabs in bar order (the chat tab always stands in front and not in the list), the active key
  *  (`CHAT`, an open view or a tab's), the preview tab (at most one), the open views (explorer, terminal, browser, each at most once,
@@ -224,6 +234,7 @@ function sideStatus(x: unknown): SideStatus | null {
 /** A stored row as a tab, or null. The chat tab is never stored. */
 export function checkTab(x: unknown): CodeTab | null {
   if (!isObj(x)) return null;
+  if (x.kind === "view") { const source = checkViewSource(x.source); return source ? { kind: "view", source } : null; }
   const target = checkTarget(x.target);
   if (!target) return null;
   if (x.kind === "file") return pathValid(x.path) ? { kind: "file", target, path: x.path } : null;
@@ -259,6 +270,7 @@ export const sourceKey = (q: DiffSource): string => JSON.stringify(sourceParts(q
 /** A tab's equality: kind, target and source, no display fields. */
 export function key(tab: ChatTab): string {
   if (tab.kind === "chat") return CHAT;
+  if (tab.kind === "view") return `view:${viewSourceKey(tab.source)}`;
   const z = [tab.target.apiBase, tab.target.instance ?? ""];
   if (tab.kind === "file") return `file:${JSON.stringify([...z, tab.path])}`;
   if (tab.kind === "preview") return `preview:${JSON.stringify([...z, tab.path, tab.locked ? 1 : 0])}`;
@@ -526,6 +538,7 @@ export function rename(state: TabState, target: TabTarget, old: string, fresh: s
   for (const t of state.tabs) {
     const prior = key(t);
     let n: CodeTab = t;
+    if (t.kind === "view") { tabs.push(t); continue; }
     if (t.kind === "diff" && t.source.kind === "files") {
       const q = renameSource(t.source, form, location);
       if (q === null) { if (!o.unsaved?.(prior)) fallen.push(prior); }
@@ -561,6 +574,7 @@ export function removeFiles(state: TabState, target: TabTarget, path: string, di
   let s = state;
   const location: EventLocation = { target, map: o.map };
   for (const t of state.tabs) {
+    if (t.kind === "view") continue; // lives in no target
     // A two-file comparison per side, whatever target its tab stands in; everything else only in this target.
     const comparison = t.kind === "diff" && t.source.kind === "files";
     if (!comparison && (o.onlyCompare || !targetEqual(t.target, target))) continue;
@@ -878,7 +892,8 @@ export const CHAT_TAB_EVENT = "cbase-chat-tab";
  */
 export type ChatTabJump =
   | { chatId: string; kind: "file"; path: string; target: TabTarget | null; fixed: boolean }
-  | { chatId: string; kind: "diff"; source: DiffSource; target: TabTarget | null; title?: string; short?: string; fixed: boolean };
+  | { chatId: string; kind: "diff"; source: DiffSource; target: TabTarget | null; title?: string; short?: string; fixed: boolean }
+  | { chatId: string; kind: "view"; source: ViewSource; anchor: string | null; target: null; fixed: boolean };
 
 /**
  * Opens a diff tab in chat `chatId` (the git bar in the chat, `embedded`). `target` = the target the bar shows at this moment
@@ -897,12 +912,40 @@ export function openFileTab(chatId: string, path: string, o: { target?: TabTarge
   window.dispatchEvent(new CustomEvent<ChatTabJump>(CHAT_TAB_EVENT, { detail: { chatId, kind: "file", path, target: o.target ?? null, fixed: Boolean(o.fixed) } }));
 }
 
+/** A file in the viewer as a tab of chat `chatId` ("Open as tab" in the file window, a deep link), at the heading `anchor`. Fixed.
+ *  The wish also waits until that chat's bar stands (`takeWaitingView`): a deep link opens the chat first, its hook mounts later. */
+const waitingViews = new Map<string, { source: ViewSource; anchor: string | null }>();
+export function openViewTab(chatId: string, source: ViewSource, anchor: string | null = null): void {
+  if (!chatId) return;
+  waitingViews.set(chatId, { source, anchor });
+  window.dispatchEvent(new CustomEvent<ChatTabJump>(CHAT_TAB_EVENT, { detail: { chatId, kind: "view", source, anchor, target: null, fixed: true } }));
+}
+/** The view waiting for chat `chatId` (taken once). */
+export function takeWaitingView(chatId: string): { source: ViewSource; anchor: string | null } | null {
+  const v = waitingViews.get(chatId) ?? null;
+  waitingViews.delete(chatId);
+  return v;
+}
+/** The heading a view tab scrolls to once (deep link), by the tab's key. */
+const viewAnchors = new Map<string, string>();
+export const putViewAnchor = (keyName: string, anchor: string | null) => { if (anchor) viewAnchors.set(keyName, anchor); };
+export function takeViewAnchor(keyName: string): string | null {
+  const a = viewAnchors.get(keyName) ?? null;
+  viewAnchors.delete(keyName);
+  return a;
+}
+
 /** The detail checked: a body without a chat, with an invalid path, target or source is no jump. */
 export function chatTabJumpFrom(detail: unknown): ChatTabJump | null {
   if (!isObj(detail)) return null;
   const chatId = typeof detail.chatId === "string" ? detail.chatId.trim() : "";
   if (!chatId) return null;
   const fixed = detail.fixed === true;
+  if (detail.kind === "view") {
+    const source = checkViewSource(detail.source);
+    const anchor = typeof detail.anchor === "string" && detail.anchor.length <= 512 ? detail.anchor : null;
+    return source ? { chatId, kind: "view", source, anchor, target: null, fixed: true } : null;
+  }
   // A missing target is the chat's; a given one that does not hold is no jump (never silently “the chat's”).
   const withoutTarget = detail.target === null || detail.target === undefined;
   const target = withoutTarget ? null : checkTarget(detail.target);
@@ -921,6 +964,7 @@ export function chatTabJumpFrom(detail: unknown): ChatTabJump | null {
 
 /** A checked jump's tab: without a target in the chat's target. */
 export function tabFromJump(s: ChatTabJump, chatTargetNow: TabTarget): CodeTab {
+  if (s.kind === "view") return { kind: "view", source: s.source };
   const target = s.target ?? chatTargetNow;
   if (s.kind === "file") return { kind: "file", target, path: s.path };
   return { kind: "diff", target, source: s.source, ...(s.title ? { title: s.title } : {}), ...(s.short ? { short: s.short } : {}) };

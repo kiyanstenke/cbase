@@ -63,8 +63,8 @@ export function codeBlockModel(doc: Text, node: SyntaxNode): CodeBlockModel {
 }
 
 export class CodeBlockWidget extends WidgetType {
-  constructor(readonly model: CodeBlockModel, readonly editable: boolean) { super(); }
-  eq(other: CodeBlockWidget) { return other.model.src === this.model.src && other.editable === this.editable; }
+  constructor(readonly model: CodeBlockModel, readonly writable: boolean) { super(); }
+  eq(other: CodeBlockWidget) { return other.model.src === this.model.src && other.writable === this.writable; }
   toDOM(view: EditorView) {
     const { language, rows, rel } = this.model;
     const wrap = document.createElement("div");
@@ -88,7 +88,7 @@ export class CodeBlockWidget extends WidgetType {
     });
     pre.appendChild(code);
     wrap.appendChild(pre);
-    if (this.editable) {
+    if (this.writable) {
       // Click: caret at the clicked place so that the source opens EXACTLY there. The start comes from the widget's current position
       // (`posAtDOM`). A click on the scrollbar hits no text and stays the scrollbar's.
       wrap.addEventListener("mousedown", (e) => {

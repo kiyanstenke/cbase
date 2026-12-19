@@ -10,7 +10,7 @@
 // (cbase_folder_context_read versus cbase_artifacts_write).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE, api, type Chat, type ChatFolder } from "@/lib/api";
-import { ArtifactModal, ArtifactTree, type ChatArtifact, type ChatArtifactContent, artifactIsText, artifactKey, artifactTree, afterTheSave } from "@/components/ArtifactBrowser";
+import { ArtifactModal, ArtifactTree, FULL_MAX, type ChatArtifact, type ChatArtifactContent, artifactIsText, artifactKey, artifactTree, afterTheSave } from "@/components/ArtifactBrowser";
 import { useT } from "@/lib/i18n";
 import { filesOf, readableFile, type UploadSource } from "@/lib/drop-files";
 import { ghost } from "@/components/CbKit";
@@ -83,17 +83,17 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
       ? `/api/chat-folders/${folder.id}/context/file`
       : `/api/chats/${file.chatId}/artifacts/file`;
 
-  async function readFile(kind: "context" | "artifact", file: ChatArtifact) {
-    return api<ChatArtifactContent>(`${fileRoute(kind, file)}?path=${encodeURIComponent(file.path)}&maxBytes=1048576`);
+  async function readFile(kind: "context" | "artifact", file: ChatArtifact, maxBytes = 1048576) {
+    return api<ChatArtifactContent>(`${fileRoute(kind, file)}?path=${encodeURIComponent(file.path)}&maxBytes=${maxBytes}`);
   }
 
-  async function openFile(kind: "context" | "artifact", file: ChatArtifact) {
+  async function openFile(kind: "context" | "artifact", file: ChatArtifact, maxBytes?: number) {
     setOpen({ kind, file });
     setOpenContent(null);
     if (!artifactIsText(file.mime)) return;
     setOpenLoading(true);
     try {
-      const content = await readFile(kind, file);
+      const content = await readFile(kind, file, maxBytes);
       if (aliveRef.current) setOpenContent(content);
     } catch (e) {
       if (aliveRef.current) setOpenContent({ ...file, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: String(e) });
@@ -330,6 +330,18 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
           inlineUrl={open.kind === "context" ? contextUrl(open.file, true) : artifactUrl(open.file, true)}
           onClose={() => { setOpen(null); setOpenContent(null); }}
           onSave={saveOpenFile}
+          // The window as a viewer (spec "Datei-Viewer"): images and links relative to the file, within ITS set (the folder's
+          // context, or the artifacts of the file's chat); no tab and no link here — the folder view has no chat in front.
+          viewer={{
+            imageUrl: (p) => (open.kind === "context" ? contextUrl({ ...open.file, path: p }, true) : artifactUrl({ ...open.file, path: p }, true)),
+            open: (p) => {
+              const next = open.kind === "context" ? context.find((x) => x.path === p) : artifacts.find((x) => x.path === p && x.chatId === open.file.chatId);
+              if (!next) return false;
+              void openFile(open.kind, next);
+              return true;
+            },
+            loadFull: () => { void openFile(open.kind, open.file, FULL_MAX); },
+          }}
         />
       )}
     </div>

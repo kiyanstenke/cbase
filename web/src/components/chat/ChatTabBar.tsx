@@ -27,7 +27,7 @@ import { Menu, MenuEntry } from "@/components/CbKit";
 
 import type { ChatTabsState } from "@/components/chat/chatTabs";
 import {
-  VIEWS, BROWSER, CHAT, CODEMAP, FILES, TERMINAL, baseName, breadcrumbs, diffPath, projectIdOf, key as keyName, tabKey,
+  VIEWS, BROWSER, CHAT, CODEMAP, FILES, TERMINAL, baseName, breadcrumbs, diffPath, projectIdOf, key as keyName, tabKey, inTarget,
   type View, type CodeTab, type DiffSource, type TabTarget,
 } from "@/lib/chat-tabs";
 import { sourceLabel, targetPath } from "@/lib/diff-tab";
@@ -38,6 +38,7 @@ import { TabTile, copyText, problemOfTheFile, tabMenu, useDiagnosticTick, useRoo
 import { filesAddition, isGitKind, copyShortcut, nameAdditions, closeSet, tabColor, type CloseKind } from "@/lib/tab-bar";
 import { diffName } from "@/lib/editor-inputs";
 import { isMarkdown, previewTitle } from "@/lib/md-preview";
+import { sourceName } from "@/lib/viewer/source";
 import { TitleSymbolSvg } from "@/components/code/EditorTitleSymbols";
 
 const PlusIcon = () => (
@@ -60,6 +61,7 @@ export function targetName(workspace: Workspace, z: TabTarget): string {
 export function tabName(tab: CodeTab, t: T): string {
   if (tab.kind === "file") return baseName(tab.path);
   if (tab.kind === "preview") { const v = previewTitle(tab.path, Boolean(tab.locked)); return t(v.key, v.values); }
+  if (tab.kind === "view") return sourceName(tab.source);
   return diffName(tab.source, t, { title: tab.title, short: tab.short });
 }
 
@@ -74,7 +76,7 @@ export function targetRoot(workspace: Workspace, z: TabTarget): string | null {
  *  (repo + file; the file alone is relative to the REPO), a whole commit or a stash has none, nor does a preview (VS Code:
  *  a webview is no file: no "Copy path", no "Reveal in Explorer"). */
 export function tabRelPath(tab: CodeTab): string | null {
-  if (tab.kind === "preview") return null;
+  if (tab.kind === "preview" || tab.kind === "view") return null;
   if (tab.kind !== "diff") return tab.path;
   const d = diffPath(tab.source);
   return d === null ? null : targetPath(tab.source.repo, d);
@@ -112,7 +114,7 @@ const tabClass = (active: boolean, width = "max-w-[280px]") =>
 export function ChatTabBar({ t, tabs, chatName, right }: { t: T; tabs: ChatTabsState; chatName: string; right: React.ReactNode }) {
   const { status: state, character } = tabs;
   useDiagnosticTick();
-  useRootsUpfront(state.tabs.map((x) => x.target.apiBase)); // "Copy path" writes without await
+  useRootsUpfront(state.tabs.filter(inTarget).map((x) => x.target.apiBase)); // "Copy path" writes without await
   const scroll = useRef<HTMLDivElement>(null);
   // Make the active tab visible IN its bar: by hand instead of `scrollIntoView` (which also scrolled the ancestors, see CodePane).
   useEffect(() => {
@@ -135,7 +137,7 @@ export function ChatTabBar({ t, tabs, chatName, right }: { t: T; tabs: ChatTabsS
     const copy = copyShortcut(e, { mac: tabs.mac }); // Opt+Cmd+C / Opt+Shift+Cmd+C on the focused tab
     if (copy) {
       const tab = state.tabs.find((x) => keyName(x) === k);
-      const rel = tab ? tabRelPath(tab) : null, w = tab ? rootNow(tab.target.apiBase) : null;
+      const rel = tab ? tabRelPath(tab) : null, w = tab && inTarget(tab) ? rootNow(tab.target.apiBase) : null;
       if (!rel) return;
       e.preventDefault();
       if (copy === "relative") copyText(rel); else if (w) copyText(fullPath(w, rel));
@@ -239,8 +241,8 @@ export function ChatTabBar({ t, tabs, chatName, right }: { t: T; tabs: ChatTabsS
             const active = state.active === k;
             const preview = state.preview === k;
             const dirty = tabs.unsaved.has(k);
-            const instance = tabs.foreignInstance(tab.target);
-            const path = tab.kind === "diff" ? diffPath(tab.source) : tab.path;
+            const instance = inTarget(tab) ? tabs.foreignInstance(tab.target) : null;
+            const path = tab.kind === "diff" ? diffPath(tab.source) : tab.kind === "view" ? tab.source.path : tab.path;
             const name = tabName(tab, t);
             const git = tab.kind === "file" ? tabs.gitKindOf(tab.target, tab.path) : null;
             const color = tab.kind === "file" ? tabColor(isGitKind(git) ? git : null, problemOfTheFile(tab.target, tab.path)) : null;
@@ -252,7 +254,7 @@ export function ChatTabBar({ t, tabs, chatName, right }: { t: T; tabs: ChatTabsS
                 name={name}
                 addition={(tab.kind === "diff" ? filesAddition(tab.source, rootName) : undefined) ?? additions[i]}
                 symbolPath={tab.kind === "preview" ? null : path}
-                icon={tab.kind === "preview" ? <TitleSymbolSvg name="markdown-preview" /> : <DiffIcon />}
+                icon={tab.kind === "preview" || tab.kind === "view" ? <TitleSymbolSvg name="markdown-preview" /> : <DiffIcon />}
                 active={active}
                 preview={preview}
                 dirty={dirty}
@@ -273,7 +275,7 @@ export function ChatTabBar({ t, tabs, chatName, right }: { t: T; tabs: ChatTabsS
                   closeSet: (kind) => { void tabs.closeSet(kind, k); },
                   setCount: setCount(k),
                   relPath: tabRelPath(tab),
-                  root: rootNow(tab.target.apiBase),
+                  root: inTarget(tab) ? rootNow(tab.target.apiBase) : null,
                   showInExplorer: tab.kind === "file" ? () => tabs.showInExplorer(k) : undefined,
                   openPreview: tab.kind === "file" && isMarkdown(tab.path) ? () => tabs.openPreview(tab.target, tab.path) : undefined,
                   keep: () => tabs.keep(k), preview,
@@ -314,9 +316,9 @@ export function ChatTabBar({ t, tabs, chatName, right }: { t: T; tabs: ChatTabsS
 /** The title row while a code tab or the Explorer is in front: breadcrumbs or path and source, on the right the tab's buttons. */
 export function ChatTabTitle({ t, tabs, workspace }: { t: T; tabs: ChatTabsState; workspace: Workspace }) {
   const tab = tabs.activeTab;
-  const target = tab?.target ?? tabs.chatTarget;
-  const instance = tabs.foreignInstance(target);
-  const path = tab ? (tab.kind === "diff" ? diffPath(tab.source) : tab.path) : null;
+  const target = (tab && inTarget(tab) ? tab.target : null) ?? tabs.chatTarget;
+  const instance = tab && !inTarget(tab) ? null : tabs.foreignInstance(target);
+  const path = tab ? (tab.kind === "diff" ? diffPath(tab.source) : tab.kind === "view" ? tab.source.path : tab.path) : null;
   const parts = path ? breadcrumbs(path) : [];
   return (
     // `@container/chattitle`: a diff tab's side-by-side/inline toggle shows its label by the width of THIS row.

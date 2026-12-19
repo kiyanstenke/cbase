@@ -12,6 +12,9 @@ import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { useT } from "@/lib/i18n";
 import { ghost, primary, quietDanger, useFlat } from "@/components/CbKit";
 import { fmtSize } from "@/lib/chat-format";
+import { Reader } from "@/components/viewer/lazy";
+import { useViewerWindow } from "@/components/viewer/ViewerWindow";
+import { isMarkdown } from "@/lib/md-preview";
 
 export interface ChatArtifact {
   path: string;
@@ -251,7 +254,26 @@ interface ModalProps {
    *  `afterTheSave` in — NOT via a reload with `content = null`/`loading`: that made the editor give way to "Loading…" and be
    *  recreated (cursor, scroll position and undo were gone after every save). */
   onSave?: (text: string, expectedSha256: string) => Promise<string>;
+  /** The file viewer's hooks (spec "Datei-Viewer"); without them a Markdown file reads without images, links and the extras below. */
+  viewer?: ArtifactViewer;
 }
+
+/** What the file window needs from its caller to be a viewer: the address of a file next to the open one (images), opening one in
+ *  the window (links; false: not found), the file as a tab of the chat, the link to it, and loading beyond the 1 MiB preview. */
+export type ArtifactViewer = {
+  imageUrl: (path: string) => string;
+  open: (path: string) => boolean;
+  openAsTab?: () => void;
+  linkFor?: (anchor: string | null) => string | null;
+  /** Load the whole file (up to `FULL_MAX`); only offered while the content is truncated. */
+  loadFull?: () => void;
+};
+
+/** The most a file is loaded for the preview on request ("Load anyway", E11). */
+export const FULL_MAX = 20 * 1024 * 1024;
+
+/** How a Markdown file is shown: rendered, as source (the editor of an own file), or both side by side. */
+type Mode = "preview" | "source" | "split";
 
 /** File and content AFTER a manual save — from the server's response and the text that was saved, without re-reading and
  *  without an intermediate step through `null`. The window recognises by it (same sha256 as the save response) that it gets its
@@ -262,13 +284,24 @@ export function afterTheSave(file: ChatArtifact, saved: ChatArtifact, text: stri
   return { file: fresh, content: { ...fresh, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: text } };
 }
 
+const noImage = () => "";
+
 // Is the text read as Markdown (large headings, markers hidden) or as bare source? Markdown and plain text yes, JSON/YAML/code
 // no — there `**` and `#` mean nothing, and a rendering that swallows them would simply be wrong.
 const editsAsMarkdown = (mime: string) => mime.startsWith("text/markdown") || mime.startsWith("text/plain");
 
-export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineUrl, previewUrl, onClose, onSave }: ModalProps) {
+export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineUrl, previewUrl, onClose, onSave, viewer }: ModalProps) {
   const t = useT();
   const flat = useFlat();
+  const win = useViewerWindow();
+  const fullRef = useRef(false);
+  fullRef.current = win.full;
+  const markdownFile = editsAsMarkdown(artifact.mime) && (isMarkdown(artifact.path) || artifact.mime.startsWith("text/markdown"));
+  // E16: an own, editable file opens in the editor as before; everything else rendered.
+  const [mode, setMode] = useState<Mode>(() => (onSave ? "source" : "preview"));
+  // The files this window came from by a link (Back).
+  const trail = useRef<string[]>([]);
+  const [missing, setMissing] = useState("");
   // There is NO switch between reading and editing: the text stands as it reads and can be touched. It is editable only when
   // the FULL content is present — a truncated copy (>1 MiB) would shrink the file to the preview on save.
   const canEdit = !!onSave && content?.encoding === "utf8" && !content.truncated && !loading;
@@ -311,7 +344,9 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
     setSavedOnce(false);
     setError("");
     setCloseQuestions(false);
-  }, [fileKey]);
+    setMode(onSave ? "source" : "preview");
+    setMissing("");
+  }, [fileKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dirtyRef = useRef(false);
   dirtyRef.current = dirty;
@@ -392,12 +427,17 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
 
   const closeRef = useRef<() => void>(() => {});
   closeRef.current = () => {
+    leaveRef.current = null;
     if (dirtyRef.current) setCloseQuestions(true);
     else onClose();
   };
   const requestClose = () => closeRef.current();
+  // A link or Back with unsaved text asks the same question; its answer then FOLLOWS (instead of closing). Discard needs no reset: the
+  // file changes, and with it the draft (effect on `fileKey`).
+  const leaveRef = useRef<(() => void) | null>(null);
+  const leaveOrClose = () => { const go = leaveRef.current; leaveRef.current = null; setCloseQuestions(false); if (go) go(); else onClose(); };
   const saveAndClose = async () => {
-    if (await save()) onClose();
+    if (await save()) leaveOrClose();
   };
   const asksRef = useRef(false);
   asksRef.current = askToClose && dirty;
@@ -406,8 +446,11 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // is always intercepted, else the browser would open "Save page".
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A key a part inside already took (the viewer's find field, its image zoom) is theirs.
+      if (e.defaultPrevented) return;
       if (e.key === "Escape") {
-        if (asksRef.current) setCloseQuestions(false);
+        if (asksRef.current) { leaveRef.current = null; setCloseQuestions(false); }
+        else if (fullRef.current) win.setFull(false);
         else closeRef.current();
         return;
       }
@@ -418,7 +461,23 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [save]);
+  }, [save]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A link to another file of the same root: opened in this window, the way back remembered.
+  const openLinked = useCallback((path: string) => {
+    if (!viewer) return;
+    const from = artifact.path;
+    const go = () => { if (viewer.open(path)) { trail.current.push(from); setMissing(""); } else setMissing(path); };
+    if (dirtyRef.current) { leaveRef.current = go; setCloseQuestions(true); return; }
+    go();
+  }, [viewer, artifact.path]);
+  const back = () => {
+    const prev = trail.current[trail.current.length - 1];
+    if (!prev || !viewer) return;
+    const go = () => { trail.current.pop(); viewer.open(prev); };
+    if (dirtyRef.current) { leaveRef.current = go; setCloseQuestions(true); return; }
+    go();
+  };
 
   // Short state next to path and size.
   const note = error
@@ -449,24 +508,41 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // the visible part and ESTIMATES the height of the remaining lines; if an outer surface scrolls, it cannot follow the scroll
   // position when re-measuring — the document "breathes" under the scrollbar, and a jump to the end lands short of it. As its
   // own scroll area CodeMirror holds the anchor itself.
-  const markdownEditor = edited && editsAsMarkdown(artifact.mime);
-  const textEditor = edited && !markdownEditor;
+  // A Markdown file: preview, source or both. The source of an own file is the editor; of a foreign one the bare text.
+  const readyText = content?.encoding === "utf8" && !loading ? content : null;
+  const showsReader = markdownFile && mode !== "source" && (edited || (!!readyText && !editorComes));
+  const markdownEditor = edited && editsAsMarkdown(artifact.mime) && (!markdownFile || mode !== "preview");
+  const textEditor = edited && !editsAsMarkdown(artifact.mime);
   const pdf = artifact.mime === "application/pdf";
-  const selfScrolling = edited || pdf || !!previewUrl;
+  const selfScrolling = edited || pdf || !!previewUrl || showsReader;
+  const canSplit = markdownFile && edited;
 
+  const truncatedRow = (body: ChatArtifactContent) => body.truncated && (
+    <p className="shrink-0 px-4 py-2 text-[11.5px] text-warn">
+      {t("Preview truncated after 1 MiB. Download the file for the full content.")}
+      {viewer?.loadFull && artifact.size <= FULL_MAX && (
+        <button type="button" data-artifact-load-full onClick={viewer.loadFull} className="ml-2 font-medium text-accent hover:underline">{t("Load anyway")}</button>
+      )}
+    </p>
+  );
   const read = (body: ChatArtifactContent) => (
     <div className="min-w-0 text-[13px]">
-      {editsAsMarkdown(artifact.mime) ? (
+      {editsAsMarkdown(artifact.mime) && !markdownFile ? (
         <Markdown src={body.content} />
       ) : (
         <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-fg">{body.content}</pre>
       )}
-      {body.truncated && (
-        <p className="mt-4 text-[11.5px] text-warn">
-          {t("Preview truncated after 1 MiB. Download the file for the full content.")}
-        </p>
-      )}
+      {truncatedRow(body)}
     </div>
+  );
+  const reader = (text: string) => (
+    <Reader
+      text={text}
+      path={artifact.path}
+      imageUrl={viewer?.imageUrl ?? noImage}
+      onFile={(p) => openLinked(p)}
+      linkFor={viewer?.linkFor}
+    />
   );
 
   // A click beside it closes — but only if the POINTER PRESS was beside it too. Whoever starts a text selection in the editor and
@@ -483,27 +559,51 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
     // the bottom and be clipped by it (the scroll area ended before the last line), and in the folder view the conversation's
     // header (z-20, later in the DOM) lay over the modal.
     <div
-      className={`cb-kit cb-overlay cb-overlay-in fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-6${flat}`}
-      onMouseDown={(e) => { pressOnVeil.current = e.target === e.currentTarget; }}
+      className={`cb-kit cb-overlay cb-overlay-in fixed inset-0 z-[70] flex items-center justify-center ${win.full ? "p-0" : "p-3 sm:p-6"}${flat}`}
+      onMouseDown={(e) => { pressOnVeil.current = e.target === e.currentTarget && !win.dragging(); }}
       onClick={(e) => { if (e.target === e.currentTarget && pressOnVeil.current) requestClose(); }}
     >
+      {/* The frame carries the size and the drag handles; the sheet inside it clips its content to the rounded corners — a handle
+         inside the sheet would be clipped there too, and a press on the corner would land on the veil (and close the window). */}
+      <div
+        data-viewer-window={win.full ? "full" : "window"}
+        style={win.style}
+        className={`relative max-h-full max-w-full ${win.full ? "h-full w-full" : ""}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+      {win.handles}
       <div
         role="dialog"
         aria-modal="true"
         aria-label={artifact.path}
-        className="cb-sheet cb-pop-in flex h-[min(88vh,900px)] max-h-full w-[min(980px,calc(100vw-2rem))] flex-col overflow-hidden rounded-3xl text-fg"
-        onClick={(e) => e.stopPropagation()}
+        className={`cb-sheet cb-pop-in flex h-full w-full flex-col overflow-hidden text-fg ${win.full ? "rounded-none" : "rounded-3xl"}`}
       >
         <header className="flex shrink-0 items-center gap-3 border-b border-edge px-4 py-3">
-          <span className="shrink-0 text-accent"><FileIcon mime={artifact.mime} /></span>
+          {trail.current.length > 0 ? (
+            <button type="button" onClick={back} aria-label={t("Back")} title={t("Back")} data-artifact-back
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-dim transition-colors hover:bg-hover hover:text-fg">
+              {svg(<path d="M15 18l-6-6 6-6" />, 15)}
+            </button>
+          ) : <span className="shrink-0 text-accent"><FileIcon mime={artifact.mime} /></span>}
           <div className="min-w-0 flex-1">
             <div className="truncate font-mono text-[13px] font-medium text-fg">{artifact.path}</div>
             <div className="truncate text-[11px] text-dim">
               {artifact.mime} · {fmtSize(artifact.size)}
               {artifact.own === false && <> · {t("shared from \"{chat}\"", { chat: artifact.chatTitle || "" })}</>}
               {note && <> · <span className={note.tone} title={note.text}>{note.text}</span></>}
+              {missing && <> · <span className="text-danger">{t("Not found: {path}", { path: missing })}</span></>}
             </div>
           </div>
+          {markdownFile && (
+            <div role="radiogroup" aria-label={t("View")} className="flex shrink-0 items-center rounded-full border border-edge p-0.5" data-artifact-mode>
+              {([["preview", t("Preview")], ["source", t("Source##mode")], ...(canSplit ? [["split", t("Side by side")]] : [])] as [Mode, string][]).map(([m, label]) => (
+                <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
+                  className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors ${mode === m ? "bg-hover text-fg" : "text-dim hover:text-fg"}`}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           {edited && (
             <button
               type="button"
@@ -522,6 +622,19 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
           >
             {t("Download")}
           </a>
+          {viewer?.openAsTab && (
+            <button type="button" onClick={viewer.openAsTab} aria-label={t("Open as tab")} title={t("Open as tab")} data-artifact-as-tab
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-dim transition-colors hover:bg-hover hover:text-fg">
+              {svg(<><rect x="3" y="5" width="18" height="15" rx="2" /><path d="M3 9h18M9 5v4" /></>, 15)}
+            </button>
+          )}
+          <button type="button" onClick={() => win.setFull(!win.full)} aria-pressed={win.full}
+            aria-label={win.full ? t("Exit full screen") : t("Full screen")} title={win.full ? t("Exit full screen") : t("Full screen")} data-artifact-full
+            className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-dim transition-colors hover:bg-hover hover:text-fg">
+            {win.full
+              ? svg(<><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></>, 15)
+              : svg(<><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></>, 15)}
+          </button>
           <button
             type="button"
             onClick={requestClose}
@@ -536,8 +649,8 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
         {askToClose && dirty && (
           <div role="alert" data-artifact-close className="flex shrink-0 flex-wrap items-center gap-2 border-b border-edge px-4 py-2.5">
             <span className="min-w-0 flex-1 text-[12.5px] text-fg">{t("Unsaved changes")}</span>
-            <button type="button" onClick={() => setCloseQuestions(false)} className={ghost}>{t("Cancel")}</button>
-            <button type="button" onClick={onClose} className={quietDanger}>{t("Discard changes")}</button>
+            <button type="button" onClick={() => { leaveRef.current = null; setCloseQuestions(false); }} className={ghost}>{t("Cancel")}</button>
+            <button type="button" onClick={leaveOrClose} className={quietDanger}>{t("Discard changes")}</button>
             <button
               type="button"
               autoFocus
@@ -550,12 +663,28 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
           </div>
         )}
         <div className={selfScrolling ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "cb-scroll min-h-0 flex-1 overflow-auto p-4"}>
-          {markdownEditor ? (
+          {markdownEditor && mode === "split" && markdownFile ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col text-[13px]">
+              {staleRow}
+              <div className="flex min-h-0 min-w-0 flex-1">
+                <div className="min-h-0 min-w-0 flex-1 border-r border-edge px-4">
+                  <MarkdownEditor value={draft} onChange={setDraft} variant="reading" height="100%" padding="16px 0" className="h-full" />
+                </div>
+                <div className="min-h-0 min-w-0 flex-1">{reader(draft)}</div>
+              </div>
+            </div>
+          ) : markdownEditor ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col text-[13px]">
               {staleRow}
               <div className="min-h-0 min-w-0 flex-1 px-4">
                 <MarkdownEditor value={draft} onChange={setDraft} variant="reading" height="100%" padding="16px 0" className="h-full" />
               </div>
+            </div>
+          ) : showsReader ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {staleRow}
+              {!edited && readyText && truncatedRow(readyText)}
+              <div className="min-h-0 min-w-0 flex-1">{reader(edited ? draft : readyText?.content ?? "")}</div>
             </div>
           ) : textEditor ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -594,6 +723,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>,
     document.body,

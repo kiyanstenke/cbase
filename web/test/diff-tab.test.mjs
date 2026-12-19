@@ -106,6 +106,7 @@ fs.writeFileSync(path.join(src, "real.ts"), source);
 fs.writeFileSync(path.join(src, "i18n-de.ts"), enSource);
 // diff-tab.ts imports the TYPE `DiffSource` from lib/chat-tabs.ts (ONE type) — that leaf lies beside it.
 fs.writeFileSync(path.join(src, "chat-tabs.ts"), read("src", "lib", "chat-tabs.ts"));
+fs.mkdirSync(path.join(src, "viewer"), { recursive: true }); fs.writeFileSync(path.join(src, "viewer", "source.ts"), read("src", "lib", "viewer", "source.ts")); // chat-tabs.ts imports the address of a tab "View"
 const sabotages = Object.entries(SABOTAGES).map(([name, { old, fresh }], i) => {
   const file = `sabotage-${i}.ts`;
   fs.writeFileSync(path.join(src, file), source.replace(old, fresh));
@@ -113,7 +114,7 @@ const sabotages = Object.entries(SABOTAGES).map(([name, { old, fresh }], i) => {
 });
 try {
   execFileSync(process.execPath, [
-    tsc, ...fs.readdirSync(src).map((f) => path.join(src, f)),
+    tsc, ...fs.readdirSync(src).filter((f) => f.endsWith(".ts")).map((f) => path.join(src, f)),
     "--outDir", out, "--module", "es2022", "--target", "es2022", "--moduleResolution", "bundler", "--strict",
   ], { stdio: "pipe" });
 } catch (e) {

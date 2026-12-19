@@ -12,7 +12,10 @@
 //                  Markdown directly, other text as source (up to 1 MiB), everything else as a download. Always mounted
 //                  in the bar: a click on a path in the chat opens the file and the bar on Artifacts (`onJump`).
 import { useEffect, useMemo, useState } from "react";
-import { ArtifactModal, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
+import { ArtifactModal, FULL_MAX, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
+import { loadText } from "@/components/viewer/viewer-file";
+import { openViewTab } from "@/lib/chat-tabs";
+import { viewLink, type ViewSource } from "@/lib/viewer/source";
 import { outputFolderUrl, outputPreviewUrl, outputUrl } from "@/lib/api";
 import { type OutputEntry, type OutputsNode, INTERNAL_KEY, officeDocument, outputMime, outputsTree, outputsWay, filterOutputs } from "@/lib/outputs";
 import { fmtSize } from "@/lib/chat-format";
@@ -193,12 +196,14 @@ export function OutputsFolder({ chatId }: { chatId: string }) {
 }
 
 /** The open file (see header). `onJump`: a click on a path in the chat; the bar switches to Artifacts. */
-export function OutputsWindow({ chatId, onJump }: { chatId: string | null; onJump: () => void }) {
+export function OutputsWindow({ chatId, workspaceId, onJump }: { chatId: string | null; workspaceId: string; onJump: () => void }) {
   const open = useOpenOutput();
   const jump = useOutputsJump();
   const state = useOutputs(chatId);
   const [content, setContent] = useState<ChatArtifactContent | null>(null);
   const [loading, setLoading] = useState(false);
+  // "Load anyway" (spec "Datei-Viewer" E11): the file whose whole text (up to 20 MiB) was asked for.
+  const [fullFor, setFullFor] = useState<string | null>(null);
 
   useEffect(() => {
     if (jump && chatId && jump.chatId === chatId) onJump();
@@ -214,26 +219,26 @@ export function OutputsWindow({ chatId, onJump }: { chatId: string | null; onJum
     createdAt: entry.changed, modifiedAt: entry.changed, sha256: "",
   }), [entry?.path, entry?.size, entry?.changed]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Read text (Markdown, plain text, JSON, code) up to 1 MiB: the same route as the download, only `inline`.
+  // Read text (Markdown, plain text, JSON, code) up to 1 MiB, or up to 20 MiB after "Load anyway": the same route as the download,
+  // only `inline`, cut off while streaming (components/viewer/viewer-file.ts).
+  const full = !!file && fullFor === file.path;
   useEffect(() => {
     setContent(null);
     if (!file || !chatId) return;
     const text = file.mime.startsWith("text/") || /json|yaml/.test(file.mime);
-    if (!text || file.size > PREVIEW_MAX) return;
-    let cancelled = false;
+    if (!text || file.size > FULL_MAX) return;
+    const ac = new AbortController();
     setLoading(true);
-    fetch(outputUrl(chatId, file.path, true))
-      .then(async (r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const s = await r.text();
-        if (!cancelled) setContent({ ...file, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: s });
-      })
-      .catch(() => { if (!cancelled) setContent(null); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [file, chatId]);
+    loadText({ type: "output", chatId, path: file.path }, full ? FULL_MAX : PREVIEW_MAX, ac.signal)
+      .then((r) => { if (!ac.signal.aborted) setContent({ ...file, offset: 0, nextOffset: null, truncated: r.truncated, encoding: "utf8", content: r.text }); })
+      .catch(() => { if (!ac.signal.aborted) setContent(null); })
+      .finally(() => { if (!ac.signal.aborted) setLoading(false); });
+    return () => ac.abort();
+  }, [file, chatId, full]);
 
   if (!file || !chatId) return null;
+  const source: ViewSource = { type: "output", chatId, path: file.path };
+  const known = new Set(state.list?.entries.map((e) => e.path) ?? []);
   return (
     <ArtifactModal
       artifact={file}
@@ -243,6 +248,13 @@ export function OutputsWindow({ chatId, onJump }: { chatId: string | null; onJum
       inlineUrl={outputUrl(chatId, file.path, true)}
       previewUrl={officeDocument(file.name) ? outputPreviewUrl(chatId, file.path) : undefined}
       onClose={() => openOutputFile(chatId, null)}
+      viewer={{
+        imageUrl: (p) => outputUrl(chatId, p, true),
+        open: (p) => { if (!known.has(p)) return false; openOutputFile(chatId, p); return true; },
+        openAsTab: () => { openViewTab(chatId, source); openOutputFile(chatId, null); },
+        linkFor: (anchor) => viewLink(window.location.origin, { workspaceId, chatId, source, anchor }),
+        loadFull: () => setFullFor(file.path),
+      }}
     />
   );
 }

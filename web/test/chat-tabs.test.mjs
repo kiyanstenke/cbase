@@ -115,6 +115,9 @@ const out = path.join(tmp, "out");
 fs.mkdirSync(src);
 fs.writeFileSync(path.join(src, "real.ts"), source);
 fs.writeFileSync(path.join(src, "i18n-de.ts"), enSource);
+// The one import of the model: the address of a tab "View" (lib/viewer/source.ts, a leaf without imports).
+fs.mkdirSync(path.join(src, "viewer"));
+fs.writeFileSync(path.join(src, "viewer", "source.ts"), read("src", "lib", "viewer", "source.ts"));
 const copies = Object.entries(SABOTAGES).map(([name, s], i) => {
   const file = `sabotage-${i}.ts`;
   fs.writeFileSync(path.join(src, file), source.replace(s.old, s.fresh));
@@ -123,7 +126,7 @@ const copies = Object.entries(SABOTAGES).map(([name, s], i) => {
 // Type errors count only in the REAL source and the dictionary: a sabotage may break the type (tsc still emits), it is meant to be
 // caught by BEHAVIOUR.
 try {
-  execFileSync(process.execPath, [tsc, ...fs.readdirSync(src).map((f) => path.join(src, f)),
+  execFileSync(process.execPath, [tsc, ...fs.readdirSync(src).filter((f) => f.endsWith(".ts")).map((f) => path.join(src, f)), path.join(src, "viewer", "source.ts"),
     "--outDir", out, "--module", "es2022", "--target", "es2022", "--moduleResolution", "bundler", "--lib", "es2022,dom", "--strict"], { stdio: "pipe" });
 } catch (e) {
   const text = `${String(e.stdout || "")}${String(e.stderr || "")}`;

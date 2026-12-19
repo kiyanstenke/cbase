@@ -146,6 +146,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-editor-inputs-"));
 const src = path.join(tmp, "src"), out = path.join(tmp, "out");
 fs.mkdirSync(path.join(src, "api"), { recursive: true });
 for (const d of LIB) fs.writeFileSync(path.join(src, d), SOURCES[d]);
+fs.mkdirSync(path.join(src, "viewer"), { recursive: true }); fs.writeFileSync(path.join(src, "viewer", "source.ts"), read("src", "lib", "viewer", "source.ts")); // chat-tabs.ts imports the address of a tab "View"
 fs.writeFileSync(path.join(src, "api", "lsp.ts"), read("src", "lib", "api", "lsp.ts"));
 fs.writeFileSync(path.join(src, "api", "core.ts"), "export async function api<T = unknown>(p: string, _o?: RequestInit): Promise<T> { throw new Error(`no network in test: ${p}`); }\n");
 const copies = [];
@@ -451,7 +452,7 @@ function sources(q) {
   assert.ok(c.includes("const fixed = Boolean(o.fixed) || !settingsRef.current.preview;") && c.includes("applyGroups((s) => G.open(s, E.diffKey(source, o.title), { fixed, unsaved: dirtyOf }));"), "the timeline diff opens no tab");
   // The timeline stays when its entry opens its diff (VS Code: the diff shows the same file) — it reads the file of the tab in front.
   assert.ok(c.includes("const timeAxisFile = E.timeAxisFile(controlled ? (controlled.input ?? activePath) : activeKeyIntern);")
-    && ch.includes("input: activeTab && targetEqual(activeTab.target, z) ? inputFromTab(activeTab) : null,")
+    && ch.includes("input: activeTab && inTarget(activeTab) && targetEqual(activeTab.target, z) ? inputFromTab(activeTab) : null,")
     && c.includes("activeFile={isActive && timeAxisFile && !timeAxisFile.startsWith(\"/\") ? timeAxisFile : null}"), "the timeline goes empty as soon as a diff is in front");
   assert.ok(c.includes("{input?.kind === \"diff\" && g.active && diffFor(g, g.active, input.source)}")
     && c.includes("<DiffInput t={t} tabKey={key} source={source} target={target} editor={editorHolder} buttonsIn={diffLocations[g.id] ?? null} location={diffLocation(g.id)} status={fileStatus}")
@@ -485,7 +486,7 @@ function sources(q) {
   assert.ok(d.includes("const r = roleOf(rk);") && d.includes("remember = () => { if (alive) rememberRole(rk, { top: roller.scrollTop, header: b.state.selection.main.head }); };")
     && d.includes("roller.addEventListener(\"scroll\", remember, { passive: true });"), "the diff loses scroll position/caret on tab switch");
   assert.ok(d.includes("run.current.onCount?.(null);"), "the change count stays after detaching");
-  assert.ok(mv.includes("f.scrollTop = (scrollKey ? roleOf(scrollKey)?.top : undefined) ?? 0;") && mv.includes("const remember = () => rememberRole(scrollKey, { top: f.scrollTop });"), "the preview loses its scroll position on tab switch");
+  assert.ok(mv.includes("const top = z === undefined ? (scrollKey ? roleOf(scrollKey)?.top : undefined) ?? 0 : null;") && mv.includes("const remember = () => rememberRole(scrollKey, { top: f.scrollTop });"), "the preview loses its scroll position on tab switch");
   // The palette lists only file tabs as open editors — not a file held only by a diff.
   assert.ok(c.includes("open: isControlled ? tabs.map((x) => x.path) : E.openFiles(gr.state),"), "the palette lists files held only by a diff");
   // Buffer: diffs of the unstaged change hold it; closing asks only the last holder.
@@ -514,7 +515,7 @@ const SOURCE_SABOTAGES = [
   ["timeline without setting", "pane", "const fixed = Boolean(o.fixed) || !settingsRef.current.preview;", "const fixed = Boolean(o.fixed);"],
   ["timeline only at file tabs", "pane", "const timeAxisFile = E.timeAxisFile(controlled ? (controlled.input ?? activePath) : activeKeyIntern);", "const timeAxisFile = activePath;"],
   ["timeline in the chat empty at diff", "pane", "controlled ? (controlled.input ?? activePath) : activeKeyIntern", "controlled ? activePath : activeKeyIntern"],
-  ["chat does not report the tab in front", "chat", "input: activeTab && targetEqual(activeTab.target, z) ? inputFromTab(activeTab) : null,", "input: null,"],
+  ["chat does not report the tab in front", "chat", "input: activeTab && inTarget(activeTab) && targetEqual(activeTab.target, z) ? inputFromTab(activeTab) : null,", "input: null,"],
   ["timeline reads the file tab", "pane", "activeFile={isActive && timeAxisFile && !timeAxisFile.startsWith(\"/\") ? timeAxisFile : null}", "activeFile={active && activePath && !activePath.startsWith(\"/\") ? activePath : null}"],
   ["timeline without tab", "pane", "applyGroups((s) => G.open(s, E.diffKey(source, o.title), { fixed, unsaved: dirtyOf }));", ""],
   ["diff tab empty", "pane", "{input?.kind === \"diff\" && g.active && diffFor(g, g.active, input.source)}", ""],
