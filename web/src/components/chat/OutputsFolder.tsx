@@ -12,7 +12,7 @@
 //                  Markdown directly, other text as source (up to 1 MiB), everything else as a download. Always mounted
 //                  in the bar: a click on a path in the chat opens the file and the bar on Artifacts (`onJump`).
 import { useEffect, useMemo, useState } from "react";
-import { ArtifactModal, FULL_MAX, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
+import { ArtifactModal, FULL_MAX, artifactIsText, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
 import { loadText } from "@/components/viewer/viewer-file";
 import { openViewTab } from "@/lib/chat-tabs";
 import { viewLink, type ViewSource } from "@/lib/viewer/source";
@@ -225,7 +225,7 @@ export function OutputsWindow({ chatId, workspaceId, onJump }: { chatId: string 
   useEffect(() => {
     setContent(null);
     if (!file || !chatId) return;
-    const text = file.mime.startsWith("text/") || /json|yaml/.test(file.mime);
+    const text = artifactIsText(file.mime, file.path);
     if (!text || file.size > FULL_MAX) return;
     const ac = new AbortController();
     setLoading(true);

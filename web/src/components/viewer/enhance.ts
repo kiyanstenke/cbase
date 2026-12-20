@@ -146,3 +146,21 @@ export async function enhance(root: HTMLElement, texts: EnhanceTexts, live: () =
     diagrams(root, texts.diagramFailed, live).catch(() => undefined),
   ]);
 }
+
+/** A whole file coloured line by line (the code view, components/viewer/CodeView.tsx): one HTML string per line (Shiki's own spans,
+ *  escaped text), or null when the language is unknown. */
+export async function highlightLines(code: string, lang: string): Promise<string[] | null> {
+  const id = lang in ALIAS ? ALIAS[lang] : lang;
+  if (!id) return null;
+  const h = await loadHighlighter();
+  languages ??= import("shiki/langs").then((m) => m as unknown as Record<string, unknown>).catch(() => ({}));
+  const bundled = ((await languages) as { bundledLanguages?: Record<string, () => Promise<unknown>> }).bundledLanguages ?? {};
+  if (!bundled[id]) return null;
+  if (!h.getLoadedLanguages().includes(id)) await h.loadLanguage(bundled[id]);
+  const tpl = document.createElement("template");
+  tpl.innerHTML = h.codeToHtml(code, { lang: id, themes: { light: "github-light", dark: "github-dark" }, defaultColor: false });
+  const lines = [...tpl.content.querySelectorAll("code > .line")].map((l) => l.innerHTML);
+  // Shiki gives a final newline its own empty line; lib/viewer/lines.ts `splitLines` does not (the counts must match).
+  if (lines.length > 1 && /\n$/.test(code) && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}

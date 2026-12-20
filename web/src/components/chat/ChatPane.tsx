@@ -383,7 +383,7 @@ export function ChatPane({
     setArtifactSelected(artifact);
     artifactSelectedRef.current = artifact;
     if (!reload) setArtifactContent(null);
-    if (!activeIdRef.current || !artifactIsText(artifact.mime)) return;
+    if (!activeIdRef.current || !artifactIsText(artifact.mime, artifact.path)) return;
     if (!reload) setArtifactLoading(true);
     try {
       // Shared artifacts (chat folders) belong to another chat: the server checks via the folder whether this chat may see them.

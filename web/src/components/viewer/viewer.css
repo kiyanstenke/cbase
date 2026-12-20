@@ -154,3 +154,20 @@
 @media print {
   .cb-viewer-print .md-doc pre.md-code, .cb-viewer-print .md-doc .md-table, .cb-viewer-print .md-doc .md-mermaid { break-inside: avoid; }
 }
+
+/* The format views (components/viewer/FormatView.tsx). */
+.cb-viewer-checker {
+  background-color: var(--color-panel);
+  background-image: linear-gradient(45deg, var(--color-edge) 25%, transparent 25%), linear-gradient(-45deg, var(--color-edge) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--color-edge) 75%), linear-gradient(-45deg, transparent 75%, var(--color-edge) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+.cb-code-line span { color: var(--shiki-light); }
+:root[data-theme="dark"] .cb-code-line span { color: var(--shiki-dark); }
+.cb-tree-string { color: #0a3069; }
+.cb-tree-number { color: #0550ae; }
+.cb-tree-keyword { color: #cf222e; }
+:root[data-theme="dark"] .cb-tree-string { color: #a5d6ff; }
+:root[data-theme="dark"] .cb-tree-number { color: #79c0ff; }
+:root[data-theme="dark"] .cb-tree-keyword { color: #ff7b72; }

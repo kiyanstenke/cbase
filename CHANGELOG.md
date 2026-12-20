@@ -8,6 +8,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- File viewer (web), other formats: code and text with colours, line numbers and optional wrapping (long files draw only the
+  visible lines); CSV and TSV as a table with a fixed header, sorting by a click on a column (numbers by value, also with a
+  decimal comma) and a row filter; JSON (also with comments), YAML and TOML as a tree that opens and closes, "Expand all", and a
+  click on a key copies its path; HTML rendered without scripts; SVG and images with zoom (buttons, ⌘ + wheel, pinch), moving
+  and a checkerboard behind transparency; audio and video in the browser's player. Tables, trees and HTML switch between the
+  rendered view and the source; an own file still opens in the editor. The View tab shows these formats too.
 - File viewer (web): Markdown files from a chat's outputs, its artifacts, a chat folder's context and the code tab's preview
   (⇧⌘V) now open in a full reader: highlighted code with a copy button, a table of contents beside the text that follows the
   scroll, Mermaid diagrams, KaTeX formulas (`$…$`, `$$…$$`), GitHub alerts (`> [!NOTE]`), footnotes, task lists, `<details>`,

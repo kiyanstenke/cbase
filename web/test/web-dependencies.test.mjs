@@ -24,7 +24,7 @@ const webDir = path.resolve(here, "..");
 const json = (...p) => JSON.parse(fs.readFileSync(path.join(webDir, ...p), "utf8"));
 
 /** name -> [kind, license]. The file viewer (spec "Datei-Viewer") brought markdown-it with two plugins, Shiki, KaTeX, Mermaid,
- *  DOMPurify, and jsdom for its tests. */
+ *  DOMPurify, and jsdom for its tests; its step 2 yaml and smol-toml for the tree of YAML and TOML files. */
 const ALLOWED = {
   "@codemirror/autocomplete": ["runtime", "MIT"],
   "@codemirror/commands": ["runtime", "MIT"],
@@ -54,11 +54,14 @@ const ALLOWED = {
   react: ["runtime", "MIT"],
   "react-dom": ["runtime", "MIT"],
   shiki: ["runtime", "MIT"],
+  "smol-toml": ["runtime", "BSD-3-Clause"],
+  yaml: ["runtime", "ISC"],
   "@tailwindcss/postcss": ["dev", "MIT"],
   "@types/jsdom": ["dev", "MIT"],
   "@types/node": ["dev", "MIT"],
   "@types/react": ["dev", "MIT"],
   "@types/react-dom": ["dev", "MIT"],
+  esbuild: ["dev", "MIT"],
   jsdom: ["dev", "MIT"],
   postcss: ["dev", "MIT"],
   tailwindcss: ["dev", "MIT"],

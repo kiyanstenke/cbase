@@ -90,7 +90,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
   async function openFile(kind: "context" | "artifact", file: ChatArtifact, maxBytes?: number) {
     setOpen({ kind, file });
     setOpenContent(null);
-    if (!artifactIsText(file.mime)) return;
+    if (!artifactIsText(file.mime, file.path)) return;
     setOpenLoading(true);
     try {
       const content = await readFile(kind, file, maxBytes);

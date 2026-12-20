@@ -12,7 +12,8 @@ import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { useT } from "@/lib/i18n";
 import { ghost, primary, quietDanger, useFlat } from "@/components/CbKit";
 import { fmtSize } from "@/lib/chat-format";
-import { Reader } from "@/components/viewer/lazy";
+import { Format, Reader } from "@/components/viewer/lazy";
+import { hasPreview, textKind, viewKind } from "@/lib/viewer/kind";
 import { useViewerWindow } from "@/components/viewer/ViewerWindow";
 import { isMarkdown } from "@/lib/md-preview";
 
@@ -42,7 +43,10 @@ export interface ChatArtifactContent extends ChatArtifact {
 // An artifact is unique by chat origin + path — in a folder two chats can carry the same path (both "plan.md"), and the
 // selection must not jump to the wrong file.
 export const artifactKey = (a: { path: string; chatId?: string }) => `${a.chatId ?? ""}:${a.path}`;
-export const artifactIsText = (mime: string) => mime.startsWith("text/") || /(?:json|yaml|xml|javascript|typescript)/.test(mime);
+/** Whether the file is read as text: by its MIME type, or by its extension when the viewer draws that kind from text (a `.toml` or `.csv`
+ *  the server types as octet-stream). */
+export const artifactIsText = (mime: string, path = "") => mime.startsWith("text/") || /(?:json|yaml|toml|xml|javascript|typescript|x-sh|sql)/.test(mime)
+  || (!!path && textKind(viewKind(path, "")) && viewKind(path, "") !== "code") || /\.(txt|log|ts|tsx|js|py|go|rs|sh|sql|swift|kt|java|rb|c|h|cpp|cs|php|css|scss|xml|ini|conf|env)$/i.test(path);
 
 const svg = (children: React.ReactNode, size = 15) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -297,6 +301,11 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   const fullRef = useRef(false);
   fullRef.current = win.full;
   const markdownFile = editsAsMarkdown(artifact.mime) && (isMarkdown(artifact.path) || artifact.mime.startsWith("text/markdown"));
+  // Every other format the viewer draws (spec "Datei-Viewer" E3): code, tables, trees, HTML, images, audio, video. PDF and office
+  // documents keep their own views below; a kind without a view shows the read text or the download notice.
+  const kind = viewKind(artifact.path, artifact.mime);
+  const formatFile = !markdownFile && kind !== "markdown" && kind !== "none" && kind !== "pdf" && kind !== "office";
+  const mediaFile = formatFile && !textKind(kind);
   // E16: an own, editable file opens in the editor as before; everything else rendered.
   const [mode, setMode] = useState<Mode>(() => (onSave ? "source" : "preview"));
   // The files this window came from by a link (Back).
@@ -511,10 +520,14 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // A Markdown file: preview, source or both. The source of an own file is the editor; of a foreign one the bare text.
   const readyText = content?.encoding === "utf8" && !loading ? content : null;
   const showsReader = markdownFile && mode !== "source" && (edited || (!!readyText && !editorComes));
-  const markdownEditor = edited && editsAsMarkdown(artifact.mime) && (!markdownFile || mode !== "preview");
-  const textEditor = edited && !editsAsMarkdown(artifact.mime);
+  // A format with a rendered view (table, tree, HTML; for an own file also code): "Preview" draws it, "Source" is the editor or the text.
+  const formatPreview = formatFile && !mediaFile && mode === "preview";
+  const markdownEditor = edited && editsAsMarkdown(artifact.mime) && (markdownFile ? mode !== "preview" : !formatPreview);
+  const textEditor = edited && !editsAsMarkdown(artifact.mime) && !formatPreview;
+  const showsFormat = formatFile && !markdownEditor && !textEditor && (mediaFile || edited || (!!readyText && !editorComes));
+  const switchable = markdownFile || (formatFile && !mediaFile && (hasPreview(kind) || edited));
   const pdf = artifact.mime === "application/pdf";
-  const selfScrolling = edited || pdf || !!previewUrl || showsReader;
+  const selfScrolling = edited || pdf || !!previewUrl || showsReader || showsFormat;
   const canSplit = markdownFile && edited;
 
   const truncatedRow = (body: ChatArtifactContent) => body.truncated && (
@@ -594,7 +607,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
               {missing && <> · <span className="text-danger">{t("Not found: {path}", { path: missing })}</span></>}
             </div>
           </div>
-          {markdownFile && (
+          {switchable && (
             <div role="radiogroup" aria-label={t("View")} className="flex shrink-0 items-center rounded-full border border-edge p-0.5" data-artifact-mode>
               {([["preview", t("Preview")], ["source", t("Source##mode")], ...(canSplit ? [["split", t("Side by side")]] : [])] as [Mode, string][]).map(([m, label]) => (
                 <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
@@ -699,12 +712,17 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
                 className="cb-scroll min-h-0 w-full flex-1 resize-none overflow-y-auto whitespace-pre-wrap break-words bg-transparent p-4 font-mono text-[12px] leading-relaxed text-fg outline-none"
               />
             </div>
+          ) : showsFormat ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {staleRow}
+              {!edited && readyText && truncatedRow(readyText)}
+              <div className="min-h-0 min-w-0 flex-1">
+                <Format kind={kind} path={artifact.path} name={artifact.name} url={inlineUrl}
+                  text={mediaFile ? null : edited ? draft : readyText?.content ?? null} rendered={mode !== "source"} />
+              </div>
+            </div>
           ) : loading || editorComes ? (
             <div className="grid h-full place-items-center text-[12px] text-dim">{t("Loading…")}</div>
-          ) : artifact.mime.startsWith("image/") ? (
-            <div className="grid min-h-full place-items-center">
-              <img src={inlineUrl} alt={artifact.name} className="max-h-full max-w-full rounded-lg object-contain" />
-            </div>
           ) : pdf ? (
             // The PDF viewer scrolls itself; it fills the surface instead of forcing a scroll through a minimum height.
             <div className="flex min-h-0 flex-1 flex-col p-4">

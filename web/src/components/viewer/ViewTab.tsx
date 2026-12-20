@@ -3,16 +3,15 @@
 // viewer — opened from the file window ("Open as tab") or by a deep link. Read only here; editing stays in the file window. Re-read on
 // every nudge of the chat (turn end, a save), so an agent's new version shows. A link to another file of the same root opens it as a
 // further tab.
-// Markdown in the reading view (components/viewer/lazy.tsx), an image as an image, other text as source.
+// Markdown in the reading view, every other format in its own view (components/viewer/lazy.tsx; lib/viewer/kind.ts decides): a table, a
+// tree or an HTML page with a switch between the rendered view and the source.
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { isMarkdown } from "@/lib/md-preview";
+import { hasPreview, textKind, viewKind } from "@/lib/viewer/kind";
 import { siblingSource, sourceName, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { openViewTab, takeViewAnchor } from "@/lib/chat-tabs";
-import { Reader } from "@/components/viewer/lazy";
+import { Format, Reader } from "@/components/viewer/lazy";
 import { FULL_LIMIT, PREVIEW_LIMIT, fileUrl, loadText, type LoadedFile } from "@/components/viewer/viewer-file";
-
-const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i;
 
 export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
   source: ViewSource;
@@ -26,16 +25,18 @@ export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
   const [error, setError] = useState("");
   const [full, setFull] = useState(false);
   const [anchor] = useState(() => takeViewAnchor(tabKey));
-  const image = IMAGE.test(source.path);
+  const kind = viewKind(source.path);
+  const media = !textKind(kind);
+  const [rendered, setRendered] = useState(true);
 
   useEffect(() => {
-    if (image) return;
+    if (media) return;
     const ac = new AbortController();
     loadText(source, full ? FULL_LIMIT : PREVIEW_LIMIT, ac.signal)
       .then((f) => { setFile(f); setError(""); })
       .catch((e: unknown) => { if (!ac.signal.aborted) setError(String((e as Error)?.message || e)); });
     return () => ac.abort();
-  }, [source, full, nudge, image]);
+  }, [source, full, nudge, media]);
 
   const imageUrl = useCallback((p: string) => fileUrl(source, p, true), [source]);
   const onFile = useCallback((p: string) => {
@@ -45,11 +46,20 @@ export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
   const linkFor = useCallback((a: string | null) => (chatId && typeof window !== "undefined"
     ? viewLink(window.location.origin, { workspaceId, chatId, source, anchor: a }) : null), [workspaceId, chatId, source]);
 
-  if (image) {
+  if (media) {
+    if (kind === "pdf" || kind === "office" || kind === "none") {
+      return (
+        <div className="grid min-h-0 flex-1 place-items-center p-6 text-center text-[12.5px] text-dim">
+          <div>
+            <p>{t("No preview is available for this file type.")}</p>
+            <a href={fileUrl(source, source.path, false)} download={sourceName(source)} className="mt-1 inline-block font-medium text-accent hover:underline">{t("Download")}</a>
+          </div>
+        </div>
+      );
+    }
     return (
-      <div className="grid min-h-0 flex-1 place-items-center overflow-auto p-6">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={fileUrl(source, source.path, true)} alt={sourceName(source)} className="max-h-full max-w-full rounded-lg object-contain" />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-view-tab={source.path}>
+        <Format kind={kind} path={source.path} name={sourceName(source)} text={null} url={fileUrl(source, source.path, true)} />
       </div>
     );
   }
@@ -64,10 +74,20 @@ export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
           <a href={fileUrl(source, source.path, false)} download={sourceName(source)} className="ml-2 font-medium text-accent hover:underline">{t("Download")}</a>
         </p>
       )}
+      {kind !== "markdown" && hasPreview(kind) && (
+        <div role="radiogroup" aria-label={t("View")} className="flex shrink-0 items-center gap-1 border-b border-edge px-3 py-1" data-view-tab-mode>
+          {([[true, t("Preview")], [false, t("Source##mode")]] as [boolean, string][]).map(([r, label]) => (
+            <button key={label} type="button" role="radio" aria-checked={rendered === r} onClick={() => setRendered(r)}
+              className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-medium ${rendered === r ? "bg-hover text-fg" : "text-dim hover:text-fg"}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="min-h-0 min-w-0 flex-1">
-        {isMarkdown(source.path)
+        {kind === "markdown"
           ? <Reader text={file.text} path={source.path} imageUrl={imageUrl} onFile={onFile} linkFor={linkFor} anchor={anchor} focus />
-          : <pre className="cb-scroll h-full overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-[12px] leading-relaxed text-fg">{file.text}</pre>}
+          : <Format kind={kind} path={source.path} name={sourceName(source)} text={file.text} url={fileUrl(source, source.path, true)} rendered={rendered} />}
       </div>
     </div>
   );

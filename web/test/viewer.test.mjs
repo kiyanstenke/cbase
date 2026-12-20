@@ -34,7 +34,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(here, "..");
 const tsc = path.join(webDir, "node_modules", "typescript", "bin", "tsc");
 const read = (...p) => fs.readFileSync(path.join(webDir, ...p), "utf8");
-const LEAVES = ["markdown", "sanitize", "find", "prefs", "source"];
+const LEAVES = ["markdown", "sanitize", "find", "prefs", "source", "kind", "table", "tree", "lines"];
 const sources = Object.fromEntries(LEAVES.map((n) => [n, read("src", "lib", "viewer", `${n}.ts`)]));
 // The chat's tab model carries the tab "View" (lib/chat-tabs.ts imports lib/viewer/source.ts); it lies one folder up.
 sources["chat-tabs"] = read("src", "lib", "chat-tabs.ts");
@@ -86,6 +86,34 @@ const SABOTAGES = {
   "rename drops a view tab": { file: "chat-tabs", old: 'if (t.kind === "view") { tabs.push(t); continue; }', fresh: 'if (t.kind === "view") { continue; }', catches: "tabs" },
   "delete in a target closes a view tab": { file: "chat-tabs", old: 'if (t.kind === "view") continue; // lives in no target', fresh: 'if (t.kind === "view") { s = close(s, key(t)); continue; }', catches: "tabs" },
   "waiting view taken twice": { file: "chat-tabs", old: "  waitingViews.delete(chatId);\n", fresh: "", catches: "tabs" },
+  "tsv read as csv": { file: "table", old: 'if (/\\.(tsv|tab)$/i.test(path)) return "\\t";', fresh: "", catches: "table" },
+  "quotes ignored": { file: "table", old: `if (c === '"' && field.trim() === "") { field = ""; quoted = true; i++; continue; }`, fresh: "", catches: "table" },
+  "quote after a blank ignored": { file: "table", old: `if (c === '"' && field.trim() === "") { field = ""; quoted = true; i++; continue; }`, fresh: `if (c === '"' && field === "") { quoted = true; i++; continue; }`, catches: "table" },
+  "doubled quote kept twice": { file: "table", old: `if (text[i + 1] === '"') { field += '"'; i += 2; continue; }`, fresh: "", catches: "table" },
+  "ragged rows kept": { file: "table", old: "return r.length > width ? r.slice(0, width) : [...r, ...Array(width - r.length).fill(\"\")];", fresh: "return r;", catches: "table" },
+  "numbers sorted as text": { file: "table", old: "if (x.n !== null && y.n !== null) d = x.n - y.n;", fresh: "if (false) d = 0;", catches: "table" },
+  "empty cells first": { file: "table", old: "if (x.empty !== y.empty) return x.empty ? 1 : -1;", fresh: "", catches: "table" },
+  "german decimal misread": { file: "table", old: 'if (comma) v = v.replace(/\\./g, "").replace(",", "."); // 1.234,5', fresh: "if (false) void 0;", catches: "table" },
+  "column convention ignored": { file: "table", old: "const comma = decimalComma ?? (AMBIGUOUS.test(s)", fresh: "const comma = (AMBIGUOUS.test(s)", catches: "table" },
+  "ambiguous integer read as decimal": { file: "table", old: "(AMBIGUOUS.test(s) ? lastDot >= 0 && lastComma < 0 : lastComma > lastDot)", fresh: "(lastComma > lastDot)", catches: "table" },
+  "filter index ignored": { file: "table", old: "if (folded) return order.filter((i) => folded[i].includes(q));", fresh: "if (folded) return order;", catches: "table" },
+  "trailing comma in a string dropped": { file: "tree", old: "      if (text[j] === \"}\" || text[j] === \"]\") { i++; continue; }\n", fresh: "", catches: "tree" },
+  "expand all unbounded": { file: "tree", old: "    if (drawn + n > budget) break;\n", fresh: "", catches: "tree" },
+  "binary as text": { file: "kind", old: 'put("none", "zip gz', fresh: 'put("code", "zip gz', catches: "kind" },
+  "ambiguous cell decides": { file: "table", old: "if (!c || AMBIGUOUS.test(c)) continue;", fresh: "if (!c) continue;", catches: "table" },
+  "filter case sensitive": { file: "table", old: 'const fold = (s: string) => s.normalize("NFD").replace(/\\p{M}+/gu, "").toLowerCase();', fresh: "const fold = (s: string) => s;", catches: "table" },
+  "jsonc refused": { file: "tree", old: "catch { return { ok: true, value: JSON.parse(stripJsonComments(text)) }; }", fresh: "catch (e) { throw e; }", catches: "tree" },
+  "comment inside a string cut": { file: "tree", old: "      out += text.slice(i, j + 1);\n      i = j + 1;\n      continue;\n", fresh: "", catches: "tree" },
+  "odd key unquoted": { file: "tree", old: "IDENT.test(key) ? `${parent}.${key}` : `${parent}[${JSON.stringify(key)}]`", fresh: "`${parent}.${key}`", catches: "tree" },
+  "everything open": { file: "tree", old: "if (drawn + n > budget && at !== \"$\") return;", fresh: "", catches: "tree" },
+  "array children unbounded": { file: "tree", old: "if (Array.isArray(v)) return v.slice(0, limit).map((x, i) => [i, x]);", fresh: "if (Array.isArray(v)) return v.map((x, i) => [i, x]);", catches: "tree" },
+  "csv drawn as code": { file: "kind", old: 'put("table", "csv tsv tab");', fresh: "", catches: "kind" },
+  "svg drawn as html": { file: "kind", old: 'put("image", "png jpg jpeg gif webp avif bmp ico svg");', fresh: 'put("image", "png jpg jpeg gif webp avif bmp ico");\nput("html", "svg");', catches: "kind" },
+  "unknown mime previewed": { file: "kind", old: '  return "none";\n}', fresh: '  return "code";\n}', catches: "kind" },
+  "media read as text": { file: "kind", old: 'k === "markdown" || k === "code" || k === "table" || k === "tree" || k === "html";', fresh: 'k !== "none";', catches: "kind" },
+  "window without overscan": { file: "lines", old: "const start = Math.max(0, Math.min(count - 1, first - overscan));", fresh: "const start = Math.max(0, Math.min(count - 1, first));", catches: "lines" },
+  "window past the end": { file: "lines", old: "const end = Math.min(count, first + visible + overscan);", fresh: "const end = first + visible + overscan;", catches: "lines" },
+  "trailing newline a line": { file: "lines", old: 'if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();', fresh: "", catches: "lines" },
   "outputs writable": { file: "source", old: 'export const sourceWritable = (s: ViewSource) => s.type === "context" || (s.type === "artifact" && !s.from);', fresh: 'export const sourceWritable = (s: ViewSource) => true;', catches: "source" },
 };
 
@@ -268,6 +296,79 @@ const CHECKS = {
       assert.equal(m.takeWaitingView(id), null, "and is taken once");
     } finally { g.window = before; }
   },
+  kind: (m) => {
+    const k = (p, mime) => m.viewKind(p, mime);
+    assert.deepEqual(["a.csv", "b.TSV", "c.json", "d.yml", "e.toml", "f.html", "g.svg", "h.png", "i.mp3", "j.webm", "k.ts", "l.log", "m.pdf", "n.docx", "o.md", "Dockerfile"].map((p) => k(p)),
+      ["table", "table", "tree", "tree", "tree", "html", "image", "image", "audio", "video", "code", "code", "pdf", "office", "markdown", "code"]);
+    assert.equal(k("x", "text/csv"), "table", "the MIME type when the extension says nothing");
+    assert.equal(k("x", "application/zip"), "none", "an unknown binary has no view");
+    assert.equal(k("x"), "code", "no extension and no type: text");
+    assert.deepEqual(["a.zip", "b.sqlite", "c.woff2"].map((p) => k(p)), ["none", "none", "none"], "known binaries have no view");
+    assert.deepEqual(["table", "tree", "html", "image", "video"].map(m.textKind), [true, true, true, false, false]);
+    assert.equal(m.languageOf("src/a.tsx"), "tsx");
+    assert.equal(m.languageOf("notes.log"), "");
+  },
+  table: (m) => {
+    const csv = 'name,city,amount\n"Doe, Jane","Line1\nLine2",1.234,5\nBob,"Say ""hi""",10\n\nAl,Ulm\n';
+    const t = m.parseTable(csv, "a.csv");
+    assert.equal(t.delimiter, ",");
+    assert.deepEqual(t.header, ["name", "city", "amount"]);
+    assert.deepEqual(t.rows[0], ["Doe, Jane", "Line1\nLine2", "1.234"], "a quoted delimiter and line break; an extra field is cut");
+    assert.deepEqual(t.rows[1], ["Bob", 'Say "hi"', "10"], "a doubled quote is one quote");
+    assert.deepEqual(t.rows[2], ["Al", "Ulm", ""], "a short row is padded");
+    assert.equal(t.ragged, true);
+    assert.equal(m.parseTable("a,b\tc\n1,2\t3", "x.tsv").delimiter, "\t", ".tsv is tab, even where commas split as evenly");
+    assert.equal(m.sniffDelimiter("a;b;c\n1;2;3\n4;5;6"), ";");
+    assert.equal(m.numeric("1.234,5"), 1234.5);
+    assert.equal(m.numeric("1,234.5"), 1234.5);
+    assert.equal(m.numeric("12 %"), 12);
+    assert.equal(m.numeric("abc"), null);
+    const rows = [["b", "10"], ["a", "9"], ["c", ""], ["d", "x"], ["e", "100"]];
+    assert.deepEqual(m.sortOrder(rows, 1, "asc"), [1, 0, 4, 3, 2], "numbers as numbers, text after them, empty last");
+    assert.deepEqual(m.sortOrder(rows, 1, "desc"), [3, 4, 0, 1, 2], "empty last in either direction");
+    assert.deepEqual(m.filterOrder([["\u00dcber"], ["x"]], [0, 1], "uber"), [0], "the filter folds case and accents");
+    // A German column: "12.000" is twelve thousand beside "99,5" (the column's convention decides an ambiguous cell).
+    const de = [["1.234,50"], ["99,5"], ["12.000"], [""]];
+    assert.deepEqual(m.sortOrder(de, 0, "asc"), [1, 0, 2, 3], "a German column sorts by its decimal comma");
+    assert.equal(m.decimalCommaIn(["12.000", "1,234"]), undefined, "ambiguous cells decide nothing");
+    assert.equal(m.decimalCommaIn(["3.25", "4"]), false);
+    // A column without a hint: "1,234" and "12,500" are thousands (integers), never decimals of three places.
+    assert.deepEqual(m.sortOrder([["1,234"], ["900"], ["12,500"]], 0, "asc"), [1, 0, 2], "ambiguous cells as integers");
+    assert.deepEqual(m.sortOrder([["1,234"], ["1,5"]], 0, "asc"), [0, 1], "beside a sure decimal comma, 1,234 is one point two");
+    assert.deepEqual(m.parseRows('a, "b, c"', ","), [["a", "b, c"]], "a quote after a blank opens a quoted field");
+    const rows2 = [["\u00dcber", "x"], ["a", "b"]];
+    assert.deepEqual(m.filterOrder(rows2, [0, 1], "uber", m.foldRows(rows2)), [0], "the folded index finds the same");
+  },
+  tree: (m) => {
+    const jsonc = '{\n  // a comment\n  "url": "http://x/*y*/", /* block */\n  "list": [1, 2,],\n}';
+    const p = m.parseStructured(jsonc, "json");
+    assert.ok(p.ok, "JSONC: comments and trailing commas");
+    assert.deepEqual(p.value, { url: "http://x/*y*/", list: [1, 2] }, "a comment marker inside a string stays");
+    assert.equal(m.parseStructured("{", "json").ok, false);
+    assert.equal(m.parseStructured("a: 1", "yaml").ok, false, "no YAML parser given: an error, not a guess");
+    assert.deepEqual(m.parseStructured("a: 1", "yaml", { yaml: () => ({ a: 1 }) }), { ok: true, value: { a: 1 } });
+    assert.equal(m.treeFormat("x.YAML"), "yaml");
+    assert.equal(m.childPath("$", "a b"), '$["a b"]');
+    assert.equal(m.childPath("$.x", 3), "$.x[3]");
+    assert.equal(m.childPath("$", "ok_1"), "$.ok_1");
+    assert.equal(m.childrenOf(Array.from({ length: 1000 }, (_, i) => i), 200).length, 200, "a huge array shows a page");
+    const big = { a: { b: { c: 1 } }, many: Array.from({ length: 900 }, (_, i) => ({ i })) };
+    const open = m.initiallyOpen(big);
+    assert.ok(open.has("$") && open.has("$.a") && !open.has("$.many"), "the first levels open, a huge branch stays closed");
+    assert.equal(m.leafText("x"), '"x"');
+    assert.deepEqual(m.parseStructured('{"a": "x,]", // c\n "b": [1,],\n}', "json"), { ok: true, value: { a: "x,]", b: [1] } }, "a trailing comma goes, a comma in a string stays");
+    const wide = { list: Array.from({ length: 50 }, () => ({ inner: Array.from({ length: 200 }, (_, i) => i) })) };
+    const all = m.expandable(wide, 3000, 200);
+    const inner = [...all].filter((a) => a.endsWith(".inner")).length;
+    assert.ok(all.has("$") && all.has("$.list") && inner > 0 && inner < 50, "expand all stops at the row budget");
+  },
+  lines: (m) => {
+    assert.deepEqual(m.rowWindow(0, 100, 10, 1000, 5), { start: 0, end: 16, top: 0, total: 10000 });
+    assert.deepEqual(m.rowWindow(500, 100, 10, 1000, 5), { start: 45, end: 66, top: 450, total: 10000 }, "overscan above and below");
+    assert.equal(m.rowWindow(9990, 100, 10, 1000, 5).end, 1000, "never past the end");
+    assert.deepEqual(m.splitLines("a\r\nb\n"), ["a", "b"]);
+    assert.deepEqual(m.splitLines(""), [""]);
+  },
   source: (m) => {
     const id = "0b0c9a1e-1111-4222-8333-944455556666";
     assert.deepEqual(m.checkSource({ type: "output", chatId: id, path: "reports/a.md" }), { type: "output", chatId: id, path: "reports/a.md" });
@@ -289,7 +390,8 @@ const CHECKS = {
 };
 
 const MOD = { tabs: "chat-tabs", "markdown-lines": "markdown", "markdown-headings": "markdown", "markdown-blocks": "markdown", "markdown-math": "markdown",
-  "sanitize-drop": "sanitize", "sanitize-images": "sanitize", "sanitize-links": "sanitize", find: "find", prefs: "prefs", source: "source" };
+  "sanitize-drop": "sanitize", "sanitize-images": "sanitize", "sanitize-links": "sanitize", find: "find", prefs: "prefs", source: "source",
+  kind: "kind", table: "table", tree: "tree", lines: "lines" };
 
 for (const [name, check] of Object.entries(CHECKS)) {
   test(`viewer leaf: ${name}`, () => check(real[MOD[name]]));
@@ -312,12 +414,13 @@ const srcDir = path.join(webDir, "src");
 const all = walk(srcDir).map((f) => ({ rel: path.relative(srcDir, f).split(path.sep).join("/"), text: strip(fs.readFileSync(f, "utf8")) }));
 
 test("the heavy viewer is only reached on demand", () => {
-  const heavy = /from\s+["'](?:@\/lib\/viewer\/(?:markdown|sanitize)|@\/components\/viewer\/(?:ReaderPane|enhance|output)|\.\/(?:ReaderPane|enhance|output)|markdown-it[^"']*|dompurify|katex|mermaid|shiki[^"']*)["']/;
+  const heavy = /from\s+["'](?:@\/lib\/viewer\/(?:markdown|sanitize)|@\/components\/viewer\/(?:ReaderPane|enhance|output)|@\/components\/viewer\/(?:FormatView|CodeView|TableView|TreeView|HtmlView|ImageView)|\.\/(?:ReaderPane|enhance|output|FormatView)|markdown-it[^"']*|dompurify|katex|mermaid|shiki[^"']*|yaml|smol-toml)["']/;
   const offenders = all.filter((f) => !f.rel.startsWith("components/viewer/") && !f.rel.startsWith("lib/viewer/") && heavy.test(f.text)).map((f) => f.rel);
   assert.deepEqual(offenders, [], "outside the viewer nothing imports its heavy parts statically");
   const lazy = all.find((f) => f.rel === "components/viewer/lazy.tsx");
   assert.ok(lazy, "components/viewer/lazy.tsx (declaration: the one way in)");
   assert.match(lazy.text, /lazy\(\(\) => import\("\.\/ReaderPane"\)\)/, "ReaderPane only through import()");
+  assert.match(lazy.text, /lazy\(\(\) => import\("\.\/FormatView"\)\)/, "the other formats only through import()");
   assert.doesNotMatch(lazy.text, /^import\s+(?!type)[^;]*\.\/ReaderPane/m, "never a static import of ReaderPane");
   const viewerStatic = all.filter((f) => f.rel.startsWith("components/viewer/") && f.rel !== "components/viewer/ReaderPane.tsx" && f.rel !== "components/viewer/lazy.tsx"
     && /from\s+["']\.\/ReaderPane["']/.test(f.text.replace(/import type[^;]*;/g, ""))).map((f) => f.rel);
@@ -363,6 +466,10 @@ const CONTRACTS = [
   ["components/viewer/viewer.css", /\.md-doc \{[^}]*contain: paint/, "the document is a containing block for anything fixed"],
   ["components/ArtifactBrowser.tsx", /leaveRef\.current = go; setCloseQuestions\(true\); return; \}\n    go\(\);\n  \}, \[viewer/, "a link or Back with unsaved text asks, and the answer follows"],
   ["components/code/MarkdownPreview.tsx", /settle\.current = apply;/, "the preview positions again after the post pass changed block heights"],
+  ["components/viewer/enhance.ts", /lines\[lines\.length - 1\] === ""\) lines\.pop\(\);/, "Shiki's extra line after a final newline would make every source file stay uncoloured"],
+  ["components/viewer/CodeView.tsx", /minWidth: `calc\(\$\{gutter\} \+ \$\{longest\}ch/, "the code's scroll width from the longest line (no sideways jump while scrolling)"],
+  ["components/viewer/TreeView.tsx", /y\.parseAllDocuments\(s\)/, "YAML with several documents (---) is a tree, not an error"],
+  ["components/viewer/TableView.tsx", /useDeferredValue\(query\)/, "the table filter types on the deferred query"],
 ];
 test("the drawing side keeps the review's fixes", () => {
   const missing = CONTRACTS.filter(([rel, re]) => !re.test(read("src", ...rel.split("/")))).map(([rel, , why]) => `${rel}: ${why}`);
