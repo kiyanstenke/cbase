@@ -142,6 +142,15 @@ final class CodeBrowserModel: ObservableObject {
 
     /// Fetch image bytes via the inline route. If nothing decodable comes back (e.g. HEIC
     /// without system support), the binary display stays instead of an empty surface.
+    /// A file of the project the viewer asks for (an image of a Markdown file, a linked file): the page already resolved it against
+    /// the open file (web lib/md-preview.ts `resolveReference`), so the path is from the project root — taken as it is.
+    func siblingData(_ path: String) async throws -> Data {
+        try await client.data(
+            "\(apiBase)/files/download",
+            query: [URLQueryItem(name: "path", value: path), URLQueryItem(name: "inline", value: "1")] + instanceQuery
+        )
+    }
+
     private func loadImage(_ path: String) async {
         do {
             let data = try await client.data(
@@ -457,6 +466,8 @@ struct CodePane: View {
     @ObservedObject var git: GitModel
     @ObservedObject var debug: DebugModel
     @EnvironmentObject private var state: AppState
+    /// Preview or Source of the open file (the editor first, as before).
+    @State private var codeMode: FileViewMode = .source
 
     var body: some View {
         VStack(spacing: 0) {
@@ -558,10 +569,24 @@ struct CodePane: View {
                     Spacer()
                 }
             case .text:
-                CodeTextEditor(text: $model.content)
+                // Preview | Source for a file the viewer draws with a rendered view (spec "Datei-Viewer" E7): Source is the editor.
+                if let path = model.openPath, FileViewer.available, FileViewer.hasPreview(path) {
+                    FileViewModePicker(mode: $codeMode)
+                    if codeMode == .preview {
+                        // No navigation bar here: the viewer brings its own row (menu, Back).
+                        FileViewerScreen(path: path, name: (path as NSString).lastPathComponent, text: model.content,
+                                         fetch: { p in try await model.siblingData(p) }, ownBar: true)
+                    } else {
+                        CodeTextEditor(text: $model.content)
+                    }
+                } else {
+                    CodeTextEditor(text: $model.content)
+                }
             }
         }
         .background(CbColor.ground)
+        // Every file opens in the editor first (spec "Datei-Viewer" E7/E16) — a Preview chosen before does not carry over.
+        .onChange(of: model.openPath) { _, _ in codeMode = .source }
         // The share sheet is deliberately attached ONLY here and not also to the drawer: both are
         // mounted at the same time, two .sheet on the same state would block each other.
         .sheet(item: $model.downloaded) { file in

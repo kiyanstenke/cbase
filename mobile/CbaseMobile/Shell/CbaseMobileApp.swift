@@ -35,6 +35,10 @@ struct CbaseMobileApp: App {
                     guard let token = note.object as? String else { return }
                     session.receivePushToken(token)
                 }
+                // A link to a file (Universal Link, spec "Datei-Viewer" E14): opened once signed in.
+                .onOpenURL { url in
+                    Task { await state.openViewLink(url) }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .cbasePushOpened)) { note in
                     guard session.phase == .ready else { return }
                     let payload = PushNotifications.takePendingPayload() ?? note.userInfo ?? [:]

@@ -223,12 +223,17 @@ struct ArtifactDetailView: View {
     /// The editing state — here and not in the text body, because the button, back and sheet lock
     /// read it (see `ArtifactDraft` in ChatFolderViews.swift).
     @StateObject private var draft = ArtifactDraft()
+    /// Preview or Source (spec "Datei-Viewer" E7/E16): an own file opens in the editor as before, a foreign one in the viewer.
+    @State private var mode: FileViewMode?
 
     /// Only the chat's OWN artifact is written — those of the neighbour chats of the same folder
     /// are deliberately read-only, and the server rejects them anyway. Otherwise `ArtifactTextBody`
     /// shows plain text instead of an editor.
     private var writable: Bool { artifact.own != false }
     private var editable: Bool { writable && draft.loaded }
+    /// The web viewer draws this file (and is in the build).
+    private var viewable: Bool { FileViewer.available && FileViewer.draws(artifact.path) }
+    private var currentMode: FileViewMode { mode ?? (writable ? .source : .preview) }
 
     /// Save by hand. The saved state comes from the response (the model inserts it in place into
     /// its list) — no reload that would replace the editor.
@@ -253,9 +258,15 @@ struct ArtifactDetailView: View {
                         .padding()
                 }
             } else if let content, content.encoding == "utf8" {
-                // No separate edit sheet: the same view, just touchable.
-                ScrollView {
-                    ArtifactTextBody(content: content, draft: draft, editable: writable)
+                if viewable && currentMode == .preview {
+                    FileViewerScreen(path: artifact.path, name: artifact.name, text: draft.loaded ? draft.text : content.content) { p in
+                        try await model.artifactSiblingData(p, near: artifact)
+                    }
+                } else {
+                    // No separate edit sheet: the same view, just touchable.
+                    ScrollView {
+                        ArtifactTextBody(content: content, draft: draft, editable: writable)
+                    }
                 }
             } else {
                 ContentUnavailableView(
@@ -263,6 +274,11 @@ struct ArtifactDetailView: View {
                     systemImage: artifact.mime == "application/pdf" ? "doc.richtext" : "doc",
                     description: Text(error.isEmpty ? L("This file can be downloaded and shared.") : error)
                 )
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if viewable && content?.encoding == "utf8" && (writable || FileViewer.hasPreview(artifact.path)) {
+                FileViewModePicker(mode: Binding(get: { currentMode }, set: { mode = $0 }))
             }
         }
         .navigationTitle(artifact.name)

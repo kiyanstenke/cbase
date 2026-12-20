@@ -1012,4 +1012,12 @@ let LocDEMobile: [String: String] = [
     "This server runs an older cbase; some features may be unavailable.": "Auf diesem Server läuft ein älteres cbase; manche Funktionen sind womöglich nicht verfügbar.",
     "Start of selection": "Anfang der Markierung",
     "End of selection": "Ende der Markierung",
+    // File viewer (Kit/FileViewer.swift, Shell/ViewLinks.swift)
+    "The viewer is missing from this build.": "Der Viewer fehlt in diesem Build.",
+    "Could not open the file": "Die Datei ließ sich nicht öffnen",
+    "Table of contents": "Inhaltsverzeichnis",
+    "Find in document": "Im Dokument suchen",
+    "Full screen": "Vollbild",
+    "Reading options": "Leseoptionen",
+    "Source##mode": "Quelle",
 ]

@@ -45,6 +45,7 @@ private func outputKind(_ name: String) -> OutputKind {
     let image = ["png", "jpg", "jpeg", "gif", "webp"].contains(ext)
     let markdown = ["md", "markdown"].contains(ext)
     let text = markdown || ["txt", "log", "output", "json", "csv", "yaml", "yml", "html", "htm", "js", "mjs", "ts", "svg"].contains(ext)
+        || FileViewer.draws(name)
     return (image, markdown, text, ext == "pdf", officeExtensions.contains(ext))
 }
 
@@ -67,6 +68,14 @@ private struct PDFDocumentView: UIViewRepresentable {
 extension ChatViewModel {
     func loadOutputs() async throws -> OutputsList {
         try await client.get("/api/chats/\(chat.id)/outputs")
+    }
+
+    /// A file of the outputs by its path (an image of a document, a linked file).
+    func outputSiblingData(_ path: String) async throws -> Data {
+        try await client.data(
+            "/api/chats/\(chat.id)/outputs/file",
+            query: [URLQueryItem(name: "path", value: path), URLQueryItem(name: "inline", value: "1")]
+        )
     }
 
     func outputData(_ entry: OutputEntry) async throws -> Data {
@@ -346,6 +355,9 @@ struct OutputFileView: View {
                 ScrollView([.horizontal, .vertical]) {
                     Image(uiImage: image).resizable().scaledToFit().padding()
                 }
+            } else if let text, FileViewer.available, FileViewer.draws(entry.path) {
+                // The web viewer (spec "Datei-Viewer" step 3): Markdown, code, tables, trees, HTML — read only.
+                FileViewerScreen(path: entry.path, name: entry.name, text: text) { p in try await model.outputSiblingData(p) }
             } else if let text {
                 ScrollView {
                     if kind.markdown {

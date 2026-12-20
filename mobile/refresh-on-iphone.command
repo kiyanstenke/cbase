@@ -24,13 +24,15 @@ REPO_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 BUILD_NUMBER="${CBASE_BUILD_NUMBER:-$(node "$REPO_DIR/tools/version.mjs" ios-build 2>/dev/null || true)}"
 BUILD_SETTING=${BUILD_NUMBER:+CURRENT_PROJECT_VERSION=$BUILD_NUMBER}
 
+. "$SCRIPT_DIR/tools/prepare-build.sh"
+
 echo "Signing cbase for the connected iPhone …"
 xcodebuild -quiet \
   -project "$PROJECT_PATH" \
   -scheme CbaseMobile \
   -destination "platform=iOS,id=$DEVICE_UDID" \
   -derivedDataPath "$DERIVED_DATA" \
-  ${TEAM_SETTING} ${BUILD_SETTING} -allowProvisioningUpdates \
+  ${TEAM_SETTING} ${BUILD_SETTING} ${LINK_SETTING} -allowProvisioningUpdates \
   -allowProvisioningDeviceRegistration \
   build
 

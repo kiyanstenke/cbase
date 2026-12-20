@@ -51,6 +51,7 @@ export const SHEET_EXCEPTIONS = [
 export const FULLSCREEN = [
   { needle: "ImageViewerScreen(", reason: "image viewer in full screen on black (zoom, swipe) — not a sheet" },
   { needle: "VideoViewerScreen(", reason: "video player in full screen on black — not a sheet" },
+  { needle: "FileViewerScreen(", reason: "a file in the viewer lifted out of its sheet (spec \"Datei-Viewer\" E6, full screen) — not a sheet" },
 ];
 
 const PRESENTATION = /\.presentation(Detents|Background\w*|DragIndicator|CornerRadius)\b/g;

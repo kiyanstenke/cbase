@@ -34,3 +34,6 @@ xcuserdata/
 
 # The build id of a deploy (VERSIONING.md, "Build ids"): written next to the deployed code, never committed
 build.json
+
+# The file viewer the iOS app carries: built before every app build (mobile/tools/prepare-build.sh, web/tools/viewer-app.mjs).
+mobile/CbaseMobile/Viewer/

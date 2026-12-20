@@ -30,6 +30,8 @@ fi
 TEAM_SETTING=${CBASE_DEVELOPMENT_TEAM:+DEVELOPMENT_TEAM=$CBASE_DEVELOPMENT_TEAM}
 export DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
 
+. "$SCRIPT_DIR/tools/prepare-build.sh"
+
 echo "Archiving cbase $VERSION ($BUILD_NUMBER) for App Store Connect …"
 xcodebuild -quiet \
   -project "$PROJECT_PATH" \
@@ -38,7 +40,7 @@ xcodebuild -quiet \
   -destination "generic/platform=iOS" \
   -archivePath "$ARCHIVE_PATH" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-  ${TEAM_SETTING} -allowProvisioningUpdates \
+  ${TEAM_SETTING} ${LINK_SETTING} -allowProvisioningUpdates \
   archive
 
 cat > "$EXPORT_DIR/ExportOptions.plist" <<'PLIST'

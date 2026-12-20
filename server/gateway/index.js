@@ -320,7 +320,8 @@ function serveStatic(res, urlPath) {
       if (!st.isFile()) continue;
       const immutable = clean.startsWith("/_next/");
       res.writeHead(200, {
-        "content-type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream",
+        // The Universal Links association (written into web-out by the web deploy) has no extension; Apple reads it as JSON.
+        "content-type": path.basename(file) === "apple-app-site-association" ? "application/json" : MIME[path.extname(file).toLowerCase()] || "application/octet-stream",
         "content-length": st.size,
         "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
       });

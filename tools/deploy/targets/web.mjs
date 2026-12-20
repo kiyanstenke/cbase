@@ -50,6 +50,23 @@ export async function buildWeb() {
   }
   const chunks = fs.existsSync(path.join(OUT, "_next")) ? countFiles(path.join(OUT, "_next")) : 0;
   log.ok(`web/out rebuilt (${chunks} _next files)`);
+  // Universal Links (spec "Datei-Viewer" E14): the association file names the app that may open this server's links to a file. Only
+  // with a signing team (deploy.local.json `mobile.team`; it never stands in the repo); without one there is no file and no app opens them.
+  const assoc = appLinksAssociation(config.mobile.team, config.mobile.bundleId);
+  if (assoc) {
+    fs.mkdirSync(path.join(OUT, ".well-known"), { recursive: true });
+    fs.writeFileSync(path.join(OUT, ".well-known", "apple-app-site-association"), assoc);
+    log.ok("Universal Links: .well-known/apple-app-site-association");
+  }
+}
+
+/** The apple-app-site-association for the iOS app: only links to a file (`/workspaces/…?view=…`) open the app; every other address
+ *  stays in the browser. null without a team or with a malformed one. */
+export function appLinksAssociation(team, bundleId) {
+  if (!/^[A-Z0-9]{10}$/.test(team ?? "") || !/^[A-Za-z0-9.-]+$/.test(bundleId ?? "")) return null;
+  return `${JSON.stringify({
+    applinks: { details: [{ appIDs: [`${team}.${bundleId}`], components: [{ "/": "/workspaces/*", "?": { view: "?*" }, comment: "a file in the viewer" }] }] },
+  }, null, 2)}\n`;
 }
 
 function countFiles(dir) {

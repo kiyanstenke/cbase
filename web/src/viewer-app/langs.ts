@@ -1,0 +1,37 @@
+// The languages the iOS viewer colours (web/tools/viewer-app.mjs aliases "shiki/langs" to this file): the app carries ONE file
+// without further loading, so it takes a selection instead of Shiki's two hundred grammars. A language not here stays plain text.
+const pick = {
+  javascript: () => import("@shikijs/langs/javascript"),
+  typescript: () => import("@shikijs/langs/typescript"),
+  tsx: () => import("@shikijs/langs/tsx"),
+  jsx: () => import("@shikijs/langs/jsx"),
+  json: () => import("@shikijs/langs/json"),
+  jsonc: () => import("@shikijs/langs/jsonc"),
+  yaml: () => import("@shikijs/langs/yaml"),
+  toml: () => import("@shikijs/langs/toml"),
+  python: () => import("@shikijs/langs/python"),
+  shellscript: () => import("@shikijs/langs/shellscript"),
+  swift: () => import("@shikijs/langs/swift"),
+  kotlin: () => import("@shikijs/langs/kotlin"),
+  java: () => import("@shikijs/langs/java"),
+  go: () => import("@shikijs/langs/go"),
+  rust: () => import("@shikijs/langs/rust"),
+  c: () => import("@shikijs/langs/c"),
+  cpp: () => import("@shikijs/langs/cpp"),
+  csharp: () => import("@shikijs/langs/csharp"),
+  ruby: () => import("@shikijs/langs/ruby"),
+  php: () => import("@shikijs/langs/php"),
+  sql: () => import("@shikijs/langs/sql"),
+  html: () => import("@shikijs/langs/html"),
+  css: () => import("@shikijs/langs/css"),
+  scss: () => import("@shikijs/langs/scss"),
+  xml: () => import("@shikijs/langs/xml"),
+  markdown: () => import("@shikijs/langs/markdown"),
+  diff: () => import("@shikijs/langs/diff"),
+  docker: () => import("@shikijs/langs/docker"),
+  ini: () => import("@shikijs/langs/ini"),
+  graphql: () => import("@shikijs/langs/graphql"),
+  powershell: () => import("@shikijs/langs/powershell"),
+};
+
+export const bundledLanguages: Record<string, () => Promise<unknown>> = pick;

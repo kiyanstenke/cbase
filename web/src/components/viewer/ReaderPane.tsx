@@ -43,13 +43,17 @@ export type ReaderProps = {
   focus?: boolean;
   /** A heading to scroll to once drawn (deep link). */
   anchor?: string | null;
+  /** Without the toolbar, the table of contents and the find bar: the host brings its own (the iOS app, src/viewer-app/main.tsx). */
+  bare?: boolean;
+  /** The text size from the host instead of the device preference (the iOS app's pinch). */
+  font?: number;
 };
 
 const icon = (d: React.ReactNode) => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>
 );
 
-export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, surfaceRef, surfaceData, onDrawn, focus, anchor }: ReaderProps) {
+export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, surfaceRef, surfaceData, onDrawn, focus, anchor, bare, font }: ReaderProps) {
   const t = useT();
   const [prefs, setPrefs] = useViewerPrefs();
   const surface = useRef<HTMLDivElement | null>(null);
@@ -200,13 +204,13 @@ export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, surf
     if (e.key === "Escape" && zoom) { e.preventDefault(); e.stopPropagation(); setZoom(null); }
   };
 
-  const showToc = prefs.toc && outline.length > 1;
+  const showToc = !bare && prefs.toc && outline.length > 1;
   const minLevel = outline.reduce((m, h) => Math.min(m, h.level), 6);
   const tool = "cb-viewer-tool";
 
   return (
     <div className="cb-viewer @container flex h-full min-h-0 min-w-0 flex-col" onKeyDownCapture={onKeyDown}>
-      <div className="flex shrink-0 items-center gap-0.5 border-b border-edge px-2 py-1" role="toolbar" aria-label={t("Reading options")}>
+      {!bare && <div className="flex shrink-0 items-center gap-0.5 border-b border-edge px-2 py-1" role="toolbar" aria-label={t("Reading options")}>
         <button type="button" className={tool} aria-pressed={prefs.toc} disabled={outline.length < 2} title={t("Table of contents")} aria-label={t("Table of contents")} onClick={() => setPrefs({ toc: !prefs.toc })}>
           {icon(<><path d="M8 6h13M8 12h13M8 18h13" /><path d="M3 6h.01M3 12h.01M3 18h.01" /></>)}
         </button>
@@ -233,8 +237,8 @@ export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, surf
             {icon(<><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" /></>)}
           </button>
         )}
-      </div>
-      {findOpen && (
+      </div>}
+      {findOpen && !bare && (
         <FindBar t={t} root={() => article.current} surface={() => surface.current} version={version} onClose={() => { setFindOpen(false); surface.current?.focus({ preventScroll: true }); }} />
       )}
       <div className="flex min-h-0 flex-1">
@@ -264,7 +268,7 @@ export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, surf
           <article
             ref={article}
             className={`md-doc mx-auto px-[26px] py-5 ${prefs.width === "wide" ? "max-w-none" : "max-w-[860px]"}`}
-            style={{ fontSize: textPx(prefs.font) }}
+            style={{ fontSize: textPx(font ?? prefs.font) }}
           />
         </div>
       </div>

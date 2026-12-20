@@ -80,6 +80,8 @@ export async function deployMobile({ mode = "device", force }) {
   if (config.mobile.udid) vars.push(`CBASE_DEVICE_UDID=${config.mobile.udid}`);
   // The signing team is personal (it names the Apple account): never in the project file, only in deploy.local.json `mobile.team`.
   if (config.mobile.team) vars.push(`CBASE_DEVELOPMENT_TEAM=${config.mobile.team}`);
+  // Universal Links: the server's host name the app opens file links of (mobile/tools/prepare-build.sh adds the associated domain).
+  if (config.mobile.linkDomain) vars.push(`CBASE_LINK_DOMAIN=${config.mobile.linkDomain}`);
   vars.push(...storeVars);
   if (needSudo) await act("sudo", ["-u", user, "-H", "env", ...vars, cmd], { cwd: MOBILE, timeout: 3600000 });
   else {
@@ -618,6 +620,9 @@ export async function runMobileTests({ only = [], runs = 1, wait = 0, stamp, for
 
     // (5) Build
     log.step("UITests (5/9): build-for-testing");
+    // The file viewer the app carries (as the build scripts do it, mobile/tools/prepare-build.sh): without it the tests would see the
+    // app's fallback text view.
+    await act("node", [path.join(REPO, "web", "tools", "viewer-app.mjs"), path.join(MOBILE, "CbaseMobile", "Viewer", "viewer.html")], { cwd: REPO, timeout: 300000 });
     log.detail(`DEVELOPER_DIR=${config.mobile.xcodeApp}/Contents/Developer for all xcodebuild/xcrun calls`);
     const base = [
       "-project", path.join(MOBILE, "CbaseMobile.xcodeproj"),

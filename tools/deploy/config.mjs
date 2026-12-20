@@ -55,6 +55,9 @@ const DEFAULTS = {
     xcodeApp: "/Applications/Xcode.app",
     udid: "",
     bundleId: "dev.cbase.mobile",
+    // The host name of the server whose file links open the app (Universal Links, spec "Datei-Viewer" E14) — set mobile.linkDomain in
+    // deploy.local.json; empty: the app is built without associated domains.
+    linkDomain: "",
     scheme: "CbaseMobile",
     // Simulator for `mobile --tests`: device name (exact — "iPhone 17 Pro" is another device) or UDID.
     // With several of the same name the booted one wins.

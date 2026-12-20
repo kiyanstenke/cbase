@@ -85,6 +85,14 @@ final class FolderContentViewModel: ObservableObject {
         ])
     }
 
+    /// A file next to a folder file (an image of its document, a linked file), from the same place.
+    func siblingData(_ path: String, near file: FolderFile) async throws -> Data {
+        try await client.data(downloadPath(file), query: [
+            URLQueryItem(name: "path", value: path),
+            URLQueryItem(name: "inline", value: "1"),
+        ])
+    }
+
     func imageData(_ file: FolderFile) async throws -> Data {
         try await client.data(downloadPath(file), query: [
             URLQueryItem(name: "path", value: file.artifact.path),
@@ -312,6 +320,9 @@ struct FolderFileDetailView: View {
     /// The edit state lives here and not in the text body because the button, back and sheet lock
     /// read it (see `ArtifactDraft` in ChatFolderViews.swift).
     @StateObject private var draft = ArtifactDraft()
+    /// Preview or Source (spec "Datei-Viewer" E7/E16): the folder's files are editable, so the editor comes first.
+    @State private var mode: FileViewMode = .source
+    private var viewable: Bool { FileViewer.available && FileViewer.draws(file.artifact.path) }
 
     /// The state from the model's list, not the copy taken when the view opened.
     private var currentFile: ChatArtifact { model.current(file) }
@@ -338,9 +349,15 @@ struct FolderFileDetailView: View {
                         .padding()
                 }
             } else if let content, content.encoding == "utf8" {
-                // No separate edit sheet: the same view, just touchable.
-                ScrollView {
-                    ArtifactTextBody(content: content, draft: draft, editable: true)
+                if viewable && mode == .preview {
+                    FileViewerScreen(path: file.artifact.path, name: file.artifact.name, text: draft.loaded ? draft.text : content.content) { p in
+                        try await model.siblingData(p, near: file)
+                    }
+                } else {
+                    // No separate edit sheet: the same view, just touchable.
+                    ScrollView {
+                        ArtifactTextBody(content: content, draft: draft, editable: true)
+                    }
                 }
             } else {
                 ContentUnavailableView(
@@ -349,6 +366,9 @@ struct FolderFileDetailView: View {
                     description: Text(error.isEmpty ? L("This file can be downloaded and shared.") : error)
                 )
             }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if viewable && content?.encoding == "utf8" { FileViewModePicker(mode: $mode) }
         }
         .navigationTitle(file.artifact.name)
         .navigationBarTitleDisplayMode(.inline)

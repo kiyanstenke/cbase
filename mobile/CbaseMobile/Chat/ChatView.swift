@@ -136,6 +136,14 @@ struct MobileChatView: View {
             ChatDetailSheet(request: request, model: model)
                 .cbSheet(.small)
         }
+        // A file from a link (Shell/ViewLinks.swift) — over ITS chat only.
+        .sheet(item: Binding(
+            get: { state.viewJump.flatMap { $0.chatId == model.chat.id ? $0 : nil } },
+            set: { if $0 == nil { state.viewJump = nil } }
+        )) { jump in
+            ViewJumpSheet(jump: jump, client: model.client)
+                .cbSheet(.whole)
+        }
         .sheet(item: $agentsSheet, onDismiss: openRememberedChat) { request in
             SubagentsSheet(model: model, initialSelection: request.selection, initialWf: request.wf, onOpenChat: { openAfterSheet = $0 })
                 .cbSheet(.half)

@@ -62,6 +62,8 @@ iphone_reachable() {
   esac
   return 0
 }
+. "$SCRIPT_DIR/tools/prepare-build.sh"
+
 if iphone_reachable; then
   DESTINATION="platform=iOS,id=$DEVICE_UDID"
   echo "iPhone detected$TRANSPORT — cbase is signed for it …"
@@ -78,7 +80,7 @@ xcodebuild -quiet \
   -destination "$DESTINATION" \
   -derivedDataPath "$DERIVED_DATA" \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-  ${TEAM_SETTING} -allowProvisioningUpdates \
+  ${TEAM_SETTING} ${LINK_SETTING} -allowProvisioningUpdates \
   -allowProvisioningDeviceRegistration \
   build
 

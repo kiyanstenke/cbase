@@ -423,6 +423,8 @@ final class AppState: ObservableObject {
     /// A jump "agent in chat" (`openChat(_:agent:)`, Chat/AgentJump.swift): the view of THIS chat opens the subagent sheet with the
     /// agent as soon as its history is loaded, and clears the request.
     @Published var agentJump: AgentJump?
+    /// A file to show over its chat, from a link (Shell/ViewLinks.swift); `MobileChatView` presents it and clears it.
+    @Published var viewJump: ViewJump?
 
     private(set) var client: APIClient?
     private var eventsTask: Task<Void, Never>?
@@ -430,6 +432,8 @@ final class AppState: ObservableObject {
     private var projectListTask: Task<Void, Never>?
     private var notificationsTask: Task<Void, Never>?
     private var pendingPushPayload: [AnyHashable: Any]?
+    /// A file link that came before the session was ready (`openViewLink`), opened in `attach`.
+    private var pendingViewLink: URL?
     private var scopeToken = ""
     private var seenNotificationId = UserDefaults.standard.integer(forKey: "cbase.mobile.notif-seen")
 
@@ -491,6 +495,10 @@ final class AppState: ObservableObject {
         if let pendingPushPayload {
             self.pendingPushPayload = nil
             Task { await openPushPayload(pendingPushPayload) }
+        }
+        if let pendingViewLink {
+            self.pendingViewLink = nil
+            Task { await openViewLink(pendingViewLink) }
         }
     }
 
@@ -1146,6 +1154,24 @@ final class AppState: ObservableObject {
         archiveBundle = nil
         archiveNotices.report(chatIds)
         Task { await chatList?.load() }
+    }
+
+    /// A link to a file (`/workspaces/?ws=…&chat=…&view=…`) of THIS server: enter its workspace, open the chat, show the file over it.
+    /// Returns false for anything else (another server, a broken link). The project is not in the link: the chat opens by its id.
+    @discardableResult
+    func openViewLink(_ url: URL) async -> Bool {
+        // A cold start from a link: the session is not ready yet — the link waits like a notification does (`attach`).
+        guard let client else { pendingViewLink = url; return false }
+        guard let (workspaceId, jump) = ViewLinks.parse(url, server: client.baseURL) else { return false }
+        if !workspaceId.isEmpty, workspaceId != activeWorkspaceId {
+            if workspaces.isEmpty { await loadWorkspaces(initial: false) }
+            if workspaces.contains(where: { $0.id == workspaceId }) { await enter(workspaceId: workspaceId) }
+        }
+        showNotifications = false
+        tab = .workspaces
+        viewJump = jump
+        openChat(jump.chatId)
+        return true
     }
 
     /// Open the target of a native notification. Workspace and project are in the payload because the last locally opened scope may

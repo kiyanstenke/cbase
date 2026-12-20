@@ -444,7 +444,8 @@
     "administration.test.js",
     "setup-token.test.js",
     "startup-warnings.test.js",
-    "build-info.test.js"
+    "build-info.test.js",
+    "app-links.test.js"
   ],
   "Web": [
     "retrieval-airlock.test.mjs",
@@ -587,6 +588,7 @@
     "md-codeblock.test.mjs",
     "md-preview.test.mjs",
     "viewer.test.mjs",
+    "viewer-ios.test.mjs",
     "web-dependencies.test.mjs",
     "menu-row.test.mjs",
     "minimap-font.test.mjs",
@@ -727,6 +729,7 @@
     "wrapper.test.mjs"
   ],
   "Deploy tool": [
+    "app-links.test.mjs",
     "build-throttle.test.mjs",
     "config-guards.test.mjs",
     "config-root.test.mjs",

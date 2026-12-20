@@ -8,6 +8,14 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- iOS: the file viewer. Markdown, code, CSV/TSV, JSON/YAML/TOML and HTML files of a chat's artifacts, its outputs, a chat
+  folder and the code tab open in the same viewer as on the web (carried in the app, no extra download): highlighted code,
+  formulas, diagrams, tables, trees. Pinch changes the text size (kept per device), the menu holds the table of contents, the
+  text size, find and full screen; images of a document and links to other files open from the same place, with Back. An own
+  file still opens in the editor, with a "Preview | Source" switch above it that previews the unsaved text.
+- iOS: links to a file. A link copied in the web viewer ("Copy link", also to a heading) opens the app on a device that has it,
+  shows the chat and the file over it; only links of the server the app is signed in to. The server publishes the association
+  when the deploy knows the app's signing team, and the app is built with the server's domain when the deploy names it.
 - File viewer (web), other formats: code and text with colours, line numbers and optional wrapping (long files draw only the
   visible lines); CSV and TSV as a table with a fixed header, sorting by a click on a column (numbers by value, also with a
   decimal comma) and a row filter; JSON (also with comments), YAML and TOML as a tree that opens and closes, "Expand all", and a

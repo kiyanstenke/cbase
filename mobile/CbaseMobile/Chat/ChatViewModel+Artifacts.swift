@@ -69,6 +69,14 @@ extension ChatViewModel {
         )
     }
 
+    /// A file NEXT TO an artifact (an image of its document, a linked file) — same owner, path relative to the artifact root.
+    func artifactSiblingData(_ path: String, near artifact: ChatArtifact) async throws -> Data {
+        try await client.data(
+            "/api/chats/\(chat.id)/artifacts/download",
+            query: [URLQueryItem(name: "path", value: path), URLQueryItem(name: "inline", value: "1")] + ownerQuery(artifact)
+        )
+    }
+
     /// Image preview of an artifact. Takes the same path as reading (with the owner's `chatId`) — without it the
     /// server would not find a shared image and the preview would stay empty.
     func artifactImageData(_ artifact: ChatArtifact) async throws -> Data {
