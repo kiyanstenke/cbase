@@ -264,7 +264,7 @@ const CHECKS = {
     r = m.close(r, m.FILES);
     assert.deepEqual([r.views, r.active, r.tabs.length], [[], k(d("a.ts")), 1], "the explorer is closable, the code tab stays");
     assert.equal(m.close(r, m.BROWSER), r, "closing a closed view changes nothing");
-    assert.deepEqual([...m.VIEWS], [m.FILES, m.BROWSER, m.TERMINAL, m.CODEMAP], "the order of the menu: explorer, browser, terminal, code map");
+    assert.deepEqual([...m.VIEWS], [m.FILES, m.BROWSER, m.TERMINAL, m.CODEMAP, m.ARTIFACTS], "the order of the menu: explorer, browser, terminal, code map, artifacts");
     assert.deepEqual([m.isView(m.BROWSER), m.isView(m.CHAT), m.isView(k(d("a.ts"))), m.isView(7)], [true, false, false, false]);
   },
   close(m) {
@@ -650,7 +650,8 @@ const SOURCE_CHECKS = {
     const r = withoutComments(q.bar2);
     assert.ok(r.includes('tabView.kind === "terminal" ? ('), "the bar also shows the terminal while it is in front as a tab");
     assert.ok(r.includes('tabView.kind === "browser" ? ('), "the bar also shows the browser while it is in front as a tab");
-    assert.match(r, /\{tabView\.slot && createPortal\(/, "terminal and browser do not come into the tab via portal");
+    // Only terminal and browser: the third kind of the place (ARTIFACTS) is drawn by ChatPane (ArtifactModal `slot`).
+    assert.match(r, /\{tabView\.slot && \(tabView\.kind === "terminal" \|\| tabView\.kind === "browser"\) && createPortal\(/, "terminal and browser do not come into the tab via portal");
     assert.equal((r.match(/<TerminalsPane\b/g) ?? []).length, 1, "the bar builds the terminal in more than one place");
   },
   finderFresh(q) {

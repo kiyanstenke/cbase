@@ -5,6 +5,8 @@
 //
 // Artifacts of shared chats (same chat folder, `own === false`) sit under a folder of their own per origin chat. Otherwise
 // two "plan.md" would lie side by side indistinguishably.
+import { SharePanel } from "@/components/viewer/SharePanel";
+import type { ViewSource } from "@/lib/viewer/source";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Markdown } from "@/components/Markdown";
@@ -239,6 +241,30 @@ export function ArtifactTree({ artifacts, openDirs, onToggleDir, onOpenFile, sel
 }
 
 
+/** The file of the chat's tab "Artifacts" with unsaved text, or null. Without the window's veil the tree and the chat list stay
+ *  clickable while a draft is open — choosing another file or chat would drop it silently (review 2026-12-20). */
+export const unsavedArtifact: { path: string | null } = { path: null };
+/** Whether the tab's unsaved text may go: yes without one or when the same file is chosen again, else the user decides. */
+export async function leaveArtifact(question: (text: string) => Promise<boolean>, t: ReturnType<typeof useT>, next?: ChatArtifact): Promise<boolean> {
+  const p = unsavedArtifact.path;
+  if (!p || (next && next.path === p)) return true;
+  const ok = await question(t("Discard the unsaved changes to {name}?", { name: p }));
+  if (ok) unsavedArtifact.path = null;
+  return ok;
+}
+
+/** The chat's tab "Artifacts" without a file chosen (ops spec 2026-12-20 A1): where to choose one. */
+export function ArtifactsEmpty({ slot }: { slot: HTMLElement | null }) {
+  const t = useT();
+  if (!slot) return null;
+  return createPortal(
+    <div className="grid min-h-0 flex-1 place-items-center p-6 text-center text-[12.5px] text-dim" data-artifacts-empty>
+      {t("Choose a file in the Artifacts section of the right bar.")}
+    </div>,
+    slot,
+  );
+}
+
 // ── Modal ─────────────────────────────────────────────────────────────────────
 interface ModalProps {
   artifact: ChatArtifact;
@@ -251,6 +277,9 @@ interface ModalProps {
   /** An office document (slides, text, spreadsheet) as PDF, converted by the server: shown in the PDF viewer. */
   previewUrl?: string;
   onClose: () => void;
+  /** Drawn IN this element instead of as a window over the page (ops spec 2026-12-20 A1: the chat's tab "Artifacts" in the middle):
+   *  no veil, no window frame, no full screen; Escape does not close it. Saving, the modes and the close question stay the same. */
+  slot?: HTMLElement | null;
   /** Save the file. If the function is MISSING the text is read-only — so foreign artifacts (neighbour chat in the same folder)
    *  stay what they are. `expectedSha256` is the state the work was based on; the server rejects with 409 if someone else wrote
    *  in the meantime, instead of overwriting silently. The NEW sha256 comes back — by it the window recognises which reloaded
@@ -269,6 +298,8 @@ export type ArtifactViewer = {
   open: (path: string) => boolean;
   openAsTab?: () => void;
   linkFor?: (anchor: string | null) => string | null;
+  /** The file's address for sharing it (components/viewer/SharePanel.tsx: signed-in or public link). */
+  source?: ViewSource;
   /** Load the whole file (up to `FULL_MAX`); only offered while the content is truncated. */
   loadFull?: () => void;
 };
@@ -294,7 +325,8 @@ const noImage = () => "";
 // no — there `**` and `#` mean nothing, and a rendering that swallows them would simply be wrong.
 const editsAsMarkdown = (mime: string) => mime.startsWith("text/markdown") || mime.startsWith("text/plain");
 
-export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineUrl, previewUrl, onClose, onSave, viewer }: ModalProps) {
+export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineUrl, previewUrl, onClose, slot, onSave, viewer }: ModalProps) {
+  const inline = slot !== undefined;
   const t = useT();
   const flat = useFlat();
   const win = useViewerWindow();
@@ -331,6 +363,12 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // header.
   const [askToClose, setCloseQuestions] = useState(false);
   const dirty = base !== null && draft !== base.text;
+  // The tab's draft is known outside (`leaveArtifact`) — only in the tab; the window keeps its veil and its own close question.
+  useEffect(() => {
+    if (!inline) return;
+    unsavedArtifact.path = dirty ? artifact.path : null;
+    return () => { if (unsavedArtifact.path === artifact.path) unsavedArtifact.path = null; };
+  }, [inline, dirty, artifact.path]);
   // Is there an editor? As soon as a draft of this file exists (`base`), and then until the file changes — explicitly NOT tied
   // to `loading` or the content just loaded. If the caller reloads the file (the agent wrote, rejoin after a stream gap), the
   // editor stays with cursor, scroll position and undo; the new text arrives through the reconciliation below. Only WITH `base`
@@ -451,13 +489,20 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   const asksRef = useRef(false);
   asksRef.current = askToClose && dirty;
 
+  const inlineRef = useRef(inline);
+  inlineRef.current = inline;
+  // In the tab, but another tab in front (no place): its keys are not ours — ⌘S would save a draft nobody sees.
+  const slotRef = useRef(slot);
+  slotRef.current = slot;
   // Escape closes (if the question is showing, Escape first takes it back — the text stays). ⌘S/Ctrl+S saves; the combination
   // is always intercepted, else the browser would open "Save page".
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // A key a part inside already took (the viewer's find field, its image zoom) is theirs.
       if (e.defaultPrevented) return;
+      if (inlineRef.current && !slotRef.current) return;
       if (e.key === "Escape") {
+        if (inlineRef.current) { if (asksRef.current) { leaveRef.current = null; setCloseQuestions(false); } return; }
         if (asksRef.current) { leaveRef.current = null; setCloseQuestions(false); }
         else if (fullRef.current) win.setFull(false);
         else closeRef.current();
@@ -555,42 +600,12 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
       imageUrl={viewer?.imageUrl ?? noImage}
       onFile={(p) => openLinked(p)}
       linkFor={viewer?.linkFor}
+      share={viewer?.source && viewer.linkFor ? (b) => <SharePanel source={viewer.source ?? null} signedInLink={() => viewer.linkFor?.(null) ?? null} {...b} /> : undefined}
     />
   );
 
-  // A click beside it closes — but only if the POINTER PRESS was beside it too. Whoever starts a text selection in the editor and
-  // releases it over the veil has, for the browser, clicked the veil; without this check the sheet would close mid-edit.
-  const pressOnVeil = useRef(false);
-  if (typeof document === "undefined") return null;
-
-  return createPortal(
-    // Veil and sheet from the Kit vocabulary (`cb-overlay` + `cb-sheet`): the same shape as every other modal of the house.
-    // `cb-kit` tints the roles inside coolly.
-    //
-    // Via PORTAL to the body, not in place: the Coding stage is `@container/kit`, and layout containment makes it the reference
-    // frame for `position: fixed`. Rendered in the tree, `inset-0` would only fill the stage — the 88vh sheet would stick out at
-    // the bottom and be clipped by it (the scroll area ended before the last line), and in the folder view the conversation's
-    // header (z-20, later in the DOM) lay over the modal.
-    <div
-      className={`cb-kit cb-overlay cb-overlay-in fixed inset-0 z-[70] flex items-center justify-center ${win.full ? "p-0" : "p-3 sm:p-6"}${flat}`}
-      onMouseDown={(e) => { pressOnVeil.current = e.target === e.currentTarget && !win.dragging(); }}
-      onClick={(e) => { if (e.target === e.currentTarget && pressOnVeil.current) requestClose(); }}
-    >
-      {/* The frame carries the size and the drag handles; the sheet inside it clips its content to the rounded corners — a handle
-         inside the sheet would be clipped there too, and a press on the corner would land on the veil (and close the window). */}
-      <div
-        data-viewer-window={win.full ? "full" : "window"}
-        style={win.style}
-        className={`relative max-h-full max-w-full ${win.full ? "h-full w-full" : ""}`}
-        onClick={(e) => e.stopPropagation()}
-      >
-      {win.handles}
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={artifact.path}
-        className={`cb-sheet cb-pop-in flex h-full w-full flex-col overflow-hidden text-fg ${win.full ? "rounded-none" : "rounded-3xl"}`}
-      >
+  const sheetContent = (
+      <>
         <header className="flex shrink-0 items-center gap-3 border-b border-edge px-4 py-3">
           {trail.current.length > 0 ? (
             <button type="button" onClick={back} aria-label={t("Back")} title={t("Back")} data-artifact-back
@@ -635,12 +650,13 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
           >
             {t("Download")}
           </a>
-          {viewer?.openAsTab && (
+          {viewer?.openAsTab && !inline && (
             <button type="button" onClick={viewer.openAsTab} aria-label={t("Open as tab")} title={t("Open as tab")} data-artifact-as-tab
               className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-dim transition-colors hover:bg-hover hover:text-fg">
               {svg(<><rect x="3" y="5" width="18" height="15" rx="2" /><path d="M3 9h18M9 5v4" /></>, 15)}
             </button>
           )}
+          {!inline && (
           <button type="button" onClick={() => win.setFull(!win.full)} aria-pressed={win.full}
             aria-label={win.full ? t("Exit full screen") : t("Full screen")} title={win.full ? t("Exit full screen") : t("Full screen")} data-artifact-full
             className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-dim transition-colors hover:bg-hover hover:text-fg">
@@ -648,6 +664,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
               ? svg(<><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" /></>, 15)
               : svg(<><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></>, 15)}
           </button>
+          )}
           <button
             type="button"
             onClick={requestClose}
@@ -741,6 +758,47 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
             </div>
           )}
         </div>
+      </>
+  );
+
+  // A click beside it closes — but only if the POINTER PRESS was beside it too. Whoever starts a text selection in the editor and
+  // releases it over the veil has, for the browser, clicked the veil; without this check the sheet would close mid-edit.
+  const pressOnVeil = useRef(false);
+  if (typeof document === "undefined") return null;
+  if (inline) {
+    if (!slot) return null;
+    return createPortal(<div className={`cb-kit flex min-h-0 flex-1 flex-col text-fg${flat}`} data-artifact-inline>{sheetContent}</div>, slot);
+  }
+
+  return createPortal(
+    // Veil and sheet from the Kit vocabulary (`cb-overlay` + `cb-sheet`): the same shape as every other modal of the house.
+    // `cb-kit` tints the roles inside coolly.
+    //
+    // Via PORTAL to the body, not in place: the Coding stage is `@container/kit`, and layout containment makes it the reference
+    // frame for `position: fixed`. Rendered in the tree, `inset-0` would only fill the stage — the 88vh sheet would stick out at
+    // the bottom and be clipped by it (the scroll area ended before the last line), and in the folder view the conversation's
+    // header (z-20, later in the DOM) lay over the modal.
+    <div
+      className={`cb-kit cb-overlay cb-overlay-in fixed inset-0 z-[70] flex items-center justify-center ${win.full ? "p-0" : "p-3 sm:p-6"}${flat}`}
+      onMouseDown={(e) => { pressOnVeil.current = e.target === e.currentTarget && !win.dragging(); }}
+      onClick={(e) => { if (e.target === e.currentTarget && pressOnVeil.current) requestClose(); }}
+    >
+      {/* The frame carries the size and the drag handles; the sheet inside it clips its content to the rounded corners — a handle
+         inside the sheet would be clipped there too, and a press on the corner would land on the veil (and close the window). */}
+      <div
+        data-viewer-window={win.full ? "full" : "window"}
+        style={win.style}
+        className={`relative max-h-full max-w-full ${win.full ? "h-full w-full" : ""}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+      {win.handles}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={artifact.path}
+        className={`cb-sheet cb-pop-in flex h-full w-full flex-col overflow-hidden text-fg ${win.full ? "rounded-none" : "rounded-3xl"}`}
+      >
+        {sheetContent}
       </div>
       </div>
     </div>,

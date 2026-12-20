@@ -8,6 +8,13 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Public file links. "Share" in the file viewer now asks who the link is for: signed-in people (the link as before) or anyone with
+  the link, without a sign-in. A public link always shows the current state of the file and the images it shows, nothing else of
+  the chat; it expires after a day, a week, a month or never, and can be revoked in the viewer or under Settings, Environment,
+  Public links. The page behind it is a small read-only viewer of its own.
+- Artifacts open in the middle. A file chosen in the right bar's artifact tree opens in the chat's new tab "Artifacts" next to
+  Explorer, Browser, Terminal and Code map, with preview, source, editing and saving as before, instead of a window over the page.
+  The tab is also in the bar's menu.
 - iOS: the file viewer. Markdown, code, CSV/TSV, JSON/YAML/TOML and HTML files of a chat's artifacts, its outputs, a chat
   folder and the code tab open in the same viewer as on the web (carried in the app, no extra download): highlighted code,
   formulas, diagrams, tables, trees. Pinch changes the text size (kept per device), the menu holds the table of contents, the

@@ -7,7 +7,7 @@
 // FILE via `imageUrl`/`onFile`; images from outside load, without a referrer — E15), components/viewer/enhance.ts fills code, formulas
 // and diagrams afterwards. The surface keeps the contract of the code tab's preview (components/code/MarkdownPreview.tsx): top-level
 // blocks carry `data-line`, headings `data-md-heading` and their `id` — the scroll sync with the editor and `#anchor` links work on it.
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { type ReactNode, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import DOMPurify from "dompurify";
 import { useT } from "@/lib/i18n";
 import { renderMarkdown, type OutlineEntry } from "@/lib/viewer/markdown";
@@ -33,6 +33,9 @@ export type ReaderProps = {
   onFile: (path: string, row: number | null, markdown: boolean) => void;
   /** The link to this file (and a heading in it); missing: no link buttons. */
   linkFor?: (anchor: string | null) => string | null;
+  /** The "Share" button in place of "Copy link" (the app's components/viewer/SharePanel.tsx, handed in from outside: the reader is also
+   *  bundled into the iOS viewer and the public share page, which must not carry the app's sign-in and API code). */
+  share?: (button: { className: string; children: ReactNode }) => ReactNode;
   /** The scroll surface (the code tab's preview syncs with the editor over it). */
   surfaceRef?: Ref<HTMLDivElement>;
   /** Attributes of the surface (the preview's `data-md-preview`). */
@@ -53,7 +56,7 @@ const icon = (d: React.ReactNode) => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>
 );
 
-export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, surfaceRef, surfaceData, onDrawn, focus, anchor, bare, font }: ReaderProps) {
+export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, share, surfaceRef, surfaceData, onDrawn, focus, anchor, bare, font }: ReaderProps) {
   const t = useT();
   const [prefs, setPrefs] = useViewerPrefs();
   const surface = useRef<HTMLDivElement | null>(null);
@@ -232,7 +235,7 @@ export default function ReaderPane({ text, path, imageUrl, onFile, linkFor, surf
         <button type="button" className={tool} title={t("Copy as formatted text")} aria-label={t("Copy as formatted text")} onClick={() => { if (article.current) void copyDocument(article.current, text).then((ok) => flash(ok ? t("Copied") : t("Copying failed"))); }}>
           {icon(<><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></>)}
         </button>
-        {linkFor && (
+        {share ? share({ className: tool, children: icon(<><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" /></>) }) : linkFor && (
           <button type="button" className={tool} title={t("Copy link")} aria-label={t("Copy link")} onClick={() => copyLink(null)}>
             {icon(<><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" /></>)}
           </button>

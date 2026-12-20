@@ -41,8 +41,10 @@ export const TERMINAL = "terminal";
 export const BROWSER = "browser";
 /** The code map of the chat's instance (spec "Codekarte"): drawn by the stage itself (components/codemap/CodemapView.tsx). */
 export const CODEMAP = "codemap";
+/** The chat's artifacts in the middle (ops spec 2026-12-20 A1): the file chosen in the right bar's tree, with editing and saving. */
+export const ARTIFACTS = "artifacts";
 /** The views without a file, in the order of the ⋯ menu. */
-export const VIEWS = [FILES, BROWSER, TERMINAL, CODEMAP] as const;
+export const VIEWS = [FILES, BROWSER, TERMINAL, CODEMAP, ARTIFACTS] as const;
 export type View = (typeof VIEWS)[number];
 export const isView = (k: unknown): k is View => typeof k === "string" && (VIEWS as readonly string[]).includes(k);
 

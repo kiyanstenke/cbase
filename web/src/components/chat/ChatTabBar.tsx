@@ -27,7 +27,7 @@ import { Menu, MenuEntry } from "@/components/CbKit";
 
 import type { ChatTabsState } from "@/components/chat/chatTabs";
 import {
-  VIEWS, BROWSER, CHAT, CODEMAP, FILES, TERMINAL, baseName, breadcrumbs, diffPath, projectIdOf, key as keyName, tabKey, inTarget,
+  VIEWS, ARTIFACTS, BROWSER, CHAT, CODEMAP, FILES, TERMINAL, baseName, breadcrumbs, diffPath, projectIdOf, key as keyName, tabKey, inTarget,
   type View, type CodeTab, type DiffSource, type TabTarget,
 } from "@/lib/chat-tabs";
 import { sourceLabel, targetPath } from "@/lib/diff-tab";
@@ -98,11 +98,13 @@ const TerminalIcon = () => svg(<><path d="M4 17l6-6-6-6" /><path d="M12 19h8" />
 const BrowserIcon = () => svg(<><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 9h18" /></>, 14);
 // The code map: three boxes, a caller on the left with arrows to two callees on the right.
 const CodemapIcon = () => svg(<><rect x="2.5" y="9" width="7" height="6" rx="1.5" /><rect x="14.5" y="3.5" width="7" height="6" rx="1.5" /><rect x="14.5" y="14.5" width="7" height="6" rx="1.5" /><path d="M9.5 12h2.5v-5.5h2.5M12 12v5.5h2.5" /></>, 14);
-const VIEW_ICON: Record<View, () => React.ReactNode> = { [FILES]: FolderIcon, [BROWSER]: BrowserIcon, [TERMINAL]: TerminalIcon, [CODEMAP]: CodemapIcon };
+// The artifacts: a sheet with a folded corner.
+const ArtifactsIcon = () => svg(<><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z" /><path d="M14 3v5h5" /><path d="M8.5 13h7M8.5 17h5" /></>, 14);
+const VIEW_ICON: Record<View, () => React.ReactNode> = { [FILES]: FolderIcon, [BROWSER]: BrowserIcon, [TERMINAL]: TerminalIcon, [CODEMAP]: CodemapIcon, [ARTIFACTS]: ArtifactsIcon };
 
 /** The name of a view: the same in tab and menu. */
 export function viewName(a: View, t: T): string {
-  return a === FILES ? t("Explorer") : a === BROWSER ? t("Browser") : a === CODEMAP ? t("Code map") : t("Terminal");
+  return a === FILES ? t("Explorer") : a === BROWSER ? t("Browser") : a === CODEMAP ? t("Code map") : a === ARTIFACTS ? t("Artifacts") : t("Terminal");
 }
 
 // The chat tab in the form of the tiles (components/code/TabBar.tsx): 35 px, hairline on the right, active with surface and accent line on top.

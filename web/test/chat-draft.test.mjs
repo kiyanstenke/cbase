@@ -169,7 +169,7 @@ test("Coding: every entry is a draft — ONE POST /api/chats (ensureChat) that h
     "setInput(readDraft(draftKeyNew(wsId, focusProjectId)));", "localStorage.removeItem(chatKey);", "draft.flush();"]) {
     assert.ok(to.includes(s), `toDraft: ${s}`);
   }
-  assert.ok(/useNewChat\(\{ wsId, focusProjectId, activeId, folders, projectSel, folderSel, setProjectSel, setFolderSel, selectInstancePreselection, revealFolder, toDraft, taRef \}\)/.test(pane),
+  assert.ok(/useNewChat\(\{ wsId, focusProjectId, activeId, folders, projectSel, folderSel, setProjectSel, setFolderSel, selectInstancePreselection, revealFolder, toDraft, mayLeave: \(\) => leaveArtifact\(question, t\), taRef \}\)/.test(pane),
     "useNewChat does not get the instance preselection (but pickInstance?) or not toDraft");
   // Finding 6: ensureChat creates through ONE creation — a second caller during the POST gets the same promise.
   assert.ok(pane.includes("const [creation] = useState(() => oneCreation<string>());"), "ChatPane holds no running creation");

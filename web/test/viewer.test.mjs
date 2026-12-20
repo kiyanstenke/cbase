@@ -478,3 +478,42 @@ test("the drawing side keeps the review's fixes", () => {
   const twice = CONTRACTS.filter(([rel, re]) => re.test(read("src", ...rel.split("/")).replace(re, ""))).map(([rel, re]) => `${rel}: ${re}`);
   assert.deepEqual(twice, [], "an anchor that still matches after its removal proves nothing");
 });
+
+// The gateway serves public links (server/gateway/public-links.js) and checks the shared source itself — with the viewer's rules.
+test("the gateway's public links check a source as the viewer does", async () => {
+  const gw = await import(pathToFileURL(path.join(here, "..", "..", "server", "gateway", "public-links.js")).href);
+  const samples = [
+    { type: "artifact", chatId: "c1", path: "docs/a.md" }, { type: "artifact", chatId: "c1", path: "docs/a.md", from: "c2" },
+    { type: "artifact", chatId: "c1", path: "a.md", from: "bad id" }, { type: "output", chatId: "c1", path: "out.csv" },
+    { type: "context", folderId: "f_1", path: "x/y.json" }, { type: "context", folderId: "f_1", path: "../etc/passwd" },
+    { type: "artifact", chatId: "c1", path: "/abs.md" }, { type: "artifact", chatId: "c/1", path: "a.md" },
+    { type: "artifact", chatId: "c1", path: "a\u0001.md" }, { type: "secret", chatId: "c1", path: "a.md" },
+    { type: "output", chatId: "c1", path: "a/./b.md" }, { type: "artifact", chatId: "c1", path: "" }, null, 3,
+  ];
+  for (const x of samples) assert.deepEqual(gw.checkSource(x), real.source.checkSource(x), JSON.stringify(x));
+});
+
+// The reader is bundled into the iOS viewer and the public share page (web/tools/viewer-app.mjs): it must not pull the app's sign-in or
+// API code (process.env, the gateway context) — the share button comes from outside (`share` prop). And the share page asks the
+// gateway at exactly the addresses server/gateway/public-links.js answers.
+export function checkShareSeams({ reader, page, gateway }) {
+  const bad = [...reader.matchAll(/^import[^;]*from "([^"]+)";/gm)].map((m) => m[1]).filter((m) => /^@\/lib\/(api|gateway)|SharePanel/.test(m));
+  assert.deepEqual(bad, [], "the reader imports app code");
+  assert.match(page, /const base = `\/gw\/public\/\$\{token\}`;/, "the page's data address");
+  assert.match(page, /`\$\{base\}\/file\?path=\$\{encodeURIComponent\(path\)\}`/, "the page's file address");
+  assert.match(page, /\/\^\\\/s\\\/\(\[A-Za-z0-9_-\]\+\)\\\/\?\$\//, "the page reads its token from /s/<token>");
+  assert.match(gateway, /\/\^\\\/gw\\\/public\\\/\(\[A-Za-z0-9_-\]\+\)\(\\\/file\)\?\$\//, "the gateway answers /gw/public/<token>[/file]");
+  assert.match(gateway, /\/\^\\\/s\\\/\(\[A-Za-z0-9_-\]\+\)\\\/\?\$\//, "the gateway serves the page at /s/<token>");
+}
+test("the share page and the reader: no app code in the bundles, the gateway's addresses", () => {
+  const files = {
+    reader: read("src", "components", "viewer", "ReaderPane.tsx"),
+    page: read("src", "share-app", "main.tsx"),
+    gateway: fs.readFileSync(path.join(here, "..", "..", "server", "gateway", "public-links.js"), "utf8"),
+  };
+  checkShareSeams(files);
+  const caught = (f) => { try { checkShareSeams(f); return false; } catch { return true; } };
+  assert.ok(caught({ ...files, reader: files.reader.replace('import { useT } from "@/lib/i18n";', 'import { useT } from "@/lib/i18n";\nimport { SharePanel } from "@/components/viewer/SharePanel";') }), "sabotage: the reader imports the share panel");
+  assert.ok(caught({ ...files, page: files.page.replace("const base = `/gw/public/${token}`;", "const base = `/gw/share/${token}`;") }), "sabotage: another data address");
+  assert.ok(caught({ ...files, gateway: files.gateway.replace("(\\/file)?$/", "(\\/files)?$/") }), "sabotage: the gateway's file route moves");
+});

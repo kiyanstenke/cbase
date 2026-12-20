@@ -445,7 +445,8 @@
     "setup-token.test.js",
     "startup-warnings.test.js",
     "build-info.test.js",
-    "app-links.test.js"
+    "app-links.test.js",
+    "public-links.test.js"
   ],
   "Web": [
     "retrieval-airlock.test.mjs",
@@ -589,6 +590,7 @@
     "md-preview.test.mjs",
     "viewer.test.mjs",
     "viewer-ios.test.mjs",
+    "artifacts-tab.test.mjs",
     "web-dependencies.test.mjs",
     "menu-row.test.mjs",
     "minimap-font.test.mjs",

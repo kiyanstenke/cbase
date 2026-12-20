@@ -10,8 +10,8 @@ import { chatDeleteProcedure, chatDescendants } from "@/lib/chat-tree";
 import { FlatContext } from "@/components/CbKit";
 import { resultToText } from "@/components/AssistantBlocks";
 import { isGateWaitRow } from "@/lib/credit";
-import { artifactIsText, artifactKey, ArtifactModal, afterTheSave, FULL_MAX, type ArtifactViewer, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
-import { openViewTab } from "@/lib/chat-tabs";
+import { artifactIsText, artifactKey, ArtifactModal, ArtifactsEmpty, leaveArtifact, afterTheSave, FULL_MAX, type ArtifactViewer, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
+import { ARTIFACTS, openViewTab } from "@/lib/chat-tabs";
 import { AT_PARAMETER, VIEW_PARAMETER, viewFromAddress, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { type PermReq } from "@/components/PermissionPrompt";
 import { type AskAnswer } from "@/components/AskCard";
@@ -380,6 +380,8 @@ export function ChatPane({
   // the server reports it as "artifact_changed". Only content for the state of the selection is then accepted: a later older
   // answer writes nothing back.
   async function selectArtifact(artifact: ChatArtifact, reload = false, maxBytes = 1048576) {
+    if (!reload && !(await leaveArtifact(question, t, artifact))) return; // the tab's unsaved text goes only with a yes
+    if (!reload) chatTabs.openView(ARTIFACTS); // in the middle, the chat's tab "Artifacts" (ops spec 2026-12-20 A1); not on a reload
     setArtifactSelected(artifact);
     artifactSelectedRef.current = artifact;
     if (!reload) setArtifactContent(null);
@@ -415,6 +417,7 @@ export function ChatPane({
       },
       openAsTab: () => { openViewTab(chatId, source); closeArtifact(); },
       linkFor: (anchor) => viewLink(window.location.origin, { workspaceId: wsId, chatId, source, anchor }),
+      source,
       loadFull: () => { void selectArtifact(open, false, FULL_MAX); },
     };
   }
@@ -894,6 +897,7 @@ export function ChatPane({
   // `afterCreation`: `ensureChat` opens the chat it just created for the first message; the `firstInFlight` mark then belongs to
   // IT and stays; every other switch takes it back.
   async function open(id: string, { afterCreation = false }: { afterCreation?: boolean } = {}) {
+    if (id !== activeIdRef.current && !(await leaveArtifact(question, t))) return;
     if (!afterCreation) setFirstInFlight(false);
     // The text stays with the chat being left: pending writes happen NOW, while the key is still the old one. The goal's draft is
     // loaded after switching.
@@ -1594,7 +1598,7 @@ export function ChatPane({
   const chatTabs = useChatTabs({ activeId, activeChat, workspaceId: wsId, projectId: activeChat ? focusProjectId ?? activeChat.projectId : newChatProjectId(), activeInstance, busy, bubbles, permReqs, chats, taRef });
   const { tabView } = chatTabs;
   // New chat = draft (chat/chatDraft.ts): the entries only set the preselection and show the empty view.
-  const { newChat, draftFolder } = useNewChat({ wsId, focusProjectId, activeId, folders, projectSel, folderSel, setProjectSel, setFolderSel, selectInstancePreselection, revealFolder, toDraft, taRef });
+  const { newChat, draftFolder } = useNewChat({ wsId, focusProjectId, activeId, folders, projectSel, folderSel, setProjectSel, setFolderSel, selectInstancePreselection, revealFolder, toDraft, mayLeave: () => leaveArtifact(question, t), taRef });
   // Model choice sets model AND provider (without a settings switch). Persist directly for the open chat. Special case provider
   // switch of a chat WITH history: the resume session is provider-specific and is discarded on the server → the new model would
   // otherwise have no memory. So first warn (confirmable once), then compact, then switch (see doProviderSwitch). Returns:
@@ -1963,9 +1967,10 @@ export function ChatPane({
         tabView={tabView}
       />
 
-      {/* Open artifact: large in the middle of the screen instead of squeezed into the sidebar. */}
+      {tabView.kind === ARTIFACTS && !artifactSelected && <ArtifactsEmpty slot={tabView.slot} />}
       {artifactSelected && activeId && (
         <ArtifactModal
+          slot={tabView.kind === ARTIFACTS ? tabView.slot : null}
           artifact={artifactSelected}
           content={artifactContent}
           loading={artifactLoading}

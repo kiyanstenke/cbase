@@ -14,12 +14,13 @@ import { ensureSetupToken, removeSetupToken, setupTokenMatches } from "./setup-t
 import { startupWarnings } from "./startup-warnings.js";
 import { buildStampReader, infoVersionFields } from "./build-info.js";
 import * as containers from "./containers.js";
-import { proxyRequest, activeStreams, trackStream, passThroughUpgradeResponse, closeStreams } from "./proxy.js";
+import { fetchFromBackend, fetchJsonFromBackend, proxyRequest, activeStreams, trackStream, passThroughUpgradeResponse, closeStreams } from "./proxy.js";
 import { pushConfiguration, sendTestPush, unwatchBackend, watchBackend } from "./push.js";
 import {
   deviating, lastAdmin, userView, checkAccountDelete, checkCreate, checkPassword, checkPatch, checkResources, ramUnderConsumption, resourcesFields,
   writeDesiredFile, lowersRam, serverView, templateFromEnvironment, valuesFromInspect,
 } from "./resources.js";
+import { publicLinks } from "./public-links.js";
 import { ACCOUNT_DELETE_PATH, CONTAINER_ACTIONS, ADMINISTRATION_JUMP } from "./administration-contract.js";
 import {
   requestUrl, clientAddress, installErrorPolicy, loginBrake, parseCookies as cookiesFrom, checkSlots,
@@ -339,6 +340,18 @@ function serveStatic(res, urlPath) {
   }
 }
 
+// ── Public file links (public-links.js) ─────────────────────────────────────
+// The share page is one file of the web build (web/tools/viewer-app.mjs --share); read per request — it changes with a web deploy.
+const links = publicLinks({
+  store: users.publicLinkStore,
+  isActive: (userId) => users.isActive(userId),
+  backend: (userId) => ensureBackend(userId),
+  fetchJson: fetchJsonFromBackend,
+  fetchRaw: fetchFromBackend,
+  sharePage: () => { try { return fs.readFileSync(path.join(WEB_DIR, "share.html")); } catch { return null; } },
+});
+setInterval(() => { try { users.publicLinkStore.prune(Date.now()); } catch {} }, 3600_000).unref();
+
 // ── HTTP server ─────────────────────────────────────────────────────────────
 
 // URL parsing used to sit in the async handler BEFORE the try, with nobody catching the rejection — `GET //` without login ended
@@ -357,6 +370,9 @@ async function handle(req, res) {
   const m = req.method;
 
   try {
+    // ── Public file links: without a session (public-links.js) ──
+    if (await links.handlePublic(req, res, p, m, clientAddress(req))) return;
+
     // ── Gateway API (/gw/*) ──
     if (p === "/gw/info" && m === "GET") {
       const sess = sessionOf(req);
@@ -422,6 +438,9 @@ async function handle(req, res) {
       const uid = sess.user.id ?? null;
 
       if (p === "/gw/me" && m === "GET") return send(res, 200, { user: { username: sess.user.username, role: sess.user.role } });
+
+      // Public file links of the signed-in user (public-links.js).
+      if (await links.handleOwn(req, res, p, m, uid, readBody)) return;
 
       // Delete the OWN account (App Store guideline 5.1.1(v)): re-authenticated with the current password through the same brake
       // and check slots as the login; wrong ⇒ 403 and nothing is locked. The last active admin cannot leave other users without an

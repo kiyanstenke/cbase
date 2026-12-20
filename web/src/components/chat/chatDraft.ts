@@ -36,6 +36,8 @@ export type NewChatDeps = {
   revealFolder: (id: string) => void;
   /** Close the open chat and show the empty view (ChatPane). */
   toDraft: () => void;
+  /** Whether the chat may be left: the Artifacts tab's unsaved text goes only with a yes (ArtifactBrowser `leaveArtifact`). */
+  mayLeave?: () => Promise<boolean>;
   taRef: { readonly current: HTMLTextAreaElement | null };
 };
 
@@ -47,7 +49,8 @@ export function useNewChat(deps: NewChatDeps) {
   const lane = useRef<EntryPointTrace>(null);
   useEffect(() => { lane.current = null; }, [deps.wsId, deps.focusProjectId]);
 
-  const newChat = useRef((e: NewChatEntryPoint) => {
+  const newChat = useRef(async (e: NewChatEntryPoint) => {
+    if (d.current.mayLeave && !(await d.current.mayLeave())) return;
     const { focusProjectId, projectSel, folderSel, setProjectSel, setFolderSel, selectInstancePreselection, revealFolder, toDraft, taRef } = d.current;
     const v = draftPreselection(e, { focus: focusProjectId, projectSel, folderSel, lane: lane.current });
     lane.current = v.lane;

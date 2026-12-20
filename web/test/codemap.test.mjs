@@ -1175,7 +1175,7 @@ const SOURCE_SABOTAGES = {
   "culled without a margin": { file: "components/codemap/CodemapCanvas.tsx", old: "viewRect(tf, pane.w, pane.h, CULL_MARGIN), CULL_MARGIN / 2", fresh: "viewRect(tf, pane.w, pane.h), CULL_MARGIN / 2", catches: "perf" },
   "rows at every zoom": { file: "components/codemap/CodemapCanvas.tsx", old: "{!compact && n.rows.map((id) => {", fresh: "{n.rows.map((id) => {", catches: "perf" },
   "a compact box says nothing": { file: "components/codemap/CodemapCanvas.tsx", old: "{compact && n.kind === \"file\" && n.functions > 0 && <div", fresh: "{false && <div", catches: "perf" },
-  "VIEWS without CODEMAP": { file: "lib/chat-tabs.ts", old: "export const VIEWS = [FILES, BROWSER, TERMINAL, CODEMAP] as const;", fresh: "export const VIEWS = [FILES, BROWSER, TERMINAL] as const;", catches: "view" },
+  "VIEWS without CODEMAP": { file: "lib/chat-tabs.ts", old: "export const VIEWS = [FILES, BROWSER, TERMINAL, CODEMAP, ARTIFACTS] as const;", fresh: "export const VIEWS = [FILES, BROWSER, TERMINAL, ARTIFACTS] as const;", catches: "view" },
   "no icon": { file: "components/chat/ChatTabBar.tsx", old: "[CODEMAP]: CodemapIcon", fresh: "[CODEMAP]: FolderIcon", catches: "view" },
   "no German-named view": { file: "components/chat/ChatTabBar.tsx", old: "a === CODEMAP ? t(\"Code map\")", fresh: "a === CODEMAP ? \"Code map\"", catches: "view" },
   "code area under the map": { file: "components/chat/chatTabs.ts", old: " && !mapVisible;", fresh: ";", catches: "stage" },

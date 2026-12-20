@@ -1,0 +1,80 @@
+// The chat's artifacts in the middle (ops spec 2026-12-20 A1): a file chosen in the right bar's tree opens in the tab "Artifacts" next to
+// Explorer/Browser/Terminal/Code map — drawn by ChatPane into the stage's place (ArtifactModal `slot`), not as a window over the page.
+//   (1) ARTIFACTS is a view of the bar's menu and takes the stage's place like terminal and browser (chatTabs `viewFront`);
+//   (2) choosing an artifact opens that tab — not a reload from the event stream (it would pull the user away from what they look at);
+//   (3) the open artifact is drawn into the place, only while the tab is in front (the draft stays when another tab comes forward);
+//   (4) drawn into a place, the window has no veil, no frame, and Escape does not close it; as a window it stays what it was.
+// Counter-tests: each sabotage (one spot changed) is caught.
+//
+// Run:  node --test web/test/artifacts-tab.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const read = (...p) => fs.readFileSync(path.join(web, "src", ...p), "utf8");
+const FILES = {
+  model: read("lib", "chat-tabs.ts"),
+  tabs: read("components", "chat", "chatTabs.ts"),
+  bar: read("components", "chat", "ChatTabBar.tsx"),
+  pane: read("components", "chat", "ChatPane.tsx"),
+  modal: read("components", "ArtifactBrowser.tsx"),
+  side: read("components", "chat", "ChatRightSidebar.tsx"),
+  draft: read("components", "chat", "chatDraft.ts"),
+  share: read("components", "viewer", "SharePanel.tsx"),
+};
+
+function check(f) {
+  // (1)
+  assert.match(f.model, /export const VIEWS = \[[^\]]*\bARTIFACTS\b[^\]]*\] as const;/, "ARTIFACTS is a view");
+  assert.match(f.tabs, /state\.active === TERMINAL \|\| state\.active === BROWSER \|\| state\.active === ARTIFACTS \? state\.active : null/, "it takes the stage's place");
+  assert.match(f.bar, /\[ARTIFACTS\]: ArtifactsIcon/, "the bar draws it with its icon");
+  assert.match(f.side, /tabView\.slot && \(tabView\.kind === "terminal" \|\| tabView\.kind === "browser"\) && createPortal\(/, "the right bar does not draw terminal or browser into the artifacts' place");
+  // (2)
+  assert.match(f.pane, /async function selectArtifact\(artifact: ChatArtifact, reload = false[^)]*\) \{\n(?:\s*\/\/.*\n)*\s*if \(!reload && [^\n]*\n\s*if \(!reload\) chatTabs\.openView\(ARTIFACTS\);/, "choosing opens the tab, a reload does not");
+  // (3)
+  assert.match(f.pane, /<ArtifactModal\n\s*slot=\{tabView\.kind === ARTIFACTS \? tabView\.slot : null\}/, "the artifact is drawn into the place while the tab is in front");
+  // (4)
+  const inlineAt = f.modal.indexOf("if (inline) {");
+  const veilAt = f.modal.indexOf("cb-overlay cb-overlay-in fixed inset-0");
+  assert.ok(inlineAt > 0 && veilAt > inlineAt, "drawn into a place, it returns before the veil");
+  assert.match(f.modal, /if \(inline\) \{\n\s*if \(!slot\) return null;\n\s*return createPortal\(/, "into the place, nothing without one");
+  assert.match(f.modal, /if \(inlineRef\.current\) \{ if \(asksRef\.current\) \{ leaveRef\.current = null; setCloseQuestions\(false\); \} return; \}/, "Escape does not close the tab's file");
+  // (5) review 2026-12-20: without the veil the tree and the chat list stay clickable — a draft goes only with a yes
+  assert.match(f.modal, /unsavedArtifact\.path = dirty \? artifact\.path : null;/, "the tab reports its unsaved text");
+  assert.match(f.pane, /if \(!reload && !\(await leaveArtifact\(question, t, artifact\)\)\) return;/, "another file asks first");
+  assert.match(f.pane, /if \(id !== activeIdRef\.current && !\(await leaveArtifact\(question, t\)\)\) return;/, "another chat asks first");
+  assert.match(f.pane, /mayLeave: \(\) => leaveArtifact\(question, t\)/, "a new chat asks first");
+  assert.match(f.draft, /if \(d\.current\.mayLeave && !\(await d\.current\.mayLeave\(\)\)\) return;/, "and the new chat waits for the answer");
+  // (6) a hidden tab takes no keys (⌘S would save a draft nobody sees)
+  assert.match(f.modal, /if \(e\.defaultPrevented\) return;\n\s*if \(inlineRef\.current && !slotRef\.current\) return;/, "keys of a hidden tab");
+  // (7) the share panel reads per file, starts empty
+  assert.match(f.share, /\}, \[open, publicHalf, sourceKey\]\);/, "the share panel reads per file, not per render");
+  assert.match(f.share, /setLink\(undefined\);/, "a panel of another file starts empty");
+}
+
+test("the artifacts open in the middle, in the tab Artifacts", () => check(FILES));
+
+test("counter-tests: each sabotage is caught", () => {
+  const sabotages = {
+    "no view": ["model", "TERMINAL, CODEMAP, ARTIFACTS]", "TERMINAL, CODEMAP]"],
+    "no place": ["tabs", " || state.active === ARTIFACTS ? state.active", " ? state.active"],
+    "a reload pulls the tab forward": ["pane", "if (!reload) chatTabs.openView(ARTIFACTS);", "chatTabs.openView(ARTIFACTS);"],
+    "always a window": ["pane", "slot={tabView.kind === ARTIFACTS ? tabView.slot : null}", ""],
+    "Escape closes": ["modal", "if (inlineRef.current) { if (asksRef.current) { leaveRef.current = null; setCloseQuestions(false); } return; }", ""],
+    "another file drops the draft": ["pane", "if (!reload && !(await leaveArtifact(question, t, artifact))) return;", ""],
+    "another chat drops the draft": ["pane", "if (id !== activeIdRef.current && !(await leaveArtifact(question, t))) return;", ""],
+    "a new chat drops the draft": ["draft", "if (d.current.mayLeave && !(await d.current.mayLeave())) return;", ""],
+    "a hidden tab saves": ["modal", "if (inlineRef.current && !slotRef.current) return;", ""],
+    "asks per render": ["share", "}, [open, publicHalf, sourceKey]);", "}, [open, publicHalf, source]);"],
+    "the bar draws the terminal into it": ["side", '{tabView.slot && (tabView.kind === "terminal" || tabView.kind === "browser") && createPortal(', "{tabView.slot && createPortal("],
+  };
+  const green = [];
+  for (const [name, [k, a, b]] of Object.entries(sabotages)) {
+    assert.equal(FILES[k].split(a).length, 2, `anchor once: ${name}`);
+    try { check({ ...FILES, [k]: FILES[k].replace(a, b) }); green.push(name); } catch { /* caught */ }
+  }
+  assert.deepEqual(green, [], "these sabotages stayed green");
+});

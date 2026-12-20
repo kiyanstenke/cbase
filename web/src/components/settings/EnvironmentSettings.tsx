@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Hint, Modal, ModalTitle, field, ghost, ghostSm, quietDangerSm } from "@/components/CbKit";
 import { ProgressBar, Group, Row } from "@/components/settings/SettingsKit";
+import { PublicLinksSettings } from "@/components/settings/PublicLinksSettings";
 import { useT, dateLocale } from "@/lib/i18n";
 import { accountDeleteErrorText, deleteOwnAccount, normOwnResources, type CpuPrio, type OwnResources } from "@/lib/api";
 
@@ -126,6 +127,8 @@ export function EnvironmentSettings() {
           </Row>
         </Group>
       )}
+
+      <PublicLinksSettings />
 
       <Group title={t("Account")}>
         <Row title={t("Delete account")}>

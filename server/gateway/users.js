@@ -53,6 +53,18 @@ export function initUsers(dataDir) {
     -- /api/ingest/*; bearer token for an SSH path): the tables are dropped so no token stays behind that no route checks.
     DROP TABLE IF EXISTS ingest_tokens;
     DROP TABLE IF EXISTS tunnel_tokens;
+    -- Public file links (public-links.js): one row per link; revoking deletes it. The token is kept as it is (a link grants reading
+    -- ONE file its owner made public, and the share dialog copies it again); expires_at NULL = until revoked.
+    CREATE TABLE IF NOT EXISTS public_links (
+      id TEXT PRIMARY KEY,
+      token TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL,
+      source TEXT NOT NULL,
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_public_links_user ON public_links(user_id);
   `);
   // An APNs token identifies an app installation, not a cbase account. If someone logs in to another account with the same
   // iPhone, the old account must not keep the token. Clean existing data down to the last-seen owner and enforce the
@@ -304,6 +316,7 @@ export function deleteUser(userId) {
   db.prepare("DELETE FROM push_cursors WHERE user_id = ?").run(userId);
   db.prepare("DELETE FROM push_devices WHERE user_id = ?").run(userId);
   db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+  db.prepare("DELETE FROM public_links WHERE user_id = ?").run(userId);
   db.prepare("DELETE FROM users WHERE id = ?").run(userId);
 }
 
@@ -400,3 +413,24 @@ export function getSession(token) {
 export function deleteSession(token) {
   if (token) db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
 }
+
+// ── Public file links (public-links.js) ──
+export const publicLinkStore = {
+  create(row) {
+    db.prepare("INSERT INTO public_links (id, token, user_id, source, name, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(row.id, row.token, row.user_id, row.source, row.name, row.created_at, row.expires_at);
+  },
+  list(userId) {
+    return db.prepare("SELECT * FROM public_links WHERE user_id = ? ORDER BY created_at DESC").all(userId);
+  },
+  byToken(token) {
+    return db.prepare("SELECT * FROM public_links WHERE token = ?").get(token) ?? null;
+  },
+  remove(userId, id) {
+    return db.prepare("DELETE FROM public_links WHERE user_id = ? AND id = ?").run(userId, id).changes > 0;
+  },
+  /** Expired rows go (called now and then; an expired link is dead before that anyway). */
+  prune(now) {
+    db.prepare("DELETE FROM public_links WHERE expires_at IS NOT NULL AND expires_at <= ?").run(now);
+  },
+};

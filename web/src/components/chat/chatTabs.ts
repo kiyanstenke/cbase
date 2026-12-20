@@ -59,7 +59,7 @@ import {
   openPreview as previewOpen, toggleLock as lockToggle, toSource as sourceBack, switchPreview as previewSwitch,
   asPreview as asPreviewOpen,
   queue, writeDraft, writeStatus, storageKey, tabShortcut, tabOf, rename, dismissesDeletedChat, migrateDrafts, waitingForHuman, targetEqual, targetKey,
-  CODEMAP, CODEMAP_FOCUS_EVENT, codemapFocusFrom, lastFileTab, inTarget, takeWaitingView, putViewAnchor,
+  ARTIFACTS, CODEMAP, CODEMAP_FOCUS_EVENT, codemapFocusFrom, lastFileTab, inTarget, takeWaitingView, putViewAnchor,
   type View, type ChatSign, type CodeTab, type FileDraft, type TabState, type TabTarget,
 } from "@/lib/chat-tabs";
 import { writeFile } from "@/lib/diff-tab";
@@ -89,7 +89,7 @@ export type TabJump = { seq: number; target: TabTarget; path: string; line: numb
 /** "Show on code map": the map focuses the function at `line` of `path` (`seq` grows per request). */
 export type MapFocusRequest = { seq: number; path: string; line: number };
 /** Terminal or browser as a tab: which view is in front and the slot the stage holds for it; the right bar draws into it. */
-export type TabView = { kind: typeof TERMINAL | typeof BROWSER | null; slot: HTMLElement | null };
+export type TabView = { kind: typeof TERMINAL | typeof BROWSER | typeof ARTIFACTS | null; slot: HTMLElement | null };
 
 export type ChatTabsState = {
   /** The state's key: the chat id or `draft@<workspaceId>`. The code area remounts per key. */
@@ -318,7 +318,8 @@ export function useChatTabs(e: {
   // lib/chat-tabs.ts `followUpPreview`).
   const mdFront = activeTab?.kind === "file" && isMarkdown(activeTab.path) ? activeTab : null;
   const mdFrontKey = mdFront ? keyName(mdFront) : null;
-  const viewFront = state.active === TERMINAL || state.active === BROWSER ? state.active : null;
+  // The artifacts (ARTIFACTS) take the same place as terminal and browser: ChatPane draws the open artifact into it (ArtifactModal `slot`).
+  const viewFront = state.active === TERMINAL || state.active === BROWSER || state.active === ARTIFACTS ? state.active : null;
   const chatObscured = state.active !== CHAT;
   const mapVisible = state.active === CODEMAP;
   const codeVisible = chatObscured && viewFront === null && !mapVisible;

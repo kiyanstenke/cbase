@@ -48,6 +48,8 @@ export async function buildWeb() {
         `The build wrote nothing — check the log.`,
     );
   }
+  // The page of a public file link (server/gateway/public-links.js): written by the build script (web/package.json "build").
+  if (!fs.existsSync(path.join(OUT, "share.html"))) throw new Error("web/out/share.html is missing — the share page was not built.");
   const chunks = fs.existsSync(path.join(OUT, "_next")) ? countFiles(path.join(OUT, "_next")) : 0;
   log.ok(`web/out rebuilt (${chunks} _next files)`);
   // Universal Links (spec "Datei-Viewer" E14): the association file names the app that may open this server's links to a file. Only

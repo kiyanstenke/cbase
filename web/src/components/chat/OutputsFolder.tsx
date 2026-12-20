@@ -253,6 +253,7 @@ export function OutputsWindow({ chatId, workspaceId, onJump }: { chatId: string 
         open: (p) => { if (!known.has(p)) return false; openOutputFile(chatId, p); return true; },
         openAsTab: () => { openViewTab(chatId, source); openOutputFile(chatId, null); },
         linkFor: (anchor) => viewLink(window.location.origin, { workspaceId, chatId, source, anchor }),
+        source,
         loadFull: () => setFullFor(file.path),
       }}
     />

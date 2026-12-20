@@ -967,7 +967,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
         })}
       </nav>
     </aside>
-    {tabView.slot && createPortal(
+    {tabView.slot && (tabView.kind === "terminal" || tabView.kind === "browser") && createPortal(
       <div className="flex min-h-0 flex-1 flex-col" data-chat-view-content={tabView.kind ?? ""}>
         {tabView.kind === "terminal" ? terminalContent : browserContent(slotVisible)}
       </div>,
