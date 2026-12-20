@@ -4,7 +4,7 @@
 // app and the viewer's own — all in ONE self-contained HTML file. The app loads it from its bundle (no network, no sign-in in the
 // web view); one file needs no module loading from file:// (which a web view refuses across files).
 //
-//   node web/tools/viewer-app.mjs [out]     default out: mobile/CbaseMobile/Viewer/viewer.html (ignored by git, built before every
+//   node web/tools/viewer-app.mjs [out]     default out: viewer.html in the app's Viewer folder (ignored by git, built before every
 //                                           app build by mobile/*.command and the UI-test build)
 import fs from "node:fs";
 import path from "node:path";
