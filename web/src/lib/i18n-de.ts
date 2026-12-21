@@ -3685,6 +3685,8 @@ export const DE: Record<string, string> = {
   "Chat (⌘1)": "Chat (⌘1)",
   "Waiting for your answer": "Wartet auf deine Antwort",
   "Show/hide the file tree": "Dateibaum ein-/ausblenden",
+  "Width of the file tree": "Breite des Dateibaums",
+  "Drag to change the width; double-click resets it": "Ziehen ändert die Breite, Doppelklick setzt sie zurück",
   "Commit {hash}": "Commit {hash}",
   "Commit {hash} · all files": "Commit {hash} · alle Dateien",
   "{name} (Index)": "{name} (Index)",
@@ -4632,5 +4634,5 @@ export const DE: Record<string, string> = {
   "Shared until {date}": "Geteilt bis {date}",
   "The file is unavailable right now.": "Die Datei ist gerade nicht erreichbar.",
   "Discard the unsaved changes to {name}?": "Die ungespeicherten Änderungen an {name} verwerfen?",
-  "Choose a file in the Artifacts section of the right bar.": "Wähle eine Datei im Bereich Artefakte der rechten Leiste.",
+  "Choose a file in the tree on the left or in the Artifacts section of the right bar.": "Wähle eine Datei im Baum links oder im Bereich Artefakte der rechten Leiste.",
 };

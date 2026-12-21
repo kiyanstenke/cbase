@@ -592,6 +592,7 @@
     "viewer.test.mjs",
     "viewer-ios.test.mjs",
     "artifacts-tab.test.mjs",
+    "files-beside.test.mjs",
     "live-editor.test.mjs",
     "web-dependencies.test.mjs",
     "menu-row.test.mjs",

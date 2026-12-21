@@ -10,7 +10,7 @@ import { chatDeleteProcedure, chatDescendants } from "@/lib/chat-tree";
 import { FlatContext } from "@/components/CbKit";
 import { resultToText } from "@/components/AssistantBlocks";
 import { isGateWaitRow } from "@/lib/credit";
-import { artifactIsText, artifactKey, ArtifactModal, ArtifactsEmpty, leaveArtifact, afterTheSave, FULL_MAX, type ArtifactViewer, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
+import { artifactIsText, artifactKey, artifactOpener, ArtifactModal, ArtifactsEmpty, leaveArtifact, afterTheSave, FULL_MAX, type ArtifactViewer, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
 import { ARTIFACTS, openViewTab } from "@/lib/chat-tabs";
 import { AT_PARAMETER, VIEW_PARAMETER, viewFromAddress, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { type PermReq } from "@/components/PermissionPrompt";
@@ -399,7 +399,7 @@ export function ChatPane({
       if (!reload) setArtifactLoading(false);
     }
   }
-  selectArtifactRef.current = selectArtifact;
+  selectArtifactRef.current = artifactOpener.current = selectArtifact; // the tree in the middle opens the same way (FilesBeside)
 
   // The file window as a viewer (spec "Datei-Viewer"): images and links relative to the artifact, "Open as tab", the link to a heading,
   // "Load anyway". A neighbour chat's artifact stays in ITS chat's set (`from`).

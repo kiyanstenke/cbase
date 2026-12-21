@@ -81,6 +81,7 @@ export function PathCrumbs({ target, path: filePath, open, after }: {
   const absolute = filePath.startsWith("/");
   const parts = filePath.split("/").filter(Boolean);
   const close = useCallback(() => setOpen(null), []);
+  const read = useCallback((folder: string) => readFolder(target, folder).then((r) => r.entries), [target]);
   // The bar scrolls in itself and rests at the end after every change (path, symbols at the insertion point, width).
   const bar = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -124,15 +125,17 @@ export function PathCrumbs({ target, path: filePath, open, after }: {
         );
       })}
       {after}
-      {openMenu && !absolute && <CrumbsSheet t={t} target={target} folder={openMenu.folder} marked={openMenu.marked} x={openMenu.x} y={openMenu.y} open={(p) => { setOpen(null); open(p); }} close={close} />}
+      {openMenu && !absolute && <CrumbsSheet t={t} read={read} folder={openMenu.folder} marked={openMenu.marked} x={openMenu.x} y={openMenu.y} open={(p) => { setOpen(null); open(p); }} close={close} />}
     </div>
   );
 }
 
 const MARGIN = 8;
-function CrumbsSheet({ t, target, folder, marked, x, y, open, close: closed }: {
+/** The sheet of a segment: the entries of `folder` as a small tree, `marked` marked. `read` lists a folder (relative to the root, "" = the
+ *  root): the project's files here, a view tab's outputs or artifacts in components/viewer/ViewCrumbs.tsx. */
+export function CrumbsSheet({ t, read, folder, marked, x, y, open, close: closed }: {
   t: (k: string, p?: Record<string, string | number>) => string;
-  target: BufferTarget;
+  read: (folder: string) => Promise<FileEntry[]>;
   folder: string;
   marked: string;
   x: number;
@@ -147,11 +150,11 @@ function CrumbsSheet({ t, target, folder, marked, x, y, open, close: closed }: {
   const [on, setOn] = useState<ReadonlySet<string>>(new Set());
   const load = useCallback((o: string) => {
     setListen((l) => (l[o] ? l : { ...l, [o]: { status: "loading" } }));
-    readFolder(target, o).then(
-      (r) => setListen((l) => ({ ...l, [o]: { status: "loaded", entries: r.entries } })),
+    read(o).then(
+      (entries) => setListen((l) => ({ ...l, [o]: { status: "loaded", entries } })),
       (e: unknown) => setListen((l) => ({ ...l, [o]: { status: "error", text: String((e as Error)?.message ?? e) } })),
     );
-  }, [target]);
+  }, [read]);
   useEffect(() => { load(folder); }, [load, folder]);
   // Closing: pointer press elsewhere (a segment toggles itself), Escape, scrolling elsewhere, window size.
   useEffect(() => {

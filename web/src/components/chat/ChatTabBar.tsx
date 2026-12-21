@@ -33,6 +33,7 @@ import {
 import { sourceLabel, targetPath } from "@/lib/diff-tab";
 import { rootName } from "@/lib/buffer-coordinates";
 import { Breadcrumbs } from "@/components/code/Breadcrumbs";
+import { ViewCrumbs } from "@/components/viewer/ViewCrumbs";
 import { tabLocation } from "@/lib/tab-foreign";
 import { TabTile, copyText, problemOfTheFile, tabMenu, useDiagnosticTick, useRootsUpfront, fullPath, rootNow } from "@/components/code/TabBar";
 import { filesAddition, isGitKind, copyShortcut, nameAdditions, closeSet, tabColor, type CloseKind } from "@/lib/tab-bar";
@@ -330,7 +331,8 @@ export function ChatTabTitle({ t, tabs, workspace }: { t: T; tabs: ChatTabsState
         {instance && <span className="shrink-0">· {instance}</span>}
         {tab ? (
           <>
-            {parts.map((g, i) => (
+            {/* A view tab's path is navigable (root, folders, file list their neighbours); the others stay text. */}
+            {tab.kind === "view" ? <ViewCrumbs source={tab.source} chatId={tabs.chatId} nudge={tabs.nudge.seq} /> : parts.map((g, i) => (
               <span key={i} className={`flex min-w-0 items-center gap-1 ${i === parts.length - 1 ? "text-fg" : "shrink-0"}`}>
                 <span aria-hidden className="text-dim/70">›</span>
                 <span className="truncate">{g}</span>

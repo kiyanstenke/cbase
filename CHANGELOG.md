@@ -16,6 +16,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   find, text size, line width, print, copy and share. This holds for artifacts, the View tab, Markdown files in the code tab
   (which no longer offers a separate Markdown preview), the editors for context, agents and skills, and iOS, where an own
   Markdown file is edited in the same surface and saved as before. Tables, trees and HTML keep their "Preview | Source" switch.
+- The chat's files beside an open file. A file of the outputs or artifacts in the middle now has the same tree as the right
+  bar on its left, with the outputs and the artifacts: the shown file is marked and its folders open, a click opens another one
+  (an output as a tab, an artifact in the Artifacts tab, editable there). The tree folds away to a narrow strip, its width follows
+  a drag on its edge, and both are kept; its open folders stay when the tab changes.
+- The path above such a file is navigable, as in the code editor: the root ("Outputs", "Artifacts"), every folder and the file are
+  buttons that list the entries next to them, and a file from the list opens.
 - The reading place is kept. A Markdown file scrolled down stands where it was read when it comes back: after another tab in
   front, another file and back, or the window closed and opened again (for the page's life). On iOS the app keeps it per file
   while it runs.

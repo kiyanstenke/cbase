@@ -7,7 +7,7 @@
 // two "plan.md" would lie side by side indistinguishably.
 import { SharePanel } from "@/components/viewer/SharePanel";
 import type { ViewSource } from "@/lib/viewer/source";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Markdown } from "@/components/Markdown";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
@@ -253,13 +253,22 @@ export async function leaveArtifact(question: (text: string) => Promise<boolean>
   return ok;
 }
 
+/** How the tree in the middle (components/viewer/FilesBeside.tsx) opens an artifact: the same way as the right bar's tree (ChatPane
+ *  `selectArtifact`, which ChatPane puts here), in the tab "Artifacts" and editable there; null while no chat is mounted. */
+export const artifactOpener: { current: ((artifact: ChatArtifact) => unknown) | null } = { current: null };
+/** The artifact the tab "Artifacts" shows (`artifactKey`), for the tree in the middle to mark; null while none is in its place. */
+let inFront: string | null = null;
+const frontListeners = new Set<() => void>();
+const putInFront = (k: string | null) => { if (inFront === k) return; inFront = k; for (const h of frontListeners) h(); };
+export const useArtifactInFront = () => useSyncExternalStore((h) => { frontListeners.add(h); return () => { frontListeners.delete(h); }; }, () => inFront, () => null);
+
 /** The chat's tab "Artifacts" without a file chosen (ops spec 2026-12-20 A1): where to choose one. */
 export function ArtifactsEmpty({ slot }: { slot: HTMLElement | null }) {
   const t = useT();
   if (!slot) return null;
   return createPortal(
     <div className="grid min-h-0 flex-1 place-items-center p-6 text-center text-[12.5px] text-dim" data-artifacts-empty>
-      {t("Choose a file in the Artifacts section of the right bar.")}
+      {t("Choose a file in the tree on the left or in the Artifacts section of the right bar.")}
     </div>,
     slot,
   );
@@ -343,6 +352,8 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
     else if (!slot) host.remove();
   }, [host, slot, flat]);
   useEffect(() => () => host?.remove(), [host]);
+  const shownKey = artifactKey(artifact);
+  useEffect(() => { if (!inline || !slot) return; putInFront(shownKey); return () => putInFront(null); }, [inline, slot, shownKey]);
   const fullRef = useRef(false);
   fullRef.current = win.full;
   const markdownFile = editsAsMarkdown(artifact.mime) && (isMarkdown(artifact.path) || artifact.mime.startsWith("text/markdown"));

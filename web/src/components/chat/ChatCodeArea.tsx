@@ -35,6 +35,7 @@ import { targetName } from "@/components/chat/ChatTabBar";
 import { chatIsDeleted, type ChatTabsState } from "@/components/chat/chatTabs";
 import { nudgeFor, fileKey, copyOf, key as keyName, targetEqual, targetKey, inTarget, type TabFile, type TabPreview, type TabTarget } from "@/lib/chat-tabs";
 import { ViewTab } from "@/components/viewer/ViewTab";
+import { FilesBeside } from "@/components/viewer/FilesBeside";
 import { findInView, inView, coordinatesOf } from "@/lib/buffer-coordinates";
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -156,6 +157,8 @@ export function ChatCodeArea({ t, tabs, workspace }: { t: T; tabs: ChatTabsState
           ABOVE the panes, which stay mounted beneath it. */}
       {activeTab?.kind === "view" && (
         <div className="absolute inset-0 z-10 flex min-h-0 min-w-0 bg-panel" data-chat-view-tab>
+          {/* The chat's outputs and artifacts beside the file (FilesBeside); a context file of the folder has none. */}
+          {tabs.chatId && activeTab.source.type !== "context" && <FilesBeside chatId={tabs.chatId} nudge={tabs.nudge.seq} source={activeTab.source} />}
           <ViewTab key={keyName(activeTab)} source={activeTab.source} tabKey={keyName(activeTab)} nudge={tabs.nudge.seq}
             workspaceId={workspace.id} chatId={tabs.chatId} />
         </div>

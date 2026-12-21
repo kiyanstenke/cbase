@@ -36,7 +36,8 @@ import { BASE_VEIL_PX, lastResponseIdx, type AgentState } from "@/lib/history-st
 import { ChatInstanceChoice } from "@/components/chat/ChatInstanceChoice";
 import { targetName, targetRoot } from "@/components/chat/ChatTabBar";
 import { CodemapView } from "@/components/codemap/CodemapView";
-import { CHAT, relativeToRoot, targetKey, writtenFiles } from "@/lib/chat-tabs";
+import { ARTIFACTS, CHAT, relativeToRoot, targetKey, writtenFiles } from "@/lib/chat-tabs";
+import { FilesBeside } from "@/components/viewer/FilesBeside";
 import type { InstanceOption } from "@/lib/instances-tree";
 import { CaretDown, CheckIcon, CompressIcon, FolderIcon, KebabIcon, PinIcon } from "@/components/chat/ChatIcons";
 import { contextWindowFor, fmtRunTime, fmtTokens, greeting } from "@/components/chat/ChatCatalog";
@@ -647,7 +648,11 @@ export function ChatStage(props: ChatStageProps) {
             (ChatRightSidebar, `tabView`); it owns both with choice and copy logic. Mounted only while the view is in front; the terminals
             keep running on a switch and re-attach next time. */}
         {chatTabs.tabView.kind && (
-          <div ref={chatTabs.setViewSlot} className="absolute inset-0 z-[15] flex flex-col overflow-hidden rounded-[11px] bg-panel" style={{ paddingTop: headerH }} data-chat-view={chatTabs.tabView.kind} />
+          <div className="absolute inset-0 z-[15] flex overflow-hidden rounded-[11px] bg-panel" style={{ paddingTop: headerH }}>
+            {/* In the tab "Artifacts" the chat's files beside the open one (FilesBeside); the place itself is the column next to it. */}
+            {chatTabs.tabView.kind === ARTIFACTS && chatTabs.chatId && <FilesBeside key={chatTabs.chatId} chatId={chatTabs.chatId} nudge={chatTabs.nudge.seq} source={null} />}
+            <div ref={chatTabs.setViewSlot} className="flex min-h-0 min-w-0 flex-1 flex-col" data-chat-view={chatTabs.tabView.kind} />
+          </div>
         )}
         {/* `chatLoading` belongs in the condition: while loading, `bubbles` is still empty, and without it the view jumped to the hero image
             first and straight back. */}

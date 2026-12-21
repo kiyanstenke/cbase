@@ -11,7 +11,7 @@
 //   OutputsWindow  the open file: the SAME window as an artifact (ArtifactModal without `onSave`: read-only). Images and
 //                  Markdown directly, other text as source (up to 1 MiB), everything else as a download. Always mounted
 //                  in the bar: a click on a path in the chat opens the file and the bar on Artifacts (`onJump`).
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArtifactModal, FULL_MAX, artifactIsText, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
 import { loadText } from "@/components/viewer/viewer-file";
 import { openViewTab } from "@/lib/chat-tabs";
@@ -60,24 +60,43 @@ const useFolderName = () => useT()("Outputs##folder");
 // The last applied jump (module-wide): the "Artifacts" section often only appears AFTER the click (the bar switches to
 // it) and applies the jump on mount, but not again on a later remount (section switched away and back).
 let applied = 0;
+/** What the middle tree (`jumps` false) had open, per chat. */
+const kept = new Map<string, { open: boolean; dirs: ReadonlySet<string> }>();
 
-/** The "Outputs" row and its tree (see header). */
-export function OutputsFolder({ chatId }: { chatId: string }) {
+/** The "Outputs" row and its tree (see header). The tree in the middle (components/viewer/FilesBeside.tsx) mounts a second one: with
+ *  `reveal` (the output its view tab shows) it opens down to that file and marks it, and it leaves the chat text's jumps to the right
+ *  bar (`jumps` false: the jump counter is module-wide, the first reader would take it). */
+export function OutputsFolder({ chatId, reveal = null, jumps = true }: { chatId: string; reveal?: string | null; jumps?: boolean }) {
   const t = useT();
   const name = useFolderName();
   const state = useOutputs(chatId);
   const jump = useOutputsJump();
   const openFile = useOpenOutput();
-  const [open, setOpen] = useState(false);
-  const [dirs, setDirs] = useState<Set<string>>(() => new Set());
+  // The middle tree mounts anew with every tab that shows it: it takes up what was open in this chat (`kept`).
+  const [open, setOpen] = useState(() => (!jumps && kept.get(chatId)?.open) || false);
+  const [dirs, setDirs] = useState<Set<string>>(() => new Set(jumps ? [] : kept.get(chatId)?.dirs ?? []));
   const [filter, setFilter] = useState<{ folder: string; pattern: string | null } | null>(null);
 
-  // Chat switch: collapsed, no filter.
-  useEffect(() => { setOpen(false); setDirs(new Set()); setFilter(null); }, [chatId]);
+  // Chat switch: collapsed (the middle tree: as it was left in that chat), no filter.
+  const shownChat = useRef(chatId);
+  useEffect(() => {
+    if (shownChat.current === chatId) return;
+    shownChat.current = chatId;
+    const k = jumps ? undefined : kept.get(chatId);
+    setOpen(k?.open ?? false); setDirs(new Set(k?.dirs ?? [])); setFilter(null);
+  }, [chatId, jumps]);
+  useEffect(() => { if (!jumps) kept.set(chatId, { open, dirs }); }, [jumps, chatId, open, dirs]);
+  // The shown output: open down to it (after the chat switch above, so it holds on the first mount too).
+  useEffect(() => {
+    if (!reveal) return;
+    setOpen(true);
+    setDirs((d) => new Set([...d, ...outputsWay(reveal, state.list?.entries.find((x) => x.path === reveal)?.internal ?? false)]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal, chatId, !state.list]);
 
   // A jump from the chat text: expand down to the target; a folder (with a pattern) becomes the filter.
   useEffect(() => {
-    if (!jump || jump.chatId !== chatId || jump.seq <= applied) return;
+    if (!jumps || !jump || jump.chatId !== chatId || jump.seq <= applied) return;
     applied = jump.seq;
     setOpen(true);
     const z = jump.target;
@@ -128,7 +147,7 @@ export function OutputsFolder({ chatId }: { chatId: string }) {
         </div>
       );
     }
-    const selected = openFile?.chatId === chatId && openFile.path === k.entry.path;
+    const selected = reveal ? reveal === k.entry.path : openFile?.chatId === chatId && openFile.path === k.entry.path;
     return (
       <div key={k.key} style={pad} className={`${ROW} ${selected ? "bg-hover" : ""}`}>
         <button type="button" onClick={() => showOutputFile(chatId, k.entry.path)} data-output-file={k.entry.path}
