@@ -14,6 +14,7 @@
 //   - drop the safety net (`.catch(… resumptionFailed …)` in run.js) => the throwing continuation becomes an unhandled
 //     rejection, the server process dies => "attempt cap" red (ECONNREFUSED at the next request);
 //   - remove the cache hit in run() (`cache` ignored) => "restart" and "resumeFromRunId" red (a new spawn for the finished agent).
+//   - newRun ignores the row's `startedAt` (Date.now() again) => "restart" red (the duration counted from the restart).
 // Orderly server end costs no attempt (one place reverted each time, this file and dynworkflows-server-end.test.js run):
 //   - store pickUpDynRun counts every pick-up again (`attempts + 1`) => here "restart" (attempts 1), "three orderly server
 //     ends" (restart 1 counted) and "a crash and a throwing continuation" (step 1) red, in dynworkflows-server-end.test.js
@@ -41,6 +42,7 @@ import { fakeClaude, json, withAgentsServer, waitForTruthy } from "./agent-harne
 import { readJsonl } from "./jsonl.mjs";
 import { isCompletionNotice } from "../electron/server/runs/completionNotice.js";
 import { fireHooks } from "../electron/server/runs/hooks.js";
+import { backgroundWork } from "../electron/server/runs/background.js";
 import { running } from "../electron/server/runs/state.js";
 import { DYN_RESUME_CAP, dynWorkflowsAtStart, dynWorkflowsRestartGrace } from "../electron/server/dynworkflows/run.js";
 import { replacedKey, newRunId, newTaskId, normOptions, key } from "../electron/server/dynworkflows/journal.js";
@@ -145,6 +147,8 @@ test("restart: a running workflow survives the restart — finished from the jou
     assert.equal(active.runs, 0, JSON.stringify(active));
     assert.equal(active.busy, false, "the running workflow does not hold up the deploy");
     assert.equal(active.dynWorkflows.length, 1, "the running workflow is in its own field");
+    const work = backgroundWork(chat.id).find((w) => w.runId === r.runId);
+    assert.equal(work?.startedAt, store.readDynRun(r.runId).startedAt, "the continuation keeps the run's start, not the restart's (what the clients count the duration from)");
 
     ctx.gate.open("b-2");
     const end = await notMoreRunning(r.runId);

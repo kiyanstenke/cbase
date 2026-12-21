@@ -457,12 +457,14 @@ function resultWrite(filePath, result) {
 // `instanceIdentifier`: the core's instance — an identifier `<project>/<instance>` (pinned), `null` (begun without an
 // instance: no core in a project container) or `undefined` (the chat's current one: only after a restart for a run
 // without a stored identifier).
-function newRun({ runId, taskId, chatId, name, scriptPath, outputPath, callId, resumed = false, pot = potFor(), instanceIdentifier = undefined }) {
+function newRun({ runId, taskId, chatId, name, scriptPath, outputPath, callId, resumed = false, pot = potFor(), instanceIdentifier = undefined, startedAt = Date.now() }) {
   return { runId, taskId, chatId, name, scriptPath, outputPath, callId: String(callId || ""), resumed, instanceIdentifier,
     // Budget and size warning: the turn's pot, the agent() calls, the ended agents and their tokens.
     pot, scheduled: 0, finished: 0, tokens: 0, warning: false,
-    // Open background work (runs/background.js): since when, and in which graph step it started.
-    startedAt: Date.now(), graph: null,
+    // Open background work (runs/background.js): since when, and in which graph step it started. A continuation after a
+    // restart keeps the run's own start (the row's `startedAt`) — with "now" every client showed the time since the last
+    // deploy as the run's duration.
+    startedAt, graph: null,
     sandbox: null, ctl: null, open: new Set(), events: [], end: null, stopped: false, silenced: false, serverEnd: false, endMarker: false, closed: false,
     // The completion notice has been delivered: the safety net of `run` then does not report a second time.
     reported: false,

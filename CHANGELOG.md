@@ -169,6 +169,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- A background workflow keeps its duration across a server restart. A run continued after a restart or deploy counted its time
+  from the restart, so a workflow running for hours showed a few minutes.
 - The agent's task list survives a compaction. After the conversation was compacted the agent no longer knew its own task
   list, so the steps above the composer stood still until someone asked; the first turn after a compaction now carries the
   list with its open steps, and the agent keeps ticking them off or clears it.
