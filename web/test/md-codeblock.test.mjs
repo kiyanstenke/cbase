@@ -33,7 +33,8 @@ const webDir = path.resolve(here, "..");
 const tsc = path.join(webDir, "node_modules", "typescript", "bin", "tsc");
 const read = (...p) => fs.readFileSync(path.join(webDir, ...p), "utf8");
 const SOURCE = read("src", "lib", "md-codeblock.ts");
-const EDITOR = read("src", "components", "MarkdownEditor.tsx");
+// The editor together with its shared state (focus, reading mode, when blocks are made again: src/lib/md-editor-state.ts).
+const EDITOR = read("src", "components", "MarkdownEditor.tsx") + "\n" + read("src", "lib", "md-editor-state.ts");
 
 // ── (1) The calculation ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const SABOTAGES = {
@@ -217,7 +218,8 @@ const BINDINGS = {
   mounted(q) {
     assert.match(q, /import \{ CODE_CLASS, codeBlockField \} from "@\/lib\/md-codeblock";/);
     const ext = q.slice(q.indexOf("const extensions = useMemo("), q.indexOf("ReadingMode.of(reading)"));
-    assert.match(ext, /\n\s+codeField,\n/, "the field hangs in the editor");
+    // Until the live set is loaded (components/viewer/live/extensions.ts draws code blocks itself), the editor's own field stands.
+    assert.match(ext, /\n\s+\.\.\.\(liveSet \?\? \[codeField\]\),\n/, "the field hangs in the editor (as the fallback of the live set)");
     assert.ok(ext.indexOf("focusField") < ext.indexOf("codeField"), "the focus field before the code field, which reads it on creation");
   },
   reading(q) {
@@ -253,7 +255,7 @@ const BINDINGS = {
 };
 
 const BINDING_SABOTAGES = {
-  "field missing": { old: "      codeField,\n", fresh: "", catches: "mounted" },
+  "field missing": { old: "      ...(liveSet ?? [codeField]),\n", fresh: "      ...(liveSet ?? []),\n", catches: "mounted" },
   "focus ignored": { old: "reading: (s) => s.facet(ReadingMode) || !s.field(focusField),", fresh: "reading: (s) => s.facet(ReadingMode),", catches: "reading" },
   "tables widget shadows editable": { old: "readonly doc: Text, readonly writable: boolean", fresh: "readonly doc: Text, readonly editable: boolean", catches: "reading" },
   "tree forgotten": { old: "  || syntaxTree(tr.state) !== syntaxTree(tr.startState)\n", fresh: "", catches: "reading" },

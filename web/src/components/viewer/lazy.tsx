@@ -6,9 +6,11 @@ import { lazy, Suspense } from "react";
 import { useT } from "@/lib/i18n";
 import type { ReaderProps } from "@/components/viewer/ReaderPane";
 import type { FormatProps } from "@/components/viewer/FormatView";
+import type { LiveProps } from "@/components/viewer/live/LivePane";
 
 const Pane = lazy(() => import("./ReaderPane"));
 const Formats = lazy(() => import("./FormatView"));
+const LiveEditor = lazy(() => import("./live/LivePane"));
 
 export function Reader(props: ReaderProps) {
   const t = useT();
@@ -27,4 +29,13 @@ export function Format(props: FormatProps) {
     </Suspense>
   );
 }
-export type { ReaderProps, FormatProps };
+/** A Markdown file in one surface — drawn and edited in place (ops spec 2026-12-21 "Live-Editor"), the same way: loaded when it opens. */
+export function Live(props: LiveProps) {
+  const t = useT();
+  return (
+    <Suspense fallback={<div className="grid h-full place-items-center text-[12px] text-dim">{t("Loading…")}</div>}>
+      <LiveEditor {...props} />
+    </Suspense>
+  );
+}
+export type { ReaderProps, FormatProps, LiveProps };

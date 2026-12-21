@@ -45,11 +45,15 @@ enum FileViewer {
         return markdown.contains(e) || table.contains(e) || tree.contains(e) || html.contains(e) || code.contains(e)
     }
 
-    /// Has a rendered view beside its source (the Preview | Source switch).
+    /// Has a rendered view beside its source (the Preview | Source switch). Not Markdown: it is drawn and edited in ONE surface
+    /// (ops spec 2026-12-21 "Live-Editor").
     static func hasPreview(_ path: String) -> Bool {
         let e = ext(path)
-        return markdown.contains(e) || table.contains(e) || tree.contains(e) || html.contains(e)
+        return table.contains(e) || tree.contains(e) || html.contains(e)
     }
+
+    /// Drawn and edited in place by the viewer's live editor — no Preview | Source.
+    static func live(_ path: String) -> Bool { markdown.contains(ext(path)) }
 
     static var page: URL? { Bundle.main.url(forResource: "viewer", withExtension: "html") }
     static var available: Bool { page != nil }
@@ -82,20 +86,25 @@ final class FileViewerModel: ObservableObject {
     /// Answers the page's `cbase-file:` requests (an image of the document, a linked file).
     var fetch: (String) async throws -> Data = { _ in throw URLError(.fileDoesNotExist) }
     var onLink: (String) -> Void = { _ in }
+    /// An edit in the live editor (only for a file shown editable).
+    var onEdit: (String) -> Void = { _ in }
+    /// The text the page reported last: the host hands it back as its new text, which must not be shown anew (the caret would jump).
+    var echo: String?
 
     init() {
         let saved = UserDefaults.standard.integer(forKey: FileViewer.fontKey)
         font = FileViewer.fontRange.contains(saved) ? saved : 15
     }
 
-    func show(path: String, name: String, text: String, rendered: Bool = true, anchor: String? = nil, dark: Bool) {
+    func show(path: String, name: String, text: String, rendered: Bool = true, anchor: String? = nil, editable: Bool = false, dark: Bool) {
         var accent = "#a94c2d"
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         let resolved = UIColor(Color.accentColor).resolvedColor(with: UITraitCollection(userInterfaceStyle: dark ? .dark : .light))
         if resolved.getRed(&r, green: &g, blue: &b, alpha: &a) {
             accent = String(format: "#%02x%02x%02x", Int(r * 255), Int(g * 255), Int(b * 255))
         }
-        shown = ["path": path, "name": name, "text": text, "rendered": rendered, "font": font, "anchor": anchor as Any,
+        echo = nil
+        shown = ["path": path, "name": name, "text": text, "rendered": rendered, "font": font, "anchor": anchor as Any, "editable": editable,
                  "dark": dark, "lang": Loc.lang.rawValue, "accent": accent]
         send()
     }
@@ -193,6 +202,8 @@ struct FileViewerWeb: UIViewRepresentable {
                 }
             case "link":
                 if let path = m["path"] as? String { model.onLink(path) }
+            case "change":
+                if let text = m["text"] as? String { model.echo = text; model.onEdit(text) }
             case "external":
                 if let href = m["href"] as? String, let url = URL(string: href), ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") {
                     UIApplication.shared.open(url)
@@ -299,6 +310,8 @@ struct FileViewerScreen: View {
     var covering = false
     /// No navigation bar around it (the code tab): the menu and Back stand in a row of their own above the file.
     var ownBar = false
+    /// Edits of the host's file in the live editor (Markdown of an own file); nil: read-only. A file opened by a link is read-only.
+    var onEdit: ((String) -> Void)? = nil
 
     @StateObject private var model = FileViewerModel()
     @Environment(\.colorScheme) private var scheme
@@ -332,10 +345,17 @@ struct FileViewerScreen: View {
             .onAppear {
                 model.fetch = fetch
                 model.onLink = { follow($0) }
+                model.onEdit = { onEdit?($0) }
                 present()
             }
-            .onChange(of: text) { _, _ in if trail.isEmpty { present() } }
+            // The host's new text: its own edit coming back is not shown anew (the caret stays), a change from elsewhere is.
+            .onChange(of: text) { _, t in if trail.isEmpty && t != model.echo { present() } }
             .onChange(of: rendered) { _, _ in present() }
+            // The host's file became editable (its draft loaded) or read-only (stale): show it again with the new right and handler.
+            .onChange(of: onEdit != nil) { _, _ in
+                model.onEdit = { onEdit?($0) }
+                present()
+            }
             .onChange(of: scheme) { _, s in model.setTheme(dark: s == .dark) }
             .toolbar {
                 if !ownBar {
@@ -356,7 +376,7 @@ struct FileViewerScreen: View {
             .fullScreenCover(isPresented: $full) {
                 NavigationStack {
                     FileViewerScreen(path: current.path, name: (current.path as NSString).lastPathComponent, text: current.text,
-                                     rendered: rendered, fetch: fetch, covering: true)
+                                     rendered: rendered, fetch: fetch, covering: true, onEdit: trail.isEmpty ? onEdit : nil)
                         .navigationTitle((current.path as NSString).lastPathComponent)
                         .navigationBarTitleDisplayMode(.inline)
                 }
@@ -400,7 +420,7 @@ struct FileViewerScreen: View {
         model.outline = []
         let c = current
         model.show(path: c.path, name: (c.path as NSString).lastPathComponent, text: c.text, rendered: rendered,
-                   anchor: trail.isEmpty ? anchor : nil, dark: scheme == .dark)
+                   anchor: trail.isEmpty ? anchor : nil, editable: trail.isEmpty && onEdit != nil, dark: scheme == .dark)
     }
 
     /// A link to another file next to this one: read it and show it here (a kind the viewer does not draw is offered as an error).

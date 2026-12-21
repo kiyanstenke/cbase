@@ -1307,17 +1307,20 @@ final class ChatRowsUITests: CbaseUITestBase {
         XCTAssertTrue(file.waitForExistence(timeout: 10), "The file is missing in the unfolded folder")
         file.tap()
 
-        // No detour via an edit button: the field stands there at once; "Save" is off without a change.
-        let editor = app.textViews["artifact-editor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 20), "The preview is not an input field")
+        // No detour via an edit button: the Markdown file stands there at once as the live editor (ops spec 2026-12-21
+        // "Live-Editor"); "Save" is off without a change.
+        let editor = app.webViews["file-viewer"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20), "The file is not the live editor")
+        let line = editor.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Row 3 des Befundes")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 15), "The live editor draws no text")
         XCTAssertFalse(app.buttons["artifact-edit"].exists, "There must be no edit toggle any more")
         let save = app.buttons["artifact-save"]
         XCTAssertTrue(save.waitForExistence(timeout: 5), "The preview has no save button")
         XCTAssertFalse(save.isEnabled, "\"Save\" is active without a change")
 
         let saved = { (self.fixtureJSON(server + "/fixture/artifacts")?["issues/01-login.md"] as? String) ?? "" }
-        editor.tap()
-        editor.typeText("Addendum: checked.")
+        line.tap()
+        app.typeText(" Addendum: checked.")
         Thread.sleep(forTimeInterval: 2.0)
         XCTAssertFalse(saved().contains("Addendum: checked."), "Saved silently while typing")
         XCTAssertTrue(app.descendants(matching: .any)["artifact-save-state"].exists, "The unsaved state is not visible")
@@ -1331,7 +1334,7 @@ final class ChatRowsUITests: CbaseUITestBase {
         XCTAssertTrue(text.contains("Login-Fehler"), "Typing may only append, not replace the file — what was saved: \(text)")
 
         // No rebuild on saving: keep typing WITHOUT a new tap.
-        editor.typeText(" Second addendum.")
+        app.typeText(" Second addendum.")
         attach(app, "Artifact edited further after saving")
         let back = app.buttons["artifact-back"]
         XCTAssertTrue(back.waitForExistence(timeout: 5), "With unsaved text the asking Back is missing")

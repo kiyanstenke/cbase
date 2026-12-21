@@ -24,6 +24,8 @@ const FILES = {
   side: read("components", "chat", "ChatRightSidebar.tsx"),
   draft: read("components", "chat", "chatDraft.ts"),
   share: read("components", "viewer", "SharePanel.tsx"),
+  outputs: read("components", "chat", "outputsStore.ts"),
+  outputsTree: read("components", "chat", "OutputsFolder.tsx"),
 };
 
 function check(f) {
@@ -53,6 +55,12 @@ function check(f) {
   // (7) the share panel reads per file, starts empty
   assert.match(f.share, /\}, \[open, publicHalf, sourceKey\]\);/, "the share panel reads per file, not per render");
   assert.match(f.share, /setLink\(undefined\);/, "a panel of another file starts empty");
+  // (8) an output file — a path clicked in the chat text or a file in the outputs tree — opens in the middle as the View tab; only
+  //     what the tab cannot draw (PDF, office documents) keeps the window
+  assert.match(f.outputs, /if \(kind === "pdf" \|\| kind === "office" \|\| kind === "none"\) \{ openOutputFile\(chatId, path\); return; \}\n\s*openViewTab\(chatId, \{ type: "output", chatId, path \}\);/, "an output file opens as a tab");
+  assert.match(f.outputs, /if \(target\.kind === "file"\) showOutputFile\(chatId, target\.path\);/, "a path in the chat text opens it in the middle");
+  assert.doesNotMatch(f.outputs, /open = \{ chatId, path: target\.path \}/, "a path in the chat text opens no window");
+  assert.match(f.outputsTree, /onClick=\{\(\) => showOutputFile\(chatId, k\.entry\.path\)\}/, "the outputs tree opens it in the middle");
 }
 
 test("the artifacts open in the middle, in the tab Artifacts", () => check(FILES));
@@ -69,6 +77,9 @@ test("counter-tests: each sabotage is caught", () => {
     "a new chat drops the draft": ["draft", "if (d.current.mayLeave && !(await d.current.mayLeave())) return;", ""],
     "a hidden tab saves": ["modal", "if (inlineRef.current && !slotRef.current) return;", ""],
     "asks per render": ["share", "}, [open, publicHalf, sourceKey]);", "}, [open, publicHalf, source]);"],
+    "a chat link opens the window": ["outputs", "if (target.kind === \"file\") showOutputFile(chatId, target.path);", "if (target.kind === \"file\") openOutputFile(chatId, target.path);"],
+    "every output in the window": ["outputs", "  openViewTab(chatId, { type: \"output\", chatId, path });\n", "  openOutputFile(chatId, path);\n"],
+    "the tree opens the window": ["outputsTree", "onClick={() => showOutputFile(chatId, k.entry.path)}", "onClick={() => openOutputFile(chatId, k.entry.path)}"],
     "the bar draws the terminal into it": ["side", '{tabView.slot && (tabView.kind === "terminal" || tabView.kind === "browser") && createPortal(', "{tabView.slot && createPortal("],
   };
   const green = [];

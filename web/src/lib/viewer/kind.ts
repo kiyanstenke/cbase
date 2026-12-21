@@ -58,8 +58,9 @@ export function viewKind(path: string, mime = ""): ViewKind {
 /** A kind drawn from the file's TEXT (the others draw from its address). */
 export const textKind = (k: ViewKind) => k === "markdown" || k === "code" || k === "table" || k === "tree" || k === "html";
 
-/** A kind with a rendered view beside its source (the window's Preview | Source switch). */
-export const hasPreview = (k: ViewKind) => k === "markdown" || k === "table" || k === "tree" || k === "html";
+/** A kind with a rendered view beside its source (the window's Preview | Source switch). Not Markdown: it is drawn and edited in ONE
+ *  surface (ops spec 2026-12-21 "Live-Editor", components/viewer/live/). */
+export const hasPreview = (k: ViewKind) => k === "table" || k === "tree" || k === "html";
 
 const LANG: Record<string, string> = {
   ts: "typescript", tsx: "tsx", js: "javascript", jsx: "jsx", mjs: "javascript", cjs: "javascript", py: "python", rb: "ruby", go: "go",

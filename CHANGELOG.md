@@ -8,18 +8,29 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Added
 
+- Markdown in one surface, like a live preview: a Markdown file is drawn and edited in the same place, without "Preview",
+  "Source" or "Side by side". Headings, emphasis, tables, highlighted code, formulas (`$…$`, `$$…$$`), Mermaid diagrams, alerts
+  (`> [!NOTE]`), images, links and task boxes stand drawn in the text; only the line or block under the caret shows its
+  Markdown, and a click on a drawn block puts the caret into its text. A task box ticks the text itself; a link opens with
+  ⌘/Ctrl-click while editing and with a plain click in a read-only file. The reading tools stay above it: table of contents,
+  find, text size, line width, print, copy and share. This holds for artifacts, the View tab, Markdown files in the code tab
+  (which no longer offers a separate Markdown preview), the editors for context, agents and skills, and iOS, where an own
+  Markdown file is edited in the same surface and saved as before. Tables, trees and HTML keep their "Preview | Source" switch.
+- Output files open in the middle. A file path in the chat text that points into the chat's outputs, and a file in the bar's
+  outputs tree, now open as a tab next to the chat instead of a window over it; only PDFs and office documents, which the tab
+  cannot show, still open in the window.
 - Public file links. "Share" in the file viewer now asks who the link is for: signed-in people (the link as before) or anyone with
   the link, without a sign-in. A public link always shows the current state of the file and the images it shows, nothing else of
   the chat; it expires after a day, a week, a month or never, and can be revoked in the viewer or under Settings, Environment,
   Public links. The page behind it is a small read-only viewer of its own.
 - Artifacts open in the middle. A file chosen in the right bar's artifact tree opens in the chat's new tab "Artifacts" next to
-  Explorer, Browser, Terminal and Code map, with preview, source, editing and saving as before, instead of a window over the page.
+  Explorer, Browser, Terminal and Code map, with editing and saving as before, instead of a window over the page.
   The tab is also in the bar's menu.
 - iOS: the file viewer. Markdown, code, CSV/TSV, JSON/YAML/TOML and HTML files of a chat's artifacts, its outputs, a chat
   folder and the code tab open in the same viewer as on the web (carried in the app, no extra download): highlighted code,
   formulas, diagrams, tables, trees. Pinch changes the text size (kept per device), the menu holds the table of contents, the
   text size, find and full screen; images of a document and links to other files open from the same place, with Back. An own
-  file still opens in the editor, with a "Preview | Source" switch above it that previews the unsaved text.
+  file of another kind still opens in the editor, with a "Preview | Source" switch above it that previews the unsaved text.
 - iOS: links to a file. A link copied in the web viewer ("Copy link", also to a heading) opens the app on a device that has it,
   shows the chat and the file over it; only links of the server the app is signed in to. The server publishes the association
   when the deploy knows the app's signing team, and the app is built with the server's domain when the deploy names it.
@@ -29,16 +40,15 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   click on a key copies its path; HTML rendered without scripts; SVG and images with zoom (buttons, ⌘ + wheel, pinch), moving
   and a checkerboard behind transparency; audio and video in the browser's player. Tables, trees and HTML switch between the
   rendered view and the source; an own file still opens in the editor. The View tab shows these formats too.
-- File viewer (web): Markdown files from a chat's outputs, its artifacts, a chat folder's context and the code tab's preview
-  (⇧⌘V) now open in a full reader: highlighted code with a copy button, a table of contents beside the text that follows the
+- File viewer (web): Markdown files from a chat's outputs, its artifacts and a chat folder's context now open in a full
+  reader: highlighted code with a copy button, a table of contents beside the text that follows the
   scroll, Mermaid diagrams, KaTeX formulas (`$…$`, `$$…$$`), GitHub alerts (`> [!NOTE]`), footnotes, task lists, `<details>`,
   find in the document (⌘F), font size and line width, a zoom on images, wide tables that scroll by themselves, print or save
   as PDF, copy as formatted text, and a link to the file or to one of its headings. Images and links resolve relative to the
   file (a link to another file opens it in the same window, with Back); images from the web load without a referrer. Embedded
   HTML is cleaned (no scripts, handlers, styles or forms). The libraries load only when a file is opened.
 - File window (web): drag its right or bottom edge or its corner to resize it (kept per device, a double-click resets it), or
-  switch it to full screen (Esc goes back first). A Markdown file has "Preview", "Source" and, for an own file, "Side by side"
-  (the editor beside the live preview); an own file still opens in the editor. A file over 1 MiB shows its first MiB with
+  switch it to full screen (Esc goes back first). A file over 1 MiB shows its first MiB with
   "Load anyway" (up to 20 MiB). "Open as tab" puts the file into the chat's tab bar as a "View" tab, which a copied link
   opens again (with the heading).
 - Code map: notes on functions. Right-click a box or row and choose "Add note", or use "Notes" in the selection's head over the

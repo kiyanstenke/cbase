@@ -10,7 +10,7 @@ import { useT } from "@/lib/i18n";
 import { hasPreview, textKind, viewKind } from "@/lib/viewer/kind";
 import { siblingSource, sourceName, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { openViewTab, takeViewAnchor } from "@/lib/chat-tabs";
-import { Format, Reader } from "@/components/viewer/lazy";
+import { Format, Live } from "@/components/viewer/lazy";
 import { SharePanel } from "@/components/viewer/SharePanel";
 import { FULL_LIMIT, PREVIEW_LIMIT, fileUrl, loadText, type LoadedFile } from "@/components/viewer/viewer-file";
 
@@ -75,7 +75,7 @@ export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
           <a href={fileUrl(source, source.path, false)} download={sourceName(source)} className="ml-2 font-medium text-accent hover:underline">{t("Download")}</a>
         </p>
       )}
-      {kind !== "markdown" && hasPreview(kind) && (
+      {hasPreview(kind) && (
         <div role="radiogroup" aria-label={t("View")} className="flex shrink-0 items-center gap-1 border-b border-edge px-3 py-1" data-view-tab-mode>
           {([[true, t("Preview")], [false, t("Source##mode")]] as [boolean, string][]).map(([r, label]) => (
             <button key={label} type="button" role="radio" aria-checked={rendered === r} onClick={() => setRendered(r)}
@@ -87,7 +87,7 @@ export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
       )}
       <div className="min-h-0 min-w-0 flex-1">
         {kind === "markdown"
-          ? <Reader text={file.text} path={source.path} imageUrl={imageUrl} onFile={onFile} linkFor={linkFor} anchor={anchor} focus
+          ? <Live text={file.text} path={source.path} imageUrl={imageUrl} onFile={onFile} linkFor={linkFor} anchor={anchor} focus
               share={(b) => <SharePanel source={source} signedInLink={() => linkFor(null)} {...b} />} />
           : <Format kind={kind} path={source.path} name={sourceName(source)} text={file.text} url={fileUrl(source, source.path, true)} rendered={rendered} />}
       </div>

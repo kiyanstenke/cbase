@@ -14,7 +14,7 @@ import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { useT } from "@/lib/i18n";
 import { ghost, primary, quietDanger, useFlat } from "@/components/CbKit";
 import { fmtSize } from "@/lib/chat-format";
-import { Format, Reader } from "@/components/viewer/lazy";
+import { Format, Live } from "@/components/viewer/lazy";
 import { hasPreview, textKind, viewKind } from "@/lib/viewer/kind";
 import { useViewerWindow } from "@/components/viewer/ViewerWindow";
 import { isMarkdown } from "@/lib/md-preview";
@@ -308,7 +308,7 @@ export type ArtifactViewer = {
 export const FULL_MAX = 20 * 1024 * 1024;
 
 /** How a Markdown file is shown: rendered, as source (the editor of an own file), or both side by side. */
-type Mode = "preview" | "source" | "split";
+type Mode = "preview" | "source";
 
 /** File and content AFTER a manual save — from the server's response and the text that was saved, without re-reading and
  *  without an intermediate step through `null`. The window recognises by it (same sha256 as the save response) that it gets its
@@ -562,18 +562,18 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // the visible part and ESTIMATES the height of the remaining lines; if an outer surface scrolls, it cannot follow the scroll
   // position when re-measuring — the document "breathes" under the scrollbar, and a jump to the end lands short of it. As its
   // own scroll area CodeMirror holds the anchor itself.
-  // A Markdown file: preview, source or both. The source of an own file is the editor; of a foreign one the bare text.
+  // A Markdown file: ONE surface, drawn and edited in place (ops spec 2026-12-21 "Live-Editor") — an own file editable, a foreign one
+  // read-only. No "Preview | Source" for it any more.
   const readyText = content?.encoding === "utf8" && !loading ? content : null;
-  const showsReader = markdownFile && mode !== "source" && (edited || (!!readyText && !editorComes));
+  const liveDoc = markdownFile && (edited || (!!readyText && !editorComes));
   // A format with a rendered view (table, tree, HTML; for an own file also code): "Preview" draws it, "Source" is the editor or the text.
   const formatPreview = formatFile && !mediaFile && mode === "preview";
-  const markdownEditor = edited && editsAsMarkdown(artifact.mime) && (markdownFile ? mode !== "preview" : !formatPreview);
+  const markdownEditor = edited && editsAsMarkdown(artifact.mime) && !markdownFile && !formatPreview;
   const textEditor = edited && !editsAsMarkdown(artifact.mime) && !formatPreview;
   const showsFormat = formatFile && !markdownEditor && !textEditor && (mediaFile || edited || (!!readyText && !editorComes));
-  const switchable = markdownFile || (formatFile && !mediaFile && (hasPreview(kind) || edited));
+  const switchable = formatFile && !mediaFile && (hasPreview(kind) || edited);
   const pdf = artifact.mime === "application/pdf";
-  const selfScrolling = edited || pdf || !!previewUrl || showsReader || showsFormat;
-  const canSplit = markdownFile && edited;
+  const selfScrolling = edited || pdf || !!previewUrl || liveDoc || showsFormat;
 
   const truncatedRow = (body: ChatArtifactContent) => body.truncated && (
     <p className="shrink-0 px-4 py-2 text-[11.5px] text-warn">
@@ -593,9 +593,10 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
       {truncatedRow(body)}
     </div>
   );
-  const reader = (text: string) => (
-    <Reader
+  const live = (text: string, onChange?: (v: string) => void) => (
+    <Live
       text={text}
+      onChange={onChange}
       path={artifact.path}
       imageUrl={viewer?.imageUrl ?? noImage}
       onFile={(p) => openLinked(p)}
@@ -624,7 +625,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
           </div>
           {switchable && (
             <div role="radiogroup" aria-label={t("View")} className="flex shrink-0 items-center rounded-full border border-edge p-0.5" data-artifact-mode>
-              {([["preview", t("Preview")], ["source", t("Source##mode")], ...(canSplit ? [["split", t("Side by side")]] : [])] as [Mode, string][]).map(([m, label]) => (
+              {([["preview", t("Preview")], ["source", t("Source##mode")]] as [Mode, string][]).map(([m, label]) => (
                 <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => setMode(m)}
                   className={`rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-colors ${mode === m ? "bg-hover text-fg" : "text-dim hover:text-fg"}`}>
                   {label}
@@ -693,15 +694,11 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
           </div>
         )}
         <div className={selfScrolling ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "cb-scroll min-h-0 flex-1 overflow-auto p-4"}>
-          {markdownEditor && mode === "split" && markdownFile ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col text-[13px]">
+          {liveDoc ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {staleRow}
-              <div className="flex min-h-0 min-w-0 flex-1">
-                <div className="min-h-0 min-w-0 flex-1 border-r border-edge px-4">
-                  <MarkdownEditor value={draft} onChange={setDraft} variant="reading" height="100%" padding="16px 0" className="h-full" />
-                </div>
-                <div className="min-h-0 min-w-0 flex-1">{reader(draft)}</div>
-              </div>
+              {!edited && readyText && truncatedRow(readyText)}
+              <div className="min-h-0 min-w-0 flex-1">{edited ? live(draft, setDraft) : live(readyText?.content ?? "")}</div>
             </div>
           ) : markdownEditor ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col text-[13px]">
@@ -709,12 +706,6 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
               <div className="min-h-0 min-w-0 flex-1 px-4">
                 <MarkdownEditor value={draft} onChange={setDraft} variant="reading" height="100%" padding="16px 0" className="h-full" />
               </div>
-            </div>
-          ) : showsReader ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              {staleRow}
-              {!edited && readyText && truncatedRow(readyText)}
-              <div className="min-h-0 min-w-0 flex-1">{reader(edited ? draft : readyText?.content ?? "")}</div>
             </div>
           ) : textEditor ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">

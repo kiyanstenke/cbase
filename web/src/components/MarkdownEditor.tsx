@@ -9,7 +9,8 @@
 // "Tables" below). Code blocks (``` / ~~~) likewise: a box like `CodeBlock` in Markdown.tsx
 // instead of fences and body-text lines (lib/md-codeblock.ts, "Code blocks" below).
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useT } from "@/lib/i18n";
 import CodeMirror from "@uiw/react-codemirror";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
@@ -22,16 +23,14 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
-import { type EditorState, Facet, type Range, StateEffect, StateField, type Text, type Transaction } from "@codemirror/state";
+import { type EditorState, type Range, StateField, type Text } from "@codemirror/state";
 import { tags as t } from "@lezer/highlight";
 import { textPx } from "@/lib/appearance";
 import { textSizeMeasurement } from "@/lib/text-size-cm";
 import { CODE_CLASS, codeBlockField } from "@/lib/md-codeblock";
+import { LiveDrawn, ReadingMode, blockNew, focusField, focusObserver } from "@/lib/md-editor-state";
+export { ReadingMode, blockNew, focusField, focusObserver };
 
-// Reading mode (read-only, all markers always hidden), passed to the editor as a facet.
-const ReadingMode = Facet.define<boolean, boolean>({
-  combine: (values) => (values.length ? values[values.length - 1] : false),
-});
 
 // Bullet character instead of "-"/"*"/"+"
 class BulletWidget extends WidgetType {
@@ -90,7 +89,10 @@ function buildDecorations(view: EditorView): DecorationSet {
         // Unordered lists: replace the marker with a bullet.
         if (name === "ListMark") {
           const ch = doc.sliceString(node.from, node.to);
-          if (ch === "-" || ch === "*" || ch === "+") {
+          // A task's box stands in for the bullet (like the reading view): "- " goes, the box comes from the live set.
+          const task = view.state.facet(LiveDrawn) && node.node.nextSibling?.name === "Task" ? node.node.nextSibling.getChild("TaskMarker") : null;
+          if (task) ranges.push(Decoration.replace({}).range(node.from, task.from));
+          else if (ch === "-" || ch === "*" || ch === "+") {
             ranges.push(Decoration.replace({ widget: new BulletWidget() }).range(node.from, node.to));
           }
           return;
@@ -112,7 +114,7 @@ function buildDecorations(view: EditorView): DecorationSet {
   return Decoration.set(ranges, true);
 }
 
-const concealPlugin = ViewPlugin.fromClass(
+export const concealPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
     constructor(view: EditorView) {
@@ -124,7 +126,8 @@ const concealPlugin = ViewPlugin.fromClass(
         u.selectionSet ||
         u.viewportChanged ||
         u.focusChanged ||
-        u.startState.facet(ReadingMode) !== u.state.facet(ReadingMode)
+        u.startState.facet(ReadingMode) !== u.state.facet(ReadingMode) ||
+        u.startState.facet(LiveDrawn) !== u.state.facet(LiveDrawn)
       ) {
         this.decorations = buildDecorations(u.view);
       }
@@ -149,17 +152,6 @@ type Alignment = "left" | "center" | "right";
 interface Cell { rel: number; node: SyntaxNode | null }
 interface TablesModel { src: string; alignment: Alignment[]; header: Cell[]; rows: Cell[][] }
 
-// Whether the editor has focus is view state. The table field sees it only through an effect
-// that the focus change triggers (`focusChangeEffect`).
-const focusSwitch = StateEffect.define<boolean>();
-const focusField = StateField.define<boolean>({
-  create: () => false,
-  update(value, tr) {
-    for (const e of tr.effects) if (e.is(focusSwitch)) value = e.value;
-    return value;
-  },
-});
-const focusObserver = EditorView.focusChangeEffect.of((_state, focus) => focusSwitch.of(focus));
 
 // The cells of a row come from the PIPES, not from the `TableCell` nodes: for an empty cell the
 // parser creates no node (`| a |  | c |` has two nodes but three columns), so from the nodes
@@ -316,15 +308,9 @@ function tablesDecorations(state: EditorState): DecorationSet {
   return Decoration.set(ranges, true);
 }
 
-// The tree grows even WITHOUT a change: the parser works time-sliced in the background and
-// delivers its tables (and code blocks) later in a transaction of its own.
-const blockNew = (tr: Transaction) => tr.docChanged
-  || tr.selection !== undefined
-  || tr.effects.some((e) => e.is(focusSwitch))
-  || syntaxTree(tr.state) !== syntaxTree(tr.startState)
-  || tr.startState.facet(ReadingMode) !== tr.state.facet(ReadingMode);
 
-const tablesField = StateField.define<DecorationSet>({
+
+export const tablesField = StateField.define<DecorationSet>({
   create: tablesDecorations,
   update: (deco, tr) => (blockNew(tr) ? tablesDecorations(tr.state) : deco),
   provide: (f) => EditorView.decorations.from(f),
@@ -351,14 +337,13 @@ const mdHighlight = HighlightStyle.define([
   { tag: t.link, color: "var(--color-accent)" },
   { tag: t.url, color: "var(--color-dim)" },
   { tag: t.quote, color: "var(--color-dim)", fontStyle: "italic" },
-  { tag: t.list, color: "var(--color-accent)" },
   { tag: t.processingInstruction, color: "var(--color-dim)" }, // visible markers (active line) subdued
 ]);
 
 // Second scale: EXACTLY that of the Markdown renderer (HEADING_CLASS in Markdown.tsx). Needed
 // where the editor sits IN PLACE of a reading view: the same text must not suddenly get other
 // heading sizes just because it is now editable.
-const readingHighlight = HighlightStyle.define([
+export const readingHighlight = HighlightStyle.define([
   { tag: t.heading1, fontSize: "1.25em", fontWeight: "700", letterSpacing: "-0.01em" },
   { tag: t.heading2, fontSize: "1.13em", fontWeight: "700", letterSpacing: "-0.01em" },
   { tag: t.heading3, fontSize: "1.05em", fontWeight: "600" },
@@ -372,7 +357,6 @@ const readingHighlight = HighlightStyle.define([
   { tag: t.link, color: "var(--color-accent)" },
   { tag: t.url, color: "var(--color-dim)" },
   { tag: t.quote, color: "var(--color-dim)" },
-  { tag: t.list, color: "var(--color-accent)" },
   { tag: t.processingInstruction, color: "var(--color-dim)" },
 ]);
 
@@ -382,7 +366,7 @@ const readingHighlight = HighlightStyle.define([
 // "flat overlays"), so three such layers over the trough made a light, square box with its own
 // scrollbar in the middle of the round field. The same holds in every dark card
 // (`.cb-flat .cb-kit-pane` sets `--color-bg` equally translucent).
-const editorTheme = EditorView.theme({
+export const editorTheme = EditorView.theme({
   // `textPx`: the app text size (lib/appearance.ts); the text-scale plugin does not see CodeMirror themes.
   "&": { backgroundColor: "transparent", color: "var(--color-fg)", fontSize: textPx(14) },
   "&.cm-focused": { outline: "none" },
@@ -464,7 +448,7 @@ const editorTheme = EditorView.theme({
 // The editor sits in a reading view: tighter lines, and only the padding the caller names
 // (`padding`). If the editor itself is the scroll area, the vertical padding must lie INSIDE it
 // so the text runs under the edge. (No editor paints a background of its own, see `editorTheme`.)
-const readingTheme = (padding: string) => EditorView.theme({
+export const readingTheme = (padding: string) => EditorView.theme({
   // `!important` because both themes produce the same specificity and the order in the
   // stylesheet is not reliably that of the extensions (same trap as with `fontSize`).
   ".cm-content": { padding: `${padding} !important`, lineHeight: "1.6" },
@@ -491,6 +475,11 @@ const lineNumberTheme = EditorView.theme({
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--color-fg)" },
 });
 
+type LiveModule = typeof import("@/components/viewer/live/extensions");
+let liveModule: LiveModule | null = null;
+let liveLoading: Promise<LiveModule> | null = null;
+const loadLive = () => (liveLoading ??= import("@/components/viewer/live/extensions").then((m) => (liveModule = m)));
+
 export function MarkdownEditor({
   value,
   onChange,
@@ -503,6 +492,7 @@ export function MarkdownEditor({
   variant = "editor",
   padding,
   className,
+  live = true,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -526,7 +516,20 @@ export function MarkdownEditor({
    *  scroll inside itself (`height="100%"` alone is not enough: the container of the React
    *  wrapper would have no height). */
   className?: string;
+  /** Draw formulas, diagrams, alerts, tasks, links and outside images in place (components/viewer/live/extensions.ts, loaded on
+   *  demand — the page carries none of it until an editor shows). The text is no file: relative images stay their alt text. */
+  live?: boolean;
 }) {
+  const tr = useT();
+  const [rich, setRich] = useState<LiveModule | null>(liveModule);
+  useEffect(() => { if (live && !rich) void loadLive().then(setRich); }, [live, rich]);
+  const liveSet = useMemo(() => (live && rich ? rich.liveRendering({
+    path: "",
+    imageUrl: () => null,
+    onLink: () => undefined,
+    titles: { note: tr("Note##alert"), tip: tr("Tip##alert"), important: tr("Important##alert"), warning: tr("Warning##alert"), caution: tr("Caution##alert") },
+    texts: { copy: tr("Copy"), copied: tr("Copied"), diagramFailed: tr("Diagram could not be drawn") },
+  }) : null), [live, rich, tr]);
   const sizeTheme = useMemo(
     () => fontSize ? EditorView.theme({ "&": { fontSize: `${fontSize} !important` }, ".cm-content": { lineHeight: "1.5" } }) : null,
     [fontSize],
@@ -540,7 +543,8 @@ export function MarkdownEditor({
       focusField,
       focusObserver,
       tablesField,
-      codeField,
+      // The live set draws code blocks itself (coloured, diagrams, formulas); until it is there the editor's own block stands.
+      ...(liveSet ?? [codeField]),
       editorTheme,
       ...(variant === "reading" ? [readingTheme(padding ?? "0")] : padding ? [paddingTheme(padding)] : []),
       ...(lineNumbers ? [cmLineNumbers(), lineNumberTheme] : []),
@@ -549,7 +553,7 @@ export function MarkdownEditor({
       EditorView.lineWrapping,
       ReadingMode.of(reading),
     ],
-    [reading, lineNumbers, sizeTheme, variant, padding],
+    [reading, lineNumbers, sizeTheme, variant, padding, liveSet],
   );
 
   return (

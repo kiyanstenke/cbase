@@ -20,7 +20,7 @@ import { outputFolderUrl, outputPreviewUrl, outputUrl } from "@/lib/api";
 import { type OutputEntry, type OutputsNode, INTERNAL_KEY, officeDocument, outputMime, outputsTree, outputsWay, filterOutputs } from "@/lib/outputs";
 import { fmtSize } from "@/lib/chat-format";
 import { useT } from "@/lib/i18n";
-import { reloadOutputs, openOutputFile, useOutputs, useOutputsJump, useOpenOutput } from "@/components/chat/outputsStore";
+import { reloadOutputs, openOutputFile, showOutputFile, useOutputs, useOutputsJump, useOpenOutput } from "@/components/chat/outputsStore";
 
 const LIVE_MS = 10_000;
 const PREVIEW_MAX = 1 << 20;
@@ -131,7 +131,7 @@ export function OutputsFolder({ chatId }: { chatId: string }) {
     const selected = openFile?.chatId === chatId && openFile.path === k.entry.path;
     return (
       <div key={k.key} style={pad} className={`${ROW} ${selected ? "bg-hover" : ""}`}>
-        <button type="button" onClick={() => openOutputFile(chatId, k.entry.path)} data-output-file={k.entry.path}
+        <button type="button" onClick={() => showOutputFile(chatId, k.entry.path)} data-output-file={k.entry.path}
           title={`${k.entry.path} · ${fmtSize(k.entry.size)} · ${new Date(k.entry.changed).toLocaleString()}`}
           className={`flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pr-2 text-left text-[12.5px] ${selected ? "text-fg" : "text-dim"}`}>
           <span className="w-3 shrink-0" aria-hidden />

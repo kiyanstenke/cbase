@@ -1,0 +1,449 @@
+// The live editor's rendering (ops spec 2026-12-21 "Live-Editor"): what the file viewer's reading view drew, now drawn INSIDE the
+// Markdown editor (components/MarkdownEditor.tsx) — like Obsidian's live preview. The text stays the source; only where the caret is
+// (or in a read-only file: nowhere) the Markdown characters show.
+//
+//   Blocks (a StateField: block decorations change heights): a fenced code block (coloured by Shiki, a ```mermaid diagram, a ```math
+//   formula), a `$$…$$` formula, a GitHub alert `> [!NOTE]`, raw HTML, an image standing alone in its paragraph and a rule are drawn by
+//   the SAME pipeline as the reading view — lib/viewer/markdown.ts renders the block's source, lib/viewer/sanitize.ts cleans it
+//   (images and links resolved against the file), components/viewer/enhance.ts fills code, formulas and diagrams. With the caret inside,
+//   the block shows its source. Tables stay the editor's own grid (MarkdownEditor `tablesField`).
+//   Inline (a ViewPlugin, per visible line, not on the caret's line): an image becomes the picture, `$x$` the formula, a link shows its
+//   text only (a click opens it — in an editable file with ⌘/Ctrl), a task marker `[ ]`/`[x]` a checkbox that toggles the text.
+//
+// Every foreign part goes through the sanitizer or KaTeX (`trust: false`); the editor itself never puts a file's HTML into the page.
+import DOMPurify from "dompurify";
+import katex from "katex";
+import { HighlightStyle, syntaxTree } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
+import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
+import { type EditorState, type Extension, Facet, type Range, StateField, type Text } from "@codemirror/state";
+import { renderMarkdown, type AlertTitles } from "@/lib/viewer/markdown";
+import { sanitizeHtml } from "@/lib/viewer/sanitize";
+import { resolveReference } from "@/lib/md-preview";
+import { enhance, type EnhanceTexts } from "@/components/viewer/enhance";
+import { LiveDrawn, ReadingMode, blockNew, focusField } from "@/lib/md-editor-state";
+// The reading view's styles for the drawn blocks (`.md-doc`), and KaTeX's — wherever the live set is loaded.
+import "katex/dist/katex.min.css";
+import "../viewer.css";
+
+/** What the live rendering needs from its host: the file (references resolve against it) and where its neighbours are. */
+export type LiveContext = {
+  path: string;
+  /** The address of a file next to it (an image of the document); null: not loaded (a text that is no file). */
+  imageUrl: (path: string) => string | null;
+  /** A link to another file of the same root, or a heading of this one (`#id`); `view` is the editor it was clicked in. */
+  onLink: (href: string, view?: EditorView) => void;
+  titles: AlertTitles;
+  texts: EnhanceTexts;
+  /** A link outward (default: a new window; the iOS page hands it to the app — its web view opens no windows). */
+  onExternal?: (href: string) => void;
+  /** A touch screen: a tap on a drawn link opens it even in an editable text (there is no ⌘); on its own line the Markdown shows,
+   *  and a tap there puts the caret. */
+  openOnTap?: boolean;
+};
+
+export const LiveCtx = Facet.define<LiveContext, LiveContext | null>({ combine: (v) => (v.length ? v[v.length - 1] : null) });
+
+// ── The reading view's pipeline for one block ──────────────────────────────────────────────────────────────────────────────────
+
+/** The block's source as the reading view draws it: rendered, cleaned, images and links resolved against the file. */
+export function blockHtml(src: string, ctx: LiveContext): string {
+  const r = renderMarkdown(src, ctx.titles);
+  return sanitizeHtml(DOMPurify, r.html, {
+    image: (s) => imageAddress(s, ctx),
+    link: (href) => {
+      const v = resolveReference(ctx.path, href);
+      if (v.kind === "extern") return { href: v.href, external: true };
+      if (v.kind === "anchor" || v.kind === "file") return { href, external: false };
+      return null;
+    },
+  });
+}
+
+/** An image's address: a data image, one from outside (no referrer — the viewer's rule E15), or the file next to this one. */
+export function imageAddress(src: string, ctx: LiveContext): string | null {
+  if (/^data:image\//i.test(src)) return src;
+  const v = resolveReference(ctx.path, src);
+  if (v.kind === "extern" && /^https?:/i.test(v.href)) return v.href;
+  return v.kind === "file" ? ctx.imageUrl(v.path) : null;
+}
+
+type RichKind = "code" | "math" | "alert" | "html" | "image" | "rule";
+const ALERT = /^\s{0,3}>\s*\[!(note|tip|important|warning|caution)\]/i;
+
+/** Which top-level node the reading view draws as a block — or null (the editor's own styling covers it). */
+export function richKind(name: string, doc: Text, from: number, to: number, onlyImages: boolean): RichKind | null {
+  if (name === "FencedCode") return "code";
+  if (name === "HTMLBlock") return "html";
+  if (name === "HorizontalRule") return "rule";
+  if (name === "Blockquote") return ALERT.test(doc.lineAt(from).text) ? "alert" : null;
+  if (name === "Paragraph") {
+    const text = doc.sliceString(from, to).trim();
+    if (text.length >= 4 && text.startsWith("$$") && text.endsWith("$$")) return "math";
+    if (onlyImages) return "image";
+  }
+  return null;
+}
+
+class RichWidget extends WidgetType {
+  constructor(readonly src: string, readonly kind: RichKind, readonly ctx: LiveContext, readonly writable: boolean) { super(); }
+  eq(o: RichWidget) { return o.src === this.src && o.kind === this.kind && o.ctx === this.ctx && o.writable === this.writable; }
+  toDOM(view: EditorView) {
+    const box = document.createElement("div");
+    box.className = `cm-live-block md-doc cm-live-${this.kind}`;
+    box.innerHTML = blockHtml(this.src, this.ctx);
+    let live = true;
+    void enhance(box, this.ctx.texts, () => live && box.isConnected).then(() => { if (live) view.requestMeasure(); });
+    box.addEventListener("mousedown", (e) => {
+      const target = e.target as HTMLElement;
+      // A link, a copy button or a checkbox inside the drawing are the drawing's.
+      if (target.closest("a, button, input, summary")) return;
+      if (!this.writable) return;
+      e.preventDefault();
+      // Into the source: the caret there shows the block's text — at its first line of CONTENT (typing must not land before a fence).
+      const pos = caretInto(view.state.doc, view.posAtDOM(box), this.kind);
+      view.focus();
+      view.dispatch({ selection: { anchor: Math.min(pos, view.state.doc.length) }, scrollIntoView: false });
+    });
+    box.addEventListener("click", (e) => {
+      const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-md-href]");
+      if (!a) return;
+      e.preventDefault();
+      this.ctx.onLink(a.dataset.mdHref ?? "", view);
+    });
+    // `destroy` has no hook here; a block drawn anew replaces this box, and `live` stops the slow work of the old one.
+    (box as unknown as { cbStop?: () => void }).cbStop = () => { live = false; };
+    return box;
+  }
+  destroy(dom: HTMLElement) { (dom as unknown as { cbStop?: () => void }).cbStop?.(); }
+  ignoreEvent() { return true; }
+}
+
+/** Where a click on a drawn block puts the caret: the first line of its content — after a code fence or a `$$` line, after an
+ *  alert's `> [!NOTE]` line and its `> `; otherwise the block's start. */
+export function caretInto(doc: Text, from: number, kind: RichKind): number {
+  const first = doc.lineAt(from);
+  const next = first.number < doc.lines ? doc.line(first.number + 1) : null;
+  if (kind === "code") return next ? next.from : first.to;
+  if (kind === "math") return first.text.trim() === "$$" && next ? next.from : from + 2;
+  if (kind === "alert" && next) return next.from + (/^\s{0,3}>\s?/.exec(next.text)?.[0].length ?? 0);
+  return from;
+}
+
+/** The paragraph consists of images only (and blanks): drawn as a block, like the reading view's figure. */
+function imagesOnly(state: EditorState, node: { from: number; to: number; firstChild: unknown }): boolean {
+  const tree = syntaxTree(state);
+  let images = 0;
+  let other = false;
+  tree.iterate({
+    from: node.from, to: node.to,
+    enter: (n) => {
+      if (n.from < node.from || n.to > node.to) return;
+      if (n.name === "Paragraph") return;
+      if (n.name === "Image") { images++; return false; }
+      other = true;
+      return false;
+    },
+  });
+  if (other || !images) return false;
+  // Text between the images (not a node) makes it a sentence with pictures, not a figure.
+  let rest = state.doc.sliceString(node.from, node.to);
+  tree.iterate({ from: node.from, to: node.to, enter: (n) => { if (n.name === "Image") { rest = rest.replace(state.doc.sliceString(n.from, n.to), ""); return false; } return undefined; } });
+  return !rest.trim();
+}
+
+/** The drawn blocks of a state (exported for web/test/live-editor.test.mjs). */
+export function richDecorations(state: EditorState): DecorationSet {
+  const ctx = state.facet(LiveCtx);
+  if (!ctx) return Decoration.none;
+  const reading = state.facet(ReadingMode) || !state.field(focusField);
+  const editable = !state.facet(ReadingMode);
+  const sel = state.selection.main;
+  const doc = state.doc;
+  const ranges: Range<Decoration>[] = [];
+  const top = syntaxTree(state).topNode;
+  for (let n = top.firstChild; n; n = n.nextSibling) {
+    const kind = richKind(n.name, doc, n.from, n.to, n.name === "Paragraph" && imagesOnly(state, n));
+    if (!kind) continue;
+    // Block decorations cover whole lines.
+    const from = doc.lineAt(n.from).from;
+    const endLine = doc.lineAt(n.to);
+    const to = endLine.from === n.to && n.to > from ? doc.lineAt(n.to - 1).to : endLine.to;
+    if (!reading && sel.from <= to && sel.to >= from) {
+      // The source of a code block or formula being edited stands on the code ground, so its extent stays visible.
+      if (kind === "code" || kind === "math") for (let l = doc.lineAt(from).number; l <= doc.lineAt(to).number; l++) ranges.push(Decoration.line({ class: "cm-live-source" }).range(doc.line(l).from));
+      continue;
+    }
+    ranges.push(Decoration.replace({ widget: new RichWidget(doc.sliceString(from, to), kind, ctx, editable), block: true }).range(from, to));
+  }
+  return Decoration.set(ranges, true);
+}
+
+/** The top-level block the caret stands in (a range selection: always "new" — it may span several blocks). A caret moving inside one
+ *  block, or between plain lines, changes no drawing: the whole document is not walked on every arrow key. */
+export function caretBlock(state: EditorState): string {
+  const sel = state.selection.main;
+  if (!sel.empty) return `range:${sel.from}:${sel.to}`;
+  let n = syntaxTree(state).resolveInner(sel.head, 1);
+  while (n.parent && n.parent.parent) n = n.parent;
+  if (!n.parent) n = syntaxTree(state).resolveInner(sel.head, -1);
+  while (n.parent && n.parent.parent) n = n.parent;
+  return n.parent ? `${n.from}:${n.to}` : "none";
+}
+
+type RichState = { deco: DecorationSet; at: string };
+export const richField = StateField.define<RichState>({
+  create: (s) => ({ deco: richDecorations(s), at: caretBlock(s) }),
+  update: (v, tr) => {
+    if (!blockNew(tr) && tr.startState.facet(LiveCtx) === tr.state.facet(LiveCtx)) return v;
+    const at = caretBlock(tr.state);
+    // Only the caret moved (same text, tree, focus, mode) and it stays in the same block: the drawing stays.
+    const caretOnly = !tr.docChanged && syntaxTree(tr.state) === syntaxTree(tr.startState) && !tr.effects.length
+      && tr.startState.facet(ReadingMode) === tr.state.facet(ReadingMode) && tr.startState.facet(LiveCtx) === tr.state.facet(LiveCtx);
+    if (caretOnly && at === v.at) return v;
+    return { deco: richDecorations(tr.state), at };
+  },
+  provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+});
+
+// ── Inline ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+class ImageWidget extends WidgetType {
+  constructor(readonly url: string, readonly alt: string) { super(); }
+  eq(o: ImageWidget) { return o.url === this.url && o.alt === this.alt; }
+  toDOM() {
+    const img = document.createElement("img");
+    img.src = this.url;
+    img.alt = this.alt;
+    img.className = "cm-live-image";
+    img.loading = "lazy";
+    img.referrerPolicy = "no-referrer";
+    return img;
+  }
+  ignoreEvent() { return false; }
+}
+
+class MathWidget extends WidgetType {
+  constructor(readonly tex: string) { super(); }
+  eq(o: MathWidget) { return o.tex === this.tex; }
+  toDOM() {
+    const span = document.createElement("span");
+    span.className = "cm-live-math";
+    try { katex.render(this.tex, span, { displayMode: false, throwOnError: false, output: "htmlAndMathml", strict: "ignore", trust: false }); }
+    catch { span.textContent = `$${this.tex}$`; }
+    return span;
+  }
+  ignoreEvent() { return false; }
+}
+
+class TaskWidget extends WidgetType {
+  // Not `editable`: a widget field of that name overrides CodeMirror's getter and throws when the widget is made.
+  constructor(readonly checked: boolean, readonly writable: boolean) { super(); }
+  eq(o: TaskWidget) { return o.checked === this.checked && o.writable === this.writable; }
+  toDOM(view: EditorView) {
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = this.checked;
+    box.disabled = !this.writable;
+    box.className = "cm-live-task";
+    box.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      if (!this.writable) return;
+      // The marker `[ ]`/`[x]` under the box: its position comes from the DOM (the widget is reused for equal text).
+      const change = toggleTask(view.state.doc, view.posAtDOM(box));
+      if (change) view.dispatch({ changes: change });
+    });
+    return box;
+  }
+  ignoreEvent() { return true; }
+}
+
+/** The change that ticks or unticks the task marker at `pos` (`[ ]` ↔ `[x]`, the text decides, not the box) — or null. */
+export function toggleTask(doc: Text, pos: number): { from: number; to: number; insert: string } | null {
+  const marker = doc.sliceString(pos, pos + 3);
+  if (!/^\[[ xX]\]$/.test(marker)) return null;
+  return { from: pos + 1, to: pos + 2, insert: marker[1] === " " ? "x" : " " };
+}
+
+// `$x$` outside code: the reading view's rule (lib/viewer/markdown.ts `mathInline`) — no blank after the opening `$`, none before the
+// closing one, no digit after it ("$5 and $6" stays text).
+const INLINE_MATH = /(?<![\\$])\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)\$(?![$\d])/g;
+
+/** The inline formulas of one line: offset in the line, length, TeX. */
+export function inlineMath(line: string): Array<{ at: number; length: number; tex: string }> {
+  return [...line.matchAll(INLINE_MATH)].map((m) => ({ at: m.index ?? 0, length: m[0].length, tex: m[1] }));
+}
+
+/** Positions inside inline code, a code block or a link's address on [from, to): math there is text. */
+function codeSpans(state: EditorState, from: number, to: number): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  syntaxTree(state).iterate({ from, to, enter: (n) => {
+    if (n.name === "InlineCode" || n.name === "FencedCode" || n.name === "CodeBlock" || n.name === "URL" || n.name === "HTMLBlock") { out.push([n.from, n.to]); return false; }
+    return undefined;
+  } });
+  return out;
+}
+
+function inlineDecorations(view: EditorView): DecorationSet {
+  const state = view.state;
+  const ctx = state.facet(LiveCtx);
+  if (!ctx) return Decoration.none;
+  const reading = state.facet(ReadingMode) || !view.hasFocus;
+  const editable = !state.facet(ReadingMode);
+  const sel = state.selection.main;
+  const doc = state.doc;
+  const ranges: Range<Decoration>[] = [];
+  const onCaretLine = (pos: number) => {
+    if (reading) return false;
+    const line = doc.lineAt(pos);
+    return sel.from <= line.to && sel.to >= line.from;
+  };
+  for (const { from, to } of view.visibleRanges) {
+    syntaxTree(state).iterate({
+      from, to,
+      enter: (n) => {
+        const name = n.name;
+        if (name === "FencedCode" || name === "CodeBlock" || name === "HTMLBlock" || name === "Table") return false;
+        if (name === "Image") {
+          if (onCaretLine(n.from)) return false;
+          const url = n.node.getChild("URL");
+          const src = url ? doc.sliceString(url.from, url.to) : "";
+          const address = src ? imageAddress(src, ctx) : null;
+          if (!address) return false;
+          const text = doc.sliceString(n.from, n.to);
+          const alt = /^!\[([^\]]*)\]/.exec(text)?.[1] ?? "";
+          ranges.push(Decoration.replace({ widget: new ImageWidget(address, alt) }).range(n.from, n.to));
+          return false;
+        }
+        if (name === "Link") {
+          const url = n.node.getChild("URL");
+          const href = url ? doc.sliceString(url.from, url.to) : "";
+          // The text carries the target; a click opens it (LiveCtx `onLink` or a new window).
+          ranges.push(Decoration.mark({ class: "cm-live-link", attributes: { "data-live-href": href } }).range(n.from, n.to));
+          if (onCaretLine(n.from)) return undefined;
+          for (let c = n.node.firstChild; c; c = c.nextSibling) {
+            if (c.name === "LinkMark" || c.name === "URL" || c.name === "LinkTitle" || c.name === "LinkLabel") {
+              // `](…)` as one piece: from the closing bracket to the end of the link.
+              if (c.name === "LinkMark" && doc.sliceString(c.from, c.to) === "]") { ranges.push(Decoration.replace({}).range(c.from, n.to)); break; }
+              if (c.name === "LinkMark") ranges.push(Decoration.replace({}).range(c.from, c.to));
+            }
+          }
+          return undefined;
+        }
+        if (name === "Autolink" || (name === "URL" && n.node.parent?.name !== "Link" && n.node.parent?.name !== "Image")) {
+          const href = doc.sliceString(n.from, n.to).replace(/^<|>$/g, "");
+          ranges.push(Decoration.mark({ class: "cm-live-link", attributes: { "data-live-href": href } }).range(n.from, n.to));
+          return false;
+        }
+        if (name === "TaskMarker") {
+          if (onCaretLine(n.from)) return false;
+          const checked = /x/i.test(doc.sliceString(n.from, n.to));
+          ranges.push(Decoration.replace({ widget: new TaskWidget(checked, editable) }).range(n.from, n.to));
+          if (checked) {
+            const line = doc.lineAt(n.from);
+            if (n.to < line.to) ranges.push(Decoration.mark({ class: "cm-live-done" }).range(n.to, line.to));
+          }
+          return false;
+        }
+        return undefined;
+      },
+    });
+    // Inline formulas, per line (the parser has no node for them).
+    for (let pos = from; pos <= to;) {
+      const line = doc.lineAt(pos);
+      if (!onCaretLine(line.from) && line.text.includes("$")) {
+        const code = codeSpans(state, line.from, line.to);
+        for (const m of inlineMath(line.text)) {
+          const a = line.from + m.at;
+          const b = a + m.length;
+          if (code.some(([x, y]) => a < y && b > x)) continue;
+          // A `$$…$$` paragraph is drawn as a block (richField).
+          if (line.text.trim().startsWith("$$")) continue;
+          ranges.push(Decoration.replace({ widget: new MathWidget(m.tex) }).range(a, b));
+        }
+      }
+      pos = line.to + 1;
+    }
+  }
+  return Decoration.set(ranges, true);
+}
+
+const inlinePlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) { this.decorations = inlineDecorations(view); }
+    update(u: ViewUpdate) {
+      if (u.docChanged || u.selectionSet || u.viewportChanged || u.focusChanged
+        || syntaxTree(u.state) !== syntaxTree(u.startState)
+        || u.startState.facet(ReadingMode) !== u.state.facet(ReadingMode)
+        || u.startState.facet(LiveCtx) !== u.state.facet(LiveCtx)) {
+        this.decorations = inlineDecorations(u.view);
+      }
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
+/** Whether a click on a link at `pos` opens it: read-only at once; editable with ⌘/Ctrl (a plain click puts the caret, as in
+ *  Obsidian) — on a touch screen also a plain tap, as long as the link's line is drawn (not the caret's line). */
+export function linkOpens(state: EditorState, ctx: LiveContext, pos: number, modifier: boolean, focused: boolean): boolean {
+  if (state.facet(ReadingMode) || modifier) return true;
+  if (!ctx.openOnTap) return false;
+  const line = state.doc.lineAt(pos), sel = state.selection.main;
+  return !(focused && sel.from <= line.to && sel.to >= line.from);
+}
+
+// A click on a link: in a read-only file at once; in an editable one with ⌘/Ctrl (a plain click puts the caret, as in Obsidian).
+const linkClicks = EditorView.domEventHandlers({
+  mousedown(e, view) {
+    const a = (e.target as HTMLElement | null)?.closest?.("[data-live-href]") as HTMLElement | null;
+    if (!a) return false;
+    const ctx = view.state.facet(LiveCtx);
+    const href = a.dataset.liveHref ?? "";
+    if (!ctx || !href) return false;
+    if (!linkOpens(view.state, ctx, view.posAtDOM(a), e.metaKey || e.ctrlKey, view.hasFocus)) return false;
+    e.preventDefault();
+    const v = resolveReference(ctx.path, href);
+    if (v.kind === "extern") (ctx.onExternal ?? ((h: string) => window.open(h, "_blank", "noopener,noreferrer")))(v.href);
+    else if (v.kind === "anchor" || v.kind === "file") ctx.onLink(href, view);
+    return true;
+  },
+});
+
+/** The text's styles as the reading view draws them (components/viewer/viewer.css `.md-doc`): headings in its sizes, links in the
+ *  accent, code on its ground — the live surface must not look smaller than the preview it replaces. */
+export const liveHighlight = HighlightStyle.define([
+  { tag: tags.heading1, fontSize: "1.85em", color: "var(--color-fg)", fontWeight: "700", lineHeight: "1.3" },
+  { tag: tags.heading2, fontSize: "1.45em", color: "var(--color-fg)", fontWeight: "700", lineHeight: "1.3" },
+  { tag: tags.heading3, fontSize: "1.2em", color: "var(--color-fg)", fontWeight: "650" },
+  { tag: tags.heading4, fontSize: "1.05em", color: "var(--color-fg)", fontWeight: "650" },
+  { tag: tags.heading5, fontSize: "0.95em", color: "var(--color-fg)", fontWeight: "650" },
+  { tag: tags.heading6, fontSize: "0.9em", fontWeight: "650", color: "var(--color-dim)" },
+  { tag: tags.strong, fontWeight: "650" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strikethrough, textDecoration: "line-through", opacity: "0.7" },
+  { tag: tags.monospace, fontFamily: "var(--font-mono)", fontSize: "0.88em", background: "var(--color-code)", borderRadius: "5px", padding: "0.1em 0.3em" },
+  { tag: tags.link, color: "var(--color-accent)" },
+  { tag: tags.url, color: "var(--color-dim)" },
+  { tag: tags.quote, color: "var(--color-dim)" },
+  { tag: tags.processingInstruction, color: "var(--color-dim)" },
+]);
+
+export const liveTheme = EditorView.theme({
+  // `normal`: the editor's own `pre-wrap` would turn the drawn HTML's line breaks into empty lines.
+  ".cm-live-block": { margin: "6px 0", padding: "0 !important", fontFamily: "var(--font-sans)", whiteSpace: "normal" },
+  ".cm-live-block pre": { whiteSpace: "pre" },
+  ".cm-live-block > :first-child": { marginTop: "0" },
+  ".cm-live-block > :last-child": { marginBottom: "0" },
+  ".cm-live-source": { fontFamily: "var(--font-mono)", fontSize: "0.88em", background: "var(--color-code)" },
+  ".cm-live-image": { maxWidth: "100%", borderRadius: "8px", verticalAlign: "middle" },
+  ".cm-live-link": { color: "var(--color-accent)", textDecoration: "underline", textUnderlineOffset: "2px", cursor: "pointer" },
+  ".cm-live-task": { margin: "0 0.45em 0 0", verticalAlign: "middle", accentColor: "var(--color-accent)", cursor: "pointer" },
+  ".cm-live-done": { textDecoration: "line-through", opacity: "0.6" },
+  ".cm-live-rule hr": { border: "none", borderTop: "1px solid var(--color-edge)", margin: "12px 0" },
+});
+
+/** The live rendering for a file: context (path, neighbours, texts), the block field, the inline plugin, link clicks, the theme. */
+export function liveRendering(ctx: LiveContext): Extension[] {
+  return [LiveCtx.of(ctx), LiveDrawn.of(true), richField, inlinePlugin, linkClicks, liveTheme];
+}

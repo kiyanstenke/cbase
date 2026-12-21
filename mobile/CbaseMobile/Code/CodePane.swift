@@ -569,8 +569,15 @@ struct CodePane: View {
                     Spacer()
                 }
             case .text:
+                // Markdown: ONE surface, drawn and edited in place (ops spec 2026-12-21 "Live-Editor"); the edits go into the buffer.
+                if let path = model.openPath, FileViewer.available, FileViewer.live(path) {
+                    FileViewerScreen(path: path, name: (path as NSString).lastPathComponent, text: model.content,
+                                     fetch: { p in try await model.siblingData(p) }, ownBar: true,
+                                     onEdit: { model.content = $0 })
+                        // One viewer per file: two files with the same text must not share the page (its links resolve per path).
+                        .id(path)
                 // Preview | Source for a file the viewer draws with a rendered view (spec "Datei-Viewer" E7): Source is the editor.
-                if let path = model.openPath, FileViewer.available, FileViewer.hasPreview(path) {
+                } else if let path = model.openPath, FileViewer.available, FileViewer.hasPreview(path) {
                     FileViewModePicker(mode: $codeMode)
                     if codeMode == .preview {
                         // No navigation bar here: the viewer brings its own row (menu, Back).

@@ -1,11 +1,13 @@
-// File viewer UI tests (spec "Datei-Viewer" step 3): the web viewer the app carries, over a chat's artifact.
+// File viewer UI tests (spec "Datei-Viewer" step 3, ops spec 2026-12-21 "Live-Editor"): the web viewer the app carries, over a chat's
+// artifact.
 import XCTest
 
 final class FileViewerUITests: CbaseUITestBase {
-    // ── The file viewer (spec "Datei-Viewer" step 3) over an own Markdown artifact ──
-    /// An own file opens in the editor as before; "Preview" shows the web viewer from the app bundle with the rendered document —
-    /// and the unsaved draft, not the saved file. The reading options (table of contents, text size, find) stand in the toolbar.
-    func testArtifactPreviewShowsTheViewerWithTheDraft() throws {
+    // ── A Markdown artifact is ONE live surface (ops spec 2026-12-21 "Live-Editor") ──
+    /// An own Markdown file opens in the viewer from the app bundle, drawn (headings, bold) and editable in place — no Preview | Source
+    /// switch and no native text field any more. Typing there makes the draft unsaved; "Save" writes it; the reading options stand in
+    /// the toolbar.
+    func testMarkdownArtifactIsOneLiveSurface() throws {
         let server = try requireFixture()
         let app = launchApp(server: server)
         try openFirstChat(app)
@@ -21,26 +23,28 @@ final class FileViewerUITests: CbaseUITestBase {
         XCTAssertTrue(file.waitForExistence(timeout: 10))
         file.tap()
 
-        let editor = app.textViews["artifact-editor"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 20), "An own file must open in the editor (E16)")
-        editor.tap()
-        editor.typeText("Draft line for the preview.")
-        let preview = app.segmentedControls["viewer-mode"].buttons["Preview"]
-        XCTAssertTrue(preview.waitForExistence(timeout: 5), "No Preview | Source switch over a Markdown file")
-        preview.tap()
-
         let web = app.webViews["file-viewer"]
-        XCTAssertTrue(web.waitForExistence(timeout: 15), "The viewer did not appear")
-        // Where the caret lands on the tap decides where the draft line goes — the headings further down stay headings.
-        XCTAssertTrue(web.staticTexts["Abschnitt 1"].waitForExistence(timeout: 15), "The document is not rendered in the viewer")
-        XCTAssertTrue(web.staticTexts["Die Anmeldung bricht ab."].exists, "Markdown is not rendered (bold text split off)")
-        XCTAssertTrue(web.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Draft line for the preview.")).firstMatch.waitForExistence(timeout: 10),
-                      "The preview does not show the unsaved draft")
+        XCTAssertTrue(web.waitForExistence(timeout: 20), "A Markdown file must open in the live editor")
+        XCTAssertTrue(web.staticTexts["Abschnitt 1"].waitForExistence(timeout: 15), "The document is not drawn")
+        XCTAssertFalse(app.segmentedControls["viewer-mode"].exists, "A Markdown file must not offer Preview | Source")
+        XCTAssertFalse(app.textViews["artifact-editor"].exists, "No native text field beside the live editor")
         XCTAssertTrue(app.buttons["viewer-options"].exists, "The reading options are missing")
-        attach(app, "Artifact in the file viewer")
 
-        app.segmentedControls["viewer-mode"].buttons["Source"].tap()
-        XCTAssertTrue(editor.waitForExistence(timeout: 10), "Source does not bring the editor back")
+        let saved = { (self.fixtureJSON(server + "/fixture/artifacts")?["issues/01-login.md"] as? String) ?? "" }
+        let save = app.buttons["artifact-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled, "\"Save\" is active without a change")
+        let line = web.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Row 3 des Befundes")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 10))
+        line.tap()
+        app.typeText(" Live edit.")
+        wait(for: [expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: save)], timeout: 10)
+        attach(app, "Markdown artifact edited in the live editor")
+        save.tap()
+        let deadline = Date().addingTimeInterval(20)
+        while Date() < deadline, !saved().contains("Live edit.") { Thread.sleep(forTimeInterval: 0.5) }
+        XCTAssertTrue(saved().contains("Live edit."), "\"Save\" did not write the live edit")
+        XCTAssertTrue(saved().contains("Login-Fehler"), "The edit may only insert, not replace the file")
         _ = fixturePost(server + "/fixture/reset-run", body: [:])
     }
 }

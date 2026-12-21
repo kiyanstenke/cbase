@@ -6,16 +6,17 @@
 // a link to another file, a link outward.
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
-import { Format, Reader } from "@/components/viewer/lazy";
+import { Format, Live } from "@/components/viewer/lazy";
 import { viewKind, type ViewKind } from "@/lib/viewer/kind";
 import { applyMode } from "@/lib/theme";
 
-type Shown = { path: string; name: string; text: string; kind?: ViewKind; rendered?: boolean; font: number; anchor?: string | null };
+type Shown = { path: string; name: string; text: string; kind?: ViewKind; rendered?: boolean; font: number; anchor?: string | null; editable?: boolean };
 type Message =
   | { type: "ready" }
   | { type: "outline"; entries: Array<{ id: string; level: number; text: string }> }
   | { type: "link"; path: string }
-  | { type: "external"; href: string };
+  | { type: "external"; href: string }
+  | { type: "change"; text: string };
 
 const post = (m: Message) => {
   const w = window as unknown as { webkit?: { messageHandlers?: { cbase?: { postMessage: (m: unknown) => void } } } };
@@ -27,6 +28,9 @@ export const fileAddress = (path: string) => `cbase-file://f/?path=${encodeURICo
 
 let show: (s: Shown) => void = () => {};
 let setFont: (n: number) => void = () => {};
+let scrollToHeading: (id: string) => void = () => {};
+/** A link outward goes to the app (Safari): the web view opens no windows. Stable, so the editor's drawing is not made anew. */
+const external = (href: string) => post({ type: "external", href });
 
 function App() {
   const [shown, setShown] = useState<Shown | null>(null);
@@ -38,22 +42,22 @@ function App() {
   }, []);
   if (!shown) return null;
   const kind = shown.kind ?? viewKind(shown.path);
-  const outline = () => {
-    const entries = [...document.querySelectorAll<HTMLElement>("[data-md-heading]")].map((h) => ({
-      id: h.id, level: Number(h.tagName.slice(1)) || 1, text: (h.textContent ?? "").replace(/#$/, "").trim(),
-    }));
-    post({ type: "outline", entries });
-  };
   return (
     <div className="h-dvh">
       {kind === "markdown" ? (
-        <Reader
+        // One surface, drawn and edited in place (ops spec 2026-12-21 "Live-Editor"); an own file reports every edit to the app,
+        // which keeps the draft and saves it.
+        <Live
           key={shown.path}
           text={shown.text}
+          onChange={shown.editable ? (text) => post({ type: "change", text }) : undefined}
           path={shown.path}
           imageUrl={fileAddress}
           onFile={(p) => post({ type: "link", path: p })}
-          onDrawn={outline}
+          onOutline={(entries) => post({ type: "outline", entries: entries.map((h) => ({ id: h.id, level: h.level, text: h.text })) })}
+          control={(api) => { scrollToHeading = api.scrollTo; }}
+          onExternal={external}
+          openOnTap
           anchor={shown.anchor ?? null}
           bare
           font={font}
@@ -82,7 +86,7 @@ document.addEventListener("click", (e) => {
   },
   setFont: (n: number) => setFont(n),
   setTheme: (dark: boolean) => { applyMode(dark ? "dark" : "light"); },
-  scrollTo: (id: string) => { document.getElementById(id)?.scrollIntoView({ block: "start" }); },
+  scrollTo: (id: string) => { const el = document.getElementById(id); if (el) el.scrollIntoView({ block: "start" }); else scrollToHeading(id); },
 };
 
 createRoot(document.getElementById("root") as HTMLElement).render(<App />);

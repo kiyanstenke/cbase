@@ -591,6 +591,7 @@
     "viewer.test.mjs",
     "viewer-ios.test.mjs",
     "artifacts-tab.test.mjs",
+    "live-editor.test.mjs",
     "web-dependencies.test.mjs",
     "menu-row.test.mjs",
     "minimap-font.test.mjs",

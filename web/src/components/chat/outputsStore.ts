@@ -6,6 +6,8 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { MarkdownReferences } from "@/components/Markdown";
 import { loadOutputs } from "@/lib/api";
 import { type OutputTarget, type OutputsList, outputPathParts, pathContext } from "@/lib/outputs";
+import { openViewTab } from "@/lib/chat-tabs";
+import { viewKind } from "@/lib/viewer/kind";
 
 type State = { list: OutputsList | null; loading: boolean; error: string; loadedAt: number };
 export type OutputsJump = { chatId: string; target: OutputTarget; seq: number };
@@ -49,11 +51,19 @@ export function openOutputFile(chatId: string, path: string | null) {
 }
 export const useOpenOutput = () => useSyncExternalStore(subscription, () => open, () => null);
 
-/** A click on a path in the chat text: fresh list, the bar on Artifacts → Outputs, the file open. */
+/** The ONE way to show an output file: in the middle, as the chat's View tab, like an artifact — the window only for what the tab
+ *  cannot draw (PDF, office documents, unknown kinds: they keep the window's player and preview). */
+export function showOutputFile(chatId: string, path: string) {
+  const kind = viewKind(path);
+  if (kind === "pdf" || kind === "office" || kind === "none") { openOutputFile(chatId, path); return; }
+  openViewTab(chatId, { type: "output", chatId, path });
+}
+
+/** A click on a path in the chat text: fresh list, the bar on Artifacts → Outputs, the file open (in the middle). */
 export function jumpToOutput(chatId: string, target: OutputTarget) {
   jump = { chatId, target, seq: ++jumpSeq };
-  if (target.kind === "file") open = { chatId, path: target.path };
   report();
+  if (target.kind === "file") showOutputFile(chatId, target.path);
   void reloadOutputs(chatId, { force: true });
 }
 export const useOutputsJump = () => useSyncExternalStore(subscription, () => jump, () => null);

@@ -234,6 +234,8 @@ struct ArtifactDetailView: View {
     /// The web viewer draws this file (and is in the build).
     private var viewable: Bool { FileViewer.available && FileViewer.draws(artifact.path) }
     private var currentMode: FileViewMode { mode ?? (writable ? .source : .preview) }
+    /// Markdown: ONE surface, drawn and edited in place (ops spec 2026-12-21 "Live-Editor") — no Preview | Source.
+    private var live: Bool { viewable && FileViewer.live(artifact.path) }
 
     /// Save by hand. The saved state comes from the response (the model inserts it in place into
     /// its list) — no reload that would replace the editor.
@@ -258,7 +260,11 @@ struct ArtifactDetailView: View {
                         .padding()
                 }
             } else if let content, content.encoding == "utf8" {
-                if viewable && currentMode == .preview {
+                if live {
+                    FileViewerScreen(path: artifact.path, name: artifact.name, text: draft.loaded ? draft.text : content.content,
+                                     fetch: { p in try await model.artifactSiblingData(p, near: artifact) },
+                                     onEdit: editable ? { draft.text = $0 } : nil)
+                } else if viewable && currentMode == .preview {
                     FileViewerScreen(path: artifact.path, name: artifact.name, text: draft.loaded ? draft.text : content.content) { p in
                         try await model.artifactSiblingData(p, near: artifact)
                     }
@@ -277,7 +283,7 @@ struct ArtifactDetailView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if viewable && content?.encoding == "utf8" && (writable || FileViewer.hasPreview(artifact.path)) {
+            if viewable && !live && content?.encoding == "utf8" && (writable || FileViewer.hasPreview(artifact.path)) {
                 FileViewModePicker(mode: Binding(get: { currentMode }, set: { mode = $0 }))
             }
         }

@@ -258,6 +258,8 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     },
   }), []);
   const [langByPath, setLangByPath] = useState<Record<string, Extension | null>>({});
+  // Markdown files are drawn and edited in place (ops spec 2026-12-21 "Live-Editor"; components/viewer/live/code.ts), loaded on demand.
+  const [liveMd, setLiveMd] = useState<typeof import("@/components/viewer/live/code") | null>(null);
   const [gitStatus, setGitStatus] = useState<Record<string, string>>({});
   // Index and working-tree status per file (`x`/`y`): the git margin fetches its base (the index) again when it changes.
   const [gitXY, setGitXY] = useState<Record<string, string>>({});
@@ -691,6 +693,9 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     // file. Loading happens below (`loadTab`, both forms); an already open tab (and its buffer) stays as it is.
     applyList((l) => openInList(l, path, { fixed, unsaved: dirtyOf }));
   }, []);
+  // A link in a live-drawn Markdown file opens its target here (the extension set is made once per file, so through a ref).
+  const openFileRef = useRef<(p: string, row: number | null) => void>(() => {});
+  openFileRef.current = (p, row) => void openFile(p, row ?? undefined);
   // Navigation (components/code/navigation-connection.tsx): back/forward history, "references" mode, places (also external) as a tab.
   const nav = useNavigation({ coordinates: coord, activePath, openTab: (p) => void openFile(p), mainView: () => cmRef.current?.view ?? null, showBar: () => { setMode("references"); treeShow(); }, showFolder: (p) => showInExplorer(p) });
 
@@ -917,7 +922,6 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
   const previewFront = controlled ? Boolean(controlled.preview?.front) : E.inputOf(activeKeyIntern ?? "")?.kind === "preview";
   const paletteAddition = [
     ...layConn.paletteCommands,
-    ...(isMarkdown(activePath) ? [{ id: "markdown.showPreview", title: t("Markdown: Open Preview"), shortcut: "⇧⌘V", execute: previewToggle }] : []),
     ...(previewFront ? [{ id: "markdown.showSource", title: t("Markdown: Open Source File"), shortcut: "⇧⌘V", execute: previewToggle }] : []),
     ...(lockTarget ? [{ id: "markdown.togglePreviewLock", title: t("Markdown: Toggle Preview Locking"), execute: () => toggleLock(lockTarget) }] : []),
     ...(controlled?.preview?.front ? [{ id: "markdown.togglePreviewLock", title: t("Markdown: Toggle Preview Locking"), execute: controlled.preview.lock }] : []),
@@ -1112,7 +1116,8 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
   // maximise, widths and moving the editor only where they do something.
   const groupsCan = (id: G.GroupsCommandId, group: string | null) => {
     const s = gr.ref.current, g = G.groupOf(s, group ?? s.active);
-    if (id === "markdown.showPreviewToSide") return isMarkdown(E.fileTab(g?.active));
+    // A Markdown file is drawn in its editor (ops spec 2026-12-21 "Live-Editor"): no preview beside it any more.
+    if (id === "markdown.showPreviewToSide") return false;
     if (id === "workbench.action.toggleMaximizeEditorGroup") return s.groups.length > 1;
     if (id === "workbench.action.evenEditorWidths" || id === "workbench.action.increaseViewWidth" || id === "workbench.action.decreaseViewWidth") return s.groups.length > 1 && !G.maximizedGroup(s);
     if (G.editorTarget(id)) return Boolean(g?.active);
@@ -1194,7 +1199,7 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     // (components/code/view-locations.ts); if the surface itself saved (CodeMirror), nothing more.
     else if (mod && e.key.toLowerCase() === "s") { if (e.nativeEvent.defaultPrevented) return; e.preventDefault(); if (activePath) saveFile(activePath); else if (!stRef.current) saveLocation(diffLocation(gr.ref.current.active)); }
     else if (!inTerminal(e) && matchesKey(WRAP_KEY, e, isMac())) { e.preventDefault(); wrapToggle(); } // Alt+Z like VS Code: only the file in front (in the terminal the shell)
-    else if (isPreviewKey(e, isMac()) && (previewFront || isMarkdown(activePath))) { e.preventDefault(); if (stRef.current) e.stopPropagation(); previewToggle(); } // Shift+Cmd+V (a tab)
+    else if (isPreviewKey(e, isMac()) && previewFront) { e.preventDefault(); if (stRef.current) e.stopPropagation(); previewToggle(); } // Shift+Cmd+V (a tab)
     else if (layConn.key(e)) { if (stRef.current) e.stopPropagation(); } // Cmd+B Cmd+J Shift+Cmd+E Shift+Cmd+F Shift+Cmd+M Ctrl+`; in the chat not also the bar's terminal
     else paletteKey(e); // Shift+Cmd+P Cmd+P Shift+Cmd+O Cmd+T Ctrl+G outside the editor (inside it the command table binds them)
   }
@@ -1302,13 +1307,38 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
   const otherBases = controlled ? [] : [...new Set(gr.state.groups.filter((g) => g.id !== gr.state.active).map((g) => E.fileTab(g.active)))].filter((p): p is string => Boolean(p) && p !== activePath);
   // The extensions PER editor, for the file in front in ITS group (`activePath`/`paLoaded` here are those of the group;
   // components/code/EditorGroups.tsx `GroupsEditor` remembers them per file).
+  // One set per Markdown file (stable: a new set would draw every block anew). Until the module is there the file is plain Markdown.
+  // Keyed by what the set is made of: a new module, target or language starts an empty cache in the same render (an effect would
+  // clear it only AFTER the editor took a set, and the next build would make every block anew).
+  const liveSets = useMemo(() => new Map<string, Extension>(), [liveMd, apiBase, instance, t]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!liveMd && tabs.some((x) => isMarkdown(x.path))) void import("@/components/viewer/live/code").then(setLiveMd);
+  }, [tabs, liveMd]);
+  const liveExtensions = useCallback((path: string): Extension | null => {
+    if (!liveMd) return null;
+    let set = liveSets.get(path);
+    if (!set) {
+      set = liveMd.codeLive(path, {
+        imageUrl: (x) => fileDownloadUrl(apiBase, x, true, instance),
+        openFile: (x, row) => openFileRef.current(x, row),
+        titles: { note: t("Note##alert"), tip: t("Tip##alert"), important: t("Important##alert"), warning: t("Warning##alert"), caution: t("Caution##alert") },
+        texts: { copy: t("Copy"), copied: t("Copied"), diagramFailed: t("Diagram could not be drawn") },
+      });
+      liveSets.set(path, set);
+    }
+    return set;
+  }, [liveMd, liveSets, apiBase, instance, t]);
+
   const buildExtensions = useCallback((activePath: string | null, paLoaded: Buffer | null): Extension => {
     // The code setting's font size is the size at 100%: the app's text size acts on it like on any other size (`textPx`),
     // and `textSizeMeasurement` makes CodeMirror measure again afterwards.
     const list: Extension[] = [codeTheme, fontSize(settings.fontSize), textSizeMeasurement];
-    if (resolvedTheme === "dark") list.push(darkSyntax);
     const lang = activePath ? langByPath[activePath] : null;
-    if (lang) list.push(lang);
+    // A Markdown file is drawn in place (its text styles BEFORE the dark colours: of equal precedence the earlier one wins).
+    const live = activePath && isMarkdown(activePath) ? liveExtensions(activePath) : null;
+    if (live) list.push(live);
+    if (resolvedTheme === "dark") list.push(darkSyntax);
+    if (!live && lang) list.push(lang);
     list.push(foldMargin); // fold arrows like VS Code, instead of basicSetup's fold gutter (`foldGutter: false` below)
     if (wrapOf(paLoaded?.key, settings.wordWrap)) list.push(EditorView.lineWrapping); // Alt+Z overrides per file
     // Its font store stays; BEFORE the minimap, so its text side already arises with the editor's syntax tree.
@@ -1323,7 +1353,7 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     if (blameOn && blame && blame.path === activePath && blame.lines.length) list.push(blameGutter(blame.lines));
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [langByPath, blameOn, blame, editorHolder, nav.connection, settings.fontSize, settings.wordWrap, wrapStatus, settings.minimap, breakpoints, paused, resolvedTheme]);
+  }, [langByPath, liveExtensions, blameOn, blame, editorHolder, nav.connection, settings.fontSize, settings.wordWrap, wrapStatus, settings.minimap, breakpoints, paused, resolvedTheme]);
 
   // The buttons of the active tab: uncontrolled in the own tab row, controlled in the chat's title row: the SAME buttons
   // (components/code/InputParts.tsx). Per group for ITS tab in front (VS Code shows the editor's actions in every group); a diff
@@ -1333,7 +1363,8 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     const e = key ? E.inputOf(key) : null;
     const p = e?.kind === "file" ? e.path : null, a = tabs.find((x) => x.path === p);
     if (!p || !a || a.binary || a.tooLarge || !a.loaded) return null;
-    const md = isMarkdown(p) && Boolean(gid || controlled?.preview), change = gid ? changeOf(p) : null;
+    // No "Open Preview" on a Markdown file: the editor draws it itself (ops spec 2026-12-21 "Live-Editor").
+    const md = false, change = gid ? changeOf(p) : null;
     return {
       dirty: Boolean(bufferOf(p)?.dirty), deleted: Boolean(a.deleted), debug: lspLanguageOf(p)?.language === "ts", blameOn,
       onBlame: () => setBlameOn((v) => !v), onSave: () => saveFile(p), onDebug: () => void startDebug(p),

@@ -323,6 +323,8 @@ struct FolderFileDetailView: View {
     /// Preview or Source (spec "Datei-Viewer" E7/E16): the folder's files are editable, so the editor comes first.
     @State private var mode: FileViewMode = .source
     private var viewable: Bool { FileViewer.available && FileViewer.draws(file.artifact.path) }
+    /// Markdown: ONE surface, drawn and edited in place (ops spec 2026-12-21 "Live-Editor") — no Preview | Source.
+    private var live: Bool { viewable && FileViewer.live(file.artifact.path) }
 
     /// The state from the model's list, not the copy taken when the view opened.
     private var currentFile: ChatArtifact { model.current(file) }
@@ -349,7 +351,11 @@ struct FolderFileDetailView: View {
                         .padding()
                 }
             } else if let content, content.encoding == "utf8" {
-                if viewable && mode == .preview {
+                if live {
+                    FileViewerScreen(path: file.artifact.path, name: file.artifact.name, text: draft.loaded ? draft.text : content.content,
+                                     fetch: { p in try await model.siblingData(p, near: file) },
+                                     onEdit: draft.loaded ? { draft.text = $0 } : nil)
+                } else if viewable && mode == .preview {
                     FileViewerScreen(path: file.artifact.path, name: file.artifact.name, text: draft.loaded ? draft.text : content.content) { p in
                         try await model.siblingData(p, near: file)
                     }
@@ -368,7 +374,7 @@ struct FolderFileDetailView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if viewable && content?.encoding == "utf8" { FileViewModePicker(mode: $mode) }
+            if viewable && !live && content?.encoding == "utf8" { FileViewModePicker(mode: $mode) }
         }
         .navigationTitle(file.artifact.name)
         .navigationBarTitleDisplayMode(.inline)

@@ -220,8 +220,12 @@ function sources(q) {
   assert.ok(tab.includes("api<{ content?: unknown; sha?: unknown }>(instancePath(`${target.apiBase}/files/read?path=${encodeURIComponent(path)}`, target.instance))")
     && tab.includes("}, [withoutBuffer, path, target.apiBase, target.instance, revision]);"), "without a buffer the preview does not read the disk (via the instance, anew on every state)");
   assert.ok(c.includes("buffer={bufferOf(path)}") && c.includes("status={fileStatus} imageUrl={(x) => fileDownloadUrl(apiBase, x, true, instance)}"), "the group does not pass buffer, state or instance");
-  // Cmd+Shift+V: on Markdown open, on the preview back to the source; the key and the "Open Source File" button.
-  assert.ok(c.includes("else if (isPreviewKey(e, isMac()) && (previewFront || isMarkdown(activePath))) {") && c.includes("previewToggle(); }"), "Cmd+Shift+V does not open the preview");
+  // Cmd+Shift+V: a Markdown file is drawn in its editor (ops spec 2026-12-21 "Live-Editor") — the key only leads a preview still open
+  // (restored) back to its source; no title button, palette entry or "beside" opens a new one.
+  assert.ok(c.includes("else if (isPreviewKey(e, isMac()) && previewFront) {") && c.includes("previewToggle(); }"), "Cmd+Shift+V does not lead the preview back");
+  assert.ok(c.includes("const md = false, change") && c.includes("if (id === \"markdown.showPreviewToSide\") return false;")
+    && !c.includes("id: \"markdown.showPreview\","), "a Markdown file still offers a preview beside its live editor");
+  assert.ok(c.includes("const live = activePath && isMarkdown(activePath) ? liveExtensions(activePath) : null;") && c.includes("if (live) list.push(live);\n    if (resolvedTheme === \"dark\") list.push(darkSyntax);\n    if (!live && lang) list.push(lang);"), "the code tab does not draw Markdown in place");
   assert.ok(c.includes("if (e.kind === \"preview\") { if (applyGroups((x) => E.toSource(x, gid, k)) !== s) focusWish.current = gid; return; }"), "Cmd+Shift+V on the preview does not lead to the source");
   assert.ok(one.includes("<TitleButton name=\"file-code\" title={t(\"Open Source File\")} onClick={onSource} ") && c.includes("<EditorTitleButtons t={t} kind=\"preview\" onSource={() => sourceOpen(gid, key)} />")
     && c.includes("applyGroups((x) => E.toSource(G.activateGroup(x, gid), gid, key))"), "\"Open Source File\" is missing");
@@ -245,9 +249,9 @@ function sources(q) {
   assert.ok(c.includes("onDisk={(missing) => { if (gr.restored.current.delete(key) && missing) applyGroups((s) => G.remove(s, (k) => k === key)); }}"), "a restored preview without a file stays (groups)");
   assert.ok(chat.includes("onDisk={(missing) => tabsRef.current.previewRead(keyName(preview), missing)}") && ct.includes("if (w && w.keys.delete(key) && missing) setStatus((s) => close(s, key));"), "a restored preview without a file stays (chat)");
   assert.ok(c.includes("else if (id === \"markdown.showPreviewToSide\") previewBeside(gid);"), "Cmd+K V is not wired");
-  // The group query also answers maximise, widths and moving — Cmd+K V stays restricted to Markdown, in the asking group, and only on
-  // a FILE tab.
-  assert.ok(c.includes("const s = gr.ref.current, g = G.groupOf(s, group ?? s.active);\n    if (id === \"markdown.showPreviewToSide\") return isMarkdown(E.fileTab(g?.active));"), "Cmd+K V is also offered on non-Markdown in the palette");
+  // The group query also answers maximise, widths and moving — Cmd+K V is offered nowhere any more: a Markdown file is drawn in its
+  // editor (ops spec 2026-12-21 "Live-Editor").
+  assert.ok(c.includes("const s = gr.ref.current, g = G.groupOf(s, group ?? s.active);") && c.includes("if (id === \"markdown.showPreviewToSide\") return false;"), "Cmd+K V is still offered in the palette");
   // The tab is named as in VS Code and carries the preview symbol.
   assert.ok(one.includes("if (e.kind === \"preview\") return { kind: \"preview\", name: tt.name, hint: tt.hint, symbolPath: null, icon: <TitleSymbolSvg name=\"markdown-preview\" />, relPath: null, explorer: false };"), "the preview tab does not carry name or symbol (or \"Copy Path\"/\"Reveal in Explorer\" — a webview is no file)");
   // In the chat: the same building block, Cmd+Shift+V via the control, "Open Source File" in the title row.
@@ -298,8 +302,10 @@ const SOURCE_SABOTAGES = [
   ["disk never anew", "tab", "}, [withoutBuffer, path, target.apiBase, target.instance, revision]);", "}, [withoutBuffer, path, target.apiBase, target.instance]);"],
   ["group without buffer", "pane", "buffer={bufferOf(path)}", "buffer={null}"],
   ["image without instance", "pane", "status={fileStatus} imageUrl={(x) => fileDownloadUrl(apiBase, x, true, instance)}", "status={fileStatus} imageUrl={(x) => fileDownloadUrl(apiBase, x, true)}"],
-  ["Cmd+Shift+V dead", "pane", "else if (isPreviewKey(e, isMac()) && (previewFront || isMarkdown(activePath))) {", "else if (false) {"],
-  ["Cmd+Shift+V on the preview dead", "pane", "else if (isPreviewKey(e, isMac()) && (previewFront || isMarkdown(activePath))) {", "else if (isPreviewKey(e, isMac()) && isMarkdown(activePath)) {"],
+  ["Cmd+Shift+V dead", "pane", "else if (isPreviewKey(e, isMac()) && previewFront) {", "else if (false) {"],
+  ["preview offered again", "pane", "const md = false, change", "const md = isMarkdown(p), change"],
+  ["Markdown not drawn in place", "pane", "    if (live) list.push(live);\n", ""],
+  ["Cmd+Shift+V opens a preview again", "pane", "else if (isPreviewKey(e, isMac()) && previewFront) {", "else if (isPreviewKey(e, isMac()) && (previewFront || isMarkdown(activePath))) {"],
   ["Cmd+Shift+V without way back", "pane", "if (e.kind === \"preview\") { if (applyGroups((x) => E.toSource(x, gid, k)) !== s) focusWish.current = gid; return; }", ""],
   ["source file button missing", "input", "<TitleButton name=\"file-code\" title={t(\"Open Source File\")} onClick={onSource} ", "<TitleButton name=\"file-code\" title=\"\" onClick={() => undefined} "],
   ["source file button without effect", "pane", "<EditorTitleButtons t={t} kind=\"preview\" onSource={() => sourceOpen(gid, key)} />", "<EditorTitleButtons t={t} kind=\"other\" onSource={() => undefined} />"],
@@ -322,7 +328,7 @@ const SOURCE_SABOTAGES = [
   ["missing preview stays (groups)", "pane", "if (gr.restored.current.delete(key) && missing) applyGroups((s) => G.remove(s, (k) => k === key));", ""],
   ["missing preview stays (chat)", "chattabs", "if (w && w.keys.delete(key) && missing) setStatus((s) => close(s, key));", ""],
   ["Cmd+K V dead", "pane", "else if (id === \"markdown.showPreviewToSide\") previewBeside(gid);", ""],
-  ["Cmd+K V on every file", "pane", "if (id === \"markdown.showPreviewToSide\") return isMarkdown(E.fileTab(g?.active));", "if (id === \"markdown.showPreviewToSide\") return true;"],
+  ["Cmd+K V offered again", "pane", "if (id === \"markdown.showPreviewToSide\") return false;", "if (id === \"markdown.showPreviewToSide\") return true;"],
   ["tab without symbol", "input", "icon: <TitleSymbolSvg name=\"markdown-preview\" />, relPath: null, explorer: false };", "icon: null, relPath: null, explorer: false };"],
   ["preview with explorer and path", "input", "icon: <TitleSymbolSvg name=\"markdown-preview\" />, relPath: null, explorer: false };", "icon: <TitleSymbolSvg name=\"markdown-preview\" />, relPath: e.path, explorer: true };"],
   ["chat without preview tab", "chat", ") : preview ? <ChatPreview key={keyName(preview)} ", ") : false ? <ChatPreview key={keyName(preview)} "],

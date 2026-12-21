@@ -45,7 +45,9 @@ function checkKinds(kind, swift) {
     assert.ok(w[k]?.size, `kind.ts lists ${k} (declaration)`);
     assert.deepEqual(sorted(swiftSet(swift, k)), sorted(w[k]), `the app's ${k} extensions are the web viewer's`);
   }
-  assert.match(swift, /static func hasPreview[\s\S]*?markdown\.contains\(e\) \|\| table\.contains\(e\) \|\| tree\.contains\(e\) \|\| html\.contains\(e\)\n/, "Preview | Source for the kinds with a rendered view (lib/viewer/kind.ts hasPreview)");
+  assert.match(swift, /static func hasPreview[\s\S]*?return table\.contains\(e\) \|\| tree\.contains\(e\) \|\| html\.contains\(e\)\n/, "Preview | Source for the kinds with a rendered view (lib/viewer/kind.ts hasPreview)");
+  assert.match(kind, /export const hasPreview = \(k: ViewKind\) => k === "table" \|\| k === "tree" \|\| k === "html";/, "the web's kinds with Preview | Source (no Markdown: one live surface)");
+  assert.match(swift, /static func live\(_ path: String\) -> Bool \{ markdown\.contains\(ext\(path\)\) \}/, "Markdown is the live editor's in the app");
 }
 
 function checkContract(page, swift) {
@@ -53,7 +55,7 @@ function checkContract(page, swift) {
     assert.match(page, new RegExp(`^  ${fn}: \\(`, "m"), `the page answers ${fn} (a member of window.cbaseViewer)`);
     assert.match(swift, new RegExp(`window\\.cbaseViewer\\.${fn}\\(`), `the app calls ${fn}`);
   }
-  for (const type of ["ready", "outline", "link", "external"]) {
+  for (const type of ["ready", "outline", "link", "external", "change"]) {
     assert.match(page, new RegExp(`post\\(\\{ type: "${type}"`), `the page posts ${type}`);
     assert.match(swift, new RegExp(`case "${type}"`), `the app handles ${type}`);
   }
@@ -62,6 +64,13 @@ function checkContract(page, swift) {
   assert.match(swift, /queryItems\?\.first\(where: \{ \$0\.name == "path" \}\)/, "and reads its path");
   assert.match(swift, /!path\.hasPrefix\("\/"\), !path\.split\(separator: "\/"\)\.contains\("\.\."\)/, "a path outside the place is refused");
   assert.match(swift, /name: "cbase"\)/, "the message handler's name");
+  // The live editor: an own file is shown editable, its edits come back, and the host's echo of them is not shown anew (caret).
+  assert.match(page, /onChange=\{shown\.editable \? \(text\) => post\(\{ type: "change", text \}\) : undefined\}/, "the page reports edits only for an editable file");
+  assert.match(swift, /"editable": editable,/, "the app says whether the file is editable");
+  assert.match(swift, /editable: trail\.isEmpty && onEdit != nil, dark:/, "only the host's own file is editable, not one opened by a link");
+  assert.match(page, /onExternal=\{external\}\n\s+openOnTap/, "outward links go to the app, a tap opens a drawn link");
+  assert.match(swift, /if let text = m\["text"\] as\? String \{ model\.echo = text; model\.onEdit\(text\) \}/, "the app hands the edit to its host and remembers it");
+  assert.match(swift, /if trail\.isEmpty && t != model\.echo \{ present\(\) \}/, "the echo of an own edit is not shown anew");
   assert.match(page, /messageHandlers\?\.cbase\?\.postMessage/, "the page posts to it");
 }
 
@@ -91,6 +100,12 @@ test("counter-tests: each sabotage is caught", () => {
     "the page without setFont": () => checkContract(PAGE.replace("setFont: (n: number) => setFont(n),", ""), SWIFT),
     "the app ignores link": () => checkContract(PAGE, SWIFT.replace('case "link":', 'case "lnk":')),
     "another scheme": () => checkContract(PAGE, SWIFT.replace('forURLScheme: "cbase-file"', 'forURLScheme: "cbase-files"')),
+    "the edit not handed on": () => checkContract(PAGE, SWIFT.replace("model.echo = text; model.onEdit(text)", "model.echo = text")),
+    "the echo shown anew": () => checkContract(PAGE, SWIFT.replace("if trail.isEmpty && t != model.echo { present() }", "if trail.isEmpty { present() }")),
+    "a foreign file editable": () => checkContract(PAGE.replace("onChange={shown.editable ? (text) => post({ type: \"change\", text }) : undefined}", "onChange={(text) => post({ type: \"change\", text })}"), SWIFT),
+    "a linked file editable": () => checkContract(PAGE, SWIFT.replace("editable: trail.isEmpty && onEdit != nil, dark:", "editable: onEdit != nil, dark:")),
+    "outward links into a dead window": () => checkContract(PAGE.replace("          onExternal={external}\n", ""), SWIFT),
+    "Markdown with Preview | Source again": () => checkKinds(KIND.replace('export const hasPreview = (k: ViewKind) => k === "table"', 'export const hasPreview = (k: ViewKind) => k === "markdown" || k === "table"'), SWIFT),
     "parent paths served": () => checkContract(PAGE, SWIFT.replace(', !path.split(separator: "/").contains("..")', "")),
     "any server's link": () => checkLinks(LINKS.replace("url.host?.lowercased() == server.host?.lowercased(),", ""), SOURCE),
     "no context links": () => checkLinks(LINKS.replace('case "context":', 'case "ctx":'), SOURCE),
@@ -106,6 +121,11 @@ const APP = [
   ["Code/CodePane.swift", /ownBar: true\)/, "the code tab has no navigation bar: the viewer brings its own row"],
   ["Kit/FileViewer.swift", /defer \{ self\.stopped\.remove\(id\) \}/, "a stopped request is forgotten (a reused address would hang a later image)"],
   ["Kit/FileViewer.swift", /model\.outline = \[\]\n/, "the table of contents is cleared for each shown document"],
+  // The live editor (ops spec 2026-12-21): only the own file is editable, the viewer follows a change of that right, one page per file.
+  ["Chat/ChatArtifactSheets.swift", /onEdit: editable \? \{ draft\.text = \$0 \} : nil\)/, "a foreign (neighbour chat's) artifact stays read-only"],
+  ["Chat/FolderContentSheet.swift", /onEdit: draft\.loaded \? \{ draft\.text = \$0 \} : nil\)/, "a folder file is editable only once its draft holds the text"],
+  ["Code/CodePane.swift", /onEdit: \{ model\.content = \$0 \}\)\n(?:\s*\/\/.*\n)*\s*\.id\(path\)/, "two code-tab files with equal text do not share one page"],
+  ["Kit/FileViewer.swift", /\.onChange\(of: onEdit != nil\) \{ _, _ in\n\s+model\.onEdit = \{ onEdit\?\(\$0\) \}\n\s+present\(\)/, "a file that becomes editable is shown again with the right"],
   ["Models/AppState.swift", /guard let client else \{ pendingViewLink = url; return false \}/, "a link before sign-in waits"],
   ["Models/AppState.swift", /if let pendingViewLink \{\n\s+self\.pendingViewLink = nil\n\s+Task \{ await openViewLink\(pendingViewLink\) \}/, "and is opened once the session is there"],
 ];
