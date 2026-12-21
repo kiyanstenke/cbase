@@ -25,6 +25,8 @@
 //     takes any word before "limit", the reset follows "resets"); both wordings stay detected. Hints without a match stay without:
 //     "Usage limit has reset · Press enter to continue", "A 5-hour limit reset isn't available right now.", "Approaching your 5-hour
 //     usage limit …". Guard: limits.test.js.
+//   Claude 2.1.354: the bare "You've hit your limit" (no window name, e.g. "· resets 6pm" after it) — see LIMIT_PATTERNS. Since 2.1.339
+//     the binary is compiled ahead of time: its wordings stand as pieces ("You've hit your " + the window), not as templates.
 //   Codex 0.155.0+: ALL seven templates "You’ve hit your usage limit …" carry a TYPOGRAPHIC apostrophe (U+2019) — the pattern with a
 //     straight ' matched none, and a Codex run at the limit ended as an error instead of parking. Both apostrophes are read (Claude still
 //     writes the straight one). `insufficient_quota` reads "Quota exceeded. Check your plan and billing details." — a limit, and a CREDIT
@@ -118,6 +120,9 @@ const LIMIT_PATTERNS = [
   // set in your workspace. …" / "… set by the owner of your workspace. …" — no pattern matched this once: the run ended as an error,
   // without a row. A cap, see CREDIT_PATTERNS.
   /\bhit your spend cap\b/i,
+  // Claude 2.1.354: "You've hit your limit" WITHOUT a window name stands as a wording of its own in the binary (up to 2.1.332 only in
+  // the template `You've hit your ${window}${reset}` and in a help text) — namedLimit needs a word before "limit" and missed it.
+  /\byou['’]?ve hit your limit\b/i,
   // The extra-usage caps of the Claude CLI (since 2.1.284), see CLAUDE_CAP.
   CLAUDE_CAP,
   /\byour org is out of usage\b/i,

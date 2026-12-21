@@ -3,7 +3,8 @@
 // subagent of the pinned Claude Code (the job frame with its indentation); the wordings are cbase's own. One deliberate
 // difference: the reference also relays the human's message of the turn (up to 4000 characters) ahead of the job and lets
 // it outrank the job — cbase does not (framedJob).
-// Reference-Version: 2.1.332
+// Reference-Version: 2.1.354
+// (2.1.354, measured against 2.1.332 through the API mock: the job frame and the workflow agent's system prompt unchanged.)
 //
 // NOT the subagent frame (providers/agent-runtime.js subagentFrame): "do not delegate further" and "report briefly"
 // are the wrong frame for an agent whose last text is literally the return value. The marker line "WORKFLOW AGENT of

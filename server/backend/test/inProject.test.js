@@ -166,7 +166,7 @@ test("without an instance inProject is exactly spawn — the same child, the sam
 // ── (2) argv form and allowlist ─────────────────────────────────────────────────────────────────
 test("with an instance: argv form, -w, -t, allowlist — behind -e there is never a \"=\", B's environment does not go along", async () => {
   await unit(async ({ location, name, inst }) => {
-    await withEnvironment({ IN_PROJECT_SECRET: "secret", CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined, CLAUDE_CODE_DISABLE_AUTO_MEMORY: undefined }, async () => {
+    await withEnvironment({ IN_PROJECT_SECRET: "secret", CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined, CLAUDE_CODE_DISABLE_AUTO_MEMORY: undefined, CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined }, async () => {
       const env = { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", FRESH: "value = with equals", "BROKEN=NAME": "x" };
       delete env.IN_PROJECT_SECRET; // removed: does not go along (B's environment does not reach the container anyway)
       const a = inProjectCall(inst, "claude", ["-p", "--x"], { cwd: "/work", env });
@@ -187,12 +187,12 @@ test("with an instance: argv form, -w, -t, allowlist — behind -e there is neve
       assert.ok(!b.args.includes("-w"));
     });
     // The named switches go along, even if the caller does not change them — and also empty.
-    await withEnvironment({ CLAUDE_SECURESTORAGE_CONFIG_DIR: "", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }, async () => {
+    await withEnvironment({ CLAUDE_SECURESTORAGE_CONFIG_DIR: "", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "10000000" }, async () => {
       assert.deepEqual(envAllowlist(undefined).names, [...ENV_TOGGLE]);
       assert.deepEqual(envAllowlist(process.env).names, [...ENV_TOGGLE]);
-      assert.deepEqual(envAllowlist(process.env).values, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_SECURESTORAGE_CONFIG_DIR: "" });
+      assert.deepEqual(envAllowlist(process.env).values, { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_AUTO_COMPACT_WINDOW: "10000000", CLAUDE_SECURESTORAGE_CONFIG_DIR: "" });
     });
-    await withEnvironment({ CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined, CLAUDE_CODE_DISABLE_AUTO_MEMORY: undefined }, async () => {
+    await withEnvironment({ CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined, CLAUDE_CODE_DISABLE_AUTO_MEMORY: undefined, CLAUDE_CODE_AUTO_COMPACT_WINDOW: undefined }, async () => {
       assert.deepEqual(envAllowlist(process.env).names, [], "without a change and without a switch: nothing");
     });
   });

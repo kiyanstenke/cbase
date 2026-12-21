@@ -138,6 +138,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- The backend image moves to Claude Code 2.1.354 (Opus 5.6 and Sonnet 5.6) and Codex 0.179.0.
+- cbase's compaction settings decide when a Claude chat is compacted. Since 2.1.334 the Claude CLI compacts on its own near
+  400K tokens on 1M models; cbase now lets it step in only when the model's window is really full, as before.
+- The compaction summary is written directly, without an analysis draft first, and names every check that was run with its
+  result, and what was changed that the agent did not create.
+- A new account tool of the Claude CLI (saving a plugin to the claude.ai account) is blocked like the other account tools.
 - The step the agent is working on, in the task list above the composer, shows a turning ring instead of a pulsing dot in a box,
   as on iOS.
 - The code map never cuts a name: every box is as wide as its whole name and the marks beside it (change chip, question and note counts); the "Show full names" setting is gone.
@@ -169,6 +175,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- A Claude chat keeps working after you sign in to another Claude account: the CLI refused to continue a conversation that
+  another account had begun.
+- A stalled subagent is recognized again while the Claude CLI only reports that its process is alive.
+- Codex 0.179 wraps each code-mode call in an item of its own; it no longer shows as an extra "tool_call" card.
+- A usage limit reported as just "You've hit your limit" is recognized as one, so the chat waits for the reset instead of
+  failing.
 - A background workflow keeps its duration across a server restart. A run continued after a restart or deploy counted its time
   from the restart, so a workflow running for hours showed a few minutes.
 - The agent's task list survives a compaction. After the conversation was compacted the agent no longer knew its own task

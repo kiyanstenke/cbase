@@ -39,14 +39,17 @@ const count = (re, t) => (t.match(re) || []).length;
 // ── 1. The shape of the request and the message ───────────────────────────────────────────────────────────────────────────────
 test("Shape: the job is prelude + nine sections + optional addition + postscript; safety and user sentence in place; note and mask", () => {
   assert.ok(v.PRELUDE("FORM").includes("FORM.\n\n"), "prelude: the response form closes it");
-  assert.ok(v.ANALYSIS.includes(`\n   - ${v.SAFETY}\n2. `), "analysis: the safety sentence is the last point of 1.");
+  // Since 2.1.354 (wire-measured reference): no <analysis> draft; the safety sentence stands in the body before the nine
+  // sections, the checks sentence after the example.
+  assert.ok(v.JOB.includes(`\n\n${v.SAFETY}\n\nWrite the summary in these nine parts:`), "the safety sentence before the nine sections");
+  assert.ok(v.JOB.includes(`\n\n${v.CHECKS}\n`) && v.JOB.indexOf(v.CHECKS) > v.JOB.indexOf("</example>"), "the checks sentence after the example");
+  assert.equal(/<analysis>/.test(v.JOB) || /<analysis>/.test(v.compactionJob("")), false, "no analysis block is asked for");
   for (let i = 1; i <= 9; i++) assert.match(v.JOB, new RegExp(`^${i}\\. `, "m"), `section ${i}`);
-  assert.ok(v.JOB.includes(v.ANALYSIS), "the job carries the analysis");
   assert.ok(v.JOB.includes(v.ONLY_USER), "section 6 carries the sentence \"only real user turns\"");
   assert.equal(count(/<example>/g, v.JOB), 1, "job: one example of the answer shape");
   assert.ok(v.ADDITION("X").startsWith("\n\n") && v.ADDITION("X").endsWith("\nX"), "addition: own paragraph, the instruction last");
   assert.ok(v.POSTSCRIPT("F").startsWith("\n\n") && v.POSTSCRIPT("F").includes("F"));
-  assert.equal(v.RESPONSE_FORM.includes("<analysis>") && v.RESPONSE_FORM.includes("<summary>"), true);
+  assert.equal(v.RESPONSE_FORM, "a <summary> block");
   assert.equal(v.compactionJob(""), v.PRELUDE(v.RESPONSE_FORM) + v.JOB + v.POSTSCRIPT(v.RESPONSE_FORM));
   assert.equal(v.compactionJob("  "), v.compactionJob(""), "whitespace alone is no instruction");
   assert.equal(v.compactionJob("Focus"), v.PRELUDE(v.RESPONSE_FORM) + v.JOB + v.ADDITION("Focus") + v.POSTSCRIPT(v.RESPONSE_FORM));

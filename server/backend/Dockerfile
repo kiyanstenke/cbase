@@ -172,9 +172,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 #   - the 5-hour window is called "5-hour limit" since 2.1.312 instead of "session limit" (limits.js recognizes both);
 #   - the compaction of the reference is rebuilt — followed in runs/compaction-baseline.js (own wording; the measurement stays outside this tree);
 #   - the model catalog needs a minimum CLI version (account catalog `min_claude_code_version`);
+#   - the CLI's own auto-compact window (near 400K on 1M models since 2.1.334) is pinned to the model maximum via
+#     CLAUDE_CODE_AUTO_COMPACT_WINDOW (connectors/claude.js) — cbase's own thresholds decide; `/context` shows the window;
+#   - since 2.1.341 `-p` refuses to resume another account's session — the connector passes `--allow-account-switch`;
+#   - Claude is compiled ahead of time since 2.1.339: on Linux it needs a stack limit of at least 540 KB; `claude --version` below proves the start;
+#   - Codex: `-c agents.enabled` is deprecated since 0.179 (`--no-subagents` for a fresh thread; on `resume` only the key works);
 #   - Codex: since 0.155 the limit texts carry a typographic apostrophe, "insufficient_quota" reads "Quota exceeded. …" (limits.js);
 #     models of the newest generation need at least 0.155.0 — a rollback before that pin hits migrated chats.
-RUN npm install -g @anthropic-ai/claude-code@2.1.332 @openai/codex@0.177.3 \
+RUN npm install -g @anthropic-ai/claude-code@2.1.354 @openai/codex@0.179.0 \
     && claude --version && codex --version
 
 # go-task: widespread stack runner (Taskfile.yml, `task up`) — project start commands need it. PINNED to the version that was built

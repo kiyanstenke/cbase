@@ -3,7 +3,7 @@
      server/backend/test/dynworkflows-reminder.test.js runs every ```javascript example through the sandbox, so each one
      has to stay runnable. Points where cbase behaves differently from the reference version are marked "cbase:". The
      stamp below names the Claude version the guide was last checked against. -->
-<!-- Reference-Version: 2.1.332 -->
+<!-- Reference-Version: 2.1.354 -->
 # Dynamic workflows in cbase
 
 ## When a workflow pays off
@@ -28,11 +28,12 @@ and each script stays one clearly scoped fan-out.
 **Ultracode.** While a cbase reminder says Ultracode is on, the user has opted in: every substantial task gets a
 workflow, written and started by you. Aim for the most complete, most correct answer; tokens are not the constraint.
 Work with several phases (understand, design, implement, verify) is usually one workflow per phase, run in sequence so
-you can steer between them. Take whatever fits from the quality patterns at the end (refuting verifiers, several search
+you can steer between them. Take whatever fits from the quality patterns at the end (refuting checks, several search
 routes, completeness critic, rounds until nothing new). Default to orchestrating and to checking findings
-adversarially; skip that only for trivial work or work that is verified already. Work alone only in conversational
-turns and for small mechanical edits. Once a reminder says Ultracode is off, the opt-in rule in the description of
-`cbase_dynamic_workflow` applies again.
+adversarially; skip that only for trivial work or work that is verified already. Group findings into a few checks;
+one check per finding only on the user's request for depth. Work alone only in conversational turns and for small
+mechanical edits. Once a reminder says Ultracode is off, the opt-in rule in the description of `cbase_dynamic_workflow`
+applies again.
 
 ## Running a workflow
 
@@ -103,6 +104,7 @@ matching entry gets a group of its own.
   between stages — one item can be in stage 3 while another is in stage 1. Stages get `(previous, item, index)`. A
   stage that throws turns its item into `null` and skips the item's later stages. The default for multi-stage work.
 - **`parallel(thunks)`** → `Promise<any[]>` runs `() => Promise` functions concurrently and waits for all: a BARRIER.
+  It takes functions, not promises: `parallel(items.map(x => () => agent(...)))`.
   A thunk that throws leaves `null` in its slot; `parallel()` itself never throws.
 - **`log(message)`** writes a progress line; **`phase(title)`** opens a new phase.
 - **`args`**: the run's input as passed (`undefined` if none). Pass lists and objects as JSON values
@@ -152,20 +154,24 @@ const DIMENSIONS = [
 ]
 const FINDINGS_SCHEMA = {type: 'object', required: ['findings'], properties: {findings: {type: 'array', items: {
   type: 'object', required: ['title', 'file'], properties: {title: {type: 'string'}, file: {type: 'string'}}}}}}
-const VERDICT_SCHEMA = {type: 'object', required: ['isReal'], properties: {isReal: {type: 'boolean'}, why: {type: 'string'}}}
+const VERDICTS_SCHEMA = {type: 'object', required: ['verdicts'], properties: {verdicts: {type: 'array', items: {
+  type: 'object', required: ['title', 'isReal'], properties: {title: {type: 'string'}, isReal: {type: 'boolean'}, why: {type: 'string'}}}}}}
 const checked = await pipeline(
   DIMENSIONS,
   dim => agent(dim.prompt, {label: `inspect-${dim.key}`, phase: 'Inspect', schema: FINDINGS_SCHEMA}),
-  (report, dim) => parallel(report.findings.map((item, n) => () =>
-    agent(`Try to show that this ${dim.key} finding is wrong: ${item.title} (${item.file})`,
-      {label: `confirm-${dim.key}-${n}`, phase: 'Confirm', schema: VERDICT_SCHEMA})
-      .then(verdict => verdict && {...item, dimension: dim.key, isReal: verdict.isReal}))),
+  // One checker per dimension, not one per finding: more findings do not mean more agents.
+  (report, dim) => report.findings.length > 0 &&
+    agent(`Try to show that each of these ${dim.key} findings is wrong, one verdict per title: ${JSON.stringify(report.findings)}`,
+      {label: `confirm-${dim.key}`, phase: 'Confirm', schema: VERDICTS_SCHEMA})
+      .then(result => ({dimension: dim.key, findings: report.findings, verdicts: result && result.verdicts}),
+        err => ({dimension: dim.key, findings: report.findings, error: err.message})),
 )
-return {real: checked.filter(Boolean).flat().filter(x => x && x.isReal)}
+return checked.filter(Boolean)
 // While 'security' is still being inspected, the 'logic' findings are already being confirmed.
+// A finding without a verdict is unchecked, not refuted.
 ```
 
-The next two snippets are body fragments; `DIMENSIONS`, `FINDINGS_SCHEMA` and `VERDICT_SCHEMA` are the constants from
+The next two snippets are body fragments; `DIMENSIONS`, `FINDINGS_SCHEMA` and `VERDICTS_SCHEMA` are the constants from
 the example above, defined in the same script.
 
 A barrier that earns its place — duplicates only show once every dimension has reported, and an empty set ends the run:
@@ -176,15 +182,19 @@ const byPlace = new Map()
 for (const report of reports.filter(Boolean)) for (const f of report.findings) byPlace.set(`${f.file}|${f.title}`, f)
 const unique = [...byPlace.values()]
 if (unique.length === 0) return []
-return parallel(unique.map(f => () => agent(`Is this a real problem? ${f.title} in ${f.file}`, {schema: VERDICT_SCHEMA})))
+// Deal the unique findings out to as many checkers as there were dimensions, never more.
+const groups = DIMENSIONS.map((_, i) => unique.filter((_, j) => j % DIMENSIONS.length === i)).filter(g => g.length > 0)
+return parallel(groups.map(g => () =>
+  agent(`Is each of these a real problem? One verdict per title: ${JSON.stringify(g)}`, {schema: VERDICTS_SCHEMA})
+    .then(result => ({findings: g, verdicts: result && result.verdicts}), err => ({findings: g, error: err.message}))))
 ```
 
 A barrier that does not — the middle step looks at one report at a time, so nothing needs the whole set:
 
 ```javascript
 const reports = await parallel(DIMENSIONS.map(dim => () => agent(dim.prompt, {schema: FINDINGS_SCHEMA})))
-const titles = reports.filter(Boolean).flatMap(report => report.findings.map(f => f.title))
-const verdicts = await parallel(titles.map(t => () => agent(`Check: ${t}`, {schema: VERDICT_SCHEMA})))
+const lists = reports.filter(Boolean).map(report => report.findings.map(f => f.title))
+const verdicts = await parallel(lists.map(titles => () => agent(`Check each: ${titles.join('; ')}`, {schema: VERDICTS_SCHEMA})))
 ```
 
 Do the reshaping inside a stage instead: `pipeline(DIMENSIONS, dim => agent(...), report => parallel(...))`. When
@@ -248,6 +258,7 @@ while (emptyRounds < 2) {
   if (novel.length === 0) { emptyRounds++; continue }
   emptyRounds = 0
   for (const h of novel) known.add(`${h.where}: ${h.what}`)
+  // A panel of lenses per hit only because this user asked for that depth; otherwise check in batches as above.
   const rulings = await parallel(novel.map(h => async () => {
     const votes = await parallel(LENSES.map(lens => () =>
       agent(`Race condition at ${h.where}: ${h.what}. Judge only this question: ${lens}. Does it hold?`, {phase: 'Judge', schema: VOTE})))
@@ -262,8 +273,11 @@ return accepted
 ## Quality patterns
 
 Combine as the task needs:
-- **Refuting verifiers:** N independent skeptics per finding, each told to disprove it; drop it when most succeed.
-  This filters out claims that sound right but are not.
+- **Refuting check in batches:** one checker per dimension or per batch of findings, not one per finding. It tries to
+  disprove each finding and returns one verdict per finding; a finding without a verdict counts as unchecked, not as
+  refuted. This filters out claims that sound right but are not.
+- **Skeptic panel:** N independent skeptics per finding, each told to disprove it; drop it when most succeed. Reserve
+  it for a user who wants that depth in so many words (a thorough audit, an adversarial review).
 
   ```javascript
   const claim = 'The retry helper can send the same payment twice'
@@ -272,9 +286,9 @@ Combine as the task needs:
     agent(`Skeptic ${n}: disprove this claim if you can: "${claim}". If you cannot decide, answer refuted=true.`, {schema: REFUTE})))
   const stands = ballots.filter(b => b && !b.refuted).length >= 2
   ```
-- **Separate lenses:** if a finding can be wrong in several ways, each verifier gets one angle (correctness, security,
-  performance, does it reproduce) instead of N identical skeptics. cbase: another model family (`model: 'codex::…'`)
-  is a lens too.
+- **Separate lenses:** in a skeptic panel, if a finding can be wrong in several ways, each verifier gets one angle
+  (correctness, security, performance, does it reproduce) instead of N identical skeptics. cbase: another model
+  family (`model: 'codex::…'`) is a lens too.
 - **Judge panel:** N independent attempts from different starting points, scored by parallel judges; build on the
   winner and borrow the best ideas of the rest. Beats polishing one attempt when many solutions are possible.
 - **Until nothing new:** when the amount is unknown, keep sending finders until K rounds in a row add nothing; a fixed
@@ -285,7 +299,7 @@ Combine as the task needs:
 - **Say when you cut:** if the workflow limits coverage (top N, no retries, sampling), report it with `log()`; a
   silent cut reads as full coverage.
 
-Match the effort to the request: "find bugs" → a few finders, one verification; "review thoroughly" or "be complete" →
-more finders, 3–5 refuting votes, a merge step. When unsure, thorough for research, review and audit, short for quick
-checks. The list is not closed — build other shapes when the task needs them (tournament, self-repair loop, staged
+Match the effort to the request: "find bugs" → a few finders, checked in batches; "review thoroughly" or "be complete" →
+more finders, 3–5 refuting votes, a merge step. When unsure, more finders for research, review and audit, short for
+quick checks. The list is not closed — build other shapes when the task needs them (tournament, self-repair loop, staged
 escalation).

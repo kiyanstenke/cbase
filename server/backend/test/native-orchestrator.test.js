@@ -10,7 +10,8 @@
 //   - Claude: `--disallowedTools ...,Workflow` removes the tool from init and request, stderr empty, also next to `--tools ""`.
 //   - Codex: `--disable multi_agent` ALONE leaves all collaboration tools in place (the model catalog carries "v2" and takes
 //     precedence over the feature); only `-c agents.enabled=false` switches it off, and `--disable multi_agent_v2` holds against
-//     an enabled v2 feature.
+//     an enabled v2 feature. Since 0.179 the key is deprecated: a FRESH thread takes its successor `--no-subagents` (same result
+//     on the rollout), a RESUMPTION keeps the key — `--no-subagents` on `exec … resume` is exit 1 (measured at 0.179.0).
 //   - Claude's `SendMessage` and `ListAgents` are behind it too: `-p` offers both, the lock removes them from init and request.
 //   - A oneshot carries `--permission-mode default` (without the flag `-p` starts in mode `auto` since 2.1.285 and collects git
 //     context without our GIT_DIR), plus `ScheduleWakeup` in the lock and CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 (since 2.1.292 `-p`
@@ -30,10 +31,11 @@ import { readJsonl } from "./jsonl.mjs";
 
 // The expectations are written out VERBATIM, not via the exported constants: a test that reads the constant
 // would stay green if someone emptied it, which is exactly the counter-test it must pass.
-const CODEX_TOGGLE = ["--disable", "multi_agent", "--disable", "multi_agent_v2", "-c", "agents.enabled=false"];
+const CODEX_TOGGLE = ["--disable", "multi_agent", "--disable", "multi_agent_v2", "--no-subagents"];
+const CODEX_TOGGLE_ON_RESUME = ["--disable", "multi_agent", "--disable", "multi_agent_v2", "-c", "agents.enabled=false"];
 // The lock of a oneshot: the five native orchestrators, then the wake-up timer and the monitor
 // (ONESHOT_ENVIRONMENT does not switch it off, an armed monitor holds `-p` after the end).
-const ONESHOT_LOCK_VERBATIM = "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite";
+const ONESHOT_LOCK_VERBATIM = "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,SavePlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite";
 
 const claudeSpec = (extra = {}) => ({
   cwd: "/tmp", input: "go", systemPrompt: "sys", addDirs: [], permissionMode: "bypassPermissions",
@@ -60,29 +62,29 @@ test("Claude chat: Workflow, Agent and Task are in EVERY lock list, after the en
   // Agent/Task are locked in the main chat too: the only way to a subagent is cbase_agent (core).
   // Coding chat, pipeline, app agents: runs/do-run.js passes ["Skill"].
   const chat = buildClaudeChatArgs(claudeSpec({ disallowedTools: ["Skill"] }));
-  assert.equal(valueOf(chat, "--disallowedTools"), "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
+  assert.equal(valueOf(chat, "--disallowedTools"), "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,SavePlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
   variadicSafe(chat);
 
   // Subagent: ["Agent","Task","Skill"], appended so that the native subagent check (it reads
   // "Agent,Task" at the START of the list, native-agent-e2e.test.js) keeps holding.
   const sub = buildClaudeChatArgs(claudeSpec({ disallowedTools: ["Agent", "Task", "Skill"] }));
-  assert.equal(valueOf(sub, "--disallowedTools"), "Agent,Task,Skill,Workflow,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
+  assert.equal(valueOf(sub, "--disallowedTools"), "Agent,Task,Skill,Workflow,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,SavePlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
   assert.match(valueOf(sub, "--disallowedTools"), /^Agent,Task/);
   variadicSafe(sub);
 
   // A run kind WITHOUT its own lock list (any future one): the default alone.
   const bare = buildClaudeChatArgs(claudeSpec());
-  assert.equal(valueOf(bare, "--disallowedTools"), "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
+  assert.equal(valueOf(bare, "--disallowedTools"), "Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,SavePlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
   variadicSafe(bare);
 
   // Trimmed set and continuation: the same lock.
   const narrow = buildClaudeChatArgs(claudeSpec({ builtinTools: [], sessionId: "s1", disallowedTools: ["Skill"] }));
-  assert.equal(valueOf(narrow, "--disallowedTools"), "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
+  assert.equal(valueOf(narrow, "--disallowedTools"), "Skill,Workflow,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,SavePlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
   variadicSafe(narrow);
 
   // If a name is already in the specification, it does not appear twice.
   const duplicate = buildClaudeChatArgs(claudeSpec({ disallowedTools: ["Workflow", "Skill"] }));
-  assert.equal(valueOf(duplicate, "--disallowedTools"), "Workflow,Skill,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
+  assert.equal(valueOf(duplicate, "--disallowedTools"), "Workflow,Skill,Agent,Task,SendMessage,ListAgents,EnterWorktree,ExitWorktree,ReportFindings,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,PublishPlugin,SavePlugin,ShareOnboardingGuide,DesignSync,Artifact,TaskCreate,TaskUpdate,TaskList,TaskGet,TodoWrite");
 });
 
 // Since 2.1.285 the CLI's default without `--permission-mode` is `auto`. A chat run passes its mode on as it is; if it is missing
@@ -130,11 +132,15 @@ test("Codex chat: the three switches are in every run, BEFORE the resume subcomm
   assert.deepEqual(fresh.slice(i, i + CODEX_TOGGLE.length), CODEX_TOGGLE);
   assert.equal(fresh.includes("resume"), false);
 
+  assert.equal(fresh.includes("agents.enabled=false"), false, "a fresh thread takes the successor, not the deprecated key");
+
   const further = buildCodexChatArgs({ cwd: "/tmp/x", model: "gpt-6-astra", sessionId: "thread-1", permissionMode: "acceptEdits" });
   const j = further.indexOf("--disable");
-  assert.deepEqual(further.slice(j, j + CODEX_TOGGLE.length), CODEX_TOGGLE);
+  assert.deepEqual(further.slice(j, j + CODEX_TOGGLE_ON_RESUME.length), CODEX_TOGGLE_ON_RESUME);
+  // `--no-subagents` on a resumption is a hard error at 0.179.0 (exit 1) — never in a resumed run.
+  assert.equal(further.includes("--no-subagents"), false, "--no-subagents ends a resumed Codex run with exit 1");
   const r = further.indexOf("resume");
-  assert.ok(r > j + CODEX_TOGGLE.length - 1, "the switches belong before the subcommand");
+  assert.ok(r > j + CODEX_TOGGLE_ON_RESUME.length - 1, "the switches belong before the subcommand");
   assert.equal(further[r + 1], "thread-1");
   // After `resume <thread>` no switch follows: the form measured in the container (switches before the
   // subcommand, continuing a v2 thread => `disabled`), and the one every exec flag has here.

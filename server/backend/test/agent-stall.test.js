@@ -13,7 +13,8 @@
 // loop engine (fake preset endpoint, a real Bash call). The printed measurement row says per way whether the watchdog
 // saw a tool signal.
 //
-// Counter-proof (which sabotage turns which test red): the clock keeps running during the tool call (`on` in
+// Counter-proof (which sabotage turns which test red): the `keep_alive` skip in `observe` removed => "keep_alive is no
+// progress" red. The clock keeps running during the tool call (`on` in
 // stall-watchdog.js without `disarm()`, `sharpness` without the `open.size` guard) => the tool tests are red (child
 // already ended during the call), none hangs.
 process.env.CBASE_AGENT_STALL_MS = String(3_600_000);
@@ -50,6 +51,15 @@ test("watchdog: silence up to the deadline => task, exactly once; progress pushe
   clock.advance(10 * DEADLINE);
   assert.deepEqual(log, [["task", 1]], "no second time after the task");
   assert.equal(clock.count(), 0, "no alarm stays set");
+});
+
+test("watchdog: Claude's keep_alive line is no progress — a silent agent still stalls", () => {
+  // stream-json carries `{"type":"keep_alive"}` since 2.1.333: the process lives, the agent does not move.
+  const { clock, log, w } = watchdog();
+  clock.advance(DEADLINE - 1);
+  w.observe({ type: "keep_alive" });
+  clock.advance(1);
+  assert.deepEqual(log, [["task", 1]], "keep_alive must not push the deadline");
 });
 
 test("watchdog: an open tool call stops the clock; after its end it starts over", () => {

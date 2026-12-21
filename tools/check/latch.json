@@ -325,6 +325,8 @@
     "quiet.test.js",
     "run-injection.test.js",
     "injection-synthetic.test.js",
+    "claude-session-continuity.test.js",
+    "codex-tool-call-wrapper.test.js",
     "native-catalog.test.js",
     "start-answers-message-path.test.js",
     "run-inputs-persistence.test.js",

@@ -736,7 +736,7 @@ export async function withAgentsServer(fn, { claude = fakeClaude(), codex = null
   const dataRoot = path.join(root, "data-root");
   const webDir = path.join(root, "web");
   const prior = { CLAUDE_BIN: process.env.CLAUDE_BIN, CODEX_BIN: process.env.CODEX_BIN, CBASE_RESTART_GRACE_MS: process.env.CBASE_RESTART_GRACE_MS,
-    CBASE_OPENROUTER_BASE: process.env.CBASE_OPENROUTER_BASE };
+    CBASE_OPENROUTER_BASE: process.env.CBASE_OPENROUTER_BASE, CODEX_HOME: process.env.CODEX_HOME };
   let server = null;
   let base = "";
   let preset = null;
@@ -793,6 +793,14 @@ export async function withAgentsServer(fn, { claude = fakeClaude(), codex = null
     return { serverProcess: child, ended };
   };
   try {
+    // The server reads Codex's account catalog from CODEX_HOME (providers/native-catalog.js) — without a home of the test, the
+    // DEVELOPER'S `~/.codex/models_cache.json` decided which Codex models exist: a local Codex 0.179.0 hid gpt-5.6-sol there,
+    // and every test on that model failed with "unknown model" on that machine only. A test without its own CODEX_HOME gets
+    // an empty one in the throwaway folder: no catalog, the static floor of connectors/codex.js.
+    if (!process.env.CODEX_HOME) {
+      process.env.CODEX_HOME = path.join(root, "codex-home");
+      fs.mkdirSync(process.env.CODEX_HOME, { recursive: true });
+    }
     process.env.CLAUDE_BIN = write("fake-claude", claude);
     if (codex) process.env.CODEX_BIN = write("fake-codex", codex === true ? fakeCodex() : codex);
     // The follow-up start (interrupted runs, queue) is a start timer: a test switches it off instead of waiting out its 2.5 s.

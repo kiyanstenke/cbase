@@ -115,6 +115,9 @@ export function createStallWatchdog({ deadlineMs, repetitions = 0, clock = realC
     /** An event of the normalized stream: always progress; `tool_use` opens, `tool_result` closes. */
     observe(evt) {
       if (ended || !evt || typeof evt !== "object") return;
+      // Claude's `keep_alive` lines (stream-json, since 2.1.333) say the PROCESS lives, not that the agent moves: counted as
+      // progress, they would hide a hanging agent from this watchdog for good.
+      if (evt.type === "keep_alive") return;
       const content = Array.isArray(evt.message?.content) ? evt.message.content : [];
       let opened = false;
       if (evt.type === "assistant") for (const b of content) if (b?.type === "tool_use") { on(b.id); opened = true; }

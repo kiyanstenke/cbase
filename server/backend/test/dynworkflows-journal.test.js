@@ -159,7 +159,12 @@ test(`fixture ${PIN}: generated in Claude Code, with stamp, generation path and 
   // The run script is that of the generation path, otherwise the fixture would have come from another script.
   assert.equal(FX.script, fs.readFileSync(path.join(HERE, "fixtures/dynworkflows-journal/script.js"), "utf8"));
   // Shape of the original: one launched, per agent started and result|failed with a v2 key.
-  assert.deepEqual(journal[0], { type: "launched" });
+  // Since 2.1.354 the launched line also carries `inputSha256` (a hash of the run's input the reference keeps for itself), and
+  // the original marks a failure (`marksFollowers`) and the results written after it (`followsFailure`). cbase reads none of
+  // the three: the key chain and the replay below hold on the journal without them.
+  const { inputSha256, ...launched } = journal[0];
+  assert.deepEqual(launched, { type: "launched" });
+  if (inputSha256 !== undefined) assert.match(inputSha256, /^[0-9a-f]{64}$/);
   assert.deepEqual([...new Set(journal.map((e) => e.type))].sort(), ["failed", "launched", "result", "started"]);
   for (const e of journal.filter((x) => x.type !== "launched")) assert.match(e.key, /^v2:[0-9a-f]{64}$/);
   // First pass: every agent of the script, "fuenf" failed. Second (resumeFromRunId): "fuenf" under the SAME key anew and with a

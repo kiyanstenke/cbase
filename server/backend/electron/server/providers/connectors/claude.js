@@ -125,7 +125,7 @@ export function claudeModels() {
 // `TaskStop` stays ALLOWED (see CLAUDE_WAIT_LOCK): the end of a run sends `stop_task` as a control message over stdin
 // (runChatClaude cbaseEndInput), not as a tool call — whether blocking the tool touches this path is not measured at
 // the pin.
-// Reference-Version: 2.1.332
+// Reference-Version: 2.1.354
 export const CLAUDE_LOCK_DEFAULT = Object.freeze(["Workflow", "Agent", "Task", "SendMessage", "ListAgents", "EnterWorktree", "ExitWorktree", "ReportFindings"]);
 
 // What a ONESHOT must additionally not have: everything that triggers ANOTHER turn after the response. Up to 2.1.291
@@ -169,20 +169,21 @@ export const CLAUDE_WAIT_LOCK = Object.freeze(["ScheduleWakeup", "CronCreate", "
 // Tools of the logged-in claude.ai ACCOUNT — in EVERY run (chat, subagent, workflow agent, oneshot). They act on the
 // subscription's account past cbase: `RemoteTrigger` creates cloud routines (a schedule past cbase, like the locked
 // Cron*), `PushNotification` pushes through the Claude app (cbase has its own push), `PublishPlugin` publishes into the
-// organisation's plugin catalog, `ShareOnboardingGuide` and `Artifact` upload content to claude.ai, `DesignSync` syncs
-// with claude.ai design. Which of them appear depends on the account and server-side switches, not only on the
-// version. Measured 07.12.2026 at the pin, live in the user containers: `claude -p /context --output-format stream-json
+// organisation's plugin catalog, `SavePlugin` (new in 2.1.354) saves a local plugin folder to the user's claude.ai account,
+// `ShareOnboardingGuide` and `Artifact` upload content to claude.ai, `DesignSync` syncs with claude.ai design (gone from
+// the init list at 2.1.354, the block stays for older pins and other accounts). Which of them appear depends on the account and server-side switches, not only on the
+// version. Measured 07.12.2026 at the pin 2.1.332 and 21.12.2026 at 2.1.354, live in the user container: `claude -p /context --output-format stream-json
 // --verbose` with cbase's block list leaves them in `system/init` (Artifact only without a login). `McpTaskCheck` stays
 // allowed (read-only status of MCP tasks), `TaskStop` too (see CLAUDE_WAIT_LOCK). The init list per pin is recorded by
 // the maintainers' measurement tooling and checked against this classification at every pin jump.
-// Reference-Version: 2.1.332
-export const CLAUDE_ACCOUNT_LOCK = Object.freeze(["RemoteTrigger", "PushNotification", "PublishPlugin", "ShareOnboardingGuide", "DesignSync", "Artifact"]);
+// Reference-Version: 2.1.354
+export const CLAUDE_ACCOUNT_LOCK = Object.freeze(["RemoteTrigger", "PushNotification", "PublishPlugin", "SavePlugin", "ShareOnboardingGuide", "DesignSync", "Artifact"]);
 
 // The CLI's own task lists are off in EVERY cbase Claude run: the agent's task list is `cbase_task_list` for every provider
 // (mcp/tools/tasks.js), the clients show its last call above the composer, and the system prompt names only that one. At the
 // pin 2.1.332 the CLI offers none of these in `-p` (TaskCreate/TaskUpdate/TaskList/TaskGet were there up to 2.1.296, TodoWrite
 // before 2.1.x) — the block keeps it that way when a CLI jump brings one back, instead of two lists side by side.
-// Reference-Version: 2.1.332
+// Reference-Version: 2.1.354
 export const CLAUDE_TASK_LOCK = Object.freeze(["TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "TodoWrite"]);
 
 // The block list of a run: the spec's, behind it the default, the wait tools, the account tools and the task lists — every
@@ -204,8 +205,18 @@ export function cleanClaudeEnv() {
   // 2.1.280: without the variable init reports `memory_paths.auto` and creates the folder, with it neither). Knowledge
   // belongs in the context system. Re-measure on every CLI jump (wording in the binary).
   env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
+  // The CLI's OWN auto-compact window pinned to the model maximum: cbase's thresholds decide (autocompact.js, per chat,
+  // per workflow, global), the CLI compacts only where the context window is physically full — the behavior up to the
+  // pin 2.1.332. Since 2.1.334 the CLI's "auto" window sits near 400K on 1M models, `-p` included (measured at 2.1.354
+  // with `/context`: Opus 5.5 "31.5k / 500k" without the variable, "31.5k / 1m" with it; the binary: "Auto-compact runs as
+  // the context nears this size, or your model's maximum context window if that is smaller", and the variable "takes
+  // precedence" over settings and `/autocompact`). Not DISABLE_AUTO_COMPACT: cbase has no rescue in the middle of a turn,
+  // a full window would end the turn with "Prompt is too long". Goes into the project container via ENV_TOGGLE.
+  env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = CLAUDE_COMPACT_WINDOW;
   return env;
 }
+// Larger than every model window: the CLI caps it to the model's maximum.
+export const CLAUDE_COMPACT_WINDOW = "10000000";
 
 // The environment of the service detection — laid over cleanClaudeEnv, in the project container as in the backend.
 // Measured at the pin 2.1.280: `claude -p` calls git in a repo on every start (`ls-files` twice, `remote get-url
@@ -479,6 +490,10 @@ export function buildClaudeChatArgs(spec) {
   const effort = mapClaudeEffort(spec.effort, spec.model);
   if (effort) args.push("--effort", effort);
   if (spec.sessionId) args.push("--resume", spec.sessionId);
+  // Since 2.1.341 `-p` refuses to continue a session begun under another account or API key (rolling out); a user who
+  // signs in to another Claude account would lose every chat. The flag (2.1.354 `--help`: "only works with --print")
+  // lets the current sign-in continue it — cbase's chats belong to the user, not to the account that began them.
+  if (spec.sessionId) args.push("--allow-account-switch");
   if (spec.sessionId && spec.forkPending) args.push("--fork-session");
   return args;
 }

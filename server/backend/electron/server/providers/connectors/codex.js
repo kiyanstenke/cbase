@@ -50,7 +50,21 @@ export const codexBin = () => process.env.CODEX_BIN || "codex";
 //     `agents.enabled=false` — measured.
 // All three stand BEFORE a `resume`, like every exec flag here — measured in exactly this form: the resumption of a v2
 // thread with the switches before the subcommand runs with `multi_agent_version: "disabled"`.
-export const CODEX_WITHOUT_DELEGATION = Object.freeze(["--disable", "multi_agent", "--disable", "multi_agent_v2", "-c", "agents.enabled=false"]);
+//
+// Since 0.179 `-c agents.enabled` is DEPRECATED (stderr: "Use --subagents or --no-subagents") and `--no-subagents` is its
+// successor — measured at 0.179.0 on the rollout (`multi_agent_version`, `spawn_agent` in the tool list):
+//   • a FRESH thread with `--no-subagents` instead of the key: "disabled", no spawn_agent — the same as with the key;
+//   • `--no-subagents` on `exec … resume` is a hard error (exit 1, "--subagents and --no-subagents require a fresh local
+//     exec prompt");
+//   • a resumed thread KEEPS the choice it began with: begun with the key or with `--no-subagents`, a resume without
+//     either stays "disabled"; begun WITHOUT a switch (v2), a resume without the key stays "v2" — only the key turns it
+//     off there.
+// Hence two lists: the fresh thread takes the successor, the resumption keeps the deprecated key (threads from before
+// cbase switched delegation off, or from another client). Since 0.177 an unknown `-c` key is a hard error: the day a
+// CLI drops this key, every resume fails — the pin jump measures it (server/backend/Dockerfile).
+export const CODEX_WITHOUT_DELEGATION = Object.freeze(["--disable", "multi_agent", "--disable", "multi_agent_v2", "--no-subagents"]);
+export const CODEX_WITHOUT_DELEGATION_ON_RESUME = Object.freeze(["--disable", "multi_agent", "--disable", "multi_agent_v2", "-c", "agents.enabled=false"]);
+export const codexWithoutDelegation = (resuming) => (resuming ? CODEX_WITHOUT_DELEGATION_ON_RESUME : CODEX_WITHOUT_DELEGATION);
 
 // Codex WITHOUT tools with file access (Codex stays selectable as an outer-loop provider): with only `-s read-only` a
 // sandboxed outer-loop run without chosen built-ins would keep the shell (`exec_command`), which reads the WHOLE file
@@ -101,6 +115,8 @@ export const CODEX_WITHOUT_DELEGATION = Object.freeze(["--disable", "multi_agent
 // deferred — without switches they appear in `ALL_TOOLS` only, with switches nowhere. Since 0.177 an UNKNOWN `-c` key
 // is a hard error (exit 1, "unknown configuration field … for -c/--config") instead of being ignored: every `-c` key
 // of this file was checked against 0.177.3 and accepted, a new one must be checked the same way before it ships.
+// Re-measured at 0.179.0 (sp7–sp10, coding-chat form fresh with `--no-subagents` and resumed with the key): unchanged;
+// every `-c` key of this file is accepted, only `agents.enabled` warns (deprecated, on a fresh exec only).
 //
 // Codex's OWN skill, plugin and app catalog belongs to it too. Otherwise every Codex run carries a developer message
 // `<skills_instructions>` (~9.1k characters in real rollouts): the system skills that the CLI itself puts into
@@ -128,7 +144,7 @@ export const CODEX_WITHOUT_DELEGATION = Object.freeze(["--disable", "multi_agent
 // off. The explicit switch holds when a config.toml in the container or a CLI jump turns it on again. Without effect or broken:
 // `include_plan_tool=false`, `tools.plan_tool=false`; `tools.update_plan=false` breaks config loading (a struct),
 // `--disable plan_tool`/`update_plan` are unknown feature flags (exit 1). Unchanged at 0.177.3 (the ineffective `-c` keys
-// are now refused there with exit 1). Re-measured with the maintainers' measurement tooling on every CLI jump.
+// are now refused there with exit 1) and at 0.179.0. Re-measured with the maintainers' measurement tooling on every CLI jump.
 export const CODEX_WITHOUT_OWN_TOOLS = Object.freeze(["--disable", "goals", "-c", "tools.experimental_request_user_input.enabled=false",
   "--disable", "plugins", "--disable", "apps", "-c", "skills.include_instructions=false", "-c", "tools.update_plan.enabled=false"]);
 // The cut of a run without file access: the three file switches PLUS CODEX_WITHOUT_OWN_TOOLS — a run gets EXACTLY ONE
@@ -1019,7 +1035,9 @@ function pushCodexSandbox(args, permissionMode) {
 // Builds the Codex exec arguments from the provider-neutral run spec.
 // exec flags MUST stand before the `resume` subcommand; the prompt is the last positional.
 export function buildCodexChatArgs(spec) {
-  const args = ["exec", "--json", "--skip-git-repo-check", ...CODEX_WITHOUT_DELEGATION, ...CODEX_WITHOUT_SELF_READ];
+  // A resumption keeps the deprecated key, a fresh thread (also a fork) takes `--no-subagents` (CODEX_WITHOUT_DELEGATION).
+  const resuming = Boolean(spec.sessionId && !spec.forkPending);
+  const args = ["exec", "--json", "--skip-git-repo-check", ...codexWithoutDelegation(resuming), ...CODEX_WITHOUT_SELF_READ];
   // Codex's own goal and question tools are off in EVERY run (chat, resumption, subagent, workflow agent, outer loop —
   // CODEX_WITHOUT_OWN_TOOLS, header); a run without chosen built-ins (outer loop, `codexWithoutFileAccess`)
   // additionally without shell and view_image — the full cut CODEX_WITHOUT_FILE_ACCESS, which already contains both.
@@ -1038,7 +1056,7 @@ export function buildCodexChatArgs(spec) {
   if (eff) args.push("-c", `model_reasoning_effort=${JSON.stringify(eff)}`);
   pushMcpConfig(args, spec.mcpServers, { inB: !spec.instance });
   // Resume only without fork_pending (Codex cannot fork a session → fork = fresh thread).
-  if (spec.sessionId && !spec.forkPending) args.push("resume", spec.sessionId);
+  if (resuming) args.push("resume", spec.sessionId);
   return args;
 }
 
@@ -1262,6 +1280,12 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
           else if (done) emitToolResult(id, changes.map((c) => `${c.kind || "change"} ${c.path}`).join("\n") || "changed", item.status === "failed");
           return;
         }
+        // Since 0.179.0 every code-mode call comes wrapped: `{ type: "tool_call", tool: "exec" }` started before and completed
+        // after the calls it makes, which arrive inside it unchanged (measured on a trap; 0.177.3 had no wrapper). It carries
+        // nothing of its own — shown, it was an extra card with the raw item, and the stall watchdog saw a call open for the
+        // whole script. Dropped; the nested items are the tool calls (codex-tool-call-wrapper.test.js).
+        case "tool_call":
+          return;
         default:
           // Show unknown item types (web_search, todo_list, …) generically as a tool.
           if (started) emitToolUse(id, item.type || "tool", clipObj(item));

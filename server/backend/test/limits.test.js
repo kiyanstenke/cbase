@@ -502,7 +502,9 @@ test("the template `You've hit your ${window}${reset}` of 2.1.280: window sessio
   }
   assert.equal(hits("You've hit your weekly limit · resets Sep 30, 3pm (Europe/Berlin)").resetAt, new Date(2026, 8, 30, 15, 0, 0).getTime());
   // "You've hit your monthly spend limit." is a limit AND a credit case (test "Claude cap …" below).
-  for (const text of ["You've hit your limit", "You've hit your context limit"]) {
+  // "You've hit your limit" stood here as a non-hit up to 2.1.332 (only a help text carried it); since 2.1.354 it is a wording of its own
+  // among the usage caps of the binary and IS a limit (test "the bare wording of 2.1.354"). A limit that is no quota stays none.
+  for (const text of ["You've hit your context limit"]) {
     assert.equal(hits(text).hit, false, `wrongly recognized: ${text}`);
   }
 });
@@ -609,6 +611,12 @@ test("counter-check to Codex 0.162.1: no disk quota, no negation — and Claude'
   assert.deepEqual(
     (({ hit, credits, resetAt }) => ({ hit, credits, resetAt }))(detectLimitHit({ stderr: "You've hit your 5-hour limit · resets 5:40pm (Europe/Berlin)", now: CODEX_NOW })),
     { hit: true, credits: false, resetAt: new Date(2026, 9, 10, 17, 40, 0).getTime() }, "the template with the new window name");
+  // Since Claude 2.1.354 the bare wording without a window name stands on its own in the binary: a time window with its reset, no
+  // credit case. (Sabotage: the pattern removed from LIMIT_PATTERNS => red, namedLimit needs a word before "limit".)
+  assert.deepEqual(
+    (({ hit, credits, resetAt }) => ({ hit, credits, resetAt }))(detectLimitHit({ stderr: "You've hit your limit · resets 5:40pm (Europe/Berlin)", now: CODEX_NOW })),
+    { hit: true, credits: false, resetAt: new Date(2026, 9, 10, 17, 40, 0).getTime() }, "the bare wording of 2.1.354");
+  assert.equal(detectLimitHit({ stderr: "You haven't hit your limit yet", now: CODEX_NOW }).hit, false, "only the wording itself, not a negation");
   // … and the UI hints that carry only the word are no hit.
   for (const text of ["Usage limit has reset · Press enter to continue", "Usage limit reset · Continuing automatically", "A 5-hour limit reset isn't available right now.", "Approaching your 5-hour usage limit — Claude will wrap up the current step."]) {
     assert.equal(detectLimitHit({ stderr: text, now: CODEX_NOW }).hit, false, `wrongly recognized: ${text}`);

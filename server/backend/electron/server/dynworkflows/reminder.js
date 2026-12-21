@@ -31,9 +31,11 @@
 // the setter runs/do-run.js setTurnPreamble (server.js): runs/ never imports dynworkflows/.
 //
 // The behaviour follows the pinned Claude version, the wordings are cbase's own — when the pin moves, it is re-measured:
-// Reference-Version: 2.1.332
+// Reference-Version: 2.1.354
 // (The baseline also asks `ultra_effort_enter` at `deliveredTurnStart`, not only at `isRegularUserPrompt` — cbase stays
 // with the human input, see above.)
+// (2.1.354: the guide the reference attaches with the mode gained only the batch-checking advice, followed in guide.md; the
+// reminder wordings could not be read from the bytecode binary and were not observed in a headless run.)
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

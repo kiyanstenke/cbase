@@ -115,6 +115,7 @@ const wrapper = () => process.env.CBASE_WRAPPER || WRAPPER_PATH;
 // them (B may already carry them itself, the container differently from its image).
 export const ENV_TOGGLE = Object.freeze([
   "CLAUDE_CODE_DISABLE_AUTO_MEMORY", // no auto memory of the CLI, in the project container either
+  "CLAUDE_CODE_AUTO_COMPACT_WINDOW", // the CLI's own compaction only at the model maximum, in the project container too
   "CLAUDE_SECURESTORAGE_CONFIG_DIR", // B's setting (empty = ~/.claude) applies in the project container too
 ]);
 

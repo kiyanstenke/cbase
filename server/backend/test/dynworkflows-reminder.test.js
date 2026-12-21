@@ -72,7 +72,7 @@ const ENVIRONMENT = {
   values: {
     DIMENSIONS: [{ key: "bugs", prompt: "Find bugs." }, { key: "perf", prompt: "Find perf problems." }],
     FINDINGS_SCHEMA: SCHEMA_FINDINGS,
-    VERDICT_SCHEMA: { type: "object", properties: { isReal: { type: "boolean" } }, required: ["isReal"] },
+    VERDICTS_SCHEMA: { type: "object", properties: { verdicts: { type: "array", items: { type: "object", properties: { title: { type: "string" }, isReal: { type: "boolean" } }, required: ["title", "isReal"] } } }, required: ["verdicts"] },
     BUGS_SCHEMA: { type: "object", properties: { bugs: { type: "array", items: { type: "string" } } }, required: ["bugs"] },
   },
 };
