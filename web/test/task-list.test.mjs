@@ -77,3 +77,18 @@ test("hidden: the history skips the call, the bar reads it", () => {
   assert.match(stage, /nativeTaskList\(/, "the stage feeds the bar");
   assert.equal(isTaskCall(call("mcp__cbase__cbase_task_list", [])), true);
 });
+
+// 4. The item in work turns a ring (as iOS `TaskActiveSpinner`), not a pulsing dot in a box: a transform the compositor runs,
+// still under reduced motion, labelled for screen readers. Counter-test: the old `animate-pulse` dot back => red.
+test("item in work: a turning ring, not a pulsing dot", () => {
+  const src = fs.readFileSync(path.join(webDir, "src", "components", "AssistantBlocks.tsx"), "utf8");
+  const bar = src.slice(src.indexOf("export function NativeTaskBar"), src.indexOf("// ── Thinking block"));
+  assert.ok(bar.length > 100, "NativeTaskBar found");
+  const mark = bar.slice(bar.indexOf("{active ? ("), bar.indexOf(") : (", bar.indexOf("{active ? (")));
+  assert.match(mark, /<svg[^>]*data-task-active/, "the active mark is its own svg");
+  assert.match(mark, /motion-safe:animate-spin/, "it turns, and stands still under reduced motion");
+  assert.match(mark, /<circle[^>]*strokeOpacity/, "a faint ring");
+  assert.match(mark, /<path[^>]*strokeLinecap="round"/, "with a short arc on it");
+  assert.match(mark, /aria-label=\{t\("In progress"\)\}/, "named for screen readers");
+  assert.doesNotMatch(bar.replace(/\/\/.*$/gm, ""), /animate-pulse/, "no pulsing dot (repaints every frame)");
+});

@@ -14,6 +14,8 @@
 //      commands into the read state either.
 //   2. BACKGROUND WORK — one status (task_status) per running background agent and per running shell/monitor. In addition to the
 //      baseline, the dynamic and graph workflows in the background (see workflowStatusText).
+//   2a. TASK LIST — the main agent's last successful cbase_task_list call since the boundary, if a step is still open (the
+//      baseline: its todo list). cbase's own tool, the same for all three providers.
 //   3. SKILLS — those loaded with cbase_skill (the baseline: invoked_skills), newest first, at most SKILL_TOKEN_MAX each (truncated
 //      with a marker), together at most SKILL_BUDGET.
 // What the baseline attaches otherwise and cbase does not: plan file and plan mode (cbase has no plan file), tool deltas, agent
@@ -25,7 +27,7 @@ import path from "node:path";
 import {
   FILES_MAX, FILE_BUDGET, FILE_TOKEN_MAX, READ_ROWS_MAX, SKILL_BUDGET, SKILL_TOKEN_MAX, CHARACTERS_PER_TOKEN,
   FILE_CALL, FILE_RESULT, FILE_TOO_LARGE, agentStatusText, truncateSkill, monitorStatusText, estimateTokens, skillsText,
-  workflowStatusText,
+  workflowStatusText, taskListText,
 } from "./compaction-baseline.js";
 
 /** The tools that fill the read state, and their path field. */
@@ -157,4 +159,34 @@ export function backgroundTexts(work, { outputLocation = "" } = {}) {
     else if (w.kind === "graphWorkflow") out.push(workflowStatusText({ id: w.startId || w.runId, name: w.name || "" }));
   }
   return out;
+}
+
+const TASK_LIST_TOOL = /(^|__)cbase_task_list$/;
+/**
+ * The main agent's task list: the input of its LAST successful cbase_task_list call since the boundary (/clear), as the web and
+ * iOS bar read it (web/src/lib/task-list.ts) — null without one. A subagent's list (`parent`) is its own. Pure.
+ */
+export function lastTaskList(rows) {
+  const calls = new Map(); // call id → tasks
+  let last = null;
+  for (const r of rows || []) {
+    if (r.role === "clear") { calls.clear(); last = null; continue; }
+    const b = r.role === "tool" || r.role === "tool_result" ? json(r.text) : null;
+    if (!b?.id) continue;
+    if (r.role === "tool") {
+      if (!b.parent && TASK_LIST_TOOL.test(b.name || "") && Array.isArray(b.input?.tasks)) calls.set(b.id, b.input.tasks);
+    } else if (calls.has(b.id)) {
+      if (!b.isError) last = calls.get(b.id);
+      calls.delete(b.id);
+    }
+  }
+  if (!last) return null;
+  return last.filter((t) => t && typeof t.content === "string" && t.content.trim())
+    .map((t) => ({ content: t.content.trim(), status: ["pending", "in_progress", "completed"].includes(t.status) ? t.status : "pending" }));
+}
+
+/** The attachment text for the task list — "" when there is none or every step is completed. */
+export function taskListAttachment(rows) {
+  const tasks = lastTaskList(rows);
+  return tasks?.some((t) => t.status !== "completed") ? taskListText(tasks) : "";
 }

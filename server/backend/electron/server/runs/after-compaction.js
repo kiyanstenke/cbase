@@ -1,4 +1,4 @@
-// The first turn after a compaction: what Claude Code attaches to the session after the summary (files, background work, skills;
+// The first turn after a compaction: what Claude Code attaches to the session after the summary (files, task list, background work, skills;
 // wordings and numbers runs/compaction-baseline.js, selection runs/compaction-attachments.js), computed here from this chat's state.
 // Called by doRun in the first turn after the compaction (the same question as the other preambles from the start of the session:
 // `preambleResumed` is false) — the same text for all three providers.
@@ -11,7 +11,7 @@ import { outputLocation } from "./outputs.js";
 import { backgroundWork } from "./background.js";
 import { liveMonitors } from "./monitors.js";
 import { readFileForRun } from "./system-prompt.js";
-import { fileAttachments, backgroundTexts, skillAttachment } from "./compaction-attachments.js";
+import { fileAttachments, backgroundTexts, skillAttachment, taskListAttachment } from "./compaction-attachments.js";
 import { attachmentFence } from "./compaction-baseline.js";
 
 /** The `attachments` of the last compaction marker — null without a compaction since the last boundary (/clear). */
@@ -37,6 +37,8 @@ export function afterCompactionAttachment(chat, { withFiles = true, instance = n
     const refs = marker?.attachments || { files: [], skills: [] };
     const texts = [];
     if (withFiles) texts.push(...fileAttachments(refs.files, { read: (p, max) => readFileForRun(p, instance, max) }));
+    const tasks = taskListAttachment(rows);
+    if (tasks) texts.push(tasks);
     const monitors = new Map(liveMonitors(chat.id).map((m) => [m.taskId, m]));
     const work = backgroundWork(chat.id).map((a) => (a.kind === "monitor" ? { ...a, ...(monitors.get(a.taskId) || {}), kind: "monitor" } : a));
     let outputs = "";

@@ -138,6 +138,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- The step the agent is working on, in the task list above the composer, shows a turning ring instead of a pulsing dot in a box,
+  as on iOS.
 - The code map never cuts a name: every box is as wide as its whole name and the marks beside it (change chip, question and note counts); the "Show full names" setting is gone.
 - Code map: hovering a box fades the arrows it does not touch; arrows that skip columns run through the gaps between boxes with
   rounded bends, and arrows through the same gap share it. Entering a box glides toward it and fades the new level in.
@@ -167,6 +169,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- The agent's task list survives a compaction. After the conversation was compacted the agent no longer knew its own task
+  list, so the steps above the composer stood still until someone asked; the first turn after a compaction now carries the
+  list with its open steps, and the agent keeps ticking them off or clears it.
 - Coming back to the chat's Artifacts tab no longer reloads the open file. The file was drawn straight into the tab's place,
   which goes away while another tab is in front, so editor, diagrams and the place in the text were built anew on every return.
   It now lives in a box of its own that only moves in and out of the tab, and the reading place is taken up again.

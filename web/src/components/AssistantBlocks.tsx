@@ -189,9 +189,17 @@ export function NativeTaskBar({ tasks }: { tasks: NativeTask[] }) {
         const active = task.status === "in_progress";
         return (
           <div key={task.id} className="flex items-start gap-2 cb-cs-12-5">
-            <span className={`mt-[3px] grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[4px] border ${active ? "border-accent text-accent" : "border-edge text-dim"}`}>
-              {active ? <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-accent" /> : null}
-            </span>
+            {active ? (
+              // The item in work: a short arc turning on a faint ring (as iOS TaskActiveSpinner). A transform only — no
+              // pulse, which repaints every frame; with reduced motion it stands still.
+              <svg viewBox="0 0 16 16" fill="none" role="img" aria-label={t("In progress")} data-task-active
+                className="mt-[3px] h-3.5 w-3.5 shrink-0 text-accent motion-safe:animate-spin" style={{ animationDuration: "0.9s" }}>
+                <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeOpacity=".22" strokeWidth="1.75" />
+                <path d="M8 1.75a6.25 6.25 0 0 1 6.25 6.25" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+              </svg>
+            ) : (
+              <span className="mt-[3px] h-3.5 w-3.5 shrink-0 rounded-[4px] border border-edge" />
+            )}
             <span className={`min-w-0 flex-1 truncate ${active ? "font-medium text-fg" : "text-fg"}`}>
               {active ? task.activeForm || task.content : task.content}
             </span>

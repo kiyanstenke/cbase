@@ -19,6 +19,9 @@
 //   - post-run.js with `headerTruncated: !auto && raw.truncated` => "Auto compaction ... says the head is missing" red.
 //   - formatSummary drops <analysis> unconditionally (the regex up to 2.1.322) => "Formatting" red.
 //   - skillAttachment without `cut` for a shortened skill => "Attachments" red (reload note).
+//   - after-compaction.js without the task list push => "Attachments in the first turn" red (task list); lastTaskList taking a
+//     subagent's call, a failed call or the first instead of the last, or ignoring /clear => "Task list" red; taskListAttachment
+//     also for an all-completed list => "Task list" red.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -29,7 +32,7 @@ import { readJsonl } from "./jsonl.mjs";
 import * as store from "../electron/server/store.js";
 import * as v from "../electron/server/runs/compaction-baseline.js";
 import { compactChatContext } from "../electron/server/runs/post-run.js";
-import { attachmentRefs, fileAttachments, backgroundTexts, withLineNumbers, skillAttachment } from "../electron/server/runs/compaction-attachments.js";
+import { attachmentRefs, fileAttachments, backgroundTexts, withLineNumbers, skillAttachment, lastTaskList, taskListAttachment } from "../electron/server/runs/compaction-attachments.js";
 
 const count = (re, t) => (t.match(re) || []).length;
 
@@ -201,6 +204,23 @@ async function human(ctx, chatId, text) {
   return prompts(ctx.root).filter((p) => p.text.endsWith(text)).at(-1);
 }
 
+test("Task list: the main agent's last successful cbase_task_list call since /clear; attached only while a step is open", () => {
+  const call = (id, tasks, parent = null, name = "mcp__cbase__cbase_task_list") => ({ role: "tool", text: JSON.stringify({ id, name, input: { tasks }, parent }) });
+  const result = (id, isError = false) => ({ role: "tool_result", text: JSON.stringify({ id, result: "{}", isError }) });
+  const old = [{ content: "Old", status: "in_progress" }];
+  const now = [{ content: "Draft", status: "completed" }, { content: "Build", status: "in_progress" }, { content: "Measure", status: "pending" }];
+  const rows = [call("a", old), result("a"), call("b", now), result("b"), call("c", [{ content: "Sub", status: "pending" }], "agent-1"), result("c"),
+    call("d", [{ content: "Broken", status: "pending" }]), result("d", true)];
+  assert.deepEqual(lastTaskList(rows), now, "the last successful main-agent call; neither the subagent's nor the failed one");
+  assert.equal(lastTaskList([{ role: "clear", text: "" }, call("e", now)]), null, "a call without its result does not count");
+  assert.equal(lastTaskList([...rows, { role: "clear", text: "" }]), null, "/clear starts afresh");
+  const text = taskListAttachment(rows);
+  assert.ok(text.includes("cbase_task_list") && text.includes("- [in_progress] Build") && text.includes("- [completed] Draft") && text.includes("- [pending] Measure"), text);
+  assert.ok(text.includes("clear it with an empty list"), "the way out when the list is stale");
+  assert.equal(taskListAttachment([call("f", [{ content: "Done", status: "completed" }]), result("f")]), "", "all completed: nothing to attach");
+  assert.equal(taskListAttachment([...rows, call("g", []), result("g")]), "", "an emptied list: nothing to attach");
+});
+
 test("/compact: instruction as additional instructions, the last round stays verbatim, the marker carries summary and transcript", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, chat, root } = ctx;
@@ -300,11 +320,15 @@ test("Attachments in the first turn after the compaction — the last-read file 
     await human(ctx, chat.id, `Read READ:${file}`);
     await human(ctx, chat.id, `Read READ:${path.join(ws.path, "CLAUDE.md")}`);
     fs.writeFileSync(file, "Line one\nLine two\n"); // freshly read, not from the history
+    // The main agent's task list with an open step (cbase_task_list, as a run records it).
+    store.addMessage(chat.id, "tool", JSON.stringify({ id: "tl-1", name: "mcp__cbase__cbase_task_list", input: { tasks: [{ content: "Measure the runs", status: "in_progress" }] }, parent: null }));
+    store.addMessage(chat.id, "tool_result", JSON.stringify({ id: "tl-1", result: "{}", isError: false }));
     assert.equal((await post(`${base}/api/chats/${chat.id}/compact`)).ok, true);
     const first = await human(ctx, chat.id, "Continue");
     const expected = `${v.FILE_CALL("Read", { file_path: file })}\n\n${v.FILE_RESULT("Read", "1\tLine one\n2\tLine two\n3\t")}`;
     assert.ok(first.text.includes("<cbase-after-compaction>"), first.text.slice(0, 400));
     assert.ok(first.text.includes(expected), "the file in Read form");
+    assert.ok(first.text.split("<cbase-after-compaction>")[1].includes("- [in_progress] Measure the runs"), "the open task list in the attachment");
     assert.doesNotMatch(first.text.split("<cbase-after-compaction>")[1], /Memory/, "CLAUDE.md is in the system prompt, not in the attachment");
     assert.ok(first.text.indexOf(v.INTRO) < first.text.indexOf("<cbase-after-compaction>"), "summary, then attachment, then input");
     const second = await human(ctx, chat.id, "Once more");
