@@ -161,6 +161,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- Coming back to the chat's Artifacts tab no longer reloads the open file. The file was drawn straight into the tab's place,
+  which goes away while another tab is in front, so editor, diagrams and the place in the text were built anew on every return.
+  It now lives in a box of its own that only moves in and out of the tab, and the reading place is taken up again.
 - The side bar's edge no longer lights up under the pointer through a file open in a chat tab: the code pane beneath the tab is
   now hidden while the tab is in front.
 - iOS: the file viewer's table of contents jumps to the heading again; the jump was pulled back to the top of an editable file.

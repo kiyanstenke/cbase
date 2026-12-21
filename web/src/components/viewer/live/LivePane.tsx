@@ -185,7 +185,7 @@ export default function LivePane({ text, onChange, path, imageUrl, onFile, linkF
   useEffect(() => {
     if (!view || !scrollKey) return;
     const s = view.scrollDOM;
-    const kept = anchor ? null : placeOf(scrollKey);
+    let kept = anchor ? null : placeOf(scrollKey);
     // Taken up while the surface settles: the app's web view gets its height after the page drew, and drawn blocks (diagrams, images,
     // math) still change the document's height — so the place is set again on every size change and every foreign scroll until the
     // reader acts anywhere on the page (bounded). Meanwhile no place is kept: the settling scroll would overwrite it with the top.
@@ -193,9 +193,10 @@ export default function LivePane({ text, onChange, path, imageUrl, onFile, linkF
     // The caret goes along: WebKit (iOS) keeps the selection of an editable surface in view and would pull the scroller back to it.
     if (kept && settling) view.dispatch({ selection: { anchor: view.state.doc.lineAt(kept.pos).from } });
     const restore = () => {
-      if (!settling || !kept || s.clientHeight < 40) return;
+      const at = kept;
+      if (!settling || !at || s.clientHeight < 40) return;
       view.requestMeasure({
-        read: () => view.lineBlockAt(Math.min(kept.pos, view.state.doc.length)).top + view.documentPadding.top + kept.past,
+        read: () => view.lineBlockAt(Math.min(at.pos, view.state.doc.length)).top + view.documentPadding.top + at.past,
         write: (top) => { if (settling) jump(view, top); },
       });
     };
@@ -207,7 +208,19 @@ export default function LivePane({ text, onChange, path, imageUrl, onFile, linkF
       later = window.setTimeout(() => { later = 0; restore(); }, 100);
     };
     restore();
-    const sized = new ResizeObserver(restore);
+    // Back in view after the surface was hidden or taken out of the page (the chat's Artifacts tab keeps its file alive while
+    // another tab is in front, and the browser drops a detached scroller's offset): take up the place kept before it went.
+    let away = s.clientHeight < 40 || !s.isConnected;
+    const resized = () => {
+      const now = s.clientHeight < 40 || !s.isConnected;
+      if (away && !now) {
+        const back = placeOf(scrollKey);
+        if (back && back.pos <= view.state.doc.length) { kept = back; settling = true; retries = 0; }
+      }
+      away = now;
+      restore();
+    };
+    const sized = new ResizeObserver(resized);
     sized.observe(s);
     sized.observe(view.contentDOM);
     const acts = ["wheel", "touchstart", "pointerdown", "keydown"];

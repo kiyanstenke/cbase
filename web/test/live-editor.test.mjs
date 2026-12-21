@@ -237,8 +237,12 @@ function binding(q) {
   assert.match(q.live, /return \[LiveCtx\.of\(ctx\), LiveDrawn\.of\(true\),/, "the live set says it draws");
   // The reading place survives another tab in front: kept on scroll, taken up when the surface comes back (a deep link wins), for the
   // View tab and for artifacts.
-  assert.match(q.pane, /const kept = anchor \? null : placeOf\(scrollKey\);/, "a deep link's heading wins over the kept place");
-  assert.match(q.pane, /read: \(\) => view\.lineBlockAt\(Math\.min\(kept\.pos, view\.state\.doc\.length\)\)\.top \+ view\.documentPadding\.top \+ kept\.past,\n\s+write: \(top\) => \{ if \(settling\) jump\(view, top\); \},/, "the kept place is taken up");
+  assert.match(q.pane, /let kept = anchor \? null : placeOf\(scrollKey\);/, "a deep link's heading wins over the kept place");
+  assert.match(q.pane, /read: \(\) => view\.lineBlockAt\(Math\.min\(at\.pos, view\.state\.doc\.length\)\)\.top \+ view\.documentPadding\.top \+ at\.past,\n\s+write: \(top\) => \{ if \(settling\) jump\(view, top\); \},/, "the kept place is taken up");
+  // Back in view after the surface was out of the page (the Artifacts tab keeps its file while another tab is in front; a
+  // detached scroller loses its offset): the place kept before is taken up again.
+  assert.match(q.pane, /if \(away && !now\) \{\n\s+const back = placeOf\(scrollKey\);\n\s+if \(back && back\.pos <= view\.state\.doc\.length\) \{ kept = back; settling = true; retries = 0; \}/, "the place is taken up again when the surface is back");
+  assert.match(q.pane, /const sized = new ResizeObserver\(resized\);/, "the size change tells it");
   // iOS: WebKit's native scroll layer wins over a write from the page — a jump goes through the host and is checked until it stands
   assert.match(q.pane, /if \(!host\) \{ v\.scrollDOM\.scrollTop = top; return; \}/, "without a host the page scrolls itself");
   assert.match(q.pane, /if \(tries < 10 && Math\.abs\(s\.scrollTop - Math\.min\(top, most\)\) > 4\) go\(tries \+ 1\);/, "a jump the page undid is made again");
@@ -269,7 +273,9 @@ const BINDING_SABOTAGES = {
   "heading jump without the caret": ["pane", "    v.dispatch({ selection: { anchor: at } });\n", ""],
   "settling scroll kept as the place": ["pane", "if (settling) { retry(); return; }", ""],
   "place never kept": ["pane", "s.addEventListener(\"scroll\", keep, { passive: true });", ""],
-  "place beats the deep link": ["pane", "const kept = anchor ? null : placeOf(scrollKey);", "const kept = placeOf(scrollKey);"],
+  "place beats the deep link": ["pane", "let kept = anchor ? null : placeOf(scrollKey);", "let kept = placeOf(scrollKey);"],
+  "back at the top after another tab": ["pane", "kept = back; settling = true; retries = 0;", ""],
+  "no one tells it is back": ["pane", "const sized = new ResizeObserver(resized);", "const sized = new ResizeObserver(restore);"],
   "View tab forgets": ["view", "<Live scrollKey={tabKey}", "<Live"],
   "artifact forgets": ["artifacts", "scrollKey={`artifact:${viewer?.source ? JSON.stringify(viewer.source) : artifact.path}`}", ""],
   "live editor eager": ["lazy", "const LiveEditor = lazy(() => import(\"./live/LivePane\"));", "import LiveEditor from \"./live/LivePane\";"],

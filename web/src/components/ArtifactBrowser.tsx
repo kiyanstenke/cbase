@@ -7,7 +7,7 @@
 // two "plan.md" would lie side by side indistinguishably.
 import { SharePanel } from "@/components/viewer/SharePanel";
 import type { ViewSource } from "@/lib/viewer/source";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Markdown } from "@/components/Markdown";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
@@ -330,6 +330,19 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   const t = useT();
   const flat = useFlat();
   const win = useViewerWindow();
+  // In the chat's Artifacts tab the file lives in a box of its own that only moves in and out of the tab's place: the place exists
+  // only while the tab is in front, and drawing straight into it threw editor, diagrams and draft away on every switch to another tab
+  // — coming back looked like a reload. The box stays (React keeps its tree while it is out of the page); LivePane takes up the
+  // reading place again when it is back.
+  const [host] = useState(() => (inline && typeof document !== "undefined" ? document.createElement("div") : null));
+  useLayoutEffect(() => {
+    if (!host) return;
+    host.className = `cb-kit flex min-h-0 flex-1 flex-col text-fg${flat}`;
+    host.setAttribute("data-artifact-inline", "");
+    if (slot && host.parentNode !== slot) slot.appendChild(host);
+    else if (!slot) host.remove();
+  }, [host, slot, flat]);
+  useEffect(() => () => host?.remove(), [host]);
   const fullRef = useRef(false);
   fullRef.current = win.full;
   const markdownFile = editsAsMarkdown(artifact.mime) && (isMarkdown(artifact.path) || artifact.mime.startsWith("text/markdown"));
@@ -758,10 +771,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // releases it over the veil has, for the browser, clicked the veil; without this check the sheet would close mid-edit.
   const pressOnVeil = useRef(false);
   if (typeof document === "undefined") return null;
-  if (inline) {
-    if (!slot) return null;
-    return createPortal(<div className={`cb-kit flex min-h-0 flex-1 flex-col text-fg${flat}`} data-artifact-inline>{sheetContent}</div>, slot);
-  }
+  if (inline) return host ? createPortal(sheetContent, host) : null;
 
   return createPortal(
     // Veil and sheet from the Kit vocabulary (`cb-overlay` + `cb-sheet`): the same shape as every other modal of the house.

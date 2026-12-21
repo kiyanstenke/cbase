@@ -3,6 +3,8 @@
 //   (1) ARTIFACTS is a view of the bar's menu and takes the stage's place like terminal and browser (chatTabs `viewFront`);
 //   (2) choosing an artifact opens that tab — not a reload from the event stream (it would pull the user away from what they look at);
 //   (3) the open artifact is drawn into the place, only while the tab is in front (the draft stays when another tab comes forward);
+//       it lives in a box of its own that only moves in and out of the place, so another tab in front does not throw editor and
+//       diagrams away (coming back looked like a reload);
 //   (4) drawn into a place, the window has no veil, no frame, and Escape does not close it; as a window it stays what it was.
 // Counter-tests: each sabotage (one spot changed) is caught.
 //
@@ -40,10 +42,12 @@ function check(f) {
   // (3)
   assert.match(f.pane, /<ArtifactModal\n\s*slot=\{tabView\.kind === ARTIFACTS \? tabView\.slot : null\}/, "the artifact is drawn into the place while the tab is in front");
   // (4)
-  const inlineAt = f.modal.indexOf("if (inline) {");
+  const inlineAt = f.modal.indexOf("if (inline) return host ? createPortal(sheetContent, host) : null;");
   const veilAt = f.modal.indexOf("cb-overlay cb-overlay-in fixed inset-0");
   assert.ok(inlineAt > 0 && veilAt > inlineAt, "drawn into a place, it returns before the veil");
-  assert.match(f.modal, /if \(inline\) \{\n\s*if \(!slot\) return null;\n\s*return createPortal\(/, "into the place, nothing without one");
+  assert.match(f.modal, /const \[host\] = useState\(\(\) => \(inline && typeof document !== "undefined" \? document\.createElement\("div"\) : null\)\);/, "the tab's file has a box of its own");
+  assert.match(f.modal, /if \(slot && host\.parentNode !== slot\) slot\.appendChild\(host\);\n\s*else if \(!slot\) host\.remove\(\);/, "the box moves into the place and out of it");
+  assert.doesNotMatch(f.modal, /createPortal\(sheetContent, slot\)|\{sheetContent\}<\/div>, slot\)/, "no file drawn straight into the place (it went with the place)");
   assert.match(f.modal, /if \(inlineRef\.current\) \{ if \(asksRef\.current\) \{ leaveRef\.current = null; setCloseQuestions\(false\); \} return; \}/, "Escape does not close the tab's file");
   // (5) review 2026-12-20: without the veil the tree and the chat list stay clickable — a draft goes only with a yes
   assert.match(f.modal, /unsavedArtifact\.path = dirty \? artifact\.path : null;/, "the tab reports its unsaved text");
@@ -76,6 +80,8 @@ test("counter-tests: each sabotage is caught", () => {
     "no place": ["tabs", " || state.active === ARTIFACTS ? state.active", " ? state.active"],
     "a reload pulls the tab forward": ["pane", "if (!reload) chatTabs.openView(ARTIFACTS);", "chatTabs.openView(ARTIFACTS);"],
     "always a window": ["pane", "slot={tabView.kind === ARTIFACTS ? tabView.slot : null}", ""],
+    "the file goes with the place": ["modal", "if (inline) return host ? createPortal(sheetContent, host) : null;", "if (inline) { if (!slot) return null;\n    return createPortal(sheetContent, slot); }"],
+    "the box never moves in": ["modal", "if (slot && host.parentNode !== slot) slot.appendChild(host);", ""],
     "Escape closes": ["modal", "if (inlineRef.current) { if (asksRef.current) { leaveRef.current = null; setCloseQuestions(false); } return; }", ""],
     "another file drops the draft": ["pane", "if (!reload && !(await leaveArtifact(question, t, artifact))) return;", ""],
     "another chat drops the draft": ["pane", "if (id !== activeIdRef.current && !(await leaveArtifact(question, t))) return;", ""],
