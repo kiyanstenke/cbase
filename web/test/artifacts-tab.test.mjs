@@ -26,6 +26,7 @@ const FILES = {
   share: read("components", "viewer", "SharePanel.tsx"),
   outputs: read("components", "chat", "outputsStore.ts"),
   outputsTree: read("components", "chat", "OutputsFolder.tsx"),
+  codeArea: read("components", "chat", "ChatCodeArea.tsx"),
 };
 
 function check(f) {
@@ -60,6 +61,10 @@ function check(f) {
   assert.match(f.outputs, /if \(kind === "pdf" \|\| kind === "office" \|\| kind === "none"\) \{ openOutputFile\(chatId, path\); return; \}\n\s*openViewTab\(chatId, \{ type: "output", chatId, path \}\);/, "an output file opens as a tab");
   assert.match(f.outputs, /if \(target\.kind === "file"\) showOutputFile\(chatId, target\.path\);/, "a path in the chat text opens it in the middle");
   assert.doesNotMatch(f.outputs, /open = \{ chatId, path: target\.path \}/, "a path in the chat text opens no window");
+  // (9) a View tab lies over the mounted code panes (z-10); the pane beneath is invisible, else its side bar's sash (z-30) shows
+  //     through and lights up under the pointer although no side bar is to be seen
+  assert.match(f.codeArea, /className="absolute inset-0 z-10 flex min-h-0 min-w-0 bg-panel" data-chat-view-tab/, "the View tab lies over the panes");
+  assert.match(f.codeArea, /className=\{front \? `flex min-h-0 min-w-0 flex-1\$\{activeTab\?\.kind === "view" \? " invisible" : ""\}` : "hidden"\}/, "the pane under a View tab is invisible");
   assert.match(f.outputsTree, /onClick=\{\(\) => showOutputFile\(chatId, k\.entry\.path\)\}/, "the outputs tree opens it in the middle");
 }
 
@@ -79,6 +84,7 @@ test("counter-tests: each sabotage is caught", () => {
     "asks per render": ["share", "}, [open, publicHalf, sourceKey]);", "}, [open, publicHalf, source]);"],
     "a chat link opens the window": ["outputs", "if (target.kind === \"file\") showOutputFile(chatId, target.path);", "if (target.kind === \"file\") openOutputFile(chatId, target.path);"],
     "every output in the window": ["outputs", "  openViewTab(chatId, { type: \"output\", chatId, path });\n", "  openOutputFile(chatId, path);\n"],
+    "the code pane shows through a View tab": ["codeArea", '${activeTab?.kind === "view" ? " invisible" : ""}', ""],
     "the tree opens the window": ["outputsTree", "onClick={() => showOutputFile(chatId, k.entry.path)}", "onClick={() => openOutputFile(chatId, k.entry.path)}"],
     "the bar draws the terminal into it": ["side", '{tabView.slot && (tabView.kind === "terminal" || tabView.kind === "browser") && createPortal(', "{tabView.slot && createPortal("],
   };

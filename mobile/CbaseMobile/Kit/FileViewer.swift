@@ -58,6 +58,10 @@ enum FileViewer {
     static var page: URL? { Bundle.main.url(forResource: "viewer", withExtension: "html") }
     static var available: Bool { page != nil }
 
+    /// The reading place per file (ops spec 2026-12-21 "Live-Editor"): the page reports it on every scroll, the next view of the file
+    /// (a new web view) gets it back — another file and Back, the sheet closed and opened again. For the app's life.
+    @MainActor static var places: [String: [String: Double]] = [:]
+
     static let fontKey = "cbase.viewer.font"
     static let fontRange = 11...28
 }
@@ -104,7 +108,7 @@ final class FileViewerModel: ObservableObject {
             accent = String(format: "#%02x%02x%02x", Int(r * 255), Int(g * 255), Int(b * 255))
         }
         echo = nil
-        shown = ["path": path, "name": name, "text": text, "rendered": rendered, "font": font, "anchor": anchor as Any, "editable": editable,
+        shown = ["place": FileViewer.places[path] as Any, "path": path, "name": name, "text": text, "rendered": rendered, "font": font, "anchor": anchor as Any, "editable": editable,
                  "dark": dark, "lang": Loc.lang.rawValue, "accent": accent]
         send()
     }
@@ -175,6 +179,20 @@ struct FileViewerWeb: UIViewRepresentable {
 
     func updateUIView(_ view: WKWebView, context: Context) {}
 
+    /// A jump of the page (a heading, a kept reading place): WebKit's native scroll layer of the document keeps its own offset and hands
+    /// it back after a write from the page, so the app moves that layer — the largest scroller inside the web view.
+    static func scroll(_ web: WKWebView, to top: Double) {
+        var best: UIScrollView?
+        func walk(_ v: UIView) {
+            if let s = v as? UIScrollView, s !== web.scrollView, s.contentSize.height > (best?.contentSize.height ?? 0) { best = s }
+            v.subviews.forEach(walk)
+        }
+        walk(web.scrollView)
+        guard let s = best else { return }
+        let most = max(0, s.contentSize.height - s.bounds.height)
+        s.setContentOffset(CGPoint(x: s.contentOffset.x, y: min(max(0, top), most)), animated: false)
+    }
+
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: "cbase")
     }
@@ -202,6 +220,12 @@ struct FileViewerWeb: UIViewRepresentable {
                 }
             case "link":
                 if let path = m["path"] as? String { model.onLink(path) }
+            case "scroll":
+                if let top = m["top"] as? Double, let web = model.webView { FileViewerWeb.scroll(web, to: top) }
+            case "place":
+                if let path = m["path"] as? String, let pos = m["pos"] as? Double, let past = m["past"] as? Double {
+                    FileViewer.places[path] = ["pos": pos, "past": past]
+                }
             case "change":
                 if let text = m["text"] as? String { model.echo = text; model.onEdit(text) }
             case "external":

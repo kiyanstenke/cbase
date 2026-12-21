@@ -595,6 +595,8 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   );
   const live = (text: string, onChange?: (v: string) => void) => (
     <Live
+      // The reading place per file: another tab in front, another file and back, the window closed and opened again.
+      scrollKey={`artifact:${viewer?.source ? JSON.stringify(viewer.source) : artifact.path}`}
       text={text}
       onChange={onChange}
       path={artifact.path}

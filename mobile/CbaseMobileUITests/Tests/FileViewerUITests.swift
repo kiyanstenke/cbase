@@ -47,4 +47,80 @@ final class FileViewerUITests: CbaseUITestBase {
         XCTAssertTrue(saved().contains("Login-Fehler"), "The edit may only insert, not replace the file")
         _ = fixturePost(server + "/fixture/reset-run", body: [:])
     }
+
+    /// The table of contents jumps (ops spec 2026-12-21 "Live-Editor"): WebKit keeps the caret of the editable surface in view, so a jump
+    /// without the caret bounced back to the top.
+    func testTableOfContentsJumpsToTheHeading() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        try openFirstChat(app)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-composer"].waitForExistence(timeout: 25))
+        app.buttons["chat-menu"].tap()
+        XCTAssertTrue(app.buttons["Artifacts"].waitForExistence(timeout: 8))
+        app.buttons["Artifacts"].tap()
+        let folder = app.buttons["artifact-dir-issues"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 20))
+        folder.tap()
+        let file = app.buttons["artifact-file-01-login.md"]
+        XCTAssertTrue(file.waitForExistence(timeout: 10))
+        file.tap()
+        let web = app.webViews["file-viewer"]
+        XCTAssertTrue(web.waitForExistence(timeout: 20))
+        XCTAssertTrue(web.staticTexts["Abschnitt 1"].waitForExistence(timeout: 15))
+
+        let options = app.buttons["viewer-options"]
+        XCTAssertTrue(options.waitForExistence(timeout: 10))
+        options.tap()
+        let entry = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Abschnitt 10")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "The table of contents lists no Abschnitt 10")
+        entry.tap()
+        Thread.sleep(forTimeInterval: 1.5)
+        attach(app, "After the jump to Abschnitt 10")
+        let target = web.staticTexts["Abschnitt 10"]
+        XCTAssertTrue(target.waitForExistence(timeout: 5) && target.isHittable, "The jump did not reach the heading")
+        XCTAssertFalse(web.staticTexts["Abschnitt 1"].isHittable, "The jump bounced back to the top")
+    }
+
+    /// The reading place stays (ops spec 2026-12-21 "Live-Editor"): scrolled down, back to the tree and the file opened again — a new
+    /// web view — it stands where it was, not at the top.
+    func testMarkdownKeepsItsReadingPlace() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        try openFirstChat(app)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-composer"].waitForExistence(timeout: 25))
+        app.buttons["chat-menu"].tap()
+        XCTAssertTrue(app.buttons["Artifacts"].waitForExistence(timeout: 8))
+        app.buttons["Artifacts"].tap()
+        let folder = app.buttons["artifact-dir-issues"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 20))
+        folder.tap()
+        let file = app.buttons["artifact-file-01-login.md"]
+        XCTAssertTrue(file.waitForExistence(timeout: 10))
+        file.tap()
+
+        let web = app.webViews["file-viewer"]
+        XCTAssertTrue(web.waitForExistence(timeout: 20))
+        let first = web.staticTexts["Abschnitt 1"]
+        XCTAssertTrue(first.waitForExistence(timeout: 15))
+        for _ in 0..<3 { web.swipeUp(velocity: .slow) }
+        Thread.sleep(forTimeInterval: 1.0)
+        let late = web.staticTexts["Abschnitt 10"]
+        XCTAssertTrue(late.waitForExistence(timeout: 5) && late.isHittable, "Scrolling did not reach the later sections")
+        XCTAssertFalse(first.exists && first.isHittable, "Scrolled, but the top still shows")
+
+        // Without unsaved text the system's Back leads to the tree.
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(file.waitForExistence(timeout: 10))
+        file.tap()
+        let again = app.webViews["file-viewer"]
+        XCTAssertTrue(again.waitForExistence(timeout: 20))
+        let lateAgain = again.staticTexts["Abschnitt 10"]
+        XCTAssertTrue(lateAgain.waitForExistence(timeout: 15), "The document is not drawn again")
+        Thread.sleep(forTimeInterval: 1.0)
+        attach(app, "File opened again at its reading place")
+        XCTAssertTrue(lateAgain.isHittable, "The file opened again at the top, not where it was read")
+        XCTAssertFalse(again.staticTexts["Abschnitt 1"].isHittable, "The file opened again at the top")
+    }
 }

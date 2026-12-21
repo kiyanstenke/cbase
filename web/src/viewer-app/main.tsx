@@ -7,16 +7,19 @@
 import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { Format, Live } from "@/components/viewer/lazy";
+import { keepPlace, onPlace, type Place } from "@/components/viewer/live/places";
 import { viewKind, type ViewKind } from "@/lib/viewer/kind";
 import { applyMode } from "@/lib/theme";
 
-type Shown = { path: string; name: string; text: string; kind?: ViewKind; rendered?: boolean; font: number; anchor?: string | null; editable?: boolean };
+type Shown = { path: string; name: string; text: string; kind?: ViewKind; rendered?: boolean; font: number; anchor?: string | null; editable?: boolean; place?: Place | null };
 type Message =
   | { type: "ready" }
   | { type: "outline"; entries: Array<{ id: string; level: number; text: string }> }
   | { type: "link"; path: string }
   | { type: "external"; href: string }
-  | { type: "change"; text: string };
+  | { type: "change"; text: string }
+  | { type: "place"; path: string; pos: number; past: number }
+  | { type: "scroll"; top: number };
 
 const post = (m: Message) => {
   const w = window as unknown as { webkit?: { messageHandlers?: { cbase?: { postMessage: (m: unknown) => void } } } };
@@ -28,7 +31,8 @@ export const fileAddress = (path: string) => `cbase-file://f/?path=${encodeURICo
 
 let show: (s: Shown) => void = () => {};
 let setFont: (n: number) => void = () => {};
-let scrollToHeading: (id: string) => void = () => {};
+/** The live surface's own jump (set while it stands): it moves the caret along and goes through the app (`scrollHost`). */
+let scrollToHeading: ((id: string) => void) | null = null;
 /** A link outward goes to the app (Safari): the web view opens no windows. Stable, so the editor's drawing is not made anew. */
 const external = (href: string) => post({ type: "external", href });
 
@@ -49,6 +53,9 @@ function App() {
         // which keeps the draft and saves it.
         <Live
           key={shown.path}
+          scrollKey={shown.path}
+          // WebKit's native scroll layer keeps its offset over a write from the page: the app moves it.
+          scrollHost={(top) => post({ type: "scroll", top })}
           text={shown.text}
           onChange={shown.editable ? (text) => post({ type: "change", text }) : undefined}
           path={shown.path}
@@ -82,11 +89,20 @@ document.addEventListener("click", (e) => {
     // The language as the web app keeps it (lib/i18n.ts reads it when the views mount) — not `setLang`, which would also tell a backend.
     if (s.lang) { try { localStorage.setItem("cbase-lang", s.lang); } catch { /* none */ } document.documentElement.lang = s.lang; }
     if (s.accent) document.documentElement.style.setProperty("--color-accent", s.accent);
+    // The app's web view is made anew per file: the place it kept comes back in before the surface mounts.
+    if (s.place) keepPlace(s.path, s.place, false);
+    scrollToHeading = null; // the surface that comes sets it again
     show(s);
   },
   setFont: (n: number) => setFont(n),
   setTheme: (dark: boolean) => { applyMode(dark ? "dark" : "light"); },
-  scrollTo: (id: string) => { const el = document.getElementById(id); if (el) el.scrollIntoView({ block: "start" }); else scrollToHeading(id); },
+  scrollTo: (id: string) => {
+    if (scrollToHeading) { scrollToHeading(id); return; }
+    document.getElementById(id)?.scrollIntoView({ block: "start" });
+  },
 };
+
+// Every reading place goes to the app, which keeps it per file across views.
+onPlace((path, p) => post({ type: "place", path, pos: p.pos, past: p.past }));
 
 createRoot(document.getElementById("root") as HTMLElement).render(<App />);

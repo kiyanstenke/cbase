@@ -23,6 +23,7 @@ import { printDocument, copyDocument } from "@/components/viewer/output";
 import { enhance } from "@/components/viewer/enhance";
 import { ReadingMode, concealPlugin, editorTheme, focusField, focusObserver, readingTheme, tablesField } from "@/components/MarkdownEditor";
 import { blockHtml, liveHighlight, liveRendering, type LiveContext } from "@/components/viewer/live/extensions";
+import { keepPlace, placeOf } from "@/components/viewer/live/places";
 import "katex/dist/katex.min.css";
 import "../viewer.css";
 
@@ -57,13 +58,20 @@ export type LiveProps = {
   onExternal?: (href: string) => void;
   /** A touch screen: a tap opens a drawn link even while editing. */
   openOnTap?: boolean;
+  /** Under this name the reading place is kept while the surface is away (another tab in front, the window closed) and taken up
+   *  again when it comes back. Missing: nothing is kept. */
+  scrollKey?: string;
+  /** The host moves the scroller itself, to this many pixels from the top. iOS: WebKit's native scroll layer keeps its own offset and
+   *  hands it back to the page after a write from the page — a heading jump and a kept place go through the app. */
+  scrollHost?: (top: number) => void;
 };
+
 
 const icon = (d: React.ReactNode) => (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{d}</svg>
 );
 
-export default function LivePane({ text, onChange, path, imageUrl, onFile, linkFor, share, anchor, focus, bare, font, onOutline, control, onExternal, openOnTap }: LiveProps) {
+export default function LivePane({ text, onChange, path, imageUrl, onFile, linkFor, share, anchor, focus, bare, font, onOutline, control, onExternal, openOnTap, scrollKey, scrollHost }: LiveProps) {
   const t = useT();
   const [prefs, setPrefs] = useViewerPrefs();
   const cm = useRef<ReactCodeMirrorRef>(null);
@@ -84,13 +92,40 @@ export default function LivePane({ text, onChange, path, imageUrl, onFile, linkF
   const outline = useMemo<OutlineEntry[]>(() => renderMarkdown(shown, titles).outline, [shown, titles]);
   const outlineRef = useRef(outline); outlineRef.current = outline;
 
+  // A jump through the host (`scrollHost`): the page learns of the moved layer only with the next scroll event, and the editor drawing
+  // the lines there corrects its scroll anchor from the old offset in between — so the jump is checked and made again until the
+  // scroller stands there (bounded; the reader's own action ends it).
+  const hostRef = useRef(scrollHost); hostRef.current = scrollHost;
+  const jumpRef = useRef(0);
+  const jump = useCallback((v: EditorView, top: number) => {
+    const host = hostRef.current;
+    if (!host) { v.scrollDOM.scrollTop = top; return; }
+    clearTimeout(jumpRef.current);
+    const go = (tries: number) => {
+      host(Math.max(0, top));
+      jumpRef.current = window.setTimeout(() => {
+        const s = v.scrollDOM, most = s.scrollHeight - s.clientHeight;
+        if (tries < 10 && Math.abs(s.scrollTop - Math.min(top, most)) > 4) go(tries + 1);
+      }, 150);
+    };
+    go(0);
+  }, []);
+  useEffect(() => {
+    const stop = () => clearTimeout(jumpRef.current);
+    const acts = ["wheel", "touchstart", "keydown"];
+    for (const e of acts) document.addEventListener(e, stop, { capture: true, passive: true });
+    return () => { stop(); for (const e of acts) document.removeEventListener(e, stop, { capture: true }); };
+  }, []);
   const scrollToLine = useCallback((line: number) => {
     const v = cm.current?.view;
     if (!v) return;
     const doc = v.state.doc;
     const at = doc.line(Math.min(Math.max(1, line + 1), doc.lines)).from;
-    v.dispatch({ effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 8 }) });
-  }, []);
+    // The caret goes along: WebKit (iOS) keeps the selection of an editable surface in view and pulls the scroller back to it.
+    if (!hostRef.current) { v.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "start", yMargin: 8 }) }); return; }
+    v.dispatch({ selection: { anchor: at } });
+    v.requestMeasure({ read: () => v.lineBlockAt(at).top + v.documentPadding.top - 8, write: (top) => jump(v, top) });
+  }, [jump]);
   const scrollTo = useCallback((id: string) => {
     const o = outlineRef.current;
     let i = o.findIndex((h) => h.id === id);
@@ -145,6 +180,59 @@ export default function LivePane({ text, onChange, path, imageUrl, onFile, linkF
     anchorDone.current = anchor;
     scrollTo(anchor);
   }, [anchor, view, outline, scrollTo]);
+
+  // The reading place: taken up when the editor stands (a deep link's heading wins), then kept on every scroll.
+  useEffect(() => {
+    if (!view || !scrollKey) return;
+    const s = view.scrollDOM;
+    const kept = anchor ? null : placeOf(scrollKey);
+    // Taken up while the surface settles: the app's web view gets its height after the page drew, and drawn blocks (diagrams, images,
+    // math) still change the document's height — so the place is set again on every size change and every foreign scroll until the
+    // reader acts anywhere on the page (bounded). Meanwhile no place is kept: the settling scroll would overwrite it with the top.
+    let settling = Boolean(kept && kept.pos <= view.state.doc.length);
+    // The caret goes along: WebKit (iOS) keeps the selection of an editable surface in view and would pull the scroller back to it.
+    if (kept && settling) view.dispatch({ selection: { anchor: view.state.doc.lineAt(kept.pos).from } });
+    const restore = () => {
+      if (!settling || !kept || s.clientHeight < 40) return;
+      view.requestMeasure({
+        read: () => view.lineBlockAt(Math.min(kept.pos, view.state.doc.length)).top + view.documentPadding.top + kept.past,
+        write: (top) => { if (settling) jump(view, top); },
+      });
+    };
+    const settled = () => { settling = false; };
+    let retries = 0, later = 0;
+    const retry = () => {
+      if (later || retries >= 20) return;
+      retries += 1;
+      later = window.setTimeout(() => { later = 0; restore(); }, 100);
+    };
+    restore();
+    const sized = new ResizeObserver(restore);
+    sized.observe(s);
+    sized.observe(view.contentDOM);
+    const acts = ["wheel", "touchstart", "pointerdown", "keydown"];
+    for (const e of acts) document.addEventListener(e, settled, { capture: true, passive: true });
+    let frame = 0;
+    const keep = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (settling) { retry(); return; }
+        // A surface on its way out (the app's view popped, a hidden tab) collapses and scrolls to the top: that is no reading place.
+        if (s.clientHeight < 40 || document.visibilityState === "hidden") return;
+        const top = s.scrollTop - view.documentPadding.top;
+        const block = view.lineBlockAtHeight(Math.max(0, top));
+        keepPlace(scrollKey, { pos: block.from, past: Math.max(0, top - block.top) });
+      });
+    };
+    s.addEventListener("scroll", keep, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(later);
+      sized.disconnect();
+      s.removeEventListener("scroll", keep);
+      for (const e of acts) document.removeEventListener(e, settled, { capture: true });
+    };
+  }, [view, scrollKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The heading in view (the table of contents marks it).
   useEffect(() => {

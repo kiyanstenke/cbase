@@ -16,6 +16,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   find, text size, line width, print, copy and share. This holds for artifacts, the View tab, Markdown files in the code tab
   (which no longer offers a separate Markdown preview), the editors for context, agents and skills, and iOS, where an own
   Markdown file is edited in the same surface and saved as before. Tables, trees and HTML keep their "Preview | Source" switch.
+- The reading place is kept. A Markdown file scrolled down stands where it was read when it comes back: after another tab in
+  front, another file and back, or the window closed and opened again (for the page's life). On iOS the app keeps it per file
+  while it runs.
 - Output files open in the middle. A file path in the chat text that points into the chat's outputs, and a file in the bar's
   outputs tree, now open as a tab next to the chat instead of a window over it; only PDFs and office documents, which the tab
   cannot show, still open in the window.
@@ -158,6 +161,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- The side bar's edge no longer lights up under the pointer through a file open in a chat tab: the code pane beneath the tab is
+  now hidden while the tab is in front.
+- iOS: the file viewer's table of contents jumps to the heading again; the jump was pulled back to the top of an editable file.
 - Markdown editor (web): tables and code blocks of an editable Markdown file draw again in the live preview; their widgets
   declared a field named like CodeMirror's own `editable` getter, which threw in the browser bundle.
 - Codex subagents and chats in a project no longer fail with "refresh token was revoked" after a few days or after signing in again. The Codex login now lives in one shared folder that every project container mounts, and each Codex home links to it: a new sign-in reaches every project at once, and a token refresh inside a project is saved for everyone instead of spending the login. Every project container is recreated once, in its next idle moment.

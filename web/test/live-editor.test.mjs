@@ -219,6 +219,7 @@ const Q = {
   editor: read("src", "components", "MarkdownEditor.tsx"),
   lazy: read("src", "components", "viewer", "lazy.tsx"),
   live: SOURCE,
+  pane: read("src", "components", "viewer", "live", "LivePane.tsx"),
 };
 function binding(q) {
   assert.match(q.lazy, /const LiveEditor = lazy\(\(\) => import\("\.\/live\/LivePane"\)\);/, "the live editor is loaded on demand");
@@ -226,7 +227,7 @@ function binding(q) {
   assert.match(q.artifacts, /\{edited \? live\(draft, setDraft\) : live\(readyText\?\.content \?\? ""\)\}/, "an own file editable, a foreign one read-only");
   assert.doesNotMatch(q.artifacts, /"split"|Side by side/, "no side by side any more");
   assert.match(q.artifacts, /const switchable = formatFile && !mediaFile/, "Preview | Source only for the other formats");
-  assert.match(q.view, /\? <Live text=\{file\.text\}/, "the View tab draws Markdown live");
+  assert.match(q.view, /\? <Live scrollKey=\{tabKey\} text=\{file\.text\}/, "the View tab draws Markdown live");
   assert.match(q.page, /<Live\n\s+key=\{shown\.path\}/, "the iOS page draws Markdown live");
   assert.match(q.code, /const live = activePath && isMarkdown\(activePath\) \? liveExtensions\(activePath\) : null;/, "the code tab draws Markdown in its editor");
   assert.match(q.code, /void import\("@\/components\/viewer\/live\/code"\)\.then\(setLiveMd\)/, "the code tab loads it on demand");
@@ -234,17 +235,43 @@ function binding(q) {
   assert.doesNotMatch(q.editor, /from "@\/components\/viewer\/live/, "never statically (the chat would carry KaTeX)");
   assert.match(q.editor, /const task = view\.state\.facet\(LiveDrawn\) && node\.node\.nextSibling\?\.name === "Task"/, "a task's bullet goes only where the live set draws its box");
   assert.match(q.live, /return \[LiveCtx\.of\(ctx\), LiveDrawn\.of\(true\),/, "the live set says it draws");
+  // The reading place survives another tab in front: kept on scroll, taken up when the surface comes back (a deep link wins), for the
+  // View tab and for artifacts.
+  assert.match(q.pane, /const kept = anchor \? null : placeOf\(scrollKey\);/, "a deep link's heading wins over the kept place");
+  assert.match(q.pane, /read: \(\) => view\.lineBlockAt\(Math\.min\(kept\.pos, view\.state\.doc\.length\)\)\.top \+ view\.documentPadding\.top \+ kept\.past,\n\s+write: \(top\) => \{ if \(settling\) jump\(view, top\); \},/, "the kept place is taken up");
+  // iOS: WebKit's native scroll layer wins over a write from the page — a jump goes through the host and is checked until it stands
+  assert.match(q.pane, /if \(!host\) \{ v\.scrollDOM\.scrollTop = top; return; \}/, "without a host the page scrolls itself");
+  assert.match(q.pane, /if \(tries < 10 && Math\.abs\(s\.scrollTop - Math\.min\(top, most\)\) > 4\) go\(tries \+ 1\);/, "a jump the page undid is made again");
+  assert.match(q.pane, /v\.requestMeasure\(\{ read: \(\) => v\.lineBlockAt\(at\)\.top \+ v\.documentPadding\.top - 8, write: \(top\) => jump\(v, top\) \}\);/, "a heading jump goes through the host");
+  // iOS WebKit keeps the caret of an editable surface in view: a place or a heading jump without the caret is pulled back to the top
+  assert.match(q.pane, /if \(kept && settling\) view\.dispatch\(\{ selection: \{ anchor: view\.state\.doc\.lineAt\(kept\.pos\)\.from \} \}\);/, "the caret goes to the kept place");
+  assert.match(q.pane, /v\.dispatch\(\{ selection: \{ anchor: at \}, effects: EditorView\.scrollIntoView\(at, \{ y: "start", yMargin: 8 \}\) \}\); return; \}\n\s+v\.dispatch\(\{ selection: \{ anchor: at \} \}\);/, "the caret goes to the heading");
+  assert.match(q.pane, /if \(settling\) \{ retry\(\); return; \}/, "a foreign scroll while settling is set again, not kept");
+  assert.match(q.pane, /keepPlace\(scrollKey, \{ pos: block\.from, past: Math\.max\(0, top - block\.top\) \}\);/, "the place is kept as a position");
+  assert.match(q.pane, /s\.addEventListener\("scroll", keep, \{ passive: true \}\);/, "kept on every scroll");
+  assert.match(q.view, /<Live scrollKey=\{tabKey\}/, "the View tab keeps its place");
+  assert.match(q.artifacts, /scrollKey=\{`artifact:\$\{viewer\?\.source \? JSON\.stringify\(viewer\.source\) : artifact\.path\}`\}/, "an artifact keeps its place");
   assert.doesNotMatch(q.live, /readonly editable\b/, "no widget field `editable` (it overrides CodeMirror's getter; the task box is drawn only in a view)");
 }
 const BINDING_SABOTAGES = {
   "Markdown artifact as before": ["artifacts", "const liveDoc = markdownFile && (edited || (!!readyText && !editorComes));", "const liveDoc = false;"],
   "foreign file editable": ["artifacts", "{edited ? live(draft, setDraft) : live(readyText?.content ?? \"\")}", "{live(draft, setDraft)}"],
-  "View tab with the reader": ["view", "? <Live text={file.text}", "? <Reader text={file.text}"],
+  "View tab with the reader": ["view", "? <Live scrollKey={tabKey} text={file.text}", "? <Reader scrollKey={tabKey} text={file.text}"],
   "code tab without the live set": ["code", "const live = activePath && isMarkdown(activePath) ? liveExtensions(activePath) : null;", "const live = null;"],
   "field editor imports statically": ["editor", "import { useT } from \"@/lib/i18n\";", "import { useT } from \"@/lib/i18n\";\nimport { liveRendering } from \"@/components/viewer/live/extensions\";"],
   "task box shadows editable": ["live", "constructor(readonly checked: boolean, readonly writable: boolean)", "constructor(readonly checked: boolean, readonly editable: boolean)"],
   "bullet gone without a box": ["editor", "const task = view.state.facet(LiveDrawn) && node.node", "const task = node.node"],
   "live set silent": ["live", "LiveDrawn.of(true), ", ""],
+  "place not taken up": ["pane", "write: (top) => { if (settling) jump(view, top); },", "write: () => {},"],
+  "jump made once": ["pane", "if (tries < 10 && Math.abs(s.scrollTop - Math.min(top, most)) > 4) go(tries + 1);", ""],
+  "heading jump past the host": ["pane", "write: (top) => jump(v, top) });", "write: (top) => { v.scrollDOM.scrollTop = top; } });"],
+  "caret stays at the top": ["pane", "if (kept && settling) view.dispatch({ selection: { anchor: view.state.doc.lineAt(kept.pos).from } });", ""],
+  "heading jump without the caret": ["pane", "    v.dispatch({ selection: { anchor: at } });\n", ""],
+  "settling scroll kept as the place": ["pane", "if (settling) { retry(); return; }", ""],
+  "place never kept": ["pane", "s.addEventListener(\"scroll\", keep, { passive: true });", ""],
+  "place beats the deep link": ["pane", "const kept = anchor ? null : placeOf(scrollKey);", "const kept = placeOf(scrollKey);"],
+  "View tab forgets": ["view", "<Live scrollKey={tabKey}", "<Live"],
+  "artifact forgets": ["artifacts", "scrollKey={`artifact:${viewer?.source ? JSON.stringify(viewer.source) : artifact.path}`}", ""],
   "live editor eager": ["lazy", "const LiveEditor = lazy(() => import(\"./live/LivePane\"));", "import LiveEditor from \"./live/LivePane\";"],
 };
 test("(2) binding: artifacts, View tab, iOS page and code tab draw Markdown live; the editor loads it on demand", () => binding(Q));

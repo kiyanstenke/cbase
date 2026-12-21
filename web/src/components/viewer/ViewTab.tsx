@@ -87,7 +87,7 @@ export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
       )}
       <div className="min-h-0 min-w-0 flex-1">
         {kind === "markdown"
-          ? <Live text={file.text} path={source.path} imageUrl={imageUrl} onFile={onFile} linkFor={linkFor} anchor={anchor} focus
+          ? <Live scrollKey={tabKey} text={file.text} path={source.path} imageUrl={imageUrl} onFile={onFile} linkFor={linkFor} anchor={anchor} focus
               share={(b) => <SharePanel source={source} signedInLink={() => linkFor(null)} {...b} />} />
           : <Format kind={kind} path={source.path} name={sourceName(source)} text={file.text} url={fileUrl(source, source.path, true)} rendered={rendered} />}
       </div>

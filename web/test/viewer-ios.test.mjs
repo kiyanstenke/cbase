@@ -55,7 +55,7 @@ function checkContract(page, swift) {
     assert.match(page, new RegExp(`^  ${fn}: \\(`, "m"), `the page answers ${fn} (a member of window.cbaseViewer)`);
     assert.match(swift, new RegExp(`window\\.cbaseViewer\\.${fn}\\(`), `the app calls ${fn}`);
   }
-  for (const type of ["ready", "outline", "link", "external", "change"]) {
+  for (const type of ["ready", "outline", "link", "external", "change", "place", "scroll"]) {
     assert.match(page, new RegExp(`post\\(\\{ type: "${type}"`), `the page posts ${type}`);
     assert.match(swift, new RegExp(`case "${type}"`), `the app handles ${type}`);
   }
@@ -68,6 +68,17 @@ function checkContract(page, swift) {
   assert.match(page, /onChange=\{shown\.editable \? \(text\) => post\(\{ type: "change", text \}\) : undefined\}/, "the page reports edits only for an editable file");
   assert.match(swift, /"editable": editable,/, "the app says whether the file is editable");
   assert.match(swift, /editable: trail\.isEmpty && onEdit != nil, dark:/, "only the host's own file is editable, not one opened by a link");
+  // The reading place across views: the page reports it, the app keeps it per file and hands it back before the surface mounts.
+  assert.match(page, /onPlace\(\(path, p\) => post\(\{ type: "place", path, pos: p\.pos, past: p\.past \}\)\);/, "the page reports the place");
+  assert.match(page, /if \(s\.place\) keepPlace\(s\.path, s\.place, false\);\n\s+scrollToHeading = null;[^\n]*\n\s+show\(s\);/, "the page takes the app's place before showing");
+  // A jump (a heading, the kept place): WebKit's native scroll layer wins over a write from the page — the app moves it, and the
+  // table of contents goes through the live surface, not through an element's scrollIntoView.
+  assert.match(page, /scrollHost=\{\(top\) => post\(\{ type: "scroll", top \}\)\}/, "the page hands its jumps to the app");
+  assert.match(swift, /case "scroll":\n\s+if let top = m\["top"\] as\? Double, let web = model\.webView \{ FileViewerWeb\.scroll\(web, to: top\) \}/, "the app moves the native layer");
+  assert.match(swift, /s\.setContentOffset\(CGPoint\(x: s\.contentOffset\.x, y: min\(max\(0, top\), most\)\), animated: false\)/, "to the asked offset");
+  assert.match(page, /if \(scrollToHeading\) \{ scrollToHeading\(id\); return; \}/, "the table of contents goes through the live surface");
+  assert.match(swift, /FileViewer\.places\[path\] = \["pos": pos, "past": past\]/, "the app keeps the place per file");
+  assert.match(swift, /shown = \["place": FileViewer\.places\[path\] as Any,/, "and hands it back");
   assert.match(page, /onExternal=\{external\}\n\s+openOnTap/, "outward links go to the app, a tap opens a drawn link");
   assert.match(swift, /if let text = m\["text"\] as\? String \{ model\.echo = text; model\.onEdit\(text\) \}/, "the app hands the edit to its host and remembers it");
   assert.match(swift, /if trail\.isEmpty && t != model\.echo \{ present\(\) \}/, "the echo of an own edit is not shown anew");
@@ -103,6 +114,10 @@ test("counter-tests: each sabotage is caught", () => {
     "the edit not handed on": () => checkContract(PAGE, SWIFT.replace("model.echo = text; model.onEdit(text)", "model.echo = text")),
     "the echo shown anew": () => checkContract(PAGE, SWIFT.replace("if trail.isEmpty && t != model.echo { present() }", "if trail.isEmpty { present() }")),
     "a foreign file editable": () => checkContract(PAGE.replace("onChange={shown.editable ? (text) => post({ type: \"change\", text }) : undefined}", "onChange={(text) => post({ type: \"change\", text })}"), SWIFT),
+    "the app ignores jumps": () => checkContract(PAGE, SWIFT.replace("FileViewerWeb.scroll(web, to: top)", "_ = (web, top)")),
+    "the table of contents past the surface": () => checkContract(PAGE.replace("if (scrollToHeading) { scrollToHeading(id); return; }", ""), SWIFT),
+    "the app forgets the place": () => checkContract(PAGE, SWIFT.replace('shown = ["place": FileViewer.places[path] as Any, ', "shown = [")),
+    "the page ignores the app's place": () => checkContract(PAGE.replace("    if (s.place) keepPlace(s.path, s.place, false);\n", ""), SWIFT),
     "a linked file editable": () => checkContract(PAGE, SWIFT.replace("editable: trail.isEmpty && onEdit != nil, dark:", "editable: onEdit != nil, dark:")),
     "outward links into a dead window": () => checkContract(PAGE.replace("          onExternal={external}\n", ""), SWIFT),
     "Markdown with Preview | Source again": () => checkKinds(KIND.replace('export const hasPreview = (k: ViewKind) => k === "table"', 'export const hasPreview = (k: ViewKind) => k === "markdown" || k === "table"'), SWIFT),

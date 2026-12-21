@@ -164,7 +164,9 @@ export function ChatCodeArea({ t, tabs, workspace }: { t: T; tabs: ChatTabsState
         const z = targets.get(targetK)!;
         const front = targetK === treeKey;
         return (
-          <div key={targetK} className={front ? "flex min-h-0 min-w-0 flex-1" : "hidden"} data-chat-code-target={targetK}>
+          // Under a View tab the front pane stays mounted (buffers, scroll, terminal) but invisible: its own layers (the side bar's
+          // sash is z-30) would otherwise reach through the View tab's z-10 and light up under the pointer.
+          <div key={targetK} className={front ? `flex min-h-0 min-w-0 flex-1${activeTab?.kind === "view" ? " invisible" : ""}` : "hidden"} data-chat-code-target={targetK}>
             <CodePane
               apiBase={z.apiBase}
               projectName={targetName(workspace, z)}
