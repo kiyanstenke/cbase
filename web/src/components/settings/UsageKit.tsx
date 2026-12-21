@@ -284,7 +284,7 @@ export function HistoryProgressBar({ title, points, value, format }: {
 
 // ── Quotas (rings) ──────────────────────────────────────────────────────────────────────────────────────────────────────
 // Claude from `/api/usage/claude-limits` (the stored snapshot — no fetch, no `claude doctor`), Codex from
-// `/api/usage/codex` (the local rate-limit snapshot of the rollouts). A credit pot (`group: "credits"`) is NOT a window:
+// `/api/usage/codex` (asked live from the provider, the rollouts only as fallback). A credit pot (`group: "credits"`) is NOT a window:
 // its 100 mean "not open", not "used up" — treated as a window it would win the ring.
 
 /** A quota window as card and list draw it: `used` in percent, `resetsAt` in ms. */

@@ -11,7 +11,7 @@
 import { execFile } from "node:child_process";
 import http from "node:http";
 import { cleanClaudeEnv } from "../claude.js";
-import { PROVIDERS, DEFAULT_LEVEL_SETTING, codexUsage, effortStandard, getActiveProviderId, getConnector, levelOnWire, isProviderId, modelSelectable, providerAuthStatus, setActiveProviderId, setAccountKind, visibleModels, defaultModelInvalid, forgetAccountKind } from "../providers/index.js";
+import { PROVIDERS, DEFAULT_LEVEL_SETTING, codexLiveLimits, codexUsage, effortStandard, getActiveProviderId, getConnector, levelOnWire, isProviderId, modelSelectable, providerAuthStatus, setActiveProviderId, setAccountKind, visibleModels, defaultModelInvalid, forgetAccountKind } from "../providers/index.js";
 import { createTerminal } from "../terminal.js";
 import { healOwnCodexLogin } from "../providers/connectors/codex-login.js";
 import * as limits from "../limits.js";
@@ -66,11 +66,12 @@ export async function accountRoutes(ctx) {
           });
         } catch (e) { return send(res, 503, { error: String(e.message || e) }); }
       }
-      // Codex usage (rate limits) — locally from the session rollouts, no network.
+      // Codex usage (rate limits) — asked live from the provider (providers/connectors/codex-limits.js, cached 60 s);
+      // only when that fails from the session rollouts, which know just the state of the last turn.
       // `ring`/`blocking` as in /api/usage: ring = short window, blocking = what is at its limit
       // (including credit/spend caps, which have no time window at all).
       if (p === "/api/usage/codex" && m === "GET") {
-        const u = codexUsage();
+        const u = (await codexLiveLimits())?.usage || codexUsage();
         const wins = u?.connected ? limits.codexWindows(u) : [];
         return send(res, 200, { ...u, ring: limits.ringPayload(wins), blocking: limits.blockingPayload(wins) });
       }

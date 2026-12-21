@@ -4,7 +4,7 @@
 // The rules:
 //   · The windows `session`/`week` are those of the RING (Claude fiveHour/sevenDay, Codex primary/secondary): start =
 //     resetsAt − window length from the LAST snapshot (Claude `usage_cache_v1` via account/usage.js usageInMemory, Codex
-//     `codexUsage()` from the local rollouts). NEVER a fetch: no fetchUsageLimits, no `claude doctor` (with an expired
+//     the last live answer while recent, else `codexUsage()` from the local rollouts). NEVER a fetch: no fetchUsageLimits, no `claude doctor` (with an expired
 //     token it starts a login refresher). Without a snapshot (or with an expired window) the window slides over the same
 //     length and the response says `windowKnown: false` — otherwise this page and the ring would never agree.
 //   · Separate per provider, the cache split into read and write (the expensive writing would otherwise hide in the
@@ -17,7 +17,7 @@
 import * as store from "../store.js";
 import * as limits from "../limits.js";
 import { T } from "../i18n.js";
-import { codexUsage } from "../providers/index.js";
+import { codexLiveCached, codexUsage } from "../providers/index.js";
 import { catalogModel, openRouterBase, openRouterNetworkAllowed } from "../providers/openrouter-catalog.js";
 import { usageInMemory } from "./usage.js";
 import { equivalent, equivalentModelId, equivalentPlus, equivalentPrices } from "./equivalent.js";
@@ -42,7 +42,13 @@ const afterContract = (list, values) => Object.fromEntries(list.map((k) => [k, v
  * A provider's window: `{ from, until, windowKnown }`. `now` and the snapshots are seams for the guard
  * (`claudeState`, `codexState`); in operation they read usageInMemory and codexUsage — both without network.
  */
-export function windowOf(provider, window, { now = Date.now(), claudeState = () => usageInMemory(), codexState = () => codexUsage() } = {}) {
+// The Codex state without waiting: the last live answer while it is recent (the display keeps it warm), else the rollouts.
+const LIVE_RECENT_MS = 10 * 60_000;
+function codexStateNow() {
+  const live = codexLiveCached();
+  return live && Date.now() - live.at < LIVE_RECENT_MS ? live.usage : codexUsage();
+}
+export function windowOf(provider, window, { now = Date.now(), claudeState = () => usageInMemory(), codexState = codexStateNow } = {}) {
   if (window === "total") return { from: null, until: now, windowKnown: true };
   const length = WINDOW_LENGTH[window];
   const sliding = { from: now - length, until: now, windowKnown: window === "30d" };

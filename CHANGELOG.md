@@ -164,6 +164,12 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - Coming back to the chat's Artifacts tab no longer reloads the open file. The file was drawn straight into the tab's place,
   which goes away while another tab is in front, so editor, diagrams and the place in the text were built anew on every return.
   It now lives in a box of its own that only moves in and out of the tab, and the reading place is taken up again.
+- The Codex usage ring no longer stands at 100 % while work goes on. cbase read the Codex limits only from what the CLI
+  wrote during the last turn, so a limit stayed on screen until the next turn, however long ago it had reset, and an
+  exhausted side bucket (such as "premium") counted as the whole account. The limits are now asked from the provider through
+  `codex app-server` (`account/rateLimits/read`, no tokens, cached for a minute); whether anything is at its limit says the
+  provider's own "ordinary usage allowed". The wait after a Codex limit asks the same way when the failed turn names no
+  window. The session files remain the fallback, and there a limit without a window expires at the next reset before it.
 - The side bar's edge no longer lights up under the pointer through a file open in a chat tab: the code pane beneath the tab is
   now hidden while the tab is in front.
 - iOS: the file viewer's table of contents jumps to the heading again; the jump was pulled back to the top of an editable file.

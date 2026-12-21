@@ -6,7 +6,7 @@
 // back that does not get past both.
 
 import crypto from "node:crypto";
-import { codexRateLimitSnapshot, codexUsage, providerForChat } from "../providers/index.js";
+import { codexLiveLimits, codexRateLimitSnapshot, codexUsage, providerForChat } from "../providers/index.js";
 import * as limits from "../limits.js";
 import * as store from "../store.js";
 import { T, clockText as clockTextValue } from "../i18n.js";
@@ -151,9 +151,16 @@ async function limitWindowsFor(providerId, chat, { force = true } = {}) {
   const model = chat?.model || defaultModelFor(providerId);
   try {
     if (providerId === "codex") {
+      // The rollout of the turn that just failed says WHY it failed; when it shows no exhausted window (a limit of
+      // another bucket, `workspace_member_credits_depleted`, a window written as null), the provider is asked live
+      // (codex-limits.js) — it knows the window and its reset. Only without both the homes of the user container: a
+      // project home counts only with the rollout of its own thread (above).
       const snap = codexRateLimitSnapshot({ threadId: chat?.claudeSessionId || "" });
-      if (snap) return limits.windowForModel(limits.codexWindows(snap), model);
-      // Fallback only via the homes of the user container: a project home counts only with the rollout of its own thread (above).
+      const own = snap ? limits.codexWindows(snap) : [];
+      if (own.some(limits.isExhausted)) return limits.windowForModel(own, model);
+      const live = await codexLiveLimits({ force: true });
+      if (live) return limits.windowForModel(limits.codexWindows(live.snapshot), model);
+      if (snap) return limits.windowForModel(own, model);
       const u = codexUsage("", { projectHomes: false });
       return u?.connected ? limits.windowForModel(limits.codexWindows(u), model) : [];
     }
@@ -207,8 +214,8 @@ function detectCreditSwitch(text) {
 // The value ALWAYS comes from the 60-second cache (`force: false`). A forced network call before every typed message
 // would make the chat sluggish (8 s timeout, 429 locks 90 s) — and the cache is warm anyway through the clients'
 // 45-second poll.
-// The usage state for the gate. Claude only: Codex has no query endpoint, its value comes from the session file of
-// the LAST run and is structurally stale — a gate on it would park without reason or too late.
+// The usage state for the gate. Claude only: the gate guards the extra usage of Claude, and Codex has no extra usage
+// of that kind (its live limits, providers/connectors/codex-limits.js, feed the display and the wait after a limit).
 //
 // Ask FRESH once if the cache shows a number from earlier: a locking window whose reset has already passed is either
 // the old cache (up to 60 s) or a provider that has not rolled yet — only a fresh fetch tells them apart. After that

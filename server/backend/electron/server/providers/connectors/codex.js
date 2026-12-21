@@ -659,7 +659,7 @@ function readCodexCumulative(threadId, codexHome = "") {
 }
 // Which kind of limit struck? `rate_limit_reached_type` is one of primary | secondary | credits |
 // spend_control_reached; in addition an empty credit pot or a set spend cap reveals the same without this field.
-function reachedKind(rl) {
+export function reachedKind(rl) {
   const t = String(rl?.rate_limit_reached_type || "");
   if (t === "primary" || t === "secondary" || t === "credits") return t;
   if (t === "spend_control_reached" || rl?.spend_control_reached === true) return "spend";
@@ -670,6 +670,36 @@ function reachedKind(rl) {
 
 // `projectHomes: false` (the fallback of the limit gate, runs/limit-gate.js): only the backend's homes; an invented
 // limit state of one project then holds no chat of another. The display (/api/usage/codex) reads all.
+// A rate-limit window of a rollout snapshot in the reduced form (also of the live answer, codex-limits.js).
+export function codexWindowOf(w) {
+  return (w && typeof w === "object")
+    ? {
+        usedPercent: typeof w.used_percent === "number" ? w.used_percent : null,
+        windowMinutes: typeof w.window_minutes === "number" ? w.window_minutes : null,
+        resetsAt: typeof w.resets_at === "number" ? new Date(w.resets_at * 1000).toISOString() : null,
+      }
+    : null;
+}
+// The bucket of ordinary work: `codex`, or a snapshot of an older CLI that names none.
+const ordinaryBucket = (rl) => rl.limit_id == null || rl.limit_id === "codex";
+// How long a limit without a window of its own stands when the rollout knows no reset before it (the short window).
+export const LIMIT_WITHOUT_WINDOW_MS = 5 * 3_600_000;
+// Is the limit of the snapshot in line `at` over? → the earliest `resets_at` of the nearest ordinary snapshot before it
+// in the same rollout has passed, or (without one) the rollout was written more than LIMIT_WITHOUT_WINDOW_MS ago.
+function limitWithoutWindowOver(lines, at, mtime, now = Date.now()) {
+  let until = 0;
+  for (let j = at - 1; j >= 0; j--) {
+    if (!lines[j].includes('"rate_limits"')) continue;
+    let rl; try { rl = findRateLimits(JSON.parse(lines[j])); } catch { continue; }
+    if (!rl || !ordinaryBucket(rl)) continue;
+    for (const w of [rl.primary, rl.secondary]) {
+      if (typeof w?.resets_at === "number") until = until ? Math.min(until, w.resets_at * 1000) : w.resets_at * 1000;
+    }
+    if (until) break;
+  }
+  return (until || (Number(mtime) || 0) + LIMIT_WITHOUT_WINDOW_MS) <= now;
+}
+
 export function codexUsage(codexHome = "", { projectHomes = true } = {}) {
   try {
     const roots = codexSessionRoots(codexHome).filter((r) => (projectHomes || !r.project) && fs.existsSync(r.base));
@@ -677,13 +707,7 @@ export function codexUsage(codexHome = "", { projectHomes = true } = {}) {
     const files = rolloutFiles(roots, () => true);
     if (!files.length) return { connected: false };
     files.sort((a, b) => b.m - a.m);
-    const norm = (w) => (w && typeof w === "object")
-      ? {
-          usedPercent: typeof w.used_percent === "number" ? w.used_percent : null,
-          windowMinutes: typeof w.window_minutes === "number" ? w.window_minutes : null,
-          resetsAt: typeof w.resets_at === "number" ? new Date(w.resets_at * 1000).toISOString() : null,
-        }
-      : null;
+    const norm = codexWindowOf;
     // IMPORTANT: do not stop at the first `rate_limits` entry. The current Codex CLI writes snapshots in which
     // `primary`/`secondary` are null (e.g. when the limit runs via credits instead of time windows) — measured on a
     // real account: the newest rollout without windows, 16 of 18 older ones WITH windows. Stopping there shows no ring
@@ -693,7 +717,7 @@ export function codexUsage(codexHome = "", { projectHomes = true } = {}) {
     const usable = (w) => w && typeof w.usedPercent === "number";
     const stillOpen = (w) => !w?.resetsAt || Date.parse(w.resetsAt) > Date.now();
     let newest = null;
-    for (const { p, project } of files.slice(0, 12)) {
+    for (const { p, m, project } of files.slice(0, 12)) {
       let txt; try { txt = rolloutText(p, project); } catch { continue; }
       if (txt === null || !txt.includes('"rate_limits"')) continue;
       const lines = txt.split("\n");
@@ -702,7 +726,15 @@ export function codexUsage(codexHome = "", { projectHomes = true } = {}) {
         let obj; try { obj = JSON.parse(lines[i]); } catch { continue; }
         const rl = findRateLimits(obj);
         if (!rl) continue;
+        // Only the bucket of ordinary work. The CLI keeps several (`codex`, `premium`, …); an exhausted `premium`
+        // bucket (measured 20.12.2026: `workspace_member_credits_depleted`) said "100 %" although work went on.
+        if (!ordinaryBucket(rl)) continue;
         const reached = reachedKind(rl);
+        // A limit without a window of its own (credits, spend, a window written as null) has no reset — read plainly it
+        // held the display at 100 % until the next turn, however long ago the limit struck. It stands until the EARLIEST
+        // reset of the windows before it in the same rollout (from then on the state may have changed; a window still
+        // full shows itself through that older snapshot), else for LIMIT_WITHOUT_WINDOW_MS after the file was written.
+        if (reached && !usable(norm(rl[reached])) && limitWithoutWindowOver(lines, i, m)) continue;
         const snapshot = {
           connected: true,
           primary: norm(rl.primary),
