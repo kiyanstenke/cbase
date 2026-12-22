@@ -101,10 +101,15 @@
 .md-doc pre.md-code:hover .md-copy, .md-doc .md-copy:focus-visible { opacity: 1; }
 .md-doc .md-copy:hover { color: var(--color-fg); }
 
-.md-doc .md-table { overflow-x: auto; }
+/* Words stay whole and a narrow surface scrolls the table sideways, as in the live surface (MarkdownEditor.tsx `.cm-table-widget`). */
+.md-doc .md-table { overflow-x: auto; overscroll-behavior-x: contain; overflow-wrap: normal; word-break: normal; container-type: inline-size; }
 .md-doc table { border-collapse: collapse; font-size: 0.95em; }
 .md-doc th, .md-doc td { padding: 0.4em 0.8em; border: 1px solid var(--color-edge); text-align: left; vertical-align: top; }
 .md-doc th { font-weight: 600; background: var(--color-hover); }
+@container (max-width: 640px) {
+  .md-doc .md-table table { width: max-content; }
+  .md-doc .md-table :is(th, td) { max-width: 17em; }
+}
 .md-doc .md-align-center { text-align: center; }
 .md-doc .md-align-right { text-align: right; }
 

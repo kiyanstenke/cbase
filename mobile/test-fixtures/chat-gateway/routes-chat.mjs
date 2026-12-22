@@ -307,7 +307,8 @@ export async function routesChat(ctx) {
     const outputsMatch = path.match(/^\/api\/chats\/([0-9a-f-]+)\/outputs(\/file)?$/);
     if (outputsMatch && method === "GET") {
       const files = {
-        "review-31.md": "# Review 31\n\nThe report of the outputs.\n",
+        "review-31.md": "# Review 31\n\nThe report of the outputs.\n\n| Requirement | What changed | Where | Result |\n|---|---|---|---|\n"
+          + "| Tolerances missing | The agent reports the nominal value and the deviation, the service computes the limits | reader `app/limits.py` and `app/schemas/reading.py` | Outcome-Probe |\n",
         "tables/a.csv": "name,value\none,1\n",
       };
       if (!outputsMatch[2]) {

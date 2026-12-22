@@ -187,6 +187,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - A workflow agent that continues after a usage limit counts as running from its first moment. Until now the workflow learned it
   only at the agent's end and meanwhile kept new agents of the same provider waiting. A server restart in that stretch lets it
   continue its session instead of starting it anew.
+- Tables in the Markdown surface keep their words whole. On a phone, and in every narrow pane, the columns were squeezed to a few
+  letters; they now take a readable width and the table scrolls sideways.
 - A workflow's card names the phase in which agents work. A script that runs branches in parallel says its phase once, so the
   card kept showing a phase that had long been finished; the list of active runs now reads the same value.
 - The timeline agent enters events also with smaller models: fields that belong to another action are ignored and named in the

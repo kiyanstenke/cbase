@@ -289,3 +289,20 @@ test("(2) counter-probes of the binding", () => {
 });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+// (3) Tables: CodeMirror's `lineWrapping` breaks ANYWHERE and the drawn table inherits it — its columns then shrink to single letters
+//     and nothing is ever wider than the surface, so nothing scrolls. The drawn table takes the rule back, in the live surface and in
+//     the reading view alike. The layout itself is measured in WebKit: FileViewerUITests `testOutputPathInTheChatOpensTheFile`.
+//     Counter-test: strike `overflowWrap: "normal"`, `wordBreak: "normal"` or the narrow rule in MarkdownEditor.tsx => red.
+test("(3) tables keep their words whole and scroll sideways where it is narrow", () => {
+  const upstream = read("node_modules", "@codemirror", "view", "dist", "index.js");
+  assert.match(upstream, /"\.cm-lineWrapping": \{[^}]*overflowWrap: "anywhere"/, "CodeMirror changed its wrapping — the rule below may be needless");
+  const live = read("src", "components", "MarkdownEditor.tsx");
+  const widget = /"\.cm-table-widget": \{([^}]*)\}/.exec(live)?.[1] ?? "";
+  for (const rule of ['overflowX: "auto"', 'overflowWrap: "normal"', 'wordBreak: "normal"', 'containerType: "inline-size"']) assert.ok(widget.includes(rule), `live surface: ${rule}`);
+  assert.match(live, /"@container \(max-width: 640px\)": \{\s*"\.cm-table-widget table": \{ width: "max-content", minWidth: "100%" \},\s*"\.cm-table-widget th, \.cm-table-widget td": \{ maxWidth: "17em" \},/);
+  const css = read("src", "components", "viewer", "viewer.css");
+  const reading = /\.md-doc \.md-table \{([^}]*)\}/.exec(css)?.[1] ?? "";
+  for (const rule of ["overflow-x: auto", "overflow-wrap: normal", "word-break: normal", "container-type: inline-size"]) assert.ok(reading.includes(rule), `reading view: ${rule}`);
+  assert.match(css, /@container \(max-width: 640px\) \{\s*\.md-doc \.md-table table \{ width: max-content; \}/);
+});

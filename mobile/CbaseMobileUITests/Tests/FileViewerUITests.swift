@@ -142,6 +142,22 @@ final class FileViewerUITests: CbaseUITestBase {
         XCTAssertTrue(web.waitForExistence(timeout: 20))
         XCTAssertTrue(web.staticTexts["Review 31"].waitForExistence(timeout: 15), "The file is not drawn")
         attach(app, "File opened from its path")
+
+        // A wide table keeps its words whole and scrolls sideways (web/src/components/MarkdownEditor.tsx `.cm-table-widget`): it once
+        // squeezed the columns to single letters into the width of the phone.
+        let first = web.staticTexts["Tolerances missing"]
+        let last = web.staticTexts["Outcome-Probe"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5), "The table is not drawn")
+        XCTAssertLessThan(first.frame.height, 40, "The first column is squeezed: its two words wrap")
+        XCTAssertGreaterThan(last.frame.minX, app.frame.maxX - 1, "The last column must lie outside before the table is scrolled")
+        for _ in 0..<4 where !(last.frame.maxX <= app.frame.maxX) {
+            let y = first.frame.midY
+            let at = { (x: CGFloat) in app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+            at(320).press(forDuration: 0.02, thenDragTo: at(60))
+            Thread.sleep(forTimeInterval: 0.6)
+        }
+        XCTAssertLessThanOrEqual(last.frame.maxX, app.frame.maxX, "The table does not scroll sideways")
+        attach(app, "Table scrolled to its last column")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["outputs-entry-point"].waitForExistence(timeout: 10), "Back does not lead to the artifacts")
         _ = fixturePost(server + "/fixture/reset-run", body: [:])

@@ -396,13 +396,20 @@ export const editorTheme = EditorView.theme({
   },
   // Table widget: the same measures as `Table` in Markdown.tsx (hairline under each row, 0.95em,
   // semibold header) so a table in the editor looks like a read one.
-  ".cm-table-widget": { margin: "8px 0", overflowX: "auto" },
+  // The text around it wraps anywhere (`lineWrapping`); inherited, a column may shrink to single letters and the table never grows
+  // wider than the surface — nothing to scroll. Words stay whole here; where it is narrow (a phone, a side bar) the columns take
+  // a readable width and the table scrolls sideways. The widget is its own container: it stands in surfaces of every width.
+  ".cm-table-widget": { margin: "8px 0", overflowX: "auto", overscrollBehaviorX: "contain", overflowWrap: "normal", wordBreak: "normal", containerType: "inline-size" },
   ".cm-table-widget table": { width: "100%", borderCollapse: "collapse", fontSize: "0.95em", lineHeight: "1.5" },
   ".cm-table-widget th": { borderBottom: "1px solid var(--color-edge)", padding: "6px 10px", fontWeight: "600", verticalAlign: "top" },
   ".cm-table-widget td": { borderBottom: "1px solid var(--color-edge)", padding: "6px 10px", verticalAlign: "top" },
   ".cm-table-widget code": { fontFamily: "var(--font-mono)", fontSize: "0.9em", background: "var(--color-code)", borderRadius: "6px", padding: "1px 6px" },
   ".cm-table-widget a": { color: "var(--color-accent)", textDecoration: "underline", textUnderlineOffset: "2px" },
   ".cm-table-widget s": { opacity: "0.7" },
+  "@container (max-width: 640px)": {
+    ".cm-table-widget table": { width: "max-content", minWidth: "100%" },
+    ".cm-table-widget th, .cm-table-widget td": { maxWidth: "17em" },
+  },
   // Code block: the same box as `CodeBlock` in Markdown.tsx (rounded-xl, border-edge, bg-code, language as header
   // cb-cs-10 semibold uppercase/dim, <pre> cb-cs-13 p-3 mono). The line height is TIGHT (1.2): the box-drawing characters
   // of a mono font fill ascender to descender (SF Mono ~1.19 em, Menlo ~1.16 em); at the body-text line height (1.65) a
