@@ -5,29 +5,49 @@ import SwiftUI
 ///
 /// It carries what the former chips above the input field said: the description of every background command and
 /// monitor (fallback "No description"), wake time with countdown, reason and follow-up prompt of the wakeup, the two
-/// explanatory sentences. Plus subagents and workflows, each entry with "Open" (the subagent sheet, with the subagent
-/// selected; the workflows' progress tree lives there) and "Stop" where the server has a human stop
-/// (`RunningTasks.hasStop`). Also the background graph workflows: "Open" shows their child chat (only if there is one,
-/// `ChatViewModel.graphChildChat`), "Stop" goes to `…/graph-workflows/:startId/stop`. The list reads the model LIVE: an
-/// entry that ends drops out.
+/// explanatory sentences. Plus subagents, with "Open" (the subagent sheet, with the subagent selected) and "Stop" where the
+/// server has a human stop (`RunningTasks.hasStop`). The list reads the model LIVE: an entry that ends drops out.
+///
+/// WORKFLOWS stand here in full, with the SAME cards as in the subagent sheet (`DynWorkflowCard`, `GraphRunCard`): phases,
+/// agents, tokens, stop. A short row with "Open" would only lead to the same card one sheet further. A tap on a
+/// workflow agent pushes its page (`DynWorkflowAgentPage`) in this sheet, so the card keeps its expanded phases on the way
+/// back; "Open" of a graph workflow shows its child chat.
 ///
 /// HIG form: a `List`, one row per task, `.bordered` buttons (in a list row default buttons would otherwise fire
-/// together), stop with a confirmation like in the subagent sheet and in the tree.
+/// together), stop with a confirmation like in the subagent sheet and in the tree. The cards carry their own surface, so
+/// their rows have none (`card`).
 struct RunningTasksSheet: View {
     @ObservedObject var model: ChatViewModel
-    /// "Open": the root closes this sheet and then opens the subagent sheet.
+    /// "Open" of a subagent: the root closes this sheet and then opens the subagent sheet.
     let onOpen: (RunningTasks.Item) -> Void
+    /// "Open" of a graph workflow with the id of its child chat: the root closes this sheet and then shows the chat.
+    let onOpenChat: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var now = Date()
     @State private var stopQuestion: RunningTasks.Item?
     @State private var stops: Set<String> = []
+    /// The pushed pages: a workflow agent (`DynTreeSelection`), above it the page of one of its calls (block id). ONE path for
+    /// both: with `navigationDestination(item:)` for the agent, the link to a call above it opened nothing.
+    @State private var path = NavigationPath()
+    /// The workflow agent whose page is (or was last) pushed — its transcript carries the calls.
+    @State private var wfAgent: DynTreeSelection?
 
     var body: some View {
         let tasks = model.runningTasks
-        NavigationStack {
+        // The order of the list stays: subagents, workflows, then commands, monitors and the wakeup.
+        let agents = tasks.item.filter { $0.kind == .agent }
+        let workflows = tasks.item.filter { $0.kind == .workflow || $0.kind == .graph }
+        let others = tasks.item.filter { p in !agents.contains { $0.key == p.key } && !workflows.contains { $0.key == p.key } }
+        NavigationStack(path: $path) {
             CbList {
+                if !agents.isEmpty {
+                    Section { ForEach(agents) { p in row(p) } }
+                }
+                if !workflows.isEmpty {
+                    Section { ForEach(workflows) { p in card(p) } }
+                }
                 Section {
-                    ForEach(tasks.item) { p in row(p) }
+                    ForEach(others) { p in row(p) }
                 } footer: {
                     footnote(tasks)
                 }
@@ -43,6 +63,17 @@ struct RunningTasksSheet: View {
             .navigationTitle(L("Running tasks"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { SheetClose(identifier: "chat-tasks-close") { dismiss() } }
+            .navigationDestination(for: DynTreeSelection.self) { selection in agentPage(selection) }
+            // A step of the agent's transcript leads to the page of its call, as in the subagent sheet.
+            .navigationDestination(for: String.self) { id in
+                if let wfAgent, let wf = model.dynAgent(wfAgent), let block = findChatBlock(id, in: model.dynAgentSteps(wfAgent)) {
+                    BlockPage(block: block, root: false, live: wf.run.status == "running" && wf.row.agent.status == "running")
+                } else {
+                    Text(L("This call is no longer available"))
+                        .foregroundStyle(.secondary)
+                        .modifier(SheetHeader(title: "", root: false))
+                }
+            }
         }
         .task {
             // "since …" and the wakeup's countdown, only while the sheet is up.
@@ -65,6 +96,37 @@ struct RunningTasksSheet: View {
         } message: {
             Text(stopText(stopQuestion?.kind))
         }
+    }
+
+    /// A workflow in full: the card of the subagent sheet, on its own surface instead of a list row's.
+    private func card(_ p: RunningTasks.Item) -> some View {
+        Group {
+            if p.kind == .graph {
+                if let run = model.graphView(p.reference) {
+                    GraphRunCard(model: model, run: run, now: now, onOpen: onOpenChat)
+                }
+            } else if let run = model.dynTree.runs.first(where: { $0.runId == p.reference }) {
+                DynWorkflowCard(model: model, run: run, now: now) { selection in
+                    wfAgent = selection
+                    path.append(selection)
+                }
+            }
+        }
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    /// The page of a workflow agent. It stays while the run ends (the tree keeps the run, only the list drops it).
+    @ViewBuilder
+    private func agentPage(_ selection: DynTreeSelection) -> some View {
+        Group {
+            if let wf = model.dynAgent(selection) {
+                DynWorkflowAgentPage(model: model, run: wf.run, row: wf.row)
+            }
+        }
+        .navigationTitle(L("Workflow agent"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func row(_ p: RunningTasks.Item) -> some View {
@@ -92,7 +154,7 @@ struct RunningTasksSheet: View {
                 if !p.reason.isEmpty { detail(L("Reason"), p.reason) }
                 if !p.prompt.isEmpty { detail(L("Then"), p.prompt, mono: true) }
             }
-            let open = p.kind == .agent || p.kind == .workflow || (p.kind == .graph && model.graphView(p.reference).flatMap(model.graphChildChat) != nil)
+            let open = p.kind == .agent
             let stop = RunningTasks.hasStop(p)
             if open || stop {
                 HStack(spacing: 8) {
@@ -182,8 +244,6 @@ struct RunningTasksSheet: View {
 
     private func stopTitle(_ kind: RunningTasks.Kind?) -> String {
         switch kind {
-        case .workflow: return L("Stop this workflow?")
-        case .graph: return L("Stop this graph workflow?")
         case .monitor: return L("Stop this monitor?")
         case .wakeup: return L("Stop this wakeup?")
         default: return L("Stop this subagent?")
@@ -192,8 +252,6 @@ struct RunningTasksSheet: View {
 
     private func stopButton(_ kind: RunningTasks.Kind?) -> String {
         switch kind {
-        case .workflow: return L("Stop workflow")
-        case .graph: return L("Stop graph workflow")
         case .monitor: return L("Stop monitor")
         case .wakeup: return L("Stop wakeup")
         default: return L("Stop")
@@ -202,8 +260,6 @@ struct RunningTasksSheet: View {
 
     private func stopText(_ kind: RunningTasks.Kind?) -> String {
         switch kind {
-        case .workflow: return L("Stop the whole workflow — running agents end, the main agent learns about it in its next turn.")
-        case .graph: return L("The run ends right away; one that has not started yet is dropped.")
         case .monitor: return L("The monitor's command ends; the main agent learns about it in its next turn.")
         case .wakeup: return L("The chat will then not be woken; the main agent learns about it in its next turn.")
         default: return L("The main agent receives a “stopped by the human” result and keeps working.")
@@ -214,8 +270,6 @@ struct RunningTasksSheet: View {
         stops.insert(p.key)
         Task {
             switch p.kind {
-            case .workflow: _ = await model.stopDynWorkflow(p.reference)
-            case .graph: _ = await model.stopGraphStart(p.reference)
             case .monitor: await model.stopMonitor(p.reference)
             case .wakeup: await model.stopWakeup()
             default: await model.stopAgent(p.reference)

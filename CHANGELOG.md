@@ -138,6 +138,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- iOS: the sheet "Running tasks" shows a workflow in full, with the same card as "Background tasks": phases, agents, tokens and
+  stop, instead of a short row with "Open". A tap on one of its agents opens the agent's page in the same sheet.
 - The backend image moves to Claude Code 2.1.354 (Opus 5.6 and Sonnet 5.6) and Codex 0.179.0.
 - cbase's compaction settings decide when a Claude chat is compacted. Since 2.1.334 the Claude CLI compacts on its own near
   400K tokens on 1M models; cbase now lets it step in only when the model's window is really full, as before.

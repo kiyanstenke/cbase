@@ -151,15 +151,13 @@ struct MobileChatView: View {
         .sheet(isPresented: $tasksSheet, onDismiss: {
             if let target = tasksTarget { tasksTarget = nil; agentsSheet = target } else { openRememberedChat() }
         }) {
-            RunningTasksSheet(model: model) { item in
-                if item.kind == .graph {
-                    // A graph workflow opens its child chat, not the agents sheet.
-                    openAfterSheet = model.graphView(item.reference).flatMap(model.graphChildChat)
-                } else {
-                    tasksTarget = SubagentsRequest(selection: item.kind == .agent ? model.blockIdOfAgent(item.reference) : "")
-                }
+            RunningTasksSheet(model: model, onOpen: { item in
+                tasksTarget = SubagentsRequest(selection: model.blockIdOfAgent(item.reference))
                 tasksSheet = false
-            }
+            }, onOpenChat: { chatId in
+                openAfterSheet = chatId
+                tasksSheet = false
+            })
             .cbSheet(.half)
         }
         .confirmationDialog(L("Message"), isPresented: $showingMessageActions, titleVisibility: .visible) {

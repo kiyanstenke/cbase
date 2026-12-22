@@ -15,6 +15,8 @@
 // red; in ChatStage.tsx `tasks={runningTasks}` removed => "wiring" red; in ChatRunStatus.swift the corner `(12, 2)` -> `(12, 2.5)`
 // => "edge" red; in ChatTimelineRow.swift the metric row back to `HexagonMark()` => "edge" red.
 //
+// In RunningTasksSheet.swift the card's row back to `row(p)` => "iOS: a workflow in full" red.
+//
 // Run:  node --test web/test/running-tasks.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -269,6 +271,16 @@ test("iOS: the DYNAMIC keys from RunningTasks.swift (pill, kind) are in the dict
   assert.deepEqual(kinds, Object.values(L.TASK_KIND_WORD), "the kind words in RunningTasks.swift");
   const stands = (k) => words.split("\n").some((z) => z.trim().startsWith(`"${k}":`));
   assert.deepEqual([...pill, ...kinds].filter((k) => !stands(k)), [], "without translation on iOS (showed English)");
+});
+
+test("iOS: a workflow in full -- the sheet shows the card of the agent sheet, not a short row with \"Open\"", () => {
+  const chat = path.resolve(webDir, "..", "mobile", "CbaseMobile", "Chat");
+  const sheet = fs.readFileSync(path.join(chat, "RunningTasksSheet.swift"), "utf8").replace(/^\s*\/\/.*$/gm, "");
+  assert.match(sheet, /ForEach\(workflows\) \{ p in card\(p\) \}/, "the workflows are drawn as cards");
+  assert.match(sheet, /DynWorkflowCard\(model: model, run: run, now: now\)/);
+  assert.match(sheet, /GraphRunCard\(model: model, run: run, now: now, onOpen: onOpenChat\)/);
+  assert.match(sheet, /let open = p\.kind == \.agent\n/, "\"Open\" only at a subagent");
+  assert.match(sheet, /DynWorkflowAgentPage\(/, "a workflow agent's page opens in this sheet");
 });
 
 // The left edge: web and iOS draw the SAME six-sided figure in the run and metric rows -- corners on the circumscribed circle of

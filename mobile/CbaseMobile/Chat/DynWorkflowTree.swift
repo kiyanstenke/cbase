@@ -122,7 +122,7 @@ enum DynTranscript {
 }
 
 /// Which workflow agent is open in the sheet.
-struct DynTreeSelection: Equatable {
+struct DynTreeSelection: Hashable {
     let runId: String
     let n: Int
 }

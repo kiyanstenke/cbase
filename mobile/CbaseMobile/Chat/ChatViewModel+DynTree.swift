@@ -25,6 +25,20 @@ extension ChatViewModel {
         dynTree = DynTree.afterEvent(dynTree, event: data)
     }
 
+    /// The selected workflow agent in the CURRENT tree — `nil` once it drops out. For both sheets that show its page.
+    func dynAgent(_ selection: DynTreeSelection) -> (run: DynTree.Run, row: DynTree.Row)? {
+        guard let run = dynTree.runs.first(where: { $0.runId == selection.runId }),
+              let row = DynTree.model(run).bands.flatMap(\.rows).first(where: { $0.agent.n == selection.n }) else { return nil }
+        return (run, row)
+    }
+
+    /// The steps of a workflow agent from its loaded transcript, as blocks of the timeline.
+    func dynAgentSteps(_ selection: DynTreeSelection) -> [ChatBlock] {
+        let key = DynTranscript.key(runId: selection.runId, n: selection.n)
+        guard case .rows(let rows)? = dynTranscripts[key] else { return [] }
+        return DynTranscript.blocks(rows, prefix: "dynwf-\(key)")
+    }
+
     /// The human stop of a workflow (`POST …/dyn-workflows/runs/:runId/stop` with `from: "human"`). The header shows the
     /// final state from the `dynwf_tree` event, not from the response — one source. `false` = failed (the message is in
     /// `error`).

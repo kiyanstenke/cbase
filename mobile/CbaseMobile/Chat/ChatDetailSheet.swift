@@ -402,7 +402,7 @@ private struct ChatDetailContent: View {
     }
 }
 
-private struct BlockPage: View {
+struct BlockPage: View { // internal for Chat/RunningTasksSheet.swift
     let block: ChatBlock
     let root: Bool
     let live: Bool
@@ -418,7 +418,7 @@ private struct BlockPage: View {
 
 /// Head of every page in the sheet: title in the middle, left ✕ (root: closes the sheet, `SheetClose` like every sheet of the
 /// header) or ‹ (pushed page: back). Both are `dismiss` — SwiftUI resolves it per level.
-private struct SheetHeader: ViewModifier {
+struct SheetHeader: ViewModifier { // internal for Chat/RunningTasksSheet.swift
     let title: String
     let root: Bool
     @Environment(\.dismiss) private var dismiss
@@ -872,7 +872,7 @@ struct SubagentsSheet: View {
             // "Open log" on the card of a monitor (Chat/ChatMonitors.swift).
             .navigationDestination(for: MonitorLogTarget.self) { target in MonitorLogPage(model: model, target: target) }
             .navigationDestination(for: String.self) { id in
-                if let block = findChatBlock(id, in: wf.map { wfSteps($0) } ?? active?.steps ?? []) {
+                if let block = findChatBlock(id, in: wfSelection.map(model.dynAgentSteps) ?? active?.steps ?? []) {
                     BlockPage(block: block, root: false, live: wf.map { $0.run.status == "running" && $0.row.agent.status == "running" } ?? active?.running ?? false)
                 } else {
                     Text(L("This call is no longer available"))
@@ -943,15 +943,7 @@ struct SubagentsSheet: View {
 
     /// The selected workflow agent in the CURRENT tree — if it drops out, the overview stands again.
     private func wfSelected() -> (run: DynTree.Run, row: DynTree.Row)? {
-        guard let wfSelection, let run = model.dynTree.runs.first(where: { $0.runId == wfSelection.runId }) else { return nil }
-        guard let row = DynTree.model(run).bands.flatMap(\.rows).first(where: { $0.agent.n == wfSelection.n }) else { return nil }
-        return (run, row)
-    }
-
-    private func wfSteps(_ wf: (run: DynTree.Run, row: DynTree.Row)) -> [ChatBlock] {
-        let key = DynTranscript.key(runId: wf.run.runId, n: wf.row.agent.n)
-        guard case .rows(let rows)? = model.dynTranscripts[key] else { return [] }
-        return DynTranscript.blocks(rows, prefix: "dynwf-\(key)")
+        wfSelection.flatMap(model.dynAgent)
     }
 
     // ── Overview: ONE list "Background Tasks" ──
