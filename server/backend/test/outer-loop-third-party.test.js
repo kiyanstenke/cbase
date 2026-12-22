@@ -3,8 +3,9 @@
 // needing an approval (no human in the run), (b) the model filled the fields of ALL actions of `cbase_timeline_write` with empty
 // placeholders, the server rejected the foreign fields, and the model sent the same call again ~57 times.
 //   (1) the outer loop's own tools are "read" for the engine's gate: allowed in every mode, no approval asked;
-//   (2) empty placeholders are dropped before the call, a foreign field WITH a value still goes along (and is rejected);
-//   (3) the rejection names the fields the action takes, so the model can correct itself.
+//   (2) empty placeholders are dropped before the call, a foreign field WITH a value still goes along (the server ignores it);
+//   (3) the rejection of an unknown field names the fields the action takes, so the model can correct itself.
+// That the fields of the OTHER actions, filled along with values, do not cost the event is held by timeline.test.js (3).
 //
 // Counter-proofs (one sabotage each):
 //   permission-gate.js READ_MCP without "mcp__cbase__cbase_chat_analysis"   => (1) red
@@ -39,13 +40,13 @@ test("(2) empty placeholders are dropped, a foreign field with a value stays", (
     collectionId: "", eventId: null, justification: "  ", parts: [], revision: { title: "", text: "", justification: "" }, tags: [],
   };
   assert.deepEqual(withoutEmpty(sent), { action: "enter", kind: "git", title: "MR !45 merged: export invoices as CSV", citation: { kind: "tool", row: 12 } });
-  assert.deepEqual(withoutEmpty({ action: "enter", eventId: "tl_1" }), { action: "enter", eventId: "tl_1" }, "a value goes along — the server rejects it");
+  assert.deepEqual(withoutEmpty({ action: "enter", eventId: "tl_1" }), { action: "enter", eventId: "tl_1" }, "a value goes along — the server decides");
   assert.deepEqual(withoutEmpty({ action: "revise", eventId: "tl_1", revision: { title: "New", text: "" } }).revision, { title: "New", text: "" },
     "a revision with one value stays whole");
   assert.match(fs.readFileSync(TIMELINE_MCP, "utf8"), /const \{ outerLoop: _o, revision, \.\.\.rest \} = withoutEmpty\(a\);/, "the handler sends the cleaned arguments");
 });
 
-test("(3) the rejection of a foreign field names what the action takes", () => {
+test("(3) the rejection of an unknown field names what the action takes", () => {
   const src = fs.readFileSync(AGENT, "utf8");
   assert.match(src, /const takes = AGENT_FIELDS\[body\.action\]\.filter\(\(k\) => !MARKERS\.includes\(k\)\)\.join\(", "\);/);
   assert.match(src, /— nothing written\. \$\{body\.action\} takes only: \$\{takes\}\./);

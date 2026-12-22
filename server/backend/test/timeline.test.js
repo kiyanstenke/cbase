@@ -163,7 +163,10 @@ test("(3) Agent path: marker 403, switch 409, checks 400/409, anchor on a real r
       return r;
     };
     await missing({}, 400, "CITATION");
-    await missing({ kind: "feature", citation: { kind: "tool", row: zBash } }, 400, "KIND");
+    const wrongKind = await missing({ kind: "feature", citation: { kind: "tool", row: zBash } }, 400, "KIND");
+    const noKind = await missing({ kind: undefined, citation: { kind: "tool", row: zBash } }, 400, "KIND");
+    assert.match(wrongKind.body.error, /feature.*citation\.kind/, "what was sent is named, and where it may belong");
+    assert.match(noKind.body.error, /revise.*dismiss/, "the way for an existing event");
     await missing({ title: " ", citation: { kind: "tool", row: zBash } }, 400, "BODY");
     await missing({ citation: { kind: "tool", row: zBash }, unknown: 1 }, 400, "BODY");
     await missing({ citation: { kind: "tool", row: 99_999_999 } }, 400, "CITATION");
@@ -208,7 +211,12 @@ test("(3) Agent path: marker 403, switch 409, checks 400/409, anchor on a real r
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual(r.body.event.parts.map((x) => x.id), [b.id, c.id]);
     const zD = toolValue(chat.id, "Bash");
-    const d = (await tun({ ...base, title: "d", citation: { kind: "tool", row: zD } })).body.event;
+    // What a weaker model fills along from the other actions does not cost the event: entered, and named as ignored.
+    r = await tun({ ...base, title: "d", citation: { kind: "tool", row: zD }, revision: { title: "x" }, collectionId: a.id, parts: [b.id], eventId: "tl_x", justification: "because" });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.deepEqual([...r.body.ignored].sort(), ["collectionId", "eventId", "justification", "parts", "revision"]);
+    const d = r.body.event;
+    assert.equal(d.title, "d");
     assert.deepEqual([(await tun({ action: "collect", collectionId: d.id, parts: [b.id] })).body.code], ["ALREADY_COLLECTED"]);
     assert.deepEqual([(await tun({ action: "collect", collectionId: d.id, parts: [a.id] })).body.code], ["LEVEL"]);
     assert.deepEqual([(await tun({ action: "collect", collectionId: b.id, parts: [d.id] })).body.code], ["LEVEL"]);

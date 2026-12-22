@@ -5,20 +5,25 @@
 // history is not kept. Its watermark does not move on an `error`, so the next quiet trigger reads the same stretch and can
 // fail the same way.
 //
-//   createCallWatch({ cap, failStreak })   → { observe(evt), log() }
+//   createCallWatch({ cap, failStreak, sameFail })   → { observe(evt), log() }
 //     observe   takes every event of the run's core (the provider contract, providers/contract.js: `assistant` with a
 //               `tool_use` block, `user` with a `tool_result` block — the same shape for the loop engine, Claude and Codex)
 //               and returns the stop, or null: `{ kind: "cap", count }` at the first call over `cap`, `{ kind: "streak",
-//               count, last }` at the `failStreak`-th failed result in a row (a successful one resets the streak). ONCE —
-//               the wording is the caller's (outerloop/run.js, translated there).
+//               count, last }` at the `failStreak`-th failed result in a row (a successful one resets the streak), `{ kind:
+//               "same", count, last }` when the SAME failure (tool and shortened error) stands in the run `sameFail` times —
+//               counted over the run, a success in between does not make it a different failure. ONCE — the wording is the
+//               caller's (outerloop/run.js, translated there).
 //     log       the calls in order: `{ tool, ok }` plus `error` (the first CALL_ERROR_MAX characters of the result) on a
 //               failed one; at most CALL_LOG_MAX entries — the rest is counted in a last entry `{ more: n }`.
 //
-// The brake applies to the agenda keeper only (outerloop/run.js): its job is a read and at most a few writes. Every other
-// agent gets the log without a brake (`cap` and `failStreak` 0).
+// The brakes (outerloop/run.js): the agenda keeper gets `cap` and `failStreak` — its job is a read and at most a few writes. The
+// timeline agent gets `sameFail` only: it writes many entries, and different rejections (this row is no evidence, that one is a
+// duplicate) are its normal work, but a small model sent one rejected call 57 times until the step cap — about a million input
+// tokens, and nothing entered. Every other agent gets the log without a brake.
 
 export const KEEPER_CALL_CAP = 20;
 export const KEEPER_FAIL_STREAK = 4;
+export const TIMELINE_SAME_FAIL = 5;
 export const CALL_LOG_MAX = 60;
 export const CALL_ERROR_MAX = 140;
 
@@ -38,13 +43,15 @@ const short = (s) => {
   return z.length > CALL_ERROR_MAX ? `${z.slice(0, CALL_ERROR_MAX - 1).join("")}…` : z.join("");
 };
 
-/** @param {{ cap?: number, failStreak?: number }} [o] 0 = no brake on that count. */
-export function createCallWatch({ cap = 0, failStreak = 0 } = {}) {
+/** @param {{ cap?: number, failStreak?: number, sameFail?: number }} [o] 0 = no brake on that count. */
+export function createCallWatch({ cap = 0, failStreak = 0, sameFail = 0 } = {}) {
   const names = new Map(); // tool_use id → name
   const entries = [];
   let more = 0;
   let calls = 0;
   let streak = 0;
+  const failures = new Map(); // tool + shortened error → how often
+  let same = null; // the failure that reached `sameFail`
   let stopped = false;
   const push = (e) => { if (entries.length < CALL_LOG_MAX) entries.push(e); else more += 1; };
 
@@ -62,7 +69,11 @@ export function createCallWatch({ cap = 0, failStreak = 0 } = {}) {
         names.delete(b.tool_use_id);
         if (b.is_error) {
           streak += 1;
-          push({ tool, ok: false, error: short(textOf(b.content)) });
+          const failed = { tool, ok: false, error: short(textOf(b.content)) };
+          push(failed);
+          const key = `${tool}\n${failed.error}`;
+          failures.set(key, (failures.get(key) || 0) + 1);
+          if (sameFail > 0 && failures.get(key) >= sameFail) same ??= failed;
         } else {
           streak = 0;
           push({ tool, ok: true });
@@ -73,6 +84,10 @@ export function createCallWatch({ cap = 0, failStreak = 0 } = {}) {
     if (cap > 0 && calls > cap) {
       stopped = true;
       return { kind: "cap", count: cap };
+    }
+    if (same) {
+      stopped = true;
+      return { kind: "same", count: sameFail, last: same };
     }
     if (failStreak > 0 && streak >= failStreak) {
       stopped = true;

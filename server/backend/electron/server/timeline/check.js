@@ -144,7 +144,13 @@ export async function checkAnchor(proj, raw, { checkCommit = commitInProject, ch
  */
 export async function checkEnter(proj, body, opts = {}) {
   if (!store.TIMELINE_KINDS.includes(body.kind)) {
-    return no(400, "KIND", T`kind is one of ${store.TIMELINE_KINDS.join(", ")}.`);
+    // What was sent is named: without it a model that puts another field's value here (citation.kind) or means another action
+    // repeats the call unchanged.
+    const sent = body.kind === undefined || body.kind === null ? "" : (typeof body.kind === "string" ? body.kind : JSON.stringify(body.kind)).slice(0, 60);
+    const which = T`kind is one of ${store.TIMELINE_KINDS.join(", ")}.`;
+    return no(400, "KIND", sent
+      ? `${which} ${T`Sent: "${sent}" — "tool" and "message" belong in citation.kind.`}`
+      : `${which} ${T("It is missing. To change an existing event use action revise, to discard it dismiss.")}`);
   }
   const title = typeof body.title === "string" ? body.title.trim() : "";
   if (!title || [...title].length > TIMELINE_CAP.title) return no(400, "BODY", T`title has 1 to ${TIMELINE_CAP.title} characters.`);

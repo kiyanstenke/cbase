@@ -46,6 +46,7 @@ import { TOOL_INDEX_MAX, toolIndexBlock } from "../electron/server/outerloop/tim
 import { outerLoopCoreCount, outerLoopAfterRunMarker, startOuterLoopRun } from "../electron/server/outerloop/run.js";
 import { outerLoopQuietStands } from "../electron/server/outerloop/trigger.js";
 import { OUTER_LOOP_SELECTABLE } from "../electron/server/outerloop/catalog.js";
+import { TIMELINE_SAME_FAIL } from "../electron/server/outerloop/calls.js";
 import { INTENDED_END } from "../electron/server/outerloop/intended-end.js";
 import { agentToolset } from "../electron/server/runs/agent-set.js";
 import { wallTimeText } from "../electron/server/cron.js";
@@ -598,4 +599,36 @@ test("(13) GUARD bundling and citation (revision 4): ONE source for template and
     assert.match(mcpTimeline, /A work pass \(gate, package, review round\) is ONE event at its end/);
     assert.match(mcpTimeline, /message = a message of the user or an agent that reports it \(reported\), not a question, not a command like \/status/);
   });
+});
+
+// ── (14) The brake ──────────────────────────────────────────────────────────────────────────────
+// A small model repeated one rejected call until the step cap (about a million input tokens, nothing entered).
+// COUNTER-TEST: outerloop/run.js without `sameFail` for the timeline agent => red (the run finishes with every call logged).
+const REPEATS = TIMELINE_SAME_FAIL + 4;
+const REPEAT_BODY = `
+if (joined.includes(${JSON.stringify(FRAME_IDENTIFIER_LINE)})) {
+  for (let i = 1; i <= ${REPEATS}; i++) {
+    say({ type: "assistant", message: { id: "tl-" + i, usage: { input_tokens: 10, output_tokens: 1 }, content: [{ type: "tool_use", id: "tw-" + i, name: "mcp__cbase__cbase_timeline_write", input: {} }] } });
+    say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tw-" + i, content: "400 KIND: kind is one of code, git", is_error: true }] } });
+  }
+  finished(); say({ type: "result", result: "Nothing entered.", session_id: "tl-session" });
+  return;
+}
+finished(); say({ type: "result", result: "finished", session_id: "main-session" });
+`;
+test("(14) a timeline run that repeats one rejected call is stopped with the reason instead of running to the step cap", async () => {
+  await withAgentsServer(async (ctx) => {
+    const proj = await newProject(ctx, "Repeat");
+    const c = newChat(ctx.ws.id, { projectId: proj.id });
+    const a = effectiveTimelineAgent(ctx.ws, c);
+    store.addMessage(c.id, "user", "Please merge the branch.", 1000);
+    store.addMessage(c.id, "assistant", "The branch is merged.", 1001);
+    const r = await startOuterLoopRun({ agent: a, chat: store.getChat(c.id), trigger: "quiet" });
+    assert.equal(r.started, true, JSON.stringify(r));
+    const run = await ctx.waitForTruthy(() => { const l = store.outerLoopRun(r.runId); return ["finished", "error", "aborted"].includes(l?.state) ? l : null; }, "run ended");
+    assert.equal(run.state, "error", JSON.stringify(run));
+    assert.match(run.error, /cbase_timeline_write: 400 KIND/, "the repeated rejection is named");
+    assert.equal(run.untilMessageId, 0, "the watermark does not move");
+    assert.ok(run.calls.length >= TIMELINE_SAME_FAIL && run.calls.length < REPEATS, `stopped midway: ${run.calls.length}`);
+  }, { claude: fakeClaude({ main: REPEAT_BODY }) });
 });

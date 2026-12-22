@@ -43,9 +43,8 @@ const withTime = (e) => (e && typeof e === "object" && !Array.isArray(e)
   : e);
 
 // Weaker models fill EVERY field of the schema, also those of the other actions, with an empty placeholder ("", null, {}, [] or
-// an object of such). The server rejects a foreign field (agent.js, 400 BODY), and such a model then sent the same call again
-// and again until the loop engine's step cap. An empty field says nothing: dropped before the call. A foreign field WITH a value
-// still goes along and is rejected.
+// an object of such). An empty field says nothing: dropped before the call. A field of another action WITH a value goes along; the
+// server ignores it and names it in the answer (server/timeline/agent.js, `ignored`).
 const empty = (v) => v === null || v === undefined || (typeof v === "string" && !v.trim())
   || (Array.isArray(v) ? !v.length : typeof v === "object" && Object.values(v).every(empty));
 /** The arguments without empty placeholders (top level). Exported for the test. */
@@ -130,7 +129,7 @@ const timelineTools = [
       // The marker comes AFTER the model's arguments; a field of the same name sent along is dropped beforehand.
       const { outerLoop: _o, revision, ...rest } = withoutEmpty(a);
       // `revise`: the revision's fields go flat to the server (agent.js AGENT_FIELDS.revise); for any other action `revision` is
-      // a foreign field and goes along: the server rejects it (400 BODY) instead of swallowing it silently.
+      // a foreign field and goes along: the server ignores it and names it (`ignored`).
       const args = a.action === "revise" && revision && typeof revision === "object" ? { ...rest, ...revision } : (revision === undefined ? rest : { ...rest, revision });
       const r = await calls(() => api("POST", `/api/projects/${enc(pid)}/timeline/agent`, { ...args, outerLoop: OUTER_LOOP }));
       if (!r || typeof r !== "object" || Array.isArray(r) || r.__isError) return r;

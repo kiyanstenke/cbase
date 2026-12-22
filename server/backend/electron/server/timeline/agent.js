@@ -31,6 +31,11 @@ export const AGENT_FIELDS = Object.freeze({
 /** Is this outer-loop agent the timeline agent? The trait is provided by outerloop/. */
 export const isTimelineAgent = (agent) => agent?.timeline === true;
 
+// The fields of the OTHER actions (`revision`: the own object of the tool's `revise`). Weaker models fill them along; what they
+// sent for this action is complete without them. They are dropped and NAMED in the answer (`ignored`) — rejecting them made such
+// a model repeat the same call until the step cap. A field no action knows (a typo) is still rejected.
+const FOREIGN = new Set([...Object.values(AGENT_FIELDS).flat(), "revision"].filter((k) => !MARKERS.includes(k)));
+
 const marker = (v) => (typeof v === "string" ? v.trim() : "");
 const shortId = () => `tl_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
 
@@ -66,10 +71,14 @@ export async function timelineAgentAction(proj, body, { now = Date.now(), isTime
   if (m.error) return m.error;
   if (store.timelineActive(proj.id) !== true) return out();
   if (!AGENT_ACTIONS.includes(body.action)) return no(400, "BODY", T`action is one of ${AGENT_ACTIONS.join(", ")}.`).error;
-  const unknown = Object.keys(body).filter((k) => !AGENT_FIELDS[body.action].includes(k));
+  const extra = Object.keys(body).filter((k) => !AGENT_FIELDS[body.action].includes(k));
+  const ignored = extra.filter((k) => FOREIGN.has(k));
+  const unknown = extra.filter((k) => !FOREIGN.has(k));
   // The fields the action takes are named: a model that mixed the fields of several actions corrects itself from the answer.
   const takes = AGENT_FIELDS[body.action].filter((k) => !MARKERS.includes(k)).join(", ");
   if (unknown.length) return no(400, "BODY", T`Unknown fields for ${body.action}: ${unknown.join(", ")} — nothing written. ${body.action} takes only: ${takes}.`).error;
+  if (ignored.length) body = Object.fromEntries(Object.entries(body).filter(([k]) => !ignored.includes(k)));
+  const done = (status, id) => ({ status, body: { ok: true, event: timelineEvent(proj.id, id), ...(ignored.length ? { ignored } : {}) } });
   const runId = m.run.id;
 
   if (body.action === "enter") {
@@ -88,7 +97,7 @@ export async function timelineAgentAction(proj, body, { now = Date.now(), isTime
       throw e;
     }
     reportTimeline(proj.id);
-    return { status: 201, body: { ok: true, event: timelineEvent(proj.id, id) } };
+    return done(201, id);
   }
   if (body.action === "collect") {
     const p = checkCollect(proj, body);
@@ -98,14 +107,14 @@ export async function timelineAgentAction(proj, body, { now = Date.now(), isTime
       throw e;
     }
     reportTimeline(proj.id);
-    return { status: 200, body: { ok: true, event: timelineEvent(proj.id, p.collectionId) } };
+    return done(200, p.collectionId);
   }
   if (body.action === "revise") {
     const { eventId, title, text, justification } = body;
     const f = appendRevision(proj, eventId, { title, text, justification }, { from: "agent", runId, now });
     if (f.error) return f.error;
     reportTimeline(proj.id);
-    return { status: 200, body: { ok: true, event: timelineEvent(proj.id, f.eventId) } };
+    return done(200, f.eventId);
   }
   const p = checkDismiss(proj, body.eventId, body.justification);
   if (p.error) return p.error;
@@ -114,7 +123,7 @@ export async function timelineAgentAction(proj, body, { now = Date.now(), isTime
     throw e;
   }
   reportTimeline(proj.id);
-  return { status: 200, body: { ok: true, event: timelineEvent(proj.id, p.eventId) } };
+  return done(200, p.eventId);
 }
 
 /**

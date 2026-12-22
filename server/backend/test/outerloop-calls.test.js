@@ -4,10 +4,11 @@
 //   (1) the watch: a call over `cap` stops once; `failStreak` failed results in a row stop once, a successful one resets the
 //       streak; a result without a call of the run is no call; the log keeps the order, cuts failures to CALL_ERROR_MAX and
 //       counts what is over CALL_LOG_MAX in `{ more }`; without a brake nothing ever stops
+//   (1b) `sameFail` (timeline agent): the same failure stops at its fifth time also with successes in between; different ones do not
 //   (2) through the real server: a keeper run whose agent keeps failing ends `error` with the brake's reason after
 //       KEEPER_FAIL_STREAK failed calls — its log in the row, the watermark unmoved; another agent with the same agent body is not
 //       braked, finishes and logs every call; the public run shape carries no `calls`
-// COUNTER-TESTS: calls.js without the streak check => (1), (2); run.js `sink` back to `() => {}` => (2) (no log, no brake);
+// COUNTER-TESTS: calls.js without the streak check => (1), (2); calls.js the key of a failure without its error => (1b); run.js `sink` back to `() => {}` => (2) (no log, no brake);
 // run.js without the `k.stop` branch in runEnd => (2) (the run ends as "stopped" without the reason); run.js the watch with the
 // brake for every agent => (2).
 //
@@ -22,7 +23,7 @@ import { FRAME_IDENTIFIER_LINE } from "../electron/server/outerloop/input.js";
 import { agendaKeeperId } from "../electron/server/outerloop/seed.js";
 import { startOuterLoopRun } from "../electron/server/outerloop/run.js";
 import { publicRun } from "../electron/server/outerloop/publiclyVisible.js";
-import { CALL_ERROR_MAX, CALL_LOG_MAX, KEEPER_FAIL_STREAK, createCallWatch } from "../electron/server/outerloop/calls.js";
+import { CALL_ERROR_MAX, CALL_LOG_MAX, KEEPER_FAIL_STREAK, TIMELINE_SAME_FAIL, createCallWatch } from "../electron/server/outerloop/calls.js";
 import { fakeClaude, withAgentsServer } from "./agent-harness.mjs";
 
 const MODEL = "claude-haiku-4-5-20251001";
@@ -64,6 +65,20 @@ test("(1) the watch: cap and fail streak stop once, success resets, foreign resu
   const long = free.log();
   assert.equal(long.length, CALL_LOG_MAX + 1);
   assert.deepEqual(long.at(-1), { more: 5 });
+});
+
+test("(1b) the same failure again and again stops, different failures do not", () => {
+  const w = createCallWatch({ sameFail: TIMELINE_SAME_FAIL });
+  let n = 0;
+  const step = (ok, text = "") => { n += 1; w.observe(use(`x${n}`, "cbase_timeline_write")); return w.observe(result(`x${n}`, ok, text)); };
+  for (let i = 0; i < 20; i++) assert.equal(step(false, `409 DUPLICATE: already carries event tl_${i}`), null, "twenty different rejections are work");
+  for (let i = 1; i < TIMELINE_SAME_FAIL; i++) {
+    assert.equal(step(false, "400 KIND: kind is one of …"), null);
+    assert.equal(step(true), null, "a success in between");
+  }
+  assert.deepEqual(step(false, "400 KIND: kind is one of …"),
+    { kind: "same", count: TIMELINE_SAME_FAIL, last: { tool: "cbase_timeline_write", ok: false, error: "400 KIND: kind is one of …" } });
+  assert.equal(step(false, "400 KIND: kind is one of …"), null, "once");
 });
 
 // The outer-loop agent in fake Claude: calls a tool that fails, again and again (more than the brake allows), then finishes with a

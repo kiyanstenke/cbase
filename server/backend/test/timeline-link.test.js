@@ -4,7 +4,7 @@
 //   (2) C human: POST …/timeline/:eid/revision - both fields missing => 400, unknown => 404, equal => 409 UNCHANGED, new => 200 and the
 //       list shows the new revision with its history (the first stays in the row), a dismissed one => 409 DISMISSED, cap => 409 TOO_MANY;
 //       the agent's search finds the old AND the new wording.
-//   (3) C agent: action "revise" - without justification => 400, foreign field => 400, without marker => 403, with marker => 200 from
+//   (3) C agent: action "revise" - without justification => 400, a field of another action => ignored and named, without marker => 403, with marker => 200 from
 //       "agent"; the MCP tool passes `revision` through flat (source read) and the server knows the same action (AGENT_ACTIONS <-> enum).
 //   (4) A links: a repo with a GitLab remote => MR/commit/branch links and identifiers in title/text; two repos => only what is unambiguous
 //       ("frontend!171" yes, "o!31", "!5" and the ambiguous "backend!2" no); GitHub paths; an SSH alias without a dot => no links; a token
@@ -126,7 +126,7 @@ test("(2) C human: revision 400/404/409/200, history, DISMISSED, cap; the search
   });
 });
 
-test("(3) C agent: revise - justification required, foreign field 400, without marker 403, with marker 200; MCP and server know the same action", async () => {
+test("(3) C agent: revise - justification required, foreign field ignored, without marker 403, with marker 200; MCP and server know the same action", async () => {
   await withServerValue(async (ctx) => {
     const { ws, proj, chat } = await seed(ctx);
     const agent = store.createOuterLoopAgent({ id: `${ws.id}-tlv`, workspaceId: ws.id, name: "Timeline" });
@@ -137,12 +137,15 @@ test("(3) C agent: revise - justification required, foreign field 400, without m
     const calls = (body) => timelineAgentAction(proj, { action: "revise", outerLoop, eventId: id, ...body }, { isTimeline });
     let r = await calls({ title: "Push to main: login fixed" });
     assert.deepEqual([r.status, r.body.code], [400, "JUSTIFICATION"]);
-    r = await calls({ title: "x", justification: "b", kind: "code" });
-    assert.deepEqual([r.status, r.body.code], [400, "BODY"]);
+    r = await calls({ title: "x", justification: "b", kinds: "code" });
+    assert.deepEqual([r.status, r.body.code], [400, "BODY"], "a field no action knows");
     r = await timelineAgentAction(proj, { action: "revise", eventId: id, title: "x", justification: "b" }, { isTimeline });
     assert.equal(r.status, 403);
-    r = await calls({ title: "Push to main: login fixed", justification: "Subject added" });
+    const { kind } = store.timelineRow(id);
+    r = await calls({ title: "Push to main: login fixed", justification: "Subject added", kind: kind === "code" ? "test" : "code" });
     assert.equal(r.status, 200);
+    assert.deepEqual(r.body.ignored, ["kind"], "a field of another action: ignored and named");
+    assert.equal(r.body.event.kind, kind, "and without effect");
     assert.deepEqual(r.body.event.revisions.map((f) => f.from), ["agent", "agent"]);
     assert.equal(r.body.event.revisions[1].justification, "Subject added");
     assert.equal("links" in r.body.event, false, "the agent gets no links");

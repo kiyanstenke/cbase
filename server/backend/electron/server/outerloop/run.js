@@ -58,7 +58,7 @@ import { broadcast } from "../runtime/sse.js";
 import { costFor } from "../account/prices.js";
 import { activation, sinceFor } from "./activation.js";
 import { needsProject, externalNames, outerLoopSet, setRow } from "./set.js";
-import { KEEPER_CALL_CAP, KEEPER_FAIL_STREAK, createCallWatch } from "./calls.js";
+import { KEEPER_CALL_CAP, KEEPER_FAIL_STREAK, TIMELINE_SAME_FAIL, createCallWatch } from "./calls.js";
 import { CODEX_WRITES, buildInput, withoutFenceLeftovers, outerLoopFrame } from "./input.js";
 import { publicRun } from "./publiclyVisible.js";
 import { upkeepQuietReason } from "../agenda/upkeep.js";
@@ -307,8 +307,9 @@ async function startCore({ agent, chat, run, instance, atProject, fromId, since,
       overruled: false,
       booking: { chatId: chat.id, source: "outer_loop", agentId: agent.id },
     };
-    // Every run logs its tool calls (outerloop/calls.js); the agenda keeper's are braked as well.
-    const watch = agent.agendaKeeper ? createCallWatch({ cap: KEEPER_CALL_CAP, failStreak: KEEPER_FAIL_STREAK }) : createCallWatch();
+    // Every run logs its tool calls (outerloop/calls.js); the agenda keeper's and the timeline agent's are braked as well.
+    const watch = createCallWatch(agent.agendaKeeper ? { cap: KEEPER_CALL_CAP, failStreak: KEEPER_FAIL_STREAK }
+      : agent.timeline ? { sameFail: TIMELINE_SAME_FAIL } : {});
     entry = { ctl: null, agentId: agent.id, chatId: chat.id, untilId: input.untilId, rest: Boolean(input.rest), sessionId: "", parked: false, watch, stop: "" };
     cores.set(id, entry);
     ctl = openAgents(context, {
@@ -348,6 +349,8 @@ function brake(runId, stop) {
   if (!stop || !k || k.stop) return;
   k.stop = stop.kind === "cap"
     ? T`Stopped after ${stop.count} tool calls: an agenda keeper run needs one read and a few writes — this one kept going.`
+    : stop.kind === "same"
+      ? T`Stopped: the same tool call failed ${stop.count} times — ${stop.last.tool}: ${stop.last.error}`
     : stop.last?.error
       ? T`Stopped after ${stop.count} failed tool calls in a row — last: ${stop.last.tool}: ${stop.last.error}`
       : T`Stopped after ${stop.count} failed tool calls in a row.`;
