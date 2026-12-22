@@ -25,6 +25,7 @@ import test from "node:test";
 import { fakeClaude, json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 import { readJsonl } from "./jsonl.mjs";
 import { GLOBAL } from "./quiet.mjs";
+import { T } from "../electron/server/i18n.js";
 import { isCompletionNotice } from "../electron/server/runs/completionNotice.js";
 import { fireHooks } from "../electron/server/runs/hooks.js";
 import { outputLocation, workflowScripts } from "../electron/server/runs/outputs.js";
@@ -33,6 +34,13 @@ import { dynWorkflowsOf } from "../electron/server/dynworkflows/run.js";
 import { deadlineText } from "../electron/server/dynworkflows/sandbox.js";
 import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js";
+
+// The gate sets both (tools/check/targets/check.mjs); run alone, the file must not depend on that. With the chat's browser on,
+// the loop of the "time limit per section" test outlasts Chromium's start deadline: the turn falls back to its own profile and
+// its input begins with a notice about that — the fake answers "Reply to [cbase system notice …" and the wait for "Reply to
+// Hello" never ends. The section limit only shortens that test (default 30 s).
+process.env.CBASE_CHAT_BROWSER_OFF ??= "1";
+process.env.CBASE_DYNWF_SECTION_MS ??= "5000";
 
 // The main agent: a message with "WF[<tag>]:{json}" calls cbase_dynamic_workflow with these arguments (with a call block,
 // like the real CLI) and stores the tool result under wf-<tag>; "{HOLD}" then leaves the turn standing at gate "main-<tag>".
@@ -319,7 +327,8 @@ test("archiving is blocked while the workflow runs (409, \"A dynamic workflow is
     const arch = await fetch(`${base}/api/chats/${chat.id}/archive`, { method: "PUT", headers: { "Content-Type": "application/json", Connection: "close" }, body: JSON.stringify({ archived: true }) });
     const archBody = await arch.json();
     assert.equal(arch.status, 409, JSON.stringify(archBody));
-    assert.match(JSON.stringify(archBody), /dynamischer Workflow läuft/);
+    // In the language of the run: the gate sets CBASE_UI_LANG=de, a run alone speaks English.
+    assert.ok(JSON.stringify(archBody).includes(T("A dynamic workflow is running")), JSON.stringify(archBody));
     assert.equal(store.getChat(chat.id).archivedAt ?? null, null);
     await fetch(`${base}/api/chats/${chat.id}`, { method: "DELETE", headers: { Connection: "close" } }).then((x) => x.text());
     await waitForTruthy(() => !alive(subPid(root, "l")), "Agenten-Kind beendet");
