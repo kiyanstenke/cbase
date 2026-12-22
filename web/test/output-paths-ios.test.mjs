@@ -75,7 +75,7 @@ func shown(_ t: OutputPaths.Target) -> [String: Any] {
         let k = OutputPaths(roots: ["${W}"], files: ["screens/a.png"])
         let out: [String: Any] = [
             "results": results,
-            "round": ["", "a b/ü&=?#%+.md", "screens/qa31-*"].map { OutputPaths.path(of: OutputPaths.url($0)!) ?? "nil" },
+            "round": ["", "a b/é&=?#%+.md", "screens/qa31-*"].map { OutputPaths.path(of: OutputPaths.url($0)!) ?? "nil" },
             "foreign": OutputPaths.path(of: URL(string: "https://example.org/?path=x")!) ?? "nil",
             "links": links("See \`${W}/review_a_b.md\`, **${W}/bold.md** and [written](https://example.org${W}/x.md).", k),
             "written": links("[${W}/x.md](https://example.org/)", k),
@@ -112,7 +112,7 @@ test("binding: web and iOS find the same paths with the same targets", () => {
 
 test("links: a path's link leads back to it, inline code and running text alike; a written link and a foreign URL stay", () => {
   const r = runIos();
-  assert.deepEqual(r.round, ["", "a b/ü&=?#%+.md", "screens/qa31-*"]);
+  assert.deepEqual(r.round, ["", "a b/é&=?#%+.md", "screens/qa31-*"]);
   assert.equal(r.foreign, "nil");
   assert.deepEqual(r.links.filter((l) => l[1] !== "-"), [
     [`${W}/review_a_b.md`, "review_a_b.md", "code"], [`${W}/bold.md`, "bold.md", ""], ["written", `foreign https://example.org${W}/x.md`, ""],
