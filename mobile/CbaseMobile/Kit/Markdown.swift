@@ -401,7 +401,8 @@ struct MarkdownParser {
 extension Text {
     /// Inline markup (bold, italic, code, links, strikethrough) via Foundation. `inlineOnlyPreservingWhitespace`, because the full
     /// block parser drops the paragraph boundaries and so "read." + "The" stick together.
-    init(markdown source: String) {
+    /// `paths`: the paths into the chat's output location in it become links (Chat/OutputPaths.swift).
+    init(markdown source: String, paths: OutputPaths? = nil) {
         // `Text` cannot draw images — show them as a link with a caption.
         let prepared = source.replacingOccurrences(
             of: "!\\[([^\\]]*)\\]\\(",
@@ -419,7 +420,7 @@ extension Text {
             // boundary more optimistically than it DRAWS it (mono metric; measured 42 instead of 64 pt in the width of the iPhone 17
             // cell). Not curable via attributes: an explicit font attribute on the code run and even removing the intent do NOT change
             // the reported height. Documented in `testWideErrorResultsKeepCellFrameTight`.
-            self.init(attributed)
+            self.init(paths?.linked(attributed) ?? attributed)
         } else {
             self.init(source)
         }
@@ -615,6 +616,7 @@ private struct MarkdownTable: View {
     let header: [String]?
     let rows: [[String]]
     let alignments: [MDAlign]
+    @Environment(\.chatOutputPaths) private var outputPaths
 
     private var columnCount: Int {
         max(header?.count ?? 0, rows.map(\.count).max() ?? 0)
@@ -649,7 +651,7 @@ private struct MarkdownTable: View {
     /// which wins would be decided by the nesting instead of the intent (that is how the header once lost semibold and size).
     private func cell(_ text: String, column: Int, header: Bool = false) -> some View {
         let alignment = alignments.indices.contains(column) ? alignments[column] : .leading
-        return Text(markdown: text)
+        return Text(markdown: text, paths: outputPaths)
             .modifier(MarkdownCellsFont(header: header))
             .multilineTextAlignment(alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
             .gridColumnAlignment(alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)

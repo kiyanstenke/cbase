@@ -24,6 +24,10 @@ final class ChatViewModel: ObservableObject {
     /// the text is known; in the history the card loads it once.
     @Published var pastedPreviews: [String: String] = [:]
     @Published var artifacts: [ChatArtifact] = []
+    /// Where this chat's output location lies (Chat/OutputPaths.swift): paths into it are links in the chat text.
+    @Published var outputPaths: OutputPaths?
+    /// A tapped path — the artifacts sheet opens at it.
+    @Published var outputJump: OutputJump?
     @Published var artifactUploading = false
     @Published var queued: [QueuedMessage] = []
     @Published var controlRunning = false // "Steer" in flight — the button blocks a second abort

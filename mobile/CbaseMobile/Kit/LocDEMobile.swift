@@ -1015,6 +1015,7 @@ let LocDEMobile: [String: String] = [
     // File viewer (Kit/FileViewer.swift, Shell/ViewLinks.swift)
     "The viewer is missing from this build.": "Der Viewer fehlt in diesem Build.",
     "Could not open the file": "Die Datei ließ sich nicht öffnen",
+    "This file is no longer in the outputs.": "Diese Datei liegt nicht mehr in den Ausgaben.",
     "Table of contents": "Inhaltsverzeichnis",
     "Find in document": "Im Dokument suchen",
     "Full screen": "Vollbild",

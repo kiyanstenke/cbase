@@ -231,6 +231,11 @@ struct MobileChatView: View {
             ArtifactBrowserSheet(model: model)
                 .cbSheet(.whole)
         }
+        .sheet(item: $model.outputJump) { jump in
+            ArtifactBrowserSheet(model: model, jump: jump)
+                .cbSheet(.whole)
+        }
+        .task(id: model.chat.id) { await model.loadOutputPaths() }
         .fileImporter(
             isPresented: $showingFiles,
             allowedContentTypes: [.data, .image, .pdf, .plainText, .sourceCode, .json],

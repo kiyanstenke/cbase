@@ -3,6 +3,8 @@ import UIKit
 
 struct ArtifactBrowserSheet: View {
     @ObservedObject var model: ChatViewModel
+    /// Opened by a path in the chat text: it stands at this file, "Back" leads to the artifacts.
+    @State var jump: OutputJump?
     @Environment(\.dismiss) private var dismiss
     @State private var importing = false
     @State private var textDraft = false
@@ -52,6 +54,7 @@ struct ArtifactBrowserSheet: View {
             }
             .navigationTitle(L("Artifacts"))
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $jump) { OutputJumpView(model: model, path: $0.path) }
             .toolbar {
                 SheetClose(identifier: "chat-artifacts-close") { dismiss() }
                 // Two ways into the same file store: a file from the device or a text

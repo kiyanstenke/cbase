@@ -339,6 +339,8 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
         /// counts every row that carries a changed agent as a change (as with `liveId`); otherwise the mark would carry
         /// "running" until the cell happens to be recycled.
         private(set) var agentStates: [String: String] = [:]
+        /// The chat's output location as `apply` last read it — not in the row value either: it is loaded beside the history.
+        private var outputPaths: OutputPaths?
         /// An animated ride to the chat end is still running. Its target was computed at the start — it has to be corrected at
         /// the end (see `scrollToLatest`).
         private var pendingLatest = false
@@ -541,6 +543,13 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
             return item.blocks.contains { blockIds.contains($0.id) }
         }
 
+        /// The output location for this row: only for an answer that names it (Chat/OutputPaths.swift).
+        private static func outputPaths(_ all: OutputPaths?, for row: ChatTimelineRowKind?) -> OutputPaths? {
+            guard let all, case .item(let item)? = row, item.role == .assistant,
+                  item.blocks.contains(where: { $0.kind == .text && all.named(in: $0.text) }) else { return nil }
+            return all
+        }
+
         /// SwiftUI content of a row. The environment is set here PER CELL: UIHostingConfiguration inherits nothing from the
         /// surrounding SwiftUI tree — without the two values a long press would run into the system menu (which inherited the
         /// mirroring) and text selection would tear the gesture away.
@@ -613,6 +622,13 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
             // `apply` last saw: only then does it agree with the decision which cells are reconfigured.
             .environment(\.chatAgentStates, agentStates)
             .environment(\.chatTextSelectable, false)
+            // Paths into the output location: links in the text, answered here — the sheet hangs at the chat root.
+            .environment(\.chatOutputPaths, Self.outputPaths(outputPaths, for: row))
+            .environment(\.openURL, OpenURLAction { url in
+                guard let path = OutputPaths.path(of: url) else { return .systemAction }
+                parent?.model.outputJump = OutputJump(path: path)
+                return .handled
+            })
             // Announce expanding in this row (tool call & co.): the row's top edge is held across the following height change,
             // see `expandPin`.
             .environment(\.chatRowExpansionWillChange, { [weak self] in
@@ -634,9 +650,12 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
             let states = parent?.model.agentStates ?? [:]
             let stateSwitch = Set(states.keys).union(agentStates.keys)
                 .filter { states[$0] != agentStates[$0] }
-            guard rows != lastRows || !liveSwitch.isEmpty || !stateSwitch.isEmpty else { return }
+            let paths = parent?.model.outputPaths
+            let pathsBefore = outputPaths
+            guard rows != lastRows || !liveSwitch.isEmpty || !stateSwitch.isEmpty || paths != pathsBefore else { return }
             liveId = live
             agentStates = states
+            outputPaths = paths
             let previous = rowsById
             lastRows = rows
             var byId = [String: ChatTimelineRowKind](minimumCapacity: rows.count)
@@ -653,7 +672,8 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
             rowsById = byId
             let changed = ids.filter {
                 previous[$0] != nil && (previous[$0] != byId[$0] || liveSwitch.contains($0)
-                    || Self.carriesAgents(byId[$0], stateSwitch))
+                    || Self.carriesAgents(byId[$0], stateSwitch)
+                    || (paths != pathsBefore && Self.outputPaths(paths, for: byId[$0]) != Self.outputPaths(pathsBefore, for: byId[$0])))
             }
             // Without a list or data source there is nothing to apply.
             guard let collection, let dataSource else { return }

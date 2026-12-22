@@ -40,6 +40,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   formulas, diagrams, tables, trees. Pinch changes the text size (kept per device), the menu holds the table of contents, the
   text size, find and full screen; images of a document and links to other files open from the same place, with Back. An own
   file of another kind still opens in the editor, with a "Preview | Source" switch above it that previews the unsaved text.
+- iOS: file paths in an answer open. A path into the chat's outputs, in running text, inline code or a table, is a link: a tap
+  opens the artifacts sheet at the file in the viewer, a folder at its list; "Back" leads to the artifacts.
 - iOS: links to a file. A link copied in the web viewer ("Copy link", also to a heading) opens the app on a device that has it,
   shows the chat and the file over it; only links of the server the app is signed in to. The server publishes the association
   when the deploy knows the app's signing team, and the app is built with the server's domain when the deploy names it.

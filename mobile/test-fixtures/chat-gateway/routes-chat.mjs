@@ -303,6 +303,22 @@ export async function routesChat(ctx) {
         return json(res, 200, { ok: true });
       }
     }
+    // ── The chat's output location (read only): one root, a report and a folder ──
+    const outputsMatch = path.match(/^\/api\/chats\/([0-9a-f-]+)\/outputs(\/file)?$/);
+    if (outputsMatch && method === "GET") {
+      const files = {
+        "review-31.md": "# Review 31\n\nThe report of the outputs.\n",
+        "tables/a.csv": "name,value\none,1\n",
+      };
+      if (!outputsMatch[2]) {
+        const entries = Object.entries(files).map(([p, text]) => ({ path: p, size: text.length, changed: 1_760_000_000_000, internal: false }));
+        return json(res, 200, { roots: ["/srv/cbase/outputs/fixture"], entries, total: entries.length, clipped: false, max: 2000 });
+      }
+      const text = files[url.searchParams.get("path") || ""];
+      if (text === undefined) return json(res, 404, { error: "file not found" });
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      return res.end(text);
+    }
     // ── The chat's artifacts (list, read, write) ──
     const artifactMatch = path.match(/^\/api\/chats\/([0-9a-f-]+)\/artifacts(\/file)?$/);
     if (artifactMatch) {

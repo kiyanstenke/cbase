@@ -123,4 +123,27 @@ final class FileViewerUITests: CbaseUITestBase {
         XCTAssertTrue(lateAgain.isHittable, "The file opened again at the top, not where it was read")
         XCTAssertFalse(again.staticTexts["Abschnitt 1"].isHittable, "The file opened again at the top")
     }
+
+    /// A path into the chat's outputs in an answer is a link: a tap opens the artifacts sheet at the file, "Back" leads to the
+    /// artifacts. The path stands in inline code and wraps over several lines, as agents write it.
+    func testOutputPathInTheChatOpensTheFile() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        try openFirstChat(app)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-composer"].waitForExistence(timeout: 25))
+        _ = fixturePost(server + "/fixture/row", body: ["role": "assistant", "text": "The report:\n\n`/srv/cbase/outputs/fixture/review-31.md`\n\nNothing else."])
+        let path = app.staticTexts["/srv/cbase/outputs/fixture/review-31.md"]
+        XCTAssertTrue(path.waitForExistence(timeout: 15))
+        attach(app, "Path into the outputs as a link")
+        path.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)).tap()
+
+        XCTAssertTrue(app.navigationBars["review-31.md"].waitForExistence(timeout: 15), "The tap on the path opens nothing")
+        let web = app.webViews["file-viewer"]
+        XCTAssertTrue(web.waitForExistence(timeout: 20))
+        XCTAssertTrue(web.staticTexts["Review 31"].waitForExistence(timeout: 15), "The file is not drawn")
+        attach(app, "File opened from its path")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["outputs-entry-point"].waitForExistence(timeout: 10), "Back does not lead to the artifacts")
+        _ = fixturePost(server + "/fixture/reset-run", body: [:])
+    }
 }

@@ -60,7 +60,17 @@ struct ChatMarkdownSecondaryKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+/// The output location of the message being drawn (Chat/OutputPaths.swift): its paths in the text are links. `nil` where the
+/// message names none — the stage decides per row.
+struct ChatOutputPathsKey: EnvironmentKey {
+    static let defaultValue: OutputPaths? = nil
+}
+
 extension EnvironmentValues {
+    var chatOutputPaths: OutputPaths? {
+        get { self[ChatOutputPathsKey.self] }
+        set { self[ChatOutputPathsKey.self] = newValue }
+    }
     var chatTextHighlight: ((ChatTextSelection) -> Void)? {
         get { self[ChatTextHighlightKey.self] }
         set { self[ChatTextHighlightKey.self] = newValue }
@@ -109,16 +119,17 @@ enum ChatInlineText {
         weight: UIFont.Weight,
         scaling: ChatInlineScaling,
         color: UIColor,
-        typeface: ChatTypeface = .standard
+        typeface: ChatTypeface = .standard,
+        paths: OutputPaths? = nil
     ) -> NSAttributedString {
         #if DEBUG
         if PerfProbe.isOn {
             let start = CACurrentMediaTime()
             defer { PerfProbe.shared.add("inline.attr", CACurrentMediaTime() - start) }
-            return build(source, markdown, size, weight, scaling, color, typeface)
+            return build(source, markdown, size, weight, scaling, color, typeface, paths)
         }
         #endif
-        return build(source, markdown, size, weight, scaling, color, typeface)
+        return build(source, markdown, size, weight, scaling, color, typeface, paths)
     }
 
     private static func build(
@@ -128,7 +139,8 @@ enum ChatInlineText {
         _ weight: UIFont.Weight,
         _ scaling: ChatInlineScaling,
         _ color: UIColor,
-        _ typeface: ChatTypeface
+        _ typeface: ChatTypeface,
+        _ paths: OutputPaths?
     ) -> NSAttributedString {
         func scaled(_ font: UIFont) -> UIFont { scaling.scale(font) }
         func italicized(_ font: UIFont) -> UIFont {
@@ -151,7 +163,7 @@ enum ChatInlineText {
             with: "[$1](",
             options: .regularExpression
         )
-        guard let parsed = try? AttributedString(
+        guard let inline = try? AttributedString(
             markdown: prepared,
             options: .init(
                 interpretedSyntax: .inlineOnlyPreservingWhitespace,
@@ -161,6 +173,7 @@ enum ChatInlineText {
             return NSAttributedString(string: source, attributes: [.font: base, .foregroundColor: color])
         }
 
+        let parsed = paths?.linked(inline) ?? inline
         let out = NSMutableAttributedString()
         for run in parsed.runs {
             let text = String(parsed.characters[run.range])
@@ -238,6 +251,9 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
     @MainActor private static var handleOffset: CGPoint = .zero
 
     var onHighlight: ((ChatTextSelection) -> Void)?
+    /// A tapped link goes through the environment's `openURL`, like one in a SwiftUI `Text`: the stage answers the paths into the
+    /// output location itself, everything else goes to the system.
+    var onLink: ((URL) -> Void)?
 
     /// Word range under the finger at gesture start. Only the anchor carries it — it is also the ownership marker of the
     /// session (cancellations of foreign views must not clear a running session).
@@ -646,7 +662,7 @@ final class MarkerTextUIView: UITextView, UIGestureRecognizerDelegate {
         guard let index = characterIndex(at: recognizer.location(in: self)) else { return }
         let value = textStorage.attribute(.link, at: index, effectiveRange: nil)
         let url = value as? URL ?? (value as? String).flatMap(URL.init(string:))
-        if let url { UIApplication.shared.open(url) }
+        if let url { onLink?(url) }
     }
 
     // ── Session logic (only the anchor calls it) ──────────────────────────────
@@ -1397,6 +1413,7 @@ private struct MarkerTextView: UIViewRepresentable {
     /// Cheap comparison for `updateUIView` — source + style, instead of an attribute comparison.
     let key: String
     let onHighlight: (ChatTextSelection) -> Void
+    let onLink: (URL) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -1421,6 +1438,7 @@ private struct MarkerTextView: UIViewRepresentable {
 
     func updateUIView(_ uiView: MarkerTextUIView, context: Context) {
         uiView.onHighlight = onHighlight
+        uiView.onLink = onLink
         guard context.coordinator.key != key else { return }
         context.coordinator.key = key
         // FIRST clear the old highlight — its range belongs to the old text.
@@ -1461,6 +1479,8 @@ struct ChatHighlightableText: View {
     /// `MarkdownView` must therefore set THIS value too — see the call sites at the info row and the agent message card.
     @Environment(\.chatMarkdownBaseSize) private var baseSize
     @Environment(\.chatMarkdownSecondaryText) private var secondaryText
+    @Environment(\.chatOutputPaths) private var outputPaths
+    @Environment(\.openURL) private var openURL
     /// Text size (Settings → Appearance, for the whole app): the UIKit branch cannot inherit it from SwiftUI and therefore
     /// recomputes it explicitly — running text on the curve of `.body`, headings (fixed size) on that of their text style,
     /// the same computation as `cbFont` in the SwiftUI branch below.
@@ -1486,12 +1506,14 @@ struct ChatHighlightableText: View {
                     weight: fontWeight,
                     scaling: scaling,
                     color: color,
-                    typeface: typeface.choice
+                    typeface: typeface.choice,
+                    paths: outputPaths
                 ),
                 // Text size and typeface belong in the key: a new key resets the text and throws away the view's measurement
-                // stock (see `ChatTimelineStage.setTextSize`).
-                key: "\(size)|\(textSize)|\(typeface.choice.rawValue)|\(fontWeight.rawValue)|\(secondaryText)|\(textColor != nil)|\(source)",
-                onHighlight: highlight
+                // stock (see `ChatTimelineStage.setTextSize`). So do the output paths: the list may arrive after the text.
+                key: "\(size)|\(textSize)|\(typeface.choice.rawValue)|\(fontWeight.rawValue)|\(secondaryText)|\(textColor != nil)|\(outputPaths?.key ?? "")|\(source)",
+                onHighlight: highlight,
+                onLink: { openURL($0) }
             )
             // List bullets align their glyph to the FIRST text line; a bare UIKit view reports its bottom edge as baseline —
             // the glyph would then sit at the last line of the paragraph.
@@ -1508,7 +1530,7 @@ struct ChatHighlightableText: View {
     }
 
     private var text: Text {
-        markdown ? Text(markdown: source) : Text(source)
+        markdown ? Text(markdown: source, paths: outputPaths) : Text(source)
     }
 
     private var swiftUIWeight: Font.Weight {

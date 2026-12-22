@@ -6,7 +6,7 @@
 // `GET /api/chats/:id/outputs/file?path=…[&inline=1]` and a folder as ZIP `GET /api/chats/:id/outputs/folder?path=…`
 // (server chats/outputs-routes.js). A PDF shows in PDFKit; an office document (slides, text, spreadsheet) too, as the PDF the
 // server converts it to (`GET …/outputs/preview?path=…`, chats/office-preview.js).
-// Open: paths in chat text clickable (the own Markdown rendering Kit/Markdown.swift has no link hook for code/text).
+// A path into the output location in the chat text (Chat/OutputPaths.swift) opens here too: `OutputJumpView`.
 import PDFKit
 import SwiftUI
 import UIKit
@@ -65,9 +65,25 @@ private struct PDFDocumentView: UIViewRepresentable {
     }
 }
 
+/// A tapped path of the chat text, relative to the output location ("" = the location itself).
+struct OutputJump: Identifiable, Hashable {
+    let id = UUID()
+    let path: String
+}
+
 extension ChatViewModel {
     func loadOutputs() async throws -> OutputsList {
-        try await client.get("/api/chats/\(chat.id)/outputs")
+        let list: OutputsList = try await client.get("/api/chats/\(chat.id)/outputs")
+        let paths = OutputPaths(roots: list.roots, files: list.entries.map(\.path))
+        if paths != outputPaths { outputPaths = paths }
+        return list
+    }
+
+    /// For the links in the chat text: on opening the chat and after a run (new folders). Without the list a path stays text —
+    /// nothing to report.
+    func loadOutputPaths() async {
+        guard !isDraft else { return }
+        _ = try? await loadOutputs()
     }
 
     /// A file of the outputs by its path (an image of a document, a linked file).
@@ -216,6 +232,48 @@ private struct OutputsRoot: View {
         } catch {
             if Task.isCancelled { return }
             self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Where a path of the chat text leads: the file, or the level of its folder. The list is read fresh — the file may be newer than
+/// the one the links were made from.
+struct OutputJumpView: View {
+    @ObservedObject var model: ChatViewModel
+    let path: String
+    @State private var list: OutputsList?
+    @State private var error = ""
+
+    var body: some View {
+        Group {
+            if let list {
+                switch OutputPaths.target(path, files: Set(list.entries.map(\.path))) {
+                case .file(let file):
+                    if let entry = list.entries.first(where: { $0.path == file }) {
+                        OutputFileView(model: model, entry: entry)
+                    } else if list.clipped {
+                        // Older than the list reaches: the file itself can still be read.
+                        OutputFileView(model: model, entry: OutputEntry(path: file, size: 0, changed: 0, isInternal: false))
+                    } else {
+                        ContentUnavailableView(L("Could not open the file"), systemImage: "doc", description: Text(L("This file is no longer in the outputs.")))
+                    }
+                case .folder(let folder, _):
+                    let front = folder.isEmpty ? "" : folder + "/"
+                    OutputsLevelView(model: model, title: folder.split(separator: "/").last.map(String.init) ?? outputsName,
+                                     entries: list.entries.filter { $0.path.hasPrefix(front) }, front: front,
+                                     withInternal: folder.isEmpty, zipPath: folder)
+                }
+            } else if !error.isEmpty {
+                ContentUnavailableView(outputsName, systemImage: "exclamationmark.triangle",
+                                       description: Text(L("Outputs could not be loaded: {error}", ["error": error])))
+            } else {
+                ProgressView()
+            }
+        }
+        .task {
+            do { list = try await model.loadOutputs() } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
         }
     }
 }

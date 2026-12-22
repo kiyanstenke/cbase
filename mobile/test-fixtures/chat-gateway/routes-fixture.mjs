@@ -438,7 +438,7 @@ export async function routesFixture(ctx) {
       const request = (await body(req)) || {};
       if (request.retry !== true) {
         if (typeof request.text !== "string" || !request.text) return json(res, 400, { error: "text missing" });
-        S.addenda.push({ role: "hint", text: request.text, ts: Date.now(), attachments: [] });
+        S.addenda.push({ role: request.role === "assistant" ? "assistant" : "hint", text: request.text, ts: Date.now(), attachments: [] });
       }
       const rows = mainHistory();
       const row = rows[rows.length - 1];

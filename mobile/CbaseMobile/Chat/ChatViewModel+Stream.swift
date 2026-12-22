@@ -177,6 +177,7 @@ extension ChatViewModel {
                 Task { await loadArtifacts() }
             }
             Task { await refreshChatOnly() }
+            Task { await loadOutputPaths() }
         case "run_error":
             runStartedAt = nil
             streamingText = false
