@@ -15,7 +15,8 @@
 // red; in ChatStage.tsx `tasks={runningTasks}` removed => "wiring" red; in ChatRunStatus.swift the corner `(12, 2)` -> `(12, 2.5)`
 // => "edge" red; in ChatTimelineRow.swift the metric row back to `HexagonMark()` => "edge" red.
 //
-// In RunningTasksSheet.swift the card's row back to `row(p)` => "iOS: a workflow in full" red.
+// In RunningTasksSheet.swift the card's row back to `row(p)` => "iOS: a workflow in full" red; its
+// `ScrollView {` back to `CbList {` => "iOS: the cards stand in a ScrollView" red.
 //
 // Run:  node --test web/test/running-tasks.test.mjs
 import { test } from "node:test";
@@ -281,6 +282,13 @@ test("iOS: a workflow in full -- the sheet shows the card of the agent sheet, no
   assert.match(sheet, /GraphRunCard\(model: model, run: run, now: now, onOpen: onOpenChat\)/);
   assert.match(sheet, /let open = p\.kind == \.agent\n/, "\"Open\" only at a subagent");
   assert.match(sheet, /DynWorkflowAgentPage\(/, "a workflow agent's page opens in this sheet");
+});
+
+test("iOS: the cards stand in a ScrollView -- in a List the row's own height animation lets a phase title slide on unfolding", () => {
+  const chat = path.resolve(webDir, "..", "mobile", "CbaseMobile", "Chat");
+  const sheet = fs.readFileSync(path.join(chat, "RunningTasksSheet.swift"), "utf8").replace(/^\s*\/\/.*$/gm, "");
+  assert.match(sheet, /\bScrollView \{/);
+  assert.doesNotMatch(sheet, /\b(CbList|List|CbForm|Form) *[{(]/, "no list container around the cards");
 });
 
 // The left edge: web and iOS draw the SAME six-sided figure in the run and metric rows -- corners on the circumscribed circle of

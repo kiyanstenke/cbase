@@ -13,9 +13,9 @@ import SwiftUI
 /// workflow agent pushes its page (`DynWorkflowAgentPage`) in this sheet, so the card keeps its expanded phases on the way
 /// back; "Open" of a graph workflow shows its child chat.
 ///
-/// HIG form: a `List`, one row per task, `.bordered` buttons (in a list row default buttons would otherwise fire
-/// together), stop with a confirmation like in the subagent sheet and in the tree. The cards carry their own surface, so
-/// their rows have none (`card`).
+/// A `ScrollView` with surfaces (`CbPane`), as the subagent sheet — NOT a `List`: a list animates the height of its row on its own,
+/// so on unfolding a phase its title slid across the table below it and back (seen on the device). `.bordered` buttons, stop
+/// with a confirmation like in the subagent sheet and in the tree.
 struct RunningTasksSheet: View {
     @ObservedObject var model: ChatViewModel
     /// "Open" of a subagent: the root closes this sheet and then opens the subagent sheet.
@@ -39,19 +39,21 @@ struct RunningTasksSheet: View {
         let workflows = tasks.item.filter { $0.kind == .workflow || $0.kind == .graph }
         let others = tasks.item.filter { p in !agents.contains { $0.key == p.key } && !workflows.contains { $0.key == p.key } }
         NavigationStack(path: $path) {
-            CbList {
-                if !agents.isEmpty {
-                    Section { ForEach(agents) { p in row(p) } }
-                }
-                if !workflows.isEmpty {
-                    Section { ForEach(workflows) { p in card(p) } }
-                }
-                Section {
-                    ForEach(others) { p in row(p) }
-                } footer: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !agents.isEmpty { pane(agents) }
+                    if !workflows.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(workflows) { p in card(p) }
+                        }
+                    }
+                    if !others.isEmpty { pane(others) }
                     footnote(tasks)
                 }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .cbSheetBase()
             .overlay {
                 if tasks.item.isEmpty {
                     Text(L("Nothing is running alongside right now."))
@@ -98,23 +100,29 @@ struct RunningTasksSheet: View {
         }
     }
 
-    /// A workflow in full: the card of the subagent sheet, on its own surface instead of a list row's.
-    private func card(_ p: RunningTasks.Item) -> some View {
-        Group {
-            if p.kind == .graph {
-                if let run = model.graphView(p.reference) {
-                    GraphRunCard(model: model, run: run, now: now, onOpen: onOpenChat)
-                }
-            } else if let run = model.dynTree.runs.first(where: { $0.runId == p.reference }) {
-                DynWorkflowCard(model: model, run: run, now: now) { selection in
-                    wfAgent = selection
-                    path.append(selection)
-                }
+    /// The short rows on one surface, a hairline between two of them.
+    private func pane(_ items: [RunningTasks.Item]) -> some View {
+        CbPane {
+            ForEach(items) { p in
+                if p.key != items.first?.key { CbSeparator() }
+                row(p)
             }
         }
-        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
+    }
+
+    /// A workflow in full: the card of the subagent sheet, which brings its own surface.
+    @ViewBuilder
+    private func card(_ p: RunningTasks.Item) -> some View {
+        if p.kind == .graph {
+            if let run = model.graphView(p.reference) {
+                GraphRunCard(model: model, run: run, now: now, onOpen: onOpenChat)
+            }
+        } else if let run = model.dynTree.runs.first(where: { $0.runId == p.reference }) {
+            DynWorkflowCard(model: model, run: run, now: now) { selection in
+                wfAgent = selection
+                path.append(selection)
+            }
+        }
     }
 
     /// The page of a workflow agent. It stays while the run ends (the tree keeps the run, only the list drops it).
@@ -172,7 +180,9 @@ struct RunningTasksSheet: View {
                 .controlSize(.small)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-task-\(p.kind.rawValue)")
     }
@@ -188,6 +198,10 @@ struct RunningTasksSheet: View {
                     .accessibilityIdentifier("chat-tasks-incomplete")
             }
         }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14)
     }
 
     private func detail(_ title: String, _ value: String, mono: Bool = false) -> some View {
