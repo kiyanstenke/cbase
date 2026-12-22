@@ -78,6 +78,29 @@ export function agentState(all, { runStatus, live = null }) {
   return entries.some((e) => e.kind === "waiting") ? "waiting" : "running";
 }
 
+// The states of `agentState` after which an agent() call no longer changes — every other one is still open.
+const AGENT_END = new Set(["finished", "error", "skipped", "stopped", "without-result"]);
+
+/**
+ * The phase the run is in. phase() is the script's word, but an agent carries its own (`opts.phase`) — a script that runs
+ * branches in parallel says phase() once, or never. So: a phase() line newer than every agent() call holds; otherwise the
+ * phase in which agents work (a running one before a waiting one; the script's word if one of them stands in it, else that
+ * of the newest); with nobody open the one entered last.
+ * @param {{ at: number, text: string }[]} said     the phase() lines, in order
+ * @param {{ at: number, phase: string|null, status: string }[]} calls  the shown agents with the time of their call
+ */
+function currentPhase(said, calls) {
+  const word = said.at(-1) || null;
+  const newest = (list) => list.reduce((a, b) => (a && a.at > b.at ? a : b), null);
+  const inPhase = calls.filter((a) => a.phase !== null);
+  const last = newest(inPhase);
+  if (!last || (word && word.at > last.at)) return word?.text ?? null;
+  const running = inPhase.filter((a) => a.status === "running");
+  const work = running.length ? running : inPhase.filter((a) => !AGENT_END.has(a.status));
+  if (word && work.some((a) => a.phase === word.text)) return word.text;
+  return (newest(work) || last).phase;
+}
+
 // The boundary of the running attempt in read order (see header), clamped to the rows read.
 const limitIn = (count, length) => Math.min(Math.max(0, Math.floor(Number(count) || 0)), length);
 
@@ -173,7 +196,7 @@ export function treeView({ run, journal, events, live = new Map(), cap = null })
   const temporal = [...now.filter((e) => e.kind === "phase").map((e) => ({ at: e.at, t: e.text })),
     ...attempts.flatMap(([, es]) => es.filter((e) => e.kind === "launched")).map((e) => ({ at: e.at, t: e.phase }))].sort((a, b) => a.at - b.at);
   for (const z of temporal) remember(z.t);
-  const phaseEvent = [...now].reverse().find((e) => e.kind === "phase");
+  const called = new Map(attempts.map(([n, es]) => [n, es.find((e) => e.kind === "launched")?.at ?? es[0]?.at ?? 0]));
   const logs = now.filter((e) => e.kind === "log").map((e) => ({ text: e.text, phase: e.phase, at: e.at }));
   // The size warning belongs to the run, not to an attempt — the newest one (a restart recomputes it and may repeat it).
   const warning = [...events].reverse().find((e) => e.kind === "warning");
@@ -188,7 +211,7 @@ export function treeView({ run, journal, events, live = new Map(), cap = null })
     endedAt: run.endedAt ?? null,
     // meta.description of the script (script.js: required) — the paragraph below the header; empty where meta has none.
     description: typeof run.meta?.description === "string" ? run.meta.description : "",
-    phase: phaseEvent?.text ?? null,
+    phase: currentPhase(now.filter((e) => e.kind === "phase"), agents.map((a) => ({ at: called.get(a.n), phase: a.phase, status: a.status }))),
     phases,
     agents,
     logs: logs.slice(-LOG_CAP),
@@ -196,6 +219,15 @@ export function treeView({ run, journal, events, live = new Map(), cap = null })
     ...(warning ? { warning: warning.text } : {}),
     ...capCounts(run.status, cap),
   };
+}
+
+/**
+ * The state of a run in one line, for the displays outside the tree (/api/runs/active, /api/active-runs): the current phase,
+ * how many agent() calls have begun and how many have ended — read from the SAME view, so pill, deploy and card agree.
+ */
+export function treeProgress({ run, journal, events }) {
+  const { phase, agents } = treeView({ run, journal, events });
+  return { phase, agents: agents.length, finished: agents.filter((a) => AGENT_END.has(a.status)).length };
 }
 
 // The cap numbers for the view (see header): only on a running run, each number only a whole one ≥ 1 — what is missing

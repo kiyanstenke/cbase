@@ -120,7 +120,7 @@ enum DynTree {
         /// running · finished · stopped · failed · interrupted
         let status: String
         let stoppedOf: String
-        /// The current phase: the last phase() row of the script, `nil` before the first.
+        /// The current phase, computed by the server (tree.js `currentPhase`): where agents work; `nil` before the first.
         let phase: String?
         let phases: [String]
         let agents: [Agent]

@@ -414,7 +414,7 @@ test("workflow alone: busy:false, dynWorkflows with count, name and state, kind 
       assert.equal(isActive.dynWorkflows.length, 1, "the count");
       const [w] = isActive.dynWorkflows;
       assert.deepEqual([w.chatId, w.runId, w.taskId, w.name], [chat.id, r.runId, r.taskId, "tracer"]);
-      assert.deepEqual(w.progress, { phase: "Read", agents: 1, finished: 0 }, "the state: latest phase, started/finished agent() calls");
+      assert.deepEqual(w.progress, { phase: "Read", agents: 1, finished: 0 }, "the state: current phase, started/finished agent() calls");
       assert.equal(typeof w.startedAt, "number");
 
       // /api/active-runs: a kind of its own (not "workflow", the graph's), even without a running turn - and counted.

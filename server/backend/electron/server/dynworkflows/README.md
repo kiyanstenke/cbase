@@ -24,7 +24,7 @@ skip/restart, messages to workflow agents and the ultracode reminders.
 | `size.js` | Size guideline and size warning: `SIZES`, `size()`/`setSize`, `sizeForMcp()`, `sizesWarning`. A leaf except for `store.js`. |
 | `parking.js` | Parking per provider: `createProviderPark()` (who of which provider parks, `atGate`, `atProject`), `wakeGateWaiting()` (called from `PUT /api/credit-gate` and `gate-wakeup.js`), `gateWaitingCount`, `wakeProjectWaiting()` (called from `projectbox/idle.js:wakeProject` at the transition to `ready`), `projectWaitingCount`. A leaf without imports; the wakeup comes from the caller. |
 | `gate-wakeup.js` | `wakeGateWaitingIfFree()`: wakes the workflow agents waiting at the gate as soon as a NEWER measurement shows the gate free for every model (`runs/limit-gate.js:gateFreeForAllByMeasurement`, no network call) — called on the sweeper's tick (`server.js`); one measurement wakes at most once. |
-| `tree.js` | The view of the progress tree: `treeView({ run, journal, events, live, cap })`, `agentState` (finished · error · skipped · stopped · running · waiting · without-result; read from the last `launched` of an `n`), `TREE_EVENT` = `dynwf_tree`, `LOG_CAP` 200, `RUNS_CAP` 20. Pure; only import the leaf `journal.js`. |
+| `tree.js` | The view of the progress tree: `treeView({ run, journal, events, live, cap })`, `treeProgress` (one line of it), `agentState` (finished · error · skipped · stopped · running · waiting · without-result; read from the last `launched` of an `n`), `TREE_EVENT` = `dynwf_tree`, `LOG_CAP` 200, `RUNS_CAP` 20. Pure; only import the leaf `journal.js`. |
 | `reminder.js` | Ultracode reminders and guide: `ultracodePreamble` (connected through `runs/do-run.js setTurnPreamble`), `reminderStep` (full · tight every `REMINDER_TICK` 10 user turns · off; full again when the turn is not resumed), `reminderBlock`, `guideText`, `reminderChatClosed`. Pin-sync "ultracode-reminder". |
 | `guide.md` | The cbase revision of the authoring guide (skill "workflow-authoring"); travels with the full reminder and with the keyword. Pin-sync "cbase-guide". `dynworkflows-reminder.test.js` runs every ```javascript example through the sandbox. |
 | `names.js` | Which names a saved workflow may carry: `RESERVED_NAMES` (the clients' local slash commands — a copy, bound in `web/test/list-binding.test.mjs` — and the CLI's `workflows`), `nameForbidden`. A leaf without imports. |
@@ -348,8 +348,10 @@ newest 200 `log()` lines (`logsTruncated`).
 - **Across a restart** the view shows the RUNNING attempt (boundary `run.attemptFrom`): an agent it (re)started with
   its entries from THIS `launched` on; an agent before it only if the restart serves its result from the journal
   (`journal.js:servedFromTheJournal`); every other agent of an earlier attempt is missing until the script reaches it
-  again. phase()/log() only of the running attempt; the output file carries everything. `store.dynRunStatus` (phase
-  and n/m for `/api/runs/active`) does NOT compute like this: it keeps counting across all attempts.
+  again. phase()/log() only of the running attempt; the output file carries everything. `treeProgress` (phase
+  and n/m for `/api/runs/active` and `/api/active-runs`) reads the same view.
+- **The current phase** (`currentPhase`): a `phase()` line newer than every agent() call; otherwise the phase in which agents
+  work, because an agent carries its own (`opts.phase`) and a script with parallel branches says `phase()` once or never.
 
 ## Ultracode reminders
 

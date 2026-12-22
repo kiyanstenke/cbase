@@ -92,7 +92,7 @@ by the domain folders — here are only rows.
   `endDynRun` (writes ONLY out of the running state and returns a boolean, so a double stop reports nothing twice). At
   start `interruptDynRuns` marks every running run of an earlier server process as interrupted; the restart grace picks a
   run up again with `pickUpDynRun` or gives it up after the attempt cap with `abandonDynRun`. Read: `dynRunsOpen`
-  (`/api/runs/active` field `dynWorkflows`, NOT `busy`), `dynRunStatus`, `dynRunsInChat`. Everything is deleted with the
+  (`/api/runs/active` field `dynWorkflows`, NOT `busy`), `dynRunsInChat`. Everything is deleted with the
   chat (hook "chatClosed").
 - **Where does a row in `usage_events` come from, and which agent caused it?** → `account.js:addUsageEvent`: `source`
   with an allowlist, `agentId` → column `agent_id`; `cost_usd` is the amount reported by OpenRouter (NULL = unknown,

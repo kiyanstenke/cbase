@@ -180,14 +180,6 @@ function dynRunsOpen(chatId = "") {
     : db.prepare("SELECT * FROM dyn_workflow_runs WHERE status = 'running' ORDER BY started_at").all();
   return rows.map(mapRun);
 }
-/** The state of a running run for the displays before a swap (/api/runs/active, /api/active-runs): the most recent
- *  `phase()` line (`null` = none yet), how many `agent()` calls have begun and how many have ended. */
-function dynRunStatus(runId) {
-  const phase = db.prepare("SELECT text FROM dyn_workflow_events WHERE run_id = ? AND kind = 'phase' ORDER BY seq DESC LIMIT 1").get(runId)?.text ?? null;
-  const z = db.prepare(`SELECT COUNT(DISTINCT CASE WHEN kind = 'launched' THEN n END) AS agents,
-    COUNT(DISTINCT CASE WHEN kind IN ('result', 'failed') THEN n END) AS finished FROM dyn_workflow_journal WHERE run_id = ?`).get(runId) || {};
-  return { phase, agents: Number(z.agents) || 0, finished: Number(z.finished) || 0 };
-}
 /** The runs of a chat for the progress tree: the most recent `limit`, newest first, and how many there are in total
  *  — whoever truncates must be able to say so. */
 function dynRunsInChat(chatId, limit) {
@@ -298,7 +290,7 @@ const readDynEvents = (runId) => db.prepare("SELECT * FROM dyn_workflow_events W
   .map((r) => ({ kind: r.kind, text: r.text, phase: r.phase ?? null, at: r.at }));
 
 export {
-  initDynWorkflowRunSchema, createDynRun, dynRunBudgetStatus, endDynRun, readDynRun, dynRunInChat, dynRunsOpen, dynRunStatus, dynRunsInChat, interruptDynRuns,
+  initDynWorkflowRunSchema, createDynRun, dynRunBudgetStatus, endDynRun, readDynRun, dynRunInChat, dynRunsOpen, dynRunsInChat, interruptDynRuns,
   dynRunsInterrupted, pickUpDynRun, abandonDynRun, deleteDynRuns, writeDynJournal, readDynJournal, dynWorkflowAgentsWithIds, dynWorkflowAgentsPlan, writeDynAgentRow, markDynAgentMessage, readDynAgentHistory, writeDynEvent,
   readDynEvents,
 };

@@ -29,6 +29,7 @@ import { runningVerdicts } from "../workflows/driver.js";
 import { loadPermissionRules, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission } from "./permissions.js";
 import { resolveSkillSlash } from "../toolchain/skill-catalog.js";
 import { dynSlashRefusal } from "../dynworkflows/slash.js";
+import { treeProgress } from "../dynworkflows/tree.js"; // pure: phase and n/m of a run, the same calculation as its card
 import { graphSlash } from "../workflows/slash-workflow.js";
 import { forkChat } from "../chats/fork.js";
 import { forkRefusal } from "../chats/genus.js";
@@ -82,6 +83,9 @@ import { managerLocked } from "./manager-lock.js";
 // A journal that went back or was aborted does NOT count: there the way back started the old stack again, it belongs
 // to the backend. Read from the data layer, never via projectbox/. Sorted, every fingerprint once — the answer does
 // not depend on the order of the journals.
+
+// Phase and n/m of a running dynamic workflow, as its card shows them.
+const dynRunProgress = (run) => treeProgress({ run, journal: store.readDynJournal(run.runId), events: store.readDynEvents(run.runId) });
 
 // How long POST /compact waits for the summary before it answers `pending` — well below Cloudflare's 100 s. Tests set
 // `CBASE_COMPACT_ANSWER_MS=0` to get the pending answer without a clock.
@@ -198,10 +202,10 @@ export async function activeRunsGateRoute(ctx) {
         // — the deploy does not wait for them, it SHOWS them (count, name, state; the deploy tool's gates.mjs
         // dynWorkflowRow). The price: agents in the middle of the run at the swap start anew. The gateway's idle
         // reaper counts the field as activity all the same (server/gateway/containers.js busyFrom) — after putting it
-        // to sleep nobody wakes the run. Read from the data layer (store/dynworkflow-runs.js), never via
-        // dynworkflows/. The field ALWAYS stands, empty too.
+        // to sleep nobody wakes the run. Read from the data layer (store/dynworkflow-runs.js), never from the runs living in
+        // this server run. The field ALWAYS stands, empty too.
         const dynWorkflows = store.dynRunsOpen()
-          .map((l) => ({ chatId: l.chatId, title: titleOf(l.chatId), runId: l.runId, taskId: l.taskId, name: l.name, startedAt: l.startedAt, progress: store.dynRunStatus(l.runId) }));
+          .map((l) => ({ chatId: l.chatId, title: titleOf(l.chatId), runId: l.runId, taskId: l.taskId, name: l.name, startedAt: l.startedAt, progress: dynRunProgress(l) }));
         // Project instances in work: creation, start, recreation and relocation are unsecured steps — a swap midway
         // would leave half a container or half a relocation. Hence they count in `busy` (deploy gate AND idle reaper
         // read the same field; the deploy tool's gates.mjs projectWorkRow says WHOM it waits for). Error and ready are
@@ -593,7 +597,7 @@ export async function activeRunsRoute(ctx) {
         for (const l of store.dynRunsOpen()) {
           const chat = store.getChat(l.chatId);
           if (!chat) continue;
-          const state = store.dynRunStatus(l.runId);
+          const state = dynRunProgress(l);
           items.push({
             id: `dynworkflow:${l.runId}`,
             kind: "dynworkflow",

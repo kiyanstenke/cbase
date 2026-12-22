@@ -73,7 +73,7 @@ export type DynTreeRun = {
   error: string;
   startedAt: number;
   endedAt: number | null;
-  /** The current phase: the last phase() line of the script, `null` before the first. */
+  /** The current phase, computed by the server (tree.js `currentPhase`): where agents work; `null` before the first. */
   phase: string | null;
   phases: string[];
   agents: DynTreeAgent[];

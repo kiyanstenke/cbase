@@ -269,7 +269,7 @@ export interface ActiveRun {
   contextTokens?: number;
   queued?: number;
   workflow: { runId: string; workflowId: string; name: string; status: string; step: number; total: number; nodeTitle: string; origin: string; pending?: string } | null;
-  // Only for kind "dynworkflow": name and state (latest phase(), finished/begun agent() calls).
+  // Only for kind "dynworkflow": name and state (current phase, finished/begun agent() calls).
   dynWorkflow?: { runId: string; taskId: string; name: string; phase: string | null; agents: number; finished: number } | null;
   lockKey?: string;         // lock this run holds (others wait for it)
   limit?: LimitWait | null;
