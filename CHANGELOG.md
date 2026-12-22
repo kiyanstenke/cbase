@@ -143,6 +143,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   400K tokens on 1M models; cbase now lets it step in only when the model's window is really full, as before.
 - The compaction summary is written directly, without an analysis draft first, and names every check that was run with its
   result, and what was changed that the agent did not create.
+- After a compaction the agent gets a short note for each of the up to five files it last read or edited, instead of their
+  contents: the context starts smaller, and the agent reads again only what it needs, as in Claude Code.
 - A new account tool of the Claude CLI (saving a plugin to the claude.ai account) is blocked like the other account tools.
 - The step the agent is working on, in the task list above the composer, shows a turning ring instead of a pulsing dot in a box,
   as on iOS.

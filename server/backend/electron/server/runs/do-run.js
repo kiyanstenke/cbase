@@ -475,7 +475,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // After a compaction (modelled on Claude Code): the summary as a message (contextSummary, runs/post-run.js), then
     // the attachments — files, background work, skills (runs/after-compaction.js) —, then the input.
     const attachment = injectSummary && !preambleResumed
-      ? afterCompactionAttachment(chat, { withFiles: providerId !== "codex", instance, location: runLocation || undefined }) : "";
+      ? afterCompactionAttachment(chat, { withFiles: providerId !== "codex", location: runLocation || undefined }) : "";
     const rawInput = [injectSummary ? chat.contextSummary.trim() : "", attachment, inputValue].filter(Boolean).join("\n\n---\n\n");
     const input = rawInput;
 

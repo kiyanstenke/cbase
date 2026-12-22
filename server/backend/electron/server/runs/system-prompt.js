@@ -1,6 +1,5 @@
 // System prompt of a run: buildSystemPrompt and its building blocks (project memory, project focus, focusedProject,
-// subagent choice, target, scheduled job, folder context), the read path of attachments after compaction
-// (readFileForRun), caps for tool inputs/outputs, wakeupFor; buildEngineTranscript for the loop engine.
+// subagent choice, target, scheduled job, folder context), caps for tool inputs/outputs, wakeupFor; buildEngineTranscript for the loop engine.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -380,24 +379,6 @@ function limitThe(instance) {
     console.log(`[project-memory] ${instance.identifier || instance.projectId}: limit cannot be determined (${e.code || e.message}) — no memory`);
     return null;
   }
-}
-// Read a file that a run of this chat has read ONCE MORE for the attachments after compaction (the baseline reads the
-// most recently read files fresh from disk). The same paths as the project memory: without an instance directly (only
-// a regular file, O_NONBLOCK — a FIFO does not stall the backend), in the main instance of a relocated project via the
-// descriptor in the instance's area or link by link outside the anchors; in a COPY never (the user container would
-// see the main instance there). → `{ text, truncated }` | null (missing, locked, not a file).
-function readFileForRun(file, instance, maxBytes) {
-  try {
-    const p = path.resolve(String(file || ""));
-    if (!instance) {
-      const fd = fs.openSync(fs.realpathSync(p), O.O_RDONLY | O.O_NONBLOCK | O.O_NOFOLLOW);
-      try { return fs.fstatSync(fd).isFile() ? beginningAsText(readBeginning(fd, maxBytes)) : null; } finally { fs.closeSync(fd); }
-    }
-    if (instanceIsCopy(instance)) return null;
-    const limit = limitThe(instance);
-    if (!limit) return null;
-    return underOneAnchor(p, limit.anchor) ? beginningAsText(readBeginningInArea(p, limit.area, maxBytes)) : readOutsideTheAnchor(p, limit, maxBytes);
-  } catch { return null; }
 }
 async function projectMemoryPromptIn(dirs, instance) {
   if (!instanceIsCopy(instance)) {
@@ -933,4 +914,4 @@ function buildEngineTranscript(chatId, { contextWindow = 0 } = {}) {
   });
 }
 
-export { SET_PORTS_IN_PROJECT, TARGET_MAX, reportErrorText, boundResult, boundToolInput, buildEngineTranscript, buildSystemPrompt, focusedProject, folderContextPrompt, memoryFolder, scheduledPrompt, goalPrompt, copyOfTheTurn, readFileForRun, pathInside, projectFocusPrompt, projectMemoryPrompt, projectMemoryPromptIn, projectFocus, projectMemory, projectInContainer, resolveCwd, setScheduledCadenceText, subagentChoicePrompt, toolDetail, wakeupFor, worktreePrompt };
+export { SET_PORTS_IN_PROJECT, TARGET_MAX, reportErrorText, boundResult, boundToolInput, buildEngineTranscript, buildSystemPrompt, focusedProject, folderContextPrompt, memoryFolder, scheduledPrompt, goalPrompt, copyOfTheTurn, pathInside, projectFocusPrompt, projectMemoryPrompt, projectMemoryPromptIn, projectFocus, projectMemory, projectInContainer, resolveCwd, setScheduledCadenceText, subagentChoicePrompt, toolDetail, wakeupFor, worktreePrompt };

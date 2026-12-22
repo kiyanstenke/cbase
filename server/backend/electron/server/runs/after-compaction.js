@@ -10,8 +10,7 @@ import * as store from "../store.js";
 import { outputLocation } from "./outputs.js";
 import { backgroundWork } from "./background.js";
 import { liveMonitors } from "./monitors.js";
-import { readFileForRun } from "./system-prompt.js";
-import { fileAttachments, backgroundTexts, skillAttachment, taskListAttachment } from "./compaction-attachments.js";
+import { fileNotes, backgroundTexts, skillAttachment, taskListAttachment } from "./compaction-attachments.js";
 import { attachmentFence } from "./compaction-baseline.js";
 
 /** The `attachments` of the last compaction marker — null without a compaction since the last boundary (/clear). */
@@ -28,15 +27,15 @@ export function lastCompaction(rows) {
 /**
  * The fenced attachment for the first turn after the compaction, "" if there is nothing to attach.
  * `withFiles`: false for Codex (it reads through the shell — no call from which a path safely emerges; see compaction-attachments.js).
- * `instance`/`location`: instance and runtime location of the turn (read path of the files, output location of the monitors).
+ * `location`: runtime location of the turn (output location of the monitors).
  */
-export function afterCompactionAttachment(chat, { withFiles = true, instance = null, location } = {}) {
+export function afterCompactionAttachment(chat, { withFiles = true, location } = {}) {
   try {
     const rows = store.listMessages(chat.id);
     const marker = lastCompaction(rows);
     const refs = marker?.attachments || { files: [], skills: [] };
     const texts = [];
-    if (withFiles) texts.push(...fileAttachments(refs.files, { read: (p, max) => readFileForRun(p, instance, max) }));
+    if (withFiles) texts.push(...fileNotes(refs.files));
     const tasks = taskListAttachment(rows);
     if (tasks) texts.push(tasks);
     const monitors = new Map(liveMonitors(chat.id).map((m) => [m.taskId, m]));

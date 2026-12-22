@@ -2,7 +2,7 @@
 //
 // What it holds:
 //   1. The shape of the request and the message: prelude, nine sections, optional addition, postscript; the safety and user
-//      sentence in place; the note on a truncated head and the mask of the file call. (The numbers and the review state against
+//      sentence in place; the note on a truncated head and the mask of the file note. (The numbers and the review state against
 //      the measured reference are checked privately, outside this tree.)
 //   2. The pure building blocks: rounds, truncation on "Prompt is too long" (gap / 20 % / at least one / never all / marker),
 //      formatting, message, attachments (file selection, budget, reference, skills, background status).
@@ -15,7 +15,9 @@
 //   - JOB with eight sections => "Shape" red.
 //   - post-run.js without `keep` (toSummarize = messages) => "/compact ... last round verbatim" red.
 //   - do-run.js without `attachment` in rawInput => "Attachments in the first turn" red (Claude) and "Loop engine" red.
-//   - FILE_CALL without the mask => "Shape" red (mask).
+//   - FILE_NOTE without the mask => "Shape" red (mask).
+//   - fileNotes without the FILES_MAX cut, without the memory filter or oldest first => "Attachments" red.
+//   - after-compaction.js with the file's content behind the note => "Attachments in the first turn" red.
 //   - post-run.js with `headerTruncated: !auto && raw.truncated` => "Auto compaction ... says the head is missing" red.
 //   - formatSummary drops <analysis> unconditionally (the regex up to 2.1.322) => "Formatting" red.
 //   - skillAttachment without `cut` for a shortened skill => "Attachments" red (reload note).
@@ -32,7 +34,7 @@ import { readJsonl } from "./jsonl.mjs";
 import * as store from "../electron/server/store.js";
 import * as v from "../electron/server/runs/compaction-baseline.js";
 import { compactChatContext } from "../electron/server/runs/post-run.js";
-import { attachmentRefs, fileAttachments, backgroundTexts, withLineNumbers, skillAttachment, lastTaskList, taskListAttachment } from "../electron/server/runs/compaction-attachments.js";
+import { attachmentRefs, fileNotes, backgroundTexts, skillAttachment, lastTaskList, taskListAttachment } from "../electron/server/runs/compaction-attachments.js";
 
 const count = (re, t) => (t.match(re) || []).length;
 
@@ -57,13 +59,14 @@ test("Shape: the job is prelude + nine sections + optional addition + postscript
   assert.equal(count(/\.(?= |$)/g, v.HEADER_TRUNCATED(false)), 2, "note: two sentences");
   assert.equal(v.HEADER_TRUNCATED(true), v.HEADER_TRUNCATED(false).replace("NOT in this summary.", `NOT in this summary${v.TRANSCRIPT_PARENTHESIS}.`), "note: the parenthesis before the first full stop");
   assert.ok(v.TRANSCRIPT_PARENTHESIS.startsWith(" (") && v.TRANSCRIPT_PARENTHESIS.endsWith(")") && v.TRANSCRIPT_PARENTHESIS.includes("transcript"));
-  // The mask in the file attachment: a closing </system-reminder> (any spacing, any case) is defused, everything else stays.
+  // The mask in the file note: a closing </system-reminder> (any spacing, any case) is defused, everything else stays.
   const cases = [["/w/a</system-reminder>b", "a&lt;/system-reminder>b"], ["/w/< / SYSTEM-REMINDER >", "&lt; / SYSTEM-REMINDER >"],
     ["/w/<system-reminder>", "/w/<system-reminder>"], ["/w/a<b", "/w/a<b"]];
   for (const [filePath, part] of cases) {
-    const t = v.FILE_CALL("Read", { file_path: filePath });
-    assert.ok(t.startsWith("The Read tool was called with this input: {") && t.includes(part), `mask: ${filePath} → ${t}`);
+    const t = v.FILE_NOTE(filePath, "Read");
+    assert.ok(t.startsWith("Note: ") && t.includes(part) && t.includes("Read tool"), `mask: ${filePath} → ${t}`);
   }
+  assert.ok(!v.FILE_NOTE("/w/a\nb", "Read").includes("\n"), "a line break in a path stays inside the quotes");
 });
 
 // ── 2. The pure building blocks ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -111,7 +114,7 @@ test("Formatting and message: <analysis> dropped, <summary> becomes \"Summary:\"
   assert.equal(v.messageAsText(U("hi"), "ab12"), "[User·ab12]: hi");
 });
 
-test("Attachments: the latest five files without memory files, Read form, reference above 5,000 tokens, budget; skills; status", () => {
+test("Attachments: the latest five files without memory files, a note each and no content; skills; status", () => {
   const rows = [];
   let id = 0;
   const tool = (name, input, ts, extra = {}) => rows.push({ id: ++id, role: "tool", ts, text: JSON.stringify({ name, input, id: `t${id}`, ...extra }) });
@@ -125,23 +128,15 @@ test("Attachments: the latest five files without memory files, Read form, refere
   const refs = attachmentRefs(rows);
   assert.deepEqual(refs.files.map((d) => d.path), ["/w/d0.txt", "/w/d6.txt", "/w/d5.txt", "/w/d4.txt", "/w/d3.txt"]);
   assert.deepEqual(refs.skills.map((s) => s.name), ["latch"]);
-  // The chain: what the previous compaction restored stays until newer ones displace it.
+  // The chain: what the previous compaction named stays until newer ones displace it.
   const further = attachmentRefs([{ id: 99, role: "tool", ts: 500, text: JSON.stringify({ name: "Read", input: { file_path: "/w/fresh.txt" }, id: "n" }) }], refs);
   assert.deepEqual(further.files.map((d) => d.path), ["/w/fresh.txt", "/w/d0.txt", "/w/d6.txt", "/w/d5.txt", "/w/d4.txt"]);
   assert.deepEqual(further.skills.map((s) => s.name), ["latch"]);
 
-  const content = { "/w/a.txt": "one\ntwo", "/w/large.txt": "x".repeat(v.FILE_TOKEN_MAX * 4 + 40) };
-  const read = (p) => (p in content ? { text: content[p], truncated: false } : null);
-  const texts = fileAttachments([{ path: "/w/a.txt", at: 2 }, { path: "/w/large.txt", at: 1 }, { path: "/w/missing.txt", at: 3 }], { read });
-  assert.deepEqual(texts, [
-    `${v.FILE_CALL("Read", { file_path: "/w/a.txt" })}\n\n${v.FILE_RESULT("Read", "1\tone\n2\ttwo")}`,
-    v.FILE_TOO_LARGE("/w/large.txt", "Read"),
-  ]);
-  assert.equal(withLineNumbers(Array.from({ length: 2500 }, (_, i) => String(i)).join("\n")).split("\n").length, v.READ_ROWS_MAX);
-  // Budget: eleven files just under 5,000 tokens do not all fit under 50,000.
-  const many = Object.fromEntries(Array.from({ length: 5 }, (_, i) => [`/w/v${i}`, "y\n".repeat(9_000)]));
-  const budget = fileAttachments(Object.keys(many).map((p, i) => ({ path: p, at: i })), { read: (p) => ({ text: many[p], truncated: false }) });
-  assert.ok(budget.reduce((s, t) => s + v.estimateTokens(t), 0) <= v.FILE_BUDGET);
+  // Since 2.1.354 (reference, wire-measured): one note per file, newest first, at most five, no look at the disk.
+  const seven = Array.from({ length: 7 }, (_, n) => ({ path: `/w/v${n}`, at: n }));
+  assert.deepEqual(fileNotes([...seven, { path: "/w/AGENTS.md", at: 99 }]), ["/w/v6", "/w/v5", "/w/v4", "/w/v3", "/w/v2"].map((p) => v.FILE_NOTE(p, "Read")));
+  assert.deepEqual(fileNotes(undefined), []);
 
   const skill = skillAttachment(refs.skills, new Map(rows.map((z) => [z.id, z])));
   assert.ok(skill.includes("### Skill: latch\n\nSkill text"));
@@ -314,7 +309,7 @@ test("Auto compaction after \"Prompt is too long\": everything is summarised (no
   }, { claude });
 });
 
-test("Attachments in the first turn after the compaction — the last-read file fresh from disk, without CLAUDE.md; nothing in the next turn; the chain keeps the file", async () => {
+test("Attachments in the first turn after the compaction — a note for the last-read file without its content, none for CLAUDE.md; nothing in the next turn; the chain keeps the file", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, chat, root, ws } = ctx;
     const file = path.join(ws.path, "note.txt");
@@ -322,30 +317,31 @@ test("Attachments in the first turn after the compaction — the last-read file 
     fs.writeFileSync(path.join(ws.path, "CLAUDE.md"), "Memory\n");
     await human(ctx, chat.id, `Read READ:${file}`);
     await human(ctx, chat.id, `Read READ:${path.join(ws.path, "CLAUDE.md")}`);
-    fs.writeFileSync(file, "Line one\nLine two\n"); // freshly read, not from the history
+    fs.writeFileSync(file, "Line one\nLine two\n");
     // The main agent's task list with an open step (cbase_task_list, as a run records it).
     store.addMessage(chat.id, "tool", JSON.stringify({ id: "tl-1", name: "mcp__cbase__cbase_task_list", input: { tasks: [{ content: "Measure the runs", status: "in_progress" }] }, parent: null }));
     store.addMessage(chat.id, "tool_result", JSON.stringify({ id: "tl-1", result: "{}", isError: false }));
     assert.equal((await post(`${base}/api/chats/${chat.id}/compact`)).ok, true);
     const first = await human(ctx, chat.id, "Continue");
-    const expected = `${v.FILE_CALL("Read", { file_path: file })}\n\n${v.FILE_RESULT("Read", "1\tLine one\n2\tLine two\n3\t")}`;
+    const expected = v.FILE_NOTE(file, "Read");
     assert.ok(first.text.includes("<cbase-after-compaction>"), first.text.slice(0, 400));
-    assert.ok(first.text.includes(expected), "the file in Read form");
+    assert.ok(first.text.includes(expected), "the note on the file");
+    assert.doesNotMatch(first.text.split("<cbase-after-compaction>")[1], /Line one/, "its content is not attached");
     assert.ok(first.text.split("<cbase-after-compaction>")[1].includes("- [in_progress] Measure the runs"), "the open task list in the attachment");
-    assert.doesNotMatch(first.text.split("<cbase-after-compaction>")[1], /Memory/, "CLAUDE.md is in the system prompt, not in the attachment");
+    assert.doesNotMatch(first.text.split("<cbase-after-compaction>")[1], /Memory|CLAUDE\.md/, "CLAUDE.md is in the system prompt, not in the attachment");
     assert.ok(first.text.indexOf(v.INTRO) < first.text.indexOf("<cbase-after-compaction>"), "summary, then attachment, then input");
     const second = await human(ctx, chat.id, "Once more");
     assert.equal(second.resume, "main-session");
     assert.ok(!second.text.includes("cbase-after-compaction"), "the resumed session already carries it");
-    // The second compaction without new reads: the file stays (the reference fills its read state with the restored ones).
+    // The second compaction without new reads: the file stays (the reference fills its read state with the named ones).
     assert.equal((await post(`${base}/api/chats/${chat.id}/compact`)).ok, true);
     const third = await human(ctx, chat.id, "Afterwards");
-    assert.ok(third.text.includes(expected), "the file of the previous compaction is there again");
+    assert.ok(third.text.includes(expected), "the file of the previous compaction is named again");
     assert.ok(compactions(root)[1].includes(v.INTRO), "the chain: the previous summary stands in the section");
   }, { claude });
 });
 
-test("Loop engine (OpenRouter): the same path — reference job, message before it, the read file in the first turn afterwards", async () => {
+test("Loop engine (OpenRouter): the same path — reference job, message before it, the note on the read file in the first turn afterwards", async () => {
   let probe = "";
   await withAgentsServer(async (ctx) => {
     const { base, ws, engine } = ctx;
@@ -363,7 +359,6 @@ test("Loop engine (OpenRouter): the same path — reference job, message before 
     const fresh = engine.requests.slice(prior).find((a) => a.stream !== false);
     const user = fresh.messages.filter((m) => m.role === "user").map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content))).join("\n");
     assert.ok(user.includes(v.INTRO), "the reference message");
-    assert.ok(user.includes(v.FILE_CALL("Read", { file_path: probe })), "the read file");
-    assert.ok(user.includes("1\tE1"), "fresh, in Read form");
+    assert.ok(user.includes(v.FILE_NOTE(probe, "Read")), "the note on the read file");
   }, { engine: { tool: () => ({ name: "Read", input: { file_path: probe } }) } });
 });

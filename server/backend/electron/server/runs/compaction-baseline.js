@@ -15,10 +15,10 @@
 //     intro, summary, the way to the full transcript, and if the head was truncated the note about it (on both ways).
 //   • /compact (manual) summarises all rounds except the LAST, which stays verbatim (with the KEEP sentence). Auto-compaction
 //     at the threshold summarises EVERYTHING.
-//   • After: up to FILES_MAX most recently read files fresh from disk (each at most FILE_TOKEN_MAX, together FILE_BUDGET; too
-//     large ones as a pointer), the status of every background agent, every running monitor and workflow, the invoked skills
-//     (each SKILL_TOKEN_MAX, together SKILL_BUDGET) — the read state is cleared. The input in the file attachment passes through
-//     a mask against a closing </system-reminder> (FILE_CALL).
+//   • After: a note for each of the FILES_MAX most recently read or edited files (its path, not its content — the agent reads it
+//     again when it needs it; since 2.1.354 the reference does the same, wire-measured), the status of every background agent,
+//     every running monitor and workflow, the invoked skills (each SKILL_TOKEN_MAX, together SKILL_BUDGET) — the read state is
+//     cleared. The path in the note passes through a mask against a closing </system-reminder> (FILE_NOTE).
 //
 // NOT BUILT, each with its reason:
 //   • Partial compaction of a selected range: cbase has no message selection for it.
@@ -34,10 +34,6 @@
 //     compaction (historyFrame) and puts the job behind it — the job cannot be mistaken for a user turn there.
 //   • Behind a switch that is off by default in the reference: re-reading earlier turns with a conversation tool instead of the
 //     transcript file.
-//   • Since 2.1.354 the reference re-attaches no file CONTENT after a compaction (both ways, wire-measured): a note per read file
-//     that it "was read or changed before this conversation was summarized" and should be read again if needed. cbase keeps
-//     re-attaching up to FILES_MAX files fresh from disk (the agent goes on with the files it just worked on, without a round
-//     of re-reads); a change of this is the maintainer's decision, not a pin jump's. Also not: how the summary should name a message from another session that came in as a separate turn (cbase marks
 //     agent messages itself, runs/message-marker.js), and the UI prefix of a failed auto-compaction.
 //
 // The measurement of the reference (numbers, behaviour switches) lives in the private part of the repository; the stamp below
@@ -48,14 +44,11 @@
  * numbers cannot be read from it any more — carried, see the private fixture of 2.1.354). */
 export const PTL_ATTEMPTS = 3;          // retries after "Prompt is too long" (full summary)
 export const TRUNCATE_SHARE = 0.2;        // without a gap: 20 % of the rounds
-export const FILES_MAX = 5;           // restored files at most
-export const FILE_BUDGET = 50_000;     // tokens, all restored files together
-export const FILE_TOKEN_MAX = 5_000;   // tokens per file (above: pointer instead of content)
+export const FILES_MAX = 5;           // files named after the compaction at most (re-measured on the wire at 2.1.354)
 export const SKILL_TOKEN_MAX = 5_000;   // tokens per skill (above: truncated)
 export const SKILL_BUDGET = 25_000;     // tokens, all skills together
 export const SHELL_COMMAND_MAX = 500;    // characters of the command in the status
 export const SHELL_DESCRIPTION_MAX = 200; // characters of the description in the status
-export const READ_ROWS_MAX = 2_000;   // rows Read reads without a limit
 export const CHARACTERS_PER_TOKEN = 4;      // the model's rough estimate
 export const OUTPUT_RESERVE = 20_000;  // tokens the window keeps for the answer
 
@@ -325,13 +318,11 @@ export const groupAsText = (g, nonce) => g.map((m) => messageAsText(m, nonce)).f
 export const historyAsText = (gs, nonce) => gs.map((g) => groupAsText(g, nonce)).filter(Boolean).join("\n\n");
 
 // ── Attachments after the compaction ────────────────────────────────────────────────────────────────────────────────────────
-// The input passes through a mask: a "<" before "/system-reminder" becomes
-// "&lt;" — a path cannot close the frame in which the CLI keeps its own notices. cbase's own fence (attachmentFence) also
-// defuses its own mark.
-const CALL_MASK = /<(?=\s*\/\s*system-reminder\b)/gi;
-export const FILE_CALL = (tool, input) => `The ${tool} tool was called with this input: ${JSON.stringify(input).replaceAll(CALL_MASK, "&lt;")}`;
-export const FILE_RESULT = (tool, content) => `What the ${tool} tool returned:\n${content}`;
-export const FILE_TOO_LARGE = (path, tool) => `Note: ${path} was read before the compaction but is too large to attach here. Read it again with the ${tool} tool if you need it.`;
+// The path passes through a mask: a "<" before "/system-reminder" becomes "&lt;" — a path cannot close the frame in which the
+// CLI keeps its own notices. cbase's own fence (attachmentFence) also defuses its own mark. JSON form: a line break or a quote
+// in a path stays inside the quotes.
+const PATH_MASK = /<(?=\s*\/\s*system-reminder\b)/gi;
+export const FILE_NOTE = (path, tool) => `Note: you read or edited ${JSON.stringify(String(path)).replaceAll(PATH_MASK, "&lt;")} before the compaction. What it contains is not repeated here; open it with the ${tool} tool when you need it.`;
 
 export const SKILL_TRUNCATED = "\n\n[... rest of the skill left out after the compaction; load it again with cbase_skill for the full text]";
 /** Like the model: a skill above `max` tokens is truncated to max·4 characters minus the mark. */
