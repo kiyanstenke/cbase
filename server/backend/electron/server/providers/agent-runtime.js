@@ -888,7 +888,16 @@ export function createAgentRuntime({
 
   // Drive one turn of this subagent (first task OR resumption via send).
   async function drive(rec, input) {
+    // The ONE way out of parking: its process starts from here, so store and display learn it HERE. Reported in `further`
+    // (still "parked") nobody learned it before the turn end — a workflow kept its provider's new agents waiting that long.
+    const parkedBefore = rec.status === "parked";
     rec.status = "running";
+    if (parkedBefore) {
+      rec.parkedUntil = 0;
+      rec.resetsAt = 0;
+      create(rec);
+      try { onStatus(publicRec(rec)); } catch { /* see park */ }
+    }
     rec.child = null;
     rec.turnError = ""; // error mark of THIS turn (makeForward sets it at the result event)
     rec.results = 0; // results of the running process (makeForward: a later one is a notice turn)
@@ -1202,9 +1211,7 @@ export function createAgentRuntime({
   function further(rec) {
     rec.wakeupOff = null;
     if (rec.settled || closed || rec.killRequested) return;
-    rec.parkedUntil = 0;
-    rec.resetsAt = 0;
-    rec.resumed = true;
+    rec.resumed = true; // it stands parked until its turn begins (drive)
     try {
       // With a session: resume where it stood. Without (the limit already hit the first request): the same task again.
       // What was earmarked for it while parked (control) hangs on THIS input — not as a turn of its own afterwards.
@@ -1231,8 +1238,6 @@ export function createAgentRuntime({
       }, (e) => { if (past()) return undefined; throw e; }) // no worktree, but already stopped: nothing to report
         .catch((e) => fail(rec, e))
         .catch((e) => console.error("[agent] resumption not completed:", e?.message || e));
-      create(rec);
-      try { onStatus(publicRec(rec)); } catch { /* see park */ }
     } catch (e) {
       fail(rec, new Error(`Resumption after the usage limit failed: ${e?.message || e}`))
         .catch((err) => console.error("[agent] resumption not completed:", err?.message || err));

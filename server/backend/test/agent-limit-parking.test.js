@@ -14,7 +14,7 @@
 // reported "never parked" for an agent that had parked.
 //
 // Counter-tests (each shown red once): `atLimit` in runs/agents.js set to null => the agents end as "failed", five of the six
-// tests are red, none hangs; the continuation in `further` without its `.catch` => the safety-net test is red. Double parking is
+// tests are red, none hangs; `drive` without reporting the way out of parking => "The way out" is red; the continuation in `further` without its `.catch` => the safety-net test is red. Double parking is
 // held by auto-continue.test.js ("… does NOT park the parent run any more").
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -288,6 +288,37 @@ test("Deleting the chat ends a parked agent together with its alarm — also aft
 });
 
 // ── The safety net of the continuation, at the core itself ──────────────────────────────────────
+test("The way out of parking is reported when the turn begins: store and display carry \"running\" before the process starts, not only at its end", async () => {
+  const stored = [];
+  const shown = [];
+  let turns = 0;
+  let atSecond = null;
+  let finished;
+  const end = new Promise((r) => { finished = r; });
+  const rt = createAgentRuntime({
+    chatId: "c2",
+    cwd: process.cwd(),
+    parentProvider: "claude",
+    resolveRef: () => ({ connector: {}, providerId: "claude", model: "" }),
+    buildSpec: () => ({}),
+    runChat: async () => {
+      if (++turns === 1) return { code: 1, stderr: "Claude usage limit reached · resets in 1s", sessionId: "s1" };
+      atSecond = { stored: stored.at(-1), shown: shown.at(-1) };
+      return { code: 0, sessionId: "s1", resultText: "done" };
+    },
+    atLimit: async (a, errorText) => (/usage limit/.test(errorText) ? { dueAt: Date.now() + 1000, resetsAt: Date.now() + 1000 } : null),
+    wakeup: (ms, fn) => { const t = setImmediate(fn); return () => clearImmediate(t); },
+    deposit: { remember: (image) => stored.push({ state: image.state, until: image.parkedUntil ?? null }), row: () => {} },
+    onStatus: (rec) => shown.push({ status: rec.status, until: rec.parkedUntil || 0 }),
+    onFinish: (rec, info) => finished(info.report),
+  });
+  await rt.start({ prompt: "Do something", run_in_background: true });
+  assert.equal((await end).status, "completed");
+  assert.deepEqual(atSecond, { stored: { state: "running", until: null }, shown: { status: "running", until: 0 } });
+  assert.deepEqual(stored.filter((s) => s.state === "parked").map((s) => s.until > 0), [true], "parked is stored once, always with its time");
+  rt.close();
+});
+
 test("Continuation with safety net: a preparation that throws after the reset becomes a failed report with a row — no process end", async () => {
   let specs = 0;
   const rowsInChat = [];

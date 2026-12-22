@@ -178,7 +178,7 @@ from `store/dynworkflow-runs.js`, never through this folder).
 - **Restart (the normal case)**: a deploy does not wait. At the server end every run becomes "interrupted" (end
   marker), after a crash at the next start (`dynWorkflowsAtStart`, without a marker). The restart hook resumes THE SAME
   run (run id, task id, journal, script file, `args`, budget base); finished agents from the cache, interrupted ones
-  anew, those parked at the limit are picked up parked (not with a schema — the reference belongs to the old server
+  anew, those parked at the limit are picked up parked, those that had continued after it take up their session (not with a schema — the reference belongs to the old server
   run). A pick-up counts `attempts` only after an end that was NOT ordered (crash, throwing continuation); an ordered
   server end does not count and does not give up — otherwise every deploy would cost an attempt. After a crash at the
   cap `DYN_RESUME_CAP` (2) the run is given up (failed, end marker, completion notice "failed" after the hook). A

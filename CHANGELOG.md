@@ -182,6 +182,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - An agent parked at a usage limit continues as soon as the limit is free, not only at the reset the provider had named. A limit
   lifted earlier (a redeemed reset, another account) left a background workflow or a subagent waiting for hours. While one is
   parked, cbase asks Claude or Codex again every few minutes.
+- A workflow agent that continues after a usage limit counts as running from its first moment. Until now the workflow learned it
+  only at the agent's end and meanwhile kept new agents of the same provider waiting. A server restart in that stretch lets it
+  continue its session instead of starting it anew.
 - The timeline agent enters events also with smaller models: fields that belong to another action are ignored and named in the
   answer instead of rejecting the call, and a run that repeats the same rejected call stops after the fifth time with the reason,
   instead of running to the step limit.

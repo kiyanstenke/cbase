@@ -605,14 +605,16 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
 
   // ── Parking per provider (parking.js) ──
   // The park state from the journal the restart continues: per key the image of the agent that last parked at the
-  // limit (neither continued nor finished afterwards). Its agent() then starts NO new process but picks it up parked —
-  // with its wakeup at the reset (runs/agents.js, the same path as for subagents after a restart). A resume through
-  // resumeFromRunId (new journal) runs it anew.
+  // limit and has not finished since. Its agent() then starts NO new process but picks it up parked — with its wakeup
+  // at the reset (runs/agents.js, the same path as for subagents after a restart). One that had already continued
+  // (`started` with `resumed`) keeps its image, due since it continued: it takes up its session at once instead of losing
+  // what it did before the limit. A resume through resumeFromRunId (new journal) runs it anew.
   const parkInJournal = new Map();
   if (!journalNew) {
     for (const e of old) {
       if (!e?.key) continue;
       if (e.kind === "waiting" && e.reason === "limit" && e.image?.agentId) parkInJournal.set(e.key, e.image);
+      else if (e.kind === "started" && e.resumed && parkInJournal.has(e.key)) parkInJournal.set(e.key, { ...parkInJournal.get(e.key), parkedUntil: e.at || 1, resetsAt: 0 });
       else if (e.kind === "started" || e.kind === "result" || e.kind === "failed") parkInJournal.delete(e.key);
     }
   }

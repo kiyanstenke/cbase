@@ -20,6 +20,9 @@
 //   - runs/agents.js `atLimit` set to null (no per-agent park mechanism) => "main seam" red (A returns failed/null);
 //   - run.js slotTake without the limit branch (no parking at run level) => "main seam" red (b starts);
 //   - run.js without the park state from the journal (`parkInJournal` empty) => "restart" red (new spawn without --resume);
+//   - agent-runtime.js `drive` without reporting the way out of parking => "continued" red (the journal says "started" only at
+//     A's end, b keeps waiting);
+//   - run.js: a `started` with `resumed` drops the park state => "restart while continuing" red (resumed=false: anew);
 //   - run.js without `nullLog` => "without auto-continue" red; settings/routes.js without `wakeGateWaiting()` => "gate" red;
 //   - runs/agents.js without `stallRule: workflowStallRule` => "stall" red (failed after the first standstill);
 //   - gate-wakeup.js without `wakeGateWaiting()` => "account switch" red (the agent keeps waiting without hanging).
@@ -73,7 +76,7 @@ const MAIN = `
 // fails at the limit with the wording of CLI 2.1.280 (template `uh`, reset from `Pc`: two hours away, local time), the
 // continuation (--resume sub-<tag>-s) reports; {GATE:x} holds it at gate x-<spawn count>; {HAENGT}: one event, then
 // standstill; {WERKZEUG:x}: an open tool call until gate x-<spawn count>, then standstill — from the second spawn on
-// both report.
+// both report. A file hold-<tag> holds a CONTINUATION at gate <tag>-<spawn count> (its input is not the job).
 const SUB = `
     const ab = text.lastIndexOf("Here is the task:");
     const job = ab >= 0 ? text.slice(ab) : text;
@@ -100,6 +103,7 @@ const SUB = `
       say({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: "built" }] } });
       await new Promise(() => {});
     }
+    if (further && fs.existsSync(path.join(LOCATION, "hold-" + tag))) await gate(tag + "-" + nr);
     if (job.includes("{GATE:")) await gate(job.split("{GATE:")[1].split("}")[0] + "-" + nr);
     finished();
     say({ type: "result", result: "Finding " + tag + " #" + nr + " resumed=" + (further === "sub-" + tag + "-s"), session_id: "sub-" + tag + "-s" });`;
@@ -153,6 +157,15 @@ const entries = (runId, n) => store.readDynJournal(runId).filter((e) => e.n === 
 const firstState = (runId, n) => waitForTruthy(() => entries(runId, n).find((e) => e.kind !== "launched") || null, `state of agent #${n}`);
 const toEnd = (runId) => waitForTruthy(() => (store.readDynRun(runId)?.status !== "running" ? store.readDynRun(runId) : null), `run ${runId} ended`);
 const turnPast = (ctx) => waitForTruthy(async () => (await json(`${ctx.base}/api/runs/active`)).runs === 0, "turn ended");
+
+// Straight from the server process's database: it runs in WAL mode (store/db.js), so a reading connection blocks no server
+// writer. (It used to read a FILE COPY — under WAL that misses every commit still in `-wal`.)
+const dbReader = (ctx) => (sql, ...args) => waitForTruthy(() => {
+  let db = null;
+  try { db = new DatabaseSync(path.join(ctx.dataRoot, "data", "automater.db"), { readOnly: true }); return { rows: db.prepare(sql).all(...args) }; }
+  catch (e) { if (/locked|busy/i.test(e?.message)) return null; throw e; }
+  finally { db?.close(); }
+}, "database readable").then((x) => x.rows);
 
 // Without an account (model: agent-credit-gate.test.js): otherwise utilization and window would come from the developer's REAL account.
 async function withoutAccount(fn) {
@@ -250,14 +263,7 @@ test("restart: the park state survives a hard restart — the parked agent is ta
     await waitForTruthy(() => fs.existsSync(path.join(root, "wf-n")), "tool result n");
     const r = JSON.parse(fs.readFileSync(path.join(root, "wf-n"), "utf8"));
     assert.equal(r.status, "started", JSON.stringify(r));
-    // Straight from the server process's database: it runs in WAL mode (store/db.js), so a reading connection blocks no server
-    // writer. (It used to read a FILE COPY — under WAL that misses every commit still in `-wal`.)
-    const read = (sql, ...args) => waitForTruthy(() => {
-      let db = null;
-      try { db = new DatabaseSync(path.join(ctx.dataRoot, "data", "automater.db"), { readOnly: true }); return { rows: db.prepare(sql).all(...args) }; }
-      catch (e) { if (/locked|busy/i.test(e?.message)) return null; throw e; }
-      finally { db?.close(); }
-    }, "database readable").then((x) => x.rows);
+    const read = dbReader(ctx);
     const journal = async () => (await read("SELECT n, kind, entry FROM dyn_workflow_journal WHERE run_id = ? ORDER BY seq", r.runId)).map((z) => ({ n: z.n, kind: z.kind, ...JSON.parse(z.entry) }));
     const run = async () => (await read("SELECT status, attempts, returnValue FROM dyn_workflow_runs WHERE id = ?", r.runId))[0];
     const prior = await waitForTruthy(async () => (await journal()).find((e) => e.n === 1 && ["waiting", "failed", "result"].includes(e.kind)) || null, "A parked or ended");
@@ -290,6 +296,61 @@ test("restart: the park state survives a hard restart — the parked agent is ta
     assert.deepEqual(afterLaunch(j), ["waiting", "started", "result"]);
     assert.equal(j.filter((e) => e.kind === "started").at(-1).resumed, true);
     assert.equal(spawns(root, "a"), 2);
+    await ctx.waitForIdle();
+  }, { claude, childProcess: true }));
+});
+
+test("continued: the moment a parked agent's process starts again it counts as running — journal, tree, and the provider's next agent starts beside it", async () => {
+  await withoutAccount(() => withAgentsServer(async (ctx) => {
+    const { base, chat, root, gate } = ctx;
+    await ultracodeOn(base, chat.id);
+    fs.writeFileSync(path.join(root, "hold-a"), "");
+    const r = await start(ctx, "f", [
+      "const a = agent('A {TAG:a} {LIMIT}', { label: 'a' });",
+      `const c0 = await agent('C0 {TAG:c0} {GATE:c0}', { model: '${CODEX}', label: 'c0' });`,
+      "const b = await agent('B {TAG:b}', { label: 'b' });",
+      "return { a: await a, c0, b };",
+    ].join("\n"));
+    await waitForTruthy(() => entries(r.runId, 1).some((e) => e.kind === "waiting"), "A parked");
+    await gate.reached("c0");
+    gate.open("c0");
+    assert.equal((await firstState(r.runId, 3)).reason, "limit", "b waits behind the parked A");
+
+    assert.ok(wakeParkedNow() >= 1);
+    await gate.reached("a-2"); // A works again and is held in the middle of its turn
+    assert.deepEqual(entries(r.runId, 1).map((e) => e.kind), ["launched", "started", "waiting", "started"], "the journal knows it while A works");
+    const tree = (await json(`${base}/api/chats/${chat.id}/dyn-workflows/tree`)).runs.find((x) => x.runId === r.runId);
+    assert.equal(tree.agents.find((x) => x.n === 1).status, "running");
+    await waitForTruthy(() => entries(r.runId, 3).some((e) => e.kind === "result"), "b runs to its end while A still works");
+    assert.ok(!entries(r.runId, 1).some((e) => e.kind === "result"));
+
+    gate.open("a-2");
+    assert.deepEqual((await toEnd(r.runId)).returnValue, { a: "Finding a #2 resumed=true", c0: "Codex c0", b: "Finding b #1 resumed=false" });
+    await ctx.waitForIdle();
+  }, { claude, codex: CODEX_FAKE }));
+});
+
+test("restart while continuing: an agent that had already continued after the limit takes up its session again — at once, not anew", async () => {
+  await withoutAccount(() => withAgentsServer(async (ctx) => {
+    const { base, chat, root, gate } = ctx;
+    await ultracodeOn(base, chat.id);
+    fs.writeFileSync(path.join(root, "hold-a"), "");
+    await post(`${base}/api/chats/${chat.id}/message`, { text: `WF[m]:${JSON.stringify({ script: script("m", "const a = await agent('A {TAG:a} {LIMIT}', { label: 'a' });\nreturn { a };") })}` });
+    await waitForTruthy(() => fs.existsSync(path.join(root, "wf-m")), "tool result m");
+    const r = JSON.parse(fs.readFileSync(path.join(root, "wf-m"), "utf8"));
+    const tree = async () => (await json(`${ctx.base}/api/chats/${chat.id}/dyn-workflows/tree`)).runs.find((x) => x.runId === r.runId);
+    await waitForTruthy(async () => (await tree())?.agents?.[0]?.reason === "limit", "A parked");
+    ctx.wakeParked();
+    await gate.reached("a-2");
+    fs.rmSync(path.join(root, "hold-a"));
+
+    await ctx.crash();
+    // Nobody wakes it here: its reset is past.
+    const end = await waitForTruthy(async () => { const t = await tree(); return t && t.status !== "running" ? t : null; }, "run ended");
+    assert.equal(end.status, "finished", end.error);
+    assert.equal(spawns(root, "a"), 3);
+    const [row] = await dbReader(ctx)("SELECT returnValue FROM dyn_workflow_runs WHERE id = ?", r.runId);
+    assert.deepEqual(JSON.parse(row.returnValue), { a: "Finding a #3 resumed=true" }, "the session continued instead of starting anew");
     await ctx.waitForIdle();
   }, { claude, childProcess: true }));
 });
