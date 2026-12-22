@@ -340,7 +340,7 @@ export function createAgentRuntime({
     toolUses: rec.toolUses, usage: rec.usage, billing: rec.billing,
     // A parked one carries when it continues: from that the restart sets its alarm again (pickUp). Only on a parked
     // one — every other row stays as it was.
-    ...(rec.status === "parked" ? { parkedUntil: rec.parkedUntil, resetsAt: rec.resetsAt || 0, parkAttempts: rec.parkAttempts, ...supplyLaterImage(rec) } : {}),
+    ...(rec.status === "parked" ? { parkedUntil: rec.parkedUntil, resetsAt: rec.resetsAt || 0, parkAttempts: rec.parkAttempts, ...(typeof rec.parkMeasured === "boolean" ? { parkMeasured: rec.parkMeasured } : {}), ...supplyLaterImage(rec) } : {}),
     // The not yet booked consumption of a PARKED one (its turn ended at the limit, booking happens at its end) —
     // otherwise a restart would lose it. Only then; every other image stays byte-equal.
     ...(rec.status === "parked" && rec.open ? { open: rec.open } : {}),
@@ -1165,12 +1165,13 @@ export function createAgentRuntime({
 
   // Parking: no process, no report, an alarm. The agent stays alive (not settled) — it counts as open background
   // work, keeps a holding turn open and occupies its slot under the chat's cap.
-  function park(rec, { dueAt, resetsAt = 0 }) {
+  function park(rec, { dueAt, resetsAt = 0, measured }) {
     rec.completion = false; // the resumption after the reset takes along what was supplied later (run)
     rec.status = "parked";
     rec.child = null;
     rec.parkedUntil = Number(dueAt) || Date.now();
     rec.resetsAt = Number(resetsAt) || 0;
+    rec.parkMeasured = measured;
     rec.parkAttempts += 1;
     // Whoever waits for the report (foreground call, cbase_agent_output) does not sit out the waiting time — they
     // learn now that the report only comes after the reset, and by itself (delivered like a background report).
@@ -1179,10 +1180,21 @@ export function createAgentRuntime({
     const switched = toBackground(rec, "parking");
     for (const w of rec.waiters.splice(0)) w(parked(rec));
     wakeupOff(rec);
-    rec.wakeupOff = wakeup(Math.max(0, rec.parkedUntil - Date.now()), () => further(rec));
+    alarm(rec);
     create(rec);
     // One event per transition: if the switch has already reported, parking does not report again.
     if (!switched) { try { onStatus(publicRec(rec)); } catch { /* the display must not topple parking */ } }
+  }
+
+  // The alarm of a parked one. With a known reset it may fire early, when a newer measurement shows the limit free (the owner,
+  // runs/park-early.js) — ONCE per reset: if the agent hits the same limit again, the measurement does not see what holds
+  // it, and it waits for the clock instead of burning an attempt per measurement.
+  function alarm(rec) {
+    const early = rec.resetsAt > (rec.earlyReset || 0) + 60_000;
+    rec.wakeupOff = wakeup(Math.max(0, rec.parkedUntil - Date.now()), (how) => {
+      if (how?.early) rec.earlyReset = rec.resetsAt;
+      further(rec);
+    }, early ? { provider: rec.provider, model: rec.model, measured: rec.parkMeasured } : null);
   }
 
   // After the reset: resume the same session. WITH a safety net — what throws here (the turn's preparation) becomes a
@@ -1907,11 +1919,12 @@ export function createAgentRuntime({
       rec.error = "";
       rec.parkedUntil = until;
       rec.resetsAt = Number(image.resetsAt) || 0;
+      rec.parkMeasured = typeof image.parkMeasured === "boolean" ? image.parkMeasured : undefined;
       rec.parkAttempts = Math.max(1, Number(image.parkAttempts) || 1);
       rec.supplyLater = supplyLaterFromImage(image); // see pasteboardImage
       // Its not yet booked consumption (see pasteboardImage) — booked at its end, with what comes after.
       rec.open = image.open && typeof image.open === "object" ? consumptionPlus(null, image.open) : null;
-      rec.wakeupOff = wakeup(Math.max(0, until - Date.now()), () => further(rec));
+      alarm(rec);
     }
     agents.set(agentId, rec);
     return publicRec(rec);

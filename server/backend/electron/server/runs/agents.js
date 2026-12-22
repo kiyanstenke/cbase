@@ -80,8 +80,10 @@ const BLOCK_WAIT_MS = Number(process.env.CBASE_AGENT_BLOCK_WAIT_MS) || 5_000;
 // cores and thereby clears every wakeup — otherwise a wakeup from an ended server run would wake an agent into the
 // next one (tests run dozens of servers in one process).
 const parkWakeup = new Set();
-function wakeup(ms, fn) {
-  const entry = { t: null, fn };
+// `limit` (only an agent parked at a usage limit with a known reset): `{ provider, model, measured }` — with it the early wake
+// (runs/park-early.js) finds the wakeups a newer measurement may fire before the reset. `since`: when it was set.
+function wakeup(ms, fn, limit = null) {
+  const entry = { t: null, fn, limit, since: Date.now() };
   entry.t = setTimeout(() => { parkWakeup.delete(entry); fn(); }, Math.min(ms, 2 ** 31 - 1));
   entry.t.unref?.();
   parkWakeup.add(entry);
@@ -123,6 +125,13 @@ export function wakeParkedNow() {
   for (const e of all) { clearTimeout(e.t); parkWakeup.delete(e); e.fn(); }
   return all.length;
 }
+
+/** The wakeups of agents parked at a usage limit that may fire early: `{ provider, model, measured, since, wake }`. `wake()` fires
+ *  one as if the reset were reached, and tells the agent that it was early (`{ early: true }`). */
+export const parkedAtLimit = () => [...parkWakeup].filter((e) => e.limit).map((e) => ({
+  ...e.limit, since: e.since,
+  wake: () => { if (!parkWakeup.delete(e)) return false; clearTimeout(e.t); e.fn({ early: true }); return true; },
+}));
 
 // The clock of the stall watchdogs of ALL subagents of the process: the wall clock in production, advanceable in tests
 // — a test raises the deadline (CBASE_AGENT_STALL_MS) and advances the clock itself instead of waiting 600 s. A
@@ -173,7 +182,8 @@ export function agentCapFull(chatId, chat = null) {
  *
  * @param {Object} a  { errorText, provider, model, sessionId, attempts, chat }
  * @param {{window:(provider:string, chat:Object)=>Promise<Object[]>, autoContinueOn:()=>boolean}} limit
- * @returns {Promise<null|{dueAt:number, resetsAt:number}|{note:string}>}
+ * @returns {Promise<null|{dueAt:number, resetsAt:number, measured?:boolean}|{note:string}>}  `measured`: the reset comes from a
+ *          measured window, not only from the error message (condition of the early wake, runs/park-early.js)
  */
 export async function agentLimitChoice({ errorText, provider, model, sessionId, attempts = 0, chat }, limit) {
   const now = Date.now();
@@ -188,7 +198,7 @@ export async function agentLimitChoice({ errorText, provider, model, sessionId, 
   // Codex reads its windows from the thread's session file — the AGENT's, not the chat's.
   const window = await Promise.resolve(limit.window(provider, { ...chat, model: model || chat?.model || "", claudeSessionId: sessionId || "" })).catch(() => []);
   const wait = limits.chooseWait({ windows: window || [], now, hintResetAt: hit.resetAt, creditsHint: hit.credits });
-  if (wait.ok) return { dueAt: wait.resumeAt, resetsAt: wait.window?.resetsAt || hit.resetAt || 0 };
+  if (wait.ok) return { dueAt: wait.resumeAt, resetsAt: wait.window?.resetsAt || hit.resetAt || 0, measured: Boolean(wait.window) };
   // Reset unknown: look again in growing steps — as for the run (probeDelayMs).
   if (wait.reason === "unknown") return { dueAt: now + limits.probeDelayMs(attempts), resetsAt: 0 };
   return { note: wait.reason === "credits"

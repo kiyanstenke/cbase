@@ -23,6 +23,7 @@
     "agent-harness.test.js",
     "agent-lifetime.test.js",
     "agent-limit-parking.test.js",
+    "park-early.test.js",
     "agent-readjust.test.js",
     "agent-never-into-the-empty.test.js",
     "agent-user-browser.test.js",

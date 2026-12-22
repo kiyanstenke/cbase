@@ -177,6 +177,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- An agent parked at a usage limit continues as soon as the limit is free, not only at the reset the provider had named. A limit
+  lifted earlier (a redeemed reset, another account) left a background workflow or a subagent waiting for hours. While one is
+  parked, cbase asks Claude or Codex again every few minutes.
 - A Claude chat keeps working after you sign in to another Claude account: the CLI refused to continue a conversation that
   another account had begun.
 - A stalled subagent is recognized again while the Claude CLI only reports that its process is alive.

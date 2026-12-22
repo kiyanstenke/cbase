@@ -199,6 +199,7 @@ import { graphChatClosed, graphApprovalRequestHook, graphApprovalRulingHook, gra
 import { setExpiredConsumer } from "./workflows/graph-message.js";
 import { ultracodePreamble } from "./dynworkflows/reminder.js";
 import { wakeGateWaitingIfFree } from "./dynworkflows/gate-wakeup.js";
+import { wakeParkedIfFree } from "./runs/park-early.js";
 import { storageCandidates as dynWorkflowStorageCandidates } from "./dynworkflows/cap.js";
 import { wakeOuterLoopAtGate } from "./outerloop/run.js";
 import { scheduleTriggerDrain, startTriggerPoller } from "./workflows/triggers.js";
@@ -1058,11 +1059,13 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
       // after server.close, and in a test file with fourteen server lives fourteen sweepers swept over the wait rows of the last
       // one — with runs from a server that never wrote the rows.
       // In the same tick the workflow agents and outer-loop runs at the gate: a newer measurement that shows the gate free (account
-      // switch) wakes them before the window's reset — sweepAutoContinues wakes the chats' wait rows itself.
+      // switch) wakes them before the window's reset — sweepAutoContinues wakes the chats' wait rows itself. And the agents parked at
+      // a usage limit that a newer measurement shows free (runs/park-early.js).
       const sweeper = setInterval(() => {
         try { sweepAutoContinues(); } catch (e) { console.error("[limit] Sweep:", e?.message || e); }
         try { wakeGateWaitingIfFree(); } catch (e) { console.error("[limit] gate wake-up (workflows):", e?.message || e); }
         try { wakeOuterLoopAtGate(); } catch (e) { console.error("[limit] gate wake-up (outer loop):", e?.message || e); }
+        wakeParkedIfFree().catch((e) => console.error("[limit] early wake-up (parked agents):", e?.message || e));
       }, autoContinueSweepMs());
       sweeper.unref?.();
       server.once("close", () => clearInterval(sweeper));

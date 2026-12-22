@@ -6,7 +6,7 @@
 // back that does not get past both.
 
 import crypto from "node:crypto";
-import { codexLiveLimits, codexRateLimitSnapshot, codexUsage, providerForChat } from "../providers/index.js";
+import { codexLiveCached, codexLiveLimits, codexRateLimitSnapshot, codexUsage, providerForChat } from "../providers/index.js";
 import * as limits from "../limits.js";
 import * as store from "../store.js";
 import { T, clockText as clockTextValue } from "../i18n.js";
@@ -167,6 +167,36 @@ async function limitWindowsFor(providerId, chat, { force = true } = {}) {
     if (providerId === "claude") return limits.windowForModel(limits.claudeWindows(await fetchUsageLimits({ force })), model);
   } catch (e) { console.error("[limit] windows not readable:", e?.message || e); }
   return [];
+}
+
+// Is the limit an agent parked at free EARLIER than at its reset (a redeemed reset, an account switch, a window the provider
+// emptied)? Only a measurement made AFTER parking (`since`) counts, and only for the two providers that can be asked:
+//   Codex    the live answer: ordinary usage allowed and no window at its limit;
+//   Claude   the usage endpoint: no time lock on the agent's model.
+// `measured` is the condition: the limit was visible in a window when the agent parked. A limit known only from the error
+// message (spend cap, a window the endpoint shows late) would look free at once. An image from before this field carries
+// none — then only Codex counts, whose live answer says itself whether work is possible.
+// The measurement in memory is taken while it is younger than LIMIT_RECHECK_MS (the clients poll it anyway); otherwise the
+// provider is asked, so parked agents cost at most one question per span.
+const LIMIT_RECHECK_MS = 5 * 60_000;
+async function limitFreeByMeasurement({ provider = "", model = "", measured, since = 0 } = {}) {
+  if (!(measured === true || (measured === undefined && provider === "codex"))) return false;
+  const recent = (z) => (z && Date.now() - (Number(z.at) || 0) < LIMIT_RECHECK_MS ? z : null);
+  let state = null;
+  let windows = [];
+  if (provider === "codex") {
+    state = recent(codexLiveCached()) || await codexLiveLimits();
+    if (state?.usage?.ordinaryUsageAllowed !== true) return false;
+    windows = limits.codexWindows(state.snapshot);
+  } else if (provider === "claude") {
+    state = recent(usageInMemory()) || await fetchUsageLimits({ force: false });
+    windows = limits.claudeWindows(state);
+  } else return false;
+  const measuredAt = Number(state?.at) || 0;
+  if (measuredAt <= since) return false;
+  const own = limits.windowForModel(windows, model);
+  // Without a time window nothing says "free".
+  return own.some(limits.isTimeWindow) && !limits.timeLocks(own, { now: measuredAt }).length;
 }
 
 // ── The provider switches by itself: make it visible, do not prevent it ──
@@ -579,4 +609,4 @@ function clearAwayGateWithoutTurn(chat, { thrown = false, resumption = false, ca
   try { drainQueue(chat.id); } catch (e) { console.error(`[run] ${chat.id}: queue after the gate:`, e?.message || e); }
 }
 
-export { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, clearAwayGateWithoutTurn, gateVerdictHook, creditGateOn, creditGateHolds, detectCreditSwitch, runOverruled, limitGroupText, limitWindowsFor, parkOrQueue, projectLockHolds, lockingWindow, waitTimeFor, wordingAround, rowMayWrite };
+export { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, clearAwayGateWithoutTurn, gateVerdictHook, creditGateOn, creditGateHolds, detectCreditSwitch, runOverruled, limitFreeByMeasurement, limitGroupText, limitWindowsFor, parkOrQueue, projectLockHolds, lockingWindow, waitTimeFor, wordingAround, rowMayWrite };
