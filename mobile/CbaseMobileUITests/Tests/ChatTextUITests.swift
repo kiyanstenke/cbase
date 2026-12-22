@@ -924,7 +924,7 @@ final class ChatTextUITests: CbaseUITestBase {
     //
     // Show as little text as possible in the UI — ideally only the headings. The sheet behind
     // the header button shows ONE line per item: a parent folds its whole subtree shut and open
-    // again, a fully done one starts folded, and the note appears only AFTER a tap on its
+    // again, done items stand behind the footer row "n done" and a fully done parent starts folded, and the note appears only AFTER a tap on its
     // symbol (the description never in the flow). Here because the note appears as markdown
     // (`Kit/Markdown`). Fixture: `POST /fixture/agenda { tree: true }` (routes-chat.mjs). The
     // fold memo is pinned to "no deviation" by a launch argument — UserDefaults survive between
@@ -936,7 +936,7 @@ final class ChatTextUITests: CbaseUITestBase {
         let server = try requireFixture()
         let app = launchApp(
             server: server,
-            launchArguments: ["-cbase-agenda-fold:\(Self.fixtureChatId)", "{}"],
+            launchArguments: ["-cbase-agenda-fold:\(Self.fixtureChatId)", "{}", "-cbase-agenda-done:\(Self.fixtureChatId)", "0"],
             preparation: { _ = self.fixturePost(server + "/fixture/agenda", body: ["tree": true]) }
         )
         normalizeToChatsOverview(app)
@@ -954,11 +954,17 @@ final class ChatTextUITests: CbaseUITestBase {
         let payment = app.buttons["chat-agenda-step-s3"]
         let blog = app.buttons["chat-agenda-step-s6"]
         XCTAssertTrue(payment.waitForExistence(timeout: 10), "The sub-item \"Zahlung\" (s3) is missing in the sheet")
-        // Default: open as long as not done — up to level 2 (s4) everything is there; the done "Blog: Umzug" (s6) stands closed.
+        // Default: open as long as not done — up to level 2 (s4) everything is there.
         XCTAssertTrue(point("s4").waitForExistence(timeout: 5), "The level-2 item (s4) is missing — s3 is not open")
         XCTAssertEqual(payment.value as? String, "expanded")
         // At half height the list does not build the lower rows (s6 was missing) — a pull in the
         // sheet first pulls it up fully, then it scrolls.
+        // Done items (s2, s6 with its leaves) are hidden until the footer row "n done" shows them.
+        let done = app.buttons["chat-agenda-done-toggle"]
+        XCTAssertTrue(roleInSheet(app, done), "The footer row for the done items is missing")
+        XCTAssertFalse(point("s2").exists, "A done item is in the sheet before the tap on the footer row")
+        XCTAssertFalse(blog.exists, "The done parent s6 is in the sheet before the tap on the footer row")
+        done.tap()
         XCTAssertTrue(roleInSheet(app, blog), "The done parent s6 is missing — also after scrolling in the sheet")
         XCTAssertEqual(blog.value as? String, "collapsed", "A fully done subtree starts folded")
         XCTAssertFalse(point("s7").exists, "A leaf under the folded s6 is in the sheet")
