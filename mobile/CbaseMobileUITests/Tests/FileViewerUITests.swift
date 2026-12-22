@@ -143,6 +143,12 @@ final class FileViewerUITests: CbaseUITestBase {
         XCTAssertTrue(web.staticTexts["Review 31"].waitForExistence(timeout: 15), "The file is not drawn")
         attach(app, "File opened from its path")
 
+        // A long code line scrolls inside its box: it once widened the whole surface (web/src/components/MarkdownEditor.tsx
+        // `.cm-content`), all text wrapped at that width and lay half outside, and the page slid sideways.
+        let after = web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'The rest of the parts'")).firstMatch
+        XCTAssertTrue(after.waitForExistence(timeout: 5), "The text after the code block is not drawn")
+        XCTAssertLessThanOrEqual(after.frame.maxX, app.frame.maxX, "The code line widens the document: its text runs out of the screen")
+
         // A wide table keeps its words whole and scrolls sideways (web/src/components/MarkdownEditor.tsx `.cm-table-widget`): it once
         // squeezed the columns to single letters into the width of the phone.
         let first = web.staticTexts["Tolerances missing"]

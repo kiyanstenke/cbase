@@ -308,7 +308,9 @@ export async function routesChat(ctx) {
     if (outputsMatch && method === "GET") {
       const files = {
         "review-31.md": "# Review 31\n\nThe report of the outputs.\n\n| Requirement | What changed | Where | Result |\n|---|---|---|---|\n"
-          + "| Tolerances missing | The agent reports the nominal value and the deviation, the service computes the limits | reader `app/limits.py` and `app/schemas/reading.py` | Outcome-Probe |\n",
+          + "| Tolerances missing | The agent reports the nominal value and the deviation, the service computes the limits | reader `app/limits.py` and `app/schemas/reading.py` | Outcome-Probe |\n"
+          + "\n```bash\ngit -C sample-server diff 1111111..2222222 -- scripts app docs/DATABASE.md docs/ANOTHER_LONG_FILE.md\n```\n"
+          + "\nThe rest of the parts is better read as whole files because the diff is hard to follow there.\n",
         "tables/a.csv": "name,value\none,1\n",
       };
       if (!outputsMatch[2]) {

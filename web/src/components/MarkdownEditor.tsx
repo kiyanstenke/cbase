@@ -375,6 +375,9 @@ export const editorTheme = EditorView.theme({
     padding: "10px 2px",
     lineHeight: "1.65",
     caretColor: "var(--color-accent)",
+    // Never wider than the editor: as a flex child it would otherwise grow to its widest block (a code line, a formula), and ALL text
+    // would wrap at that width and lie half outside. What is wide scrolls inside its own block.
+    minWidth: "0",
   },
   // Scrollbar in the colour roles like `cb-scroll` (globals.css); untreated, Chrome would draw a grey track that
   // in the dark would again stand out as a light stripe in the trough. Standard properties only, no WebKit

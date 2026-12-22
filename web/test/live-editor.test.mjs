@@ -111,6 +111,9 @@ function state(m, { reading = false, focus = false, caretLine = null } = {}) {
   const anchor = caretLine === null ? 0 : doc.line(caretLine + 1).from;
   let s = EditorState.create({ doc, selection: { anchor }, extensions: [markdown({ base: markdownLanguage }), m.focusField, m.LiveCtx.of(CTX), m.ReadingMode.of(reading), m.richField] });
   ensureSyntaxTree(s, s.doc.length, 5000);
+  // The state holds the tree of its own first, time-limited parse; only a transaction takes over the finished one (a loaded machine
+  // cut the first parse short and the check saw no blocks).
+  s = s.update({}).state;
   if (focus) s = s.update({ effects: m.focusSwitch.of(true) }).state;
   return s;
 }
@@ -305,4 +308,20 @@ test("(3) tables keep their words whole and scroll sideways where it is narrow",
   const reading = /\.md-doc \.md-table \{([^}]*)\}/.exec(css)?.[1] ?? "";
   for (const rule of ["overflow-x: auto", "overflow-wrap: normal", "word-break: normal", "container-type: inline-size"]) assert.ok(reading.includes(rule), `reading view: ${rule}`);
   assert.match(css, /@container \(max-width: 640px\) \{\s*\.md-doc \.md-table table \{ width: max-content; \}/);
+});
+
+// (4) The text surface never grows with its content: `.cm-content` is a flex child whose automatic minimum is its widest block — one
+//     long code line or formula made the whole document wider than a phone, its text wrapped at that width and the page slid sideways.
+//     What is wide scrolls inside its own block. Measured in WebKit by the same UI test as (3).
+//     Counter-test: strike `minWidth: "0"` in MarkdownEditor.tsx or an `overflow-x: auto` in viewer.css => red.
+test("(4) a wide block scrolls inside itself and never widens the text surface", () => {
+  const upstream = read("node_modules", "@codemirror", "view", "dist", "index.js");
+  assert.match(upstream, /"\.cm-lineWrapping": \{[^}]*flexShrink: 1/, "CodeMirror changed its wrapping — the rule below may not hold");
+  const content = /const editorTheme = EditorView\.theme\(\{[\s\S]*?"\.cm-content": \{([^}]*)\}/.exec(read("src", "components", "MarkdownEditor.tsx"))?.[1] ?? "";
+  assert.match(content, /minWidth: "0"/, "the text surface may grow to its widest block");
+  const css = read("src", "components", "viewer", "viewer.css");
+  for (const block of ["pre.md-code", ".md-math-block", ".md-mermaid"]) {
+    const rule = css.split("\n.md-doc " + block + " {")[1]?.split("}")[0] ?? "";
+    assert.ok(rule.includes("overflow-x: auto"), `${block} must scroll its own width`);
+  }
 });

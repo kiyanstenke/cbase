@@ -189,6 +189,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   continue its session instead of starting it anew.
 - Tables in the Markdown surface keep their words whole. On a phone, and in every narrow pane, the columns were squeezed to a few
   letters; they now take a readable width and the table scrolls sideways.
+- A long code line or formula no longer widens a whole Markdown file. On a phone the text wrapped at that width, ran out of the
+  screen and the page slid sideways; the text now always fits, and what is wide scrolls inside its own block.
 - A workflow's card names the phase in which agents work. A script that runs branches in parallel says its phase once, so the
   card kept showing a phase that had long been finished; the list of active runs now reads the same value.
 - The timeline agent enters events also with smaller models: fields that belong to another action are ignored and named in the
