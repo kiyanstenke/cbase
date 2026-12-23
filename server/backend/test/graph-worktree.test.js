@@ -11,6 +11,8 @@
 //   - drop the cleanup in the `catch` of `createGraphWorktree`  => "half failure" red (branch and folder stay).
 //   - do not call `closeLinksFrom` in `createGraphWorktree`  => "git add -A does not take the links" red:
 //     `A  .venv`, `A  node_modules` - the branch would carry absolute links to the main folder.
+//   - runtime/worktree-work.js: `status` without `--untracked-files` / `--ignore-submodules`, without `update-index`, without
+//     the question for the submodules  => the matching "work the repo's settings hide" red.
 // This file imports no other test file.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -20,6 +22,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 
 import { removeGraphWorktree, graphWorktreeChanged, createGraphWorktree } from "../electron/server/workflows/worktree.js";
+import { worktreeCarriesWork } from "../electron/server/providers/agent-runtime.js";
 import { createProjectRepo } from "../electron/server/projectbox/projectRepo.js";
 
 const GIT_ENV = {
@@ -158,6 +161,32 @@ for (const [what, leave] of Object.entries(LEAVE_THE_COMMIT)) test(`a commit of 
     assert.deepEqual(await removeGraphWorktree(info), { removed: true, changed: false, error: [] });
     assert.equal(git(["rev-parse", "kept"], proj), commit);
   }
+});
+
+// Work `git status` does not show with these settings, or that lies in the git folder of a submodule. Each on a worktree whose
+// branch stays (a deleted chat), so nothing but the removal of the worktree endangers it.
+const withSubmodule = (dir, up) => {
+  git(["-c", "protocol.file.allow=always", "submodule", "add", "-q", up, "sub"], dir);
+  git(["commit", "-qm", "submodule"], dir);
+};
+const commitInSub = (dir) => { write(path.join(dir, "sub/own.txt"), "own\n"); git(["add", "."], path.join(dir, "sub")); git(["commit", "-qm", "own"], path.join(dir, "sub")); };
+const HIDDEN_WORK = {
+  "status.showUntrackedFiles=no": (dir) => { git(["config", "status.showUntrackedFiles", "no"], dir); return () => write(path.join(dir, "new.txt"), "new\n"); },
+  "assume-unchanged": (dir) => { git(["update-index", "--assume-unchanged", "README.md"], dir); return () => write(path.join(dir, "README.md"), "# changed\n"); },
+  "submodule.<name>.ignore=all": (dir, up) => { withSubmodule(dir, up); git(["config", "submodule.sub.ignore", "all"], dir); return () => write(path.join(dir, "sub/README.md"), "# changed\n"); },
+  "a commit in a submodule, its gitlink committed": (dir, up) => { withSubmodule(dir, up); return () => { commitInSub(dir); git(["commit", "-qam", "gitlink"], dir); }; },
+  "a commit in a submodule whose folder is gone": (dir, up) => { withSubmodule(dir, up); return () => { commitInSub(dir); git(["commit", "-qam", "gitlink"], dir); git(["submodule", "deinit", "-q", "-f", "sub"], dir); }; },
+};
+for (const [what, prepare] of Object.entries(HIDDEN_WORK)) test(`work the repo's settings hide keeps the worktree: ${what}`, async (t) => {
+  const { base } = temp(t);
+  const proj = repo(path.join(base, "app"));
+  const dir = path.join(base, "wt");
+  git(["worktree", "add", "-q", "-b", "side", dir], proj);
+  const work = prepare(dir, repo(path.join(base, "up")));
+  assert.equal(worktreeCarriesWork(dir), false, "nothing done yet");
+  work();
+  assert.equal(git(["status", "--porcelain"], dir), "", "git status alone shows it — the case proves nothing");
+  assert.equal(worktreeCarriesWork(dir), true);
 });
 
 test("git add -A does not take the links (info/exclude), the main folder stays as it was, no line twice", async (t) => {
