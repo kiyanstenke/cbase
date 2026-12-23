@@ -255,7 +255,7 @@ export function CopyDelete({ projectId, projectName, name, onClose, onDeleted }:
   }, [projectId, name]);
 
   const erase = async (anyway = false) => {
-    if (anyway && !(await question(t("Delete copy {name} although its backup is incomplete? What could not be saved is gone for good.", { name }), { ok: t("Delete anyway"), danger: true }))) return;
+    if (anyway && !(await question(t("Delete copy {name} although its backup is incomplete? Everything that can be saved still is; the rest is gone for good.", { name }), { ok: t("Delete anyway"), danger: true }))) return;
     setBusy(true);
     setError(null);
     try {
@@ -281,7 +281,7 @@ export function CopyDelete({ projectId, projectName, name, onClose, onDeleted }:
           <div data-copy-pending>
             <Hint tone="warn">{t("The last deletion stopped because not everything could be saved. Nothing was deleted. “Delete” tries it again.")}</Hint>
             <p className="mt-2 text-[12px] text-dim">{pending.error}</p>
-            {pending.count > 0 && <div className="mt-2 text-[12px] font-medium text-dim">{t("Not saved: {n} file(s)", { n: pending.count })}</div>}
+            {pending.count > 0 && <div className="mt-2 text-[12px] font-medium text-dim">{t("Not saved so far: {n}", { n: pending.count })}</div>}
             {pending.count > 0 && (
               <ul className="mt-0.5 max-h-48 overflow-y-auto font-mono text-[11px] text-dim">
                 {pending.files.map((p) => <li key={p} className="truncate" title={p}>{p}</li>)}

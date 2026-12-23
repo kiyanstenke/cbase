@@ -122,7 +122,7 @@ final class CopyDeleteModel: ObservableObject {
     private struct EraseBody: Encodable { let anyway: Bool? }
 
     /// Delete. Returns the sentence for the caller on success; nil if it failed (then `work` or `error` is set).
-    /// `anyway`: the second, explicit step after a stopped backup — what could not be saved is lost.
+    /// `anyway`: the second, explicit step after a stopped backup — the server still saves every part it can, the rest is lost.
     func erase(anyway: Bool = false) async -> String? {
         guard let target = ServicesRules.copyTarget(identifier: identifier) else {
             error = L("The main instance is never removed.")
@@ -249,7 +249,7 @@ struct CopyDeleteSheet: View {
                 }
                 Button(L("Cancel"), role: .cancel) {}
             } message: {
-                Text(L("The backup of this copy is incomplete. What could not be saved is gone for good."))
+                Text(L("The backup of this copy is incomplete. Everything that can be saved still is; the rest is gone for good."))
             }
             .task { await model.load() }
         }
@@ -270,7 +270,7 @@ struct CopyDeleteSheet: View {
                 Text(L("and {n} more", ["n": p.count - p.files.count])).cbFont(12).foregroundStyle(CbColor.textMuted)
             }
         } header: {
-            Text(L("Not saved")).accessibilityIdentifier("copy-delete-pending")
+            Text(L("Not saved so far")).accessibilityIdentifier("copy-delete-pending")
         } footer: {
             Text(L("The last deletion stopped because not everything could be saved. Nothing was deleted. “Delete copy” tries it again."))
         }

@@ -15,6 +15,7 @@
 //   (7) A bundle that does not bring every ref back stops the removal.
 //   (8) A file only info/exclude ignores because the agent cannot read it is in the tar, not merely named.
 //   (9) `anyway` belongs to the one job it was given with: a later trigger on the same copy insists on the backup.
+//  (10) The message after the deletion names what was not saved and the backup folder: silently to the creator, and in the wake call.
 //
 // COUNTER-TESTS (each shown red, then reverted):
 //   fetch.js COPY_STATUS without `o` / without `a`                          => (1) red
@@ -32,6 +33,7 @@
 //   fetch.js saveNewRepo ignores the result of the trial restore            => (7) red
 //   layer.js layerFiles without `byExclude`                                 => (8) red
 //   remove.js rememberJob takes `anyway` over from the earlier job          => (9) red
+//   remove.js without `restOf` / the wake call without `lostOf`             => (10) red
 // No clock: every state is awaited through the promise of the call.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -44,7 +46,7 @@ import { copyInstance } from "../electron/server/projectbox/creation.js";
 import { locationFor, worktreeRoot } from "../electron/server/runs/runtime-location.js";
 import { clearAwayCopy } from "../electron/server/stacks/clearAway.js";
 import { backupPending } from "../electron/server/stacks/inset.js";
-import { removeCopy, removeStatus, setCopyClearerForTest } from "../electron/server/stacks/remove.js";
+import { copyWakeText, removeCopy, removeStatus, setCopyClearerForTest } from "../electron/server/stacks/remove.js";
 import { waitForTruthy } from "./agent-harness.mjs";
 import {
   buildCopy, commitInCopy, fromBundle, git, gitCopy, hiddenInLayer, inCopy, inTar, lockInCopy, nothingLeftOver, refs, situationDefault,
@@ -299,6 +301,33 @@ test("(9) `anyway` belongs to the one job it was given with: a later trigger on 
       await waitForTruthy(() => removeStatus().running === 0, "the first job is over");
       await removeCopy(k.id, { reason: "project-deleted", from: "cbase" });
       assert.deepEqual(calls, [true, false]);
+    } finally { setCopyClearerForTest(null); }
+  });
+});
+
+test("(10) the message after the deletion names what was not saved and the backup folder", async () => {
+  await withCopy(situationDefault, async ({ b, ctx }) => {
+    const send = async (url, method, body) => (await fetch(`${ctx.base}${url}`, { method, headers: { "Content-Type": "application/json", Connection: "close" }, body: JSON.stringify(body) })).json();
+    const chat = await send("/api/chats", "POST", { workspaceId: ctx.ws.id, provider: "claude", model: "claude-haiku-4-5-20251001", permissionMode: "bypassPermissions" });
+    await send(`/api/chats/${chat.id}`, "PATCH", { title: "Creator", projectId: b.s.projectId });
+    const k = await buildCopy(b, { chatId: chat.id });
+    hiddenInLayer(b, "app", "pg/big", "x".repeat(300_000));
+    hiddenInLayer(b, "app", "pg/small", "small\n");
+    setCopyClearerForTest((id, o) => clearAwayCopy(id, { ...o, ...b.opts }));
+    try {
+      await withCap(200_000, async () => {
+        assert.equal((await removeCopy(k.id, { reason: "rest" })).state, "error");
+        await waitForTruthy(() => removeStatus().running === 0, "the first job is over");
+        const out = await removeCopy(k.id, { reason: "rest", anyway: true });
+        assert.equal(out.state, "removed", JSON.stringify(out).slice(0, 1000));
+      });
+      const row = store.stackCopy(k.id);
+      assert.ok(row.result.backup, JSON.stringify(row.result));
+      const hint = store.openHints(chat.id).map((h) => h.text).filter((t) => t.includes(row.result.backup));
+      assert.equal(hint.length, 1, JSON.stringify(store.openHints(chat.id)));
+      assert.ok(hint[0].includes("app/pg/big") && !hint[0].includes("app/pg/small"), hint[0]);
+      const wake = copyWakeText(row, "removed", "report");
+      assert.ok(wake.includes(row.result.backup) && wake.includes("Not saved, and gone: app/pg/big."), wake);
     } finally { setCopyClearerForTest(null); }
   });
 });

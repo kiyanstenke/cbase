@@ -96,8 +96,8 @@ let LocDEInstances: [String: String] = [
     // Delete copy
     "“{name}” is being deleted — what could be saved lands under copy/{name}/… in main.": "„{name}“ wird gelöscht — was gesichert werden konnte, landet unter copy/{name}/… im Haupt.",
     "Delete anyway": "Trotzdem löschen",
-    "Not saved": "Nicht gesichert",
-    "The backup of this copy is incomplete. What could not be saved is gone for good.": "Die Sicherung dieser Kopie ist unvollständig. Was nicht gesichert werden konnte, ist endgültig weg.",
+    "Not saved so far": "Bisher nicht gesichert",
+    "The backup of this copy is incomplete. Everything that can be saved still is; the rest is gone for good.": "Die Sicherung dieser Kopie ist unvollständig. Alles, was sich sichern lässt, wird noch gesichert; der Rest ist endgültig weg.",
     "The last deletion stopped because not everything could be saved. Nothing was deleted. “Delete copy” tries it again.": "Das letzte Löschen wurde angehalten, weil nicht alles gesichert werden konnte. Gelöscht wurde nichts. „Kopie löschen“ versucht es noch einmal.",
     "No preview: the copy is not ready ({state}). Deleting still saves everything.": "Keine Vorschau: die Kopie ist nicht bereit ({state}). Gesichert wird beim Löschen trotzdem alles.",
     "The server's answer is not readable.": "Die Antwort des Servers ist nicht lesbar.",

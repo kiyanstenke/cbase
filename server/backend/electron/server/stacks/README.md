@@ -109,7 +109,7 @@ copy's folders outside `location.js`.
   stopped rebase put aside under `refs/tags/copy/<name>/…` and `copy/<name>/autostash-<n>`, new repos (and submodules) as
   `n<j>.bundle` — a shallow one with its cut points in `n<j>.shallow` —, open files no commit can hold as `open.tar`
   and, on an automatic clearing away, the ignored files as `ignored.tar` under `<data>/copies-backup/<pid>/<name>/`; the report is in
-  `stack_copies.result`.
+  `stack_copies.result`. How to get it back by hand: `docs/deleted-copies.md`.
 - **Why can a project with a copy not be deleted at once?** The copy step in `../projectbox/erase.js` kicks off the
   clearing away of every live copy and answers 409; after `removed` deleting works as usual.
 - **A copy is in `error` with "Backup pending" and cannot be deleted?** Something in it is not secured

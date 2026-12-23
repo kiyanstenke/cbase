@@ -343,7 +343,7 @@ export function copyWakeText(k, state, report, { neverBuilt = false, location = 
   const note = ok && neverBuilt
     ? `This is a system message about the copy ${k.projectId}/${inst}, not a user reply. It was never built — there was nothing in it to fetch or back up; only the leftovers of its failed build were removed. This chat keeps working ${locationDe(location)}; a new attempt goes ${inMain ? "" : "from the main instance "}with cbase_copy_stack.`
     : ok
-      ? `This is a system message about the copy ${k.projectId}/${inst}, not a user reply. This chat works ${inMain ? "in the main instance of the project" : `in ${location}`}; what the copy had in commits and open work is in the main instance under the branches copy/${k.name}/… (report above).`
+      ? `This is a system message about the copy ${k.projectId}/${inst}, not a user reply. This chat works ${inMain ? "in the main instance of the project" : `in ${location}`}; what the copy had in commits and open work is in the main instance under the branches copy/${k.name}/… (report above).${lostOf(k) ? ` Not saved, and gone: ${lostOf(k)}.` : ""}${k.result?.backup ? ` Repos and files no commit there can hold are in ${k.result.backup}.` : ""}`
       : `This is a system message about the copy ${k.projectId}/${inst}, not a user reply. It is in “error” and is NOT removed; nothing is lost. The reason is above.`;
   return [FINISHED_MARKER, `<task-id>${xml(inst)}</task-id>`, `<summary>${xml(summary)}</summary>`, `<result>${xml(report)}</result>`, `<note>${xml(note)}</note>`, "</task-notification>"].join("\n");
 }
@@ -361,6 +361,13 @@ function reportedRemember(k, a, state) {
     store.writeStackCopyJournal(k.id, { data: { trigger: { ...now, reported: { state, at: Date.now() } } } });
   }
   catch (e) { console.error(`[stacks] copy ${identifierOf(k)}: message not recorded (${text(e)}) — a restart reports once more`); }
+}
+
+// What a human needs after the deletion and finds nowhere else: what is lost, and where the part lies that no commit holds.
+const lostOf = (k) => { const n = k.result?.anyway?.notSecured; return n?.count ? `${n.paths.slice(0, 10).join(", ")}${n.count > 10 ? ` (+${n.count - 10})` : ""}` : ""; };
+function restOf(k) {
+  const lost = lostOf(k);
+  return `${lost ? ` ${T`Not saved, and gone: ${lost}.`}` : ""}${k.result?.backup ? ` ${T`Repos and files no commit there can hold are on the server in ${k.result.backup} (docs/deleted-copies.md says how to get them back).`}` : ""}`;
 }
 
 function report2(k, a, state, report, { wasWaiting = false, neverBuilt = false } = {}) {
@@ -409,11 +416,11 @@ function report2(k, a, state, report, { wasWaiting = false, neverBuilt = false }
     return;
   }
   if (ok && k.result?.anyway) {
-    hint(k, T`Your copy "${k.name}" was deleted although its backup was incomplete: what could be backed up is in the main instance under copy/${k.name}/…; this chat works ${locationShown(location)}.`);
+    hint(k, T`Your copy "${k.name}" was deleted although its backup was incomplete: what could be backed up is in the main instance under copy/${k.name}/…; this chat works ${locationShown(location)}.` + restOf(k));
     return;
   }
   hint(k, ok
-    ? T`Your copy "${k.name}" was removed (${a.reason}): its commits and open work are in the main instance under copy/${k.name}/…; this chat works ${locationShown(location)}.`
+    ? T`Your copy "${k.name}" was removed (${a.reason}): its commits and open work are in the main instance under copy/${k.name}/…; this chat works ${locationShown(location)}.` + restOf(k)
     : T`Your copy "${k.name}" could not be removed (${a.reason}): ${String(k.error || report).slice(0, 300)} — it is in "error", nothing is lost.`);
 }
 
@@ -439,7 +446,7 @@ function wakeCaller(k, a, state, report, { wasWaiting, neverBuilt, inside, alrea
   if (k.chatId && k.chatId !== id && !inside.includes(k.chatId)) {
     const ok = state === "removed";
     hint(k, ok
-      ? T`Your copy "${k.name}" was removed (${a.reason}, by another chat): its commits and open work are in the main instance under copy/${k.name}/….`
+      ? T`Your copy "${k.name}" was removed (${a.reason}, by another chat): its commits and open work are in the main instance under copy/${k.name}/….` + restOf(k)
       : T`Your copy "${k.name}" could not be removed (${a.reason}, by another chat): ${String(k.error || report).slice(0, 300)} — it is in "error", nothing is lost.`);
   }
   reportedRemember(k, a, state);
