@@ -18,7 +18,7 @@ import { broadcast, sse } from "../runtime/sse.js";
 import { cancelWorkflow, skipWorkflowStep } from "./gates.js";
 import { focusedProject } from "../runs/system-prompt.js";
 import { lockSituation, withoutControlCharacters, runHistoryView, workflowRunView, countCalculator } from "./run-state.js";
-import { withLosses, saveWorkflow, workflowFull, workflowMeta, workflowTriggerRoute } from "./definitions.js";
+import { withLosses, saveError, saveWorkflow, workflowFull, workflowMeta, workflowTriggerRoute } from "./definitions.js";
 import { withShortNames } from "./shortName.js";
 import { running } from "../runs/state.js";
 
@@ -260,7 +260,7 @@ export async function workflowWorkspaceRoutes(ctx) {
           if (m === "GET") return send(res, 200, workflowFull(flow));
           if (m === "PUT") {
             const r = await saveWorkflow(req, flow, wid, null);
-            return r.error ? send(res, r.status, { error: r.error }) : send(res, 200, withLosses(r));
+            return r.error ? send(res, r.status, saveError(r)) : send(res, 200, withLosses(r));
           }
           if (m === "DELETE") return send(res, 200, { ok: store.deleteWorkflow(wfm[1]) });
         }

@@ -10,6 +10,7 @@
     "detach-rule.test.js",
     "crash-late-booking.test.js",
     "active-runs.test.js",
+    "save-base.test.js",
     "agenda.test.js",
     "agenda-upkeep.test.js",
     "agenda-archive.test.js",

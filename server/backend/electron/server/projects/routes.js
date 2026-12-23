@@ -36,7 +36,7 @@ import { runServicesScan, serviceScans } from "./scans.js";
 import { codeProjectRoutes } from "../devtools/routes.js";
 import { fileLimit, gitStandsSituation } from "../devtools/code-route.js";
 import { entriesBelow, readTextBelow } from "../files.js";
-import { withLosses, saveWorkflow, workflowFull, workflowMeta, workflowTriggerRoute } from "../workflows/definitions.js";
+import { withLosses, saveError, saveWorkflow, workflowFull, workflowMeta, workflowTriggerRoute } from "../workflows/definitions.js";
 import { headersChange, normalizeMcpBody, varsBody, varsMcpRow } from "../toolchain/mcp-config.js";
 import { serviceCwd, startServiceChat } from "./coding-jobs.js";
 import { running } from "../runs/state.js";
@@ -560,7 +560,7 @@ export async function itemProjectRoutes(ctx) {
           if (m === "GET") return send(res, 200, workflowFull(flow));
           if (m === "PUT") {
             const r = await saveWorkflow(req, flow, proj.workspaceId, pid);
-            return r.error ? send(res, r.status, { error: r.error }) : send(res, 200, withLosses(r));
+            return r.error ? send(res, r.status, saveError(r)) : send(res, 200, withLosses(r));
           }
           if (m === "DELETE") return send(res, 200, { ok: store.deleteWorkflow(pwfm[1]) });
         }

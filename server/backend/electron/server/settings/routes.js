@@ -259,6 +259,15 @@ export async function settingsRoutes(ctx) {
       if (p === "/api/permission-rules" && m === "PUT") {
         const b = await readBody(req);
         if (!Array.isArray(b.rules)) return send(res, 400, { error: T("expected rules array") });
+        // The PUT replaces the whole list. `base` = the list the change was made on: if it differs by now ("Always allow" on a card,
+        // another window), 409 with the current one instead of dropping the other's rule. Without `base` as before.
+        if (b.base !== undefined && b.base !== null) {
+          if (!Array.isArray(b.base)) return send(res, 400, { error: T("base must be the rules array that was read, or absent") });
+          const current = loadPermissionRules();
+          if (JSON.stringify(b.base) !== JSON.stringify(current)) {
+            return send(res, 409, { error: T("The standing permissions have changed in the meantime. Check the list and repeat your change."), code: "CHANGED", rules: current });
+          }
+        }
         return send(res, 200, { ok: true, rules: savePermissionRules(b.rules.map((r) => String(r || ""))) });
       }
 

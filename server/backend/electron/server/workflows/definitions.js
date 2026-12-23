@@ -81,9 +81,24 @@ const withLosses = (r) => {
   return r.losses?.length ? { ...full, problems: [...r.losses, ...(full.problems || [])] } : full;
 };
 
-async function saveWorkflow(req, flow, workspaceId, projectId) {
+// Error body of a save: the reason, for a conflict also `code` and the stored workflow.
+const saveError = ({ error, code, current }) => ({ error, ...(code ? { code, current } : {}) });
+
+// `base` = the `updatedAt` the editor started from. If the workflow was saved elsewhere since, the answer is 409
+// `{ code: "CHANGED", current }` with the stored workflow instead of overwriting it; without `base` (older clients) the save
+// goes through as before. Read AFTER the body: from here to the write nothing waits, so two saves cannot both pass.
+async function saveWorkflow(req, { id }, workspaceId, projectId) {
   const b = await readBody(req);
-  const fields = { updatedAt: Date.now() };
+  const flow = store.getWorkflow(id);
+  if (!flow) return { status: 404, error: "workflow not found" };
+  if (b.base !== undefined && b.base !== null) {
+    if (!Number.isFinite(b.base)) return { status: 400, error: T("base must be the updatedAt of the workflow or absent") };
+    if (b.base !== flow.updatedAt) {
+      return { status: 409, error: T("The workflow was saved elsewhere in the meantime."), code: "CHANGED", current: workflowFull(flow) };
+    }
+  }
+  // Two saves within one millisecond must still differ, `updatedAt` is the state's name.
+  const fields = { updatedAt: Math.max(Date.now(), flow.updatedAt + 1) };
   if (typeof b.name === "string" && b.name.trim() && b.name.trim() !== flow.name) {
     const name = b.name.trim().slice(0, 64);
     const other = store.getWorkflowByName(workspaceId, projectId, name);
@@ -266,4 +281,4 @@ async function workflowTriggerRoute(req, res, m, sub, flow) {
   return false;
 }
 
-export { withLosses, saveWorkflow, workflowFull, workflowMeta, workflowTriggerRoute };
+export { withLosses, saveError, saveWorkflow, workflowFull, workflowMeta, workflowTriggerRoute };
