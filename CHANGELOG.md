@@ -22,9 +22,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - Switching a chat's provider is one step on the server: the conversation is summarised first, by the new provider if the old one is
   at its usage limit. If that fails, the chat stays as it was and says why. A run parked at the old provider's limit continues at once
   with the new one, and waiting messages follow.
-- API: `PATCH /api/chats/:id` refuses a change of provider that would lose the conversation; use
-  `POST /api/chats/:id/provider-switch`.
-- API: a git action that takes longer than 25 seconds answers 409 `GIT_RUNNING` with an id; `GET …/git/action?id=` gives its result.
+- Breaking: `PATCH /api/chats/:id` refuses a change of provider that would lose the conversation (409
+  `PROVIDER_SWITCH_NEEDS_SUMMARY`). API clients use `POST /api/chats/:id/provider-switch`; older iOS apps show the reason.
+- Breaking: a git action that takes longer than 25 seconds answers 409 `GIT_RUNNING` with an id instead of being ended. API clients
+  ask `GET …/git/action?id=` for its result.
 - A turn that failed is no longer started a second time by itself.
 - A file that is not UTF-8 opens read-only with the reason, on the web and in the iOS app.
 
