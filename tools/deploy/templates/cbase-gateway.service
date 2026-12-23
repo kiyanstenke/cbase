@@ -18,7 +18,8 @@ Environment=GW_RUNTIME=sysbox-runc
 # Default limits of a new user container (4 GiB, CPU weight 512); the administration can change them per user.
 Environment=GW_CONTAINER_MEM=4g
 Environment=GW_CONTAINER_CPU_SHARES=512
-# Set once the TLS-terminating tunnel stands in front:
+# Set once the TLS-terminating proxy or tunnel stands in front (Secure cookie, http redirected to https, HSTS). Until then the gateway
+# warns at every start:
 # Environment=GW_SECURE=1
 ExecStart=@NODE@ @ROOT@/gateway/index.js
 Restart=on-failure

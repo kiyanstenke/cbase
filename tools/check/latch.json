@@ -448,6 +448,7 @@
     "resources.test.js",
     "administration-proofread.test.js",
     "administration.test.js",
+    "access.test.js",
     "setup-token.test.js",
     "startup-warnings.test.js",
     "build-info.test.js",

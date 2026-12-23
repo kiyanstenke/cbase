@@ -24,6 +24,7 @@ import { publicLinks } from "./public-links.js";
 import { ACCOUNT_DELETE_PATH, CONTAINER_ACTIONS, ADMINISTRATION_JUMP } from "./administration-contract.js";
 import {
   requestUrl, clientAddress, installErrorPolicy, loginBrake, parseCookies as cookiesFrom, checkSlots,
+  forwardedProto, HSTS, httpsAddress,
 } from "./outerShell.js";
 
 // An unhandled rejection is reported and does not end the gateway — the reasoning is in outerShell.js installErrorPolicy. A
@@ -86,6 +87,9 @@ const clearSessionCookie = (res) =>
   res.setHeader("set-cookie", `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${SECURE ? "; Secure" : ""}`);
 
 const sessionOf = (req) => users.getSession(parseCookies(req)[COOKIE]);
+
+// Did it come over plain http although TLS stands in front (GW_SECURE)? Asked first, for requests and upgrades alike (outerShell.js).
+const overHttp = (req) => SECURE && forwardedProto(req) === "http";
 
 // Login brake: per REAL client address and per user name, only failures count — rules and limits in outerShell.js loginBrake. IPv6
 // per /64, the proof in gateway.db (survives restarts), scrypt asynchronous and at most two checks at once.
@@ -370,6 +374,14 @@ async function handle(req, res) {
   const m = req.method;
 
   try {
+    if (overHttp(req)) {
+      const location = m === "GET" || m === "HEAD" ? httpsAddress(req, url) : null;
+      if (!location) return send(res, 403, { error: "https required", code: "HTTPS" });
+      res.writeHead(308, { location, "cache-control": "no-store" });
+      return res.end();
+    }
+    if (SECURE && forwardedProto(req) === "https") res.setHeader("strict-transport-security", HSTS);
+
     // ── Public file links: without a session (public-links.js) ──
     if (await links.handlePublic(req, res, p, m, clientAddress(req))) return;
 
@@ -733,6 +745,7 @@ async function upgrade(req, socket, head) {
   try {
     const url = requestUrl(req.url);
     if (!url) { socket.destroy(); return; }
+    if (overHttp(req)) { socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", () => socket.destroy()); return; }
     // Two WebSocket paths: port tunnel and Chrome DevTools of the streamed browser. Both are treated identically — spliced raw to
     // the container; the ends settle framing.
     const isDevtools = /^\/api\/browsers\/[0-9a-f-]+\/devtools\//.test(url.pathname);

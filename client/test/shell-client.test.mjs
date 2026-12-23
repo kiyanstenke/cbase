@@ -17,7 +17,7 @@ import nodeNet from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildWorld, untilWindow, FAKE_APP_VERSION, EXTERN_ALLOWED, EXTERN_DISMISSED, foreignSender, foreignOrigin, loadMainProcess, loadPreload, webThemeModes } from "./shell-harness.mjs";
-import { DECODE_STAGES, externalTarget, ipcSenderAllowed, OAUTH_PREFIX, oauthRelayTarget } from "../shell-rules.js";
+import { DECODE_STAGES, externalTarget, ipcSenderAllowed, OAUTH_PREFIX, oauthRelayTarget, securedServerUrl } from "../shell-rules.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CLIENT_MAIN = path.join(here, "..", "main.js");
@@ -1123,4 +1123,25 @@ test("About: cbaseShell.appVersion reaches app.getVersion() through the real pre
   } finally {
     world.cleanUp();
   }
+});
+
+// ── The server moves its page to https ───────────────────────────────────────
+// Counter-test: without the `will-redirect` listener in main.js the stored URL stays http — red.
+test("a redirect of the page to https updates the stored server URL before the preload asks — same host, main frame only", async () => {
+  const { world, win, former } = await startClient({ serverUrl: "http://cbase.example.com" });
+  try {
+    const redirect = (url, isMainFrame = true) => win.webContents.emit("will-redirect", { url, isMainFrame });
+    redirect("https://other.example.org/");
+    redirect("https://cbase.example.com/", false);
+    redirect("http://cbase.example.com/login");
+    assert.equal(former().serverUrl, "http://cbase.example.com");
+    redirect("https://cbase.example.com/");
+    assert.equal(former().serverUrl, "https://cbase.example.com");
+    assert.equal(world.sendSync("cbase:get-server-sync", win), "https://cbase.example.com");
+  } finally {
+    world.cleanUp();
+  }
+  assert.equal(securedServerUrl("http://cbase.example.com:80/base", "https://cbase.example.com/base/"), "https://cbase.example.com/base");
+  assert.equal(securedServerUrl("https://cbase.example.com", "https://cbase.example.com/x"), null, "already https");
+  assert.equal(securedServerUrl("", "https://cbase.example.com/"), null);
 });

@@ -9,7 +9,7 @@ import nodeNet from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { installBrowser } from "./browser.js";
-import { externalTarget, ipcSenderAllowed, oauthRelayTarget, schemaOf } from "./shell-rules.js";
+import { externalTarget, ipcSenderAllowed, oauthRelayTarget, schemaOf, securedServerUrl } from "./shell-rules.js";
 import {
   activeFromSettings, forwardKey, instanceFromIpc, remember, without, sourceTo, fallbackInstance, startState, tunnelSearch,
   tunnelTargetWithoutInstance, switchoverPlan, selectOptions,
@@ -279,6 +279,11 @@ function createWindow() {
     if (url.startsWith("file://") || sameOrigin(url)) return;
     ev.preventDefault();
     openExternally(url, "Navigation");
+  });
+  // The gateway redirects http to https: store the address it answers at, BEFORE the page starts (its preload asks for it).
+  mainWindow.webContents.on("will-redirect", ({ url, isMainFrame }) => {
+    const secured = isMainFrame ? securedServerUrl(serverUrl(), url) : null;
+    if (secured) writeSettings({ ...readSettings(), serverUrl: secured });
   });
   // Un-zooming can bring back a frame stored on a LARGER display.
   mainWindow.on("unmaximize", () => clampToWorkArea(mainWindow));

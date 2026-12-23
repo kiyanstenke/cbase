@@ -51,6 +51,35 @@ export function clientAddress(req) {
   return plinth || "?";
 }
 
+// ── TLS in front of the gateway ─────────────────────────────────────────────────────────────────────────────────────────────
+// The gateway speaks http; a TLS proxy or tunnel in front of it says in `X-Forwarded-Proto` how the client came. Believed only
+// from a trusted hop, like the address above. "" = nobody said anything: a caller on the host itself (health check, deploy tool).
+export function forwardedProto(req) {
+  if (!trustedProxys().has(String(req?.socket?.remoteAddress || ""))) return "";
+  const proto = String(req?.headers?.["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+  return proto === "http" || proto === "https" ? proto : "";
+}
+// One year, this host only: the neighbours on the domain decide for themselves (no includeSubDomains, no preload).
+export const HSTS = "max-age=31536000";
+
+// The Host header as a URL, null if it is none (host characters only: no `@`, no `/`).
+function hostUrl(host, protocol) {
+  if (!/^[A-Za-z0-9.\-:[\]]+$/.test(String(host || ""))) return null;
+  try { return new URL(`${protocol}//${host}`); } catch { return null; }
+}
+// The origin the operator names in `GW_PUBLIC_ORIGIN` (`https://cbase.example.com`; read at runtime) — for a proxy that does not
+// pass the public Host on. null when unset or unreadable.
+function publicOrigin() {
+  try { return new URL(String(process.env.GW_PUBLIC_ORIGIN || "").trim()); } catch { return null; }
+}
+/** The https address of a request that came over http (`url`: its parsed URL), null without a usable Host. The path comes from the
+ *  parsed URL, so no spelling of the request target names another host. */
+export function httpsAddress(req, url) {
+  const known = publicOrigin();
+  const at = known?.protocol === "https:" ? known.host : hostUrl(req?.headers?.host, "http:")?.hostname;
+  return at ? `https://${at}${url.pathname}${url.search}` : null;
+}
+
 // ── The key of an address for the brake ──────────────────────────────────────────────────────────────────────────────────────
 // Counting per FULL address would mean /128 for IPv6, yet a connection gets a whole /64 (often more), and a requester could take
 // a new address from it per attempt: no limit reached, and every attempt costing a scrypt. A phone with privacy addresses also

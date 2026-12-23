@@ -103,11 +103,13 @@ Without it, projects run inside the user container.
 
 ## Running it for real
 
-Put the gateway behind a TLS reverse proxy (Caddy, nginx, Traefik) and start it with `GW_SECURE=1` (required behind TLS, otherwise
-the session cookie lacks `Secure`; the gateway warns at start when `GW_HOST` is not loopback and it is unset). Keep
-`GW_HOST=127.0.0.1` when the proxy runs on the same host; use `0.0.0.0` only for a proxy elsewhere and list that proxy in
-`GW_TRUSTED_PROXYS`. The proxy must overwrite `CF-Connecting-IP` with the client address (Caddy `header_up CF-Connecting-IP
-{remote_host}`, nginx `proxy_set_header CF-Connecting-IP $remote_addr;`) — the login brake counts failures per that address.
+Put the gateway behind a TLS reverse proxy (Caddy, nginx, Traefik) and start it with `GW_SECURE=1` (required behind TLS: `Secure`
+session cookie, http redirected to https, HSTS; the gateway warns at start while it is unset). Keep `GW_HOST=127.0.0.1` when the
+proxy runs on the same host; use `0.0.0.0` only for a proxy elsewhere and list that proxy in `GW_TRUSTED_PROXYS`. The proxy passes
+`Host` and `X-Forwarded-Proto` on (nginx: `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-Proto $scheme;`; Caddy,
+Traefik and Cloudflare do it by themselves) and must overwrite `CF-Connecting-IP` with the client address (Caddy `header_up
+CF-Connecting-IP {remote_host}`, nginx `proxy_set_header CF-Connecting-IP $remote_addr;`) — the login brake counts failures per
+that address.
 `./deploy` builds, checks and rolls out web, backend and desktop app to a server over SSH — [DEPLOY.md](DEPLOY.md). Every gateway
 setting (`GW_*`) and the server layout: [server/README.md](server/README.md).
 

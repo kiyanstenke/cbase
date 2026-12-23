@@ -97,9 +97,10 @@ template applies. At every start and every change the gateway atomically writes 
 | `GW_IDLE_STOP_MIN` | `0` (off) | stop a container after X min without activity/streams (the volume stays) |
 | `GW_CONTAINER_MEM` / `GW_CONTAINER_CPUS` | — | only the **template** for new users and for existing users without a container; what applies is stored per user in `gateway.db` (`CPUS` is a HARD limit) |
 | `GW_CONTAINER_CPU_SHARES` | — | template of the weight under contention (`--cpu-shares`), rounded to the nearest level (1287 = "low" = cpu.weight 50). Only counts against siblings in system.slice; the conversion depends on the runtime (`CPU_PRIO_SHARES` in `administration-contract.js`) |
-| `GW_SECURE` | — | `1` = Secure flag on session cookies (behind HTTPS) |
+| `GW_SECURE` | — | `1` = TLS stands in front: Secure flag on session cookies, and by the proxy's `X-Forwarded-Proto` a page asked for over `http` is redirected to `https` (308; anything but GET/HEAD is refused) and `https` answers carry HSTS (one year, this host only). A request without that header (health check on the host) stays as it is |
+| `GW_PUBLIC_ORIGIN` | — (the `Host` header) | the public address, e.g. `https://cbase.example.com`; only needed when the proxy does not pass the public `Host` on — the https redirect goes there |
 | `GW_SETUP_TOKEN` | — (random, in `GW_DATA/setup-token`) | the token the first-time setup asks for; only needed while no user exists |
-| `GW_TRUSTED_PROXYS` | — (loopback only) | comma list of further addresses whose `CF-Connecting-IP` counts as the real client address (login brake); only needed if cloudflared does not connect over loopback |
+| `GW_TRUSTED_PROXYS` | — (loopback only) | comma list of further addresses whose `CF-Connecting-IP` counts as the real client address (login brake) and whose `X-Forwarded-Proto` is believed (`GW_SECURE`); only needed if cloudflared does not connect over loopback |
 | `GW_USER_QUOTA_GB` | `0` (none) | optional storage quota shown for the own environment |
 | `GW_CGROUP_ROOT` | — | cgroup root override for the consumption meter (tests) |
 | `GW_TICK_MS` | `60000` | period of the gateway's minute tick (retry of pending account deletions, schedule wakeup); tests set it short or very long |
@@ -149,7 +150,9 @@ Which of these a provider permits for a self-hosted, multi-user tool is the prov
 
 - Isolation = container boundary: bash and agents only see their own `/home/agent`.
 - The gateway binds container ports on `127.0.0.1` only; outward, only the gateway speaks.
-- TLS is the job of an upstream reverse proxy (Caddy/nginx/Traefik) — then set `GW_SECURE=1`. The gateway takes the client address
+- TLS is the job of an upstream reverse proxy (Caddy/nginx/Traefik) or tunnel — then set `GW_SECURE=1` and let the proxy pass
+  `Host` and `X-Forwarded-Proto` on (Caddy, Traefik and Cloudflare do; nginx `proxy_set_header Host $host;` and
+  `proxy_set_header X-Forwarded-Proto $scheme;`). The gateway takes the client address
   for its login brake from `CF-Connecting-IP`, so the proxy must overwrite that header with the real client address (Caddy
   `header_up CF-Connecting-IP {remote_host}`, nginx `proxy_set_header CF-Connecting-IP $remote_addr;`); passed through unchanged,
   a client can choose its own address.

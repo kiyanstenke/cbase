@@ -5,7 +5,7 @@
 // receives the finished checks from main.js (`senderMay`, `openExternally`) — so every decision lives in exactly one
 // place, and `shell.openExternal` has exactly ONE caller in the client.
 //
-// Three boundaries:
+// Three boundaries (and `securedServerUrl`: the server URL follows its gateway to https):
 //  • outward: what the shell hands to the operating system to open;
 //  • the OAuth relay: which paths from 127.0.0.1:1455 are passed on with the gateway session;
 //  • inward: which sender may use an IPC channel of the shell.
@@ -39,6 +39,18 @@ export function externalTarget(url) {
 // OAuth callback) and does not belong in a console that someone copies into a ticket.
 export function schemaOf(url) {
   try { return new URL(String(url)).protocol || "?"; } catch { return "unreadable"; }
+}
+
+// ── The server moves its page to https ───────────────────────────────────────
+// A gateway behind TLS (GW_SECURE=1) redirects a page asked for over http to https and refuses every other http request. The
+// server URL a user typed without a scheme is stored as http: the page would then run on another origin than the stored one — no
+// bridge, no tunnel. So the redirect of the main frame updates the stored URL, and only this one: http ⇒ https on the SAME host name.
+/** The https form of the stored server URL if `target` (a redirect of the main frame) is its https address, else null. */
+export function securedServerUrl(serverUrl, target) {
+  let from, to;
+  try { from = new URL(String(serverUrl || "")); to = new URL(String(target || "")); } catch { return null; }
+  if (from.protocol !== "http:" || to.protocol !== "https:" || from.hostname !== to.hostname) return null;
+  return `${to.origin}${from.pathname}`.replace(/\/+$/, "");
 }
 
 // ── OAuth relay ──────────────────────────────────────────────────────────────
