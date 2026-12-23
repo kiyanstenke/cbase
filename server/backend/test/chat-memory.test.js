@@ -7,15 +7,20 @@
 //   (4) A first turn that dies or hits the limit leaves its session behind; the next turn resumes it.
 //   (5) After a compaction the summary stays until the model has answered: a process that dies before that costs nothing.
 //   (6) A fork takes the summary of a compacted chat; an agent's `fork: true` in the very first turn takes the running session.
-//   (7) Stop while the limit check reads the windows: nothing is parked, the turn ends as aborted.
+//   (7) Stop while the limit check reads the windows: nothing is parked, the turn ends as aborted — after an exit with an error, and
+//       after a clean one whose result names the limit (7b).
 //   (8) A provider switch during the turn: the end does not write the old provider's id back into the chat.
 //   (9) An OpenRouter turn with an image that fails at the provider is not repeated on its own (the repetition went out without the
 //       image); its memory is the history anyway.
 //   (10) A fork asked for before the server has read the running first turn's session (stdout and HTTP are two ways) waits for it by
 //        event — child chat, human's fork, a turn that ends without one; if none comes, it is refused and nothing is created.
 //   (11) What the connectors read as "does not exist" — and what not.
+//   (12) A first message the provider rejects (the CLI answers itself, model "<synthetic>") does not leave its session behind: the next
+//        message begins anew instead of failing on it. Summary and fork source stay. At the usage limit the session is kept.
+//   (13) A turn stopped, or dead, before any answer keeps what carried the memory: the summary, the session a fork branches off.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
@@ -45,8 +50,18 @@ const MAIN = `
   if (text.includes("NO-INIT")) process.exit(137);
   say({ type: "system", subtype: "init", session_id: sid });
   if (text.includes("DIE-AT-INIT")) process.exit(137);
+  if (text.includes("REJECTED") || text.includes("LIMITED")) {
+    const word = text.includes("LIMITED") ? "You've hit your session limit. Try again in 2 hours." : "API Error: 400 messages.0: content rejected";
+    say({ type: "assistant", session_id: sid, message: { model: "<synthetic>", content: [{ type: "text", text: word }] } });
+    finished();
+    say({ type: "result", subtype: "success", is_error: true, result: word, session_id: sid });
+    if (text.includes("EXIT-0")) return;
+    process.exit(1);
+  }
+  if (text.includes("SILENT")) await gate("silent");
   say({ type: "assistant", session_id: sid, message: { content: [{ type: "text", text: "working" }] } });
   if (text.includes("DIE-LATER")) process.exit(137);
+  if (text.includes("AGENT-IN-TURN")) await mcpCall("cbase_agent", { description: "look", prompt: "what do you know?", subagent_type: "fork", run_in_background: false }, { "claudecode/toolUseId": "toolu_in" });
   if (text.includes("HOLD")) await gate("hold");
   finished();
   say({ type: "result", result: "ok", session_id: sid });`;
@@ -225,6 +240,41 @@ test("(7) stop while the limit check reads the windows: nothing is parked, the t
   }, { claude, codex: CODEX });
 });
 
+test("(7b) the same after a clean exit whose result names the limit", async () => {
+  // The account is the test's own: a credentials file, a keychain that finds nothing, and the usage endpoint answered here.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-memory-account-"));
+  fs.writeFileSync(path.join(home, "security"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(home, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "test-account" } }));
+  const prior = { PATH: process.env.PATH, CLAUDE_SECURESTORAGE_CONFIG_DIR: process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR };
+  const realFetch = globalThis.fetch;
+  Object.assign(process.env, { PATH: `${home}${path.delimiter}${prior.PATH}`, CLAUDE_SECURESTORAGE_CONFIG_DIR: home });
+  let asked, answer;
+  const reading = new Promise((resolve) => { asked = resolve; });
+  globalThis.fetch = (url, init) => {
+    if (!String(url).startsWith("https://api.anthropic.com/")) return realFetch(url, init);
+    asked();
+    return new Promise((resolve) => { answer = () => resolve(new Response("{}", { status: 500 })); });
+  };
+  try {
+    await withAgentsServer(async (ctx) => {
+      const { base, chat } = ctx;
+      await send(base, chat.id, "LIMITED EXIT-0");
+      await reading;
+      await json(`${base}/api/chats/${chat.id}/stop`, { method: "POST", body: "{}" });
+      globalThis.fetch = (url, init) => (String(url).startsWith("https://api.anthropic.com/") ? Promise.resolve(new Response("{}", { status: 500 })) : realFetch(url, init));
+      answer();
+      await ctx.waitForQuiet();
+      assert.equal(store.getPendingResume(chat.id), null, "a stopped turn does not wait");
+      assert.deepEqual(roles(chat.id, "limit"), []);
+      assert.equal(JSON.parse(roles(chat.id, "meta").at(-1)).aborted, true);
+    }, { claude });
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const [k, v] of Object.entries(prior)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("(8) a provider switch during the turn: its end does not write a foreign session into the chat", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, chat } = ctx;
@@ -308,6 +358,70 @@ test("(10b) a subagent that inherits the context is not started without the conv
       assert.deepEqual(readJsonl(path.join(root, "subs.jsonl")), [{ resume: session(chat.id), fork: true }]);
     }, { claude });
   } finally { if (prior === undefined) delete process.env.CBASE_FORK_WAIT_MS; else process.env.CBASE_FORK_WAIT_MS = prior; }
+});
+
+test("(12) a first message the provider rejects does not poison the chat", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { base, root } = ctx;
+    const spawns = () => readJsonl(path.join(root, "spawns.jsonl"));
+    const turn = async (chatId, text) => { await send(base, chatId, text); await ctx.waitForQuiet(); return store.getChat(chatId); };
+    for (const how of ["REJECTED", "REJECTED EXIT-0"]) {
+      const c = await createChat(ctx, "claude", "claude-haiku-4-5-20251001");
+      assert.equal((await turn(c.id, how)).claudeSessionId, null, how);
+      const after = await turn(c.id, "harmless");
+      assert.equal(spawns().at(-1).resume, "", "the next message does not resume it");
+      assert.equal(after.claudeSessionId, spawns().at(-1).sid);
+      assert.equal((await turn(c.id, how)).claudeSessionId, after.claudeSessionId, "a session with a conversation stays");
+
+      const compacted = await createChat(ctx, "claude", "claude-haiku-4-5-20251001");
+      store.updateChat(compacted.id, { contextSummary: "SUMMARY-MARK", claudeSessionId: null });
+      const c2 = await turn(compacted.id, how);
+      assert.deepEqual([c2.claudeSessionId, c2.contextSummary], [null, "SUMMARY-MARK"], how);
+
+      const fork = await createChat(ctx, "claude", "claude-haiku-4-5-20251001");
+      store.updateChat(fork.id, { claudeSessionId: "s-source", forkPending: 1 });
+      const c3 = await turn(fork.id, how);
+      assert.deepEqual([c3.claudeSessionId, c3.forkPending], ["s-source", true], how);
+    }
+    await json(`${base}/api/auto-continue`, { method: "PUT", body: JSON.stringify({ enabled: false }) });
+    const l = await createChat(ctx, "claude", "claude-haiku-4-5-20251001");
+    assert.equal((await turn(l.id, "LIMITED")).claudeSessionId, spawns().at(-1).sid, "at the limit the input is sound");
+    assert.equal(store.getPendingResume(l.id), null);
+  }, { claude });
+});
+
+test("(13) a turn stopped or dead before any answer keeps the summary and a fork's source", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { base, chat } = ctx;
+    const stopped = async (chatId) => {
+      await send(base, chatId, "SILENT");
+      await ctx.gate.reached("silent");
+      await json(`${base}/api/chats/${chatId}/stop`, { method: "POST", body: "{}" });
+      await ctx.waitForQuiet();
+      fs.rmSync(path.join(ctx.root, "gates", "silent.waiting"));
+      return store.getChat(chatId);
+    };
+    store.updateChat(chat.id, { contextSummary: "SUMMARY-MARK", claudeSessionId: null });
+    assert.equal((await stopped(chat.id)).contextSummary, "SUMMARY-MARK");
+
+    const fork = await createChat(ctx, "claude", "claude-haiku-4-5-20251001");
+    const source = () => { const c = store.getChat(fork.id); return [c.claudeSessionId, c.forkPending]; };
+    store.updateChat(fork.id, { claudeSessionId: "s-source", forkPending: 1 });
+    await stopped(fork.id);
+    assert.deepEqual(source(), ["s-source", true], "stopped: it branches off once more");
+    await send(base, fork.id, "DIE-AT-INIT");
+    await ctx.waitForQuiet();
+    assert.deepEqual(source(), ["s-source", true], "dead: the same");
+  }, { claude });
+});
+
+test("(10c) a subagent that inherits the context forks the session its chat's very first turn has just opened", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { base, chat, root } = ctx;
+    await send(base, chat.id, "AGENT-IN-TURN");
+    await ctx.waitForQuiet();
+    assert.deepEqual(readJsonl(path.join(root, "subs.jsonl")), [{ resume: readJsonl(path.join(root, "spawns.jsonl"))[0].sid, fork: true }]);
+  }, { claude });
 });
 
 test("(11) only the CLI's own sentence with THIS id means the session does not exist", () => {

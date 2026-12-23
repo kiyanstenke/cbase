@@ -1021,9 +1021,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // a fork branches off, the summary of a compaction in this input —, the new session replaces it only once the model has
     // answered in it: a process that dies before that may have written nothing, and the next start would find an empty one.
     // Not after a provider switch in between: the id would belong to a foreign CLI.
+    // A model's answer is one the model gave: the Claude CLI writes an API error as an assistant message of the model "<synthetic>".
     const memoryElsewhere = Boolean(chat.forkPending || injectSummary);
     let liveSession = "";
     let sessionKept = false;
+    let modelAnswered = false;
     const keepSession = (answered = false) => {
       if (sessionKept || !liveSession) return;
       try {
@@ -1033,6 +1035,13 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         sessionKept = true;
         sessionSettled(chat.id); // a fork may be waiting for it
       } catch (e) { console.error("[run] session not stored:", chat.id, e?.message || e); }
+    };
+    // The turn failed and nobody ever answered in the session it opened: all that is in there is an input the provider did not take
+    // (a message rejected with a 400). Kept, every further message would resume it and fail the same way — the value from before the
+    // turn comes back. A resumed session has the same id, nothing changes then. Not at the usage limit: there the input is sound.
+    const withdrawSession = () => {
+      if (!sessionKept || store.getChat(chat.id)?.claudeSessionId !== liveSession) return;
+      store.updateChat(chat.id, { claudeSessionId: chat.claudeSessionId || null });
     };
 
     const inputIds = []; // this run's input rows (see handleRunEvent) — a retry takes them back
@@ -1071,7 +1080,10 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         return;
       }
       if (evt.type === "assistant") {
-        if (!parentId && memoryElsewhere) keepSession(true);
+        if (!parentId && evt.message?.model !== "<synthetic>") {
+          modelAnswered = true;
+          if (memoryElsewhere) keepSession(true);
+        }
         const u = evt.message?.usage;
         if (u && !parentId) {
           ctxIn = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
@@ -1379,6 +1391,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       const now = store.getChat(chat.id);
       return Boolean(res.sessionId && now && providerForChat(now) === providerId);
     };
+    const inputRejected = () => !modelAnswered && (res.code !== 0 || resultFailed)
+      && !limits.detectLimitHit({ resultText: (typeof res.errorText === "string" ? res.errorText : res.resultText) || "", stderr: res.stderr || "", events: limitEvidence }).hit;
     const endAborted = () => {
       runAborted = true;
       // Aborted on purpose: save the session (as far as known) so a follow-up prompt can continue; not an error but a
@@ -1425,9 +1439,14 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // The run is through → a possible waiting state at the limit (including the attempt counter) is settled.
       // Only the run row: a parked compaction or a parked verdict wait for something else and stay.
       if (!parkedAfterOk) clearAwayRunRow(chat.id);
-      store.updateChat(chat.id, { ...(sessionStands() ? { claudeSessionId: res.sessionId, forkPending: 0 } : {}), ...(chat.forkPending ? { forkPending: 0 } : {}), ...(ctxTokens ? { contextTokens: ctxTokens } : {}), ...(injectSummary || chat.contextSummary ? { contextSummary: "" } : {}), updatedAt: Date.now() });
-      // The first confirmed turn at the new location — only now does the old copy of the session go.
-      sessionConfirmed(sessionTransaction, res.sessionId);
+      if (inputRejected()) {
+        withdrawSession();
+        store.updateChat(chat.id, { updatedAt: Date.now() });
+      } else {
+        store.updateChat(chat.id, { ...(sessionStands() ? { claudeSessionId: res.sessionId, forkPending: 0 } : {}), ...(chat.forkPending ? { forkPending: 0 } : {}), ...(ctxTokens ? { contextTokens: ctxTokens } : {}), ...(injectSummary || chat.contextSummary ? { contextSummary: "" } : {}), updatedAt: Date.now() });
+        // The first confirmed turn at the new location — only now does the old copy of the session go.
+        sessionConfirmed(sessionTransaction, res.sessionId);
+      }
       // Fallback: if no text came via assistant events (untypical), at least save the final result.
       if (!persistedText && res.resultText) store.addMessage(chat.id, "assistant", res.resultText);
       // Persist this run's duration + tokens (role='meta') → survives reload/tab switch and hangs on the answer as a
@@ -1478,6 +1497,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         // `limit_wait: null` open clients would keep a strip that no longer exists on the server, and the button in
         // it would run into a 404.
         try { clearAwayRunRow(chat.id); } catch {}
+        if (inputRejected()) withdrawSession();
         scheduleError = `Exit ${res.code}: ${String(res.stderr || "").trim().split("\n").filter(Boolean).pop() || "(no stderr)"}`.slice(0, 300);
         sse(chat.id, { type: "harness", subtype: "run_error", code: res.code, stderr: (res.stderr || "").slice(-2000) || "(no stderr)" });
         fireHooks("afterRunFailed", { chat, code: res.code, aborted: false });

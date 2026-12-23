@@ -145,7 +145,8 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 - What happens to a run parked at the old provider's limit after a provider switch? → `auto-continue.js:parkedAfterSwitch`: it
   continues at once with the new provider, the queue behind it follows; what waits for a container keeps waiting.
 - When is a chat's CLI session given up? → only when the CLI says it does not exist (`sessionMissing`,
-  `providers/contract.js`): then `do-run.js` starts the turn once more without it. Every other failure keeps it.
+  `providers/contract.js`): then `do-run.js` starts the turn once more without it. Every other failure keeps it — except a session
+  nobody ever answered in, opened by a turn that failed (`do-run.js:withdrawSession`): it holds only an input the provider rejected.
 - Why does a subagent keep running after the turn, and how does the main agent learn that it is done? → `agents.js`
   (owner per chat) and `completionNotice.js` through `queue.js:deliverUserPrompt` (cause `agent`).
 - Where does a runtime file of a chat live? → `runtime-location.js:locationFor`/`locationForChat`.
