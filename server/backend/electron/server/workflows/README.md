@@ -56,7 +56,7 @@ turn of its own, a small sandboxed model judges conditions, loop lists and compl
   committed file is listed in `info.skipped` instead; the project repo cbase keeps in the project folder is never branched. At
   the end the worktree is removed if unchanged, otherwise it stays and view and completion notice name its path. In a
   converted project all git and file work runs inside the project container, removal as a checked teardown job
-  (`runs/git-post-work.js`); `force` never removes unsaved changes there. A background start pins its child to the instance of
+  (`runs/git-post-work.js`); `force` never removes unsaved changes there. Only a worktree whose creation did not come to its end (`halfCreated`) goes whatever its checkout looks like, unless its branch carries commits. A background start pins its child to the instance of
   the starting turn (`graph_starts.instance`); a foreground start with worktree is refused while the chat's copy is waiting or
   being built.
 - **Messages to the node agent** (`cbase_agent_send` with `to: "graph:<startId>"`, only from the main agent of the parent chat):

@@ -137,8 +137,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   //
   // The check stands AFTER `running.add` and cleans up itself on a hit. Before the add it would be an open window:
   // `running` is the only lock against two simultaneous runs of the same chat, and between the first `await` and the
-  // add a second message would get through. Broadcasting and active_runs come further down — so this call has nothing
-  // to take back but the marker; what it clears is inherited (see below).
+  // add a second message would get through. Broadcasting comes further down.
   //
   // NOT on the resume retry (`noResume` — doRun calls itself that way below, and only there): that is the same turn
   // with a fresh session, its gate is passed. A second verdict could park it mid-job or write a second "started
@@ -153,6 +152,13 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   // continuation of the target gate (goalDepth > 0) begins only with an effective target, fresh from the row
   // (post-run.js targetResumptionDropped), cleared like a held turn.
   if (!noResume && targetResumptionDropped(chat.id, { goalDepth, row: resumption })) { clearAwayGateWithoutTurn(chat); return; }
+  // Mark the run persistently (survives a backend/container restart) — BEFORE the gate: its input already stands in the
+  // history, and a server that ends during the gate's await would leave it there without the turn it was for. A turn that does
+  // not begin takes the row along (clearAwayGateWithoutTurn). startedAt lies AFTER the previously stored user message and
+  // BEFORE this run's blocks → on auto-resume the partial output can be removed cleanly from startedAt. prompt/goalDepth
+  // allow re-execution, `announcements` carries the inputs' announcements into the restart (runs/resume.js).
+  const activeStartedAt = Date.now();
+  try { store.setActiveRun(chat.id, { kind: cause === "user" ? "chat" : `chat:${cause}`, prompt: text, goalDepth, attachments, announcements: announcementsFrom(inputs), startedAt: activeStartedAt }); } catch {}
   let held = false;
   try {
     if (!noResume && (projectLockHolds(chat, text, { goalDepth, attachments, cause, resumption, parentSince, inputs })
@@ -189,12 +195,6 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   // The same text, but for the "answer ready" notification of every run — not only the scheduled ones.
   let lastResponse = "";
   const runBegin = Date.now(); // for the run duration in the hook message
-  // Mark the run persistently (survives a backend/container restart). startedAt lies AFTER the previously stored user
-  // message and BEFORE this run's blocks → on auto-resume the partial output can be removed cleanly from startedAt.
-  // prompt/goalDepth allow re-execution, `announcements` carries the inputs' announcements into the restart
-  // (runs/resume.js).
-  const activeStartedAt = Date.now();
-  try { store.setActiveRun(chat.id, { kind: cause === "user" ? "chat" : `chat:${cause}`, prompt: text, goalDepth, attachments, announcements: announcementsFrom(inputs), startedAt: activeStartedAt }); } catch {}
   broadcast({ type: "run", chatId: chat.id, running: true }); // sidebar: hexagon spins
   let answered = false; // was a complete answer produced? → sidebar "unread"
   // Ended cleanly (code 0, not parked at the limit): only then may automatic compaction follow — an aborted or parked

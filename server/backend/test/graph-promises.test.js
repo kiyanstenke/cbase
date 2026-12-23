@@ -15,6 +15,10 @@
 //   - workflows/worktree.js: `--force` once                                                      => "half-created" red
 //   - server.js: without graphEndsRestartGrace                                                   => "end without a notice" red
 //   - graph-background.js noticeStands always false                                              => "notice without its file" red
+//   - runs/queue.js noticeStands without the look into the queue                                 => "notice still in the queue" red (twice)
+//   - graph-background.js endsUnreported without "dismissed"                                     => "ended around its worktree" red
+//   - graph-start.js: without halfCreatedAway in graphStartsRestartGrace / in `change`           => "ended around its worktree" red
+//   - runs/do-run.js: an await before setActiveRun (it stood behind the gate)                     => "in the same step" red
 //   - server.js: without graphWaitsAtStart                                                       => "wait bell" red
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -31,8 +35,9 @@ import { cancelAutoContinue } from "../electron/server/runs/auto-continue.js";
 import { archiveOpenWork } from "../electron/server/chats/archive.js";
 import { isCompletionNotice } from "../electron/server/runs/completionNotice.js";
 import { deliverUserPrompt } from "../electron/server/runs/queue.js";
+import { pendingRunInputs } from "../electron/server/runs/state.js";
 import { graphCompletionNotice } from "../electron/server/workflows/graph-background.js";
-import { childChatCreate, wakeGraphStarts } from "../electron/server/workflows/graph-start.js";
+import { childChatCreate, wakeGraphStarts, worktreesBeingCreated } from "../electron/server/workflows/graph-start.js";
 import { createGraphWorktree } from "../electron/server/workflows/worktree.js";
 import { locationForProject, worktreeRoot } from "../electron/server/runs/runtime-location.js";
 
@@ -185,6 +190,40 @@ test("half-created: folder, branch and registration of a creation the server did
   }, { claude });
 });
 
+test("ended around its worktree: a start that is dismissed or stopped while its worktree is created or checked leaves neither folder nor branch, and is told once", async () => {
+  await withAgentsServer(async ({ base, ws, root, restart, waitForQuiet }) => {
+    const { project, projPath, chat } = await projectChat(base, ws, root);
+    const w = newWorkflow(ws, "Around", project.id);
+    const create = (z, plan = null) => createGraphWorktree({ startId: z.id.slice(3), project, root: worktreeRoot(locationForProject(project.id), undefined), plan });
+    const planned = (z) => create(z, (p) => store.changeGraphStart(z.id, { worktreeInfo: JSON.stringify(p) }));
+    // The server fell while the worktree of the dismissed start was being checked.
+    const dismissed = backgroundRow(chat, w, { worktree: true, status: "dismissed", reason: "gone" });
+    const a = await create(dismissed);
+    store.changeGraphStart(dismissed.id, { worktreePath: a.dir, worktreeInfo: JSON.stringify(a) });
+    // The human stopped the start while its worktree was being created, then the server fell.
+    const stopped = backgroundRow(chat, w, { worktree: true, status: "earmarked" });
+    const b = await planned(stopped);
+    store.changeGraphStart(stopped.id, { status: "stopped", stoppedOf: "human" });
+    // The server fell in the middle of the creation, and the start cannot begin any more: its workflow is gone.
+    const orphan = backgroundRow(chat, w, { worktree: true, status: "earmarked" });
+    const c = await planned(orphan);
+    store.deleteWorkflow(w.id);
+    await restartNow(restart);
+    await waitForQuiet();
+    await waitForTruthy(() => worktreesBeingCreated(project.id) === 0, "what the creations left is being removed");
+    assert.deepEqual([b, c].map((i) => fs.existsSync(i.dir)), [false, false], "nothing of the creations is left");
+    await waitForTruthy(() => !fs.existsSync(a.dir), "the checked worktree goes");
+    await waitForTruthy(() => graphHints(chat.id).some((h) => h.includes("gone")), "its hint");
+    await restartNow(restart);
+    await waitForQuiet();
+    assert.equal(git(["branch", "--format=%(refname:short)"], projPath), "main", "no branch is left");
+    assert.equal(graphHints(chat.id).filter((h) => h.includes("gone")).length, 1, JSON.stringify(graphHints(chat.id)));
+    assert.equal(notices(chat.id, stopped.id).length, 1, "the stopped one is reported once");
+    assert.equal(store.graphStart(orphan.id).status, "dismissed");
+    assert.deepEqual([stopped, orphan].map((z) => store.graphStart(z.id).worktreeInfo), ["", ""], "the plans fall with what they named");
+  }, { claude });
+});
+
 // A background run whose end the last server life did not report any more.
 function endedRun(chat, w) {
   const z = backgroundRow(chat, w, { status: "earmarked" });
@@ -208,6 +247,32 @@ test("end without a notice: a run that ended while the server fell is reported a
     await waitForQuiet();
     assert.equal(notices(chat.id, lost.id).length, 1, "exactly once");
     assert.equal(notices(chat.id, told.id).length, 1, "notice without its file: not sent twice");
+  }, { claude });
+});
+
+test("a notice in the history has its turn: the turn is marked for the restart in the same step, before any gate is asked", async () => {
+  await withAgentsServer(async ({ chat, waitForQuiet }) => {
+    deliverUserPrompt(store.getChat(chat.id), { prompt: "NOTICE", display: "NOTICE", cause: "agent" });
+    const marked = store.listActiveRuns().find((r) => r.chatId === chat.id);
+    assert.ok(store.listMessages(chat.id).some((m) => m.text === "NOTICE"));
+    await waitForQuiet();
+    assert.equal(marked?.prompt, "NOTICE");
+    assert.equal(marked.kind, "chat:agent");
+    assert.deepEqual(store.listActiveRuns(), []);
+  }, { claude });
+});
+
+test("end without a notice, the notice still in the queue: it is not sent a second time", async () => {
+  await withAgentsServer(async ({ ws, chat, restart }) => {
+    const z = endedRun(store.getChat(chat.id), newWorkflow(ws, "Queued"));
+    const text = graphCompletionNotice(z, { status: "completed" });
+    store.replaceRunInputs(chat.id, [{ id: crypto.randomUUID(), prompt: text, display: text, attachments: [], cause: "agent", causeSpecified: "agent", silent: false }]);
+    store.setPendingResume(chat.id, { kind: "run", prompt: "", dueAt: Date.now() + 3_600_000 }); // parked: the queue waits behind it
+    await restartNow(restart);
+    const queued = (pendingRunInputs.get(chat.id) || []).filter((e) => e.display.includes(z.id)).length;
+    pendingRunInputs.delete(chat.id); // before the assertion: nothing after it would ever see quiet otherwise
+    store.clearPendingResume(chat.id);
+    assert.equal(queued, 1);
   }, { claude });
 });
 

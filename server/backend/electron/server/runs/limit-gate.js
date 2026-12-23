@@ -595,10 +595,9 @@ function clearAwayGateWithoutTurn(chat, { thrown = false, resumption = false, ca
   abortedRuns.delete(chat.id);
   if (thrown && resumption) { try { clearAwayRunRow(chat.id); } catch { /* the row is information, the throw stands */ } }
   if (thrown) fireHooks("beforeRunBroadcast", { chat, error: String(error || T("Start failed")).slice(0, 300), resultText: "", parked: false, cause, aborted: false, inputs });
-  // A parked run is persisted by its WAIT ROW, not by active_runs. doRun writes its row only behind the gate — but
-  // a predecessor may have left one: resumeInterruptedWork starts exactly the runs from active_runs, and if the
-  // restart runs into the gate, the row would stay and be started a second time next to the wait row's continuation
-  // at the next start.
+  // A parked run is persisted by its WAIT ROW, not by active_runs. doRun has written that row before the gate:
+  // resumeInterruptedWork starts exactly the runs from active_runs, so it would be started a second time next to the
+  // wait row's continuation at the next start.
   try { store.clearActiveRun(chat.id); } catch {}
   // Only AFTER removing it, to the clients: autoContinueView is silent for a running chat. Plus the run end in the
   // same form as in the finally of doRun (without push): the client set `busy` when sending, and without this event
