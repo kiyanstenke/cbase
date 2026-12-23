@@ -97,6 +97,11 @@ const replaceAfterMs = () => {
 // failed checks there was no gap longer than GAP_MS — a gap without a check is unknown, not "sick".
 const unhealthySince = new Map();
 const GAP_MS = () => 2 * GRACE_MS + 60_000;
+// How long a STARTED container (docker start, docker run, a successor under the same name) gets until its first answer.
+const START_MS = Number(process.env.GW_HEALTH_START_MS || 90_000);
+// How long a name without a container is watched for a successor before the gateway creates one itself: a deploy stops, removes
+// and creates in one go, the name is free only for a moment.
+const SUCCESSOR_MS = Math.min(10_000, GRACE_MS);
 const short = (id) => String(id || "").slice(0, 12);
 
 // A user container's stop deadline in seconds. On TERM the backend runs the stop chain (snapshot, then `docker stop -t 30` of each
@@ -240,14 +245,38 @@ function probeHealth(port) {
   });
 }
 
-async function waitHealthy(port, timeoutMs = 90_000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    if (await probeHealth(port)) return true;
+// Wait until the container of this NAME answers. A deploy swaps it at any moment (stop, rm, run under the same name) — a port read
+// once would then be knocked at until the deadline, and the host may meanwhile have given it to ANOTHER user's container. Hence
+// every round reads the name first and asks the port it finds; a successor gets its own full window. Returns `{ port }`, or
+// `{ info, waitedMs }`: what stands under the name after the window (null = nothing).
+async function followToHealth(name, info, windowMs) {
+  let id = info?.Id;
+  let from = Date.now();
+  let goneSince = info ? null : from;
+  for (;;) {
+    const up = info?.State?.Running && !info.State.Restarting;
+    const port = up ? hostPortOf(info) : null;
+    if (port && (await probeHealth(port))) return { port };
+    const now = Date.now();
+    if (up && !port) return { info, waitedMs: now - from }; // no way to it, waiting changes nothing
+    if (now - from >= windowMs || (goneSince !== null && now - goneSince >= SUCCESSOR_MS)) return { info, waitedMs: now - from };
     await new Promise((r) => setTimeout(r, 500));
+    info = await inspectExactly(name).catch(() => info); // docker silent: unknown is not "gone"
+    if (!info) { goneSince ??= Date.now(); continue; }
+    goneSince = null;
+    if (info.Id !== id) { id = info.Id; from = Date.now(); windowMs = START_MS; }
   }
-  return false;
 }
+
+// A running container did not answer for `waitedMs`: how long has it been silent in a row (ms)?
+function bookSilence(userId, id, waitedMs) {
+  const now = Date.now();
+  const old = unhealthySince.get(userId);
+  const since = old && old.id === id && now - old.last <= GAP_MS() ? old.since : now - waitedMs;
+  unhealthySince.set(userId, { id, since, last: now });
+  return now - since;
+}
+const busyError = () => Object.assign(new Error("The backend is busy and not answering — try again in a moment"), { status: 503, busy: true });
 
 // Make sure the user's container is running and healthy. Returns { port }.
 // While destroy() runs for this user, ensureRunning creates NOTHING (no start, no run) — a request arriving mid-delete would
@@ -256,100 +285,99 @@ async function waitHealthy(port, timeoutMs = 90_000) {
 export function ensureRunning(userId) {
   if (teardown.has(userId)) return Promise.reject(new Error("This user's environment is currently being removed"));
   if (inflight.has(userId)) return inflight.get(userId);
-  const p = (async () => {
-    const name = cname(userId);
-    let info = await inspect(name);
-
-    if (info && info.State?.Running) {
-      const port = hostPortOf(info);
-      if (port && (await probeHealth(port))) { unhealthySince.delete(userId); return { port }; }
-      if (port && (await waitHealthy(port, GRACE_MS))) { unhealthySince.delete(userId); return { port }; }
-      // Before the container counts as broken: look once more. During the wait a deploy may have REPLACED it — same name, new id,
-      // new host port. Otherwise the wait would knock at the dead port of the old container, and the `rm -f` by NAME would then hit
-      // the freshly created successor — together with the inner containers the deploy had just brought back.
-      const now = await inspect(name);
-      if (now && now.Id !== info.Id) {
-        const p2 = hostPortOf(now);
-        if (p2 && (await waitHealthy(p2))) return { port: p2 };
-        throw new Error("Container was replaced in the meantime but does not answer yet");
-      }
-      // Running, has a port, but does not answer: busy or hung? Up to UNHEALTHY_REPLACE_MS in a row it counts as busy — 503, nothing
-      // is touched. Without a port it is broken (no way to it), which is replaced at once.
-      if (port) {
-        const nowMs = Date.now();
-        const old = unhealthySince.get(userId);
-        const continuous = old && old.id === info.Id && nowMs - old.last <= GAP_MS();
-        const since = continuous ? old.since : nowMs - GRACE_MS;
-        unhealthySince.set(userId, { id: info.Id, since, last: nowMs });
-        const duration = nowMs - since;
-        if (duration < replaceAfterMs()) {
-          console.warn(`[gateway] ${name} (${short(info.Id)}) is running but has not answered /api/health for ${Math.round(duration / 1000)} s — NOT replaced (running work stays); replaced only after ${Math.round(replaceAfterMs() / 1000)} s in a row`);
-          throw Object.assign(new Error("The backend is busy and not answering — try again in a moment"), { status: 503, busy: true });
-        }
-        console.warn(`[gateway] ${name} (${short(info.Id)}) has not answered for ${Math.round(duration / 1000)} s in a row — counts as hung and is REPLACED (stop project containers, rm -f, create anew)`);
-      } else {
-        console.warn(`[gateway] ${name} (${short(info.Id)}) is running without a host port — is REPLACED (stop project containers, rm -f, create anew)`);
-      }
-      unhealthySince.delete(userId);
-      // Removal is by ID, never by name: the name may belong to someone else by now. Project containers first with a long
-      // deadline — no stop path begins with `rm -f` of a running B.
-      await stopProjectContainer(info.Id);
-      await docker(["rm", "-f", info.Id]).catch(() => {});
-      info = null;
-    }
-
-    if (info && !info.State?.Running) {
-      await docker(["start", name]);
-      const to = await inspect(name);
-      const port = hostPortOf(to);
-      if (port && (await waitHealthy(port))) return { port };
-      // Replace a defective leftover (the volume stays!) — it was just started and may be running with project containers.
-      console.warn(`[gateway] ${name} (${short(to?.Id || info.Id)}) started but does not become healthy — is REPLACED (rm -f, create anew)`);
-      await stopProjectContainer(to?.Id || info.Id);
-      await docker(["rm", "-f", to?.Id || info.Id]).catch(() => {});
-    }
-
-    const net = await ensureNetwork(userId);
-    // `--stop-timeout`: the deadline for every `docker stop` without `-t` (host reboot, `docker restart`).
-    const args = ["run", "-d", "--init", "--stop-timeout", String(B_STOP_DEADLINE), "--name", name,
-      // unless-stopped: Docker restarts the container automatically after a host reboot or container crash (even OOM) — together
-      // with resumeInterruptedWork() in the backend, running work (chats/analyses) survives the restart. Only an explicit
-      // `docker stop`/gateway stop keeps it down then.
-      "--restart", "unless-stopped",
-      "-v", `${vname(userId)}:/home/agent`,
-      // The inner Docker daemon stores NOT in the home volume but in a volume of its own on exactly this path. Both are measured and
-      // both are needed:
-      //  · The home volume is mounted via shiftfs. The kernel refuses every overlay mount on it, and dockerd silently falls back to
-      //    `vfs` — which has no layer sharing, every image lies as a full copy (real: 11.5 GB of images → 76 GB).
-      //  · Sysbox sets up /var/lib/docker, of all paths, overlay-capable. Another ext4 volume is not enough: dockerd picks vfs
-      //    again (tested).
-      // A volume of its own instead of the Sysbox default directory, because the latter hangs on the container — every recreation
-      // (deploy!) would otherwise throw away all of the user's images.
-      "-v", `${dname(userId)}:/var/lib/docker`,
-      "-p", "127.0.0.1:0:7718",
-      "--network", net,
-      "--label", "cbase.gateway=1", "--label", `cbase.user=${userId}`,
-      // B knows its user id. Independent of RUNTIME; the same source as the label above. On a swap the deploy sets it from exactly this label (the deploy tool's remote.mjs
-      // containerSpecFrom).
-      "-e", `CBASE_USER_ID=${userId}`];
-    // This user's limits (gateway.db) — without a row the unit applies. A new container after "unhealthy" or "defective leftover"
-    // thus carries what the administration stored, not what the unit said weeks ago.
-    const values = resourcesSource ? resourcesSource(userId) : null;
-    args.push(...(values ? argsForCreation(values, hostSpecs().threads) : limitsArgs({ mem: MEM, cpus: CPUS, cpuShares: CPU_SHARES })));
-    if (RUNTIME) args.push("--runtime", RUNTIME, "-e", "CBASE_DIND=1");
-    // Host networks B cannot see from inside (LAN, VPN, host bridges) that project networks must avoid — see BLOCK_LIST in
-    // server/backend/electron/server/projectbox/creation.js. A swap keeps it (container env, not image env).
-    if (process.env.CBASE_SUBNET_BLOCK_LIST) args.push("-e", `CBASE_SUBNET_BLOCK_LIST=${process.env.CBASE_SUBNET_BLOCK_LIST}`);
-    args.push(IMAGE);
-    console.log(`[gateway] ${name}: creating container (${IMAGE})`);
-    await docker(args);
-    const port = hostPortOf(await inspect(name));
-    if (!port) throw new Error("Container started, but no host port assigned");
-    if (!(await waitHealthy(port))) throw new Error("Container does not become healthy (timeout)");
-    return { port };
-  })().finally(() => inflight.delete(userId));
+  const p = bringUp(userId).finally(() => inflight.delete(userId));
   inflight.set(userId, p);
   return p;
+}
+
+async function bringUp(userId) {
+  const name = cname(userId);
+  let info = await inspect(name);
+  let started = false;
+
+  while (info) {
+    let startError = null;
+    if (!info.State?.Running) {
+      started = true;
+      startError = await docker(["start", name]).then(() => null, (e) => e);
+    }
+    // A failed start gets only the moment in which a deploy may have taken the container away.
+    const seen = await followToHealth(name, info, info.State?.Running ? GRACE_MS : startError ? SUCCESSOR_MS : START_MS);
+    if (seen.port) { unhealthySince.delete(userId); return { port: seen.port }; }
+    info = seen.info;
+    if (!info) break; // removed, and nobody created a successor
+    if (!info.State?.Running) {
+      if (startError) throw startError;
+      if (!started) continue; // stopped while we waited: start it
+      console.warn(`[gateway] ${name} (${short(info.Id)}) was started but does not stay up — is REPLACED (rm -f, create anew)`);
+    } else if (info.State.Restarting) {
+      console.warn(`[gateway] ${name} (${short(info.Id)}) keeps restarting — is REPLACED (rm -f, create anew)`);
+    } else if (hostPortOf(info)) {
+      // Running, has a port, but does not answer: busy, still starting or hung? Up to UNHEALTHY_REPLACE_MS in a row it counts as
+      // busy — 503, nothing is touched. Without a port it is broken (no way to it), which is replaced at once.
+      const duration = bookSilence(userId, info.Id, seen.waitedMs);
+      if (duration < replaceAfterMs()) {
+        console.warn(`[gateway] ${name} (${short(info.Id)}) is running but has not answered /api/health for ${Math.round(duration / 1000)} s — NOT replaced (running work stays); replaced only after ${Math.round(replaceAfterMs() / 1000)} s in a row`);
+        throw busyError();
+      }
+      console.warn(`[gateway] ${name} (${short(info.Id)}) has not answered for ${Math.round(duration / 1000)} s in a row — counts as hung and is REPLACED (stop project containers, rm -f, create anew)`);
+    } else {
+      console.warn(`[gateway] ${name} (${short(info.Id)}) is running without a host port — is REPLACED (stop project containers, rm -f, create anew)`);
+    }
+    unhealthySince.delete(userId);
+    // Removal is by ID, never by name: the name may belong to someone else by now (the volume stays). Project containers first
+    // with a long deadline — no stop path begins with `rm -f` of a running B.
+    await stopProjectContainer(info.Id);
+    await docker(["rm", "-f", info.Id]).catch(() => {});
+    break;
+  }
+
+  const net = await ensureNetwork(userId);
+  // `--stop-timeout`: the deadline for every `docker stop` without `-t` (host reboot, `docker restart`).
+  const args = ["run", "-d", "--init", "--stop-timeout", String(B_STOP_DEADLINE), "--name", name,
+    // unless-stopped: Docker restarts the container automatically after a host reboot or container crash (even OOM) — together
+    // with resumeInterruptedWork() in the backend, running work (chats/analyses) survives the restart. Only an explicit
+    // `docker stop`/gateway stop keeps it down then.
+    "--restart", "unless-stopped",
+    "-v", `${vname(userId)}:/home/agent`,
+    // The inner Docker daemon stores NOT in the home volume but in a volume of its own on exactly this path. Both are measured and
+    // both are needed:
+    //  · The home volume is mounted via shiftfs. The kernel refuses every overlay mount on it, and dockerd silently falls back to
+    //    `vfs` — which has no layer sharing, every image lies as a full copy (real: 11.5 GB of images → 76 GB).
+    //  · Sysbox sets up /var/lib/docker, of all paths, overlay-capable. Another ext4 volume is not enough: dockerd picks vfs
+    //    again (tested).
+    // A volume of its own instead of the Sysbox default directory, because the latter hangs on the container — every recreation
+    // (deploy!) would otherwise throw away all of the user's images.
+    "-v", `${dname(userId)}:/var/lib/docker`,
+    "-p", "127.0.0.1:0:7718",
+    "--network", net,
+    "--label", "cbase.gateway=1", "--label", `cbase.user=${userId}`,
+    // B knows its user id. Independent of RUNTIME; the same source as the label above. On a swap the deploy sets it from exactly this label (the deploy tool's remote.mjs
+    // containerSpecFrom).
+    "-e", `CBASE_USER_ID=${userId}`];
+  // This user's limits (gateway.db) — without a row the unit applies. A new container after "unhealthy" or "defective leftover"
+  // thus carries what the administration stored, not what the unit said weeks ago.
+  const values = resourcesSource ? resourcesSource(userId) : null;
+  args.push(...(values ? argsForCreation(values, hostSpecs().threads) : limitsArgs({ mem: MEM, cpus: CPUS, cpuShares: CPU_SHARES })));
+  if (RUNTIME) args.push("--runtime", RUNTIME, "-e", "CBASE_DIND=1");
+  // Host networks B cannot see from inside (LAN, VPN, host bridges) that project networks must avoid — see BLOCK_LIST in
+  // server/backend/electron/server/projectbox/creation.js. A swap keeps it (container env, not image env).
+  if (process.env.CBASE_SUBNET_BLOCK_LIST) args.push("-e", `CBASE_SUBNET_BLOCK_LIST=${process.env.CBASE_SUBNET_BLOCK_LIST}`);
+  args.push(IMAGE);
+  console.log(`[gateway] ${name}: creating container (${IMAGE})`);
+  try { await docker(args); }
+  catch (e) {
+    // The name is taken: a deploy created the successor in the meantime. It is the user's container like any other — adopt it.
+    if (!/container name .*already in use/i.test(e.stderr)) throw e;
+    console.log(`[gateway] ${name}: someone else created the container in the meantime — adopted`);
+  }
+  const seen = await followToHealth(name, await inspect(name), START_MS);
+  if (seen.port) return { port: seen.port };
+  if (!seen.info?.State?.Running) throw new Error("Container was created but does not stay up");
+  if (!hostPortOf(seen.info)) throw new Error("Container started, but no host port assigned");
+  // Still starting, however long it takes: nothing is removed, the next request finds it running and waits on.
+  bookSilence(userId, seen.info.Id, seen.waitedMs);
+  throw busyError();
 }
 
 export async function status(userId) {

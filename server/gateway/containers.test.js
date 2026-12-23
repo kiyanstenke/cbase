@@ -15,6 +15,7 @@ import test from "node:test";
 // exec-waiting and waits in a loop for the gate exec-gate. The emergency brake is the ONE ripcord of the fakes
 // (server/backend/test/ripcord.mjs): if the waiter never ends because the gateway waits without a cap, it writes "ripcord exec"
 // into the log and ends with 9 — the test turns red (no cap message) instead of hanging.
+// `start` puts after-start.json in place, `run` after-run.json (and the name exists again); with run-fails `run` prints that file on stderr and exits with 125.
 // `update` succeeds; with the marker update-fails-once it fails ONCE and first puts after-update-error.json in place as the new
 // inspect.json (a deploy replaced the container at that moment).
 import { RIPCORD_MS } from "../../server/backend/test/ripcord.mjs";
@@ -29,7 +30,11 @@ case "$1" in
     [ -f "${state}/inspect-fails" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
     [ -f "${state}/gone" ] && { echo "Error: No such object: $2" >&2; exit 1; }
     cat "${state}/inspect.json" ;;
-  run) [ -f "${state}/after-run.json" ] && cp "${state}/after-run.json" "${state}/inspect.json"; echo new-id ;;
+  run)
+    [ -f "${state}/after-run.json" ] && { cp "${state}/after-run.json" "${state}/inspect.json"; rm -f "${state}/gone"; }
+    [ -f "${state}/run-fails" ] && { cat "${state}/run-fails" >&2; exit 125; }
+    echo new-id ;;
+  start) [ -f "${state}/after-start.json" ] && cp "${state}/after-start.json" "${state}/inspect.json"; : ;;
   stop) [ -f "${state}/stop-fails" ] && { echo "Error response from daemon: cannot stop" >&2; exit 1; }; : > "${state}/b-stands" ;;
   rm) rm -f "${state}/b-stands"; [ -f "${state}/rm-removed" ] && : > "${state}/gone"; : ;;
   volume)
@@ -61,6 +66,7 @@ esac
 `, { mode: 0o755 });
 process.env.PATH = `${tmp}:${process.env.PATH}`;
 process.env.GW_HEALTH_GRACE_MS = "1200";
+process.env.GW_HEALTH_START_MS = "2500"; // the wait for a started container (90 s in operation)
 // The tests before "busy is not broken" check the REPLACEMENT of an unhealthy B after the grace period — for them "at once" (0)
 // applies; the test "busy is not broken" below sets the knob itself.
 process.env.GW_UNHEALTHY_REPLACE_MS = "0";
@@ -78,7 +84,7 @@ const calls = () => { try { return fs.readFileSync(path.join(state, "calls.log")
 // Also the markers of destroy's report — `rm-removed` (rm makes inspect say "No such object" afterwards), `inspect-fails` (the
 // daemon does not answer), `volume-rm-fails`, and the remembered removed volumes `vol-gone-*`.
 const reset = () => {
-  for (const f of ["calls.log", "b-stands", "gone", "rm-removed", "inspect-fails", "volume-rm-fails", "update-fails-once", "after-update-error.json"]) { try { fs.unlinkSync(path.join(state, f)); } catch { /* empty */ } }
+  for (const f of ["calls.log", "b-stands", "gone", "rm-removed", "inspect-fails", "volume-rm-fails", "update-fails-once", "after-update-error.json", "after-start.json", "run-fails"]) { try { fs.unlinkSync(path.join(state, f)); } catch { /* empty */ } }
   for (const f of fs.readdirSync(state)) if (f.startsWith("vol-gone-")) fs.rmSync(path.join(state, f), { force: true });
 };
 
@@ -515,7 +521,7 @@ function rmTable(text) {
 
 test("every rm -f of a B in containers.js stands directly behind the stop of its project containers, every stop carries B_STOP_DEADLINE", () => {
   const { rm, stops } = rmTable(fs.readFileSync(path.join(GW_DIR, "containers.js"), "utf8"));
-  assert.equal(rm.length, 3, `three paths expected (unhealthy, relic after start, destroy): ${JSON.stringify(rm)}`);
+  assert.equal(rm.length, 2, `two paths expected (ensureRunning, destroy): ${JSON.stringify(rm)}`);
   assert.deepEqual(rm.filter((r) => !r.stopped), [], "rm -f without a preceding stopProjectContainer");
   assert.ok(stops.length >= 1 && stops.every((s) => s.deadline), JSON.stringify(stops));
 });
@@ -712,6 +718,7 @@ const GIB = 1024 ** 3;
 test("administration: a re-creation takes the limits of the resources source (swap 2 x RAM, without a limit no --cpus); without a row the unit as before", async () => {
   reset();
   fs.writeFileSync(path.join(state, "gone"), ""); // no container: ensureRunning creates one (and then fails at the missing port)
+  fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "new-id", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
   const rows = { "u-source": { ramGiB: 3, cpuPrio: "up", cpuMax: 1 }, "u-open": { ramGiB: 2, cpuPrio: "low", cpuMax: null } };
   containers.setResourcesSource((uid) => rows[uid] ?? null);
   try {
@@ -815,6 +822,7 @@ test("administration: during the teardown applyResources and restart refuse with
 test("a creation without GW_RUNTIME carries -e CBASE_USER_ID=<id> exactly once, from the same source as the label cbase.user", async () => {
   reset();
   fs.writeFileSync(path.join(state, "gone"), ""); // no container: ensureRunning creates one (and then fails at the missing port)
+  fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "new-id", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
   await assert.rejects(containers.ensureRunning("u-watch"), /no host port/);
   const run = calls().find((l) => l.startsWith("run ") && l.includes(" --name cbase-u-u-watch ")) || "";
   assert.ok(run, calls().join("\n"));
@@ -851,4 +859,113 @@ test("busy is not broken: a running B without an answer gets 503 and stays — r
   } finally {
     if (prior === undefined) delete process.env.GW_UNHEALTHY_REPLACE_MS; else process.env.GW_UNHEALTHY_REPLACE_MS = prior;
   }
+});
+
+// ── the swap by the deploy, the slow start, the errors of docker ─────────────────────────────────────────────────────────────
+// The wait for health follows the NAME: a deploy stops, removes and creates under the same name. The gateway used to read the port
+// once after `docker start` and knocked at the removed container's port for 90 s; its own `docker run` then hit the successor's
+// name and the request failed. And a start that took longer than the wait was removed with `rm -f`.
+// Sabotage: containers.js before the change => all but the crash loop red (after 90 s an error instead of the successor; the name
+// conflict thrown; "slow-id" removed).
+const stoppedJson = (id) => JSON.stringify([{ Id: id, State: { Running: false, Status: "exited" }, NetworkSettings: { Ports: {} } }]);
+const inspections = () => calls().filter((l) => l.startsWith("inspect ")).length;
+// Waits for an event in the fake's log — or for the end of the request (the red case, instead of hanging). `nextInspection`: from
+// then on the gateway has seen the state written before.
+async function during(run, seen) {
+  let over = false;
+  run.then(() => { over = true; });
+  while (!over && !seen()) await new Promise((r) => setTimeout(r, 20));
+}
+const nextInspection = (run) => { const n = inspections(); return during(run, () => inspections() > n); };
+const healthServer = async (port = 0) => {
+  const srv = http.createServer((req, res) => { res.statusCode = req.url === "/api/health" ? 200 : 404; res.end(); });
+  await new Promise((r) => srv.listen(port, "127.0.0.1", r));
+  return { port: srv.address().port, close: () => new Promise((r) => { srv.closeAllConnections?.(); srv.close(r); }) };
+};
+async function withReplaceAfter(ms, fn) {
+  const prior = process.env.GW_UNHEALTHY_REPLACE_MS;
+  process.env.GW_UNHEALTHY_REPLACE_MS = String(ms);
+  try { return await fn(); } finally { process.env.GW_UNHEALTHY_REPLACE_MS = prior; }
+}
+
+test("a deploy swaps the container the gateway has just started — the waiting request goes to the successor, nothing is removed or created", async () => {
+  reset();
+  const successor = await healthServer();
+  try {
+    fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("old-id"));
+    fs.writeFileSync(path.join(state, "after-start.json"), inspectJson("old-id", await freePort()));
+    const run = containers.ensureRunning("u-swap").then((r) => r, (e) => e);
+    await during(run, () => calls().some((l) => l.startsWith("start ")));
+    await nextInspection(run);
+    fs.writeFileSync(path.join(state, "gone"), ""); // the deploy: rm -f …
+    await nextInspection(run);
+    fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("new-id", successor.port)); // … and run, same name
+    fs.rmSync(path.join(state, "gone"));
+    assert.deepEqual(await run, { port: successor.port });
+    assert.deepEqual(calls().filter((l) => /^(rm|run|exec) /.test(l)), [], "the successor was touched");
+  } finally { await successor.close(); reset(); }
+});
+
+test("a container removed during the wait without a successor is created anew", async () => {
+  reset();
+  const fresh = await healthServer();
+  try {
+    fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("removed-id", await freePort()));
+    fs.writeFileSync(path.join(state, "after-run.json"), inspectJson("fresh-id", fresh.port));
+    const run = containers.ensureRunning("u-removed").then((r) => r, (e) => e);
+    await nextInspection(run);
+    fs.writeFileSync(path.join(state, "gone"), "");
+    assert.deepEqual(await run, { port: fresh.port });
+    assert.deepEqual(calls().filter((l) => /^(rm|exec) /.test(l)), []);
+  } finally { await fresh.close(); reset(); }
+});
+
+test("`docker run` meets the name of a container the deploy created in the meantime — it is adopted", async () => {
+  reset();
+  const successor = await healthServer();
+  try {
+    fs.writeFileSync(path.join(state, "gone"), "");
+    fs.writeFileSync(path.join(state, "after-run.json"), inspectJson("deploy-id", successor.port));
+    fs.writeFileSync(path.join(state, "run-fails"),
+      'docker: Error response from daemon: Conflict. The container name "/cbase-u-u-conflict" is already in use by container "deploy-id".');
+    assert.deepEqual(await containers.ensureRunning("u-conflict"), { port: successor.port });
+    assert.deepEqual(calls().filter((l) => /^(rm|exec) /.test(l)), []);
+  } finally { await successor.close(); reset(); }
+});
+
+test("a start slower than the wait is 503 and keeps running — after `docker start` as after `docker run`; the next request finds it", async () => {
+  await withReplaceAfter(60_000, async () => {
+    for (const [user, file, prepare] of [
+      ["u-slow-start", "after-start.json", () => fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("slow-id"))],
+      ["u-slow-run", "after-run.json", () => fs.writeFileSync(path.join(state, "run-fails"), 'The container name "/x" is already in use')],
+    ]) {
+      reset();
+      const port = await freePort();
+      prepare();
+      if (user === "u-slow-run") fs.writeFileSync(path.join(state, "gone"), "");
+      fs.writeFileSync(path.join(state, file), inspectJson("slow-id", port));
+      const e = await containers.ensureRunning(user).then(() => null, (x) => x);
+      assert.deepEqual([e?.status, e?.busy], [503, true], `${user}: ${e?.message}`);
+      assert.deepEqual(calls().filter((l) => /^(rm|exec) /.test(l)), [], `${user}: a container that is still starting was removed`);
+      const up = await healthServer(port); // it finishes starting
+      try { assert.deepEqual(await containers.ensureRunning(user), { port }); } finally { await up.close(); }
+    }
+  });
+  reset();
+});
+
+test("a started container that keeps crashing is not \"still starting\" — it is replaced, by id and after the stop of its project containers", async () => {
+  await withReplaceAfter(60_000, async () => {
+    reset();
+    const fresh = await healthServer();
+    try {
+      fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("crash-id"));
+      fs.writeFileSync(path.join(state, "after-start.json"), JSON.stringify([{ Id: "crash-id", State: { Running: true, Restarting: true }, NetworkSettings: { Ports: {} } }]));
+      fs.writeFileSync(path.join(state, "after-run.json"), inspectJson("fresh-id", fresh.port));
+      assert.deepEqual(await containers.ensureRunning("u-crash"), { port: fresh.port });
+      const c = calls();
+      const rm = c.indexOf("rm -f crash-id");
+      assert.ok(rm > c.indexOf(`exec -u agent crash-id ${PROJECT_STOP}`) && rm > 0, c.join(" | "));
+    } finally { await fresh.close(); reset(); }
+  });
 });

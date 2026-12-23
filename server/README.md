@@ -31,7 +31,9 @@ server/backend/build.sh
 - `index.js` — HTTP server: `/gw/*` (auth, admin, environment), static web UI, `/api/*` proxy.
 - `users.js` — users and sessions (node:sqlite, scrypt, token hashes).
 - `containers.js` — Docker CLI: create/start/stop one container per user (`cbase-u-<id>`, volume `cbase-u-<id>-home`, dynamic
-  host port on 127.0.0.1), health wait, single flight.
+  host port on 127.0.0.1), health wait, single flight. The wait follows the container's name: when a deploy swaps the container
+  meanwhile, the request goes to the successor. A container that runs without answering is never removed for that at once — the
+  request gets a 503 and the next one waits on.
 - `proxy.js` — streaming proxy (SSE-safe; counts open streams for the idle reaper). A response the backend breaks off ends the
   client's connection as broken, an event stream ends cleanly so the client reconnects.
 - `resources.js` — the pure computations of the administration: required keys of the bodies, `docker run` / `docker update`
@@ -102,6 +104,7 @@ template applies. At every start and every change the gateway atomically writes 
 | `GW_CGROUP_ROOT` | — | cgroup root override for the consumption meter (tests) |
 | `GW_TICK_MS` | `60000` | period of the gateway's minute tick (retry of pending account deletions, schedule wakeup); tests set it short or very long |
 | `GW_PROJECT_STOP_CAP_MS` | derived | cap for the exec that stops project containers before a backend is removed (tests set it small) |
+| `GW_HEALTH_GRACE_MS` / `GW_HEALTH_START_MS` | 30 s / 90 s | how long a request waits for a running / a just started backend before it gets a 503 (tests set them small) |
 | `GW_PUSH_SILENCE_MS` / `GW_PUSH_GAP_MS` / `GW_PUSH_SHORT_MS` | 90 s / 2 s / 1 s | idle deadline, reason gap and "too short stream" threshold of the event stream |
 | `GW_APNS_TEAM_ID` | — | Apple team ID for native iPhone notifications |
 | `GW_APNS_TOPIC` | `dev.cbase.mobile` | APNs topic / bundle ID |
