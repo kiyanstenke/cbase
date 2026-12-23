@@ -438,6 +438,14 @@
       "cache": "",
       "nosniff": "",
       "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\"M\",\"y\":\" \",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":1,\"unstaged\":0,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+    },
+    "50 GET /git/action?id=none": {
+      "status": 410,
+      "type": "application/json; charset=utf-8",
+      "attachment": "",
+      "cache": "",
+      "nosniff": "",
+      "body": "{\"code\":\"GIT_ACTION_UNKNOWN\",\"error\":\"Der Server kennt diese Git-Aktion nicht mehr (er wurde dazwischen neu gestartet). Sieh in die Git-Ansicht: Sie zeigt, was jetzt da ist.\"}"
     }
   },
   "upload": {

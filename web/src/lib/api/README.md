@@ -22,7 +22,7 @@ Conventions that hold across the parts:
 
 | File | What |
 |---|---|
-| `core.ts` | `API_BASE`, `api<T>()` — the one `fetch` wrapper every part imports; errors carry the body's fields and `httpStatus` |
+| `core.ts` | `API_BASE`, `api<T>()` — the one `fetch` wrapper every part imports; waits for a git action that outlives its request (409 `GIT_RUNNING`); errors carry the body's fields and `httpStatus` |
 | `events.ts` | the global event stream (`subscribeGlobalEvents`, ONE `/api/events` per browser, module singleton), its watchdog, and the base types `Workspace`, `Project`, `Chat`, `ChatFolder`, `Skill`; autocompact, Playwright headless, file download |
 | `workflows.ts` | workflow graph, runs, triggers (types). `WorkflowRunSettings.effort` is what a run may STORE, not what a model carries (that is `efforts` per model in `/api/providers`, computed in `lib/effort.ts`); the union is bound to `EFFORT_LEVELS` (`web/test/effort.test.mjs`) |
 | `workspace.ts` | the Coding types: MCP servers with their airlock, variables and credentials, attachments, history, ports, project context |

@@ -9,6 +9,11 @@ workspace AND project level run through it. `opts.notFound` carries the wording 
 `/terminal`, `/debug/launch`) because the project level says "project path not found" and the workspace level "path not
 found" — a parameter, not a common denominator.
 
+**`git-long-action.js`:** a writing git path answers after 25 s at the latest — if git is not done, with 409
+`{ code: "GIT_RUNNING", id }`, and `GET …/git/action?id=` delivers the action's own answer afterwards (410 `GIT_ACTION_UNKNOWN`
+after a restart). Web (`lib/api/core.ts`) and app (`Code/GitPane.swift`) wait on it instead of showing a failure. Guards
+`server/backend/test/git-long-action.test.js`, `web/test/git-long-action.test.mjs`.
+
 **`browser-names.js`:** `describeProfile(dirName)` — name and workspace of an agent browser for the scanner in `../browsers.js`
 (`startAgentScan`, wired in `server.js`): "chat-<chatId>" is named like the chat, "chat-<chatId>-agent-<agentId>" like the
 subagent (`store.readSubagent`: description, else name) or the workflow agent (`dynworkflows/run.js:dynTrees`: label, else

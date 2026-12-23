@@ -260,8 +260,7 @@ final class GitModel: ObservableObject {
         busy = true
         defer { busy = false }
         do {
-            let tree: GitTree = try await client.post("\(apiBase)/git/\(path)", query: chatQuery, body: body)
-            takeOver(tree)
+            takeOver(try await answer(path, body: body))
             error = ""
             return nil
         } catch is CancellationError {
@@ -272,6 +271,18 @@ final class GitModel: ObservableObject {
             onError?(error)
             return error.localizedDescription
         }
+    }
+
+    /// The answer of an action. One that takes longer than a request may live (hooks, a big checkout, a push) first answers 409
+    /// `GIT_RUNNING`: still working, not failed. Its answer is then fetched under its id until it is there (server devtools/git-long-action.js;
+    /// the web does the same in lib/api/core.ts).
+    private func answer<Body: Encodable>(_ path: String, body: Body) async throws -> GitTree {
+        var running: APIError
+        do { return try await client.post("\(apiBase)/git/\(path)", query: chatQuery, body: body) } catch let e as APIError where e.code == "GIT_RUNNING" { running = e }
+        while let id = running.body?["id"]?.stringValue {
+            do { return try await client.get("\(apiBase)/git/action", query: [URLQueryItem(name: "id", value: id)]) } catch let e as APIError where e.code == "GIT_RUNNING" { running = e }
+        }
+        throw running
     }
 
     private struct RepoBody: Encodable { let repo: String }

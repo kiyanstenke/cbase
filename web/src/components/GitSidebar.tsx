@@ -237,9 +237,11 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
       const err = e as Error & { authRequired?: boolean; host?: string; ssh?: boolean };
       if (err.authRequired) { authAsked.current = true; setAuthAsk({ host: err.host || "", ssh: !!err.ssh, endpoint, body }); return; }
       onError?.(e);
+      // An action that failed (or was ended) can still have changed something: the view shows what is there, not what was before.
+      refresh().catch(() => {});
       throw e;
     }
-  }, [path, takeOver, onError]);
+  }, [path, takeOver, onError, refresh]);
 
   const performAction = useCallback(async (fn: () => Promise<unknown>) => {
     setError("");

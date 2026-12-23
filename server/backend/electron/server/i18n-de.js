@@ -1029,6 +1029,8 @@ export const DE = {
   "The field “{}” is missing or not a boolean.": "Das Feld „{0}“ fehlt oder ist kein Wahrheitswert.",
   "The file for the time axis is missing": "Die Datei der Zeitachse fehlt",
   "The file has a conflict — resolve it first.": "Die Datei steht im Konflikt — erst den Konflikt lösen.",
+  "Git is still working on \"{}\" — this can take a while (hooks, large files). It continues on the server; the Git view shows the result afterwards.": "Git arbeitet noch an „{0}“ — das kann dauern (Hooks, große Dateien). Es läuft auf dem Server weiter; die Git-Ansicht zeigt danach das Ergebnis.",
+  "The server no longer knows this Git action (it was restarted in between). Check the Git view: it shows what is there now.": "Der Server kennt diese Git-Aktion nicht mehr (er wurde dazwischen neu gestartet). Sieh in die Git-Ansicht: Sie zeigt, was jetzt da ist.",
   "git {} was ended after {}. Part of its work may already be done, and a lock file (index.lock) may be left behind — check the state before you try again.": "git {0} wurde nach {1} beendet. Ein Teil kann schon geschehen sein, und eine Sperrdatei (index.lock) kann liegen geblieben sein — sieh dir den Stand an, bevor du es noch einmal versuchst.",
   "git {} took longer than {} and was ended.": "git {0} dauerte länger als {1} und wurde beendet.",
   "{} minutes": "{0} Minuten",

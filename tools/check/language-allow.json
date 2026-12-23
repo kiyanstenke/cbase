@@ -230,6 +230,11 @@
    "reason": "recorded ZIP bytes with umlaut file names"
   },
   {
+   "file": "^server/backend/test/fixtures/code-scopes/responses\\.json$",
+   "pattern": "GIT_ACTION_UNKNOWN",
+   "reason": "recorded answer of a route in the UI language of the test run"
+  },
+  {
    "file": "^mobile/test-fixtures/chat-gateway/(state|seeds|routes-run|routes-chat|routes-scheduled)\\.mjs$",
    "pattern": "[Pp]rüf|Aufräumen|Nachlauf|Der Subagent läuft|Täglich um|Wöchentlich|Der Dienst laeuft|Zusammenfassung|Kürze die|Befund|übersprungen|Absatz \\$\\{|Unabhängige|vollständig|Nötigste|Nächster Sprint|Abhängigkeiten|label: \"(Rückfrage|Freigabe|Antwort fertig|Workflow-Schritt|Workflow ausgelöst|Nutzungslimit|Zeitplan|Dienst)\"|Token ungültig|Zahlungs|Eine Rückfrage wartet|Umlaut: äöü|Wenn ein Merge Request",
    "reason": "German sample chat content and German-locale server texts of the fixture gateway (notification kinds, schedule wording, error texts); the UI tests assert them"

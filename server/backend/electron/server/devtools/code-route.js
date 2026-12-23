@@ -15,6 +15,7 @@ import { terminalFolder } from "./terminal-folder.js";
 import { debugLaunch } from "../debug.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
+import { gitActionAnswer, runGitAction } from "./git-long-action.js";
 import { gitAuthCtx, gitErrPayload, wsForCode } from "../workspaces/git-auth.js";
 import { BODY_MAX, dispositionHeader, readBody, readBodyOrEmpty, readRawBody, send, serveDownload } from "../runtime/http.js";
 // The file routes of a COPY go through its container (files-in-copy.js), never through the backend (= main).
@@ -57,7 +58,7 @@ export const searchFields = (b) => ({
 export const COPY_READING = Object.freeze([
   "GET /files/tree", "GET /files/read", "GET /files/download", "POST /files/search", "POST /files/find",
   "GET /git", "GET /git/branches", "POST /git/diff", "GET /git/stashes", "POST /git/stash/show", "POST /git/blame", "POST /git/log",
-  "POST /git/show", "GET /git/worktrees", "GET /git/submodules", "GET /git/ignored",
+  "POST /git/show", "GET /git/worktrees", "GET /git/submodules", "GET /git/ignored", "GET /git/action",
 ]);
 const underPrefix = (sub, p) => sub === p || sub.startsWith(`${p}/`);
 /** Is `<m> <sub>` a path that a copy that is not ready rejects? (See the header of this section.) */
@@ -378,12 +379,17 @@ async function codeRoute(root, sub, m, req, res, url, opts = {}) {
     catch (e) { const text = String(e?.message || e); send(res, Number(e?.status) || 409, { ...(e?.code ? { code: e.code } : {}), error: text }); return true; }
     try { return await codeRouteInBody(root, sub, m, req, res, url, opts, { end, begin }); } finally { end(); }
   }
+  // A writing git action may outlive its request (git-long-action.js).
+  if (sub === "/git/action" && m === "GET") { await gitActionAnswer({ root, id: url.searchParams.get("id"), res }); return true; }
+  if (underPrefix(sub, "/git") && m !== "GET" && copyWritePath(m, sub)) {
+    return runGitAction({ root, sub, res }, (answer) => codeRouteInBody(root, sub, m, req, res, url, opts, null, answer));
+  }
   return codeRouteInBody(root, sub, m, req, res, url, opts);
 }
 
-async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null) {
+async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, answer = send) {
   let handled = false;
-  const done = (code, obj) => { handled = true; send(res, code, obj); return true; };
+  const done = (code, obj) => { handled = true; answer(res, code, obj); return true; };
   // The instance of git (see above) and the fresh tree after an action — with an instance including the situation. The
   // factory is asked only by a route that calls git (not /git/creds), and its throw (instances not readable) is a
   // response, not a 500: the view names it as `error`, an action answers 409 with it.
@@ -603,7 +609,7 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null) 
     return true;
   }
   if (sub === "/files/write" && m === "PUT") {
-    // The precondition `base` (see files.js): read the same way as /files/read (with the limit).
+    // The precondition `base` (see files.js) is checked by the write itself; the 409 body reads like /files/read (with the limit).
     const b = await readBody(req);
     try {
       try { return done(200, { ...writeProjectFile(root, String(b.path || ""), b.content, { ...dg, base: baseFromBody(b) }), sha: contentSha(b.content) }); }

@@ -204,6 +204,8 @@ const branches = () => [
   // - a body without it is 400; the fixture row (200) stays byte-equal.
   ["POST", "/git/stage-block", { file: "README.md", from: 3, until: 3, old: [], rows: ["Geaendert."], rowCount: 4, lineEnding: "\n",
     baseSha: "dc293d5350bdc6a603683c0efd00da0c51e9b71ca1e927078fd183769fe498ab" }],
+  // The later answer of a git action that outlived its request (git-long-action.test.js) - here with an id nobody gave out: 410.
+  ["GET", "/git/action?id=none"],
 ];
 
 // The four body shapes of the /upload test (test 4) - up here because, like the branch list, they point into the
@@ -582,7 +584,7 @@ test("every shared branch answers as recorded - and equally on both levels", asy
     // turns red only in the coverage guard below - this comparison only says that the loop really drove everything
     // that stands in the list.
     assert.equal(checked, list.length, "not every entry of the list was driven");
-    assert.equal(checked, 50, `branch list is ${checked} entries long, expected 50`);
+    assert.equal(checked, 51, `branch list is ${checked} entries long, expected 51`);
     // And the anchor covers exactly this list: one entry too many means a branch fell out of the list without anyone
     // following up the fixture.
     if (!RECORD) {
@@ -683,10 +685,10 @@ test("the branch list covers exactly the shared branches of the ONE version", ()
   }
 
   assert.ok(fromRoute.has("POST /upload"), "/upload is missing in codeRoute");
-  // 45 shared pairs. /upload stands beside them (test 4), because it takes different ways up to here on the two
+  // 46 shared pairs. /upload stands beside them (test 4), because it takes different ways up to here on the two
   // levels; `/lsp/*` is no `sub ===` branch (head).
   const shared = [...fromRoute].filter((k) => k !== "POST /upload").sort();
-  assert.equal(shared.length, 45, `shared branches: ${shared.length}, expected 45`);
+  assert.equal(shared.length, 46, `shared branches: ${shared.length}, expected 46`);
 
   const covered = [...new Set(branches().map(([m, pathValue]) => `${m} ${pathValue.split("?")[0]}`))].sort();
   assert.deepEqual(covered, shared, "branch list and source drift apart");

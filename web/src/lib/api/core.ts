@@ -2,7 +2,7 @@
 // UI and API come from the same server (Electron, 127.0.0.1:7718) — relative paths suffice.
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 
-export async function api<T = unknown>(path: string, opts?: RequestInit): Promise<T> {
+async function answerOf(path: string, opts?: RequestInit): Promise<{ r: Response; data: unknown }> {
   const r = await fetch(`${API_BASE}${path}`, {
     ...opts,
     headers: {
@@ -11,7 +11,21 @@ export async function api<T = unknown>(path: string, opts?: RequestInit): Promis
     },
   });
   const ct = r.headers.get("content-type") ?? "";
-  const data = ct.includes("json") ? await r.json() : await r.text();
+  return { r, data: ct.includes("json") ? await r.json() : await r.text() };
+}
+/** The id of a git action the server is still working on (409 `GIT_RUNNING`, server devtools/git-long-action.js), otherwise null. */
+const gitRunning = (r: Response, data: unknown): string | null => {
+  const d = data as { code?: unknown; id?: unknown } | null;
+  return r.status === 409 && d && typeof d === "object" && d.code === "GIT_RUNNING" && typeof d.id === "string" ? d.id : null;
+};
+
+export async function api<T = unknown>(path: string, opts?: RequestInit): Promise<T> {
+  let { r, data } = await answerOf(path, opts);
+  // A git action (hooks, a big checkout, a push) may outlive its request. "Still running" is no failure: ask for its answer until it is
+  // there — the caller waits like for a short action and gets exactly what that would have answered.
+  for (let id = gitRunning(r, data); id; id = gitRunning(r, data)) {
+    ({ r, data } = await answerOf(`${path.replace(/\/git\/.*$/, "/git/action")}?id=${encodeURIComponent(id)}`, { signal: opts?.signal }));
+  }
   if (!r.ok) {
     const msg =
       (typeof data === "object" && data && ((data as Record<string, unknown>).error || (data as Record<string, unknown>).detail)) ||
