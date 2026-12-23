@@ -18,15 +18,17 @@
 //     answers 409). Response `{ changed: [absolute paths] }` (format adds `formatter`, code_action adds `title`). Before a writing
 //     action B reconciles EVERY document of the session with the disk (lsp/actions.js plattenReconcile with `buffer`) — that of an
 //     unsaved editor buffer just like a `disk` document an agent read minutes ago and has since changed with its own tools
-//     (otherwise B would write back the old text plus edits). The server then computes against the disk that is written to; if it
-//     still changes before the write, lsp/limit.js answers 409 and writes nothing. The editor gets TEXT_MISSING on its next use
+//     (otherwise B would write back the old text plus edits). The server then computes against the disk that is written to. THE TEXTS
+//     IT COMPUTES ON are held when the question goes out (`textsOf`), not looked up when the answer is written: in between a person
+//     types or saves, another agent asks — the session's document follows them, the edit does not. If a file the edit touches has
+//     another text by then, in the session or on disk, the answer is 409 and nothing is written. The editor gets TEXT_MISSING on its next use
 //     and sends its buffer again; a save by the human after that hits the 409 of the file write.
 // Errors: `LspNot` (200 `{ supported: false, reason }`), `LspError` (status + body), server errors as in the editor (lsp/routes.js
 // responseFromError).
 import { T } from "../i18n.js";
 import { AGENT_CHANGE, AGENT_READ } from "./contract.js";
 import { LspError, diagnosticsOf, documentReconcile } from "./documents.js";
-import { checkEdit, readDiskAgent, writeForAgent } from "./limit.js";
+import { checkEdit, readDiskAgent, stale, writeForAgent } from "./limit.js";
 import { applyCodeAction, editorAction, formatDocument, withDocument, diskReconcile, rawCodeActions, languageOf } from "./actions.js";
 import { isIdentifier, uriOfPath } from "./text.js";
 
@@ -83,14 +85,23 @@ async function opened(target) {
   return { text, ...(await withDocument(target, { diskText: text })) };
 }
 
-// Every document of the session to the state of the disk (header, WRITING).
-const diskState = (s, target) => diskReconcile(s, target, { buffer: true });
+// Every document of the session to the state of the disk, then the texts the server computes on from here (header, WRITING).
+const textsOf = (s) => new Map([...s.documents.values()].map((d) => [d.uri, d.text]));
+async function diskState(s, target) {
+  await diskReconcile(s, target, { buffer: true });
+  return textsOf(s);
+}
 
-// Write a server's WorkspaceEdit — all or nothing (lsp/limit.js); afterwards the server knows the new state.
-async function writeEdit(s, target, edit) {
+// Write a server's WorkspaceEdit — all or nothing (lsp/limit.js); afterwards the server knows the new state. `texts`: from diskState,
+// before the question. A document opened only since then counts with the text it was opened with; a file the session does not know
+// counts as the disk has it.
+async function writeEdit(s, target, edit, texts) {
   const plan = checkEdit(s, target, edit).map((x) => {
-    const d = s.documents.get(uriOfPath(x.abs)) || s.documents.get(uriOfPath(x.lex));
-    return { lex: x.lex, edits: x.edits, ...(d && d.source === "disk" ? { text: d.text, doc: d } : {}) };
+    const uri = [x.abs, x.lex].map(uriOfPath).find((u) => texts.has(u) || s.documents.has(u));
+    const doc = s.documents.get(uri);
+    const text = texts.get(uri) ?? doc?.text;
+    if (doc && doc.text !== text) throw stale(x.lex);
+    return { lex: x.lex, edits: x.edits, ...(typeof text === "string" ? { text } : {}), ...(doc ? { doc } : {}) };
   });
   const w = await writeForAgent(target, plan.map(({ doc, ...p }) => p));
   if (w.locked) return { changed: [], locked: w.locked };
@@ -187,20 +198,20 @@ const CHANGE = {
     if (!isIdentifier(fresh)) throw new LspError(400, { error: T`"${fresh}" is not an identifier — the language service only renames to identifiers` });
     const position = place(body);
     const { s, d } = await opened(target);
-    await diskState(s, target);
+    const texts = await diskState(s, target);
     let r;
     try { r = await s.v.request("textDocument/rename", { textDocument: { uri: d.uri }, position, newName: fresh }); }
     catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; throw new LspError(400, { error: String(e?.message || e) }); }
     if (!r) throw new LspError(400, { error: T("No renameable symbol at this position") });
-    return await writeEdit(s, target, r);
+    return await writeEdit(s, target, r, texts);
   },
   async format(target) {
     const { s, d, kind } = await opened(target);
-    await diskState(s, target);
+    const texts = await diskState(s, target);
     const f = await formatDocument(target, s, d, kind, null);
     if (f.supported === false) return f;
     if (!f.edits.length) return { changed: [], formatter: f.formatter };
-    const w = await writeEdit(s, target, { changes: { [d.uri]: f.edits } });
+    const w = await writeEdit(s, target, { changes: { [d.uri]: f.edits } }, texts);
     return { ...w, formatter: f.formatter };
   },
   async code_action(target, body) {
@@ -208,14 +219,14 @@ const CHANGE = {
     if (!Number.isInteger(index) || index < 1) throw new LspError(400, { error: T("index missing — the number from code_actions at the same position (from 1)") });
     const range = areaOn(body);
     const { s, d } = await opened(target);
-    await diskState(s, target);
+    const texts = await diskState(s, target);
     await diagnosticsOf(s, d);
     const raw = await rawCodeActions(s, d, range, body.kinds);
     const a = raw[index - 1];
     if (!a) throw new LspError(400, { error: T`There are ${raw.length} code action(s) at this position — index ${index} does not exist; fetch code_actions again.` });
     if (a.disabled?.reason) throw new LspError(400, { error: T`"${a.title}" is not available here: ${a.disabled.reason}` });
     const edit = await applyCodeAction(s, a);
-    const w = await writeEdit(s, target, edit);
+    const w = await writeEdit(s, target, edit, texts);
     return { ...w, title: String(a.title ?? "") };
   },
 };

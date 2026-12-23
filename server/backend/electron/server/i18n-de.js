@@ -2119,6 +2119,7 @@ export const DE = {
   "{} captures in the chat": "{0} Aufnahmen im Chat",
   "{} carries a .git without a valid target — no code repo created": "{0} trägt ein .git ohne gültiges Ziel — kein Code-Repo angelegt",
   "{} carries the project label only from its image — not a project container, not stopped": "{0} trägt das Projekt-Label nur von seinem Image — kein Projekt-Container, nicht gestoppt",
+  "{} is not UTF-8 — a change would damage its other characters, nothing written": "{0} ist nicht UTF-8 — eine Änderung würde die übrigen Zeichen beschädigen, nichts geschrieben",
   "{} changed since the language server computed — nothing written": "{0} hat sich geändert, seit der Sprachserver rechnete — nichts geschrieben",
   "{} chat browsers are already open, all in use (cap of {} per server, to protect memory). Close another chat's browser or wait until nobody is watching it.": "Es sind schon {0} Chat-Browser offen, alle in Benutzung (Deckel {0} je Server, gegen den Arbeitsspeicher). Schließe den Browser eines anderen Chats oder warte, bis dort niemand mehr zusieht.",
   "{} copies are still alive": "{0} Kopien leben noch",

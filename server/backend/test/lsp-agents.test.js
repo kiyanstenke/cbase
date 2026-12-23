@@ -15,11 +15,15 @@
 //   (9) a location outside goes to an agent as `external: true`, without a token; the editor gets one
 //   (10) the editor renames — before that B reconciles the session's `disk` documents with the disk, buffers stay
 //   (11) an agent's suggestions do not replace the editor's latest list — it stays resolvable
+//   (12) the texts count that the server computed on, not those the session holds when the answer is written: a person who types and
+//       saves meanwhile, a formatter overtaken by a save, a second agent => 409, nothing written; an unsaved keystroke alone too
+//   (13) a file that is not UTF-8 is never written back: rename, format and code action answer 409, every byte stays
 // Counter-tests (ONE sabotage each, the whole file run): clipped without the cap => (2) red; pos without +1 => (1) red; writeEdit
 // without returning the lock (`locked`) => (3) red; code_action without the disabled check => (4) red; plattenReconcile for buffers
 // only again => (7) red (409 instead of written) and (10) red; writeEverythingOrNothing takes `text` unchecked as the old state again
 // => (7) red (written instead of 409); unite merely concatenating again => (8) red; locationOf without the branch for agents => (9)
-// red; agents.js without `{ agent: true }` => (11) red.
+// red; agents.js without `{ agent: true }` => (11) red; writeEdit taking the text of the session's document again instead of `texts` =>
+// (12) red; decodeText (runtime/text-bytes.js) with `buf.toString("utf8")` => (13) red.
 //
 // Run (from server/backend/): CBASE_EMBED_OFFLINE=1 node --test test/lsp-agents.test.js
 import assert from "node:assert/strict";
@@ -30,8 +34,9 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { setLspTable } from "../electron/server/lsp/table.js";
-import { endAllSessions, externalCount } from "../electron/server/lsp/sessions.js";
+import { endAllSessions, externalCount, runningSession } from "../electron/server/lsp/sessions.js";
 import { writeEverythingOrNothing } from "../electron/server/lsp/limit.js";
+import { setFormatter } from "../electron/server/lsp/actions.js";
 import { applyEdits } from "../electron/server/lsp/text.js";
 import { lspEditorResponse } from "../electron/server/lsp/routes.js";
 import { AGENT_CAP, agentAction } from "../electron/server/lsp/agents.js";
@@ -287,4 +292,64 @@ test("(11) an agent's suggestions do not replace the editor's latest list — it
   assert.equal(co.items.length, 3);
   const r = await ed("completion_resolve", doc({ resolve: late.resolve }));
   assert.deepEqual(r.body, { resolved: true, detail: "resolved late", documentation: "**late**" }, "the editor's list still applies");
+});
+
+// The session of the project; `at(method, fn)`: runs `fn` once, after the server computed `method` and before its answer is used — the person or
+// the second agent acts while the computation is under way, without a clock.
+async function at(method, fn, job) {
+  const s = runningSession(TARGET, "ts");
+  assert.ok(s, "no session is running");
+  const real = s.v.request;
+  let due = true;
+  s.v.request = async function (m, ...rest) {
+    const answer = await real.call(this, m, ...rest);
+    if (m === method && due) { due = false; await fn(); }
+    return answer;
+  };
+  try { return await job(); } finally { s.v.request = real; assert.equal(due, false, `${method} was never asked`); }
+}
+const conflict = (e) => e.status === 409 && /hat sich geändert/.test(e.body.error);
+
+test("(12) the texts the server computed on count: whoever types, saves or asks meanwhile gets nothing overwritten — 409", async () => {
+  const p = file("overtaken.ts", "const a = 1;\nconst y = FAILED;\n");
+  await agent("diagnostics", p);
+  // A person inserts a line above, saves, and the editor tells the session about it — between the question and the write.
+  const saved = "const a = 42; // by the person\nconst b = 2;\nconst y = FAILED;\n";
+  const personSaves = async () => {
+    fs.writeFileSync(p, saved);
+    assert.equal((await ed("diagnostics", { file: "overtaken.ts", buffer: "e12", version: 2, text: saved })).status, 200);
+  };
+  await assert.rejects(at("textDocument/codeAction", personSaves, () => agent("code_action", p, { line: 2, column: 11, endLine: 2, endColumn: 17, index: 1 })), conflict);
+  assert.equal(read(p), saved);
+  await assert.rejects(at("textDocument/rename", async () => { fs.writeFileSync(p, `// more\n${saved}`); await personSaves(); fs.writeFileSync(p, `// second agent\n${saved}`); await agent("diagnostics", p); },
+    () => agent("rename", p, { line: 1, column: 7, newName: "c" })), conflict);
+  assert.equal(read(p), `// second agent\n${saved}`);
+  // The project's formatter computes on the text of the question; meanwhile a save.
+  file("overtaken.ts", "const   a=1\n");
+  setFormatter(async ({ text }) => { await personSaves(); return { edits: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: text.length - 1 } }, newText: "const a = 1;" }], formatter: "test" }; });
+  try { await assert.rejects(agent("format", p), conflict); } finally { setFormatter(null); }
+  assert.equal(read(p), saved);
+  // Only typed, not saved: the disk still has the old text, but the server may have computed on the new one.
+  const typed = async () => { await ed("diagnostics", { file: "overtaken.ts", buffer: "e12", version: 3, text: `// typing\n${saved}` }); };
+  await assert.rejects(at("textDocument/codeAction", typed, () => agent("code_action", p, { line: 3, column: 11, endLine: 3, endColumn: 17, index: 1 })), conflict);
+  assert.equal(read(p), saved);
+  // Undisturbed the same action goes through.
+  assert.deepEqual(await agent("code_action", p, { line: 3, column: 11, endLine: 3, endColumn: 17, index: 1 }), { changed: [p], title: "Repair" });
+  assert.equal(read(p), `// repaired\n${saved}`);
+});
+
+test("(13) a file that is not UTF-8 is never written back — rename, format and code action answer 409, every byte stays", async () => {
+  const latin1 = Buffer.from("const old = FAILED; // M\xfcller\n", "latin1");
+  const foreign = path.join(project, "latin1.ts");
+  fs.writeFileSync(foreign, latin1);
+  const refused = (e) => e.status === 409 && /nicht UTF-8/.test(e.body.error);
+  await assert.rejects(agent("rename", foreign, { line: 1, column: 8, newName: "fresh" }), refused);
+  await assert.rejects(agent("format", foreign), refused);
+  await assert.rejects(agent("code_action", foreign, { line: 1, column: 13, endLine: 1, endColumn: 19, index: 1 }), refused);
+  // As one of several files of an edit: all or nothing.
+  const pa = file("utf8.ts", "const one = 1;\n");
+  scenario({ renameAlongside: [{ path: foreign, newText: "x" }] });
+  try { await assert.rejects(agent("rename", pa, { line: 1, column: 8, newName: "two" }), refused); } finally { scenario(); }
+  assert.equal(read(pa), "const one = 1;\n");
+  assert.deepEqual(fs.readFileSync(foreign), latin1);
 });

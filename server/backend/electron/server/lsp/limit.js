@@ -20,13 +20,17 @@
 // writeEverythingOrNothingCopy), never with a fallback to B.
 // WRITING is all or nothing: first check every file and compute every new text, then ask the lock (`beforeWrite`), then write —
 // in the area through the opened, checked parent folder (openFileWithoutReference: O_NOFOLLOW|O_NONBLOCK, truncated only after
-// the check), in a copy with a sha256 comparison in the container (`expect`). Only the agents' path writes (lsp/agents.js); the
-// editor gets the edit and applies it to its buffers.
+// the check), in a copy with a sha256 comparison in the container (`expect`). Read strictly (runtime/text-bytes.js decodeText): a file
+// that is not UTF-8 is 409, never written back with replacement characters; right before writing the bytes on disk are compared once
+// more with those the new text was computed from. Only the agents' path writes (lsp/agents.js); the editor gets the edit and applies
+// it to its buffers.
 import fs from "node:fs";
 import path from "node:path";
 import { T } from "../i18n.js";
 import { inProject } from "../runtime/inProject.js";
-import { realPath, inArea, readInArea, openFileWithoutReference } from "../runtime/real-path.js";
+import { realPath, inArea, readInArea } from "../runtime/real-path.js";
+import { decodeText, encodeText } from "../runtime/text-bytes.js";
+import { replaceTextFile } from "../runtime/text-file.js";
 import * as access from "../runtime/fileAccess.js";
 import { LspError } from "./documents.js";
 import { rememberExternal } from "./sessions.js";
@@ -118,14 +122,14 @@ export function editForClient(s, target, edit) {
 }
 
 // Reading through a non-blocking descriptor — a regular file only, with a cap.
-function readWithoutBlock(abs) {
+function readWithoutBlock(abs, encoding = "utf8") {
   let fd;
   try { fd = fs.openSync(abs, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0)); } catch (e) { throw e; }
   try {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) throw Object.assign(new Error(T("Not a regular file")), { code: "ENOFILE" });
     if (st.size > READ_MAX) throw Object.assign(new Error(T("File too large for the language service")), { code: "ETOOBIG" });
-    return fs.readFileSync(fd, "utf8");
+    return fs.readFileSync(fd, encoding);
   } finally { fs.closeSync(fd); }
 }
 
@@ -185,19 +189,16 @@ export async function readExternal(e) {
   });
 }
 
-/** Write the text of a file — in the area through the checked parent folder, otherwise through a non-blocking descriptor. */
-function write(target, lex, text) {
-  if (target?.area) {
-    const fd = openFileWithoutReference(lex, target.area, { flags: fs.constants.O_WRONLY });
-    try { fs.ftruncateSync(fd, 0); fs.writeFileSync(fd, text, "utf8"); } finally { fs.closeSync(fd); }
-    return;
-  }
-  const fd = fs.openSync(lex, fs.constants.O_WRONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0));
-  try {
-    if (!fs.fstatSync(fd).isFile()) throw Object.assign(new Error(T("Not a regular file")), { code: "ENOFILE" });
-    fs.ftruncateSync(fd, 0); fs.writeFileSync(fd, text, "utf8");
-  } finally { fs.closeSync(fd); }
+// The new text of one file of the plan from the bytes on disk (B and copy) — throws 409/400 with "nothing written".
+function newText(p, bytes) {
+  let old;
+  try { old = decodeText(bytes); } catch { throw new LspError(409, { error: T`${p.lex} is not UTF-8 — a change would damage its other characters, nothing written` }); }
+  if (typeof p.text === "string" && p.text !== old) throw stale(p.lex);
+  let fresh, data;
+  try { fresh = applyEdits(old, p.edits); data = encodeText(fresh); } catch (e) { throw new LspError(400, { error: T`${p.lex}: ${e?.message || e} — nothing written` }); }
+  return { lex: p.lex, old, fresh, data };
 }
+export const stale = (lex) => new LspError(409, { error: T`${lex} changed since the language server computed — nothing written` });
 
 /**
  * All or nothing (see the header): `plan` = `[{ lex, edits, text? }]` (`text` = the state the server computed against; without
@@ -211,15 +212,10 @@ export function writeEverythingOrNothing(target, plan) {
   if (isCopy(target?.instance)) throw new LspError(409, { error: T("In a copy B does not write to its own disk (that is the main instance).") });
   const finished = [];
   for (const p of plan) {
-    let old;
-    try { old = target?.area ? readInArea(p.lex, target.area, "utf8", { maxBytes: READ_MAX }) : readWithoutBlock(p.lex); }
+    let bytes;
+    try { bytes = target?.area ? readInArea(p.lex, target.area, undefined, { maxBytes: READ_MAX }) : readWithoutBlock(p.lex, null); }
     catch (e) { throw new LspError(409, { error: T`${p.lex}: not readable (${e?.code || e?.message || e}) — nothing written` }); }
-    if (typeof p.text === "string" && p.text !== old) {
-      throw new LspError(409, { error: T`${p.lex} changed since the language server computed — nothing written` });
-    }
-    let fresh;
-    try { fresh = applyEdits(old, p.edits); } catch (e) { throw new LspError(400, { error: T`${p.lex}: ${e?.message || e} — nothing written` }); }
-    finished.push({ lex: p.lex, fresh, old });
+    finished.push({ ...newText(p, bytes), bytes });
   }
   if (typeof target?.beforeWrite === "function") {
     const locked = target.beforeWrite(finished.map((f) => f.lex));
@@ -228,7 +224,7 @@ export function writeEverythingOrNothing(target, plan) {
   const changed = [];
   for (const f of finished) {
     if (f.fresh === f.old) continue;
-    try { write(target, f.lex, f.fresh); }
+    try { replaceTextFile(f.lex, target?.area, f.data, (now) => { if (!now.equals(f.bytes)) throw Object.assign(new Error("changed"), { code: "ECONFLICT" }); }, { link: false }); }
     catch (e) { throw new LspError(409, { error: T`Writing failed at ${f.lex} (${e?.code || e?.message || e})`, changed }); }
     changed.push(f.lex);
   }
@@ -254,13 +250,7 @@ export async function writeEverythingOrNothingCopy(target, plan) {
       const code = r.tooBig ? "ETOOBIG" : "ENOFILE";
       throw new LspError(409, { error: T`${p.lex}: not readable (${code}) — nothing written` });
     }
-    const old = r.data.toString("utf8");
-    if (typeof p.text === "string" && p.text !== old) {
-      throw new LspError(409, { error: T`${p.lex} changed since the language server computed — nothing written` });
-    }
-    let fresh;
-    try { fresh = applyEdits(old, p.edits); } catch (e) { throw new LspError(400, { error: T`${p.lex}: ${e?.message || e} — nothing written` }); }
-    finished.push({ lex: p.lex, fresh, old, sha: r.sha256 });
+    finished.push({ ...newText(p, r.data), sha: r.sha256 });
   }
   if (typeof target?.beforeWrite === "function") {
     const locked = target.beforeWrite(finished.map((f) => f.lex));
@@ -269,7 +259,7 @@ export async function writeEverythingOrNothingCopy(target, plan) {
   const changed = [];
   for (const f of finished) {
     if (f.fresh === f.old) continue;
-    try { await access.write(inst, f.lex, Buffer.from(f.fresh, "utf8"), { expect: f.sha }); }
+    try { await access.write(inst, f.lex, f.data, { expect: f.sha }); }
     catch (e) { throw new LspError(409, { error: T`Writing failed at ${f.lex} (${e?.code || e?.message || e})`, changed }); }
     changed.push(f.lex);
   }
