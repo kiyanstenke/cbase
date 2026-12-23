@@ -4,7 +4,8 @@
 //                      the chat sees the file.
 //   Anyone with link   a public link (lib/api/public-links.ts, server/gateway/public-links.js): always the current state, until the chosen
 //                      expiry or until revoked here or under Settings → Public links. Only behind a gateway — locally there is no
-//                      public address, and this half is not shown.
+//                      public address, and this half is not shown. It may carry a password, set here with the link or later. The field shows
+//                      what is typed: it is there to be passed on, and the browser must not store it as this address's sign-in.
 // The panel hangs on the body (portal) under its trigger; a press outside, Escape, or a scroll of the trigger's ancestors closes it.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -12,7 +13,8 @@ import { useT } from "@/lib/i18n";
 import { useGateway } from "@/lib/gateway";
 import { popSurface } from "@/components/CbKit";
 import type { ViewSource } from "@/lib/viewer/source";
-import { EXPIRIES, createPublicLink, publicAddress, publicLinks, revokePublicLink, type Expiry, type PublicLink } from "@/lib/api/public-links";
+import { ProtectedMark } from "@/components/viewer/ProtectedMark";
+import { EXPIRIES, PASSWORD_MIN, createPublicLink, publicAddress, publicLinks, revokePublicLink, setPublicLinkPassword, type Expiry, type PublicLink } from "@/lib/api/public-links";
 
 const EXPIRY_LABEL: Record<Expiry, string> = { "1d": "1 day", "7d": "7 days", "30d": "30 days", never: "No expiry" };
 
@@ -31,6 +33,8 @@ export function SharePanel({ source, signedInLink, className, children }: {
   const [at, setAt] = useState<{ top: number; right: number } | null>(null);
   const [link, setLink] = useState<PublicLink | null | undefined>(undefined); // undefined = not read yet
   const [expires, setExpires] = useState<Expiry>("7d");
+  const [password, setPassword] = useState("");
+  const [editing, setEditing] = useState(false); // the password of the existing link
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -73,6 +77,8 @@ export function SharePanel({ source, signedInLink, className, children }: {
     let gone = false;
     setLink(undefined);
     setError("");
+    setPassword("");
+    setEditing(false);
     publicLinks(source).then((ls) => { if (!gone) setLink(ls[0] ?? null); }).catch((e: unknown) => { if (!gone) { setLink(null); setError(String((e as Error)?.message || e)); } });
     return () => { gone = true; };
   }, [open, publicHalf, sourceKey]);
@@ -86,8 +92,9 @@ export function SharePanel({ source, signedInLink, className, children }: {
     if (!source) return;
     setBusy(true); setError("");
     try {
-      const l = await createPublicLink(source, expires);
+      const l = await createPublicLink(source, expires, password || null);
       setLink(l);
+      setPassword("");
       copy(publicAddress(l, window.location.origin));
     } catch (e) { setError(String((e as Error)?.message || e)); } finally { setBusy(false); }
   };
@@ -97,6 +104,22 @@ export function SharePanel({ source, signedInLink, className, children }: {
     try { await revokePublicLink(link.id); setLink(null); flash(t("Link revoked")); } catch (e) { setError(String((e as Error)?.message || e)); } finally { setBusy(false); }
   };
 
+  const protect = async (next: string | null) => {
+    if (!link) return;
+    setBusy(true); setError("");
+    try {
+      setLink(await setPublicLinkPassword(link.id, next));
+      setPassword(""); setEditing(false);
+      flash(next === null ? t("Password removed") : t("Password saved"));
+    } catch (e) { setError(String((e as Error)?.message || e)); } finally { setBusy(false); }
+  };
+  const tooShort = password.length > 0 && password.length < PASSWORD_MIN;
+
+  const passwordField = (label: string) => (
+    <input type="text" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={label} aria-label={label} aria-invalid={tooShort}
+      title={t("At least {n} characters", { n: PASSWORD_MIN })} autoComplete="off" autoCapitalize="off" spellCheck={false}
+      className="min-w-0 flex-1 rounded-md border border-edge bg-transparent px-2 py-1 text-[12px]" data-share-password />
+  );
   const button = "rounded-md px-2.5 py-1 text-[12px] font-medium";
   return (
     <>
@@ -126,18 +149,36 @@ export function SharePanel({ source, signedInLink, className, children }: {
                     <button type="button" className={`${button} bg-hover hover:bg-edge`} onClick={() => copy(publicAddress(link, window.location.origin))}>{t("Copy")}</button>
                     <button type="button" disabled={busy} className={`${button} text-danger hover:bg-hover`} onClick={() => void revoke()} data-share-revoke>{t("Revoke")}</button>
                   </div>
+                  {editing ? (
+                    <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void protect(password); }}>
+                      {passwordField(t("New password"))}
+                      <button type="submit" disabled={busy || !password || tooShort} className={`${button} bg-accent text-white hover:opacity-90 disabled:opacity-50`} data-share-password-save>{t("Save")}</button>
+                    </form>
+                  ) : link.protected ? (
+                    <div className="flex items-center gap-2">
+                      <span className="flex-1"><ProtectedMark /></span>
+                      <button type="button" className={`${button} bg-hover hover:bg-edge`} onClick={() => setEditing(true)} data-share-password-change>{t("Change")}</button>
+                      <button type="button" disabled={busy} className={`${button} text-danger hover:bg-hover`} onClick={() => void protect(null)} data-share-password-remove>{t("Remove")}</button>
+                    </div>
+                  ) : (
+                    <button type="button" className={`${button} -ml-2.5 text-dim hover:bg-hover hover:text-fg`} onClick={() => setEditing(true)} data-share-password-set>{t("Set a password")}</button>
+                  )}
                 </>
               ) : (
-                <div className="flex items-center gap-2">
-                  <select value={expires} onChange={(e) => setExpires(e.target.value as Expiry)} aria-label={t("Expires")}
-                    className="flex-1 rounded-md border border-edge bg-transparent px-2 py-1 text-[12px]" data-share-expiry>
-                    {EXPIRIES.map((x) => <option key={x} value={x}>{t(EXPIRY_LABEL[x])}</option>)}
-                  </select>
-                  <button type="button" disabled={busy} className={`${button} bg-accent text-white hover:opacity-90`} onClick={() => void create()} data-share-create>{t("Create link")}</button>
-                </div>
+                <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void create(); }}>
+                  <div className="flex items-center gap-2">
+                    <select value={expires} onChange={(e) => setExpires(e.target.value as Expiry)} aria-label={t("Expires")}
+                      className="w-24 shrink-0 rounded-md border border-edge bg-transparent px-2 py-1 text-[12px]" data-share-expiry>
+                      {EXPIRIES.map((x) => <option key={x} value={x}>{t(EXPIRY_LABEL[x])}</option>)}
+                    </select>
+                    {passwordField(t("Password (optional)"))}
+                  </div>
+                  <button type="submit" disabled={busy || tooShort} className={`${button} bg-accent text-white hover:opacity-90 disabled:opacity-50`} data-share-create>{t("Create link")}</button>
+                </form>
               )}
             </section>
           )}
+          {tooShort && <p className="mt-2 text-[11.5px] text-dim">{t("At least {n} characters", { n: PASSWORD_MIN })}</p>}
           {(notice || error) && <p className={`mt-2 text-[11.5px] ${error ? "text-danger" : "text-ok"}`} role="status">{error || notice}</p>}
         </div>,
         document.body,

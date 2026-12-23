@@ -23,7 +23,7 @@ if (share) args.shift();
 const out = path.resolve(args[0] ?? (share ? path.join(web, "out", "share.html") : path.join(web, "..", "mobile", "CbaseMobile", "Viewer", "viewer.html")));
 // The page's own rules: in the app only its scheme; on the web only this origin (the gateway sends the same as a header, PAGE_CSP).
 const csp = share
-  ? "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'none'; frame-src about: data:; media-src 'self'; base-uri 'none'; form-action 'none'"
+  ? "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; frame-src about: data:; media-src 'self'; base-uri 'none'; form-action 'none'"
   : "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src cbase-file: data: blob: https: http:; font-src data:; frame-src 'self' about: data:; connect-src cbase-file:";
 const viewport = share ? "width=device-width, initial-scale=1, viewport-fit=cover" : "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover";
 

@@ -90,6 +90,10 @@ export function initUsers(dataDir) {
   ]) {
     try { db.exec(column); } catch { /* column already exists */ }
   }
+  // The password of a public file link (public-links.js), salted and hashed like a sign-in password; NULL = open to anyone with the link.
+  for (const column of ["ALTER TABLE public_links ADD COLUMN pass_hash TEXT", "ALTER TABLE public_links ADD COLUMN pass_salt TEXT"]) {
+    try { db.exec(column); } catch { /* column already exists */ }
+  }
   // Schedule wakeup: the earliest upcoming schedule occurrence per user as the backend last reported it (GET
   // /api/schedules/next on the container port). Persisted because the container may be ASLEEP at the occurrence — then
   // the value is the only trace from which the gateway knows it must wake it.
@@ -172,6 +176,18 @@ const hashPw = (pw, salt) => crypto.scryptSync(String(pw), salt, 64).toString("h
 const hashPwAsync = (pw, salt) => new Promise((resolve, reject) => {
   crypto.scrypt(String(pw), salt, 64, (error, key) => (error ? reject(error) : resolve(key)));
 });
+export const PASSWORD_MIN = 8;
+/** A password to store without blocking the event loop: { hash, salt }. */
+export async function newPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  return { hash: (await hashPwAsync(password, salt)).toString("hex"), salt };
+}
+/** Whether `password` is the one behind hash and salt. */
+export async function passwordMatches(password, hash, salt) {
+  const got = await hashPwAsync(password, salt);
+  const want = Buffer.from(hash, "hex");
+  return got.length === want.length && crypto.timingSafeEqual(got, want);
+}
 const hashToken = (t) => crypto.createHash("sha256").update(t).digest("hex");
 
 export function countUsers() {
@@ -181,7 +197,7 @@ export function countUsers() {
 export function createUser({ username, password, role = "user" }) {
   const name = String(username || "").trim().toLowerCase();
   if (!/^[a-z0-9._-]{2,40}$/.test(name)) throw new Error("Username: 2-40 characters (a-z, 0-9, . _ -)");
-  if (String(password || "").length < 8) throw new Error("Password: at least 8 characters");
+  if (String(password || "").length < PASSWORD_MIN) throw new Error(`Password: at least ${PASSWORD_MIN} characters`);
   if (!ROLES.includes(role)) throw new Error(`Role must be one of ${ROLES.join(", ")}`);
   const salt = crypto.randomBytes(16).toString("hex");
   const u = { id: crypto.randomUUID(), username: name, role, createdAt: Date.now() };
@@ -194,9 +210,7 @@ export async function verifyLogin(username, password) {
   const name = String(username || "").trim().toLowerCase();
   const row = db.prepare("SELECT * FROM users WHERE username = ?").get(name);
   if (!row) { await hashPwAsync(password || "x", "timing-dummy"); return null; } // same cost, no user enumeration
-  const got = await hashPwAsync(password, row.salt);
-  const want = Buffer.from(row.pass_hash, "hex");
-  if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
+  if (!(await passwordMatches(password, row.pass_hash, row.salt))) return null;
   // While scrypt ran, the admin may have locked or deleted the user or set the password — the state AFTER the check counts.
   const now = db.prepare("SELECT * FROM users WHERE id = ?").get(row.id);
   if (!now || now.pass_hash !== row.pass_hash) return null;
@@ -205,7 +219,7 @@ export async function verifyLogin(username, password) {
 }
 
 export function setPassword(userId, password) {
-  if (String(password || "").length < 8) throw new Error("Password: at least 8 characters");
+  if (String(password || "").length < PASSWORD_MIN) throw new Error(`Password: at least ${PASSWORD_MIN} characters`);
   const salt = crypto.randomBytes(16).toString("hex");
   db.prepare("UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?").run(hashPw(password, salt), salt, userId);
   // A password change invalidates the user's existing sessions.
@@ -417,14 +431,19 @@ export function deleteSession(token) {
 // ── Public file links (public-links.js) ──
 export const publicLinkStore = {
   create(row) {
-    db.prepare("INSERT INTO public_links (id, token, user_id, source, name, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(row.id, row.token, row.user_id, row.source, row.name, row.created_at, row.expires_at);
+    db.prepare("INSERT INTO public_links (id, token, user_id, source, name, created_at, expires_at, pass_hash, pass_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(row.id, row.token, row.user_id, row.source, row.name, row.created_at, row.expires_at, row.pass_hash ?? null, row.pass_salt ?? null);
   },
   list(userId) {
     return db.prepare("SELECT * FROM public_links WHERE user_id = ? ORDER BY created_at DESC").all(userId);
   },
   byToken(token) {
     return db.prepare("SELECT * FROM public_links WHERE token = ?").get(token) ?? null;
+  },
+  /** Sets the link's password (`{ hash, salt }`) or takes it away (null). */
+  setPassword(userId, id, password) {
+    return db.prepare("UPDATE public_links SET pass_hash = ?, pass_salt = ? WHERE user_id = ? AND id = ?")
+      .run(password?.hash ?? null, password?.salt ?? null, userId, id).changes > 0;
   },
   remove(userId, id) {
     return db.prepare("DELETE FROM public_links WHERE user_id = ? AND id = ?").run(userId, id).changes > 0;

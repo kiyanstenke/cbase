@@ -27,3 +27,6 @@ Isolation depends on the runtime. With [Sysbox](https://github.com/nestybox/sysb
 gets its own inner Docker. Without it (`GW_RUNTIME` empty) user containers are plain Docker containers: not privileged, no Docker
 socket, ports bound to `127.0.0.1`, but with weaker isolation against a container escape and no project containers; the gateway
 warns at start. Use Sysbox for anything shared. Behind TLS set `GW_SECURE=1`.
+
+Users can make single files public with a link ("Share" in the file viewer), optionally with a password and an expiry. What such a link
+reaches, and how its password is kept and braked: [server/gateway/README.md](server/gateway/README.md#public-file-links).

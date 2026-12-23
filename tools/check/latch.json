@@ -604,6 +604,7 @@
     "md-codeblock.test.mjs",
     "md-preview.test.mjs",
     "viewer.test.mjs",
+    "share-page.test.mjs",
     "viewer-ios.test.mjs",
     "artifacts-tab.test.mjs",
     "artifact-editor.test.mjs",

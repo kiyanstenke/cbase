@@ -5,6 +5,7 @@
 //   (3) the text is the CURRENT one (read per request), an expired, revoked or locked-owner link is dead, the brake holds;
 //   (4) answers are no-store, files carry a sandbox CSP and nosniff;
 //   (5) the signed-in side: create only for an existing file, a known expiry, revoke only one's own;
+//   (8)–(12) a password on a link and the open page's question for news — described at their checks below, with their own sabotages;
 //   (6) an owner's container that cannot be reached is 502 "unavailable" without the reason; a file the backend breaks off ends broken.
 // Counter-tests: each sabotage (one rule removed) turns a check red.
 //
@@ -12,8 +13,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { checkSource, fileAllowed, publicLinks, referencedImages, resolveRef, expiryFrom, brake } from "./public-links.js";
+import * as real from "./public-links.js";
+import { sameOriginRequest } from "./outerShell.js";
 import { fetchFromBackend, fetchJsonFromBackend } from "./proxy.js";
+const { checkSource, fileAllowed, referencedImages, resolveRef, expiryFrom } = real;
 
 // The web side of (1) is in web/test/viewer.test.mjs ("the gateway's public links check a source as the viewer does"), which
 // compiles source.ts; here the expected answers.
@@ -78,31 +81,37 @@ function fakeBackend(files) {
       res.writeHead(206, { "content-type": type, "content-range": `bytes ${m2[1]}-${m2[2]}/${files[p].length}`, "accept-ranges": "bytes" });
       return res.end(body);
     }
-    res.writeHead(200, { "content-type": type });
+    res.writeHead(200, { "content-type": type, ...(server.etags[p] ? { etag: server.etags[p] } : {}) });
     res.end(files[p]);
   });
-  Object.assign(server, { seen: [], left: 0 });
+  Object.assign(server, { seen: [], left: 0, etags: {} });
   return new Promise((r) => server.listen(0, "127.0.0.1", () => r(server)));
 }
 
-async function slice({ files, rows = [], active = () => true, perMinute = 1000, clock = () => 1_000, reach = null } = {}) {
+async function slice({ files, rows = [], active = () => true, perMinute = 1000, clock = () => 1_000, reach = null, awake = async () => true, secure = false, mod = real } = {}) {
   const backend = await fakeBackend(files);
   const store = {
     rows: [...rows],
     create(row) { this.rows.push(row); },
     list(u) { return this.rows.filter((r) => r.user_id === u); },
-    byToken(t) { return this.rows.find((r) => r.token === t) ?? null; },
+    byToken(t) { const r = this.rows.find((x) => x.token === t); return r ? { ...r } : null; }, // a fresh row each time, like the database
+    setPassword(u, id, pw) {
+      const r = this.rows.find((x) => x.user_id === u && x.id === id);
+      if (r) Object.assign(r, { pass_hash: pw?.hash ?? null, pass_salt: pw?.salt ?? null });
+      return !!r;
+    },
     remove(u, id) { const n = this.rows.length; this.rows = this.rows.filter((r) => !(r.user_id === u && r.id === id)); return this.rows.length < n; },
   };
-  const links = publicLinks({
+  const read = (req) => new Promise((r) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => r(b ? JSON.parse(b) : {})); });
+  const links = mod.publicLinks({
+    isAwake: awake, fromElsewhere: (req) => !sameOriginRequest(req), readBody: read, secure,
     store, isActive: active, backend: reach ?? (async () => ({ port: backend.address().port })),
     fetchJson: fetchJsonFromBackend, fetchRaw: fetchFromBackend, sharePage: () => Buffer.from("<!DOCTYPE html><!--cbase-share-->"),
-    brake: brake({ perMinute, clock }), clock,
+    brake: mod.brake({ perMinute, clock }), clock,
   });
-  const read = (req) => new Promise((r) => { let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => r(b ? JSON.parse(b) : {})); });
   const gw = http.createServer(async (req, res) => {
     const p = new URL(req.url, "http://x").pathname;
-    if (await links.handlePublic(req, res, p, req.method, "a1")) return;
+    if (await links.handlePublic(req, res, p, req.method, String(req.headers["x-a"] ?? "a1"))) return;
     const user = req.headers["x-user"];
     if (user && (await links.handleOwn(req, res, p, req.method, user, read))) return;
     res.writeHead(418); res.end();
@@ -140,7 +149,7 @@ test("(3)(4) the current text, the referenced image, the headers — and the dea
     r = await s.call(`/s/${TOKEN}`);
     assert.equal(r.status, 200); assert.match(r.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
     assert.match(r.headers.get("content-security-policy") ?? "", /^sandbox allow-scripts /, "the page runs in an opaque origin");
-    assert.match(r.headers.get("content-security-policy") ?? "", /connect-src 'none'/, "and asks for nothing");
+    assert.match(r.headers.get("content-security-policy") ?? "", /connect-src 'self'; frame-src about: data:;/, "and asks only this origin (its link, for news)");
     const embedded = /<script type="application\/json" id="cbase-share">([^<]*)<\/script>/.exec(r.body);
     assert.ok(embedded, "the file's data is in the page");
     assert.ok(!embedded[1].includes("<"), "no `<` of the document breaks out of the data block");
@@ -234,35 +243,261 @@ test("(7) a visitor who leaves takes the way to the backend down; one who left d
   } finally { s.backend.closeAllConnections(); s.close(); }
 });
 
-test("counter-tests: each sabotage is caught", async () => {
-  const fs = await import("node:fs");
-  const src = fs.readFileSync(new URL("./public-links.js", import.meta.url), "utf8");
-  const sabotages = {
+// ── A password on a link (8)–(11), an open page asking for news (12) ──
+// Written as checks over a module, so the same lines judge the sabotaged copies at the end.
+const PW = "open sesame";
+const SVG = "assets/logo.svg";
+const at = (address, more = {}) => ({ headers: { "x-a": address, ...more } });
+const guess = (s, password, address = "v1", headers = {}) =>
+  s.call(`/gw/public/${TOKEN}/unlock`, { method: "POST", headers: { "x-a": address, "content-type": "application/json", ...headers }, body: JSON.stringify({ password }) });
+const cookieOf = (r) => /^cbase_link=[^;]+/.exec(r.headers.get("set-cookie") ?? "")?.[0] ?? "";
+const dataOf = (r) => JSON.parse(/<script type="application\/json" id="cbase-share">([^<]*)<\/script>/.exec(r.body)[1]);
+const page = (s, cookie = "") => s.call(`/s/${TOKEN}`, at("v1", cookie ? { cookie } : {}));
+const own = (s, path, method, body) => s.call(`/gw/links${path}`, { method, headers: { "x-user": "u1", "content-type": "application/json" }, body: JSON.stringify(body) });
+
+/** (8) Without the password no address says anything about the file; with it the page, its data, images and ranges work. */
+async function lockCheck(mod) {
+  const s = await slice({ mod, secure: true, files: { "docs/report.md": DOC, [SVG]: "0123456789" }, rows: [row({ expires_at: 5_000_000 })] });
+  try {
+    assert.equal((await own(s, "/l1/password", "PUT", { password: PW })).status, 200);
+    const file = `/gw/public/${TOKEN}/file?path=${encodeURIComponent(SVG)}`;
+    s.backend.seen.length = 0;
+    for (const path of [`/s/${TOKEN}`, `/s/${TOKEN}/`, `/gw/public/${TOKEN}`, `/gw/public/${TOKEN}?have=x`, file, `/gw/public/${TOKEN}/file?path=docs%2Freport.md`, `${file}&k=9999999.x`]) {
+      const r = await s.call(path);
+      assert.equal(r.status, 401, path);
+      assert.doesNotMatch(r.body + JSON.stringify([...r.headers]), /report|docs|logo|5000000|u1|Report/, path);
+      assert.equal(r.headers.get("cache-control"), "no-store");
+    }
+    assert.deepEqual(s.backend.seen, [], "asked the owner's container for a visitor without the password");
+    const form = await page(s);
+    assert.deepEqual(dataOf(form), { error: "password" });
+    assert.doesNotMatch(form.headers.get("content-security-policy"), /sandbox|img-src/, "the form runs on this origin, without anything of the file");
+
+    const wrong = await guess(s, "open sesame!");
+    assert.deepEqual([wrong.status, wrong.headers.get("set-cookie")], [401, null]);
+    const right = await guess(s, PW);
+    assert.equal(right.status, 200);
+    assert.match(right.headers.get("set-cookie"), new RegExp(`^cbase_link=[\\w.-]+; Path=/s/${TOKEN}; HttpOnly; SameSite=Lax; Max-Age=4999; Secure$`), "until the link ends, this link only");
+    const cookie = cookieOf(right);
+
+    const open = await page(s, cookie);
+    assert.equal(open.status, 200);
+    assert.match(open.headers.get("content-security-policy"), /^sandbox /, "with the file in it the page is sandboxed as ever");
+    const { text, key } = dataOf(open);
+    assert.equal(text, DOC);
+    const k = `&k=${encodeURIComponent(key)}`;
+    assert.equal((await s.call(file + k)).body, "0123456789");
+    assert.match((await s.call(file + k)).headers.get("content-disposition"), /^inline;/);
+    assert.match((await s.call(`${file}${k}&download=1`)).headers.get("content-disposition"), /^attachment; filename="logo.svg"/);
+    const part = await s.call(file + k, { headers: { range: "bytes=2-4" } });
+    assert.deepEqual([part.status, part.body], [206, "234"]);
+    assert.equal(JSON.parse((await s.call(`/gw/public/${TOKEN}?${k}`)).body).text, DOC);
+    // One does not pass for the other: an address that got around does not open the page.
+    assert.equal((await page(s, `cbase_link=${key}`)).status, 401, "the key as a cookie");
+    assert.equal((await s.call(`${file}&k=${encodeURIComponent(cookie.slice("cbase_link=".length))}`)).status, 401, "the cookie as a key");
+    const [until, mac] = key.split(".");
+    assert.equal((await s.call(`${file}&k=${Number(until) + 1}.${mac}`)).status, 401, "a later end than granted");
+  } finally { s.close(); }
+}
+
+/** (9) Set, changed and removed at the same address; what was open is closed at once; the password never comes back. */
+async function changeCheck(mod) {
+  let now = 1_000;
+  const s = await slice({ mod, clock: () => now, files: { "docs/report.md": DOC } });
+  const source = { type: "artifact", chatId: "c1", path: "docs/report.md" };
+  try {
+    assert.equal((await own(s, "", "POST", { source, expires: "7d", password: "short" })).status, 400);
+    const made = JSON.parse((await own(s, "", "POST", { source, expires: "7d", password: PW })).body).link;
+    assert.equal(made.protected, true);
+    Object.assign(s.store.rows[0], { token: TOKEN });
+    assert.doesNotMatch(JSON.stringify(s.store.rows), new RegExp(PW), "kept only as a hash");
+    const enter = async (password) => { const c = cookieOf(await guess(s, password)); const r = await page(s, c); return { c, status: r.status, key: r.status === 200 ? dataOf(r).key : "" }; };
+    const status = async (v) => [(await page(s, v.c)).status, (await s.call(`/gw/public/${TOKEN}?k=${encodeURIComponent(v.key)}`)).status];
+
+    const first = await enter(PW);
+    assert.deepEqual(await status(first), [200, 200]);
+    for (const bad of [{}, { password: "" }, { password: "short" }, { password: 12345678 }]) assert.equal((await own(s, `/${made.id}/password`, "PUT", bad)).status, 400, JSON.stringify(bad));
+    assert.equal((await s.call(`/gw/links/${made.id}/password`, { method: "PUT", headers: { "x-user": "u2" }, body: JSON.stringify({ password: null }) })).status, 404, "another user's link");
+    const changed = await own(s, `/${made.id}/password`, "PUT", { password: "another one" });
+    assert.equal(JSON.parse(changed.body).link.protected, true);
+    assert.deepEqual(await status(first), [401, 401], "changed");
+    assert.equal((await enter(PW)).status, 401, "the old password");
+    const second = await enter("another one");
+    assert.deepEqual(await status(second), [200, 200]);
+    await own(s, `/${made.id}/password`, "PUT", { password: "another one" });
+    assert.deepEqual(await status(second), [401, 401], "set again, even the same");
+
+    const third = await enter("another one");
+    now += 13 * 3600_000;
+    assert.deepEqual(await status(third), [401, 401], "after its time");
+
+    const listed = await s.call("/gw/links", { headers: { "x-user": "u1" } });
+    assert.doesNotMatch(listed.body + changed.body, /pass|hash|salt|another/);
+    assert.equal(JSON.parse(listed.body).links[0].protected, true);
+    assert.equal(JSON.parse((await own(s, `/${made.id}/password`, "PUT", { password: null })).body).link.protected, false);
+    assert.equal((await page(s)).status, 200, "open again");
+    assert.equal(dataOf(await page(s)).key, undefined);
+
+    await own(s, `/${made.id}/password`, "PUT", { password: PW });
+    const last = await enter(PW);
+    assert.equal(last.status, 200);
+    await s.call(`/gw/links/${made.id}`, { method: "DELETE", headers: { "x-user": "u1" } });
+    assert.deepEqual(await status(last), [404, 404], "revoked");
+    assert.equal((await guess(s, PW)).status, 404);
+  } finally { s.close(); }
+}
+
+/** (10) Guesses: exactly ten per address however many arrive at once, a lock that names its end, none from a foreign page. */
+async function guessCheck(mod) {
+  let now = 1_000;
+  const s = await slice({ mod, clock: () => now, files: { "docs/report.md": DOC }, rows: [row()] });
+  try {
+    await own(s, "/l1/password", "PUT", { password: PW });
+    for (const headers of [{ "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-site" }, { origin: "https://elsewhere.example" }, { origin: "null" }]) {
+      const r = await guess(s, PW, "v1", headers);
+      assert.deepEqual([r.status, r.headers.get("set-cookie")], [403, null], JSON.stringify(headers));
+    }
+    let wrong = 0;
+    for (let round = 0; round < 40 && wrong < 11; round++) {
+      const all = await Promise.all(Array.from({ length: 8 }, () => guess(s, "not this one")));
+      wrong += all.filter((r) => r.status === 401).length;
+      assert.ok(all.every((r) => r.status === 401 || r.status === 429));
+    }
+    assert.equal(wrong, 10, "guesses checked for one address");
+    now += 60_000;
+    const locked = await guess(s, PW);
+    assert.equal(locked.status, 429, "locked, even with the right one");
+    assert.deepEqual([JSON.parse(locked.body).retryAfter, locked.headers.get("retry-after")], [240, "240"]);
+    assert.equal((await guess(s, PW, "v2")).status, 200, "another address is not locked");
+    assert.equal((await own(s, "/l1/password", "PUT", { password: PW })).status, 200, "nor is the owner");
+    // Spread over addresses: thirty for the link, then new addresses wait — one that opened it before does not.
+    for (const a of ["v3", "v4"]) for (let i = 0; i < 10; i++) assert.equal((await guess(s, "not this one", a)).status, 401);
+    assert.equal((await guess(s, PW, "v5")).status, 429);
+    assert.equal((await guess(s, PW, "v2")).status, 200);
+    now += 300_000;
+    assert.equal((await guess(s, PW)).status, 200, "free again");
+  } finally { s.close(); }
+}
+
+/** (11) A password set while a request waited for the owner's container counts for that request too. */
+async function waitCheck(mod) {
+  let arrived, open, count = 0;
+  const waiting = new Promise((r) => { arrived = r; }), gate = new Promise((r) => { open = r; });
+  let port = 0;
+  const s = await slice({ mod, files: { "docs/report.md": DOC }, rows: [row()], reach: async () => { if (++count === 3) arrived(); await gate; return { port }; } });
+  port = s.backend.address().port;
+  try {
+    const early = [page(s), s.call(`/gw/public/${TOKEN}`), s.call(`/gw/public/${TOKEN}/file?path=docs%2Freport.md`)];
+    await waiting;
+    await own(s, "/l1/password", "PUT", { password: PW });
+    open();
+    for (const r of await Promise.all(early)) { assert.equal(r.status, 401); assert.doesNotMatch(r.body, /Report/); }
+  } finally { s.close(); }
+}
+
+/** (12) `?have=`: unchanged costs one look at the file's head, no text; a sleeping container is not woken; a new state comes whole. */
+async function newsCheck(mod) {
+  let asleep = false, woken = 0;
+  const files = { "docs/report.md": DOC, "docs/img/chart.png": "PNG", "docs/new.png": "NEW" };
+  const s = await slice({ mod, files, rows: [row()], awake: async () => !asleep, reach: async () => { woken += 1; return { port: s.backend.address().port }; } });
+  s.backend.etags["docs/report.md"] = '"1"';
+  const ask = async (have) => { const r = await s.call(`/gw/public/${TOKEN}?have=${have}`); return JSON.parse(r.body); };
+  try {
+    const { version } = dataOf(await page(s));
+    s.backend.seen.length = 0;
+    assert.deepEqual(await ask(version), { unchanged: true });
+    assert.deepEqual(s.backend.seen.map((u) => u.split("?")[0]), ["/api/chats/c1/artifacts/download"], "the head of the file, not its text");
+    woken = 0; asleep = true;
+    assert.deepEqual(await ask(version), { unchanged: true });
+    assert.equal(woken, 0, "a question woke the container");
+    asleep = false;
+    assert.equal((await s.call(`/gw/public/${TOKEN}/file?path=docs%2Fimg%2Fchart.png`)).body, "PNG");
+    files["docs/report.md"] = "![n](new.png)"; s.backend.etags["docs/report.md"] = '"2"';
+    const next = await ask(version);
+    assert.equal(next.text, "![n](new.png)");
+    assert.notEqual(next.version, version);
+    assert.equal((await s.call(`/gw/public/${TOKEN}/file?path=docs%2Fnew.png`)).body, "NEW", "a picture of the new text, at once");
+    assert.deepEqual(await ask(next.version), { unchanged: true });
+    // A backend without ETag: the text decides.
+    s.backend.etags = {};
+    const plain = await ask("none");
+    assert.deepEqual(await ask(plain.version), { unchanged: true });
+    files["docs/report.md"] = "x";
+    assert.equal((await ask(plain.version)).text, "x");
+  } finally { s.close(); }
+}
+
+test("(8) a protected link says nothing about its file without the password, and works whole with it", () => lockCheck(real));
+test("(9) the password is set, changed and removed at the same address and never comes back", () => changeCheck(real));
+test("(10) guesses are braked exactly, per address and per link; the owner is not", () => guessCheck(real));
+test("(11) a password set during the wait for the container counts", () => waitCheck(real));
+test("(12) an open page asks for news without the file being sent or the container woken", () => newsCheck(real));
+
+test("counter-tests of the password and the news: each sabotage is caught", async () => {
+  const passes = (check) => async (mod) => { try { await check(mod); return true; } catch { return false; } };
+  await sabotaged(passes(lockCheck), {
+    "the data address forgets the password": ['if (row.pass_hash && !grantedUntil(row, "file"', 'if (data[2] && row.pass_hash && !grantedUntil(row, "file"'],
+    "the file address forgets the password": ['if (row.pass_hash && !grantedUntil(row, "file"', 'if (!data[2] && row.pass_hash && !grantedUntil(row, "file"'],
+    "the page forgets the password": ["const open = found && (!locked || until);", "const open = !!found;"],
+    "an unsigned end": ["return got.length === want.length && crypto.timingSafeEqual(got, want) ? until : 0;", "return until;"],
+    "one grant for page and addresses": ["update(`${use}\\n${row.token}\\n${until}`)", "update(`${row.token}\\n${until}`)"],
+    "the end is not signed": ["update(`${use}\\n${row.token}\\n${until}`)", "update(`${use}\\n${row.token}`)"],
+    "the cookie outlives the link": ["Math.min(now + UNLOCK_MS, row.expires_at ?? Infinity)", "now + UNLOCK_MS"],
+    "a cookie scripts can read": ['"HttpOnly", ', ""],
+    "a cookie over http": ['...(deps.secure ? ["Secure"] : [])', ""],
+    "the form with the file's rules": ["code === 401 ? LOCK_CSP : PAGE_CSP", "PAGE_CSP"],
+  });
+  await sabotaged(passes(changeCheck), {
+    "a change leaves visitors in": ['createHmac("sha256", row.pass_hash)', 'createHmac("sha256", row.id)'],
+    "the time is not looked at": ["if (until <= now) return 0;", ""],
+    "any password will do": ['typeof p === "string" && p.length >= PASSWORD_MIN', "true"],
+    "the hash is in the lists": ["protected: !!row.pass_hash,", "protected: !!row.pass_hash, pass: row.pass_hash,"],
+  });
+  await sabotaged(passes(guessCheck), {
+    "a foreign page may guess": ["if (deps.fromElsewhere(req))", "if (false)"],
+    "failures are not counted": ["guesses.failure(address, row.id, clock());", ""],
+    "many checks at once": ["const checks = checkSlots(1);", "const checks = checkSlots(100);"],
+    "a success is not remembered": ["guesses.success(address, row.id, clock());", ""],
+  });
+  await sabotaged(passes(waitCheck), { "the state before the wait counts": ["return !!now && (now.row.pass_hash ?? null) === (row.pass_hash ?? null);", "return true;"] });
+  await sabotaged(passes(newsCheck), {
+    "the text is read each time": ["if (head.etag && digest(head.etag) === have) return same;", ""],
+    "a question wakes the container": ["if (have !== null && !(await deps.isAwake(row.user_id).catch(() => true))) return same;", ""],
+    "a new picture waits for the old text": ["    if (!still(row)) return refusal(row.token);\n    remember(row.token, t.text);", "    if (!still(row)) return refusal(row.token);"],
+  });
+});
+
+test("counter-tests: each sabotage is caught", () => sabotaged(stillGreen, {
     "any file next to it": ["return referencedImages(text, source.path).has(requested);", "return true;"],
     "no expiry check": ["if (row.expires_at != null && row.expires_at <= clock()) return null;", ""],
     "a locked owner's link lives": ["if (!deps.isActive(row.user_id)) return null;", ""],
     "no sandbox on files": ['"content-security-policy": FILE_CSP,', ""],
     "no brake": ["if (!allow(addressKey(address))) { json(res, 429, { error: \"too many requests\" }); return true; }", ""],
     "links without a file": ["if (status !== 200) { json(res, 404, { error: \"file not found\" }); return true; }", ""],
-    "raw file names in the header": ["\"content-disposition\": disposition(filename),", "\"content-disposition\": `inline; filename=\"${filename}\"`,"],
+    "raw file names in the header": ["\"content-disposition\": disposition(filename, how),", "\"content-disposition\": `inline; filename=\"${filename}\"`,"],
     "the share page on the app's origin": ["export const PAGE_CSP = \"sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; ", "export const PAGE_CSP = \""],
     "no ranges": ["headers: range ? { range } : {}", "headers: {}"],
     "the document breaks out of the data block": ['JSON.stringify(body).replace(/</g, "\\\\u003c")', "JSON.stringify(body)"],
-  };
+}));
+
+/** Runs `check(module)` on the real module (true = its checks pass) and on a copy per sabotage, which must fail it. */
+async function sabotaged(check, sabotages) {
+  const fs = await import("node:fs");
+  const src = fs.readFileSync(new URL("./public-links.js", import.meta.url), "utf8");
   const dir = fs.mkdtempSync(new URL("./.sabotage-", import.meta.url).pathname);
   try {
-    assert.equal(await stillGreen(await import("./public-links.js")), true, "the checks pass on the real module (else every sabotage looks caught)");
+    assert.equal(await check(real), true, "the checks pass on the real module (else every sabotage looks caught)");
     const green = [];
     for (const [name, [a, b]] of Object.entries(sabotages)) {
       assert.equal(src.split(a).length, 2, `sabotage anchor once: ${name}`);
       const file = `${dir}/public-links-${Object.keys(sabotages).indexOf(name)}.js`;
-      fs.writeFileSync(file, src.replace(a, b).replace("from \"./", `from "${new URL("./", import.meta.url).pathname}`));
+      fs.writeFileSync(file, src.replace(a, () => b).replaceAll("from \"./", `from "${new URL("./", import.meta.url).pathname}`));
       const mod = await import(file);
-      if (await stillGreen(mod)) green.push(name);
+      if (await check(mod)) green.push(name);
     }
     assert.deepEqual(green, [], "these sabotages stayed green");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
-});
+}
 
 /** The checks above, against a (sabotaged) module: true if all of them still pass. */
 async function stillGreen(mod) {

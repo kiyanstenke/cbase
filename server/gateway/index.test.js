@@ -189,6 +189,57 @@ test("a container that cannot be created: visitors and users get a neutral 502, 
   } finally { await gw.end(); }
 });
 
+// Through the real process: public-links.js gets the origin check, the body and GW_SECURE from index.js, the columns from users.js.
+test("a password on a public link: an old database opens, the unlock is checked for its origin, and the sign-in does not count its guesses", async () => {
+  const gw = await prepareSetup({ env: { GW_SECURE: "1" } });
+  try {
+    const u = gw.users.createUser({ username: "maintainer", password: "correct-123", role: "admin" });
+    const cookie = `cbase_gw=${gw.users.createSession(u.id)}`;
+    const token = "T".repeat(32);
+    const old = new DatabaseSync(path.join(gw.data, "gateway.db"));
+    // As a gateway without passwords left it.
+    old.exec("ALTER TABLE public_links DROP COLUMN pass_hash; ALTER TABLE public_links DROP COLUMN pass_salt");
+    old.prepare("INSERT INTO public_links (id, token, user_id, source, name, created_at, expires_at) VALUES ('l1', ?, ?, ?, 'a.png', 1, NULL)")
+      .run(token, u.id, JSON.stringify({ type: "artifact", chatId: "c1", path: "a.png" }));
+    old.close();
+    await gw.start();
+    const ask = (at, init = {}) => fetch(gw.base + at, { ...init, headers: { "content-type": "application/json", ...init.headers } });
+    const unlock = (password, headers = {}) => ask(`/gw/public/${token}/unlock`, { method: "POST", body: JSON.stringify({ password }), headers });
+
+    assert.equal((await ask(`/gw/public/${token}`)).status, 200, "an old link is open");
+    const listed = await (await ask("/gw/links", { headers: { cookie } })).json();
+    assert.equal(listed.links[0].protected, false);
+    const set = await ask("/gw/links/l1/password", { method: "PUT", headers: { cookie }, body: JSON.stringify({ password: "open sesame" }) });
+    assert.equal(set.status, 200, gw.log());
+    assert.equal((await ask(`/gw/public/${token}`)).status, 401);
+
+    assert.equal((await unlock("open sesame", { origin: "https://elsewhere.example" })).status, 403);
+    const right = await unlock("open sesame", { origin: gw.base });
+    assert.equal(right.status, 200);
+    assert.match(right.headers.get("set-cookie"), /; Secure$/);
+    for (let i = 0; i < 10; i++) assert.equal((await unlock("not this one")).status, 401);
+    const locked = await unlock("open sesame");
+    assert.equal(locked.status, 429);
+    assert.ok(Number(locked.headers.get("retry-after")) > 0);
+    assert.equal((await ask("/gw/login", { method: "POST", body: JSON.stringify({ username: "maintainer", password: "correct-123" }) })).status, 200, "guesses at a link locked the sign-in");
+    assert.doesNotMatch(gw.log(), /open sesame|not this one/);
+  } finally { await gw.end(); }
+});
+
+test("lockedUntil names the moment from which the brake lets the next attempt through", () => {
+  const b = loginBrake({ windowMs: 1000, perAddress: 2, perName: 3 });
+  assert.equal(b.lockedUntil("192.0.2.1", "a", 0), 0);
+  b.failure("192.0.2.1", "a", 100);
+  b.failure("192.0.2.1", "a", 300);
+  assert.equal(b.lockedUntil("192.0.2.1", "a", 400), 1100, "the older of the two has to leave the window");
+  assert.equal(b.locked("192.0.2.1", "a", 1099), "address");
+  assert.equal(b.locked("192.0.2.1", "a", 1100), null);
+  b.failure("192.0.2.2", "a", 500);
+  assert.equal(b.lockedUntil("192.0.2.3", "a", 600), 1100, "the name, for a new address");
+  b.success("192.0.2.3", "a", 600);
+  assert.equal(b.lockedUntil("192.0.2.3", "a", 600), 0, "a proven address is not held by the name");
+});
+
 test("the login limit applies per real client address (CF-Connecting-IP from loopback) and counts only failures; a distributed guesser does not lock a proven address", async () => {
   const gw = await prepareSetup();
   try {

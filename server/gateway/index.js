@@ -369,8 +369,10 @@ const links = publicLinks({
   fetchJson: fetchJsonFromBackend,
   fetchRaw: fetchFromBackend,
   sharePage: () => { try { return fs.readFileSync(path.join(WEB_DIR, "share.html")); } catch { return null; } },
+  isAwake: async (userId) => (await containers.status(userId)).state === "running",
+  fromElsewhere, readBody, secure: SECURE,
 });
-setInterval(() => { try { users.publicLinkStore.prune(Date.now()); } catch {} }, 3600_000).unref();
+setInterval(() => { links.sweep(); try { users.publicLinkStore.prune(Date.now()); } catch {} }, 3600_000).unref();
 
 // ── HTTP server ─────────────────────────────────────────────────────────────
 

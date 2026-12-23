@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ghostSm, quietDangerSm } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
+import { ProtectedMark } from "@/components/viewer/ProtectedMark";
 import { dateLocale, useT } from "@/lib/i18n";
 import { publicAddress, publicLinks, revokePublicLink, type PublicLink } from "@/lib/api/public-links";
 
@@ -24,7 +25,7 @@ export function PublicLinksSettings() {
       {error && <Row title={<span className="text-danger">{error}</span>}>{null}</Row>}
       {links && links.length === 0 && <Row title={<span className="text-dim">{t("None yet.")}</span>}>{null}</Row>}
       {links?.map((l) => (
-        <Row key={l.id} title={<span className="flex min-w-0 flex-col"><span className="truncate" title={l.source.path}>{l.name}</span><span className="text-[11.5px] text-dim">{when(l.expiresAt)}</span></span>}>
+        <Row key={l.id} title={<span className="flex min-w-0 flex-col"><span className="truncate" title={l.source.path}>{l.name}</span><span className="flex items-center gap-2 text-[11.5px] text-dim">{when(l.expiresAt)}{l.protected && <ProtectedMark />}</span></span>}>
           <span className="flex shrink-0 items-center gap-1.5" data-public-link={l.id}>
             <button type="button" className={ghostSm} onClick={() => { void navigator.clipboard?.writeText(publicAddress(l, window.location.origin)).then(() => { setCopied(l.id); window.setTimeout(() => setCopied(null), 1600); }); }}>
               {copied === l.id ? t("Copied") : t("Copy link")}

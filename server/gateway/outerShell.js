@@ -199,15 +199,25 @@ export function loginBrake({ windowMs = 5 * 60_000, perAddress = 10, perName = 3
     if (!storage) return proven.get(k)?.get(a) || 0;
     try { return Number(storage.read(k, a)) || 0; } catch { return 0; } // unreadable: not proven (the name limit applies)
   };
+  // When a full list has room again: its `max`-th newest failure leaves the window. 0 = it has room now.
+  const roomAt = (list, max, now) => { const f = fresh(list, now); return f.length < max ? 0 : f[f.length - max] + windowMs; };
+  const waits = (address, name, now) => {
+    const a = addressKey(address), k = key(name);
+    const byAddress = roomAt(failedAddress.get(a), perAddress, now);
+    let byName = roomAt(failedName.get(k), perName, now);
+    if (byName) { const b = provenSince(k, a); if (b && now - b < provenMs) byName = 0; }
+    return { byAddress, byName };
+  };
   return {
     // null = may check; otherwise the reason ("address" | "name").
     locked(address, name, now = Date.now()) {
-      const a = addressKey(address);
-      if (fresh(failedAddress.get(a), now).length >= perAddress) return "address";
-      const k = key(name);
-      if (fresh(failedName.get(k), now).length < perName) return null;
-      const b = provenSince(k, a);
-      return b && now - b < provenMs ? null : "name";
+      const w = waits(address, name, now);
+      return w.byAddress ? "address" : w.byName ? "name" : null;
+    },
+    /** From when on this address may check for this name again (ms since the epoch) — 0 when it may now. */
+    lockedUntil(address, name, now = Date.now()) {
+      const w = waits(address, name, now);
+      return Math.max(w.byAddress, w.byName);
     },
     failure(address, name, now = Date.now()) {
       book(failedAddress, addressKey(address), now);

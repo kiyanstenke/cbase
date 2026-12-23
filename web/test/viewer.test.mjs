@@ -500,7 +500,13 @@ export function checkShareSeams({ reader, page, gateway }) {
   const bad = [...reader.matchAll(/^import[^;]*from "([^"]+)";/gm)].map((m) => m[1]).filter((m) => /^@\/lib\/(api|gateway)|SharePanel/.test(m));
   assert.deepEqual(bad, [], "the reader imports app code");
   assert.match(page, /const base = `\/gw\/public\/\$\{token\}`;/, "the page's data address");
-  assert.match(page, /`\$\{base\}\/file\?path=\$\{encodeURIComponent\(path\)\}`/, "the page's file address");
+  assert.match(page, /`\$\{base\}\/file\?path=\$\{encodeURIComponent\(path\)\}\$\{key\}&v=\$\{version\}`/, "the page's file address, with the key of a protected link");
+  assert.match(page, /fetch\(`\$\{base\}\?have=\$\{encodeURIComponent\(version\)\}\$\{key\}`/, "the page's question for news");
+  assert.match(gateway, /url\.searchParams\.get\("have"\)/, "the gateway reads the question");
+  assert.match(page, /const key = embedded\.key \? `&k=/, "the page's key");
+  assert.match(gateway, /url\.searchParams\.get\("k"\)/, "the gateway reads the key");
+  assert.match(page, /fetch\(`\$\{base\}\/unlock`, \{ method: "POST"/, "the page's unlock address");
+  assert.match(gateway, /\/\^\\\/gw\\\/public\\\/\(\[A-Za-z0-9_-\]\+\)\\\/unlock\$\//, "the gateway answers it");
   assert.match(page, /\/\^\\\/s\\\/\(\[A-Za-z0-9_-\]\+\)\\\/\?\$\//, "the page reads its token from /s/<token>");
   assert.match(gateway, /\/\^\\\/gw\\\/public\\\/\(\[A-Za-z0-9_-\]\+\)\(\\\/file\)\?\$\//, "the gateway answers /gw/public/<token>[/file]");
   assert.match(gateway, /\/\^\\\/s\\\/\(\[A-Za-z0-9_-\]\+\)\\\/\?\$\//, "the gateway serves the page at /s/<token>");
@@ -515,5 +521,6 @@ test("the share page and the reader: no app code in the bundles, the gateway's a
   const caught = (f) => { try { checkShareSeams(f); return false; } catch { return true; } };
   assert.ok(caught({ ...files, reader: files.reader.replace('import { useT } from "@/lib/i18n";', 'import { useT } from "@/lib/i18n";\nimport { SharePanel } from "@/components/viewer/SharePanel";') }), "sabotage: the reader imports the share panel");
   assert.ok(caught({ ...files, page: files.page.replace("const base = `/gw/public/${token}`;", "const base = `/gw/share/${token}`;") }), "sabotage: another data address");
+  assert.ok(caught({ ...files, page: files.page.replace("${key}&v=", "&v=") }), "sabotage: pictures of a protected link without its key");
   assert.ok(caught({ ...files, gateway: files.gateway.replace("(\\/file)?$/", "(\\/files)?$/") }), "sabotage: the gateway's file route moves");
 });
