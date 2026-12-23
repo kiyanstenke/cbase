@@ -321,4 +321,9 @@ test("(11) only the CLI's own sentence with THIS id means the session does not e
   assert.equal(codexThreadMissing(sid, `Error: thread/resume: thread/resume failed: no rollout found for thread id ${sid} (code -32600)`), true);
   assert.equal(codexThreadMissing(sid, "Error: thread/resume: thread/resume failed: no rollout found for thread id other (code -32600)"), false);
   assert.equal(codexThreadMissing(sid, "workspace is out of credits"), false);
+  // A thread file without a single readable line: the CLI's words at 0.151.0.
+  const unreadable = (id, why) => `Error: thread/resume: thread/resume failed: failed to read thread: thread-store internal error: failed to read session metadata /h/sessions/2026/12/23/rollout-2026-12-23T10-00-00-${id}.jsonl: rollout at /h/sessions/2026/12/23/rollout-2026-12-23T10-00-00-${id}.jsonl ${why}`;
+  assert.equal(codexThreadMissing(sid, unreadable(sid, "is empty (code -32603)")), true);
+  assert.equal(codexThreadMissing(sid, unreadable("other", "is empty (code -32603)")), false);
+  assert.equal(codexThreadMissing(sid, unreadable(sid, "cannot be opened: Permission denied (code -32603)")), false, "a file that is there may be readable again");
 });

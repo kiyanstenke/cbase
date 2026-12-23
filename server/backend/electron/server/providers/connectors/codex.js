@@ -1139,9 +1139,16 @@ function reasoningText(item) {
 }
 
 /** Does the CLI say that this thread does not exist? (measured at 0.151.0 and 0.162.1: `Error: thread/resume: thread/resume
- *  failed: no rollout found for thread id <id> (code -32600)` on stderr, exit 1, no JSON event). Only with THIS id. */
-export const codexThreadMissing = (threadId, stderr) =>
-  Boolean(threadId) && String(stderr || "").includes(`no rollout found for thread id ${threadId}`);
+ *  failed: no rollout found for thread id <id> (code -32600)` on stderr, exit 1, no JSON event). The same for a thread whose file
+ *  holds nothing readable — the CLI died before its first full line (measured at 0.151.0, empty and torn file alike: `… failed to
+ *  read session metadata <file>: rollout at <file> is empty (code -32603)`): no later resume can succeed. Only with THIS id; every
+ *  other failure to read it (rights, disk) is no proof. */
+export const codexThreadMissing = (threadId, stderr) => {
+  if (!threadId) return false;
+  const text = String(stderr || "");
+  return text.includes(`no rollout found for thread id ${threadId}`)
+    || (text.includes("failed to read session metadata") && text.includes(`-${threadId}.jsonl is empty (code -32603)`));
+};
 
 // ── Chat run: Codex event stream → Claude-shaped events ─────────────────────────
 export function runChatCodex({ spec, onEvent, onSpawn }) {
