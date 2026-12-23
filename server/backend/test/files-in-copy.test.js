@@ -24,6 +24,8 @@
 //       list of ways comes from the source of code-route.js, so a new way is checked too; terminal (also the chat bar's) and debugger
 //       409 LOCKED; reading stays open; `earmarked` does not lock. Counter-tests in the header of the test.
 //
+//   (7) A search whose client leaves, and a model's Grep whose run is stopped, end in the copy's container too — not at their deadline.
+//
 // No clock: the copy arises through the real series (stacks-copy-harness.mjs), the tests wait for states. The routes are called with a
 // stub request and response (no network); every harness connection closes in its finally.
 //
@@ -34,9 +36,12 @@
 //   files-in-copy.js   search: case-insensitive ignores the switch                             ⇒ (1) red
 //   devtools/code-route.js  the copy takes the way of files.js (no branch for the copy)        ⇒ (2) (4) red
 //                           container down ⇒ 400 instead of 409 (no fallback)                   ⇒ (4) red
+//                           the copy's search without `signal`                                  ⇒ (7) cap of the test
+//   providers/tool-runtime.js  Grep in the copy without `signal`                                ⇒ (7) red (the deadline of the walk answers)
 //   runtime/fileAccess.js `fastCore`: the hit cap counts EVERY file again (before the prefilter) ⇒ (1) red
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -45,6 +50,7 @@ import test from "node:test";
 import * as store from "../electron/server/store.js";
 import * as main from "../electron/server/files.js";
 import * as copy from "../electron/server/files-in-copy.js";
+import { runBuiltinTool } from "../electron/server/providers/tool-runtime.js";
 import { READ_MAX } from "../electron/server/runtime/fileAccess.js";
 import { codeProjectRoutes, writeLockCopy } from "../electron/server/devtools/routes.js";
 import { FIND_CAP, COPY_READING, copyWritePath } from "../electron/server/devtools/code-route.js";
@@ -87,12 +93,11 @@ function stubResponse() {
   Object.defineProperty(r, "json", { get: () => { try { return JSON.parse(Buffer.concat(r.parts).toString("utf8")); } catch { return null; } } });
   return r;
 }
-async function route(pid, { method, sub, query = "", body, fence, raw }) {
+async function route(pid, { method, sub, query = "", body, fence, raw, res = stubResponse() }) {
   const req = new PassThrough();
   req.method = method;
   req.headers = { "content-type": "application/json" };
   req.end(raw ?? JSON.stringify(body ?? {}));
-  const res = stubResponse();
   const url = new URL(`http://x/api/projects/${pid}${sub}${query}`);
   await codeProjectRoutes({ req, res, url, p: url.pathname, m: method, pid, sub, proj: store.getProject(pid), fence });
   return res;
@@ -581,4 +586,32 @@ test("(6) when a copy's instance row is not ready (clear-away), every write way 
     assert.equal(shaFile(text), prior, "the main instance was touched");
     for (const n of ["way.txt", "late.bin"]) assert.equal(fs.existsSync(path.join(W, "ed", n)), false, `${n} lies in B`);
   });
+});
+
+test("(7) a search whose client leaves and a stopped Grep end in the copy at once", { timeout: 100_000 }, async () => {
+  const saved = process.env.CBASE_SEARCH_DEADLINE_MS;
+  process.env.CBASE_SEARCH_DEADLINE_MS = "600000";
+  try {
+    await withCopy(async (b, ctx) => { await situationDefault(b, ctx); mainTree(b.s.path); }, async ({ ctx, b }) => {
+      const inst = await copyWithChat(ctx, b);
+      const pid = b.s.projectId;
+      await copy.writeFile(inst, b.s.path, "ed/evil.txt", `${"a".repeat(40)}!\n`);
+      // The program of the operation has been started in the copy's container (the fake docker notes every call).
+      const begun = async (op) => { while (!b.fd.calls().some((a) => a.args.includes(b.copy) && a.args.includes(op))) await new Promise((next) => setImmediate(next)); };
+
+      const res = Object.assign(new EventEmitter(), stubResponse(), { writableEnded: false });
+      const search = route(pid, { method: "POST", sub: "/files/search", query: `?instance=${encodeURIComponent(`${pid}/copy-k1`)}`, body: { query: "^(a+)+$", regex: true }, res });
+      await begun("search");
+      res.emit("close");
+      await search;
+
+      const stop = new AbortController();
+      const grep = runBuiltinTool("Grep", { pattern: "^(a+)+$" }, { cwd: b.s.path, addDirs: [], env: process.env, instance: inst, signal: stop.signal });
+      await begun("grep");
+      stop.abort();
+      const g = await grep;
+      assert.equal(g.isError, true);
+      assert.match(g.content, /Aborted\./);
+    });
+  } finally { if (saved === undefined) delete process.env.CBASE_SEARCH_DEADLINE_MS; else process.env.CBASE_SEARCH_DEADLINE_MS = saved; }
 });

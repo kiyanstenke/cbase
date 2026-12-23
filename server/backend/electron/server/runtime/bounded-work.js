@@ -8,8 +8,9 @@
 //   boundedWork(kind, data, { ms, signal }) → what bounded-worker.js returns for `kind`
 //     "search"  the full-text search of the editor (../files.js searchFiles)
 //     "rows"    the lines of one text a model's expression matches (../providers/tool-runtime.js: Grep, BashOutput filter)
-//   It throws with `code: "DEADLINE"` when `ms` is over (counted from the moment the thread is ready, not from its start or the
-//   wait for a free one) and with `code: "ABORTED"` when `signal` fires.
+//   It throws with `code: "DEADLINE"` when `ms` is over and with `code: "ABORTED"` when `signal` fires — at once, also while it still
+//   waits for a thread. `ms` counts from the moment the thread says it begins: for "search" with the walk (reading included), for
+//   "rows" with the matching — never the start of the thread, the wait for one, or the way of the text into it.
 //
 // THE COST. Starting a thread takes about 20 ms, a message there and back some 10 µs (measured 2026-12-23): ONE idle thread is
 // kept for the next piece of work (`IDLE_MS`), so a Grep over thousands of files and a search per keystroke do not start one each.
@@ -22,8 +23,8 @@ const THREADS_MAX = 3;
 const IDLE_MS = 60_000;
 const failure = (code, text) => Object.assign(new Error(text), { code });
 
-let idle = null; // the kept thread: { worker, ready, task, timer }
-const lanes = new Map(); // kind -> { running, waiting: [start] }
+let idle = null; // the kept thread: { worker, task, timer }
+const lanes = new Map(); // kind -> { running, waiting: Set of what lets the next one go }
 /** Counters for tests: threads started, pieces of work begun per kind. */
 export const boundedCounts = { threads: 0, search: 0, rows: 0 };
 
@@ -36,9 +37,9 @@ function takeThread() {
     return t;
   }
   boundedCounts.threads++;
-  const t = { worker: new Worker(new URL("./bounded-worker.js", import.meta.url)), ready: false, task: null, timer: null };
+  const t = { worker: new Worker(new URL("./bounded-worker.js", import.meta.url)), task: null, timer: null };
   t.worker.on("message", (m) => {
-    if (m.ready) { t.ready = true; t.task?.begin(); } else t.task?.answer(m);
+    if (m.begins) t.task?.begin(); else t.task?.answer(m);
   });
   const gone = (e) => { if (idle === t) idle = null; t.task?.fail(e || new Error("The worker thread ended unexpectedly.")); };
   t.worker.on("error", gone);
@@ -74,21 +75,28 @@ function onThread(kind, data, ms, signal) {
     };
     t.task = task;
     signal?.addEventListener("abort", abort);
-    if (t.ready) task.begin();
     t.worker.postMessage({ kind, data });
   });
 }
 
 export async function boundedWork(kind, data, { ms, signal = null }) {
   let lane = lanes.get(kind);
-  if (!lane) lanes.set(kind, lane = { running: 0, waiting: [] });
-  if (lane.running >= THREADS_MAX) await new Promise((go) => lane.waiting.push(go));
-  else lane.running++;
+  if (!lane) lanes.set(kind, lane = { running: 0, waiting: new Set() });
+  if (signal?.aborted) throw failure("ABORTED", "aborted");
+  if (lane.running < THREADS_MAX) lane.running++;
+  else {
+    await new Promise((resolve, reject) => { // an abort leaves the queue: this work never had a place, so it passes none on
+      const go = () => { signal?.removeEventListener("abort", leave); resolve(); };
+      const leave = () => { lane.waiting.delete(go); reject(failure("ABORTED", "aborted")); };
+      lane.waiting.add(go);
+      signal?.addEventListener("abort", leave, { once: true });
+    });
+  }
   try {
     if (signal?.aborted) throw failure("ABORTED", "aborted");
     return await onThread(kind, data, ms, signal);
   } finally {
-    const next = lane.waiting.shift(); // the place goes on to the next one
-    if (next) next(); else lane.running--;
+    const [next] = lane.waiting; // the place goes on to the next one
+    if (next) { lane.waiting.delete(next); next(); } else lane.running--;
   }
 }

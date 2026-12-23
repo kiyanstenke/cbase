@@ -8,7 +8,7 @@
 import { opsMarker, inProject } from "../runtime/inProject.js";
 // With an instance: file tools check the REAL place (symlinks resolved), WebFetch connects localhost to the instance.
 // Without an instance in server operation likewise the real place of the roots (see areaOf), in the local server the literal check.
-import { editInArea, realRoots, realPath, entriesInArea, inArea, readInArea, writeInArea, statInArea } from "../runtime/real-path.js";
+import { editInArea, realRoots, realPath, entriesInArea, inArea, readInArea, writeInArea, statInArea, tooBig as tooBigError } from "../runtime/real-path.js";
 import { requestInProject } from "../runtime/target.js";
 // The trusted anchors of the instance (project folder, runtime folder): only their realpath counts, every root below
 // applies relatively, a link in their place does not count.
@@ -480,8 +480,10 @@ const regexToExpensive = (ms) => new Error(`The regular expression exceeded the 
 const regexDeadlinePast = (ms) => new Error(`The deadline of ${ms} ms for regular expressions of this tool round is already exceeded — this expression did not run. Use a simpler pattern or narrow the search area.`);
 /** A budget for one tool round (or, without the engine, one call): `ms` of matching, across all files and calls together. */
 export const newRegexDeadline = () => ({ ms: regexDeadline(), consumed: 0, past: false, turn: Promise.resolve() });
-/** → the line numbers (1-based) with a match — `multiline` over the whole content, otherwise per line. Throws after the deadline. */
-async function regexRows({ re, content, multiline = false }, deadline) {
+const abortedError = () => new Error("Aborted.");
+/** → the line numbers (1-based) with a match — `multiline` over the whole content, otherwise per line. Throws after the deadline
+ *  and as soon as `signal` (the run is stopped) fires. */
+async function regexRows({ re, content, multiline = false, signal = null }, deadline) {
   const before = deadline.turn;
   let done;
   deadline.turn = new Promise((resolve) => { done = resolve; });
@@ -489,11 +491,12 @@ async function regexRows({ re, content, multiline = false }, deadline) {
   try {
     const rest = deadline.ms - deadline.consumed;
     if (deadline.past || rest <= 0) { deadline.past = true; throw regexDeadlinePast(deadline.ms); }
-    const r = await boundedWork("rows", { source: re.source, flags: re.flags, content, multiline }, { ms: Math.ceil(rest) });
+    const r = await boundedWork("rows", { source: re.source, flags: re.flags, content, multiline }, { ms: Math.ceil(rest), signal });
     deadline.consumed += r.ms;
     return r.hits;
   } catch (e) {
     if (e?.code === "DEADLINE") { deadline.past = true; throw regexToExpensive(deadline.ms); }
+    if (e?.code === "ABORTED") throw abortedError();
     throw e;
   } finally { done(); }
 }
@@ -513,9 +516,13 @@ async function grepTool(a, ctx) {
   const copy = overCopy(target, ctx); // then the tree walk goes through the copy's container (below), the backend touches nothing
   // With an area: the target opened checked (a place outside throws), every file read through a checked descriptor.
   const singleFile = copy ? false : area ? Boolean(targetInArea(target, area)?.isFile()) : (() => { try { return fs.statSync(target).isFile(); } catch { return false; } })();
-  // With an area at most READ_MAX per file: a larger one is skipped (ETOOLARGE) — and the output says how many;
-  // without an area unlimited.
-  const read = area ? (p) => readInArea(p, area, undefined, { maxBytes: access.READ_MAX }) : (p) => fs.readFileSync(p);
+  // At most READ_MAX per file: a larger one is skipped (ETOOLARGE) — and the output says how many.
+  const read = area ? (p) => readInArea(p, area, undefined, { maxBytes: access.READ_MAX }) : (p) => {
+    const { size } = fs.statSync(p);
+    if (size > access.READ_MAX) throw tooBigError(p, size, access.READ_MAX);
+    return fs.readFileSync(p);
+  };
+  const signal = ctx.signal || null; // the stop of the run
   let tooBig = 0;
   const root = singleFile ? path.dirname(target) : target;
   const ci = a.case_insensitive || a["-i"]; // "-i" etc.: the names of Claude Code's Grep, see schema
@@ -546,7 +553,7 @@ async function grepTool(a, ctx) {
     const lines = content.split("\n");
     // Multiline: the line number from the character offset, ALL spanned lines marked, empty matches not repeated
     // endlessly; otherwise per line — both with the deadline (see regexRows).
-    const hitLines = new Set(await regexRows({ re, content, multiline }, deadline));
+    const hitLines = new Set(await regexRows({ re, content, multiline, signal }, deadline));
     if (!hitLines.size) return;
     const entry = { file: p, count: hitLines.size, lines: [] };
     if (mode === "content") {
@@ -570,7 +577,7 @@ async function grepTool(a, ctx) {
     const r = await access.grep(ctx.instance, target, {
       pattern: a.pattern, ci: Boolean(ci), multiline, glob: a.glob || null, exts: typeExts || null, mode, numbers: showLineNo,
       prior: ctxBefore, after: ctxAfter, maxHits: MAX_GREP_MATCHES, skip: [...SKIP_DIRS], maxFiles: MAX_WALK_FILES,
-    });
+    }, { signal }).catch((e) => { throw e?.code === "ABORTED" ? abortedError() : e; });
     if (r.error) throw new Error(r.error);
     perFile.push(...r.proFile);
     truncated = r.cutOff;
@@ -578,10 +585,14 @@ async function grepTool(a, ctx) {
   else {
     const files = [];
     walkFiles(root, { onFile: (p) => files.push(p), area });
-    for (const p of files) { await scan(p); if (truncated) break; }
+    for (const p of files) {
+      if (signal?.aborted) throw abortedError();
+      await scan(p);
+      if (truncated) break;
+    }
   }
 
-  // The cap says that it is one: skipped files are in the output (only possible with an area).
+  // The cap says that it is one: skipped files are in the output.
   const skipped = tooBig ? `\n… (${tooBig} ${tooBig === 1 ? "file" : "files"} over ${access.READ_MAX} bytes not searched)` : "";
   if (!perFile.length) return `No matches.${skipped}`;
   let out;
@@ -700,7 +711,7 @@ async function bashOutputTool(a, ctx) {
     // With a deadline (see regexRows) — the tool round's budget if the engine passes one; if the filter fails, the
     // output stays unread — the next retrieval gets it.
     const rows = chunk.split("\n");
-    try { chunk = (await regexRows({ re, content: chunk }, ctx?.regexDeadline || newRegexDeadline())).map((n) => rows[n - 1]).join("\n"); }
+    try { chunk = (await regexRows({ re, content: chunk, signal: ctx?.signal || null }, ctx?.regexDeadline || newRegexDeadline())).map((n) => rows[n - 1]).join("\n"); }
     catch (e) { return { content: `filter: ${e.message}`, isError: true }; }
   }
   rec.readOffset = Math.max(rec.readOffset, end - rec.dropped);
@@ -944,7 +955,7 @@ export async function runBuiltinTool(name, args, ctx) {
       case "Glob": return { content: await globTool(a, ctx), isError: false };
       case "Grep": return { content: await grepTool(a, ctx), isError: false };
       case "Bash": return await bashTool(a, ctx);
-      case "BashOutput": return bashOutputTool(a, ctx);
+      case "BashOutput": return await bashOutputTool(a, ctx);
       case "KillShell": return killShellTool(a);
       case "WebFetch": return await webFetchTool(a, ctx);
       case "WebSearch": return await webSearchTool(a, ctx);

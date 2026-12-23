@@ -1,5 +1,6 @@
-// The thread of bounded-work.js: takes one piece of work after the other, answers `{ result }` or `{ error }`. It may be ended at
-// any point, so it only reads. Nothing here may be needed elsewhere in B: the module runs in a worker thread only.
+// The thread of bounded-work.js: takes one piece of work after the other, says `{ begins: true }` when the deadline starts to count
+// and answers `{ result }` or `{ error }`. It may be ended at any point, so it only reads. In B it runs in a worker thread only;
+// `WORK` is exported for the guard, which walks a tree that changes under the walk.
 import fs from "node:fs";
 import path from "node:path";
 import { parentPort } from "node:worker_threads";
@@ -10,7 +11,8 @@ import { openFileWithoutReference, traverseWithoutReferences, withLocks } from "
 // goes from pinned folders (O_NOFOLLOW) — a folder the project container replaces by a link between listing and descending does not
 // lead out — and the ignore files are read without following links; `area`: the real roots with their locks (real-path.js
 // withLocks), null = only pinned. The answer has the shape of `searchCore`.
-function search({ root, o, limited, area }) {
+function search({ root, o, limited, area }, begins) {
+  begins();
   if (!limited) return CORES.searchCore(fs, path, root, o);
   const pattern = searchPattern(o);
   if (pattern.error) return { error: pattern.error };
@@ -48,10 +50,13 @@ function search({ root, o, limited, area }) {
 }
 
 // The line numbers (1-based) with a match in `content` — `multiline` over the whole text (all spanned lines, empty matches not
-// repeated endlessly), otherwise per line. `ms`: the time of the matching itself, for the budget of the caller.
-function rows({ source, flags, content, multiline }) {
-  const start = performance.now();
+// repeated endlessly), otherwise per line. `ms`: the time of the matching itself, for the budget of the caller; the deadline starts
+// there too — a huge text that takes long to arrive and to split is not the fault of the expression.
+function rows({ source, flags, content, multiline }, begins) {
   const re = new RegExp(source, flags);
+  const lines = multiline ? null : content.split("\n");
+  begins();
+  const start = performance.now();
   const hits = [];
   if (multiline) {
     for (let m; (m = re.exec(content)) !== null;) {
@@ -61,16 +66,14 @@ function rows({ source, flags, content, multiline }) {
       if (m.index === re.lastIndex) re.lastIndex++;
     }
   } else {
-    const lines = content.split("\n");
     for (let i = 0; i < lines.length; i++) { re.lastIndex = 0; if (re.test(lines[i])) hits.push(i + 1); }
   }
   return { hits, ms: performance.now() - start };
 }
 
-const WORK = { search, rows };
-parentPort.on("message", ({ kind, data }) => {
-  try { parentPort.postMessage({ result: WORK[kind](data) }); } catch (e) {
+export const WORK = { search, rows };
+parentPort?.on("message", ({ kind, data }) => {
+  try { parentPort.postMessage({ result: WORK[kind](data, () => parentPort.postMessage({ begins: true })) }); } catch (e) {
     parentPort.postMessage({ error: { code: e?.code, message: String(e?.message || e) } });
   }
 });
-parentPort.postMessage({ ready: true });

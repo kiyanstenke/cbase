@@ -594,11 +594,12 @@ export function deleteEntry(projectPath, rel, { limit } = {}) {
 // limit, walk and ignore files are read without following links.
 //
 // THE DEADLINE. Walk and matching run in a worker thread (runtime/bounded-work.js), in a copy in its container — never in B's event
-// loop: an expression with endless backtracking, typed half-way, would hold it for good. ONE deadline for the whole search
-// (`searchDeadlineMs`); when it is over the search throws and says so — an empty result would claim there is nothing. `signal`
+// loop: an expression with endless backtracking, typed half-way, would hold it for good. ONE deadline for the whole search, reading
+// the files included (`searchDeadlineMs`, knob `CBASE_SEARCH_DEADLINE_MS`, default 30 s — in B counted from the start of the walk, in
+// a copy from the start of its program); when it is over the search throws and says so — an empty result would claim there is nothing. `signal`
 // (the client has left) ends it at once. Guard: server/backend/test/bounded-work.test.js.
 export const searchDeadlineMs = () => Number(process.env.CBASE_SEARCH_DEADLINE_MS) || 30_000;
-export const searchTooLong = (ms) => new Error(T`The search was stopped after ${ms / 1000} s — use a simpler expression or limit the files to search.`);
+export const searchTooLong = (ms) => new Error(T`The search was stopped after ${ms / 1000} s (reading and matching) — use a simpler expression or limit the files to search.`);
 /** The options of one search for `searchCore` (and the worker): normalised, with the caps — for B and for a copy. */
 export const searchOptions = ({ query, regex, caseSensitive, wholeWord, include, exclude, exclusions = true, open = [] } = {}) => ({
   query: String(query || ""), regex: Boolean(regex), caseSensitive: Boolean(caseSensitive), wholeWord: Boolean(wholeWord),
