@@ -28,6 +28,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- iOS: a short file in the editor starts at the top instead of the middle of the screen, and line numbers stay beside their lines.
 - A chat keeps its memory when a turn crashes, reaches a usage limit or is stopped; its session is dropped only when the CLI says that
   it no longer exists.
 - Forks of a compacted chat keep its summary, and a fork or child chat started during the first turn gets the conversation.

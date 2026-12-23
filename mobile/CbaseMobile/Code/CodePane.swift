@@ -859,24 +859,29 @@ private struct CheckerBoard: View {
 struct CodeTextEditor: View {
     @Binding var text: String
     var readOnly = false
-    /// Line height of the number column = the editor's line height (12.5 pt, `.footnote` curve): both follow the
-    /// text size (Kit/TextSize.swift) on the same curve, otherwise number and line would drift apart.
-    @CbMetric(relativeTo: .footnote) private var rowHeight: CGFloat = 17
-    /// Width of the number column — grows with its digits (11 pt, `.caption2` curve).
-    @CbMetric(relativeTo: .caption2) private var numbersWidth: CGFloat = 36
+    /// Least width of the number column — grows with its digits.
+    @CbMetric(relativeTo: .footnote) private var numbersWidth: CGFloat = 36
+    /// A `TextEditor` starts its first line this far below its own top edge; a `Text` starts at once.
+    private static let editorInset: CGFloat = 8
+
+    /// "1\n2\n3" as ONE text in the editor's own font: it then has the editor's line height by itself. A height of its own per
+    /// number drifted away from the lines, a few points per row.
+    private var numbers: String {
+        let lines = text.reduce(into: 1) { count, char in if char.isNewline { count += 1 } }
+        return (1...lines).map(String.init).joined(separator: "\n")
+    }
 
     var body: some View {
         ScrollView([.vertical, .horizontal]) {
             HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .trailing, spacing: 0) {
-                    ForEach(1...max(1, text.components(separatedBy: "\n").count), id: \.self) { line in
-                        Text(verbatim: "\(line)")
-                            .cbFont(11, design: .monospaced)
-                            .foregroundStyle(.secondary.opacity(0.6))
-                            .frame(height: rowHeight)
-                    }
-                }
-                .frame(width: numbersWidth)
+                Text(verbatim: numbers)
+                    .cbFont(12.5, design: .monospaced)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(.secondary.opacity(0.6))
+                    .fixedSize()
+                    .frame(minWidth: numbersWidth, alignment: .trailing)
+                    .padding(.top, readOnly ? 0 : Self.editorInset)
+                    .accessibilityHidden(true)
                 if readOnly {
                     Text(verbatim: text)
                         .cbFont(12.5, design: .monospaced)
@@ -897,6 +902,8 @@ struct CodeTextEditor: View {
             }
             .padding(.vertical, 6)
         }
+        // A scroll view in BOTH directions centers content that is smaller than it: a short file sat in the middle of the screen.
+        .defaultScrollAnchor(.topLeading)
         .background(CbColor.ground)
     }
 }
