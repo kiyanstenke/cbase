@@ -4,7 +4,8 @@
 //       the session, the first one's answer stays and is not made again.
 //   (2) Server end in the second turn with a third message waiting: the row names the second turn, the third stays in the queue,
 //       nothing is reported as an end (hooks, push), a message arriving now waits too. After the restart: second, then third.
-//   (3) Codex killed after its first text: it closes with a `result` event all the same — the turn is unfinished.
+//   (3) Codex killed after its first text: it closes with a `result` event all the same — the turn is unfinished. The same in a second
+//       turn, after a first that was completed.
 //   (4) A child chat interrupted by the server's end reports nothing to its parent; its report comes once, after the restart.
 //   (5) An input picked up in the middle of the turn is added to the row; a row of the old shape (no `turn_after`) reads as before.
 //   (6) A turn that is through, its process standing only for a background command: killed at the server's end it is a clean end, not
@@ -119,19 +120,30 @@ const LOCATION = ${JSON.stringify(LOCATION)};
 const argv = process.argv.slice(2), say = (o) => console.log(JSON.stringify(o));
 if (!argv.includes("--json")) process.exit(0);
 say({ type: "thread.started", thread_id: "thread-1" });
-say({ type: "item.completed", item: { type: "agent_message", text: "half of it" } });
-fs.writeFileSync(path.join(LOCATION, "gates", "codex.waiting"), String(process.pid));
-setInterval(() => {}, 1000);
+const complete = argv.at(-1).includes("COMPLETE");
+if (!complete) say({ type: "item.completed", item: { type: "agent_message", text: "half of it" } });
+fs.writeFileSync(path.join(LOCATION, "gates", complete ? "first.waiting" : "codex.waiting"), String(process.pid));
+const t = setInterval(() => {
+  if (!complete || !fs.existsSync(path.join(LOCATION, "gates", "first"))) return;
+  clearInterval(t);
+  say({ type: "item.completed", item: { type: "agent_message", text: "all of it" } });
+  say({ type: "turn.completed", usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 } });
+}, 20);
 `;
 
-test("(3) Codex killed at the server's end after its first text: the turn is unfinished", async () => {
+for (const second of [false, true]) test(`(3) Codex killed at the server's end after the first text of its ${second ? "second" : "first"} turn: the turn is unfinished`, async () => {
   await withAgentsServer(async (ctx) => {
     const { base, ws, root } = ctx;
     const c = await json(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id, provider: "codex", model: "gpt-5.6-sol", permissionMode: "bypassPermissions" }) });
     await json(`${base}/api/chats/${c.id}`, { method: "PATCH", body: JSON.stringify({ title: "Codex" }) });
+    if (second) {
+      await send(base, c.id, "COMPLETE this");
+      await ctx.gate.reached("first");
+    }
     await send(base, c.id, "long job");
+    if (second) ctx.gate.open("first");
     await ctx.gate.reached("codex");
-    await ctx.waitForTruthy(() => answers(store.listMessages(c.id)).length === 1, "the first text");
+    await ctx.waitForTruthy(() => answers(store.listMessages(c.id)).includes("half of it"), "the first text");
     try {
       serverEndMarkerForTest(true);
       const { readFileSync } = await import("node:fs");
