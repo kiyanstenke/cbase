@@ -36,6 +36,8 @@
 //       a row from an earlier version is ended at the start without ever opening; an open link asks before EVERY request - an
 //       instance that moved, or a port that belongs to a browser of the instance, is a 403 and nothing is connected. A port a
 //       service of the project registers stays reachable next to an old port file.
+//   (13) the same for the inspector of a debug session (a real node in the instance) and of a process its program forks, from the
+//       start until the program has really ended - also while a stopped one still has its grace; afterwards the port is free again.
 //
 // COUNTER-TESTS (each sabotage shown red, then restored):
 //   preview/ngrok-session.js `fetchSession` without the fallback to the running session - `open` builds one per link => (3) red
@@ -49,6 +51,8 @@
 //        => (10) red (the lost reservation stays at the fake API).
 //   (12) `publicTarget` without the WITHOUT_CONTAINER throw => (12) red (201 instead of 409); `targetGone` returning "" for a row
 //        without an instance => (8) and (12) red; `refusalOf` returning "" => (12) red (the service was reached).
+//   (13) `publicTarget` without `isInspectorPort` => (13) red (200, the inspector answered); the entry removed as soon as the session
+//        is stopped => (13) red ("while the program is ending"); only the first line read => (13) red ("of the forked process").
 //   (11) `linkFrom` with one more field (`ngrokDomainId`) => (2) and (11) red.
 // The rewrite proxy: the fake SDK now sees the proxy as its target (`forward`, http://127.0.0.1:<p>); `target` is where the proxy
 // forwards (`proxyTarget`) - the target checks of (2) and (8) therefore still hold the service. Also: exactly one proxy per open
@@ -58,6 +62,7 @@
 //     (the forgotten proxies kept the test process open).
 //   - the failed open does not close its proxy => (3) red (3 proxies, 2 listeners).
 import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -73,9 +78,13 @@ import {
   previewPostWork, previewServerEnd, targetFor, targetRemoved,
 } from "../electron/server/preview/links.js";
 import { ENDED_REASONS, LINK_FIELDS, MODES, SSE_TYPE, STATUS_FIELDS, ACCESS_FIELDS, STATES } from "../electron/server/preview/contract.js";
+import { debugLaunch, debugStop, debugSubscribe, isInspectorPort } from "../electron/server/debug.js";
+import { dockerKind, dockerProgram } from "../electron/server/projectbox/docker.js";
+import { openCatchUpKills, openEscalations, setInProjectSeam } from "../electron/server/runtime/inProject.js";
 import { rowFor } from "../electron/server/projectbox/fence-table.js";
 import { locationForProject } from "../electron/server/runs/runtime-location.js";
 import { withAgentsServer, projectWithoutInstance, waitForTruthy } from "./agent-harness.mjs";
+import { fakeDocker } from "./fake-docker.mjs";
 import { GLOBAL } from "./quiet.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -920,4 +929,107 @@ test("(12) a link is bound to its project's instance: refused without a containe
       for (const l of store.previewLinksActive()) await R(`/api/preview-links/${l.id}`, { method: "DELETE" });
     }), { container: false });
   } finally { await front.close(); await other.close(); }
+});
+
+// ── (13) debug sessions ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+// The program under the debugger: forks a process with an inspector of its own, reports both addresses and does not end on TERM.
+// "alive" goes to stderr again and again: once it arrives, the lines before it have been read.
+const DEBUGGED = `
+const inspector = require("node:inspector");
+if (process.argv[2] === "forked") { inspector.open(0); process.send(inspector.url()); setInterval(() => {}, 1000); } else {
+  process.on("SIGTERM", () => {});
+  require("node:child_process").fork(__filename, ["forked"], { execArgv: [] }).on("message", (url) => {
+    console.log("INSPECTORS " + inspector.url() + " " + url + " END");
+    setInterval(() => console.error("alive"), 20);
+  });
+}
+`;
+
+test("(13) the inspector of a debug session is no service of the instance, until its program has ended", async () => {
+  const front = await countingService();
+  const fd = await fakeDocker();
+  const names = ["CBASE_DOCKER_BIN", "CBASE_IN_PROJECT_ESCALATION_MS"];
+  const saved = names.map((k) => process.env[k]);
+  try {
+    await withPreview(async ({ R, project, fake, root }) => {
+      let id = null;
+      Object.assign(process.env, { CBASE_DOCKER_BIN: fd.bin, CBASE_IN_PROJECT_ESCALATION_MS: "50" });
+      const container = "cbase-p-preview-debug";
+      execFileSync(fd.bin, ["run", "-d", "--name", container, "-e", `PATH=${path.dirname(process.execPath)}:${process.env.PATH}`, "cbase-projectbox:test"], { env: { ...process.env, ...fd.env } });
+      // The look-back after TERM (`kill -0`) waits at a FIFO: until the test opens it, the stopped program stays in its grace.
+      const gate = path.join(root, "look-back");
+      execFileSync("mkfifo", [gate]);
+      const openGate = () => { const f = fs.openSync(gate, "r+"); fs.writeSync(f, "go\n"); return f; };
+      let lookBack;
+      const inGrace = new Promise((r) => { lookBack = r; });
+      setInProjectSeam({
+        kind: (args, opts) => {
+          if (!args.includes("-0")) return dockerKind(args, opts);
+          lookBack();
+          return spawn("/bin/sh", ["-c", "read _ < \"$0\"; exec \"$@\"", gate, fd.bin, ...args], opts);
+        },
+        program: dockerProgram, processLocation: () => path.join(root, "processes"), container: () => container,
+      });
+      const folder = path.join(root, "debugged");
+      fs.mkdirSync(folder);
+      fs.writeFileSync(path.join(folder, "app.cjs"), DEBUGGED);
+
+      try {
+        await R("/api/integrations/ngrok", { method: "PUT", body: { authtoken: TOKEN, apiKey: KEY } });
+        store.changeProjectInstance(project.id, "main", { ip: "127.0.0.1" });
+        const service = store.addProjectService(project.id, { name: "Front", kind: "frontend", port: front.port });
+        const created = await R("/api/preview-links", { method: "POST", body: link(project, service) });
+        assert.equal(created.status, 201, created.text);
+        const { forward } = fake.openListener()[0];
+
+        const output = [];
+        id = debugLaunch({ cwd: folder, file: "app.cjs", instance: store.projectInstance(project.id, "main") }).id;
+        const ended = new Promise((r) => debugSubscribe(id, { write: (s) => { output.push(s); if (s.startsWith("event: terminated")) r(); }, on: () => {} }));
+        const text = () => output.join("");
+        await waitForTruthy(() => (/INSPECTORS .* END/.test(text()) && /"stream":"stderr","text":"alive/.test(text())) || /event: terminated/.test(text()), "both inspectors listen");
+        const ports = [...(/INSPECTORS (.*?) END/.exec(text())?.[1] || "").matchAll(/ws:\/\/127\.0\.0\.1:(\d+)\//g)].map((m) => Number(m[1]));
+        assert.equal(ports.length, 2, text());
+
+        const refused = async (port, what) => {
+          const over = `/__cbase_port/${port}/`;
+          assert.equal((await fetch(`http://127.0.0.1:${port}/json/list`, { headers: { Connection: "close" } })).status, 200, `the inspector listens (${what})`);
+          const r = await visit(forward, `${over}json/list`);
+          assert.equal(r.status, 403, `a request (${what}): ${r.text}`);
+          assert.equal((await visit(forward, "/json/list", { Referer: `${forward}${over}` })).status, 403, `by the Referer (${what})`);
+          assert.equal(await upgradeStatus(forward, over), 403, `an upgrade (${what})`);
+        };
+        await refused(ports[0], "of the session");
+        await refused(ports[1], "of the forked process");
+        // A link of its own to that port is refused as well, although a service registers it.
+        const registered = store.addProjectService(project.id, { name: "Inspector", kind: "backend", port: ports[0] });
+        const own = await R("/api/preview-links", { method: "POST", body: link(project, registered) });
+        assert.deepEqual([own.status, own.json.code], [403, "DEBUG_PORT"], own.text);
+        store.deleteProjectService(registered.id);
+        assert.equal(isInspectorPort({ projectId: project.id, instance: "copy-x", port: ports[0] }), false, "only in its instance");
+        assert.equal((await visit(forward, "/")).status, 200, "the link itself goes on");
+
+        // Stopped: the session is gone at once, its program is still there.
+        debugStop(id);
+        await Promise.all([ended, inGrace]);
+        await refused(ports[0], "while the program is ending");
+        const f = openGate();
+        await waitForTruthy(() => openEscalations() === 0, "the program has ended");
+        fs.closeSync(f);
+        assert.notEqual((await visit(forward, `/__cbase_port/${ports[0]}/`)).status, 403, "the port is free again");
+        for (const l of store.previewLinksActive()) await R(`/api/preview-links/${l.id}`, { method: "DELETE" });
+      } finally {
+        // On every way out, a red one too: nothing keeps waiting at the FIFO, no program is left behind.
+        if (id) debugStop(id);
+        const f = openGate();
+        await waitForTruthy(() => openEscalations() === 0 && openCatchUpKills() === 0, "the start is quiet");
+        fs.closeSync(f);
+        setInProjectSeam(null);
+      }
+    });
+  } finally {
+    names.forEach((k, i) => { if (saved[i] === undefined) delete process.env[k]; else process.env[k] = saved[i]; });
+    fd.cleanUp();
+    await front.close();
+  }
 });

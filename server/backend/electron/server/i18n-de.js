@@ -1134,7 +1134,7 @@ export const DE = {
   "The project root carries a foreign Git repository (with commits, without the cbase mark).": "Die Projektwurzel trägt ein fremdes Git-Repository (mit Commits, ohne die Marke von cbase).",
   "The project root is not readable: {}": "Die Projektwurzel ist nicht lesbar: {0}",
   "A preview link needs a project container — this project runs without one.": "Ein Vorschau-Link braucht einen Projekt-Container — dieses Projekt läuft ohne einen.",
-  "Port {} belongs to a browser of the instance — it is not reachable through the link.": "Port {0} gehört zu einem Browser der Instanz — er ist über den Link nicht erreichbar.",
+  "Port {} belongs to a browser or debugger of the instance — it is not reachable through the link.": "Port {0} gehört zu einem Browser oder Debugger der Instanz — er ist über den Link nicht erreichbar.",
   "The instance has a new address — the link is being reopened, please try again in a minute.": "Die Instanz hat eine neue Adresse — der Link wird neu geöffnet, bitte in einer Minute noch einmal versuchen.",
   "The target of this link cannot be checked right now.": "Das Ziel dieses Links lässt sich gerade nicht prüfen.",
   "The project runs in a project container — “instance” must name the instance (e.g. “main”).": "Das Projekt läuft in einem Projekt-Container — „instance“ muss die Instanz nennen (z. B. „main“).",

@@ -33,8 +33,8 @@
 //
 // WHAT A LINK MAY REACH (`publicTarget`): services of an instance of its project, nothing else. A project without a project
 // container has no address of its own, so a link is refused at creation and an existing one is ended (`targetGone`); a port that
-// belongs to one of the instance's browsers is not a service either. The rewrite proxy asks the same function before EVERY request and upgrade, with the port
-// that request goes to (`refusalOf`).
+// belongs to a browser or a debug session of the instance is not a service either. The rewrite proxy asks the same function before
+// EVERY request and upgrade, with the port that request goes to (`refusalOf`).
 //
 // The ONE ngrok session is in ngrok-session.js, the API in ngrok-api.js, the names in names.js; the routes in routes.js.
 import { randomUUID } from "node:crypto";
@@ -44,6 +44,7 @@ import { broadcast } from "../runtime/sse.js";
 import { hostPort } from "../projectbox/address.js";
 import { instanceTarget } from "../projectbox/network-targets.js";
 import { isDebugPort } from "../browsers.js";
+import { isInspectorPort } from "../debug.js";
 import { locationForProject } from "../runs/runtime-location.js";
 import * as session from "./ngrok-session.js";
 import * as api from "./ngrok-api.js";
@@ -172,8 +173,8 @@ export function publicTarget(l, port = l.port) {
   const url = targetFor({ projectId: l.projectId, instance: l.instance, port });
   const registered = port === l.port || store.listProjectServices(l.projectId).some((s) => Number(s.port) === port);
   const location = registered ? null : locationForProject(l.projectId);
-  if (isDebugPort(hostOf(url).replace(/^\[|\]$/g, ""), port, location ? [location.playwrightProfiles, location.browserProfiles] : [])) {
-    throw new PreviewError(403, T`Port ${port} belongs to a browser of the instance — it is not reachable through the link.`, "BROWSER_PORT");
+  if (isInspectorPort({ projectId: l.projectId, instance: l.instance, port }) || isDebugPort(hostOf(url).replace(/^\[|\]$/g, ""), port, location ? [location.playwrightProfiles, location.browserProfiles] : [])) {
+    throw new PreviewError(403, T`Port ${port} belongs to a browser or debugger of the instance — it is not reachable through the link.`, "DEBUG_PORT");
   }
   return url;
 }
