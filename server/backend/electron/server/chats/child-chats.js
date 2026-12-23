@@ -40,6 +40,7 @@ import { createGraphWorktree, removeGraphWorktree } from "../workflows/worktree.
 import { senderOf } from "../communication/sender.js";
 import { forkRefusal, isChildChat } from "./genus.js";
 import { forkChat } from "./fork.js";
+import { forkTooEarly, runningSession } from "../runs/session-wait.js";
 import { deleteChatPermanently } from "./erase.js";
 import { ultracodeFollowUp } from "./ultracode.js";
 
@@ -85,6 +86,8 @@ export async function startChildChat(parent, b) {
   if (b.fork === true) {
     const r = forkRefusal(parent);
     if (r) return refused(400, r, "fork");
+    // The agent forks from inside its own turn: its session may not have been read yet (runs/session-wait.js).
+    if (!(await runningSession(parent.id))) return refused(409, forkTooEarly(), "fork");
   }
   const project = b.worktree === true ? focusedProject(parent) : null;
   if (b.worktree === true && !project) return refused(400, T("A separate worktree needs a project — this chat has none. Start without worktree."), "project");

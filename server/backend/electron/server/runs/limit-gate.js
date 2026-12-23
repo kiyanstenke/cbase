@@ -8,6 +8,7 @@
 import crypto from "node:crypto";
 import { codexLiveCached, codexLiveLimits, codexRateLimitSnapshot, codexUsage, providerForChat } from "../providers/index.js";
 import * as limits from "../limits.js";
+import { sessionSettled } from "./session-wait.js";
 import * as store from "../store.js";
 import { T, clockText as clockTextValue } from "../i18n.js";
 import { defaultModelFor } from "../account/providers.js";
@@ -583,6 +584,7 @@ function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cau
 // row, queued) is no end: nothing fires there.
 function clearAwayGateWithoutTurn(chat, { thrown = false, resumption = false, cause = "user", inputs = [], error = "" } = {}) {
   running.delete(chat.id);
+  sessionSettled(chat.id);
   releaseTurn(chat.id, { ran: false });
   abortedRuns.delete(chat.id);
   if (thrown && resumption) { try { clearAwayRunRow(chat.id); } catch { /* the row is information, the throw stands */ } }

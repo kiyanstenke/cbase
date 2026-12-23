@@ -50,6 +50,7 @@ import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js";
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
 import { announcementsFrom, turnBegins, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
 import { turnTakesOver } from "./active-turn.js";
+import { sessionSettled } from "./session-wait.js";
 import { instanceFromIdentifier, instanceOfChat, pinTurn, turnInstanceDifferent, turnIdentifier, releaseTurn, turnCheckOpen } from "./instance.js";
 import { yieldNotice } from "./wait-phase-yield.js";
 import { sessionConfirmed, sessionForStart, sessionTransferHint, sessionLostText } from "./session-location.js";
@@ -1019,6 +1020,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         if (!now || providerForChat(now) !== providerId) return;
         store.updateChat(chat.id, { claudeSessionId: liveSession, ...(answered ? { forkPending: 0, contextSummary: "" } : {}) });
         sessionKept = true;
+        sessionSettled(chat.id); // a fork may be waiting for it
       } catch (e) { console.error("[run] session not stored:", chat.id, e?.message || e); }
     };
 
@@ -1498,6 +1500,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     if (!handedOff) { const check = turnCheckOpen(chat.id); if (check) await check; }
     if (!handedOff) {
       running.delete(chat.id);
+      sessionSettled(chat.id);
       releaseTurn(chat.id);
       runOverruled.delete(chat.id);
       turnPast(chat.id);

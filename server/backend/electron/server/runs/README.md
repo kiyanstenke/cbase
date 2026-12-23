@@ -61,6 +61,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `limit-gate.js` | The two usage settings, limit windows, the gate verdict at the spawn layer (`gateVerdictHook`), the wait row, `creditGateHolds`, `projectLockHolds`, `clearAwayGateWithoutTurn`. |
 | `auto-continue.js` | Scheduling and firing of a parked continuation, the sweeper, parked verdicts, history rows of role `limit`, `drainQueue`, the queue after a restart. |
 | `resume.js` | Resumption of interrupted work after a restart. |
+| `session-wait.js` | Whoever forks a chat whose turn is running waits here for that turn's session (by event, bounded). |
 | `active-turn.js` | What a restart runs again: the `active_runs` row follows the turn that is running now (queue bundle, agent report, wakeup, mid-turn input). |
 | `post-run.js` | After the run: automatic title, target verdict and target gate, clearing and compacting the context, autocompact. |
 | `compaction-baseline.js`, `compaction-attachments.js`, `after-compaction.js` | cbase's own compaction: wordings and numbers, the attachments after a compaction, the first turn after it. |

@@ -11,7 +11,9 @@
 //   (8) A provider switch during the turn: the end does not write the old provider's id back into the chat.
 //   (9) An OpenRouter turn with an image that fails at the provider is not repeated on its own (the repetition went out without the
 //       image); its memory is the history anyway.
-//   (10) What the connectors read as "does not exist" — and what not.
+//   (10) A fork asked for before the server has read the running first turn's session (stdout and HTTP are two ways) waits for it by
+//        event — child chat, human's fork, a turn that ends without one; if none comes, it is refused and nothing is created.
+//   (11) What the connectors read as "does not exist" — and what not.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -34,6 +36,13 @@ const MAIN = `
     say({ type: "result", subtype: "error_during_execution", is_error: true, session_id: "s-invented", errors: [word] });
     process.exit(1);
   }
+  if (text.includes("LATE-INIT")) await gate("init");
+  // The subagent call reaches the server before the session does: this body does not name it until the call has been answered.
+  if (text.includes("AGENT-FIRST")) {
+    const r = await mcpCall("cbase_agent", { description: "look", prompt: "what do you know?", subagent_type: "fork", run_in_background: false }, { "claudecode/toolUseId": "toolu_" + process.pid });
+    fs.writeFileSync(path.join(LOCATION, "agent.json"), JSON.stringify(r));
+  }
+  if (text.includes("NO-INIT")) process.exit(137);
   say({ type: "system", subtype: "init", session_id: sid });
   if (text.includes("DIE-AT-INIT")) process.exit(137);
   say({ type: "assistant", session_id: sid, message: { content: [{ type: "text", text: "working" }] } });
@@ -41,7 +50,10 @@ const MAIN = `
   if (text.includes("HOLD")) await gate("hold");
   finished();
   say({ type: "result", result: "ok", session_id: sid });`;
-const claude = fakeClaude({ main: MAIN });
+const SUB = `
+  fs.appendFileSync(path.join(LOCATION, "subs.jsonl"), JSON.stringify({ resume: arg("--resume"), fork: argv.includes("--fork-session") }) + "\\n");
+  finished(); say({ type: "result", result: "sub", session_id: "sub-session" });`;
+const claude = fakeClaude({ main: MAIN, sub: SUB });
 
 // Codex: the thread lives as long as the test; while the file "limit" stands every turn fails at the limit. `app-server` is the
 // limit reading of the server — it reports itself and waits for its gate, so a test can stop inside it.
@@ -248,7 +260,57 @@ test("(9) an OpenRouter turn with an image that fails is an error, not a second 
   }, { claude, engine: { round } });
 });
 
-test("(10) only the CLI's own sentence with THIS id means the session does not exist", () => {
+test("(10) a fork that overtakes the running turn's session waits for it, and is refused if it never comes", async () => {
+  const prior = process.env.CBASE_FORK_WAIT_MS;
+  try {
+    await withAgentsServer(async (ctx) => {
+      const { base, chat, root } = ctx;
+      const spawns = () => readJsonl(path.join(root, "spawns.jsonl"));
+      const children = () => store.childChatIds(chat.id).length;
+      // The order is forced: the CLI runs and has not named its session yet when both forks are asked for.
+      await send(base, chat.id, "LATE-INIT HOLD");
+      await ctx.gate.reached("init");
+      assert.equal(session(chat.id), null);
+      process.env.CBASE_FORK_WAIT_MS = "0";
+      const refused = await startChildChat(store.getChat(chat.id), { task: "too early", fork: true, title: "kid" });
+      assert.deepEqual([refused.status, refused.body.reason, children()], [409, "fork", 0], JSON.stringify(refused.body));
+      assert.equal((await fetch(`${base}/api/chats/${chat.id}/fork`, { method: "POST", headers: { Connection: "close" } })).status, 409);
+      process.env.CBASE_FORK_WAIT_MS = "3600000"; // the limit never helps here: only the event ends the wait
+      const child = startChildChat(store.getChat(chat.id), { task: "carry on", fork: true, title: "kid" });
+      const human = json(`${base}/api/chats/${chat.id}/fork`, { method: "POST", body: "{}" });
+      ctx.gate.open("init");
+      const [c, h] = await Promise.all([child, human]);
+      const sid = spawns()[0].sid;
+      assert.equal(c.status, 201, JSON.stringify(c.body));
+      assert.deepEqual([h.claudeSessionId, h.forkPending], [sid, true], "the human's fork carries the session");
+      await ctx.waitForTruthy(() => spawns().length === 2, "the child's turn");
+      assert.deepEqual([spawns()[1].resume, spawns()[1].fork], [sid, true], "the child forks the running session");
+      ctx.gate.open("hold");
+      await ctx.waitForQuiet();
+    }, { claude });
+  } finally { if (prior === undefined) delete process.env.CBASE_FORK_WAIT_MS; else process.env.CBASE_FORK_WAIT_MS = prior; }
+});
+
+test("(10b) a subagent that inherits the context is not started without the conversation either", async () => {
+  const prior = process.env.CBASE_FORK_WAIT_MS;
+  process.env.CBASE_FORK_WAIT_MS = "0";
+  try {
+    await withAgentsServer(async (ctx) => {
+      const { base, chat, root } = ctx;
+      await send(base, chat.id, "AGENT-FIRST");
+      await ctx.waitForTruthy(() => fs.existsSync(path.join(root, "agent.json")), "the answer to the call");
+      await ctx.waitForQuiet();
+      assert.match(fs.readFileSync(path.join(root, "agent.json"), "utf8"), /noch nicht ge/, "the call says why");
+      assert.deepEqual(readJsonl(path.join(root, "subs.jsonl")), [], "no subagent without the conversation");
+      await send(base, chat.id, "AGENT-FIRST again"); // now the row carries the session: the same call forks it
+      await ctx.waitForTruthy(() => readJsonl(path.join(root, "subs.jsonl")).length === 1, "the subagent");
+      await ctx.waitForQuiet();
+      assert.deepEqual(readJsonl(path.join(root, "subs.jsonl")), [{ resume: session(chat.id), fork: true }]);
+    }, { claude });
+  } finally { if (prior === undefined) delete process.env.CBASE_FORK_WAIT_MS; else process.env.CBASE_FORK_WAIT_MS = prior; }
+});
+
+test("(11) only the CLI's own sentence with THIS id means the session does not exist", () => {
   const sid = "6f1b1c1e-0000-4000-8000-000000000001";
   assert.equal(claudeSessionMissing(sid, `No conversation found with session ID: ${sid}\n`), true);
   assert.equal(claudeSessionMissing(sid, { type: "result", errors: [`No conversation found with session ID: ${sid}`] }), true);
