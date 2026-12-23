@@ -51,7 +51,7 @@ const nodeWroteTo = (childId, chatId) => {
 
 const MAIN = `
   fs.appendFileSync(path.join(LOCATION, "prompts.jsonl"), JSON.stringify({ text }) + "\\n");
-  const step = String(text).includes("[cbase workflow");
+  const step = /^\\[cbase workflow /m.test(String(text)); // a completion notice QUOTES a step's text, in the middle of a line
   const g = text.indexOf("GS[");
   if (g >= 0 && !step) {
     const gtag = text.slice(g + 3, text.indexOf("]:", g));
@@ -189,7 +189,7 @@ test("description: graph:<startId> is named by cbase_agent_send only to a main a
 // ── Running Claude node ───────────────────────────────────────────────────────────────────────────────────────────────
 
 test("Claude node runs: delivered in the SAME turn at the tool boundary; overview names graph:<startId>; rejections", async () => {
-  await withAgentsServer(async ({ base, ws, chat, root, gate }) => {
+  await withAgentsServer(async ({ base, ws, chat, root, gate, waitForQuiet }) => {
     const w = newWorkflow(ws, "Mess Age", [START, { id: "n1", type: "instruction", title: "Step", text: "WORK HALT:k" }, END]);
     const { startId, childId, runId } = await inBackgroundStart({ chat, root }, w, "a");
     await gate.reached("k");
@@ -240,6 +240,7 @@ test("Claude node runs: delivered in the SAME turn at the tool boundary; overvie
 
     gate.open("k");
     await runFinished(runId);
+    await waitForQuiet(); // the orchestrator's turn on the completion notice too: it must add no line of its own
     const limit = readJsonl(path.join(root, "limit.jsonl"));
     assert.equal(limit.length, 1);
     const arrived = limit[0].texts.find((t) => blockIn(t)?.text === message);
