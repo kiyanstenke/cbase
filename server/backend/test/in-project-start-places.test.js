@@ -193,10 +193,11 @@ export const EDGES = [
   { file: "server/projectbox/services.js", row: "instanceFor: (projectId, instance) => networkTarget(runInstance(projectId, instance)),", purpose: "services: the instance of a project (operating mark AND relocation; per instance, without one main)" },
   // Administration git: code view of both levels, git.js, OKF, project repo.
   { file: "server/devtools/code-route.js", after: "function gitOptions(", anchor: "return {", value: "fromChat || opts.instance", purpose: "git of the code view of a project (with ?chat=<id> the instance of THIS chat — opts.instanceForChat —, otherwise that of the project)" },
-  // Plus `workspaceId: ws.id` — the workspace of the git accesses (the instance edge stays the same). Plus `...creation` — upload
+  // Plus `workspaceId: ws.id` — the workspace of the git accesses (the instance edge stays the same). Plus `projectsAt` — whose
+  // projects count as busy while a git action runs, no instance. Plus `...creation` — upload
   // stamp and write lock of the setup, only in operation; no instance (the exception "terminal and debugger of the workspace level"
   // below checks the object at the anchor).
-  { file: "server/workspaces/routes.js", row: "{ gitInstanceSource: gitInstanceForWorkspace, workspaceId: ws.id, ...creation }", purpose: "git of the workspace level: per repo the instance of its project" },
+  { file: "server/workspaces/routes.js", row: "{ gitInstanceSource: gitInstanceForWorkspace, workspaceId: ws.id, projectsAt: (paths) => projectsAtPath(ws.id, paths), ...creation }", purpose: "git of the workspace level: per repo the instance of its project" },
   { file: "server/git.js", row: "const instance = instanceFrom(opts, root);", purpose: "git.js: the instance of an action (the repo root)" },
   { file: "server/git.js", row: "const including = (o) => ({ ...(o || {}), instance });", purpose: "git.js: the bound starters of an action" },
   { file: "server/git.js", row: "const inst = instanceFrom(opts, e.root);", purpose: "git.js: the git view per repo" },

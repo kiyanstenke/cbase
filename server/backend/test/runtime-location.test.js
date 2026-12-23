@@ -223,6 +223,10 @@ const PATH_EXCEPTIONS = [
     reason: "no path: the name of a section in the read bundle of the code snapshot (`worktree list`).",
   },
   {
+    file: "server/stacks/fetch.js", marker: '"worktrees"', count: 1,
+    reason: "no path: the name of the part of a repo's state that could not be read (`worktree list`), for the report.",
+  },
+  {
     file: "server/projectbox/setup/code-repos.js", marker: '"worktrees"', count: 1,
     reason: "no runtime path: the rule of the `.git` FILE — its gitdir must point to `.git/modules/…` or `.git/worktrees/…` of a repo in the project.",
   },

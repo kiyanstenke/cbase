@@ -867,8 +867,8 @@ struct CodeTextEditor: View {
     /// "1\n2\n3" as ONE text in the editor's own font: it then has the editor's line height by itself. A height of its own per
     /// number drifted away from the lines, a few points per row.
     private var numbers: String {
-        let lines = text.reduce(into: 1) { count, char in if char.isNewline { count += 1 } }
-        return (1...lines).map(String.init).joined(separator: "\n")
+        let lineCount = text.reduce(into: 1) { count, char in if char.isNewline { count += 1 } }
+        return (1...lineCount).map(String.init).joined(separator: "\n")
     }
 
     var body: some View {
