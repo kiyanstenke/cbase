@@ -11,13 +11,17 @@
 //   (4) A converter that never finishes and whose child keeps the pipe open: the deadline answers 422, ends the whole process group
 //       and the next document converts; two requests for the hanging document share its one run. A launcher that ends while a child
 //       keeps the pipe open is done at its end, not at the deadline.
-//   (5) The end of the backend process ends a running converter's group.
+//       No work folder is left behind.
+//   (5) The end of the backend process ends a running converter's group — by a signal as by process.exit.
+//   (6) One conversion at a time.
 //
 // COUNTER-TESTS (each shown red, then restored):
 //   office-preview.js `open.get(target)` -> `null` => (2) red (two requests at once convert twice) and (4) red (two runs);
 //   office-preview.js `run` with `child.kill("SIGKILL")` at the deadline and waiting for `close` (the old state) => (4) red: the
 //     first document never answers;
 //   office-preview.js `spawn` without `trackGroup` => (4) and (5) red (the child outlives the deadline and the process);
+//   runtime/process-group.js without process.on("exit", …) => (5) red for process.exit; without the signal listeners => (5) red for the signal;
+//   office-preview.js `queue.then(` -> `Promise.resolve().then(` => (6) red; without `fs.promises.rm(work, …)` => (4) red;
 //   office-preview.js `if (!officeKind(name)) throw failure(415, …)` removed => (3) red (a text file goes to the converter);
 //   office-preview.js `e?.code === "ENOENT"` -> `false` => (3) red (no converter reads as a failed conversion, 422).
 //
@@ -178,25 +182,43 @@ const until = async (check, what) => {
 const deck = (dir, content) => { const f = path.join(dir, `${content}.pptx`); fs.writeFileSync(f, content); return fs.openSync(f, "r"); };
 const hardKill = (pids) => { for (const p of pids) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } } };
 
+// The work folders of the conversions land in `dir/tmp` for the duration of `fn` (os.tmpdir() asks TMPDIR at every call).
+async function withTmp(dir, fn) {
+  const saved = process.env.TMPDIR;
+  const tmp = path.join(dir, "tmp");
+  fs.mkdirSync(tmp);
+  process.env.TMPDIR = tmp;
+  try { return await fn(() => fs.readdirSync(tmp)); } finally { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; }
+}
+
 test("(4) a converter that never finishes is ended with its group at the deadline, the next document converts", { timeout: 60_000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-office-hang-"));
   const fake = hangingSoffice(dir);
   const o = { cache: path.join(dir, "cache"), binary: fake.bin };
-  const fds = ["HANG", "NEXT", "LEAVE"].map((c) => deck(dir, c));
+  const fds = ["HANG", "LEAVE"].map((c) => deck(dir, c));
   try {
-    const refusal = (e) => { assert.equal(e.status, 422); assert.match(e.message, /took too long/); return true; };
-    const hanging = [1, 2].map(() => assert.rejects(officePdf(fds[0], "a.pptx", { ...o, timeoutMs: 4_000 }), refusal));
-    await until(() => fake.pids().length === 2, "the converter hangs with its child");
-    const next = officePdf(fds[1], "b.pptx", o);
-    await Promise.all(hanging);
-    assert.equal(fs.readFileSync((await next).path, "utf8"), "%PDF-1.4 NEXT");
-    assert.deepEqual(fake.runs(), ["HANG", "NEXT"], "both requests for the hanging document share one run");
-    await until(() => !fake.pids().some(alive), "launcher and child are gone");
+    await withTmp(dir, async (left) => {
+      const refusal = (e) => { assert.equal(e.status, 422); assert.match(e.message, /took too long/); return true; };
+      // The deadline doubles until the launcher got far enough to have its child — on a loaded machine it may be ended earlier.
+      let rounds = 0;
+      for (let timeoutMs = 500; !fake.pids().length; timeoutMs *= 2) {
+        rounds++;
+        const next = deck(dir, `NEXT${rounds}`);
+        fds.push(next);
+        const hanging = [1, 2].map(() => assert.rejects(officePdf(fds[0], "a.pptx", { ...o, timeoutMs }), refusal));
+        const queued = officePdf(next, "b.pptx", o);
+        await Promise.all(hanging);
+        assert.equal(fs.readFileSync((await queued).path, "utf8"), `%PDF-1.4 NEXT${rounds}`);
+      }
+      assert.ok(fake.runs().filter((c) => c === "HANG").length <= rounds, "both requests for the hanging document share one run");
+      await until(() => !fake.pids().some(alive), "launcher and child are gone");
 
-    fs.rmSync(path.join(dir, "pids"));
-    // Without a deadline of its own: with the default (120 s) this file's cap would be over long before.
-    assert.equal(fs.readFileSync((await officePdf(fds[2], "c.pptx", o)).path, "utf8"), "%PDF-1.4 LEAVE");
-    await until(() => !fake.pids().some(alive), "the child the launcher left behind is gone");
+      fs.rmSync(path.join(dir, "pids"));
+      // Without a deadline of its own: with the default (120 s) this file's cap would be over long before.
+      assert.equal(fs.readFileSync((await officePdf(fds[1], "c.pptx", o)).path, "utf8"), "%PDF-1.4 LEAVE");
+      await until(() => !fake.pids().some(alive), "the child the launcher left behind is gone");
+      assert.deepEqual(left(), [], "no work folder is left, neither of a conversion nor of a refusal");
+    });
   } finally {
     hardKill(fake.pids());
     for (const fd of fds) fs.closeSync(fd);
@@ -204,7 +226,11 @@ test("(4) a converter that never finishes is ended with its group at the deadlin
   }
 });
 
-test("(5) the end of the backend process ends a running converter with its group", { timeout: 60_000 }, async () => {
+// Two ways a backend ends: a signal nobody listens to (the default action), and headless.js, whose own handler calls process.exit.
+for (const [way, handler, verdict] of [
+  ["a signal without a handler", "", [null, "SIGTERM"]],
+  ["process.exit", `process.on("SIGTERM", () => process.exit(0));`, [0, null]],
+]) test(`(5) the end of the backend process ends a running converter with its group — ${way}`, { timeout: 60_000 }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-office-end-"));
   const fake = hangingSoffice(dir);
   const module = new URL("../electron/server/chats/office-preview.js", import.meta.url).href;
@@ -213,18 +239,42 @@ test("(5) the end of the backend process ends a running converter with its group
   const child = spawn(process.execPath, ["--input-type=module", "-e", `
     import fs from "node:fs";
     import { officePdf } from ${JSON.stringify(module)};
+    ${handler}
     officePdf(fs.openSync(${JSON.stringify(file)}, "r"), "deck.pptx", ${JSON.stringify({ cache: path.join(dir, "cache"), binary: fake.bin })});
   `], { stdio: "inherit" });
-  const ended = new Promise((r) => child.once("exit", (code, signal) => r(signal)));
+  const ended = new Promise((r) => child.once("exit", (code, signal) => r([code, signal])));
   try {
     await until(() => fake.pids().length === 2, "the converter hangs with its child");
     assert.ok(fake.pids().every(alive));
     child.kill("SIGTERM");
-    assert.equal(await ended, "SIGTERM", "the default action of the signal stays");
+    assert.deepEqual(await ended, verdict);
     await until(() => !fake.pids().some(alive), "launcher and child are gone");
   } finally {
     child.kill("SIGKILL");
     hardKill(fake.pids());
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// The converter takes a lock (mkdir) while it runs and notes when it finds it taken.
+test("(6) one conversion at a time", { timeout: 60_000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-office-one-"));
+  const bin = path.join(dir, "soffice");
+  const lock = path.join(dir, "lock");
+  fs.writeFileSync(bin, `#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do case "$1" in --outdir) out="$2"; shift ;; esac; shift; done
+mkdir "${lock}" 2>/dev/null || echo taken >> "${dir}/overlap"
+sleep 0.2
+rmdir "${lock}" 2>/dev/null
+echo pdf > "$out/document.pdf"
+`, { mode: 0o755 });
+  const fds = [1, 2, 3, 4].map((n) => deck(dir, `DECK${n}`));
+  try {
+    await Promise.all(fds.map((fd) => officePdf(fd, "a.pptx", { cache: path.join(dir, "cache"), binary: bin })));
+    assert.equal(fs.existsSync(path.join(dir, "overlap")), false, "two converters ran at once");
+  } finally {
+    for (const fd of fds) fs.closeSync(fd);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
