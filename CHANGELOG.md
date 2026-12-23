@@ -18,7 +18,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 ### Changed
 
 - Switching a chat's provider is one step on the server: the conversation is summarised first, by the new provider if the old one is
-  at its usage limit. If that fails, the chat stays as it was and says why.
+  at its usage limit. If that fails, the chat stays as it was and says why. A run parked at the old provider's limit continues at once
+  with the new one, and waiting messages follow.
 - API: `PATCH /api/chats/:id` refuses a change of provider that would lose the conversation; use
   `POST /api/chats/:id/provider-switch`.
 - API: a git action that takes longer than 25 seconds answers 409 `GIT_RUNNING` with an id; `GET …/git/action?id=` gives its result.
@@ -29,7 +30,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 - A chat keeps its memory when a turn crashes, reaches a usage limit or is stopped; its session is dropped only when the CLI says that
   it no longer exists.
-- Forks of a compacted chat keep its summary, and a child chat forked during the first turn gets the conversation.
+- Forks of a compacted chat keep its summary, and a fork or child chat started during the first turn gets the conversation.
+- A usage limit that resets while a chat is being compacted no longer starts the parked run beside the compaction, and the iOS app no
+  longer reports a long compaction as failed while the server is still working on it.
 - After a restart of the server the interrupted turn continues, waiting messages are kept, and an unfinished run is no longer reported
   as finished.
 - Stopping a turn while its usage limit is being checked no longer schedules it to continue.
