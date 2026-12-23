@@ -594,12 +594,14 @@ function effects(ctx) {
       const home = creationOptionsFor(pid).home;
       for (const rel of end.codeRepos || []) {
         if (ctx.report.codeRepos.includes(rel)) continue; // an earlier pass (the report is written after EVERY repo)
-        const r = await createCodeRepo(inst, root, rel, { home });
+        // The intent before `init`: if B dies between `init` and the marker, the half repo is ours and gets its commit.
+        const begun = ctx.data().codeRepoBegun === rel;
+        if (!begun && !(await rebuild(ctx, "exists", { paths: [`${rel}/.git`] })).exists.length) await ctx.journal.note({ codeRepoBegun: rel });
+        const r = await createCodeRepo(inst, root, rel, { home, begun });
         let our = r.created;
         // In a repetition a repo the first pass created reports "already a repo" — it would silently be missing in
         // report and hint. Before the point of no return there was none (plan.js: a mark on a repo is invalid, and
-        // `crossCheck` held the tree against the plan), so it is ours if its commit is our empty one. A `.git` without a
-        // commit (B died between `init` and the marker) stays, as createCodeRepo wants it, without a commit — with a warning.
+        // `crossCheck` held the tree against the plan), so it is ours if its commit is our empty one.
         if (!our && r.reason === "repo") {
           const l = await git(ctx, path.join(root, rel), ["--git-dir=.git", "log", "-1", "--format=%s"], { reading: true });
           our = l.code === 0 && [CODE_REPO_MESSAGE, CODE_REPO_MESSAGE_BEFORE].includes(String(l.stdout || "").trim());
@@ -933,6 +935,9 @@ export function layoutProcedure(projectId, { resume = false } = {}) {
   })().finally(() => runs.delete(pid));
   return entry.promise;
 }
+
+/** Does a look-again stand for this project? (Tests: a job left to a restart that never comes.) */
+export const layoutLooksAgain = (pid) => retry.has(String(pid));
 
 function laterAgain(pid) {
   if (retry.has(pid)) return;

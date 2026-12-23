@@ -136,7 +136,7 @@ import { forgetChecks } from "../electron/server/projectbox/layout/read.js";
 import {
   forgetJobs, checkBackLayout, layoutRestartGrace, quietCheckRunning, lockStands,
 } from "../electron/server/projectbox/layout/job.js";
-import { PARK, forgetProcedures, layoutProcedureAlive, setLayoutServices } from "../electron/server/projectbox/layout/procedure.js";
+import { PARK, forgetProcedures, layoutLooksAgain, layoutProcedureAlive, setLayoutServices } from "../electron/server/projectbox/layout/procedure.js";
 import { rebuildCore } from "../electron/server/projectbox/layout/rebuild-program.js";
 import { supersede } from "../electron/server/projectbox/layout/docker-rebuild.js";
 import { dockerInventory, deleteSet } from "../electron/server/projectbox/layout/docker-read.js";
@@ -1033,6 +1033,57 @@ test("(E4) the server ends in the middle of `docker-away`: the set from before g
     assert.deepEqual(job.report.add, []);
     const told = (re) => job.report.warnings.filter((t) => re.test(t)).length;
     assert.deepEqual([told(/„db_more“ wurde nicht gel.scht.*newcomer/), told(/„reader“ nutzt einen weggelassenen/)], [1, 1], JSON.stringify(job.report.warnings));
+  });
+});
+
+test("(E5) the server ends at `worktree repair`, right after `init` and at the `up` of a stack: each step runs once more — the stacks run, the repo has its commit, no warning about the stopped container is left", async () => {
+  await withLayout(async (a) => {
+    const { ctx } = a;
+    const B = await inventory(a, { name: "End three times", withWorktree: true });
+    const { pid, w, cname } = B;
+    const check2 = await check(ctx, pid, ALL);
+    const ends = endAt(a, cname, [
+      { at: (x) => x.includes("init") && x.includes("-b"), after: true },
+      { at: (x) => x.includes("worktree") && x.includes("repair") },
+      { at: (x) => x.includes("up") && x.includes("--no-start") && !x.includes("--dry-run") },
+    ]);
+    try {
+      await takeOver(ctx, pid, ALL, check2);
+      for (const step of ["code-repos", "worktrees", "compose"]) {
+        const before = await quiet(pid, `the end in ${step}`);
+        assert.deepEqual([before.state, before.error, before.journal?.step], ["running", "", step], shortJob(before));
+        ends.goOn();
+        await restartAndRestore(ctx, pid);
+      }
+    } finally { ends.off(); }
+    const job = await quiet(pid);
+    assert.equal(job.state, "finished", shortJob(job));
+    assert.deepEqual([ends.seen.length, job.report.warnings, job.report.codeRepos], [3, [], ["tools"]]);
+    assert.equal(git(path.join(w, "tools"), "rev-list", "--count", "HEAD"), "1");
+    assert.deepEqual(["api-app-1", "frontend-app-1"].map((n) => B.name_(n)?.status), ["running", "running"]);
+    assert.deepEqual(job.report.compose.map((x) => x.outcome), ["created", "created"]);
+  });
+});
+
+test("(E6) the mark of a server end that never comes: the job left to the restart looks again and goes on by itself", async () => {
+  await withLayout(async (a) => {
+    const { ctx, natives } = a;
+    const B = await inventory(a, { name: "End that never comes" });
+    const { pid } = B;
+    const steps = [{ kind: "move", from: "stacks/api", to: "api" }];
+    const check2 = await check(ctx, pid, steps);
+    let marked = 0;
+    setLayoutServices({
+      status: async () => natives.list, stop: async () => {},
+      start: async () => { if (!marked++) { process.env.CBASE_LAYOUT_CHECK_BACK_MS = "50"; serverEndMarkerForTest(true); } return { error: [] }; },
+    });
+    await takeOver(ctx, pid, steps, check2);
+    await waitForTruthy(() => marked && (layoutLooksAgain(pid) || !layoutProcedureAlive(pid)), "the job is left to the restart");
+    assert.ok(layoutLooksAgain(pid) || layoutProcedureAlive(pid), "nobody would look at it again");
+    assert.equal(store.layoutJob(pid).state, "running");
+    serverEndMarkerForTest(false);
+    await waitForTruthy(() => store.layoutJob(pid).state !== "running", "the job goes on");
+    assert.equal(store.layoutJob(pid).state, "finished", shortJob(store.layoutJob(pid)));
   });
 });
 

@@ -147,7 +147,7 @@ async function permissionsNotice(inst, abs, r, signal) {
   }
 }
 
-export async function createCodeRepo(inst, root, rel, { signal = null, home, permissionsFromIndex: permissions = false } = {}) {
+export async function createCodeRepo(inst, root, rel, { signal = null, home, permissionsFromIndex: permissions = false, begun = false } = {}) {
   if (!inst) throw new TypeError("createCodeRepo: only with an instance (in the project container)");
   const w = path.resolve(String(root || ""));
   const r = String(rel || "").replace(/^\/+|\/+$/g, "");
@@ -163,7 +163,7 @@ export async function createCodeRepo(inst, root, rel, { signal = null, home, per
   if (g?.kind === "folder") {
     const marker = (await access.stat(inst, path.join(abs, ".git", HALF_MARKER), { withoutDeadline: true, signal }))?.kind === "file";
     const head = await headExists(inst, abs, opts);
-    if (!marker) {
+    if (!marker && (head || !begun)) {
       if (!head) return { created: false, reason: "repo", notice: T`${r} brings a .git without a commit — it is not cbase's, no commit` };
       return { created: false, reason: "repo", notice: T`${r} is already a repo${permissions === true ? await permissionsNotice(inst, abs, r, signal) : ""}` };
     }
@@ -193,7 +193,8 @@ export async function createCodeRepo(inst, root, rel, { signal = null, home, per
     return { created: false, reason: "in-repo", notice: T`${r} lies in a repo (${path.relative(w, ancestor) || T("root")}) — no code repo created` };
   }
   // 4. init, marker, empty commit, marker gone. If B dies between init and marker, a repo without a commit stays that cbase no
-  //    longer touches (reason "repo") — better a repo without a first commit than a commit into a foreign one.
+  //    longer touches (reason "repo") — better a repo without a first commit than a commit into a foreign one. Whoever wrote its
+  //    intent down before (`begun`) knows better: that repo is its own.
   check(await git(inst, abs, ["init", "-q", "-b", "main"], opts), `Code repo ${r}: init`);
   try { await access.create(inst, path.join(abs, ".git", HALF_MARKER), "file", { withoutDeadline: true, signal }); } catch (e) { if (e?.code !== "EEXIST") throw e; }
   await commitCodeRepo(inst, abs, r, env, signal);
