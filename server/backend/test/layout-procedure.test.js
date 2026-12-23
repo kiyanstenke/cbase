@@ -53,6 +53,12 @@
 //        back; "..old" with write-protected content goes into the root fallback instead of synchronously throwing "not in the
 //        project folder"; step 13 fails at the commit of the second code repo (git gate) — the report already carries the first,
 //        and after a lost report the repetition finds it at its commit (report and hint name both).
+//   (E)  The server ends with its REAL stop chain (projectboxServerEnd stops the project container under the step): (E1) in step
+//        `stop`, before the turnaround, (E2) in `code-repos`, after it, (E3) in `startUp`, which only collects findings and does not
+//        throw. The row stays `running` without an error, the step does not count as done, `ready` resumes, the job ends `finished`
+//        without a hand and without a warning about the stopped containers. CT: the catch without `serverEnds()` => (E1)(E2) red
+//        (`error`); `step` without the second hold and startUp without its own => (E3) red (the step
+//        counts as done, the service never starts); `step` without the second hold alone => (S1)(N1) red.
 //   (Al) `objects/info/alternates`: a moved row is rewritten, a removed one drops, the rows that stay keep their bytes (Latin-1). CT:
 //        read or written as "utf8" => red.
 //   (A)  plus: the start instruction of the dropped service goes with it (CT: the one of the remaining one stays).
@@ -88,7 +94,7 @@
 //     CBASE_AGENT_STALL_MS=3600000 CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/layout-procedure.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -98,6 +104,7 @@ import { BOOT_ID } from "../electron/server/app-state.js";
 import { GIT_HARDENING } from "../electron/server/projectbox/projectRepo.js";
 import { containerOf } from "../electron/server/projectbox/run-instance.js";
 import { restoreInstance } from "../electron/server/projectbox/restore.js";
+import { projectboxServerEnd } from "../electron/server/projectbox/serverEnd.js";
 import { layoutStatus } from "../electron/server/projectbox/setup/status.js";
 import { serverEndMarkerForTest } from "../electron/server/runs/server-end.js";
 import { locationFor, worktreeRoot } from "../electron/server/runs/runtime-location.js";
@@ -388,12 +395,12 @@ test("(S1)(N1) at the gate before `stop`: write lock and projectWork; restart be
     assert.equal(run.layoutsOpen, 1);
     assert.equal(run.busy, true);
 
-    // The server ends in the middle of the procedure: after `stop` no further step and no way back.
+    // The server ends in the middle of the procedure: no further step and no way back — and the step it ended in does not count as done.
     serverEndMarkerForTest(true);
     fd.openGate("stop");
     const beforeRestart = await quiet(pid, "the procedure ends with the server");
     serverEndMarkerForTest(false);
-    assert.deepEqual([beforeRestart.state, beforeRestart.turned, beforeRestart.journal?.step, beforeRestart.journal?.done], ["running", false, "postWork", "stop"], shortJob(beforeRestart));
+    assert.deepEqual([beforeRestart.state, beforeRestart.turned, beforeRestart.journal?.step, beforeRestart.journal?.done], ["running", false, "stop", "marker"], shortJob(beforeRestart));
     assert.equal(B.name_("api-app-1").status, "exited");
     assert.equal(B.name_("api-app-1").restart, "", "step 3 set restart no (the fake docker holds `no` as empty)");
 
@@ -453,7 +460,7 @@ test("(N2) restart after the turnaround (at the git gate of `init`): the lock ho
     gitContinue(gitGates, "init");
     const before = await quiet(pid, "the procedure ends with the server");
     serverEndMarkerForTest(false);
-    assert.deepEqual([before.state, before.turned, before.journal?.step], ["running", true, "project-repo"], shortJob(before));
+    assert.deepEqual([before.state, before.turned, before.journal?.step], ["running", true, "code-repos"], shortJob(before));
     assert.ok(exists(path.join(w, "api", "compose.yaml")), "placed before the end");
     const mark = fd.calls().length;
 
@@ -838,3 +845,135 @@ test("(Al) alternates: a moved row is rewritten, a removed one drops, what stays
     assert.deepEqual(fs.readFileSync(f), Buffer.concat([stays, Buffer.from(`${root}/p\u00e4ckages/c\u00f6re/objects\n`)]));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// ── the end of the server, ways out ───────────────────────────────────────────────────────────────────────────────────
+
+// The orderly end as runs/server-end.js drives it: the mark first, then the stop chain — it stops the project container.
+async function serverEnd() {
+  serverEndMarkerForTest(true);
+  const r = await projectboxServerEnd();
+  assert.equal(r.stopped.length, 1, "the chain stopped the project container");
+}
+// The next process: nothing in memory, the restart grace, then the restore of the instance up to `ready`.
+async function restartAndRestore(ctx, pid) {
+  serverEndMarkerForTest(false);
+  await ctx.restart({ withBackground: true });
+  forgetProcedures();
+  forgetJobs();
+  setRebuildMarker(pid, false);
+  layoutRestartGrace();
+  await restoreInstance(pid, "main", { reason: "test: post-start" });
+  await new Promise((r) => setImmediate(r)); // the tick in which atReady calls its consumers
+}
+
+test("(E1) the server ends in step `stop` and stops the project container under it ⇒ no error, `ready` runs the way back, the job goes on by itself", async () => {
+  await withLayout(async (a) => {
+    const { ctx, natives } = a;
+    const B = await inventory(a, { name: "End before" });
+    const { pid, w } = B;
+    const steps = [{ kind: "move", from: "stacks/api", to: "api" }];
+    const check2 = await check(ctx, pid, steps);
+    let ended = false;
+    setLayoutServices({
+      status: async () => natives.list, start: async () => ({ error: [] }),
+      stop: async () => { if (!ended) { ended = true; await serverEnd(); } },
+    });
+    await takeOver(ctx, pid, steps, check2);
+    const before = await quiet(pid, "the procedure ends with the server");
+    assert.equal(ended, true);
+    assert.deepEqual([before.state, before.turned, before.backward, before.error, before.journal?.step], ["running", false, false, "", "stop"], shortJob(before));
+    await restartAndRestore(ctx, pid);
+    const back = await quiet(pid, "way back after the post-start");
+    assert.deepEqual([back.state, back.error], ["waiting", ""], shortJob(back));
+    assert.deepEqual([B.name_("api-app-1").status, B.name_("api-app-1").restart], ["running", "unless-stopped"]);
+    checkBackLayout(pid); // the check-back tick (one hour here)
+    const end = await quiet(pid);
+    assert.equal(end.state, "finished", shortJob(end));
+    assert.ok(exists(path.join(w, "api", "compose.yaml")));
+  });
+});
+
+test("(E2) the server ends after the turnaround and stops the project container ⇒ the row stays `running`, `ready` resumes to the end", async () => {
+  await withLayout(async (a) => {
+    const { ctx, gitGates } = a;
+    const B = await inventory(a, { name: "End after" });
+    const { pid, w } = B;
+    const steps = [{ kind: "move", from: "stacks/api", to: "api" }, { kind: "code-repo", path: "tools" }];
+    const check2 = await check(ctx, pid, steps);
+    gitHold(gitGates, "init");
+    await takeOver(ctx, pid, steps, check2);
+    await until(pid, () => exists(path.join(gitGates, "waiting-init")), "step 13 at the git gate of init");
+    await serverEnd();
+    gitContinue(gitGates, "init");
+    const before = await quiet(pid, "the procedure ends with the server");
+    assert.deepEqual([before.state, before.turned, before.error, before.journal?.step], ["running", true, "", "code-repos"], shortJob(before));
+    await restartAndRestore(ctx, pid);
+    const end = await quiet(pid, "forward after the post-start");
+    assert.equal(end.state, "finished", shortJob(end));
+    assert.deepEqual(end.report.codeRepos, ["tools"]);
+    assert.deepEqual([B.name_("api-app-1").status, path.resolve(B.name_("api-app-1").labels["com.docker.compose.project.working_dir"])], ["running", path.join(w, "api")]);
+    assert.equal((await writeAttempt(ctx, pid)).status, 200, "the project is free again");
+  });
+});
+
+test("(E3) a step that only collects its failures does not count as done when the server ended in it — it runs once more, without a leftover warning", async () => {
+  await withLayout(async (a) => {
+    const { ctx, natives } = a;
+    const B = await inventory(a, { name: "End while starting" });
+    const { pid } = B;
+    const steps = [{ kind: "move", from: "stacks/api", to: "api" }];
+    const check2 = await check(ctx, pid, steps);
+    let ended = false;
+    const started = [];
+    setLayoutServices({
+      status: async () => natives.list, stop: async () => {},
+      start: async (_pid, ids) => {
+        if (!ended) { ended = true; await serverEnd(); return { error: ids.map((id) => ({ id: Number(id?.id ?? id), reason: "the container is gone" })) }; }
+        started.push(...ids.map((x) => Number(x?.id ?? x)));
+        return { error: [] };
+      },
+    });
+    await takeOver(ctx, pid, steps, check2);
+    const before = await quiet(pid, "the procedure ends with the server");
+    assert.equal(ended, true);
+    assert.deepEqual([before.state, before.journal?.step, before.journal?.done], ["running", "startUp", "compose"], shortJob(before));
+    await restartAndRestore(ctx, pid);
+    const end = await quiet(pid, "forward after the post-start");
+    assert.equal(end.state, "finished", shortJob(end));
+    assert.ok(started.includes(B.apiService.id), "the native service started in the second pass");
+    assert.deepEqual([end.report.findings, end.report.warnings], [[], []]);
+  });
+});
+
+test("(Le) a left-out repo that lends its objects: the borrowers take them, also through a staying repo, and the lines to it drop", async () => {
+  await withLayout(async (a) => {
+    const { ctx } = a;
+    const B = await inventory(a, { name: "Lender" });
+    const { pid, w } = B;
+    const lib = path.join(w, "services", "lib");
+    gitInit(lib);
+    commit(lib, "one");
+    const user = path.join(w, "apps", "user");
+    execFileSync("git", ["clone", "-q", "--shared", lib, user]);
+    // `over` borrows from `user` only, its branch points to a commit that lies in `lib` and that no ref of `user` holds.
+    commit(lib, "two");
+    const two = git(lib, "rev-parse", "HEAD");
+    const over = path.join(w, "apps", "over");
+    execFileSync("git", ["clone", "-q", "--shared", user, over]);
+    git(over, "update-ref", "refs/heads/two", two);
+    const line = (repo) => path.join(repo, ".git", "objects", "info", "alternates");
+    const steps = [{ kind: "leaveOut", path: "services/lib" }];
+    await takeOver(ctx, pid, steps, await check(ctx, pid, steps));
+    const job = await quiet(pid);
+    assert.equal(job.state, "finished", shortJob(job));
+    assert.ok(!exists(lib));
+    assert.ok(!fs.readFileSync(line(user), "utf8").includes("lib"), "the line to the left-out repo dropped");
+    assert.ok(fs.readFileSync(line(over), "utf8").includes(path.join("apps", "user")), "the line between staying repos stays");
+    for (const repo of [user, over]) {
+      const r = spawnSync("git", ["-C", repo, "fsck", "--connectivity-only"], { encoding: "utf8" });
+      assert.deepEqual([r.status, r.stderr.replace(/^(Checking|notice:).*\n?/gm, "")], [0, ""], repo);
+    }
+    assert.equal(git(over, "log", "-1", "--format=%s", "two"), "two");
+  });
+});
+

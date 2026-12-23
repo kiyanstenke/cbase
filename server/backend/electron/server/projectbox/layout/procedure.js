@@ -66,7 +66,10 @@
 // AFTER THE POINT OF NO RETURN a step fails ⇒ `error` with `turned` set: the lock stays, the marker stays, the report
 // names what happened; "Try again" resumes at the step.
 // THE SERVER IS ENDING (runs/server-end.js serverEnds) ⇒ no further step and no return path: the row stays `running`,
-// the restart (job.js) and `ready` resume.
+// the restart (job.js) and `ready` resume. That holds for the step in the middle of it too: the stop chain halts the
+// project container under it, so neither its error nor its result is a finding — it does not count as done, its warnings
+// are dropped, and it runs once more. If the process stays alive after all (a foreign end mark that expires), the
+// check-back resumes.
 //
 // Every effect in the project folder runs in the project container (container programs ./rebuild-program.js,
 // ./program.js, ./proc-program.js through `commandRun`, git through `gitRun` with GIT_HARDENING); B does not touch the
@@ -217,7 +220,8 @@ function context(pid, { fresh }) {
   ctx.projectionNow = () => projections(ctx.plan, root, ctx.prior()?.rootReal || root);
   ctx.journal = journalFor(pid);
   ctx.reports = () => store.layoutSet(pid, { report: ctx.report });
-  ctx.warn = (text) => { if (text && !ctx.report.warnings.includes(text)) ctx.report.warnings.push(text); };
+  // In an ending server a warning is no finding (header) — the step runs once more and warns then.
+  ctx.warn = (text) => { if (text && !serverEnds() && !ctx.report.warnings.includes(text)) ctx.report.warnings.push(text); };
   return ctx;
 }
 
@@ -304,7 +308,8 @@ function effects(ctx) {
   const notice = T("Ended: the project structure is being rebuilt.");
   const paths = () => affectedPaths({ plan: ctx.plan }, ctx.proj);
   const hold = () => { if (serverEnds()) throw errorWith("SERVER_ENDS", "the server is ending — the rebuild resumes after the restart."); };
-  const step = (fn) => async () => { hold(); return fn(); };
+  // Held before AND after: a step that swallowed the end of the server as a warning must not count as done.
+  const step = (fn) => async () => { hold(); await fn(); hold(); };
 
   return {
     prior: step(async () => {
@@ -479,6 +484,7 @@ function effects(ctx) {
           ctx.report.superseded = await supersede(pid, MAIN, container, v.docker.stacks, { warn: ctx.warn });
           ctx.reports();
         }
+        hold();
       } catch (e) {
         // Before the first effect (also in no earlier pass) the point of no return is not reached: the return path runs (journal.js).
         if (!takenEffect && !ctx.data().dockerAwayTakenEffect) e.turnaroundNotReached = true;
@@ -662,6 +668,7 @@ function effects(ctx) {
       for (const s of v.docker.stacks.filter((x) => x.kind === "moved")) {
         if (results.some((e) => e.project === s.project)) continue;
         const e = await composeNew(container, s, projection);
+        hold(); // a noted result is never computed again — "stopped" by the end of the server would stay
         results.push(e);
         await ctx.journal.note({ compose: results });
         if (e.text) ctx.warn(e.text);
@@ -701,6 +708,7 @@ function effects(ctx) {
       }
       store.changeProjectInstance(pid, MAIN, { desired });
       const { findings, notices } = await runStartSequence(pid, inst, { containerId: row?.containerId || container, desired, set: () => {}, starter: services.start });
+      hold();
       let to;
       try { to = desiredAfterRestore(desired, withoutSuperseded(pid, await insideInspect(container)), { notArrived: findings.flatMap((b) => [b.id, b.name]) }); }
       catch (e) { to = null; ctx.warn(T`The target state after starting could not be read: ${short(e?.message, 200)}`); }
@@ -755,13 +763,11 @@ function effects(ctx) {
     }),
 
     // ── The return path ──
-    "rw-rules": async () => {
-      hold();
+    "rw-rules": step(async () => {
       const v = ctx.prior();
       if (v?.docker?.container?.length) await rulesBack(container, v.docker.container);
-    },
-    "rw-start-up": async () => {
-      hold();
+    }),
+    "rw-start-up": step(async () => {
       const v = ctx.prior();
       if (!v) return;
       const row = store.projectInstance(pid, MAIN);
@@ -773,13 +779,14 @@ function effects(ctx) {
       for (const c of desired.container) if (ran.has(c.id) || ran.has(c.name)) c.state = "running";
       store.changeProjectInstance(pid, MAIN, { desired });
       const { findings, notices } = await runStartSequence(pid, inst, { containerId: row?.containerId || container, desired, set: () => {}, starter: services.start });
+      hold();
       try {
         const after = desiredAfterRestore(desired, withoutSuperseded(pid, await insideInspect(container)), { notArrived: findings.flatMap((b) => [b.id, b.name]) });
         store.changeProjectInstance(pid, MAIN, { desired: withServicesOfNow(pid, MAIN, after) });
       } catch (e) { console.warn(`[layout] ${pid}: return path — desired state after starting up not read: ${short(e?.message)}`); }
       ctx.report.findings = [...findings.map((b) => `${b.name} (${b.reason})`), ...notices];
       ctx.reports();
-    },
+    }),
     "rw-marker": async () => { setRebuildMarker(pid, false); },
   };
 }
@@ -894,6 +901,14 @@ function laterAgain(pid) {
   retry.set(pid, t);
 }
 
+// The row stays `running` without a process: the restart resumes it (layoutAtReady). The check-back is for a process that lives on —
+// the foreign end mark (runs/server-end.js bEndsMarkerApplies) expires after minutes, and nobody else would resume then.
+function leaveToTheRestart(pid) {
+  store.layoutSet(pid, { process: "" });
+  laterAgain(pid);
+  console.log(`[layout] ${pid}: the server is ending — the procedure resumes after the restart`);
+}
+
 // Transient (nothing begun): the row stays `running` without a process. OCCUPIED/LOCKED tries again later, NOT_READY is
 // resumed by the instance's transition to `ready` (server.js atReady → job.js layoutAtReady).
 const TRANSIENT = new Set(["OCCUPIED", "LOCKED", "NOT_READY"]);
@@ -901,7 +916,7 @@ const TRANSIENT = new Set(["OCCUPIED", "LOCKED", "NOT_READY"]);
 async function oneRun(pid, { resume }) {
   const a0 = store.layoutJob(pid);
   if (!a0 || a0.state !== "running") return;
-  if (serverEnds()) return; // the row stays `running`, the restart resumes
+  if (serverEnds()) { leaveToTheRestart(pid); return; }
   let begun = false;
   try {
     await withProjectOccupancy(pid, "layout", async () => {
@@ -920,10 +935,10 @@ async function oneRun(pid, { resume }) {
       else finished(pid);
     });
   } catch (e) {
-    if (isServerEnd(e)) { console.log(`[layout] ${pid}: the server is ending — the procedure resumes after the restart`); return; }
     if (e instanceof JournalTurned) { afterReturnPath(pid); return; }
+    // Whatever failed while the server is ending is no finding about the project (header) — the reason does not matter.
+    if (serverEnds() || isServerEnd(e)) { leaveToTheRestart(pid); return; }
     if (e instanceof JournalReturnPathFailed) {
-      if (isServerEnd(e.cause)) return;
       returnPathFailed(pid, e.cause?.message || e.message, e.origin?.message);
       return;
     }

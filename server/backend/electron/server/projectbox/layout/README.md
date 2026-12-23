@@ -60,8 +60,12 @@ Tests: `layout-plan.test.js`, `layout-check.test.js`, `layout-quiet.test.js`, `l
   rules, the current desired state, the native services, the marker gone) and ends in `error` before the turnaround (lock drops,
   revert works) — after a restart or because of a workspace chat in an affected folder, however, back in `waiting`. After it only
   forward: an error ⇒ `error` with `turned`, the lock STAYS (write paths 409 `LAYOUT_RUNNING`, `layoutsOpen` blocks the rollback),
-  "retry" resumes at the step. The server ending ⇒ no further step and no return path; the row stays `running`, and the restart grace
+  "retry" resumes at the step. The server ending ⇒ no further step and no return path; the row stays `running` without an error — also
+  when the stop chain halts the project container in the middle of a step, which then runs once more — and the restart grace
   sets `backwards` (before the turnaround), lock and marker, and it only continues at `ready`.
+- **Never a job without a way out.** "Retry" needs a running container (409 `NOT_READY` otherwise, the job stays in `error`), and the
+  lock "layout" does not hold the start of a stopped instance (`../instance-stop.js:startLock`): its `ready` resumes the job. "Revert"
+  also works during a quiet check, which then finds nothing of its own any more.
 - **`before` only on an empty column, and the counter-check before the turnaround:** no second run rewrites the inventory of step 1;
   step 8 recomputes the plan on the current tree and throws `LAYOUT_CHANGED` if it differs.
 - **Old containers of a renamed stack** are in `project_superseded` (`matchContainers` and the desired-state snapshot leave them out);
