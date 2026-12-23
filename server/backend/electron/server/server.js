@@ -57,7 +57,7 @@ import { messageInputHolds } from "./communication/input-holds.js";
 import { deliverUserPrompt, setInputHolds } from "./runs/queue.js";
 import { chatSearchRestartGraceHook } from "./communication/search.js";
 import { workflowDismissedHook, workflowContinueHook } from "./workflows/driver.js";
-import { scheduledWorkEnd, scheduledAbandoned, scheduledChatClosed, scheduledInputDismissed, scheduledEndHook, scheduledTurnStart, scheduledDismissedHook, scheduledWorkflowSeen, cadencePlainText } from "./scheduled/run.js";
+import { scheduledWorkEnd, scheduledAbandoned, scheduledChatClosed, scheduledInputDismissed, scheduledEndHook, scheduledTurnEnd, scheduledTurnStart, scheduledDismissedHook, scheduledWorkEmpty, scheduledWorkflowSeen, cadencePlainText } from "./scheduled/run.js";
 import { setScheduledCadenceText } from "./runs/system-prompt.js";
 import { migrateProviderAtStart } from "./account/provider-migration.js";
 import { startCatalog, stopCatalog } from "./providers/openrouter-catalog.js";
@@ -433,7 +433,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   setLayoutReader(layoutReader);
   setLayoutRowsReader(layoutRow); // the project list's row (`layout`)
   setUploadObserver((pid) => checkBackLayout(pid));
-  setWorkEmptyObserver((chatId) => layoutAfterChat(chatId));
+  setWorkEmptyObserver((chatId) => { layoutAfterChat(chatId); scheduledWorkEmpty(chatId); });
   // The editor's language service: its servers end at the lock of a project or instance and at its stop (projectbox/idle.js, where
   // the terminals end with a message), and while a project is locked or relocating none starts (the same situation as for a new
   // terminal, devtools/routes.js). A relocation's plan takes their groups in B out of the process search
@@ -657,7 +657,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     // work still open has ended its turn too); the parent wakes if it is idle (chats/child-chats.js). After the outer loop and
     // the scheduled end: their places stay.
     registerHook("end", reportToParent, { name: "child-chats" });
-    registerHook("turnEnd", reportToParent, { name: "child-chats" });
+    // Before it, a scheduled run that only a standing watch would still hold (one subscriber: the hook sequence is part of the golden).
+    registerHook("turnEnd", (e) => { scheduledTurnEnd(e); reportToParent(e); }, { name: "child-chats" });
     registerHook("afterLimitCancel", scheduledDismissedHook, { name: "scheduled-end" });    // the parked continuation of an occurrence
     registerHook("inputDismissed", scheduledInputDismissed, { name: "scheduled" });       // queue.js cancelRunInpu
     // The workflow that hung on the wait row, and the one its parked turn had only earmarked (one subscriber: the hook sequence is

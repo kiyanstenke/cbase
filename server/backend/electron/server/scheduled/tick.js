@@ -13,7 +13,6 @@ import { T } from "../i18n.js";
 import { wallTimeText } from "../cron.js";
 import { broadcast } from "../runtime/sse.js";
 import { pendingRunInputs } from "../runs/state.js";
-import { monitorsResume } from "../runs/monitors.js";
 import { closeWithWorkflow, endRun, startRun, waitForWork, waitingInTheQueue, workflowGoesOn } from "./run.js";
 import { nextOccurrence, periodMs } from "./cadence.js";
 
@@ -90,12 +89,11 @@ export function scheduledAtStart() {
 }
 
 // Does work this run waits for go on after the restart? Its own graph workflow, the chat's graph workflows in the background, its
-// dynamic workflows (their journal), a subagent parked at the limit, a persistent monitor — and a completion notice that already
-// stands in the queue. A subagent that was running is orphaned: nobody brings its report any more.
+// dynamic workflows (their journal), a subagent parked at the limit — and a completion notice that already stands in the queue. A
+// subagent that was running is orphaned: nobody brings its report any more. A persistent monitor is not waited for (run.js).
 function workGoesOn(l) {
   return workflowGoesOn(l) || store.graphRunsOpenOf(l.chatId).length > 0
     || store.dynRunsInChat(l.chatId, 50).runs.some((r) => r.status === "running" || r.status === "interrupted")
     || store.subagentsOf(l.chatId).some((a) => a.state === "parked" && Number(a.parkedUntil) > 0)
-    || monitorsResume(l.chatId)
     || (pendingRunInputs.get(l.chatId) || []).some((e) => e.cause === "agent");
 }

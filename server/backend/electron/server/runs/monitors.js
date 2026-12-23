@@ -194,9 +194,6 @@ export function liveMonitors(chatId) {
   return [...[...allEntries()].map(rowValue), ...w];
 }
 
-/** Does the restart hook start a persistent monitor of this chat again? (Asked before it has run.) */
-export const monitorsResume = (chatId) => carriedRows().some((z) => z.chatId === chatId && z.persistent && z.args);
-
 const historyRow = (chatId, event, t, status, extra = {}) => {
   const row = { event, taskId: t.taskId, description: t.description || "", ...(status ? { status } : {}), ...extra };
   try { store.addMessage(chatId, "monitor", JSON.stringify(row)); } catch (err) { console.error("[monitor] history row:", err?.message || err); }

@@ -22,7 +22,9 @@
 //                                                                   the chat or the occurrence's own graph workflow goes on, the
 //                                                                   run waits for it
 //   end                   "scheduled"      scheduledWorkEnd         the end of work: a run that waited for it
+//   turnEnd (composed)                     scheduledTurnEnd         the same when only a standing watch (persistent monitor) is left
 //   (no hook)                              scheduledWorkflowSeen    every change of a graph workflow (the two observers, server.js)
+//   (no hook)                              scheduledWorkEmpty       background work ended without a turn, a standing watch goes on
 //   afterLimitCancel      "scheduled-end"  scheduledDismissedHook   the parked continuation is dismissed ⇒ `aborted` (the human)
 //                                                                   or `error` with the wording (attempt cap, switch off, situation)
 //   restartGraceAbandoned "scheduled"      scheduledAbandoned       the resume after the restart is given up ⇒ `error`
@@ -35,8 +37,8 @@ import { T } from "../i18n.js";
 import { wallTimeText } from "../cron.js";
 import { broadcast } from "../runtime/sse.js";
 import { deliverUserPrompt } from "../runs/queue.js";
-import { pendingRunInputs } from "../runs/state.js";
-import { backgroundWork } from "../runs/background.js";
+import { compacting, pendingRunInputs, running } from "../runs/state.js";
+import { backgroundWork, endingWork } from "../runs/background.js";
 import { dismissAsk, openAskOf } from "../runs/ask.js";
 import { getMonitorEvents, resolveNotices } from "../services.js";
 import { firstLines, lastOutput } from "../workflows/run-state.js";
@@ -187,48 +189,61 @@ export function endRun(runId, { error = "", resultText = "", aborted = false, re
   return store.getScheduledRun(run.id);
 }
 
-// Runs whose occurrence turn ended while its work goes on, per chat as `[{ id, startId }]`. Two kinds of work:
+// Runs whose occurrence turn ended while its work goes on, per chat as `[{ id, startId, background }]`. Two kinds of work:
 //   · background work of the chat (subagents, dynamic workflows, graph workflows in the background — runs/background.js). The
 //     main agent never waits for a subagent: an occurrence that delegates ends with an interim text, and the report only
 //     arrives as a turn of its own (cause "agent"). The run closes at the end of work — like target gate, compaction and "end"
-//     (runs/do-run.js), also when the work ends without a turn — with the response that processed the reports.
+//     (runs/do-run.js), also when the work ends without a turn — with the response that processed the reports. A graph workflow
+//     that was dismissed or stopped brings no result to process: that is the run's end (`background`: the starts of the
+//     occurrence's turn). A persistent monitor is no work to wait for: it never ends by itself (endingWork).
 //   · the graph workflow the occurrence started in ITS chat (`startId`, `/workflow:` in the instructions): it begins only after
-//     the turn, and its end is the run's end (workflowOutcome).
+//     the turn, and its end is the run's end (outcomeOf).
 // In memory only: scheduledAtStart rebuilds it from what a restart continues.
 const waitsForWork = new Map();
 const waiting = (run) => (waitsForWork.get(run.chatId) || []).some((w) => w.id === run.id);
 
-// The graph workflow a run's occurrence started in its own chat, and whether it is still to come, running or waiting.
-const ownStart = (run) => (run?.chatId && run.startedAt ? store.foregroundStartSince(run.chatId, run.startedAt) : null);
+// The graph workflows the turn of a run's occurrence started: the one in its own chat (at most one) and those in the background.
+// One the agent stopped itself in that turn is its own decision — its answer counts.
+function startsOf(run) {
+  const rows = run?.chatId && run.startedAt ? store.graphStartsOfTheTurn(run.chatId, run.startedAt).filter((z) => z.stoppedOf !== "agent") : [];
+  return { startId: rows.find((z) => !z.background)?.id || "", background: rows.filter((z) => z.background).map((z) => z.id) };
+}
+// Is it still to come, running or waiting?
+const ownStart = (run) => store.graphStart(startsOf(run).startId);
 const startOpen = (z) => Boolean(z) && (["earmarked", "waiting_lock", "waiting_storage"].includes(z.status)
   || (z.status === "started" && store.workflowOpen(store.getWorkflowRunById(z.runId))));
 
-/** The end of a run whose occurrence started the workflow `startId`: the workflow's end is its end. */
-function workflowOutcome(startId, resultText) {
-  const z = startId ? store.graphStart(startId) : null;
-  if (!z) return { resultText };
-  const flow = z.runId ? store.getWorkflowRunById(z.runId) : null;
-  if (z.status === "dismissed") return { error: z.reason || T("The workflow did not start.") };
-  if (z.status === "stopped" || flow?.status === "cancelled") return { aborted: true };
-  if (flow?.status === "failed") return { error: flow.note || T("The workflow failed.") };
-  return { resultText: (flow && lastOutput(flow.id)) || resultText };
+/**
+ * The end of a run by the workflows its occurrence started (startsOf): the one in its own chat IS the run, with its error and its
+ * last output. Of those in the background only one that never ran or was stopped counts — how the others ended is told by the
+ * response that evaluated their notices.
+ */
+function outcomeOf({ startId = "", background = [] }, resultText) {
+  const starts = [startId, ...background].map((id) => (id ? store.graphStart(id) : null)).filter(Boolean)
+    .map((z) => ({ z, flow: z.runId ? store.getWorkflowRunById(z.runId) : null }));
+  const own = starts.find((s) => s.z.id === startId);
+  const dismissed = starts.find((s) => s.z.status === "dismissed");
+  if (dismissed) return { error: dismissed.z.reason || T("The workflow did not start.") };
+  if (own?.flow?.status === "failed") return { error: own.flow.note || T("The workflow failed.") };
+  if (starts.some((s) => s.z.status === "stopped" || s.flow?.status === "cancelled")) return { aborted: true };
+  return { resultText: (own?.flow && lastOutput(own.flow.id)) || resultText };
 }
 
 /** The occurrence turn of this run is over, its work is not: it closes with the work. */
 export function waitForWork(run) {
   if (waiting(run)) return;
-  const z = ownStart(run);
-  waitsForWork.set(run.chatId, [...(waitsForWork.get(run.chatId) || []), { id: run.id, startId: startOpen(z) ? z.id : "" }]);
+  waitsForWork.set(run.chatId, [...(waitsForWork.get(run.chatId) || []), { id: run.id, ...startsOf(run) }]);
 }
 
 /**
- * Restart: the workflow this run's occurrence started ended with the last server life without the run learning it — close it
+ * Restart: a workflow this run's occurrence started ended with the last server life without the run learning it — close it
  * now with that end. Returns whether that was so.
  */
 export function closeWithWorkflow(run) {
-  const z = ownStart(run);
-  if (!z || startOpen(z)) return false;
-  endRun(run.id, { ...workflowOutcome(z.id, ""), repeatable: false });
+  const starts = startsOf(run);
+  const end = outcomeOf(starts, "");
+  if (startOpen(store.graphStart(starts.startId)) || !(starts.startId || end.error || end.aborted)) return false;
+  endRun(run.id, { ...end, repeatable: false });
   return true;
 }
 
@@ -241,8 +256,20 @@ export const workflowGoesOn = (run) => startOpen(ownStart(run));
  */
 export function scheduledWorkflowSeen(chatId) {
   const list = waitsForWork.get(chatId);
-  if (!list?.some((w) => w.startId && !startOpen(store.graphStart(w.startId))) || backgroundWork(chatId).length) return;
+  if (!list?.some((w) => w.startId && !startOpen(store.graphStart(w.startId))) || endingWork(chatId).length) return;
   scheduledWorkEnd({ chat: { id: chatId } });
+}
+
+/**
+ * A piece of the chat's background work ended (runs/agents.js setWorkEmptyObserver, via server.js). Without a turn that evaluates
+ * it, "end" comes as soon as nothing is open any more (runs/do-run.js catchUpVerdict) — but never next to a persistent monitor:
+ * then it is said here. In a microtask like there, after the caller; a turn that runs or is due closes the run itself.
+ */
+export function scheduledWorkEmpty(chatId) {
+  if (waitsForWork.has(chatId)) queueMicrotask(() => {
+    if (!backgroundWork(chatId).length || running.has(chatId) || compacting.has(chatId) || pendingRunInputs.get(chatId)?.length || store.getPendingResume(chatId)) return;
+    scheduledTurnEnd({ chat: { id: chatId } });
+  });
 }
 
 // The run that the start of a turn took over, per chat (a chat has at most one turn, a turn at most one occurrence).
@@ -313,8 +340,9 @@ export function scheduledEndHook({ chat, error = "", resultText = "", parked = f
     runInTurn.delete(chat.id);
     if (!run) return;
     // The turn has ended, its work has not (see waitsForWork): an error or abort closes immediately, otherwise its end.
-    if (!error && !aborted && (backgroundWork(chat.id).length || startOpen(ownStart(run)))) { waitForWork(run); return; }
-    endRun(run.id, { error, resultText, aborted: Boolean(aborted) });
+    if (error || aborted) { endRun(run.id, { error, resultText, aborted: Boolean(aborted) }); return; }
+    if (endingWork(chat.id).length || startOpen(ownStart(run))) { waitForWork(run); return; }
+    endRun(run.id, { ...outcomeOf(startsOf(run), resultText), repeatable: false });
   } catch (e) { console.error("[scheduled] run end:", e?.message || e); }
 }
 
@@ -330,9 +358,14 @@ export function scheduledWorkEnd({ chat, lastResponse = "", error = "", parked =
   if (goesOn.length) waitsForWork.set(chat.id, goesOn); else waitsForWork.delete(chat.id);
   try {
     for (const w of list) {
-      if (!goesOn.includes(w)) endRun(w.id, { ...(error ? { error } : workflowOutcome(w.startId, lastResponse)), repeatable: false });
+      if (!goesOn.includes(w)) endRun(w.id, { ...(error ? { error } : outcomeOf(w, lastResponse)), repeatable: false });
     }
   } catch (e) { console.error("[scheduled] run end (end of work):", e?.message || e); }
+}
+
+// turnEnd: a turn ended with background work still open. If that is only a standing watch, it is the end of work for a run.
+export function scheduledTurnEnd(payload) {
+  if (payload.chat?.id && !endingWork(payload.chat.id).length) scheduledWorkEnd(payload);
 }
 
 // afterLimitCancel/"scheduled-end": the wait row of the parked occurrence is dismissed. If the HUMAN dismissed it (`kind`

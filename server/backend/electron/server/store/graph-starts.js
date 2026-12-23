@@ -160,10 +160,11 @@ function openForegroundStart(chatId) {
     ORDER BY created_at, rowid LIMIT 1`).get(String(chatId), ...WAITING));
 }
 
-/** The first foreground start of a chat created since `since` (whatever became of it) — otherwise `null`. */
-const foregroundStartSince = (chatId, since) =>
-  mapGraphStart(db.prepare("SELECT * FROM graph_starts WHERE chat_id = ? AND background = 0 AND created_at >= ? ORDER BY created_at, rowid LIMIT 1")
-    .get(String(chatId), Number(since) || 0));
+/** The starts the turn that began at `since` made in its chat (whatever became of them), oldest first: up to the next input. */
+const graphStartsOfTheTurn = (chatId, since) =>
+  db.prepare(`SELECT * FROM graph_starts WHERE chat_id = ? AND created_at >= ?
+      AND created_at < COALESCE((SELECT MIN(created_at) FROM messages WHERE chat_id = ? AND role = 'user' AND created_at > ?), 9e15)
+    ORDER BY created_at, rowid`).all(String(chatId), Number(since) || 0, String(chatId), Number(since) || 0).map(mapGraphStart);
 
 /** All rows in one of the status values, in order of creation (the wait queue). An empty list yields []. */
 function graphStartsInStatus(statusList) {
@@ -335,7 +336,7 @@ function graphMessagesDelivered(ids) {
 
 export {
   graphChildChatIds, graphRunsOpenOf, earmarkGraphMessage, graphMessages, expireGraphMessages, graphMessagesDelivered, graphStart, changeGraphStart, createGraphStart, graphStartOfTheRun, graphStartOfChild, graphStartsInStatus,
-  graphStartsInstanceBack, deleteGraphStartsFor, graphStartsPinIdentifiers, graphStartsOf, graphWorktreeFor, graphWorktreeOpenFor, graphWorktreesOf, initGraphStartSchema, foregroundStartSince, openForegroundStart,
+  graphStartsInstanceBack, deleteGraphStartsFor, graphStartsPinIdentifiers, graphStartsOf, graphWorktreeFor, graphWorktreeOpenFor, graphWorktreesOf, initGraphStartSchema, graphStartsOfTheTurn, openForegroundStart,
 };
 
 /**

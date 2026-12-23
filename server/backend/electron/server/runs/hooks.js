@@ -120,7 +120,8 @@
 //                       (do-run.js, and in limit-gate.js stop in the gate, project lock and a throw in the gate)
 //   end                 the event "end": a real end state — no follow-up run, no running or waiting workflow — or
 //                       an abandoned resumption (runs/resume.js). payload { chat, ...event payload }
-//   turnEnd             fires in the place of "end" while background work of the chat is still open (see header).
+//   turnEnd             fires in the place of "end" while background work of the chat is still open (see header). The
+//                       same payload
 //   afterLimitCancel    a chat's wait row is discarded (auto-continue.js cancelAutoContinue: user, toggle, attempt
 //                       cap, situation), the chat is not running. payload { chat, row, note, kind, reason } — `kind`
 //                       (who discards: "cancel" the human, otherwise the machine) and `reason` (the wording)

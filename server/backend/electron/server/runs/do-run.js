@@ -1670,8 +1670,8 @@ function workEnd(chat, chatNow, u) {
     if (!store.workflowOpen(flowNow)) {
       // With open background work only what belongs to the TURN: "turnEnd" (the outer loop's
       // trigger after the turn). What hangs on "end" waits for the turn after which nothing is open any more.
-      if (backgroundOpen) fireHooks("turnEnd", { chat });
-      else fireHooks("end", { chat, lastResponse: u.lastResponse, error: u.error, parked: u.parked, durationS: Math.max(1, Math.round((Date.now() - u.runBegin) / 1000)) });
+      const outcome = { chat, lastResponse: u.lastResponse, error: u.error, parked: u.parked, durationS: Math.max(1, Math.round((Date.now() - u.runBegin) / 1000)) };
+      if (backgroundOpen) fireHooks("turnEnd", outcome); else fireHooks("end", outcome);
     }
     // Deferred: store what the verdict needs — a follow-up turn from the queue judges itself.
     if (backgroundOpen) {

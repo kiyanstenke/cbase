@@ -65,6 +65,12 @@ export function backgroundWork(chatId) {
   return out;
 }
 
+/**
+ * The background work of this chat that comes to an END by itself: all but the persistent monitors — a standing watch lives until
+ * somebody stops it, and whoever waits for "all work is over" would wait forever.
+ */
+export const endingWork = (chatId) => backgroundWork(chatId).filter((z) => !(z.kind === "monitor" && z.persistent));
+
 // ── End of work the turn core does not own ─────────────────────────────────────────────────────────────────────
 // A subagent reports its end to the turn holding it through the core (atEnd in do-run.js). A dynamic workflow lives outside
 // every turn: when it ends, a turn waiting for it (graph step) asks again through this hook whether it still has to hold — and

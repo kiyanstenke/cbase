@@ -28,7 +28,9 @@ gets an occurrence.
 **A run lasts as long as its work:** an occurrence that delegates (subagent, dynamic workflow, graph workflow in the background) closes at
 the end of the chat's work with the answer that evaluated the report. A graph workflow its instructions start in the job's own chat is
 the run: `run.js:scheduledWorkflowSeen` (called by the two workflow observers in `server.js`) closes it `ok` with the workflow's last
-output, `error` with its reason or `aborted` when it was cancelled.
+output, `error` with its reason or `aborted` when it was cancelled. Of the workflows it starts in the background one that never ran
+(dismissed) makes the run `error`, a stopped one `aborted`; how the others ended is told by the answer that evaluated them. A
+persistent monitor is a standing watch, not work of the run: it never holds a run open (`../runs/background.js:endingWork`).
 
 **The mapping turn ↔ run:** the occurrence carries the id of its run as the marker `scheduledRun` — in the queue entry, in the
 turn's input (`../runs/queue.js` deliverUserPrompt, `../runs/human-input.js` inputOf) and in the entry a gate creates behind a
