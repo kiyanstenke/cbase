@@ -47,6 +47,9 @@ export const LOG_CAP = 200;
 /** A chat shows this many runs — the newest. Whoever truncates says so. */
 export const RUNS_CAP = 20;
 
+// The entries that end an agent() call: with a result, failed (also skipped), or cut off with the whole run.
+const isEnd = (e) => e.kind === "result" || e.kind === "failed" || e.kind === "stopped";
+
 const RUN_END = new Set(["finished", "stopped", "failed", "interrupted"]);
 
 // The entries of one `n` from its LAST `launched` on — its newest attempt. An agent() call writes exactly one `launched`
@@ -61,14 +64,15 @@ function fromLastStart(entries) {
  * The state of ONE agent() call from its journal entries (journal order) — read from its last `launched` on: a restart
  * starts it anew, and a `result`/`failed` of the aborted attempt is not its state.
  *   finished · error · skipped (a failed one with the marker `skipped` — in the journal skipping still counts as
- *   failed) · stopped (the whole run was stopped before it had a result) · running · waiting (no slot, stagger or
+ *   failed) · stopped (the whole run ended — stop, script error — before it had a result) · running · waiting (no slot, stagger or
  *   parked at the usage limit) · without-result (the run is over, a result never came).
  * @param {Object[]} all  journal entries of this `n`
  * @param {{ runStatus: string, live?: { status?: string } | null }} o
  */
 export function agentState(all, { runStatus, live = null }) {
   const entries = fromLastStart(all);
-  const last = [...entries].reverse().find((e) => e.kind === "result" || e.kind === "failed") || null;
+  const last = [...entries].reverse().find(isEnd) || null;
+  if (last?.kind === "stopped") return "stopped";
   if (last?.kind === "result") return "finished";
   if (last?.kind === "failed") return last.skipped ? "skipped" : (runStatus === "stopped" ? "stopped" : "error");
   if (RUN_END.has(runStatus)) return runStatus === "stopped" ? "stopped" : "without-result";
@@ -149,7 +153,7 @@ export function treeView({ run, journal, events, live = new Map(), cap = null })
   const agents = attempts.map(([n, es]) => {
     const start = es.find((e) => e.kind === "launched") || {};
     const agentId = [...es].reverse().find((e) => e.agentId)?.agentId || "";
-    const end = [...es].reverse().find((e) => e.kind === "result" || e.kind === "failed") || null;
+    const end = [...es].reverse().find(isEnd) || null;
     const wait = [...es].reverse().find((e) => e.kind === "waiting") || null;
     const rec = agentId ? live.get(agentId) || null : null;
     const status = agentState(es, { runStatus: run.status, live: rec });

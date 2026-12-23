@@ -37,6 +37,7 @@
 //   - `sorted` in journal.js flat instead of recursive (or gone) => "key chain" red (at the schema of "drei");
 //   - removing the separator `\0` between prompt and options => "key chain" red;
 //   - removing `|| e.kind === "failed"` in createChain => "prefix rule" red (failed/skipped);
+//   - `outcomes` without the exception for the error "stopped" => "cut off" red;
 //   - a merely started entry breaking the prefix (`e.kind !== "result"`) => "prefix rule" red (only started).
 // Counter-tests of the branch chains:
 //   - `branchKey` with the slot without number (`slot:` instead of `slot:<i>`) => "key chain (branches)" red from "drei";
@@ -315,6 +316,25 @@ test("playback: hits go back in the completion order of the old run", () => {
 });
 
 // ── The branch calculation as pure functions (journal.js) ─────────────────────────────────────────────────────────────
+test("cut off with the whole run (`stopped`, in older journals `failed` with the error \"stopped\"): only started, the prefix holds behind it; skipped and really failed still break it", () => {
+  for (const kind of ["linear", "branches"]) {
+    const a = createChain([], { kind });
+    const keys = ["A", "B"].map((p) => a.further(p, "{}").key);
+    const journal = (end) => [
+      ...keys.map((k, i) => ({ kind: "launched", n: i + 1, key: k, ...(kind === "linear" ? {} : { chain: kind }) })),
+      { kind: "result", n: 2, key: keys[1], value: "b" }, { n: 1, key: keys[0], ...end },
+    ];
+    const served = (end) => { const c = createChain(journal(end)); return ["A", "B"].map((p) => c.further(p, "{}").cache?.value ?? null); };
+    for (const end of [{ kind: "stopped" }, { kind: "failed", error: "stopped" }]) {
+      assert.deepEqual(served(end), [null, "b"], `${kind} ${JSON.stringify(end)}`);
+      assert.deepEqual([...servedFromTheJournal(journal(end))], [2], `${kind}: the tree predicts the same`);
+    }
+    for (const end of [{ kind: "failed", error: "stopped", skipped: true }, { kind: "failed", error: "Exit 1" }]) {
+      assert.deepEqual(served(end), [null, null], `${kind} ${JSON.stringify(end)}`);
+    }
+  }
+});
+
 test("branches: fork/slot/join and \"replaced\" as a pure calculation, wording of the original (2.1.322 Zo/jn)", () => {
   const h = (...parts) => { const x = crypto.createHash("sha256"); for (const t of parts) x.update(t); return x.digest("hex"); };
   assert.equal(branchKey("P", "parallel", "fork"), h("P", "\0", "parallel", "\0", "fork"));

@@ -32,6 +32,7 @@ import crypto from "node:crypto";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { indent } from "./frame.js";
+import { ENTRY_KINDS } from "./journal.js";
 
 export const MESSAGE_STATES = Object.freeze(["delivered", "after_turn", "earmarked", "not_delivered"]);
 export const OF = Object.freeze(["agent", "human"]);
@@ -91,7 +92,7 @@ const ROW_ALIVE = new Set(["running", "interrupted"]);
 // The last state of an agent `n` in the journal: launched · started · result · failed (waiting and messages do not count).
 function lastStatus(journal, n) {
   let state = null;
-  for (const x of journal) if (x?.n === n && (x.kind === "launched" || x.kind === "started" || x.kind === "result" || x.kind === "failed")) state = x.kind;
+  for (const x of journal) if (x?.n === n && ENTRY_KINDS.includes(x.kind)) state = x.kind;
   return state;
 }
 const runningOf = (chatId) => access.runs().filter((l) => l.chatId === chatId && open(l));

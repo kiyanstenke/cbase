@@ -46,6 +46,9 @@
 // following ones may still hit); a failed or skipped one breaks it, as does a new or changed call, and in kind
 // "branches" also a result whose agent was started once more afterwards (baseline: "demoted"). "From the cache" only
 // means: finished with a result.
+// `stopped` is cbase's word for an agent that the end of the WHOLE run cut off (stop, script error; run.js): to the chain it
+// only started, the entry just keeps its worktree and consumption. Older journals say `failed` with the error "stopped" and
+// without `skipped` for it — read the same way (`outcomes`).
 //
 // For the progress tree the same calculation as a prediction over `n` (`servedFromTheJournal`).
 //
@@ -53,7 +56,7 @@
 import crypto from "node:crypto";
 
 export const KEY_VERSION = "v2:";
-export const ENTRY_KINDS = Object.freeze(["launched", "started", "result", "failed"]);
+export const ENTRY_KINDS = Object.freeze(["launched", "started", "result", "failed"]); // what the chain reads
 // Shape of the baseline (schema.json, resumeFromRunId): ^wf_[a-z0-9-]{6,}$
 export const RUN_ID_PATTERN = /^wf_[a-z0-9-]{6,}$/;
 // The chain kinds (see header). New runs compute `CHAIN_KIND_NEW`.
@@ -139,13 +142,15 @@ export function chainKindOf(entries = []) {
   return null;
 }
 
+// The entries that say something about an agent's state: one cut off with its whole run failed at nothing (see header).
+const outcomes = (entries) => entries.filter((e) => e?.key && ENTRY_KINDS.includes(e.kind) && !(e.kind === "failed" && e.error === "stopped" && !e.skipped));
+
 // LINEAR — the last state per key of an old journal: result beats started beats launched; failed stays failed until a
 // later result heals the same key (a resume that re-ran it).
 function statusPerKey(entries) {
   const rang = { launched: 0, started: 1, failed: 2, result: 3 };
   const m = new Map();
-  for (const e of entries) {
-    if (!e?.key || !(e.kind in rang)) continue;
+  for (const e of outcomes(entries)) {
     const old = m.get(e.key);
     if (!old || rang[e.kind] >= rang[old.kind] || e.kind === "result") m.set(e.key, e);
   }
@@ -158,8 +163,7 @@ function statusPerKey(entries) {
 // kinds (waiting, restart, message) change nothing.
 function statusTheBranches(entries) {
   const results = new Map(), due = new Set(), failed = new Set(), back = new Set();
-  for (const e of entries) {
-    if (!e?.key) continue;
+  for (const e of outcomes(entries)) {
     if (e.kind === "result") { results.set(e.key, e); back.delete(e.key); }
     else if (e.kind === "launched" || e.kind === "started") { if (results.delete(e.key)) back.add(e.key); due.add(e.key); }
     else if (e.kind === "failed") { results.delete(e.key); failed.add(e.key); }

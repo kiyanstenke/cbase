@@ -13,6 +13,7 @@
 //   - drop `registerHook("restartGrace", dynWorkflowsRestartGrace, …)` in server.js => "restart" red (the run stays interrupted);
 //   - drop the safety net (`.catch(… resumptionFailed …)` in run.js) => the throwing continuation becomes an unhandled
 //     rejection, the server process dies => "attempt cap" red (ECONNREFUSED at the next request);
+//   - run.js wasCutOff writes `failed` (with another error) again => both "resumeFromRunId after …" red (B and C start new processes);
 //   - remove the cache hit in run() (`cache` ignored) => "restart" and "resumeFromRunId" red (a new spawn for the finished agent).
 //   - newRun ignores the row's `startedAt` (Date.now() again) => "restart" red (the duration counted from the restart).
 // Orderly server end costs no attempt (one place reverted each time, this file and dynworkflows-server-end.test.js run):
@@ -333,6 +334,36 @@ test("resumeFromRunId + scriptPath: the same script delivers the prefix from the
     await ctx.waitForIdle();
   }, { claude });
 });
+
+// The end of the whole run is no failure of the agents it cut off: they run again, the finished ones behind them do not.
+for (const [how, status] of [["a stop", "stopped"], ["a script error", "failed"]]) {
+  test(`resumeFromRunId after ${how}: the agent that was still running runs again, the finished ones behind it come from the journal`, async () => {
+    await withAgentsServer(async (ctx) => {
+      const { base, chat, root } = ctx;
+      await ultracodeOn(base, chat.id);
+      const body = `const open = agent('A {TAG:ca} {GATE:ca}');
+const rest = await Promise.all([agent('B {TAG:cb}'), agent('C {TAG:cc}')]);
+${status === "failed" ? "if (!args.fixed) throw new Error('script broke');" : ""}
+return [await open, ...rest];`;
+      const r1 = await startAt(ctx, chat.id, "c1", { script: script("cut", body), args: { fixed: false } });
+      await ctx.gate.reached("ca-1");
+      const ended = (n) => store.readDynJournal(r1.runId).find((e) => e.n === n && e.kind !== "launched" && e.kind !== "started" && e.kind !== "waiting");
+      await waitForTruthy(() => (ended(2) && ended(3)) || null, "B and C are finished");
+      if (status === "stopped") await post(`${base}/api/chats/${chat.id}/dyn-workflows/runs/${r1.runId}/stop`, {});
+      assert.equal((await notMoreRunning(r1.runId)).status, status);
+      const cut = await waitForTruthy(() => ended(1), "A's end is in the journal");
+      await ctx.waitForIdle();
+      ctx.gate.open("ca-2");
+      const r2 = await startAt(ctx, chat.id, "c2", { scriptPath: r1.scriptPath, resumeFromRunId: r1.runId, args: { fixed: true } });
+      const e2 = await notMoreRunning(r2.runId);
+      assert.equal(e2.status, "finished", e2.error);
+      assert.deepEqual(e2.returnValue, ["Finding ca #2", "Finding cb #1", "Finding cc #1"]);
+      assert.deepEqual(["ca", "cb", "cc"].map((t) => spawns(root, t)), [2, 1, 1], "only the one cut off starts a process again");
+      assert.equal(cut.kind, "stopped");
+      await ctx.waitForIdle();
+    }, { claude });
+  });
+}
 
 // Seam of approval and resume: a resume without opt-in goes through the approval card — and stays a resume when accepted. The
 // card's job remembers the predecessor (`resumeOf`); without it the accepted run would start from scratch (spawn instead of

@@ -245,7 +245,7 @@ test("stop at the head: the human stop ends the whole run — route and event th
       // The button at the head sends `from: "human"`; the route sets the originator itself.
       const r = await post(`${base}/api/chats/${chat.id}/dyn-workflows/runs/${wf.runId}/stop`, { from: "human" });
       assert.equal(r.status, "stopped");
-      await journalHas(wf.runId, (j) => contains(j, 1, "failed"), "the worker has ended");
+      await journalHas(wf.runId, (j) => contains(j, 1, "stopped"), "the worker has ended");
       const b = await quiet(ctx, l, wf.runId);
       assert.equal(b.status, "stopped");
       assert.equal(b.stoppedOf, "human");

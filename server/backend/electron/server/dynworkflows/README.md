@@ -146,6 +146,7 @@ from `store/dynworkflow-runs.js`, never through this folder).
   provider/model/effort, `workflow` from a child, `chain` — the run's chain kind; if MISSING it was the linear one) ·
   `started` (`agentId`, `resumed` after a park) · `result` (`value`, `fromCache`, `worktree`, `tokens`/`tokenKind`, in
   kind "branches" possibly `replaced: <agentId>`) · `failed` (`error`, marker `skipped` only through the action) ·
+  `stopped` (cut off with the whole run by a stop or a script error; the chain reads it as "only started") ·
   `waiting` with `reason` `cap` (+ `cap: "run"|"user"`) · `stagger` · `storage` (+ `situation`) · `limit` (+ `image`
   of the parked agent) · `credit-gate` (+ `percent`, `window`, `until`) · `project` (+ `state` of the instance) ·
   `restart` with `from: "human"` (does not count for the prefix; the stall restart writes none) · `message`.

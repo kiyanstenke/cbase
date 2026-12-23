@@ -555,6 +555,9 @@ function checkSize(run2) {
   reportTree(run2);
 }
 
+// Did the WHOLE run end around its agents (stop, deletion, script error, server end)? Whoever was still working then did not fail.
+const cutOff = (run2) => run2.stopped || run2.silenced || run2.serverEnd || run2.closed;
+
 function closeCore(run2) {
   // Waiting calls drop out, occupied slots go back to the other runs, no stagger clock remains.
   run2.closed = true;
@@ -894,7 +897,8 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
           if (!run2.serverEnd) e.earmarked.unshift(...passedAlong);
           // An agent the server end aborted is INTERRUPTED, not failed: without an entry it does not break the
           // restart's prefix and runs anew there.
-          if (!run2.serverEnd) journal({ kind: "failed", n, key, phase: ph, error: String(x?.message || x) });
+          // The same for one whose start the end of the whole run cut off.
+          if (!cutOff(run2)) journal({ kind: "failed", n, key, phase: ph, error: String(x?.message || x) });
           throw x;
         }
         e.agentId = start.agentId;
@@ -911,7 +915,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
       // rec.usage counts across the continuation (agent-runtime); it is booked ONCE with the state after the follow-up.
       bookAgent(run2, info);
       const rep = info?.report || {};
-      const aborted = run2.serverEnd || run2.stopped || run2.silenced;
+      const aborted = cutOff(run2);
       // A CHANGED worktree stays in place (the core only removes unchanged ones) and is in the journal — from there the
       // completion notice names it, also after a restart. Named, never silently deleted.
       const wt = rep.worktree ? { worktree: { dir: String(rep.worktree), agentId: start.agentId } } : {};
@@ -922,9 +926,12 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
       const parts = info?.usage ? tokenParts(info.usage, info.billing) : null;
       const consumption = { ...(typeof rep.totalTokens === "number" ? { tokens: rep.totalTokens } : {}), ...(rep.tokenKind ? { tokenKind: rep.tokenKind } : {}),
         ...(parts && tokenSum(parts) + parts.cacheRead > 0 ? { tokenParts: parts } : {}) };
-      const skipped = e.skipped && rep.status === "stopped" && !run2.closed && !run2.silenced && !run2.serverEnd ? { skipped: true } : {};
+      const skipped = e.skipped && rep.status === "stopped" && !aborted ? { skipped: true } : {};
       // The reason in log(): for skipping the baseline's wording ("the user skips the agent"), not that of the stop.
       const nullReason = skipped.skipped ? "skipped by the user" : [rep.error || rep.status, rep.notes].filter(Boolean).join("\n");
+      // Cut off with the whole run (stop, script error): it did not fail — a resume starts it anew and still takes the
+      // finished ones behind it from the journal (journal.js `stopped`). At the server end nothing: the restart goes on here.
+      const wasCutOff = () => { if (!run2.serverEnd) journal({ kind: "stopped", n, key, phase: ph, agentId: start.agentId, ...wt, ...consumption }); return null; };
       if (output) {
         // With a schema the value is the checked object — never the last text. Without a valid object: null, and log()
         // names the agent.
@@ -933,7 +940,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
           journal({ kind: "result", n, key, phase: ph, agentId: start.agentId, ...wt, value: st.object, ...consumption, ...replacedField(start.agentId) });
           return st.object;
         }
-        if (aborted) return null;
+        if (aborted) return wasCutOff();
         const text = rep.status === "completed" ? withoutResultText({ label, n, agentId: start.agentId, snapshot: st, followedUp }) : null;
         if (text) event({ kind: "log", text });
         else nullLog({ label, n, agentId: start.agentId, reason: nullReason });
@@ -945,11 +952,10 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
         journal({ kind: "result", n, key, phase: ph, agentId: start.agentId, ...wt, value, ...consumption, ...replacedField(start.agentId) });
         return value;
       }
-      // Failed (limit without auto-continue, stall after the restarts, crash): null, and log() names the agent — not
-      // when the whole run was aborted. It is in the journal anyway (except at the server end): the tree reads
-      // "stopped" or "skipped" from it.
-      if (!aborted) nullLog({ label, n, agentId: start.agentId, reason: nullReason });
-      if (!run2.serverEnd) journal({ kind: "failed", n, key, phase: ph, agentId: start.agentId, ...wt, error: String(rep.error || rep.status || "no result"), ...consumption, ...skipped });
+      if (aborted) return wasCutOff();
+      // Failed (limit without auto-continue, stall after the restarts, crash): null, and log() names the agent.
+      nullLog({ label, n, agentId: start.agentId, reason: nullReason });
+      journal({ kind: "failed", n, key, phase: ph, agentId: start.agentId, ...wt, error: String(rep.error || rep.status || "no result"), ...consumption, ...skipped });
       return null;
     })().finally(() => {
       reportLeftBehind(run2, e);

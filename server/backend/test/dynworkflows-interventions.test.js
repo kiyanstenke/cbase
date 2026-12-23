@@ -218,7 +218,7 @@ test("no mix-up: there is no \"stop per agent\" for workflow agents; the subagen
       const header = await post(`${base}/api/chats/${chat.id}/dyn-workflows/runs/${wf.runId}/stop`, {});
       assert.equal(header.status, "stopped");
       gate.open("v");
-      await journalHas(wf.runId, (j) => has(j, 1, "failed"), "V ends with the run");
+      await journalHas(wf.runId, (j) => has(j, 1, "stopped"), "V ends with the run");
       const b = await treeOf(ctx, wf.runId);
       assert.equal(b.agents[0].status, "stopped", "stopped with the run is not skipped");
       await ctx.waitForIdle();
