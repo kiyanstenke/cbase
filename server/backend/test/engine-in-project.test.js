@@ -310,8 +310,8 @@ test("(C) code view of a converted project: no file path follows a link out of t
         try {
           const r = JSON.parse((await enabled(`${P}/context/import-folders`, { method: "POST" })).text);
           assert.deepEqual(r, {
-            imported: ["context: PROJECT_INFORMATION/own.md"],
-            skipped: ["bashrc.md", "data"].map((n) => `context: PROJECT_INFORMATION/${n} (link, not followed)`),
+            imported: ["PROJECT_INFORMATION/own.md"],
+            skipped: ["bashrc.md", "data"].map((n) => `PROJECT_INFORMATION/${n} (Link, nicht verfolgt)`),
           });
           assert.doesNotMatch((await enabled(`${P}/context`)).text, /B-SECRET|B-DATA/);
         } finally { fs.rmSync(info, { recursive: true }); }

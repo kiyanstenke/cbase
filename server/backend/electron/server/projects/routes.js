@@ -715,36 +715,36 @@ export async function contextProjectRoutes(ctx) {
           // The same limit as /files/read (devtools/code-route.js fileLimit); links and special files are named, never opened.
           let dg = {};
           try { const limit = fileLimit(proj.path, { instance: instanceForProject(pid) }); if (limit) dg = { limit }; } catch (e) { return send(res, 409, { error: String(e?.message || e) }); }
-          const imported = [], skipped = [];
-          const REASON = { link: "link, not followed", special: "not a regular file", EOUTSIDE: "link, not followed", ENOFILE: "not a regular file", ETOOLARGE: "too large" };
+          // Both folders are listed before the first effect: one that cannot be read ends the import with an error, half done is nothing.
+          let entries;
+          try { entries = ["PROJECT_INFORMATION", "PROJECT-INFORMATION"].flatMap((folder) => entriesBelow(proj.path, folder, dg)); } catch (e) { return send(res, 400, { error: String(e?.message || e) }); }
+          const reasonOf = (code) => (code === "link" || code === "EOUTSIDE" ? T("link, not followed")
+            : code === "special" || code === "ENOFILE" ? T("not a regular file") : code === "ETOOLARGE" ? T("too large") : T("not readable"));
+          // The clients show the first of `skipped` with their reason: what is already there comes last.
+          const imported = [], skipped = [], present = [];
           // PROJECT_INFORMATION → project_context (every file one entry, category from the file name)
           const seen = new Set(store.listProjectContext(pid, { withBody: false }).map((c) => c.source));
-          for (const rootName of ["PROJECT_INFORMATION", "PROJECT-INFORMATION"]) {
-            let entries;
-            try { entries = entriesBelow(proj.path, rootName, dg); } catch (e) { return send(res, 400, { error: String(e?.message || e) }); }
-            for (const { rel: source, kind } of entries) {
-              const name = path.posix.basename(source);
-              if (name.startsWith(".")) continue;
-              const label = `context: ${source}`;
-              if (seen.has(source)) { skipped.push(label + " (exists already)"); continue; }
-              if (kind !== "file") { skipped.push(`${label} (${REASON[kind]})`); continue; }
-              let content;
-              try { content = readTextBelow(proj.path, source, { ...dg, maxBytes: 2_000_000 }); }
-              catch (e) { skipped.push(`${label} (${REASON[e?.code] || "not readable"})`); continue; }
-              const base = name.replace(/\.md$/i, "").toLowerCase();
-              const category = FILE_CATEGORY_MAP[base] || "overview";
-              store.createProjectContext(pid, {
-                category,
-                title: firstHeading(content) || name.replace(/\.md$/i, ""),
-                body: content,
-                tags: FILE_CATEGORY_MAP[base] ? "" : base, // keep unknown file names as a tag
-                source,
-              });
-              seen.add(source);
-              imported.push(label);
-            }
+          for (const { rel: source, kind } of entries) {
+            const name = path.posix.basename(source);
+            if (name.startsWith(".") && kind !== "unreadable") continue; // a folder that is not read counts, whatever its name
+            if (seen.has(source)) { present.push(`${source} (${T("exists already")})`); continue; }
+            if (kind !== "file") { skipped.push(`${source} (${reasonOf(kind)})`); continue; }
+            let content;
+            try { content = readTextBelow(proj.path, source, { ...dg, maxBytes: 2_000_000 }); }
+            catch (e) { skipped.push(`${source} (${reasonOf(e?.code)})`); continue; }
+            const base = name.replace(/\.md$/i, "").toLowerCase();
+            const category = FILE_CATEGORY_MAP[base] || "overview";
+            store.createProjectContext(pid, {
+              category,
+              title: firstHeading(content) || name.replace(/\.md$/i, ""),
+              body: content,
+              tags: FILE_CATEGORY_MAP[base] ? "" : base, // keep unknown file names as a tag
+              source,
+            });
+            seen.add(source);
+            imported.push(source);
           }
-          return send(res, 200, { imported, skipped });
+          return send(res, 200, { imported, skipped: [...skipped, ...present] });
         }
 
         // Project context (categorized). Contains the OWN entries PLUS those from the adopted workspace categories

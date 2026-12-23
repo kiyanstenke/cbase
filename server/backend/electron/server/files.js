@@ -184,7 +184,8 @@ function readFileInArea(projectPath, abs, area) {
 const areaOrProject = (limit, base) => areaFor(limit, base) || [realPath(base)];
 
 /** Everything below `folder` (a name in the project root) that is no folder: `[{ rel, kind: "file" | "link" | "special" }]`, per
- *  level by name, folders in their place. `folder` as a link is reported itself; a missing one gives an empty list. */
+ *  level by name, folders in their place; a folder that cannot be read stands there itself (`kind: "unreadable"`). `folder` as a
+ *  link is reported itself; a missing one gives an empty list, an unreadable one throws — it is not empty. */
 export function entriesBelow(projectPath, folder, { limit } = {}) {
   const base = path.resolve(projectPath);
   const start = path.join(base, folder);
@@ -195,7 +196,13 @@ export function entriesBelow(projectPath, folder, { limit } = {}) {
     if (abs === start && !e.isSymbolicLink()) return false;
     out.push({ rel: toRel(projectPath, abs), kind: e.isFile() ? "file" : e.isSymbolicLink() ? "link" : "special" });
     return false;
-  });
+  }, { onError: (abs, e) => {
+    const inside = abs.startsWith(start + path.sep);
+    if (!inside && abs !== start && abs !== base) return;
+    const link = e?.code === "ELOOP" || e?.code === "ENOTDIR"; // swapped after the listing
+    if (!inside && !link) throw new Error(T`Folder not readable: ${toRel(projectPath, abs) || "."}`);
+    out.push({ rel: toRel(projectPath, abs), kind: link ? "link" : "unreadable" });
+  } });
   const byLevel = (a, b) => {
     const x = a.rel.split("/"), y = b.rel.split("/");
     let i = 0;

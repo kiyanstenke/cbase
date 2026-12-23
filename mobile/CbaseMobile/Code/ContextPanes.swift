@@ -765,15 +765,23 @@ struct ProjectContextPane: View {
     private func importFolders() async {
         importState = .running(L("Importing…"))
         struct Response: Decodable { let imported: [String]?; let skipped: [String]? }
-        if let response: Response = try? await client.post("/api/projects/\(projectId)/context/import-folders") {
-            importState = .ok(L("{imported} imported, {skipped} skipped.", [
+        do {
+            let response: Response = try await client.post("/api/projects/\(projectId)/context/import-folders")
+            // The first ones left out, by name and reason (the server sends both in the UI language); the web shows as many
+            // (web/src/lib/context-import.ts).
+            let skipped = response.skipped ?? []
+            let skippedShown = 5
+            var lines = [L("{imported} imported, {skipped} skipped.", [
                 "imported": response.imported?.count ?? 0,
-                "skipped": response.skipped?.count ?? 0
-            ]))
+                "skipped": skipped.count
+            ])]
+            lines += skipped.prefix(skippedShown)
+            if skipped.count > skippedShown { lines.append(L("+{n} more", ["n": skipped.count - skippedShown])) }
+            importState = .ok(lines.joined(separator: "\n"))
             await loadItems()
             await loadCounts()
-        } else {
-            importState = .error(L("Could not be loaded"))
+        } catch {
+            importState = .error(error.localizedDescription)
         }
     }
 }

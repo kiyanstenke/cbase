@@ -581,6 +581,7 @@
     "ios-history-without-points.test.mjs",
     "clone-ios-binding.test.mjs",
     "context-display-binding.test.mjs",
+    "context-import.test.mjs",
     "running-tasks-binding.test.mjs",
     "running-tasks.test.mjs",
     "bar-instance-binding.test.mjs",

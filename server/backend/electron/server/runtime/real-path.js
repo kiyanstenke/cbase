@@ -503,12 +503,13 @@ export function removeInArea(filePath, realW) {
 /** The walk over a tree that never leaves the start folder: `visit(abs, dirent, { open })` per entry — `true` for a folder
  *  descends (O_NOFOLLOW from the pinned parent folder), `open()` opens a file O_NOFOLLOW|O_NONBLOCK (→ fd, the caller closes
  *  it). Symlinks are neither folder nor file (Dirent) and are never entered. `visit` returns `"hold"` to end the walk. The
- *  start folder is checked if `realW` is set. */
-export function traverseWithoutReferences(start, realW, visit) {
+ *  start folder is checked if `realW` is set. A folder that cannot be opened or read is left out; whoever must not take that for
+ *  "empty" passes `onError(abs, error)` (ELOOP/ENOTDIR: by now a link or no folder). */
+export function traverseWithoutReferences(start, realW, visit, { onError = null } = {}) {
   let hold = false;
   const walk = (fd, folder) => {
     let entries;
-    try { entries = fs.readdirSync(inFolder(fd, folder, ""), { withFileTypes: true }); } catch { return; }
+    try { entries = fs.readdirSync(inFolder(fd, folder, ""), { withFileTypes: true }); } catch (e) { onError?.(folder, e); return; }
     for (const e of entries) {
       if (hold) return;
       const abs = path.join(folder, e.name);
@@ -517,7 +518,7 @@ export function traverseWithoutReferences(start, realW, visit) {
       if (r === "hold") { hold = true; return; }
       if (r === true && e.isDirectory()) {
         let kind;
-        try { kind = fs.openSync(at, O.O_RDONLY | O.O_DIRECTORY | O.O_NOFOLLOW); } catch { continue; }
+        try { kind = fs.openSync(at, O.O_RDONLY | O.O_DIRECTORY | O.O_NOFOLLOW); } catch (err) { onError?.(abs, err); continue; }
         try { walk(kind, abs); } finally { fs.closeSync(kind); }
       }
     }

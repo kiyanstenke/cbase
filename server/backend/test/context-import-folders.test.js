@@ -6,11 +6,13 @@
 //       file (FIFO) is never opened. Both stand under "skipped" with the reason, a file over 2 MB likewise.
 //   (3) What was a regular file in the listing and is a link or a FIFO when it is read gives nothing away either: the check is on
 //       the opened descriptor.
+//   (4) A folder that cannot be read is not an empty one: below PROJECT_INFORMATION it stands under "skipped", PROJECT_INFORMATION itself
+//       is an error, and then nothing has been imported.
 // For a project in its own container: engine-in-project.test.js (C).
 //
 // COUNTER-TESTS (each shown red, then restored): the route with its walk over readdirSync/readFileSync (the old state) => (2) red: the
 //   content behind the links is imported, a link to a folder or without a target ends the import with 500, a FIFO stops the backend;
-//   files.js readTextBelow with fs.readFileSync(abs) => (3) red.
+//   files.js readTextBelow with fs.readFileSync(abs) => (3) red; files.js entriesBelow without `onError` => (4) red (200, both folders look empty).
 //
 // Run: node --test server/backend/test/context-import-folders.test.js
 import assert from "node:assert/strict";
@@ -21,6 +23,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { entriesBelow, readTextBelow } from "../electron/server/files.js";
+import { T } from "../electron/server/i18n.js";
 import { ok as json, makeWorkspace, withServer } from "./server-harness.mjs";
 
 const put = (root, rel, content) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, content); };
@@ -47,19 +50,45 @@ test("(1)(2) regular files are imported in order; links, special and large files
     const run = () => json(`${base}/api/projects/${proj.id}/context/import-folders`, { method: "POST" });
 
     const r = await run();
-    const C = "context: PROJECT_INFORMATION";
-    assert.deepEqual(r.imported, [`${C}/a/c.md`, `${C}/a/z.md`, `${C}/b.md`]);
-    assert.deepEqual(r.skipped, [
-      `${C}/big.md (too large)`, `${C}/dead.md (link, not followed)`, `${C}/folder (link, not followed)`, `${C}/inside.md (link, not followed)`,
-      `${C}/note.md (link, not followed)`, `${C}/pipe.md (not a regular file)`, "context: PROJECT-INFORMATION (link, not followed)",
-    ]);
+    const I0 = "PROJECT_INFORMATION";
+    assert.deepEqual(r.imported, [`${I0}/a/c.md`, `${I0}/a/z.md`, `${I0}/b.md`]);
+    const LINK = T("link, not followed");
+    const left = [
+      `${I0}/big.md (${T("too large")})`, `${I0}/dead.md (${LINK})`, `${I0}/folder (${LINK})`, `${I0}/inside.md (${LINK})`,
+      `${I0}/note.md (${LINK})`, `${I0}/pipe.md (${T("not a regular file")})`, `PROJECT-INFORMATION (${LINK})`,
+    ];
+    assert.deepEqual(r.skipped, left);
     const entries = await json(`${base}/api/projects/${proj.id}/context`);
     assert.ok(!JSON.stringify(entries).includes("OUTSIDE-SECRET"), "nothing from outside in the project context");
     assert.ok(JSON.stringify(entries).includes("Bravo"));
 
     const again = await run();
     assert.deepEqual(again.imported, []);
-    assert.equal(again.skipped.filter((s) => s.endsWith("(exists already)")).length, 3);
+    assert.deepEqual(again.skipped, [...left, ...r.imported.map((f) => `${f} (${T("exists already")})`)], "what is already there comes last");
+  });
+});
+
+test("(4) an unreadable folder is named, an unreadable PROJECT_INFORMATION is an error before anything is imported", { timeout: 60_000 }, async () => {
+  await withServer(async ({ base, wsPath }) => {
+    const ws = await makeWorkspace(base, "CU", wsPath);
+    const dir = path.join(wsPath, "shop");
+    put(dir, "PROJECT_INFORMATION/a.md", "# A");
+    put(dir, "PROJECT_INFORMATION/closed/b.md", "# B");
+    put(dir, "PROJECT-INFORMATION/c.md", "# C");
+    const proj = await json(`${base}/api/workspaces/${ws.id}/projects`, { method: "POST", body: JSON.stringify({ name: "shop", path: dir }) });
+    const url = `${base}/api/projects/${proj.id}/context/import-folders`;
+    const closed = [path.join(dir, "PROJECT_INFORMATION", "closed"), path.join(dir, "PROJECT-INFORMATION")];
+    try {
+      for (const c of closed) fs.chmodSync(c, 0o000);
+      const refused = await fetch(url, { method: "POST" });
+      assert.equal(refused.status, 400);
+      assert.equal((await refused.json()).error, T`Folder not readable: ${"PROJECT-INFORMATION"}`);
+      assert.deepEqual(await json(`${base}/api/projects/${proj.id}/context`), [], "nothing half done");
+      fs.chmodSync(closed[1], 0o755);
+      assert.deepEqual(await json(url, { method: "POST" }), {
+        imported: ["PROJECT_INFORMATION/a.md", "PROJECT-INFORMATION/c.md"], skipped: [`PROJECT_INFORMATION/closed (${T("not readable")})`],
+      });
+    } finally { for (const c of closed) fs.chmodSync(c, 0o755); }
   });
 });
 

@@ -13,6 +13,7 @@ import {
 } from "@/components/CbKit";
 import { CategoryBar, CategorySymbol } from "@/components/CategoryBar";
 import { useConfirm } from "@/components/Prompts";
+import { skippedLines } from "@/lib/context-import";
 import { ContainScope, Contained, useHeightMemory } from "@/lib/contain";
 
 // ── The project context in the form of the instances ─────────────────────────
@@ -88,7 +89,7 @@ export function ProjectContextPane({
   const [category, setCategory] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [importMsg, setImportMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string } | null>(null);
+  const [importMsg, setImportMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string; skipped?: string[] } | null>(null);
   const [dumpText, setDumpText] = useState("");
   const [dumpBusy, setDumpBusy] = useState(false);
   const [dumpResult, setDumpResult] = useState<DumpResult | null>(null);
@@ -296,7 +297,7 @@ export function ProjectContextPane({
     setImportMsg({ tone: "warn", text: t("Importing…") });
     try {
       const r = await api<{ imported: string[]; skipped: string[] }>(`/api/projects/${projectId}/context/import-folders`, { method: "POST" });
-      setImportMsg({ tone: "ok", text: t("{imported} imported, {skipped} skipped.", { imported: r.imported.length, skipped: r.skipped.length }) });
+      setImportMsg({ tone: "ok", text: t("{imported} imported, {skipped} skipped.", { imported: r.imported.length, skipped: r.skipped.length }), skipped: skippedLines(r.skipped, (n) => t("+{n} more", { n })) });
       await refresh();
     } catch (e) {
       setImportMsg({ tone: "danger", text: t("Error: {msg}", { msg: (e as Error).message }) });
@@ -389,7 +390,10 @@ export function ProjectContextPane({
         )}
       </PagesHeader>
 
-      {subTab === "memory" && importMsg && <div className="pb-4"><Hint tone={importMsg.tone}>{importMsg.text}</Hint></div>}
+      {subTab === "memory" && importMsg && <div className="pb-4"><Hint tone={importMsg.tone}>
+        {importMsg.text}
+        {importMsg.skipped?.map((line) => <div key={line} className="break-words">{line}</div>)}
+      </Hint></div>}
 
       {/* The content of the sub-tab fades in on switching (dumpster ↔ memory). */}
       <TabFade token={subTab} className="flex min-h-0 flex-1 flex-col">
