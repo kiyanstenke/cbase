@@ -37,7 +37,7 @@ import { running } from "../electron/server/runs/state.js";
 import { containerName } from "../electron/server/projectbox/creation.js";
 import { TREE_SCRIPT, openFromQuery } from "../electron/server/projectbox/instances-tree.js";
 import { actionBegins, actionEnds } from "../electron/server/projectbox/instance-action-status.js";
-import { json, withAgentsServer } from "./agent-harness.mjs";
+import { json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 import { fakeDocker } from "./fake-docker.mjs";
 import { realGit, gitLocation } from "./projectbox-git-scenario.mjs";
 
@@ -128,6 +128,64 @@ test("(6) project folder in a code repo: root question in the same exec, one row
       });
     });
   } finally {
+    fd.cleanUp();
+    fs.rmSync(o.location, { recursive: true, force: true });
+  }
+});
+
+// (7) A read that began before a branch switch is not the answer to a query after it — it would also stay in the memory as the state
+// of now. The wrapper reads like the real docker and holds only the ANSWER of the first tree read of main; the exec into the copy shows
+// that the second tree has asked every instance. Counter-test: the in-flight key without the marker => red (the old branch).
+test("(7) a query after a branch switch does not get the answer of a read that began before it", async () => {
+  const fd = await fakeDocker();
+  const o = gitLocation("cbase-git-in8f-");
+  const [hold, taken, reached, wrapper] = ["hold", "taken", "reached", "docker-held"].map((n) => path.join(fd.dir, n));
+  try {
+    await withAgentsServer(async (ctx) => {
+      await withEnvironment({ ...o.env, ...ops(fd, o), CBASE_DOCKER_BIN: wrapper }, async () => {
+        const P = path.join(ctx.root, "workspace", "flight-in8");
+        const A = path.join(P, "app");
+        fs.mkdirSync(A, { recursive: true });
+        realGit(A, ["init", "-q", "-b", "main"], o.env);
+        fs.writeFileSync(path.join(A, "a.txt"), "a\n");
+        realGit(A, ["add", "-A"], o.env);
+        realGit(A, ["commit", "-q", "-m", "one"], o.env);
+        realGit(A, ["branch", "other"], o.env);
+        const p = await ctx.projectWithoutInstance({ name: "Flight project", path: P });
+        const main = `cbase-p-${p.id}`;
+        containerStart(fd, o, main);
+        store.createProjectInstance({ projectId: p.id, state: "ready", convertedAt: Date.now(), containerId: main });
+        const copy = containerName(p.id, "copy-k1");
+        containerStart(fd, o, copy);
+        store.createStackCopy({ projectId: p.id, name: "k1", state: "ready" });
+        store.createProjectInstance({ projectId: p.id, instance: "copy-k1", state: "ready", convertedAt: Date.now(), containerId: copy });
+        fs.writeFileSync(wrapper, `#!/bin/sh
+case "$*" in *" ${main} "*"docker ps -a --format"*)
+  if [ -e '${hold}' ] && mkdir '${taken}' 2>/dev/null; then
+    '${fd.bin}' "$@" > '${fd.dir}/answer'; r=$?; touch '${reached}'
+    while [ -e '${hold}' ]; do sleep 0.05; done
+    cat '${fd.dir}/answer'; exit $r
+  fi;; esac
+exec '${fd.bin}' "$@"
+`, { mode: 0o755 });
+        const url = `${ctx.base}/api/projects/${p.id}/instances`;
+        const branchIn = (r) => r.body.instances[0].repos.list?.map((x) => x.branch);
+        fs.writeFileSync(hold, "");
+        const before = response(`${url}?open=main`);
+        await waitForTruthy(() => fs.existsSync(reached), "the first read has its answer");
+        const sw = await fetch(`${url}/main/branch`, { method: "POST", headers: { "Content-Type": "application/json", Connection: "close" }, body: JSON.stringify({ repo: "app", branch: "other" }) });
+        assert.equal(sw.status, 200, await sw.text());
+        const from = fd.calls({ daemon: "host" }).length;
+        const after = response(`${url}?fresh=1`);
+        await waitForTruthy(() => execsFrom(fd, from)[copy], "the second tree has asked every instance");
+        fs.rmSync(hold);
+        assert.deepEqual(branchIn(await before), ["main"], "CT: the held answer is the one from before the switch");
+        assert.deepEqual(branchIn(await after), ["other"]);
+        assert.deepEqual(branchIn(await response(url)), ["other"], "the memory");
+      });
+    });
+  } finally {
+    fs.rmSync(hold, { force: true });
     fd.cleanUp();
     fs.rmSync(o.location, { recursive: true, force: true });
   }

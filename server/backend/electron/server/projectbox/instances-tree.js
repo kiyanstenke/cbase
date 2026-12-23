@@ -43,7 +43,8 @@
 // instance-actions.js over all repos — with `GIT_OPTIONAL_LOCKS=0` so reading foreign repos takes no `index.lock`. An instance that is
 // not `ready` (stopped, being built …) is never asked (no exec into a standing container): not named it carries
 // `{ loaded: false, open: false }` (never an empty list), named `{ loaded: false, open: true, error }`. Two simultaneous queries of
-// the same instance share the call (web and iOS).
+// the same instance in the same state (`marker`, see "SUMMARY") share the call (web and iOS); one that began before a branch switch
+// is not the answer to a query after it.
 //
 // PARTIAL SOURCES: each has its own cap and its `loaded`/`error`; a failing one never tears down the tree. The exec carries
 // TREE_CAP_MS (knob CBASE_INSTANCE_TREE_MS), the resource measurement RESOURCES_CAP_MS (CBASE_INSTANCE_TREE_RES_MS; afterwards null,
@@ -197,10 +198,10 @@ async function details(proj, inst) {
   return { container, repos: { loaded: true, open: true, error: "", list } };
 }
 
-// Two simultaneous queries of the same instance share the exec (identifier → promise, only while it runs).
+// Two simultaneous queries of the same instance in the same state share the exec (identifier and marker → promise, only while it runs).
 const inFlight = new Map();
-function detailsShared(proj, inst) {
-  const k = String(inst.identifier || `${inst.projectId}/${inst.instance}`);
+function detailsShared(proj, inst, state) {
+  const k = `${inst.identifier || `${inst.projectId}/${inst.instance}`} ${state}`;
   const existing = inFlight.get(k);
   if (existing) return existing;
   const z = details(proj, inst).catch((e) => {
@@ -227,7 +228,7 @@ async function readOrNew(proj, inst, name, fresh) {
   const old = read.get(k);
   if (!fresh && old && old.marker === m && Date.now() - old.time < slider("CBASE_INSTANCE_SUMMARY_MS", SUMMARY_MS)) return old.parts;
   const time = Date.now();
-  const t = await detailsShared(proj, inst);
+  const t = await detailsShared(proj, inst, m);
   const parts = { container: { ...t.container, asOf: time }, repos: { ...t.repos, asOf: time } };
   read.set(k, { time, marker: m, parts });
   return parts;
