@@ -352,6 +352,9 @@ async function checkOnce(pid) {
   let asy;
   try { asy = await quietAsync(pid, proj, a); } catch (e) { asy = { holders: [{ kind: "check", id: "quiet", name: "", text: short(e?.message || e), stoppable: false }] }; }
   // 3. once more synchronously (what still got through between 1 and 2 as a follow-up step).
+  // Reverted in the meantime (`revert` — for the reader the job waits): this check has no job any more; a new one asks again itself.
+  const now = store.layoutJob(pid);
+  if (!now || !inQuietCheck(now)) return;
   const s2 = quietSync(pid);
   const holders = [...s2.holders, ...asy.holders];
   last.set(pid, { asyncHolders: asy.holders, at: Date.now() });
@@ -483,13 +486,14 @@ export async function takeOver(pid, proj, body) {
   return { status: 202, body: { job: jobView(pid) } };
 }
 
-/** DELETE …/layout/job — "revert": only in `waiting` and in `error` before the turn point. */
+/** DELETE …/layout/job — "revert": only in `waiting` (also during a quiet check, checkOnce notices it) and in `error` before the turn
+ *  point. */
 export function revert(pid) {
   if (!projectboxOps()) return { status: 404, body: { error: ONLY_IN_OPS } };
   const a = store.layoutJob(pid);
   if (!a || a.state === "finished") return response(404, "NO_JOB", T("There is no open order."));
   if (a.state === "error" && !a.turned && a.backward) return returnPathOpen();
-  if (!(a.state === "waiting" || (a.state === "error" && !a.turned))) {
+  if (!(viewState(a) === "waiting" || (a.state === "error" && !a.turned))) {
     return response(409, "JOB_RUNNING", T("The order is already running (or stopped after the point of no return) — it can no longer be reverted."), { state: a.state });
   }
   store.deleteLayoutJob(pid);

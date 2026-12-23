@@ -53,6 +53,9 @@
 //        `waiting` (CT: `running`, 409 LAYOUT_RUNNING), starts wait; a follow-up step held there (doRun with `parentSince`, like the
 //        graph driver) starts after the fall back to `waiting` (CT: it stood until the end of the job), a later message of the human
 //        does not.
+//   (B9) The withdrawal during the quiet check: 200, the job is gone, and the check that comes back finds nothing of its own — it
+//        neither executes nor touches a job taken over in the meantime. CT: `revert` with the raw state => 409; `checkOnce` without the
+//        look at the row after the search => the new job is executed without a check of its own.
 //
 // SABOTAGES ON THE PRODUCT (each red):
 //   1. idle.js verdictTheLock without the pass `parentSince < since`        => (R) red ("subagent with parentSince < since: through")
@@ -109,7 +112,7 @@ import { setProcessSeam } from "../electron/server/projectbox/relocation/process
 import { createProviderPark, wakeProjectWaiting } from "../electron/server/dynworkflows/parking.js";
 import { dynWorkflowSituation, stopDynWorkflow } from "../electron/server/dynworkflows/run.js";
 import { createTerminal, killTerminal, terminalSessions } from "../electron/server/terminal.js";
-import { runChildren } from "../electron/server/runs/state.js";
+import { runChildren, running } from "../electron/server/runs/state.js";
 import { EDITOR_LOCATIONS, PROC_SEARCH, procCore, setProcSearchSeam } from "../electron/server/projectbox/layout/proc-program.js";
 import {
   forgetJobs, layoutReader, checkBackLayout, layoutRestartGrace, quietCheckRunning, quietSync, setDynWorkflowAccess,
@@ -874,6 +877,55 @@ test("(B6/B8) “again” before the turnaround with a living copy => 409 COPY_O
     assert.equal(r.status, 202, JSON.stringify(r.body));
     await waitForTruthy(() => executed.length === 1, "to the execution after “again”");
   });
+});
+
+// ── (B9) withdrawing during the quiet check ────────────────────────────────────────────────────────────────────────────────
+test("(B9) withdrawing while the quiet check runs: 200, the job is gone, and the check coming back does not execute a job taken over since", async () => {
+  await withJob(async ({ ctx, fd, reader, executed }) => {
+    fd.openGate("exec");
+    const dir = tmp("proc-b9");
+    let terminal = null;
+    try {
+      const proj = await projectWithFolders(ctx);
+      const pid = proj.id;
+      assert.equal((await request(`${ctx.base}/api/chats/${ctx.chat.id}`, { method: "PATCH", body: { projectId: pid } })).status, 200);
+      // A terminal at its prompt: the check asks the container about it, and it does not hold.
+      terminal = (await inProject(ctx, pid, "/terminal", { method: "POST", body: { cols: 80, rows: 24 } })).body.id;
+      const pgid = await waitForTruthy(() => terminalSessions().find((s) => s.id === terminal)?.pgid || null, "the group of the shell in the container");
+      fakeProc(dir, { itself: process.pid }).process({ pid: pgid, comm: "sh", pgid, sid: pgid, tpgid: pgid, cwd: proj.path });
+      setProcSearchSeam({ root: dir });
+      const id = await check(ctx, reader, pid, STEPS);
+      // A turn holds the job in `waiting` (the take-over itself asks the container); after it the next check stands at the gate.
+      running.add(ctx.chat.id);
+      try { assert.equal((await takeOver(ctx, pid, { steps: STEPS, check: id })).status, 202); await quietFinished(pid); } finally { running.delete(ctx.chat.id); }
+      assert.equal(store.layoutJob(pid).state, "waiting");
+      gateClosed(fd, "exec");
+      checkBackLayout(pid);
+      await waitForTruthy(() => fs.existsSync(`${gatePath(fd, "exec")}.waiting`), "the check at the exec");
+      const old = store.layoutJob(pid);
+      assert.deepEqual([old.state, old.step], ["running", "quiet"]);
+      const r = await inProject(ctx, pid, "/layout/job", { method: "DELETE" });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(store.layoutJob(pid), null);
+      assert.equal(lockStands(pid), false);
+      // A new job taken over in the meantime (written directly: the take-over would stand at the same gate): the old check has said
+      // nothing about it — it stays `waiting` until its own.
+      store.createLayout({ projectId: pid, plan: old.plan, confirmed: old.confirmed });
+      fd.openGate("exec");
+      await quietFinished(pid);
+      assert.deepEqual([executed.length, store.layoutJob(pid)?.state], [0, "waiting"], "the check of the withdrawn job moved the new one");
+      store.deleteLayoutJob(pid);
+      // CT: the same check without the withdrawal does execute — nothing else held it.
+      const next = await check(ctx, reader, pid, STEPS);
+      assert.equal((await takeOver(ctx, pid, { steps: STEPS, check: next })).status, 202);
+      await quietFinished(pid);
+      assert.equal(executed.length, 1);
+    } finally {
+      fd.openGate("exec");
+      if (terminal) killTerminal(terminal);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, { fdOpts: { execGate: "exec" } });
 });
 
 // ── (B7) the short `running` of the quiet check ────────────────────────────────────────────────────────────────────────────
