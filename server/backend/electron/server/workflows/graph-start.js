@@ -686,6 +686,15 @@ function graphCandidates() {
     // other earmarked row is redeemed by the end of its turn (or by backgroundStart).
     if (z.status === "earmarked" && !(z.worktree && z.worktreePath)) continue;
     list.push({
+/**
+ * Hook "afterLimitCancel": the parked continuation of the start turn is discarded — that turn has no clean end any more, so
+ * its earmarked workflow is dismissed like after a stop (the human cancelled or switched auto-continue off) or an error
+ * (cbase gave up). A compaction's or verdict's row is not the turn.
+ */
+function graphLimitCancelHook({ chat, row, kind }) {
+  if ((row?.kind || "run") === "run") graphTurnCompletion(chat, { aborted: kind === "cancel" || kind === "off" });
+}
+
       waitingSince: z.createdAt,
       storage: z.status === "waiting_storage",
       attempts: () => {
@@ -736,6 +745,6 @@ const _attachmentsCopy = copyAttachments;
 
 export {
   _attachmentsCopy, INPUT_MAX, inputWithAttachments, redeem, graphCandidates, graphRunsOpen, graphRunsView, graphRunView, graphStartsRestartGrace, wakeGraphStarts,
-  graphTickMs, graphTurnCompletion, backgroundStart, childChatCreate, reportGraphRun, setGraphRowsObserver, startPerTool,
+  graphTickMs, graphTurnCompletion, backgroundStart, childChatCreate, graphLimitCancelHook, reportGraphRun, setGraphRowsObserver, startPerTool,
   stopGraphStart, stopKindRuns, effectiveSet, worktreesBeingCreated,
 };

@@ -85,7 +85,7 @@ import { closeWakeup, setWakeupDelivery, wakeupAtServerEnd, loadWakeup, wakeupRe
 import { setGraphSource, setBackgroundSource } from "./runs/background.js";
 import { dynWorkflowSituation, dynWorkflowsAtServerEnd, dynWorkflowsAtStart, dynWorkflowsChatClosed, dynWorkflowsRestartGrace, dynWorkflowsOpen, stopDynWorkflow } from "./dynworkflows/run.js";
 import { coreWithoutTurn, setTurnCompletion, setTurnPreamble, catchUpVerdict } from "./runs/do-run.js";
-import { graphCandidates, graphRunsOpen, graphStartsRestartGrace, graphTickMs, graphTurnCompletion, setGraphRowsObserver } from "./workflows/graph-start.js";
+import { graphCandidates, graphRunsOpen, graphLimitCancelHook, graphStartsRestartGrace, graphTickMs, graphTurnCompletion, setGraphRowsObserver } from "./workflows/graph-start.js";
 // The shared arbiter of storage waiting (graph starts and copies), the copy queue and the heavy-load wake timer.
 import { setStorageQueueSource, storageQueueSoon, wakeStorageQueue } from "./workflows/storage-queue.js";
 import { wakeMainReady, copyCandidates, copiesRestartGrace, setCopyProcedure, setCopyDismantling, setQueueWakeup } from "./stacks/queue.js";
@@ -659,7 +659,9 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     registerHook("turnEnd", reportToParent, { name: "child-chats" });
     registerHook("afterLimitCancel", scheduledDismissedHook, { name: "scheduled-end" });    // the parked continuation of an occurrence
     registerHook("inputDismissed", scheduledInputDismissed, { name: "scheduled" });       // queue.js cancelRunInpu
-    registerHook("afterLimitCancel", workflowDismissedHook, { name: "workflow-end" });
+    // The workflow that hung on the wait row, and the one its parked turn had only earmarked (one subscriber: the hook sequence is
+    // part of the golden).
+    registerHook("afterLimitCancel", (e) => { workflowDismissedHook(e); graphLimitCancelHook(e); }, { name: "workflow-end" });
     registerHook("afterCompactResume", workflowContinueHook, { name: "workflow-continue" });
     // Switches:
     registerSwitch("followUpRun", followUpRunSwitch, { name: "workflow-response" });
