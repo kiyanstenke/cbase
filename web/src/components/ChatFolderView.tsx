@@ -116,7 +116,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
     const { kind, file } = open;
     const saved = await api<ChatArtifact>(fileRoute(kind, file), {
       method: "PUT",
-      body: JSON.stringify({ path: file.path, content: text, encoding: "utf8", expectedSha256 }),
+      body: JSON.stringify({ path: file.path, content: text, encoding: "utf8", expectedSha256, keepLineEndings: true }),
     }).catch(async (e) => {
       // Changed or deleted elsewhere: fetch what stands there now, the window then asks.
       if (e?.httpStatus === 409) {

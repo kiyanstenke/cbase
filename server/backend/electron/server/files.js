@@ -19,7 +19,7 @@ import {
 import { boundedWork } from "./runtime/bounded-work.js";
 import { searchArea } from "./runtime/fileAccess.js";
 import { fastPattern, fastOpen, fastMatches } from "./runtime/fast-open.js";
-import { isUtf8 } from "./runtime/text-bytes.js";
+import { isUtf8, keepLineEndings } from "./runtime/text-bytes.js";
 import { onlyOverText, replaceTextFile } from "./runtime/text-file.js";
 import { T } from "./i18n.js";
 
@@ -306,14 +306,23 @@ export function openDownload(projectPath, rel, { limit } = {}) {
 }
 
 // Write a file. With `base` (see below) only onto exactly that state — throws `CHANGED`, also for a file that is gone; without it
-// parent folders are created as needed, and what is there must be UTF-8 (`NOT_UTF8`).
+// parent folders are created as needed, and what is there must be UTF-8 (`NOT_UTF8`). The editors hold a text with ONE line ending: in a
+// file with mixed ones the lines they did not touch keep theirs (runtime/text-bytes.js keepLineEndings), so `size` and `sha` are those of
+// what was written, not of what was sent.
 export function writeFile(projectPath, rel, content, { limit, base = null } = {}) {
   const abs = resolveInside(projectPath, rel);
   const data = Buffer.from(String(content ?? ""), "utf8");
-  const judge = base ? (old) => { if (crypto.createHash("sha256").update(old).digest("hex") !== base) throw changed(); } : onlyOverText(abs);
-  try { replaceTextFile(abs, areaFor(limit, abs), data, judge, { create: !base }); } catch (e) { throw writeError(e, base); }
-  return { ok: true, path: toRel(projectPath, abs), size: data.length };
+  const isText = onlyOverText(abs);
+  const judge = (old) => {
+    if (!base) isText(old); else if (shaOf(old) !== base) throw changed();
+    return keepLineEndings(old, data);
+  };
+  try {
+    const written = replaceTextFile(abs, areaFor(limit, abs), data, judge, { create: !base });
+    return { ok: true, path: toRel(projectPath, abs), size: written.length, sha: shaOf(written) };
+  } catch (e) { throw writeError(e, base); }
 }
+const shaOf = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 const changed = () => Object.assign(new Error(T("The file has changed in the meantime — reload or overwrite deliberately.")), { code: "CHANGED" });
 /** An error of a text writer (runtime/text-file.js, runtime/fileAccess.js) in the words of the editor — here and in a copy. */
 export function writeError(e, base = null) {

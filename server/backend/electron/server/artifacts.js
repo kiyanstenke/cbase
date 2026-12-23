@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { T } from "./i18n.js";
+import { isUtf8, keepLineEndings as withOldLineEndings } from "./runtime/text-bytes.js";
 
 export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
 export const MAX_CHAT_ARTIFACT_BYTES = 100 * 1024 * 1024;
@@ -231,7 +232,9 @@ function usageIn(base, excluding = "") {
 
 // `overwrite` is meant exclusively for the upload BY HAND: there a human saw the existing file in the list and confirmed
 // the replacement. Agents keep writing only with a read expectedSha256 — otherwise a run would blindly overwrite others' work.
-function writeIn(base, artifactPath, content, { encoding = "utf8", expectedSha256 = "", overwrite = false } = {}) {
+// A TEXT does not go over a file that is not UTF-8: whoever sends it has read replacement characters. `keepLineEndings` (the editors, which
+// hold a text with one line ending): unchanged lines of a file with mixed ones keep theirs (runtime/text-bytes.js).
+function writeIn(base, artifactPath, content, { encoding = "utf8", expectedSha256 = "", overwrite = false, keepLineEndings = false } = {}) {
   const { relative, target } = resolveIn(base, artifactPath, false);
   let bytes;
   if (Buffer.isBuffer(content)) bytes = content;
@@ -251,6 +254,11 @@ function writeIn(base, artifactPath, content, { encoding = "utf8", expectedSha25
     if (!overwrite) {
       if (!expectedSha256) throw new ArtifactError(T("Artifact already exists — to overwrite, read it first and send expectedSha256"), 409);
       if (expectedSha256 !== currentHash) throw new ArtifactError(T("Artifact was changed in the meantime"), 409);
+    }
+    if (!Buffer.isBuffer(content) && encoding !== "base64") {
+      if (!isUtf8(current)) throw new ArtifactError(T("This file is not UTF-8 — saving it here would destroy its other characters, so nothing was written. Convert it to UTF-8 first."));
+      if (keepLineEndings) bytes = withOldLineEndings(current, bytes);
+      if (current.equals(bytes)) return { ...artifactMeta(relative, target, current), unchanged: true };
     }
   } else if (expectedSha256) {
     throw new ArtifactError(T("Artifact no longer exists"), 409);

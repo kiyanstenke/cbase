@@ -256,7 +256,7 @@ export async function chatFolderRoutes(ctx) {
           try {
             const b = await readBody(req);
             const file = artifactStore.writeContextFile(folder.id, b.path, b.content, {
-              encoding: b.encoding, expectedSha256: b.expectedSha256,
+              encoding: b.encoding, expectedSha256: b.expectedSha256, keepLineEndings: b.keepLineEndings === true,
             });
             folderContextChanged(folder.id, { op: "write", file });
             return send(res, 200, file);
@@ -1107,7 +1107,7 @@ export async function fileChatRoutes(ctx) {
               return send(res, 403, { error: T("Artifacts of other chats are read-only") });
             }
             const artifact = artifactStore.writeArtifact(id, b.path, b.content, {
-              encoding: b.encoding, expectedSha256: b.expectedSha256,
+              encoding: b.encoding, expectedSha256: b.expectedSha256, keepLineEndings: b.keepLineEndings === true,
             });
             sse(id, { type: "harness", subtype: "artifact_changed", op: "write", artifact });
             return send(res, 200, artifact);

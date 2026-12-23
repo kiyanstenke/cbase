@@ -20,6 +20,8 @@
 //                                            that must be there now, or null (the file must not exist) — otherwise ECONFLICT
 //                                            (compared in the container, no window between reading and writing in B)
 //                                            `onlyOverText`: a file that is there must be UTF-8 — otherwise ENOTUTF8
+//                                            `keepLineEndings`: with one of the two, unchanged lines of a file with mixed endings
+//                                            keep theirs (text-bytes.js)
 //   edit(inst, path, fn, { maxBytes })     read → fn(text) → write with expect = sha256 of what was read (compare-and-swap):
 //                                            if the file changed in between, ECONFLICT instead of a silent overwrite
 //   readSeveral(inst, paths, { maxBytes }) the project memory — several candidates in one call, each `{ real, data }` or `null`
@@ -53,7 +55,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { commandRun } from "./git-run.js";
 import { fastPattern, fastOpen, fastMatches } from "./fast-open.js";
-import { decodeText, encodeText, isUtf8, replaceContent } from "./text-bytes.js";
+import { decodeText, encodeText, isUtf8, keepLineEndings, replaceContent } from "./text-bytes.js";
 
 export const READ_MAX = 32 * 1024 * 1024; // default for read(): nothing larger comes over the wire
 export const DEADLINE_SMALL_MS = 60_000;
@@ -631,13 +633,13 @@ function programCore(fs, path, crypto, op, o, paths, readStdin) {
         if (fd !== null) {
           try {
             if (!fs.fstatSync(fd).isFile()) throw error("ENOFILE", `Not a regular file: ${p}`);
-            replaceContent(fs, fd, (old) => {
+            const written = replaceContent(fs, fd, (old) => {
               if (expecting && sha(old) !== o.expect) throw changed();
               if (o.onlyOverText && !isUtf8(old)) throw error("ENOTUTF8", `The file is not UTF-8 text: ${p} — nothing written, a change would damage its other characters. Convert it to UTF-8 first.`);
-              return data;
+              return o.keepLineEndings ? keepLineEndings(old, data) : data;
             });
+            return { size: written.length, sha256: sha(written) };
           } finally { fs.closeSync(fd); }
-          return { size: data.length, sha256: sha(data) };
         }
         if (expecting && o.expect !== null) throw changed();
       }
@@ -739,7 +741,7 @@ export const PROGRAM = `"use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-${[globToRegExp, searchGlob, searchPattern, searchArea, searchLines, stackWalk, globCore, grepCore, searchCore, namesCore, fastOpen, fastPattern, fastMatches, fastCore, isUtf8, replaceContent, programCore].map((f) => f.toString()).join("\n")}
+${[globToRegExp, searchGlob, searchPattern, searchArea, searchLines, stackWalk, globCore, grepCore, searchCore, namesCore, fastOpen, fastPattern, fastMatches, fastCore, isUtf8, keepLineEndings, replaceContent, programCore].map((f) => f.toString()).join("\n")}
 const [op, options, ...paths] = process.argv.slice(1);
 let response;
 try {
@@ -806,9 +808,9 @@ export async function readSeveral(inst, paths, { maxBytes = 160_000, timeout, ma
 }
 
 /** Write a file in the copy (create or replace, `append`: continue). `expect`: see the header. */
-export async function write(inst, filePath, data, { expect, append = false, onlyOverText = false, mode, timeout, maxBuffer, withoutDeadline, signal } = {}) {
+export async function write(inst, filePath, data, { expect, append = false, onlyOverText = false, keepLineEndings: keep = false, mode, timeout, maxBuffer, withoutDeadline, signal } = {}) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data ?? ""));
-  const o = { ...(expect !== undefined ? { expect } : {}), ...(append ? { append: true } : {}), ...(onlyOverText ? { onlyOverText: true } : {}), ...(typeof mode === "number" ? { mode } : {}) };
+  const o = { ...(expect !== undefined ? { expect } : {}), ...(append ? { append: true } : {}), ...(onlyOverText ? { onlyOverText: true } : {}), ...(keep ? { keepLineEndings: true } : {}), ...(typeof mode === "number" ? { mode } : {}) };
   const r = await run(inst, "write", o, [filePath], { stdin: buf, timeout, maxBuffer, withoutDeadline, signal });
   return { size: r.size, sha256: r.sha256 };
 }

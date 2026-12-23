@@ -436,7 +436,7 @@ export function ChatPane({
     if (!chatId || !artifact) throw new Error(t("No artifact open"));
     const saved = await api<ChatArtifact>(`/api/chats/${chatId}/artifacts/file`, {
       method: "PUT",
-      body: JSON.stringify({ path: artifact.path, content: text, encoding: "utf8", expectedSha256 }),
+      body: JSON.stringify({ path: artifact.path, content: text, encoding: "utf8", expectedSha256, keepLineEndings: true }),
     }).catch((e) => { if (e?.httpStatus === 409) loadArtifacts(chatId).catch(console.error); throw e; }); // changed elsewhere: fetch it, the window asks
     // Take file and content from the response instead of reloading: `loadArtifacts` then sees no foreign state any more.
     const isOpen = artifactSelectedRef.current;

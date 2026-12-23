@@ -8,12 +8,17 @@
 //   (5) The editor's routes: `notUtf8` without `sha`, saving 400 NOT_UTF8; the workspace's settings file likewise.
 //   (6) The editor's write compares and writes in one step: an agent that writes right after the comparison does not lose its text.
 //   (7) The program in a copy's container: the same refusal, the same comparison.
+//   (8) An editor sends every line with ONE ending: in a file with mixed ones the lines it did not touch keep theirs — the rule itself,
+//       the editor's routes (the answered checksum is that of the file), the program of a copy.
 // COUNTER-TESTS (each shown red once):
 //   text-bytes.js decodeText with `buf.toString("utf8")`                                    => (1)(3)(4)(7) red
 //   text-file.js onlyOverText without its throw                                             => (4)(5) red
 //   replaceContent cutting to 0 before writing                                              => (2) red
 //   code-route.js reading for the comparison first and writing afterwards (the old way)     => (6) red
 //   fileAccess.js write without `onlyOverText`                                              => (7) red
+//   keepLineEndings answering `data`                                                        => (8) red
+//   files.js answering the checksum of what was sent                                        => (8) red
+//   fileAccess.js write ignoring its option `keepLineEndings`                               => (8) red
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/text-files.test.js
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -26,7 +31,7 @@ import test from "node:test";
 import { runBuiltinTool } from "../electron/server/providers/tool-runtime.js";
 import { CORES, PROGRAM } from "../electron/server/runtime/fileAccess.js";
 import { realRoots } from "../electron/server/runtime/real-path.js";
-import { decodeText, encodeText, isUtf8, replaceContent } from "../electron/server/runtime/text-bytes.js";
+import { decodeText, encodeText, isUtf8, keepLineEndings, replaceContent } from "../electron/server/runtime/text-bytes.js";
 import { editTextFile, onlyOverText, replaceTextFile } from "../electron/server/runtime/text-file.js";
 import { json, makeProject, makeWorkspace, withServer } from "./server-harness.mjs";
 
@@ -191,3 +196,41 @@ test("(7) the program of a copy: Latin-1 refused, compared and written through o
     assert.equal(run({ expect: null }, p, Buffer.from("z")).code, "ECONFLICT", "expect null: the file must not exist");
   }
 }));
+
+const MIXED = "one\r\ntwo\nthree\r\nfour\nfive\r\n"; // the majority is CRLF: an editor sends every line with it
+const SENT = "one\r\ntwo\r\nnew\r\nTHREE\r\nfour\r\nfive\r\n", KEPT = "one\r\ntwo\nnew\r\nTHREE\r\nfour\nfive\r\n";
+test("(8) mixed line endings: the lines an editor did not touch keep theirs", async () => {
+  const keep = (old, data) => keepLineEndings(Buffer.from(old), Buffer.from(data)).toString();
+  for (const [old, sent, kept, why] of [
+    [MIXED, SENT, KEPT, "changed and new lines get the ending of the majority"],
+    [MIXED, MIXED.replace(/\r?\n/g, "\r\n"), MIXED, "nothing typed: nothing changed"],
+    ["a\nb\r\nc\n", "b\nc\nd", "b\r\nc\nd", "a line gone, a last line without an end"],
+    ["a\rb\r", "a\nx\nb\n", "a\rx\rb\r", "only CR: no editor sends it back"],
+    ["a\r\nb\r\n", "a\nb\n", "a\nb\n", "one ending in the file, another sent: a deliberate change"],
+    ["a\nb\n", "a\r\nb\r\n", "a\r\nb\r\n", "the same the other way round"],
+    [MIXED, "one\ntwo\r\n", "one\ntwo\r\n", "mixed endings sent: they are meant"],
+    [MIXED, "", "", "emptied"],
+    ["\u00fc\r\nb\n", "\u00fc\nb!\n", "\u00fc\r\nb!\n", "beyond ASCII"],
+  ]) assert.equal(keep(old, sent), kept, why);
+
+  await withServer(async ({ base, wsPath, projPath }) => {
+    const ws = await makeWorkspace(base, "Ends", wsPath);
+    const proj = await makeProject(base, ws.id, projPath, "Till");
+    for (const [route, root] of [[`${base}/api/projects/${proj.id}`, projPath], [`${base}/api/workspaces/${ws.id}`, wsPath]]) {
+      const p = file(root, "mixed.txt", MIXED);
+      const w = await write(`${route}/files/write`, { path: "mixed.txt", content: SENT, base: sha(MIXED) });
+      assert.equal(w.status, 200, JSON.stringify(w.body));
+      assert.equal(fs.readFileSync(p, "utf8"), KEPT);
+      assert.deepEqual([w.body.sha, w.body.size], [sha(KEPT), Buffer.byteLength(KEPT)], "the next save starts from what stands there");
+      assert.equal((await write(`${route}/files/write`, { path: "mixed.txt", content: SENT, base: w.body.sha })).status, 200);
+    }
+  });
+
+  withFolder((root) => {
+    const p = file(root, "mixed.txt", MIXED);
+    const program = (o, data) => JSON.parse(execFileSync(process.execPath, ["-e", PROGRAM, "--", "write", JSON.stringify(o), p], { input: data, encoding: "utf8" }));
+    assert.equal(program({ expect: sha(MIXED), keepLineEndings: true }, SENT).sha256, sha(KEPT));
+    assert.equal(fs.readFileSync(p, "utf8"), KEPT);
+    assert.equal(program({ expect: sha(KEPT) }, SENT).sha256, sha(SENT), "whoever does not ask for it writes exactly what it sends");
+  });
+});

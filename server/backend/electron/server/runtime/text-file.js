@@ -5,8 +5,9 @@
 //
 //   editTextFile(abs, area, fn)          read, `fn(text)` → new text, write back
 //   replaceTextFile(abs, area, data, judge, { create, link })
-//                                        replace the whole content; `judge(old)` sees the bytes that are there now (text-bytes.js). A
-//                                        missing file: with `create` it arises (with its folders, `judge` is asked nothing about it),
+//                                        replace the whole content; `judge(old)` sees the bytes that are there now (text-bytes.js) and
+//                                        may answer the bytes to write instead of `data`. → the bytes written.
+//                                        A missing file: with `create` it arises (with its folders, `judge` is asked nothing about it),
 //                                        otherwise ENOENT. `link: false`: the last part must not be a symlink.
 //   onlyOverText(name)                   the judge of a writer that knows no earlier state: what is there must be UTF-8
 // Guard: server/backend/test/text-files.test.js.
@@ -20,19 +21,19 @@ const READ_WRITE = O.O_RDWR | (O.O_NONBLOCK || 0); // O_NONBLOCK: a FIFO does no
 
 export const onlyOverText = (name) => (old) => { if (!isUtf8(old)) throw notUtf8(name); };
 
-const judged = (data, judge) => (old) => { judge?.(old); return data; };
+const judged = (data, judge) => (old) => judge?.(old) ?? data;
 
 function through(fd, abs, compute) {
   try {
     const st = fs.fstatSync(fd);
     if (!st.isFile()) throw Object.assign(new Error(`Not a regular file: ${abs}`), { code: "ENOFILE" });
-    replaceContent(fs, fd, compute);
+    return replaceContent(fs, fd, compute);
   } finally { fs.closeSync(fd); }
 }
 
 export function editTextFile(abs, area, fn) {
   const fd = area ? openInArea(abs, area, READ_WRITE) : fs.openSync(abs, READ_WRITE);
-  through(fd, abs, (old) => encodeText(fn(decodeText(old, abs)), abs));
+  return through(fd, abs, (old) => encodeText(fn(decodeText(old, abs)), abs));
 }
 
 export function replaceTextFile(abs, area, data, judge, { create = false, link = true } = {}) {
@@ -42,10 +43,10 @@ export function replaceTextFile(abs, area, data, judge, { create = false, link =
     else fd = link ? openInArea(abs, area, READ_WRITE) : openFileWithoutReference(abs, area, { flags: READ_WRITE });
   } catch (e) {
     if (e?.code !== "ENOENT" || !create) throw e;
-    if (area) { writeInArea(abs, data, area, { judge }); return; }
+    if (area) return writeInArea(abs, data, area, { judge });
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     // O_CREAT without O_EXCL and O_TRUNC: a file that appears right now is judged like any other, a link without a target gets one.
     fd = fs.openSync(abs, READ_WRITE | O.O_CREAT, 0o666);
   }
-  through(fd, abs, judged(data, judge));
+  return through(fd, abs, judged(data, judge));
 }

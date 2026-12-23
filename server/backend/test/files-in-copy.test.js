@@ -201,7 +201,7 @@ test("(1) parity: on the same tree files-in-copy answers like files.js — tree,
     assert.equal((await errorOf(copy.deleteEntry(inst, W, ""))).message, "Projektordner kann nicht gelöscht werden");
     assert.deepEqual(await copy.deleteEntry(inst, W, "ed/new2"), { ok: true });
     assert.equal((await errorOf(copy.writeFile(inst, W, "ed/sub", "x"))).message, "Ist ein Verzeichnis");
-    assert.deepEqual(await copy.writeFile(inst, W, "ed/w.txt", "Ä\n"), { ok: true, path: "ed/w.txt", size: 3 });
+    assert.deepEqual(await copy.writeFile(inst, W, "ed/w.txt", "Ä\n"), { ok: true, path: "ed/w.txt", size: 3, sha: sha("\u00c4\n") });
     // Upload: target folder must exist, paths stay in the folder, follow-up chunks append.
     assert.equal((await errorOf(copy.uploadFiles(inst, W, { dir: "ed/missing", files: [] }))).message, "Zielordner nicht gefunden");
     assert.match((await errorOf(copy.uploadFiles(inst, W, { dir: "ed", files: [{ path: "../x", dataB64: "" }] }))).message, /Ungültiger Pfad/);

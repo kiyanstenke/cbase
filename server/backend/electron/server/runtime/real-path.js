@@ -57,8 +57,9 @@
 // /home/agent/.bashrc`, a folder symlink into the data directory) would let them read, write, rename and delete outside.
 // For that, each via an OPENED, checked folder (`realW` = null means: only pinned, without an area check — the workspace
 // level for paths that belong to no converted project):
-//   writeInArea(…, { judge })       replaces only if `judge(old bytes)` does not throw — read and written through the same
-//                                   descriptor (text-bytes.js replaceContent; the text writers of text-file.js).
+//   writeInArea(…, { judge })       replaces only if `judge(old bytes)` does not throw; it may answer the bytes to write instead. → the
+//                                   bytes written. Read and written through the same descriptor (text-bytes.js replaceContent; the
+//                                   text writers of text-file.js).
 //   writeInArea(…, { append })      appends instead of truncating (chunked upload).
 //   writeInArea(…, { offset })      the contract of a chunk with an operation: `0` replaces (create, or truncate to 0 on the
 //                                   DESCRIPTOR), `> 0` appends only if it equals the size at the opened descriptor (fstat
@@ -396,7 +397,7 @@ export function writeInArea(filePath, data, realW, { display = filePath, jumps =
       }
       if (offset === 0) { fs.ftruncateSync(fd, 0); writeEverything(fd, buf); } else writeEverything(fd, buf, size);
     } else if (append) writeEverything(fd, buf, fs.fstatSync(fd).size);
-    else if (judge) replaceContent(fs, fd, (old) => { judge(old); return buf; });
+    else if (judge) return replaceContent(fs, fd, (old) => judge(old) ?? buf);
     else {
       fs.ftruncateSync(fd, 0);
       writeEverything(fd, buf);

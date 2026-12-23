@@ -108,3 +108,24 @@ test("fork copies a snapshot and deleting the chat cleans it up", () => withArti
   assert.equal(fs.existsSync(path.join(root, "parent")), false);
   assert.equal(readArtifact("child", "issues/01.md").content, "issue");
 }));
+
+test("a text does not go over a file that is not UTF-8, bytes do", () => withArtifacts((root) => {
+  const latin1 = Buffer.from("M\xfcller\n", "latin1");
+  const made = writeArtifact("chat-a", "old.txt", latin1.toString("base64"), { encoding: "base64" });
+  assert.throws(() => writeArtifact("chat-a", "old.txt", "M\ufffdller!\n", { expectedSha256: made.sha256 }), (e) => e instanceof ArtifactError && e.status === 400 && /UTF-8/.test(e.message));
+  assert.equal(readArtifact("chat-a", "old.txt").sha256, made.sha256, "nothing was written");
+  writeArtifact("chat-a", "old.txt", Buffer.from("M\u00fcller\n").toString("base64"), { encoding: "base64", expectedSha256: made.sha256 });
+  assert.equal(readArtifact("chat-a", "old.txt").content, "M\u00fcller\n");
+}));
+
+test("mixed line endings: an editor keeps the untouched lines, everyone else writes exactly what they send", () => withArtifacts(() => {
+  const bytes = (p) => readArtifact("chat-a", p).content;
+  const first = writeArtifact("chat-a", "m.md", "a\r\nb\nc\r\n");
+  const sent = "a\r\nb\r\nC\r\n";
+  const kept = writeArtifact("chat-a", "m.md", sent, { expectedSha256: first.sha256, keepLineEndings: true });
+  assert.equal(bytes("m.md"), "a\r\nb\nC\r\n");
+  assert.equal(readArtifact("chat-a", "m.md").sha256, kept.sha256);
+  assert.equal(writeArtifact("chat-a", "m.md", sent, { expectedSha256: kept.sha256, keepLineEndings: true }).unchanged, true);
+  writeArtifact("chat-a", "m.md", sent, { expectedSha256: kept.sha256 });
+  assert.equal(bytes("m.md"), sent);
+}));

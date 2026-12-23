@@ -102,8 +102,10 @@ export async function downloadCopy(inst, projectPath, rel) {
 export async function writeFile(inst, projectPath, rel, content, { base = null } = {}) {
   const abs = resolveInside(projectPath, rel);
   const data = Buffer.from(String(content ?? ""), "utf8");
-  try { await access.write(inst, abs, data, base ? { expect: base } : { onlyOverText: true }); } catch (e) { throw writeError(e, base); }
-  return { ok: true, path: toRel(projectPath, abs), size: data.length };
+  try {
+    const w = await access.write(inst, abs, data, { ...(base ? { expect: base } : { onlyOverText: true }), keepLineEndings: true });
+    return { ok: true, path: toRel(projectPath, abs), size: w.size, sha: w.sha256 };
+  } catch (e) { throw writeError(e, base); }
 }
 
 /** Create a file or folder (error if it exists — a reference without a target is an existing name too). */

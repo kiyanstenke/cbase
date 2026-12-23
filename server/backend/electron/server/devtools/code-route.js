@@ -20,7 +20,7 @@ import { gitAuthCtx, gitErrPayload, wsForCode } from "../workspaces/git-auth.js"
 import { BODY_MAX, dispositionHeader, readBody, readBodyOrEmpty, readRawBody, send, serveDownload } from "../runtime/http.js";
 // The file routes of a COPY go through its container (files-in-copy.js), never through the backend (= main).
 import * as filesCopy from "../files-in-copy.js";
-import { baseFromBody, changedBody, imageMime, contentSha, readingOrMissing, withSha } from "../files.js";
+import { baseFromBody, changedBody, imageMime, readingOrMissing, withSha } from "../files.js";
 import { instanceForProject, instanceIsCopy } from "../runs/instance.js";
 import { startLock } from "../runs/project-lock.js";
 import { CONTAINER_PAUSED, CONTAINER_STANDS } from "../runtime/git-run.js";
@@ -576,7 +576,7 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
         // The precondition `base` (see files.js) — compared in the copy's container.
         const b = await readBody(req);
         const base = baseFromBody(b);
-        try { return done(200, { ...(await filesCopy.writeFile(inst, root, String(b.path || ""), b.content, { base })), sha: contentSha(b.content) }); }
+        try { return done(200, await filesCopy.writeFile(inst, root, String(b.path || ""), b.content, { base })); }
         catch (e) {
           if (e?.code !== "CHANGED") throw e;
           return done(409, changedBody(await readingOrMissing(() => filesCopy.readFile(inst, root, String(b.path || "")))));
@@ -612,7 +612,7 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
     // The precondition `base` (see files.js) is checked by the write itself; the 409 body reads like /files/read (with the limit).
     const b = await readBody(req);
     try {
-      try { return done(200, { ...writeProjectFile(root, String(b.path || ""), b.content, { ...dg, base: baseFromBody(b) }), sha: contentSha(b.content) }); }
+      try { return done(200, writeProjectFile(root, String(b.path || ""), b.content, { ...dg, base: baseFromBody(b) })); }
       catch (e) {
         if (e?.code !== "CHANGED") throw e;
         return done(409, changedBody(await readingOrMissing(() => readProjectFile(root, String(b.path || ""), dg))));
