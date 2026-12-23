@@ -157,6 +157,7 @@
 //   procedure.js: CODE_REPO_LOCATION without assignment to the source                  => (8) both red (source staged)
 //   setup/routes.js: leave out does not reset the other source                         => (8) gap 3 red (stays error CODE_REPO_LOCATION)
 //   setup/routes.js: the way back only for PLACE                                       => (8) both red (stays error CODE_REPO_LOCATION)
+//   procedure.js: headExists takes every exit but 0 as "no commit"                     => (11b) red (.git deleted)
 //   procedure.js: createProjectRepo without `harden`                                   => (2) red ("git rev-parse without GIT_HARDENING")
 //   serverEnd.js: no snapshot at `desired = null` (the literal reading)                => (2) red (0 snapshots instead of 1)
 //   restore.js: `desired = null` means "start all inner ones"                          => (2) red (an inner container started)
@@ -1187,6 +1188,29 @@ test("(11) deleting during `code-repos` (git init at the gate) => 409 OCCUPIED, 
     assert.deepEqual(store.projectInstancesOf(b.id), [], "no instance row");
     assert.equal(store.setupOf(b.id), null);
     assert.ok(!Object.values(fd.state().container).some((c) => c.name === name), "the project container is gone");
+  });
+});
+
+test("(11b) a `.git` in the project root git cannot read (not merely without a commit) stops the setup — it is never deleted", async () => {
+  await withCreation(async ({ ctx, gitGates }) => {
+    const a = await create(ctx, { name: "Damaged", sources: [{ kind: "folder", target: "x", bytes: 2 }], codeRepos: ["x"] });
+    await inSources(a.id);
+    assert.equal((await request(setupRoute(ctx.base, a.id, "sources/1/begin"), { method: "POST", body: { bytes: 2 } })).status, 200);
+    write(path.join(staging(a, 1), "x", "a.txt"), "ok");
+    gitHold(gitGates, "init");
+    assert.equal((await request(setupRoute(ctx.base, a.id, "sources/1/finished"), { method: "POST" })).status, 202);
+    await gitWaiting(gitGates, "init");
+    git(a.path, "init", "-q", "-b", "main");
+    write(path.join(a.path, "own.txt"), "own");
+    git(a.path, "add", "own.txt");
+    git(a.path, "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "-m", "own");
+    const commit = git(a.path, "rev-parse", "HEAD");
+    write(path.join(a.path, ".git", "HEAD"), "damaged\n");
+    gitContinue(gitGates, "init");
+    const e = await waitUntil(a.id, (x) => x?.state === "error", "the unreadable repo", { errorAllowed: true });
+    assert.equal(e.code, "GIT", JSON.stringify(e));
+    write(path.join(a.path, ".git", "HEAD"), "ref: refs/heads/main\n");
+    assert.equal(git(a.path, "rev-parse", "HEAD"), commit, "the history is still there");
   });
 });
 

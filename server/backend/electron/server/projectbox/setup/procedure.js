@@ -816,9 +816,15 @@ async function stepCodeRepos(pid, inst, root, signal) {
   return "project-repo";
 }
 
-const headExists = async (inst, root, signal) => (await commandRun(inst, root, "git", [...GIT_HARDENING, "rev-parse", "--verify", "--quiet", "HEAD"], {
-  withoutDeadline: true, signal, env: { GIT_TERMINAL_PROMPT: "0" }, envAlways: ["GIT_TERMINAL_PROMPT"],
-})).code === 0;
+// Only exit 1 means "no commit". Any other end (a damaged HEAD, a foreign owner, a stopped container) says nothing about what
+// the repo holds — and the answer "none" makes stepProjectRepo delete it.
+async function headExists(inst, root, signal) {
+  const r = await commandRun(inst, root, "git", [...GIT_HARDENING, "rev-parse", "--verify", "--quiet", "HEAD"], {
+    withoutDeadline: true, signal, env: { GIT_TERMINAL_PROMPT: "0" }, envAlways: ["GIT_TERMINAL_PROMPT"],
+  });
+  if (r.code === 0 || r.code === 1) return r.code === 0;
+  throw new StepError("GIT", T`The Git repository in the project root cannot be read (exit ${r.code ?? r.signal}): ${short(r.stderr, 200)} — nothing was deleted. Repair or move its .git folder, then continue the setup.`);
+}
 
 // Repeatable: marker + HEAD ⇒ done; a `.git` without HEAD (an own creation that ended anywhere before its first commit —
 // the marker is written first, so it says nothing about identity, `core.hooksPath` and the hook) ⇒ remove it in the

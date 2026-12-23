@@ -1142,6 +1142,7 @@ export const DE = {
   "The project is still being set up — uploading files later only works afterwards.": "Das Projekt wird noch eingerichtet — nachträglich hochladen geht erst danach.",
   "The project lock cannot be checked right now — this start waits and is retried shortly.": "Die Sperre des Projekts ist gerade nicht prüfbar — dieser Start wartet und wird gleich noch einmal versucht.",
   "The project repo could not be created (the root already is a repo).": "Das Projekt-Repo ließ sich nicht anlegen (die Wurzel ist schon ein Repo).",
+  "The Git repository in the project root cannot be read (exit {0}): {1} — nothing was deleted. Repair or move its .git folder, then continue the setup.": "Das Git-Repository in der Projektwurzel ist nicht lesbar (Exit {0}): {1} — nichts wurde gelöscht. Den .git-Ordner reparieren oder verschieben, dann die Einrichtung fortsetzen.",
   "The project root carries a foreign Git repository (with commits, without the cbase mark).": "Die Projektwurzel trägt ein fremdes Git-Repository (mit Commits, ohne die Marke von cbase).",
   "The project root is not readable: {}": "Die Projektwurzel ist nicht lesbar: {0}",
   "A preview link needs a project container — this project runs without one.": "Ein Vorschau-Link braucht einen Projekt-Container — dieses Projekt läuft ohne einen.",
