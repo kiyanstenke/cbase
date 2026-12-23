@@ -409,7 +409,7 @@ export const GIT_FILE_CAP = 1024 * 1024;
 const gitArea = (root) => { const w = path.resolve(root); return realRoots([w], [w]); };
 function readInGit(file, root) {
   let fd;
-  try { fd = openFileWithoutReference(file, gitArea(root)); } catch (e) { if (e?.code === "ENOENT") return ""; throw e; }
+  try { fd = openFileWithoutReference(file, gitArea(root)); } catch (e) { if (e?.code === "ENOENT") return Buffer.alloc(0); throw e; }
   try {
     const size = fs.fstatSync(fd).size;
     if (size > GIT_FILE_CAP) {
@@ -417,26 +417,28 @@ function readInGit(file, root) {
       e.code = "ETOOLARGE";
       throw e;
     }
-    return fs.readFileSync(fd, "utf8");
+    return fs.readFileSync(fd);
   } finally { fs.closeSync(fd); }
 }
-function writeInGit(file, text, root, mode = null) {
+function writeInGit(file, data, root, mode = null) {
   const fd = openFileWithoutReference(file, gitArea(root), { flags: fs.constants.O_WRONLY, create: true });
   try {
     fs.ftruncateSync(fd, 0);
-    fs.writeSync(fd, text);
+    fs.writeFileSync(fd, data);
     if (mode !== null) fs.fchmodSync(fd, mode);
   } finally { fs.closeSync(fd); }
 }
 
-// The new content of `info/exclude`: the old one without the cbase block, then the new block. ONE pure function (strings only) —
-// it runs in B and, as source text, in the copy container (EXCLUDE_PROGRAM).
-function excludeNew(old, block, beginning, end) {
-  const rows = old.split("\n");
-  const a = rows.indexOf(beginning);
-  const e = a < 0 ? -1 : rows.indexOf(end, a);
+// The new content of `info/exclude`: the old one without the cbase block, then the new block. ONE pure function (Buffer in, Buffer
+// out) — it runs in B and, as source text, in the copy container (EXCLUDE_PROGRAM). As latin1, one character per byte: a foreign
+// line naming a file in another encoding stays byte for byte.
+function excludeNew(oldBytes, block, beginning, end) {
+  const asBytes = (s) => Buffer.from(s, "utf8").toString("latin1");
+  const rows = oldBytes.toString("latin1").split("\n");
+  const a = rows.indexOf(asBytes(beginning));
+  const e = a < 0 ? -1 : rows.indexOf(asBytes(end), a);
   const foreign = (a < 0 ? rows : [...rows.slice(0, a), ...(e < 0 ? [] : rows.slice(e + 1))]).join("\n").replace(/\n+$/, "");
-  return `${foreign ? `${foreign}\n` : ""}${block}\n`;
+  return Buffer.concat([Buffer.from(foreign ? `${foreign}\n` : "", "latin1"), Buffer.from(`${block}\n`, "utf8")]);
 }
 
 // The `info/exclude` of a COPY is written by a program IN the copy container (`upkeepExclude` with `inContainer`). With `fs` in B
@@ -458,12 +460,12 @@ try {
   if (!i) fs.mkdirSync(info);
   const d = statOf(file);
   if (d && !d.isFile()) throw new Error(file + " is not a regular file");
-  const old = d ? fs.readFileSync(file, "utf8") : "";
+  const old = d ? fs.readFileSync(file) : Buffer.alloc(0);
   const fresh = excludeNew(old, block, ${JSON.stringify(EXCLUDE_BEGINNING)}, ${JSON.stringify(EXCLUDE_END)});
-  if (fresh === old) { process.stdout.write(JSON.stringify({ changed: false })); }
+  if (fresh.equals(old)) { process.stdout.write(JSON.stringify({ changed: false })); }
   else {
     const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW, 0o644);
-    try { fs.writeSync(fd, fresh); } finally { fs.closeSync(fd); }
+    try { fs.writeFileSync(fd, fresh); } finally { fs.closeSync(fd); }
     process.stdout.write(JSON.stringify({ changed: true }));
   }
 } catch (e) { process.stdout.write(JSON.stringify({ error: String((e && e.message) || e) })); }
@@ -483,9 +485,9 @@ export async function upkeepExclude(root, { instance = null, inContainer = false
     throw new Error(`Project repo: info/exclude not written in container ${instance.identifier || instance.projectId}: ${response?.error || `exit ${r.code} ${String(r.stderr || "").trim()}`}`);
   }
   const file = path.join(root, ".git", "info", "exclude");
-  const old = instance ? readInGit(file, root) : fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const old = instance ? readInGit(file, root) : fs.existsSync(file) ? fs.readFileSync(file) : Buffer.alloc(0);
   const fresh = excludeNew(old, excludeBlock(repos, unreadable), EXCLUDE_BEGINNING, EXCLUDE_END);
-  if (fresh === old) return { repos, unreadable, changed: false };
+  if (fresh.equals(old)) return { repos, unreadable, changed: false };
   if (instance) writeInGit(file, fresh, root);
   else {
     fs.mkdirSync(path.dirname(file), { recursive: true });

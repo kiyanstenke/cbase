@@ -363,6 +363,8 @@ test("(5) own commit: info/exclude maintained beforehand, foreign lines stay, on
   codeRepo(path.join(p, "app"));
   const r = await createProjectRepo(p);
   fs.appendFileSync(path.join(p, ".git", "info", "exclude"), "*.tmp\n");
+  const latin1 = Buffer.from("/M\xfcller/\n", "latin1"); // a foreign line that is not UTF-8
+  fs.appendFileSync(path.join(p, ".git", "info", "exclude"), latin1);
   codeRepo(path.join(p, "second", "repo"));
   write(path.join(p, "fresh.md"), "new\n");
   write(path.join(p, "way.tmp"));
@@ -374,6 +376,7 @@ test("(5) own commit: info/exclude maintained beforehand, foreign lines stay, on
   const ex = exclude(p);
   assert.ok(ex.includes("\n/second/repo/\n") && !ex.includes("\n/app/\n"), ex);
   assert.ok(ex.includes("*.tmp\n"), "the foreign line stays");
+  assert.ok(fs.readFileSync(path.join(p, ".git", "info", "exclude")).includes(latin1), "the foreign line in another encoding stays byte for byte");
   assert.equal(ex.split(EXCLUDE_BEGINNING).length, 2, "exactly one cbase block");
   assert.deepEqual(git(["ls-files"], p).split("\n").sort(), ["app/now-file.txt", "fresh.md", "notes.md"]);
   assert.equal(git(["status", "--porcelain", "--untracked-files=all"], p), "");
