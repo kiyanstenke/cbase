@@ -268,6 +268,36 @@ test("a response the backend breaks off ends the client's connection as broken; 
   }
 });
 
+// Sabotage: `req.headers` passed on as it is => the backend sees "close"; `ur.headers` given back as it is => the client that asked for
+// "close" reads "keep-alive".
+test("how a connection is run ends at the gateway: a client's `close` never reaches the backend, the backend's `keep-alive` never the client", async () => {
+  const seen = [];
+  const backend = http.createServer((req, res) => {
+    seen.push(req.headers.connection);
+    res.writeHead(200, { "content-type": "text/plain", connection: "keep-alive", "keep-alive": "timeout=77" });
+    res.end("ok");
+  });
+  const bPort = await listen(backend);
+  const gateway = http.createServer((req, res) => proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} }));
+  const gPort = await listen(gateway);
+  const ask = (connection) => new Promise((resolve, reject) => {
+    const r = http.request({ host: "127.0.0.1", port: gPort, path: "/api/x", headers: { connection }, agent: false }, (res) => { res.resume(); res.on("end", () => resolve(res.headers)); });
+    r.on("error", reject);
+    r.end();
+  });
+  try {
+    const closing = await ask("close");
+    assert.deepEqual([closing.connection, closing["keep-alive"]], ["close", undefined]);
+    const staying = await ask("keep-alive");
+    assert.equal(staying.connection, "keep-alive");
+    assert.notEqual(staying["keep-alive"], "timeout=77");
+    assert.deepEqual(seen, ["keep-alive", "keep-alive"]);
+  } finally {
+    await to(gateway);
+    await to(backend);
+  }
+});
+
 test("destroyWhenLeft — a client that leaves during the wait is noticed; what one that stays has already sent is still there for the pipe", async () => {
   const server = net.createServer({ allowHalfOpen: true, pauseOnConnect: true });
   const port = await listen(server);

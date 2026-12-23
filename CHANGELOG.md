@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Fixed
+
+- An upload the server refuses, for example because it is too large, names that reason also for clients that close their connection
+  after each request, instead of "backend unreachable".
+
 ## [0.10.0] - 2026-12-23
 
 ### Added

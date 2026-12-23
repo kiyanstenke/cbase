@@ -185,6 +185,12 @@ function endAsBackend(ur, res) {
   else res.destroy();
 }
 
+// What only says how ONE connection is run ends at the gateway, both ways: it has a connection to the client and another to the
+// backend. A client's `connection: close` passed on made the backend close in the middle of an upload it had refused — on Linux with a
+// reset that took the answer along, and the client read "backend unreachable" instead of "too large".
+const PER_CONNECTION = new Set(["connection", "keep-alive", "proxy-connection"]);
+const withoutConnection = (headers) => Object.fromEntries(Object.entries(headers).filter(([k]) => !PER_CONNECTION.has(k)));
+
 export function proxyRequest(req, res, { port, userId, onActivity }) {
   // The client left while its request waited for the backend: `close` is already past, nobody would ever end what is opened or
   // counted from here on.
@@ -195,7 +201,7 @@ export function proxyRequest(req, res, { port, userId, onActivity }) {
   let finished = false;
   const finish = () => { if (!finished) { finished = true; done(); onActivity?.(); } };
 
-  const headers = { ...req.headers, host: `127.0.0.1:${port}` };
+  const headers = { ...withoutConnection(req.headers), host: `127.0.0.1:${port}` };
   // The DevTools of a streamed browser: the backend passes them on to Chromium — and if the browser runs in a project container,
   // it reads the header. The session cookie belongs to the gateway (already authenticated, sessionOf in index.js); as on the
   // upgrade path, it does not go into the container over HTTP either. All other /api/* are untouched.
@@ -207,7 +213,8 @@ export function proxyRequest(req, res, { port, userId, onActivity }) {
   const up = http.request(
     { host: "127.0.0.1", port, path: req.url, method: req.method, headers },
     (ur) => {
-      res.writeHead(ur.statusCode || 502, devtools ? withoutForbiddenHeaders(ur.headers) : ur.headers);
+      const back = withoutConnection(ur.headers);
+      res.writeHead(ur.statusCode || 502, devtools ? withoutForbiddenHeaders(back) : back);
       ur.pipe(res);
       ur.on("data", () => onActivity?.());
       ur.on("end", finish);
