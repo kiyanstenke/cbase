@@ -50,7 +50,7 @@ function check(f) {
   assert.doesNotMatch(f.modal, /createPortal\(sheetContent, slot\)|\{sheetContent\}<\/div>, slot\)/, "no file drawn straight into the place (it went with the place)");
   assert.match(f.modal, /if \(inlineRef\.current\) \{ if \(asksRef\.current\) \{ leaveRef\.current = null; setCloseQuestions\(false\); \} return; \}/, "Escape does not close the tab's file");
   // (5) review 2026-12-20: without the veil the tree and the chat list stay clickable — a draft goes only with a yes
-  assert.match(f.modal, /unsavedArtifact\.path = dirty \? artifact\.path : null;/, "the tab reports its unsaved text");
+  assert.match(f.modal, /if \(!inline \|\| !dirty\) return;\n\s*const mine = \{ key: fileKey, path: artifact\.path, forget: forgetDraft \};\n\s*unsavedArtifact\.current = mine;/, "the tab reports its unsaved text");
   assert.match(f.pane, /if \(!reload && !\(await leaveArtifact\(question, t, artifact\)\)\) return;/, "another file asks first");
   assert.match(f.pane, /if \(id !== activeIdRef\.current && !\(await leaveArtifact\(question, t\)\)\) return;/, "another chat asks first");
   assert.match(f.pane, /mayLeave: \(\) => leaveArtifact\(question, t\)/, "a new chat asks first");

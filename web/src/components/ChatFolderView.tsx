@@ -43,7 +43,10 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState("");
   // Open file: `kind` decides which route is used for reading and writing.
-  const [open, setOpen] = useState<{ kind: "context" | "artifact"; file: ChatArtifact } | null>(null);
+  type Open = { kind: "context" | "artifact"; file: ChatArtifact };
+  const [open, setOpen] = useState<Open | null>(null);
+  const openRef = useRef<Open | null>(null);
+  const show = (o: Open | null) => { openRef.current = o; setOpen(o); };
   const [openContent, setOpenContent] = useState<ChatArtifactContent | null>(null);
   const [openLoading, setOpenLoading] = useState(false);
   // Expanded folders per tree. Kept apart because the same file "briefing.md" can be context on the left and
@@ -88,17 +91,21 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
   }
 
   async function openFile(kind: "context" | "artifact", file: ChatArtifact, maxBytes?: number) {
-    setOpen({ kind, file });
+    // An answer counts only while its file is the open one: A clicked, then B, and A's answer came last.
+    const next = { kind, file };
+    const isOpen = () => aliveRef.current && openRef.current === next;
+    const text = artifactIsText(file.mime, file.path);
+    show(next);
     setOpenContent(null);
-    if (!artifactIsText(file.mime, file.path)) return;
-    setOpenLoading(true);
+    setOpenLoading(text);
+    if (!text) return;
     try {
       const content = await readFile(kind, file, maxBytes);
-      if (aliveRef.current) setOpenContent(content);
+      if (isOpen()) setOpenContent(content);
     } catch (e) {
-      if (aliveRef.current) setOpenContent({ ...file, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: String(e) });
+      if (isOpen()) setOpenContent({ ...file, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: String(e) });
     } finally {
-      if (aliveRef.current) setOpenLoading(false);
+      if (isOpen()) setOpenLoading(false);
     }
   }
 
@@ -110,13 +117,21 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
     const saved = await api<ChatArtifact>(fileRoute(kind, file), {
       method: "PUT",
       body: JSON.stringify({ path: file.path, content: text, encoding: "utf8", expectedSha256 }),
+    }).catch(async (e) => {
+      // Changed or deleted elsewhere: fetch what stands there now, the window then asks.
+      if (e?.httpStatus === 409) {
+        const now = await readFile(kind, file).catch((r) => (r?.httpStatus === 404 ? null : undefined));
+        if (openRef.current === open && now) setOpenContent(now);
+        else if (openRef.current === open && now === null) show({ kind, file: { ...file, gone: true } });
+      }
+      throw e;
     });
     // Update the open file AND its content, otherwise the header keeps showing the old size and timestamp.
     // Built from the response and the saved text, with no re-read and no intermediate null (`afterTheSave`,
     // same path as in ChatPane): the window recognises its own state and leaves the editor alone.
     const { file: fileItem, content } = afterTheSave(file, saved, text);
-    if (aliveRef.current) {
-      setOpen({ kind, file: fileItem });
+    if (aliveRef.current && openRef.current === open) {
+      show({ kind, file: fileItem });
       setOpenContent(content);
     }
     await load();
@@ -160,7 +175,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
     if (!(await question(t("Delete \"{name}\" from the folder context?", { name: file.path }), { ok: t("Delete"), danger: true }))) return;
     try {
       await api(`/api/chat-folders/${folder.id}/context/file?path=${encodeURIComponent(file.path)}&expectedSha256=${encodeURIComponent(file.sha256)}`, { method: "DELETE" });
-      if (open?.kind === "context" && open.file.path === file.path) setOpen(null);
+      if (open?.kind === "context" && open.file.path === file.path) show(null);
       await load();
     } catch (e) {
       setError(t("Delete failed: {msg}", { msg: String((e as Error).message) }));
@@ -328,7 +343,8 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
           loading={openLoading}
           downloadUrl={open.kind === "context" ? contextUrl(open.file, false) : artifactUrl(open.file, false)}
           inlineUrl={open.kind === "context" ? contextUrl(open.file, true) : artifactUrl(open.file, true)}
-          onClose={() => { setOpen(null); setOpenContent(null); }}
+          onClose={() => { show(null); setOpenContent(null); }}
+          draftId={`${open.kind === "context" ? `folder/${folder.id}` : open.file.chatId}:${open.file.path}`}
           onSave={saveOpenFile}
           // The window as a viewer (spec "Datei-Viewer"): images and links relative to the file, within ITS set (the folder's
           // context, or the artifacts of the file's chat); no tab and no link here — the folder view has no chat in front.

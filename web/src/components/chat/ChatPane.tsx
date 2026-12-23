@@ -10,7 +10,7 @@ import { chatDeleteProcedure, chatDescendants } from "@/lib/chat-tree";
 import { FlatContext } from "@/components/CbKit";
 import { resultToText } from "@/components/AssistantBlocks";
 import { isGateWaitRow } from "@/lib/credit";
-import { artifactIsText, artifactKey, artifactOpener, ArtifactModal, ArtifactsEmpty, leaveArtifact, afterTheSave, FULL_MAX, type ArtifactViewer, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
+import { artifactIsText, artifactKey, artifactOpener, ArtifactModal, ArtifactsEmpty, leaveArtifact, afterTheSave, FULL_MAX, unsavedArtifact, type ArtifactViewer, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
 import { ARTIFACTS, openViewTab } from "@/lib/chat-tabs";
 import { AT_PARAMETER, VIEW_PARAMETER, viewFromAddress, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { type PermReq } from "@/components/PermissionPrompt";
@@ -364,9 +364,10 @@ export function ChatPane({
     setArtifacts(list);
     const open = artifactSelectedRef.current;
     const still = open ? list.find((a) => artifactKey(a) === artifactKey(open)) ?? null : null;
-    if (open && !still) {
-      setArtifactSelected(null); // deleted
-      setArtifactContent(null);
+    if (open && !still) { // deleted: unsaved text stays in its window, which says so
+      const keep = unsavedArtifact.current?.key === artifactKey(open);
+      setArtifactSelected(keep ? { ...open, gone: true } : null);
+      if (!keep) setArtifactContent(null);
     } else if (open && still && still.sha256 !== open.sha256) {
       selectArtifactRef.current(still, true); // overwritten → reload the content in place
     } else if (still) {
@@ -376,27 +377,26 @@ export function ChatPane({
   }, []);
 
   // `reload`: the OPEN file was overwritten; refresh the content in place, without an intermediate step through null and without
-  // "loading". Otherwise the editor gave way to a "Loading…" in the window and was recreated (cursor, scroll position, undo lost);
-  // the server reports it as "artifact_changed". Only content for the state of the selection is then accepted: a later older
-  // answer writes nothing back.
+  // "loading", which recreated the editor (cursor, scroll position, undo lost); only content for the state of the selection is then
+  // accepted. Every answer counts only while ITS file is the open one: A clicked, then B, and A's answer came last.
   async function selectArtifact(artifact: ChatArtifact, reload = false, maxBytes = 1048576) {
     if (!reload && !(await leaveArtifact(question, t, artifact))) return; // the tab's unsaved text goes only with a yes
     if (!reload) chatTabs.openView(ARTIFACTS); // in the middle, the chat's tab "Artifacts" (ops spec 2026-12-20 A1); not on a reload
     setArtifactSelected(artifact);
     artifactSelectedRef.current = artifact;
-    if (!reload) setArtifactContent(null);
-    if (!activeIdRef.current || !artifactIsText(artifact.mime, artifact.path)) return;
-    if (!reload) setArtifactLoading(true);
+    const chatId = activeIdRef.current, text = !!chatId && artifactIsText(artifact.mime, artifact.path);
+    const isOpen = () => activeIdRef.current === chatId && !!artifactSelectedRef.current && artifactKey(artifactSelectedRef.current) === artifactKey(artifact);
+    if (!reload) { setArtifactContent(null); setArtifactLoading(text); }
+    if (!text) return;
     try {
       // Shared artifacts (chat folders) belong to another chat: the server checks via the folder whether this chat may see them.
-      const from = artifact.chatId && artifact.chatId !== activeIdRef.current ? `&chatId=${encodeURIComponent(artifact.chatId)}` : "";
-      const content = await api<ChatArtifactContent>(`/api/chats/${activeIdRef.current}/artifacts/file?path=${encodeURIComponent(artifact.path)}${from}&maxBytes=${maxBytes}`);
-      const isOpen = artifactSelectedRef.current;
-      if (!reload || (isOpen && artifactKey(isOpen) === artifactKey(artifact) && isOpen.sha256 === content.sha256)) setArtifactContent(content);
+      const from = artifact.chatId && artifact.chatId !== chatId ? `&chatId=${encodeURIComponent(artifact.chatId)}` : "";
+      const content = await api<ChatArtifactContent>(`/api/chats/${chatId}/artifacts/file?path=${encodeURIComponent(artifact.path)}${from}&maxBytes=${maxBytes}`);
+      if (isOpen() && (!reload || artifactSelectedRef.current?.sha256 === content.sha256)) setArtifactContent(content);
     } catch (e) {
-      if (!reload) setArtifactContent({ ...artifact, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: String(e) });
+      if (!reload && isOpen()) setArtifactContent({ ...artifact, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: String(e) });
     } finally {
-      if (!reload) setArtifactLoading(false);
+      if (!reload && isOpen()) setArtifactLoading(false);
     }
   }
   selectArtifactRef.current = artifactOpener.current = selectArtifact; // the tree in the middle opens the same way (FilesBeside)
@@ -437,7 +437,7 @@ export function ChatPane({
     const saved = await api<ChatArtifact>(`/api/chats/${chatId}/artifacts/file`, {
       method: "PUT",
       body: JSON.stringify({ path: artifact.path, content: text, encoding: "utf8", expectedSha256 }),
-    });
+    }).catch((e) => { if (e?.httpStatus === 409) loadArtifacts(chatId).catch(console.error); throw e; }); // changed elsewhere: fetch it, the window asks
     // Take file and content from the response instead of reloading: `loadArtifacts` then sees no foreign state any more.
     const isOpen = artifactSelectedRef.current;
     if (activeIdRef.current === chatId && isOpen && artifactKey(isOpen) === artifactKey(artifact)) {

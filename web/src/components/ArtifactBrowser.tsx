@@ -18,6 +18,8 @@ import { Format, Live } from "@/components/viewer/lazy";
 import { hasPreview, textKind, viewKind } from "@/lib/viewer/kind";
 import { useViewerWindow } from "@/components/viewer/ViewerWindow";
 import { isMarkdown } from "@/lib/md-preview";
+import { lineEndingOf, norm, withDraft, withLineEnding, type LineEnding } from "@/lib/file-status";
+import { readArtifactDraft, writeArtifactDraft, type ArtifactDraft } from "@/lib/artifact-draft";
 
 export interface ChatArtifact {
   path: string;
@@ -32,6 +34,8 @@ export interface ChatArtifact {
   chatId?: string;
   chatTitle?: string;
   own?: boolean;
+  /** Deleted elsewhere while unsaved text stood in its window: the text stays, saving creates the file again. Set only by the client. */
+  gone?: boolean;
 }
 
 export interface ChatArtifactContent extends ChatArtifact {
@@ -243,13 +247,14 @@ export function ArtifactTree({ artifacts, openDirs, onToggleDir, onOpenFile, sel
 
 /** The file of the chat's tab "Artifacts" with unsaved text, or null. Without the window's veil the tree and the chat list stay
  *  clickable while a draft is open — choosing another file or chat would drop it silently (review 2026-12-20). */
-export const unsavedArtifact: { path: string | null } = { path: null };
-/** Whether the tab's unsaved text may go: yes without one or when the same file is chosen again, else the user decides. */
+export const unsavedArtifact: { current: { key: string; path: string; forget: () => void } | null } = { current: null };
+/** Whether the tab's unsaved text may go: yes without one or when the same file is chosen again, else the user decides. The same file is
+ *  the same `artifactKey` — two chats of a folder can both hold a "plan.md". */
 export async function leaveArtifact(question: (text: string) => Promise<boolean>, t: ReturnType<typeof useT>, next?: ChatArtifact): Promise<boolean> {
-  const p = unsavedArtifact.path;
-  if (!p || (next && next.path === p)) return true;
-  const ok = await question(t("Discard the unsaved changes to {name}?", { name: p }));
-  if (ok) unsavedArtifact.path = null;
+  const open = unsavedArtifact.current;
+  if (!open || (next && artifactKey(next) === open.key)) return true;
+  const ok = await question(t("Discard the unsaved changes to {name}?", { name: open.path }));
+  if (ok) { open.forget(); unsavedArtifact.current = null; }
   return ok;
 }
 
@@ -296,6 +301,9 @@ interface ModalProps {
    *  `afterTheSave` in — NOT via a reload with `content = null`/`loading`: that made the editor give way to "Loading…" and be
    *  recreated (cursor, scroll position and undo were gone after every save). */
   onSave?: (text: string, expectedSha256: string) => Promise<string>;
+  /** Under which name the unsaved text of this file is remembered over a reload of the page (lib/artifact-draft.ts); without one the
+   *  file's address in the viewer (`viewer.source`) names it. */
+  draftId?: string;
   /** The file viewer's hooks (spec "Datei-Viewer"); without them a Markdown file reads without images, links and the extras below. */
   viewer?: ArtifactViewer;
 }
@@ -324,7 +332,7 @@ type Mode = "preview" | "source";
  *  own state back, and leaves the editor alone. The origin (`chatId`, `chatTitle`, `own`) stays that of the open file — the
  *  server's response does not know it. Used by ChatPane and the folder view so both paths pass in the same state. */
 export function afterTheSave(file: ChatArtifact, saved: ChatArtifact, text: string): { file: ChatArtifact; content: ChatArtifactContent } {
-  const fresh: ChatArtifact = { ...file, ...saved, chatId: file.chatId, chatTitle: file.chatTitle, own: file.own };
+  const fresh: ChatArtifact = { ...file, ...saved, gone: undefined, chatId: file.chatId, chatTitle: file.chatTitle, own: file.own };
   return { file: fresh, content: { ...fresh, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: text } };
 }
 
@@ -334,7 +342,7 @@ const noImage = () => "";
 // no — there `**` and `#` mean nothing, and a rendering that swallows them would simply be wrong.
 const editsAsMarkdown = (mime: string) => mime.startsWith("text/markdown") || mime.startsWith("text/plain");
 
-export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineUrl, previewUrl, onClose, slot, onSave, viewer }: ModalProps) {
+export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineUrl, previewUrl, onClose, slot, onSave, draftId: namedDraft, viewer }: ModalProps) {
   const inline = slot !== undefined;
   const t = useT();
   const flat = useFlat();
@@ -371,15 +379,21 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // the FULL content is present — a truncated copy (>1 MiB) would shrink the file to the preview on save.
   const canEdit = !!onSave && content?.encoding === "utf8" && !content.truncated && !loading;
   const [draft, setDraft] = useState("");
+  const fileKey = artifactKey(artifact);
   // State the draft is based on. It decides "changed?" AND goes to the server as expectedSha256 — not the file's current state,
-  // else a save would overwrite exactly the foreign change the check is meant to protect against.
-  const [base, setBase] = useState<{ sha: string; text: string } | null>(null);
+  // else a save would overwrite exactly the foreign change the check is meant to protect against. It names its file: in the one render
+  // after a switch the state is still the previous file's, and that one must neither show, save nor be remembered as this one's.
+  // Text as CodeMirror holds it (only "\n"); the file's line ending is kept beside it and restored on save (lib/file-status.ts).
+  const [heldBase, setBase] = useState<{ key: string; sha: string; text: string; ending: LineEnding } | null>(null);
+  const base = heldBase?.key === fileKey ? heldBase : null;
   // sha256 we expect from the server after a save. Until the expected state arrives, every incoming content is still the OLD
   // one and must not replace the text just saved.
   const [awaiting, setAwaiting] = useState("");
   // The file changed elsewhere WHILE unsaved text stood here. Set during reconciliation, not guessed from checksums — only
   // there is it known that an adoption was skipped because of open work.
   const [stale, setStale] = useState(false);
+  // Beside the choice "Reload | Keep mine": the other version, to read.
+  const [showTheirs, setShowTheirs] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedOnce, setSavedOnce] = useState(false);
   const [error, setError] = useState("");
@@ -387,12 +401,37 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // header.
   const [askToClose, setCloseQuestions] = useState(false);
   const dirty = base !== null && draft !== base.text;
-  // The tab's draft is known outside (`leaveArtifact`) — only in the tab; the window keeps its veil and its own close question.
+  // The unsaved text survives a reload of the page and a mount elsewhere (lib/artifact-draft.ts), under the file's name; saved or
+  // discarded it is forgotten.
+  const source = viewer?.source;
+  const draftId = namedDraft ?? (source?.type === "artifact" ? `${source.from ?? source.chatId}:${source.path}` : null);
+  const pending = useRef<{ id: string; draft: ArtifactDraft } | null>(null);
+  const flushDraft = useCallback(() => {
+    const p = pending.current;
+    pending.current = null;
+    if (p) writeArtifactDraft(p.id, p.draft);
+  }, []);
+  const forgetDraft = useCallback(() => { pending.current = null; if (draftId) writeArtifactDraft(draftId, null); }, [draftId]);
+  const writable = !!onSave;
   useEffect(() => {
-    if (!inline) return;
-    unsavedArtifact.path = dirty ? artifact.path : null;
-    return () => { if (unsavedArtifact.path === artifact.path) unsavedArtifact.path = null; };
-  }, [inline, dirty, artifact.path]);
+    if (!draftId || !base || !writable) return;
+    if (!dirty) { forgetDraft(); return; }
+    pending.current = { id: draftId, draft: { base: base.text, sha: base.sha, content: draft } };
+    const h = setTimeout(flushDraft, 300);
+    return () => clearTimeout(h);
+  }, [draftId, base, draft, dirty, writable, flushDraft, forgetDraft]);
+  useEffect(() => {
+    window.addEventListener("pagehide", flushDraft);
+    return () => { window.removeEventListener("pagehide", flushDraft); flushDraft(); };
+  }, [flushDraft]);
+  // The tab's draft is known outside (`leaveArtifact`) — only in the tab; the window keeps its veil and its own close question.
+  // In the layout phase: whoever asks right after the text was saved must not still find it unsaved.
+  useLayoutEffect(() => {
+    if (!inline || !dirty) return;
+    const mine = { key: fileKey, path: artifact.path, forget: forgetDraft };
+    unsavedArtifact.current = mine;
+    return () => { if (unsavedArtifact.current === mine) unsavedArtifact.current = null; };
+  }, [inline, dirty, fileKey, artifact.path, forgetDraft]);
   // Is there an editor? As soon as a draft of this file exists (`base`), and then until the file changes — explicitly NOT tied
   // to `loading` or the content just loaded. If the caller reloads the file (the agent wrote, rejoin after a stream gap), the
   // editor stays with cursor, scroll position and undo; the new text arrives through the reconciliation below. Only WITH `base`
@@ -402,11 +441,10 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // The one tick between the content arriving and the reconciliation: the editor follows right away — until then "Loading…"
   // stays instead of the read text for one tick.
   const editorComes = canEdit && base === null;
-  const canSave = edited && dirty && !saving;
+  const canSave = edited && (dirty || artifact.gone === true) && !saving && !stale;
 
   // File switch: the draft is dropped. Without it the next file would carry the previous one's text. Stands FIRST so the
   // reconciliation below is not reset immediately on the first render.
-  const fileKey = artifactKey(artifact);
   useEffect(() => {
     setBase(null);
     setDraft("");
@@ -415,6 +453,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
     setSavedOnce(false);
     setError("");
     setCloseQuestions(false);
+    setShowTheirs(false);
     setMode(onSave ? "source" : "preview");
     setMissing("");
   }, [fileKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -441,16 +480,43 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
       setAwaiting("");
     }
     if (base?.sha === content.sha256) { setStale(false); return; }
+    const text = norm(content.content);
     // Our own text on its way to the server: the save response sets the base text.
-    if (content.content === inFlightRef.current) return;
+    if (text === inFlightRef.current) return;
+    const fresh = { key: fileKey, sha: content.sha256, text, ending: lineEndingOf(content.content) };
+    // First content of this file: a remembered draft comes back with the state it was made on — if the file has changed since, the
+    // choice stands, as with a change while the window was open.
+    if (!base) {
+      const kept = draftId && onSave ? readArtifactDraft(draftId) : null;
+      const m = withDraft({ text, sha: content.sha256 }, kept);
+      if (m && kept) {
+        setBase({ ...fresh, sha: m.inquiry ? kept.sha : content.sha256, text: m.saved });
+        setDraft(m.editor);
+        setStale(m.inquiry !== null);
+        return;
+      }
+    }
     // The same text that already stands here is no conflict — only the new base state.
-    if (content.content === draftRef.current) { setBase({ sha: content.sha256, text: content.content }); setStale(false); return; }
+    if (base && text === draftRef.current) { setBase(fresh); setStale(false); return; }
     if (dirtyRef.current) { setStale(true); return; }
-    setBase({ sha: content.sha256, text: content.content });
-    setDraft(content.content);
+    setBase(fresh);
+    setDraft(text);
     setStale(false);
     setError("");
-  }, [content, base?.sha, awaiting]);
+  }, [content, base?.sha, awaiting, fileKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The choice after a change elsewhere: take the other version, or keep this text ON it — the next save then names the version just
+  // seen, so a still newer one is asked about again.
+  const theirs = content?.encoding === "utf8" && !content.truncated ? content : null;
+  const takeTheirs = (take: boolean) => {
+    if (!theirs) return;
+    const text = norm(theirs.content);
+    setBase({ key: fileKey, sha: theirs.sha256, text, ending: lineEndingOf(theirs.content) });
+    if (take) setDraft(text);
+    setStale(false);
+    setShowTheirs(false);
+    setError("");
+  };
 
   // ── Manual save ─────────────────────────────────────────────────────────────
   // Writing happens only via the button, ⌘S/Ctrl+S or the question on closing — for EVERY file kind of this window (Markdown,
@@ -464,6 +530,12 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // identity (shortcut below).
   const saveRef = useRef(onSave);
   saveRef.current = onSave;
+  const goneRef = useRef(false);
+  goneRef.current = artifact.gone === true;
+  const staleRef = useRef(false);
+  staleRef.current = stale;
+  const fileKeyRef = useRef(fileKey);
+  fileKeyRef.current = fileKey;
 
   /** Writes the draft; `true` if nothing unsaved from this run remains afterwards. */
   const save = useCallback((): Promise<boolean> => {
@@ -472,12 +544,15 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
       const text = draftRef.current;
       const write = saveRef.current;
       if (!write || !current) return false;
-      if (text === current.text) return true;
+      if (text === current.text && !goneRef.current) return true;
+      if (staleRef.current) return false; // the choice stands: nothing goes over the other version by itself
       inFlightRef.current = text;
       setSaving(true);
       try {
-        const sha = await write(text, current.sha);
-        setBase({ sha, text });
+        // A file deleted elsewhere is created again (without a checksum: if it is back by now, the server refuses).
+        const sha = await write(withLineEnding(text, current.ending), goneRef.current ? "" : current.sha);
+        if (fileKeyRef.current !== current.key) return true; // another file by now: its state is not ours to set
+        setBase({ ...current, sha, text });
         setAwaiting(sha);
         setStale(false);
         setSavedOnce(true);
@@ -506,6 +581,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // A link or Back with unsaved text asks the same question; its answer then FOLLOWS (instead of closing). Discard needs no reset: the
   // file changes, and with it the draft (effect on `fileKey`).
   const leaveRef = useRef<(() => void) | null>(null);
+  const discardAndLeave = () => { forgetDraft(); leaveOrClose(); };
   const leaveOrClose = () => { const go = leaveRef.current; leaveRef.current = null; setCloseQuestions(false); if (go) go(); else onClose(); };
   const saveAndClose = async () => {
     if (await save()) leaveOrClose();
@@ -568,12 +644,26 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
     ? { text: t("saved"), tone: "text-ok" }
     : null;
 
-  // The file changed elsewhere while unsaved text stands here. A line above the text, no box — the content lies flat in the
-  // sheet.
-  const staleRow = stale && (
-    <p className="shrink-0 px-4 pt-3 text-[11.5px] text-warn">
-      {t("The file has changed elsewhere in the meantime. Saving will fail — copy your text and open the file again.")}
-    </p>
+  // The file changed or went elsewhere while unsaved text stands here. A line above the text, no box — the content lies flat in the
+  // sheet. Changed: the same choice as in the code tab (reload, keep mine), and the other version to read.
+  const choice = "shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] text-fg hover:bg-hover";
+  const staleRow = artifact.gone ? (
+    <div role="status" data-artifact-gone className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-3 text-[11.5px] text-warn">
+      <span className="min-w-0 flex-1">{t("The file was deleted elsewhere. Your text is still here — saving creates the file again.")}</span>
+      <button type="button" className={choice} onClick={() => { forgetDraft(); onClose(); }}>{t("Discard changes")}</button>
+    </div>
+  ) : stale && (
+    <div role="status" data-artifact-stale className="flex shrink-0 flex-col px-4 pt-3 text-[11.5px] text-warn">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1">{t("The file has changed elsewhere in the meantime.")}</span>
+        {theirs && <>
+          <button type="button" className={choice} aria-expanded={showTheirs} onClick={() => setShowTheirs((v) => !v)}>{showTheirs ? t("Hide their version") : t("Show their version")}</button>
+          <button type="button" className={choice} onClick={() => takeTheirs(true)}>{t("Reload")}</button>
+          <button type="button" className={choice} onClick={() => takeTheirs(false)}>{t("Keep mine")}</button>
+        </>}
+      </div>
+      {showTheirs && theirs && <pre data-artifact-theirs className="cb-scroll mt-2 max-h-[40vh] overflow-auto whitespace-pre-wrap break-words border-y border-edge py-2 font-mono text-[12px] leading-relaxed text-fg">{theirs.content}</pre>}
+    </div>
   );
 
   // EXACTLY ONE scroll area per view. The surface under the header used to scroll (`overflow-auto`) AND inside it the text field
@@ -707,7 +797,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
           <div role="alert" data-artifact-close className="flex shrink-0 flex-wrap items-center gap-2 border-b border-edge px-4 py-2.5">
             <span className="min-w-0 flex-1 text-[12.5px] text-fg">{t("Unsaved changes")}</span>
             <button type="button" onClick={() => { leaveRef.current = null; setCloseQuestions(false); }} className={ghost}>{t("Cancel")}</button>
-            <button type="button" onClick={leaveOrClose} className={quietDanger}>{t("Discard changes")}</button>
+            <button type="button" onClick={discardAndLeave} className={quietDanger}>{t("Discard changes")}</button>
             <button
               type="button"
               autoFocus
