@@ -14,6 +14,7 @@
 //   - drop the safety net (`.catch(… resumptionFailed …)` in run.js) => the throwing continuation becomes an unhandled
 //     rejection, the server process dies => "attempt cap" red (ECONNREFUSED at the next request);
 //   - run.js wasCutOff writes `failed` (with another error) again => both "resumeFromRunId after …" red (B and C start new processes);
+//   - run.js: `const n = call` instead of `numberOf(key, call)` => "every agent keeps its number" red (3 is refine:a, one is missing);
 //   - remove the cache hit in run() (`cache` ignored) => "restart" and "resumeFromRunId" red (a new spawn for the finished agent).
 //   - newRun ignores the row's `startedAt` (Date.now() again) => "restart" red (the duration counted from the restart).
 // Orderly server end costs no attempt (one place reverted each time, this file and dynworkflows-server-end.test.js run):
@@ -163,6 +164,45 @@ test("restart: a running workflow survives the restart — finished from the jou
     assert.deepEqual(markers(log, r.runId), [["start", undefined], ["end", "interrupted"], ["end", "finished"]], "no second start marker");
     // The journal continues without writing the hit twice.
     assert.deepEqual(store.readDynJournal(r.runId).map((e) => e.kind), ["launched", "started", "result", "launched", "started", "launched", "started", "result"]);
+    await ctx.waitForIdle();
+  }, { claude });
+});
+
+// Results that once came apart come back at the same moment, and the branches behind them call in another order. Tree, transcript
+// and address go by the number: it has to stay with its agent.
+test("restart: every agent keeps its number when the call order shifts — the tree shows them all, no transcript carries two jobs", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { base, chat } = ctx;
+    await ultracodeOn(base, chat.id);
+    const text = script("numbers", `return await pipeline(['a', 'b'],
+  (x) => agent('Build ' + x + ' {TAG:b' + x + '} {GATE:b' + x + '}', { label: 'build:' + x }),
+  (v, x) => agent('Refine ' + x + ' {TAG:r' + x + '} {GATE:r' + x + '}', { label: 'refine:' + x }));`);
+    const r = await startAt(ctx, chat.id, "z", { script: text });
+    const result = (n) => waitForTruthy(() => store.readDynJournal(r.runId).some((e) => e.n === n && e.kind === "result") || null, `result of ${n}`);
+    await ctx.gate.reached("bb-1");
+    ctx.gate.open("bb-1");
+    await ctx.gate.reached("rb-1"); // refine:b is number 3 …
+    await ctx.gate.reached("ba-1");
+    ctx.gate.open("ba-1");
+    await ctx.gate.reached("ra-1"); // … refine:a number 4, still running at the restart
+    ctx.gate.open("rb-1");
+    await result(3);
+    const agents = async () => (await json(`${base}/api/chats/${chat.id}/dyn-workflows/tree`)).runs.find((b) => b.runId === r.runId).agents.map((a) => `${a.n} ${a.label} ${a.status}`);
+    const before = ["1 build:a finished", "2 build:b finished", "3 refine:b finished"];
+    assert.deepEqual(await agents(), [...before, "4 refine:a running"]);
+
+    await ctx.restart({ withBackground: true });
+    await fireHooks("restartGrace", {});
+    await ctx.gate.reached("ra-2");
+    ctx.gate.open("ra-2");
+    const end = await notMoreRunning(r.runId);
+    assert.equal(end.status, "finished", end.error);
+    assert.deepEqual(end.returnValue, ["Finding ra #2", "Finding rb #1"]);
+    assert.deepEqual(await agents(), [...before, "4 refine:a finished"]);
+    for (const [n, job] of [[3, "Refine b"], [4, "Refine a"]]) {
+      const jobs = store.readDynAgentHistory(r.runId, n).filter((z) => z.kind === "job").map((z) => z.text);
+      assert.ok(jobs.length && jobs.every((t) => t.includes(job)), `the transcript of ${n} belongs to ${job}`);
+    }
     await ctx.waitForIdle();
   }, { claude });
 });

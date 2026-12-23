@@ -65,7 +65,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  CHAIN_KIND_NEW, ChainKindError, servedFromTheJournal, replacedKey, createChain, createPlayback, chainKindOf, chainOptions,
+  CHAIN_KIND_NEW, ChainKindError, servedFromTheJournal, replacedKey, createChain, createNumbers, createPlayback, chainKindOf, chainOptions,
   normOptions, key as keyName, branchKey,
 } from "../electron/server/dynworkflows/journal.js";
 import { startScript } from "../electron/server/dynworkflows/sandbox.js";
@@ -316,6 +316,16 @@ test("playback: hits go back in the completion order of the old run", () => {
 });
 
 // ── The branch calculation as pure functions (journal.js) ─────────────────────────────────────────────────────────────
+test("numbers of a continued journal: a known call keeps its own whatever the order, a new one goes behind the highest, one number never means two calls", () => {
+  const fresh = createNumbers([]);
+  assert.deepEqual([fresh("x", 1), fresh("y", 2)], [1, 2], "a journal of its own: the place of the call");
+  const launched = (n, k) => ({ kind: "launched", n, key: k });
+  const next = createNumbers([launched(1, "a"), launched(2, "b"), launched(3, "c"), { kind: "message", n: 0, key: null }]);
+  assert.deepEqual([next("c", 1), next("new", 2), next("a", 3), next("new2", 4)], [3, 4, 1, 5]);
+  const mixed = createNumbers([launched(1, "a"), launched(1, "b")]); // from before the rule
+  assert.deepEqual([mixed("a", 1), mixed("b", 2)], [1, 2]);
+});
+
 test("cut off with the whole run (`stopped`, in older journals `failed` with the error \"stopped\"): only started, the prefix holds behind it; skipped and really failed still break it", () => {
   for (const kind of ["linear", "branches"]) {
     const a = createChain([], { kind });

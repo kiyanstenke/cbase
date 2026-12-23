@@ -328,6 +328,34 @@ export function servedFromTheJournal(oldEntries = []) {
 }
 
 /**
+ * The number `n` of an agent() call in journal, tree, transcript and address (`wf:<runId>:<n>`). In a fresh journal it is
+ * the call's place in the script's order. A restart CONTINUES its journal, and there the order can shift: results that
+ * once came hours apart come back at the same moment, and the two branches behind them call in another order. So a call the
+ * journal knows (by key) keeps the number it had, and a new one gets the next behind the highest ever given — a number never
+ * means two agents.
+ * @param {Object[]} oldEntries  the journal being continued ([] = a journal of its own: the call's place)
+ * @returns {(keyName: string, call: number) => number}
+ */
+export function createNumbers(oldEntries = []) {
+  const known = new Map();
+  let highest = 0;
+  for (const e of oldEntries) {
+    if (!(Number(e?.n) > 0)) continue;
+    highest = Math.max(highest, e.n);
+    if (e.kind === "launched" && e.key) known.set(e.key, e.n);
+  }
+  if (!known.size) return (_keyName, call) => call;
+  const given = new Set();
+  return (keyName, _call) => {
+    let n = known.get(keyName);
+    // Journals from before this rule may carry one number for two keys: the second one gets its own.
+    if (n === undefined || given.has(n)) n = ++highest;
+    given.add(n);
+    return n;
+  };
+}
+
+/**
  * The playback of a resume: results from the journal go back to the script in the COMPLETION ORDER of the old run, not
  * at once. The chain follows call order — and in `pipeline()` the call order of a stage depends on the completion of
  * the previous one. If all hits came at once, the script would call the second stage in a different order, and from

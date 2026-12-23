@@ -173,7 +173,9 @@ from `store/dynworkflow-runs.js`, never through this folder).
 - **Prefix rule**: the longest unchanged prefix comes from the cache (only "finished with a result") — ONE prefix
   across all lanes in call order; an agent that only started does not break it (runs anew), a failed or skipped one
   breaks it, as does a new or changed call, and in kind "branches" also a result whose agent was started once more
-  afterwards. Hits go back in the old completion order (`createPlayback`). Deviation from the baseline: cbase's
+  afterwards. Hits go back in the old completion order (`createPlayback`).
+  A restart keeps the NUMBER of every call the journal knows (`createNumbers`, by key — the call order can shift when results
+  that once came apart come back together); new calls are numbered behind the highest one. Deviation from the baseline: cbase's
   `launched` (at the call) counts like `started` — an agent that was still waiting for a slot at the abort does not
   break the prefix.
 - **Restart (the normal case)**: a deploy does not wait. At the server end every run becomes "interrupted" (end

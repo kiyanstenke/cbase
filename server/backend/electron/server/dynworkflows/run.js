@@ -53,7 +53,7 @@ import { backgroundEnds } from "../runs/background.js";
 import { ownServerEnd } from "../runs/server-end.js";
 import { managerLocked, managerLockText } from "../runs/manager-lock.js";
 import { readJob, writeRuling, graphStep, createCard, readCard, nodeOpens, keywordInTurn } from "./approval.js";
-import { RUN_ID_PATTERN, createChain, createPlayback, newRunId, newTaskId, normOptions } from "./journal.js";
+import { RUN_ID_PATTERN, createChain, createNumbers, createPlayback, newRunId, newTaskId, normOptions } from "./journal.js";
 import { startScript, unknownWorkflowText } from "./sandbox.js";
 import { MetaError, ScriptError, checkScript } from "./script.js";
 import { resolveAgentModel } from "./model.js";
@@ -580,6 +580,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
   if (!journalNew) run2.ahead = aheadFromJournal(old);
   const chain = createChain(old);
   const playback = createPlayback(old);
+  const numberOf = createNumbers(journalNew ? [] : old);
   let unanswered = 0;
   // If the script only stands on held hits, the playback releases the earliest (journal.js). "Stands" is measured by
   // the sandbox (`quiet()`); it is only asked after an event (hit held, agent finished), never in a loop.
@@ -746,7 +747,8 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
   };
 
   // `lane`: the caller's lane (sandbox.js, journal.js "branches") — `null` in the root and in the linear chain.
-  const agent = ({ n, prompt, opts = {}, phase, workflow }, lane = null) => {
+  // `call`: the sandbox's count of agent() calls; `n` (below) is the number everybody else knows the agent by.
+  const agent = ({ n: call, prompt, opts = {}, phase, workflow }, lane = null) => {
     // Once the server is ending, no agent() begins any more — neither journal nor slot nor process: the run freezes
     // (the answer no longer reaches the aborted script), and the restart calls it again.
     if (interruptIfServerEnds(run2)) return Promise.resolve(null);
@@ -772,11 +774,12 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
       { ...opts, ...typeInKey, effort: level.kind === "level" ? effortFallback(level.level, v.oldEfforts) : "" }, { model: `${target.provider}::${v.old}`, kind: chain.kind }));
     const segment = chain.further(prompt, normOptions({ ...opts, ...typeInKey, effort }, { model: target.ref, kind: chain.kind }), fallback, lane);
     const { key, cache } = segment;
+    const n = numberOf(key, call);
     // Every `launched` names the chain kind of its run (journal.js chainKindOf: if missing, it was the linear one).
     const kindField = { chain: chain.kind };
     // A LIVE agent with a result: if the lane continues "replaced" behind it (journal.js), the result says so.
     const replacedField = (agentId) => (segment.result(agentId) ? { replaced: String(agentId ?? "") } : {});
-    run2.scheduled = Math.max(run2.scheduled, n);
+    run2.scheduled = Math.max(run2.scheduled, call);
     checkSize(run2);
     const label = typeof opts.label === "string" ? opts.label : "";
     const ph = phase ?? null;

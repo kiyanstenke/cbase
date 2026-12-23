@@ -541,7 +541,8 @@ test("tree after the restart: shows the running attempt — the restarted implem
       const end = await notMoreRunning(r.runId);
       assert.equal(end.status, "finished", end.error);
       const b2 = await quiet(ctx, l, r.runId);
-      assert.deepEqual(agentsOf(b2), [[1, "implement:11", "finished"], [2, "review:11", "finished"]]);
+      // Another job than the checker of the aborted attempt (number 2): an agent of its own, a number of its own.
+      assert.deepEqual(agentsOf(b2), [[1, "implement:11", "finished"], [3, "review:11", "finished"]]);
       assert.equal(b2.agents[1].provider, "claude", "the checker of the running attempt, not the old entry");
       assert.equal(b2.phase, "Review");
       assert.deepEqual(b2.logs, []);
