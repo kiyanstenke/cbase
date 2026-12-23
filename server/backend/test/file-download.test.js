@@ -418,6 +418,24 @@ test("open failure: serveRanged and serveDownload open BEFORE the head — folde
   }
 });
 
+// The gateway asks by it whether an open page of a public file link has something new (server/gateway/public-links.js).
+test("a file served whole names its state in the ETag: the same while nothing is written, another after a write of the same length", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-etag-"));
+  const file = path.join(root, "report.md");
+  const write = (text, at) => { fs.writeFileSync(file, text); fs.utimesSync(file, at, at); };
+  try {
+    write("one", 1_000);
+    await withServing((req, res) => supplyFile(res, { path: file }, { "Content-Type": "text/plain" }), async (url) => {
+      const etag = async () => { const r = await fetch(url); await r.arrayBuffer(); return r.headers.get("etag"); };
+      const first = await etag();
+      assert.match(first ?? "", /^"[\d.-]+"$/);
+      assert.equal(await etag(), first);
+      write("two", 1_001);
+      assert.notEqual(await etag(), first);
+    });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("abort: an aborted download destroys its read stream (and so closes the descriptor)", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-abort-"));
   const file = path.join(root, "large.mp4");

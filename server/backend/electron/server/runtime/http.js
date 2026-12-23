@@ -55,13 +55,15 @@ function serve(source, res) {
 // a descriptor that was opened checked (`{ fd }` — it is closed on every exit), `Content-Length` from fstat (a length from
 // metadata lies if the file has changed in the meantime), deliver via `pipeline`. `header`: the remaining headers, WITHOUT
 // Content-Length. An error on open is a response (404 missing, 403 no read permission, 400 not a regular file).
+// `ETag` names the state of the file (from fstat, not its content): the gateway reads it off the head to tell a visitor's open page of
+// a public file link whether there is something new (server/gateway/public-links.js headOf).
 // Callers: chats/routes.js (folder context, attachment, artifact).
 // Guard: server/backend/test/file-download.test.js.
 function supplyFile(res, source, header = {}) {
   let o;
   try { o = source?.fd != null ? takeDescriptor(source.fd) : openToRead(source?.path); }
   catch (e) { return send(res, e.status || 500, { error: e.message }); }
-  res.writeHead(200, { ...header, "Content-Length": o.st.size });
+  res.writeHead(200, { ...header, ETag: `"${o.st.ino}-${o.st.size}-${o.st.mtimeMs}"`, "Content-Length": o.st.size });
   return serve(fs.createReadStream(null, { fd: o.fd, start: 0, autoClose: true }), res);
 }
 
