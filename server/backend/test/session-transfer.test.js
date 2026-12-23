@@ -508,6 +508,24 @@ test("(7b) Codex trust: the level of the workspace entry, appended in place (sam
   } finally { fs.rmSync(r, { recursive: true, force: true }); }
 });
 
+test("(7d) copyLocal: a `cp` that ends in the middle leaves no half entry — the next run copies it whole", async () => {
+  await withData(async (data) => {
+    const home = path.join(data, "user");
+    for (const f of ["bin/env", "bin/uv", "share/uv/python/bin/python3"]) write(path.join(home, ".local", f), `${f}\n`);
+    // Copies one file of the folder, then ends like `cp` on a full disk.
+    const cp = path.join(data, "cp-full");
+    fs.writeFileSync(cp, '#!/bin/sh\nmkdir -p "$3" && cp "$2/uv" "$3/uv"\necho "No space left on device" >&2\nexit 1\n', { mode: 0o755 });
+    await withEnvironment(OPS, async () => {
+      assert.throws(() => copyLocal("p1", {}, { home, cp }), /No space left/);
+      const target = path.join(data, "projects", "p1", "home", ".local");
+      assert.equal(fs.existsSync(path.join(target, "bin")), false, "the half copy does not carry the name");
+      assert.deepEqual(copyLocal("p1", {}, { home }).copied, ["bin", "share/uv"]);
+      assert.deepEqual(fs.readdirSync(target).sort(), ["bin", "share"], "no rest of the aborted copy");
+      assert.deepEqual(fs.readdirSync(path.join(target, "bin")).sort(), ["env", "uv"]);
+    });
+  });
+});
+
 test("(7c) copyLocal: the venv link stays a link; state/ and share/<x> only into the assigned project, share/uv into every one", async () => {
   await withData(async (data) => {
     const home = path.join(data, "user");

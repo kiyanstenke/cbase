@@ -22,7 +22,8 @@
 //                                        `share/uv`. Every entry under `state/` and every other under `share/` goes only to the project
 //                                        the assignment gives it to; without an assignment it is in the report (one project's state is
 //                                        not readable for another). An existing target stays (once at relocation; a second run overwrites
-//                                        nothing). The creation (setup/procedure.js) also calls it without an assignment — a new project
+//                                        nothing) — and it is always a WHOLE one: `cp` fills `.<name>.cbase-part` next to it, which
+//                                        takes its name only after `cp` succeeded; the rest of an aborted copy goes before the next. The creation (setup/procedure.js) also calls it without an assignment — a new project
 //                                        would otherwise get an empty `~/.local`.
 //   localReferences(projectPath, { home }) the assignment of a project from its files (relocation step 1): a `.env*` value, a venv link
 //                                        or an MCP command that points under `~/.local/state/<x>` or `~/.local/share/<x>`.
@@ -43,7 +44,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { locationFor } from "../runs/runtime-location.js";
-import { createFolderInRuntimeFolder, writeInRuntimeFolder } from "../runs/runtime-write.js";
+import { createFolderInRuntimeFolder, removeInRuntimeFolder, renameInRuntimeFolder, writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { ONLY_IN_OPS, projectboxOps } from "./ops.js";
 
 export class CliHomeError extends Error {
@@ -189,7 +190,11 @@ export function copyLocal(projectId, assignment = {}, { home = os.homedir(), cp 
     // The target folder BEFORE the `lstat` and the `cp` (see header): a reference on the way throws instead of cp following it.
     if (!createFolderInRuntimeFolder(path.dirname(to))) fs.mkdirSync(path.dirname(to), { recursive: true });
     if (fs.lstatSync(to, { throwIfNoEntry: false })) { report.existing.push(rel); return; }
-    execFileSync(cp, ["-a", path.join(source, rel), to], { stdio: ["ignore", "ignore", "pipe"] });
+    // Never directly to `to`: what an aborted `cp` left there would count as existing on every later run.
+    const part = path.join(path.dirname(to), `.${path.basename(to)}.cbase-part`);
+    if (!removeInRuntimeFolder(part)) fs.rmSync(part, { recursive: true, force: true });
+    execFileSync(cp, ["-a", path.join(source, rel), part], { stdio: ["ignore", "ignore", "pipe"] });
+    if (!renameInRuntimeFolder(part, to)) fs.renameSync(part, to);
     report.copied.push(rel);
   };
   const perProject = (rel) => {
