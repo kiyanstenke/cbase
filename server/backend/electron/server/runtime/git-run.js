@@ -110,14 +110,19 @@ const READ_ADDITION = Object.freeze({
   // `stash show -p` (the diff of a stash source) is a diff; the subcommand is one position further.
   "stash show": WITHOUT_DIFF_PROGRAM,
 });
+// Where the subcommand stands: behind the global options (`-c k=v`, `-C dir`, `--literal-pathspecs` …).
+function subcommandAt(args) {
+  let i = 0;
+  while (i < args.length && typeof args[i] === "string" && args[i].startsWith("-")) i += args[i] === "-c" || args[i] === "-C" ? 2 : 1;
+  return i;
+}
 /** The arguments of a git call with the switches of the read paths (see above) — any other subcommand stays the same array.
  *  Global options before the subcommand (`-c k=v`, `-C dir`, `--literal-pathspecs` …) stay; if they already carry all
  *  switches (git.js WITHOUT_REPO_PROGRAMS), the prefix is not doubled, and neither is a switch the call already carries (the
  *  hardened diffs, git.js WITHOUT_PROGRAM). */
 export function readingArgs(args) {
   if (!Array.isArray(args)) return args;
-  let i = 0;
-  while (i < args.length && typeof args[i] === "string" && args[i].startsWith("-")) i += args[i] === "-c" || args[i] === "-C" ? 2 : 1;
+  const i = subcommandAt(args);
   const two = args[i] === "stash" && args[i + 1] === "show";
   const name = two ? "stash show" : args[i];
   const addition = typeof name === "string" && Object.hasOwn(READ_ADDITION, name) ? READ_ADDITION[name] : null;
@@ -125,6 +130,23 @@ export function readingArgs(args) {
   const front = args.slice(0, i), end = i + (two ? 2 : 1), rest = args.slice(end);
   const alreadyThere = READ_VALUES.every((w) => front.includes(w));
   return [...(alreadyThere ? [] : READ_TOGGLE), ...front, ...args.slice(i, end), ...addition.filter((z) => !rest.includes(z)), ...rest];
+}
+
+// HOW LONG A GIT CALL MAY TAKE, by what it does. A reading call that takes long is ended and asked again; a WRITING one ended midway
+// leaves half a checkout, a commit whose hooks had run for nothing, or `index.lock` — and hooks (tests, linters), big working trees
+// and LFS take minutes as a matter of course. So only the subcommands named here get the short deadline; everything else, also one
+// nobody thought of, counts as writing. Its limit is there only so that a hook waiting forever does not hold the action forever.
+export const READ_DEADLINE_MS = 6000;
+export const WRITE_DEADLINE_MS = 30 * 60_000;
+const READING = new Set([...Object.keys(READ_ADDITION), "rev-parse", "rev-list", "symbolic-ref", "ls-tree", "cat-file", "merge-base", "for-each-ref",
+  "config --get", "remote get-url", "stash list", "worktree list", "submodule status"]);
+/** `{ name, writing, timeout }` of a git call — `name` the subcommand, `timeout` in ms. */
+export function gitDeadline(args) {
+  const i = subcommandAt(args);
+  const name = String(args[i] ?? "");
+  const reading = READING.has(name) || READING.has(`${name} ${args[i + 1]}`)
+    || (name === "branch" && args.slice(i + 1).every((a) => String(a).startsWith("-"))); // `branch` with options only lists
+  return { name, writing: !reading, timeout: reading ? READ_DEADLINE_MS : WRITE_DEADLINE_MS };
 }
 
 /** The same switches for an `sh -c` bundle that calls git by name — the git overview (gitView/read.js READ_SCRIPT,

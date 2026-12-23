@@ -67,6 +67,9 @@ other commands; it refuses without an instance.
   inherited helpers, then sets one helper per host that reads user and token from `CBASE_GIT_USERNAME_<i>`/
   `CBASE_GIT_PASSWORD_<i>` — each token ONLY to its host, including the port. Every entry carries a rejection marker
   `CBASE_GIT_REJECTED_<i>` so git-lfs does not loop with the same wrong access after a 401.
+- `gitDeadline(args)`: how long a call of the code view may take, by its subcommand — `READ_DEADLINE_MS` only for those known to
+  read, `WRITE_DEADLINE_MS` (30 min) for everything else: a writing call ended midway leaves half a checkout or `index.lock`.
+  Guard: `server/backend/test/git-write-deadline.test.js`.
 - `readingArgs`/`READ_TOGGLE`/`READ_SH`: the switches with which the read paths run no programs from the repo.
 - `containerStands(r)` / `CONTAINER_STANDS` is the ONE pattern for "the project container is down"; "is paused" is a SEPARATE
   word (`containerPaused(r)`): frozen means wait, not wake.

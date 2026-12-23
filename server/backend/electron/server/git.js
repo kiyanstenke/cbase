@@ -28,7 +28,7 @@ import { writeStdin } from "./providers/kind-stdin.js";
 import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
-import { gitRun, commandRun, lfsFetch, networkHosts, accessAsEnvironment, readingArgs, READ_TOGGLE, GIT_RUN_CAP_MS, CONTAINER_STANDS, CONTAINER_PAUSED, HOST_WITH_PORT } from "./runtime/git-run.js";
+import { gitRun, commandRun, lfsFetch, networkHosts, accessAsEnvironment, readingArgs, gitDeadline, READ_TOGGLE, GIT_RUN_CAP_MS, CONTAINER_STANDS, CONTAINER_PAUSED, HOST_WITH_PORT } from "./runtime/git-run.js";
 import { realRoots, openFileWithoutReference } from "./runtime/real-path.js";
 import { T } from "./i18n.js";
 
@@ -108,14 +108,18 @@ function checkSituation(inst, opts) {
 // A READING subcommand (status, diff, show, log, blame, ls-files, check-attr, check-ignore) runs on both paths without
 // programs from the repo's configuration (`readingArgs`, runtime/git-run.js); a writing one stays as it is.
 // Guard: server/backend/test/git-read-paths.test.js.
+// The deadline follows from the subcommand (runtime/git-run.js gitDeadline: short for reading, long for writing) — `opts.timeout`
+// only where a call knows better. Guard: server/backend/test/git-write-deadline.test.js.
 async function git(cwd, args, opts = {}) {
   args = readingArgs(args);
+  opts = { ...opts, timeout: opts.timeout || gitDeadline(args).timeout };
   const inst = opts.instance || null;
   if (!inst) return gitRun(null, cwd, args, { fallback: () => gitInB(cwd, args, opts) });
   // `withoutDeadline` (submodules, LFS content) only with an instance; without one every call stays the plain one.
-  const r = await gitRun(inst, cwd, args, { timeout: opts.timeout || 6000, env: opts.env, maxBuffer: opts.maxBuffer || GIT_OUTPUT, ...(opts.withoutDeadline ? { withoutDeadline: true } : {}) });
+  const r = await gitRun(inst, cwd, args, { timeout: opts.timeout, env: opts.env, maxBuffer: opts.maxBuffer || GIT_OUTPUT, ...(opts.withoutDeadline ? { withoutDeadline: true } : {}) });
   if (r.code === 0) return r.stdout;
-  const err = new Error(String(r.stderr || "").trim() || "git command failed");
+  const text = String(r.stderr || "").trim() || "git command failed";
+  const err = new Error(r.cap === "deadline" ? endedText(args, opts.timeout, text) : text);
   err.code = r.code;
   err.stdout = r.stdout;
   if (r.cap) err.cap = r.cap;
@@ -124,6 +128,20 @@ async function git(cwd, args, opts = {}) {
 
 const gitModule = (...a) => git(...a);
 
+// What a call that ran into its deadline says. A writing one did NOT "fail": it stopped somewhere, and the message must not read as
+// "nothing happened".
+function endedText(args, timeout, text) {
+  const { name, writing } = gitDeadline(args);
+  const duration = timeout >= 120_000 ? T`${Math.round(timeout / 60_000)} minutes` : T`${Math.round(timeout / 1000)} seconds`;
+  const front = writing
+    ? T`git ${name} was ended after ${duration}. Part of its work may already be done, and a lock file (index.lock) may be left behind — check the state before you try again.`
+    : T`git ${name} took longer than ${duration} and was ended.`;
+  return `${front}\n${text}`;
+}
+// The second way after a first one git REFUSED. One that was ended (or never ran) is no refusal: trying on would work on a state
+// nobody knows.
+const ifRefused = (next) => (e) => { if (e?.cap || e?.situation || e?.containerStands || e?.containerPaused) throw e; return next(); };
+
 // The plain starter (only the fallback without an instance, unchanged).
 // Run git. GIT_TERMINAL_PROMPT=0 keeps missing credentials (e.g. on push) from blocking on a prompt — git then fails fast
 // instead of hanging. On failure an Error with cleaned stderr is thrown (for meaningful messages in the UI).
@@ -131,7 +149,7 @@ async function gitInB(cwd, args, opts = {}) {
   try {
     const { stdout } = await pexec("git", args, {
       cwd,
-      timeout: opts.timeout || 6000,
+      timeout: opts.timeout,
       maxBuffer: opts.maxBuffer || GIT_OUTPUT,
       windowsHide: true,
       env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...(opts.env || {}) },
@@ -139,10 +157,12 @@ async function gitInB(cwd, args, opts = {}) {
     return stdout;
   } catch (e) {
     const msg = String(e.stderr || e.message || e).trim();
-    const err = new Error(msg || "git command failed");
+    const output = e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"; // the cap, not git, ended the call
+    const deadline = !output && e?.killed === true;
+    const err = new Error(deadline ? endedText(args, opts.timeout, msg) : msg || "git command failed");
     err.code = e.code;
     err.stdout = e.stdout; // some commands (git diff) deliver stdout even on exit≠0
-    if (e?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") err.cap = "output"; // the cap, not git, ended the call
+    if (output || deadline) err.cap = output ? "output" : "deadline";
     throw err;
   }
 }
@@ -779,7 +799,7 @@ export async function gitUnstage(projectPath, relPath, files, opts = {}) {
   const { root, git } = await repoAt(projectPath, relPath, opts);
   const list = files === "all" ? null : (Array.isArray(files) ? files : [files]).filter(Boolean);
   if (!list || !list.length) await git(root, ["reset", "-q"]); // take everything out of the index
-  else await git(root, ["restore", "--staged", "--", ...list]).catch(() => git(root, ["reset", "-q", "HEAD", "--", ...list]));
+  else await git(root, ["restore", "--staged", "--", ...list]).catch(ifRefused(() => git(root, ["reset", "-q", "HEAD", "--", ...list])));
   return { ok: true };
 }
 // Discard the changes of a file (back to HEAD); untracked → delete the file.
@@ -793,7 +813,7 @@ export async function gitDiscard(projectPath, relPath, file, opts = {}) {
     // files, exactly the case in which the group head appears), and `clean` would then never run: 400, nothing discarded. So it
     // is reset only if the work tree differs from the index; the list is as big as the status, not as the repo, and `diff` needs
     // neither HEAD nor entries.
-    if ((await git(root, ["diff", "--name-only"])).trim()) await git(root, ["checkout", "--", "."]);
+    if ((await git(root, ["diff", "--name-only"], { timeout: GIT_RUN_CAP_MS })).trim()) await git(root, ["checkout", "--", "."]);
     await git(root, ["clean", "-fd"]);
     return { ok: true };
   }
@@ -811,7 +831,7 @@ export async function gitDiscard(projectPath, relPath, file, opts = {}) {
       fs.rmSync(abs, { recursive: true, force: true });
     }
   } else {
-    await git(root, ["checkout", "HEAD", "--", f]).catch(() => git(root, ["restore", "--staged", "--worktree", "--", f]));
+    await git(root, ["checkout", "HEAD", "--", f]).catch(ifRefused(() => git(root, ["restore", "--staged", "--worktree", "--", f])));
   }
   return { ok: true };
 }
@@ -849,7 +869,7 @@ async function networkAccess(instance, root, auth, opts, kind) {
 }
 export async function gitPull(projectPath, relPath, auth, opts = {}) {
   const { root, git, access, instance } = await repoAt(projectPath, relPath, opts);
-  await git(root, ["pull"], { timeout: 90000, env: instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth) });
+  await git(root, ["pull"], { env: instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth) });
   if (instance) {
     const l = await lfsFetch(instance, root, { env: await networkAccess(instance, root, auth, opts, { lfs: true }) });
     if (!l.ok) {
@@ -962,21 +982,28 @@ export async function commitInProject(projectPath, sha, { branch = null, ...opts
 // git with stdin (for `git apply` in hunk staging). With an instance in the project container (same error shape), otherwise
 // the plain starter `gitStdinInB` unchanged.
 async function gitStdin(cwd, args, input, opts = {}) {
+  opts = { ...opts, timeout: opts.timeout || gitDeadline(args).timeout };
   const inst = opts.instance || null;
   if (!inst) return gitRun(null, cwd, args, { fallback: () => gitStdinInB(cwd, args, input, opts) });
-  const r = await gitRun(inst, cwd, args, { stdin: input, timeout: opts.timeout || 15000 });
+  const r = await gitRun(inst, cwd, args, { stdin: input, timeout: opts.timeout });
   if (r.code === 0) return r.stdout;
-  throw withStatus(new Error(String(r.stderr || "").trim() || `git apply exit ${r.code}`), inst, r);
+  const text = String(r.stderr || "").trim() || `git apply exit ${r.code}`;
+  throw withStatus(Object.assign(new Error(r.cap === "deadline" ? endedText(args, opts.timeout, text) : text), r.cap ? { cap: r.cap } : {}), inst, r);
 }
 function gitStdinInB(cwd, args, input, opts = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn("git", args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
-    let out = "", err = "";
-    const to = setTimeout(() => { try { p.kill(); } catch { /* ignore */ } }, opts.timeout || 15000);
+    let out = "", err = "", ended = false;
+    const to = setTimeout(() => { ended = true; try { p.kill(); } catch { /* ignore */ } }, opts.timeout);
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (err += d));
     p.on("error", (e) => { clearTimeout(to); reject(e); });
-    p.on("close", (code) => { clearTimeout(to); code === 0 ? resolve(out) : reject(new Error(err.trim() || `git apply exit ${code}`)); });
+    p.on("close", (code) => {
+      clearTimeout(to);
+      if (code === 0) { resolve(out); return; }
+      const text = err.trim() || `git apply exit ${code}`;
+      reject(ended ? Object.assign(new Error(endedText(args, opts.timeout, text)), { cap: "deadline" }) : new Error(text));
+    });
     // Through the ONE path (providers/kind-stdin.js): if git dies before it has read the patch, the EPIPE would otherwise be
     // an unhandled exception — and that kills the server process.
     writeStdin(p, input, { close: true });
@@ -1038,13 +1065,19 @@ export async function gitStashShow(projectPath, relPath, ref, opts = {}) {
 
 // ── Merge / Rebase (conflict-tolerant: conflicts are no error but a state) ──
 const hasConflicts = (statusPorcelain) => /^(UU|AA|DD|AU|UA|DU|UD) /m.test(statusPorcelain);
+// Did git stop at a conflict, or did the action fail? An ended one did neither. The status may take its time: cut off, it would read as
+// "no conflicts".
+async function conflictsOr(e, root, raw) {
+  if (!e?.cap && hasConflicts(await raw(root, ["status", "--porcelain"], { timeout: GIT_RUN_CAP_MS }))) return { ok: true, conflicts: true };
+  throw e;
+}
 export async function gitMerge(projectPath, relPath, branch, opts = {}) {
   const { root, git, raw } = await repoAt(projectPath, relPath, opts);
   const b = String(branch || "").trim();
   if (!b) throw new Error(T("Branch missing"));
   noOption(b, T("branch##invalid value")); // `--strategy=…`, `-X…`
   try { await git(root, ["merge", "--no-edit", b]); return { ok: true }; }
-  catch (e) { if (hasConflicts(await raw(root, ["status", "--porcelain"]))) return { ok: true, conflicts: true }; throw e; }
+  catch (e) { return conflictsOr(e, root, raw); }
 }
 export async function gitRebase(projectPath, relPath, branch, opts = {}) {
   const { root, git, raw } = await repoAt(projectPath, relPath, opts);
@@ -1052,11 +1085,11 @@ export async function gitRebase(projectPath, relPath, branch, opts = {}) {
   if (!b) throw new Error(T("Branch missing"));
   noOption(b, T("branch##invalid value")); // `--exec=<command>` ran a command
   try { await git(root, ["rebase", b]); return { ok: true }; }
-  catch (e) { if (hasConflicts(await raw(root, ["status", "--porcelain"]))) return { ok: true, conflicts: true }; throw e; }
+  catch (e) { return conflictsOr(e, root, raw); }
 }
 export async function gitMergeAbort(projectPath, relPath, opts = {}) {
   const { root, git } = await repoAt(projectPath, relPath, opts);
-  await git(root, ["merge", "--abort"]).catch(() => git(root, ["rebase", "--abort"]));
+  await git(root, ["merge", "--abort"]).catch(ifRefused(() => git(root, ["rebase", "--abort"])));
   return { ok: true };
 }
 
@@ -1792,7 +1825,7 @@ export async function gitCherryPick(projectPath, relPath, hash, opts = {}) {
   const h = String(hash || "");
   if (!/^[0-9a-f]{5,40}$/i.test(h)) throw new Error(T("Invalid commit hash"));
   try { await git(root, ["cherry-pick", h]); return { ok: true }; }
-  catch (e) { if (hasConflicts(await raw(root, ["status", "--porcelain"]))) return { ok: true, conflicts: true }; throw e; }
+  catch (e) { return conflictsOr(e, root, raw); }
 }
 
 // ── Worktrees ─────────────────────────────────────────────────────────────────
@@ -1822,7 +1855,7 @@ export async function gitWorktreeAdd(projectPath, relPath, wtPath, branch, opts 
   if (opts.newBranch) args.push("-b", String(opts.newBranch));
   args.push(p);
   if (branch) args.push(String(branch));
-  await git(root, args, { timeout: 60000 });
+  await git(root, args);
   return { ok: true };
 }
 export async function gitWorktreeRemove(projectPath, relPath, wtPath, opts = {}) {
@@ -1851,7 +1884,7 @@ export async function gitSubmoduleStatus(projectPath, relPath, opts = {}) {
 export async function gitSubmoduleUpdate(projectPath, relPath, opts = {}) {
   const { root, git, instance } = await repoAt(projectPath, relPath, opts);
   if (!instance) {
-    await git(root, ["submodule", "update", "--init", "--recursive"], { timeout: 120000 });
+    await git(root, ["submodule", "update", "--init", "--recursive"]);
     return { ok: true };
   }
   const hosts = await networkHosts(instance, root, { submodule: true });
@@ -1861,18 +1894,19 @@ export async function gitSubmoduleUpdate(projectPath, relPath, opts = {}) {
 }
 
 // Push with upstream detection: without an upstream `push -u origin <branch>`, otherwise `push`.
-// Longer timeout (network); fails fast thanks to GIT_TERMINAL_PROMPT=0 when credentials are missing.
+// Fails fast thanks to GIT_TERMINAL_PROMPT=0 when credentials are missing; the deadline is that of a writing action (pre-push hooks,
+// LFS objects).
 // `git` is the repo's starter (repoAt) — without it the module starter as before.
 async function pushRepo(root, env = {}, git = gitModule) {
   let hasUpstream = true;
   try { await git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]); }
   catch { hasUpstream = false; }
   if (hasUpstream) {
-    await git(root, ["push"], { timeout: 60000, env });
+    await git(root, ["push"], { env });
   } else {
     const branch = (await git(root, ["symbolic-ref", "--short", "HEAD"])).trim();
     if (!branch) throw new Error(T("Detached HEAD — no branch to push"));
-    await git(root, ["push", "-u", "origin", branch], { timeout: 60000, env });
+    await git(root, ["push", "-u", "origin", branch], { env });
   }
 }
 export async function gitPush(projectPath, relPath, auth, opts = {}) {
