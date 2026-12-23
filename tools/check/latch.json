@@ -604,6 +604,7 @@
     "artifacts-tab.test.mjs",
     "artifact-editor.test.mjs",
     "settings-loaded.test.mjs",
+    "workflow-save.test.mjs",
     "files-beside.test.mjs",
     "live-editor.test.mjs",
     "web-dependencies.test.mjs",

@@ -11,6 +11,8 @@ import { iconBtn } from "@/components/workflow/workflowForm";
 import { BackButton, Hint, Search, pillSm } from "@/components/CbKit";
 import { NODE_H, NODE_W, branchKey, cycleEdges, pathOf, pointAlong, route, routeToPoint, wire, type OutPort, type Pos, type Rect, type Side } from "@/lib/graph-geometry";
 import { effectiveCaps, nodeModes, nodesOnCycle, checksEffective, type WfRule } from "@/lib/workflow-node-form";
+import { afterSaving, savedElsewhere, stepsChanged } from "@/lib/workflow-save";
+import { useConfirm } from "@/components/Prompts";
 import { useT } from "@/lib/i18n";
 
 // Visual flow builder: nodes as DOM, edges as SVG, pan/zoom/drag by hand — no graph library is
@@ -137,6 +139,7 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
   onSaved?: () => void;
 }) {
   const t = useT();
+  const question = useConfirm();
   const [flow, setFlow] = useState<Workflow | null>(null);
   const [graph, setGraph] = useState<WorkflowGraph>({ nodes: [], edges: [] });
   const [name, setName] = useState("");
@@ -174,24 +177,33 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
   }, []);
   const togglePalette = () => setPalette((v) => { localStorage.setItem(PALETTE_KEY, v ? "0" : "1"); return !v; });
 
+  // The state the editor's work is based on (lib/workflow-save.ts): null until the workflow was read — before that there is nothing to
+  // change or save, a save would replace the stored graph by an empty one.
+  const startedFrom = useRef<{ at: number; graph: WorkflowGraph } | null>(null);
+  // Saved elsewhere since: the stored workflow and what the refused save was to do with the switch.
+  const [conflict, setConflict] = useState<{ theirs: Workflow; active?: boolean } | null>(null);
+  const take = useCallback((w: Workflow) => {
+    startedFrom.current = { at: w.updatedAt, graph: w.graph };
+    setFlow(w);
+    setName(w.name);
+    setDescription(w.description);
+    setLock(w.lock ?? { scope: "project", template: "" });
+    setRun({ ...EMPTY_RUN, ...(w.run || {}) });
+    // Deliberately NO start node pre-seeded: the entry is either a trigger or a start, and both come
+    // from the library. A fresh workflow is empty.
+    // The graph is taken over unchanged: `fromSide`/`toSide` are the docks chosen while dragging;
+    // if missing, right-out/left-in applies (`wire`).
+    setGraph(w.graph);
+    setDirty(false);
+    setConflict(null);
+    setError("");
+  }, []);
   useEffect(() => {
     let alive = true;
-    api<Workflow>(`${base}/${id}`).then((w) => {
-      if (!alive) return;
-      setFlow(w);
-      setName(w.name);
-      setDescription(w.description);
-      setLock(w.lock ?? { scope: "project", template: "" });
-      setRun({ ...EMPTY_RUN, ...(w.run || {}) });
-      // Deliberately NO start node pre-seeded: the entry is either a trigger or a start, and both come
-      // from the library. A fresh workflow is empty.
-      // The graph is taken over unchanged: `fromSide`/`toSide` are the docks chosen while dragging;
-      // if missing, right-out/left-in applies (`wire`).
-      setGraph(w.graph);
-      setDirty(false);
-    }).catch((e) => setError(String(e)));
+    startedFrom.current = null;
+    api<Workflow>(`${base}/${id}`).then((w) => { if (alive) take(w); }).catch((e) => { if (alive) setError(String(e)); });
     return () => { alive = false; };
-  }, [base, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [base, id, take]);
 
   useEffect(() => {
     api<{ active?: string; providers: WfeProvider[] }>("/api/providers")
@@ -215,6 +227,7 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
   const sel = editing ? nodeById.get(editing) ?? null : null;
 
   const mutate = useCallback((fn: (g: WorkflowGraph) => WorkflowGraph) => {
+    if (!startedFrom.current) return;
     setGraph((g) => fn(g));
     setDirty(true);
   }, []);
@@ -420,27 +433,51 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
   // `active` is set with the same PUT: the server checks the trigger and sets the watermark to NOW.
   // Arming ALWAYS saves the current state first — otherwise a configuration would be armed that
   // still sits in the editor.
+  // The server refuses to go over a state saved elsewhere since (`base`); then `conflict` stands and the human chooses.
+  const current = { name, description, graph, lock, run };
+  const nowRef = useRef(current);
+  nowRef.current = current;
   async function save(active?: boolean) {
+    const from = startedFrom.current;
+    if (!from) return null;
+    const sent = nowRef.current;
     setSaving(true);
     setError("");
     try {
       const saved = await api<Workflow>(`${base}/${id}`, {
         method: "PUT",
-        body: JSON.stringify({ name: name.trim(), description, graph, lock, run, ...(active === undefined ? {} : { active }) }),
+        body: JSON.stringify({ ...sent, name: sent.name.trim(), base: from.at, ...(active === undefined ? {} : { active }) }),
       });
+      startedFrom.current = { at: saved.updatedAt, graph: saved.graph };
       setFlow(saved);
-      setGraph(saved.graph);
-      setDirty(false);
+      setConflict(null);
+      // What was changed while the save was on its way is not in it: it stays, unsaved.
+      const now = nowRef.current;
+      setGraph(afterSaving(sent.graph, now.graph, saved.graph));
+      setDirty((Object.keys(sent) as (keyof typeof sent)[]).some((k) => now[k] !== sent[k]));
       onSaved?.();
       return saved;
     } catch (e) {
       const msg = String((e as Error)?.message || e);
-      setError(msg);
+      const theirs = savedElsewhere(e);
+      if (theirs) setConflict({ theirs, active }); else setError(msg);
       errorRef.current = msg;
       return null;
     } finally {
       setSaving(false);
     }
+  }
+  // Knowingly over the version just shown — it is the new base, so a still newer one is asked about again.
+  function keepMine() {
+    if (!conflict) return;
+    startedFrom.current = { at: conflict.theirs.updatedAt, graph: conflict.theirs.graph };
+    setConflict(null);
+    void save(conflict.active);
+  }
+  const conflictSteps = conflict && startedFrom.current ? stepsChanged(startedFrom.current.graph, conflict.theirs.graph) : [];
+  async function leave() {
+    if (dirty && !(await question(t("Discard the unsaved changes to {name}?", { name: name || t("Workflow name") }), { ok: t("Discard changes") }))) return;
+    onClose();
   }
   // Arming from the modal: the same PUT, but the error goes back to the modal — the hint under the
   // header bar sits behind the scrim.
@@ -455,7 +492,7 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
   const statusFor = (nodeId: string) => flow?.triggers?.find((tv) => tv.nodeId === nodeId) ?? null;
   // "Check now" asks the SERVER (it has the token) — so the state must be saved first.
   async function testTrigger(nodeId: string): Promise<TriggerTestResult> {
-    if (dirty) await save();
+    if (dirty && !(await save())) throw new Error(errorRef.current || t("Saving failed"));
     const r = await api<TriggerTestResult>(`${base}/${id}/trigger-test`, {
       method: "POST", body: JSON.stringify({ nodeId }),
     });
@@ -504,7 +541,7 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
       {/* Slim header bar as a surface — everything else lives in the modals so the canvas stays
           large. */}
       <div className="cb-kit-pane flex shrink-0 flex-wrap items-center gap-2 rounded-2xl px-3 py-1.5">
-        <BackButton label={t("Overview")} onClick={onClose} />
+        <BackButton label={t("Overview")} onClick={() => { void leave(); }} />
         <button
           onClick={() => setMetaOpen(true)}
           title={t("Workflow settings (name, description, hints)")}
@@ -534,7 +571,7 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
                 role="switch"
                 aria-checked={!!flow?.active}
                 onClick={() => save(!flow?.active)}
-                disabled={saving}
+                disabled={saving || !flow}
                 title={flow?.active ? t("Turn the trigger off") : t("Arm the trigger (only events from now on count)")}
                 aria-label={t("Arm the trigger")}
                 className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${flow?.active ? "bg-accent" : "bg-edge"} disabled:opacity-50`}
@@ -550,7 +587,7 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
               the trigger listens. */}
           <button
             onClick={() => save()}
-            disabled={saving || !dirty}
+            disabled={saving || !dirty || !flow}
             className={`${primarySm} disabled:opacity-40`}
           >
             {saving ? t("Saving…") : t("Save")}
@@ -558,6 +595,19 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
         </div>
       </div>
       {error && <Hint tone="danger">{error}</Hint>}
+      {conflict && (
+        <Hint tone="warn">
+          <span data-workflow-conflict className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 flex-1">
+              {t("The workflow was saved elsewhere in the meantime.")}
+              {conflict.theirs.name !== flow?.name && <> {t("It is now called “{name}”.", { name: conflict.theirs.name })}</>}
+              {conflictSteps.length > 0 && <> {t("Changed steps: {list}", { list: conflictSteps.join(", ") })}</>}
+            </span>
+            <button type="button" className={pillSm} onClick={() => take(conflict.theirs)}>{t("Reload")}</button>
+            <button type="button" className={pillSm} onClick={keepMine}>{t("Keep mine")}</button>
+          </span>
+        </Hint>
+      )}
 
       <div className="flex min-h-0 flex-1 gap-2.5">
         {/* Canvas — takes all remaining room. */}
