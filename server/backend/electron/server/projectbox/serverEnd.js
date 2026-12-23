@@ -9,6 +9,8 @@
 //        (tools/check/deadlines.test.mjs); thawing therefore carries the snapshot's cap per call. The snapshot of a container that was
 //        FROZEN at server end (the set in docker.js — a copy's build that is torn down anyway) is skipped: the last one counts. A
 //        container that someone else paused answers the snapshot "is paused" — then the last one counts too;
+//        Nor one of an instance whose containers a procedure is exchanging right now (OCCUPANCY_WITHOUT_CONTAINERS — a stack restart
+//        in the middle of `compose up`, a layout): half of them stand still, and that would become the intent;
 //     1. per instance with a container IN `ready` the snapshot `desired`: which containers exist IN the project container and in which
 //        state — `docker exec … docker ps -aq` and `docker inspect`, via projectbox/docker.js dockerIn. If that fails for an instance
 //        (container up, exec breaks after a sysbox restart), its last snapshot stays — "after a hard end the last one counts". ONLY
@@ -50,6 +52,7 @@ import * as store from "../store.js";
 import { projectboxOps } from "./ops.js";
 import { docker, dockerIn, isFrozen, onlyOwnProjectContainer, thawAll } from "./docker.js";
 import { containerOf } from "./run-instance.js";
+import { instanceOccupied, projectOccupied } from "./instance.js";
 
 export const PROJECT_STOP_DEADLINE_S = 30;
 export const SNAPSHOT_CAP_MS = 5_000;
@@ -61,6 +64,11 @@ export function snapshotCapMs() {
   return Number.isInteger(ms) && ms > 0 ? ms : SNAPSHOT_CAP_MS;
 }
 export const PROJECT_LABEL = "cbase.project";
+
+// The occupancies (instance.js) under which an instance stays `ready` and nobody touches its inner containers — the snapshot is the
+// intent as ever. Under every other one the last snapshot counts, like the desired-state tick has it (resumption.js upfrontNo).
+const OCCUPANCY_WITHOUT_CONTAINERS = new Set(["branch", "dismiss", "copy", "copy-fetch", "setup", "place"]);
+const containersInWork = (i) => [projectOccupied(i.projectId), instanceOccupied(i.projectId, i.instance)].find((w) => w && !OCCUPANCY_WITHOUT_CONTAINERS.has(w)) || null;
 
 const idsFrom = (text) => String(text || "").split(/\s+/).map((s) => s.trim()).filter(Boolean);
 
@@ -150,10 +158,11 @@ export async function projectboxServerEnd() {
   const frozen = new Set(withContainer.filter((i) => isFrozen(containerOf(i)) || isFrozen(i.containerId)).map((i) => i.identifier));
   const thaw = thawAll({ reason: "server end", capMs: snapshotCapMs() }); // alongside the snapshot (header, 0.)
   // only `ready` — otherwise the actual state is not the intent, and the last snapshot counts (see header).
-  const instances = withContainer.filter((i) => i.state === "ready" && !frozen.has(i.identifier));
+  const instances = withContainer.filter((i) => i.state === "ready" && !frozen.has(i.identifier) && !containersInWork(i));
   for (const i of withContainer) {
     if (i.state !== "ready") console.log(`[server-end] no snapshot for ${i.identifier} (state “${i.state}”) — the last one counts`);
     else if (frozen.has(i.identifier)) console.log(`[server-end] no snapshot for ${i.identifier} (frozen) — the last one counts`);
+    else if (containersInWork(i)) console.log(`[server-end] no snapshot for ${i.identifier} (${containersInWork(i)} is running) — the last one counts`);
   }
   let inherited = new Set();
   const foreign = inheritedRead(snapshotCapMs()).then((g) => { inherited = g; }); // alongside the snapshot

@@ -63,7 +63,9 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
-import { desiredFromInspect } from "../electron/server/projectbox/serverEnd.js";
+import * as store from "../electron/server/store.js";
+import { withInstanceOccupancy, withProjectOccupancy } from "../electron/server/projectbox/instance.js";
+import { desiredFromInspect, projectboxServerEnd } from "../electron/server/projectbox/serverEnd.js";
 import { fakeDocker } from "./fake-docker.mjs";
 import { fakeClaude, json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 
@@ -318,6 +320,28 @@ test("cap: a stop that never ends does not hold the process end — with a messa
       }, { childProcess: true }));
   } finally {
     fd.openGate("stop");
+    fd.cleanUp();
+  }
+});
+
+// Counter-test: without containersInWork in serverEnd.js the half-stopped stack becomes the intent => red.
+test("an occupancy that exchanges the containers (stack restart, layout): no snapshot, the last one counts; one that does not (branch): a snapshot as ever", async () => {
+  const fd = await fakeDocker();
+  try {
+    const { p1 } = seed(fd);
+    await withEnvironment({ CBASE_CONTAINER: "1", CBASE_DIND: "1", CBASE_DOCKER_BIN: fd.bin, CBASE_SERVER_END_MS: "3600000", CBASE_SNAPSHOT_MS: "3600000" }, () =>
+      withAgentsServer(async () => {
+        const last = { time: 1, container: [{ name: "geo-db-1", state: "running" }], services: [] };
+        store.createProjectInstance({ projectId: "p1", state: "ready", convertedAt: Date.now(), containerId: p1, desired: last });
+        // In the middle of `compose up`: the container of the service stands still.
+        docker(fd, "exec", "cbase-p-p1", "docker", "stop", "geo-db-1");
+        const endUnder = async (hold) => { await hold(async () => { await projectboxServerEnd(); }); docker(fd, "start", "cbase-p-p1"); return store.projectInstance("p1", "main").desired; };
+        assert.deepEqual(await endUnder((f) => withInstanceOccupancy("p1", "main", "stack-restart", f)), last);
+        assert.deepEqual(await endUnder((f) => withProjectOccupancy("p1", "layout", f)), last);
+        const fresh = await endUnder((f) => withInstanceOccupancy("p1", "main", "branch", f));
+        assert.equal(fresh.container.find((c) => c.name === "geo-db-1")?.state, "exited", JSON.stringify(fresh));
+      }));
+  } finally {
     fd.cleanUp();
   }
 });
