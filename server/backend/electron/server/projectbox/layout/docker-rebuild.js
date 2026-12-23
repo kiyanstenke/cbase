@@ -8,8 +8,9 @@
 //                                                       `reference`) and, for the rename case, the name change
 //   stopContainer(container, list)                      step 3: `update --restart no` + `stop` per id
 //   rulesBack(container, list)                          return path: the old restart rule per id
-//   removeAway(container, goneAbs, confirmed)            step 9: what NOW belongs to the left-out folders, by id; what was not in
-//                                                       `confirmed` goes into the report
+//   awayPlan(container, goneAbs, confirmed)              step 9: what belongs to the left-out folders, ONCE, for the journal; what was
+//                                                       not in `confirmed` is marked (the report names it)
+//   removeAway(container, plan, { … })                  step 9: remove exactly that, by id, one by one
 //   supersede(pid, instance, container, stacks, { warn })  step 9: old containers of renamed stacks to `project_superseded`, with a
 //                                                       fixed `container_name` `docker rename` (repeatable: only if the CURRENT name
 //                                                       is a different one)
@@ -26,7 +27,7 @@ import * as store from "../../store.js";
 import { T } from "../../i18n.js";
 import { DockerError, dockerIn } from "../docker.js";
 import { ComposeConfigError, LABEL, composeConfig, configKey, dryrunVerdict, upWithoutStartArgs, upDryrunArgs } from "../compose-config.js";
-import { affectedContainer, composeNameWithoutP, dockerInventory, fixedContainerName, deleteSet, livesIn, underAbs } from "./docker-read.js";
+import { affectedContainer, composeNameWithoutP, containersNow, dockerInventory, fixedContainerName, deleteSet, livesIn, underAbs } from "./docker-read.js";
 import { missingLabelFiles } from "./label-files.js";
 
 const WITHOUT_CAP = { capMs: 0 };
@@ -127,52 +128,54 @@ export async function rulesBack(container, list) {
 }
 
 /**
- * Step 9: remove the objects that NOW belong to the left-out folders (the same computation as the check) by id — containers, then
- * volumes, networks, images. → `{ removed: { container, volumes, networks, images }, add: [{ kind, name, size }], stopped: [{ id,
- * name, stack }] }`; `stopped` = containers that only use a left-out folder (docker-read.js livesIn): step 3 stopped them, they and
- * their volumes stay; `add` = what was not in `confirmed.confirmable` (every one is named). `beforeEffect()` runs ONCE right before the first removal (so the procedure
- * knows whether an error has already crossed the turnaround — before it, while reading the inventory, nothing has happened).
+ * Step 9, computed ONCE: which objects belong to the left-out folders NOW (the same computation as the check) — `{ container: [{ id, name }],
+ * volumes: [{ name, size }], networks: [{ id, name }], images: [{ id, name, size }], stopped: [{ id, name, stack }] }`; what was not in
+ * `confirmed.confirmable` carries `add`. `stopped` = containers that only use a left-out folder (docker-read.js livesIn): step 3
+ * stopped them, they and their volumes stay. The set hangs on containers that removeAway removes FIRST — computed again after an
+ * interruption it would be empty and their volumes would stay for ever; hence the procedure writes it down before the first effect.
  */
-export async function removeAway(container, goneAbs, confirmed, { beforeEffect = null } = {}) {
-  const removed = { container: [], volumes: [], networks: [], images: [] };
-  const add = [];
-  const stopped = [];
-  if (!goneAbs.length) return { removed, add, stopped };
+export async function awayPlan(container, goneAbs, confirmed) {
+  const plan = { container: [], volumes: [], networks: [], images: [], stopped: [] };
+  if (!goneAbs.length) return plan;
   const inv = await dockerInventory(container);
   const inside = new Map();
   const users = new Map();
   for (const abs of goneAbs) for (const y of affectedContainer(inv, abs)) (livesIn(y.c, abs) ? inside : users).set(y.c.id, y.c);
-  for (const c of users.values()) if (!inside.has(c.id)) stopped.push({ id: c.id, name: c.name, stack: c.labels[LABEL.project] ? String(c.labels[LABEL.project]) : null });
+  for (const c of users.values()) if (!inside.has(c.id)) plan.stopped.push({ id: c.id, name: c.name, stack: c.labels[LABEL.project] ? String(c.labels[LABEL.project]) : null });
   const set = deleteSet(inv, [...inside.keys()]);
-  const b = confirmed?.confirmable || { container: [], volumes: [], networks: [], images: [] };
-  const contains = (list, key, value) => (list || []).some((x) => String(x?.[key] ?? "") === String(value));
-  let takenEffect = false;
-  const applies = () => { if (!takenEffect) { takenEffect = true; if (typeof beforeEffect === "function") beforeEffect(); } };
-  for (const c of inside.values()) {
-    if (!contains(b.container, "id", c.id)) add.push({ kind: "container", name: c.name, size: null });
-    applies();
-    try { await dockerIn(container, ["rm", "-f", c.id], WITHOUT_CAP); } catch (e) { if (!isMissing(e)) throw e; }
-    removed.container.push({ id: c.id, name: c.name });
+  const known = (list, key, value) => (list || []).some((x) => String(x?.[key] ?? "") === String(value));
+  const entry = (kind, key, x) => ({ ...x, ...(known(confirmed?.confirmable?.[kind], key, x[key]) ? {} : { add: true }) });
+  plan.container = [...inside.values()].map((c) => entry("container", "id", { id: c.id, name: c.name }));
+  plan.volumes = set.volumes.map((v) => entry("volumes", "name", { name: v.name, size: v.size ?? null }));
+  plan.networks = set.networks.map((n) => entry("networks", "id", { id: n.id, name: n.name }));
+  plan.images = set.images.map((i) => entry("images", "id", { id: i.id, name: i.tags?.[0] || i.id, size: i.size ?? null }));
+  return plan;
+}
+
+const AWAY = [ // the order: what holds something before what it holds
+  ["container", (x) => ["rm", "-f", x.id], null],
+  ["volumes", (x) => ["volume", "rm", x.name], (c, x) => c.mounts.some((m) => m.type === "volume" && m.name === x.name)],
+  ["networks", (x) => ["network", "rm", x.id], (c, x) => c.networks.includes(x.name)],
+  ["images", (x) => ["rmi", "-f", x.id], (c, x) => c.imageId === x.id],
+];
+/**
+ * Step 9: remove what `plan` (awayPlan) names, by id — containers, then volumes, networks, images. Repeatable: what is already gone is
+ * done. Never more than the plan; and since time may have passed since (an interruption, "Try again"), each volume, network and image
+ * is asked again right before: used by a container outside the plan by now ⇒ it stays, `stays(kind, entry, names)`. `gone(kind,
+ * entry)` after EVERY single one; `beforeEffect()` right before each (so the procedure knows whether an error has already crossed the
+ * turnaround).
+ */
+export async function removeAway(container, plan, { beforeEffect = () => {}, gone = () => {}, stays = () => {} } = {}) {
+  const inside = new Set(plan.container.map((c) => c.id));
+  for (const [kind, args, uses] of AWAY) {
+    for (const x of plan[kind]) {
+      const by = uses ? (await containersNow(container)).filter((c) => !inside.has(c.id) && uses(c, x)) : [];
+      if (by.length) { stays(kind, x, by.map((c) => c.name)); continue; }
+      beforeEffect();
+      try { await dockerIn(container, args(x), WITHOUT_CAP); } catch (e) { if (!isMissing(e)) throw e; }
+      gone(kind, x);
+    }
   }
-  for (const v of set.volumes) {
-    if (!contains(b.volumes, "name", v.name)) add.push({ kind: "volume", name: v.name, size: v.size ?? null });
-    applies();
-    try { await dockerIn(container, ["volume", "rm", v.name], WITHOUT_CAP); } catch (e) { if (!isMissing(e)) throw e; }
-    removed.volumes.push({ name: v.name, size: v.size ?? null });
-  }
-  for (const n of set.networks) {
-    if (!contains(b.networks, "id", n.id)) add.push({ kind: "network", name: n.name, size: null });
-    applies();
-    try { await dockerIn(container, ["network", "rm", n.id], WITHOUT_CAP); } catch (e) { if (!isMissing(e)) throw e; }
-    removed.networks.push({ id: n.id, name: n.name });
-  }
-  for (const i of set.images) {
-    if (!contains(b.images, "id", i.id)) add.push({ kind: "image", name: i.tags?.[0] || i.id, size: i.size ?? null });
-    applies();
-    try { await dockerIn(container, ["rmi", "-f", i.id], WITHOUT_CAP); } catch (e) { if (!isMissing(e)) throw e; }
-    removed.images.push({ id: i.id, size: i.size ?? null });
-  }
-  return { removed, add, stopped };
 }
 
 /**

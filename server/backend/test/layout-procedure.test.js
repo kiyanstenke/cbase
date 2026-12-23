@@ -59,6 +59,13 @@
 //        without a hand and without a warning about the stopped containers. CT: the catch without `serverEnds()` => (E1)(E2) red
 //        (`error`); `step` without the second hold and startUp without its own => (E3) red (the step
 //        counts as done, the service never starts); `step` without the second hold alone => (S1)(N1) red.
+//        (E4) in the middle of `docker-away`: after the container of the left-out stack and after the last call; plus a volume that
+//        cannot be removed once. CT: without `dockerAway` in the journal => red (volume, network and image stay for ever); without the
+//        look at the containers of now => red (a newcomer's volume goes); without the second hold of the step => red (the sentence
+//        about the stopped container is lost). (E5) at `worktree repair`, right after `init`, at the `up` of a stack. CT: ctx.warn
+//        without `serverEnds()` => red (a leftover warning); createCodeRepo without `begun` => red ("not cbase's"); `compose` without
+//        the hold after composeNew => red (the stack stays stopped). (E6) The mark falls without a restart. CT: leaveToTheRestart
+//        without laterAgain => red.
 //   (Rt) A failed way back, main stopped: "try again" is 409 NOT_READY and leaves the job in `error`; main starts, then it runs. A
 //        job already standing in `running` over a stopped main: the start gets past the lock "layout", `ready` resumes. CT: `again`
 //        without the look at the instance => red; startLock with every reason => red (409 INSTANCE_LOCKED).
@@ -102,10 +109,11 @@
 //     CBASE_AGENT_STALL_MS=3600000 CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/layout-procedure.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import childProcess, { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { syncBuiltinESMExports } from "node:module";
 
 import * as store from "../electron/server/store.js";
 import { BOOT_ID } from "../electron/server/app-state.js";
@@ -862,6 +870,25 @@ async function serverEnd() {
   const r = await projectboxServerEnd();
   assert.equal(r.stopped.length, 1, "the chain stopped the project container");
 }
+// The end AT one docker call of the procedure, before or after it — the container stands still in the same moment. A list: per call that
+// matches in turn. `spawn` is watched, no gate: the place does not depend on time.
+function endAt(a, cname, list) {
+  const realSpawn = childProcess.spawn;
+  const seen = [];
+  const end = () => { serverEndMarkerForTest(true); dx(a.fd, "stop", cname); };
+  childProcess.spawn = function (cmd, args, opts) {
+    const next = Array.isArray(args) && String(cmd).includes("docker") && !seen.ended && list[seen.length];
+    if (!next || !next.at(args)) return realSpawn.call(this, cmd, args, opts);
+    seen.push(args);
+    seen.ended = true;
+    if (!next.after) end();
+    const child = realSpawn.call(this, cmd, args, opts);
+    if (next.after) child.prependListener("exit", end);
+    return child;
+  };
+  syncBuiltinESMExports();
+  return { seen, goOn: () => { seen.ended = false; }, off: () => { childProcess.spawn = realSpawn; syncBuiltinESMExports(); } };
+}
 // The next process: nothing in memory, the restart grace, then the restore of the instance up to `ready`.
 async function restartAndRestore(ctx, pid) {
   serverEndMarkerForTest(false);
@@ -950,6 +977,51 @@ test("(E3) a step that only collects its failures does not count as done when th
     assert.equal(end.state, "finished", shortJob(end));
     assert.ok(started.includes(B.apiService.id), "the native service started in the second pass");
     assert.deepEqual([end.report.findings, end.report.warnings], [[], []]);
+  });
+});
+
+test("(E4) the server ends in the middle of `docker-away`: the set from before goes on, no more and no less, the report names all of it; a volume that cannot be removed goes with “try again”", async () => {
+  await withLayout(async (a) => {
+    const { ctx, fd } = a;
+    const B = await inventory(a, { name: "End while removing" });
+    const { pid, w, cname, d, id, name_ } = B;
+    d("volume", "create", ...label(LP, "db"), "db_more");
+    d("run", "-d", "--name", "reader", "--mount", `type=bind,source=${path.join(w, "services", "db")},target=/db`, "alpine:3");
+    const steps = [{ kind: "leaveOut", path: "services/db" }];
+    const check2 = await check(ctx, pid, steps);
+    const ends = endAt(a, cname, [
+      { at: (x) => x.includes("rm") && x.includes(id["db-app-1"]), after: true },
+      { at: (x) => x.includes("rmi"), after: true }, // the last call of the step
+    ]);
+    try {
+      await takeOver(ctx, pid, steps, check2);
+      const before = await quiet(pid, "the end after the container");
+      assert.deepEqual([before.state, before.turned, before.journal?.step, ends.seen.length], ["running", true, "docker-away", 1], shortJob(before));
+      // Meanwhile somebody works on: a new container in the left-out folder, with a volume of the set.
+      dx(fd, "start", cname);
+      d("run", "-d", "--name", "newcomer", ...composeLabels("db", "late", path.join(w, "services", "db")), "--mount", "type=volume,source=db_more,target=/d", "alpine:3");
+      fd.errorAt([{ daemon: cname, pattern: "^volume rm" }]);
+      ends.goOn();
+      await restartAndRestore(ctx, pid);
+      const failed = await quiet(pid, "the volume cannot be removed");
+      assert.deepEqual([failed.state, failed.turned, failed.journal?.step], ["error", true, "docker-away"], shortJob(failed));
+      assert.deepEqual(failed.report.removed.container.map((c) => c.name), ["db-app-1"], "what is gone is in the report at once, not at the end of the step");
+      fd.errorAt([]);
+      assert.equal((await inProject(ctx, pid, "/layout/job/again", { method: "POST", body: {} })).status, 202);
+      const last = await quiet(pid, "the end after the last removal");
+      assert.deepEqual([last.state, last.journal?.step, last.journal?.done, ends.seen.length], ["running", "docker-away", "crossCheck", 2], shortJob(last));
+      await restartAndRestore(ctx, pid);
+    } finally { ends.off(); }
+    const job = await quiet(pid);
+    assert.equal(job.state, "finished", shortJob(job));
+    const z = fd.state(cname);
+    assert.deepEqual([z.volumes.db_data, Object.values(z.networks).some((n) => n.name === "db_default"), Object.values(z.images).some((i) => i.id === ID_DB)], [undefined, false, false]);
+    assert.ok(name_("newcomer") && z.volumes.db_more, "what came later is not in the set, and what it uses stays");
+    const r = job.report.removed;
+    assert.deepEqual([r.container, r.volumes, r.networks, r.images].map((l) => l.map((x) => x.name || x.id)), [["db-app-1"], ["db_data"], ["db_default"], [`sha256:${ID_DB}`]]);
+    assert.deepEqual(job.report.add, []);
+    const told = (re) => job.report.warnings.filter((t) => re.test(t)).length;
+    assert.deepEqual([told(/„db_more“ wurde nicht gel.scht.*newcomer/), told(/„reader“ nutzt einen weggelassenen/)], [1, 1], JSON.stringify(job.report.warnings));
   });
 });
 

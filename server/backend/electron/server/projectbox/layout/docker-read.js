@@ -81,6 +81,12 @@ const containerView = (c, imageLabels) => {
   };
 };
 
+/** The containers of now, without the rest of the inventory (`own` only by the container's labels). Throws if a read fails. */
+export async function containersNow(container) {
+  const ids = rows((await dockerIn(container, ["ps", "-a", "-q", "--no-trunc"], WITHOUT_CAP)).stdout);
+  return (ids.length ? await inspectBundle(container, ["inspect", "--type", "container"], unique(ids)) : []).map((c) => containerView(c, null));
+}
+
 /** The inventory of the inner daemon (see header). Throws if a read fails (the caller turns that into "unknown"). */
 export async function dockerInventory(container) {
   const ids = rows((await dockerIn(container, ["ps", "-a", "-q", "--no-trunc"], WITHOUT_CAP)).stdout);
@@ -202,7 +208,7 @@ export function fetchedObjects(inv, within) {
 
 /**
  * The delete set is ONE over all left-out containers (`total` = deleteSet over all — exactly the computation step 9 runs,
- * docker-rebuild.js removeAway), cut for DISPLAY per path to what the containers `ids` of this path concern. Computed per path, the
+ * docker-rebuild.js awayPlan), cut for DISPLAY per path to what the containers `ids` of this path concern. Computed per path, the
  * container of the OTHER left-out path held a shared volume "outside": the question showed it under "stays", step 9 deleted it. An
  * object that concerns two paths appears at both.
  */

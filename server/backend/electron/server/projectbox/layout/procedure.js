@@ -33,7 +33,8 @@
 //                    PARKING_SPOT_OCCUPIED — the interface hides it, and after the point of no return every "Try again"
 //                    would fail at it). Docker must be readable
 //    9 docker-away   THE POINT OF NO RETURN. What belongs to the left-out folders now, by id (what was not confirmed is in
-//                    the report); the old containers of renamed stacks go to the superseded table, with a fixed
+//                    the report) — computed once and in the journal before the first removal, so an interrupted pass works
+//                    off the same set; whatever another container uses by then stays, with a warning. The old containers of renamed stacks go to the superseded table, with a fixed
 //                    `container_name` `docker rename` (only if the name of now is a different one — repeatable). If the
 //                    step fails BEFORE anything took effect, it counts as before the point of no return
 //   10 parking       left-out worktrees of a staying repo: worktree remove; then every way of the final mapping (deepest
@@ -112,7 +113,7 @@ import { rulesResponse } from "../setup/rules.js";
 import { CODE_REPO_MESSAGE, CODE_REPO_MESSAGE_BEFORE, createCodeRepo } from "../setup/code-repos.js";
 import { JournalTurned, JournalReturnPathFailed, createJournal, run, journalPlan } from "../journal.js";
 import { affectedPaths, report, releaseLock, setLock, backToWaiting } from "./job.js";
-import { supersede, composeNew, removeAway, recheckDocker, rulesBack, stopContainer, priorDocker } from "./docker-rebuild.js";
+import { awayPlan, supersede, composeNew, removeAway, recheckDocker, rulesBack, stopContainer, priorDocker } from "./docker-rebuild.js";
 import { dockerInventory, underAbs } from "./docker-read.js";
 import { treeCap, program } from "./read.js";
 import {
@@ -475,15 +476,28 @@ function effects(ctx) {
       const applies = () => { if (!takenEffect) { takenEffect = true; noteNow(pid, { dockerAwayTakenEffect: true }); } };
       try {
         hold();
-        const r = await removeAway(container, end.gone.map((p) => path.join(root, p)), confirmed, { beforeEffect: applies });
-        const e = ctx.report.removed;
-        for (const k of Object.keys(e)) for (const x of r.removed[k] || []) if (!e[k].some((y) => JSON.stringify(y) === JSON.stringify(x))) e[k].push(x);
-        for (const c of r.stopped) {
+        // The set once, into the journal BEFORE the first effect — a second pass no longer finds the containers it hangs on.
+        let plan = ctx.data().dockerAway;
+        if (!plan) {
+          plan = await awayPlan(container, end.gone.map((p) => path.join(root, p)), confirmed);
+          noteNow(pid, { dockerAway: plan });
+        }
+        const into = (list, x, same) => { if (!list.some(same)) list.push(x); };
+        await removeAway(container, plan, {
+          beforeEffect: applies,
+          gone: (kind, { add, ...x }) => {
+            into(ctx.report.removed[kind], kind === "images" ? { id: x.id, size: x.size } : x, (y) => (x.id ? y.id === x.id : y.name === x.name));
+            const one = { container: "container", volumes: "volume", networks: "network", images: "image" }[kind];
+            if (add) into(ctx.report.add, { kind: one, name: x.name, size: x.size ?? null }, (y) => y.kind === one && y.name === x.name);
+            ctx.reports();
+          },
+          stays: (_kind, x, names) => ctx.warn(T`“${x.name}” was not deleted — by now it is used by ${names.slice(0, PATHS_IN_TEXT).join(", ")}.`),
+        });
+        for (const c of plan.stopped) {
           ctx.warn(c.stack
             ? T`“${c.name}” (stack “${c.stack}”) uses a left-out folder — it was stopped, not deleted; its volumes stay. It starts again once someone adjusts its Compose file.`
             : T`“${c.name}” uses a left-out folder — it was stopped, not deleted; its volumes stay.`);
         }
-        for (const h of r.add) if (!ctx.report.add.some((y) => y.kind === h.kind && y.name === h.name)) ctx.report.add.push(h);
         ctx.reports();
         const v = ctx.prior();
         if (v.docker.stacks.some((s) => s.p48)) {
