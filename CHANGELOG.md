@@ -9,7 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 ### Added
 
 - Public file links can carry a password, set when sharing or later, changed or removed while the address stays. Visitors see only a
-  password field until they enter it; repeated wrong attempts are locked for a few minutes.
+  password field until they enter it; repeated wrong attempts are locked for a few minutes, and a new password lifts the link's lock.
 - An open public link keeps itself current: it picks up a new version of the file while it is visible and when you come back to it,
   keeps the reading position, and says so when the link has ended or needs a password.
 - If a copy of a project cannot be backed up completely, deleting it stops and names the files; "Delete anyway" is a separate second
