@@ -98,7 +98,7 @@ template applies. At every start and every change the gateway atomically writes 
 | `GW_CONTAINER_MEM` / `GW_CONTAINER_CPUS` | — | only the **template** for new users and for existing users without a container; what applies is stored per user in `gateway.db` (`CPUS` is a HARD limit) |
 | `GW_CONTAINER_CPU_SHARES` | — | template of the weight under contention (`--cpu-shares`), rounded to the nearest level (1287 = "low" = cpu.weight 50). Only counts against siblings in system.slice; the conversion depends on the runtime (`CPU_PRIO_SHARES` in `administration-contract.js`) |
 | `GW_SECURE` | — | `1` = TLS stands in front: Secure flag on session cookies, and by the proxy's `X-Forwarded-Proto` a page asked for over `http` is redirected to `https` (308; anything but GET/HEAD is refused) and `https` answers carry HSTS (one year, this host only). A request without that header (health check on the host) stays as it is |
-| `GW_PUBLIC_ORIGIN` | — (the `Host` header) | the public address, e.g. `https://cbase.example.com`; only needed when the proxy does not pass the public `Host` on — the https redirect goes there |
+| `GW_PUBLIC_ORIGIN` | — (the `Host` header) | the public address, e.g. `https://cbase.example.com`; only needed when the proxy does not pass the public `Host` on — the origin check compares against it and the https redirect goes there |
 | `GW_SETUP_TOKEN` | — (random, in `GW_DATA/setup-token`) | the token the first-time setup asks for; only needed while no user exists |
 | `GW_TRUSTED_PROXYS` | — (loopback only) | comma list of further addresses whose `CF-Connecting-IP` counts as the real client address (login brake) and whose `X-Forwarded-Proto` is believed (`GW_SECURE`); only needed if cloudflared does not connect over loopback |
 | `GW_USER_QUOTA_GB` | `0` (none) | optional storage quota shown for the own environment |
@@ -124,6 +124,10 @@ rejects or reports expired.
   5 min — a connection from which the name logged in successfully in the last 30 days is exempt; remembered in `gateway.db`, table
   `login_proven`, so it survives a restart). Password checking (scrypt) runs asynchronously, at most two at a time — beyond that
   429 at once.
+- **Origin check:** before `/gw/*`, `/api/*` and every WebSocket upgrade the gateway refuses requests of another web page (403
+  `ORIGIN`): `Sec-Fetch-Site` must be `same-origin` or `none`; where the browser sends none, `Origin` must be the gateway's own
+  address. Requests with neither header (iOS app, desktop tunnel, curl) are not affected, nor are public file links. A link on
+  another page to a `/api/…` address therefore answers 403; opened from the address bar it works.
 - **No delivery token any more:** `/gw/ingest-tokens` is gone, the table `ingest_tokens` is dropped at start, and `/api/ingest/*`
   is a path like any other — 401 without a session, without waking a backend.
 - **Deleting a user** locks first (sessions, login, container start), then tears down; the user disappears only when the container

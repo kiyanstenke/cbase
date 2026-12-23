@@ -30,8 +30,8 @@
 // SERVER MODE (`CBASE_CONTAINER=1` — also without CBASE_DIND, so NOT the ops marker projectboxOps): ONLY rule 1.
 // Rules 2 and 3 are dropped: the gateway rewrites Host to `127.0.0.1:<host port of the container>` and passes the Origin of
 // the user's browser (the public address) through (server/gateway/proxy.js proxyRequest, index.js upgrade) — B does not know
-// its public origin, rule 2 would hit every POST. There the gateway checks (session with `SameSite=Lax` — a cross-site POST
-// does not carry it —, one-time ticket), and the fence protects against the project networks.
+// its public origin, rule 2 would hit every POST. There the gateway checks (rules 2 and 3 against its own
+// address, outerShell.js sameOriginRequest; session with `SameSite=Lax`, one-time ticket), and the fence protects against the project networks.
 // Rule 1 STAYS: without it B would be open to DNS rebinding from the browsers that run inside B itself (agent and user browsers
 // without an instance: browsers.js `debugHost = HOST_B`) — their requests come from B's loopback, which the fence lets pass,
 // and after the rebinding a page would reach the full API up to terminal and execution. Who calls B in server mode — each with

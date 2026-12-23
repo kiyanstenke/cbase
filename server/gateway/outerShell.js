@@ -80,6 +80,25 @@ export function httpsAddress(req, url) {
   return at ? `https://${at}${url.pathname}${url.search}` : null;
 }
 
+// ── Who asks: this app or another page ──────────────────────────────────────────────────────────────────────────────────────
+// `SameSite=Lax` keeps the session cookie away from foreign SITES; another app on a neighbouring subdomain is the same site. So the
+// gateway asks where a request comes from, once, before /gw/*, /api/* and every upgrade:
+//   · `Sec-Fetch-Site` (only the browser itself can set it) decides alone: `same-origin`, or `none` (address bar, bookmark, the
+//     desktop client's own requests);
+//   · without it (a WebSocket handshake, a plain-http address, older browsers) `Origin` must be the address the request was sent to
+//     — the Host header, or GW_PUBLIC_ORIGIN; "null" (sandbox, file) is another page;
+//   · with neither it is no browser page: the iOS app, the desktop client's tunnel, curl — allowed, the session decides.
+export function sameOriginRequest(req) {
+  const h = req?.headers || {};
+  const site = h["sec-fetch-site"];
+  if (site !== undefined) return site === "same-origin" || site === "none";
+  if (h.origin === undefined) return true;
+  let origin;
+  try { origin = new URL(String(h.origin)); } catch { return false; }
+  if (origin.protocol !== "http:" && origin.protocol !== "https:") return false;
+  return origin.host === hostUrl(h.host, origin.protocol)?.host || origin.origin === publicOrigin()?.origin;
+}
+
 // ── The key of an address for the brake ──────────────────────────────────────────────────────────────────────────────────────
 // Counting per FULL address would mean /128 for IPv6, yet a connection gets a whole /64 (often more), and a requester could take
 // a new address from it per attempt: no limit reached, and every attempt costing a scrypt. A phone with privacy addresses also

@@ -1,18 +1,22 @@
-// Who gets in, and how: TLS in front of the gateway. Against the REAL process
+// Who gets in, and how: TLS in front of the gateway, the origin of a request. Against the REAL process
 // (index.js as a child, gateway-harness.mjs) and an echo backend; the pure rules (outerShell.js) at the end.
 //
 //   (1) GW_SECURE=1 and a trusted `X-Forwarded-Proto: http`: GET/HEAD ⇒ 308 to the same address under https (never another host), any
 //       other method and an upgrade ⇒ 403; public links included. `https` ⇒ the answer carries HSTS, proxied ones too. Without the
 //       header (health check, deploy tool on the host) and without GW_SECURE nothing changes.
+//   (2) A request of another page — Sec-Fetch-Site other than same-origin/none, or without it a foreign or "null" Origin — is 403 on
+//       /gw/*, /api/* and every upgrade, and neither changes anything nor reaches the backend. The own page, the desktop client
+//       (Sec-Fetch-Site: none; its tunnel sends neither header) and curl pass; public links and the web UI are not asked.
 //
-// COUNTER-TESTS (index.js): `overHttp` always false ⇒ (1) red; the HSTS line removed ⇒ (1) red.
+// COUNTER-TESTS (index.js): `overHttp` always false ⇒ (1) red; the HSTS line removed ⇒ (1) red; `fromElsewhere` always false ⇒ (2) red,
+// only in upgrade() ⇒ (2) red.
 //
 // No clock: waits on answers, on requests at the echo backend and on closed connections.
 import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
 import { prepareSetup } from "./gateway-harness.mjs";
-import { forwardedProto, httpsAddress, requestUrl } from "./outerShell.js";
+import { forwardedProto, httpsAddress, requestUrl, sameOriginRequest } from "./outerShell.js";
 
 const PUBLIC = "cbase.example.com";
 const UPGRADE = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
@@ -81,6 +85,51 @@ test("(1) behind TLS: http is redirected or refused, https carries HSTS, a calle
   } finally { await plain.end(); }
 });
 
+test("(2) a request of another page is refused before /gw, /api and every upgrade; the own page and the apps pass", async () => {
+  const gw = await prepareSetup({ env: { GW_SECURE: "", GW_PUBLIC_ORIGIN: "" } });
+  try {
+    const { cookie } = signedIn(gw, "maintainer", "admin");
+    await gw.start();
+    const own = { Origin: `https://${PUBLIC}` };
+    const foreign = [
+      { "Sec-Fetch-Site": "same-site", Origin: "https://wiki.example.com" }, { "Sec-Fetch-Site": "same-site" }, { "Sec-Fetch-Site": "cross-site", Origin: "null" },
+      { Origin: "https://wiki.example.com" }, { Origin: "null" }, { Origin: `https://${PUBLIC}:8443` },
+    ];
+    const count = () => gw.users.listUsers().length;
+    const before = count();
+    for (const [i, h] of foreign.entries()) {
+      const name = JSON.stringify(h);
+      assert.equal((await ask(gw, "POST", "/gw/admin/users", { ...h, cookie }, { username: `guest${i}`, password: "correct-123", role: "admin" })).status, 403, name);
+      assert.equal((await ask(gw, "POST", "/api/probe", { ...h, cookie }, {})).status, 403, name);
+      assert.equal((await ask(gw, "GET", "/api/probe", { ...h, cookie })).status, 403, name);
+      const lines = Object.entries(h).map(([k, w]) => `${k}: ${w}\r\n`).join("");
+      for (const path of ["/api/tunnel?port=7718", "/api/browsers/0a/stream", "/api/browsers/0a/devtools/page/1"]) {
+        const up = await openRaw(gw, path, `${UPGRADE}Cookie: ${cookie}\r\n${lines}`);
+        assert.equal(up.status, 403, `${path} ${name}`);
+        up.v.end();
+      }
+      assert.equal((await ask(gw, "GET", "/", h)).status, 200, "the web UI is not asked");
+      assert.equal((await ask(gw, "GET", "/gw/public/abcdefghijklmnopqrstuvwxyz012345", h)).status, 404, "a public link answers itself");
+    }
+    assert.equal(count(), before, "no user was created");
+    assert.deepEqual(gw.echo.seen.filter((e) => /probe|tunnel|browsers/.test(e.url)), [], "nothing reached the backend");
+
+    // The own page (with and without Sec-Fetch-Site, behind a proxy that rewrites Host), the desktop client, the iOS app and curl.
+    for (const h of [{ "Sec-Fetch-Site": "same-origin", ...own }, { "Sec-Fetch-Site": "same-origin", ...own, Host: "127.0.0.1:7719" }, own, { "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "no-cors" }, {}]) {
+      assert.equal((await ask(gw, "POST", "/api/probe", { ...h, cookie }, {})).status, 200, JSON.stringify(h));
+      assert.equal((await ask(gw, "POST", "/gw/tunnel-ticket", { ...h, cookie })).status, 200, JSON.stringify(h));
+    }
+    for (const h of [`Origin: https://${PUBLIC}\r\n`, "Sec-Fetch-Mode: websocket\r\n"]) {
+      const up = await openRaw(gw, "/api/tunnel?port=5432", `${UPGRADE}Cookie: ${cookie}\r\n${h}`);
+      assert.equal(up.status, 101, h);
+      up.v.end();
+    }
+    await gw.drain();
+    assert.equal(gw.log().split("Refused a request from another origin").length - 1, 1, "reported once, with the way out");
+    assert.match(gw.log(), /GW_PUBLIC_ORIGIN/);
+  } finally { await gw.end(); }
+});
+
 test("outerShell: X-Forwarded-Proto counts only from a trusted hop; the https address keeps to the own host; GW_PUBLIC_ORIGIN", () => {
   const from = (remoteAddress, headers) => ({ socket: { remoteAddress }, headers });
   assert.equal(forwardedProto(from("127.0.0.1", { "x-forwarded-proto": "HTTP, https" })), "http");
@@ -99,5 +148,10 @@ test("outerShell: X-Forwarded-Proto counts only from a trusted hop; the https ad
   process.env.GW_PUBLIC_ORIGIN = "https://cbase.example.com";
   try {
     assert.equal(to("127.0.0.1:7719", "/a"), "https://cbase.example.com/a");
+    assert.equal(sameOriginRequest({ headers: { host: "127.0.0.1:7719", origin: "https://cbase.example.com" } }), true);
+    assert.equal(sameOriginRequest({ headers: { host: "127.0.0.1:7719", origin: "http://cbase.example.com" } }), false);
+    assert.equal(sameOriginRequest({ headers: { host: "127.0.0.1:7719", origin: "http://127.0.0.1:7719" } }), true, "the direct address stays its own");
   } finally { if (before === undefined) delete process.env.GW_PUBLIC_ORIGIN; else process.env.GW_PUBLIC_ORIGIN = before; }
+  assert.equal(sameOriginRequest({ headers: { host: "cbase.example.com:443", origin: "https://cbase.example.com" } }), true, "the default port");
+  assert.equal(sameOriginRequest({ headers: { origin: "https://cbase.example.com" } }), false, "an Origin without a Host");
 });
