@@ -372,6 +372,7 @@
     "stacks-schema.test.js",
     "stacks-status.test.js",
     "stacks-lossless.test.js",
+    "stacks-secured.test.js",
     "default-level-inherit.test.js",
     "default-model.test.js",
     "start-gate-oneshots.test.js",

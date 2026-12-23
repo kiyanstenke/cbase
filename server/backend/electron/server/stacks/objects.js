@@ -357,6 +357,18 @@ export function dismissBackupFile(location, file) {
   return true;
 }
 
+/** A NEW small file directly in the backup folder. */
+export function writeBackupFile(location, file, text) {
+  if (!directlyIn(location.backup, file)) throw new ObjectError(T`${file} is not directly in ${location.backup} — not written`, "COPY_LOCATION_REFERENCE");
+  fs.writeFileSync(file, text, { mode: 0o600, flag: "wx" });
+}
+
+/** A finished file of the backup folder takes the place of the earlier one. */
+export function placeBackupFile(location, part, file) {
+  if (!directlyIn(location.backup, part) || !directlyIn(location.backup, file)) throw new ObjectError(T`${file} is not directly in ${location.backup} — not written`, "COPY_LOCATION_REFERENCE");
+  fs.renameSync(part, file);
+}
+
 export function cleanUpBackup(location) {
   if (!lstatOrNull(location.backup)?.isDirectory()) return false;
   try { fs.rmdirSync(location.backup); return true; } catch (e) { if (e?.code === "ENOTEMPTY" || e?.code === "EEXIST") return false; throw e; }

@@ -390,10 +390,10 @@ test("(6) a layer name that is not UTF-8 and one with a newline do not block the
     // The pattern hits ONLY the byte 0xE9 — if the name reached git as text (U+FFFD) it would not be ignored.
     inCopy(b, app, "/bin/sh", "-c", "printf '*.log\\nnode_modules/\\ncaf\\351.dat\\n' > .gitignore");
     const w = b.location.root.layer(partOf(b, "app"));
-    // macOS (APFS) creates no name that is not UTF-8 — Linux does: `list` sees it through the prelude.
-    b.clone.prelude([
+    // macOS (APFS) creates no name that is not UTF-8 — Linux does: `list` and `holds` see it through the prelude.
+    const shown = [
       "import os as _o, sys as _y",
-      "if _y.argv[1:2] == ['list']:",
+      "if _y.argv[1] in ('list', 'holds'):",
       `    _W = _o.fsencode(${JSON.stringify(w)}); _N = b"caf\\xe9.dat"`,
       "    _ld = _o.listdir; _ls = _o.lstat",
       "    def _listdir(p=b'.'):",
@@ -404,9 +404,11 @@ test("(6) a layer name that is not UTF-8 and one with a newline do not block the
       "        if p == _o.path.join(_W, _N): return _ls(_o.path.join(_W, b'.gitignore'))",
       "        return _ls(p, *a, **kw)",
       "    _o.listdir = _listdir; _o.lstat = _lstat",
-    ].join("\n"));
+    ].join("\n");
+    b.clone.prelude(shown);
+    b.clone.agentPrelude(shown);
     let out;
-    try { out = await clearAwayCopy(k.id, { reason: "test", ...b.opts }); } finally { b.clone.prelude(null); }
+    try { out = await clearAwayCopy(k.id, { reason: "test", ...b.opts }); } finally { b.clone.prelude(null); b.clone.agentPrelude(null); }
     assert.equal(out.state, "removed", JSON.stringify(out.report).slice(0, 1500));
     assert.ok(out.report.layer.ignored.paths.includes("app/caf\udce9.dat"), JSON.stringify(out.report.layer.ignored));
     const wip = refs(app)["refs/heads/copy/k1/wip"];

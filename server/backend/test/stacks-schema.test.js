@@ -258,6 +258,9 @@ test("Location: the paths in B and inside, the backup folder; a wrong part, inde
   assert.deepEqual([o.root.returnPath("p"), o.root.returnPath("r3"), o.root.returnPathFolder, o.bundle(0), o.bundle(12), o.ignoredTar],
     [`${w}/returnPath/p.git`, `${w}/returnPath/r3.git`, `${w}/returnPath`, "/d/copies-backup/p1/k1/n0.bundle", "/d/copies-backup/p1/k1/n12.bundle",
       "/d/copies-backup/p1/k1/ignored.tar"]);
+  // Beside a bundle the cut points of a shallow repo, the tar of the open files, and where a bundle is restored on trial.
+  assert.deepEqual([o.shallow(3), o.openTar, o.root.trial(3)],
+    ["/d/copies-backup/p1/k1/n3.shallow", "/d/copies-backup/p1/k1/open.tar", `${w}/returnPath/trial-3`]);
 
   for (const [what, fn] of [
     ["part x", () => o.root.layer("x")],
@@ -270,6 +273,8 @@ test("Location: the paths in B and inside, the backup folder; a wrong part, inde
     ["returnPath local", () => o.root.returnPath("local")],
     ["returnPath ../p", () => o.root.returnPath("../p")],
     ["bundle -1", () => o.bundle(-1)],
+    ["shallow -1", () => o.shallow(-1)],
+    ["trial ..", () => o.root.trial("..")],
     ["bundle as text", () => o.bundle("0")],
     ["name main", () => copyLocation({ data: "/d", projectId: "p1", name: "main" })],
     ["name K1", () => copyLocation({ data: "/d", projectId: "p1", name: "K1" })],
@@ -330,6 +335,14 @@ const PATH_EXCEPTIONS = [
   {
     file: "server/store/stack-copies.js", marker: "layer", count: 1,
     reason: "no path: the phase `layer` of the clearing away (STACK_COPY_PHASES — the upper layer is removed there).",
+  },
+  {
+    file: "server/stacks/fetch.js", marker: "objects", count: 5,
+    reason: "no path of the copy: the object folder of git itself (how a git folder is recognised, an alternate) and `.git/lfs/objects` of a repo.",
+  },
+  {
+    file: "server/stacks/layer.js", marker: "objects", count: 1,
+    reason: "no path of the copy: `.git/lfs/objects` of a new repo — its LFS objects are in no bundle.",
   },
   {
     file: "server/stacks/returnPath.js", marker: "returnPath", count: 1,

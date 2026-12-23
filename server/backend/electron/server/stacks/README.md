@@ -19,6 +19,9 @@ created is known by `../projectbox/`.
   the copy container) → start → `ready`. A failure after the freeze is followed by the **dismantling**.
 - **Fetch / clearing away.** Fetch brings the copy's commits and open work into the main instance under
   `copy/<name>/…`; clearing away fetches, backs up and then removes the copy — without loss.
+- **Secured.** Every file a copy wrote is held by a commit in the main instance (or in a bundle restored on trial), or
+  lies in `open.tar`, or is ignored by git — each read back and compared, never concluded from an exit code
+  (`layer.js`).Without that the removal stops and names the files.
 - **Journal.** Every step of build and clearing away is a step of the copy's journal (column `journal`, mechanism in
   `../projectbox/journal.js`); a second call or a restart continues from it.
 - **Wake call.** The system message a chat receives when its copy is ready, failed or removed. Web and iOS read its
@@ -45,6 +48,7 @@ created is known by `../projectbox/`.
 | `result.js` | The tool result of the creation (`collectResult`, stored in `stack_copies.result`): services, ports, names, hints — keys only, never a value | step of the build |
 | `dismantling.js` | `dismantleCopy` — container and network by id with the labels of THIS instance, then what the freeze created, last the instance row; two callers: the build and the queue | way back |
 | `returnPath.js` | The return-path helper (no network, project folder rw, layers read-only) and its ONE program: list the upper layer, fetch into bare repos, merge, bundles | way back |
+| `layer.js` | The upper layer of a copy and the ONE answer to "is everything in it secured?": `upperLists`, `layerFiles` (what no commit holds, split into ignored and open), `tarOpenFiles` and `openNotInTar` (`open.tar`) | way back |
 | `fetch.js` | `copyFetch` (REST, idempotent) and the building blocks the clearing away shares: the state IN the copy, the fetch jobs (branches, detached HEADs, stashes, tags, notes, WIP), new repos as bundles | way back |
 | `project-repo-copy.js` | The project repo of a copy: `commitInTheCopy` (with the pre-commit hook from its own hooks path) and `mergeProjectRepo` (one merge at a time per project folder) | way back |
 | `clearAway.js` | `clearAwayCopy` → `removed` / `earmarked` / `error`, never throws: lock and idle check, then fetch, back up, project repo, layer, remove — each a journal step | way back |
@@ -83,7 +87,7 @@ Guard: `server/backend/test/import-direction.test.js`.
 ## Guards
 
 `server/backend/test/stacks-*.test.js` (schema and path guard, queue, busy, freeze, code, creation, result, fetch,
-return-path program, clearing away, lossless, remove, inset, new attempt, routes, stand), `copy-tools.test.js`,
+return-path program, clearing away, lossless, secured, remove, inset, new attempt, routes, stand), `copy-tools.test.js`,
 `copy-from-copy.test.js`, `copy-worktrees.test.js`, `copy-progress.test.js`, `memory-copy.test.js`,
 `fence-stacks.test.js`. The path guard in `stacks-schema.test.js` counts every literal of a
 copy's folders outside `location.js`.
@@ -101,8 +105,9 @@ copy's folders outside `location.js`.
   memory (`../projectbox/env-key.js`) and keeps only key names; a failing call only passes on its code.
 - **Where is the work of a cleared-away copy?** Commits and open work under `refs/heads/copy/<name>/…` in the repos of
   the main instance (branches, WIP, stashes, detached tips, fallback refs `-<n>`), tags under
-  `refs/tags/copy/<name>/…`, notes under `refs/notes/copy/<name>/…`, new repos as `n<j>.bundle` and, on an automatic
-  clearing away, the ignored files as `ignored.tar` under `<data>/copies-backup/<pid>/<name>/`; the report is in
+  `refs/tags/copy/<name>/…`, notes under `refs/notes/copy/<name>/…`, new repos (and submodules) as
+  `n<j>.bundle` — a shallow one with its cut points in `n<j>.shallow` —, open files no commit can hold as `open.tar`
+  and, on an automatic clearing away, the ignored files as `ignored.tar` under `<data>/copies-backup/<pid>/<name>/`; the report is in
   `stack_copies.result`.
 - **Why can a project with a copy not be deleted at once?** The copy step in `../projectbox/erase.js` kicks off the
   clearing away of every live copy and answers 409; after `removed` deleting works as usual.
@@ -124,7 +129,7 @@ copy's folders outside `location.js`.
   and git route of the copy except the reading ones answers 409, a new terminal or debugger is locked, the terminals of
   its chats end (`earmarked` does not lock). The writers of the copy (native services, stack containers) are stopped
   before step 1. At the end of step 4 a post-check computes in the copy once more what steps 1–3 backed up — if it
-  differs, steps 1–4 run once more, then `error` (`COPY_POST_CHECK`) with nothing removed (`clearAway.js`).
+  differs, or if `open.tar` does not hold every open file as it is now, steps 1–4 run once more, then `error` (`COPY_POST_CHECK`) with nothing removed (`clearAway.js`).
 
 ## What is NOT here
 

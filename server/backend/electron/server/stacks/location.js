@@ -11,8 +11,9 @@
 // copyLocation({ data, projectId, name })  → { root, inside, backup } — `root` the paths in the user container (below
 //   `<data>/copies/…`), `inside` the same paths as the copy sees them (below `/cbase-copy`: the rows of overlays.tsv name
 //   them that way), `backup` = `<data>/copies-backup/<pid>/<name>` (bundles of new repos — survives the clearing away,
-//   gone only with the project and `purge=1`), in it `bundle(j)` = `n<j>.bundle` (the j-th new repo) and `ignoredTar` =
-//   `ignored.tar` (the upper layer of the ignored files on an automatic clearing away). Per side:
+//   gone only with the project and `purge=1`), in it `bundle(j)` = `n<j>.bundle` (the j-th new repo), beside it `shallow(j)` = `n<j>.shallow` (the cut points of
+//   a shallow repo — a bundle does not carry them), `openTar` = `open.tar` (open files no commit holds, stacks/layer.js) and
+//   `ignoredTar` = `ignored.tar` (the upper layer of the ignored files on an automatic clearing away). Per side:
 //     base                   the root
 //     layer(part)            `layer/<part>` — the upper layer: `p` (project folder), `r<i>` (repo i), `local` (~/.local)
 //     layers                 `layer/` itself — the folder of ALL upper layers (a copy from a copy takes it over whole
@@ -23,6 +24,7 @@
 //     open                   `open/` — files that were open during the pause
 //     returnPath(part)       `returnPath/<part>.git` — the bare repo of a repo's return path: `part` is `p` or `r<i>`;
 //                            an integer i stands for `r<i>`
+//     trial(j)               `returnPath/trial-<j>` — the trial restore of the j-th bundle
 //     returnPathFolder       `returnPath/` itself (created by stacks/objects.js createReturnPath; the return-path helper
 //                            mounts it rw)
 //     snapshot               `snapshot.json`
@@ -50,7 +52,10 @@ const RETURN_PATH = "returnPath";
 const OBJECTS_SUFFIX = ".objects";
 const GIT_SUFFIX = ".git";
 const BUNDLE_SUFFIX = ".bundle";
+const SHALLOW_SUFFIX = ".shallow";
 const IGNORED_TAR = "ignored.tar";
+const OPEN_TAR = "open.tar";
+const TRIAL = "trial-";
 
 const index = (i) => {
   if (!Number.isInteger(i) || i < 0) throw new TypeError(`location of the copy: index "${i}" is not an integer ≥ 0`);
@@ -72,6 +77,7 @@ function page(base) {
     work: (i) => path.join(base, WORK, `w${index(i)}`),
     open: path.join(base, OPEN),
     returnPath: (part) => path.join(base, RETURN_PATH, `${Number.isInteger(part) ? `r${index(part)}` : partCheck(part, ["p"])}${GIT_SUFFIX}`),
+    trial: (j) => path.join(base, RETURN_PATH, `${TRIAL}${index(j)}`),
     returnPathFolder: path.join(base, RETURN_PATH),
     snapshot: path.join(base, SNAPSHOT_FILE),
     overlays: path.join(base, OVERLAYS_FILE),
@@ -88,6 +94,8 @@ export function copyLocation({ data, projectId, name }) {
     inside: page(COPY_ROOT_INSIDE),
     backup,
     bundle: (j) => path.join(backup, `n${index(j)}${BUNDLE_SUFFIX}`),
+    shallow: (j) => path.join(backup, `n${index(j)}${SHALLOW_SUFFIX}`),
+    openTar: path.join(backup, OPEN_TAR),
     ignoredTar: path.join(backup, IGNORED_TAR),
   });
 }

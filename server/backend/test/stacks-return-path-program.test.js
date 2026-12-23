@@ -322,9 +322,9 @@ test("list: a name that is not UTF-8 and one with \\n arrive as F<json>; layerSe
 // The three places that give the layer's names to Perl/git via stdin send BYTES (nulBytes) — a string with a lone surrogate would
 // arrive as U+FFFD (EF BF BD), and check-ignore/`git add` would see a path that does not exist. On macOS such a name cannot be
 // created, so the guard stands at the source (call site and form).
-test("list, source: WIP (fetch.js), commit in the copy's project repo (project-repo-copy.js) and check-ignore (clearAway.js) give stdin as nulBytes", () => {
+test("list, source: WIP (fetch.js), commit in the copy's project repo (project-repo-copy.js) and check-ignore (layer.js) give stdin as nulBytes", () => {
   const stacks = path.join(import.meta.dirname, "../electron/server/stacks");
-  const places = [["fetch.js", "the backup (WIP)"], ["project-repo-copy.js", "the commit in the copy's project repo"], ["clearAway.js", "check-ignore"]];
+  const places = [["fetch.js", "the backup (WIP)"], ["project-repo-copy.js", "the commit in the copy's project repo"], ["layer.js", "check-ignore"]];
   for (const [file, what] of places) {
     const t = fs.readFileSync(path.join(stacks, file), "utf8");
     const rows = t.split("\n").filter((z) => z.includes(`what: "${what}"`) || z.includes(`what: T("${what}")`));

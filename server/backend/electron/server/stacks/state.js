@@ -54,12 +54,13 @@ import { copyTransition, newAttemptSet } from "./inset.js";
 import { nameError } from "./names.js";
 
 export class CopyError extends Error {
-  constructor(message, { code, status = 409, rootCause = null } = {}) {
+  constructor(message, { code, status = 409, rootCause = null, files = null } = {}) {
     super(message);
     this.name = "CopyError";
     this.code = code;
     this.status = status;
     if (rootCause) this.cause = rootCause;
+    if (files) this.files = files; // what is not secured (stacks/layer.js pending)
   }
 }
 

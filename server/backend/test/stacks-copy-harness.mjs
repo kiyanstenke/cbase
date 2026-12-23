@@ -22,6 +22,7 @@
 //                                  it sees the pause and the lock of the template.
 //   b.clone.prelude(text)         a piece of Python before every `python3 -c` of the helpers (the return-path program) — shows e.g. a
 //                                  name macOS cannot create; `null` takes it back.
+//   b.clone.agentPrelude(text)    the same for the parts of the program that run as the agent.
 //   inCopy(b, cwd, …cmd)          a command IN the copy (docker exec -w — paths translated, the upper layer updated afterwards).
 //   gitCopy(b, cwd, …args)        git IN the copy with an identity "agent".
 //   writeInCopy(b, file, text)    write a file IN the copy (through the container, so it lands in the upper layer).
@@ -161,15 +162,26 @@ if (cmd === "copy") {
 `);
   const python3 = path.join(dir, "fake-python3");
   fs.writeFileSync(python3, `#!/bin/sh\nexec '${process.execPath}' '${js}' "$@"\n`, { mode: 0o755 });
+  // The python3 of an agent `docker exec` (found over PATH) — the real one, with the text of agentPrelude in front.
+  const bin = path.join(dir, "bin");
+  const agentText = path.join(dir, "py-agent-prelude.py");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "python3"), `#!/bin/sh
+if [ "$1" = "-c" ] && [ -f '${agentText}' ]; then text="$(cat '${agentText}')
+$2"; shift 2; exec '${REAL_PYTHON}' -c "$text" "$@"; fi
+exec '${REAL_PYTHON}' "$@"
+`, { mode: 0o755 });
   const opaque = path.join(dir, "fake-opaque");
   fs.writeFileSync(opaque, `#!/bin/sh\nfor p in "$@"; do : > "$p/.wh..wh..opq"; done\n`, { mode: 0o755 });
   return {
-    python3, opaque,
+    python3, opaque, bin,
     calls: () => readJsonl(log).map((x) => x.argv),
     daemons: (values) => fs.writeFileSync(path.join(dir, "daemons.json"), JSON.stringify(values)),
     // Python text BEFORE every `python3 -c` of the helpers (the return-path program) — shows e.g. a name macOS cannot create;
     // null takes it back.
     prelude: (text) => { const f = path.join(dir, "py-prelude.py"); if (text === null) fs.rmSync(f, { force: true }); else fs.writeFileSync(f, text); },
+    // The same before every `python3 -c` that runs as the AGENT (the parts of the return-path program that write into main).
+    agentPrelude: (text) => { if (text === null) fs.rmSync(agentText, { force: true }); else fs.writeFileSync(agentText, text); },
     // The next `layer --phase <phase>` stops after its copy.
     layerHold: (phase = 1) => {
       fs.writeFileSync(path.join(dir, `layer-hold-${phase}`), "");
@@ -247,7 +259,7 @@ export async function withCopy(situation, fn, { ops = true, environment = {}, cl
     writeStorage(storage);
     setCopyProcedure((a) => copyBuild(a, s.opts));
     try {
-      await withEnvironment({ CBASE_COPY_OPAQUE_PROGRAM: clone.opaque, CBASE_STORAGE_ROOT: storage, HOME: s.home, ...environment }, async () => {
+      await withEnvironment({ CBASE_COPY_OPAQUE_PROGRAM: clone.opaque, CBASE_STORAGE_ROOT: storage, HOME: s.home, PATH: `${clone.bin}${path.delimiter}${process.env.PATH}`, ...environment }, async () => {
         await situation(b, ctx);
         return ops ? withOps(fd, () => fn({ ctx, b })) : fn({ ctx, b });
       });

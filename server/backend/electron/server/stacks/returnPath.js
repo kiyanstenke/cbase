@@ -23,7 +23,10 @@
 //   fetch   (agent, in main's repo; argv: the empty repo = the source of every fetch) empty repo, refs, fetch without `+`,
 //           fallback ref — `fetchIntoMain`.
 //   merge   (agent, in the project folder) merge the copy's project repo — `mergeTogether`.
-//   clones  (agent) clone a bundle of a new repo onto a FREE path — `clonesBundle`.
+//   clones  (agent) clone a bundle of a new repo onto a FREE path — `clonesBundle`; `trial` does the same into the return-path
+//           folder right after the backup and demands every id as a ref — `trialRestore`; `away` removes the trials.
+//   holds   (agent) which files of the upper layer does a commit hold, read back and compared — `notHeld`.
+//   tarred  (root) which entries does a tar hold as they lie in the layer now — `notInTar`.
 //   size    (agent) the bytes below named paths, lstat only — `sizeIn`, the basis of `returnPathDeadline`.
 //   Every git in it runs with `-c transfer.fsckObjects=true -c fetch.fsckObjects=true`, `GIT_NO_LAZY_FETCH=1`,
 //   `GIT_TERMINAL_PROMPT=0` and WITHOUT the redirectors from projectbox/projectRepo.js GIT_REDIRECTOR (removed in the program
@@ -40,12 +43,12 @@
 //   fsync, every created folder before the `rename`, every newly created level on its parent; `clones` with
 //   `-c core.fsync=committed`. The program's own texts (reasons, notices) are English and are part of its output contract.
 //
-// layerList(helper, path, { without, cap, bytes, depCap }) → { files, dependent, deleted, opaque, special, unreadable,
+// layerList(helper, path, { without, enter, cap, bytes, depCap }) → { files, dependent, deleted, opaque, special, unreadable,
 //   gitInside, depIncomplete }
 //   per entry relative to `path`, sorted. `files` regular files and symlinks; `dependent` dependency folders
 //   (projectRepo.js DEPENDENCIES — named as a WHOLE, not entered); `deleted` whiteouts (deleted in the copy, NEVER executed
 //   in main); `opaque` opaque folders (main below is invisible to the copy); `special` FIFO/socket/device; `unreadable`
-//   folders. `without`: relative paths that are neither named nor entered (`.git`, `.git` of new repos). A whiteout is the
+//   folders. `enter`: dependency folders to enter like any other. `without`: relative paths that are neither named nor entered (`.git`, `.git` of new repos). A whiteout is the
 //   real thing: character device 0/0 or an empty file with `user.overlay.whiteout`; opaque `user.overlay.opaque=y`.
 //   TEST SEAM (the same as stacks/objects.js setOpaque): with CBASE_COPY_OPAQUE_PROGRAM the program reads the markers that
 //   one writes and that the copy view of the fake docker speaks — `.wh.<n>` and `.wh..wh..opq` (macOS knows neither
@@ -63,7 +66,8 @@
 // layerSets(stdout, path), nameBytes(s), nulBytes(xs) — the pure parts of it, see there.
 // fetchIntoMain({ helperInst, location, part, mainPath, refs, jobs }) → [{ source, target, oid, prior, ok, fallback, notice, paths }]
 //   `refs` [[name, oid]] (checked by B: refValid, hex) go into the empty repo of the part (alternates RELATIVE, lower layer
-//   `objects/<part>` first, then `layer/<part>.objects`), before that EVERY id through `cat-file --batch-check` — if one is
+//   `objects/<part>` first, then `layer/<part>.objects`; the cut points of the copy's `shallow` whose parents are missing in
+//   both), before that EVERY id through `cat-file --batch-check` — if one is
 //   missing, `CopyError` COPY_OBJECT_MISSING and nothing fetched. Per job `{ source, target, oid, onlyNew, base }`: `fetch
 //   --no-tags --no-write-fetch-head --no-recurse-submodules --no-auto-maintenance <empty repo> <source>:<target>` WITHOUT
 //   `+`; rejected (not fast-forwardable, occupied, D/F conflict, checked out) ⇒ `<target>-<n>` (up to FALLBACK_MAX). If an
@@ -252,6 +256,8 @@ if cmd == "list":
     a = read_input()
     root_dir = os.fsencode(a["root"]); aufs = bool(a.get("onto")); cap = int(a["cap"]); bytes_cap = int(a.get("bytes") or 0) or (1 << 62)
     dep_cap = int(a.get("depCap") or 0) or cap
+    enter = [os.fsencode(x) for x in a.get("enter", [])]
+    entered = lambda r: any(r == x or r.startswith(x + b"/") for x in enter)
     without = set(os.fsencode(x) for x in a.get("without", [])); dependent_set = set(os.fsencode(x) for x in a.get("dependent", []))
     out = sys.stdout.buffer
     counts = [0, 0, 0]
@@ -322,7 +328,7 @@ if cmd == "list":
                 w = name[4:] if aufs else name
                 gib(b"w", rel + b"/" + w if rel else w); continue
             if stat.S_ISDIR(st.st_mode):
-                if name in dependent_set:
+                if name in dependent_set and not entered(r):
                     gib(b"a", r)
                     git_in_dep(p, r)
                     continue
@@ -381,6 +387,134 @@ elif cmd == "tar":
             t.add(os.fsdecode(p), arcname=arc, recursive=False)
     sys.stdout.buffer.flush()
     sys.stderr.write(json.dumps({"missing": missing_arcs[:int(a.get("missingCap") or 200)], "count": len(missing_arcs)}) + "\n")
+
+elif cmd == "tarred":
+    # Read the tar back and compare it with the layer: the numbers of the entries it does not hold as they are now. An entry
+    # that is gone from the layer needs no backup.
+    a = read_input(); open_entries = []
+    try:
+        t = tarfile.open(a["file"], "r:"); members = dict((m.name, m) for m in t)
+    except (OSError, tarfile.TarError) as e:
+        sys.stderr.write("tar not readable: " + str(e) + "\n"); t = None; members = {}
+    def same(m, p, st):
+        if m is None:
+            return False
+        if stat.S_ISLNK(st.st_mode):
+            return m.issym() and os.fsencode(m.linkname) == os.readlink(p)
+        if not stat.S_ISREG(st.st_mode) or not (m.isreg() or m.islnk()):
+            return False
+        g = t.extractfile(m)
+        with open(p, "rb") as f:
+            while True:
+                x = f.read(1 << 20); y = g.read(1 << 20)
+                if x != y: return False
+                if not x: return True
+    for i, (root_dir, rel, arc) in enumerate(a["entries"]):
+        p = os.path.join(os.fsencode(root_dir), os.fsencode(rel))
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            open_entries.append(i); continue
+        try:
+            ok = stages_real(os.fsencode(root_dir), os.fsencode(rel)) and same(members.get(arc), p, st)
+        except (OSError, KeyError, tarfile.TarError):
+            ok = False
+        if not ok:
+            open_entries.append(i)
+    emit({"open": open_entries})
+
+elif cmd == "holds":
+    # Which of the named files does the commit hold, at the same path with the same content? -> the numbers of those it does NOT
+    # hold. The blob is read out of the repo the backup went into; line ends git normalised and an LFS pointer whose object lies
+    # in one of the "lfs" folders count as the same content. A file this user cannot read is not proven.
+    a = read_input(); env = git_environment(a); env["GIT_LFS_SKIP_SMUDGE"] = "1"
+    BLOB_WHOLE = 64 << 20
+    tree = {}
+    if a.get("commit"):
+        # A commit that is not there (made after the fetch) holds nothing: its files count as open, the post-check repeats.
+        t = git(env, "ls-tree", "-r", "-z", "--full-tree", a["commit"])
+        for z in (t.stdout if t.returncode == 0 else b"").split(b"\0"):
+            if z:
+                meta, name = z.split(b"\t", 1); tree[name] = meta.split(b" ")
+    batch = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    def blob(oid):
+        batch.stdin.write(oid + b"\n"); batch.stdin.flush()
+        head = batch.stdout.readline().split()
+        return int(head[2]) if len(head) == 3 and head[1] == b"blob" else None
+    def drain(n):
+        while n > 0:
+            x = batch.stdout.read(min(n, 1 << 20))
+            if not x: raise OSError(errno.EIO, "cat-file ended")
+            n -= len(x)
+    def lfs_held(pointer, fd):
+        m = re.search(rb"^oid sha256:([0-9a-f]{64})$", pointer, re.M)
+        if not pointer.startswith(b"version https://git-lfs") or not m:
+            return False
+        n = m.group(1); h = hashlib.sha256()
+        os.lseek(fd, 0, os.SEEK_SET)
+        while True:
+            x = os.read(fd, 1 << 20)
+            if not x: break
+            h.update(x)
+        return h.hexdigest().encode() == n and any(os.path.isfile(os.path.join(os.fsencode(d), n[0:2], n[2:4], n)) for d in a.get("lfs", []))
+    def held(rel, p):
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            return True
+        e = tree.get(rel)
+        if e is None or e[1] != b"blob":
+            return False
+        if stat.S_ISLNK(st.st_mode):
+            if e[0] != b"120000": return False
+            n = blob(e[2])
+            if n is None: return False
+            x = batch.stdout.read(n); drain(1)
+            return x == os.readlink(p)
+        if not stat.S_ISREG(st.st_mode) or e[0] == b"120000":
+            return False
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            n = blob(e[2])
+            if n is None: return False
+            if n > BLOB_WHOLE:
+                left = n; ok = st.st_size == n
+                while left > 0:
+                    x = batch.stdout.read(min(left, 1 << 20))
+                    if not x: raise OSError(errno.EIO, "cat-file ended")
+                    left -= len(x)
+                    if ok:
+                        y = b""
+                        while len(y) < len(x):
+                            z = os.read(fd, len(x) - len(y))
+                            if not z: break
+                            y += z
+                        ok = x == y
+                drain(1)
+                return ok
+            x = batch.stdout.read(n); drain(1)
+            if st.st_size <= 2 * BLOB_WHOLE:
+                y = b""
+                while True:
+                    z = os.read(fd, 1 << 20)
+                    if not z: break
+                    y += z
+                if x == y or y.replace(b"\r\n", b"\n") == x: return True
+            return lfs_held(x, fd)
+        finally:
+            os.close(fd)
+    open_files = []
+    for i, (rel, p) in enumerate(a["files"]):
+        try:
+            ok = held(os.fsencode(rel), os.fsencode(p))
+        except PermissionError:
+            ok = False
+        if not ok:
+            open_files.append(i)
+    batch.stdin.close(); batch.wait()
+    emit({"open": open_files})
 
 elif cmd == "lfs":
     source = os.fsencode(sys.argv[2]); target = os.fsencode(sys.argv[3])
@@ -600,6 +734,31 @@ elif cmd == "fetch":
     os.makedirs(info, exist_ok=True)
     with open(os.path.join(info, "alternates"), "w") as f:
         f.write("".join(x + "\n" for x in a["alternates"]))
+    # Commits the copy holds without their parents (a fetch with --depth in it): the empty repo gets those of its "shallow" file
+    # whose parents really are missing in both layers - otherwise every fetch over them would fail on the missing parent.
+    shallow = []
+    if a.get("shallow"):
+        try:
+            sfd = os.open(a["shallow"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError:
+            sfd = None
+        if sfd is not None:
+            with os.fdopen(sfd, "rb") as f:
+                if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                    sys.stderr.write("shallow is not a file\n"); sys.exit(34)
+                cuts = [z for z in f.read().split() if re.fullmatch(rb"[0-9a-f]{40}|[0-9a-f]{64}", z)]
+            parents = {}
+            for c in cuts:
+                r = git(env, "cat-file", "commit", c.decode(), gitdir=empty_dir)
+                if r.returncode == 0:
+                    parents[c] = re.findall(rb"^parent ([0-9a-f]+)$", r.stdout.split(b"\n\n", 1)[0], re.M)
+            ask = sorted(set(p for ps in parents.values() for p in ps))
+            r = git(env, "cat-file", "--batch-check", stdin=b"".join(p + b"\n" for p in ask), gitdir=empty_dir)
+            gone_set = set(z.split(b" ")[0] for z in r.stdout.splitlines() if z.endswith(b" missing"))
+            shallow = [c for c, ps in parents.items() if any(p in gone_set for p in ps)]
+            if shallow:
+                with open(os.path.join(empty_dir, "shallow"), "wb") as f:
+                    f.write(b"".join(c + b"\n" for c in shallow))
     oids = sorted(set(o for _, o in a["refs"]))
     if oids:
         r = git(env, "cat-file", "--batch-check", stdin=("".join(o + "\n" for o in oids)).encode(), gitdir=empty_dir)
@@ -638,7 +797,7 @@ elif cmd == "fetch":
                 if prior == job["oid"]:
                     e.update(target=target, prior=prior, ok=True, fallback=n, notice=""); break
                 e["notice"] = "occupied"; continue
-            r = git(env, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", empty_dir, job["source"] + ":" + target)
+            r = git(env, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-maintenance", *(["--update-shallow"] if shallow else []), empty_dir, job["source"] + ":" + target)
             if r.returncode == 0:
                 e.update(target=target, prior=prior, ok=True, fallback=n, notice=""); break
             message = r.stderr.decode(errors="replace")
@@ -718,8 +877,56 @@ elif cmd == "merge":
         git(env, "merge", "--abort")
     emit({"merged": False, "notice": message})
 
-elif cmd == "clones":
+elif cmd in ("clones", "trial"):
+    # ONE restore of a bundle: "clones" for a human (onto a free path of the project folder), "trial" right after the backup was
+    # written - only what this very function brings back counts as secured.
     a = read_input(); env = git_environment(a)
+    def restore(target, checkout):
+        bundle = a["bundle"]
+        if not a.get("shallow"):
+            r = git(env, "-c", "core.fsync=committed", "clone", "-q", "--no-hardlinks", *([] if checkout else ["--no-checkout"]), bundle, target)
+            if r.returncode:
+                return r
+            git(env, "remote", "remove", "origin", cwd=target)
+        else:
+            # A shallow repo: "git clone" knows no cut points and would fail on the missing parents.
+            h = git(env, "bundle", "list-heads", bundle)
+            if h.returncode:
+                return h
+            tips = [z.split(" ", 1) for z in h.stdout.decode(errors="surrogateescape").splitlines()]
+            r = git(env, "init", "-q", *(["--object-format=sha256"] if any(len(o) == 64 for o, _ in tips) else []), target)
+            if r.returncode:
+                return r
+            shutil.copyfile(a["shallow"], os.path.join(target, ".git", "shallow"))
+        r = git(env, "fetch", "-q", "--no-write-fetch-head", "--update-head-ok", *(["--update-shallow"] if a.get("shallow") else []), bundle,
+            "refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*", "refs/notes/*:refs/notes/*", "refs/cbase/*:refs/cbase/*", cwd=target)
+        if r.returncode:
+            return r
+        if a.get("shallow"):
+            head = [o for o, n in tips if n == "HEAD"]
+            if head:
+                names = [n for o, n in tips if o == head[0] and n.startswith("refs/heads/")]
+                names.sort(key=lambda n: (n not in ("refs/heads/main", "refs/heads/master"), n))
+                r = git(env, *(["symbolic-ref", "HEAD", names[0]] if names else ["update-ref", "--no-deref", "HEAD", head[0]]), cwd=target)
+                if r.returncode == 0 and checkout:
+                    r = git(env, "reset", "-q", "--hard", cwd=target)
+                if r.returncode:
+                    return r
+        return None
+    say = lambda r: r.stderr.decode(errors="replace").strip()[-400:]
+    if cmd == "trial":
+        target = a["target"]; tmp = target + ".tmp"
+        way_rest(os.fsencode(target)); way_rest(os.fsencode(tmp))
+        r = restore(tmp, False)
+        if r is not None:
+            way_rest(os.fsencode(tmp)); emit({"ok": False, "notice": say(r)})
+        t = git(env, "for-each-ref", "--format=%(objectname)", cwd=tmp)
+        there = set(t.stdout.decode().split())
+        missing_oids = [o for o in a["oids"] if o not in there]
+        if t.returncode or missing_oids:
+            way_rest(os.fsencode(tmp)); emit({"ok": False, "notice": "missing after the restore: " + ", ".join(missing_oids[:5])})
+        os.rename(tmp, target)
+        emit({"ok": True})
     root_dir = os.fsencode(a["root"]); rel = os.fsencode(a["rel"])
     z = root_dir
     for t in rel.split(b"/")[:-1]:
@@ -729,17 +936,22 @@ elif cmd == "clones":
             os.mkdir(z, 0o755)
         elif e is not True:
             emit({"cloned": False, "reason": "reference"})
-    target = os.path.join(root_dir, rel)
-    if os.path.lexists(target):
+    # "." is the project folder itself: free as long as it is empty.
+    target = root_dir if rel == b"." else os.path.join(root_dir, rel)
+    if os.listdir(root_dir) if rel == b"." else os.path.lexists(target):
         emit({"cloned": False, "reason": "occupied"})
-    r = git(env, "-c", "core.fsync=committed", "clone", "-q", "--no-hardlinks", a["bundle"], os.fsdecode(target))
-    if r.returncode:
-        emit({"cloned": False, "reason": "clone", "notice": r.stderr.decode(errors="replace")[-400:]})
-    z = os.fsdecode(target)
-    r = git(env, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--update-head-ok", a["bundle"], "refs/heads/*:refs/heads/*", "refs/cbase/*:refs/cbase/*", cwd=z)
-    wip = r.returncode == 0
-    git(env, "remote", "remove", "origin", cwd=z)
-    emit({"cloned": True, "wip": wip})
+    r = restore(os.fsdecode(target), True)
+    if r is not None:
+        # What a failed restore left behind would occupy the path for the next attempt.
+        if rel != b".":
+            way_rest(target)
+        emit({"cloned": False, "reason": "clone", "notice": say(r)})
+    emit({"cloned": True, "wip": True})
+
+elif cmd == "away":
+    for p in read_input()["paths"]:
+        way_rest(os.fsencode(p)); way_rest(os.fsencode(p + ".tmp"))
+    emit({"ok": True})
 else:
     sys.stderr.write("unknown command " + cmd + "\n"); sys.exit(2)
 `;
@@ -827,6 +1039,22 @@ export function nameBytes(s) {
   parts.push(Buffer.from(s.slice(from), "utf8"));
   return Buffer.concat(parts);
 }
+/** The opposite of nameBytes: bytes into the text form (surrogateescape). */
+export function nameFromBytes(b) {
+  let out = "";
+  for (let i = 0; i < b.length;) {
+    // The longest valid UTF-8 character from here, otherwise one byte as a single surrogate.
+    let n = 0;
+    for (const len of [1, 2, 3, 4]) {
+      if (i + len > b.length) break;
+      const t = b.subarray(i, i + len).toString("utf8");
+      if (!t.includes("\ufffd") && Buffer.byteLength(t) === len && [...t].length === 1) { n = len; out += t; break; }
+    }
+    if (!n) { out += String.fromCharCode(0xdc00 + b[i]); n = 1; }
+    i += n;
+  }
+  return out;
+}
 const NUL = Buffer.from([0]);
 /** Names NUL-separated as bytes (stdin of the commands INSIDE the copy: WIP, project repo, check-ignore). */
 export const nulBytes = (xs) => Buffer.concat(xs.flatMap((x) => [nameBytes(x), NUL]));
@@ -854,8 +1082,8 @@ export function layerSets(stdout, filePath) {
   return out;
 }
 
-export async function layerList(helper, filePath, { without = [], cap = layerCap(), bytes = layerBytesCap(), depCap = depSearchCap() } = {}) {
-  const input = JSON.stringify({ root: filePath, onto: ontoMarkers(), cap, bytes, depCap, without, dependent: DEPENDENCIES.map((x) => x.replace(/\/$/, "")) });
+export async function layerList(helper, filePath, { without = [], enter = [], cap = layerCap(), bytes = layerBytesCap(), depCap = depSearchCap() } = {}) {
+  const input = JSON.stringify({ root: filePath, onto: ontoMarkers(), cap, bytes, depCap, without, enter, dependent: DEPENDENCIES.map((x) => x.replace(/\/$/, "")) });
   let r;
   try {
     r = await executeHelper(helper, ["python3", "-c", RETURN_PATH_PROGRAM, "list"], { stdin: input, capMs: returnPathCapMs(), maxBytes: bytes + LIST_MARGIN });
@@ -886,6 +1114,7 @@ export async function fetchIntoMain({ helperInst, location, part, mainPath, refs
   const relative = (p) => path.relative(path.join(empty, "objects"), p).split(path.sep).join("/");
   const input = {
     alternates: [relative(location.root.objects(part)), relative(location.root.layerObjects(part))],
+    shallow: path.join(location.root.layer(part), ".git", "shallow"),
     sha256: refs.some(([, o]) => o.length === 64), refs, jobs, fallbackMax: FALLBACK_MAX, ...redirector(),
   };
   // The source of every fetch is the empty repo — in the argv (visible in the log of the docker call, held by a guard),
@@ -905,10 +1134,34 @@ export async function mergeTogether({ helperInst, projectPath, target, oid, only
   return response;
 }
 
-export async function clonesBundle({ helperInst, projectPath, bundle, rel }) {
-  const { r, response, error } = await asAgent(helperInst, projectPath, "clones", [], { root: projectPath, rel, bundle, ...redirector() }, T`Cloning ${rel}`);
+const shallowOf = (file) => (file && lstatOrNull(file)?.isFile() ? file : null);
+
+export async function clonesBundle({ helperInst, projectPath, bundle, shallow = null, rel }) {
+  const { r, response, error } = await asAgent(helperInst, projectPath, "clones", [], { root: projectPath, rel, bundle, shallow: shallowOf(shallow), ...redirector() }, T`Cloning ${rel}`);
   if (r.code !== 0 || !response) throw new CopyError(error(), { code: "COPY_RETRIEVE", status: 500 });
   return response;
+}
+
+/** Restore the bundle into `target` (a folder of the return path) and demand every id of `oids` as a ref → null or the reason. */
+export async function trialRestore({ helperInst, cwd, bundle, shallow = null, target, oids }) {
+  const deadline = returnPathDeadline(fs.statSync(bundle).size);
+  const { r, response, error } = await asAgent(helperInst, cwd, "trial", [], { bundle, shallow: shallowOf(shallow), target, oids, ...redirector() }, T("Trial restore"), deadline);
+  if (r.code !== 0 || !response) throw new CopyError(error(), { code: "COPY_BACKUP", status: 500 });
+  return response.ok ? null : String(response.notice || "?");
+}
+
+/** Remove folders of the return path (the trial restores). */
+export async function clearReturnPath({ helperInst, cwd, paths }) {
+  if (!paths.length) return;
+  const { r, error } = await asAgent(helperInst, cwd, "away", [], { paths }, T("Trial restore"));
+  if (r.code !== 0) throw new CopyError(error(), { code: "COPY_RETURN_PATH", status: 500 });
+}
+
+/** Of `files` [[path in the repo, path in the layer]] the indexes of those the commit in the repo `at` does NOT hold (program `holds`). */
+export async function notHeld({ helperInst, at, commit, files, lfs = [], bytes = 0 }) {
+  const { r, response, error } = await asAgent(helperInst, at, "holds", [], { commit, files, lfs, ...redirector() }, T("Comparing the backup"), returnPathDeadline(bytes));
+  if (r.code !== 0 || !Array.isArray(response?.open)) throw new CopyError(error(), { code: "COPY_BACKUP", status: 500 });
+  return response.open;
 }
 
 // ── LFS, retrieving, tar ────────────────────────────────────────────────────────────────────────────────────────────
@@ -936,6 +1189,18 @@ export async function copyBack({ helperInst, source, target, rels }) {
   const { r, response, error } = await asAgent(helperInst, target, "back", [], { source, target, rels, onto: ontoMarkers() }, T("Retrieving"), deadline);
   if (r.code !== 0 || !response) throw new CopyError(error(), { code: "COPY_RETRIEVE", status: 500 });
   return { back: response.back || [], denied: response.denied || [], error: Array.isArray(response.error) ? response.error : [] };
+}
+
+/** Of `entries` the indexes the tar does NOT hold as they lie in the layer now (program `tarred`, as root). */
+export async function notInTar({ helper, entries, file, bytes = 0 }) {
+  try {
+    const r = await executeHelper(helper, ["python3", "-c", RETURN_PATH_PROGRAM, "tarred"], { stdin: JSON.stringify({ entries, file }), capMs: returnPathDeadline(bytes) });
+    const { open } = JSON.parse(String(r.stdout || ""));
+    if (!Array.isArray(open)) throw new Error("no list");
+    return open;
+  } catch (e) {
+    throw new CopyError(T`${file} cannot be compared with the upper layer: ${text(e)}`, { code: "COPY_BACKUP", status: 500 });
+  }
 }
 
 export async function tarOfTheLayers({ helper, entries, file, cap }) {
