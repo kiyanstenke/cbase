@@ -3,7 +3,10 @@
 //
 // - LINE ENDINGS: CodeMirror internally holds only "\n" — a file with CRLF used to appear unsaved right after loading (editor "\n", saved
 //   "\r\n"), and saving wrote every line back with "\n". Now: when reading, REMEMBER the line ending (`lineEndingOf`, the majority), keep
-//   the text normalized (`norm`) and restore it when writing (`withLineEnding`). Only the normalized text is compared.
+//   the text normalized (`norm`) and restore it when writing (`withLineEnding`). Only the normalized text is compared. In a file with
+//   MIXED endings the server gives every line nobody touched its own back (server runtime/text-bytes.js `keepLineEndings`).
+// - NOT UTF-8 (`notUtf8` of the reading): the text carries replacement characters and the server refuses to write it — the buffer is
+//   read-only (lib/buffer.ts). A remembered draft on such a file becomes the choice: reload, or keep the own text.
 // - PRECONDITION: `GET …/files/read` names `sha` (sha256 of the delivered content, server files.js `contentSha`), `PUT …/files/write` takes
 //   it as `base` — if the file has changed in the meantime (an agent wrote), the server answers 409 `CHANGED` instead of silently
 //   overwriting (`isChangedError`). "Keep mine" is a deliberate overwrite: afterwards WITHOUT a precondition.
@@ -32,9 +35,9 @@ export const withLineEnding = (text: string, ze: LineEnding): string => (ze === 
 
 const SHA = /^[0-9a-f]{64}$/;
 /** A response of `GET …/files/read` as a state: normalized text, line ending, checksum (null: a server without `sha`). Null without text. */
-export function fromReading(r: { content?: unknown; sha?: unknown } | null | undefined): { text: string; lineEnding: LineEnding; sha: string | null } | null {
+export function fromReading(r: { content?: unknown; sha?: unknown; notUtf8?: unknown } | null | undefined): { text: string; lineEnding: LineEnding; sha: string | null; notUtf8?: boolean } | null {
   if (!r || typeof r.content !== "string") return null;
-  return { text: norm(r.content), lineEnding: lineEndingOf(r.content), sha: typeof r.sha === "string" && SHA.test(r.sha) ? r.sha : null };
+  return { text: norm(r.content), lineEnding: lineEndingOf(r.content), sha: typeof r.sha === "string" && SHA.test(r.sha) ? r.sha : null, ...(r.notUtf8 === true ? { notUtf8: true } : {}) };
 }
 /** The body of `PUT …/files/write`: the text with the file's line ending, `base` only if one is known (otherwise without precondition). */
 export function writeBody(path: string, text: string, ze: LineEnding, base: string | null): { path: string; content: string; base?: string } {
@@ -60,9 +63,10 @@ export function isMissingReading(e: unknown): boolean {
 }
 
 /** What waits for the human's choice after reading: the disk has another text, or the file is gone. */
-export type Inquiry = { kind: "changed"; text: string; sha: string | null } | { kind: "deleted" };
+export type Inquiry = { kind: "changed"; text: string; sha: string | null; notUtf8?: boolean } | { kind: "deleted" };
 /** The disk: the normalized text with checksum, or null = the file does not (any longer) exist. */
-export type Disk = { text: string; sha: string | null } | null;
+export type Disk = { text: string; sha: string | null; notUtf8?: boolean } | null;
+const changedTo = (disk: NonNullable<Disk>): Inquiry => ({ kind: "changed", text: disk.text, sha: disk.sha, ...(disk.notUtf8 ? { notUtf8: true } : {}) });
 
 /** First load WITH a remembered draft. Null: the draft does not count (none, or it equals the disk). */
 export function withDraft(disk: Disk, e: { base: string; content: string } | null | undefined): { editor: string; saved: string; inquiry: Inquiry | null } | null {
@@ -70,8 +74,8 @@ export function withDraft(disk: Disk, e: { base: string; content: string } | nul
   const content = norm(e.content), base = norm(e.base);
   if (disk === null) return { editor: content, saved: base, inquiry: { kind: "deleted" } };
   if (content === disk.text) return null;
-  if (base === disk.text) return { editor: content, saved: disk.text, inquiry: null };
-  return { editor: content, saved: base, inquiry: { kind: "changed", text: disk.text, sha: disk.sha } };
+  if (base === disk.text && !disk.notUtf8) return { editor: content, saved: disk.text, inquiry: null };
+  return { editor: content, saved: base, inquiry: changedTo(disk) };
 }
 
 /**
@@ -91,7 +95,7 @@ export function afterReread(saved: string, editor: string | null, disk: Disk, wa
   if (disk === null) return wayAccepted ? { kind: "unchanged" } : { kind: "inquiries", inquiry: { kind: "deleted" } };
   if (disk.text === editor) return { kind: "clean" };
   if (disk.text === saved) return { kind: "unchanged" };
-  return { kind: "inquiries", inquiry: { kind: "changed", text: disk.text, sha: disk.sha } };
+  return { kind: "inquiries", inquiry: changedTo(disk) };
 }
 
 /** After saving: clean only if the editor NOW still shows what was sent. */

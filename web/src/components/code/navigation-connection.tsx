@@ -165,8 +165,10 @@ export function useNavigation(o: {
   return { connection, result, empty: () => setResult(null) };
 }
 
-/** Above the editor of a target outside the instance: lock, "read-only" and the path in the container. */
-export function WriteProtectionRow({ path: filePath }: { path: string }) {
+const NOT_UTF8 = "This file is not UTF-8 — saving would destroy characters. Convert it to UTF-8 to edit it.";
+/** Above a read-only editor: lock, "read-only" and why — a target outside the instance with its path in the container, or a file that is
+ *  not UTF-8. */
+export function WriteProtectionRow({ path: filePath, notUtf8 = false }: { path: string; notUtf8?: boolean }) {
   const t = useT();
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-edge px-3 py-1 text-[12px]" data-code-read-only={filePath}>
@@ -174,8 +176,10 @@ export function WriteProtectionRow({ path: filePath }: { path: string }) {
         <rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" />
       </svg>
       <span className="shrink-0 font-medium">{t("read-only")}</span>
-      <span className="shrink-0 text-dim">{t("outside the project")}</span>
-      <span className="min-w-0 truncate font-mono text-[11.5px] text-dim" title={filePath}>{filePath}</span>
+      {notUtf8 ? <span className="min-w-0 truncate text-dim" title={t(NOT_UTF8)} data-code-not-utf8>{t(NOT_UTF8)}</span> : (<>
+        <span className="shrink-0 text-dim">{t("outside the project")}</span>
+        <span className="min-w-0 truncate font-mono text-[11.5px] text-dim" title={filePath}>{filePath}</span>
+      </>)}
     </div>
   );
 }

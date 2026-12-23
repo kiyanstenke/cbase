@@ -101,7 +101,7 @@ import { useBufferTabs } from "@/components/code/BufferEditor";
 import { useCoordinates, waitingText } from "@/components/code/coordinates";
 import { bufferView } from "@/components/code/buffer-view";
 import { editorExtensions } from "@/components/code/lsp-extension";
-import { NavContext } from "@/components/code/navigation-connection";
+import { NavContext, WriteProtectionRow } from "@/components/code/navigation-connection";
 import { reportSave, rememberRole, roleOf } from "@/components/code/view-locations";
 
 export type DiffTarget = { apiBase: string; instance: string | null };
@@ -364,7 +364,7 @@ function SingleDiff({ source, chatId, target, bufferTarget, editor = null, path,
     // The disk of the right side: text with checksum, null = the file does not exist (any more), undefined = not comparable right now
     // (binary, too big, a link, a read error).
     const bothMissing = d.kind === "announcement" && h.e.content?.prior.kind === "missing" && h.e.workingTree !== undefined && h.e.workingTree !== null && "missing" in h.e.workingTree;
-    const disk: Disk | undefined = d.kind === "merge" && d.writable ? { text: norm(d.fresh), sha: h.reading?.sha ?? null }
+    const disk: Disk | undefined = d.kind === "merge" && d.writable ? { text: norm(d.fresh), sha: h.reading?.sha ?? null, notUtf8: h.reading?.notUtf8 }
       : (d.kind === "merge" && d.newMissing) || bothMissing ? null : undefined;
     // A surface that stays writable as long as unsaved text stands on it (across a deleted file too).
     const withEditor = (): DiffDisplay => (d.kind === "merge"
@@ -484,6 +484,7 @@ function SingleDiff({ source, chatId, target, bufferTarget, editor = null, path,
           {t("Too large for a draft — it will not survive a reload; save before closing.")}
         </div>
       )}
+      {d?.kind === "merge" && d.writable && buf?.status.notUtf8 && <WriteProtectionRow path={file} notUtf8 />}
       {inquiry !== null && (
         <div className="flex shrink-0 items-center gap-2 border-b border-edge px-3 py-1.5 text-[12px] text-warn" role="status" data-diff-changed={inquiry.kind}>
           <span className="min-w-0 flex-1">{inquiry.kind === "deleted" ? t("The file was deleted — your text is still here; “Keep mine” recreates it when you save.") : t("The file has changed.")}</span>

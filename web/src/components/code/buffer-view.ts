@@ -14,7 +14,7 @@
 //   microtask; until then it accepts no foreign areas (they would apply to another text) and computes no undo.
 // - A rename across several files (lib/lsp-change.ts, `change(…, { history: true })`) puts its share in an already open file as its OWN
 //   step in the buffer's history: ⌘Z in any view undoes it.
-import { Annotation, EditorState, Prec, Transaction, type ChangeSet, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Prec, Transaction, type ChangeSet, type Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, keymap, type ViewUpdate } from "@codemirror/view";
 import type { View, Area, EditorHolder, Buffer } from "@/lib/buffer";
 import { BufferHistory, fromHistory } from "@/lib/buffer-history";
@@ -65,9 +65,12 @@ const historyOfThePuffers = (p: Buffer): Extension => [
   EditorState.transactionExtender.of((tr) => (tr.docChanged && tr.annotation(Transaction.addToHistory) === undefined ? { annotations: Transaction.addToHistory.of(false) } : null)),
 ];
 
+const READ_ONLY = EditorState.readOnly.of(true);
 /** A view's extension: connects it to `p` and its history for as long as it lives. `editor`: its editor (background tab if no tab holds the
- *  buffer — peek). A read-only buffer makes the view read-only. */
+ *  buffer — peek). A read-only buffer makes the view read-only, also one that becomes it (the file on disk is no longer UTF-8). */
 export function bufferView(p: Buffer, o: { editor?: EditorHolder | null } = {}): Extension {
+  const lock = new Compartment();
+  const locked = (): Extension => (p.readonly ? READ_ONLY : []);
   const plugin = ViewPlugin.define((view: EditorView) => {
     let reconciled = shows(view.state.doc, p);
     let alive = true;
@@ -78,6 +81,9 @@ export function bufferView(p: Buffer, o: { editor?: EditorHolder | null } = {}):
     const g = BufferHistory.of(p);
     const unregister = g.logIn(o.editor ?? null);
     const release = p.connect(viewHandle);
+    const follow = () => { if (alive && (lock.get(view.state) === READ_ONLY) !== p.readonly) view.dispatch({ effects: lock.reconfigure(locked()) }); };
+    const unsubscribe = p.subscribe(follow);
+    queueMicrotask(follow); // a state that rested meanwhile
     if (!reconciled) {
       queueMicrotask(() => {
         if (!alive) return;
@@ -90,8 +96,8 @@ export function bufferView(p: Buffer, o: { editor?: EditorHolder | null } = {}):
         if (!reconciled) return;
         for (const tr of u.transactions) if (tr.docChanged && !isBufferEcho(tr)) g.ofView(viewHandle, tr);
       },
-      destroy() { alive = false; release(); unregister(); },
+      destroy() { alive = false; unsubscribe(); release(); unregister(); },
     };
   });
-  return p.readonly ? [plugin, historyOfThePuffers(p), EditorState.readOnly.of(true)] : [plugin, historyOfThePuffers(p)];
+  return [plugin, historyOfThePuffers(p), lock.of(locked())];
 }

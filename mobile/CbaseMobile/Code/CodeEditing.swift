@@ -9,7 +9,10 @@ import Foundation
 //   editor that is going) counts only for the file it was meant for.
 // - A save names the state it started from (`base`, the checksum of /files/read). Has the file changed or gone since, nothing is
 //   written; `inquiry` stands and the human chooses: read the other version, take it, or keep the own text.
-// - Line endings as on the web (web/src/lib/file-status.ts): "\n" in the editor, the file's own on the way out.
+// - Line endings as on the web (web/src/lib/file-status.ts): "\n" in the editor, the file's own on the way out. In a file with mixed ones
+//   the server gives every line nobody touched its own back (server runtime/text-bytes.js `keepLineEndings`).
+// - A file that is not UTF-8 is `locked`: its text carries replacement characters and the server refuses to write it. An unsaved text
+//   remembered for such a file becomes the choice.
 
 /// An unsaved text: what was typed, and the state of the file it was typed on.
 struct CodeDraft: Codable, Equatable {
@@ -21,7 +24,7 @@ struct CodeDraft: Codable, Equatable {
 struct EditedFile: Equatable {
     /// What waits for the choice: the file has another text by now, or it is gone.
     enum Inquiry: Equatable {
-        case changed(text: String, sha: String?, crlf: Bool)
+        case changed(text: String, sha: String?, crlf: Bool, locked: Bool = false)
         case deleted
     }
 
@@ -31,6 +34,8 @@ struct EditedFile: Equatable {
     private(set) var saved: String
     private(set) var sha: String?
     private(set) var crlf: Bool
+    /// Read-only: the file is not UTF-8.
+    private(set) var locked = false
     private(set) var inquiry: Inquiry?
 
     var dirty: Bool { text != saved }
@@ -54,17 +59,19 @@ struct EditedFile: Equatable {
     }
 
     /// The file as just read, with its remembered draft: still based on this text it is simply unsaved, else the choice stands.
-    init(path: String, content: String, sha: String?, draft: CodeDraft?) {
+    init(path: String, content: String, sha: String?, notUtf8: Bool = false, draft: CodeDraft?) {
         let disk = Self.norm(content)
         self.path = path
         crlf = Self.hasCRLF(content)
         text = draft?.content ?? disk
         saved = disk
         self.sha = sha
-        if let draft, draft.content != disk, draft.base != disk {
+        if let draft, draft.content != disk, draft.base != disk || notUtf8 {
             saved = draft.base
             self.sha = draft.sha
-            inquiry = .changed(text: disk, sha: sha, crlf: crlf)
+            inquiry = .changed(text: disk, sha: sha, crlf: crlf, locked: notUtf8)
+        } else {
+            locked = notUtf8
         }
     }
 
@@ -86,17 +93,18 @@ struct EditedFile: Equatable {
     }
 
     /// The save was refused: what stands there now. The very text typed here is no question.
-    mutating func found(_ content: String, sha: String?) {
+    mutating func found(_ content: String, sha: String?, notUtf8: Bool = false) {
         let disk = Self.norm(content)
-        if disk == text { saved = disk; self.sha = sha; crlf = Self.hasCRLF(content); inquiry = nil }
-        else { inquiry = .changed(text: disk, sha: sha, crlf: Self.hasCRLF(content)) }
+        if disk == text { saved = disk; self.sha = sha; crlf = Self.hasCRLF(content); locked = notUtf8; inquiry = nil }
+        else { inquiry = .changed(text: disk, sha: sha, crlf: Self.hasCRLF(content), locked: notUtf8) }
     }
     mutating func foundGone() { inquiry = .deleted }
 
     /// "Reload": the other version instead of the own text.
     mutating func takeTheirs() {
-        guard case .changed(let theirs, let sha, let crlf) = inquiry else { return }
+        guard case .changed(let theirs, let sha, let crlf, let locked) = inquiry else { return }
         text = theirs
+        self.locked = locked
         saved = theirs
         self.sha = sha
         self.crlf = crlf
@@ -106,7 +114,7 @@ struct EditedFile: Equatable {
     /// "Keep mine": the own text, now ON the version just seen (a still newer one is asked about again); a deleted file is created anew.
     mutating func keepMine() {
         switch inquiry {
-        case .changed(let theirs, let sha, let crlf):
+        case .changed(let theirs, let sha, let crlf, _):
             saved = theirs
             self.sha = sha
             self.crlf = crlf
@@ -216,7 +224,7 @@ final class CodeEditing {
 
     /// What /files/read says.
     enum Reading {
-        case text(String, sha: String?)
+        case text(String, sha: String?, notUtf8: Bool = false)
         case tooLarge
         case binary
         case image(bytes: Int)
@@ -279,8 +287,8 @@ final class CodeEditing {
             let reading = try await read(path)
             guard mine == opening else { return false }
             switch reading {
-            case .text(let content, let sha):
-                status.file = EditedFile(path: path, content: content, sha: sha, draft: drafts[scope, path])
+            case .text(let content, let sha, let notUtf8):
+                status.file = EditedFile(path: path, content: content, sha: sha, notUtf8: notUtf8, draft: drafts[scope, path])
                 status.state = .text
                 remember()
             case .tooLarge: status.state = .tooLarge
@@ -312,7 +320,7 @@ final class CodeEditing {
 
     /// The editor of `path` says its text. The last word of an editor that is going does not reach the next file.
     func type(_ text: String, in path: String) {
-        guard status.file?.path == path, status.file?.text != text else { return }
+        guard status.file?.path == path, status.file?.text != text, status.file?.locked == false else { return }
         status.file?.text = text
         remember()
     }
@@ -335,7 +343,7 @@ final class CodeEditing {
             let now = try await read(f.path)
             guard status.file?.path == f.path else { return }
             switch now {
-            case .text(let content, let sha): status.file?.found(content, sha: sha)
+            case .text(let content, let sha, let notUtf8): status.file?.found(content, sha: sha, notUtf8: notUtf8)
             case .missing: status.file?.foundGone()
             default: throw Changed()
             }
@@ -399,6 +407,7 @@ extension EditedFile {
         var f = EditedFile(path: path, content: saved, sha: sha, draft: nil)
         f.text = text
         f.crlf = crlf
+        f.locked = locked
         f.inquiry = inquiry
         return f
     }

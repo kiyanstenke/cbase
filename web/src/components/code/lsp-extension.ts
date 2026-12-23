@@ -47,7 +47,7 @@ export function editorExtensions(o: {
   const nav = navigationExtension({ connection: o.navigation ?? null, buffer: o.buffer, build: (p) => editorExtensions({ buffer: p, editor: o.editor, navigation: o.navigation }) });
   const base: Extension = [commandExtension(), paletteExtension(), nav, hintExtension, occurrencesExtension, lspTheme, editorLinks]; // links in every file
   const sp = o.buffer ? lspLanguageOf(o.buffer.path) : null;
-  if (!o.buffer || !sp || o.buffer.readonly) return base;
+  if (!o.buffer || !sp || o.buffer.outside) return base;
   const n = o.navigation, p = o.buffer;
   const open = o.open ?? (n ? (location: LspLocation) => { void n.open(p.target, location); } : null); // the location is relative to the buffer's target
   return [

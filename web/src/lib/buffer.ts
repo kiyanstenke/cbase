@@ -72,6 +72,8 @@ export type BufferStatus = Readonly<{
   inquiry: Inquiry | null;
   /** “keep mine” for a deleted file: as long as it stays gone, that is no new question. */
   wayAccepted: boolean;
+  /** The disk is not UTF-8: the text carries replacement characters, the server would refuse to write it — read-only. */
+  notUtf8: boolean;
   storageError: SaveError | null;
 }>;
 
@@ -165,13 +167,16 @@ let focusCounter = 0;
 /** The next focus stamp of a view (`View.focus`): a number that only grows. */
 export const newFocus = (): number => ++focusCounter;
 
-const EMPTY: BufferStatus = { state: "empty", text: "", saved: "", base: null, lineEnding: "\n", version: 0, inquiry: null, wayAccepted: false, storageError: null };
+const EMPTY: BufferStatus = { state: "empty", text: "", saved: "", base: null, lineEnding: "\n", version: 0, inquiry: null, wayAccepted: false, notUtf8: false, storageError: null };
 
 export class Buffer {
   /** This buffer's identifier in this window: random, new per buffer. */
   readonly buffer: string = randomId();
   /** Read-only (external targets): no view types, `change` and saving do nothing. */
-  readonly readonly: boolean;
+  /** A target outside the instance (language service): always read-only, and no file of this view (lib/buffer-coordinates.ts). */
+  readonly outside: boolean;
+  /** Nothing is typed into it and it is never saved: outside, or not UTF-8. */
+  get readonly(): boolean { return this.outside || this.statusValue.notUtf8; }
   private targetValue: BufferTarget;
   private pathValue: string;
   private statusValue: BufferStatus = EMPTY;
@@ -194,7 +199,7 @@ export class Buffer {
   constructor(target: BufferTarget, path: string, o: { readonly?: boolean } = {}) {
     this.targetValue = { apiBase: target.apiBase, instance: target.instance ?? null };
     this.pathValue = path;
-    this.readonly = Boolean(o.readonly);
+    this.outside = Boolean(o.readonly);
   }
 
   get target(): BufferTarget { return this.targetValue; }
@@ -289,13 +294,13 @@ export class Buffer {
       ze = o.disk.lineEnding ?? lineEndingOf(e?.base ?? "");
     } else {
       try {
-        const r = await this.calls<{ content?: unknown; sha?: unknown } & FileMeta>(`/files/read?path=${encodeURIComponent(this.pathValue)}`);
+        const r = await this.calls<{ content?: unknown; sha?: unknown; notUtf8?: unknown } & FileMeta>(`/files/read?path=${encodeURIComponent(this.pathValue)}`);
         if (r.binary || r.tooLarge || r.image) {
           this.set({ state: "empty" });
           return { kind: "file", binary: r.binary, tooLarge: r.tooLarge, image: r.image, mime: r.mime, size: r.size };
         }
         const l = fromReading(r); // normalized, with line ending and checksum
-        disk = { text: l?.text ?? "", sha: l?.sha ?? null };
+        disk = { text: l?.text ?? "", sha: l?.sha ?? null, notUtf8: l?.notUtf8 };
         ze = l?.lineEnding ?? "\n";
       } catch (err) {
         o.onError?.(err);
@@ -313,7 +318,7 @@ export class Buffer {
       return { kind: "text", buffer: this, draft: "takenOver" };
     }
     const text = disk?.text ?? "";
-    this.setText(text, { state: "loaded", saved: text, base: disk?.sha ?? null, lineEnding: ze, inquiry: null, wayAccepted: false, storageError: null });
+    this.setText(text, { state: "loaded", saved: text, base: disk?.sha ?? null, lineEnding: ze, inquiry: null, wayAccepted: false, notUtf8: Boolean(disk?.notUtf8), storageError: null });
     return { kind: "text", buffer: this, draft: e ? "done" : "none" };
   }
 
@@ -346,10 +351,10 @@ export class Buffer {
     let disk: Disk = null;
     let ze: LineEnding | undefined;
     try {
-      const r = await this.calls<{ content?: unknown; sha?: unknown } & FileMeta>(`/files/read?path=${encodeURIComponent(this.pathValue)}`);
+      const r = await this.calls<{ content?: unknown; sha?: unknown; notUtf8?: unknown } & FileMeta>(`/files/read?path=${encodeURIComponent(this.pathValue)}`);
       const l = r.binary || r.tooLarge ? null : fromReading(r);
       if (!l) return null;
-      disk = { text: l.text, sha: l.sha };
+      disk = { text: l.text, sha: l.sha, notUtf8: l.notUtf8 };
       ze = l.lineEnding;
     } catch (err) {
       o.onError?.(err);
@@ -357,7 +362,7 @@ export class Buffer {
     }
     if (seq !== this.writeSeq || this.savesCurrently) return null;
     if (o.ifText !== undefined && disk && this.statusValue.text === o.ifText) {
-      this.setText(disk.text, { saved: disk.text, base: disk.sha, lineEnding: ze ?? this.statusValue.lineEnding, inquiry: null, wayAccepted: false });
+      this.setText(disk.text, { saved: disk.text, base: disk.sha, lineEnding: ze ?? this.statusValue.lineEnding, inquiry: null, wayAccepted: false, notUtf8: Boolean(disk.notUtf8) });
       return "takeOver";
     }
     return this.takeDisk(disk, ze);
@@ -379,11 +384,12 @@ export class Buffer {
       return n.kind;
     }
     if (disk === null) return n.kind; // gone: a clean buffer stays put, an adopted one too
-    if (n.kind === "takeOver") this.setText(disk.text, { saved: disk.text, base: disk.sha, lineEnding: ze, inquiry: null, wayAccepted: false });
-    else if (n.kind === "clean") this.set({ saved: disk.text, base: disk.sha, lineEnding: ze, inquiry: null, wayAccepted: false });
+    const notUtf8 = Boolean(disk.notUtf8);
+    if (n.kind === "takeOver") this.setText(disk.text, { saved: disk.text, base: disk.sha, lineEnding: ze, inquiry: null, wayAccepted: false, notUtf8 });
+    else if (n.kind === "clean") this.set({ saved: disk.text, base: disk.sha, lineEnding: ze, inquiry: null, wayAccepted: false, notUtf8 });
     // unchanged: the disk is still the saved one, so an open question resolves itself and checksum and line ending follow the disk (an
     // agent that only switches the line endings would otherwise make every save fail on a stale checksum).
-    else if (s.inquiry || s.wayAccepted || s.base !== disk.sha || s.lineEnding !== ze) this.set({ inquiry: null, wayAccepted: false, base: disk.sha, lineEnding: ze });
+    else if (s.inquiry || s.wayAccepted || s.base !== disk.sha || s.lineEnding !== ze || s.notUtf8 !== notUtf8) this.set({ inquiry: null, wayAccepted: false, base: disk.sha, lineEnding: ze, notUtf8 });
     return n.kind;
   }
 
@@ -392,7 +398,7 @@ export class Buffer {
     const n = this.statusValue.inquiry;
     if (!n) return;
     const text = n.kind === "changed" ? n.text : "";
-    this.setText(text, { saved: text, base: n.kind === "changed" ? n.sha : null, inquiry: null, wayAccepted: false, storageError: null });
+    this.setText(text, { saved: text, base: n.kind === "changed" ? n.sha : null, inquiry: null, wayAccepted: false, notUtf8: n.kind === "changed" && Boolean(n.notUtf8), storageError: null });
   }
   /** “Keep mine”: overwrite on purpose; compared against the disk, saved WITHOUT a precondition. For a deleted file: saving recreates it. */
   keep(): void {

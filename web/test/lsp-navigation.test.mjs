@@ -246,7 +246,7 @@ function sources(q) {
   const e = withoutComments(q.addon);
   const iNav = e.indexOf("navigationExtension({"), iCmd = e.indexOf("commandExtension()");
   assert.ok(iNav >= 0 && iCmd >= 0 && iNav < iCmd, "the W3 commands are not in the table before the keys are bound");
-  assert.ok(/if \(!o\.buffer \|\| !sp \|\| o\.buffer\.readonly\) return base;/.test(e), "an external target gets the language service (only files of the instance)");
+  assert.ok(/if \(!o\.buffer \|\| !sp \|\| o\.buffer\.outside\) return base;/.test(e), "an external target gets the language service (only files of the instance)");
   const c = withoutComments(q.codePane);
   assert.ok(/editorExtensions\(\{ buffer: paLoaded, editor: editorHolder, navigation: nav\.connection \}\)/.test(c), "CodePane does not pass the connection to the editor base");
   assert.ok(/<NavContext\.Provider value=\{nav\.connection\}>\{controlled\.content\}<\/NavContext\.Provider>/.test(c), "the diff tab in place of the editor does not get the connection");
@@ -328,12 +328,12 @@ test("(5) sources: one execution per W3 id, registration order, no language serv
   const SAB = {
     "execution missing": { ...Q, navigation: Q.navigation.replace(`  "references-view.findImplementations": (k) => findAll(k, "implementations"),\n`, "") },
     "keys before the commands": { ...Q, addon: Q.addon.replace("  const nav = navigationExtension({", "  const early = commandExtension();\n  const nav = navigationExtension({") },
-    "external with language service": { ...Q, addon: Q.addon.replace("if (!o.buffer || !sp || o.buffer.readonly) return base;", "if (!o.buffer || !sp) return base;") },
+    "external with language service": { ...Q, addon: Q.addon.replace("if (!o.buffer || !sp || o.buffer.outside) return base;", "if (!o.buffer || !sp) return base;") },
     "CodePane without connection": { ...Q, codePane: Q.codePane.replace("navigation: nav.connection }));", "}));") },
     "diff tab without context": { ...Q, codePane: Q.codePane.replace("<NavContext.Provider value={nav.connection}>{controlled.content}</NavContext.Provider>", "controlled.content") },
     "no references mode": { ...Q, codePane: Q.codePane.replace(`{mode === "references" && <ReferencesBar `, `{false && <ReferencesBar `) },
     "line without history": { ...Q, codePane: Q.codePane.replace("if (goto) nav.connection.rememberJump(", "if (goto) void (") },
-    "without write-protection row": { ...Q, codePane: Q.codePane.replace("{active && pa?.readonly && !controlled?.content && <WriteProtectionRow path={active.path} />}", "") },
+    "without write-protection row": { ...Q, codePane: Q.codePane.replace("{active && pa?.readonly && !controlled?.content && <WriteProtectionRow path={active.path} notUtf8={!pa.outside} />}", "") },
     "diff tab passes nothing on": { ...Q, diffTab: Q.diffTab.replace("editor: run.current.editor ?? null, navigation })", "editor: run.current.editor ?? null })") },
     "translation missing": { ...Q, i18n: Q.i18n.replace(`  "No source definition found.": "Keine Quelldefinition gefunden.",\n`, "") },
     "title without translation": { ...Q, i18n: Q.i18n.replace(`  "Go to Source Definition": "Gehe zu Quelldefinition",\n`, "") },

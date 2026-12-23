@@ -4,6 +4,9 @@
 //       become a choice; what is typed during a save stays unsaved; rename, delete and a new layout take the texts along
 //   (2) mobile/CbaseMobile/Workflows/WorkflowSaving.swift gives the same answers as web/src/lib/workflow-save.ts on the same cases;
 //       the step as the sheet hands it over
+//   (1b) a file that is not UTF-8 is locked: nothing typed counts, a remembered text becomes the choice; the pane says why
+//   (2b) mixed line endings: what the app and what the web send for the same typing become the same file on the server, with every
+//       untouched line as it was (server runtime/text-bytes.js)
 //   (3) the views use them: CodePane.swift, CodeInstanceChoice.swift, WorkflowCanvasEditor.swift, HooksExtras.swift
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
@@ -48,6 +51,7 @@ struct Offline: Error {}
     var files: [String: String] = [:]
     var bases: [String] = []
     var held: Set<String> = []
+    var lossy: Set<String> = []
     var offline = false
     private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
     private var arrivals: [String: CheckedContinuation<Void, Never>] = [:]
@@ -67,7 +71,7 @@ struct Offline: Error {}
                 await self.pass("read " + path)
                 if self.offline { throw Offline() }
                 guard let text = self.files[path] else { return .missing }
-                return .text(text, sha: self.sha(text))
+                return .text(text, sha: self.sha(text), notUtf8: self.lossy.contains(path))
             },
             write: { path, content, base in
                 await self.pass("write " + path)
@@ -80,7 +84,7 @@ struct Offline: Error {}
 }
 var out: [String: String] = [:]
 @MainActor func q(_ e: CodeEditing) -> String {
-    switch e.status.file?.inquiry { case .changed(let t, _, _): return "changed:" + t; case .deleted: return "deleted"; case nil: return "-" }
+    switch e.status.file?.inquiry { case .changed(let t, _, _, _): return "changed:" + t; case .deleted: return "deleted"; case nil: return "-" }
 }
 @MainActor func show(_ e: CodeEditing) -> String { [e.status.path ?? "-", e.status.file?.text ?? "-", e.status.file?.dirty == true ? "dirty" : "clean", q(e)].joined(separator: "|") }
 
@@ -177,6 +181,21 @@ var out: [String: String] = [:]
     try await e.save()
     out["crlf"] = (disk.files["w"] ?? "-")
 
+    // Not UTF-8: shown, never changed. A text remembered for it stands as the choice.
+    disk.files["l"] = "M?ller"; disk.lossy = ["l"]
+    try await e.open("l")
+    e.type("typed", in: "l")
+    try await e.save()
+    out["locked"] = "\(e.status.file!.locked)|" + show(e) + "|" + (disk.files["l"] ?? "-")
+    disk.lossy = []
+    try await e.open("l")
+    e.type("mine", in: "l")
+    disk.lossy = ["l"]
+    try await e.open("l")
+    out["lockedDraft"] = "\(e.status.file!.locked)|" + show(e)
+    e.revert()
+    out["lockedTaken"] = "\(e.status.file!.locked)|" + show(e)
+
     // Rename and delete by hand, the folder included; a layout that swaps two files and drops one.
     try await e.open("d/x")
     e.type("X1", in: "d/x")
@@ -211,6 +230,7 @@ const CODE_EXPECTED = {
   newerAsksAgain: "a|mine|dirty|changed:newer|newer", kept: "a|mine|clean|-|mine", taken: "a|theirs 2|clean|-|",
   gone: "a|last copy|dirty|deleted", goneStays: "a|last copy|dirty|deleted", recreated: "a|last copy|clean|-|last copy",
   norm: "w|one\ntwo\n|clean|-", crlf: "one\r\ntwo\r\nthree\r\n",
+  locked: "true|l|M?ller|clean|-|M?ller", lockedDraft: "false|l|mine|dirty|changed:M?ller", lockedTaken: "true|l|M?ller|clean|-",
   renamed: "n/x|X1|dirty|-|n/x", layout: "m/x|X1|dirty|-|m/x", layoutGone: "true|-|X1", removed: "-|-|clean|-|",
   offline: "error", offlineDisk: "B2", missing: "truefalsefalse",
 };
@@ -230,14 +250,43 @@ test("(1) counter-tests: each sabotage is caught", () => {
     ["a save of a left file stays unsaved", "leftWhileSaving", ["                drafts.wrote(scope, f.path, sent: f.text, sha: sha)\n", ""]],
     ["saving without the choice", "noSaveBeforeChoice", ["f.dirty, f.inquiry == nil, !status.saving", "f.dirty, !status.saving"], ["try await write(f.path, f.outgoing, f.sha)", "try await write(f.path, f.outgoing, f.inquiry == nil ? f.sha : nil)"]],
     ["keep mine without a base", "newerAsksAgain", ["            saved = theirs\n            self.sha = sha\n            self.crlf = crlf\n        case .deleted", "            saved = theirs\n            self.sha = nil\n            self.crlf = crlf\n        case .deleted"]],
-    ["a draft on an older state is simply unsaved", "conflictStays", ["draft.content != disk, draft.base != disk {", "draft.content != disk, draft.base != disk, false {"]],
+    ["a draft on an older state is simply unsaved", "conflictStays", ["draft.content != disk, draft.base != disk || notUtf8 {", "draft.content != disk, draft.base != disk && false || notUtf8 {"]],
     ["line endings lost", "crlf", ["crlf = Self.hasCRLF(content)\n        text", "crlf = false\n        text"]],
+    ["a locked file is typed into", "locked", [", status.file?.locked == false else", " else"]],
+    ["a draft is locked in", "lockedDraft", ["draft.base != disk || notUtf8 {", "draft.base != disk {"]],
+    ["reload forgets the lock", "lockedTaken", ["        self.locked = locked\n", ""]],
     ["rename leaves the texts behind", "renamed", ["drafts.move(scope) { p in CodeDrafts.covers(from, p) ? to + p.dropFirst(from.count) : nil }", ""]],
     ["saving recreates what a layout deleted", "layoutGone", ["!status.saving, !status.deleted else", "!status.saving else"], ["try await write(f.path, f.outgoing, f.sha)", "try await write(f.path, f.outgoing, status.deleted ? nil : f.sha)"]],
   ]) {
     const got = codeRun(edits.reduce(replaced, EDITING));
     assert.notEqual(got[caught], CODE_EXPECTED[caught], `stayed green: ${name}`);
   }
+});
+
+// ── (2b) Mixed line endings ──
+const ENDS_DRIVER = String.raw`
+import Foundation
+struct Case: Decodable { let disk: String; let typed: String }
+let cases = try JSONDecoder().decode([Case].self, from: FileHandle.standardInput.readDataToEndOfFile())
+print(String(data: try JSONEncoder().encode(cases.map { c in var f = EditedFile(path: "x", content: c.disk, sha: nil, draft: nil); f.text = c.typed; return f.outgoing }), encoding: .utf8)!)
+`;
+test("(2b) mixed line endings: app and web save the same file, untouched lines keep their ending", async () => {
+  const cases = [
+    { disk: "one\r\ntwo\nthree\r\n", typed: "one\ntwo\nTHREE\nfour\n", saved: "one\r\ntwo\nTHREE\r\nfour\r\n" }, // mostly CRLF
+    { disk: "one\ntwo\r\nthree\n", typed: "zero\none\ntwo\nthree\n", saved: "zero\none\ntwo\r\nthree\n" }, // mostly LF
+    { disk: "one\r\ntwo\n", typed: "one\ntwo!\n", saved: "one\r\ntwo!\r\n" }, // a tie
+    { disk: "one\rtwo\r", typed: "one\ntwo\nthree\n", saved: "one\rtwo\rthree\r" }, // only CR
+    { disk: "one\r\ntwo\r\n", typed: "one\ntwo!\n", saved: "one\r\ntwo!\r\n" }, // not mixed
+  ];
+  const app = JSON.parse(runSwift({ "CodeEditing.swift": EDITING }, ENDS_DRIVER, JSON.stringify(cases.map(({ disk, typed }) => ({ disk, typed })))));
+  const file = path.join(tmp, "file-status.mjs");
+  fs.writeFileSync(file, transformSync(fs.readFileSync(path.join(webDir, "src", "lib", "file-status.ts"), "utf8"), { loader: "ts" }).code);
+  const { fromReading, writeBody } = await import(pathToFileURL(file).href);
+  const { keepLineEndings } = await import(pathToFileURL(path.resolve(webDir, "..", "server", "backend", "electron", "server", "runtime", "text-bytes.js")).href);
+  cases.forEach(({ disk, typed, saved }, i) => {
+    const page = writeBody("x", typed, fromReading({ content: disk }).lineEnding, null).content;
+    for (const [who, sent] of [["app", app[i]], ["web", page]]) assert.equal(keepLineEndings(Buffer.from(disk), Buffer.from(sent)).toString(), saved, `${who}: ${JSON.stringify(disk)}`);
+  });
 });
 
 // ── (2) Saving a workflow ──
@@ -318,9 +367,10 @@ const VIEWS = {
   flow: read("Workflows", "WorkflowCanvasEditor.swift"), shell: read("Shell", "AppShell.swift"), hooks: read("Settings", "HooksExtras.swift"),
 };
 const CHECKS = {
-  typedIntoItsFile: (v) => (v.code.match(/model\.type\(\$0, in: path\)/g) || []).length === 2 && !/content = \$0|\$model\.content/.test(v.code) && /set: \{ model\.type\(\$0, in: path\) \}\)\)\n\s+\.id\(path\)/.test(v.code),
+  typedIntoItsFile: (v) => (v.code.match(/model\.type\(\$0, in: path\)/g) || []).length === 2 && !/content = \$0|\$model\.content/.test(v.code) && /set: \{ model\.type\(\$0, in: path\) \}\), readOnly: model\.locked\)\n\s+\.id\(path\)/.test(v.code),
   codeBase: (v) => /body: Body\(path: path, content: content, base: base\)/.test(v.code) && /where e\.code == "CHANGED" \{\n\s+throw CodeEditing\.Changed\(\)/.test(v.code),
   codeChoice: (v) => /if let inquiry = model\.inquiry/.test(v.code) && /model\.editing\.keepMine\(\)/.test(v.code) && /disabled: [^\n]*model\.inquiry != nil/.test(v.code),
+  lockedSays: (v) => /if model\.locked \{\n\s+Label\(L\("This file is not UTF-8 — /.test(v.code) && /onEdit: model\.locked \? nil : \{ model\.type/.test(v.code) && /readOnly: model\.locked\)/.test(v.code) && /notUtf8: file\.notUtf8\)/.test(v.code),
   deleteAsks: (v) => (v.code.match(/model\.delete\(path:/g) || []).length === 1 && /presenting: deleting\n\s+\) \{ entry in\n\s+Button\(L\("Delete"\), role: \.destructive\) \{ Task \{ await model\.delete\(path: entry\.path\) \} \}/.test(v.code),
   switchKeeps: (v) => !/earmarked/.test(v.choice) && !/codeModel\?\.dirty/.test(v.instances),
   writtenInBackground: (v) => /guard scenePhase == \.active else \{ state\.codeDrafts\.write\(\); return \}/.test(v.shell),
@@ -335,9 +385,10 @@ test("(3) the views use the rules", () => assert.deepEqual(failing(VIEWS), []));
 
 test("(3) counter-tests: each sabotage is caught", () => {
   for (const [name, view, ...edit] of [
-    ["typedIntoItsFile", "code", "onEdit: { model.type($0, in: path) })", "onEdit: { model.type($0, in: model.openPath ?? \"\") })"],
+    ["typedIntoItsFile", "code", "onEdit: model.locked ? nil : { model.type($0, in: path) })", "onEdit: model.locked ? nil : { model.type($0, in: model.openPath ?? \"\") })"],
     ["codeBase", "code", "body: Body(path: path, content: content, base: base)", "body: Body(path: path, content: content, base: nil)"],
     ["codeChoice", "code", " || model.inquiry != nil", ""],
+    ["lockedSays", "code", "sha: file.sha, notUtf8: file.notUtf8)", "sha: file.sha)"],
     ["deleteAsks", "code", "role: .destructive) { deleting = entry }", "role: .destructive) { Task { await model.delete(path: entry.path) } }"],
     ["switchKeeps", "instances", "{ choice.select(identifier) }\n", "{ if codeModel?.dirty == true { return nil }; choice.select(identifier) }\n"],
     ["writtenInBackground", "shell", "else { state.codeDrafts.write(); return }", "else { return }"],

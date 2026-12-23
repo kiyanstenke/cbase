@@ -22,6 +22,8 @@ final class CodeBrowserModel: ObservableObject {
     var fileState: CodeEditing.LoadState { file.state }
     var content: String { file.file?.text ?? "" }
     var inquiry: EditedFile.Inquiry? { file.file?.inquiry }
+    /// The file is not UTF-8: read-only (CodeEditing.swift).
+    var locked: Bool { file.file?.locked ?? false }
     var saving: Bool { file.saving }
     var deleted: Bool { file.deleted }
     var dirty: Bool { file.file?.dirty ?? false }
@@ -76,7 +78,7 @@ final class CodeBrowserModel: ObservableObject {
                     if file.tooLarge { return .tooLarge }
                     if file.image { return .image(bytes: file.size) }
                     if file.binary { return .binary }
-                    return .text(file.content ?? "", sha: file.sha)
+                    return .text(file.content ?? "", sha: file.sha, notUtf8: file.notUtf8)
                 } catch let e as APIError where CodeEditing.isMissing(status: e.status, message: e.message) {
                     return .missing
                 }
@@ -533,6 +535,15 @@ struct CodePane: View {
 
             InlineError(message: model.error)
             if let inquiry = model.inquiry, !model.deleted { choice(inquiry) }
+            if model.locked {
+                Label(L("This file is not UTF-8 — saving would destroy characters. Convert it to UTF-8 to edit it."), systemImage: "lock")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("code-not-utf8")
+            }
 
             switch model.fileState {
             case .none:
@@ -573,7 +584,7 @@ struct CodePane: View {
                 if let path = model.openPath, FileViewer.available, FileViewer.live(path) {
                     FileViewerScreen(path: path, name: (path as NSString).lastPathComponent, text: model.content,
                                      fetch: { p in try await model.siblingData(p) }, ownBar: true,
-                                     onEdit: { model.type($0, in: path) })
+                                     onEdit: model.locked ? nil : { model.type($0, in: path) })
                         // One viewer per file: two files with the same text must not share the page (its links resolve per path).
                         .id(path)
                 // Preview | Source for a file the viewer draws with a rendered view (spec "Datei-Viewer" E7): Source is the editor.
@@ -603,7 +614,7 @@ struct CodePane: View {
 
     /// One editor per file; what it says counts only for that file.
     private func textEditor(_ path: String) -> some View {
-        CodeTextEditor(text: Binding(get: { model.content }, set: { model.type($0, in: path) }))
+        CodeTextEditor(text: Binding(get: { model.content }, set: { model.type($0, in: path) }), readOnly: model.locked)
             .id(path)
     }
 
@@ -637,7 +648,7 @@ struct CodePane: View {
         .sheet(isPresented: $showingTheirs) {
             NavigationStack {
                 ScrollView([.vertical, .horizontal]) {
-                    if case .changed(let theirs, _, _) = inquiry {
+                    if case .changed(let theirs, _, _, _) = inquiry {
                         Text(verbatim: theirs)
                             .cbFont(12.5, design: .monospaced)
                             .textSelection(.enabled)
@@ -847,6 +858,7 @@ private struct CheckerBoard: View {
 /// without a box of its own: the `TextEditor` draws no system background.
 struct CodeTextEditor: View {
     @Binding var text: String
+    var readOnly = false
     /// Line height of the number column = the editor's line height (12.5 pt, `.footnote` curve): both follow the
     /// text size (Kit/TextSize.swift) on the same curve, otherwise number and line would drift apart.
     @CbMetric(relativeTo: .footnote) private var rowHeight: CGFloat = 17
@@ -865,15 +877,23 @@ struct CodeTextEditor: View {
                     }
                 }
                 .frame(width: numbersWidth)
-                TextEditor(text: $text)
-                    .cbFont(12.5, design: .monospaced)
-                    .scrollContentBackground(.hidden)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .frame(minHeight: 400, alignment: .topLeading)
-                    .frame(width: 700, alignment: .leading)
-                    .scrollDisabled(true)
-                    .accessibilityIdentifier("code-editor")
+                if readOnly {
+                    Text(verbatim: text)
+                        .cbFont(12.5, design: .monospaced)
+                        .textSelection(.enabled)
+                        .frame(width: 700, alignment: .leading)
+                        .accessibilityIdentifier("code-read-only")
+                } else {
+                    TextEditor(text: $text)
+                        .cbFont(12.5, design: .monospaced)
+                        .scrollContentBackground(.hidden)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .frame(minHeight: 400, alignment: .topLeading)
+                        .frame(width: 700, alignment: .leading)
+                        .scrollDisabled(true)
+                        .accessibilityIdentifier("code-editor")
+                }
             }
             .padding(.vertical, 6)
         }

@@ -1498,7 +1498,7 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     const textFront = Boolean(!controlled?.content && active?.loaded && !active.binary && !active.tooLarge && !active.error && pa?.status.state === "loaded");
     return (<>
         {/* The file changed under own changes: nothing is silently overwritten, the human chooses. */}
-        {active && pa?.readonly && !controlled?.content && <WriteProtectionRow path={active.path} />}
+        {active && pa?.readonly && !controlled?.content && <WriteProtectionRow path={active.path} notUtf8={!pa.outside} />}
         {active && pa?.status.inquiry?.kind === "deleted" && !controlled?.content && (
           <div className="flex shrink-0 items-center gap-2 border-b border-edge px-3 py-1.5 text-[12px]" data-code-deleted={active.path}>
             <span className="min-w-0 flex-1 text-dim">{t("The file was deleted — your text is still here; “Keep mine” recreates it when you save.")}</span>

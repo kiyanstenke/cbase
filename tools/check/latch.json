@@ -521,6 +521,7 @@
     "composer-contract.test.mjs",
     "drop-files.test.mjs",
     "file-status.test.mjs",
+    "not-utf8.test.mjs",
     "file-search.test.mjs",
     "file-symbols.test.mjs",
     "cap-binding.test.mjs",

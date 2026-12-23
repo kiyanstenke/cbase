@@ -908,6 +908,7 @@ let LocDEMobile: [String: String] = [
     "The file was deleted — your text is still here; “Keep mine” recreates it when you save.": "Die Datei wurde gelöscht — dein Text steht noch hier; „Meine behalten“ legt sie beim Speichern neu an.",
     "The file does not exist any more.": "Die Datei gibt es nicht mehr.",
     "The file is no longer text — it was not saved.": "Die Datei ist kein Text mehr — sie wurde nicht gespeichert.",
+    "This file is not UTF-8 — saving would destroy characters. Convert it to UTF-8 to edit it.": "Diese Datei ist nicht UTF-8 — Speichern würde Zeichen zerstören. Wandle sie in UTF-8 um, um sie zu bearbeiten.",
     "Unsaved files": "Nicht gespeicherte Dateien",
     "Delete “{name}”? This cannot be undone.": "„{name}“ löschen? Das kann nicht rückgängig gemacht werden.",
     "Delete the folder “{name}” with everything in it? This cannot be undone.": "Den Ordner „{name}“ mit allem darin löschen? Das kann nicht rückgängig gemacht werden.",

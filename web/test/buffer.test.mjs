@@ -571,11 +571,11 @@ const SOURCE_CHECKS = {
     // undo/redo of every view computes there, the history of the view no longer takes text changes. That the history is shared is computed
     // by web/test/buffer-history.test.mjs EXECUTED.
     assert.ok(a.includes("for (const tr of u.transactions) if (tr.docChanged && !isBufferEcho(tr)) g.ofView(viewHandle, tr);"), "an echo does not go back to the buffer (loop) or keys do not go into the history of the buffer");
-    assert.ok(a.includes("const release = p.connect(viewHandle);") && a.includes("const unregister = g.logIn(o.editor ?? null);") && a.includes("destroy() { alive = false; release(); unregister(); },"), "the view does not connect with its life (buffer and history)");
+    assert.ok(a.includes("const release = p.connect(viewHandle);") && a.includes("const unregister = g.logIn(o.editor ?? null);") && a.includes("destroy() { alive = false; unsubscribe(); release(); unregister(); },"), "the view does not connect with its life (buffer and history)");
     assert.ok(a.includes(`{ key: "Mod-z", run: (v) => stepIn(v, p, "back"), preventDefault: true },`) && a.includes(`{ key: "Mod-y", mac: "Mod-Shift-z", run: (v) => stepIn(v, p, "before"), preventDefault: true },`) && /Prec\.highest\(keymap\.of\(\[/.test(a), "undo/redo do not compute in the history of the buffer (or after that of the view)");
     assert.ok(a.includes(`const r = e.inputType === "historyUndo" ? "back" : e.inputType === "historyRedo" ? "before" : null;`), "\"Edit → Undo\" (beforeinput) bypasses the history of the buffer");
     assert.ok(a.includes("EditorState.transactionExtender.of((tr) => (tr.docChanged && tr.annotation(Transaction.addToHistory) === undefined ? { annotations: Transaction.addToHistory.of(false) } : null)),"), "the history of the view keeps taking text changes (undo there would be a second truth)");
-    assert.ok(a.includes("return p.readonly ? [plugin, historyOfThePuffers(p), EditorState.readOnly.of(true)] : [plugin, historyOfThePuffers(p)];"), "a view without the history of the buffer");
+    assert.ok(a.includes("return [plugin, historyOfThePuffers(p), lock.of(locked())];"), "a view without the history of the buffer");
   },
   editor(q) {
     const e = withoutComments(q.editor);
@@ -660,8 +660,8 @@ const SOURCE_SABOTAGES = {
   "keys past the history": { file: "view", old: "g.ofView(viewHandle, tr);", fresh: "p.ofView(view, areasFrom(tr.changes));", catches: "addon" },
   "undo in the view": { file: "view", old: `{ key: "Mod-z", run: (v) => stepIn(v, p, "back"), preventDefault: true },`, fresh: "", catches: "addon" },
   "history of the view takes text": { file: "view", old: "EditorState.transactionExtender.of(", fresh: "EditorState.transactionExtender.of(() => null) && (", catches: "addon" },
-  "view without the history of the buffer": { file: "view", old: ": [plugin, historyOfThePuffers(p)];", fresh: ": plugin;", catches: "addon" },
-  "history lives without a view": { file: "view", old: "destroy() { alive = false; release(); unregister(); },", fresh: "destroy() { alive = false; release(); },", catches: "addon" },
+  "view without the history of the buffer": { file: "view", old: "return [plugin, historyOfThePuffers(p), lock.of(locked())];", fresh: "return [plugin, lock.of(locked())];", catches: "addon" },
+  "history lives without a view": { file: "view", old: "destroy() { alive = false; unsubscribe(); release(); unregister(); },", fresh: "destroy() { alive = false; unsubscribe(); release(); },", catches: "addon" },
   "resting without echo": { file: "editor", old: "apply: (b) => take(echoSpec(b)) };", fresh: "apply: () => {} };", catches: "editor" },
   "resting without history": { file: "editor", old: "e.release = () => { connected(); unregister(); };", fresh: "e.release = () => { connected(); }; unregister();", catches: "editor" },
   "CodePane with value again": { file: "codePane", old: "<GroupsEditor", fresh: "<CodeMirror value={pa?.text} /><GroupsEditor", catches: "codePane" },

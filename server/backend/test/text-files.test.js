@@ -10,6 +10,7 @@
 //   (7) The program in a copy's container: the same refusal, the same comparison.
 //   (8) An editor sends every line with ONE ending: in a file with mixed ones the lines it did not touch keep theirs — the rule itself,
 //       the editor's routes (the answered checksum is that of the file), the program of a copy.
+//   (9) A hunk of a Latin-1 file is not staged from the shown diff (git.js gitApply): it would enter the index with replacement characters.
 // COUNTER-TESTS (each shown red once):
 //   text-bytes.js decodeText with `buf.toString("utf8")`                                    => (1)(3)(4)(7) red
 //   text-file.js onlyOverText without its throw                                             => (4)(5) red
@@ -19,6 +20,7 @@
 //   keepLineEndings answering `data`                                                        => (8) red
 //   files.js answering the checksum of what was sent                                        => (8) red
 //   fileAccess.js write ignoring its option `keepLineEndings`                               => (8) red
+//   git.js gitApply without the refusal                                                     => (9) red
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/text-files.test.js
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -28,6 +30,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { gitApply, gitDiff } from "../electron/server/git.js";
 import { runBuiltinTool } from "../electron/server/providers/tool-runtime.js";
 import { CORES, PROGRAM } from "../electron/server/runtime/fileAccess.js";
 import { realRoots } from "../electron/server/runtime/real-path.js";
@@ -234,3 +237,14 @@ test("(8) mixed line endings: the lines an editor did not touch keep theirs", as
     assert.equal(program({ expect: sha(KEPT) }, SENT).sha256, sha(SENT), "whoever does not ask for it writes exactly what it sends");
   });
 });
+
+test("(9) a hunk of a Latin-1 file is not staged from the diff as it was shown", () => withFolder(async (root) => {
+  const g = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: root, encoding: "utf8" });
+  g("init", "-q");
+  file(root, "a.txt", "one\n"); g("add", "."); g("commit", "-qm", "x");
+  file(root, "a.txt", Buffer.from("one\nM\xfcller\n", "latin1"));
+  const { diff } = await gitDiff(root, "", "a.txt");
+  assert.match(diff, /^\+M\ufffdller$/m);
+  await assert.rejects(gitApply(root, "", diff), /UTF-8/);
+  assert.equal(g("diff", "--cached", "--name-only"), "", "nothing reached the index");
+}));

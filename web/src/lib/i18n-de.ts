@@ -3678,6 +3678,7 @@ export const DE: Record<string, string> = {
   "Go Forward": "Vorwärts navigieren",
   "Go Back": "Zurück navigieren",
   "outside the project": "außerhalb des Projekts",
+  "This file is not UTF-8 — saving would destroy characters. Convert it to UTF-8 to edit it.": "Diese Datei ist nicht UTF-8 — Speichern würde Zeichen zerstören. Wandle sie in UTF-8 um, um sie zu bearbeiten.",
   "outside the project · read-only": "außerhalb des Projekts · schreibgeschützt",
   "“Find All References” (⌥⇧F12) or “Show Call Hierarchy” (⌥⇧H) in the editor’s context menu fills this list.": "„Alle Verweise suchen“ (⌥⇧F12) oder „Aufrufhierarchie anzeigen“ (⌥⇧H) im Kontextmenü des Editors füllt diese Liste.",
   "Command Palette": "Befehlspalette",

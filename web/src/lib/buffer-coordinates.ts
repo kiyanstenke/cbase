@@ -255,7 +255,7 @@ export function forgetCards(): void { CARDS.clear(); BETWEEN.clear(); NAMES.clea
 function relocate(wid: string, old: WorkspaceCard | null, fresh: WorkspaceCard): void {
   const wsZ: BufferTarget = { apiBase: `/api/workspaces/${wid}`, instance: null };
   for (const p of allBuffers()) {
-    if (!p.open || p.readonly || absolute(p.path) || p.target.instance) continue;
+    if (!p.open || p.outside || absolute(p.path) || p.target.instance) continue;
     const own = sameTarget(p.target, wsZ), pid = projectOf(p.target);
     const stays = pid ? fresh.projects.find((x) => x.id === pid) ?? null : null;
     const root = own ? fresh.wsPath : (stays ?? (pid ? old?.projects.find((x) => x.id === pid) : undefined))?.path;

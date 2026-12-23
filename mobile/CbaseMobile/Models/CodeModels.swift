@@ -45,12 +45,15 @@ struct FileContent: Codable, Sendable {
     var mime: String
     /// Checksum of the text; a save sends it back as `base` (Code/CodeEditing.swift). nil: no text, or an older server.
     var sha: String?
+    /// Not UTF-8: `content` carries replacement characters, the server refuses to write it — shown read-only.
+    var notUtf8: Bool
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         path = c.str(.path)
         content = c.strOpt(.content)
         sha = c.strOpt(.sha)
+        notUtf8 = c.bool(.notUtf8)
         size = c.int(.size)
         tooLarge = c.bool(.tooLarge)
         binary = c.bool(.binary)

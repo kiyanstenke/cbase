@@ -35,7 +35,7 @@ const SABOTAGES = {
   "base always included": { old: `...(base && SHA.test(base) ? { base } : {})`, fresh: `base: base ?? ""` },
   "every 409 a Changed": { old: `if (!o || o.httpStatus !== 409 || o.code !== "CHANGED") return null;`, fresh: `if (!o || o.httpStatus !== 409) return null;` },
   "every read error a deletion": { old: `return !!o && o.httpStatus === 400 && typeof o.message === "string" && /\\bENOENT\\b/.test(o.message);`, fresh: `return !!o && o.httpStatus === 400;` },
-  "draft on old base applies": { old: `if (base === disk.text) return`, fresh: `if (true) return` },
+  "draft on old base applies": { old: `if (base === disk.text && !disk.notUtf8) return`, fresh: `if (true) return` },
   "deleted file discards the draft": { old: `if (disk === null) return { editor: content, saved: base, inquiry: { kind: "deleted" } };`, fresh: `if (disk === null) return null;` },
   "draft not normalized": { old: `const content = norm(e.content), base = norm(e.base);`, fresh: `const content = e.content, base = e.base;` },
   "own text replaced": { old: `const dirty = editor !== null && editor !== saved;`, fresh: `const dirty = false;` },

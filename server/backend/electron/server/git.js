@@ -1028,6 +1028,8 @@ export async function gitApply(projectPath, relPath, patch, opts = {}) {
   const { root, gitStdin } = await repoAt(projectPath, relPath, opts);
   const p = String(patch || "");
   if (!p.trim()) throw new Error(T("Empty patch"));
+  // The diff reached the client as text: a byte that is not UTF-8 stands in it as U+FFFD and would be written like that.
+  if (p.includes("\ufffd")) throw new Error(T("This change contains characters that are not UTF-8 — staging or discarding it alone would destroy them. Use the whole file instead."));
   const args = ["apply", ...(opts.workingTree === true ? [] : ["--cached"]), "--whitespace=nowarn"];
   if (opts.reverse) args.push("--reverse");
   args.push("-");
