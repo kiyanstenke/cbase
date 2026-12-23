@@ -1694,6 +1694,7 @@ export const DE: Record<string, string> = {
   "Project deleted — the link has ended.": "Projekt gelöscht — der Link ist beendet.",
   "Service deleted — the link has ended.": "Dienst gelöscht — der Link ist beendet.",
   "Instance removed — the link has ended.": "Instanz entfernt — der Link ist beendet.",
+  "The project has no project container — the link has ended.": "Das Projekt hat keinen Projekt-Container — der Link ist beendet.",
   "The project now runs in a project container — the link (on B) has ended.": "Das Projekt läuft inzwischen in einem Projekt-Container — der Link (auf B) ist beendet.",
   "This run's chat was deleted — the steps are kept.": "Der Chat dieses Laufs wurde gelöscht — die Schritte bleiben erhalten.",
   "No steps recorded.": "Keine Schritte protokolliert.",

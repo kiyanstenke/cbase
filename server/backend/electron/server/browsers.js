@@ -286,6 +286,23 @@ function portFile(file) {
   if (fd === null) return { port: fs.readFileSync(file, "utf8").trim().split("\n")[0], mtime: fs.statSync(file).mtimeMs };
   try { return { port: readDescriptor(fd, "utf8", { maxBytes: PORT_FILE_MAX, display: file }).trim().split("\n")[0], mtime: fs.fstatSync(fd).mtimeMs }; } finally { fs.closeSync(fd); }
 }
+/**
+ * Is `port` at `host` the debugging port of a browser cbase runs there? The attached sessions, and the port files of the
+ * profiles directly under `roots`: Chromium writes the file when it starts listening, a session arises only once we are attached.
+ * (preview/links.js publicTarget: such a port never goes through a preview link.)
+ */
+export function isDebugPort(host, port, roots = []) {
+  const n = Number(port);
+  for (const s of sessions.values()) if (!s.closed && s.debugHost === host && s.debugPort === n) return true;
+  for (const root of roots) {
+    let names = [];
+    try { names = fs.readdirSync(root); } catch { continue; } // no profile yet
+    for (const name of names) {
+      try { if (Number(portFile(path.join(root, name, "DevToolsActivePort")).port) === n) return true; } catch { /* no browser */ }
+    }
+  }
+  return false;
+}
 function scheduleSaveTabs(s) {
   if (s.kind !== "user" || !tabsFile(s) || s.saveTimer) return;
   s.saveTimer = setTimeout(() => {

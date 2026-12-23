@@ -9,7 +9,7 @@
 // The promises, each with the way that breaks it:
 //   (1) Access: PUT requires both keys (400), a failed check stores NOTHING, no access value in a response or in the event stream,
 //       deleting with active links 409.
-//   (2) dev: creating opens WITHOUT a domain on 127.0.0.1:<port>, the second link 409 LIMIT, ERR_NGROK_334 => 502 with the
+//   (2) dev: creating opens WITHOUT a domain on <instance IP>:<port>, the second link 409 LIMIT, ERR_NGROK_334 => 502 with the
 //       occupied sentence and an ended row; revoking closes, a second revoke is 200, afterwards the session is closed. Without
 //       access 412, without a port 400, each of the four keys missing on its own 400.
 //   (3) names: reserve -> open (in this order), ONE session for three links, the 4th link 409, a collision re-rolls, a failed open
@@ -23,8 +23,8 @@
 //   (8) every deletion path of the data layer ends the links on its target AT ONCE - without a tick - and closes their listeners:
 //       instance (`deleteProjectInstance`, one and all), service (`deleteProjectService`), project (`deleteProject`). The fallback
 //       net in the tick: instance gone (observer detached) => ended; new IP of the same instance => reopened on the new target;
-//       without IP => listener closed, `error`, with IP open again; a link without an instance of a project relocated in the
-//       meantime => ended.
+//       without IP => listener closed, `error`, with IP open again; a row without an instance (from an earlier version) =>
+//       ended, whether its project was relocated in the meantime or runs without a container.
 //   (9) no access value - not even a REJECTED one - in a response, in the event stream, in `ngrok_access.error`, in a link's `error`
 //       or in the log (console.log/error/warn, captured in EVERY test via `withPreview`). The fake SDK and the fake API repeat the
 //       received value in their error texts, like ngrok (ERR_NGROK_105/107 "Your authtoken: ..."); the test checks that the path
@@ -32,6 +32,10 @@
 //   (10) deleting the API key or access releases first; if a reservation stays open => 409 APPROVAL_OPEN with `open`, nothing
 //        deleted; `release` without a key logs; a reservation whose response was lost is searched for and released.
 //   (11) responses and SSE carry EXACTLY the keys of the contract (preview/contract.js), the table's CHECK clauses the same value sets.
+//   (12) a link is bound to its project's instance: without a project container creating is 409 WITHOUT_CONTAINER and leaves no row,
+//       a row from an earlier version is ended at the start without ever opening; an open link asks before EVERY request - an
+//       instance that moved, or a port that belongs to a browser of the instance, is a 403 and nothing is connected. A port a
+//       service of the project registers stays reachable next to an old port file.
 //
 // COUNTER-TESTS (each sabotage shown red, then restored):
 //   preview/ngrok-session.js `fetchSession` without the fallback to the running session - `open` builds one per link => (3) red
@@ -43,6 +47,8 @@
 //        event stream, in the log).
 //   (10) `approvalsBeforeTheDelete` without the 409 => (10) red (200 instead of 409 APPROVAL_OPEN); without `cleanLostReservation`
 //        => (10) red (the lost reservation stays at the fake API).
+//   (12) `publicTarget` without the WITHOUT_CONTAINER throw => (12) red (201 instead of 409); `targetGone` returning "" for a row
+//        without an instance => (8) and (12) red; `refusalOf` returning "" => (12) red (the service was reached).
 //   (11) `linkFrom` with one more field (`ngrokDomainId`) => (2) and (11) red.
 // The rewrite proxy: the fake SDK now sees the proxy as its target (`forward`, http://127.0.0.1:<p>); `target` is where the proxy
 // forwards (`proxyTarget`) - the target checks of (2) and (8) therefore still hold the service. Also: exactly one proxy per open
@@ -63,11 +69,12 @@ import * as store from "../electron/server/store.js";
 import { setNgrokSdk, sessionClosed } from "../electron/server/preview/ngrok-session.js";
 import { openProxies, proxyTarget } from "../electron/server/preview/rewrite-proxy.js";
 import {
-  OCCUPIED_SENTENCE, SERVICE_GONE_SENTENCE, INSTANCE_GONE_SENTENCE, PROJECT_GONE_SENTENCE, RELOCATED_SET, PreviewError, checkProcedure, reinstate,
+  OCCUPIED_SENTENCE, SERVICE_GONE_SENTENCE, INSTANCE_GONE_SENTENCE, PROJECT_GONE_SENTENCE, RELOCATED_SET, WITHOUT_CONTAINER_SENTENCE, PreviewError, checkProcedure, reinstate,
   previewPostWork, previewServerEnd, targetFor, targetRemoved,
 } from "../electron/server/preview/links.js";
 import { ENDED_REASONS, LINK_FIELDS, MODES, SSE_TYPE, STATUS_FIELDS, ACCESS_FIELDS, STATES } from "../electron/server/preview/contract.js";
 import { rowFor } from "../electron/server/projectbox/fence-table.js";
+import { locationForProject } from "../electron/server/runs/runtime-location.js";
 import { withAgentsServer, projectWithoutInstance, waitForTruthy } from "./agent-harness.mjs";
 import { GLOBAL } from "./quiet.mjs";
 
@@ -206,8 +213,24 @@ async function calls(base, filePath, { method = "GET", body } = {}) {
   return { status: res.status, text, json, cache: res.headers.get("cache-control") };
 }
 
-/** The whole setup: server, fake SDK, fake API, a project with a service (port 3000) and one without a port. */
-async function withPreview(fn) {
+/** The operating mark for the duration of `fn` (instanceTarget only answers with it) - reset in the finally. */
+const inOps = (fn) => withMark("1", fn);
+const outOfOps = (fn) => withMark(undefined, fn);
+async function withMark(value, fn) {
+  const names = ["CBASE_CONTAINER", "CBASE_DIND"];
+  const saved = names.map((k) => process.env[k]);
+  const set = (k, v) => { if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+  for (const k of names) set(k, value);
+  try { return await fn(); } finally { names.forEach((k, i) => set(k, saved[i])); }
+}
+
+/** The project container of a project: a ready, converted `main` with an address - without it there is no link. */
+const giveContainer = (project, ip = "10.230.5.2") =>
+  store.createProjectInstance({ projectId: project.id, instance: "main", state: "ready", convertedAt: Date.now(), ip });
+
+/** The whole setup: server, fake SDK, fake API, a project with a service (port 3000) and one without a port. The project has a
+ *  project container and the operating mark stands; `container: false` leaves both to the test. */
+async function withPreview(fn, { container = true } = {}) {
   const events = [];
   const fake = fakeSdk(events);
   const ngapi = await fakeApi(events);
@@ -232,8 +255,9 @@ async function withPreview(fn) {
         return st;
       };
       const stream = await newStream();
+      if (container) giveContainer(project);
       try {
-        await fn({ ...ctx, project, web, withoutPort, fake, ngapi, events, stream, newStream, log, R: (filePath, o) => calls(ctx.base, filePath, o) });
+        await (container ? inOps : (f) => f())(() => fn({ ...ctx, project, web, withoutPort, fake, ngapi, events, stream, newStream, log, R: (filePath, o) => calls(ctx.base, filePath, o) }));
         await previewPostWork();
         // Exactly one rewrite proxy per open listener - no port stays without a link (not even after a failed open).
         assert.equal(openProxies(), fake.openListener().length, "one proxy per listener, no more");
@@ -259,6 +283,7 @@ async function withPreview(fn) {
 /** A second project with a service in the test's workspace (via the store like `projectWithoutInstance`). */
 function projectWithService(ws, root) {
   const project = projectWithoutInstance({ workspaceId: ws.id, name: "Warehouse", path: path.join(root, "warehouse") });
+  giveContainer(project, "10.230.7.2");
   return { project, service: store.addProjectService(project.id, { name: "Web", kind: "frontend", port: 4000 }) };
 }
 
@@ -270,7 +295,7 @@ const connect = (url) => new Promise((r) => {
   s.on("error", (e) => r(e.code));
 });
 
-const link = (project, service, fields = {}) => ({ projectId: project.id, instance: null, serviceId: service.id, validDays: 7, ...fields });
+const link = (project, service, fields = {}) => ({ projectId: project.id, instance: "main", serviceId: service.id, validDays: 7, ...fields });
 const withoutValue = (r) => { assert.equal(withValue(r.text), undefined, `no access value in ${r.text.slice(0, 200)}`); return r; };
 
 // ── (1) access ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -348,8 +373,8 @@ test("(2) dev: without access 412, shape 400, without a port 400, opens without 
     assert.deepEqual([r.status, r.json.code], [400, "WITHOUT_PORT"]);
     r = await R("/api/preview-links", { method: "POST", body: link(project, web, { projectId: "exists-not" }) });
     assert.equal(r.status, 404);
-    r = await R("/api/preview-links", { method: "POST", body: link(project, web, { instance: "main" }) });
-    assert.equal(r.status, 404, "without a project container there is no instance \"main\"");
+    r = await R("/api/preview-links", { method: "POST", body: link(project, web, { instance: "copy-x" }) });
+    assert.equal(r.status, 404, "an instance the project does not have");
     assert.equal(store.previewLinksActive().length, 0, "no rejected request leaves a row");
 
     const prior = Date.now();
@@ -358,13 +383,13 @@ test("(2) dev: without access 412, shape 400, without a port 400, opens without 
     assert.equal(r.cache, "no-store");
     const l = r.json;
     assert.deepEqual({ ...l, id: undefined, createdAt: undefined, runningSinceAt: undefined }, {
-      id: undefined, projectId: project.id, projectName: "Kasse Süd", instance: null, serviceId: web.id, serviceName: "Web-Frontend", port: 3000,
+      id: undefined, projectId: project.id, projectName: "Kasse Süd", instance: "main", serviceId: web.id, serviceName: "Web-Frontend", port: 3000,
       mode: "dev", url: DEV_URL, state: "online", error: "", createdAt: undefined, runningSinceAt: undefined, endedAt: null, endedReason: null,
     });
     assert.ok(l.createdAt >= prior && l.runningSinceAt === l.createdAt + 7 * DAY);
     assert.equal(fake.openListener().length, 1);
     assert.equal(fake.openListener()[0].domain, undefined, "dev: NO .domain()");
-    assert.equal(fake.openListener()[0].target, "http://127.0.0.1:3000", "the proxy forwards to the service");
+    assert.equal(fake.openListener()[0].target, "http://10.230.5.2:3000", "the proxy forwards to the service");
     const forward = fake.openListener()[0].forward;
     assert.match(forward, /^http:\/\/127\.0\.0\.1:\d+$/, "the listener forwards to the rewrite proxy, not to the service");
     assert.equal(await connect(forward), "connected", "the proxy listens");
@@ -542,12 +567,12 @@ test("(5) post-start: the same name without a new reservation, `start` without u
     const a = (await R("/api/preview-links", { method: "POST", body: link(project, web) })).json;
     const b = (await R("/api/preview-links", { method: "POST", body: link(project, web) })).json;
     // An aborted creation: row `start` with a reservation, without url (the process died between reserving and opening).
-    store.createPreviewLink({ id: "aborted", projectId: project.id, instance: null, serviceId: web.id, port: 3000, mode: "names", createdAt: Date.now(), runningSinceAt: null });
+    store.createPreviewLink({ id: "aborted", projectId: project.id, instance: "main", serviceId: web.id, port: 3000, mode: "names", createdAt: Date.now(), runningSinceAt: null });
     store.changePreviewLink("aborted", { ngrokDomainId: "rd_old" });
 
     await previewServerEnd(); // what the "serverEnd" hook does: session closed, rows stay
     assert.equal(fake.tally.open, 0);
-    await ctx.restart();
+    await outOfOps(() => ctx.restart()); // the start itself needs no docker here
     await ctx.newStream();
     const posts = ngapi.tally.requests.filter((x) => x.method === "POST").length;
     events.length = 0;
@@ -613,20 +638,11 @@ test("(7) no MCP tool calls the routes, and the API fence has no row for them (4
 
 // ── (8) deletion paths end at once, the tick catches the rest ──────────────────────────────────────────────────────────────
 
-/** The operating mark for the duration of `fn` (instanceTarget only answers with it) - reset in the finally. */
-async function inOps(fn) {
-  const saved = { CBASE_CONTAINER: process.env.CBASE_CONTAINER, CBASE_DIND: process.env.CBASE_DIND };
-  Object.assign(process.env, { CBASE_CONTAINER: "1", CBASE_DIND: "1" });
-  try { return await fn(); } finally {
-    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  }
-}
-
 test("(8) instance, service, project deleted => link ended at once, listener closed; tick: instance gone, new IP, without IP, relocated", async () => {
   await withPreview(async ({ R, ws, root, project, web, fake, events }) => inOps(async () => {
     await R("/api/integrations/ngrok", { method: "PUT", body: { authtoken: TOKEN, apiKey: KEY } });
     const api = store.addProjectService(project.id, { name: "API", kind: "backend", port: 8000 });
-    store.createProjectInstance({ projectId: project.id, instance: "main", state: "ready", convertedAt: Date.now(), ip: "10.230.5.2" });
+    giveContainer(project);
     store.createProjectInstance({ projectId: project.id, instance: "copy-a", state: "ready", ip: "10.230.6.2" });
     const fresh = async (fields, p = project, d = web) => {
       const r = await R("/api/preview-links", { method: "POST", body: link(p, d, fields) });
@@ -687,29 +703,34 @@ test("(8) instance, service, project deleted => link ended at once, listener clo
     }
     assert.deepEqual(open(), {});
 
-    // A link WITHOUT an instance (127.0.0.1 in B) - the project relocates => the tick ends it.
-    const d = await fresh({ instance: null });
-    assert.equal(open()[d.id], "http://127.0.0.1:3000");
-    store.createProjectInstance({ projectId: project.id, instance: "main", state: "ready", convertedAt: Date.now(), ip: "10.230.5.2" });
+    // A row WITHOUT an instance (from an earlier version): ended by the tick, with the reason that applies.
+    const old = (id) => {
+      store.createPreviewLink({ id, projectId: project.id, instance: null, serviceId: web.id, port: 3000, mode: "names", createdAt: Date.now(), runningSinceAt: null });
+      store.changePreviewLink(id, { url: `https://${id}.ngrok.app`, state: "online" });
+    };
+    old("old-without");
     r = await checkProcedure(Date.now());
-    assert.deepEqual(r.orphaned, [d.id]);
-    assert.equal(store.previewLink(d.id).error, RELOCATED_SET);
+    assert.deepEqual([r.orphaned, store.previewLink("old-without").error], [["old-without"], WITHOUT_CONTAINER_SENTENCE]);
+    old("old-relocated");
+    giveContainer(project);
+    r = await checkProcedure(Date.now());
+    assert.deepEqual([r.orphaned, store.previewLink("old-relocated").error], [["old-relocated"], RELOCATED_SET]);
 
     // All instances at once (without `instance`): every link of an instance of the project.
     const e = await fresh({ instance: "main" });
     store.deleteProjectInstance(project.id);
     assert.deepEqual([store.previewLink(e.id).state, store.previewLink(e.id).error], ["ended", INSTANCE_GONE_SENTENCE]);
 
-    // Project deleted (one WITHOUT an instance row): at once.
+    // Project deleted: at once.
     const other = projectWithService(ws, root);
-    const f = await fresh({ instance: null }, other.project, other.service);
+    const f = await fresh({}, other.project, other.service);
     assert.equal(store.deleteProject(ws.id, other.project.id), true);
     assert.deepEqual([store.previewLink(f.id).state, store.previewLink(f.id).error], ["ended", PROJECT_GONE_SENTENCE], "project deleted: ended at once");
     await previewPostWork();
     assert.deepEqual(open(), {}, "no listener open any more");
     assert.equal(fake.tally.open, 0, "and the session is closed");
     assert.equal(store.previewLinksWithoutApproval().length, 0, "every name is released");
-  }));
+  }), { container: false });
 });
 
 // ── (9) no access value, not even in the error text ─────────────────────────────────────────────────────────────────────────
@@ -770,7 +791,7 @@ test("(10) deleting key/access with an open release => 409 APPROVAL_OPEN, nothin
     assert.equal(ngapi.tally.reserved.size, 0, "nothing stands at ngrok any more");
 
     // Without a key: `release` logs instead of silently returning false.
-    store.createPreviewLink({ id: "without-key", projectId: project.id, instance: null, serviceId: web.id, port: 3000, mode: "names", createdAt: Date.now(), runningSinceAt: null });
+    store.createPreviewLink({ id: "without-key", projectId: project.id, instance: "main", serviceId: web.id, port: 3000, mode: "names", createdAt: Date.now(), runningSinceAt: null });
     store.changePreviewLink("without-key", { ngrokDomainId: "rd_foreign" });
     store.endPreviewLink("without-key", { reason: "error", error: "Test" });
     assert.deepEqual((await checkProcedure(Date.now())).approved, []);
@@ -820,4 +841,83 @@ test("(11) responses and SSE carry exactly the keys of the contract; the CHECK c
   assert.deepEqual(check("mode"), MODES.filter((x) => x !== "off"));
   assert.deepEqual(check("state"), [...STATES]);
   assert.deepEqual(check("ended_reason"), [...ENDED_REASONS]);
+});
+
+// ── (12) bound to the instance ──────────────────────────────────────────────────────────────────────────────────────────
+
+/** A listener that counts what reaches it: `{ port, connections(), close() }`. */
+async function countingService() {
+  let connections = 0;
+  const server = http.createServer((_req, res) => { res.writeHead(200, { "content-type": "text/plain" }); res.end("service"); });
+  server.on("connection", () => { connections += 1; });
+  server.on("upgrade", (_req, sock) => sock.end("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"));
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return { port: server.address().port, connections: () => connections, close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }) };
+}
+
+/** Ask the rewrite proxy like a visitor: a request, and the status line of an upgrade. */
+const visit = async (forward, filePath, headers = {}) => {
+  const r = await fetch(`${forward}${filePath}`, { headers: { Connection: "close", ...headers } });
+  return { status: r.status, text: await r.text() };
+};
+const upgradeStatus = (forward, filePath) => new Promise((ok) => {
+  let got = "";
+  const s = net.connect(Number(new URL(forward).port), "127.0.0.1", () => s.write(`GET ${filePath} HTTP/1.1\r\nHost: x.ngrok.app\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`));
+  s.on("data", (d) => { got += d; });
+  s.on("error", () => {});
+  s.on("close", () => ok(Number(/^HTTP\/1\.1 (\d{3})/.exec(got)?.[1] || 0)));
+});
+
+test("(12) a link is bound to its project's instance: refused without a container, asked again before every request", async () => {
+  const front = await countingService();
+  const other = await countingService();
+  try {
+    await withPreview(async ({ R, project, fake }) => inOps(async () => {
+      await R("/api/integrations/ngrok", { method: "PUT", body: { authtoken: TOKEN, apiKey: KEY } });
+      const service = store.addProjectService(project.id, { name: "Front", kind: "frontend", port: front.port });
+
+      // Without a project container: refused, no row, nothing opened.
+      let r = await R("/api/preview-links", { method: "POST", body: link(project, service, { instance: null }) });
+      assert.deepEqual([r.status, r.json.code], [409, "WITHOUT_CONTAINER"], r.text);
+      assert.equal(store.previewLinksActive().length, 0);
+      // A row from an earlier version: ended at the start, never opened.
+      store.createPreviewLink({ id: "old", projectId: project.id, instance: null, serviceId: service.id, port: front.port, mode: "names", createdAt: Date.now(), runningSinceAt: null });
+      store.changePreviewLink("old", { url: "https://old.example.com", state: "online" });
+      await reinstate();
+      assert.deepEqual([store.previewLink("old").state, store.previewLink("old").error], ["ended", WITHOUT_CONTAINER_SENTENCE]);
+      assert.equal(fake.tally.listener.length, 0, "no listener was ever opened");
+
+      // The instance (here at the loopback address the two services listen on).
+      giveContainer(project, "127.0.0.1");
+      r = await R("/api/preview-links", { method: "POST", body: link(project, service) });
+      assert.equal(r.status, 201, r.text);
+      const { forward } = fake.openListener()[0];
+      assert.deepEqual(await visit(forward, "/"), { status: 200, text: "service" });
+      const over = `/__cbase_port/${other.port}/`;
+      assert.equal((await visit(forward, over)).status, 200, "another port of the instance");
+
+      // That port belongs to a browser of the instance (its port file in the project's runtime folder).
+      const profile = path.join(locationForProject(project.id).playwrightProfiles, "chat-1");
+      fs.mkdirSync(profile, { recursive: true });
+      fs.writeFileSync(path.join(profile, "DevToolsActivePort"), `${other.port}\n/devtools/browser/x\n`);
+      const before = other.connections();
+      assert.equal((await visit(forward, over)).status, 403);
+      assert.equal((await visit(forward, "/a.js", { Referer: `${forward}${over}` })).status, 403, "by the Referer");
+      assert.equal(await upgradeStatus(forward, over), 403, "an upgrade");
+      assert.equal(other.connections(), before, "nothing was connected");
+      assert.equal((await visit(forward, "/")).status, 200, "the link itself goes on");
+      // A registered service keeps its port next to an old port file.
+      const second = store.addProjectService(project.id, { name: "Second", kind: "backend", port: other.port });
+      assert.equal((await visit(forward, over)).status, 200);
+      store.deleteProjectService(second.id);
+
+      // The instance moved: until the tick has reopened the link nothing goes to the old address.
+      store.changeProjectInstance(project.id, "main", { ip: "10.230.5.2" });
+      const [a, b] = [front.connections(), other.connections()];
+      assert.equal((await visit(forward, "/")).status, 403);
+      assert.equal(await upgradeStatus(forward, "/"), 403);
+      assert.deepEqual([front.connections(), other.connections()], [a, b]);
+      for (const l of store.previewLinksActive()) await R(`/api/preview-links/${l.id}`, { method: "DELETE" });
+    }), { container: false });
+  } finally { await front.close(); await other.close(); }
 });

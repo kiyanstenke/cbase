@@ -31,6 +31,11 @@
 // answers 502 "instance stopped" per request (`stoppedTextOf`, read live from the row); when the instance starts again,
 // the same address works again without any action. No ending: stopping is reversible.
 //
+// WHAT A LINK MAY REACH (`publicTarget`): services of an instance of its project, nothing else. A project without a project
+// container has no address of its own, so a link is refused at creation and an existing one is ended (`targetGone`); a port that
+// belongs to one of the instance's browsers is not a service either. The rewrite proxy asks the same function before EVERY request and upgrade, with the port
+// that request goes to (`refusalOf`).
+//
 // The ONE ngrok session is in ngrok-session.js, the API in ngrok-api.js, the names in names.js; the routes in routes.js.
 import { randomUUID } from "node:crypto";
 import * as store from "../store.js";
@@ -38,6 +43,8 @@ import { T } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
 import { hostPort } from "../projectbox/address.js";
 import { instanceTarget } from "../projectbox/network-targets.js";
+import { isDebugPort } from "../browsers.js";
+import { locationForProject } from "../runs/runtime-location.js";
 import * as session from "./ngrok-session.js";
 import * as api from "./ngrok-api.js";
 import { NAMES_ATTEMPTS, domainFor } from "./names.js";
@@ -136,7 +143,8 @@ export function stoppedTextOf({ projectId, instance }) {
 /**
  * The target of a link: `http://<host>:<port>`. With `instance` the IP of that instance (projectbox/network-targets.js);
  * without an instance (`null`) 127.0.0.1 — but only if the project is NOT converted (otherwise a service of the backend
- * would be there, not of the project). `target` is the test seam for instanceTarget.
+ * would be there, not of the project). The address alone: a LINK goes through `publicTarget`; the other caller
+ * (questions/http.js) has its own port rule. `target` is the test seam for instanceTarget.
  */
 export function targetFor({ projectId, instance, port }, { target = instanceTarget } = {}) {
   if (instance == null) {
@@ -149,6 +157,42 @@ export function targetFor({ projectId, instance, port }, { target = instanceTarg
   if (!z) throw new PreviewError(404, T`Instance “${instance}” of this project is unknown.`, "INSTANCE");
   if (!z.ip) throw new PreviewError(409, T`Instance “${instance}” has no address in the project network — it is not running or not ready yet.`, "WITHOUT_IP");
   return `http://${hostPort(z.ip, port)}`;
+}
+
+/**
+ * The target of a link for ONE port — `targetFor` plus what a public address may not reach (header "WHAT A LINK MAY REACH").
+ * Throws `PreviewError`; creation, reopening, the tick and every single request ask here. `l` = `{ projectId, instance, port }`
+ * with the link's own port; `port` = the port asked for (default: the own one). The profile folders are only read for a port no
+ * service of the project registers: a port file outlives its browser, and a registered service must not be lost to an old one.
+ */
+export function publicTarget(l, port = l.port) {
+  if (l.instance == null && !instanceTarget(`${l.projectId}/main`)) {
+    throw new PreviewError(409, T("A preview link needs a project container — this project runs without one."), "WITHOUT_CONTAINER");
+  }
+  const url = targetFor({ projectId: l.projectId, instance: l.instance, port });
+  const registered = port === l.port || store.listProjectServices(l.projectId).some((s) => Number(s.port) === port);
+  const location = registered ? null : locationForProject(l.projectId);
+  if (isDebugPort(hostOf(url).replace(/^\[|\]$/g, ""), port, location ? [location.playwrightProfiles, location.browserProfiles] : [])) {
+    throw new PreviewError(403, T`Port ${port} belongs to a browser of the instance — it is not reachable through the link.`, "BROWSER_PORT");
+  }
+  return url;
+}
+
+/**
+ * The rewrite proxy's question before every request and upgrade: may this link go to `http://<host>:<port>` right now? `""` or
+ * the sentence for the visitor. `host` is where the proxy would connect — an instance that has moved to another address since
+ * the link was opened is refused until the tick has reopened it, because the old address may belong to someone else.
+ */
+export function refusalOf(l) {
+  return ({ host, port }) => {
+    try {
+      return hostOf(publicTarget(l, port)) === host ? "" : T("The instance has a new address — the link is being reopened, please try again in a minute.");
+    } catch (e) {
+      if (e instanceof PreviewError) return e.message;
+      log(`target of link ${l.id} not readable`, e);
+      return T("The target of this link cannot be checked right now.");
+    }
+  };
 }
 
 /**
@@ -344,7 +388,7 @@ export async function createOne({ projectId, instance, serviceId, validDays }, {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     throw new PreviewError(400, T`The service “${service.name}” has no port — only a service with a port can be shared.`, "WITHOUT_PORT");
   }
-  const target = targetFor({ projectId: project.id, instance, port });
+  const target = publicTarget({ projectId: project.id, instance, port });
   // From here to the row no await: limit and row are ONE step (two concurrent requests do not overtake each other).
   const id = randomUUID();
   store.createPreviewLink({
@@ -359,7 +403,7 @@ export async function createOne({ projectId, instance, serviceId, validDays }, {
       store.changePreviewLink(id, { ngrokDomainId: r.id });
       domain = r.domain;
     }
-    const h = await session.open({ authtoken: z.authtoken, target, domain, metadata: `cbase-preview:${id}`, stoppedText: stoppedTextOf({ projectId: project.id, instance }) });
+    const h = await session.open({ authtoken: z.authtoken, target, domain, metadata: `cbase-preview:${id}`, stoppedText: stoppedTextOf({ projectId: project.id, instance }), refusal: refusalOf({ id, projectId: project.id, instance, port }) });
     if (!store.changePreviewLink(id, { url: h.url, state: "online", error: "" }, { onlyActive: true })) {
       // Ended while it was being created (revoke or a delete path, targetRemoved): the row is ended — this path cleans up listener and name.
       await h.close();
@@ -391,17 +435,17 @@ export async function revoke(id) {
   return linkFrom(l.endedAt ? l : await end(l, "revoke"));
 }
 
-const hostOf = (u) => { try { return new URL(u).hostname || null; } catch { return null; } };
+function hostOf(u) { try { return new URL(u).hostname || null; } catch { return null; } }
 
 /** Reopen an active link (after a restart or an error) — true on success; otherwise it is in `error`. */
 async function reopen(l) {
   const z = store.ngrokAccessRaw();
   try {
     if (!z.authtoken) throw new PreviewError(412, "No ngrok authtoken stored.", "WITHOUT_ACCESS");
-    const target = targetFor({ projectId: l.projectId, instance: l.instance, port: l.port });
+    const target = publicTarget(l);
     const domain = l.mode === "names" ? hostOf(l.url) : null;
     if (l.mode === "names" && !domain) throw new PreviewError(409, "Link without an address — its name is unknown.", "WITHOUT_URL");
-    const h = await session.open({ authtoken: z.authtoken, target, domain, metadata: `cbase-preview:${l.id}`, stoppedText: stoppedTextOf(l) });
+    const h = await session.open({ authtoken: z.authtoken, target, domain, metadata: `cbase-preview:${l.id}`, stoppedText: stoppedTextOf(l), refusal: refusalOf(l) });
     if (!store.changePreviewLink(l.id, { url: h.url, state: "online", error: "" }, { onlyActive: true })) {
       await h.close();
       return false;
@@ -425,6 +469,7 @@ function placeOnError(l, text) {
 export const PROJECT_GONE_SENTENCE = "Project deleted — the link has ended.";
 export const SERVICE_GONE_SENTENCE = "Service deleted — the link has ended.";
 export const INSTANCE_GONE_SENTENCE = "Instance removed — the link has ended.";
+export const WITHOUT_CONTAINER_SENTENCE = "The project has no project container — the link has ended.";
 export const RELOCATED_SET = "The project now runs in a project container — the link (on B) has ended.";
 
 /**
@@ -467,8 +512,8 @@ export async function previewPostWork() {
 
 /**
  * The safety net on the tick: why an active link has no target any more, or `""`. Project gone, service gone, instance
- * gone (it is no longer in the database), or a link WITHOUT an instance (127.0.0.1 in the backend) whose project has been
- * converted meanwhile — the project's service is no longer there then. If the instance cannot be read (instanceTarget
+ * gone (it is no longer in the database), or a link WITHOUT an instance (from a version that allowed them): its project has no
+ * container, or has been converted meanwhile. If the instance cannot be read (instanceTarget
  * throws), that is "unknown", not "gone" (empty is not unknown): `""`, the next tick asks again.
  */
 function targetGone(l) {
@@ -477,7 +522,7 @@ function targetGone(l) {
   if (!d || d.projectId !== l.projectId) return SERVICE_GONE_SENTENCE;
   try {
     if (l.instance != null && !instanceTarget(`${l.projectId}/${l.instance}`)) return INSTANCE_GONE_SENTENCE;
-    if (l.instance == null && instanceTarget(`${l.projectId}/main`)) return RELOCATED_SET;
+    if (l.instance == null) return instanceTarget(`${l.projectId}/main`) ? RELOCATED_SET : WITHOUT_CONTAINER_SENTENCE;
   } catch (e) {
     log(`target of link ${l.id} not readable`, e);
   }
@@ -495,7 +540,7 @@ async function checkTarget(l) {
   if (!h) return "";
   let target;
   try {
-    target = targetFor({ projectId: l.projectId, instance: l.instance, port: l.port });
+    target = publicTarget(l);
   } catch (e) {
     if (!(e instanceof PreviewError)) { log(`target of link ${l.id} not readable`, e); return ""; }
     handles.delete(l.id);

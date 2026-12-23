@@ -41,6 +41,8 @@
 //   (16) Supabase's session cookie is named after the auth server's host: the browser's `sb-<public label>-auth-token(.n)`
 //       reaches the service also as `sb-127-…` once the rewriter met `127.0.0.1` in a body (before that as 127 and localhost);
 //       a `Set-Cookie: sb-127-…` reaches the visitor as `sb-<public label>-…`; other cookies stay as they are.
+//   (17) Every request and every upgrade asks `refusal` with the port it would go to - by the prefix, by the Referer, the own port -
+//       before anything is connected: a text is a 403, a throw is a no, and without the question no proxy starts.
 //
 // COUNTER-TESTS (each sabotage in preview/rewrite-proxy.js shown red, then restored; "hangs" = the file runs into the deadline,
 // `# cancelled 1`, red):
@@ -225,11 +227,12 @@ function calls(proxyPort, path, { method = "GET", headers = {}, body, atData, ra
   });
 }
 
-async function withProxy(fn, { target, quietServiceMs } = {}) {
+const refusal = () => ""; // the decision is the link's (preview-links.test.js); here everything may go through
+async function withProxy(fn, { target, quietServiceMs, refusal: own = refusal } = {}) {
   const service = await fakeService();
   const logs = [];
   const logArrival = gate(); // resolves with the first line in the log - (12) waits for it instead of polling
-  const proxy = await startRewriteProxy({ target: target || `http://127.0.0.1:${service.port}`, quietServiceMs, log: (...a) => { logs.push(a.join(" ")); logArrival.on(); } });
+  const proxy = await startRewriteProxy({ target: target || `http://127.0.0.1:${service.port}`, refusal: own, quietServiceMs, log: (...a) => { logs.push(a.join(" ")); logArrival.on(); } });
   try {
     await fn({ service, proxy, P: service.port, logs, logArrival: logArrival.p });
   } finally {
@@ -387,7 +390,7 @@ test("(6) WebSocket upgrade: Host/Origin rewritten, afterwards in both direction
 test("(7) dead service 502, without Host 400, abort reaches the service, after close() the port is closed", async () => {
   // A port nobody listens on: occupy it once, release it again.
   const free = await new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
-  const tot = await startRewriteProxy({ target: `http://127.0.0.1:${free}`, log: () => {} });
+  const tot = await startRewriteProxy({ target: `http://127.0.0.1:${free}`, refusal, log: () => {} });
   try {
     const r = await calls(tot.port, "/");
     assert.equal(r.status, 502);
@@ -456,7 +459,7 @@ test("(9) unchanged: partial response (206) and RSC; a broken status line become
   });
   await new Promise((r) => raw.listen(0, "127.0.0.1", r));
   const logs = [];
-  const proxy = await startRewriteProxy({ target: `http://127.0.0.1:${raw.address().port}`, log: (...a) => logs.push(a.join(" ")) });
+  const proxy = await startRewriteProxy({ target: `http://127.0.0.1:${raw.address().port}`, refusal, log: (...a) => logs.push(a.join(" ")) });
   try {
     const r = await calls(proxy.port, "/");
     assert.equal(r.status, 502);
@@ -657,7 +660,7 @@ test("(13) a large upload with an early response: the response arrives completel
 
 test("(14) a large upload to a dead service: 502, the connection stays usable", async () => {
   const free = await new Promise((r) => { const s = net.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
-  const tot = await startRewriteProxy({ target: `http://127.0.0.1:${free}`, log: () => {} });
+  const tot = await startRewriteProxy({ target: `http://127.0.0.1:${free}`, refusal, log: () => {} });
   try {
     const { first, second } = await uploadAndAfterwards(tot.port, "/up", 1024 * 1024);
     assert.equal(first.status, 502);
@@ -826,4 +829,47 @@ test("(16) Supabase's session cookie: public label to the service as the local o
       "the server sees the session");
     assert.deepEqual(r.headers["set-cookie"], [`sb-${label}-auth-token.0=new; Path=/`, "plain=1; Path=/"]);
   });
+});
+
+test("(17) every request and upgrade asks before it connects, with the port it goes to", async () => {
+  let connections = 0;
+  const other = http.createServer((_req, res) => res.end("other"));
+  other.on("connection", () => { connections += 1; });
+  await new Promise((r) => other.listen(0, "127.0.0.1", r));
+  const O = other.address().port;
+  const asked = [];
+  let mode = "text";
+  const own = (q) => {
+    asked.push(q);
+    if (q.port !== O) return "";
+    if (mode === "throw") throw new Error("unreadable");
+    return "not through this link";
+  };
+  const upgrade = (port, path, headers = "") => new Promise((ok) => {
+    let got = "";
+    const s = net.connect(port, "127.0.0.1", () => s.write(`GET ${path} HTTP/1.1\r\nHost: ${PUB}\r\n${headers}Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n`));
+    s.on("data", (d) => { got += d; });
+    s.on("error", () => {});
+    s.on("close", () => ok(got));
+  });
+  try {
+    await assert.rejects(startRewriteProxy({ target: `http://127.0.0.1:${O}` }), /refusal is missing/);
+    await withProxy(async ({ proxy, P }) => {
+      const page = `https://${PUB}/__cbase_port/${O}/page`;
+      const r = await calls(proxy.port, `/__cbase_port/${O}/x`);
+      assert.deepEqual([r.status, r.text], [403, "not through this link"]);
+      assert.equal((await calls(proxy.port, "/x.js", { headers: { Referer: page } })).status, 403);
+      assert.match(await upgrade(proxy.port, `/__cbase_port/${O}/x`), /^HTTP\/1\.1 403 [\s\S]*not through this link$/);
+      assert.match(await upgrade(proxy.port, "/x", `Referer: ${page}\r\n`), /^HTTP\/1\.1 403 /);
+      assert.deepEqual(asked, Array(4).fill({ host: "127.0.0.1", port: O }));
+      mode = "throw";
+      assert.equal((await calls(proxy.port, `/__cbase_port/${O}/x`)).status, 403, "a question that throws is a no");
+      assert.equal(connections, 0, "nothing was connected");
+      assert.equal((await calls(proxy.port, "/echo")).status, 200);
+      assert.deepEqual(asked.at(-1), { host: "127.0.0.1", port: P }, "the own port is asked for too");
+    }, { refusal: own });
+  } finally {
+    other.closeAllConnections();
+    await new Promise((r) => other.close(() => r()));
+  }
 });

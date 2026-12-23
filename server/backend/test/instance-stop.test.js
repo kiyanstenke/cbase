@@ -391,7 +391,7 @@ test("(4) preview: stopped ⇒ 502 “Instance stopped” for request and upgrad
     const service = http.createServer((req, res) => { asked += 1; res.writeHead(200, { "content-type": "text/plain" }); res.end("hello"); });
     service.on("upgrade", (_req, plinth) => { asked += 1; plinth.end("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"); });
     await new Promise((r) => service.listen(0, "127.0.0.1", r));
-    const proxy = await startRewriteProxy({ target: `http://127.0.0.1:${service.address().port}`, stoppedText: question });
+    const proxy = await startRewriteProxy({ target: `http://127.0.0.1:${service.address().port}`, stoppedText: question, refusal: () => "" });
     const fetchData = async () => { const r = await fetch(`${proxy.url}/`, { headers: { Connection: "close" } }); return { status: r.status, text: await r.text() }; };
     const upgrade = () => new Promise((ok, no) => {
       const k = net.connect(proxy.port, "127.0.0.1", () => k.write(`GET /hmr HTTP/1.1\r\nHost: x.ngrok.app\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`));

@@ -10,8 +10,8 @@
 //
 // setNgrokSdk(fake)   the test seam: a fake SDK of the same shape (`{ SessionBuilder }`); `null` loads the real one again
 // sdkExisting()       can the SDK be loaded?  sdkReason() — the load error if not
-// open({ authtoken, target, domain, metadata, stoppedText })  → { url, id, proxy, close() } — a listener on the shared
-//                     session; `stoppedText` goes to the proxy (a stopped instance ⇒ 502 "instance stopped"); without
+// open({ authtoken, target, domain, metadata, stoppedText, refusal })  → { url, id, proxy, close() } — a listener on the shared
+//                     session; `stoppedText` and `refusal` go to the proxy (a stopped instance ⇒ 502 "instance stopped"); without
 //                     `domain` ngrok assigns the account's dev address (mode `dev`). The listener does NOT forward to
 //                     `target` but to its own rewrite proxy (rewrite-proxy.js) on 127.0.0.1, which forwards to `target`;
 //                     `close` and `sessionClosed` close both (no open port remains)
@@ -66,14 +66,14 @@ function fetchSession(authtoken) {
   return entry.p;
 }
 
-export async function open({ authtoken, target, domain = null, metadata = "", stoppedText = null }) {
+export async function open({ authtoken, target, domain = null, metadata = "", stoppedText = null, refusal }) {
   if (!authtoken) throw new Error("no authtoken");
   const s = await fetchSession(authtoken);
   let b = s.httpEndpoint();
   if (domain) b = b.domain(domain);
   if (metadata) b = b.metadata(metadata);
   // First the proxy, then the listener on it — if opening fails, the proxy closes again (no port without a link).
-  const proxy = await startRewriteProxy({ target, stoppedText, log: (what, e) => console.error(`[preview] ${what}:`, e) });
+  const proxy = await startRewriteProxy({ target, stoppedText, refusal, log: (what, e) => console.error(`[preview] ${what}:`, e) });
   proxys.add(proxy);
   let l;
   try {

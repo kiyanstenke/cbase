@@ -310,6 +310,7 @@ func previewLinkError(_ error: String) -> String {
         "Service deleted — the link has ended.",
         "Instance removed — the link has ended.",
         "The project now runs in a project container — the link (on B) has ended.",
+        "The project has no project container — the link has ended.",
         "No ngrok authtoken stored.",
         "Creation aborted (server restart).",
         "Link without an address — its name is unknown.",

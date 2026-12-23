@@ -17,7 +17,8 @@
 // login that posts to its auth server at `http://127.0.0.1:54321`), which on the visitor's machine is nobody. So every OTHER port of
 // the same instance is reachable under the link too, as a path: `https://<link>/__cbase_port/<port>/…` goes to
 // `http://<instance>:<port>/…` (`routeOf`). A page served under such a path asks for its own root-relative files (`/assets/x.js`)
-// without the prefix — those follow the Referer to the same port. Any port: the link exposes the instance as a whole.
+// without the prefix — those follow the Referer to the same port. The link exposes the instance as a whole; which port is
+// not a service is the caller's decision (`refusal`).
 // To the visitor: in text bodies and in the headers with addresses every spelling of a local origin `localhost:<port>` ⇒ the
 // public one — the link's own port to the bare public origin, every other port to its `/__cbase_port/<port>` path
 // (`rewriter`); a root-relative `Location` of a response from another port keeps its prefix; `Set-Cookie` loses `Domain=localhost`; if the visitor accepts gzip, text bodies go out
@@ -54,12 +55,15 @@
 // Only node:* — a leaf. Caller: preview/ngrok-session.js (`open` starts it before the listener, `close`/`sessionClosed`
 // close it along).
 //
-// startRewriteProxy({ target, log, stoppedText, quietServiceMs })  → { url, port, target, close() } — `target` =
+// startRewriteProxy({ target, refusal, log, stoppedText, quietServiceMs })  → { url, port, target, close() } — `target` =
 //     `http://<host>:<port>` of the service (the link's own port; the other ports of `<host>` go through PORT_PREFIX); `quietServiceMs` only for the test (default `QUIET_SERVICE_MS`);
 //     `stoppedText()` asks BEFORE every request and every upgrade whether the instance is stopped: a text means yes — 502
 //     with exactly that text, nothing goes to the service; null/empty means continue as usual. Without the question a
 //     stopped service would only answer "not responding — is it running?", and the visitor would read an error where a
 //     user stopped on purpose. If it throws, "running" applies (the service then answers itself as it can).
+//     `refusal({ host, port })` (required) decides for EVERY request and upgrade whether the proxy may connect there — asked
+//     with the resolved port, whether it came from the path, a Referer or the link itself: `""` means yes, a text is the 403
+//     for the visitor and nothing is connected. If it throws, the answer is no. `admit` is the only way to a target.
 // rewriter(port, pub)                 → { replace(text), Stream() } — the replacement, also for the test
 // routeOf(url, referer, port, pub)     → { port, path } | null — which port a request goes to (null: an impossible port)
 // cookiesToService / cookieToVisitor   the Supabase cookie names between public and local label (see LOCAL_LABELS)
@@ -343,7 +347,8 @@ function headersToVisitor(upRes, u, { text, gzip, prefix = "", pub = null }) {
 const UNPACKER = { gzip: () => zlib.createGunzip(), "x-gzip": () => zlib.createGunzip(), deflate: () => zlib.createInflate(), br: () => zlib.createBrotliDecompress() };
 
 /** A proxy to `target` (`http://<host>:<port>`), listening on 127.0.0.1 on a free port. */
-export async function startRewriteProxy({ target, log = () => {}, stoppedText = null, quietServiceMs = QUIET_SERVICE_MS }) {
+export async function startRewriteProxy({ target, refusal, log = () => {}, stoppedText = null, quietServiceMs = QUIET_SERVICE_MS }) {
+  if (typeof refusal !== "function") throw new TypeError("startRewriteProxy: refusal is missing");
   const z = new URL(target);
   const targetHost = z.hostname.replace(/^\[|\]$/g, "");
   const port = Number(z.port || 80);
@@ -366,25 +371,24 @@ export async function startRewriteProxy({ target, log = () => {}, stoppedText = 
     try { const t = stoppedText(); return t ? String(t) : null; } catch { return null; }
   };
 
-  const server = http.createServer({ requireHostHeader: false, requestTimeout: 0 }, (req, res) => {
+  // The ONE decision before a target, for requests and upgrades: `{ pub, route }` or `{ status, text }`.
+  const admit = (req) => {
     const pub = publicOf(req);
-    if (!pub) {
-      res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
-      res.end("The request names no host — the preview link cannot determine the public address.");
-      req.resume();
-      return;
-    }
+    if (!pub) return { status: 400, text: "The request names no host — the preview link cannot determine the public address." };
     const stopped = stands();
-    if (stopped) {
-      res.writeHead(502, "Bad Gateway", { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
-      res.end(stopped);
-      req.resume();
-      return;
-    }
+    if (stopped) return { status: 502, text: stopped };
     const route = routeOf(req.url, req.headers.referer, port, pub, { mode: req.headers["sec-fetch-mode"] });
-    if (!route) {
-      res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
-      res.end(noPort);
+    if (!route) return { status: 400, text: noPort };
+    let no;
+    try { no = refusal({ host: z.hostname, port: route.port }); } catch (e) { log("refusal", e?.message || e); no = "The target of this link cannot be checked right now."; }
+    return no ? { status: 403, text: String(no) } : { pub, route };
+  };
+
+  const server = http.createServer({ requireHostHeader: false, requestTimeout: 0 }, (req, res) => {
+    const { pub, route, status, text: reason } = admit(req);
+    if (status) {
+      res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+      res.end(reason);
       req.resume();
       return;
     }
@@ -478,16 +482,11 @@ export async function startRewriteProxy({ target, log = () => {}, stoppedText = 
     rawSocket.add(plinth);
     plinth.on("close", () => rawSocket.delete(plinth));
     plinth.on("error", () => {});
-    const pub = publicOf(req);
-    if (!pub) { plinth.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return; }
-    const stopped = stands();
-    if (stopped) {
-      const body = Buffer.from(stopped, "utf8");
-      plinth.end(`HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${stopped}`);
+    const { pub, route, status, text: reason } = admit(req);
+    if (status) {
+      plinth.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(reason)}\r\nConnection: close\r\n\r\n${reason}`);
       return;
     }
-    const route = routeOf(req.url, req.headers.referer, port, pub, { mode: req.headers["sec-fetch-mode"] });
-    if (!route) { plinth.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"); return; }
     const to = route.port;
     const headers = headersToService(req, to, pub, { upgrade: true, own: port, labels: seenHosts });
     const service = net.connect({ host: targetHost, port: to });

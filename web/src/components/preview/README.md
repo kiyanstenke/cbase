@@ -26,7 +26,7 @@ the menu closed, a red dot sits on the trigger.
   click catcher would close everything on every click inside it (`PreviewShare.tsx`, header).
 - *Which instance does a row send?* In the picker the chosen id, otherwise the main instance from `/api/projects`
   (`lib/preview-links.ts:serviceTargetInstance`). Before the answer it is `undefined` and "Create link" is disabled — a guessed
-  `null` would be a 400 for a relocated project.
+  `null` would be a 400 for a relocated project. For a project without a project container the server refuses the link (409).
 - *How does the pill learn that a link expired?* From the server's SSE event (expiry tick every minute); the remaining time is
   computed by `remainingTime(runningSinceAt, now)` on every render, "expired" shows until the server ends the link.
 
