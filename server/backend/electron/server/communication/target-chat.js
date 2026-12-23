@@ -11,7 +11,8 @@
 //   text only                  `files` with entries ⇒ 400 (a path can stand in the text)
 //   delivery                   runs/queue.js deliverUserPrompt with cause "message" and `toolLimit`: with Claude into the
 //                              RUNNING turn at the next tool boundary, otherwise (Codex, loop engine) right after the turn;
-//                              an idle chat starts a turn. An open question or approval card does NOT hold it and the
+//                              an idle chat starts a turn, a parked or locked one takes it when it goes on (the answer says so,
+//                              delivery-answer.js). An open question or approval card does NOT hold it and the
 //                              message never closes or answers one (runs/question-history.js closesCard). The one wait:
 //                              a workflow chat at its gate (queue.js — the message comes after the human's answer).
 //   sender's card              a `message_out` row in the SENDING chat (sent-card.js), live as harness/message_out.
@@ -29,6 +30,7 @@ import { readableReason } from "./visibility.js";
 import { childChatEnd, runningNotMore } from "./child-chat-end.js";
 import { MESSAGE_OUT, buildSentCard } from "./sent-card.js";
 import { lastExchange } from "./chat-status.js";
+import { deliveryAnswer } from "./delivery-answer.js";
 
 const denied = (status, text) => ({ status, body: { ok: false, state: "denied", error: text, text } });
 const sent = (state, text) => ({ status: 200, body: { ok: true, state, text } });
@@ -82,8 +84,8 @@ export async function sendToChat({ from, role, chatId, text, files }) {
     return denied(400, String(r?.error || T("rejected: not delivered")));
   }
   writeSentCard(from, target, content);
-  if (r.afterGate) return sent("after_turn", T("will be delivered after the human answers the workflow's gate in that chat"));
-  if (r.injected) return sent("delivered", T("delivered into its running turn"));
-  if (r.queued) return sent("after_turn", T("will be delivered right after its current turn"));
-  return sent("delivered", T("delivered — the other chat reads it as a turn of its own"));
+  const { state, text: waits } = deliveryAnswer(target.id, r);
+  if (waits) return sent(state, waits);
+  if (state === "after_turn") return sent(state, T("will be delivered right after its current turn"));
+  return sent(state, r.injected ? T("delivered into its running turn") : T("delivered — the other chat reads it as a turn of its own"));
 }

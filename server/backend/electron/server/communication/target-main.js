@@ -13,6 +13,7 @@ import { deliverUserPrompt } from "../runs/queue.js";
 import { buildMessage } from "../runs/message-marker.js";
 import { resolveAgent } from "../runs/agents.js";
 import { workflowAliasHits } from "../dynworkflows/message.js";
+import { deliveryAnswer } from "./delivery-answer.js";
 
 export const MAIN = "main";
 const denied = (status, text) => ({ status, body: { ok: false, state: "denied", error: text, text } });
@@ -41,11 +42,8 @@ export function sendToMain({ chat, role, agentId, text }) {
   const r = deliverUserPrompt(chat, { prompt: block, display: block, cause: "message", toolLimit: true });
   if (r?.archived || r?.onlyReadable) return denied(409, String(r.error || T("The chat no longer accepts anything.")));
   if (!r?.ok) return denied(409, String(r?.error || T("not delivered")));
-  if (r.injected || !r.queued) {
-    return { status: 200, body: { ok: true, state: "delivered", text: T("Delivered — the main agent reads it in its running or now started turn.") } };
-  }
-  if (r.parked) {
-    return { status: 200, body: { ok: true, state: "parked", text: T("The chat is waiting (limit/credit) — the message goes with its next turn.") } };
-  }
-  return { status: 200, body: { ok: true, state: "after_turn", text: T("Queued — the main agent reads it after its running turn.") } };
+  const { state, text: waits } = deliveryAnswer(chat.id, r);
+  const said = waits || (state === "delivered" ? T("Delivered — the main agent reads it in its running or now started turn.")
+    : T("Queued — the main agent reads it after its running turn."));
+  return { status: 200, body: { ok: true, state, text: said } };
 }

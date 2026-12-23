@@ -10,6 +10,7 @@
 //       a queued message from a chat is never held, one from a subagent still is (communication/input-holds.js)
 //   (4) a workflow chat waiting at its gate: the message waits in the queue, nothing starts, the run keeps waiting
 //   (4b) the human cancels that workflow instead of answering: the queued message goes in as a turn
+//   (4c) the target is parked at the usage limit: the answer is "parked" with the time, not "after its current turn"
 //   (5) refusals without a trace: files, archived target, foreign workspace, own chat, a subagent as sender, `channel:<id>`
 //   (6b) binding: CHAT_SEARCH_EXEMPT carries FINISHED_MARKER and MESSAGE_MARKER (the search itself: communication-search.test.js)
 //   (8) from a project network one reads and writes across project boundaries (fence context and BODY.agentSendInScope)
@@ -29,6 +30,7 @@
 //   target-chat.js: without the child-chat branch                      => (10) red (403 instead of "earmarked")
 //   target-chat.js: without the sender check in the child branch       => (10) red (200 for the stranger)
 //   workflows/driver.js finishWorkflow: without drainQueue after waiting => (4b) red (the message stays queued)
+//   communication/delivery-answer.js: without the `parked` branch      => (4c) red ("after_turn")
 //   projectbox/fence.js: chat branch "only this instance" again        => (8) red
 
 import assert from "node:assert/strict";
@@ -39,6 +41,8 @@ import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js";
 import { readView } from "../electron/server/communication/read.js";
 import { sendMessage } from "../electron/server/communication/send.js";
+import { deliveryAnswer } from "../electron/server/communication/delivery-answer.js";
+import { clockText } from "../electron/server/i18n.js";
 import { messageInputHolds } from "../electron/server/communication/input-holds.js";
 import { BODY } from "../electron/server/projectbox/fence.js";
 import { FENCE_TABLE } from "../electron/server/projectbox/fence-table.js";
@@ -166,6 +170,29 @@ test("(4b) the human cancels the waiting workflow instead of answering: the queu
     await waitForQuiet();
     assert.equal((pendingRunInputs.get(b.id) || []).length, 0, "nothing left in the queue");
     assert.equal(store.getWorkflowRun(b.id).status, "cancelled");
+  });
+});
+
+test("(4c) the target cannot take the message for hours: the sender learns that it is parked and until when; not ready and compacting say so", async () => {
+  await withServer(async ({ base, wsPath }) => {
+    const ws = await makeWorkspace(base, "Parked", wsPath);
+    const a = await makeChat(base, ws.id);
+    const b = await makeChat(base, ws.id);
+    const until = Date.now() + 9 * 3_600_000;
+    store.setPendingResume(b.id, { kind: "run", prompt: "go on", resetsAt: until, dueAt: until });
+    const r = await write(base, a.id, `chat:${b.id}`, "MARKER-PARKED");
+    assert.equal(r.body.state, "parked", JSON.stringify(r.body));
+    assert.ok(r.body.text.includes(clockText(until)), r.body.text);
+    store.setPendingResume(b.id, { kind: "run", prompt: "go on", resetsAt: 0, dueAt: until, reason: "project" });
+    const project = deliveryAnswer(b.id, { ok: true, queued: true, parked: true });
+    pendingRunInputs.delete(b.id);
+    store.clearPendingResume(b.id);
+    const locked = deliveryAnswer(b.id, { ok: true, queued: true, locked: true });
+    assert.equal(locked.state, "parked");
+    assert.deepEqual(project, locked, "a wait row of the project lock is no usage limit");
+    assert.equal(deliveryAnswer(b.id, { ok: true, queued: true, compacting: true }).state, "after_turn");
+    assert.ok(deliveryAnswer(b.id, { ok: true, queued: true, compacting: true }).text);
+    assert.deepEqual(deliveryAnswer(b.id, { ok: true, queued: true }), { state: "after_turn", text: "" });
   });
 });
 
