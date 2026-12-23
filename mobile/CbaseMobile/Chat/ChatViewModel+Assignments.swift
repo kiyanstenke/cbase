@@ -113,6 +113,11 @@ extension ChatViewModel {
         pastedPreviews.removeValue(forKey: attachment.file)
     }
 
+    /// How long a request that writes a summary (`/compact`, provider switch) may stay unanswered: longer than the server waits before
+    /// it answers `pending` (60 s, runs/routes.js `compactAnswerMs`). With the session's 45 s the app reported a failure while the
+    /// server went on and compacted. Bound in web/test/chat-seam-binding.test.mjs.
+    static let summaryTimeout: TimeInterval = 90
+
     /// `/compact <instruction>`: appended to the summary task, as in Claude Code (server runs/compaction-baseline.js).
     func compact(instruction: String = "") async throws {
         guard !isDraft else { return }
@@ -120,7 +125,9 @@ extension ChatViewModel {
         compacting = true
         let response: CompactResponse
         do {
-            response = try await client.post("/api/chats/\(chat.id)/compact", body: ["instruction": instruction])
+            response = try await client.post(
+                "/api/chats/\(chat.id)/compact", body: ["instruction": instruction], timeout: Self.summaryTimeout
+            )
         } catch {
             compacting = false
             throw error

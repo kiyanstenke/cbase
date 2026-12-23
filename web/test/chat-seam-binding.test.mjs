@@ -196,6 +196,22 @@ test("provider switch: web and iOS call the one operation, follow its outcome on
   assert.match(read("mobile/CbaseMobile/Chat/ChatViewModel+Stream.swift"), /event\["switch"\]\?\.boolValue == true \{ Task \{ await refreshChatOnly\(\) \} \}/);
 });
 
+// A request that writes a summary is answered after at most `compactAnswerMs` (then `pending`). A client that gives up earlier reports
+// a failure while the server compacts on. The web client sets no limit of its own; iOS has a session default, so it needs its own.
+test("compact and provider switch: iOS waits longer than the server may take to answer", () => {
+  const server = Number(read("server/backend/electron/server/runs/routes.js").match(/function compactAnswerMs\(\) \{[\s\S]*?: ([\d_]+);\n\}/)[1].replaceAll("_", ""));
+  const session = Number(read("mobile/CbaseMobile/Models/APIClient.swift").match(/timeoutIntervalForRequest = (\d+)/)[1]) * 1000;
+  const assignments = read("mobile/CbaseMobile/Chat/ChatViewModel+Assignments.swift");
+  const own = Number(assignments.match(/static let summaryTimeout: TimeInterval = (\d+)/)[1]) * 1000;
+  assert.ok(server > session, "the session default alone would do — then this test is moot");
+  assert.ok(own >= server + 15_000, `iOS gives up after ${own} ms, the server answers after up to ${server} ms`);
+  for (const [name, text, route] of [["compact", assignments, "/compact"], ["switch", read("mobile/CbaseMobile/Chat/ChatViewModel+Actions.swift"), "/provider-switch"]]) {
+    const i = text.indexOf(`/api/chats/\\(chat.id)${route}"`);
+    assert.ok(i >= 0, name);
+    assert.match(text.slice(i, i + 160), /timeout: Self\.summaryTimeout/, `${name} runs into the session default`);
+  }
+});
+
 test("fixture: every connected carries the state, the delta, the event row and the image attachment like the server", () => {
   assert.deepEqual(fixtureDeviations(texts("fixture")), []);
 });

@@ -98,9 +98,8 @@ extension ChatViewModel {
 
     /// Returns whether the switch is still running on the server.
     private func switchProvider(to provider: String, model: String) async throws -> Bool {
-        // Longer than the server waits before it answers `pending` (60 s).
         let response: ProviderSwitchResponse = try await client.post(
-            "/api/chats/\(chat.id)/provider-switch", body: ["provider": provider, "model": model], timeout: 90
+            "/api/chats/\(chat.id)/provider-switch", body: ["provider": provider, "model": model], timeout: Self.summaryTimeout
         )
         if response.pending == true {
             compacting = true
