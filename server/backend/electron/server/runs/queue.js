@@ -115,8 +115,9 @@ function enqueueRunInput(chatId, entry) {
 // notice (cause "agent"); otherwise (Codex, loop engine) it stays queued and goes into the same process at the
 // `result`. Only for the cause "message" and only where the caller says so — a message to another chat
 // (communication/target-chat.js), to the node agent of a graph run (workflows/graph-message.js), to the main agent.
-// A "message" to a chat whose WORKFLOW waits at its gate for the human starts nothing: it waits in the queue (answer
-// `afterGate`) and goes after the human's answer — never as the answer, never as a turn next to the waiting gate.
+// While the chat's WORKFLOW waits at its gate for the human, only the human's input (cause "user") starts something. Every
+// other cause waits in the queue (answer `afterGate`) and goes after the human's answer — never as the answer, never as a
+// turn next to the waiting gate, and never past an entry that came before it (startableEntries keeps those there).
 // `human`: accepted only with cause "schedule", otherwise silently ignored — the text a human wrote for this
 // occurrence (occurrence message plus the job's instructions, scheduled/run.js). It travels in the entry and in the
 // turn's input; runs/human-input.js reads it as "scheduled".
@@ -167,10 +168,11 @@ function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: c
   // follow-up run if the driver decides on an end or a wait (auto-continue.js drainQueue). The answer is as for a
   // running turn: queued, without a field of its own.
   const decides = workflowDecides.has(id);
-  // A message to a chat whose workflow waits at its gate: queued, nothing starts — after the human's answer the workflow
-  // goes on and the queue follows it (auto-continue.js drainQueue; workflows/graph-message.js putBackMessage keeps it
-  // from answering the gate).
-  if (cause === "message" && !running.has(id) && !parked && !decides && store.getWorkflowRun(id)?.status === "waiting") {
+  // The workflow of this chat waits at its gate and this is not the human: queued, nothing starts. A turn now would count as
+  // the waiting step's result once the human has answered, or close the card the step waits for. After the answer the
+  // workflow goes on and the queue follows it (auto-continue.js drainQueue; workflows/graph-message.js putBackMessage keeps
+  // a message from answering the gate).
+  if (cause !== "user" && !running.has(id) && !parked && !decides && store.getWorkflowRun(id)?.status === "waiting") {
     const entry = { id: crypto.randomUUID(), prompt, display, attachments: attachments || [], cause, causeSpecified, silent, ...withDetails };
     const position = enqueueRunInput(id, entry);
     return { ok: true, queued: true, injected: false, afterGate: true, position, queue: publicPendingInputs(id), entryId: entry.id };
