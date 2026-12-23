@@ -171,7 +171,7 @@ export function rebuildCore(fs, path, cp, op, o) {
         const t = Buffer.from(z, "latin1").toString("utf8").trim();
         if (!t || t.startsWith("#")) { rows.push(z); continue; }
         const abs = path.resolve(objects, t);
-        if ((o.remove || []).some((e) => both(abs).some((a) => both(path.resolve(e)).some((b) => underAbs(a, b))))) { different = true; continue; }
+        if ((repo.remove || []).some((e) => both(abs).some((a) => both(path.resolve(e)).some((b) => underAbs(a, b))))) { different = true; continue; }
         let fresh = null;
         for (const w of repo.replace || []) {
           for (const a of both(abs)) for (const b of both(path.resolve(w.old))) {

@@ -353,6 +353,10 @@ const PATH_EXCEPTIONS = [
     reason: "no path of the copy: `.git/objects` — git's own object folder.",
   },
   {
+    file: "server/projectbox/layout/procedure.js", marker: "objects", count: 1,
+    reason: "no path of the copy: `.git/objects` — git's own object folder (who borrows from a repo that stays).",
+  },
+  {
     file: "server/projectbox/layout/rebuild-program.js", marker: "objects", count: 1,
     reason: "no path of the copy: `.git/objects` — git's own object folder.",
   },

@@ -26,7 +26,8 @@
 //    6 terminals     end project terminals and those of the chat rail with a notice; the editor sessions on the project
 //                    container (VS Code, proc-program.js EDITOR_LOCATIONS — SIGTERM/SIGKILL, sentence in the report); a
 //                    workspace terminal in B only if a process of its session works below an affected path
-//    7 repack        a repo that borrows objects from a left-out place (alternates) fetches them to itself (`repack -a -d`)
+//    7 repack        a repo that borrows objects from a left-out place (alternates), directly or through a staying repo,
+//                    fetches them to itself (`repack -a -d`); then the lines to the left-out place drop
 //    8 crossCheck    the tree of NOW against the check: the same computation (plan.js), the same final mapping, no rule
 //                    errors; otherwise LAYOUT_CHANGED. The parking spot `.cbase-layout` is free (otherwise
 //                    PARKING_SPOT_OCCUPIED — the interface hides it, and after the point of no return every "Try again"
@@ -426,14 +427,20 @@ function effects(ctx) {
     repack: step(async () => {
       const v = ctx.prior();
       const goneAbs = end.gone.flatMap((p) => uniq([path.join(root, p), path.join(v.rootReal || root, p)]));
-      for (const [repo, targets] of Object.entries(v.alternates || {})) {
-        if (repo !== "." && end.gone.some((w) => under(repo, w))) continue; // the repo itself falls
-        const loaned = targets.filter((z) => goneAbs.some((w) => underAbs(z, w)));
-        if (!loaned.length) continue;
+      const borrowers = Object.entries(v.alternates || {});
+      const loaned = (targets) => targets.filter((z) => goneAbs.some((w) => underAbs(z, w)));
+      // git follows alternates through a staying repo too: whoever reaches a left-out place that way fetches as well.
+      const lendsTo = (r, targets) => [root, v.rootReal || root].some((base) => targets.includes(path.join(base, r, ".git", "objects")));
+      const reaches = (targets, seen = new Set()) => loaned(targets).length > 0
+        || borrowers.some(([r, t]) => !seen.has(r) && lendsTo(r, targets) && reaches(t, seen.add(r)));
+      const affected = borrowers.filter(([repo, targets]) => (repo === "." || !end.gone.some((w) => under(repo, w))) && reaches(targets));
+      for (const [repo] of affected) {
         const r = await git(ctx, repoAbs(ctx, repo), ["repack", "-a", "-d", "-q"]);
         if (r.code !== 0) throw errorWith("REPACK", T`“${repo}” could not fetch the borrowed objects: ${short(r.stderr, 200)}`);
-        await rebuild(ctx, "alternates", { repos: [{ rel: repo, replace: [], remove: loaned }] });
       }
+      // The lines drop only once EVERY one of them has its objects.
+      const repos = affected.map(([repo, targets]) => ({ rel: repo, replace: [], remove: loaned(targets) })).filter((r) => r.remove.length);
+      if (repos.length) await rebuild(ctx, "alternates", { repos });
     }),
 
     crossCheck: step(async () => {

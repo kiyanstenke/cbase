@@ -62,6 +62,9 @@
 //   (Rt) A failed way back, main stopped: "try again" is 409 NOT_READY and leaves the job in `error`; main starts, then it runs. A
 //        job already standing in `running` over a stopped main: the start gets past the lock "layout", `ready` resumes. CT: `again`
 //        without the look at the instance => red; startLock with every reason => red (409 INSTANCE_LOCKED).
+//   (Le) A left-out repo that lends its objects: directly (`user`) and through a staying repo (`over` borrows from `user` and uses a
+//        commit only the lender has). Afterwards no line to the old place, every object there, git silent. CT: rebuild-program.js
+//        with `o.remove` => red (the line stays); `repack` without `reaches` => red (`over` lost its commit).
 //   (Al) `objects/info/alternates`: a moved row is rewritten, a removed one drops, the rows that stay keep their bytes (Latin-1). CT:
 //        read or written as "utf8" => red.
 //   (A)  plus: the start instruction of the dropped service goes with it (CT: the one of the remaining one stays).
@@ -843,7 +846,7 @@ test("(Al) alternates: a moved row is rewritten, a removed one drops, what stays
     fs.mkdirSync(path.dirname(f), { recursive: true });
     const stays = Buffer.from("/srv/M\xfcller/objects\n", "latin1");
     fs.writeFileSync(f, Buffer.concat([stays, Buffer.from(`${root}/libs/c\u00f6re/objects\n../../../gone/objects\n`)]));
-    const r = rebuildCore(fs, path, null, "alternates", { root, repos: [{ rel: "app", replace: [{ old: path.join(root, "libs"), fresh: path.join(root, "p\u00e4ckages") }] }], remove: [path.join(root, "gone")] });
+    const r = rebuildCore(fs, path, null, "alternates", { root, repos: [{ rel: "app", replace: [{ old: path.join(root, "libs"), fresh: path.join(root, "p\u00e4ckages") }], remove: [path.join(root, "gone")] }] });
     assert.deepEqual(r, { changed: ["app"] });
     assert.deepEqual(fs.readFileSync(f), Buffer.concat([stays, Buffer.from(`${root}/p\u00e4ckages/c\u00f6re/objects\n`)]));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
