@@ -18,9 +18,11 @@
 //
 // The subscribers (registered in server.js; hooks.js throws on a duplicate name):
 //   turnStart             "scheduled"      scheduledTurnStart       the real start: `startedAt`, open question
-//   beforeRunBroadcast    "scheduled-end"  scheduledEndHook         run end (cause "schedule", not parked); if background
-//                                                                   work of the chat is still running, the run waits for "end"
-//   end                   "scheduled"      scheduledWorkEnd         the end of work: a run that waited for its background work
+//   beforeRunBroadcast    "scheduled-end"  scheduledEndHook         run end (cause "schedule", not parked); if background work of
+//                                                                   the chat or the occurrence's own graph workflow goes on, the
+//                                                                   run waits for it
+//   end                   "scheduled"      scheduledWorkEnd         the end of work: a run that waited for it
+//   (no hook)                              scheduledWorkflowSeen    every change of a graph workflow (the two observers, server.js)
 //   afterLimitCancel      "scheduled-end"  scheduledDismissedHook   the parked continuation is dismissed ⇒ `aborted` (the human)
 //                                                                   or `error` with the wording (attempt cap, switch off, situation)
 //   restartGraceAbandoned "scheduled"      scheduledAbandoned       the resume after the restart is given up ⇒ `error`
@@ -37,7 +39,7 @@ import { pendingRunInputs } from "../runs/state.js";
 import { backgroundWork } from "../runs/background.js";
 import { dismissAsk, openAskOf } from "../runs/ask.js";
 import { getMonitorEvents, resolveNotices } from "../services.js";
-import { firstLines } from "../workflows/run-state.js";
+import { firstLines, lastOutput } from "../workflows/run-state.js";
 import { announcementText, graphSlash } from "../workflows/slash-workflow.js";
 import { cadenceText } from "./cadence.js";
 import { runEndNotification } from "./notification.js";
@@ -185,13 +187,63 @@ export function endRun(runId, { error = "", resultText = "", aborted = false, re
   return store.getScheduledRun(run.id);
 }
 
-// Runs whose occurrence turn ended while background work of the chat was running (subagents, dynamic workflows —
-// runs/background.js), their ids per chat. The main agent never waits for a subagent: an occurrence that delegates ends
-// with an interim text, and the report only arrives as a turn of its own (cause "agent"). So the run closes at the end
-// of work — like target gate, compaction and "end" (runs/do-run.js), also when the work ends without a turn — with the
-// response that processed the reports. In memory only: after a restart the subagents are orphaned, and
-// scheduledAtStart closes the run "Server restarted".
-const waitsForBackground = new Map();
+// Runs whose occurrence turn ended while its work goes on, per chat as `[{ id, startId }]`. Two kinds of work:
+//   · background work of the chat (subagents, dynamic workflows, graph workflows in the background — runs/background.js). The
+//     main agent never waits for a subagent: an occurrence that delegates ends with an interim text, and the report only
+//     arrives as a turn of its own (cause "agent"). The run closes at the end of work — like target gate, compaction and "end"
+//     (runs/do-run.js), also when the work ends without a turn — with the response that processed the reports.
+//   · the graph workflow the occurrence started in ITS chat (`startId`, `/workflow:` in the instructions): it begins only after
+//     the turn, and its end is the run's end (workflowOutcome).
+// In memory only: scheduledAtStart rebuilds it from what a restart continues.
+const waitsForWork = new Map();
+const waiting = (run) => (waitsForWork.get(run.chatId) || []).some((w) => w.id === run.id);
+
+// The graph workflow a run's occurrence started in its own chat, and whether it is still to come, running or waiting.
+const ownStart = (run) => (run?.chatId && run.startedAt ? store.foregroundStartSince(run.chatId, run.startedAt) : null);
+const startOpen = (z) => Boolean(z) && (["earmarked", "waiting_lock", "waiting_storage"].includes(z.status)
+  || (z.status === "started" && store.workflowOpen(store.getWorkflowRunById(z.runId))));
+
+/** The end of a run whose occurrence started the workflow `startId`: the workflow's end is its end. */
+function workflowOutcome(startId, resultText) {
+  const z = startId ? store.graphStart(startId) : null;
+  if (!z) return { resultText };
+  const flow = z.runId ? store.getWorkflowRunById(z.runId) : null;
+  if (z.status === "dismissed") return { error: z.reason || T("The workflow did not start.") };
+  if (z.status === "stopped" || flow?.status === "cancelled") return { aborted: true };
+  if (flow?.status === "failed") return { error: flow.note || T("The workflow failed.") };
+  return { resultText: (flow && lastOutput(flow.id)) || resultText };
+}
+
+/** The occurrence turn of this run is over, its work is not: it closes with the work. */
+export function waitForWork(run) {
+  if (waiting(run)) return;
+  const z = ownStart(run);
+  waitsForWork.set(run.chatId, [...(waitsForWork.get(run.chatId) || []), { id: run.id, startId: startOpen(z) ? z.id : "" }]);
+}
+
+/**
+ * Restart: the workflow this run's occurrence started ended with the last server life without the run learning it — close it
+ * now with that end. Returns whether that was so.
+ */
+export function closeWithWorkflow(run) {
+  const z = ownStart(run);
+  if (!z || startOpen(z)) return false;
+  endRun(run.id, { ...workflowOutcome(z.id, ""), repeatable: false });
+  return true;
+}
+
+/** Restart: does the workflow this run's occurrence started go on? */
+export const workflowGoesOn = (run) => startOpen(ownStart(run));
+
+/**
+ * A graph workflow of this chat changed (workflows/run-state.js emitWorkflowRun, workflows/graph-start.js row change; both via
+ * server.js): a run that only waited for it closes with its end. With background work still open the end of work closes it.
+ */
+export function scheduledWorkflowSeen(chatId) {
+  const list = waitsForWork.get(chatId);
+  if (!list?.some((w) => w.startId && !startOpen(store.graphStart(w.startId))) || backgroundWork(chatId).length) return;
+  scheduledWorkEnd({ chat: { id: chatId } });
+}
 
 // The run that the start of a turn took over, per chat (a chat has at most one turn, a turn at most one occurrence).
 // In memory only: after a restart no turn is running any more, and a resume takes over its run anew.
@@ -215,7 +267,7 @@ function runOfTheTurns(chatId, inputs) {
   if (id) return matches(store.getScheduledRun(id));
   const takenOver = runInTurn.get(chatId);
   if (takenOver) { const l = matches(store.getScheduledRun(takenOver)); if (l) return l; }
-  return store.openScheduledRuns(a.id).find((l) => !waitingInTheQueue(l)) || null;
+  return store.openScheduledRuns(a.id).find((l) => !waitingInTheQueue(l) && !waiting(l)) || null;
 }
 
 // If a question card is open when the next occurrence BEGINS, it is done — without inventing an answer. The occurrence's
@@ -260,25 +312,26 @@ export function scheduledEndHook({ chat, error = "", resultText = "", parked = f
     const run = runOfTheTurns(chat.id, inputs);
     runInTurn.delete(chat.id);
     if (!run) return;
-    // The turn has ended, its work has not (see waitsForBackground): an error or abort closes immediately, otherwise "end".
-    if (!error && !aborted && backgroundWork(chat.id).length) {
-      waitsForBackground.set(chat.id, [...(waitsForBackground.get(chat.id) || []), run.id]);
-      return;
-    }
+    // The turn has ended, its work has not (see waitsForWork): an error or abort closes immediately, otherwise its end.
+    if (!error && !aborted && (backgroundWork(chat.id).length || startOpen(ownStart(run)))) { waitForWork(run); return; }
     endRun(run.id, { error, resultText, aborted: Boolean(aborted) });
   } catch (e) { console.error("[scheduled] run end:", e?.message || e); }
 }
 
 // end/"scheduled": the end of the chat's work (runs/do-run.js — after the turn after which nothing is open any more, or
-// without a turn). A run whose occurrence turn ended with open background work closes now — with the last response (which
-// processed the reports) and without repetition: the occurrence has already had its effect. A parked end keeps waiting
-// (parked is like running — the end of the continuation comes back here).
+// without a turn). A run whose occurrence turn ended with open work closes now — with the last response (which processed the
+// reports) or the end of its workflow, and without repetition: the occurrence has already had its effect. A parked end keeps
+// waiting (parked is like running — the end of the continuation comes back here), and so does a run whose workflow is still
+// to begin (it waits for its lock).
 export function scheduledWorkEnd({ chat, lastResponse = "", error = "", parked = false }) {
-  const ids = chat?.id ? waitsForBackground.get(chat.id) : null;
-  if (!ids?.length || parked) return;
-  waitsForBackground.delete(chat.id);
+  const list = chat?.id ? waitsForWork.get(chat.id) : null;
+  if (!list?.length || parked) return;
+  const goesOn = list.filter((w) => w.startId && startOpen(store.graphStart(w.startId)));
+  if (goesOn.length) waitsForWork.set(chat.id, goesOn); else waitsForWork.delete(chat.id);
   try {
-    for (const id of ids) endRun(id, { error, resultText: lastResponse, repeatable: false });
+    for (const w of list) {
+      if (!goesOn.includes(w)) endRun(w.id, { ...(error ? { error } : workflowOutcome(w.startId, lastResponse)), repeatable: false });
+    }
   } catch (e) { console.error("[scheduled] run end (end of work):", e?.message || e); }
 }
 
@@ -316,7 +369,7 @@ export function scheduledAbandoned({ chat, cause }) {
 // the chat). The hook fires AFTER the chat row (chats/erase.js closeChats), the binding `chats.job_id` is gone by then —
 // so every job without a chat is deleted (store/scheduled.js deleteOrphanedScheduledJobs).
 export function scheduledChatClosed({ chatId }) {
-  waitsForBackground.delete(chatId);
+  waitsForWork.delete(chatId);
   try {
     for (const a of store.deleteOrphanedScheduledJobs()) {
       broadcast({ type: "scheduled", workspaceId: a.workspaceId, jobId: a.id, runId: null, chatId, status: "deleted" });

@@ -323,6 +323,8 @@ export const DE = {
   "Container {} carries the labels only from its image — not a copy container, stays": "Container {0} trägt die Labels nur von seinem Image — kein Kopie-Container, bleibt",
   "Container {} carries {}={} only from its image — no project container, stays": "Container {0} trägt {1}={2} nur von seinem Image — kein Projekt-Container, bleibt",
   "Continuation discarded": "Fortsetzung verworfen",
+  "The workflow failed.": "Der Workflow ist fehlgeschlagen.",
+  "The workflow did not start.": "Der Workflow ist nicht gestartet.",
   "Continuing at {}": "Fortsetzung um {0}",
   "Continuing: {}": "Läuft weiter: {0}",
   "Copies and links in {} (in the project container): {}": "Kopien und Links in {0} (im Project-Container): {1}",

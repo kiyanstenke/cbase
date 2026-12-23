@@ -57,7 +57,7 @@ import { messageInputHolds } from "./communication/input-holds.js";
 import { deliverUserPrompt, setInputHolds } from "./runs/queue.js";
 import { chatSearchRestartGraceHook } from "./communication/search.js";
 import { workflowDismissedHook, workflowContinueHook } from "./workflows/driver.js";
-import { scheduledWorkEnd, scheduledAbandoned, scheduledChatClosed, scheduledInputDismissed, scheduledEndHook, scheduledTurnStart, scheduledDismissedHook, cadencePlainText } from "./scheduled/run.js";
+import { scheduledWorkEnd, scheduledAbandoned, scheduledChatClosed, scheduledInputDismissed, scheduledEndHook, scheduledTurnStart, scheduledDismissedHook, scheduledWorkflowSeen, cadencePlainText } from "./scheduled/run.js";
 import { setScheduledCadenceText } from "./runs/system-prompt.js";
 import { migrateProviderAtStart } from "./account/provider-migration.js";
 import { startCatalog, stopCatalog } from "./providers/openrouter-catalog.js";
@@ -527,8 +527,9 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // (workflows/graph-start.js) reach workflows/graph-background.js — the orchestrator's card stays current, a wait brings a silent
   // hint, bell and push, at the end of a background run the completion notice comes. Setters, not a hook kind: a hook kind would
   // appear in every hook sequence of the golden. Unset, the orchestrator stays without a report — graph-report.test.js pins it.
-  setGraphRunObserver(graphRunSeen);
-  setGraphRowsObserver(graphRowChanged);
+  // Behind them the scheduled run whose occurrence started the workflow in its own chat (scheduled/run.js): it ends with it.
+  setGraphRunObserver((chatId, view) => { graphRunSeen(chatId, view); scheduledWorkflowSeen(chatId); });
+  setGraphRowsObserver((z, run, how) => { graphRowChanged(z, run, how); if (!z.background) scheduledWorkflowSeen(z.chatId); });
   // An entry "message" that comes from a child chat's queue after the end of a background run expires like everything at the end
   // (note to the sender) — a setter, so that graph-message.js does not import the background side (a cycle).
   setExpiredConsumer(letExpire);

@@ -5,14 +5,16 @@
 //
 // Plus the cleanup at start (scheduledAtStart): an open run stays open when its chat has an active_runs entry
 // (resumeInterruptedWork picks it up again right away), is parked at the limit (parked is like running — the wait row
-// is its persistence) or its entry is in the restored queue (runInputsRestartGrace starts it); otherwise it ends
-// `error` "Server restarted".
+// is its persistence), its entry is in the restored queue (runInputsRestartGrace starts it), or its occurrence turn is over
+// and the work it waited for survives the restart (workGoesOn); otherwise it ends `error` "Server restarted".
 
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { wallTimeText } from "../cron.js";
 import { broadcast } from "../runtime/sse.js";
-import { endRun, startRun, waitingInTheQueue } from "./run.js";
+import { pendingRunInputs } from "../runs/state.js";
+import { monitorsResume } from "../runs/monitors.js";
+import { closeWithWorkflow, endRun, startRun, waitForWork, waitingInTheQueue, workflowGoesOn } from "./run.js";
 import { nextOccurrence, periodMs } from "./cadence.js";
 
 // The knobs: tick 30 s, catch-up threshold 5 min.
@@ -68,12 +70,32 @@ export function scheduledTick() {
  * resumeInterruptedWork (server.js, in the listen callback; the queue is already loaded from the DB then).
  */
 export function scheduledAtStart() {
-  const open = new Set(store.listActiveRuns().map((r) => r.chatId));
-  const parked = (chatId) => { const pr = store.getPendingResume(chatId); return Boolean(pr) && (pr.kind || "run") === "run"; };
-  // An open run with an active_runs row stays open: resumeInterruptedWork picks it up — or gives it up, then it ends there
-  // (scheduled/run.js). In the queue an entry that only carries its marker counts too (run.js waitingInTheQueue).
-  for (const l of store.allOpenScheduledRuns()) {
-    if (l.chatId && (open.has(l.chatId) || parked(l.chatId) || waitingInTheQueue(l))) continue;
+  // The turn a chat continues: the interrupted one (active_runs) or the parked one — with cause "schedule" it is an occurrence,
+  // and it belongs to the chat's run that began last (an earlier one has had its turn and waits for its work).
+  const turn = new Map(store.listActiveRuns().map((r) => [r.chatId, r.kind === "chat:schedule"]));
+  for (const pr of store.listPendingResumes()) {
+    if ((pr.kind || "run") === "run" && !turn.has(pr.chatId)) turn.set(pr.chatId, pr.payload?.cause === "schedule");
+  }
+  // In the queue an entry that only carries its marker counts too (run.js waitingInTheQueue).
+  const begun = store.allOpenScheduledRuns().filter((l) => !waitingInTheQueue(l));
+  const last = new Map();
+  for (const l of begun) if (!last.has(l.chatId) || l.startedAt >= last.get(l.chatId).startedAt) last.set(l.chatId, l);
+  for (const l of begun) {
+    // resumeInterruptedWork picks it up — or gives it up, then it ends there (scheduled/run.js).
+    if (turn.get(l.chatId) === true && last.get(l.chatId) === l) continue;
+    if (l.chatId && (turn.has(l.chatId) || workGoesOn(l))) { waitForWork(l); continue; }
+    if (closeWithWorkflow(l)) continue;
     endRun(l.id, { error: T("Server restarted"), repeatable: false });
   }
+}
+
+// Does work this run waits for go on after the restart? Its own graph workflow, the chat's graph workflows in the background, its
+// dynamic workflows (their journal), a subagent parked at the limit, a persistent monitor — and a completion notice that already
+// stands in the queue. A subagent that was running is orphaned: nobody brings its report any more.
+function workGoesOn(l) {
+  return workflowGoesOn(l) || store.graphRunsOpenOf(l.chatId).length > 0
+    || store.dynRunsInChat(l.chatId, 50).runs.some((r) => r.status === "running" || r.status === "interrupted")
+    || store.subagentsOf(l.chatId).some((a) => a.state === "parked" && Number(a.parkedUntil) > 0)
+    || monitorsResume(l.chatId)
+    || (pendingRunInputs.get(l.chatId) || []).some((e) => e.cause === "agent");
 }
