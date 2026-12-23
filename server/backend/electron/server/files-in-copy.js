@@ -16,7 +16,7 @@
 import path from "node:path";
 import * as access from "./runtime/fileAccess.js";
 import { T } from "./i18n.js";
-import { HEAVY_DIRS, CHAIN_DEPTH, CHAINS_READ_MAX, MAX_READ, NAME_SEARCH_MAX_FILES, FAST_WALK_MAX, SEARCH_MAX_FILE, SEARCH_MAX_FILES, SEARCH_MAX_MATCHES, imageMime, resolveInside, toRel } from "./files.js";
+import { HEAVY_DIRS, CHAIN_DEPTH, CHAINS_READ_MAX, MAX_READ, NAME_SEARCH_MAX_FILES, FAST_WALK_MAX, EMPTY_SEARCH, imageMime, resolveInside, searchDeadlineMs, searchOptions, searchResponse, searchTooLong, toRel } from "./files.js";
 
 const error = (text) => new Error(text);
 // What files.js asks via `fs.statSync(abs).isDirectory()` / `statType`: the kind after following the reference.
@@ -210,20 +210,16 @@ export async function deleteEntry(inst, projectPath, rel) {
 }
 
 /** Capped full-text search over the copy's project tree (binary/large files skipped) — like files.js `searchFiles`: exclusions and
- *  ignore files like VS Code (`exclusions`), per line the columns of every hit, `openMatches`. */
-export async function searchFiles(inst, projectPath, { query, regex, caseSensitive, wholeWord, include, exclude, exclusions = true, open = [] } = {}) {
-  const q = String(query || "");
-  if (!q) return { results: [], count: 0, files: 0, truncated: false, openMatches: [] };
-  const r = await access.search(inst, path.resolve(projectPath), {
-    query: q, regex: Boolean(regex), caseSensitive: Boolean(caseSensitive),
-    wholeWord: Boolean(wholeWord), include: String(include ?? ""), exclude: String(exclude ?? ""),
-    exclusions: exclusions !== false, open: Array.isArray(open) ? open : [],
-    maxFiles: SEARCH_MAX_FILES, maxFile: SEARCH_MAX_FILE, maxHits: SEARCH_MAX_MATCHES,
-  });
-  if (r.error) throw error(r.error);
-  const results = r.results.map((e) => ({ path: e.rel, matches: e.matches }));
-  results.sort((a, b) => a.path.localeCompare(b.path));
-  return { results, count: r.hits, files: results.length, truncated: r.cutOff, openMatches: r.openMatches ?? [] };
+ *  ignore files like VS Code (`exclusions`), per line the columns of every hit, `openMatches`; the same deadline and message. */
+export async function searchFiles(inst, projectPath, fields, { signal = null } = {}) {
+  const o = searchOptions(fields);
+  if (!o.query) return { ...EMPTY_SEARCH };
+  const timeout = searchDeadlineMs();
+  let r;
+  try { r = await access.search(inst, path.resolve(projectPath), o, { timeout, signal }); } catch (e) {
+    throw e?.cap === "deadline" ? searchTooLong(timeout) : e;
+  }
+  return searchResponse(r);
 }
 
 /** Quick Open (⌘P) in the copy — like files.js `quickOpenFiles` (scope of the search, order like VS Code), computed in the container. */

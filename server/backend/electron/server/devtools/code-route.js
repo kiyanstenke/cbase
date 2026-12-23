@@ -578,7 +578,7 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null) 
       if (sub === "/files/rename" && m === "POST") { const b = await readBody(req); return done(200, await filesCopy.renameEntry(inst, root, String(b.from || ""), String(b.to || ""))); }
       if (sub === "/files/copy" && m === "POST") { const b = await readBody(req); return done(201, await filesCopy.copyEntry(inst, root, String(b.from || ""), String(b.to || ""))); }
       if (sub === "/files" && m === "DELETE") return done(200, await filesCopy.deleteEntry(inst, root, url.searchParams.get("path") || ""));
-      if (sub === "/files/search" && m === "POST") { const b = await readBody(req); return done(200, await filesCopy.searchFiles(inst, root, searchFields(b))); }
+      if (sub === "/files/search" && m === "POST") { const b = await readBody(req); return done(200, await filesCopy.searchFiles(inst, root, searchFields(b), { signal: abortOf(res) })); }
       if (sub === "/files/find" && m === "POST") { const b = await readBody(req); return done(200, { ...(await filesCopy.quickOpenFiles(inst, root, String(b.query ?? ""), FIND_CAP)), cap: FIND_CAP }); }
       if (sub === "/upload" && m === "POST") {
         const raw = await readRawBody(req);
@@ -620,7 +620,7 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null) 
     catch (e) { return done(e?.code === "TARGET_EXISTS" ? 409 : 400, { ...(e?.code === "TARGET_EXISTS" || e?.code === "COPY_TOO_LARGE" ? { code: e.code } : {}), error: String(e.message || e) }); }
   }
   if (sub === "/files" && m === "DELETE") { try { return done(200, deleteEntry(root, url.searchParams.get("path") || "", dg)); } catch (e) { return done(400, { error: String(e.message || e) }); } }
-  if (sub === "/files/search" && m === "POST") { const b = await readBody(req); try { return done(200, searchFiles(root, searchFields(b), dg)); } catch (e) { return done(400, { error: String(e.message || e) }); } }
+  if (sub === "/files/search" && m === "POST") { const b = await readBody(req); try { return done(200, await searchFiles(root, searchFields(b), { ...dg, signal: abortOf(res) })); } catch (e) { return done(400, { error: String(e.message || e) }); } }
   // ⌘P (quick open, like VS Code): files by NAME in the scope of the search (the same exclusions as `/files/search`: VS
   // Code defaults and ignore files), filtered and sorted like quick open (files.js quickOpenFiles), the same limit; at
   // most FIND_CAP hits, `truncated` says when there were more or the walk stopped at the file cap.

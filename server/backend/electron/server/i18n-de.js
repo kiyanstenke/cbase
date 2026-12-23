@@ -1165,6 +1165,7 @@ export const DE = {
   "The script has not called agent {} (yet).": "Agent {0} hat das Skript (noch) nicht aufgerufen.",
   "The script is missing: `script` (the text), `scriptPath` (a file) or `name` (a saved workflow).": "Es fehlt das Skript: `script` (der Text), `scriptPath` (eine Datei) oder `name` (ein gespeicherter Workflow).",
   "The search index is still catching up on older messages — hits from them may be missing.": "Der Suchindex zieht ältere Nachrichten noch nach — Treffer aus ihnen können fehlen.",
+  "The search was stopped after {} s — use a simpler expression or limit the files to search.": "Die Suche wurde nach {0} s abgebrochen — nutze einen einfacheren Ausdruck oder grenze die Dateien ein.",
   "The section changed meanwhile — reload.": "Der Abschnitt wurde inzwischen geändert — neu laden.",
   "The server does not know the state of this buffer — repeat the request with `text`.": "Der Stand dieses Puffers ist dem Server nicht bekannt — dieselbe Anfrage mit `text` wiederholen.",
   "The server is shutting down": "Der Server wird beendet",

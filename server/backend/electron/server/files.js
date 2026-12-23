@@ -16,7 +16,8 @@ import {
   renameInArea, descriptorLocation, traverseWithoutReferences, removeInArea, inFolderInArea, createFileInArea, createFolderInArea,
   nameInFolder, openFileWithoutReference, openInArea, folderContentInArea, writeInArea, statInArea, readDescriptor, realPath,
 } from "./runtime/real-path.js";
-import { searchArea, searchPattern, searchLines } from "./runtime/fileAccess.js";
+import { boundedWork } from "./runtime/bounded-work.js";
+import { searchArea } from "./runtime/fileAccess.js";
 import { fastPattern, fastOpen, fastMatches } from "./runtime/fast-open.js";
 import { T } from "./i18n.js";
 
@@ -590,80 +591,40 @@ export function deleteEntry(projectPath, rel, { limit } = {}) {
 // the container: what is entered is decided by `searchArea` (switch `exclusions` = "use exclude settings and ignore files": the
 // VS Code defaults and .gitignore/.ignore/.git/info/exclude), the matches of a file by `searchLines` (per line the columns of EVERY
 // hit, a trailing `\r` is dropped); `open` (paths of unsaved buffers) comes back as `openMatches` — those inside the area. With a
-// limit, B reads the ignore files without following links.
-export function searchFiles(projectPath, { query, regex, caseSensitive, wholeWord, include, exclude, exclusions = true, open = [] } = {}, { limit } = {}) {
-  const q = String(query || "");
-  if (!q) return { results: [], count: 0, files: 0, truncated: false, openMatches: [] };
-  const o = { query: q, regex: Boolean(regex), caseSensitive: Boolean(caseSensitive), wholeWord: Boolean(wholeWord), include, exclude, exclusions: exclusions !== false };
-  const pattern = searchPattern(o);
-  if (pattern.error) throw new Error(pattern.error);
-  const base = path.resolve(projectPath);
-  const areaW = areaFor(limit, base);
-  const readText = (abs) => {
-    let fd;
-    try {
-      if (typeof limit === "function") fd = openFileWithoutReference(abs, areaW);
-      else { if (!fs.lstatSync(abs).isFile()) return null; fd = fs.openSync(abs, "r"); }
-    } catch { return null; }
-    try { const st = fs.fstatSync(fd); return st.isFile() && st.size <= SEARCH_MAX_FILE ? fs.readFileSync(fd, "utf8") : null; } catch { return null; } finally { fs.closeSync(fd); }
-  };
-  const area = searchArea(base, o, readText, (w, folder, file) => path.join(w, folder, file));
-  const results = [];
-  let matchCount = 0, filesWalked = 0, truncated = false;
-  const checkRows = (abs, buf) => {
-    if (buf.subarray(0, 8192).includes(0)) return; // binary
-    const r = searchLines(buf.toString("utf8"), pattern, SEARCH_MAX_MATCHES - matchCount);
-    if (r.rows.length) results.push({ path: toRel(projectPath, abs), matches: r.rows });
-    matchCount += r.n;
-    if (matchCount >= SEARCH_MAX_MATCHES) truncated = true;
-  };
-  const folderFrom = (abs) => { const rel = toRel(projectPath, abs); return area.folderFrom(rel) || pattern.folderFrom(rel); };
-  const fileFrom = (abs) => { const rel = toRel(projectPath, abs); return area.fileFrom(rel) || !pattern.pathMatches(rel); };
-
-  const walk = (dir) => {
-    if (truncated) return;
-    let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      if (truncated) return;
-      const abs = path.join(dir, e.name);
-      if (e.isDirectory()) {
-        if (folderFrom(abs)) continue;
-        walk(abs);
-      } else if (e.isFile()) {
-        if (fileFrom(abs)) continue;
-        if (++filesWalked > SEARCH_MAX_FILES) { truncated = true; return; }
-        let st;
-        try { st = fs.statSync(abs); } catch { continue; }
-        if (st.size > SEARCH_MAX_FILE) continue;
-        let buf;
-        try { buf = fs.readFileSync(abs); } catch { continue; }
-        checkRows(abs, buf);
-      }
-    }
-  };
-  // With a limit: the same walk, but from pinned folders (O_NOFOLLOW) — a folder the project container replaces by a link between
-  // listing and descending does not lead out.
-  if (typeof limit === "function") {
-    traverseWithoutReferences(base, areaW, (abs, e, { open }) => {
-      if (truncated) return "hold";
-      if (e.isDirectory()) return !folderFrom(abs);
-      if (!e.isFile()) return false;
-      if (fileFrom(abs)) return false;
-      if (++filesWalked > SEARCH_MAX_FILES) { truncated = true; return "hold"; }
-      let fd;
-      try { fd = open(); } catch { return false; }
-      try {
-        const st = fs.fstatSync(fd);
-        if (!st.isFile() || st.size > SEARCH_MAX_FILE) return false;
-        checkRows(abs, fs.readFileSync(fd));
-      } catch { /* unreadable */ } finally { fs.closeSync(fd); }
-      return truncated ? "hold" : false;
-    });
-  } else walk(base);
+// limit, walk and ignore files are read without following links.
+//
+// THE DEADLINE. Walk and matching run in a worker thread (runtime/bounded-work.js), in a copy in its container — never in B's event
+// loop: an expression with endless backtracking, typed half-way, would hold it for good. ONE deadline for the whole search
+// (`searchDeadlineMs`); when it is over the search throws and says so — an empty result would claim there is nothing. `signal`
+// (the client has left) ends it at once. Guard: server/backend/test/bounded-work.test.js.
+export const searchDeadlineMs = () => Number(process.env.CBASE_SEARCH_DEADLINE_MS) || 30_000;
+export const searchTooLong = (ms) => new Error(T`The search was stopped after ${ms / 1000} s — use a simpler expression or limit the files to search.`);
+/** The options of one search for `searchCore` (and the worker): normalised, with the caps — for B and for a copy. */
+export const searchOptions = ({ query, regex, caseSensitive, wholeWord, include, exclude, exclusions = true, open = [] } = {}) => ({
+  query: String(query || ""), regex: Boolean(regex), caseSensitive: Boolean(caseSensitive), wholeWord: Boolean(wholeWord),
+  include: String(include ?? ""), exclude: String(exclude ?? ""), exclusions: exclusions !== false, open: Array.isArray(open) ? open : [],
+  maxFiles: SEARCH_MAX_FILES, maxFile: SEARCH_MAX_FILE, maxHits: SEARCH_MAX_MATCHES,
+});
+/** The answer of `searchCore` in the shape of the route, sorted by path; an invalid expression throws. */
+export function searchResponse(r) {
+  if (r.error) throw new Error(r.error);
+  const results = r.results.map((e) => ({ path: e.rel, matches: e.matches }));
   results.sort((a, b) => a.path.localeCompare(b.path));
-  const openMatches = (Array.isArray(open) ? open : []).filter((rel) => typeof rel === "string" && area.inArea(rel, pattern));
-  return { results, count: matchCount, files: results.length, truncated, openMatches };
+  return { results, count: r.hits, files: results.length, truncated: r.cutOff, openMatches: r.openMatches ?? [] };
+}
+export const EMPTY_SEARCH = Object.freeze({ results: [], count: 0, files: 0, truncated: false, openMatches: [] });
+
+export async function searchFiles(projectPath, fields, { limit, signal = null } = {}) {
+  const o = searchOptions(fields);
+  if (!o.query) return { ...EMPTY_SEARCH };
+  const root = path.resolve(projectPath);
+  const b = areaFor(limit, root);
+  const ms = searchDeadlineMs();
+  let r;
+  try {
+    r = await boundedWork("search", { root, o, limited: typeof limit === "function", area: b && { roots: [...b], lock: [...(b.lock || [])] } }, { ms, signal });
+  } catch (e) { throw e?.code === "DEADLINE" ? searchTooLong(ms) : e; }
+  return searchResponse(r);
 }
 
 const NAME_SEARCH_MAX_FILES = 20000;
@@ -792,4 +753,4 @@ export function quickOpenFiles(projectPath, query, limit = 512, { limit: limitVa
 }
 
 // The rules files-in-copy.js (the same paths in a copy's container) shares with this module — one version, no second.
-export { MAX_READ, NAME_SEARCH_MAX_FILES, SEARCH_MAX_FILE, SEARCH_MAX_FILES, SEARCH_MAX_MATCHES, resolveInside, toRel };
+export { MAX_READ, NAME_SEARCH_MAX_FILES, resolveInside, toRel };

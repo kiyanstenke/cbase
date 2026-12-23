@@ -1,0 +1,76 @@
+// The thread of bounded-work.js: takes one piece of work after the other, answers `{ result }` or `{ error }`. It may be ended at
+// any point, so it only reads. Nothing here may be needed elsewhere in B: the module runs in a worker thread only.
+import fs from "node:fs";
+import path from "node:path";
+import { parentPort } from "node:worker_threads";
+import { CORES, searchArea, searchLines, searchPattern } from "./fileAccess.js";
+import { openFileWithoutReference, traverseWithoutReferences, withLocks } from "./real-path.js";
+
+// The full-text search below `root`. Without `limited` it is the core that also runs in the container of a copy. With it the walk
+// goes from pinned folders (O_NOFOLLOW) — a folder the project container replaces by a link between listing and descending does not
+// lead out — and the ignore files are read without following links; `area`: the real roots with their locks (real-path.js
+// withLocks), null = only pinned. The answer has the shape of `searchCore`.
+function search({ root, o, limited, area }) {
+  if (!limited) return CORES.searchCore(fs, path, root, o);
+  const pattern = searchPattern(o);
+  if (pattern.error) return { error: pattern.error };
+  const areaW = area ? withLocks(area.roots, area.lock) : null;
+  const relOf = (abs) => path.relative(root, abs).split(path.sep).join("/");
+  const readText = (abs) => {
+    let fd;
+    try { fd = openFileWithoutReference(abs, areaW); } catch { return null; }
+    try { return fs.fstatSync(fd).size <= o.maxFile ? fs.readFileSync(fd, "utf8") : null; } catch { return null; } finally { fs.closeSync(fd); }
+  };
+  const scope = searchArea(root, o, readText, (w, folder, file) => path.join(w, folder, file));
+  const results = [];
+  let hits = 0, files = 0, cutOff = false;
+  traverseWithoutReferences(root, areaW, (abs, e, { open }) => {
+    const rel = relOf(abs);
+    if (e.isDirectory()) return !(scope.folderFrom(rel) || pattern.folderFrom(rel));
+    if (!e.isFile() || scope.fileFrom(rel) || !pattern.pathMatches(rel)) return false;
+    if (++files > o.maxFiles) { cutOff = true; return "hold"; }
+    let fd;
+    try { fd = open(); } catch { return false; }
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.size > o.maxFile) return false;
+      const buf = fs.readFileSync(fd);
+      if (buf.subarray(0, 8192).includes(0)) return false; // binary
+      const r = searchLines(buf.toString("utf8"), pattern, o.maxHits - hits);
+      if (r.rows.length) results.push({ rel, matches: r.rows });
+      hits += r.n;
+      cutOff = hits >= o.maxHits;
+    } catch { /* unreadable */ } finally { fs.closeSync(fd); }
+    return cutOff ? "hold" : false;
+  });
+  const openMatches = o.open.filter((rel) => typeof rel === "string" && scope.inArea(rel, pattern));
+  return { results, hits, files: results.length, cutOff, openMatches };
+}
+
+// The line numbers (1-based) with a match in `content` — `multiline` over the whole text (all spanned lines, empty matches not
+// repeated endlessly), otherwise per line. `ms`: the time of the matching itself, for the budget of the caller.
+function rows({ source, flags, content, multiline }) {
+  const start = performance.now();
+  const re = new RegExp(source, flags);
+  const hits = [];
+  if (multiline) {
+    for (let m; (m = re.exec(content)) !== null;) {
+      const startLine = content.slice(0, m.index).split("\n").length;
+      const endLine = startLine + (m[0].split("\n").length - 1);
+      for (let l = startLine; l <= endLine; l++) hits.push(l);
+      if (m.index === re.lastIndex) re.lastIndex++;
+    }
+  } else {
+    const lines = content.split("\n");
+    for (let i = 0; i < lines.length; i++) { re.lastIndex = 0; if (re.test(lines[i])) hits.push(i + 1); }
+  }
+  return { hits, ms: performance.now() - start };
+}
+
+const WORK = { search, rows };
+parentPort.on("message", ({ kind, data }) => {
+  try { parentPort.postMessage({ result: WORK[kind](data) }); } catch (e) {
+    parentPort.postMessage({ error: { code: e?.code, message: String(e?.message || e) } });
+  }
+});
+parentPort.postMessage({ ready: true });

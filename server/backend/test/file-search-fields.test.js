@@ -233,28 +233,28 @@ function tree() {
 const paths = (r) => r.results.map((x) => x.path);
 const REASON = ["crlf.txt", "gen/e.ts", "lib/src/d.ts", "lib/x.md", "src/a.ts", "src/b.js", "src/test/c.ts"];
 
-test("(2) B: the fields work through files.js searchFiles", () => {
+test("(2) B: the fields work through files.js searchFiles", async () => {
   const w = tree();
   try {
-    assert.deepEqual(paths(searchFiles(w, { query: "foo" })), REASON, "without filter everything except defaults and .gitignore");
-    assert.deepEqual(paths(searchFiles(w, { query: "foo", exclusions: false })), ["crlf.txt", "dist/f.ts", "gen/e.ts", "lib/src/d.ts", "lib/x.md", "node_modules/m/i.js", "src/a.ts", "src/b.js", "src/test/c.ts", "x.log"].sort((a, b) => a.localeCompare(b)), "the switch opens defaults and ignore files");
-    const crlf = searchFiles(w, { query: "foo", include: "crlf.txt" });
+    assert.deepEqual(paths(await searchFiles(w, { query: "foo" })), REASON, "without filter everything except defaults and .gitignore");
+    assert.deepEqual(paths(await searchFiles(w, { query: "foo", exclusions: false })), ["crlf.txt", "dist/f.ts", "gen/e.ts", "lib/src/d.ts", "lib/x.md", "node_modules/m/i.js", "src/a.ts", "src/b.js", "src/test/c.ts", "x.log"].sort((a, b) => a.localeCompare(b)), "the switch opens defaults and ignore files");
+    const crlf = await searchFiles(w, { query: "foo", include: "crlf.txt" });
     assert.deepEqual(crlf.results[0].matches, [{ line: 1, text: "foo", hits: [[0, 3]] }, { line: 2, text: "foo foo", hits: [[0, 3], [4, 7]] }], "the columns per hit, without \\r");
     assert.equal(crlf.count, 3, "counted per hit");
-    const wordHits = searchFiles(w, { query: "foo", wholeWord: true, include: "./src/a.ts" });
+    const wordHits = await searchFiles(w, { query: "foo", wholeWord: true, include: "./src/a.ts" });
     assert.deepEqual(wordHits.results[0].matches.map((m) => m.line), [1, 4], "whole word: foobar and foo_bar drop out");
-    assert.deepEqual(paths(searchFiles(w, { query: "foo", include: "src" })), ["lib/src/d.ts", "src/a.ts", "src/b.js", "src/test/c.ts"]);
-    assert.deepEqual(paths(searchFiles(w, { query: "foo", include: "./src" })), ["src/a.ts", "src/b.js", "src/test/c.ts"]);
-    assert.deepEqual(paths(searchFiles(w, { query: "foo", include: "*.{ts,md}", exclude: "test, gen" })), ["lib/src/d.ts", "lib/x.md", "src/a.ts"]);
-    assert.deepEqual(paths(searchFiles(w, { query: "foo", include: "node_modules" })), [], "a filter does not open an excluded folder");
-    assert.equal(searchFiles(w, { query: "foo", include: "./src", exclude: "*.ts" }).count, 1);
-    assert.deepEqual(searchFiles(w, { query: "foo", include: "*.ts", open: ["src/fresh.ts", "dist/x.ts", "node_modules/y.ts", "lib/z.md", 3] }).openMatches, ["src/fresh.ts"], "openMatches: only buffers in the area");
-    assert.deepEqual(searchFiles(w, { query: "" }), { results: [], count: 0, files: 0, truncated: false, openMatches: [] });
-    assert.throws(() => searchFiles(w, { query: "(", regex: true }), /Invalid regular expression/);
+    assert.deepEqual(paths(await searchFiles(w, { query: "foo", include: "src" })), ["lib/src/d.ts", "src/a.ts", "src/b.js", "src/test/c.ts"]);
+    assert.deepEqual(paths(await searchFiles(w, { query: "foo", include: "./src" })), ["src/a.ts", "src/b.js", "src/test/c.ts"]);
+    assert.deepEqual(paths(await searchFiles(w, { query: "foo", include: "*.{ts,md}", exclude: "test, gen" })), ["lib/src/d.ts", "lib/x.md", "src/a.ts"]);
+    assert.deepEqual(paths(await searchFiles(w, { query: "foo", include: "node_modules" })), [], "a filter does not open an excluded folder");
+    assert.equal((await searchFiles(w, { query: "foo", include: "./src", exclude: "*.ts" })).count, 1);
+    assert.deepEqual((await searchFiles(w, { query: "foo", include: "*.ts", open: ["src/fresh.ts", "dist/x.ts", "node_modules/y.ts", "lib/z.md", 3] })).openMatches, ["src/fresh.ts"], "openMatches: only buffers in the area");
+    assert.deepEqual(await searchFiles(w, { query: "" }), { results: [], count: 0, files: 0, truncated: false, openMatches: [] });
+    await assert.rejects(searchFiles(w, { query: "(", regex: true }), /Invalid regular expression/);
   } finally { fs.rmSync(w, { recursive: true, force: true }); }
 });
 
-test("(3) parity: the container program searches like B; an excluded folder is not entered", () => {
+test("(3) parity: the container program searches like B; an excluded folder is not entered", async () => {
   const w = tree();
   try {
     const reason = { maxFiles: 5000, maxFile: 1024 * 1024, maxHits: 2000 };
@@ -268,7 +268,7 @@ test("(3) parity: the container program searches like B; an excluded folder is n
       const offArea = JSON.parse(execFileSync(process.execPath, ["-e", PROGRAM, "--", "search", JSON.stringify(o), w], { encoding: "utf8" }));
       assert.equal(offArea.ok, true, JSON.stringify(offArea));
       const inProgram = offArea.results.map((e) => ({ path: e.rel, matches: e.matches })).sort((a, b) => a.path.localeCompare(b.path));
-      const b = searchFiles(w, f);
+      const b = await searchFiles(w, f);
       assert.deepEqual(inProgram, b.results, `case ${JSON.stringify(f)}`);
       assert.deepEqual(offArea.openMatches, b.openMatches, `openMatches ${JSON.stringify(f)}`);
     }

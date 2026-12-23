@@ -19,6 +19,7 @@ import { instanceIsCopy } from "../runs/instance.js";
 import { withLfsEnvironment } from "../runs/lfs-environment.js";
 import * as access from "../runtime/fileAccess.js";
 import { globToRegExp } from "../runtime/fileAccess.js";
+import { boundedWork } from "../runtime/bounded-work.js";
 import crypto from "node:crypto";
 // The ONE rule against detached shells — the same as the PreToolUse hook of the Claude CLI.
 import { DETACH_RULE, detachReason } from "../../mcp/detach-rule.js";
@@ -26,7 +27,6 @@ import { DETACH_RULE, detachReason } from "../../mcp/detach-rule.js";
 import { endText, withNice, waitForCpu, waitText } from "../../mcp/cpu-saver.js";
 import fs from "node:fs";
 import path from "node:path";
-import vm from "node:vm";
 import zlib from "node:zlib";
 
 import { pdfImages, pdfPageCount } from "../doctext.js";
@@ -462,60 +462,40 @@ async function globTool(a, ctx) {
   return globOutput(hits.slice(0, MAX_GLOB_HITS).map((h) => h.p), hits.length);
 }
 // ── Regular expressions of the model ─────────────────────────────────────────────────────────────────────────────────────
-// Grep and the BashOutput filter execute a RegExp the MODEL writes — synchronously in the backend. A pattern with
-// catastrophic backtracking (`(a+)+$` against a long line) would hold the backend's event loop until the gateway
-// replaces the container. So the matching runs in a vm context with a deadline (V8 also interrupts a running RegExp),
-// spread over all files; when it is over, the call fails with a wording that says it was a deadline. Only the time IN
-// the context counts — not reading the files in between: an ordinary pattern over a large tree is slow because the
-// tree is large, not because the pattern is. The cost: one entry into the context per file, not per line.
+// Grep and the BashOutput filter execute a RegExp the MODEL writes. A pattern with catastrophic backtracking (`(a+)+$`
+// against a long line) would hold the backend's event loop until the gateway replaces the container. So the matching
+// runs in a worker thread with a deadline (runtime/bounded-work.js, the same as the editor's search), spread over all
+// files; when it is over, the call fails with a wording that says it was a deadline. Only the time of the matching
+// counts — not reading the files in between: an ordinary pattern over a large tree is slow because the tree is large,
+// not because the pattern is. The cost: one message to the thread per file.
 //
-// The deadline applies per TOOL ROUND, not per call: the calls of a round run in the backend one after another without
-// returning to the event loop (only microtasks), and N Grep calls with a backtracking pattern would hold it for
-// N × deadline in a row. So the engine creates ONE budget per round (`newRegexDeadline`, in the call's context as
-// `regexDeadline`) that Grep and the BashOutput filter share; when it is used up, every further call of the round
-// fails WITHOUT entering the context. Without a budget in the context (a call outside the engine) every call has its own.
+// The deadline applies per TOOL ROUND, not per call: N Grep calls with a backtracking pattern would burn N × deadline.
+// So the engine creates ONE budget per round (`newRegexDeadline`, in the call's context as `regexDeadline`) that Grep
+// and the BashOutput filter share, one expression at a time (`turn`); when it is used up, every further call of the
+// round fails WITHOUT reaching the thread. Without a budget in the context (a call outside the engine) every call has
+// its own.
 const regexDeadline = () => Number(process.env.CBASE_REGEX_DEADLINE_MS) || 5_000;
-const regexContext = vm.createContext({ input: null });
-const REGEX_ROWS = new vm.Script(`(() => {
-  const e = input;
-  const hits = [];
-  if (e.multiline) {
-    const re = e.re;
-    const content = e.content;
-    re.lastIndex = 0;
-    for (let m; (m = re.exec(content)) !== null;) {
-      const startLine = content.slice(0, m.index).split("\\n").length;
-      const endLine = startLine + (m[0].split("\\n").length - 1);
-      for (let l = startLine; l <= endLine; l++) hits.push(l);
-      if (m.index === re.lastIndex) re.lastIndex++;
-    }
-  } else {
-    const rows = e.rows;
-    for (let i = 0; i < rows.length; i++) { e.re.lastIndex = 0; if (e.re.test(rows[i])) hits.push(i + 1); }
-  }
-  return hits;
-})()`, { filename: "cbase-regex-deadline" });
 const regexToExpensive = (ms) => new Error(`The regular expression exceeded the deadline of ${ms} ms (endless backtracking?) — aborted. Use a simpler pattern or narrow the search area.`);
 // The round's budget was already used up before this call (an earlier expression of the same round): this one did not run.
 const regexDeadlinePast = (ms) => new Error(`The deadline of ${ms} ms for regular expressions of this tool round is already exceeded — this expression did not run. Use a simpler pattern or narrow the search area.`);
-/** A budget for one tool round (or, without the engine, one call): `ms` of time in the context, across all files and calls together. */
-export const newRegexDeadline = () => ({ ms: regexDeadline(), consumed: 0, past: false });
+/** A budget for one tool round (or, without the engine, one call): `ms` of matching, across all files and calls together. */
+export const newRegexDeadline = () => ({ ms: regexDeadline(), consumed: 0, past: false, turn: Promise.resolve() });
 /** → the line numbers (1-based) with a match — `multiline` over the whole content, otherwise per line. Throws after the deadline. */
-function regexRows({ re, content = "", rows = [], multiline = false }, deadline) {
-  const rest = deadline.ms - deadline.consumed;
-  if (deadline.past || rest <= 0) { deadline.past = true; throw regexDeadlinePast(deadline.ms); }
-  regexContext.input = { re, content, rows, multiline };
-  const start = performance.now();
-  try { return [...REGEX_ROWS.runInContext(regexContext, { timeout: Math.max(1, Math.ceil(rest)) })]; }
-  catch (e) {
-    // Aborted means the budget is used up — even if the clock measures a few fractions below.
-    if (e?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT") { deadline.past = true; throw regexToExpensive(deadline.ms); }
+async function regexRows({ re, content, multiline = false }, deadline) {
+  const before = deadline.turn;
+  let done;
+  deadline.turn = new Promise((resolve) => { done = resolve; });
+  await before;
+  try {
+    const rest = deadline.ms - deadline.consumed;
+    if (deadline.past || rest <= 0) { deadline.past = true; throw regexDeadlinePast(deadline.ms); }
+    const r = await boundedWork("rows", { source: re.source, flags: re.flags, content, multiline }, { ms: Math.ceil(rest) });
+    deadline.consumed += r.ms;
+    return r.hits;
+  } catch (e) {
+    if (e?.code === "DEADLINE") { deadline.past = true; throw regexToExpensive(deadline.ms); }
     throw e;
-  }
-  finally {
-    deadline.consumed += performance.now() - start;
-    regexContext.input = null;
-  }
+  } finally { done(); }
 }
 
 // File types as with ripgrep --type (the most common ones; everything else goes via glob).
@@ -557,8 +537,7 @@ async function grepTool(a, ctx) {
   let truncated = false;
   const deadline = ctx.regexDeadline || newRegexDeadline(); // ONE budget for all files — and all calls of the tool round
 
-  const scan = (p) => {
-    if (truncated) return;
+  const scan = async (p) => {
     const rel = path.relative(root, p);
     if (typeExts && !typeExts.includes(path.extname(p).slice(1).toLowerCase())) return;
     if (includeRe && !(includeRe.test(rel) || includeRe.test(path.basename(p)))) return;
@@ -566,8 +545,8 @@ async function grepTool(a, ctx) {
     try { const raw = read(p); if (raw.includes(0)) return; content = raw.toString("utf8"); } catch (e) { if (e?.code === "ETOOLARGE") tooBig++; return; }
     const lines = content.split("\n");
     // Multiline: the line number from the character offset, ALL spanned lines marked, empty matches not repeated
-    // endlessly; otherwise per line — both in the context with a deadline (see regexRows).
-    const hitLines = new Set(regexRows({ re, content, rows: lines, multiline }, deadline));
+    // endlessly; otherwise per line — both with the deadline (see regexRows).
+    const hitLines = new Set(await regexRows({ re, content, multiline }, deadline));
     if (!hitLines.size) return;
     const entry = { file: p, count: hitLines.size, lines: [] };
     if (mode === "content") {
@@ -595,8 +574,12 @@ async function grepTool(a, ctx) {
     if (r.error) throw new Error(r.error);
     perFile.push(...r.proFile);
     truncated = r.cutOff;
-  } else if (singleFile) scan(target);
-  else walkFiles(root, { onFile: scan, area });
+  } else if (singleFile) await scan(target);
+  else {
+    const files = [];
+    walkFiles(root, { onFile: (p) => files.push(p), area });
+    for (const p of files) { await scan(p); if (truncated) break; }
+  }
 
   // The cap says that it is one: skipped files are in the output (only possible with an area).
   const skipped = tooBig ? `\n… (${tooBig} ${tooBig === 1 ? "file" : "files"} over ${access.READ_MAX} bytes not searched)` : "";
@@ -643,8 +626,8 @@ function bashTool(a, ctx) {
     const id = "bash_" + crypto.randomUUID().slice(0, 8);
     // The agent's shell carries the LFS environment (runs/lfs-environment.js) — foreground and background.
     const child = inProject(ctx.instance || null, shell, ["-c", command], withLfsEnvironment(ctx.instance || null, { cwd: ctx.cwd, env: ctx.env || process.env, detached: OWN_GROUP }));
-    const rec = { child, buf: "", readOffset: 0, done: false, exitCode: null, command, startedAt: Date.now(), runId: ctx.runId ?? null };
-    const append = (d) => { rec.buf += d; if (rec.buf.length > MAX_OUTPUT * 4) { const drop = rec.buf.length - MAX_OUTPUT * 4; rec.buf = rec.buf.slice(drop); rec.readOffset = Math.max(0, rec.readOffset - drop); } };
+    const rec = { child, buf: "", readOffset: 0, dropped: 0, done: false, exitCode: null, command, startedAt: Date.now(), runId: ctx.runId ?? null };
+    const append = (d) => { rec.buf += d; if (rec.buf.length > MAX_OUTPUT * 4) { const drop = rec.buf.length - MAX_OUTPUT * 4; rec.buf = rec.buf.slice(drop); rec.dropped += drop; rec.readOffset = Math.max(0, rec.readOffset - drop); } };
     // Report the lifecycle. Without these notices only the Claude CLI would know that something runs in the
     // background: an engine run would end as soon as the model has nothing more to say — in the middle of a command
     // still running whose output nobody reads any more.
@@ -703,21 +686,25 @@ function bashTool(a, ctx) {
     return foreground();
   });
 }
-function bashOutputTool(a, ctx) {
+async function bashOutputTool(a, ctx) {
   const rec = bgShells.get(a.bash_id);
   if (!rec) return { content: `Unknown bash_id: ${a.bash_id}`, isError: true };
   let chunk = rec.buf.slice(rec.readOffset);
+  // The end of what is read here, counted from the shell's first character: during the filter more can arrive (`buf` grows, its
+  // front may be dropped) — that belongs to the next retrieval.
+  const end = rec.dropped + rec.buf.length;
+  const ended = rec.done;
   if (a.filter) {
     let re;
     try { re = new RegExp(a.filter); } catch (e) { return { content: `Invalid filter RegExp: ${e.message}`, isError: true }; }
     // With a deadline (see regexRows) — the tool round's budget if the engine passes one; if the filter fails, the
     // output stays unread — the next retrieval gets it.
     const rows = chunk.split("\n");
-    try { chunk = regexRows({ re, rows }, ctx?.regexDeadline || newRegexDeadline()).map((n) => rows[n - 1]).join("\n"); }
+    try { chunk = (await regexRows({ re, content: chunk }, ctx?.regexDeadline || newRegexDeadline())).map((n) => rows[n - 1]).join("\n"); }
     catch (e) { return { content: `filter: ${e.message}`, isError: true }; }
   }
-  rec.readOffset = rec.buf.length;
-  const status = rec.done ? `ended (exit code ${rec.exitCode})` : "running";
+  rec.readOffset = Math.max(rec.readOffset, end - rec.dropped);
+  const status = ended ? `ended (exit code ${rec.exitCode})` : "running";
   const body = chunk.trim() || "(no fresh Output)";
   return { content: `[Status: ${status}]\n${clip(body)}`, isError: false };
 }

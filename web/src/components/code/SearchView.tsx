@@ -102,6 +102,7 @@ export function SearchView({ t, calls, target, preset, editor, onOpen, afterRepl
   const tree = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const runItem = useRef(0);
+  const request = useRef<AbortController | null>(null); // the running search: ended by the next one and by closing the view
   const fields: SearchFields = useMemo(() => ({ query, regex, caseSensitive, wholeWord, include, exclude, exclusions }), [query, regex, caseSensitive, wholeWord, include, exclude, exclusions]);
 
   // A request from outside ("Find in Folder…"): filters open, the folder in, the field focused.
@@ -136,13 +137,15 @@ export function SearchView({ t, calls, target, preset, editor, onOpen, afterRepl
 
   const run = useCallback(async () => {
     const seq = ++runItem.current;
+    request.current?.abort();
+    const ac = request.current = new AbortController();
     const f = fields;
     if (!f.query) { setRes(null); setError(""); setBusy(false); return; }
     setBusy(true); setError("");
     try {
       const open = unsaved();
       const r = await calls<FileSearchResponse>("/files/search", {
-        method: "POST", body: JSON.stringify({ ...f, open: [...open.keys()] }),
+        method: "POST", body: JSON.stringify({ ...f, open: [...open.keys()] }), signal: ac.signal,
       });
       if (seq === runItem.current) setRes({ fields: f, list: hitsList(withBuffers(r.results, open, r.openMatches, f), f), truncated: r.truncated });
     } catch (e) { if (seq === runItem.current) { setError(String((e as Error).message)); setRes(null); } }
@@ -154,6 +157,7 @@ export function SearchView({ t, calls, target, preset, editor, onOpen, afterRepl
     timer.current = setTimeout(() => { void run(); }, 300);
     return () => clearTimeout(timer.current);
   }, [run]);
+  useEffect(() => () => { runItem.current++; request.current?.abort(); }, []);
   // A message ("… replaced") holds until the search changes.
   useEffect(() => { setNotice(""); }, [fields]);
 

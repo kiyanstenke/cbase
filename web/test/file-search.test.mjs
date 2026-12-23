@@ -398,6 +398,7 @@ const SOURCE_CHECKS = {
     const c = withoutComments(q.search);
     assert.ok(c.includes("useMemo(() => ({ query, regex, caseSensitive, wholeWord, include, exclude, exclusions }), [query, regex, caseSensitive, wholeWord, include, exclude, exclusions])"), "the fields are incomplete");
     assert.ok(c.includes("body: JSON.stringify({ ...f, open: [...open.keys()] })"), "the search does not send all fields together with the unsaved buffers");
+    assert.ok(c.includes("request.current?.abort();\n    const ac = request.current = new AbortController();") && c.includes("signal: ac.signal,"), "a new search does not end the running one (the server would go on searching)");
     assert.ok(c.includes("setRes({ fields: f, list: hitsList(withBuffers(r.results, open, r.openMatches, f), f), truncated: r.truncated })"), "the results do not carry their fields or bypass the buffers");
     for (const d of ["aa", "ab", "regex", "preserved", "exclusions"]) assert.ok(c.includes(`data="${d}"`), `the switch ${d} is missing`);
     assert.ok(c.includes("const counts = res ? resultCounts(res.list) : null;"), "the header does not count the rows of the list");
@@ -447,6 +448,7 @@ const SOURCE_CHECKS = {
   },
 };
 const SOURCE_SABOTAGES = {
+  "running search not ended": { file: "search", old: "signal: ac.signal,", fresh: "", catches: "question" },
   "results without fields": { file: "search", old: "setRes({ fields: f, list:", fresh: "setRes({ fields: { ...f, query: \"\" }, list:", catches: "question" },
   "without buffer": { file: "search", old: "body: JSON.stringify({ ...f, open: [...open.keys()] })", fresh: "body: JSON.stringify(f)", catches: "question" },
   "no AB switch": { file: "search", old: "data=\"preserved\"", fresh: "data=\"large\"", catches: "question" },

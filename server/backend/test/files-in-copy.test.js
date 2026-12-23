@@ -145,11 +145,16 @@ test("(1) parity: on the same tree files-in-copy answers like files.js — tree,
     // Plus "whole word" and the filters — the copy gets the fields along (files-in-copy.js).
     for (const o of [{ query: "todo" }, { query: "TODO", caseSensitive: true }, { query: "TODO", exclusions: false, exclude: ".git" }, { query: "todo", open: ["ed/text.txt", "ed/node_modules/x.js", "ed/fresh.md"] }, { query: "^#", regex: true }, { query: "line \\d", regex: true }, { query: "exists-not" },
       { query: "todo", wholeWord: true }, { query: "todo", include: "ed/sub" }, { query: "todo", include: "*.{txt,md}", exclude: "ed/x, *.md" }]) {
-      assert.deepEqual(await copy.searchFiles(inst, W, o), main.searchFiles(W, o), `Suche ${JSON.stringify(o)}`);
+      assert.deepEqual(await copy.searchFiles(inst, W, o), await main.searchFiles(W, o), `Suche ${JSON.stringify(o)}`);
     }
     assert.equal((await copy.searchFiles(inst, W, { query: "todo" })).count > 0, true);
     assert.deepEqual(await copy.searchFiles(inst, W, { query: "" }), { results: [], count: 0, files: 0, truncated: false, openMatches: [] });
     assert.match((await errorOf(copy.searchFiles(inst, W, { query: "(", regex: true }))).message, /Invalid regular expression/);
+    // An expression that never ends: the same deadline and the same message as in B (bounded-work.test.js).
+    await copy.writeFile(inst, W, "ed/evil.txt", `${"a".repeat(40)}!\n`);
+    process.env.CBASE_SEARCH_DEADLINE_MS = "1000";
+    try { assert.match((await errorOf(copy.searchFiles(inst, W, { query: "^(a+)+$", regex: true }))).message, /^Die Suche wurde nach 1 s abgebrochen/); }
+    finally { delete process.env.CBASE_SEARCH_DEADLINE_MS; await copy.deleteEntry(inst, W, "ed/evil.txt"); }
 
     // Name search (@-mentions): the same hits in the same order.
     for (const q of ["deep", "text", "", "ed/", "zork"]) assert.deepEqual(await copy.findFilesByName(inst, W, q, 50), main.findFilesByName(W, q, 50), `Namen ${q}`);

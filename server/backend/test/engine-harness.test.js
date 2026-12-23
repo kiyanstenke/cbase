@@ -1269,22 +1269,16 @@ test("a hook's deadline ends its whole process group — no grandchild survives"
   }
 });
 
-// The deadline for the model's regular expressions used to apply per TOOL CALL. The calls of one round run in B one after the
-// other without returning to the event loop — N Grep calls with a backtracking pattern held B for N × deadline at a stretch (ten
-// calls, 50 s without an event loop). Now ONE budget per round: the first call uses it up, every further one of the round fails
-// WITHOUT entering the context. The entries into the deadline's vm context are counted (no clock: `runInContext` with `input`
-// set). Counter-test: five entries in the first round. The next round has a new budget — an ordinary pattern works there again.
-test("ONE regex budget per tool round — after the call that uses it up, none of the round enters the context", async () => {
-  const vm = (await import("node:vm")).default;
+// The deadline for the model's regular expressions used to apply per TOOL CALL: N Grep calls of one round with a backtracking
+// pattern cost N × deadline. Now ONE budget per round, one expression at a time: the first call uses it up, every further one of
+// the round fails WITHOUT reaching the thread that matches (runtime/bounded-work.js). The pieces of work given to it are counted
+// (no clock). Counter-test: five in the first round. The next round has a new budget — an ordinary pattern works there again.
+test("ONE regex budget per tool round — after the call that uses it up, none of the round reaches the matching thread", async () => {
+  const { boundedCounts } = await import("../electron/server/runtime/bounded-work.js");
   const root = tmpRoot();
   const saved = process.env.CBASE_REGEX_DEADLINE_MS;
   process.env.CBASE_REGEX_DEADLINE_MS = "300";
-  const original = vm.Script.prototype.runInContext;
-  let entrances = 0;
-  vm.Script.prototype.runInContext = function (context, ...rest) {
-    if (context && context.input) entrances++;
-    return original.call(this, context, ...rest);
-  };
+  const before = boundedCounts.rows;
   try {
     fs.writeFileSync(path.join(root, "malicious.txt"), `${"a".repeat(40)}!\nnormal\n`);
     const conn = connector({ turns: [
@@ -1294,7 +1288,7 @@ test("ONE regex budget per tool round — after the call that uses it up, none o
     ] });
     const { res, events } = await runEngine(conn, { cwd: root });
     assert.equal(res.code, 0, res.stderr);
-    assert.equal(entrances, 2, "one entry of the first round (it uses up the budget), one of the second");
+    assert.equal(boundedCounts.rows - before, 2, "one expression of the first round (it uses up the budget), one of the second");
     const [g0, g1, g2, g3, g4, n1] = toolResults(events);
     for (const r of [g0, g1, g2, g3, g4]) {
       assert.equal(r.is_error, true, r.content);
@@ -1303,7 +1297,6 @@ test("ONE regex budget per tool round — after the call that uses it up, none o
     assert.match(g1.content, /of this tool round is already exceeded — this expression did not run/);
     assert.match(n1.content, /malicious\.txt/, "the next round has a new budget");
   } finally {
-    vm.Script.prototype.runInContext = original;
     if (saved === undefined) delete process.env.CBASE_REGEX_DEADLINE_MS; else process.env.CBASE_REGEX_DEADLINE_MS = saved;
     rm(root);
   }
