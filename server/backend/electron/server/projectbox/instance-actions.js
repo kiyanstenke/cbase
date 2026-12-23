@@ -95,6 +95,7 @@ import { broadcast } from "../runtime/sse.js";
 import { dockerIn } from "./docker.js";
 import { ComposeConfigError, LABEL, composeConfig, configKey, labelsOf } from "./compose-config.js";
 import { insideInspect } from "./restore.js";
+import { withoutSuperseded } from "./serverEnd.js";
 
 /** How many open files a repo row and a 409 OPEN_CHANGES name; the count stands next to it (cap with number). */
 export const OPEN_CAP = 50;
@@ -501,7 +502,8 @@ async function stackRestartRun(inst) {
   catch (e) { throw error(500, "STACKS_UNREADABLE", T`The instance's containers cannot be read: ${e?.message || e}`); }
   const stacks = [];
   const between = () => { actionBetween(pid, name, { stacks }); reportAction(pid, name); };
-  for (const s of stacksFrom(inspect)) {
+  // Without the old containers of a renamed stack: they stand stopped until "Remove old containers", their folder has moved away.
+  for (const s of stacksFrom(withoutSuperseded(pid, inspect))) {
     if (!s.config) { stacks.push({ project: s.project, ok: false, error: s.error }); between(); continue; }
     try {
       await dockerIn(container, ["compose", ...s.config.args, "up", "-d", "--build"], { capMs: stackCapMs() });

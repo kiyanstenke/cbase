@@ -600,3 +600,35 @@ test("(7) discarding what git leaves alone (a repo inside, a submodule with chan
   }
 });
 
+// ── (8) The stack restart leaves superseded containers alone ─────────────────────────────────────────────────────────────────────
+// After a layout the old containers of a renamed stack stay, stopped, until the user removes them. Counter-test: stacksFrom over the
+// raw inspect => red (the old project is built again beside the new one, on its ports).
+test("(8) stack restart: a compose project whose containers are superseded is not brought up again", async () => {
+  const fd = await fakeDocker({ compose: { web: { app: { image: "web-img", build: { context: "." } } }, frontend: { app: { image: "web-img", build: { context: "." } } } } });
+  const o = gitLocation("cbase-git-in7s8-");
+  try {
+    await withAgentsServer(async (ctx) => {
+      await withEnvironment({ ...o.env, ...ops(fd, o) }, async () => {
+        const P = path.join(ctx.root, "workspace", "stack-in7s8");
+        fs.mkdirSync(P, { recursive: true });
+        const file = path.join(P, "compose.yml");
+        fs.writeFileSync(file, "services: {}\n");
+        const p = await convertedProject(ctx, fd, o, "Superseded stack", P);
+        const c = `cbase-p-${p.id}`;
+        const labels = (project) => ["--label", `com.docker.compose.project=${project}`, "--label", `com.docker.compose.project.working_dir=${P}`, "--label", `com.docker.compose.project.config_files=${file}`, "--label", "com.docker.compose.service=app"];
+        const old = dx(fd, "exec", c, "docker", "run", "-d", "--name", "web-app-1-old", ...labels("web"), "web-img");
+        dx(fd, "exec", c, "docker", "stop", "web-app-1-old");
+        dx(fd, "exec", c, "docker", "run", "-d", "--name", "frontend-app-1", ...labels("frontend"), "web-img");
+        store.rememberSuperseded({ projectId: p.id, containerId: old, namePrior: "web-app-1", nameNow: "web-app-1-old", stackPrior: "web", stackNow: "frontend" });
+        const r = await post(`${ctx.base}/api/projects/${p.id}/instances/main/stack-restart`, {});
+        assert.equal(r.status, 202, JSON.stringify(r.body));
+        const end = await waitForTruthy(async () => { const a = (await json(`${ctx.base}/api/projects/${p.id}/instances`)).instances[0].action; return a && !a.running ? a : null; }, "the stack restart is through");
+        assert.deepEqual(end.stacks.map((s) => [s.project, s.ok]), [["frontend", true]], JSON.stringify(end));
+        assert.equal(Object.values(fd.state(c).container).find((x) => x.id === old)?.status, "exited");
+      });
+    });
+  } finally {
+    fd.cleanUp();
+    fs.rmSync(o.location, { recursive: true, force: true });
+  }
+});
