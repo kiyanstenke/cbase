@@ -16,10 +16,31 @@ export function setActiveRun(chatId, { kind = "chat", prompt = "", goalDepth = 0
               VALUES (?, ?, ?, ?, ?, ?, 0, ?)
               ON CONFLICT(chat_id) DO UPDATE SET kind=excluded.kind, prompt=excluded.prompt,
                 goal_depth=excluded.goal_depth, attachments=excluded.attachments, announcements=excluded.announcements,
-                started_at=excluded.started_at`)
+                started_at=excluded.started_at, turn_after=0`)
     .run(chatId, kind, prompt || "", goalDepth | 0, attachments ? JSON.stringify(attachments) : "",
       Array.isArray(announcements) && announcements.length ? JSON.stringify(announcements) : "", startedAt);
 }
+/**
+ * Another turn begins in the process of the running one (runs/active-turn.js): the row now names THIS turn. `started_at` stays the
+ * start of the process (the late booking counts the consumption from it, runs/lateBooking.js); `turn_after` is the newest history
+ * row before the turn — what comes after it is its partial output. The attempts start anew: the turn before went through.
+ * `kind` and `goal_depth` stay: they belong to the RUN, and its end asks them whatever its last turn was (a scheduled run is
+ * concluded by its cause). A missing row is not created. Returns whether set.
+ */
+const setActiveRunTurn = (chatId, { prompt = "", attachments = null, announcements = null } = {}) =>
+  db.prepare(`UPDATE active_runs SET prompt = ?, attachments = ?, announcements = ?, attempts = 0,
+                turn_after = (SELECT COALESCE(MAX(id), 0) FROM messages WHERE chat_id = ?) WHERE chat_id = ?`)
+    .run(prompt || "", attachments ? JSON.stringify(attachments) : "",
+      Array.isArray(announcements) && announcements.length ? JSON.stringify(announcements) : "", chatId, chatId).changes > 0;
+/** An input picked up in the middle of the running turn: added to its prompt, attachments and announcements. */
+const extendActiveRunTurn = (chatId, { prompt = "", attachments = null, announcements = null } = {}) => {
+  const r = listActiveRuns().find((x) => x.chatId === chatId);
+  if (!r) return false;
+  const files = [...(r.attachments || []), ...(attachments || [])];
+  const known = [...r.announcements, ...(announcements || [])];
+  return db.prepare("UPDATE active_runs SET prompt = ?, attachments = ?, announcements = ? WHERE chat_id = ?")
+    .run([r.prompt, prompt].filter(Boolean).join("\n\n"), files.length ? JSON.stringify(files) : "", known.length ? JSON.stringify(known) : "", chatId).changes > 0;
+};
 export const clearActiveRun = (chatId) => db.prepare("DELETE FROM active_runs WHERE chat_id = ?").run(chatId).changes;
 // Broken JSON in `announcements` yields `[]` — the resume then runs without an announcement instead of not at all.
 const announcementsRead = (raw) => {
@@ -29,13 +50,14 @@ const announcementsRead = (raw) => {
 // `session`/`provider`/`model` (schema "active-runs-consumption"): the session the running turn reported — a main
 // turn books its consumption only at its end (runs/booking.js); if the process dies before, the restart books the
 // turn from this session file afterwards (runs/lateBooking.js), from `started_at`. Without the columns they read
-// empty.
+// empty. `turnAfter` (schema "active-runs-turn"): 0 for the turn the run began with and for every row written before the column —
+// then `startedAt` is the turn's start.
 export const listActiveRuns = () =>
   db.prepare("SELECT * FROM active_runs")
     .all().map((r) => ({
       chatId: r.chat_id, kind: r.kind, prompt: r.prompt, goalDepth: r.goal_depth, attempts: r.attempts, startedAt: r.started_at,
       attachments: r.attachments ? JSON.parse(r.attachments) : null, announcements: announcementsRead(r.announcements),
-      session: r.session || "", provider: r.provider || "", model: r.model || "",
+      session: r.session || "", provider: r.provider || "", model: r.model || "", turnAfter: Number(r.turn_after) || 0,
     }));
 /**
  * Record the session of the running turn (see listActiveRuns) — a missing row is not created. Returns whether set.
@@ -173,6 +195,12 @@ function initActiveRunConsumptionSchema() {
     if (!have.has(col)) db.exec(`ALTER TABLE active_runs ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
   }
 }
+// The running turn of a process that carries several: column `active_runs.turn_after` (see setActiveRunTurn). Registration
+// "active-runs-turn" in store.js.
+function initActiveRunTurnSchema() {
+  if (db.prepare("PRAGMA table_info(active_runs)").all().some((c) => c.name === "turn_after")) return;
+  db.exec("ALTER TABLE active_runs ADD COLUMN turn_after INTEGER NOT NULL DEFAULT 0");
+}
 function createHint(chatId, text, { source = "", at = Date.now() } = {}) {
   return Number(db.prepare("INSERT INTO chat_hints (chat_id, source, text, created_at) VALUES (?, ?, ?, ?)")
     .run(chatId, String(source || ""), String(text), at).lastInsertRowid);
@@ -189,4 +217,4 @@ function deleteHints(ids) {
 }
 const deleteChatHints = (chatId) =>
   db.prepare("DELETE FROM chat_hints WHERE chat_id = ?").run(chatId).changes;
-export { initAnnouncementsSchema, initActiveRunConsumptionSchema, setActiveRunSession, initHintSchema, createHint, openHints, deleteHints, deleteChatHints };
+export { initAnnouncementsSchema, initActiveRunConsumptionSchema, initActiveRunTurnSchema, setActiveRunTurn, extendActiveRunTurn, setActiveRunSession, initHintSchema, createHint, openHints, deleteHints, deleteChatHints };

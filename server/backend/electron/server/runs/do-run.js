@@ -48,7 +48,8 @@ import { staysInArchive, fetchBack } from "./archive.js";
 import { depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHints, earmarkCompaction } from "./hints.js";
 import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js"; // the agenda: fixed sentence in the prompt, content once per new session
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
-import { announcementsFrom, turnBegins, turnPast } from "./human-input.js";
+import { announcementsFrom, turnBegins, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
+import { turnTakesOver } from "./active-turn.js";
 import { instanceFromIdentifier, instanceOfChat, pinTurn, turnInstanceDifferent, turnIdentifier, releaseTurn, turnCheckOpen } from "./instance.js";
 import { yieldNotice } from "./wait-phase-yield.js";
 import { sessionConfirmed, sessionForStart, sessionTransferHint, sessionLostText } from "./session-location.js";
@@ -722,10 +723,12 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       const child = runChildren.get(chat.id);
       if (typeof child?.cbaseInject !== "function") return false;
       const batch = agentController.takeReports();
-      if (!child.cbaseInject(agentController.reportText(batch), { synthetic: true })) {
+      const report = agentController.reportText(batch);
+      if (!child.cbaseInject(report, { synthetic: true })) {
         agentController.createBack(batch);
         return false;
       }
+      turnTakesOver(chat.id, { prompt: report });
       turnBegins(chat.id, [{ cause: "agent" }]); // a new turn, without human input
       setWaiting(false);
       return true;
@@ -755,6 +758,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // The chat stands elsewhere — the continuation becomes the next turn THERE, not a new one in this process.
       if (turnInstanceDifferent(chat.id)) { wakeupRelease(); publishBackground(); return inNewInstance(text); }
       if (!child.cbaseInject(text, { synthetic: true })) return false;
+      turnTakesOver(chat.id, { prompt: text });
       turnBegins(chat.id, [{ cause: "wakeup" }]); // a new turn, without human input
       wakeupRelease();
       bgIdleUntil = 0;
@@ -822,20 +826,21 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // state lie then — counters do not.
     let resultsSeen = 0;      // completed turns
     let turnActive = true;    // is a turn running right now? (the first begins with the prompt)
+    let turnDone = null;      // identifier of the turn the last result ended (human-input.js) — a handover begins the next
     let agentOwedResults = 0; // up to which turn count an agent's report is outstanding
     let agentDrainUntil = 0;  // ABSOLUTE deadline for it (see holdMs) — otherwise it extends endlessly
     // How long stdin must stay open after this turn. Infinity = unlimited (something demonstrably still runs), 0 = no
     // reason left, otherwise the remaining deadline in ms. All deadlines are stored ABSOLUTE (bgIdleUntil, wakeupAt)
     // so recomputing at expiry does not extend endlessly.
+    // Work of its own this turn waits for. The native subagents hold only if the run kind says so (runs/hooks.js `hold`).
+    // The second kind: a running dynamic workflow OF THE STEP holds a holding turn too — asked at the ONE query
+    // (runs/background.js), not at the core: the workflow lives outside every turn, and its completion notice arrives in
+    // this turn via the wake path (waiting phase). A workflow from an earlier message does not hold (`step` false).
+    const heldByWork = () => Boolean(holdAgents && (agentController?.liveCount() || agentController?.reportsOpen()
+      || backgroundWork(chat.id).some((h) => h.kind === "dynworkflow" && h.step)));
     const holdMs = () => {
       if (monitors.size) return Infinity;
-      // The native subagents hold only if the run kind says so (runs/hooks.js `hold`).
-      if (holdAgents && (agentController?.liveCount() || agentController?.reportsOpen())) return Infinity;
-      // The second kind: a running dynamic workflow OF THE STEP holds a holding turn too — asked at the ONE query
-      // (runs/background.js), not at the core: the workflow lives outside every turn, and its completion notice
-      // arrives in this turn via the wake path (waiting phase). A workflow from an earlier message does not hold
-      // (`step` false).
-      if (holdAgents && backgroundWork(chat.id).some((h) => h.kind === "dynworkflow" && h.step)) return Infinity;
+      if (heldByWork()) return Infinity;
       let ms = 0;
       // ABSOLUTE, not relative: with "ms = AGENT_DRAIN_MS" every recomputation would extend the deadline by another
       // 30 s (armDrain recomputes at expiry) — the run would NEVER expire. If the CLI uses a background agent's report
@@ -1252,6 +1257,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       } else if (evt.type === "result") {
         resultsSeen += 1;
         turnActive = false;
+        turnDone = currentTurn(chat.id);
         // A turn marked as an error: that too can survive the process (the CLI concludes the turn and waits for the
         // next input). Keep the text for the limit check.
         // Three forms of the wording: the loop engine writes `error.message`; the ERROR variant of the Claude CLI
@@ -1318,7 +1324,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // clear the active_runs row, and nobody would continue the turn after the container's replacement. Hence: session
     // and row stay, a hint row says so, and resumeInterruptedWork continues the turn in the new process.
     // A false alarm of the foreign marker costs at most the continuation of this turn at the next start.
-    if (!aborted && res.code !== 0 && res.resultText === null && serverEnds()) {
+    // "Without a result" means THIS turn's: a process that carries several turns has the results of the earlier ones, Codex
+    // closes also a killed process with a `result` event (`turnOpen`), and a turn waiting for work of its own (a graph step for
+    // its subagents) is not through either.
+    const turnUnfinished = () => res.turnOpen === true || res.resultText === null || turnActive || currentTurn(chat.id) !== turnDone || heldByWork();
+    if (!aborted && res.code !== 0 && serverEnds() && turnUnfinished()) {
       atServerEnd = true;
       store.addMessage(chat.id, "hint", T("The turn was interrupted by a server restart — it will continue after the start."));
       sse(chat.id, { type: "harness", subtype: "run_interrupted_server_end" });
@@ -1513,8 +1523,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // active_runs row). Otherwise: delete the run marker (release crash persistence) and send the sidebar status.
     if (!handedOff) {
       airlockExpiry(chat.id); // the run token of the Coding MCP airlock (on the retry the recursive call writes a new one)
-      hintsConsumed(hintIds); // exactly those carried; on the retry the recursive call carries them
-      if (!atServerEnd) { try { store.clearActiveRun(chat.id); } catch {} }
+      // Exactly those carried; on the retry the recursive call carries them, at the server's end the repetition does.
+      if (!atServerEnd) {
+        hintsConsumed(hintIds);
+        try { store.clearActiveRun(chat.id); } catch {}
+      }
       // Mirror the chat browser's logins back into the workspace stock (the browser ended with the run, so the cookie
       // DB is closed) → future chats inherit the sign-in.
       // Not if the turn worked in the chat browser: there was no Playwright profile; the chat browser mirrors its
@@ -1523,7 +1536,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // Hook "beforeRunBroadcast", consumer: the end of a scheduled run — conclude the row, advance the occurrence,
       // notification — BEFORE the broadcast, so the list already sees the final state on refresh. A parked run (limit)
       // has not ended; it is concluded on continuation — whether scheduled run and whether parked, the consumer checks.
-      fireHooks("beforeRunBroadcast", { chat, error: scheduleError, resultText: scheduleResult, parked: scheduleParked, cause, aborted: runAborted, inputs });
+      // Nor has a turn the server's end interrupted: no end of any kind is reported, the restart runs it again.
+      if (!atServerEnd) fireHooks("beforeRunBroadcast", { chat, error: scheduleError, resultText: scheduleResult, parked: scheduleParked, cause, aborted: runAborted, inputs });
       // Parked at the limit (waiting row written while the chat still stood in `running`): the row goes to the clients
       // ONLY NOW — for a running chat autoContinueView is silent, so maybeAutoContinue sent `null` above. Without this
       // repetition the strip would be invisible until the next reload. The same for a compact or judge row that
@@ -1549,15 +1563,18 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         // push right after would be the same required attention twice.
         // A scheduled run reports through its own notification (written by the run end); the human's turns in the
         // same chat do not.
-        push: pushByKind && !openAskOf(chat.id) && !chat.scheduleRunId && !(chat.jobId && cause === "schedule") && finishedAllowed,
+        push: !atServerEnd && pushByKind && !openAskOf(chat.id) && !chat.scheduleRunId && !(chat.jobId && cause === "schedule") && finishedAllowed,
       });
       // The turn completion: an earmarked graph workflow begins NOW — `running` has fallen, the driver starts its
       // first step as a run of its own. The start turn does not count as a step: `workflowRunning` above was false for
       // it (the run only arises here), so the workflow gate did not see it.
-      const completion = turnCompletion(chat, { clean: runCleanEnded, aborted: runAborted, parked: scheduleParked });
+      // Not for a turn the server's end interrupted: no graph start, no "end" (a child chat would report "no answer" to its
+      // parent, a goal be judged), and the queue stays in its table — its head started now would take the active_runs row away
+      // from the interrupted turn. After the restart that turn runs first and hands the queue on at its result.
+      const completion = atServerEnd ? null : turnCompletion(chat, { clean: runCleanEnded, aborted: runAborted, parked: scheduleParked });
       // Autocompact, queue, end hook and target gate: the verdict at the end of work (see workEnd). The field
       // `workflowStarted` stands ONLY when it is true — the verdict may be stored (deferVerdict).
-      queuedFollowup = workEnd(chat, chatNow, {
+      queuedFollowup = atServerEnd ? null : workEnd(chat, chatNow, {
         runCleanEnded, lastResponse, error: scheduleError, parked: scheduleParked, runBegin, target,
         ...(completion?.started === true ? { workflowStarted: true } : {}),
       });

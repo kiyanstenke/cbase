@@ -584,7 +584,7 @@ test("(e) real tree: DDL == registration, the named schemas and topic files", ()
   assert.equal(r.ok, true);
   assert.deepEqual(r.carrier, ["store/account.js", "store/agenda-upkeep.js", "store/agenda.js", "store/chat-search.js", "store/chats.js", "store/child-chats.js", "store/dynworkflow-runs.js", "store/dynworkflows.js", "store/graph-starts.js", "store/instructions.js", "store/notes.js", "store/outer-loop.js", "store/preview-links.js", "store/project-instances.js", "store/project-layout.js", "store/project-relocations.js", "store/project-setup.js", "store/questions.js", "store/runs.js", "store/scheduled.js", "store/skill-history.js", "store/stack-copies.js", "store/subagents.js", "store/timeline.js", "store/toolchain.js", "store/ultracode-reminder.js"]);
   assert.deepEqual(r.topicFiles, ["store/account.js", "store/adjust-removed.js", "store/agenda-upkeep.js", "store/agenda.js", "store/channels-removed.js", "store/chat-search.js", "store/chats.js", "store/child-chats.js", "store/dynworkflow-runs.js", "store/dynworkflows.js", "store/graph-starts.js", "store/instructions.js", "store/notes.js", "store/outer-loop.js", "store/preview-links.js", "store/project-instances.js", "store/project-layout.js", "store/project-relocations.js", "store/project-setup.js", "store/questions.js", "store/runs.js", "store/scheduled.js", "store/skill-history.js", "store/stack-copies.js", "store/subagents.js", "store/timeline.js", "store/toolchain.js", "store/ultracode-reminder.js"]);
-  assert.equal(r.schemata.length, 41);
+  assert.equal(r.schemata.length, 42);
   assert.ok(r.schemata.every((s) => s.path === "store.js"), "every registration is in the facade — the list is ONE place");
-  assert.equal(schemaRegistryText(r), "41 schemas from 28 topic files — DDL == registration");
+  assert.equal(schemaRegistryText(r), "42 schemas from 28 topic files — DDL == registration");
 });

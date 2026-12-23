@@ -138,7 +138,8 @@ function resumeInterruptedWork() {
     // Remove the partial output of the aborted turn (everything from the run start on), then run it again cleanly.
     // Resume automatically uses the stored claudeSessionId (previous turn) if there is one — otherwise a fresh run
     // with the same prompt.
-    try { if (r.startedAt) store.deleteMessagesFrom(r.chatId, r.startedAt); } catch {}
+    // If the process had already begun a later turn, only that one is repeated: the answers of the turns before stay.
+    try { if (r.turnAfter) store.deleteMessagesAfter(r.chatId, r.turnAfter); else if (r.startedAt) store.deleteMessagesFrom(r.chatId, r.startedAt); } catch {}
     try { store.bumpActiveRunAttempts(r.chatId); } catch {}
     store.addMessage(r.chatId, "meta", JSON.stringify({ resumed: true, at: Date.now() }));
     sse(r.chatId, { type: "harness", subtype: "run_resumed" });

@@ -392,6 +392,7 @@
     "tool-runtime-copy.test.js",
     "tool-runtime.test.js",
     "tts.test.js",
+    "server-end-turns.test.js",
     "turn-server-end.test.js",
     "clock-counts.test.js",
     "clock-time-zone.test.js",

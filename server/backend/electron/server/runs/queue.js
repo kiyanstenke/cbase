@@ -22,6 +22,8 @@ import { managerLocked, managerLockText } from "./manager-lock.js";
 import { staysInArchive } from "./archive.js";
 import { bypassedCard, bypassedSet } from "./ask.js";
 import { depositHint, hintFence, withHints } from "./hints.js";
+import { serverEnds } from "./server-end.js";
+import { turnPicksUp, turnTakesOver } from "./active-turn.js";
 
 
 // `controllable`: only what the USER queued may be taken along by "steer". An event entry carries a
@@ -164,6 +166,13 @@ function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: c
     const position = enqueueRunInput(id, entry);
     return { ok: true, queued: true, injected: false, afterGate: true, position, queue: publicPendingInputs(id), entryId: entry.id };
   }
+  // The server is ending and this chat's turn was interrupted by it: its active_runs row carries it into the next process. A
+  // turn begun now would overwrite the row — the message waits in the queue and runs after the interrupted turn.
+  if (!running.has(id) && serverEnds() && store.listActiveRuns().some((r) => r.chatId === id)) {
+    const entry = { id: crypto.randomUUID(), prompt, display, attachments: attachments || [], cause, causeSpecified, silent, ...withDetails };
+    const position = enqueueRunInput(id, entry);
+    return { ok: true, queued: true, injected: false, locked: true, position, queue: publicPendingInputs(id), entryId: entry.id };
+  }
   if (running.has(id) || parked || decides) {
     const entry = { id: crypto.randomUUID(), prompt, display, attachments: attachments || [], cause, causeSpecified, silent, ...withDetails };
     const position = enqueueRunInput(id, entry);
@@ -231,7 +240,11 @@ function injectEntry(chatId, entry) {
   if (typeof child?.cbaseInject !== "function") return false;
   // Not typed by the human (completion notice, event, message …) ⇒ marked as such for the CLI (providers/connectors/claude.js).
   const synthetic = humanFrom([inputOf(entry)]).length === 0;
-  if (!child.cbaseInject(withHints(cardsFence(chatId, [entry]), entry.prompt), { synthetic })) return false;
+  const input = withHints(cardsFence(chatId, [entry]), entry.prompt);
+  if (!child.cbaseInject(input, { synthetic })) return false;
+  // Before the entry leaves the queue: from here the restart has it (runs/active-turn.js).
+  const pickup = { prompt: input, attachments: entry.attachments, inputs: [inputOf(entry)] };
+  if (runWaiting.has(chatId)) turnTakesOver(chatId, pickup); else turnPicksUp(chatId, pickup);
   const queue = pendingRunInputs.get(chatId) || [];
   const i = queue.indexOf(entry);
   if (i >= 0) queue.splice(i, 1);
@@ -311,10 +324,15 @@ function injectNextRunInput(chatId) {
   // turn's ultracode reminder; it is counted only once the handover succeeded.
   const inputs = block.map(inputOf);
   const preamble = injectionPreamble(chatId, inputs);
-  const input = withTurnPreamble(block.map((e) => e.prompt).filter(Boolean).join("\n\n"), preamble?.text || "");
+  const prompt = block.map((e) => e.prompt).filter(Boolean).join("\n\n");
+  const input = withTurnPreamble(prompt, preamble?.text || "");
+  const fence = cardsFence(chatId, block);
   // A bundle without any human input is marked as not typed (providers/connectors/claude.js); one human line keeps the bundle the user's.
   const synthetic = humanFrom(inputs).length === 0;
-  if (!child.cbaseInject(withHints(cardsFence(chatId, block), input), { synthetic })) return false;
+  if (!child.cbaseInject(withHints(fence, input), { synthetic })) return false;
+  // Before the bundle leaves the queue: from here the restart has it (runs/active-turn.js) — without the preamble, a repetition
+  // computes its own.
+  turnTakesOver(chatId, { prompt: withHints(fence, prompt), attachments: block.flatMap((e) => e.attachments || []), inputs });
   preamble?.confirm();
   bundleWithdraw(queue, block);
   if (!queue.length) pendingRunInputs.delete(chatId);

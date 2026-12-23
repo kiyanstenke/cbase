@@ -52,7 +52,7 @@ import { registerSchema } from "./store/schema.js";
 import { removeChannels } from "./store/channels-removed.js";
 import { removeAdjust } from "./store/adjust-removed.js";
 import { initArchiveReasonSchema, initArchiveSchema, initChatJobSchema, initChatInstanceSchema, initEffortOwnSchema, initUpstreamSchema, initTargetPauseSchema, migrateUltraToMax } from "./store/chats.js";
-import { initActiveRunConsumptionSchema, initAnnouncementsSchema, initHintSchema } from "./store/runs.js";
+import { initActiveRunConsumptionSchema, initActiveRunTurnSchema, initAnnouncementsSchema, initHintSchema } from "./store/runs.js";
 import { initSubagentsSchema } from "./store/subagents.js";
 import { initDynWorkflowSchema } from "./store/dynworkflows.js";
 import { initDynWorkflowRunSchema } from "./store/dynworkflow-runs.js";
@@ -117,6 +117,9 @@ registerSchema("active-runs-announcements", initAnnouncementsSchema);
 // with the process is booked afterwards from it (runs/lateBooking.js). Without this line holding it would fail silently and the
 // turn would stay unbooked.
 registerSchema("active-runs-consumption", initActiveRunConsumptionSchema);
+// The turn a restart runs again when a process carried several: column `turn_after` on `active_runs` (store/runs.js,
+// runs/active-turn.js). Without this line every setActiveRun would fail: no run would survive a restart.
+registerSchema("active-runs-turn", initActiveRunTurnSchema);
 // The graph workflow starts from the chat: table `graph_starts` with three indexes (store/graph-starts.js). Without this line
 // `cbase_workflow_start` would accept nothing (no such table), and no start would be visible in list, stop or event.
 registerSchema("graph-starts", initGraphStartSchema);

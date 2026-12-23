@@ -406,6 +406,11 @@ export const listOpenAsks = () =>
 export const deleteMessagesFrom = (chatId, ts) =>
   db.prepare("DELETE FROM messages WHERE chat_id = ? AND created_at >= ? AND role NOT IN ('workflow','user')")
     .run(chatId, ts).changes;
+// The same for a LATER turn of a process (store/runs.js setActiveRunTurn): everything behind the row the turn began after — by id,
+// because the answer of the turn before may carry the same millisecond.
+const deleteMessagesAfter = (chatId, afterId) =>
+  db.prepare("DELETE FROM messages WHERE chat_id = ? AND id > ? AND role NOT IN ('workflow','user')")
+    .run(chatId, afterId).changes;
 
 // ── Archive ──────────────────────────────────────────────────────────────────
 // `archived_at` (ms, NULL = active) on chat and folder is the only truth about "archived". The lists above filter
@@ -746,6 +751,6 @@ export { initArchiveReasonSchema, autoArchiveCandidates, autoArchiveCandidate };
 export { setRowsObserver };
 
 // The role `input` (see listMessages): the look-back of the loop engine and the retry in runs/do-run.js — wrapper.
-export { listMessagesWithInputs, deleteInputs };
+export { listMessagesWithInputs, deleteInputs, deleteMessagesAfter };
 // The window of the history (chats/log-window.js — the rule is there, the queries here).
 export { listMessagesBefore, listMessagesArea, lastLimitUntil, hasMessagesBefore, getMessageRow };
