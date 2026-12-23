@@ -220,6 +220,7 @@
     "communication-graph.test.js",
     "communication-chat.test.js",
     "workflow-gate-human-only.test.js",
+    "workflow-verdict-material.test.js",
     "communication-read.test.js",
     "communication-send.test.js",
     "communication-search.test.js",

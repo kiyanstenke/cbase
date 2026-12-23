@@ -8,7 +8,7 @@ import { ultracodeFollowUp } from "../chats/ultracode.js";
 import * as wf from "../workflows.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
-import { WORKFLOW_MAX_STEPS, WORKFLOW_MAX_VISITS, closeRunStep, emitWorkflowRun, runStillOur, logRunStep, notifyNodeReached, runLockKey, runStepStart, workflowGraph, workflowIntent, workflowNote } from "./run-state.js";
+import { WORKFLOW_MAX_STEPS, WORKFLOW_MAX_VISITS, closeRunStep, emitWorkflowRun, runStillOur, lastOutput as lastOutputValue, logRunStep, notifyNodeReached, runLockKey, runStepStart, stepSkipped, workflowGraph, workflowIntent, workflowNote } from "./run-state.js";
 import { agentRunFor, agentModelFor } from "../settings/agent-models.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { autocompactPercent, clearChatContext, compactChatContext, compactionDue, switchChatProvider, unsummarized } from "../runs/post-run.js";
@@ -85,7 +85,7 @@ function beginWorkflow(chatArg, workflow, input = "", opts = {}) {
   logRunStep(run, "start", { detail: { name: workflow.name, total, approx, input: String(input || "").slice(0, 4000) } });
   workflowNote(chat.id, { kind: "start", name: workflow.name, total, approx });
   emitWorkflowRun(chat.id, run);
-  driveWorkflow(chat.id, "", { change }).catch((e) => console.error("[workflow] start failed:", e?.message || e));
+  driveWorkflow(chat.id, null, { change }).catch((e) => console.error("[workflow] start failed:", e?.message || e));
   return { run };
 }
 // The ONE wording with which a workflow ends when a verdict failed at the usage limit (or at the
@@ -215,8 +215,8 @@ async function verdictOneshot(chat, prompt, model = "", { overruled = false } = 
 
 // Verdict on a condition. Two attempts; after that rather fail honestly than guess — a wrongly
 // guessed branch would work off half the workflow on the wrong branch.
-async function judgeWorkflowCondition(chat, node, lastOutput, vars, loop, arrival, { overruled = false } = {}) {
-  const prompt = wf.conditionPrompt({ node, lastOutput, vars, loop, arrival });
+async function judgeWorkflowCondition(chat, node, lastOutput, vars, loop, arrival, { overruled = false, skipped = false } = {}) {
+  const prompt = wf.conditionPrompt({ node, lastOutput, vars, loop, arrival, skipped });
   // Raw output and errors of the attempts are PASSED ALONG, not swallowed: if the verdict fails,
   // exactly that is the question when debugging ("what did the model answer instead?").
   const tries = [];
@@ -272,8 +272,8 @@ function doneJudgeModel(run) {
   return agentModelFor("workflow");
 }
 // List of a loop without fixed elements.
-async function produceWorkflowList(chat, node, lastOutput, vars, { overruled = false } = {}) {
-  const prompt = wf.loopListPrompt({ node, lastOutput, vars });
+async function produceWorkflowList(chat, node, lastOutput, vars, { overruled = false, skipped = false } = {}) {
+  const prompt = wf.loopListPrompt({ node, lastOutput, vars, skipped });
   const tries = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     let out = "";
@@ -314,7 +314,9 @@ const COMPACTION_KINDS = new Set(["instruction", "parallel", "review"]);
 // this window would start a turn of its own right away, the driver would return at `running`, and the gate afterwards
 // would take the reply as the result of the step whose job never went out. When the last decision ends, the queue
 // drains (end, wait) or goes along with the step just started (whose `running` then holds it).
-async function driveWorkflow(chatId, lastOutput = "", opts = {}) {
+// `lastOutput`: the result of the step that just ended (may be empty). Whoever continues without one — an answer, an approval,
+// a skip, a caught-up compaction — leaves it out, and the driver takes the run's last one (run-state.js).
+async function driveWorkflow(chatId, lastOutput = null, opts = {}) {
   workflowDecidesOn(chatId);
   try { return await driveWorkflowIntern(chatId, lastOutput, opts); }
   finally {
@@ -323,7 +325,7 @@ async function driveWorkflow(chatId, lastOutput = "", opts = {}) {
     }
   }
 }
-async function driveWorkflowIntern(chatId, lastOutput = "", { overruled = false, change = null } = {}) {
+async function driveWorkflowIntern(chatId, given = null, { overruled = false, change = null } = {}) {
   // The gate calls from inside doRun — let its finally block pass first, otherwise the next
   // turn would stand in the `running` set of the one just ending.
   await Promise.resolve();
@@ -335,6 +337,7 @@ async function driveWorkflowIntern(chatId, lastOutput = "", { overruled = false,
     sse(chatId, { type: "harness", subtype: "chat_settings", ...change });
     broadcast({ type: "chat_meta", chatId });
   }
+  const lastOutput = given ?? lastOutputValue(store.getWorkflowRun(chatId)?.id);
   for (let guard = 0; guard < 200; guard++) {
     const chat = store.getChat(chatId);
     const run = store.getWorkflowRun(chatId);
@@ -637,7 +640,7 @@ async function driveWorkflowIntern(chatId, lastOutput = "", { overruled = false,
       // appear once more one node later.
       const arrivalHere = cursor?.arrival || null;
       if (arrivalHere) cursor = wf.withoutArrival(cursor);
-      const verdict = await judgeWorkflowCondition(chat, node, lastOutput, vars, loop, arrivalHere, { overruled });
+      const verdict = await judgeWorkflowCondition(chat, node, lastOutput, vars, loop, arrivalHere, { overruled, skipped: stepSkipped(run.id) });
       const base = { nodeId: node.id, nodeTitle: title, step: run.step };
       // Seconds lie between question and answer. If the human skipped, cancelled or stopped in
       // that time, the cursor no longer belongs to this call — then write NOTHING more
@@ -677,7 +680,7 @@ async function driveWorkflowIntern(chatId, lastOutput = "", { overruled = false,
       const base = { nodeId: node.id, nodeTitle: title, step: run.step };
       let items = node.items?.length ? node.items : null;
       if (!items) {
-        const produced = await produceWorkflowList(chat, node, lastOutput, vars, { overruled });
+        const produced = await produceWorkflowList(chat, node, lastOutput, vars, { overruled, skipped: stepSkipped(run.id) });
         if (!runStillOur(chatId, run)) return;
         if (produced.limited && await parkJudge(chat, produced.error, { at: "workflow", lastOutput })) {
           logRunStep(run, "loop", { ...base, detail: { limited: true, prompt: produced.prompt, ms: Date.now() - t0 } });

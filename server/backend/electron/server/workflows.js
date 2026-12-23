@@ -1392,6 +1392,11 @@ export function reviewAnswerPrompt({ node, round, question, answer }) {
   ].join("\n");
 }
 
+// The material of a verdict: the result of the step before it — or, when that step was skipped, of the last one that ran.
+const materialHead = (skipped) => (skipped
+  ? "The human SKIPPED the step before this point, it has no result. Result of the last step that did run:"
+  : "Result of the step executed last:");
+
 // Prompt for the condition verdict (small model, no turn in the chat).
 // LOOK UP NOTHING, "unclear" instead of guessing: the verdict runs sandboxed (runs/sandboxing.js — empty folder, no
 // tools) and sees only what stands here. A condition about something that was not in the output of the step before used
@@ -1399,7 +1404,7 @@ export function reviewAnswerPrompt({ node, round, question, answer }) {
 // run visibly with it on the same path as an unreadable verdict (workflows/driver.js judgeWorkflowCondition). The words
 // "list"/"JSON array" do NOT belong in this prompt: the fake CLIs of the workflow tests recognize the loop list by them,
 // BEFORE the condition.
-export function conditionPrompt({ node, lastOutput, vars, loop, arrival }) {
+export function conditionPrompt({ node, lastOutput, vars, loop, arrival, skipped = false }) {
   return [
     "You soberly decide ONE condition in a workflow.",
     "You can look up NOTHING — no files, no tools, no network. You decide solely on what stands below.",
@@ -1416,7 +1421,7 @@ export function conditionPrompt({ node, lastOutput, vars, loop, arrival }) {
     // note, because it determines the further way. (The exit of a cycle can be a switch.)
     arrivalSentence(arrival) ? `\n(${arrivalSentence(arrival)})` : "",
     "",
-    "Result of the step executed last:",
+    materialHead(skipped),
     clipForVerdict(lastOutput || "(no previous step)", RESULT_MAX),
   ].filter(Boolean).join("\n");
 }
@@ -1507,7 +1512,7 @@ export function capAnswerPrompt({ node, count, question, answer }) {
 // list, the loop ran zero rounds, the run ended "done", and nobody saw that nothing had ever been enumerated. `[]`
 // stays the REAL empty list ("there is nothing to do"); "unclear" is a value of its own, and the driver ends the run
 // visibly with it (workflows/driver.js produceWorkflowList).
-export function loopListPrompt({ node, lastOutput, vars }) {
+export function loopListPrompt({ node, lastOutput, vars, skipped = false }) {
   return [
     "You produce the list a workflow loop runs over.",
     "You can look up NOTHING — no files, no tools, no network. The list arises solely from what stands below.",
@@ -1518,7 +1523,7 @@ export function loopListPrompt({ node, lastOutput, vars }) {
     "Description of the list:",
     renderText(node.text, vars).slice(0, 8000),
     "",
-    "Result of the step executed last:",
+    materialHead(skipped),
     clipForVerdict(lastOutput || "(no previous step)", RESULT_MAX),
   ].join("\n");
 }

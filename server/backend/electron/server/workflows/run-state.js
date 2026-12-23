@@ -304,6 +304,11 @@ function lastOutput(runId) {
   return "";
 }
 
+// Was the step before this point skipped? Then `lastOutput` is not its result, and a verdict has to know that.
+function stepSkipped(runId) {
+  try { return store.listRunSteps(runId).filter((r) => r.kind === "step" || r.kind === "skip").pop()?.kind === "skip"; } catch { return false; }
+}
+
 // `opts.at` starts at a specific node (the trigger that fired), `opts.vars` puts the event
 // variables into the cursor ({{event}}, {{url}} … in every step).
 // Lock key of a run: "what is mutually exclusive here?" (see workflows.js). Empty means parallel
@@ -329,4 +334,4 @@ function lockSituation(workflow, chat, vars, input = "") {
   return { key, lock: holder && holder.chatId !== chat?.id ? holder : null };
 }
 
-export { WORKFLOW_MAX_STEPS, WORKFLOW_MAX_VISITS, closeRunStep, emitWorkflowRun, firstLines, runStillOur, lastOutput, lockSituation, logRunStep, nextGeneration, notifyNodeReached, withoutControlCharacters, pushVerdictForNote, runHistoryView, runLockKey, runStepStart, setGraphRunObserver, setTriggerWakeup, workflowGraph, workflowIntent, workflowNote, workflowRunView, countCalculator };
+export { WORKFLOW_MAX_STEPS, WORKFLOW_MAX_VISITS, closeRunStep, emitWorkflowRun, firstLines, runStillOur, lastOutput, stepSkipped, lockSituation, logRunStep, nextGeneration, notifyNodeReached, withoutControlCharacters, pushVerdictForNote, runHistoryView, runLockKey, runStepStart, setGraphRunObserver, setTriggerWakeup, workflowGraph, workflowIntent, workflowNote, workflowRunView, countCalculator };

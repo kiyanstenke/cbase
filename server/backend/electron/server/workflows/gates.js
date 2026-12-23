@@ -419,7 +419,7 @@ async function answerCap(chat, run, graph, pending, text, { logged = false, over
   store.updateWorkflowRun(chat.id, { status: "running", cursor, question: "", note: "" });
   workflowNote(chat.id, { kind: "cap", step: run.step, title: node.title || "", rounds: pending.count, cap: pending.cap + rounds, granted: rounds });
   emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
-  driveWorkflow(chat.id, "", { overruled }).catch((e) => console.error("[workflow] continuing after the cap failed:", e?.message || e));
+  driveWorkflow(chat.id, null, { overruled }).catch((e) => console.error("[workflow] continuing after the cap failed:", e?.message || e));
   return true;
 }
 
@@ -610,7 +610,7 @@ async function answerReview(chat, run, graph, pending, text, { logged = false, o
     workflowNote(chat.id, { kind: "review", title: node.title || "", verdict: "issues", round, note: why });
   }
   emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
-  driveWorkflow(chat.id, "", { overruled }).catch((e) => console.error("[workflow] continuing after review failed:", e?.message || e));
+  driveWorkflow(chat.id, null, { overruled }).catch((e) => console.error("[workflow] continuing after review failed:", e?.message || e));
   return true;
 }
 
@@ -647,10 +647,7 @@ async function answerWorkflow(chat, text) {
     store.updateWorkflowRun(chat.id, { status: "running", cursor: cleared, question: "", note: "" });
     emitWorkflowRun(chat.id, store.getWorkflowRun(chat.id));
     if (go) {
-      // WITH the last output: after a stop during a verdict the cursor stands on a condition or
-      // a loop head — without `lastOutput` the condition would then judge "(no previous step)",
-      // that is, nothing.
-      driveWorkflow(chat.id, lastOutputValue(run.id))
+      driveWorkflow(chat.id)
         .catch((e) => console.error("[workflow] continuing after stop failed:", e?.message || e));
       return true;
     }
