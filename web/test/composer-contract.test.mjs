@@ -66,6 +66,7 @@ const pane = read("src/components/chat/ChatPane.tsx");
 const sidebar = read("src/components/chat/ChatRightSidebar.tsx");
 const list = read("src/components/chat/ChatListPane.tsx");
 const stage = read("src/components/chat/ChatStage.tsx");
+const around = read("src/components/chat/chatAround.ts"); // approvals, workflow strip and wait at the limit of the open chat
 
 // Prop names from `export type ChatComposerProps = { … }` — one line per prop, `name?:` is optional. The groups are
 // separated by the marker `// ── Picker group` (there used to be `// ── Switches for the manager composer` as a third group).
@@ -455,9 +456,9 @@ test("ChatStage: the stage lives only in ChatStage.tsx — no identifier, no bui
   // pop flags of the global closer, the provider-switch modal.
   for (const stays of ["const msgsRef = useRef<HTMLDivElement>(null);", "const stickRef = useRef(true);",
     // From sending the first message on the chat is no longer empty (`firstInFlight`).
-    "const empty = !firstInFlight && (!activeId || (bubbles.length === 0 && !chatLoading));", "function selectionInMessages(): { text: string; rect: DOMRect } | null {",
+    "const empty = !firstInFlight && !bubbles.length && (!activeId || (!chatLoading && unread === null));", "function selectionInMessages(): { text: string; rect: DOMRect } | null {",
     "const [selMenu, setSelMenu] = useState<{ text: string; rect: DOMRect } | null>(null);", "const [dragOver, setDragOver] = useState(false);",
-    "async function addFiles(source: UploadSource) {", "async function answerAsk(requestId: string, answers: AskAnswer[]) {",
+    "async function answerAsk(requestId: string, answers: AskAnswer[]) {",
     "const [headerMenu, setHeaderMenu] = useState(false);", "const [projPickerOpen, setProjPickerOpen] = useState(false);",
     // An archived chat is not in the list — its metadata come from `useArchive` (`archiveChat`), the line stays in ChatPane.
     "function pickHeroProject(id: string | null) {", "const activeChat = chats.find((c) => c.id === activeId) ?? archiveChat;", "{providerSwitch && ("]) {
@@ -502,18 +503,20 @@ test("ChatStage: drop target, approval cards and limit strip are wired to the ha
   assert.ok(over.includes('e.dataTransfer.types.includes("Files")') && over.includes("setDragOver(true);"), "DragOver with files raises the flag");
   assert.ok(!stage.includes("/api/chats/") || !stage.includes("/attachments"), "the stage does not upload attachments itself");
   // Approval cards: every open request renders PermissionPrompt with decidePermission from ChatPane (the server call and the
-  // removal from permReqs live there); the history row gets the same function via the stable ref.
+  // removal from permReqs live in its hook chatAround.ts); the history row gets the same function via the stable ref.
   assert.ok(stage.includes("{permReqs.map((r) => ("), "one card per open approval");
   assert.ok(stage.includes("<PermissionPrompt key={r.requestId} req={r} onDecide={(behavior, extras) => decidePermission(r.requestId, behavior, extras)} />"), "PermissionPrompt decides via decidePermission");
   assert.equal(inPaneStage.get("decidePermission"), "decidePermission");
   assert.ok(stage.includes("decidePermissionRef.current = decidePermission;") && stage.includes("onDecideApproval={onDecideApproval}"), "the history row decides via the same function (stable ref)");
-  assert.ok(pane.includes("async function decidePermission(") && !stage.includes("async function decidePermission("), "decidePermission lives in ChatPane");
+  assert.ok(around.includes("async function decidePermission(") && !stage.includes("async function decidePermission("), "decidePermission lives in the hook");
   // Limit strip: "Try now" and "Start anyway" go to retryLimitNow from ChatPane (body {anyway}).
   const strip = stage.slice(stage.indexOf("<LimitStrip"), stage.indexOf("/>", stage.indexOf("<LimitStrip")));
   assert.ok(strip.includes("onNow={() => retryLimitNow()}") && strip.includes("onAnyway={() => retryLimitNow(true)}") && strip.includes("onAbort={cancelLimitWait}"), "limit strip on retryLimitNow/cancelLimitWait");
   assert.ok(strip.includes("threshold={gateThreshold}") && stage.includes("const gateThreshold = useGateThreshold(isGateWaitRow(limitWait));"), "the gate threshold comes via useGateThreshold in the stage");
   assert.equal(inPaneStage.get("retryLimitNow"), "retryLimitNow");
-  assert.ok(pane.includes("async function retryLimitNow(anyway = false) {") && pane.includes("JSON.stringify({ anyway })"), "retryLimitNow lives in ChatPane and sends {anyway}");
+  assert.ok(around.includes("async function retryLimitNow(anyway = false) {") && around.includes("JSON.stringify({ anyway })"), "retryLimitNow lives in the hook and sends {anyway}");
+  // Exactly ONE place takes approvals, workflow and wait from the stream, and ChatPane feeds it every event.
+  assert.ok(onEventBody.includes("aroundEvent(evt);") && !/setPermReqs|applyWfRun|applyLimitWait/.test(pane), "onEvent feeds the hook; ChatPane sets none of the three itself");
   // Question cards: answerAsk from ChatPane, to the history row via the stable ref.
   assert.ok(stage.includes("answerAskRef.current = answerAsk;") && stage.includes("onAnswerAsk={onAnswerAsk}"), "questions are answered via answerAsk from ChatPane");
   assert.equal(inPaneStage.get("answerAsk"), "answerAsk");
@@ -578,7 +581,7 @@ test("reducer: onEvent in ChatPane is the shell — one setBubbles at the head, 
   // The cache reconciliation in "connected" goes through `reconcileAfterConnected` (chatCache.ts) — onEvent mutates only via the
   // reducer.
   assert.equal(setBubblesCalls, 1, "exactly one setBubbles in onEvent: the reducer call at the head");
-  assert.ok(code.includes("if (activeIdRef.current) reconcileAfterConnected(activeIdRef.current, evt, !reconnected);"), "\"connected\" reconciles via the hook");
+  assert.ok(code.includes("if (activeIdRef.current) reconcileAfterConnected(activeIdRef.current, evt);"), "\"connected\" reconciles via the hook");
   assert.ok(code.includes("setBubbles((prev) => reduceChatEvent(prev, evt, ctx));"), "the reducer call stands literally");
   assert.ok(code.includes("streamRef.current = streamAfterEvent(evt, ctx);"), "the stream state comes from streamAfterEvent");
   assert.ok(code.indexOf("const ctx = reducerCtx();") < code.indexOf("setBubbles((prev) => reduceChatEvent"), "the snapshot stands BEFORE the reducer call");
@@ -594,8 +597,8 @@ test("reducer: onEvent in ChatPane is the shell — one setBubbles at the head, 
   for (const field of ["stream: streamRef.current", "now: Date.now()", "wfStatus: wfRunRef.current?.status", "activeId: activeIdRef.current", "joined: joinedMidRunRef.current", "runStart: runStartRef.current", "inTok: inTokensRef.current", "outTok: outTokensRef.current", "t, resultToText"]) {
     assert.ok(ctxBuild.includes(field), `reducerCtx carries ${field}`);
   }
-  // The four mutators that are called outside the stream are shells over the pure versions.
-  for (const [name, pure] of [["addError", "addErrorPure(prev, text)"], ["applyClear", "applyClearPure(prev, at)"], ["markAskAnswered", "markAskAnsweredPure(prev, requestId, answers)"], ["markApprovalDecided", "markApprovalDecidedPure(prev, requestId, ruling)"]]) {
+  // The mutators that are called outside the stream are shells over the pure versions (`markApprovalDecided` in chatAround.ts).
+  for (const [name, pure] of [["addError", "addErrorPure(prev, text)"], ["applyClear", "applyClearPure(prev, at)"], ["markAskAnswered", "markAskAnsweredPure(prev, requestId, answers)"]]) {
     assert.ok(pane.includes(`setBubbles((prev) => ${pure})`), `${name} in ChatPane calls the pure version: ${pure}`);
   }
   // And the reducer itself knows no React, no setter, no ref, no clock, no fetch.
@@ -730,7 +733,7 @@ test("runSlash: the switch in chatSlash.ts knows every command of the table, Cha
   const header = slash.match(/^export async function runSlash\(text: string, attachments: Attachment\[\], h: SlashHandler\)[^\n]*\n  const \{ (.*) \} = h;$/m);
   assert.ok(header, "the switch destructures the handler map in ONE line directly under the signature");
   assert.deepEqual(shorthand(header[1]), type, "destructuring == fields of SlashHandler (order of first access)");
-  const wrapper = pane.match(/^  async function runSlash\(text: string, attachments: Attachment\[\] = \[\]\): Promise<boolean \| \{ send: string; display: string \}> \{\n    return runSlashPure\(text, attachments, \{ (.*) \}\);\n  \}$/m);
+  const wrapper = pane.match(/^  async function runSlash\(text: string, attachments: Attachment\[\], from: Place\): Promise<boolean \| \{ send: string; display: string \}> \{\n    const \{ pushInfo, ensureChat \} = boundTo\(from\);\n    return runSlashPure\(text, attachments, \{ (.*) \}\);\n  \}$/m);
   assert.ok(wrapper, "runSlash in ChatPane is only the shell: one line `return runSlashPure(text, attachments, { … });`");
   const map = shorthand(wrapper[1]);
   assert.deepEqual(map, type, "the handler map of the shell carries exactly the fields of SlashHandler");
@@ -805,11 +808,11 @@ test("ProviderSwitchModal: ChatPane passes every prop of the contract under its 
 test("useHistoryCache: once, unconditionally, at the place of the cache ref; the three cache hooks exist only in the hook; the getter carries exactly the deps of the type under their own names; open() stays", () => {
   assert.equal([...pane.matchAll(/useHistoryCache\(/g)].length, 1, "exactly one call of useHistoryCache in ChatPane");
   const row = pane.split("\n").find((l) => l.includes("useHistoryCache("));
-  // The returns include `applyReconcile` (the rule from lib/history-reconcile instead of "only without busy"), `reconcileAfterConnected`
-  // and `afterTheLoad` (reconciliation against the state in "connected"), `loadOlder` (older page in front) and `windowOf` (are there
-  // rows before?).
-  const m = row.match(/^  const \{ chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, applyReconcile, reconcileAfterConnected, afterTheLoad, loadOlder, windowOf \} = useHistoryCache\(\(\) => \(\{ (.*) \}\)\);$/);
-  assert.ok(m, "at component level, all eleven returns destructured, the deps as getter object");
+  // The returns include `catchUp` (fetch what is missing), `reconcileAfterConnected` (reconciliation against the state in "connected"),
+  // `loadChat` and `unreadOf` (a chat without an entry, and why it could not be read), `loadOlder` (older page in front) and
+  // `windowOf` (are there rows before?).
+  const m = row.match(/^  const \{ chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, catchUp, reconcileAfterConnected, loadChat, unreadOf, loadOlder, windowOf \} = useHistoryCache\(\(\) => \(\{ (.*) \}\)\);$/);
+  assert.ok(m, "at component level, all twelve returns destructured, the deps as getter object");
   const deps = shorthand(m[1]);
   assert.deepEqual(deps, typeFields(cache, "HistoryCacheDeps"), "getter object == fields of HistoryCacheDeps");
   for (const d of deps) assert.match(d, /^[A-Za-z]+$/, `dep not under its own name: ${d}`);
@@ -818,7 +821,7 @@ test("useHistoryCache: once, unconditionally, at the place of the cache ref; the
   assert.ok(iStream > 0 && iStream < iCache && iCache < iMemo, "useHistoryCache stands after useChatStream and before newChatFolders (the old hook position of the cache ref)");
   // The three hooks and the three reconcile functions exist only in the hook; open() stays in ChatPane. `syncChatCache` is a queue
   // per chat via `syncOnce` (ONE reconciliation at a time) — no longer `async`.
-  for (const marker of ["const chatCacheRef = useRef", "const putChatCache = useCallback", "const dropChatCache = useCallback", "function syncChatCache(", "async function syncOnce(", "async function reloadOpenChatLog(", "async function revalidateChat(", "function applyReconcile(", "function afterTheLoad(", "CHAT_CACHE_MAX"]) {
+  for (const marker of ["const chatCacheRef = useRef", "const putChatCache = useCallback", "const dropChatCache = useCallback", "function syncChatCache(", "async function syncOnce(", "async function reloadOpenChatLog(", "async function revalidateChat(", "function applyReconcile(", "function afterTheLoad(", "async function loadChat(", "CHAT_CACHE_MAX"]) {
     assert.ok(!pane.includes(marker), `cache remnant in ChatPane: ${marker}`);
     assert.ok(cache.includes(marker), `missing in the hook: ${marker}`);
   }
@@ -827,33 +830,34 @@ test("useHistoryCache: once, unconditionally, at the place of the cache ref; the
   // Without cache the stream comes first, the artifacts come in parallel and afterwards into the entry; applied via
   // `applyReconcile` with the empty base; the reconciliation from the cache gets the cache history as base. `log` is the window
   // `{ total, lastId, older, rows }` (lib/api/log-window.ts).
-  assert.ok(pane.includes("putChatCache(id, { ...log, bubbles: bs, chat, artifacts: [] });") && pane.includes("revalidateChat(id, seq, cached.bubbles).catch(console.error);"), "open() calls putChatCache and revalidateChat from the hook");
-  assert.ok(pane.includes("applyReconcile(id, empty, bs);") && pane.includes("afterTheLoad(id);"), "open() applies the loaded history via the rule and then reconciles against \"connected\"");
+  assert.ok(pane.includes("const loaded = loadChat(id);") && pane.includes("revalidateChat(id, seq, cached.bubbles).catch(console.error);"), "open() calls loadChat and revalidateChat from the hook");
+  const load = cache.slice(cache.indexOf("async function loadChat("), cache.indexOf("const unreadOf ="));
+  assert.ok(load.includes("putChatCache(id, { ...log, bubbles: bs, chat, artifacts: [] });") && load.includes("applyReconcile(id, await base, bs);") && load.includes("afterTheLoad(id);"), "loadChat applies the loaded history via the rule and then reconciles against \"connected\"");
   // After creation no reconciliation — its GET overwrote the goal of a `/goal X` in the fresh chat.
   assert.ok(pane.includes("if (!afterCreation) revalidateChat(id, seq, cached.bubbles).catch(console.error);"), "open() does not reconcile a just-created chat");
   const hookCalls = [...withoutComments(cache).matchAll(/\b(use[A-Z]\w*)[<(]/g)].map((x) => x[1]).filter((h) => h !== "useHistoryCache");
-  // Plus the per-chat queue ref and `connectedRef` (the remembered "connected"), `useState` (tick of sorting in — `windowOf` is read
+  // Plus the per-chat queue ref and `connectedRef` (the remembered "connected"), the state "could not be read" with its ref, `useState` (tick of sorting in — `windowOf` is read
   // while rendering), the loading-full state, the resolve ref, `depsRef` and the `useEffect` of the event that loads a truncated
   // row in full.
-  assert.deepEqual(hookCalls, ["useRef", "useState", "useCallback", "useCallback", "useRef", "useRef", "useRef", "useRef", "useRef", "useEffect"], "the hook calls exactly these hooks — in this order");
-  assert.ok(cache.includes("\n  return { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, applyReconcile, reconcileAfterConnected, afterTheLoad, loadOlder, windowOf };\n"), "the hook returns exactly the eleven");
+  assert.deepEqual(hookCalls, ["useRef", "useState", "useCallback", "useCallback", "useRef", "useRef", "useState", "useRef", "useRef", "useRef", "useRef", "useEffect"], "the hook calls exactly these hooks — in this order");
+  assert.ok(cache.includes("\n  return { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, catchUp, reconcileAfterConnected, loadChat, unreadOf, loadOlder, windowOf };\n"), "the hook returns exactly the twelve");
   // Every function that reads deps fetches them in ONE line at the head (state of the render, like the old closure). Both read
   // `targetStatusRef` too — a GET that went out before the last setting of the target no longer shows its target (it would
   // overwrite a just-set pause). `bubblesRef` is not among the deps — the base of a reconciliation comes from React's queue
-  // (`baseAfterQueued(setBubbles)`), applied inside the updater; `reloadOpenChatLog` takes `keepError` (the error bubble of
-  // run_error stays), `applyReconcile` the state of the result (`lastId`) — guard and counter-tests in web/test/chat-open.test.mjs.
-  assert.match(cache, /async function reloadOpenChatLog\(id: string, opts\?: \{ keepError\?: boolean \}\) \{\n    const \{ activeIdRef, setBubbles, setCtxTokens, setGoal, targetStatusRef \} = deps\(\);\n/, "reloadOpenChatLog destructures at the head");
+  // (`baseAfterQueued(setBubbles)`), applied inside the updater; `reloadOpenChatLog` keeps the error
+  // bubbles at the end, `applyReconcile` the state of the result (`lastId`) — guard and counter-tests in web/test/chat-open.test.mjs.
+  assert.match(cache, /async function reloadOpenChatLog\(id: string\) \{\n    const \{ activeIdRef, setBubbles, setCtxTokens, setGoal, targetStatusRef \} = deps\(\);\n/, "reloadOpenChatLog destructures at the head");
   // revalidateChat takes the base of the reconciliation (open(): the cache history; otherwise the one after everything queued) and
   // sets nothing itself — `applyReconcile` does; the two other functions read their deps likewise in one line at the head.
   assert.match(cache, /async function revalidateChat\(id: string, seq: number, base\?: Bubble\[\]\) \{\n    const \{ openSeqRef, activeIdRef, busyRef, setCtxTokens, setGoal, loadArtifacts, targetStatusRef, setBubbles \} = deps\(\);\n/, "revalidateChat destructures at the head");
   assert.match(cache, /function applyReconcile\(id: string, base: Bubble\[\], bs: Bubble\[\], lastId = chatCacheRef\.current\.get\(id\)\?\.lastId \?\? 0\) \{\n    const \{ setBubbles, activeIdRef, busyRef, joinedMidRunRef \} = deps\(\);\n/, "applyReconcile destructures at the head");
-  assert.match(cache, /function afterTheLoad\(id: string\) \{\n    const \{ setBubbles, activeIdRef \} = deps\(\);\n/, "afterTheLoad destructures at the head");
+  assert.match(cache, /function catchUp\(id: string\) \{\n    const \{ setBubbles, activeIdRef \} = deps\(\);\n/, "catchUp destructures at the head");
   // Three more functions read deps, each once at the head — `applyRowsAn`, `loadOlder`, `resolveTruncation`; the event of the
   // truncated row reads them via `depsRef` (an effect that is not re-attached on every render).
   assert.match(cache, /async function applyRows\([^\n]*\) \{\n    const \{ activeIdRef \} = deps\(\);\n/, "applyRows destructures at the head");
   assert.match(cache, /function loadOlder\(until\?: number\): Promise<void> \{\n    const \{ activeIdRef, setBubbles \} = deps\(\);\n/, "loadOlder destructures at the head");
   assert.match(cache, /function resolveTruncation\(id: string, row: number\): Promise<void> \{\n    const \{ setBubbles \} = deps\(\);\n/, "resolveTruncation destructures at the head");
-  assert.equal([...cache.matchAll(/deps\(\)/g)].length, 7, "deps() is called exactly seven times, once per function at the head — syncChatCache reads nothing from outside");
+  assert.equal([...cache.matchAll(/deps\(\)/g)].length, 8, "deps() is called exactly eight times, once per function at the head — syncChatCache reads nothing from outside");
 });
 
 // ── Effort levels: the chain from the server catalog to the picker ─────────────────────────────────────

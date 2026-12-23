@@ -1,29 +1,21 @@
 // What a reconnected event stream has to fill in.
 //
-// The "missing beginning" bug: joining in the middle of a running turn (chat opened, page reloaded, EventSource
-// silently reconnected) used to show nothing until the NEXT delta, so the start of the answer was missing until the
-// run ended — minutes for a long turn. The server now sends the text streamed so far along with "connected".
+// The server sends the text of the running block along with "connected": everything the turn has streamed since its last stored
+// block. A client that joined in the middle holds its END (the beginning is missing), one whose stream was down holds its BEGINNING
+// (what was written in the gap is missing); without this the text went on mid-sentence as if nothing were missing.
 //
-// The only rule that counts: afterwards the text must appear EXACTLY ONCE. What the bubble already holds is always a
-// SUFFIX of the server state (the client read the stream from some point on, never skipped the middle and resumed
-// later). Anything that does not fit this picture is NOT patched together: better a missing piece than a duplicate.
+// The only rule that counts: afterwards the text appears EXACTLY ONCE. Whatever does not fit this picture is NOT patched together.
 
 /**
- * The head the bubble is missing.
- * @param have   Text the running assistant bubble already shows (all text blocks concatenated).
- * @param server Text the server has streamed so far for this turn.
- * @returns The beginning to prepend, or "" if nothing (more) is missing or nothing is surely missing.
+ * The text the open block holds after a "connected".
+ * @param have   Text of the block so far.
+ * @param server Text of the running block at the server.
+ * @returns The whole text, or `null` if `have` belongs to ANOTHER block (its own was stored in the meantime).
  */
-export function missingBeginning(have: string, server: string): string {
-  if (!server) return "";
-  if (!have) return server;
-  if (server === have) return "";
-  // The client has the tail — the head is missing.
-  if (server.endsWith(have)) return server.slice(0, server.length - have.length);
-  // The client is AHEAD of the snapshot (the delta arrived before "connected"):
-  // add nothing, or the beginning would appear twice.
-  if (have.startsWith(server)) return "";
-  // Neither head nor tail fit together — not reconstructible. The history is reloaded fresh at the
-  // end of the run anyway (joinedMidRun), which is the more honest way.
-  return "";
+export function streamedText(have: string, server: string): string | null {
+  // The end or the beginning is missing (or nothing): the server has the whole block.
+  if (server.startsWith(have) || server.endsWith(have)) return server;
+  // The client has MORE: the server's buffer was full. Its own text is right, only not complete.
+  if (have.startsWith(server)) return have;
+  return null;
 }

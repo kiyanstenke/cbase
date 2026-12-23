@@ -508,6 +508,8 @@
     "chat-bar.test.mjs",
     "chat-seam-binding.test.mjs",
     "chat-open.test.mjs",
+    "chat-gap.test.mjs",
+    "chat-switch.test.mjs",
     "chat-location.test.mjs",
     "chat-rail.test.mjs",
     "chat-scrollbar.test.mjs",

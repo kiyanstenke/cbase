@@ -8,18 +8,18 @@
 // call, after the render, and yields the state of the same render (all are `const`s of the render; refs are passed as
 // objects, `.current` is read in place). The three never run during the render (open, onEvent, send).
 // `open()` (the chat switch itself, which sets 26 states of ChatPane) stays in ChatPane and calls `putChatCache` /
-// `revalidateChat` from here; `loadArtifacts` and the workspace switch touch the ref, `deleteChat` calls `dropChatCache`,
-// `onEvent` and `send` the two catch-ups.
+// `revalidateChat` / `loadChat` (a chat without an entry) from here; `loadArtifacts` and the workspace switch touch the ref,
+// `deleteChat` calls `dropChatCache`, `onEvent` and `send` the two catch-ups.
 //
 // Whether a reconcile applies is NOT decided by `busyRef` (`busy` still belonged to the abandoned chat on a switch, the result
 // dropped although the rows were already in the cache). The rules of lib/history-reconcile.ts decide (`applyReconcile`):
 // applied if nothing changed the history since the start or only live bubbles stand behind it; otherwise the run reloads at
-// its end (`joinedMidRunRef`) or the history at once. Plus the reconcile after every "connected" (`reconcileAfterConnected`)
+// its end (`joinedMidRunRef`, and catches up right away) or the history at once. Plus the reconcile after every "connected" (`reconcileAfterConnected`)
 // and ONE reconcile per chat at a time (`syncChatCache` queues behind the running one). Every application goes through
 // React's queue (`reconcileInUpdater`, `baseAfterQueued`): the base is the history after all queued changes, not the last
 // drawn one; a result whose rule fails in the updater takes the same fallback as any other; every result carries the state
-// it was built from (`lastId`), and `revalidateChat` applies it as soon as it is there, never after a newer one; after
-// `run_error` the reload keeps the error bubble (`errorTail`).
+// it was built from (`lastId`), and `revalidateChat` applies it as soon as it is there, never after a newer one; a reload
+// keeps the error bubbles at the end (`errorTail`).
 //
 // The cache holds a WINDOW (lib/api/log-window.ts, server chats/log-window.js): `rows` is the end of the history from a bubble
 // boundary, `total` the server's overall count (the reconcile computes against it, `deltaAddsUp`), `older` says whether rows
@@ -43,6 +43,8 @@ export type HistoryCacheDeps = {
   setGoal: (target: string, paused?: boolean) => void; // goal with pause: the chat row brings both
   openSeqRef: { readonly current: number }; // read only: the running open() sequence; only the youngest switch may apply
   busyRef: { readonly current: boolean }; // read only: if a turn runs, the live stream leads the history
+  setArtifacts: React.Dispatch<React.SetStateAction<ChatArtifact[]>>;
+  setChatLoading: React.Dispatch<React.SetStateAction<boolean>>;
   loadArtifacts: (chatId: string) => Promise<unknown>; // refreshes list AND cache (stands in ChatPane behind the hook)
   // read only, at the end instead of after first access: counts every `setGoal`; if anyone set the goal since the request left
   // (pause, trash, /goal, `harness/goal`), its goal is stale
@@ -127,23 +129,21 @@ export function useHistoryCache(deps: () => HistoryCacheDeps) {
   }
 
   // Pull the OPEN chat's history completely from the DB without touching the event stream. Needed when the live stream was
-  // incomplete (joined mid-run). `keepError` (after `run_error`): the error bubble exists only in the stream; read from the
-  // history AFTER the queued `run_error`, appended behind the rows.
-  async function reloadOpenChatLog(id: string, opts?: { keepError?: boolean }) {
+  // incomplete (joined mid-run). Error bubbles at the end (`run_error`, a failed send) exist only here, in no row: they stay behind
+  // the rows.
+  async function reloadOpenChatLog(id: string) {
     const { activeIdRef, setBubbles, setCtxTokens, setGoal, targetStatusRef } = deps();
-    const error = opts?.keepError ? baseAfterQueued(setBubbles).then(errorTail) : null;
     const targetBefore = targetStatusRef.current;
     const [chat, log] = await Promise.all([
       api<Chat>(`/api/chats/${id}`).catch(() => null),
       loadWindow(id, { from: chatCacheRef.current.get(id)?.rows[0]?.id }).catch(() => null),
     ]);
     if (!log || activeIdRef.current !== id) return;
+    markUnread(null);
     const bs = buildBubbles(log.rows);
     const targetChanged = targetStatusRef.current !== targetBefore;
     putChatCache(id, { rows: log.rows, total: log.total, older: log.older, bubbles: bs, chat: chat && targetChanged ? withTargetOf(chat, chatCacheRef.current.get(id)?.chat) : chat, artifacts: chatCacheRef.current.get(id)?.artifacts ?? [] });
-    const behind = error ? await error : [];
-    if (activeIdRef.current !== id) return;
-    setBubbles(behind.length ? [...bs, ...behind] : bs);
+    setBubbles((prev) => { const behind = errorTail(prev); return behind.length ? [...bs, ...behind] : bs; });
     if (chat) { setCtxTokens(chat.contextTokens ?? 0); if (!targetChanged) setGoal(chat.goal ?? "", chat.goalPaused); }
   }
 
@@ -151,39 +151,80 @@ export function useHistoryCache(deps: () => HistoryCacheDeps) {
   // entry it was just built from). If the rule (lib/history-reconcile.ts) holds, checked IN the updater against the history
   // that then really applies (a stale probe before it silently discarded a result), it replaces the history; the open answer and
   // `row` bubbles behind it stay. If it does not hold, the rows stand with the open answer behind them (`historyWithLiveTail`,
-  // not the old history, which lacked the new message), and AFTER rendering: if a turn runs its end reloads, otherwise the full
-  // history at once.
+  // not the old history, which lacked the new message), and AFTER rendering: otherwise the full history at once; if a turn runs, its
+  // end reloads, and what came live next to the fetch (a card, a queued message) is caught up right away.
   function applyReconcile(id: string, base: Bubble[], bs: Bubble[], lastId = chatCacheRef.current.get(id)?.lastId ?? 0) {
     const { setBubbles, activeIdRef, busyRef, joinedMidRunRef } = deps();
     reconcileInUpdater(setBubbles, base, bs, lastId)
       .then((absorbed) => {
         if (absorbed || activeIdRef.current !== id) return;
-        if (busyRef.current) joinedMidRunRef.current = true;
+        if (busyRef.current) { joinedMidRunRef.current = true; catchUp(id); }
         else reloadOpenChatLog(id).catch(console.error);
       })
       .catch(console.error);
   }
 
-  // After every "connected": if the server reports a different state than the cache, catch up, even if an earlier reconcile
-  // could not apply its result. A re-entry MID-run does not reconcile (the stream leads, `joinedMidRun` loads at the end); the
-  // FIRST one after opening does: its base is the cache, without live content. Without a cache entry (the open loader is
-  // still running) the event stays remembered, and the loader then reconciles against it (`afterTheLoad`).
-  const connectedRef = useRef<{ id: string; lastId?: unknown; total?: unknown } | null>(null);
-  function reconcileAfterConnected(id: string, evt: { running?: unknown; lastId?: unknown; total?: unknown }, first: boolean) {
-    connectedRef.current = { id, lastId: evt.lastId, total: evt.total };
-    if (evt.running && !first) return;
-    afterTheLoad(id);
-  }
-  function afterTheLoad(id: string) {
+  // Fetch what the server has beyond the cache entry and apply it to the open chat; nothing if there is nothing new.
+  function catchUp(id: string) {
     const { setBubbles, activeIdRef } = deps();
-    const entry = chatCacheRef.current.get(id);
-    const c = connectedRef.current;
-    if (!entry || !c || c.id !== id || !reconcileNeeded({ lastId: entry.lastId, count: entry.total }, c)) return;
-    const base = baseAfterQueued(setBubbles); // after what open() and the "connected" just queued
+    const base = baseAfterQueued(setBubbles); // after what the caller just queued
     syncChatCache(id)
       .then(async (r) => { if (r && activeIdRef.current === id) applyReconcile(id, await base, r.bs, r.lastId); })
       .catch(console.error);
   }
+
+  // After every "connected": if the server reports a different state than the cache, catch up, even if an earlier reconcile could not
+  // apply its result. Also mid-run: the rows up to now replace what came live before the gap, and the open reply behind them holds the
+  // text of its running block (`seedStreamedText`). Without a cache entry the open loader is still running: the event stays remembered,
+  // and the loader then reconciles against it (`afterTheLoad`). Or it FAILED: then the chat is loaded now.
+  const connectedRef = useRef<{ id: string; lastId?: unknown; total?: unknown } | null>(null);
+  function reconcileAfterConnected(id: string, evt: { lastId?: unknown; total?: unknown }) {
+    connectedRef.current = { id, lastId: evt.lastId, total: evt.total };
+    if (unreadRef.current?.id === id) loadChat(id).catch(console.error);
+    else afterTheLoad(id);
+  }
+  function afterTheLoad(id: string) {
+    const entry = chatCacheRef.current.get(id);
+    const c = connectedRef.current;
+    if (!entry || !c || c.id !== id || !reconcileNeeded({ lastId: entry.lastId, count: entry.total }, c)) return;
+    catchUp(id);
+  }
+
+  // Load the OPEN chat without a cache entry (first open, or again after a failure). A history that could not be read is a state of its
+  // own (`unread`, with "Try again" in the stage) and NEVER an empty one: the greeting of a new chat stood over a full history. No
+  // entry is filed then, so nothing later takes it for read.
+  const [unread, setUnread] = useState<{ id: string; error: string } | null>(null);
+  const unreadRef = useRef(unread);
+  const markUnread = (u: { id: string; error: string } | null) => { unreadRef.current = u; setUnread(u); };
+  async function loadChat(id: string) {
+    const { openSeqRef, activeIdRef, targetStatusRef, setBubbles, setCtxTokens, setGoal, setArtifacts, setChatLoading } = deps();
+    const seq = openSeqRef.current;
+    const applies = () => openSeqRef.current === seq && activeIdRef.current === id; // otherwise a newer switch took over, the display is its
+    const targetBefore = targetStatusRef.current; // a /goal during loading is newer than the answer
+    const base = baseAfterQueued(setBubbles); // whatever comes live meanwhile sits behind it
+    markUnread(null);
+    setChatLoading(true);
+    const artifactsRequest = api<ChatArtifact[]>(`/api/chats/${id}/artifacts`).catch(() => [] as ChatArtifact[]);
+    const [chat, log] = await Promise.all([
+      api<Chat>(`/api/chats/${id}`).catch(() => null),
+      loadWindow(id).catch((e) => ({ error: String((e as Error)?.message || e) })), // only the end (lib/api/log-window.ts)
+    ]);
+    if (!applies()) return;
+    setChatLoading(false);
+    if ("error" in log) { markUnread({ id, error: log.error }); return; }
+    const bs = buildBubbles(log.rows);
+    putChatCache(id, { ...log, bubbles: bs, chat, artifacts: [] });
+    applyReconcile(id, await base, bs);
+    setCtxTokens(chat?.contextTokens ?? 0);
+    if (targetStatusRef.current === targetBefore) setGoal(chat?.goal ?? "", chat?.goalPaused);
+    afterTheLoad(id); // "connected" already arrived and reports more than /log brought: catch up
+    const artifacts = await artifactsRequest;
+    if (!applies()) return;
+    const e = chatCacheRef.current.get(id);
+    if (e) e.artifacts = artifacts;
+    setArtifacts(artifacts);
+  }
+  const unreadOf = (id: string | null): string | null => (id && unread?.id === id ? unread.error : null);
 
   // ── The window: older pages and truncated rows ──
   // In the queue of this chat's reconciles (`runningRef`): an older page and a delta never build from the same state at once.
@@ -281,5 +322,5 @@ export function useHistoryCache(deps: () => HistoryCacheDeps) {
     if (openSeqRef.current === seq) await loadArtifacts(id).catch(console.error);
   }
 
-  return { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, applyReconcile, reconcileAfterConnected, afterTheLoad, loadOlder, windowOf };
+  return { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, catchUp, reconcileAfterConnected, loadChat, unreadOf, loadOlder, windowOf };
 }

@@ -1,0 +1,174 @@
+// What stands AROUND the open chat's history as a hook: the open tool approvals, the workflow strip, the wait at the usage limit, with
+// their buttons. ONE place takes them from the stream (`aroundEvent`): the "connected" carries all of them (server chats/routes.js) and
+// REPLACES what stands here, because an event from the time the stream was down never comes; between two "connected" the single events
+// move them. A field an older server does not send is unknown, not empty: approvals stay, workflow and wait are asked from their routes.
+//
+// Every answer belongs to the chat it was asked for: after an await the id is compared with the open chat, an error goes to its chat
+// (`addErrorTo`), and `leaveAround` clears everything on a switch, so nothing of the chat being left stands over the next one.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, type LimitWait, type WorkflowRun } from "@/lib/api";
+import { type PermReq } from "@/components/PermissionPrompt";
+import { markApprovalDecided } from "@/components/chat/chatBubbles";
+import type { Bubble, ChatEvent } from "@/components/chat/chatBubbles";
+
+export type AroundDeps = {
+  activeId: string | null;
+  activeIdRef: { readonly current: string | null };
+  setBubbles: React.Dispatch<React.SetStateAction<Bubble[]>>;
+  addErrorTo: (id: string | null, text: string) => void;
+  /** Fetch the rows the open chat does not have yet (chatCache.ts). */
+  catchUp: (id: string) => void;
+};
+
+const requestOf = (r: ChatEvent): PermReq => ({
+  requestId: String(r.requestId), toolName: String(r.toolName || ""), input: (r.input ?? {}) as Record<string, unknown>,
+  toolUseId: r.toolUseId ?? null, suggestedRule: String(r.suggestedRule || ""),
+});
+const text = (e: unknown) => String((e as Error)?.message || e);
+
+export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp }: AroundDeps) {
+  const [permReqs, setPermReqs] = useState<PermReq[]>([]); // open interactive tool approvals
+  // Workflows: the running one. A graph workflow starts via `/workflow:<shortName>` in an ordinary message; the selectable list
+  // is state of the slash picker in the composer.
+  const [wfRun, setWfRun] = useState<WorkflowRun | null>(null);
+  // Read inside the bubble updates (setBubbles closures), hence a ref: decides whether a user row invalidates an open question
+  // card (see closeAsks).
+  const wfRunRef = useRef<WorkflowRun | null>(null);
+  wfRunRef.current = wfRun;
+  // Take over states of the same run ONLY forward: the HTTP response of the start still carries step 0 and REGULARLY arrives
+  // AFTER the first SSE events (measured); without this barrier the strip jumped back to "step 0" and stayed there.
+  const applyWfRun = useCallback((next: WorkflowRun | null) => {
+    setWfRun((prev) => (prev && next && prev.id === next.id && next.updatedAt < prev.updatedAt ? prev : next));
+  }, []);
+  // Run of this chat parked at the usage limit (auto-continue): strip above the history. Forward only, like the workflow.
+  const [limitWait, setLimitWait] = useState<LimitWait | null>(null);
+  const applyLimitWait = useCallback((next: LimitWait | null) => {
+    setLimitWait((prev) => (prev && next && next.updatedAt < prev.updatedAt ? prev : next));
+  }, []);
+  const [wfBusy, setWfBusy] = useState(false); // skip/abort is running
+  // One-second tick ONLY while a workflow runs or waits, for the total runtime in the strip. Deliberately not hung on the run
+  // ticker: a workflow also waits between two steps and on a question, and then no turn runs at all.
+  const [wfNow, setWfNow] = useState(() => Date.now());
+  const wfTicking = wfRun?.status === "running" || wfRun?.status === "waiting";
+  useEffect(() => {
+    if (!wfTicking) return;
+    setWfNow(Date.now());
+    const id = setInterval(() => setWfNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [wfTicking, wfRun?.id]);
+
+  /** The chat is being left: nothing of it stands over the next one. */
+  function leaveAround() {
+    setPermReqs([]);
+    setWfRun(null);
+    setLimitWait(null);
+    setWfBusy(false);
+  }
+
+  // Only for a server that does not send the two in "connected". A failed fetch says nothing: what stands here stays.
+  async function askRoutes(id: string) {
+    const here = () => activeIdRef.current === id;
+    await Promise.all([
+      api<{ run: WorkflowRun | null }>(`/api/chats/${id}/workflow`).then((r) => { if (here()) applyWfRun(r.run); }),
+      api<{ wait: LimitWait | null }>(`/api/chats/${id}/auto-continue`).then((r) => { if (here()) applyLimitWait(r.wait); }),
+    ].map((p) => p.catch(console.error)));
+  }
+
+  function aroundEvent(evt: ChatEvent) {
+    if (evt.type !== "harness") return;
+    if (evt.subtype === "connected") {
+      if (Array.isArray(evt.approvals)) setPermReqs(evt.approvals.map(requestOf));
+      if (evt.workflow !== undefined && evt.limitWait !== undefined) { applyWfRun(evt.workflow); applyLimitWait(evt.limitWait); }
+      else if (activeIdRef.current) void askRoutes(activeIdRef.current);
+    } else if (evt.subtype === "permission_request") {
+      // The agent wants to use a sensitive tool → show an approval card (avoid duplicates via requestId).
+      setPermReqs((prev) => [...prev.filter((r) => r.requestId !== evt.requestId), requestOf(evt)]);
+    } else if (evt.subtype === "permission_resolved") {
+      setPermReqs((prev) => prev.filter((r) => r.requestId !== evt.requestId));
+    } else if (evt.subtype === "run_done" || evt.subtype === "run_aborted" || evt.subtype === "run_error") {
+      setPermReqs([]);
+    } else if (evt.subtype === "workflow_run") {
+      applyWfRun((evt.run as WorkflowRun) ?? null);
+    } else if (evt.subtype === "limit_wait") {
+      // Run parked at the usage limit, or free again (null).
+      applyLimitWait((evt.wait as LimitWait) ?? null);
+    }
+  }
+
+  // "Try now": the user may knowingly try even if the limit still stands. `anyway` additionally releases the credit gate, for
+  // EXACTLY THIS one turn: the global setting stays as it is. The strip itself locks its buttons against double clicks while the
+  // call runs.
+  async function retryLimitNow(anyway = false) {
+    const id = activeId;
+    if (!id) return;
+    try {
+      const r = await api<{ ok: boolean; wait: LimitWait | null }>(`/api/chats/${id}/auto-continue/now`, { method: "POST", body: JSON.stringify({ anyway }) });
+      if (activeIdRef.current === id) applyLimitWait(r.wait);
+    } catch (e) { addErrorTo(id, text(e)); }
+  }
+  async function cancelLimitWait() {
+    const id = activeId;
+    if (!id) return;
+    try {
+      await api(`/api/chats/${id}/auto-continue`, { method: "DELETE" });
+      if (activeIdRef.current === id) setLimitWait(null);
+    } catch (e) { addErrorTo(id, text(e)); }
+  }
+
+  // Skip the step or abort the workflow. `seen` says which state the human clicked on: if the run stands elsewhere by now, the server
+  // refuses (409) and says where, instead of skipping a step nobody saw (at a waiting review a skip counts as its approval).
+  async function workflowAction(action: "skip" | "cancel") {
+    const id = activeIdRef.current, run = wfRunRef.current;
+    if (!id) return;
+    const seen = run ? { id: run.id, step: run.step, status: run.status, pending: run.pending } : undefined;
+    setWfBusy(true);
+    try {
+      const r = await api<{ run: WorkflowRun | null }>(`/api/chats/${id}/workflow/${action}`, { method: "POST", body: JSON.stringify({ seen }) });
+      if (activeIdRef.current === id) applyWfRun(r.run);
+    } catch (e) {
+      const now = (e as { run?: WorkflowRun | null }).run;
+      if (now !== undefined && activeIdRef.current === id) applyWfRun(now);
+      addErrorTo(id, text(e));
+    } finally {
+      if (activeIdRef.current === id) setWfBusy(false);
+    }
+  }
+  const skipWorkflowStep = () => workflowAction("skip");
+  const cancelWorkflow = () => workflowAction("cancel");
+
+  // Report the decision on an interactive tool approval to the server (remove the card at once). `extras` carries what the card
+  // additionally offers: changed input, a refusal reason for the model and the rule to remember for "do not ask again".
+  async function decidePermission(
+    requestId: string,
+    behavior: "allow" | "deny",
+    extras?: { updatedInput?: Record<string, unknown>; message?: string; remember?: string },
+  ) {
+    const id = activeIdRef.current;
+    const request = permReqs.find((r) => r.requestId === requestId);
+    setPermReqs((prev) => prev.filter((r) => r.requestId !== requestId));
+    // Optimistic: the history card flips at once; the server sends the real decision right afterwards and overwrites it.
+    setBubbles((prev) => markApprovalDecided(prev, requestId, {
+      behavior, reason: extras?.message ?? "", origin: "user", updatedInput: behavior === "allow" ? (extras?.updatedInput ?? null) : null, at: Date.now(),
+      ...(behavior === "allow" && extras?.remember ? { remember: extras.remember } : {}),
+    }));
+    if (!id) return;
+    const undo = () => setBubbles((prev) => markApprovalDecided(prev, requestId, null));
+    try {
+      const r = await api<{ ok?: boolean }>(`/api/chats/${id}/permission-decision`, { method: "POST", body: JSON.stringify({ requestId, behavior, ...(extras || {}) }) });
+      // `ok: false`: the request was no longer open, this decision reached nobody. What was decided instead stands in the rows.
+      if (r?.ok === false && activeIdRef.current === id) { undo(); catchUp(id); }
+    } catch (e) {
+      // The agent still waits: the card comes back, with its buttons.
+      if (activeIdRef.current === id) {
+        undo();
+        if (request) setPermReqs((prev) => (prev.some((r) => r.requestId === requestId) ? prev : [...prev, request]));
+      }
+      addErrorTo(id, text(e));
+    }
+  }
+
+  return {
+    permReqs, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround,
+    retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission,
+  };
+}

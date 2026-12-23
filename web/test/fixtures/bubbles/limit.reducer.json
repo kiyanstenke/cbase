@@ -31,52 +31,52 @@
     {
       "seq": 4,
       "kind": "harness/limit_line",
-      "bubbles": 3,
+      "bubbles": 2,
       "stream": {
-        "open": true,
+        "open": false,
         "gotText": false
       }
     },
     {
       "seq": 5,
       "kind": "harness/limit_wait",
-      "bubbles": 3,
+      "bubbles": 2,
       "stream": {
-        "open": true,
+        "open": false,
         "gotText": false
       }
     },
     {
       "seq": 6,
       "kind": "harness/limit_wait",
-      "bubbles": 3,
+      "bubbles": 2,
       "stream": {
-        "open": true,
+        "open": false,
         "gotText": false
       }
     },
     {
       "seq": 7,
       "kind": "harness/limit_line",
-      "bubbles": 4,
+      "bubbles": 3,
       "stream": {
-        "open": true,
+        "open": false,
         "gotText": false
       }
     },
     {
       "seq": 8,
       "kind": "harness/limit_wait",
-      "bubbles": 4,
+      "bubbles": 3,
       "stream": {
-        "open": true,
+        "open": false,
         "gotText": false
       }
     },
     {
       "seq": 9,
       "kind": "harness/run_started",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": false
@@ -85,7 +85,7 @@
     {
       "seq": 10,
       "kind": "system",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": false
@@ -94,7 +94,7 @@
     {
       "seq": 11,
       "kind": "stream_event/message_start",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": false
@@ -103,7 +103,7 @@
     {
       "seq": 12,
       "kind": "stream_event/content_block_start:text",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": false
@@ -112,7 +112,7 @@
     {
       "seq": 13,
       "kind": "stream_event/content_block_delta:text_delta",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": true
@@ -121,7 +121,7 @@
     {
       "seq": 14,
       "kind": "stream_event/content_block_delta:text_delta",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": true
@@ -130,7 +130,7 @@
     {
       "seq": 15,
       "kind": "stream_event/content_block_delta:text_delta",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": true
@@ -139,7 +139,7 @@
     {
       "seq": 16,
       "kind": "stream_event/content_block_stop",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": true
@@ -148,7 +148,7 @@
     {
       "seq": 17,
       "kind": "stream_event/message_delta",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": true
@@ -157,7 +157,7 @@
     {
       "seq": 18,
       "kind": "stream_event/message_stop",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": true
@@ -166,7 +166,7 @@
     {
       "seq": 19,
       "kind": "assistant",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": true
@@ -175,7 +175,7 @@
     {
       "seq": 20,
       "kind": "result",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": true
@@ -184,7 +184,7 @@
     {
       "seq": 21,
       "kind": "harness/limit_wait",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": true,
         "gotText": true
@@ -193,7 +193,7 @@
     {
       "seq": 22,
       "kind": "harness/run_done",
-      "bubbles": 5,
+      "bubbles": 4,
       "stream": {
         "open": false,
         "gotText": true
@@ -210,11 +210,6 @@
         }
       ],
       "attachments": []
-    },
-    {
-      "role": "assistant",
-      "blocks": [],
-      "streaming": true
     },
     {
       "role": "limit",

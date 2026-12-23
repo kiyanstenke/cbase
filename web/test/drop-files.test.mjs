@@ -130,7 +130,7 @@ function bodyOf(src, name, where) {
 }
 
 const uploads = [
-  { file: "src/components/chat/ChatPane.tsx", fn: "addFiles" },
+  { file: "src/components/chat/chatAttachments.ts", fn: "addFiles" },
   { file: "src/components/chat/ChatRightSidebar.tsx", fn: "uploadArtifacts" },
   { file: "src/components/ChatFolderView.tsx", fn: "uploadContext" },
 ];
@@ -162,8 +162,8 @@ test("every upload reads each file through readableFile before api(", () => {
   for (const u of uploads) {
     const body = stripComments(bodyOf(read(u.file), u.fn, u.file));
     const probe = body.indexOf("readableFile(");
-    const send = body.indexOf("api<");
-    assert.ok(send >= 0, `${u.file} ${u.fn}: anchor api< not found (adjust, do not delete)`);
+    const send = body.search(/\bapi<|\bpost\(/); // `post` in chatAttachments.ts: the one api() call of both kinds of upload
+    assert.ok(send >= 0, `${u.file} ${u.fn}: anchor api< or post( not found (adjust, do not delete)`);
     assert.ok(probe >= 0 && probe < send, `${u.file} ${u.fn}: readableFile( must come before api(`);
   }
 });

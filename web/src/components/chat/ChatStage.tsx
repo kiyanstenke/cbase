@@ -108,6 +108,8 @@ export type ChatStageProps = {
   activeId: string | null;
   bubbles: Bubble[];
   chatLoading: boolean; // history in flight: loading animation instead of hero
+  unread: string | null; // the history could not be read (the reason): a notice with "Try again" instead of the greeting
+  loadChat: (id: string) => Promise<void>; // loads the open chat's history once more (chat/chatCache.ts)
   timeWindow: { older: boolean; firstRow: number }; // the history window (chat/chatCache.ts `windowOf`): older rows before it?
   loadOlder: (until?: number) => Promise<void>; // appends the next older page (chat/chatOlder.ts); with `until` everything up to there
   busy: boolean;
@@ -213,7 +215,7 @@ function projectSituation(r: DOMRect): React.CSSProperties {
 
 export function ChatStage(props: ChatStageProps) {
   const {
-    t, workspace, focusProject, projectSel, setChats, activeId, bubbles, chatLoading, timeWindow, loadOlder, busy, waiting,
+    t, workspace, focusProject, projectSel, setChats, activeId, bubbles, chatLoading, unread, loadChat, timeWindow, loadOlder, busy, waiting,
     waitMonitors, waitTasks, waitWakeupAt, waitWakeup, agents, dynTree, graphRuns, graphHidden, stopGraphStart, fadeGraphOut, copiedIdx, autoCopied,
     selMenu, setSelMenu, queued, setDragOver, folderView, setFolderView, folderContextTick,
     projPickerOpen, setProjPickerOpen, ctxTokens, outTokens, inTokens, statusPair, streamingText, controlRunning,
@@ -718,6 +720,12 @@ export function ChatStage(props: ChatStageProps) {
             data-history-column
           >
           {chatLoading && bubbles.length === 0 ? <ChatSkeleton /> : (<>
+          {unread !== null && activeId && (
+            <div role="alert" data-history-unread className="flex flex-wrap items-center gap-2 text-[12.5px] leading-normal text-danger">
+              <span className="min-w-0 flex-1">{t("The history could not be loaded: {error}", { error: unread })}</span>
+              <button type="button" onClick={() => { loadChat(activeId).catch(console.error); }} className="shrink-0 rounded-md px-2 py-1 font-medium text-fg transition-colors hover:bg-hover">{t("Try again")}</button>
+            </div>
+          )}
           {/* Every bubble sits in a memory brake (lib/contain.tsx): outside the picture it is not drawn but keeps its MEASURED height, so the
               scroll height and with it scrollbar, remembered scroll position and the jump arrow stay exact. The key names the CONTENT
               (lib/bubbles-key.ts: first log line + fingerprint; a bubble created live is never served from memory); with chat id +

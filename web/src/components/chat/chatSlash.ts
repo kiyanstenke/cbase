@@ -89,7 +89,7 @@ export async function runSlash(text: string, attachments: Attachment[], h: Slash
       return true;
     }
     await api(`/api/chats/${id}`, { method: "PATCH", body: JSON.stringify({ goal: target }) });
-    setGoal(target);
+    if (id === activeIdRef.current) setGoal(target); // not into the chat the user has gone to since
     loadList().catch(console.error);
     // The typed text counts as a prompt too (the insertion travels along as an attachment); the bubble shows the input with "/goal".
     return { send: arg, display: text.trim() };

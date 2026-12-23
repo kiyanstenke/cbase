@@ -202,7 +202,7 @@ test("errorTail (finding 1): joined in the middle of the run, then `run_error` �
     r.set((prev) => bubblesMod.reduceChatEvent(prev, evt, ctx));
     stream = bubblesMod.streamAfterEvent(evt, ctx);
   }
-  // run_error, joined: reloadOpenChatLog(id, { keepError: true }) reads the errors from the queue and loads.
+  // run_error, joined: reloadOpenChatLog(id) reads the errors in the updater, after the queued run_error.
   const errorReady = baseAfterQueued(r.set).then(errorTail);
   r.render();
   const error = await errorReady;
@@ -217,6 +217,39 @@ test("errorTail (finding 1): joined in the middle of the run, then `run_error` �
   // Only the tail: an error bubble in the middle of the history (older error, work continued afterwards) does not belong to it.
   assert.deepEqual(errorTail([error[0], { role: "user", blocks: [{ kind: "text", text: "further" }] }]), []);
   assert.deepEqual(errorTail([]), []);
+});
+
+// Plays events from an empty history; the stream state as in ChatPane.
+function playEvents(events, start = []) {
+  let bubbles = start, stream = { open: false, gotText: false };
+  for (const evt of events) {
+    const ctx = { stream, now: 0, activeId: "c1", joined: false, runStart: null, inTok: 0, outTok: 0, t: (k) => k, resultToText: (c) => String(c ?? "") };
+    bubbles = bubblesMod.reduceChatEvent(bubbles, evt, ctx);
+    stream = bubblesMod.streamAfterEvent(evt, ctx);
+  }
+  return bubbles;
+}
+const H = (subtype, more = {}) => ({ type: "harness", subtype, ...more });
+const deltaOf = (text) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+const words = (b) => (b.blocks ?? []).map((bl) => bl.text).join("");
+
+// Counter-test: `finish` closing only the last bubble (as it was) ⇒ red.
+test("Reducer: when a run ends or breaks off, no reply stays open, and the error stands behind the finished reply", () => {
+  const broken = playEvents([H("run_started"), deltaOf("half"), H("run_error", { code: 1, stderr: "x" })]);
+  assert.deepEqual(broken.map((b) => [words(b).slice(0, 5), b.streaming === true]), [["half", false], ["Error", false]]);
+  const empty = playEvents([H("run_started"), H("run_error", { code: 1, stderr: "x" })]);
+  assert.equal(empty.length, 1, "a reply without content goes, only the error stays");
+  const behind = playEvents([H("run_started"), deltaOf("half"), H("goal_check", { achieved: true }), H("run_done")]);
+  assert.ok(!behind.some((b) => b.streaming), "also a reply that is no longer the last bubble");
+});
+
+// Counter-test: `closeOpen(bubbles, st)` back to `bubbles` in one of the three branches ⇒ red.
+test("Reducer: a row of the workflow, the limit or a monitor closes the running reply; the text after it begins a new one behind it", () => {
+  for (const row of [H("workflow_step", { line: { kind: "step" } }), H("limit_line", { line: { kind: "limit" } }), H("monitor", { event: "started" })]) {
+    const bs = playEvents([H("run_started"), deltaOf("before"), row, deltaOf("after"), H("run_done")]);
+    assert.deepEqual(bs.map((b) => [b.role === "assistant" ? words(b) : "row", b.streaming === true]), [["before", false], ["row", false], ["after", false]], row.subtype);
+    assert.equal(playEvents([H("run_started"), row]).length, 1, `${row.subtype}: an empty reply does not stay before it`);
+  }
 });
 
 test("reconcileNeeded (N1): state against the \"connected\"", () => {
@@ -281,23 +314,22 @@ test("Wiring B2/B3: images with a frame, key by content, the memory serves only 
 
 test("Wiring C1–C4 (coding chat): open() resets the run state, the stream comes first, every \"connected\" reconciles, run_error loads like run_done", () => {
   const pane = read("src/components/chat/ChatPane.tsx");
-  assert.match(pane, /if \(!afterCreation\) \{ setBusy\(false\); busyRef\.current = false; joinedMidRunRef\.current = false; \}/, "C1: busy belonged to the abandoned chat");
-  const withoutCache = pane.slice(pane.indexOf("const empty: Bubble[] = [];"));
-  assert.ok(withoutCache.indexOf("attachChatStream(id);") >= 0 && withoutCache.indexOf("attachChatStream(id);") < withoutCache.indexOf("loadWindow(id)"), "C4: the stream before /log (the window since then)");
+  assert.match(pane, /if \(!afterCreation\) \{ setBusy\(false\); busyRef\.current = false; joinedMidRunRef\.current = false; setCompacting\(false\); stopClock\(\); clearTokens\(\); \}/, "C1: busy belonged to the abandoned chat");
+  const withoutCache = pane.slice(pane.indexOf("// ── Without cache: switch at once ANYWAY ──"));
+  assert.ok(withoutCache.indexOf("attachChatStream(id);") >= 0 && withoutCache.indexOf("attachChatStream(id);") < withoutCache.indexOf("loadChat(id)"), "C4: the stream before /log (the window since then)");
   assert.ok(!/attachChatStream\(id\);\s*\n\s*\}\n\n  \/\/ The hero draft/.test(pane), "no attaching AFTER the loading any more");
-  assert.match(pane, /if \(activeIdRef\.current\) reconcileAfterConnected\(activeIdRef\.current, evt, !reconnected\);/);
+  assert.match(pane, /if \(activeIdRef\.current\) reconcileAfterConnected\(activeIdRef\.current, evt\);/);
   const runError = pane.slice(pane.indexOf('evt.subtype === "run_error"'), pane.indexOf('evt.subtype === "compacting"'));
   // Finding 1: the reload after run_error keeps the error bubble — it is in no row.
-  assert.match(runError, /if \(joinedMidRunRef\.current && activeIdRef\.current\) \{ joinedMidRunRef\.current = false; reloadOpenChatLog\(activeIdRef\.current, \{ keepError: true \}\)/, "C3 with error bubble");
+  assert.match(runError, /if \(joinedMidRunRef\.current && activeIdRef\.current\) \{ joinedMidRunRef\.current = false; reloadOpenChatLog\(activeIdRef\.current\)/, "C3");
   const cache = read("src/components/chat/chatCache.ts");
   const reload = cache.slice(cache.indexOf("async function reloadOpenChatLog("), cache.indexOf("function applyReconcile("));
-  assert.match(reload, /const error = opts\?\.keepError \? baseAfterQueued\(setBubbles\)\.then\(errorTail\) : null;/, "the errors from the queue, after the queued run_error");
-  assert.match(reload, /setBubbles\(behind\.length \? \[\.\.\.bs, \.\.\.behind\] : bs\);/, "the error bubble behind the loaded rows");
+  assert.match(reload, /setBubbles\(\(prev\) => \{ const behind = errorTail\(prev\); return behind\.length \? \[\.\.\.bs, \.\.\.behind\] : bs; \}\);/, "the error bubble, read in the updater (after the queued run_error), behind the loaded rows");
   assert.ok(!/if \(bs && !busyRef\.current\) setBubbles\(bs\)/.test(cache), "the old guard \"only without busy\" is gone");
   // Findings 2/3: every base from the queue, every apply in the updater, the fallback afterwards; no ref to the drawn history.
   assert.ok(!/bubblesRef/.test(cache) && !/bubblesRef/.test(pane), "no ref to the drawn history any more — it only catches up on rendering");
-  assert.match(cache, /reconcileInUpdater\(setBubbles, base, bs, lastId\)\n      \.then\(\(absorbed\) => \{\n        if \(absorbed \|\| activeIdRef\.current !== id\) return;\n        if \(busyRef\.current\) joinedMidRunRef\.current = true;\n        else reloadOpenChatLog\(id\)\.catch\(console\.error\);/, "applyReconcile: rule in the updater, fallback after rendering");
-  assert.match(cache, /const base = baseAfterQueued\(setBubbles\);[^\n]*\n    syncChatCache\(id\)\n      \.then\(async \(r\) => \{ if \(r && activeIdRef\.current === id\) applyReconcile\(id, await base, r\.bs, r\.lastId\); \}\)/, "afterTheLoad");
+  assert.match(cache, /reconcileInUpdater\(setBubbles, base, bs, lastId\)\n      \.then\(\(absorbed\) => \{\n        if \(absorbed \|\| activeIdRef\.current !== id\) return;\n        if \(busyRef\.current\) \{ joinedMidRunRef\.current = true; catchUp\(id\); \}\n        else reloadOpenChatLog\(id\)\.catch\(console\.error\);/, "applyReconcile: rule in the updater, fallback after rendering");
+  assert.match(cache, /const base = baseAfterQueued\(setBubbles\);[^\n]*\n    syncChatCache\(id\)\n      \.then\(async \(r\) => \{ if \(r && activeIdRef\.current === id\) applyReconcile\(id, await base, r\.bs, r\.lastId\); \}\)/, "catchUp");
   // Finding 4: revalidateChat applies AS SOON AS its reconcile is back — with its state —, never only after the chat row.
   const reval = cache.slice(cache.indexOf("async function revalidateChat("), cache.indexOf("\n  return { chatCacheRef,"));
   const beforeGet = reval.slice(0, reval.indexOf("if (!applies()) return;"));
@@ -329,7 +361,7 @@ test("Window: wiring — open() loads the window, the reconcile computes via del
   const jump = read("src/components/chat/chatRowsJump.ts");
   const blocks = read("src/components/AssistantBlocks.tsx");
   const has = (text, chunk, what) => assert.ok(text.includes(chunk), what);
-  has(pane, "loadWindow(id).catch(", "open() loads only the end");
+  has(cache, "loadWindow(id).catch(", "loadChat loads only the end");
   assert.ok(!pane.includes("api<LogEntry[]>(`/api/chats/${id}/log`)"), "no full log on opening");
   has(cache, "const complete = deltaAddsUp(entry, delta);", "the reconcile computes against total");
   assert.ok(!/entry\.rows\.length \+ delta\.rows\.length/.test(cache), "the old computation is gone");

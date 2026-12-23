@@ -7,9 +7,9 @@
 // result likewise, and the stream text was seeded onto the OLD bubbles. Two rules replace "only without busy":
 //
 //   1. `historyAfterReconcile`: a result is applied if nothing has changed the history since opening (the same list) or only live
-//      bubbles stand behind it that the rows do not contain — the open response of the running turn (`streaming`) and rows from the
-//      event `row` beyond the state. Otherwise `null`: the caller shows the rows with the open response behind them and reloads at the
-//      end of the run (if a turn is running, `historyWithLiveTail`) or reloads immediately.
+//      bubbles stand behind it that the rows do not contain — the open response of the running turn (`streaming`), rows from the
+//      event `row` beyond the state, and errors only this client knows. Otherwise `null`: the caller shows the rows with the open
+//      response behind them and reloads at the end of the run (if a turn is running, `historyWithLiveTail`) or reloads immediately.
 //   2. `reconcileNeeded`: the "connected" reports the server's state (`lastId`/`total`); if it differs from the client's, the client
 //      catches up — even if an earlier reconcile could not apply its result.
 
@@ -72,16 +72,24 @@ function withLiveTail<B extends ReconcileBubble>(fresh: B[], alongside: B[]): B[
   return [...fresh.slice(0, -1), { ...saved, ...live, blocks, liveFrom: undefined } as B, ...alongside.slice(1)];
 }
 
+/** Stands in no row yet (or never): the open response, a `row` bubble, an error only this client knows (`addError`). */
+const onlyHere = (b: ReconcileBubble): boolean => b.streaming === true || b.rowId != null || isError(b);
+const isError = (b: ErrorCapable): boolean => b.role === "assistant" && !!b.blocks?.length && b.blocks.every((bl) => bl.kind === "error");
+
 /**
  * Apply the result of a reconcile? `prev` is the history now, `base` the one that stood at the start of the reconcile (when opening:
  * the cache), `fresh` the one built from the rows, `lastId` the highest row id in it. → the list that should hold, or `null`.
  */
 export function historyAfterReconcile<B extends ReconcileBubble>(prev: B[], base: B[], fresh: B[], lastId: number): B[] | null {
-  if (prev === base) return fresh;
-  if (prev.length < base.length || base.some((b, i) => prev[i] !== b)) return null; // the base itself was changed
+  // What stands only here at the end of the base is not part of it: the rows do not have the open response's last block (the stream
+  // keeps writing into it) nor an error.
+  let known = base.length;
+  while (known > 0 && onlyHere(base[known - 1])) known--;
+  if (prev.length < known || base.slice(0, known).some((b, i) => prev[i] !== b)) return null; // the base itself was changed
   // What was added since the start — without the `row` bubbles that the rows already carry.
-  const alongside = prev.slice(base.length).filter((b) => !(b.rowId != null && b.rowId <= lastId));
-  return alongside.every((b) => b.streaming === true || b.rowId != null) ? withLiveTail(fresh, alongside) : null;
+  const alongside = prev.slice(known).filter((b) => !(b.rowId != null && b.rowId <= lastId));
+  if (!alongside.length) return fresh;
+  return alongside.every(onlyHere) ? withLiveTail(fresh, alongside) : null;
 }
 
 /**
@@ -92,7 +100,7 @@ export function historyAfterReconcile<B extends ReconcileBubble>(prev: B[], base
  */
 export function historyWithLiveTail<B extends ReconcileBubble>(prev: B[], fresh: B[], lastId: number): B[] {
   let i = prev.length;
-  while (i > 0 && (prev[i - 1].streaming === true || prev[i - 1].rowId != null)) i--;
+  while (i > 0 && onlyHere(prev[i - 1])) i--;
   return withLiveTail(fresh, prev.slice(i).filter((b) => !(b.rowId != null && b.rowId <= lastId)));
 }
 
@@ -175,7 +183,6 @@ export interface ErrorCapable {
  * bubbles behind the loaded rows.
  */
 export function errorTail<B extends ErrorCapable>(history: readonly B[]): B[] {
-  const isError = (b: B) => b.role === "assistant" && !!b.blocks?.length && b.blocks.every((bl) => bl.kind === "error");
   let i = history.length;
   while (i > 0 && isError(history[i - 1])) i--;
   return history.slice(i);

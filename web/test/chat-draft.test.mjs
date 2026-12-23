@@ -149,7 +149,7 @@ test("Coding: every entry is a draft — ONE POST /api/chats (ensureChat) that h
   assert.ok(list.includes('createChat: (out?: "sheet") => Promise<void>;'), "the list contract does not know the sheet");
   assert.match(body(pane, "  async function createChatInFolder(folder: ChatFolder) {"), /^  async function createChatInFolder\(folder: ChatFolder\) \{\s*newChat\(\{ folder: folder \}\);$/,
     "\"New chat in folder\" (menu, key N) creates by itself again");
-  const ensure = body(pane, "  async function ensureChat(): Promise<string> {");
+  const ensure = body(pane, "  async function ensureChat(from: Place = place()): Promise<string> {");
   assert.ok(ensure.includes('api<Chat>("/api/chats", {'), "the POST is not in ensureChat");
   assert.ok(ensure.includes("...instanceForCreation") && ensure.includes("folderId: folderSel || undefined") && ensure.includes("projectId: newChatProjectId()"),
     "ensureChat does not create with the preselection of the draft");
@@ -173,7 +173,7 @@ test("Coding: every entry is a draft — ONE POST /api/chats (ensureChat) that h
     "useNewChat does not get the instance preselection (but pickInstance?) or not toDraft");
   // Finding 6: ensureChat creates through ONE creation — a second caller during the POST gets the same promise.
   assert.ok(pane.includes("const [creation] = useState(() => oneCreation<string>());"), "ChatPane holds no running creation");
-  assert.ok(/^  async function ensureChat\(\): Promise<string> \{\s*if \(activeIdRef\.current\) return activeIdRef\.current;\s*return creation\(async \(\) => \{/.test(ensure),
+  assert.ok(/^  async function ensureChat\(from: Place = place\(\)\): Promise<string> \{\s*if \(from\.id\) return from\.id;\s*return from\.id = await creation\(async \(\) => \{/.test(ensure),
     "ensureChat creates past the shared promise (attachment + Enter ⇒ two chats)");
   const hook = withoutComments(read("src/components/chat/chatDraft.ts"));
   // The hook carries the lane from entry to entry and forgets it on workspace and project change.

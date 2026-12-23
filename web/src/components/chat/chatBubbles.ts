@@ -7,7 +7,7 @@ import { type AskAnswer, type AskQuestion } from "@/components/AskCard";
 import { type CaptureMessage } from "@/components/CaptureCard";
 import { type ApprovalRuling, type ApprovalCardData } from "@/components/ApprovalCard";
 import { applyToolInput, applyToolResult, mutateUnderParent } from "../../lib/tool-result.js";
-import { missingBeginning } from "../../lib/stream.js";
+import { streamedText } from "../../lib/stream.js";
 import { finishedRow, completionNoticeDuplicate, isCompletionNotice } from "../../lib/completionNotice.js";
 import { messageCard, readMessageOut, MESSAGE_OUT_ROLE, type InboundAgentMessage, type OutgoingAgentMessage } from "../../lib/agents-message.js";
 import { hintSeparator, type SeparatorKind } from "../../lib/hint.js";
@@ -376,6 +376,18 @@ interface ReducerCtx {
   compactPending?: boolean;
 }
 
+// No reply stays open: one with content is finished, an empty one goes. Also one that is no longer the LAST bubble (an error row or
+// a card was put behind it): closing only the last left it "running" for good, without its action bar.
+const withoutOpen = (bubbles: Bubble[]): Bubble[] => (bubbles.some((b) => b.streaming)
+  ? bubbles.flatMap((b) => (!b.streaming ? [b] : b.blocks.some((bl) => bl.kind !== "text" || bl.text.trim()) ? [{ ...b, streaming: false }] : []))
+  : bubbles);
+// Whatever is put BEHIND the running reply (a card, a row of the workflow, a monitor) closes it first: text after it begins a new
+// bubble, as the rows stand in the history.
+function closeOpen(bubbles: Bubble[], st: StreamState): Bubble[] {
+  Object.assign(st, { open: false, gotText: false });
+  return withoutOpen(bubbles);
+}
+
 function startAssistant(bubbles: Bubble[], st: StreamState): Bubble[] {
   Object.assign(st, { open: true, gotText: false });
   return [...bubbles, { role: "assistant", blocks: [], streaming: true }];
@@ -412,13 +424,8 @@ function startInjectedTurn(bubbles: Bubble[], st: StreamState, text: string, att
   // question. The same holds for an agent's message (cause "message"): its card instead of the bubble.
   const card = messageBubble(text);
   const system = card !== null || isCompletionNotice(text);
+  const copy = [...closeOpen(bubbles, st)];
   Object.assign(st, { open: true, gotText: false });
-  const copy = [...bubbles];
-  const last = copy[copy.length - 1];
-  if (last?.streaming) {
-    if (!last.blocks.some((bl) => (bl.kind === "text" && bl.text.trim()) || bl.kind !== "text")) copy.pop();
-    else copy[copy.length - 1] = { ...last, streaming: false };
-  }
   const out = system ? copy : closeAsksOnUserText(copy, wfStatus);
   if (!system) out.push({ role: "user", blocks: [{ kind: "text", text }], attachments });
   else if (card) out.push(card);
@@ -427,39 +434,33 @@ function startInjectedTurn(bubbles: Bubble[], st: StreamState, text: string, att
   return out;
 }
 
-// "Missing beginning": on connect the server sends along the text the RUNNING turn has streamed so far. Without it the bubble
-// arose only with the next delta, and whoever joined mid-run never saw the start of the reply until the run ended. Only the
-// HEAD the bubble lacks is added (`missingBeginning`), so the text then stands exactly once.
+// On connect the server sends along the text the RUNNING turn has streamed since its last stored block. Without it whoever joined
+// mid-run never saw the start of the reply until the run ended, and after a gap in the stream the piece from the gap was missing MID-
+// sentence. Afterwards the text stands exactly once (`streamedText`), and `liveFrom` says from which block on the bubble is live: all
+// before it is stored by now, and the reconcile behind the "connected" brings it as rows (chatCache.ts `reconcileAfterConnected`).
 function seedStreamedText(bubbles: Bubble[], st: StreamState, server: string, truncated: boolean, t: ReducerCtx["t"]): Bubble[] {
   // The stream is open from here and has delivered text; otherwise the next delta would create a SECOND bubble.
   Object.assign(st, { open: true, gotText: true });
   // The server's buffer stopped at RUN_STREAM_MAX; what came after is missing between this text and the next delta. A cap must
   // say it is one; otherwise a truncated text cannot be told from a complete one, and the gap opens MID-sentence. Word for word
   // with iOS (ChatViewModel+Blocks.swift, takeOverStreamText).
-  const withCap = truncated
-    ? server + "\n\n" + t("… a piece is missing here: the running turn's buffer was full. The complete answer appears in the history once the run has finished.")
-    : server;
-  const copy = [...bubbles];
-  const last = copy[copy.length - 1];
+  const withCap = (text: string): Block => ({ kind: "text", text: truncated
+    ? text + "\n\n" + t("… a piece is missing here: the running turn's buffer was full. The complete answer appears in the history once the run has finished.")
+    : text });
+  const last = bubbles[bubbles.length - 1];
   if (!last || last.role !== "assistant" || onlyError(last)) {
-    copy.push({ role: "assistant", blocks: [{ kind: "text", text: withCap }], streaming: true });
-    return copy;
+    return [...bubbles, { role: "assistant", blocks: [withCap(server)], streaming: true }];
   }
-  // The stored reply of this turn (chat opened mid-run, `openResponse`): the buffer is the text AFTER its last stored block; it
-  // belongs in the same bubble, as after a reload, not in a second one beside it.
-  if (!last.streaming) {
-    copy[copy.length - 1] = { ...last, blocks: [...last.blocks, { kind: "text", text: withCap }], streaming: true, liveFrom: last.blocks.length };
-    return copy;
+  const before = bubbles.slice(0, -1);
+  // The open reply ends with this very block: complete it in place.
+  const end = last.blocks[last.blocks.length - 1];
+  const text = last.streaming && end?.kind === "text" ? streamedText(end.text, server) : null;
+  if (text !== null) {
+    return [...before, { ...last, blocks: [...last.blocks.slice(0, -1), withCap(text)], liveFrom: last.blocks.length - 1 }];
   }
-  const have = last.blocks.reduce((acc, bl) => (bl.kind === "text" ? acc + bl.text : acc), "");
-  const header = missingBeginning(have, server);
-  if (!header) return bubbles;
-  const blocks = [...last.blocks];
-  const i = blocks.findIndex((bl) => bl.kind === "text");
-  if (i < 0) blocks.unshift({ kind: "text", text: header });
-  else blocks[i] = { kind: "text", text: header + (blocks[i] as { kind: "text"; text: string }).text };
-  copy[copy.length - 1] = { ...last, blocks };
-  return copy;
+  // The buffer is a NEWER block: of this turn's stored reply (chat opened mid-run, `openResponse`), or its block ended while the
+  // stream was down. It belongs in the same bubble, as after a reload, but never into the older text.
+  return [...before, { ...last, blocks: [...last.blocks, withCap(server)], streaming: true, liveFrom: last.blocks.length }];
 }
 
 function appendUserMessage(bubbles: Bubble[], text: string, attachments: Attachment[], wfStatus: ReducerCtx["wfStatus"]): Bubble[] {
@@ -484,13 +485,7 @@ const closeAsksOnUserText = (list: Bubble[], status: ReducerCtx["wfStatus"]): Bu
 // Push a question card into the history. The running assistant block is closed first so that following text (if any still
 // comes) starts a new bubble and does not mutate into the card. (setStreamingText(false) → wrapper.)
 function pushAsk(bubbles: Bubble[], st: StreamState, requestId: string, questions: AskQuestion[]): Bubble[] {
-  Object.assign(st, { open: false, gotText: false });
-  const copy = [...bubbles];
-  const last = copy[copy.length - 1];
-  if (last?.streaming) {
-    if (!last.blocks.some((bl) => (bl.kind === "text" && bl.text.trim()) || bl.kind !== "text")) copy.pop();
-    else copy[copy.length - 1] = { ...last, streaming: false };
-  }
+  const copy = closeOpen(bubbles, st);
   // Avoid a duplicate card if the same question arrives by two routes (SSE + reload).
   if (copy.some((b) => b.role === "ask" && b.ask?.requestId === requestId)) return copy;
   return [...closeOpenAsks(copy), { role: "ask", blocks: [], ask: { requestId, questions, answerable: true } }];
@@ -502,13 +497,7 @@ function pushAsk(bubbles: Bubble[], st: StreamState, requestId: string, question
 // ruling it becomes visible, in its place. (Without a requestId NOTHING happens, no setStreamingText(false) in the wrapper either.)
 function pushApproval(bubbles: Bubble[], st: StreamState, card: ApprovalCardData): Bubble[] {
   if (!card.requestId) return bubbles;
-  Object.assign(st, { open: false, gotText: false });
-  const copy = [...bubbles];
-  const last = copy[copy.length - 1];
-  if (last?.streaming) {
-    if (!last.blocks.some((bl) => (bl.kind === "text" && bl.text.trim()) || bl.kind !== "text")) copy.pop();
-    else copy[copy.length - 1] = { ...last, streaming: false };
-  }
+  const copy = closeOpen(bubbles, st);
   if (copy.some((b) => b.role === "approval" && b.approval?.requestId === card.requestId)) return copy;
   return [...copy, { role: "approval", blocks: [], approval: card }];
 }
@@ -521,13 +510,7 @@ function markApprovalDecided(bubbles: Bubble[], requestId: string, ruling: Appro
 // Push a capture card into the history: the same mechanics as pushAsk: the running assistant bubble is closed (following text
 // starts a new one), so the live order matches the persisted one (capture row between the assistant rows).
 function pushCapture(bubbles: Bubble[], st: StreamState, cap: CaptureMessage): Bubble[] {
-  Object.assign(st, { open: false, gotText: false });
-  const copy = [...bubbles];
-  const last = copy[copy.length - 1];
-  if (last?.streaming) {
-    if (!last.blocks.some((bl) => (bl.kind === "text" && bl.text.trim()) || bl.kind !== "text")) copy.pop();
-    else copy[copy.length - 1] = { ...last, streaming: false };
-  }
+  const copy = closeOpen(bubbles, st);
   // Avoid a duplicate card (SSE + reload of the same event).
   if (copy.some((b) => b.role === "capture" && b.capture?.captureId === cap.captureId)) return copy;
   return [...copy, { role: "capture", blocks: [], capture: cap }];
@@ -545,13 +528,7 @@ const markAskAnswered = (bubbles: Bubble[], requestId: string, answers: AskAnswe
 function pushMarker(bubbles: Bubble[], st: StreamState, marker: unknown): Bubble[] {
   const m = markerSeparator(marker);
   if (!m) return bubbles;
-  Object.assign(st, { open: false, gotText: false });
-  const copy = [...bubbles];
-  const last = copy[copy.length - 1];
-  if (last?.streaming) {
-    if (!last.blocks.some((bl) => (bl.kind === "text" && bl.text.trim()) || bl.kind !== "text")) copy.pop();
-    else copy[copy.length - 1] = { ...last, streaming: false };
-  }
+  const copy = closeOpen(bubbles, st);
   if (copy.some((b) => b.kind === m.kind && b.marker?.runId === m.marker.runId)) return copy;
   return [...copy, m];
 }
@@ -561,13 +538,7 @@ function pushMarker(bubbles: Bubble[], st: StreamState, marker: unknown): Bubble
 function pushWorkflowApproval(bubbles: Bubble[], st: StreamState, raw: unknown): Bubble[] {
   const k = readWorkflowApproval(raw);
   if (!k) return bubbles;
-  Object.assign(st, { open: false, gotText: false });
-  const copy = [...bubbles];
-  const last = copy[copy.length - 1];
-  if (last?.streaming) {
-    if (!last.blocks.some((bl) => (bl.kind === "text" && bl.text.trim()) || bl.kind !== "text")) copy.pop();
-    else copy[copy.length - 1] = { ...last, streaming: false };
-  }
+  const copy = closeOpen(bubbles, st);
   if (copy.some((b) => b.role === "workflow_approval" && b.wfApproval?.requestId === k.requestId)) return copy;
   return [...copy, { role: "workflow_approval", blocks: [], wfApproval: k }];
 }
@@ -580,13 +551,7 @@ const markWorkflowApproval = (bubbles: Bubble[], requestId: string, decision: Wo
 // the same card (SSE + reload) appears only once — the same target, time and text.
 const outgoingKey = (m: OutgoingAgentMessage) => `${m.to.chatId}\u0000${m.at}\u0000${m.text}`;
 function pushOutgoing(bubbles: Bubble[], st: StreamState, card: OutgoingAgentMessage): Bubble[] {
-  Object.assign(st, { open: false, gotText: false });
-  const copy = [...bubbles];
-  const last = copy[copy.length - 1];
-  if (last?.streaming) {
-    if (!last.blocks.some((bl) => (bl.kind === "text" && bl.text.trim()) || bl.kind !== "text")) copy.pop();
-    else copy[copy.length - 1] = { ...last, streaming: false };
-  }
+  const copy = closeOpen(bubbles, st);
   const key = outgoingKey(card);
   if (copy.some((b) => b.role === "message_out" && b.outgoing && outgoingKey(b.outgoing) === key)) return copy;
   return [...copy, { role: "message_out", blocks: [], outgoing: card }];
@@ -609,6 +574,10 @@ function mutateBlocks(bubbles: Bubble[], st: StreamState, parentId: string | nul
   return copy;
 }
 
+// From which block on the last bubble is live: a delta never continues a STORED block of a reopened reply (`openResponse`), it begins
+// the next one.
+const liveBlocks = (bubbles: Bubble[]): number => bubbles[bubbles.length - 1]?.liveFrom ?? 0;
+
 function appendText(bubbles: Bubble[], st: StreamState, t: string, parentId?: string | null): Bubble[] {
   // Open an empty bubble ONLY for the main stream: a subagent's text must not begin a reply, and it is no "gotText" either;
   // otherwise the result fallback at turn end would swallow the main agent's closing text.
@@ -616,10 +585,11 @@ function appendText(bubbles: Bubble[], st: StreamState, t: string, parentId?: st
     if (!st.open) bubbles = openResponse(bubbles, st);
     st.gotText = true;
   }
+  const from = parentId ? 0 : liveBlocks(bubbles);
   return mutateBlocks(bubbles, st, parentId, (blocks) => {
     const copy = [...blocks];
     const last = copy[copy.length - 1];
-    if (last?.kind === "text") copy[copy.length - 1] = { kind: "text", text: last.text + t };
+    if (last?.kind === "text" && copy.length > from) copy[copy.length - 1] = { kind: "text", text: last.text + t };
     else copy.push({ kind: "text", text: t });
     return copy;
   });
@@ -628,10 +598,11 @@ function appendText(bubbles: Bubble[], st: StreamState, t: string, parentId?: st
 function appendThinking(bubbles: Bubble[], st: StreamState, t: string, parentId?: string | null): Bubble[] {
   if (!t) return bubbles;
   if (!parentId && !st.open) bubbles = openResponse(bubbles, st);
+  const from = parentId ? 0 : liveBlocks(bubbles);
   return mutateBlocks(bubbles, st, parentId, (blocks) => {
     const copy = [...blocks];
     const last = copy[copy.length - 1];
-    if (last?.kind === "thinking") copy[copy.length - 1] = { kind: "thinking", text: last.text + t };
+    if (last?.kind === "thinking" && copy.length > from) copy[copy.length - 1] = { kind: "thinking", text: last.text + t };
     else copy.push({ kind: "thinking", text: t });
     return copy;
   });
@@ -687,19 +658,13 @@ function attachRow(bubbles: Bubble[], row: LogEntry | null | undefined, lastId: 
 
 // (setBusy(false) → wrapper, BEFORE the stream check as before.)
 function finish(bubbles: Bubble[], st: StreamState): Bubble[] {
-  if (!st.open) return bubbles;
   st.open = false;
-  const copy = [...bubbles];
-  const last = copy[copy.length - 1];
-  if (last?.streaming) {
-    if (!last.blocks.some((bl) => (bl.kind === "text" && bl.text.trim()) || bl.kind !== "text")) copy.pop();
-    else copy[copy.length - 1] = { ...last, streaming: false };
-  }
-  return copy;
+  return withoutOpen(bubbles);
 }
 
+// Behind the running reply like any other row (`closeOpen`): the next delta would otherwise be written into the error row.
 function addError(bubbles: Bubble[], text: string): Bubble[] {
-  return [...bubbles, { role: "assistant", blocks: [{ kind: "error", text }] }];
+  return [...withoutOpen(bubbles), { role: "assistant", blocks: [{ kind: "error", text }] }];
 }
 
 // (setCtxTokens(0) → wrapper or ChatPane.applyClear.)
@@ -733,9 +698,11 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
       // The text the running turn has already streamed (see seedStreamedText). Only for a RUNNING turn: after the run end the
       // history stands complete in the DB anyway, and a supplement beside it would be a second place for the same answer. The
       // fields are `streamText` and `streamTextTruncated`, as the server sends them (chats/routes.js, "connected").
+      // Without such text nothing of a reply is open: its turn ended while the stream was down, or its last block has been stored and
+      // no new one has begun.
       if (evt.running && typeof evt.streamText === "string" && evt.streamText) {
         bubbles = seedStreamedText(bubbles, st, evt.streamText, evt.streamTextTruncated === true, ctx.t);
-      }
+      } else bubbles = closeOpen(bubbles, st);
     }
     else if (evt.subtype === "run_started") {
       bubbles = startAssistant(bubbles, st);
@@ -753,11 +720,11 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
         if (summary) bubbles = attachSummaryToLast(bubbles, summary);
       }
     } else if (evt.subtype === "run_error") {
-      bubbles = addError(bubbles, ctx.t("Error (exit {code}):\n{stderr}", { code: evt.code ?? "?", stderr: String(evt.stderr) }));
       bubbles = finish(bubbles, st);
+      bubbles = addError(bubbles, ctx.t("Error (exit {code}):\n{stderr}", { code: evt.code ?? "?", stderr: String(evt.stderr) }));
     } else if (evt.subtype === "compact_failed") {
       // `switch`: a provider change was refused; the server's sentence is complete.
-      if (ctx.compactPending && evt.error) bubbles = addError(bubbles, evt.switch ? String(evt.error) : ctx.t("Compaction failed: {msg}", { msg: String(evt.error) }));
+      if (ctx.compactPending && evt.error) bubbles = addError(closeOpen(bubbles, st), evt.switch ? String(evt.error) : ctx.t("Compaction failed: {msg}", { msg: String(evt.error) }));
     } else if (evt.subtype === "compacted") {
       bubbles = [...bubbles, { role: "divider", blocks: [], label: evt.auto ? "Context compacted automatically" : "Context compacted" }];
     } else if (evt.subtype === "cleared") {
@@ -822,15 +789,15 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
       }];
     } else if (evt.subtype === "monitor") {
       // Monitor lifecycle row (started/fired/ended), in the goal UI style.
-      bubbles = [...bubbles, {
+      bubbles = [...closeOpen(bubbles, st), {
         role: "monitor", blocks: [], event: String(evt.event || ""),
         label: String(evt.description || ""), status: evt.status ? String(evt.status) : undefined,
       }];
     } else if (evt.subtype === "workflow_step") {
       // Row of the workflow driver (step head, branch verdict, question, end).
-      bubbles = [...bubbles, { role: "workflow", blocks: [], wf: evt.line as WorkflowLine }];
+      bubbles = [...closeOpen(bubbles, st), { role: "workflow", blocks: [], wf: evt.line as WorkflowLine }];
     } else if (evt.subtype === "limit_line") {
-      bubbles = [...bubbles, { role: "limit", blocks: [], limit: evt.line as LimitLine }];
+      bubbles = [...closeOpen(bubbles, st), { role: "limit", blocks: [], limit: evt.line as LimitLine }];
     } else if (evt.subtype === "workflow_marker") {
       // Start or end marker of a dynamic workflow: the same row as from the history.
       bubbles = pushMarker(bubbles, st, evt.marker);
