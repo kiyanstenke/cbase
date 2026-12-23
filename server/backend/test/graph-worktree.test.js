@@ -11,6 +11,7 @@
 //   - drop the cleanup in the `catch` of `createGraphWorktree`  => "half failure" red (branch and folder stay).
 //   - do not call `closeLinksFrom` in `createGraphWorktree`  => "git add -A does not take the links" red:
 //     `A  .venv`, `A  node_modules` - the branch would carry absolute links to the main folder.
+//   - `removeGraphWorktree` without the look at the branch, or with a failed look counted as "no commits"  => "half created" red.
 //   - runtime/worktree-work.js: `status` without `--untracked-files` / `--ignore-submodules`, without `update-index`, without
 //     the question for the submodules  => the matching "work the repo's settings hide" red.
 // This file imports no other test file.
@@ -309,6 +310,30 @@ test("half failure: the second repo already has the branch => the first is clean
   assert.equal(branches(a).includes("cbase/graph-halfhalf"), false, "branch in the first repo gone");
   assert.equal(worktrees(a), 1, "worktree in the first repo gone");
   assert.ok(branches(b).includes("cbase/graph-halfhalf"), "the foreign branch stays");
+});
+
+test("half created: locked with an unfinished checkout goes with its branch; commits on the branch or a branch that cannot be judged keep it", async (t) => {
+  const { base, root } = temp(t);
+  const proj = repo(path.join(base, "app"));
+  const project = { id: "p1", path: proj };
+  let plan;
+  const half = async (startId) => {
+    const info = await createGraphWorktree({ startId, project, root, plan: (p) => { plan = p; } });
+    fs.rmSync(path.join(info.dir, "src"), { recursive: true });
+    git(["worktree", "lock", info.dir], proj);
+    return info;
+  };
+  const gone = await half("gs-11111111");
+  assert.deepEqual(await removeGraphWorktree(plan, { halfCreated: true }), { removed: true, changed: false, error: [] });
+  assert.deepEqual([fs.existsSync(gone.dir), branches(proj), worktrees(proj)], [false, ["main"], 1]);
+  const work = await half("gs-22222222");
+  fs.renameSync(path.join(proj, ".git"), path.join(proj, ".git-away")); // git cannot answer
+  const unknown = await removeGraphWorktree(plan, { halfCreated: true });
+  fs.renameSync(path.join(proj, ".git-away"), path.join(proj, ".git"));
+  assert.deepEqual([unknown.removed, unknown.changed, unknown.error.length], [false, true, 1]);
+  git(["commit", "-qm", "work", "--allow-empty"], work.dir);
+  assert.deepEqual(await removeGraphWorktree(plan, { halfCreated: true }), { removed: false, changed: true, error: [] });
+  assert.ok(fs.existsSync(work.dir) && branches(proj).includes(work.branch));
 });
 
 test("an existing run folder is neither used nor cleaned up", async (t) => {
