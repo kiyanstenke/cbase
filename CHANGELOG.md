@@ -179,7 +179,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   or shrink away.
 - Code map, entry points: a module's name (and its branch) now stands left of its strip, centred on it, instead of in the
   strip's top-left corner; the strips lose their header row, and fitting the map leaves room for the names.
-- The backend image ships Codex 0.177.3 (was 0.172.0). Every switch cbase passes to Codex was re-measured against the new
+- With the move from Codex 0.172.0, every switch cbase passes to Codex was re-measured against the new
   binary: delegation, Codex's own goal, question, plan, skill and plugin tools stay off, the project-memory and tool-name
   prefix behave as before, and every `-c` key cbase sets is accepted by the CLI's new strict config check.
 
@@ -255,10 +255,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Security
 
-- A preview link is bound to the instance of its project. A project without a project container cannot be shared by a link any more,
-  and existing links of such projects end. The control port of a browser or debugger is refused, whoever started it.
-- The gateway refuses requests to its API that another web page sends in the user's name. A proxy that does not pass the public
-  `Host` on needs the new setting `GW_PUBLIC_ORIGIN`.
+- Breaking: a preview link is bound to the instance of its project. A project without a project container cannot be shared by a
+  link any more, and existing links of such projects end; move the project into a project container to share it. The control port of a browser or debugger is refused, whoever started it.
+- Breaking: the gateway refuses requests to its API that another web page sends in the user's name, and a link on another page
+  straight to an `/api/…` address. A proxy that does not pass the public `Host` on needs the new setting `GW_PUBLIC_ORIGIN`.
 - With `GW_SECURE=1` the gateway sends http visitors to https and tells browsers to stay there (HSTS). The warning at the start
   about a missing `GW_SECURE` now also comes with a gateway on the loopback address.
 - A container that cannot be started no longer shows the internal `docker` command line in its error, not even to visitors of a
