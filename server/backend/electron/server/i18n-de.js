@@ -2153,6 +2153,8 @@ export const DE = {
   "{} has reset — continuing the run.": "{0} zurückgesetzt — der Lauf wird fortgesetzt.",
   "{} has reset — running the compaction now.": "{0} zurückgesetzt — die Komprimierung wird nachgeholt.",
   "{} has {} bytes — cap {} (estimated, not measured; setting CBASE_COPY_SHALLOW_CAP) reached, not taken over": "{0} hat {1} Bytes — Deckel {2} (geschätzt, nicht gemessen; Regler CBASE_COPY_SHALLOW_CAP) erreicht, nicht übernommen",
+  "{} commit(s) in repository \"{}\" are on no branch (detached HEAD) — after the switch nothing would hold them. Nothing switched: keep them on a branch first.": "{0} Commit(s) im Repo „{1}“ liegen auf keinem Branch (losgelöster HEAD) — nach dem Wechsel hielte sie nichts mehr. Nichts gewechselt: erst auf einem Branch behalten.",
+  "A local branch \"{}\" already exists — choose another name for the commits.": "Einen lokalen Branch „{0}“ gibt es schon — für die Commits einen anderen Namen wählen.",
   "{} ignored file(s) in repository \"{}\" are tracked by branch \"{}\" ({}{}) — switching would overwrite them, and switching back would delete them. Nothing switched: back them up or move them first, then switch.": "Im Repo „{1}“ liegen {0} ignorierte Datei(en), die der Branch „{2}“ mitbringt ({3}{4}) — ein Wechsel überschriebe sie, und ein Rückwechsel löschte sie. Nichts gewechselt: erst sichern oder wegräumen, dann wechseln.",
   "{} in a repo of the main instance blocks the space of the copies ({}/<name>/…) — git creates ": "{0} in einem Repo des Haupts blockiert den Raum der Kopien ({1}/<name>/…) — git legt ",
   "{} is a submodule or worktree of a repo of the project": "{0} ist Submodul bzw. Worktree eines Repos des Projekts",

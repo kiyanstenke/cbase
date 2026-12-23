@@ -140,6 +140,12 @@ test("wire: typed bodies, the field `instance` is always there, error lists only
     try { await m.switchBranch("p1", "main", { repo: "app", branch: "cfg" }); } catch (e) { f = m.errorFields(e); }
     assert.deepEqual([f?.code, f?.files, f?.count], ["IGNORED_FILES", [".env"], 1]);
 
+    // 409 DETACHED_COMMITS names the branch that would keep the commits; the second switch sends it.
+    response = { status: 409, body: { error: "detached", code: "DETACHED_COMMITS", count: 3, keep: "kept/0123456789" } };
+    f = null;
+    try { await m.switchBranch("p1", "main", { repo: "app", branch: "cfg" }); } catch (e) { f = m.errorFields(e); }
+    assert.deepEqual([f?.code, f?.count, f?.keep], ["DETACHED_COMMITS", 3, "kept/0123456789"]);
+
     // The stack restart is a 202 with the running action — only its start (`since`) is read.
     response = { status: 202, body: { instance: "main", action: { kind: "stack-restart", running: true, since: 1700000000123, stacks: null } } };
     assert.deepEqual(await m.restartStack("p1", "main"), { since: 1700000000123 });
@@ -349,6 +355,8 @@ test("actions: IGNORED_FILES as a list, restart button held until the end of ITS
   const page = withoutComments(read("src/components/projects/InstancesPage.tsx"));
   assert.ok(/setIgnored\(f\.code === "IGNORED_FILES" && f\.files \? \{ files: f\.files, count: f\.count \?\? f\.files\.length \} : null\)/.test(dlg)
     && /data-branch-ignored/.test(dlg), "IGNORED_FILES shows no list");
+  assert.ok(/setKeep\(f\.code === "DETACHED_COMMITS" \? f\.keep : null\)/.test(dlg) && /onClick=\{\(\) => void changeOver\(keep\)\}/.test(dlg)
+    && /\.\.\.\(kept \? \{ keep: kept \} : \{\}\)/.test(dlg), "DETACHED_COMMITS offers no way to keep the commits");
   // The restart: 202 → `since`; the event `project/instance` of THIS instance with THIS action (same `since`) sets the state.
   assert.ok(/const r = await restartStack\(projectId, instance\); setRestart\(\{ since: r\.since, action: null \}\)/.test(dlg), "the dialog does not remember `since`");
   assert.ok(/evt\.type !== "project\/instance" \|\| String\(evt\.projectId \?\? ""\) !== projectId \|\| String\(evt\.instance \?\? ""\) !== instance/.test(dlg)
@@ -374,6 +382,8 @@ test("iOS: error response without text carries the status code, IGNORED_FILES as
   const branch = swift("Code/BranchSwitch.swift");
   assert.match(branch, /catch let e as APIError where e\.code == "IGNORED_FILES" \{\s*let files = [^\n]+\n\s*ignored = \(files, max\(/, "IGNORED_FILES without a list");
   assert.match(branch, /accessibilityIdentifier\("branch-ignored"\)/);
+  assert.match(branch, /where e\.code == "DETACHED_COMMITS"/, "DETACHED_COMMITS without a way out");
+  assert.match(branch, /changeOver\(d\.branch, keep: d\.keep\)/);
   assert.doesNotMatch(branch, /restartText|\["stacks"\]/, "the branch sheet still evaluates a synchronous stack list");
   const page = swift("Code/ProjectInstances.swift");
   const restart = page.slice(page.indexOf("func stackRestart("), page.indexOf("nonisolated static func actionText("));

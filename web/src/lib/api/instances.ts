@@ -7,7 +7,9 @@
 //   GET  …/instances/:instance/repos                            per code repo: branch, open files (cap + count), branches to choose from
 //   POST …/instances/:instance/branch { repo, branch }          409 INSTANCE_WORKING `{ chats }` · 409 OPEN_CHANGES `{ files, count }` ·
 //                                                               409 IGNORED_FILES `{ files, count }` (ignored files the target branch
-//                                                               carries; the switch would overwrite them) · 409 OCCUPIED
+//                                                               carries; the switch would overwrite them) · 409 DETACHED_COMMITS
+//                                                               `{ count, keep }` (commits on no branch; the same body plus `keep`
+//                                                               puts that branch on them first) · 409 OCCUPIED
 //   POST …/instances/:instance/dismiss { repo, files }          exactly the named files (400 UNKNOWN_FILES)
 //   POST …/instances/:instance/stack-restart                    `compose up -d --build` per stack, ASYNCHRONOUS: 202 `{ instance, action }`
 //                                                               at once; progress and result are in the tree (`action`,
@@ -38,7 +40,7 @@ const post = <T>(path: string, body: object) => api<T>(path, { method: "POST", b
 export type WorkingChat = { id: string; title: string; reason: string; running: boolean };
 
 /** The fields of a thrown error that the dialogs read; each list only if it is one (never guessed). */
-export type ErrorFields = { text: string; code: string; chats: WorkingChat[] | null; files: string[] | null; count: number | null; state: string | null };
+export type ErrorFields = { text: string; code: string; chats: WorkingChat[] | null; files: string[] | null; count: number | null; state: string | null; keep: string | null };
 export function errorFields(e: unknown): ErrorFields {
   const f = (e ?? {}) as Record<string, unknown>;
   const chats = Array.isArray(f.chats)
@@ -57,6 +59,7 @@ export function errorFields(e: unknown): ErrorFields {
     files: Array.isArray(f.files) ? f.files.filter((x): x is string => typeof x === "string") : null,
     count: typeof f.count === "number" && Number.isFinite(f.count) ? f.count : null,
     state: typeof f.state === "string" ? f.state : null,
+    keep: typeof f.keep === "string" && f.keep ? f.keep : null,
   };
 }
 
@@ -100,7 +103,7 @@ export async function loadInstanceRepos(pid: string, instance: string): Promise<
   return { loaded: true, repos: r.repos.map(normInstanceRepo).filter((x): x is InstanceRepo => x !== null) };
 }
 
-export type BranchBody = { repo: string; branch: string };
+export type BranchBody = { repo: string; branch: string; keep?: string };
 export type DismissBody = { repo: string; files: string[] };
 export const switchBranch = (pid: string, instance: string, body: BranchBody) =>
   post<{ repo: unknown }>(`${instancePath(pid, instance)}/branch`, body).then((r) => normInstanceRepo(r?.repo));

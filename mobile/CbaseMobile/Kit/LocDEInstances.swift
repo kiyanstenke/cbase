@@ -38,6 +38,8 @@ let LocDEInstances: [String: String] = [
     "Cancel pending start": "Wartenden Start abbrechen",
     "Switch branch": "Branch wechseln",
     // Branch switch blocked by ignored files
+    "Keep them on “{name}” and switch": "Auf „{name}“ behalten und wechseln",
+    "These commits are on no branch — after the switch nothing would hold them.": "Diese Commits liegen auf keinem Branch — nach dem Wechsel hielte sie nichts mehr.",
     "Ignored files block the switch": "Ignorierte Dateien sperren den Wechsel",
     "The target branch brings these files along — switching would overwrite them. Back them up or move them first, then switch.": "Der Ziel-Branch bringt diese Dateien mit — der Wechsel überschriebe sie. Erst sichern oder wegräumen, dann wechseln.",
     "Restart stack": "Stack neu starten",

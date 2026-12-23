@@ -2967,6 +2967,7 @@ export const DE: Record<string, string> = {
   "Branches without upstream: {names}": "Zweige ohne Upstream: {names}",
   "Backup of the copy “{name}”: {branches}": "Sicherung der Kopie „{name}“: {branches}",
   "{n} stashes": "{n} Stashes",
+  "Keep them on “{name}” and switch": "Auf „{name}“ behalten und wechseln",
   "{n} ignored files, e.g. {names}": "{n} ignorierte Dateien, z. B. {names}",
   "Linked worktree {path}{branch}{changes}": "Verknüpfter Worktree {path}{branch}{changes}",
   "missing": "fehlt",

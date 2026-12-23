@@ -17,7 +17,12 @@
 //                                                             use `--no-overwrite-ignore`: an IGNORED file (`.env`) that the target
 //                                                             branch tracks is not silently overwritten (and deleted when switching
 //                                                             back) — 409 IGNORED_FILES `{ files (cap 50), count }`, nothing
-//                                                             switched. → 200 `{ repo: <repo row after the switch> }`.
+//                                                             switched. A detached HEAD with commits that no branch, no tag and no
+//                                                             remote branch reaches is left only with `keep`: without it 409
+//                                                             DETACHED_COMMITS `{ count, keep }` (`keep` = the suggested branch name);
+//                                                             with `{ repo, branch, keep }` the local branch `keep` is created on HEAD
+//                                                             first (409 KEEP_EXISTS if it exists), then the switch follows.
+//                                                             → 200 `{ repo: <repo row after the switch> }`.
 //   POST …/instances/:instance/dismiss { repo, files }        work lock; discards EXACTLY the named files (index and working tree;
 //                                                             an untracked one is removed). A path that is not in the CURRENT open
 //                                                             list (read without a cap) is 400 UNKNOWN_FILES — and nothing is
@@ -157,6 +162,23 @@ async function checkoutWithoutOverwrite(inst, root, args, { repo, branch }) {
   }
 }
 
+// A detached HEAD may carry commits that nothing else reaches: after a checkout only the reflog of HEAD knows them, and a later gc
+// deletes them. `keep` puts a branch on HEAD first; without it nothing is switched. A HEAD on a branch (or without a commit) holds
+// nothing of its own.
+async function keepDetachedCommits(inst, root, { repo, keep }) {
+  let head = null;
+  try { await g(inst, root, READ[0][1]); return; } catch (e) { if (e?.code === "CONTAINER_STANDS") throw e; }
+  try { head = (await g(inst, root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])).trim(); } catch (e) { if (e?.code === "CONTAINER_STANDS") throw e; return; }
+  const count = Number((await g(inst, root, ["rev-list", "--count", head, "--not", "--branches", "--remotes", "--tags"])).trim());
+  if (count === 0) return;
+  if (!keep) {
+    throw error(409, "DETACHED_COMMITS", T`${count} commit(s) in repository "${repo}" are on no branch (detached HEAD) — after the switch nothing would hold them. Nothing switched: keep them on a branch first.`,
+      { count, keep: `kept/${head.slice(0, 10)}` });
+  }
+  if (refsFrom(await g(inst, root, READ[3][1]), "refs/heads/").includes(keep)) throw error(409, "KEEP_EXISTS", T`A local branch "${keep}" already exists — choose another name for the commits.`);
+  await g(inst, root, ["branch", "--no-track", "--", keep, head]);
+}
+
 // The read commands of a repo row (ONE `sh -c` per instance, pattern of git.js). `-z`: paths raw, never quoted.
 const READ = Object.freeze([
   ["branch", ["symbolic-ref", "--quiet", "--short", "HEAD"]],
@@ -285,10 +307,11 @@ const rowOf = async (inst, r) => (await readRepos(inst, [r]))[0];
 
 // ── Bodies ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-function bodyWith(d, fields) {
+function bodyWith(d, fields, optional = []) {
   if (!d || typeof d !== "object" || Array.isArray(d)) throw error(400, "BODY", T("The body is not a JSON object."));
-  const unknown = Object.keys(d).filter((k) => !fields.includes(k));
-  if (unknown.length) throw error(400, "BODY", T`Unknown fields: ${unknown.join(", ")} (allowed: ${fields.join(", ")}).`);
+  const known = [...fields, ...optional];
+  const unknown = Object.keys(d).filter((k) => !known.includes(k));
+  if (unknown.length) throw error(400, "BODY", T`Unknown fields: ${unknown.join(", ")} (allowed: ${known.join(", ")}).`);
   for (const f of fields) if (d[f] === undefined) throw error(400, "BODY", T`The field "${f}" is missing.`);
   return d;
 }
@@ -298,9 +321,9 @@ const noOption = (s, what) => {
   return s;
 };
 export function branchFromBody(d) {
-  const { repo, branch } = bodyWith(d, ["repo", "branch"]);
+  const { repo, branch, keep } = bodyWith(d, ["repo", "branch"], ["keep"]);
   if (typeof repo !== "string") throw error(400, "BODY", T("`repo` is a string (the row's `rel`)."));
-  return { repo, branch: noOption(branch, T("branch##invalid value")) };
+  return { repo, branch: noOption(branch, T("branch##invalid value")), ...(keep === undefined ? {} : { keep: noOption(keep, T("branch##invalid value")) }) };
 }
 export function dismissFromBody(d) {
   const { repo, files } = bodyWith(d, ["repo", "files"]);
@@ -362,7 +385,7 @@ function asAction(inst, kind, fn, result = () => ({ ok: true })) {
 export async function branchSwitch(proj, inst, body) {
   return asAction(inst, "branch", () => branchRun(proj, inst, body)).finished;
 }
-async function branchRun(proj, inst, { repo, branch }) {
+async function branchRun(proj, inst, { repo, branch, keep }) {
   const r = await repoFrom(proj, inst, repo);
   const open = await statusOf(inst, r.root);
   if (open.length) {
@@ -370,6 +393,7 @@ async function branchRun(proj, inst, { repo, branch }) {
   }
   const local = refsFrom(await g(inst, r.root, READ[3][1]), "refs/heads/");
   const removed = refsFrom(await g(inst, r.root, READ[4][1]), "refs/remotes/");
+  if (local.includes(branch) || removed.includes(branch)) await keepDetachedCommits(inst, r.root, { repo: repo || r.name, keep });
   if (local.includes(branch)) {
     // `--`: a branch named like a file stays a branch.
     await checkoutWithoutOverwrite(inst, r.root, [branch, "--"], { repo: repo || r.name, branch });

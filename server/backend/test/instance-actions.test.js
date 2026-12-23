@@ -23,6 +23,7 @@
 //       (`state: "action"`, busy) until it ends.
 //   (4) Without the operating mark 404, a not converted project 409 NOT_CONVERTED, an unknown instance 404 UNKNOWN_INSTANCE, a copy
 //       without snapshot returns `loaded: false` with reason — never an empty list.
+//   (6) Commits of a detached HEAD on no branch: 409 DETACHED_COMMITS, nothing switched; `keep` puts a branch on them first.
 //   (5) An IGNORED file (`.env`) that the target branch carries — local as well as only remote — is 409 IGNORED_FILES with list and
 //       count; nothing switched, no local branch created, its content stays. Cleared away it works.
 //
@@ -498,6 +499,50 @@ test("(5) an ignored file that the target branch carries => 409 IGNORED_FILES, n
         const ok = await post(url("main/branch"), { repo: "app", branch: "cfg" });
         assert.deepEqual([ok.status, ok.body.repo?.branch], [200, "cfg"], JSON.stringify(ok.body));
         assert.equal(fs.readFileSync(path.join(A, ".env"), "utf8"), "OUT=cfg\n");
+      });
+    });
+  } finally {
+    fd.cleanUp();
+    fs.rmSync(o.location, { recursive: true, force: true });
+  }
+});
+
+// ── (6) Commits of a detached HEAD ───────────────────────────────────────────────────────────────────────────────────────────────
+// After the switch only HEAD's reflog would know them. 409 DETACHED_COMMITS names count and a branch; `keep` puts that branch on them first.
+test("(6) commits on a detached HEAD => 409 DETACHED_COMMITS, nothing switched; with `keep` a branch holds them and the switch goes through", async () => {
+  const fd = await fakeDocker();
+  const o = gitLocation("cbase-git-in7d-");
+  try {
+    await withAgentsServer(async (ctx) => {
+      const P = path.join(ctx.root, "workspace", "till-in7d");
+      fs.mkdirSync(P, { recursive: true });
+      const A = appWithRemote(o, P);
+      const head = () => realGit(A, ["rev-parse", "HEAD"], o.env).trim();
+      await withEnvironment({ ...o.env, ...ops(fd, o) }, async () => {
+        const p = await convertedProject(ctx, fd, o, "Checkout detached", P);
+        const url = `${ctx.base}/api/projects/${p.id}/instances/main/branch`;
+        // Detached without commits of its own: nothing to hold, the switch goes through.
+        realGit(A, ["checkout", "-q", "--detach", "main"], o.env);
+        assert.equal((await post(url, { repo: "app", branch: "main" })).status, 200);
+        realGit(A, ["checkout", "-q", "--detach", "main"], o.env);
+        for (const n of ["one", "two"]) {
+          fs.writeFileSync(path.join(A, `${n}.txt`), "work\n");
+          realGit(A, ["add", "."], o.env);
+          realGit(A, ["commit", "-q", "-m", n], o.env);
+        }
+        const tip = head();
+        for (const branch of ["main", "origin/feat"]) {
+          const r = await post(url, { repo: "app", branch });
+          assert.deepEqual([r.status, r.body.code, r.body.count, r.body.keep], [409, "DETACHED_COMMITS", 2, `kept/${tip.slice(0, 10)}`], `${branch}: ${JSON.stringify(r.body)}`);
+          assert.equal(head(), tip, `${branch}: switched`);
+        }
+        const taken = await post(url, { repo: "app", branch: "main", keep: "main" });
+        assert.deepEqual([taken.status, taken.body.code], [409, "KEEP_EXISTS"], JSON.stringify(taken.body));
+        assert.equal((await post(url, { repo: "app", branch: "main", keep: "-f" })).status, 400);
+        assert.equal(head(), tip);
+        const ok = await post(url, { repo: "app", branch: "main", keep: `kept/${tip.slice(0, 10)}` });
+        assert.deepEqual([ok.status, ok.body.repo?.branch], [200, "main"], JSON.stringify(ok.body));
+        assert.equal(realGit(A, ["rev-parse", `refs/heads/kept/${tip.slice(0, 10)}`], o.env).trim(), tip, "the commits hang on the branch");
       });
     });
   } finally {

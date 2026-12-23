@@ -350,6 +350,8 @@ export function BranchSwitch({ projectId, instance, rel, onClose, onSwitched }: 
   // Ignored files that the target branch carries (409 IGNORED_FILES) — they are not "open" and cannot be discarded here; the human
   // saves or clears them away themselves.
   const [ignored, setIgnored] = useState<{ files: string[]; count: number } | null>(null);
+  // Commits of a detached HEAD on no branch (409 DETACHED_COMMITS): the branch the server suggests for them.
+  const [keep, setKeep] = useState<string | null>(null);
   const [switched, setSwitched] = useState<string | null>(null);
   // The restart keeps running in the server (202) — `since` recognises ITS action in the event `project/instance`, `action` is its
   // latest state (intermediate state per stack, then the end). If the human closes the dialog, it keeps running anyway.
@@ -391,11 +393,11 @@ export function BranchSwitch({ projectId, instance, rel, onClose, onSwitched }: 
     return () => { alive = false; };
   }, [projectId, instance, rel, t]);
 
-  const changeOver = async () => {
+  const changeOver = async (kept: string | null = null) => {
     setBusy("change-over");
     setError(null);
     try {
-      const fresh = await switchBranch(projectId, instance, { repo: rel, branch: target });
+      const fresh = await switchBranch(projectId, instance, { repo: rel, branch: target, ...(kept ? { keep: kept } : {}) });
       if (fresh) setRepo(fresh);
       setSwitched(fresh?.branch || target);
       onSwitched();
@@ -403,6 +405,7 @@ export function BranchSwitch({ projectId, instance, rel, onClose, onSwitched }: 
       const f = errorFields(e);
       if (f.code === "OPEN_CHANGES" && f.files) setOpen({ files: f.files, count: f.count ?? f.files.length });
       setIgnored(f.code === "IGNORED_FILES" && f.files ? { files: f.files, count: f.count ?? f.files.length } : null);
+      setKeep(f.code === "DETACHED_COMMITS" ? f.keep : null);
       setError(f);
     } finally {
       setBusy(null);
@@ -483,6 +486,11 @@ export function BranchSwitch({ projectId, instance, rel, onClose, onSwitched }: 
               {ignored.files.map((p) => <li key={p} className="truncate py-1 font-mono text-[11.5px]" title={p}>{p}</li>)}
             </ul>
             {ignored.count > ignored.files.length && <p className="mt-1 text-[11.5px] text-dim">{t("… and {n} more", { n: ignored.count - ignored.files.length })}</p>}
+          </div>
+        )}
+        {keep && switched === null && (
+          <div className="mt-2" data-branch-keep={keep}>
+            <button type="button" className={ghost} disabled={busy !== null} onClick={() => void changeOver(keep)}>{t("Keep them on “{name}” and switch", { name: keep })}</button>
           </div>
         )}
         <div className="mt-5 flex justify-end gap-2">

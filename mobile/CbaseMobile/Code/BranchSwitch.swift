@@ -11,6 +11,8 @@ import SwiftUI
 //    BRANCH_LOCAL_EXISTS names it and the button switches to the local one.
 //  – An IGNORED file that the target branch carries (such as `.env`) blocks as well (409 IGNORED_FILES with `files` and
 //    `count`), since the switch would overwrite it. It is not "open", discarding does not work here: the sheet shows the list.
+//  – Commits of a detached HEAD that no branch holds block too (409 DETACHED_COMMITS with `count` and `keep`, a branch name): the
+//    button sends the same switch with `keep`, and the server puts that branch on them first.
 //  – Afterwards "Restart stack": `POST …/stack-restart`, `up -d --build` per compose stack; only then does the new code
 //    run. Asynchronous (202): the restart continues in the server, its result shows on the instance in the tab.
 //
@@ -89,6 +91,8 @@ struct BranchSwitchSheet: View {
     @State private var dismissQuestion = false
     /// 409 IGNORED_FILES: the ignored files the target branch carries, and their number.
     @State private var ignored: (files: [String], count: Int)?
+    /// 409 DETACHED_COMMITS: the server's sentence, the branch name it suggests, and which switch hung on it.
+    @State private var detached: (text: String, keep: String, branch: String)?
     /// 409 BRANCH_LOCAL_EXISTS: the local branch to choose.
     @State private var localPresent: String?
     /// After a switch: the sentence for it, and the button "Restart stack".
@@ -153,7 +157,7 @@ struct BranchSwitchSheet: View {
     private func content(_ list: [InstanceRepoRow]) -> some View {
         if list.count > 1 {
             Section {
-                Picker(L("Repo"), selection: Binding(get: { selected?.rel ?? "" }, set: { repo = $0; open = nil; localPresent = nil; error = nil })) {
+                Picker(L("Repo"), selection: Binding(get: { selected?.rel ?? "" }, set: { repo = $0; open = nil; detached = nil; localPresent = nil; error = nil })) {
                     ForEach(list) { r in Text(verbatim: r.title).tag(r.rel) }
                 }
                 // During a request the repo stays fixed; otherwise "Discard and switch" would, after discarding in A, switch the
@@ -228,6 +232,16 @@ struct BranchSwitchSheet: View {
                     Text(L("The target branch brings these files along — switching would overwrite them. Back them up or move them first, then switch."))
                 }
             }
+            if let d = detached {
+                Section {
+                    Text(verbatim: d.text).cbFont(13).foregroundStyle(.orange)
+                    Button(L("Keep them on “{name}” and switch", ["name": d.keep])) { Task { await changeOver(d.branch, keep: d.keep) } }
+                        .disabled(running)
+                        .accessibilityIdentifier("branch-keep")
+                } footer: {
+                    Text(L("These commits are on no branch — after the switch nothing would hold them."))
+                }
+            }
             if let local = localPresent {
                 Section {
                     Button(L("Use local branch “{name}”", ["name": local])) { Task { await changeOver(local) } }
@@ -278,17 +292,18 @@ struct BranchSwitchSheet: View {
     }
 
     /// `in`: the repo to switch in, by default the selected one. The discard passes ITS repo through.
-    private func changeOver(_ branch: String, in repoRow: InstanceRepoRow? = nil) async {
+    private func changeOver(_ branch: String, in repoRow: InstanceRepoRow? = nil, keep: String? = nil) async {
         guard let r = repoRow ?? selected else { return }
-        struct Body: Encodable { let repo: String; let branch: String }
+        struct Body: Encodable { let repo: String; let branch: String; let keep: String? }
         running = true
         defer { running = false }
         error = nil
         open = nil
         ignored = nil
+        detached = nil
         localPresent = nil
         do {
-            _ = try await client.send("\(path)/branch", body: Body(repo: r.rel, branch: branch))
+            _ = try await client.send("\(path)/branch", body: Body(repo: r.rel, branch: branch, keep: keep))
             switched = L("“{repo}” is now on {branch}.", ["repo": r.title, "branch": branch])
             restart = nil
         } catch let e as APIError where e.code == "OPEN_CHANGES" {
@@ -297,6 +312,8 @@ struct BranchSwitchSheet: View {
         } catch let e as APIError where e.code == "IGNORED_FILES" {
             let files = (e.body?["files"]?.arrayValue ?? []).compactMap { CopyDeleteModel.text($0) }
             ignored = (files, max(e.body?["count"]?.intValue ?? files.count, files.count))
+        } catch let e as APIError where e.code == "DETACHED_COMMITS" {
+            if let name = CopyDeleteModel.text(e.body?["keep"]) { detached = (e.message, name, branch) } else { self.error = e.message }
         } catch let e as APIError where e.code == "BRANCH_LOCAL_EXISTS" {
             localPresent = CopyDeleteModel.text(e.body?["local"]) ?? String(branch.split(separator: "/", maxSplits: 1).last ?? "")
         } catch {
