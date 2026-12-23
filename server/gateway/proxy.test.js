@@ -202,12 +202,13 @@ test("a response the backend breaks off ends the client's connection as broken; 
     "/events": { "content-type": "text/event-stream; charset=utf-8" },
   };
   let held = null;
+  let uploadSocket = null;
   let clientReads;
   const clientReady = new Promise((r) => { clientReads = r; });
   const backend = http.createServer((req, res) => {
     if (req.url === "/ping") return res.end("ok");
     if (req.url === "/slow-client") return res.end("all of it");
-    if (req.url === "/early") { res.writeHead(413, { "content-type": "text/plain", connection: "close" }); return res.end("too large"); }
+    if (req.url === "/early") { uploadSocket = req.socket; res.writeHead(413, { "content-type": "text/plain", "content-length": "9" }); return res.end("too large"); }
     res.writeHead(200, kinds[req.url]);
     res.write("data: 1\n\n");
     held = res;
@@ -254,8 +255,12 @@ test("a response the backend breaks off ends the client's connection as broken; 
     clientReads();
     const all = await late.end;
     assert.deepEqual([all.how, all.body], ["whole", "all of it"]);
-    // The backend answers before the upload is through and closes: the answer is whole.
-    const early = await outcome(gPort, "/early", { method: "POST", body: Buffer.alloc(256 * 1024) }).end;
+    // The backend answers before the upload is through and breaks the connection off: the answer is whole. Only once the answer is
+    // there — a reset that overtakes it takes it along on Linux, and no proxy could save it.
+    const upload = outcome(gPort, "/early", { method: "POST", body: Buffer.alloc(256 * 1024) });
+    await upload.begun;
+    uploadSocket.resetAndDestroy();
+    const early = await upload.end;
     assert.deepEqual([early.how, early.status, early.body], ["whole", 413, "too large"]);
   } finally {
     await to(gateway);
