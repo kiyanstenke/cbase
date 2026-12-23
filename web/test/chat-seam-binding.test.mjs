@@ -3,6 +3,9 @@
 //   N1: the `connected` of every stream carries the state of the history (`lastId`, `total`) and the not yet stored text of the
 //       running turn (`streamText`, `streamTextTruncated`); `GET .../log/delta` answers `{ total, lastId, rows }`. Both clients
 //       reconcile against it (`web/src/lib/history-reconcile.ts`, `chatCache.ts`; iOS `ChatViewModel+Reconcile.swift`).
+//       It also carries what stands around the history (`around`): both clients replace their own state with it in ONE place
+//       (web `chatAround.ts` and `ChatPane.tsx`, iOS `takeOverAround` and `connected`). "Skip" and "Cancel" of a workflow name what the
+//       client showed (`seen`), and the server compares the same fields.
 //   N2: a row written outside the turn stream arrives as the event `{ type: "row", row }` (server.js, `store.setRowsObserver`;
 //       web `chatBubbles.ts`, iOS `ChatViewModel+Stream.swift` -> `rowFromStream`).
 //   N3: an image attachment carries `w`/`h` from the file header (`runtime/image-dimensions.js:withImageDimensions`; web `Attachment`
@@ -31,6 +34,9 @@ const read = (p) => fs.readFileSync(path.join(repo, p), "utf8");
 /** The names of the seam: ONE list for all four sides. */
 const SEAM = {
   connected: ["lastId", "total", "streamText", "streamTextTruncated"],
+  around: ["approvals", "workflow", "limitWait", "runStartedAt", "goal", "goalPaused"],
+  approval: ["requestId", "toolName", "input", "toolUseId", "suggestedRule"],
+  seen: ["id", "step", "status", "pending"],
   state: ["lastId", "total"],
   delta: ["total", "lastId", "rows"],
   row: { type: "row", field: "row" },
@@ -42,11 +48,15 @@ const SOURCES = {
     routes: "server/backend/electron/server/chats/routes.js",
     serverJs: "server/backend/electron/server/server.js",
     image: "server/backend/electron/server/runtime/image-dimensions.js",
+    permissions: "server/backend/electron/server/runs/permissions.js",
+    workflows: "server/backend/electron/server/workflows/routes.js",
   },
   web: {
     reconcile: "web/src/lib/history-reconcile.ts",
     cache: "web/src/components/chat/chatCache.ts",
     bubbles: "web/src/components/chat/chatBubbles.ts",
+    around: "web/src/components/chat/chatAround.ts",
+    pane: "web/src/components/chat/ChatPane.tsx",
     types: "web/src/lib/api/workspace.ts",
     rowRow: "web/src/components/chat/ChatBubbleRow.tsx",
   },
@@ -54,11 +64,13 @@ const SOURCES = {
     reconcile: "mobile/CbaseMobile/Chat/ChatViewModel+Reconcile.swift",
     stream: "mobile/CbaseMobile/Chat/ChatViewModel+Stream.swift",
     models: "mobile/CbaseMobile/Models/Models.swift",
+    workflows: "mobile/CbaseMobile/Chat/ChatViewModel+Workflows.swift",
   },
   fixture: {
     chat: "mobile/test-fixtures/chat-gateway/routes-chat.mjs",
     fixture: "mobile/test-fixtures/chat-gateway/routes-fixture.mjs",
     seeds: "mobile/test-fixtures/chat-gateway/seeds.mjs",
+    run: "mobile/test-fixtures/chat-gateway/routes-run.mjs",
   },
 };
 
@@ -86,6 +98,12 @@ function serverDeviations(t) {
   const connected = rowsWith(t.routes, 'subtype: "connected"');
   if (connected.length !== 1) deviations.push(`Server: ${connected.length} 'connected' lines in chats/routes.js (expected 1)`);
   for (const z of connected) for (const f of SEAM.connected) if (!key(z, f)) deviations.push(`Server connected: '${f}' missing`);
+  for (const z of connected) if (!z.includes("...around")) deviations.push("Server connected: what stands around the history is missing");
+  const around = t.routes.slice(t.routes.indexOf("const around = {"), t.routes.indexOf("};", t.routes.indexOf("const around = {")));
+  for (const f of SEAM.around) if (!key(around, f)) deviations.push(`Server connected: '${f}' missing around the history`);
+  const view = t.permissions.slice(t.permissions.indexOf("const requestView ="), t.permissions.indexOf("});", t.permissions.indexOf("const requestView =")));
+  for (const f of SEAM.approval) if (!key(view, f)) deviations.push(`Server permissions.js: an open approval without '${f}'`);
+  if (!t.workflows.includes(`skip ? ${JSON.stringify(SEAM.seen).replaceAll(",", ", ")} : ["id"]`)) deviations.push("Server workflows/routes.js: 'seen' is not compared by the fields of the seam");
   const delta = rowsWith(t.routes, "stats.lastId").filter((z) => z.includes("send(res, 200"));
   if (delta.length < 2) deviations.push(`Server: the answers of GET .../log/delta not found (${delta.length} instead of 2)`);
   for (const z of delta) for (const f of SEAM.delta) if (!key(z, f)) deviations.push(`Server .../log/delta: '${f}' missing in ${z.trim()}`);
@@ -103,6 +121,9 @@ function webDeviations(t) {
   }
   const connected = block(t.bubbles, 'if (evt.subtype === "connected")');
   for (const f of ["streamText", "streamTextTruncated"]) if (!new RegExp(`evt\\.${f}\\b`).test(connected)) deviations.push(`Web chatBubbles.ts: 'connected' does not read '${f}'`);
+  for (const f of SEAM.around) if (!new RegExp(`evt\\.${f}\\b`).test(f === "approvals" || f === "workflow" || f === "limitWait" ? t.around : t.pane)) deviations.push(`Web: 'connected' does not read '${f}'`);
+  for (const f of SEAM.approval) if (!new RegExp(`\\br\\.${f}\\b`).test(t.around)) deviations.push(`Web chatAround.ts: an open approval without '${f}'`);
+  for (const f of SEAM.seen) if (!t.around.includes(`${f}: run.${f}`)) deviations.push(`Web chatAround.ts: 'seen' without '${f}'`);
   const logDelta = block(t.types, "export interface LogDelta {");
   for (const f of SEAM.delta) if (!new RegExp(`^\\s*${f}:`, "m").test(logDelta)) deviations.push(`Web lib/api/workspace.ts: LogDelta without '${f}'`);
   for (const f of ["total", "rows"]) if (!new RegExp(`delta\\.${f}\\b`).test(t.cache)) deviations.push(`Web chatCache.ts: the delta does not read '${f}'`);
@@ -118,6 +139,10 @@ function webDeviations(t) {
 function iosDeviations(t) {
   const deviations = [];
   for (const f of [...SEAM.connected, SEAM.row.field]) if (!t.reconcile.includes(`event["${f}"]`)) deviations.push(`iOS ChatViewModel+Reconcile.swift does not read event["${f}"]`);
+  for (const f of SEAM.around) if (!t.stream.includes(`event["${f}"]`)) deviations.push(`iOS ChatViewModel+Stream.swift does not read event["${f}"]`);
+  const request = block(t.models, "extension PermissionRequest {");
+  for (const f of SEAM.approval) if (!request.includes(`json["${f}"]`)) deviations.push(`iOS PermissionRequest does not read json["${f}"]`);
+  for (const f of SEAM.seen) if (!t.workflows.includes(`${f}: $0.${f}`)) deviations.push(`iOS ChatViewModel+Workflows.swift: 'seen' without '${f}'`);
   if (!new RegExp(`type == "${SEAM.row.type}"`).test(t.stream)) deviations.push(`iOS ChatViewModel+Stream.swift: no branch for '${SEAM.row.type}'`);
   const attachment = block(t.models, "struct Attachment: Codable");
   if (!attachment) deviations.push("iOS Models.swift: struct Attachment not found");
@@ -146,6 +171,8 @@ function fixtureDeviations(t) {
   const main = places.filter((s) => /\bstreamText:/.test(s));
   if (main.length !== 1) deviations.push(`Fixture routes-chat.mjs: ${main.length} 'connected' with streamText (expected 1, the main chat)`);
   for (const s of main) for (const f of ["streamText", "streamTextTruncated"]) if (!key(s, f)) deviations.push(`Fixture connected: '${f}' missing`);
+  for (const s of places) for (const f of SEAM.around) if (!key(s, f)) deviations.push(`Fixture connected without '${f}': ${s.slice(0, 80)}`);
+  if (!t.run.includes(`act === "skip" ? ${JSON.stringify(SEAM.seen).replaceAll(",", ", ")} : ["id"]`)) deviations.push("Fixture routes-run.mjs: 'seen' is not compared like on the server");
   if (!/\{ \.\.\.historyStatus\(rowsValue\), rows:/.test(t.chat)) deviations.push(`Fixture routes-chat.mjs: .../log/delta does not answer { ...historyStatus(rowsValue), rows }`);
   const events = rowsWith(t.fixture, `chatEvent({ type: "${SEAM.row.type}"`);
   if (events.length !== 1 || !carriesRow(events[0])) deviations.push(`Fixture routes-fixture.mjs: the event is not { type: "${SEAM.row.type}", ${SEAM.row.field} }`);
@@ -177,6 +204,31 @@ test("web: history-reconcile, chatCache, chatBubbles, types and ChatBubbleRow re
 
 test("iOS: ChatViewModel+Reconcile/+Stream and Models.swift read the same names (w/h optional)", () => {
   assert.deepEqual(iosDeviations(texts("ios")), []);
+});
+
+// A row behind the running response closes it first; appended to the open one, the text after it ran into the bubble before the row
+// (web: `closeOpen` in chatBubbles.ts, chat-open.test.mjs; the picture on the phone: ChatReconcileUITests).
+test("iOS: every row that arrives behind a running response closes it", () => {
+  const stream = read(SOURCES.ios.stream);
+  for (const [kind, append] of [["message_out", "role: .messageOut"], ["monitor", "role: .monitor"], ["workflow_step", "role: .workflow"], ["limit_line", "role: .limit"]]) {
+    const at = stream.indexOf(`case "${kind}":`), until = stream.indexOf("\n        case ", at + 1);
+    const branch = stream.slice(at, until);
+    assert.ok(at > 0 && branch.includes(append), `the branch ${kind} is gone: update it`);
+    assert.ok(branch.indexOf("closeOpenBubble()") > 0 && branch.indexOf("closeOpenBubble()") < branch.indexOf(append), `${kind} is appended to an open response`);
+  }
+  const error = block(read("mobile/CbaseMobile/Chat/ChatViewModel+Blocks.swift"), "func addError(");
+  assert.ok(error.indexOf("closeOpenBubble()") > 0 && error.indexOf("closeOpenBubble()") < error.indexOf("timeline.append("), "an error row is appended to an open response");
+});
+
+// What fails is said, and nothing that was typed or decided is lost (the picture: ChatReconcileUITests).
+test("iOS: a failed send, decision or removal gives back what it took", () => {
+  const branch = (file, from, to) => { const text = read(`mobile/CbaseMobile/Chat/${file}`); const i = text.indexOf(from); assert.ok(i >= 0, from); return text.slice(i, text.indexOf(to, i)); };
+  const send = branch("ChatViewModel+Lifecycle.swift", "func send() async", "\n    }\n\n");
+  assert.ok(send.includes("input = Self.joinedDraft(") && send.includes("quotes = quoteList + quotes") && send.includes("attachments = selectedAttachments + attachments"), "a failed send overwrites what was typed since");
+  const decide = branch("ChatViewModel+Questions.swift", "func decidePermission(", "\n    }\n}");
+  assert.ok(decide.includes("permissionRequests.append(request)") && decide.includes("response.ok == false"), "a failed decision loses the card, or one nobody waited for counts");
+  const cancel = branch("ChatViewModel+Assignments.swift", "func cancelQueued(", "\n    }\n\n");
+  assert.ok(cancel.includes("status == 404") && cancel.includes("queued.insert(item") && cancel.includes("addError("), "a failed removal from the queue is silent");
 });
 
 // Changing the provider is ONE server operation (runs/routes.js …/provider-switch). A client that compacts and then PATCHes the
@@ -221,6 +273,13 @@ test("counter-test (built in): a renamed field is noticed on every side", () => 
   assert.ok(serverDeviations(server).some((a) => a.includes("'lastId'")), "server sabotage went unnoticed");
   const serverRow = sabotaged(texts("server"), "serverJs", '{ type: "row", row }', '{ type: "row", line: row }');
   assert.ok(serverDeviations(serverRow).some((a) => a.includes("server.js")), "server sabotage at the event went unnoticed");
+
+  const serverAround = sabotaged(texts("server"), "routes", "limitWait: autoContinueView(", "wait: autoContinueView(");
+  assert.ok(serverDeviations(serverAround).some((a) => a.includes("'limitWait'")), "server sabotage around the history went unnoticed");
+  const webAround = sabotaged(texts("web"), "around", "evt.approvals", "evt.permissions");
+  assert.ok(webDeviations(webAround).some((a) => a.includes("'approvals'")), "web sabotage around the history went unnoticed");
+  const iosAround = sabotaged(texts("ios"), "stream", 'event["runStartedAt"]', 'event["startedAt"]');
+  assert.ok(iosDeviations(iosAround).some((a) => a.includes("runStartedAt")), "iOS sabotage around the history went unnoticed");
 
   const web = sabotaged(texts("web"), "bubbles", 'evt.type === "row"', 'evt.type === "line"');
   assert.ok(webDeviations(web).some((a) => a.includes("no branch")), "web sabotage went unnoticed");

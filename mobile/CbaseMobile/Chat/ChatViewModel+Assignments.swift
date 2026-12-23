@@ -34,6 +34,7 @@ extension ChatViewModel {
     }
 
     func cancelQueued(_ item: QueuedMessage) async {
+        let place = queued.firstIndex { $0.id == item.id } ?? 0
         queued.removeAll { $0.id == item.id }
         do {
             struct Response: Decodable { let ok: Bool; let queue: [QueuedMessage]? }
@@ -41,7 +42,10 @@ extension ChatViewModel {
             if let queue = response.queue { queued = queue }
             if input.isEmpty { input = item.text }
         } catch {
-            await reloadQueueFromStreamState()
+            // 404: taken into the turn at that very moment, and the stream says so. Anything else: it still waits, its row comes back.
+            if (error as? APIError)?.status == 404 { return }
+            if !queued.contains(where: { $0.id == item.id }) { queued.insert(item, at: min(place, queued.count)) }
+            addError(error.localizedDescription)
         }
     }
 

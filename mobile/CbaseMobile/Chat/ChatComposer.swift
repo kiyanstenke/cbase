@@ -868,16 +868,6 @@ struct ChatComposer: View {
             guard state.archiveNamed(model.chat.id, since: old) else { return }
             Task { await model.reloadArchiveStatus() }
         }
-        .task(id: model.chat.id) {
-            // The waiting strip belongs to every kind: the credit gate parks
-            // chats alike, and
-            // `ChatLimitStrip` stood in all of them — but it was loaded only behind the
-            // workflow guard, so only in the working chat. A parked chat showed after
-            // reopening neither strip nor "Start anyway"; only the SSE event of the moment
-            // brought it. That is why this call stands BEFORE the guard, not behind it.
-            await model.loadLimitWait()
-            await model.loadWorkflows()
-        }
         .photosPicker(isPresented: $showingPhotos, selection: $photoItems, maxSelectionCount: 8, matching: .images)
         .onChange(of: photoItems) {
             let selected = photoItems

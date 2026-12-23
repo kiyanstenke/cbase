@@ -300,7 +300,9 @@ extension ChatViewModel {
     }
 
     /// Not private: the view reports through this too (e.g. a photo that exists only in iCloud).
+    /// Behind the running reply like any other row (`closeOpenBubble`): the next delta would otherwise be written into the error row.
     func addError(_ text: String) {
+        closeOpenBubble()
         timeline.append(TimelineItem(role: .assistant, blocks: [ChatBlock(kind: .error, text: text)]))
     }
 
@@ -321,10 +323,5 @@ extension ChatViewModel {
             contextTokens = chat.contextTokens
             onChanged()
         } catch {}
-    }
-
-    func reloadQueueFromStreamState() async { // internal, for extensions
-        // The connected SSE stream sends the authoritative queue on the next change. On a race we therefore do not let
-        // the locally removed entry reappear.
     }
 }

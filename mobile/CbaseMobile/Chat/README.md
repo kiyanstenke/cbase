@@ -53,11 +53,11 @@ extensions, followed by `SubagentLive`/`SubagentEntry`. Every extension is `impo
 | `+Draft` | composer draft per chat (UserDefaults): `draftKey`, `writeDraft`, `flushDraft`, `dismissDraft` |
 | `+Provider` | provider, model, context window (`contextDisplay`, `autocompactMarker`), autocompact (`autocompactEffective`, `autocompactCap`, per-run values while a workflow with its own compaction is open) |
 | `+Lifecycle` | `canSend`, `start`/`startListening`/`stopListening` (history and stream TOGETHER), `loadInitial`, `applyTimeline`, `send`, the echo (`echoUserMessage`, `claimEcho`, `dropEcho`) |
-| `+Workflows` | `loadWorkflows`, `loadSkills`, `loadSlashWorkflows`, limit wait row, workflow run actions |
+| `+Workflows` | `loadWorkflows` and `loadLimitWait` (only for a server whose `connected` does not carry the two), `loadSkills`, `loadSlashWorkflows`, limit wait row, workflow run actions |
 | `+Assignments`, `+Actions` | stop/steer/queue/upload/compact/clear; rename, pin, move, fork, delete, settings, goal, mentions |
 | `+Questions` | ask, capture and approval cards: `pushAsk`, `answerAsk`, `decidePermission`, … |
 | `+Artifacts`, `+Quotes`, `+Archive` | attachments and artifacts; quotes (sent as `> …` BEFORE the message, twin of `web/src/lib/quotes.ts`, kept in `quoteDeposit` in the app's memory); the archive of an open chat (`archived` reads ONLY `chat.archivedAt`) |
-| `+Stream` | the SSE stream: `listen`, `handle`, `handleHarness`; `run_started` and a non-aborted `run_done` clear only monitors, commands and wakeups: background agents survive the turn |
+| `+Stream` | the SSE stream: `listen`, `handle`, `handleHarness`; `connected` brings the whole state back after a gap: the history (`+Reconcile`) and, in ONE place (`takeOverAround`), open approvals, workflow, wait at the limit and goal, plus the start of the running turn; `run_started` and a non-aborted `run_done` clear only monitors, commands and wakeups: background agents survive the turn |
 | `+Blocks`, `+Timeline` | history blocks from the stream (`handleStreamEvent`, `appendText`, `addTool`, …) and `buildTimeline` (the history from the log) |
 | `+Subagents` | pace measurement, `agentBlocks`, the ONE computation for marker and sheet (`agentStates`, `assignment`), `intoTheBackground`, `stopAllBackgroundAgents`, token kind of a FINISHED agent (bound in `web/test/token-kind-binding.test.mjs`) |
 | `+Server` | server side: `loadDraftOptions`, `ensureServerChat`, `resolvePendingUploads`, result/tree helpers |

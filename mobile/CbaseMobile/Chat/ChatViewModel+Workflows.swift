@@ -3,19 +3,12 @@ import Foundation
 extension ChatViewModel {
 
     // ── The running workflow of this chat ──
-    /// Load the running workflow. While the chat is a DRAFT it does not exist
-    /// server side — and so there is no run either. The SELECTABLE workflows are fetched by
-    /// the slash picker on opening (`loadSlashWorkflows`); the choice in the composer is gone.
+    /// The running workflow over its route: only for a server whose `connected` does not carry it (`takeOverAround`), and after a
+    /// refused skip. A failed fetch says nothing about the workflow — what stands here stays. While the chat is a DRAFT it does not
+    /// exist server side. The SELECTABLE workflows are fetched by the slash picker on opening (`loadSlashWorkflows`).
     func loadWorkflows() async {
-        if isDraft {
-            workflowRun = nil
-            return
-        }
-        let response: WorkflowRunResponse? = try? await client.get("/api/chats/\(chat.id)/workflow")
-        applyWorkflowRun(response?.run)
-        // The wait state at the limit is loaded by the composer ITSELF, for every kind of chat —
-        // it used to hang here behind the workflow fetch and thus behind the guard that lets only
-        // the working chat through. A second fetch at this spot would be a second source.
+        guard !isDraft, let response: WorkflowRunResponse = try? await client.get("/api/chats/\(chat.id)/workflow") else { return }
+        applyWorkflowRun(response.run)
     }
 
     // ── Skills of this chat (slash picker) ──
@@ -56,11 +49,10 @@ extension ChatViewModel {
         slashWorkflows = list.filter { $0.shortName != nil }
     }
 
-    /// Is this chat waiting for the reset of a usage limit?
+    /// Is this chat waiting for the reset of a usage limit? Like `loadWorkflows`: the older server's route, and no answer changes nothing.
     func loadLimitWait() async {
-        guard !isDraft else { limitWait = nil; return }
-        let response: LimitWaitResponse? = try? await client.get("/api/chats/\(chat.id)/auto-continue")
-        applyLimitWait(response?.wait)
+        guard !isDraft, let response: LimitWaitResponse = try? await client.get("/api/chats/\(chat.id)/auto-continue") else { return }
+        applyLimitWait(response.wait)
     }
 
     /// Adopt only FORWARD, as with the workflow run — a slow GET must not turn back a newer
@@ -117,7 +109,9 @@ extension ChatViewModel {
         workflowRun = next
     }
 
-    /// Skip the current step or cancel the whole workflow.
+    /// Skip the current step or cancel the whole workflow. `seen` says which state the human tapped on: if the run stands elsewhere by
+    /// now, the server refuses (409) instead of skipping a step nobody saw — at a waiting review a skip counts as its approval. The strip
+    /// then shows where the run stands.
     func skipWorkflowStep() async { await workflowAction("skip") }
     func cancelWorkflow() async { await workflowAction("cancel") }
 
@@ -125,11 +119,17 @@ extension ChatViewModel {
         guard !isDraft else { return }
         workflowBusy = true
         defer { workflowBusy = false }
+        struct Body: Encodable {
+            struct Seen: Encodable { let id: String; let step: Int; let status: String; let pending: String }
+            let seen: Seen?
+        }
+        let seen = workflowRun.map { Body.Seen(id: $0.id, step: $0.step, status: $0.status, pending: $0.pending) }
         do {
-            let response: WorkflowRunResponse = try await client.post("/api/chats/\(chat.id)/workflow/\(action)")
+            let response: WorkflowRunResponse = try await client.post("/api/chats/\(chat.id)/workflow/\(action)", body: Body(seen: seen))
             applyWorkflowRun(response.run)
         } catch {
             addError(error.localizedDescription)
+            await loadWorkflows()
         }
     }
 }

@@ -155,7 +155,7 @@ extension ChatViewModel {
         }
         permissionRequests.removeAll { $0.id == request.id }
         do {
-            let _: OKResponse = try await client.post(
+            let response: OKResponse = try await client.post(
                 "/api/chats/\(chat.id)/permission-decision",
                 body: Body(
                     requestId: request.requestId,
@@ -164,7 +164,11 @@ extension ChatViewModel {
                     remember: remember.isEmpty ? nil : remember
                 )
             )
+            // `ok: false`: the request was no longer open, this decision reached nobody. What was decided instead stands in the rows.
+            if response.ok == false { historyAfterInstanceSwitch() }
         } catch {
+            // The agent still waits: the card comes back, with its buttons.
+            if !permissionRequests.contains(where: { $0.id == request.id }) { permissionRequests.append(request) }
             addError(error.localizedDescription)
         }
     }

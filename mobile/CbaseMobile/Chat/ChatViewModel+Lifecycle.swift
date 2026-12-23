@@ -220,18 +220,21 @@ extension ChatViewModel {
             // queue strip show the state. Same rule as on the web (ChatPane.send).
             if response.parked == true { busy = false }
         } catch {
-            // With quotes back into their card and the typed text into the field — not the composed one.
-            if quoteList.isEmpty {
-                input = display ?? text
-            } else {
-                input = trimmed
-                quotes = quoteList
-            }
-            attachments = selectedAttachments
+            // Back into the composer BEFORE whatever has been typed, quoted or attached there since: nothing of either is lost. With
+            // quotes back into their card and the typed text into the field — not the composed one.
+            input = Self.joinedDraft(quoteList.isEmpty ? (display ?? text) : trimmed, input)
+            quotes = quoteList + quotes
+            attachments = selectedAttachments + attachments
             if let echo { dropEcho(echo) }
+            if !wasRunning, !streamOpen { busy = false }
             addError(error.localizedDescription)
-            if !streamOpen { busy = false }
         }
+    }
+
+    /// The text that comes back from a failed send, before what stands in the field by now (as on the web, `ChatPane.send`).
+    nonisolated static func joinedDraft(_ back: String, _ typed: String) -> String { // internal, for the test
+        if back.isEmpty { return typed }
+        return typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? back : back + "\n\n" + typed
     }
 
     /// Put the own message optimistically into the history and remember its echo. Returns

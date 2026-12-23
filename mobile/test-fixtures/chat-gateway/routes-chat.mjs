@@ -516,6 +516,13 @@ export async function routesChat(ctx) {
         // otherwise a re-entry in the middle of the run shows "0".
         contextTokens: S.chat.contextTokens ?? 0,
         queued: publicQueue(),
+        // What stands around the history: the app replaces its own state with it (events from a gap never come).
+        approvals: S.permissions.open,
+        workflow: S.workflowRun,
+        limitWait: limitWaitFor(chatId),
+        runStartedAt: S.runStartedAt,
+        goal: S.chat.goal || "",
+        goalPaused: !!S.chat.goalPaused,
       })}\n\n`);
       chatStreams.add(res);
       req.on("close", () => { chatStreams.delete(res); S.silentStreams.delete(res); });
@@ -530,6 +537,12 @@ export async function routesChat(ctx) {
     if (path === `/api/chats/${chatId}/message` && method === "POST") {
       const message = await body(req);
       const text = String(message.display || message.text || "").trim();
+      if (S.heldMessage) {
+        const held = S.heldMessage;
+        held.arrived = text;
+        await held.released;
+        return json(res, 502, { error: "The container is restarting." });
+      }
       // `/name` of a saved dynamic workflow no longer starts anything — the server answers 404 `dyn_slash`, stores nothing
       // and starts no turn.
       const call = /^\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})(?:\s+([\s\S]*))?$/.exec(String(message.text || "").trim());
@@ -786,7 +799,7 @@ export async function routesChat(ctx) {
       if (extraMatch[2] === "/stream") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         // The extra chats' history is empty — `lastId` 0, `total` 0.
-        res.write(`data: ${JSON.stringify({ type: "harness", subtype: "connected", lastId: 0, total: 0, running: false, waiting: false, monitors: [], queued: [] })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: "harness", subtype: "connected", lastId: 0, total: 0, running: false, waiting: false, monitors: [], queued: [], approvals: [], workflow: null, limitWait: limitWaitFor(entry.id), runStartedAt: 0, goal: entry.goal || "", goalPaused: !!entry.goalPaused })}\n\n`);
         return;
       }
       if (S.archive.deleted.has(entry.id)) return json(res, 404, { error: "chat not found" });

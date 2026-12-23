@@ -74,6 +74,12 @@ export async function routesRun(ctx) {
       chatEvent({ type: "harness", subtype: "workflow_run", run: S.workflowRun });
       return json(res, 200, { run: S.workflowRun });
     }
+    // `workflow-ahead`: the workflow goes on by itself, with its event (into a silent stream: a client that shows the step before).
+    if (path === "/fixture/workflow-ahead" && method === "POST") {
+      S.workflowRun = { ...S.workflowRun, status: "running", step: S.workflowRun.step + 1, nodeTitle: "Changelog schreiben", question: "", pending: "", updatedAt: Date.now() };
+      chatEvent({ type: "harness", subtype: "workflow_run", run: S.workflowRun });
+      return json(res, 200, { run: S.workflowRun });
+    }
     // ── Auto-continue at the usage limit (per chat; helpers `limitWaitFor`/`limitEvent` above) ──
     if (path === "/fixture/limit-wait" && method === "POST") {
       const request = await body(req);
@@ -160,7 +166,15 @@ export async function routesRun(ctx) {
       chatEvent({ type: "harness", subtype: "workflow_run", run: S.workflowRun });
       return json(res, 202, { run: S.workflowRun });
     }
-    if (path === `/api/chats/${S.chat.id}/workflow/skip` && method === "POST") {
+    // Like the server (workflows/routes.js): a click names what it saw (`seen`); if the run stands elsewhere, it is refused.
+    const act = path === `/api/chats/${S.chat.id}/workflow/skip` ? "skip" : path === `/api/chats/${S.chat.id}/workflow/cancel` ? "cancel" : "";
+    if (act && method === "POST") {
+      const { seen } = (await body(req)) || {};
+      if ((act === "skip" ? ["id", "step", "status", "pending"] : ["id"]).some((f) => seen?.[f] !== undefined && seen[f] !== (S.workflowRun?.[f] ?? null))) {
+        return json(res, 409, { error: "The workflow has moved on in the meantime. Nothing was changed.", run: S.workflowRun });
+      }
+    }
+    if (act === "skip" && method === "POST") {
       if (S.workflowRun) {
         S.workflowRun = { ...S.workflowRun, step: S.workflowRun.step + 1, nodeTitle: "Changelog schreiben" };
         chatEvent({ type: "harness", subtype: "workflow_step", line: { kind: "skip", title: "Tests laufen lassen" } });
@@ -168,7 +182,7 @@ export async function routesRun(ctx) {
       }
       return json(res, 200, { ok: true, run: S.workflowRun });
     }
-    if (path === `/api/chats/${S.chat.id}/workflow/cancel` && method === "POST") {
+    if (act === "cancel" && method === "POST") {
       if (S.workflowRun) {
         // An ended run carries `endedAt` — the total runtime in the strip stops counting at it
         // (the real server does the same).

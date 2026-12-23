@@ -202,6 +202,12 @@ extension ChatViewModel {
         return ""
     }
 
+    /// `nil` also for JSON null.
+    func decode<T: Decodable>(_ value: JSONValue?, as type: T.Type) -> T? { // internal, for extensions
+        guard let value, let data = try? JSONEncoder().encode(value) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
+    }
+
     func decodeArray<T: Decodable>(_ value: JSONValue?, as type: T.Type) -> [T]? { // internal, for extensions
         guard let value, let data = try? JSONEncoder().encode(value) else { return nil }
         return try? JSONDecoder().decode([T].self, from: data)

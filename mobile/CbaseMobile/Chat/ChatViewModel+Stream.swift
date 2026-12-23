@@ -89,6 +89,16 @@ extension ChatViewModel {
         // Context state of the RUNNING run (the server tracks it continuously). Without it
         // re-entering mid-run showed "0 / 1M" until the next usage event came.
         if let tokens = event["contextTokens"]?.intValue, tokens > 0 { contextTokens = tokens }
+        // What the run events set, whose turn may have ended (or begun) in the gap: an abort that is through, the clock. It counts
+        // from the server's start of the turn; an older server does not name it.
+        stopping = false
+        if !running {
+            runStartedAt = nil
+            streamingText = false
+        } else if let started = event["runStartedAt"]?.doubleValue, started > 0 {
+            runStartedAt = min(Date(), Date(timeIntervalSince1970: started / 1000))
+        }
+        takeOverAround(event)
         // The reconciliation — and afterwards what the running turn has written so far, as an open bubble (`streamText`): before
         // the bubble the first delta would open anyway — which can be minutes away if a tool runs in between.
         await reconcileHistory(event, running: running)
@@ -117,6 +127,31 @@ extension ChatViewModel {
         // The agenda likewise: on EVERY connection from the route — an event from the gap is otherwise gone for good.
         // Only in the Coding chat, never in the draft (the function checks both).
         Task { await loadAgenda() }
+    }
+
+    /// What stands around the history: open approvals, the workflow, the wait at the limit, the goal. `connected` carries all of them
+    /// and REPLACES what stands here — an event from the time the stream was down never comes. ONE place for all, the web counterpart is
+    /// `web/src/components/chat/chatAround.ts`. A field an older server does not send is unknown, not empty: approvals and goal stay,
+    /// workflow and wait are asked from their routes.
+    private func takeOverAround(_ event: JSONValue) {
+        if let open = event["approvals"]?.arrayValue {
+            permissionRequests = open.compactMap(PermissionRequest.init(json:))
+        }
+        if let run = event["workflow"], let wait = event["limitWait"] {
+            applyWorkflowRun(decode(run, as: WorkflowRunState.self))
+            applyLimitWait(decode(wait, as: LimitWaitState.self))
+        } else {
+            Task { await loadLimitWait() }
+            Task { await loadWorkflows() }
+        }
+        takeOverGoal(event)
+    }
+
+    /// Goal and pause as the server names them. Without `goal` the event says nothing; an empty goal is never paused.
+    private func takeOverGoal(_ event: JSONValue) {
+        guard let target = event["goal"]?.stringValue else { return }
+        chat.goal = target
+        chat.goalPaused = !target.isEmpty && event["goalPaused"]?.boolValue == true
     }
 
     private func handleHarness(_ event: JSONValue) {
@@ -229,22 +264,14 @@ extension ChatViewModel {
                 }
             }
         case "permission_request":
-            let requestId = event["requestId"]?.stringValue ?? ""
-            guard !requestId.isEmpty else { return }
+            guard let request = PermissionRequest(json: event) else { return }
             // Approval of a tool with an approval mark: a card IN THE HISTORY, not a transient
             // approval row — it also stands after a restart until someone decides.
             if event["approval"]?.boolValue == true {
                 pushApproval(ApprovalCardState(json: event))
                 return
             }
-            let request = PermissionRequest(
-                requestId: requestId,
-                toolName: event["toolName"]?.stringValue ?? "Tool",
-                input: event["input"] ?? .object([:]),
-                toolUseId: event["toolUseId"]?.stringValue,
-                suggestedRule: event["suggestedRule"]?.stringValue ?? ""
-            )
-            permissionRequests.removeAll { $0.requestId == requestId }
+            permissionRequests.removeAll { $0.requestId == request.requestId }
             permissionRequests.append(request)
             // … and as a card into the history, at its place: the server persists
             // the Coding approval like the approval card. While the transient card sits at the
@@ -280,6 +307,7 @@ extension ChatViewModel {
                let data = try? JSONEncoder().encode(card),
                let outgoing = OutgoingAgentMessage.read(String(decoding: data, as: UTF8.self)),
                !timeline.contains(where: { $0.outgoing == outgoing }) {
+                closeOpenBubble()
                 timeline.append(TimelineItem(role: .messageOut, outgoing: outgoing))
             }
         case "message_queue":
@@ -360,9 +388,7 @@ extension ChatViewModel {
             // Goal and pause after every PATCH that changes one of them — from another
             // device, from the web or as an echo of the own. Only the state on the chat, NO row in the history. Without `goal` the
             // event says nothing; an empty goal is never paused (as on the server).
-            guard let target = event["goal"]?.stringValue else { break }
-            chat.goal = target
-            chat.goalPaused = !target.isEmpty && event["goalPaused"]?.boolValue == true
+            takeOverGoal(event)
         case "run_waiting":
             // Turn over — no text streams any more. Without this reset the
             // wait row would stay hidden behind the streaming state.
@@ -376,7 +402,10 @@ extension ChatViewModel {
             // keep working while agents run in the background. Only so can the display
             // "N agents working" show them — their tool block counts as finished at once.
             applyWaitState(event)
+        // The rows of a monitor, the workflow and the limit stand behind the running reply, and the text after them begins a new one —
+        // as they stand in the history (`closeOpenBubble`, like every card).
         case "monitor":
+            closeOpenBubble()
             timeline.append(TimelineItem(
                 role: .monitor,
                 label: event["description"]?.stringValue ?? "",
@@ -386,13 +415,10 @@ extension ChatViewModel {
         case "workflow_step":
             // The row arrives nested (`line`) — it carries a field `type` itself, which would have overwritten
             // the "harness" in the envelope.
+            closeOpenBubble()
             timeline.append(TimelineItem(role: .workflow, workflow: WorkflowLine(json: event["line"] ?? event)))
         case "workflow_run":
-            if let run = event["run"], let data = try? JSONEncoder().encode(run) {
-                applyWorkflowRun(try? JSONDecoder().decode(WorkflowRunState.self, from: data))
-            } else {
-                applyWorkflowRun(nil)
-            }
+            applyWorkflowRun(decode(event["run"], as: WorkflowRunState.self))
         case "workflow_marker":
             // Start/end marker of a dynamic workflow, nested under `marker`.
             pushWorkflowMarker(event["marker"])
@@ -405,13 +431,10 @@ extension ChatViewModel {
             }
         case "limit_line":
             // Here too the row arrives nested (`line`).
+            closeOpenBubble()
             timeline.append(TimelineItem(role: .limit, limit: LimitLine(json: event["line"] ?? event)))
         case "limit_wait":
-            if let wait = event["wait"], let data = try? JSONEncoder().encode(wait) {
-                applyLimitWait(try? JSONDecoder().decode(LimitWaitState.self, from: data))
-            } else {
-                limitWait = nil
-            }
+            applyLimitWait(decode(event["wait"], as: LimitWaitState.self))
         case "artifact_changed":
             Task { await loadArtifacts() }
         default:

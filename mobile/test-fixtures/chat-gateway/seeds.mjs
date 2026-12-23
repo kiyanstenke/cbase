@@ -250,6 +250,7 @@ function startStreamRun(firstText) {
       S.runStream = { parts: followUp.parts, gapMs };
       schedule(gapMs, () => {
         S.running = true;
+        S.runStartedAt = Date.now();
         startStreamRun(followUp.text);
       });
     }
@@ -259,6 +260,7 @@ function startStreamRun(firstText) {
 function startFixtureRun(firstText) {
   clearRun();
   S.running = true;
+  S.runStartedAt = Date.now();
   if (S.runStream) return startStreamRun(firstText);
   // Read once at the start of the run: the subagent branch AND the run length hang on it. A run with a subagent stays open
   // long so a test can scroll and check in peace.

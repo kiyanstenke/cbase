@@ -35,6 +35,16 @@ export async function routesFixture(ctx) {
     const fgMatch = path.match(/^\/api\/chats\/([0-9a-f-]+)\/permission-decision$/);
     if (fgMatch && method === "POST") {
       const b = await body(req);
+      if (S.permissions.failures > 0) {
+        S.permissions.failures -= 1;
+        return json(res, 502, { error: "The container is restarting." });
+      }
+      if (S.permissions.open.some((r) => r.requestId === b.requestId)) {
+        S.permissions.open = S.permissions.open.filter((r) => r.requestId !== b.requestId);
+        S.permissions.decisions.push({ requestId: b.requestId, behavior: b.behavior });
+        chatEvent({ type: "harness", subtype: "permission_resolved", requestId: b.requestId, behavior: b.behavior });
+        return json(res, 200, { ok: true });
+      }
       if (S.approvalSeed && b.requestId === APPROVAL_REQUEST_ID) {
         const allow = b.behavior === "allow";
         S.approvalDecision = {
@@ -43,6 +53,46 @@ export async function routesFixture(ctx) {
           updatedInput: allow ? { ...APPROVAL_INPUT, ...(b.updatedInput && typeof b.updatedInput === "object" ? b.updatedInput : {}) } : null,
         };
       }
+      return json(res, 200, { ok: true });
+    }
+    // `permission { open: [{ requestId, tool }], failures }`: the open tool approvals of the main chat from now on, with the events of
+    // the server for what came and went, and its rows (`approval`, `approval_ruling`) in the history. Together with `stream-silent` that is an approval asked for or decided in a gap. GET: the decisions.
+    if (path === "/fixture/permission") {
+      if (method === "POST") {
+        const request = (await body(req)) || {};
+        const open = (Array.isArray(request.open) ? request.open : []).map((r) => ({
+          requestId: String(r.requestId), toolName: String(r.tool), input: {}, toolUseId: null, suggestedRule: "",
+        }));
+        const before = S.permissions.open;
+        S.permissions = { open, failures: Number(request.failures) || 0, decisions: [] };
+        const row = (role, value) => S.addenda.push({ role, text: JSON.stringify({ ...value, at: Date.now() }), ts: Date.now(), attachments: [] });
+        for (const { requestId } of before.filter((r) => !open.some((x) => x.requestId === r.requestId))) {
+          row("approval_ruling", { requestId, behavior: "allow", reason: "", origin: "user" });
+          chatEvent({ type: "harness", subtype: "permission_resolved", requestId, behavior: "allow" });
+        }
+        for (const r of open.filter((r) => !before.some((x) => x.requestId === r.requestId))) {
+          row("approval", { requestId: r.requestId, toolName: r.toolName, server: "", tool: r.toolName, description: "", writing: false, input: r.input, coding: true });
+          chatEvent({ type: "harness", subtype: "permission_request", ...r });
+        }
+      }
+      return json(res, 200, { open: S.permissions.open.length, decisions: S.permissions.decisions });
+    }
+    // `message-held { on }`: the next message waits; `{ release }`: it fails now (502). GET: the text that waits.
+    if (path === "/fixture/message-held") {
+      if (method === "POST") {
+        const request = (await body(req)) || {};
+        S.heldMessage?.release();
+        S.heldMessage = null;
+        if (request.on === true) {
+          S.heldMessage = { arrived: "" };
+          S.heldMessage.released = new Promise((done) => { S.heldMessage.release = done; });
+        }
+      }
+      return json(res, 200, { on: Boolean(S.heldMessage), arrived: S.heldMessage?.arrived ?? "" });
+    }
+    // `event { subtype, … }`: one harness event to the open streams of the main chat, as it is.
+    if (path === "/fixture/event" && method === "POST") {
+      chatEvent({ type: "harness", ...((await body(req)) || {}) });
       return json(res, 200, { ok: true });
     }
     // Start and end marker of a dynamic workflow. `history: true` seeds the history (seeds.mjs
@@ -526,6 +576,9 @@ export async function routesFixture(ctx) {
       S.gapRow = null;
       S.runStream = null;
       S.deltaRetrievals = 0;
+      S.permissions = { open: [], failures: 0, decisions: [] };
+      S.heldMessage?.release();
+      S.heldMessage = null;
       S.imageAttachment = null;
       // Silent streams, connection counters, flapping and the usage switches.
       for (const r of S.silentStreams) r.end();

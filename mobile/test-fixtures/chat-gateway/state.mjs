@@ -89,8 +89,14 @@ const extraChats = [
 ];
 
 S.running = false;
+S.runStartedAt = 0;
 S.waiting = false;
 S.queue = [];
+// Open tool approvals of the main chat (`/fixture/permission`): in `connected`, as the server keeps them. `failures`: so many decisions
+// are answered with 502 first; `decisions`: what arrived.
+S.permissions = { open: [], failures: 0, decisions: [] };
+// The next message to the main chat waits here and then fails (`/fixture/message-held`).
+S.heldMessage = null;
 S.chatCreateCount = 0;
 /// The body of the last PATCH on the main chat — so a test checks the field that was SENT, not only the state afterwards.
 /// `reset-run` clears it.
@@ -1306,6 +1312,7 @@ function clearRun() {
   for (const timer of S.timers) clearTimeout(timer);
   S.timers = [];
   S.running = false;
+  S.runStartedAt = 0;
   S.waiting = false;
   S.runStreamText = ""; // without a run no unsaved text (like `runStreamText.delete` on the server)
   S.runStreamFull = "";

@@ -14,6 +14,11 @@
 // - stream error line stays after a successful reconnect             → testErrorOfTheStreamDisappearsAfterTheReconnect
 // - error line written before `finishAssistant`                      → testRunWithErrorClosesTheResponseBeforeTheErrorLine
 // - pause resets on `connected`                                      → testFlappingStreamConnectsWithGrowingPause
+// - `takeOverAround` takes no approvals, or no workflow and wait     → testGapBringsApprovalsWorkflowAndLimitUpToDate
+// - a failed decision only writes its error line                     → testApprovalWhoseDecisionFailedComesBack
+// - `workflowAction` sends no `seen`                                 → testSkipOnAnOutdatedStripChangesNothing
+// - `limit_line` appended without `closeOpenBubble`                  → testRowInTheMiddleOfAResponseSplitsIt
+// - the `catch` of `send` overwrites the field                       → testFailedSendKeepsTheTextTypedSince
 // The error-line test must make the fixture answer 503: `URLSession` reports a merely aborted SSE stream as a clean end.
 import XCTest
 
@@ -300,6 +305,132 @@ final class ChatReconcileUITests: CbaseUITestBase {
         XCTAssertGreaterThanOrEqual(gaps[2], 2_000,
                                     "The pause does not grow (\(gaps) ms) — a stream that breaks off at once reconnects endlessly")
         XCTAssertGreaterThan(gaps[2], gaps[0] * 1.5, "The pause does not grow: \(gaps) ms")
+    }
+
+    private func permission(_ server: String, _ open: [(String, String)], failures: Int = 0) {
+        XCTAssertNotNil(fixturePost(server + "/fixture/permission", body: [
+            "open": open.map { ["requestId": $0.0, "tool": $0.1] }, "failures": failures,
+        ]), "The fixture did not accept the approvals")
+    }
+
+    private func openChatWithHistory(_ server: String) throws -> XCUIApplication {
+        let app = launchApp(server: server, preparation: {
+            XCTAssertTrue(self.setFixtureHistory(server, count: 3), "The fixture did not accept the history")
+        })
+        try openFirstChat(app)
+        streamConnected(app, server)
+        return app
+    }
+
+    /// What stands around the history changes while the stream is dead: one approval is decided elsewhere, another one is asked for, a
+    /// workflow and a wait at the limit begin. The next `connected` must bring all of it — events from the gap never come.
+    func testGapBringsApprovalsWorkflowAndLimitUpToDate() throws {
+        let server = try requireFixture()
+        let app = try openChatWithHistory(server)
+        permission(server, [("r1", "DecidedInTheGap")])
+        XCTAssertTrue(textsWith(app, "DecidedInTheGap").firstMatch.waitForExistence(timeout: 10), "The open approval is missing")
+
+        streamGap(server, until: "the state around the history changes") {
+            self.permission(server, [("r2", "AskedInTheGap")])
+            _ = self.fixturePost(server + "/fixture/review-wait", body: [:])
+            _ = self.fixturePost(server + "/fixture/limit-wait", body: ["group": "weekly", "limitText": "Weekly limit", "reason": "reset"])
+            return true
+        }
+
+        XCTAssertTrue(textsWith(app, "AskedInTheGap").firstMatch.waitForExistence(timeout: 15), "The approval asked for in the gap is missing")
+        XCTAssertTrue(app.descendants(matching: .any)["chat-workflow-strip"].waitForExistence(timeout: 5), "The workflow that began in the gap is missing")
+        XCTAssertTrue(app.descendants(matching: .any)["chat-limit-strip"].waitForExistence(timeout: 5), "The wait at the limit that began in the gap is missing")
+        attach(app, "Everything around the history after the gap")
+        // The one card that asks is the open one: its button decides what was asked for in the gap.
+        XCTAssertEqual(app.buttons.matching(identifier: "Allow").count, 1)
+        app.buttons["Allow"].tap()
+        XCTAssertTrue(waitForFixture(timeout: 10) {
+            ((self.fixtureJSON(server + "/fixture/permission")?["decisions"] as? [[String: Any]]) ?? []).map { $0["requestId"] as? String } == ["r2"]
+        }, "The card still asks for what was decided in the gap")
+    }
+
+    /// The decision does not reach the server (502): the agent still waits, so the card comes back, with the reason in the history. The
+    /// second tap decides.
+    func testApprovalWhoseDecisionFailedComesBack() throws {
+        let server = try requireFixture()
+        let app = try openChatWithHistory(server)
+        permission(server, [("r1", "StillWaiting")], failures: 1)
+        let allow = app.buttons["Allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "The open approval is missing")
+        allow.tap()
+        XCTAssertTrue(textsWith(app, "The container is restarting.").firstMatch.waitForExistence(timeout: 10), "The failure is not visible")
+        XCTAssertTrue(allow.waitForExistence(timeout: 5), "The card is gone although nobody decided")
+        attach(app, "The card is back")
+        allow.tap()
+        XCTAssertTrue(waitForFixture(timeout: 10) {
+            ((self.fixtureJSON(server + "/fixture/permission")?["decisions"] as? [[String: Any]]) ?? []).count == 1
+        }, "The second tap did not decide")
+    }
+
+    /// The strip still shows step 2, the server stands at step 3 (its event fell into a dead stream): "Skip" is refused instead of
+    /// skipping a step nobody saw, and the strip follows.
+    func testSkipOnAnOutdatedStripChangesNothing() throws {
+        let server = try requireFixture()
+        let app = try openChatWithHistory(server)
+        XCTAssertNotNil(fixturePost(server + "/fixture/review-wait", body: [:]))
+        let skip = app.buttons["chat-workflow-skip"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 10), "The workflow strip is missing")
+        XCTAssertNotNil(fixturePost(server + "/fixture/stream-silent", body: ["on": true]))
+        let step: () -> Int = { ((self.fixtureJSON(server + "/fixture/workflows")?["run"] as? [String: Any])?["step"] as? Int) ?? 0 }
+        XCTAssertEqual(step(), 2)
+        XCTAssertNotNil(fixturePost(server + "/fixture/workflow-ahead", body: [:]))
+        XCTAssertEqual(step(), 3)
+        skip.tap()
+        XCTAssertTrue(textsWith(app, "has moved on").firstMatch.waitForExistence(timeout: 10), "The refusal is not visible")
+        XCTAssertEqual(step(), 3, "A step nobody saw was skipped")
+        attach(app, "Skip refused")
+    }
+
+    /// A row about the limit in the middle of a streaming response closes it; the text after it stands in a response of its own BELOW the
+    /// row, as in the history after a reload.
+    func testRowInTheMiddleOfAResponseSplitsIt() throws {
+        let server = try requireFixture()
+        let parts = (1...20).map { String(format: "Split-part-%02d ", $0) }
+        let app = try openWithStreamRun(server, ["parts": parts, "gapMs": 600])
+        XCTAssertTrue(textsWith(app, "Split-part-02").firstMatch.waitForExistence(timeout: 15), "The run did not arrive")
+        XCTAssertNotNil(fixturePost(server + "/fixture/event", body: [
+            "subtype": "limit_line", "line": ["kind": "cancel", "text": "Row in the middle"],
+        ]))
+        let row = textsWith(app, "Row in the middle").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "The row is missing")
+        // Closed means finished: the bar (copy) stands below the first part, while the run goes on.
+        let before = textsWith(app, "Split-part-01").firstMatch
+        XCTAssertTrue(waitForFixture(timeout: 5) {
+            app.buttons.matching(identifier: "chat-message-copy").allElementsBoundByIndex.contains { button in
+                button.frame.minY >= before.frame.maxY - 2 && button.frame.maxY <= row.frame.minY + 2
+            }
+        }, "The response before the row stayed open")
+        let after = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Split-part' AND NOT (label CONTAINS 'Split-part-01')")).firstMatch
+        XCTAssertTrue(after.waitForExistence(timeout: 10), "The text after the row does not begin a response of its own: \(labels(app, "Split-part"))")
+        XCTAssertGreaterThanOrEqual(after.frame.minY, row.frame.maxY - 2, "The text after the row stands above it")
+        XCTAssertEqual(reconcile(server)["running"] as? Bool, true, "The run had already ended — the check came too late")
+        attach(app, "Response split by a row")
+    }
+
+    /// A send fails while the next text is already being typed: both stand in the field, the failed one first.
+    func testFailedSendKeepsTheTextTypedSince() throws {
+        let server = try requireFixture()
+        let app = try openChatWithHistory(server)
+        XCTAssertEqual(fixturePost(server + "/fixture/message-held", body: ["on": true])?["on"] as? Bool, true)
+        let composer = app.descendants(matching: .any)["chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 15), "The composer is missing")
+        composer.tap()
+        composer.typeText("The first text")
+        app.buttons["chat-send"].tap()
+        XCTAssertTrue(waitForFixture(timeout: 10) {
+            self.fixtureJSON(server + "/fixture/message-held")?["arrived"] as? String == "The first text"
+        }, "The message did not arrive")
+        composer.tap()
+        composer.typeText("The second text")
+        XCTAssertNotNil(fixturePost(server + "/fixture/message-held", body: ["release": true]))
+        XCTAssertTrue(textsWith(app, "The container is restarting.").firstMatch.waitForExistence(timeout: 10), "The failure is not visible")
+        XCTAssertEqual(composer.value as? String, "The first text\n\nThe second text")
+        attach(app, "Both texts in the field")
     }
 
     /// An image attachment with `w`/`h` has its height BEFORE it is loaded — the last row does not grow when the image arrives.

@@ -938,6 +938,20 @@ struct PermissionRequest: Identifiable, Hashable, Sendable {
     var suggestedRule: String = ""
 }
 
+extension PermissionRequest {
+    /// The same fields in the event `permission_request` and in the list `approvals` of `connected`.
+    init?(json: JSONValue) {
+        guard let requestId = json["requestId"]?.stringValue, !requestId.isEmpty else { return nil }
+        self.init(
+            requestId: requestId,
+            toolName: json["toolName"]?.stringValue ?? "Tool",
+            input: json["input"] ?? .object([:]),
+            toolUseId: json["toolUseId"]?.stringValue,
+            suggestedRule: json["suggestedRule"]?.stringValue ?? ""
+        )
+    }
+}
+
 struct RunSummary: Codable, Hashable, Sendable {
     var secs: Int
     var inTok: Int
