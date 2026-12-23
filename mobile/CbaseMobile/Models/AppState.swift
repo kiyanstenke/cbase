@@ -489,7 +489,10 @@ final class AppState: ObservableObject {
 
     // ── Setup ──
     func attach(client: APIClient, account: String = "") {
-        guard self.client !== client else { return }
+        // The same client with another account (signed out and in again): nothing of the one before may stay — neither what the models
+        // show nor the name its unsaved texts are kept under.
+        guard self.client !== client || self.account != account else { return }
+        if self.client != nil { detach() }
         self.client = client
         self.account = account
         restorePersisted()
@@ -523,6 +526,8 @@ final class AppState: ObservableObject {
         workspaces = []
         activeWorkspaceId = nil
         enteredProject = nil
+        // Otherwise the same scope counts as built after signing in again, and the models above stay nil.
+        scopeToken = ""
     }
 
     private func restorePersisted() {

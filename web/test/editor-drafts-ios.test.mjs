@@ -426,7 +426,7 @@ test("(2) counter-tests: each sabotage is caught", async () => {
 const VIEWS = {
   code: read("Code", "CodePane.swift"), choice: read("Code", "CodeInstanceChoice.swift"), instances: read("Code", "ProjectInstances.swift"),
   flow: read("Workflows", "WorkflowCanvasEditor.swift"), shell: read("Shell", "AppShell.swift"), hooks: read("Settings", "HooksExtras.swift"),
-  viewer: read("Kit", "FileViewer.swift"),
+  state: read("Models", "AppState.swift"), viewer: read("Kit", "FileViewer.swift"),
 };
 const CHECKS = {
   typedIntoItsFile: (v) => (v.code.match(/model\.type\(\$0, in: path\)/g) || []).length === 2 && !/content = \$0|\$model\.content/.test(v.code) && /set: \{ model\.type\(\$0, in: path\) \}\), readOnly: model\.locked\)\n\s+\.id\(path\)/.test(v.code),
@@ -439,6 +439,9 @@ const CHECKS = {
   flowBase: (v) => /active: activate, base: startedFrom\.at\)/.test(v.flow) && /dirty = changedSince/.test(v.flow) && /WorkflowSaving\.after\(sent: sent\.graph, now: graph, saved: saved\.graph\)/.test(v.flow),
   flowChoice: (v) => /if let conflict \{ conflictBanner\(conflict\.theirs\) \}/.test(v.flow) && /Task \{ await save\(active: c\.active\) \}/.test(v.flow),
   sheetHandsOver: (v) => /\.onChange\(of: WorkflowSaving\.handedOver\(node, itemsText: itemsText\)\) \{ _, fresh in onChange\(fresh\) \}/.test(v.flow),
+  // Signed in again as somebody else on the same connection: everything is built anew, under the new name.
+  otherAccount: (v) => /guard self\.client !== client \|\| self\.account != account else \{ return \}\n\s+if self\.client != nil \{ detach\(\) \}\n\s+self\.client = client\n\s+self\.account = account\n/.test(v.state)
+    && /func detach\(\) \{(?:(?!\n    \}\n)[\s\S])*codeModel = nil(?:(?!\n    \}\n)[\s\S])*scopeToken = ""/.test(v.state),
   viewerSeesLetters: (v) => /\.onChange\(of: FileText\(text\)\) \{ _, t in if trail\.isEmpty && t != model\.echo\.map\(FileText\.init\)/.test(v.viewer),
   rulesBase: (v) => /PermissionRulesBody\(rules: next, base: rules\)/.test(v.hooks) && /if await write\(rules \+ \[trimmed\]\) \{ draft = "" \}/.test(v.hooks),
 };
@@ -458,6 +461,8 @@ test("(3) counter-tests: each sabotage is caught", () => {
     ["flowBase", "flow", "dirty = changedSince", "dirty = false"],
     ["flowChoice", "flow", "Task { await save(active: c.active) }", "Task { await save() }"],
     ["sheetHandsOver", "flow", "{ _, fresh in onChange(fresh) }\n", "{ _, _ in }\n"],
+    ["otherAccount", "state", "self.client !== client || self.account != account else", "self.client !== client else"],
+    ["otherAccount", "state", "        scopeToken = \"\"\n    }\n", "    }\n"],
     ["viewerSeesLetters", "viewer", ".onChange(of: FileText(text))", ".onChange(of: text)"],
     ["rulesBase", "hooks", "PermissionRulesBody(rules: next, base: rules)", "PermissionRulesBody(rules: next, base: next)"],
   ]) assert.deepEqual(failing({ ...VIEWS, [view]: replaced(VIEWS[view], edit) }), [name], `${name}: not caught`);
