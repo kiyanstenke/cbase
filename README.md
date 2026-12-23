@@ -107,7 +107,9 @@ Put the gateway behind a TLS reverse proxy (Caddy, nginx, Traefik) and start it 
 session cookie, http redirected to https, HSTS; the gateway warns at start while it is unset). Keep `GW_HOST=127.0.0.1` when the
 proxy runs on the same host; use `0.0.0.0` only for a proxy elsewhere and list that proxy in `GW_TRUSTED_PROXYS`. The proxy passes
 `Host` and `X-Forwarded-Proto` on (nginx: `proxy_set_header Host $host;` and `proxy_set_header X-Forwarded-Proto $scheme;`; Caddy,
-Traefik and Cloudflare do it by themselves) and must overwrite `CF-Connecting-IP` with the client address (Caddy `header_up
+Traefik and Cloudflare do it by themselves; a proxy that itself stands behind another TLS proxy must pass the outer one's
+`X-Forwarded-Proto` on instead of its own `http`, or every page redirects to itself forever — see
+[server/README.md](server/README.md)) and must overwrite `CF-Connecting-IP` with the client address (Caddy `header_up
 CF-Connecting-IP {remote_host}`, nginx `proxy_set_header CF-Connecting-IP $remote_addr;`) — the login brake counts failures per
 that address.
 `./deploy` builds, checks and rolls out web, backend and desktop app to a server over SSH — [DEPLOY.md](DEPLOY.md). Every gateway

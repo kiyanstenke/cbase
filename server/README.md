@@ -162,4 +162,9 @@ Which of these a provider permits for a self-hosted, multi-user tool is the prov
   for its login brake from `CF-Connecting-IP`, so the proxy must overwrite that header with the real client address (Caddy
   `header_up CF-Connecting-IP {remote_host}`, nginx `proxy_set_header CF-Connecting-IP $remote_addr;`); passed through unchanged,
   a client can choose its own address.
+- Two proxies in a row (TLS ends at the outer one, the inner one is reached over http): the inner one must pass the outer one's
+  `X-Forwarded-Proto` and `CF-Connecting-IP` on unchanged. With its own `$scheme` it reports `http` for every request, and with
+  `GW_SECURE=1` every page redirects to itself forever. nginx: `proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;` and
+  `proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;`; Caddy: name the outer proxy in `trusted_proxies`; Traefik: in
+  `forwardedHeaders.trustedIPs` of the entry point. The inner proxy must then be reachable for the outer one only.
 - The gateway's `docker` access is root-equivalent on the host; operate it accordingly.
