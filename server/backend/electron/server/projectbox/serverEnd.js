@@ -9,8 +9,9 @@
 //        (tools/check/deadlines.test.mjs); thawing therefore carries the snapshot's cap per call. The snapshot of a container that was
 //        FROZEN at server end (the set in docker.js — a copy's build that is torn down anyway) is skipped: the last one counts. A
 //        container that someone else paused answers the snapshot "is paused" — then the last one counts too;
-//        Nor one of an instance whose containers a procedure is exchanging right now (OCCUPANCY_WITHOUT_CONTAINERS — a stack restart
-//        in the middle of `compose up`, a layout): half of them stand still, and that would become the intent;
+//        In an instance whose containers a procedure is exchanging right now (all but OCCUPANCY_WITHOUT_CONTAINERS — a stack restart in
+//        the middle of `compose up`, a layout) half of them stand still, and that must not become the intent — but the last snapshot
+//        alone does not know what came up since. There both count (`unitedDesired`): what runs now OR ran in the last one, runs;
 //     1. per instance with a container IN `ready` the snapshot `desired`: which containers exist IN the project container and in which
 //        state — `docker exec … docker ps -aq` and `docker inspect`, via projectbox/docker.js dockerIn. If that fails for an instance
 //        (container up, exec breaks after a sysbox restart), its last snapshot stays — "after a hard end the last one counts". ONLY
@@ -66,7 +67,7 @@ export function snapshotCapMs() {
 export const PROJECT_LABEL = "cbase.project";
 
 // The occupancies (instance.js) under which an instance stays `ready` and nobody touches its inner containers — the snapshot is the
-// intent as ever. Under every other one the last snapshot counts, like the desired-state tick has it (resumption.js upfrontNo).
+// intent as ever. Under every other one it is united with the last one (header, 0.).
 const OCCUPANCY_WITHOUT_CONTAINERS = new Set(["branch", "dismiss", "copy", "copy-fetch", "setup", "place"]);
 const containersInWork = (i) => [projectOccupied(i.projectId), instanceOccupied(i.projectId, i.instance)].find((w) => w && !OCCUPANCY_WITHOUT_CONTAINERS.has(w)) || null;
 
@@ -123,8 +124,26 @@ export function withServicesOfNow(projectId, instance, desired) {
   return desired && Array.isArray(now) ? { ...desired, services: now } : desired;
 }
 
+// unitedDesired(last, fresh)  pure: the snapshot of an instance whose containers are being exchanged. A container that stands still runs
+//   in the desired state if it ran in the last one — by id or name, or, if the last one knows neither (Compose just made it anew), by
+//   its service. What the last one had running and is gone right now stays in it: Compose may be between removing and creating.
+export function unitedDesired(last, fresh) {
+  const list = Array.isArray(last?.container) ? last.container : [];
+  const ran = (c) => DESIRED_RUNNING.has(c.state);
+  const same = (a, b) => Boolean((a.id && a.id === b.id) || (a.name && a.name === b.name));
+  const sameService = (a, b) => Boolean(a.project && a.service && a.project === b.project && a.service === b.service);
+  const container = fresh.container.map((c) => {
+    if (ran(c)) return c;
+    const known = list.filter((x) => same(x, c));
+    return (known.length ? known : list.filter((x) => sameService(x, c))).some(ran) ? { ...c, state: "running" } : c;
+  });
+  const gone = list.filter((x) => ran(x) && !container.some((c) => same(x, c) || (ran(c) && sameService(x, c))));
+  return { ...fresh, container: [...container, ...gone].sort((a, b) => String(a.name).localeCompare(String(b.name))) };
+}
+
 async function snapshot(inst) {
   const capMs = snapshotCapMs();
+  const work = containersInWork(inst);
   const ps = await dockerIn(inst.containerId, ["ps", "-aq"], { capMs });
   const ids = idsFrom(ps.stdout);
   const inspect = ids.length ? JSON.parse((await dockerIn(inst.containerId, ["inspect", ...ids], { capMs })).stdout || "[]") : [];
@@ -134,7 +153,9 @@ async function snapshot(inst) {
     console.log(`[server-end] snapshot ${inst.identifier} discarded (meanwhile “${now?.state ?? "deleted"}”) — the last one counts`);
     return null;
   }
-  const desired = withServicesOfNow(inst.projectId, inst.instance, carryForwardDesired(now.desired, withoutSuperseded(inst.projectId, inspect)));
+  const fresh = carryForwardDesired(now.desired, withoutSuperseded(inst.projectId, inspect));
+  // `work` from before the read: a procedure that ended in between has already exchanged half of what was read.
+  const desired = withServicesOfNow(inst.projectId, inst.instance, work || containersInWork(inst) ? unitedDesired(now.desired, fresh) : fresh);
   store.changeProjectInstance(inst.projectId, inst.instance, { desired });
   return desired;
 }
@@ -158,11 +179,11 @@ export async function projectboxServerEnd() {
   const frozen = new Set(withContainer.filter((i) => isFrozen(containerOf(i)) || isFrozen(i.containerId)).map((i) => i.identifier));
   const thaw = thawAll({ reason: "server end", capMs: snapshotCapMs() }); // alongside the snapshot (header, 0.)
   // only `ready` — otherwise the actual state is not the intent, and the last snapshot counts (see header).
-  const instances = withContainer.filter((i) => i.state === "ready" && !frozen.has(i.identifier) && !containersInWork(i));
+  const instances = withContainer.filter((i) => i.state === "ready" && !frozen.has(i.identifier));
   for (const i of withContainer) {
     if (i.state !== "ready") console.log(`[server-end] no snapshot for ${i.identifier} (state “${i.state}”) — the last one counts`);
     else if (frozen.has(i.identifier)) console.log(`[server-end] no snapshot for ${i.identifier} (frozen) — the last one counts`);
-    else if (containersInWork(i)) console.log(`[server-end] no snapshot for ${i.identifier} (${containersInWork(i)} is running) — the last one counts`);
+    else if (containersInWork(i)) console.log(`[server-end] ${i.identifier}: ${containersInWork(i)} is running — what ran before it counts as running too`);
   }
   let inherited = new Set();
   const foreign = inheritedRead(snapshotCapMs()).then((g) => { inherited = g; }); // alongside the snapshot

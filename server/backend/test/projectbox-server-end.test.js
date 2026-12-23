@@ -324,22 +324,33 @@ test("cap: a stop that never ends does not hold the process end — with a messa
   }
 });
 
-// Counter-test: without containersInWork in serverEnd.js the half-stopped stack becomes the intent => red.
-test("an occupancy that exchanges the containers (stack restart, layout): no snapshot, the last one counts; one that does not (branch): a snapshot as ever", async () => {
+// Counter-tests: containersInWork in serverEnd.js always null => the half-stopped stack becomes the intent => red; no snapshot at all
+// under such an occupancy => the service that came up new is missing, red; without the service comparison in unitedDesired => the
+// container Compose just made anew stays stopped, red.
+test("an occupancy that exchanges the containers (stack restart, layout): what runs now OR ran before runs; one that does not (branch): a snapshot as ever", async () => {
   const fd = await fakeDocker();
   try {
     const { p1 } = seed(fd);
     await withEnvironment({ CBASE_CONTAINER: "1", CBASE_DIND: "1", CBASE_DOCKER_BIN: fd.bin, CBASE_SERVER_END_MS: "3600000", CBASE_SNAPSHOT_MS: "3600000" }, () =>
       withAgentsServer(async () => {
-        const last = { time: 1, container: [{ name: "geo-db-1", state: "running" }], services: [] };
+        const last = { time: 1, container: [{ name: "geo-db-1", state: "running" }, { name: "geo-web-1", id: "f".repeat(64), project: "geo", service: "web", state: "running" }], services: [] };
+        const inside = (...args) => docker(fd, "exec", "cbase-p-p1", "docker", ...args);
         store.createProjectInstance({ projectId: "p1", state: "ready", convertedAt: Date.now(), containerId: p1, desired: last });
         // In the middle of `compose up`: the container of the service stands still.
-        docker(fd, "exec", "cbase-p-p1", "docker", "stop", "geo-db-1");
-        const endUnder = async (hold) => { await hold(async () => { await projectboxServerEnd(); }); docker(fd, "start", "cbase-p-p1"); return store.projectInstance("p1", "main").desired; };
-        assert.deepEqual(await endUnder((f) => withInstanceOccupancy("p1", "main", "stack-restart", f)), last);
-        assert.deepEqual(await endUnder((f) => withProjectOccupancy("p1", "layout", f)), last);
+        inside("stop", "geo-db-1");
+        // Compose has just made `web` anew under a name nobody knows yet, and `cache` came up for the first time.
+        inside("run", "--name", "0123456789ab_geo-web-1", "--label", "com.docker.compose.project=geo", "--label", "com.docker.compose.service=web", "postgres:16");
+        inside("run", "-d", "--name", "geo-cache-1", "--label", "com.docker.compose.project=geo", "--label", "com.docker.compose.service=cache", "postgres:16");
+        const running = (d) => d.container.filter((c) => c.state === "running").map((c) => c.name).sort();
+        const endUnder = async (hold) => { store.changeProjectInstance("p1", "main", { desired: last }); await hold(async () => { await projectboxServerEnd(); }); docker(fd, "start", "cbase-p-p1"); inside("start", "geo-cache-1"); return store.projectInstance("p1", "main").desired; };
+        const up = ["0123456789ab_geo-web-1", "geo-cache-1", "geo-db-1"];
+        for (const hold of [(f) => withInstanceOccupancy("p1", "main", "stack-restart", f), (f) => withProjectOccupancy("p1", "layout", f)]) {
+          const d = await endUnder(hold);
+          assert.deepEqual(running(d), up, JSON.stringify(d));
+          assert.equal(d.container.find((c) => c.name === "geo-migrate-1")?.state, "exited", "a one-shot that had ended stays ended");
+        }
         const fresh = await endUnder((f) => withInstanceOccupancy("p1", "main", "branch", f));
-        assert.equal(fresh.container.find((c) => c.name === "geo-db-1")?.state, "exited", JSON.stringify(fresh));
+        assert.deepEqual(running(fresh), ["geo-cache-1"], JSON.stringify(fresh));
       }));
   } finally {
     fd.cleanUp();
