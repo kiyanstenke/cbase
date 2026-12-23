@@ -307,7 +307,8 @@ export async function recheckDocker(pid, container, { oldAbs, stayStopped, newSt
   const superseded = store.supersededIds(pid);
   const stopped = new Set(stayStopped);
   for (const c of inv.container) {
-    if (c.own || superseded.has(c.id) || stopped.has(c.id)) continue;
+    // A container of step 18 stands at its new place — which may be the old one of another stack that moved away in the same job.
+    if (c.own || superseded.has(c.id) || stopped.has(c.id) || newStacks.has(c.id)) continue;
     const wd = c.labels[LABEL.folder];
     if (!wd) continue;
     const old = oldAbs.find((a) => underAbs(wd, a));

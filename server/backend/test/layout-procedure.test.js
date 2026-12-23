@@ -65,6 +65,8 @@
 //   (Le) A left-out repo that lends its objects: directly (`user`) and through a staying repo (`over` borrows from `user` and uses a
 //        commit only the lender has). Afterwards no line to the old place, every object there, git silent. CT: rebuild-program.js
 //        with `o.remove` => red (the line stays); `repack` without `reaches` => red (`over` lost its commit).
+//   (Ch) Two stacks in a chain (web → frontend, api → web): no warning about the new container at the place another one left. CT:
+//        recheckDocker without `newStacks` in the first loop => red.
 //   (Al) `objects/info/alternates`: a moved row is rewritten, a removed one drops, the rows that stay keep their bytes (Latin-1). CT:
 //        read or written as "utf8" => red.
 //   (A)  plus: the start instruction of the dropped service goes with it (CT: the one of the remaining one stays).
@@ -1019,3 +1021,17 @@ test("(Le) a left-out repo that lends its objects: the borrowers take them, also
   });
 });
 
+test("(Ch) stacks in a chain (web → frontend, api → web): the new container at the place another stack left is no container “in the old folder”", async () => {
+  await withLayout(async (a) => {
+    const { ctx } = a;
+    const B = await inventory(a, { name: "Chain" });
+    const { pid, w } = B;
+    const steps = [{ kind: "move", from: "stacks/web", to: "stacks/frontend" }, { kind: "move", from: "stacks/api", to: "stacks/web" }];
+    await takeOver(ctx, pid, steps, await check(ctx, pid, steps));
+    const job = await quiet(pid);
+    assert.equal(job.state, "finished", shortJob(job));
+    assert.deepEqual(job.report.compose.map((x) => x.outcome), ["created", "created"]);
+    assert.ok(Object.values(a.fd.state(B.cname).container).some((c) => path.resolve(c.labels["com.docker.compose.project.working_dir"] || "/") === path.join(w, "stacks", "web")), "CT: a new container does stand at the old place of the other stack");
+    assert.deepEqual(job.report.warnings, []);
+  }, { fdOpts: { compose: { ...COMPOSE, web: { app: { image: "alpine:3" } } } } });
+});
