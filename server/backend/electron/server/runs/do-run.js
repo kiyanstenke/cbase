@@ -37,7 +37,7 @@ import { defaultModelFor } from "../account/providers.js";
 import { emitAutoContinue, startFollowUpRun, limitLine, maybeAutoContinue, clearAwayOnlyReadable, clearAwayRunRow } from "./auto-continue.js";
 import { onlyReadable } from "./only-readable.js";
 import { managerLocked } from "./manager-lock.js";
-import { autoContinueEnabled, clockText, clearAwayGateWithoutTurn, creditGateHolds, detectCreditSwitch, runOverruled, limitWindowsFor, projectLockHolds, wordingAround } from "./limit-gate.js";
+import { autoContinueEnabled, clockText, clearAwayGateWithoutTurn, creditGateHolds, detectCreditSwitch, runOverruled, limitWindowsFor, projectLockHolds, waitPayload, wordingAround } from "./limit-gate.js";
 import { deliverUserPrompt, enqueueRunInput, injectNextRunInput, controlActive, takeNextRunInput } from "./queue.js";
 import { fireHooks, runKindFor, runKindDefault, turnout } from "./hooks.js";
 import { openAskOf } from "./ask.js";
@@ -49,7 +49,7 @@ import { depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHin
 import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js"; // the agenda: fixed sentence in the prompt, content once per new session
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
 import { announcementsFrom, turnBegins, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
-import { turnTakesOver } from "./active-turn.js";
+import { runningTurn, turnTakesOver } from "./active-turn.js";
 import { sessionSettled } from "./session-wait.js";
 import { instanceFromIdentifier, instanceOfChat, pinTurn, turnInstanceDifferent, turnIdentifier, releaseTurn, turnCheckOpen } from "./instance.js";
 import { yieldNotice } from "./wait-phase-yield.js";
@@ -593,6 +593,16 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // They are not limit evidence — such an agent parks at the limit itself.
     const subagentUses = new Set(); // tool_use ids of cbase_agent
     const limitEvidence = [];      // error texts that could evidence a usage limit
+    // The turns of this process that stand at the limit, by identifier (human-input.js) — what waits is THEIR input, not that of
+    // the turn the process began with. Usually one: after such a turn the queue is not handed into the process any more; more
+    // only if it stayed open for work of its own and took another input meanwhile.
+    const limitedTurns = new Map();
+    const limitStrikes = () => limitedTurns.set(currentTurn(chat.id), runningTurn(chat.id) || { prompt: text, attachments: attachments || [], announcements: announcementsFrom(inputs) });
+    const waitingTurn = () => {
+      const all = [...limitedTurns.values()];
+      const files = all.flatMap((t) => t.attachments);
+      return { prompt: all.map((t) => t.prompt).filter(Boolean).join("\n\n"), attachments: files.length ? files : null, payload: waitPayload(cause, all.flatMap((t) => t.announcements)) };
+    };
     // Model/credit switches of this run already reported. The CLI likes to repeat its message (the result event
     // carries the same sentence once more) — without this set the row would be in the history twice. Checked is the
     // WORDING, not the model: the same model can be chosen twice for different reasons in a long run.
@@ -1270,7 +1280,10 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         if (evt.is_error || String(evt.subtype || "").startsWith("error")) {
           const errors = Array.isArray(evt.errors) ? evt.errors.map((x) => (typeof x === "string" ? x.trim() : "")).filter(Boolean).join("\n") : "";
           const t = String(evt.error?.message || evt.error || errors || evt.result || "").trim();
-          if (t) limitEvidence.push(t.slice(0, 2000));
+          if (t) {
+            limitEvidence.push(t.slice(0, 2000));
+            if (limits.detectLimitHit({ events: [t] }).hit) limitStrikes();
+          }
         }
         // The switch wording can stand here too (and not only as answer text) — both are checked, thanks to
         // `modelSwitchReported` it is still reported only once.
@@ -1287,7 +1300,9 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
           // What waits behind it is started by the finally as a run of its own (takeNextRunInput ⇒ doRun), and that
           // asks the gate itself. Without this line both jobs would run in ONE pid, the second without a gate row and
           // without a waiting row — one click on "costs credit" would silently release everything behind the row.
-          if (!runOverruled.has(chat.id) && injectNextRunInput(chat.id)) {
+          // Nor does a process whose turn stands at the usage limit: the next message would only be spent on the same limit. It
+          // follows the continuation (or, if nothing parks, this run).
+          if (!runOverruled.has(chat.id) && !limitedTurns.size && injectNextRunInput(chat.id)) {
             setWaiting(false);
           } else if (agentController?.reportsOpen() && injectPendingAgents()) {
             // A subagent's report — injectPendingAgents has already sent run_busy.
@@ -1398,8 +1413,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       const parkedAfterOk = limitEvidence.length
         ? await maybeAutoContinue(chat, {
           providerId, res: { resultText: "", stderr: "" }, events: limitEvidence,
-          prompt: text, goalDepth, attachments, requireReset: true,
-          payload: cause !== "user" ? { cause } : null, resumption, cause,
+          ...waitingTurn(), goalDepth, requireReset: true, resumption, cause,
         }).catch((e) => { console.error("[limit] check (subagent) failed:", e?.message || e); return false; })
         : false;
       if (stoppedInCheck()) { endAborted(); return; }
@@ -1448,9 +1462,9 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     } else {
       // The provider's usage limit? Then the run has not failed but is only slowed down: park and continue on its own
       // at the reset (see maybeAutoContinue). Only if that does not apply is it a real error.
+      limitStrikes(); // if it is the limit, it struck the turn running now
       const parked = await maybeAutoContinue(chat, {
-        providerId, res, prompt: text, goalDepth, attachments,
-        payload: cause !== "user" ? { cause } : null, resumption, cause,
+        providerId, res, ...waitingTurn(), goalDepth, resumption, cause,
       }).catch((e) => { console.error("[limit] check failed:", e?.message || e); return false; });
       if (stoppedInCheck()) { endAborted(); return; }
       scheduleParked = Boolean(parked);

@@ -33,7 +33,8 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
   for the human is open (`queue.js:setInputHolds`).
 - **Wait row:** the ONE parked continuation per chat (`pending_resumes`), kind `run` > `judge` > `compact`
   (`limit-gate.js:rowMayWrite`), reason `reset`, `probe`, `credit`, `project` or `serverEnd`. A lower kind never displaces
-  a higher one; a second parked `run` is queued behind the first (`limit-gate.js:parkOrQueue`).
+  a higher one; a second parked `run` is queued behind the first (`limit-gate.js:parkOrQueue`). What a `run` row carries is the turn that
+  stood at the limit — read from the `active_runs` row, not the input the process began with.
 - **Toggle A / toggle B:** auto-continue at the usage limit / the credit gate (start nothing new from the gate
   threshold). A gate row belongs to toggle B and is woken independently of A. **Overruled:** "start anyway" — an
   argument of exactly one start, never a state.
@@ -62,7 +63,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `auto-continue.js` | Scheduling and firing of a parked continuation, the sweeper, parked verdicts, history rows of role `limit`, `drainQueue`, the queue after a restart. |
 | `resume.js` | Resumption of interrupted work after a restart. |
 | `session-wait.js` | Whoever forks a chat whose turn is running waits here for that turn's session (by event, bounded). |
-| `active-turn.js` | What a restart runs again: the `active_runs` row follows the turn that is running now (queue bundle, agent report, wakeup, mid-turn input). |
+| `active-turn.js` | What a restart runs again and the limit parks: the `active_runs` row follows the turn that is running now (queue bundle, agent report, wakeup, mid-turn input). |
 | `post-run.js` | After the run: automatic title, target verdict and target gate, clearing and compacting the context, autocompact. |
 | `compaction-baseline.js`, `compaction-attachments.js`, `after-compaction.js` | cbase's own compaction: wordings and numbers, the attachments after a compaction, the first turn after it. |
 | `system-prompt.js` | `buildSystemPrompt` and its blocks (project memory, project focus, copy paragraph, subagent choice, target, scheduled job, folder context), `resolveCwd`, caps for stored tool inputs/outputs, engine transcript. |

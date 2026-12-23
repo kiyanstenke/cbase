@@ -739,6 +739,8 @@ async function fireAutoContinueInner(chatId, { manual = false, anyway = false, e
     goalDepth: row.goalDepth || 0, attachments: row.attachments || null,
     cause: CAUSES.has(row.payload?.cause) ? row.payload.cause : "user",
     overruled, resumption: true,
+    // The announcements of the parked turn, under a cause of their own as after a restart (resume.js): no new human input.
+    inputs: (row.payload?.announcements || []).map((announcement) => ({ cause: "resumption", text: "", announcement })),
   });
   // Only now — the chat is in `running`, the view is empty: the strip goes out. The row read FRESH, not `fresh`: if
   // the project lock holds the turn, doRun returns synchronously — then the chat is NOT in `running` anymore, and

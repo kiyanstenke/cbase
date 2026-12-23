@@ -8,6 +8,8 @@
 //                                 the run (store/runs.js).
 //   turnPicksUp(chatId, extra)    an input goes into the MIDDLE of the running turn (tool boundary): the turn keeps its own prompt,
 //                                 the input is added — a repetition begins with both.
+//   runningTurn(chatId)           the turn the row names, or null: the usage limit parks THIS turn (do-run.js), not the one the
+//                                 process began with.
 //
 // Call BEFORE the entry leaves the queue's table: dying in between, the message stands twice rather than nowhere. A chat without a
 // row (no run) stays without one. Never throws — losing restart safety must not end the turn.
@@ -17,6 +19,13 @@ import { announcementsFrom } from "./human-input.js";
 export function turnTakesOver(chatId, { prompt, attachments = null, inputs = [] }) {
   try { store.setActiveRunTurn(chatId, { prompt, attachments: attachments?.length ? attachments : null, announcements: announcementsFrom(inputs) }); }
   catch (e) { console.error(`[run] ${chatId}: running turn not recorded:`, e?.message || e); }
+}
+
+export function runningTurn(chatId) {
+  try {
+    const r = store.listActiveRuns().find((x) => x.chatId === chatId);
+    return r ? { prompt: r.prompt, attachments: r.attachments || [], announcements: r.announcements } : null;
+  } catch (e) { console.error(`[run] ${chatId}: running turn not readable:`, e?.message || e); return null; }
 }
 
 export function turnPicksUp(chatId, { prompt, attachments = null, inputs = [] }) {

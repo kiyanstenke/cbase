@@ -18,6 +18,7 @@ import { emitAutoContinue, limitLine, limitNotification, clearAwayRunRow, schedu
 import { CAUSES, abortedRuns, running } from "./state.js";
 import { withoutTransition, projectCheckBackMs, startLock } from "./project-lock.js";
 import { fireHooks } from "./hooks.js";
+import { announcementsFrom } from "./human-input.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { releaseTurn } from "./instance.js";
 
@@ -341,6 +342,11 @@ const rowMayWrite = (prev, kind) => !prev || waitRowRang(kind) >= waitRowRang(pr
 // Short form of a prompt for the queue strip (`display`).
 const promptShort = (s) => String(s || "").split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 120) || "";
 
+// What a run row carries besides its prompt: the cause of its run and the announcements of its inputs (human-input.js) — the
+// continuation has both again (auto-continue.js). `null` = a user's turn without an announcement.
+const waitPayload = (cause, announcements = []) => (cause !== "user" || announcements.length
+  ? { ...(cause !== "user" ? { cause } : {}), ...(announcements.length ? { announcements } : {}) } : null);
+
 // Write the wait row — or queue the task behind the existing one.
 //
 // ONE place for both writers (`creditGateHolds`, `maybeAutoContinue`), because the rule would otherwise drift apart
@@ -449,7 +455,7 @@ async function creditGateHolds(chat, prompt, { goalDepth = 0, attachments = null
   const prior = store.getPendingResume(chat.id);
   const dueAt = wait.ok ? wait.resumeAt : now + limits.nextProbing(prior?.probes || 0);
   const written = parkOrQueue(chat, {
-    kind: "run", payload: cause !== "user" ? { cause } : null,
+    kind: "run", payload: waitPayload(cause, announcementsFrom(inputs)),
     prompt: prompt || "", goalDepth, attachments,
     provider: providerId, limitGroup: group, limitLabel: label,
     // A reason of its own next to "reset" and "probe": only so web and iOS can show the button "start anyway (costs
@@ -532,7 +538,7 @@ function projectLockHolds(chat, prompt, { goalDepth = 0, attachments = null, cau
   let written;
   try {
     written = parkOrQueue(chat, {
-      kind: "run", payload: cause !== "user" ? { cause } : null,
+      kind: "run", payload: waitPayload(cause, announcementsFrom(inputs)),
       prompt: prompt || "", goalDepth, attachments,
       provider: providerForChat(chat), limitGroup: "", limitLabel: "",
       reason: serverEnd ? "serverEnd" : "project", evidence: String(u.state || u.reason || ""),
@@ -611,4 +617,4 @@ function clearAwayGateWithoutTurn(chat, { thrown = false, resumption = false, ca
   try { drainQueue(chat.id); } catch (e) { console.error(`[run] ${chat.id}: queue after the gate:`, e?.message || e); }
 }
 
-export { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, clearAwayGateWithoutTurn, gateVerdictHook, creditGateOn, creditGateHolds, detectCreditSwitch, runOverruled, limitFreeByMeasurement, limitGroupText, limitWindowsFor, parkOrQueue, projectLockHolds, lockingWindow, waitTimeFor, wordingAround, rowMayWrite };
+export { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, clearAwayGateWithoutTurn, gateVerdictHook, creditGateOn, creditGateHolds, detectCreditSwitch, runOverruled, limitFreeByMeasurement, limitGroupText, limitWindowsFor, parkOrQueue, projectLockHolds, lockingWindow, waitPayload, waitTimeFor, wordingAround, rowMayWrite };
