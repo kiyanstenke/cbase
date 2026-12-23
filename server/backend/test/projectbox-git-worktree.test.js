@@ -13,6 +13,9 @@
 //       leaves the changed one.
 //   (4) The graph worktree (workflows/worktree.js) with an instance: create, check, remove in the container; `force` removes no
 //       changed one; if the container is down ⇒ `postWork`, afterwards in the container.
+//   (4a) A graph worktree whose creation the server did not survive (`halfCreated`) goes in the container whatever its checkout
+//       looks like, locked or not, and can be created anew; commits on its branch keep it. Without `halfCreated` in the job or
+//       without the unlocking => red.
 //   (5) The delete path (runs/agents.js cleanUpWorktreesInRuntimeFolder) with an instance: checked in the container, unchanged gone,
 //       changed stays with a warning.
 //   (6) GIT_TERMINAL_PROMPT=0 is already set in B — and still arrives as `-e GIT_TERMINAL_PROMPT` in the container.

@@ -386,8 +386,10 @@ export async function removeGraphWorktree(info, { force = false, halfCreated = f
   } catch (e) { return { removed: false, changed: true, error: [String(e?.message || e)] }; }
   if (halfCreated) {
     for (const r of info.repos || []) {
+      if (!fs.existsSync(r.root)) continue; // named below
       const ahead = await git(r.root, ["rev-list", "--count", "--ignore-missing", `refs/heads/${info.branch}`, "--not", r.base]);
-      if (ahead.ok && Number(ahead.out.trim()) > 0) return { removed: false, changed: true, error };
+      if (!ahead.ok) return { removed: false, changed: true, error: [`rev-list ${r.target}: ${ahead.err}`] };
+      if (Number(ahead.out.trim()) > 0) return { removed: false, changed: true, error };
     }
   }
   // Unlink the own links first: no cleanup may ever end up in the `node_modules` of the main folder.
