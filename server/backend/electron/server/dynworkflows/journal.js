@@ -197,7 +197,9 @@ export class ChainKindError extends Error {
  * LIVE call has its result, BEFORE writing it to the journal: `true` ⇒ the lane continues "replaced", and the result
  * carries `replaced: <agentId>` (see header; linear always `false`).
  *
- * `knows(prompt, norm, fallback, lane)`: is the next call in the old journal (with whatever outcome)? Moves nothing.
+ * `continues(prompt, norm, fallback, lane)`: does the next call only continue the old journal - its result comes from there, or
+ * its agent was merely started (interrupted)? No for a new or failed one and for everything behind a broken prefix: `further`
+ * would start an agent for it. Moves nothing.
  *
  * `fork(lane, variety)` → `{ slot(i) → lane, connect() }` — parallel()/pipeline() (see header). `lane` is what `slot`
  * returned, or `null` for the root. In kind "linear" there are no lanes: `slot` returns `null`, nothing changes.
@@ -223,7 +225,10 @@ function linearChain(oldEntries) {
   return {
     kind: "linear",
     fork: () => NO_FORK,
-    knows: (prompt, norm, fallback = []) => [norm, ...(fallback || [])].some((n) => old.has(key(prior, prompt, n))),
+    continues(prompt, norm, fallback = []) {
+      const e = [norm, ...(fallback || [])].map((n) => old.get(key(prior, prompt, n))).find(Boolean);
+      return !broken && Boolean(e) && e.kind !== "failed";
+    },
     further(prompt, norm, fallback = []) {
       let keyName = key(prior, prompt, norm);
       let e = old.get(keyName);
@@ -249,7 +254,10 @@ function branchChain(oldEntries) {
   let broken = false; // ONE prefix across all lanes
   return {
     kind: "branches",
-    knows: (prompt, norm, fallback = [], lane = null) => [norm, ...(fallback || [])].some((n) => old.known(key((lane ?? root).prev, prompt, n))),
+    continues(prompt, norm, fallback = [], lane = null) {
+      const k = [norm, ...(fallback || [])].map((n) => key((lane ?? root).prev, prompt, n)).find((x) => old.known(x));
+      return !broken && k !== undefined && (old.results.has(k) || old.onlyStarted(k));
+    },
     fork(lane, variety) {
       const b = lane ?? root;
       const before = b.prev;

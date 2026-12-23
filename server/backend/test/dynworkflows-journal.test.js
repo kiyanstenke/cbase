@@ -345,6 +345,19 @@ test("cut off with the whole run (`stopped`, in older journals `failed` with the
   }
 });
 
+test("continues: a result and a merely started agent only continue the journal; a new, a failed one and everything behind the broken prefix would start one", () => {
+  for (const kind of ["linear", "branches"]) {
+    const keys = (() => { const c = createChain([], { kind }); return ["A", "B", "C"].map((p) => c.further(p, "{}").key); })();
+    const old = [
+      ...keys.map((k, i) => ({ kind: "launched", n: i + 1, key: k, chain: kind })),
+      { kind: "result", n: 1, key: keys[0], value: "a" }, { kind: "started", n: 2, key: keys[1] }, { kind: "result", n: 3, key: keys[2], value: "c" },
+    ];
+    const ask = (entries, prompts) => { const c = createChain(entries); return prompts.map((p) => { const w = c.continues(p, "{}"); c.further(p, "{}"); return w; }); };
+    assert.deepEqual(ask(old, ["A", "B", "C", "D"]), [true, true, true, false], kind);
+    assert.deepEqual(ask([...old, { kind: "failed", n: 2, key: keys[1], error: "Exit 1" }], ["A", "B", "C"]), [true, false, false], `${kind}: failed in the middle`);
+  }
+});
+
 test("branches: fork/slot/join and \"replaced\" as a pure calculation, wording of the original (2.1.322 Zo/jn)", () => {
   const h = (...parts) => { const x = crypto.createHash("sha256"); for (const t of parts) x.update(t); return x.digest("hex"); };
   assert.equal(branchKey("P", "parallel", "fork"), h("P", "\0", "parallel", "\0", "fork"));

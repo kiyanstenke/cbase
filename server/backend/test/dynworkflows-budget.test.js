@@ -10,6 +10,7 @@
 //     schedule, event, completion notice" red;
 //   - run.js `atHost: false` (the sandbox throws before the journal is asked) => "restart over the budget" red (the run fails);
 //   - run.js without the check in the host => "restart over the budget" red (o5 and o6 run);
+//   - journal.js `continues` also true for whatever the journal knows => "a failed agent in front" red (all start again);
 //   - removing the base value taken before the restart (run.js resume) turns "restart" red (r3 runs).
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -274,6 +275,31 @@ test("restart: a resumed run keeps its upper limit and the consumed state", asyn
     assert.equal(end.status, "finished", end.error);
     assert.equal(end.returnValue, "WorkflowBudgetExceededError", "450,000 from the first server run + 100,000 (r2, run again) >= 500,000: r3 throws");
     assert.equal(started(root, "r3"), false);
+    await ctx.waitForIdle();
+  }, { claude });
+});
+
+test("restart over the budget with a failed agent in front: it is refused, and the finished ones behind it start no second time", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { base, chat, root } = ctx;
+    await ultracodeOn(base, chat.id);
+    const body = "return await parallel(['p1','p2','p3','p4'].map((t) => () => agent('x {TAG:' + t + '}{OUT:70000}' + (t === 'p4' ? '{GATE:p4}' : ''))));";
+    await send(base, chat.id, `+500k HAUPTOUT:200000 ${wf("p", { script: script("broken", body) })}`);
+    const r = await result(root, "p");
+    assert.equal(r.status, "started", JSON.stringify(r));
+    await ctx.gate.reached("p4");
+    await waitForTruthy(() => store.readDynJournal(r.runId).filter((e) => e.kind === "result").length === 3, "p1 to p3 are done");
+    const first = store.readDynJournal(r.runId).find((e) => e.kind === "result" && e.value === "Finding p1");
+    store.writeDynJournal(r.runId, { kind: "failed", n: first.n, key: first.key, error: "Exit 1" });
+    await ctx.restart({ withBackground: true });
+    store.dynRunBudgetStatus(r.runId, 600_000);
+    ctx.gate.open("p4");
+    await fireHooks("restartGrace", {});
+    const end = await toEnd(r.runId);
+    assert.equal(end.status, "finished", end.error);
+    assert.deepEqual(end.returnValue, [null, "Finding p2", "Finding p3", "Finding p4"]);
+    const starts = (t) => fs.readFileSync(path.join(root, `sub-start-${t}`), "utf8").length;
+    assert.deepEqual(["p1", "p2", "p3", "p4"].map(starts), [1, 1, 1, 2], "only the interrupted p4 runs again");
     await ctx.waitForIdle();
   }, { claude });
 });

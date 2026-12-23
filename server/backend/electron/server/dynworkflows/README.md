@@ -311,8 +311,9 @@ run and all dynamic workflows this turn starts. In the script: `budget.total` (n
   `parallel`/`pipeline` that still wanted an agent afterwards becomes `null`, with the note "parallel: N slot(s)
   dropped — token budget exceeded" as a failure.
 - **A run that continues a journal** (restart, `resumeFromRunId`; deviation from the baseline): the sandbox does not
-  throw, the host refuses the single call after asking the journal (`run.js`, `chain.knows`) — finished results come
-  back and interrupted agents run again even over the budget, only a new call throws `WorkflowBudgetExceededError`.
+  throw, the host refuses the single call after asking the journal (`run.js`, `chain.continues`) — finished results come
+  back and interrupted agents run again even over the budget. Every call that would start an agent of its own throws
+  `WorkflowBudgetExceededError`: a new one, a failed one, a finished one behind a broken prefix.
 
 ## Size guideline and size warning
 

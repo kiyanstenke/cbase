@@ -773,9 +773,10 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
     const fallback = predecessorOf(target.provider, target.model).map((v) => normOptions(
       { ...opts, ...typeInKey, effort: level.kind === "level" ? effortFallback(level.level, v.oldEfforts) : "" }, { model: `${target.provider}::${v.old}`, kind: chain.kind }));
     const norm = normOptions({ ...opts, ...typeInKey, effort }, { model: target.ref, kind: chain.kind });
-    // Over the budget a continued run still takes what the journal has and repeats what was interrupted — that was granted
-    // before; only a NEW call is refused, as the sandbox does in a fresh run.
-    if (old.length && run2.pot.total !== null && run2.pot.consumed() >= run2.pot.total && !chain.knows(prompt, norm, fallback, lane)) {
+    // Over the budget a continued run still takes the results the journal has and repeats what was interrupted — that was
+    // granted before. Every other call would start an agent and is refused, as the sandbox does in a fresh run: a new one, a
+    // failed one, and a finished one behind a broken prefix (it would run again).
+    if (old.length && run2.pot.total !== null && run2.pot.consumed() >= run2.pot.total && !chain.continues(prompt, norm, fallback, lane)) {
       throw Object.assign(new Error(budgetExceededText(run2.pot.consumed(), run2.pot.total)), { name: "WorkflowBudgetExceededError" });
     }
     const segment = chain.further(prompt, norm, fallback, lane);
