@@ -1157,6 +1157,8 @@ export const DE = {
   "The project's main instance is in \"error\" and does not come back by itself: the next turn of a chat in this project retries it (after the check interval), then the copy starts by itself — or withdraw the request with cbase_copy_stack_remove (name \"{}\").": "Das Haupt des Projekts steht auf „error“ und kommt von selbst nicht zurück: erst der nächste Turn eines Chats in diesem Projekt versucht es neu (nach der Nachsehen-Frist), danach beginnt die Kopie von selbst — oder die Anfrage mit cbase_copy_stack_remove (name „{0}“) zurücknehmen.",
   "The project{} is being set up — nothing is written into it (files, git) until the step has finished. Reading works.": "Das Projekt{0} wird gerade eingerichtet — in ihm wird nichts geschrieben (Dateien, git), bis der Schritt fertig ist. Lesen geht.",
   "The provider changed how it bills from here on: \"{}\"": "Der Anbieter rechnet ab jetzt anders ab: „{0}“",
+  "The provider was not switched — the conversation could not be summarized: {}": "Der Anbieter wurde nicht gewechselt — der Verlauf ließ sich nicht zusammenfassen: {0}",
+  "The provider was not switched — the conversation has to be summarized for the new provider first.": "Der Anbieter wurde nicht gewechselt — der Verlauf muss für den neuen Anbieter erst zusammengefasst werden.",
   "The reason has at most {} characters.": "Die Begründung hat höchstens {0} Zeichen.",
   "The repo \"{}\" has no commit ({}): {}": "Das Repo „{0}“ hat keinen Commit ({1}): {2}",
   "The repository “{}” borrows objects from “{}” (alternates) — that location changes.": "Das Repo „{0}“ leiht Objekte aus „{1}“ (alternates) — dieser Ort ändert sich.",

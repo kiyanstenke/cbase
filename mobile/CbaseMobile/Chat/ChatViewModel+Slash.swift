@@ -106,7 +106,7 @@ extension ChatViewModel {
                 try await updateSettings(
                     provider: chat.provider, model: chat.model,
                     permissionMode: chat.permissionMode, effort: chat.effort, browserMode: chat.browserMode,
-                    preserveContextOnProviderSwitch: false, ultracode: enabled, effortChoice: true
+                    ultracode: enabled, effortChoice: true
                 )
                 pushInfo(title: L("Effort"), body: enabled ? L("Ultracode on.") : L("Ultracode off."))
                 return .handled
@@ -152,7 +152,7 @@ extension ChatViewModel {
             try await updateSettings(
                 provider: chat.provider, model: chat.model,
                 permissionMode: chat.permissionMode, effort: value, browserMode: chat.browserMode,
-                preserveContextOnProviderSwitch: false, effortChoice: true
+                effortChoice: true
             )
             pushInfo(title: L("Effort set"), body: value)
             return .handled
@@ -181,8 +181,7 @@ extension ChatViewModel {
             }
             try await updateSettings(
                 provider: chat.provider, model: chat.model,
-                permissionMode: value, effort: chat.effort, browserMode: chat.browserMode,
-                preserveContextOnProviderSwitch: false
+                permissionMode: value, effort: chat.effort, browserMode: chat.browserMode
             )
             pushInfo(title: "Mode set", body: value)
             return .handled
@@ -236,8 +235,7 @@ extension ChatViewModel {
                     ?? provider.models.first {
                 try await updateSettings(
                     provider: provider.id, model: model.id,
-                    permissionMode: chat.permissionMode, effort: chat.effort, browserMode: chat.browserMode,
-                    preserveContextOnProviderSwitch: false
+                    permissionMode: chat.permissionMode, effort: chat.effort, browserMode: chat.browserMode
                 )
                 pushInfo(title: "Model set", body: "\(provider.label) · \(model.label)")
                 return .handled
@@ -255,10 +253,10 @@ extension ChatViewModel {
             }
             try await updateSettings(
                 provider: provider.id, model: model.id,
-                permissionMode: chat.permissionMode, effort: chat.effort, browserMode: chat.browserMode,
-                preserveContextOnProviderSwitch: true
+                permissionMode: chat.permissionMode, effort: chat.effort, browserMode: chat.browserMode
             )
-            pushInfo(title: "Model set", body: "\(provider.label) · \(model.label)")
+            // A provider switch may still be running on the server; the stream then says how it ended.
+            if chat.provider == provider.id { pushInfo(title: "Model set", body: "\(provider.label) · \(model.label)") }
             return .handled
         default:
             return .notCommand

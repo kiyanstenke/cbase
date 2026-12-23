@@ -164,6 +164,17 @@ function clearAwayRunRow(chatId) {
   emitAutoContinue(chatId, null);
   return true;
 }
+// The counterpart for a parked COMPACTION: the chat was summarized another way (provider switch), there is nothing left to make
+// up for. If a graph workflow hung on it, it continues — the same hook as after a caught-up compaction.
+function clearAwayCompactRow(chat) {
+  const row = store.getPendingResume(chat.id);
+  if (!row || row.kind !== "compact") return false;
+  store.clearPendingResume(chat.id);
+  clearAutoContinueTimer(chat.id);
+  emitAutoContinue(chat.id, null);
+  fireHooks("afterCompactResume", { chat, row });
+  return true;
+}
 // The counterpart for a parked VERDICT: a judge row hangs on a node of the workflow. If the node goes away (the run
 // ends, the step is skipped), the re-entry is moot — otherwise it would fire after the reset into a run that no
 // longer exists, and until then the chat would show a wait strip for a verdict nobody waits for.
@@ -787,4 +798,4 @@ function runInputsRestartGrace() {
   return started;
 }
 
-export { autoContinueView, cancelAutoContinue, emitAutoContinue, fireAutoContinue, startFollowUpRun, isLimitError, clearAwayJudgeRow, limitLine, limitNotification, maybeAutoContinue, clearAwayOnlyReadable, parkJudge, runInputsRestartGrace, clearAwayRunRow, scheduleAutoContinue, drainQueue, sweepAutoContinues, verdictOutdated, wakeupCycles };
+export { autoContinueView, cancelAutoContinue, emitAutoContinue, fireAutoContinue, startFollowUpRun, isLimitError, clearAwayCompactRow, clearAwayJudgeRow, limitLine, limitNotification, maybeAutoContinue, clearAwayOnlyReadable, parkJudge, runInputsRestartGrace, clearAwayRunRow, scheduleAutoContinue, drainQueue, sweepAutoContinues, verdictOutdated, wakeupCycles };

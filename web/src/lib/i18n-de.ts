@@ -162,7 +162,6 @@ export const DE: Record<string, string> = {
   "Switch to": "Wechsel zu",
   "Don't show again": "Nicht erneut anzeigen",
   "Compact & switch": "Komprimieren & wechseln",
-  "Switch cancelled — compaction failed: {msg}": "Wechsel abgebrochen — Komprimieren fehlgeschlagen: {msg}",
   "Aborted after {dur}": "Abgebrochen nach {dur}",
   "Deny": "Ablehnen",
   "Agent": "Agent",

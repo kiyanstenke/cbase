@@ -89,7 +89,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `server-end.js` | The orderly end of the server process. |
 | `sandboxing.js`, `saver.js` | The sandboxing of a oneshot; the CPU saver toggle and who carries it. |
 | `booking.js`, `lateBooking.js`, `turn-output.js`, `upstream-display.js` | Booking a main turn's consumption; late booking after a crash; the main run's output per turn; the provider behind a router (display only). |
-| `routes.js` | Routes: `/api/runs/active`, `/api/active-runs`, and under `/api/chats/:id` stop, steer, permissions, ask, fork, monitor, agent*, wakeup, compact, auto-continue, message. The named exception that may import domains. |
+| `routes.js` | Routes: `/api/runs/active`, `/api/active-runs`, and under `/api/chats/:id` stop, steer, permissions, ask, fork, monitor, agent*, wakeup, compact, provider-switch, auto-continue, message. The named exception that may import domains. |
 
 ## What does NOT live here
 
@@ -135,6 +135,11 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
   to the front of the queue.
 - Who starts the queue after a compaction? → `post-run.js:compactChatContext` (finally) through `drainQueue`, never
   directly.
+- How does a chat change its provider without losing its memory? → `POST …/provider-switch` in `routes.js`, one operation of
+  `post-run.js:compactChatContext` (`change`): summary, provider and model in one write, or nothing. The chat PATCH refuses a
+  provider whose first turn would know nothing of the conversation (`post-run.js:unsummarized`).
+- When is a chat's CLI session given up? → only when the CLI says it does not exist (`sessionMissing`,
+  `providers/contract.js`): then `do-run.js` starts the turn once more without it. Every other failure keeps it.
 - Why does a subagent keep running after the turn, and how does the main agent learn that it is done? → `agents.js`
   (owner per chat) and `completionNotice.js` through `queue.js:deliverUserPrompt` (cause `agent`).
 - Where does a runtime file of a chat live? → `runtime-location.js:locationFor`/`locationForChat`.

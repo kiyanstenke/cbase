@@ -756,7 +756,8 @@ function apply(bubbles: Bubble[], evt: ChatEvent, ctx: ReducerCtx): { bubbles: B
       bubbles = addError(bubbles, ctx.t("Error (exit {code}):\n{stderr}", { code: evt.code ?? "?", stderr: String(evt.stderr) }));
       bubbles = finish(bubbles, st);
     } else if (evt.subtype === "compact_failed") {
-      if (ctx.compactPending && evt.error) bubbles = addError(bubbles, ctx.t("Compaction failed: {msg}", { msg: String(evt.error) }));
+      // `switch`: a provider change was refused; the server's sentence is complete.
+      if (ctx.compactPending && evt.error) bubbles = addError(bubbles, evt.switch ? String(evt.error) : ctx.t("Compaction failed: {msg}", { msg: String(evt.error) }));
     } else if (evt.subtype === "compacted") {
       bubbles = [...bubbles, { role: "divider", blocks: [], label: evt.auto ? "Context compacted automatically" : "Context compacted" }];
     } else if (evt.subtype === "cleared") {

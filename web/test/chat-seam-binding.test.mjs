@@ -179,6 +179,23 @@ test("iOS: ChatViewModel+Reconcile/+Stream and Models.swift read the same names 
   assert.deepEqual(iosDeviations(texts("ios")), []);
 });
 
+// Changing the provider is ONE server operation (runs/routes.js …/provider-switch). A client that compacts and then PATCHes the
+// provider itself has a gap between the two in which a limit or a slow summary costs the chat its memory.
+test("provider switch: web and iOS call the one operation, follow its outcome on the stream, and compact nothing themselves", () => {
+  const between = (text, from, to) => { const i = text.indexOf(from); assert.ok(i >= 0, from); return text.slice(i, text.indexOf(to, i + from.length)); };
+  assert.ok(read("server/backend/electron/server/runs/routes.js").includes('sub === "/provider-switch"'));
+  const pane = read("web/src/components/chat/ChatPane.tsx");
+  const web = between(pane, "async function doProviderSwitch(", "\n  }\n");
+  assert.ok(web.includes("/provider-switch`") && !web.includes("/compact") && !web.includes('"PATCH"'), web);
+  assert.ok(web.includes("if (r.pending) compactPendingRef.current = chatId;") && pane.includes("if (evt.switch) loadList()"));
+  const actions = read("mobile/CbaseMobile/Chat/ChatViewModel+Actions.swift");
+  const ios = between(actions, "func updateSettings(", "\n    }\n\n");
+  assert.ok(ios.includes("try await switchProvider(to: provider, model: model)") && !ios.includes("compact()"), ios);
+  assert.ok(ios.includes("provider: switching ? nil : provider"), "a switch still running is overtaken by the PATCH");
+  assert.ok(between(actions, "func switchProvider(", "\n    }\n\n").includes("/provider-switch"));
+  assert.match(read("mobile/CbaseMobile/Chat/ChatViewModel+Stream.swift"), /event\["switch"\]\?\.boolValue == true \{ Task \{ await refreshChatOnly\(\) \} \}/);
+});
+
 test("fixture: every connected carries the state, the delta, the event row and the image attachment like the server", () => {
   assert.deepEqual(fixtureDeviations(texts("fixture")), []);
 });

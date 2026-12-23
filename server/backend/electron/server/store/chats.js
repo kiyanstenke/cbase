@@ -406,6 +406,9 @@ export const listOpenAsks = () =>
 export const deleteMessagesFrom = (chatId, ts) =>
   db.prepare("DELETE FROM messages WHERE chat_id = ? AND created_at >= ? AND role NOT IN ('workflow','user')")
     .run(chatId, ts).changes;
+// A compaction in ONE transaction: the chat's fields (summary, session gone, for a provider switch provider and model) and its mark
+// in the history. A crash between them would leave a boundary without its summary, or the reverse.
+const recordCompaction = (chatId, fields, mark) => inOneTransaction(() => { updateChat(chatId, fields); addMessage(chatId, "meta", JSON.stringify(mark)); });
 // The same for a LATER turn of a process (store/runs.js setActiveRunTurn): everything behind the row the turn began after — by id,
 // because the answer of the turn before may carry the same millisecond.
 const deleteMessagesAfter = (chatId, afterId) =>
@@ -751,6 +754,6 @@ export { initArchiveReasonSchema, autoArchiveCandidates, autoArchiveCandidate };
 export { setRowsObserver };
 
 // The role `input` (see listMessages): the look-back of the loop engine and the retry in runs/do-run.js — wrapper.
-export { listMessagesWithInputs, deleteInputs, deleteMessagesAfter };
+export { listMessagesWithInputs, deleteInputs, deleteMessagesAfter, recordCompaction };
 // The window of the history (chats/log-window.js — the rule is there, the queries here).
 export { listMessagesBefore, listMessagesArea, lastLimitUntil, hasMessagesBefore, getMessageRow };

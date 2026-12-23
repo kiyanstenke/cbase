@@ -20,7 +20,7 @@ import { imageDimensionsFromFile, withImageDimensions } from "../runtime/image-d
 import { answerWorkflow, holdWorkflow } from "../workflows/gates.js";
 import { askAnswerDisplay, askAnswerPrompt, normalizeAskAnswers, normalizeAskQuestions, openAskOf, postAsk } from "./ask.js";
 import { autoContinueEnabled } from "./limit-gate.js";
-import { autoContinueView, cancelAutoContinue, fireAutoContinue } from "./auto-continue.js";
+import { autoContinueView, cancelAutoContinue, clearAwayCompactRow, fireAutoContinue } from "./auto-continue.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { cancelRunInput, deliverUserPrompt, freeEntries, publicPendingInputs, controlNow } from "./queue.js";
 import { compactChatContext, maybeAutoTitle } from "./post-run.js";
@@ -33,6 +33,7 @@ import { treeProgress } from "../dynworkflows/tree.js"; // pure: phase and n/m o
 import { graphSlash } from "../workflows/slash-workflow.js";
 import { forkChat } from "../chats/fork.js";
 import { forkRefusal } from "../chats/genus.js";
+import { ultracodeFollowUp } from "../chats/ultracode.js";
 import { resolveAgent, agentFromProfile, callerOf, coreWithAgent, sendIntoTheBackground, stopAgent, stopBackgroundAgents } from "./agents.js";
 // Agent communication: the resolution of subagents, the send route and the "start" view — the only domain besides the
 // others of this file (runs/ is domain-free except for routes.js).
@@ -44,7 +45,7 @@ import { allWakeups, setWakeup, stopWakeup } from "./wakeup.js";
 import { compacting, pendingRunInputs, runBackground, runContext, runMonitorControllers, runWaiting, running, stopRun, workflowDecides, targetCheck } from "./state.js";
 import { stopMonitor } from "./monitors.js";
 import { openHooks } from "./hooks.js";
-import { runningOneshots } from "../providers/index.js";
+import { isProviderId, providerForChat, runningOneshots } from "../providers/index.js";
 import { heavyLoadStatus } from "../projectbox/heavyLoad.js";
 import { copyInstance } from "../projectbox/creation.js"; // only the naming rule (leaf, reads no state)
 import { BOOT_ID } from "../app-state.js"; // this process's boot id (setup in work)
@@ -92,6 +93,25 @@ const dynRunProgress = (run) => treeProgress({ run, journal: store.readDynJourna
 function compactAnswerMs() {
   const v = Number(process.env.CBASE_COMPACT_ANSWER_MS);
   return Number.isFinite(v) && v >= 0 ? v : 60_000;
+}
+// The outcome of a compaction as `{ r }` or `{ e }`, or null when it takes longer than the request may.
+async function answerOrPending(id, work) {
+  const outcome = work.then((r) => ({ r }), (e) => ({ e }));
+  let timer;
+  const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve(null), compactAnswerMs()); });
+  const first = await Promise.race([outcome, deadline]);
+  clearTimeout(timer);
+  if (!first) outcome.then(({ e }) => { if (e) console.error("[compact] after the answer:", id, e?.message || e); });
+  return first;
+}
+// The switch behind POST …/provider-switch. Returns whether a summary was written; nothing to summarize (a new or cleared chat, or
+// one just compacted — its summary stays on the chat): only provider and model change. Throws with the full sentence.
+async function compactAndSwitch(chat, change, other) {
+  const fields = other ? { ...change, claudeSessionId: null, contextTokens: 0 } : { model: change.model };
+  const compacted = other && (await compactChatContext(chat, { change })).ok === true;
+  if (!compacted) store.updateChat(chat.id, ultracodeFollowUp(chat, fields));
+  if (other) clearAwayCompactRow(chat);
+  return compacted;
 }
 const CONTAINER_ID = /^[0-9a-f]{64}$/;
 const containerList = (x) => (Array.isArray(x) ? x : []);
@@ -968,16 +988,31 @@ export async function runChatRoutes(ctx) {
           // the client reads the 524 as "compaction failed", although the server finishes it. So the answer waits at most
           // `compactAnswerMs`; after that it is `202 {ok:true, pending:true}` and the result reaches the client as
           // `compacted` / `compact_failed` (with `error` or `note`) on the chat's stream (runs/post-run.js).
-          const outcome = compactChatContext(chat, { instruction }).then((r) => ({ r }), (e) => ({ e }));
-          let timer;
-          const deadline = new Promise((resolve) => { timer = setTimeout(() => resolve(null), compactAnswerMs()); });
-          const first = await Promise.race([outcome, deadline]);
-          clearTimeout(timer);
-          if (!first) {
-            outcome.then(({ e }) => { if (e) console.error("[compact] after the answer:", id, e?.message || e); });
-            return send(res, 202, { ok: true, pending: true });
-          }
+          const first = await answerOrPending(id, compactChatContext(chat, { instruction }));
+          if (!first) return send(res, 202, { ok: true, pending: true });
           if (first.e) return send(res, 500, { error: first.e?.message || String(first.e) });
+          return send(res, 200, first.r);
+        }
+        // Change the provider of a chat, ONE operation (web and iOS call it): a CLI session belongs to its provider, so the
+        // conversation is summarized first and the summary, provider and model are set together (runs/post-run.js, `change`). If the
+        // old provider is at its limit, the new one summarizes. If neither can, NOTHING changes: 409 `PROVIDER_NOT_SWITCHED` with
+        // the reason. Slow as /compact: 202 `pending`, the outcome comes as `compacted` / `compact_failed` (with `switch: true`).
+        if (sub === "/provider-switch" && m === "POST") {
+          const b = await readBody(req);
+          if (!isProviderId(b.provider)) return send(res, 400, { error: T("Unknown provider") });
+          const now = store.getChat(id);
+          if (!now) return send(res, 404, { error: "chat not found" });
+          const change = { provider: b.provider, model: typeof b.model === "string" ? b.model.trim() : "" };
+          const other = change.provider !== providerForChat(now);
+          if (other && running.has(id)) return send(res, 409, { error: T("Run active — please wait for the agent to finish.") });
+          if (other && (targetCheck.has(id) || workflowDecides.has(id))) {
+            return send(res, 409, { error: T("The verdict on the last turn is still running — please wait a moment.") });
+          }
+          if (other && compacting.has(id)) return send(res, 409, { error: T("The context is already being compacted.") });
+          const switched = compactAndSwitch(now, change, other).then((compacted) => ({ ok: true, compacted, chat: store.getChat(id) }));
+          const first = await answerOrPending(id, switched);
+          if (!first) return send(res, 202, { ok: true, pending: true });
+          if (first.e) return send(res, 409, { error: first.e?.message || String(first.e), code: "PROVIDER_NOT_SWITCHED" });
           return send(res, 200, first.r);
         }
   return NEXT;

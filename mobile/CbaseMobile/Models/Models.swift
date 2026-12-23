@@ -1393,6 +1393,13 @@ struct CompactResponse: Codable, Sendable {
     let pending: Bool?
 }
 
+/// `POST /api/chats/:id/provider-switch`: `chat` is the switched chat; missing with `pending` (the outcome follows on the stream).
+struct ProviderSwitchResponse: Codable, Sendable {
+    let ok: Bool
+    let pending: Bool?
+    let chat: Chat?
+}
+
 struct ClearChatResponse: Codable, Sendable {
     let ok: Bool
     let at: Double

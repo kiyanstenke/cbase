@@ -591,6 +591,12 @@ export async function routesChat(ctx) {
     if (path === `/api/chats/${chatId}/compact` && method === "POST") {
       return json(res, 200, { ok: false, note: "Fixture history stays unchanged." });
     }
+    // Provider change in one operation, like the server (runs/routes.js): the answer carries the switched chat.
+    if (path === `/api/chats/${chatId}/provider-switch` && method === "POST") {
+      const request = (await body(req)) || {};
+      Object.assign(S.chat, { provider: request.provider, model: request.model || "", contextTokens: 0 });
+      return json(res, 200, { ok: true, compacted: true, chat: S.chat });
+    }
     // The decision on a dynamic workflow's approval card — like the server (dynworkflows/run.js decideApproval): both
     // fields required (400), a card is decided exactly once (409), the decision goes out live as
     // `workflow_approval_decided` (under `ruling`). Before the catch-all.

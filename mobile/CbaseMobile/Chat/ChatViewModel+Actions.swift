@@ -44,7 +44,6 @@ extension ChatViewModel {
         permissionMode: String,
         effort: String,
         browserMode: String,
-        preserveContextOnProviderSwitch: Bool,
         /// Ultracode: `nil` = unchanged (field absent from the PATCH), `true` = on, `false` = off. Independent of the effort
         /// level: the level next to it is sent as is, and the switch never touches it.
         ultracode: Bool? = nil,
@@ -63,12 +62,13 @@ extension ChatViewModel {
             if let ultracode { chat.ultracode = ultracode }
             return
         }
-        if preserveContextOnProviderSwitch && provider != chat.provider && timeline.contains(where: { $0.role == .user || $0.role == .assistant }) {
-            try await compact()
-        }
+        // Another provider: ONE server operation as on the web — it summarizes the conversation and sets summary, provider and
+        // model together; if it throws, nothing has changed. While it is still running (`pending`), the PATCH below leaves
+        // provider and model out: they come with the summary (`compacted` on the stream).
+        let switching = provider != chat.provider ? try await switchProvider(to: provider, model: model) : false
         struct Body: Encodable {
-            let provider: String
-            let model: String
+            let provider: String?
+            let model: String?
             let permissionMode: String
             /// `nil` is omitted (synthesized `Encodable`): an empty level is a 400 on the server, so a chat on a model without
             /// levels (Haiku) sends none and keeps the current one.
@@ -83,8 +83,8 @@ extension ChatViewModel {
         // An empty level is never sent (400). Next to Ultracode it goes out as is (two independent axes).
         let level: String? = effort.isEmpty ? nil : effort
         let updated: Chat = try await client.patch("/api/chats/\(chat.id)", body: Body(
-            provider: provider,
-            model: model,
+            provider: switching ? nil : provider,
+            model: switching ? nil : model,
             permissionMode: permissionMode,
             effort: level,
             browserMode: browserMode,
@@ -94,6 +94,21 @@ extension ChatViewModel {
         chat = updated
         contextTokens = updated.contextTokens
         onChanged()
+    }
+
+    /// Returns whether the switch is still running on the server.
+    private func switchProvider(to provider: String, model: String) async throws -> Bool {
+        // Longer than the server waits before it answers `pending` (60 s).
+        let response: ProviderSwitchResponse = try await client.post(
+            "/api/chats/\(chat.id)/provider-switch", body: ["provider": provider, "model": model], timeout: 90
+        )
+        if response.pending == true {
+            compacting = true
+            compactPending = true
+            return true
+        }
+        if let switched = response.chat { chat = switched }
+        return false
     }
 
     func setGoal(_ goal: String) async throws {

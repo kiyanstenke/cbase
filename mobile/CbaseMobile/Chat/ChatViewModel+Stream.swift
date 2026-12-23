@@ -213,6 +213,8 @@ extension ChatViewModel {
             compacting = false
             contextTokens = 0
             timeline.append(TimelineItem(role: .divider, label: Self.compactedLabel(auto: event["auto"]?.boolValue)))
+            // Provider and model changed with the summary.
+            if event["switch"]?.boolValue == true { Task { await refreshChatOnly() } }
         case "cleared":
             applyClear(at: event["at"]?.doubleValue ?? Date().timeIntervalSince1970 * 1000)
         case "compact_failed":
@@ -220,7 +222,8 @@ extension ChatViewModel {
             if compactPending {
                 compactPending = false
                 if let message = event["error"]?.stringValue, !message.isEmpty {
-                    addError(L("Compaction failed: {msg}", ["msg": message]))
+                    // `switch`: a provider change was refused; the server's sentence is complete.
+                    addError(event["switch"]?.boolValue == true ? message : L("Compaction failed: {msg}", ["msg": message]))
                 } else if let note = event["note"]?.stringValue, !note.isEmpty {
                     pushInfo(title: "Context", body: note)
                 }

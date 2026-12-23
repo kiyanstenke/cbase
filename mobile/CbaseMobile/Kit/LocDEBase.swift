@@ -140,7 +140,6 @@ let LocDEBase: [String: String] = [
     "Switch to": "Wechsel zu",
     "Don't show again": "Nicht erneut anzeigen",
     "Compact & switch": "Komprimieren & wechseln",
-    "Switch cancelled — compaction failed: {msg}": "Wechsel abgebrochen — Komprimieren fehlgeschlagen: {msg}",
     "Aborted after {dur}": "Abgebrochen nach {dur}",
     "inferred": "abgeleitet",
     "Deny": "Ablehnen",

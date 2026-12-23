@@ -310,7 +310,12 @@ function clearChatContext(chat) {
 // `transcript` (the full section as a file in the output location), `truncated`, `attachments` (files and skills for the
 // first turn after, runs/compaction-attachments.js). `contextSummary` at the chat is the MESSAGE the next session begins
 // with (doRun puts it in front once).
-async function compactChatContext(chat, { auto = false, percent = 0, overruled = false, instruction = "" } = {}) {
+//
+// `change` — `{ provider, model }`: the chat goes to ANOTHER provider with this summary (POST …/provider-switch,
+// runs/routes.js), one operation: summary, provider and model stand in ONE UPDATE, before the queue starts in the finally. If the
+// chat's own provider is at its limit, the new one writes the summary; nothing is parked — a compaction made up for after the
+// reset would summarise with a provider the chat has left. If neither can, the chat stays as it was and the error says so.
+async function compactChatContext(chat, { auto = false, percent = 0, overruled = false, instruction = "", change = null } = {}) {
   const id = chat.id;
   const rows = store.listMessages(id);
   let boundary = -1;
@@ -320,12 +325,12 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
     try { if (JSON.parse(rows[i].text).compacted) boundary = i; } catch { /* another meta row */ }
   }
   const section = rows.slice(boundary + 1);
-  const msgs = section.filter((x) => x.role === "user" || x.role === "assistant" || x.role === "tool");
+  const msgs = section.filter(spoken);
   // This early return too lies before the finally below that starts the queue — and the work end (do-run.js) has just
   // left it for the automatic compaction. Without the drain here a queued message would lie until the next one happened
   // to come. drainQueue asks every lock itself (turn, compaction, workflow decision, run wait row) — so a driver compacting
   // between two steps does NOT start it next to its next step; the end of its decision does.
-  if (msgs.length < 2) {
+  if (msgs.length < (change ? 1 : 2)) { // a switch takes a single, unanswered message along too
     drainQueue(id);
     return { ok: false, note: T("Not enough history to compact.") };
   }
@@ -360,15 +365,19 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
     const transcript = transcriptDeposit(id, at, historyAsText(groups(messages), ""));
     // Without a chat model the default model of ITS provider (like every run, do-run.js).
     const { model, effort } = agentRunFor("compact", process.env.CBASE_COMPACT_MODEL || chat.model || defaultModelFor(providerForChat(chat)));
+    const summarize = (provider, ref) => compactConversation({
+      messages: toSummarize, instruction, window: windowOfTheModel(provider, ref), model: ref, effort, provider, chatId: id, overruled,
+    });
     let raw;
     try {
       // `chatId`: the compaction runs between two turns and checks the start gate itself — an intercepted call lands via
       // the catch below on the parking path, as a GATE row (`e.gate`), not as a time limit. Sandboxed — no cwd.
-      raw = await compactConversation({
-        messages: toSummarize, instruction, window: windowOfTheModel(providerForChat(chat), model),
-        model, effort, provider: providerForChat(chat), chatId: id, overruled,
+      raw = await summarize(providerForChat(chat), model).catch((e) => {
+        if (!change || e?.tooLong || !(e?.gate || isLimitError(e))) throw e;
+        return summarize(change.provider, change.model || defaultModelFor(change.provider));
       });
     } catch (e) {
+      if (change) throw e;
       // Compacting is a model call too and can fail at the subscription cap. It is not a run (no process, no prompt to
       // repeat) but just as waitable: the summary is caught up after the reset. The history stays untouched until then —
       // it is written only below, after a successful summary. "Too long even after truncating" is not a cap.
@@ -390,22 +399,22 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
     // The head was dropped: the model says so on BOTH ways (fixture `ways.autoSaysHeader` — the full summary reports it
     // as soon as there was a truncation attempt).
     const message = summaryMessage(summary, { transcript, headerTruncated: raw.truncated, keep });
-    store.updateChat(id, { contextSummary: message, claudeSessionId: null, contextTokens: 0, updatedAt: at });
     // `auto` with its level at the mark: the divider in the history then says that cbase compacted by itself — otherwise
     // it would read like a click nobody made.
-    store.addMessage(id, "meta", JSON.stringify({
+    store.recordCompaction(id, { ...(change || {}), contextSummary: message, claudeSessionId: null, contextTokens: 0, updatedAt: at }, {
       compacted: true, at, chars: summary.length, ...(auto ? { auto: true, percent } : {}), summary,
       ...(keep ? { keep } : {}), ...(raw.truncated ? { truncated: true } : {}), ...(transcript ? { transcript } : {}),
       attachments: attachmentRefs(section, previous.attachments),
-    }));
-    sse(id, { type: "harness", subtype: "compacted", chars: summary.length, auto, percent });
+    });
+    sse(id, { type: "harness", subtype: "compacted", chars: summary.length, auto, percent, ...(change ? { switch: true } : {}) });
     return { ok: true, chars: summary.length };
   } catch (e) {
     // EVERY failure after `compacting` ends the strip with `compact_failed`, and the event carries the reason: a client whose
     // request was answered `pending` (runs/routes.js) has no other way to learn it — without the event it would show
-    // "compacting …" forever.
-    sse(id, { type: "harness", subtype: "compact_failed", error: e?.message || String(e) });
-    throw e;
+    // "compacting …" forever. `switch`: the sentence is complete, a client adds nothing to it.
+    const err = change ? new Error(T`The provider was not switched — the conversation could not be summarized: ${e?.message || String(e)}`) : e;
+    sse(id, { type: "harness", subtype: "compact_failed", error: err?.message || String(err), ...(change ? { switch: true } : {}) });
+    throw err;
   } finally {
     // The lock falls on a failure too — otherwise the chat would never take a message again. What was queued meanwhile
     // starts now as its own run; it sees the fresh summary (or, on a failure, the unchanged history).
@@ -419,6 +428,17 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
     // the compaction in the finally, and the driver would read a successful start command as failed.
     try { drainQueue(id); } catch (e) { console.error("[compact] queue after the compaction:", id, e?.message || e); }
   }
+}
+
+const spoken = (x) => x.role === "user" || x.role === "assistant" || x.role === "tool";
+/** Would a provider change without a summary lose this chat's memory — is there anything since the last boundary to compact? */
+function unsummarized(chatId) {
+  let n = 0;
+  for (const x of store.listMessages(chatId)) {
+    if (x.role === "clear" || (x.role === "meta" && /"compacted":true/.test(x.text))) n = 0;
+    else if (spoken(x)) n += 1;
+  }
+  return n >= 2;
 }
 
 // The window (tokens) of the model that compacts — "provider::model" like runOnce; 0 = unknown.
@@ -497,4 +517,4 @@ function autoCompactionDue(chat) {
   return compactionDue(chat);
 }
 
-export { teaser, autoTitleHook, autoCompactionDue, autocompactMax, autocompactPercent, clearChatContext, compactChatContext, goalGateAfterRun, contextWindowForChat, maybeAutoTitle, compactionDue, targetResumptionDropped, targetNow };
+export { teaser, autoTitleHook, autoCompactionDue, autocompactMax, autocompactPercent, clearChatContext, compactChatContext, goalGateAfterRun, contextWindowForChat, maybeAutoTitle, unsummarized, compactionDue, targetResumptionDropped, targetNow };

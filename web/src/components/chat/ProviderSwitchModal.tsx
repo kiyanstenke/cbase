@@ -16,7 +16,7 @@ export type ProviderSwitchModalProps = {
   switchNoWarn: boolean; // "Don't show again" checkbox (ChatPane resets it on open)
   setSwitchNoWarn: React.Dispatch<React.SetStateAction<boolean>>;
   setProviderSwitch: React.Dispatch<React.SetStateAction<{ providerId: string; model: string; label: string } | null>>;
-  doProviderSwitch: (providerId: string, id: string) => Promise<void>;
+  doProviderSwitch: (providerId: string, id: string) => Promise<boolean>;
   t: (key: string, params?: Record<string, string | number>) => string;
 };
 

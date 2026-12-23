@@ -552,6 +552,8 @@ test("compact_failed: the reason becomes an error row only after a pending answe
   assert.equal(pending.length, 1, JSON.stringify(pending));
   assert.match(JSON.stringify(pending[0]), /Compaction failed: Empty summary/);
   assert.deepEqual(mod.reduceChatEvent([], evt, h.ctx()), [], "without pending the HTTP answer already said it");
+  const refused = mod.reduceChatEvent([], { ...evt, error: "The provider was not switched", switch: true }, { ...h.ctx(), compactPending: true });
+  assert.match(JSON.stringify(refused), /"The provider was not switched"/, "a refused provider switch brings its whole sentence");
   assert.deepEqual(
     mod.reduceChatEvent([], { type: "harness", subtype: "compact_failed" }, { ...h.ctx(), compactPending: true }),
     [],

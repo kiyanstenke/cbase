@@ -47,7 +47,7 @@ import { broadcast, sse, streams } from "../runtime/sse.js";
 import { communicationChatRoutes } from "../communication/routes.js";
 import { outerLoopChatRoutes } from "../outerloop/routes.js";
 import { AGENT_HINT, chatSkills, skillMeta, skillOfAgent } from "../toolchain/skill-catalog.js";
-import { clearChatContext } from "../runs/post-run.js";
+import { clearChatContext, unsummarized } from "../runs/post-run.js";
 import { deliverUserPrompt, publicPendingInputs } from "../runs/queue.js";
 import { workflowChatRoutes } from "../workflows/routes.js";
 import { graphWorkflowChatRoutes } from "../workflows/graph-routes.js";
@@ -579,6 +579,12 @@ export async function coreChatRoutes(ctx) {
             return send(res, 400, { error: T("Unknown provider") });
           }
           if (isProviderId(b.provider) && b.provider !== providerForChat(chat)) {
+            // With a conversation nobody has summarized the new provider would begin with no memory of it: that switch goes
+            // through POST …/provider-switch (runs/routes.js). Nor beside a turn or a compaction, which still write their
+            // session and summary for the old provider.
+            if (running.has(id) || compacting.has(id) || unsummarized(id)) {
+              return send(res, 409, { error: T("The provider was not switched — the conversation has to be summarized for the new provider first."), code: "PROVIDER_SWITCH_NEEDS_SUMMARY" });
+            }
             fields.provider = b.provider;
             fields.claudeSessionId = null;
             fields.contextTokens = 0;

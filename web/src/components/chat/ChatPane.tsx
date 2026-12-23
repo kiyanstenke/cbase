@@ -727,6 +727,7 @@ export function ChatPane({
         compactPendingRef.current = null;
         setCompacting(false);
         setCtxTokens(0);
+        if (evt.switch) loadList().catch(console.error); // provider and model changed with the summary
         // Separator "Context compacted" → reducer.
         syncChatCache(activeIdRef.current ?? "").catch(console.error);
       } else if (evt.subtype === "cleared") {
@@ -1601,7 +1602,7 @@ export function ChatPane({
   const { newChat, draftFolder } = useNewChat({ wsId, focusProjectId, activeId, folders, projectSel, folderSel, setProjectSel, setFolderSel, selectInstancePreselection, revealFolder, toDraft, mayLeave: () => leaveArtifact(question, t), taRef });
   // Model choice sets model AND provider (without a settings switch). Persist directly for the open chat. Special case provider
   // switch of a chat WITH history: the resume session is provider-specific and is discarded on the server → the new model would
-  // otherwise have no memory. So first warn (confirmable once), then compact, then switch (see doProviderSwitch). Returns:
+  // otherwise have no memory. So first warn (confirmable once), then compact and switch (see doProviderSwitch). Returns:
   // "applied" = switched at once; "deferred" = warning modal open, the switch follows only after confirmation (relevant for
   // /model, which would otherwise report "model set" prematurely).
   async function pickModel(providerId: string, id: string): Promise<"applied" | "deferred"> {
@@ -1618,7 +1619,7 @@ export function ChatPane({
       const moLabel = pv?.models.find((mm) => mm.id === id)?.label ?? (id || "Default");
       const label = `${pv?.label ?? providerId} · ${t(moLabel)}`;
       const noWarn = typeof window !== "undefined" && localStorage.getItem(PROVIDER_SWITCH_NOWARN) === "1";
-      if (noWarn) { await doProviderSwitch(providerId, id); return "applied"; }
+      if (noWarn) return (await doProviderSwitch(providerId, id)) ? "applied" : "deferred";
       setSwitchNoWarn(false);
       setProviderSwitch({ providerId, model: id, label });
       return "deferred";
@@ -1629,24 +1630,22 @@ export function ChatPane({
     return "applied";
   }
 
-  // Compact the history → then switch provider (+model). The order is decisive: /compact stores the summary as contextSummary and
-  // discards the session; the following provider PATCH discards the (provider-specific) session too but leaves contextSummary in
-  // place → on the new provider's first run it is injected once.
-  async function doProviderSwitch(providerId: string, id: string) {
+  // Switch the provider (+model) of a chat with history: ONE server operation. The server summarizes the conversation, with the new
+  // provider if the old one is at its limit, and sets summary, provider and model together. If that fails nothing has changed and
+  // the answer says why. `pending`: it takes longer than the server waits; the outcome comes on the stream (`compacted` /
+  // `compact_failed` with `switch`). Returns whether the switch already applies.
+  async function doProviderSwitch(providerId: string, id: string): Promise<boolean> {
     const chatId = activeIdRef.current;
-    if (!chatId || switching) return;
+    if (!chatId || switching) return false;
     setSwitching(true);
     try {
-      try {
-        // "Too little history" returns { ok:false } (no error) → then there is nothing to preserve, and we switch anyway. Only a
-        // real error aborts (no silent context loss).
-        await api(`/api/chats/${chatId}/compact`, { method: "POST" });
-      } catch (e) {
-        addError(t("Switch cancelled — compaction failed: {msg}", { msg: (e as Error).message }));
-        return;
-      }
-      await api(`/api/chats/${chatId}`, { method: "PATCH", body: JSON.stringify({ model: id, provider: providerId }) });
+      const r = await api<{ pending?: boolean }>(`/api/chats/${chatId}/provider-switch`, { method: "POST", body: JSON.stringify({ provider: providerId, model: id }) });
+      if (r.pending) compactPendingRef.current = chatId;
       loadList().catch(console.error);
+      return !r.pending;
+    } catch (e) {
+      addError((e as Error).message);
+      return false;
     } finally {
       setSwitching(false);
     }

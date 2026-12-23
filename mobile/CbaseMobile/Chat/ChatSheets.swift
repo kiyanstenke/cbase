@@ -247,7 +247,7 @@ struct ChatSettingsSheet: View {
                             && model.timeline.contains(where: { $0.role == .user || $0.role == .assistant }) {
                             confirmingProviderSwitch = true
                         } else {
-                            Task { await save(preserve: false) }
+                            Task { await save() }
                         }
                     }
                     .disabled(busy || model.busy || provider.isEmpty || selectedModel.isEmpty)
@@ -255,7 +255,7 @@ struct ChatSettingsSheet: View {
             }
             .confirmationDialog(L("Switch provider?"), isPresented: $confirmingProviderSwitch, titleVisibility: .visible) {
                 Button(L("Preserve context and switch")) {
-                    Task { await save(preserve: true) }
+                    Task { await save() }
                 }
                 Button(L("Cancel"), role: .cancel) {}
             } message: {
@@ -335,7 +335,7 @@ struct ChatSettingsSheet: View {
         levelSelected = false
     }
 
-    private func save(preserve: Bool) async {
+    private func save() async {
         busy = true
         error = ""
         do {
@@ -347,7 +347,6 @@ struct ChatSettingsSheet: View {
                 // No browser picker any more: the browser always runs in the background
                 // (toolchain/playwright.js), the column has no effect — the saved value goes back unchanged.
                 browserMode: model.chat.browserMode,
-                preserveContextOnProviderSwitch: preserve,
                 // The toggle is its own field, independent of the level.
                 ultracode: ultracode,
                 // Only whoever touched the selection chooses a level — a model switch in the same sheet is not a level choice.
