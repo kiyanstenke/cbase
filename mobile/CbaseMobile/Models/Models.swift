@@ -1311,6 +1311,9 @@ struct TimelineItem: Identifiable, Hashable, Sendable {
     var blocks: [ChatBlock]
     var attachments: [Attachment]
     var streaming: Bool
+    /// Only on an answer the stream reopened (`ChatViewModel.openResponse`): this many blocks were already there. A delta never
+    /// continues a stored block, it begins the next one, as after a reload.
+    var liveFrom = 0
     var summary: RunSummary?
     var label: String
     var achieved: Bool?

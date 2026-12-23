@@ -142,7 +142,9 @@ test("iOS (ChatViewModel+Blocks.swift): text, thinking and parentless tool open 
   assert.doesNotMatch(src, /!streamOpen \{ startAssistant\(\) \}/);
   // Same rule as on the web: the last response becomes the open one again, a pure error row does not.
   const body = src.slice(src.indexOf("func openResponse()"), src.indexOf("func openResponse()") + 600);
-  assert.match(body, /role == \.assistant/);
-  assert.match(body, /allSatisfy \{ \$0\.kind == \.error \}/);
+  assert.match(body, /role == \.assistant, !timeline\[last\]\.isError/);
   assert.match(body, /\.streaming = true/);
+  // A tool that arrives without an open answer goes the way past `openResponse`; an error row is no place for it either.
+  assert.match(src, /if timeline\.last\?\.role != \.assistant \|\| timeline\.last\?\.isError == true \{ startAssistant\(\) \}/, "mutateAssistantBlocks");
+  assert.equal((src.match(/last >= from, blocks\[last\]/g) || []).length, 2, "text and thinking never continue a stored block");
 });

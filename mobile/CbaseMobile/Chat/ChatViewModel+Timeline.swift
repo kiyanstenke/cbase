@@ -264,6 +264,9 @@ extension ChatViewModel {
 }
 
 extension TimelineItem {
+    /// An answer row that holds only errors (`addError`): it stands in no server row, and no content of an answer goes into it.
+    var isError: Bool { role == .assistant && !blocks.isEmpty && blocks.allSatisfy { $0.kind == .error } }
+
     /// The task id if this row is the END marker of a dynamic workflow — else `nil`
     /// (`CompletionNotice.duplicate`: a completion notice directly behind it is a duplicate).
     var endMarkerTaskId: String? { marker?.phase == "end" ? marker?.taskId : nil }

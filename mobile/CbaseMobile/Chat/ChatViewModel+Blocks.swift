@@ -84,10 +84,10 @@ extension ChatViewModel {
     /// last row is an answer it becomes the open one again — only a pure error row (`addError`, in no server row) stays
     /// closed. Identical to the web (`web/src/components/chat/chatBubbles.ts` `openResponse`).
     func openResponse() { // internal, for extensions
-        if let last = timeline.indices.last, timeline[last].role == .assistant,
-           !(!timeline[last].blocks.isEmpty && timeline[last].blocks.allSatisfy { $0.kind == .error }) {
+        if let last = timeline.indices.last, timeline[last].role == .assistant, !timeline[last].isError {
             streamOpen = true
             streamGotText = false
+            if !timeline[last].streaming { timeline[last].liveFrom = timeline[last].blocks.count }
             timeline[last].streaming = true
             return
         }
@@ -96,9 +96,8 @@ extension ChatViewModel {
 
     /// Adopt the already streamed answer text of a running turn (from `connected`).
     ///
-    /// Exactly ONCE: a second `connected` after a stream gap would find the bubble open and append the same text a second
-    /// time below it. If it is open, the live stream leads (`reconcileHistory` then adds at most the missing end), and at
-    /// the end of the run `joinedMidRun` reconciles the whole history with the server.
+    /// Exactly ONCE: `reconcileHistory` has put the rows in place before, so no bubble is open. Only if they could not be
+    /// fetched does the old one still stand there, and then it is completed instead (`supplementOpenBubble`).
     ///
     /// The guard hangs on the BUBBLE (`openBubble`), not on `streamOpen`: with `!streamOpen`, after `onDisappear` and a new
     /// `.task` the load removed the open bubble, `streamOpen` stayed true, and the buffer text was missing until
@@ -192,8 +191,9 @@ extension ChatViewModel {
         }
         if !streamOpen { openResponse() }
         streamGotText = true
+        let from = timeline.last?.liveFrom ?? 0
         mutateAssistantBlocks { blocks in
-            if let last = blocks.indices.last, blocks[last].kind == .text {
+            if let last = blocks.indices.last, last >= from, blocks[last].kind == .text {
                 blocks[last].text += text
             } else {
                 blocks.append(ChatBlock(kind: .text, text: text))
@@ -214,8 +214,9 @@ extension ChatViewModel {
             return
         }
         if !streamOpen { openResponse() }
+        let from = timeline.last?.liveFrom ?? 0
         mutateAssistantBlocks { blocks in
-            if let last = blocks.indices.last, blocks[last].kind == .thinking {
+            if let last = blocks.indices.last, last >= from, blocks[last].kind == .thinking {
                 blocks[last].text += text
             } else {
                 blocks.append(ChatBlock(kind: .thinking, text: text))
@@ -310,8 +311,9 @@ extension ChatViewModel {
         timeline.append(TimelineItem(role: .info, blocks: [ChatBlock(kind: .text, text: body)], label: title))
     }
 
+    /// Into the running answer and only there: a card shows no blocks, and an error row stands in no server row.
     private func mutateAssistantBlocks(_ mutate: (inout [ChatBlock]) -> Void) {
-        if timeline.last?.role != .assistant { startAssistant() }
+        if timeline.last?.role != .assistant || timeline.last?.isError == true { startAssistant() }
         guard let index = timeline.indices.last else { return }
         mutate(&timeline[index].blocks)
     }

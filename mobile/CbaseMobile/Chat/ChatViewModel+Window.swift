@@ -84,13 +84,13 @@ extension ChatViewModel {
             self.logRows = page.rows + self.logRows
             self.logBeforeWindow = max(0, self.logBeforeWindow - page.rows.count)
             self.logOlder = page.older
-            // The older page is built on its own and put BEFORE the timeline — a rebuild from `logRows` would lose what came in live
-            // (`row` events, the open reply). `buildTimeline` sets `lastClearAt`; an older page must not take it back.
+            // The older page is put BEFORE the timeline: a rebuild from `logRows` would lose what came in live (`row` events, the open
+            // reply). It is built from everything, because a result, an answer or a /clear further down changes its rows, and cut
+            // to its own part. `buildTimeline` sets `lastClearAt`; an older page must not take it back.
             let remembered = self.lastClearAt
-            let old = self.buildTimeline(page.rows)
+            let all = self.buildTimeline(self.logRows), own = self.buildTimeline(page.rows)
             self.lastClearAt = max(remembered, self.lastClearAt)
-            let existing = Set(self.timeline.map(\.id))
-            self.timeline = old.filter { !existing.contains($0.id) } + self.timeline
+            self.timeline = TimelineItem.older(Array(all.prefix(own.count)), own: own.last?.blocks.count ?? 0, before: self.timeline)
         }
     }
 
@@ -106,5 +106,18 @@ extension ChatViewModel {
             }
             if hit { break }
         }
+    }
+}
+
+extension TimelineItem {
+    /// An older page before the history. If the page ends inside a reply (it has more blocks than the page's `own`), that reply is
+    /// joined with its continuation. The same rule as the web (`olderBefore`, `web/src/lib/history-reconcile.ts`).
+    static func older(_ page: [TimelineItem], own: Int, before timeline: [TimelineItem]) -> [TimelineItem] {
+        guard var last = page.last, last.blocks.count > own, let first = timeline.first, first.role == .assistant else { return page + timeline }
+        last.blocks = Array(last.blocks.prefix(own)) + first.blocks
+        last.streaming = first.streaming
+        last.liveFrom = first.liveFrom + own
+        last.summary = first.summary
+        return page.dropLast() + [last] + timeline.dropFirst()
     }
 }

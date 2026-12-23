@@ -220,6 +220,17 @@ test("iOS: every row that arrives behind a running response closes it", () => {
   assert.ok(error.indexOf("closeOpenBubble()") > 0 && error.indexOf("closeOpenBubble()") < error.indexOf("timeline.append("), "an error row is appended to an open response");
 });
 
+// The open history is the rows up to the "connected", its buffer below them, then the events (web: history-order.test.mjs, whose
+// sequences this order passes too). Rows and the bubble of the running turn are never folded into one another.
+test("iOS: a \"connected\" puts the rows in place of everything, with the errors only this app knows behind them", () => {
+  const source = read(SOURCES.ios.reconcile), body = block(source, "func reconcileHistory(");
+  const at = (text) => { const i = body.indexOf(text); assert.ok(i > 0, `missing: ${text}`); return i; };
+  assert.ok(at("historyUntil(lastId:") < at("supplementOpenBubble("), "the bubble decides before the rows are asked");
+  assert.ok(at("guard let history else {") < at("supplementOpenBubble("), "the bubble is patched although the rows are there");
+  assert.ok(at("\n        closeOpenBubble()\n        takeOverHistory(") < at("takeOverStreamText(truncated"), "the buffer stands below the rows");
+  assert.match(block(source, "func takeOverHistory("), /applyTimeline\(buildTimeline\(rows\) \+ own\)/);
+});
+
 // What fails is said, and nothing that was typed or decided is lost (the picture: ChatReconcileUITests).
 test("iOS: a failed send, decision or removal gives back what it took", () => {
   const branch = (file, from, to) => { const text = read(`mobile/CbaseMobile/Chat/${file}`); const i = text.indexOf(from); assert.ok(i >= 0, from); return text.slice(i, text.indexOf(to, i)); };

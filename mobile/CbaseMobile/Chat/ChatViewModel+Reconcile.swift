@@ -55,6 +55,8 @@ extension ChatViewModel {
     /// turn is open it is NOT replaced: its text is partly not stored yet, and the following deltas would otherwise attach
     /// to the last stored reply. Then the run end fetches the history (`joinedMidRun`), and `logRows` stays
     /// what it was — it describes the history `timeline` was built from.
+    /// Behind the rows stays what only this app knows: an error and the answer of a local command stand in no row. They stay
+    /// until the user writes the next message; before it they belong to a turn that is over (as on the web, `rowsAsHistory`).
     /// `beforeWindow`/`older`: how many server rows lie before the window and whether they exist — without them `rows` is the
     /// whole history.
     func takeOverHistory(_ rows: [LogEntry], beforeWindow: Int = 0, older: Bool = false) { // internal, for extensions
@@ -68,7 +70,8 @@ extension ChatViewModel {
         logBeforeWindow = beforeWindow
         logOlder = older
         logLoaded = true
-        applyTimeline(buildTimeline(rows))
+        let own = timeline.suffix(from: (timeline.lastIndex { $0.role == .user } ?? -1) + 1).filter { $0.isError || $0.role == .info }
+        applyTimeline(buildTimeline(rows) + own)
     }
 
     /// The reconciliation of a `connected` (called from `connected`, AWAITED — the events behind it wait in the stream).
@@ -77,31 +80,14 @@ extension ChatViewModel {
     /// right history is exactly "all rows up to `lastId`" — what is written afterwards arrives as an event on THIS stream
     /// (taking a row above `lastId` along here would append it a second time with its event). Below it sits the
     /// streamed, not yet stored text of the running turn (`streamText`) as an open bubble — together that is
-    /// the server state, without gap and without duplicate.
+    /// the server state, without gap and without duplicate. What stood here before is in those rows or no longer true, so
+    /// nothing is compared or folded together, also not with the bubble of the running turn (web: `lib/history-reconcile.ts`).
     func reconcileHistory(_ event: JSONValue, running: Bool) async { // internal, for extensions
         // The first fetch runs in parallel to the stream (`start`) — reconciling against a half state would mean fetching everything twice.
         if let job = logJob { await job.value }
         if Task.isCancelled { return }
         let streamText = event["streamText"]?.stringValue ?? ""
         let truncated = event["streamTextTruncated"]?.boolValue == true
-        // A turn is running and its bubble is open here (return from the background, stream gap). If it matches the server's
-        // buffer, at most its end is missing: patch it, the run end fetches the rest (`joinedMidRun`, set by `connected`).
-        if running, openBubble != nil {
-            if supplementOpenBubble(streamText, truncated: truncated) { return }
-            // If it does NOT match, it is not the bubble of this buffer — a turn ended in the gap and a follow-up turn is
-            // running (graph workflow, goal, queued message), or its block has been stored meanwhile and a new one began.
-            // Doing nothing then would let the deltas of the new block attach to its old text
-            // ("I read the FiThe file contains …") and the rows from the gap would be missing until the run end. So the full reconciliation —
-            // "rows up to `lastId` + `streamText`" is the whole state by the definition above. Without a state (network, server without
-            // `lastId`) the bubble stays: nothing would replace it, and the next `connected` tries again.
-            guard let lastId = event["lastId"]?.intValue, let total = event["total"]?.intValue,
-                  let history = await historyUntil(lastId: lastId, total: total) else { return }
-            if Task.isCancelled { return }
-            closeOpenBubble()
-            takeOverHistory(history.rows, beforeWindow: history.beforeWindow, older: history.older)
-            takeOverStreamText(streamText, truncated: truncated)
-            return
-        }
         // The turn ended in the gap: close its bubble, the history below brings the stored version.
         if !running, streamOpen || openBubble != nil { finishAssistant() }
         let history: HistoryStatus?
@@ -116,11 +102,17 @@ extension ChatViewModel {
             history = nil
         }
         if Task.isCancelled { return }
-        if let history, !(logLoaded && history.rows == logRows && history.beforeWindow == logBeforeWindow) {
-            takeOverHistory(history.rows, beforeWindow: history.beforeWindow, older: history.older)
+        guard let history else {
+            // Without rows (network, older server) what stands here stays: the events run into it, the next `connected` tries again.
+            if running, !supplementOpenBubble(streamText, truncated: truncated) { takeOverStreamText(streamText, truncated: truncated) }
+            return
         }
+        // Beyond the cap of the server's buffer this app may have more of the same block: that text is right, so it stays.
+        let own = openBubble.flatMap { timeline[$0].blocks.last }.flatMap { $0.kind == .text ? $0.text : nil } ?? ""
+        closeOpenBubble()
+        takeOverHistory(history.rows, beforeWindow: history.beforeWindow, older: history.older)
         if running {
-            takeOverStreamText(streamText, truncated: truncated)
+            takeOverStreamText(truncated && own.hasPrefix(streamText) ? own : streamText, truncated: truncated)
         }
     }
 
@@ -153,13 +145,10 @@ extension ChatViewModel {
         return HistoryStatus(rows: window.rows.filter { $0.id <= lastId }, beforeWindow: window.beforeWindow, older: window.older)
     }
 
-    /// The end the open bubble is missing — the text the turn wrote while this stream was dead. `streamText` is
-    /// the not yet stored text of the running turn; if the bubble's last text block carries exactly its beginning, only
-    /// the end is missing. → `true`: the bubble belongs to this buffer (patched where needed). `false`: it does not fit (a block was
-    /// stored meanwhile, a follow-up turn is running, the bubble ends with a tool or is empty, the buffer is empty) — then
-    /// the full reconciliation decides (`reconcileHistory`); never patch across a seam that does not join (same rule
-    /// as `web/src/lib/stream.ts`). Remains open: a bubble of ANOTHER turn whose text happens to be the beginning of the buffer —
-    /// not separable without a turn id in `connected`.
+    /// Only when the rows could not be fetched: the end the open bubble is missing — the text the turn wrote while this stream was
+    /// dead. `streamText` is the not yet stored text of the running turn; if the bubble's last text block carries exactly its
+    /// beginning, only the end is missing. → `true`: the bubble belongs to this buffer (patched where needed). `false`: it does not
+    /// fit; never patch across a seam that does not join (same rule as `web/src/lib/stream.ts`).
     ///
     /// Truncated (`streamTextTruncated`, the server buffer stopped at 200,000 characters): what was written beyond the cap
     /// is missing between this bubble and the next delta — the marker says so, as in `takeOverStreamText`; without it the deltas
@@ -212,8 +201,7 @@ extension ChatViewModel {
 
     /// Back from the background (`UIApplication.willEnterForegroundNotification`, registered in init) — only a view that is
     /// currently listening (`streamTask`; `onDisappear` ended it). The old stream is often dead without anyone noticing: drop
-    /// it, start a new one with a fresh wait time, and its `connected` reconciles — mid-turn without replacing the open
-    /// bubble.
+    /// it, start a new one with a fresh wait time, and its `connected` reconciles.
     func reconnect() {
         guard !isDraft, streamTask != nil else { return }
         stopListening()
