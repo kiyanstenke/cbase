@@ -11,7 +11,7 @@ import * as wf from "../workflows.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { attachmentFolderToRead } from "../runs/runtime-location.js";
-import { NEXT, attachmentMime, readBody, safeFileName, send } from "../runtime/http.js";
+import { NEXT, attachmentMime, readBody, readBodyOrEmpty, safeFileName, send } from "../runtime/http.js";
 import { imageDimensionsFromFile, withImageDimensions } from "../runtime/image-dimensions.js";
 import { beginWorkflow } from "./driver.js";
 import { broadcast, sse } from "../runtime/sse.js";
@@ -21,6 +21,14 @@ import { lockSituation, withoutControlCharacters, runHistoryView, workflowRunVie
 import { withLosses, saveError, saveWorkflow, workflowFull, workflowMeta, workflowTriggerRoute } from "./definitions.js";
 import { withShortNames } from "./shortName.js";
 import { running } from "../runs/state.js";
+
+// "Skip" and "Cancel" act on what the human SAW: the client names it as `seen` (fields of workflowRunView). If the run stands
+// elsewhere by now (the client's stream was down), the click would hit another step — at a waiting review a skip even counts as
+// its approval. A field that is not named is not compared (an older client).
+const movedOn = (run, seen, fields) => {
+  const now = workflowRunView(run);
+  return fields.some((f) => seen?.[f] !== undefined && seen[f] !== (now?.[f] ?? null));
+};
 
 export async function workflowChatRoutes(ctx) {
   const { req, res, url, p, m, id, sub, chat } = ctx;
@@ -96,8 +104,13 @@ export async function workflowChatRoutes(ctx) {
           }
           return send(res, 202, { run: workflowRunView(started.run) });
         }
-        if (sub === "/workflow/skip" && m === "POST") return send(res, 200, { ok: await skipWorkflowStep(chat), run: workflowRunView(store.getWorkflowRun(id)) });
-        if (sub === "/workflow/cancel" && m === "POST") return send(res, 200, { ok: await cancelWorkflow(chat), run: workflowRunView(store.getWorkflowRun(id)) });
+        if ((sub === "/workflow/skip" || sub === "/workflow/cancel") && m === "POST") {
+          const skip = sub === "/workflow/skip";
+          const { seen } = (await readBodyOrEmpty(req)) || {};
+          const run = store.getWorkflowRun(id);
+          if (movedOn(run, seen, skip ? ["id", "step", "status", "pending"] : ["id"])) return send(res, 409, { error: T("The workflow has moved on in the meantime. Nothing was changed."), run: workflowRunView(run) });
+          return send(res, 200, { ok: await (skip ? skipWorkflowStep : cancelWorkflow)(chat), run: workflowRunView(store.getWorkflowRun(id)) });
+        }
   return NEXT;
 }
 

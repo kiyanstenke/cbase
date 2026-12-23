@@ -360,7 +360,26 @@ test("Skipping at a waiting review node acts like an approval (not like a findin
     const chat = await newChat(base, ws, "Skip");
     const r = await start(base, chat.id, flow.id);
     await untilStatus(base, r.run.id, "waiting", "failed");
-    await json(`${base}/api/chats/${chat.id}/workflow/skip`, { method: "POST" });
+    // A client whose stream was down still shows "running": its click must not approve the review nobody has seen there. The same
+    // for a run that is another one by now; without `seen` (an older client) the click counts as before.
+    const act = (what, seen) => fetch(`${base}/api/chats/${chat.id}/workflow/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ seen }) });
+    const { run: now } = await json(`${base}/api/chats/${chat.id}/workflow`);
+    const { id, step, status, pending } = now;
+    assert.deepEqual([status, pending], ["waiting", "review"]);
+    // The same view in the first event of the chat's stream (chat-stream-reconcile.test.js, N4).
+    const ac = new AbortController();
+    const reader = (await fetch(`${base}/api/chats/${chat.id}/stream`, { signal: ac.signal })).body.getReader();
+    let first = "";
+    while (!first.includes("\n\n")) first += Buffer.from((await reader.read()).value).toString();
+    ac.abort();
+    assert.deepEqual(JSON.parse(first.slice("data: ".length, first.indexOf("\n\n"))).workflow, now);
+    for (const [what, seen] of [["skip", { id, step, status: "running", pending: "" }], ["skip", { id, step: step - 1, status, pending }], ["cancel", { id: "another run" }]]) {
+      const refused = await act(what, seen);
+      assert.equal(refused.status, 409, `${what} ${JSON.stringify(seen)}`);
+      assert.deepEqual((await refused.json()).run, now, "the answer carries where the run stands");
+    }
+    assert.deepEqual((await json(`${base}/api/chats/${chat.id}/workflow`)).run, now, "nothing was changed");
+    assert.equal((await act("skip", { id, step, status, pending })).status, 200);
     const finished = await untilStatus(base, r.run.id, "done", "failed");
     assert.equal(finished.run.status, "done", `Run ended as ${finished.run.status}: ${finished.run.note}`);
     assert.match(turns().at(-1), /PHASE FIVE/);

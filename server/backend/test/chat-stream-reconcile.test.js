@@ -11,7 +11,12 @@
 //   N3  An image attachment (png/jpeg/gif/webp) carries `w`/`h` from the file header - in the upload response AND in
 //       the message meta (which the server re-describes from the file). Without a readable header no field.
 //
+//   N4  The "connected" carries what stands around the history: `approvals` (each like its event `permission_request`),
+//       `workflow` (like GET .../workflow, in workflow-review-e2e.test.js), `limitWait` (like GET .../auto-continue),
+//       `runStartedAt` (in chat-stream-join.test.js), `goal` and `goalPaused`. A client replaces its own state with it.
+//
 // Counter-tests (ONE per guard):
+//   (N4) drop `...around` from the "connected" in chats/routes.js => "N1/N2/N3/N4 ..." red (`approvals` undefined).
 //   (N1) drop `lastId: state.lastId, total: state.total, ` from the "connected" in chats/routes.js => "N1 ..." red
 //        (`undefined` instead of 0 or the counter-check number).
 //   (N2) comment out the `store.setRowsObserver(...)` line in server.js => "N2 ..." hangs waiting for the event -
@@ -31,6 +36,7 @@ import test from "node:test";
 
 import { startServer } from "../electron/server/server.js";
 import * as store from "../electron/server/store.js";
+import { requestPermission } from "../electron/server/runs/permissions.js";
 import { imageDimensions, imageDimensionsFromFile } from "../electron/server/runtime/image-dimensions.js";
 import { streamBarrier, waitForQuiet } from "./quiet.mjs";
 
@@ -161,7 +167,7 @@ test("N3 imageDimensionsFromFile: only image extensions, only regular files - a 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("N1/N2/N3 on the real server: connected carries the state, a hint row reaches the open stream, attachments carry dimensions", async () => {
+test("N1/N2/N3/N4 on the real server: connected carries the state, a hint row reaches the open stream, attachments carry dimensions", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-stream-reconcile-"));
   const bin = path.join(root, "fake-claude");
   const previousBin = process.env.CLAUDE_BIN;
@@ -224,6 +230,29 @@ if (!args.includes("stream-json")) {
     assert.ok(z.row.id > c1.lastId, "the row lies behind the reported state - the client appends it");
     const start = await streamBarrier(full, chat.id);
     assert.equal(full.events.slice(0, start).filter((e) => e.type === "row").length, 1, "only the hint row came as `row`");
+
+    // ── N4: what happened while no stream was open stands in the next "connected" ──
+    const around = async () => {
+      const s = await openStream(`${base}/api/chats/${chat.id}/stream`);
+      const { approvals, workflow, limitWait, runStartedAt, goal, goalPaused } = await s.waitFor(isConnected);
+      await s.close();
+      return { approvals, workflow, limitWait, runStartedAt, goal, goalPaused };
+    };
+    const nothing = { approvals: [], workflow: null, limitWait: null, runStartedAt: 0, goal: "", goalPaused: false };
+    assert.deepEqual(await around(), nothing, "nothing open is said, not left out");
+    const decision = requestPermission(chat.id, { toolName: "Bash", input: { command: "ls" }, toolUseId: "toolu_1", agent: { id: "a1", background: true } });
+    const { type, subtype, ...request } = await full.waitFor((e) => e.subtype === "permission_request");
+    store.setPendingResume(chat.id, { prompt: "later", limitGroup: "session", dueAt: Date.now() + 3_600_000, resetsAt: Date.now() + 3_600_000 });
+    await json(`${base}/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ goal: "Ship it" }) });
+    await json(`${base}/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ goalPaused: true }) });
+    const { wait } = await json(`${base}/api/chats/${chat.id}/auto-continue`);
+    assert.ok(wait && request.suggestedRule, "otherwise the comparison proves nothing");
+    assert.deepEqual(await around(), { ...nothing, approvals: [request], limitWait: wait, goal: "Ship it", goalPaused: true });
+    await json(`${base}/api/chats/${chat.id}/permission-decision`, { method: "POST", body: JSON.stringify({ requestId: request.requestId, behavior: "allow" }) });
+    assert.equal((await decision).behavior, "allow");
+    await json(`${base}/api/chats/${chat.id}/auto-continue`, { method: "DELETE" });
+    await json(`${base}/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ goal: "" }) });
+    assert.deepEqual(await around(), nothing, "decided and cancelled: gone from the next one");
 
     // ── N3: the upload carries w/h, the message too (the server re-describes the meta); text without ──
     const up = async (name, body) => (await fetch(`${base}/api/chats/${chat.id}/attachments?name=${encodeURIComponent(name)}&artifact=0`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body })).json();

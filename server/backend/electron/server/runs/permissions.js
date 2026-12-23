@@ -52,6 +52,17 @@ function loadWebSearchConfig() {
 // `const` would silently measure against the production value.
 const toolsearchThreshold = () => Number(process.env.CBASE_TOOLSEARCH_THRESHOLD || 45) || 45;
 
+// What a client shows of an open request — the same fields in the event `permission_request` and in `connected`.
+const requestView = (p) => ({
+  requestId: p.requestId, toolName: p.toolName || "", input: p.input ?? {}, toolUseId: p.toolUseId || null,
+  // Suggestion for "don't ask again" — the user should see WHAT they allow permanently. An airlock card carries
+  // none: without suggestedRule no client shows "remember".
+  ...(p.airlock ? {} : { suggestedRule: suggestRule(p.toolName || "", p.input ?? {}) }),
+});
+// The open requests of a chat, each as in its event: `connected` carries them (chats/routes.js), because a request made or
+// answered while a client's stream was down never reaches it as an event.
+const openRequests = (chatId) => [...pendingPermissions.values()].filter((p) => p.chatId === chatId).map(requestView);
+
 // In-process permission request: reports an approval to the frontend (permission_request SSE) and stays open until
 // the user decides. Used by (a) the /permission-request route (cbase MCP server for native CLIs) and (b) the loop
 // engine (completion providers) directly — both land in the same pendingPermissions map, and the same
@@ -77,7 +88,8 @@ function requestPermission(chatId, { toolName, input, toolUseId, agent = null, a
   const requestId = crypto.randomUUID();
   const at = Date.now();
   return new Promise((resolve) => {
-    pendingPermissions.set(requestId, { resolve, chatId, requestId, at, input: input ?? {}, timer: null, toolName: String(toolName || ""), approval: null, agent: agent && agent.id ? { id: String(agent.id), background: agent.background === true } : null, ...(airlock ? { airlock: true } : {}) });
+    const entry = { resolve, chatId, requestId, at, input: input ?? {}, timer: null, toolName: String(toolName || ""), toolUseId: toolUseId || null, approval: null, agent: agent && agent.id ? { id: String(agent.id), background: agent.background === true } : null, ...(airlock ? { airlock: true } : {}) };
+    pendingPermissions.set(requestId, entry);
     // Hook "beforePermission" (subscribers: graph run and scheduled turn): fired for EVERY request, after the entry in
     // pendingPermissions and BEFORE the event to the clients. The coding card is internal to runs and stays here.
     fireHooks("beforePermission", { chat, chatId, requestId, toolName: String(toolName || ""), input: input ?? {}, approval: null, at });
@@ -89,13 +101,7 @@ function requestPermission(chatId, { toolName, input, toolUseId, agent = null, a
         ? { requestId, toolName: String(toolName || ""), server: String(airlock.server || ""), tool: String(airlock.tool || ""), description: String(airlock.description || ""), writing: airlock.writing === true, input: input ?? {}, at, coding: true, airlock: true }
         : { requestId, toolName: String(toolName || ""), server: "", tool: String(toolName || ""), description: "", writing: false, input: input ?? {}, at, coding: true, suggestedRule: suggestRule(String(toolName || ""), input ?? {}) }), at);
     } catch (e) { console.error("[approval] coding card:", e?.message || e); }
-    sse(chatId, {
-      type: "harness", subtype: "permission_request", requestId,
-      toolName: String(toolName || ""), input: input ?? {}, toolUseId: toolUseId || null,
-      // Suggestion for "don't ask again" — the user should see WHAT they allow permanently. An airlock card carries
-      // none: without suggestedRule no client shows "remember".
-      ...(airlock ? {} : { suggestedRule: suggestRule(String(toolName || ""), input ?? {}) }),
-    });
+    sse(chatId, { type: "harness", subtype: "permission_request", ...requestView(entry) });
     if (signal) {
       const onAbort = () => {
         if (!pendingPermissions.has(requestId)) return;
@@ -109,4 +115,4 @@ function requestPermission(chatId, { toolName, input, toolUseId, agent = null, a
   });
 }
 
-export { WEB_SEARCH_PROVIDERS, clearChatPermissions, loadPermissionRules, loadWebSearchConfig, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission, savePermissionRules, toolsearchThreshold };
+export { WEB_SEARCH_PROVIDERS, clearChatPermissions, loadPermissionRules, loadWebSearchConfig, openRequests, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission, savePermissionRules, toolsearchThreshold };

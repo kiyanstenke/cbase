@@ -184,6 +184,7 @@ if (!args.includes("stream-json")) {
     const early = await openStream(`${base}/api/chats/${kept.id}/stream`);
     const hello = await early.waitFor(isConnected);
     assert.equal(hello.running, false, "a fresh chat is not running yet");
+    assert.equal(hello.runStartedAt, 0, "no turn, no start");
     await json(`${base}/api/chats/${kept.id}/message`, {
       method: "POST",
       body: JSON.stringify({ text: "Message after joining" }),
@@ -296,6 +297,10 @@ if (!args.includes("stream-json")) {
     b = await openStream(`${base}/api/chats/${chat.id}/stream`);
     const hallo = await b.waitFor(isConnected);
     assert.equal(hallo.running, true, "the run is still running - otherwise this test measures nothing");
+    // The start of the running turn, the same as in the overview: whoever joins shows its run time, not the one of another chat.
+    const row = (await json(`${base}/api/active-runs`)).items.find((r) => r.chatId === chat.id);
+    assert.ok(hallo.runStartedAt > 0, `no start of the running turn: ${hallo.runStartedAt}`);
+    assert.equal(hallo.runStartedAt, row.startedAt);
     // What is checked is THAT the text comes along, not under which field name: the name belongs to the client
     // contract; this is about the promise "nothing is lost".
     const carrier = Object.keys(hallo).find((k) => JSON.stringify(hallo[k] ?? null).includes(PART));

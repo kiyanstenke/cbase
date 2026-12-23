@@ -48,12 +48,14 @@ import { communicationChatRoutes } from "../communication/routes.js";
 import { outerLoopChatRoutes } from "../outerloop/routes.js";
 import { AGENT_HINT, chatSkills, skillMeta, skillOfAgent } from "../toolchain/skill-catalog.js";
 import { clearChatContext, unsummarized } from "../runs/post-run.js";
-import { parkedAfterSwitch } from "../runs/auto-continue.js";
+import { autoContinueView, parkedAfterSwitch } from "../runs/auto-continue.js";
+import { openRequests } from "../runs/permissions.js";
 import { deliverUserPrompt, publicPendingInputs } from "../runs/queue.js";
 import { workflowChatRoutes } from "../workflows/routes.js";
 import { graphWorkflowChatRoutes } from "../workflows/graph-routes.js";
 import { stopKindRuns } from "../workflows/graph-start.js";
 import { workflowMeta } from "../workflows/definitions.js";
+import { workflowRunView } from "../workflows/run-state.js";
 import { withShortNames } from "../workflows/shortName.js";
 import { archivePage, archivePageError, reportArchive } from "../runs/archive.js";
 import { deleteObstacles, deleteLock } from "../runs/archive.js"; // ONE truth about open work
@@ -1186,7 +1188,16 @@ export async function fileChatRoutes(ctx) {
           // The state of the history in DB numbers — highest row id and row count, counted like the cross-check of GET
           // …/log/delta (`messageStats`). A client compares them with its own state and fetches a gap as a delta.
           const state = store.messageStats(id);
-          res.write(`data: ${JSON.stringify({ type: "harness", subtype: "connected", lastId: state.lastId, total: state.total, running: running.has(id), compacting: compacting.has(id), waiting: runWaiting.has(id), monitors: bg.monitors || runWaiting.get(id)?.monitors || liveMonitors(id), agents: bg.agents || runWaiting.get(id)?.agents || liveRows(id), tasks: bg.tasks || runWaiting.get(id)?.tasks || [], wakeupAt: bg.wakeupAt || runWaiting.get(id)?.wakeupAt || wakeup?.at || 0, wakeupReason: bg.wakeupReason || runWaiting.get(id)?.wakeupReason || wakeup?.reason || "", wakeupPrompt: bg.wakeupPrompt || runWaiting.get(id)?.wakeupPrompt || wakeup?.prompt?.slice(0, 600) || "", contextTokens: runContext.get(id) ?? chat.contextTokens ?? 0, streamText: runStreamText.get(id) || "", streamTextTruncated: (runStreamText.get(id) || "").length >= RUN_STREAM_MAX, queued: publicPendingInputs(id) })}\n\n`);
+          // What stands around the history: open approvals, the workflow, the wait at the limit, the start of the running turn
+          // and the goal. A client REPLACES its own state with it — events from the time its stream was down never come.
+          const around = {
+            approvals: openRequests(id),
+            workflow: workflowRunView(store.getWorkflowRun(id)),
+            limitWait: autoContinueView(store.getPendingResume(id)),
+            runStartedAt: running.has(id) ? store.listActiveRuns().find((r) => r.chatId === id)?.startedAt || 0 : 0,
+            goal: chat.goal || "", goalPaused: chat.goalPaused === true,
+          };
+          res.write(`data: ${JSON.stringify({ type: "harness", subtype: "connected", lastId: state.lastId, total: state.total, running: running.has(id), compacting: compacting.has(id), waiting: runWaiting.has(id), monitors: bg.monitors || runWaiting.get(id)?.monitors || liveMonitors(id), agents: bg.agents || runWaiting.get(id)?.agents || liveRows(id), tasks: bg.tasks || runWaiting.get(id)?.tasks || [], wakeupAt: bg.wakeupAt || runWaiting.get(id)?.wakeupAt || wakeup?.at || 0, wakeupReason: bg.wakeupReason || runWaiting.get(id)?.wakeupReason || wakeup?.reason || "", wakeupPrompt: bg.wakeupPrompt || runWaiting.get(id)?.wakeupPrompt || wakeup?.prompt?.slice(0, 600) || "", contextTokens: runContext.get(id) ?? chat.contextTokens ?? 0, streamText: runStreamText.get(id) || "", streamTextTruncated: (runStreamText.get(id) || "").length >= RUN_STREAM_MAX, queued: publicPendingInputs(id), ...around })}\n\n`);
           if (!streams.has(id)) streams.set(id, new Set());
           streams.get(id).add(res);
           req.on("close", () => streams.get(id)?.delete(res));
