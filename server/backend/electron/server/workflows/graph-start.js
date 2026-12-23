@@ -597,6 +597,11 @@ const withoutProjectText = () => T("A separate worktree needs a project — this
  * Create the worktree of a row (workflows/worktree.js createGraphWorktree, in the project of the run chat) and then
  * redeem once more if the run chat is free — otherwise the end of its turn or the tick redeems. If creation fails, the
  * row is dismissed (the reason names the error). If the row is no longer open by then (stopped, dismissed, deleted),
+// What a creation wrote down before it began (createGraphWorktree `plan`) — `null` without one.
+function worktreePlan(z) {
+  try { const v = JSON.parse(z.worktreeInfo || "null"); return v?.dir ? v : null; } catch { return null; }
+}
+
  * the fresh worktree is removed again right away. The body only runs in the next microtask — so the promise is in the
  * map before any path removes it again.
  */
@@ -613,10 +618,18 @@ function worktreeCreateStart(z, runChat) {
       // `worktrees/` in the main instance, `copy-worktrees/<name>/` in a copy. The instance is asked ONCE and serves
       // root and creation: the same copy, never two answers.
       const inst = instanceOfChat(runChat);
-      info = await createGraphWorktree({ startId: z.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst });
+      // The plan of an earlier creation without its path: the server ended in the middle of it. No run ever worked there, and
+      // the plan names only what that creation made itself — it goes before the folder and the branch are made anew.
+      const left = worktreePlan(z);
+      if (left) {
+        const removal = await removeGraphWorktree(left, { force: true });
+        if (removal.error.length) console.error("[graph-start] half-created worktree:", z.id, removal.error.join(" · "));
+      }
+      info = await createGraphWorktree({ startId: z.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst,
+        plan: (p) => store.changeGraphStart(z.id, { worktreeInfo: JSON.stringify(p) }) });
     } catch (e) {
       worktreeCreate.delete(z.id);
-      const now = store.graphStart(z.id);
+      const now = store.changeGraphStart(z.id, { worktreeInfo: "" }); // it cleaned up after itself, the plan is moot
       const text = String(e?.message || e).slice(0, 400);
       console.error("[graph-start] worktree not created:", z.id, text);
       if (now && WAITING.includes(now.status)) {
@@ -722,8 +735,8 @@ function wakeGraphStarts() {
 function graphStartsRestartGrace() {
   for (const z of store.graphStartsInStatus(["earmarked"])) {
     // A background row is only still `earmarked` if its worktree was being created when the server fell: redeem once
-    // more (a half-created folder dismisses it with the creation error). With a finished worktree the wait queue
-    // below takes it.
+    // more (worktreeCreateStart first removes what the interrupted creation left). With a finished worktree the wait
+    // queue below takes it.
     if (z.background) {
       if (!z.worktree || z.worktreePath) continue;
       try { if (chatFree(z.childChatId)) redeem(z); } catch (e) { console.error("[graph-start] restart:", z.id, e?.message || e); }

@@ -1,7 +1,7 @@
 // The own worktree of a graph workflow run. A leaf: it knows neither rows nor runs — creating, checking and removing is
 // driven by `graph-start.js`/`graph-background.js`.
 //
-// createGraphWorktree({ startId, project, root, kind })   from EVERY repo of the project (git.js:projectRepos, the same
+// createGraphWorktree({ startId, project, root, kind, plan })   from EVERY repo of the project (git.js:projectRepos, the same
 //                                  resolution as the git tree and a subagent's worktree) a worktree in ONE run folder
 //                                  `<root>/graph-<startId>` — each repo under its usual relative path, the repo of
 //                                  the project folder itself as the run folder. Branch per repo
@@ -12,6 +12,8 @@
 //                                  LINKED absolutely (each link anchored in `info/exclude`, otherwise `git add -A`
 //                                  would commit it); both are listed in `info.own`. No repo ⇒ error `reason: "repo"`.
 //                                  If creation fails halfway, the function removes what it created and then throws.
+//                                  `plan(info)` is called BEFORE each `worktree add`, with that repo already in it: whoever
+//                                  stores it can remove a creation the server did not survive (removeGraphWorktree).
 // graphWorktreeChanged(info)       true as soon as a repo carries something a removal would destroy: a line in
 //                                  `status --porcelain` other than the own copies/links, or commits on HEAD, on the run's
 //                                  branch or only in the worktree's reflog (the rule: runtime/worktree-work.js).
@@ -265,7 +267,7 @@ export async function graphWorktreeRepos(project, inst = instanceOf(project?.id)
  * folders (required; the caller takes the worktree root of the runtime folder, runs/runtime-location.js — the same as
  * for the subagents' worktrees).
  */
-export async function createGraphWorktree({ startId, project, root, instance = undefined, kind = "graph" } = {}) {
+export async function createGraphWorktree({ startId, project, root, instance = undefined, kind = "graph", plan = null } = {}) {
   if (!startId) throw new Error("createGraphWorktree: startId missing");
   if (!WORKTREE_KINDS.includes(kind)) throw new Error(`createGraphWorktree: kind ${JSON.stringify(kind)} — allowed: ${WORKTREE_KINDS.join(", ")}`);
   const baseValue = root || "";
@@ -295,13 +297,15 @@ export async function createGraphWorktree({ startId, project, root, instance = u
       // An existing branch belongs to another (or a crashed) run — never adopt it, never delete it.
       const already = await git(k.root, ["rev-parse", "--verify", "--quiet", `refs/heads/${info.branch}`], inst);
       if (already.ok) throw new Error(T`In the repo "${k.name}" the branch ${info.branch} already exists.`);
+      const entry = { name: k.name, relPath: k.relPath, root: k.root, target, base: base.out.trim() };
+      plan?.({ ...info, repos: [...info.repos, entry] });
       const add = await git(k.root, ["worktree", "add", "-b", info.branch, target, "HEAD"], inst);
       if (!add.ok) {
         // `-b` creates the branch before the checkout — if the checkout fails, it would otherwise be left behind.
         await git(k.root, ["branch", "-D", info.branch], inst);
         throw new Error(T`Worktree for "${k.name}" could not be created: ${add.err || add.out}`);
       }
-      info.repos.push({ name: k.name, relPath: k.relPath, root: k.root, target, base: base.out.trim() });
+      info.repos.push(entry);
       if (inst) { // see header "FILE WORK WITH AN INSTANCE": none of this in the backend
         await ownInProject(inst, { target, root: k.root, entries: await ownEntries(k.root, inst), info });
         // The LFS files of the worktree, only in a repo with LFS files, with the per-host credentials
@@ -384,7 +388,8 @@ export async function removeGraphWorktree(info, { force = false } = {}) {
   }
   for (const r of info.repos || []) {
     if (!fs.existsSync(r.root)) { error.push(`repo ${r.root} missing`); continue; }
-    const rm = await git(r.root, ["worktree", "remove", "--force", r.target]);
+    // With `force` twice: a creation that was killed leaves its worktree locked ("initializing").
+    const rm = await git(r.root, ["worktree", "remove", "--force", ...(force ? ["--force"] : []), r.target]);
     if (!rm.ok) {
       // Folder already gone (deleted by hand): `prune` clears the bookkeeping in the repo.
       if (!fs.existsSync(r.target)) await git(r.root, ["worktree", "prune"]);
