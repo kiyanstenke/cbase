@@ -120,6 +120,8 @@ const ALLOWED = [
     reason: "`<data>/git-access.key.<pid>.tmp` — data folder of B, mounted in no container" },
   { file: "projectbox/cli-home.js", contains: "fs.rmSync(tmp, { force: true })", count: 1, kind: "individual",
     reason: "writeAtomic: its own tmp remainder (fixed name with pid and time) next to a file of the CLI home, not recursive — a container mounts the CLI home; a parent folder swapped there would steer the unlink to a file of the same name in B (only this one name, no tree)" },
+  { file: "projectbox/cli-home.js", contains: "if (!removeInRuntimeFolder(part)) fs.rmSync(part, { recursive: true, force: true });", count: 1, kind: "individual",
+    reason: "sessions of the CLI home: what an aborted copy left under its own fixed name `.<name>.cbase-part`; first removeInRuntimeFolder (never through a link), rmSync only as fallback outside a runtime folder" },
   { file: "projectbox/instance.js", contains: "fs.rmSync(a.target, { force: true })", count: 1, kind: "individual",
     reason: "an EMPTY placeholder (statSync size 0) before the start, not recursive; first removeInRuntimeFolder (runs/runtime-write.js, if it lies in the runtime folder), rmSync only as fallback — a swapped parent folder would steer this fallback to a file of the same name in B (one fixed name, no tree)" },
   { file: "projectbox/instance.js", contains: "if (st) { if (!removeInRuntimeFolder(link)) fs.rmSync(link, { force: true }); }", count: 1, kind: "individual",
