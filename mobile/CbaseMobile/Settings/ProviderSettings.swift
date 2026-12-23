@@ -51,8 +51,13 @@ struct ProviderSettingsView: View {
                         Circle()
                             .fill(provider.connected ? Color.green : Color.secondary.opacity(0.35))
                             .frame(width: 8, height: 8)
-                        Text(provider.connected ? L("Connected") : L("Not connected"))
-                            .font(.subheadline)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(statusLine(provider))
+                                .font(.subheadline)
+                            if provider.id == "claude", provider.connected, let email = account?.email {
+                                Text(email).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
                         Spacer()
                         if provider.connected {
                             PillButton(title: busy == provider.id ? "…" : L("Disconnect"), destructive: true) {
@@ -66,13 +71,6 @@ struct ProviderSettingsView: View {
                                 connecting = provider.id
                             }
                             .accessibilityIdentifier("provider-connect-\(provider.id)")
-                        }
-                    }
-                    if provider.id == "claude", provider.connected, let account {
-                        if let email = account.email { metaRow(L("Email"), email) }
-                        if let org = account.orgName { metaRow(L("Organization"), org) }
-                        if let plan = account.subscriptionType {
-                            metaRow(L("Plan##subscription"), planLabels[plan] ?? plan)
                         }
                     }
                     if connecting == provider.id {
@@ -160,8 +158,7 @@ struct ProviderSettingsView: View {
                         .accessibilityIdentifier("openrouter-key-save")
                     }
                     CbSettingRow(
-                        title: L("Only providers without data retention"),
-                        hint: L("OpenRouter only routes to providers that do not store requests (zero data retention).")
+                        title: L("Only providers without data retention")
                     ) {
                         Toggle("", isOn: Binding(
                             get: { access.onlyWithoutSaving },
@@ -177,8 +174,7 @@ struct ProviderSettingsView: View {
                         .accessibilityIdentifier("openrouter-zdr")
                     }
                     CbSettingRow(
-                        title: L("No data use by providers"),
-                        hint: L("Providers that use requests for training or otherwise are skipped.")
+                        title: L("No data use by providers")
                     ) {
                         Toggle("", isOn: Binding(
                             get: { access.noDataUsage },
@@ -280,17 +276,11 @@ struct ProviderSettingsView: View {
         }
     }
 
-    /// The "Active" mark with its explanation; it explains exactly THIS mark, so it sits on it.
+    /// The "Active" mark: this provider handles new chats and the side tasks.
     private var activeMarker: some View {
-        HStack(spacing: 0) {
-            Text(L("Active"))
-                .cbFont(9.5, weight: .bold)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color.accentColor.opacity(0.16), in: Capsule())
-                .foregroundStyle(.tint)
-            CbInfoButton(text: L("The active provider handles new chats and all AI side tasks (titles, context curation). Sign in here and switch between providers anytime."))
-        }
+        Text(L("Active"))
+            .cbFont(12, weight: .medium)
+            .foregroundStyle(.tint)
     }
 
     /// The default model, only when there is anything to choose. For OpenRouter the whole catalog: the row opens the searchable
@@ -349,7 +339,7 @@ struct ProviderSettingsView: View {
     @ViewBuilder
     private func capsRow(_ provider: ProviderInfo) -> some View {
         if let caps = provider.caps {
-            // The same five chips in the same order as `CAPS` on the web client.
+            // The same five capabilities in the same order as `CAPS` on the web client.
             let entries: [(String, Bool)] = [
                 (L("Permission prompts"), caps.permissionPrompt),
                 (L("Plan mode"), caps.plan),
@@ -357,37 +347,21 @@ struct ProviderSettingsView: View {
                 (L("Reasoning effort"), caps.effort),
                 (L("Images"), caps.vision)
             ]
-            // Horizontally scrollable: capability names must not break mid-word.
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(entries, id: \.0) { entry in
-                        HStack(spacing: 3) {
-                            Image(systemName: entry.1 ? "checkmark" : "minus")
-                                .font(.symbol(8, weight: .bold))
-                            Text(entry.0)
-                                .cbFont(10, weight: .medium)
-                                .fixedSize()
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(
-                            entry.1 ? Color.accentColor.opacity(0.12) : Color.secondary.opacity(0.1),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(entry.1 ? Color.accentColor : Color.secondary)
-                    }
-                }
-                .padding(.vertical, 1)
+            // Only what is missing, as one quiet line; nothing when the provider can do everything.
+            let missing = entries.filter { !$0.1 }.map(\.0)
+            if !missing.isEmpty {
+                Text(L("Without: {list}", ["list": missing.joined(separator: ", ")]))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
     }
 
-    private func metaRow(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            Text(value).font(.caption.weight(.medium)).lineLimit(1)
-        }
+    /// "Connected · Max": the state and, for Claude, the plan.
+    private func statusLine(_ provider: ProviderInfo) -> String {
+        guard provider.connected else { return L("Not connected") }
+        guard provider.id == "claude", let plan = account?.subscriptionType else { return L("Connected") }
+        return "\(L("Connected")) · \(planLabels[plan] ?? plan)"
     }
 
     // ── Loading and saving ──

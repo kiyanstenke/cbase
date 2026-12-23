@@ -18,12 +18,12 @@ export const CHAT_FONT_KEY = "cbase-chat-font";
 
 export type ChatFont = "default" | "inter" | "geist" | "manrope";
 
-/** The choices; `label` and `hint` are English i18n keys. */
-export const CHAT_FONTS: { value: ChatFont; label: string; hint: string; family: string }[] = [
-  { value: "default", label: "Default", hint: "The app's font.", family: "var(--font-sans)" },
-  { value: "inter", label: "Inter", hint: "Made for screens: neutral, very legible, the font of many modern apps.", family: '"cbase Inter", var(--font-sans)' },
-  { value: "geist", label: "Geist", hint: "Crisp and technical, with a precise, modern look.", family: '"cbase Geist", var(--font-sans)' },
-  { value: "manrope", label: "Manrope", hint: "Modern and slightly rounded, open and friendly.", family: '"cbase Manrope", var(--font-sans)' },
+/** The choices; `label` is an English i18n key. */
+export const CHAT_FONTS: { value: ChatFont; label: string; family: string }[] = [
+  { value: "default", label: "Default", family: "var(--font-sans)" },
+  { value: "inter", label: "Inter", family: '"cbase Inter", var(--font-sans)' },
+  { value: "geist", label: "Geist", family: '"cbase Geist", var(--font-sans)' },
+  { value: "manrope", label: "Manrope", family: '"cbase Manrope", var(--font-sans)' },
 ];
 
 const VALID = new Set<string>(CHAT_FONTS.map((f) => f.value));

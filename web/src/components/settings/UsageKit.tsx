@@ -377,7 +377,6 @@ export function SubscriptionCard({ marker, name, window, empty, bottom, onOpen }
     <div className="cb-kit-pane rounded-2xl p-4" data-usage-card={name}>
       <button type="button" onClick={onOpen} disabled={!onOpen} className="flex w-full items-center justify-between gap-2 rounded-lg text-left enabled:hover:opacity-80">
         <span className="flex min-w-0 items-center gap-2">{marker}<span className="truncate text-[13.5px] font-semibold">{name}</span></span>
-        <span className="shrink-0 rounded-full bg-panel px-2 py-0.5 text-[10.5px] font-medium uppercase tracking-wide text-dim">{t("Plan##subscription")}</span>
       </button>
       {binding ? (
         <>

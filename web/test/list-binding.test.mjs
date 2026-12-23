@@ -253,30 +253,20 @@ test("browser: no mode any more — no picker, no table, the server always runs 
   assert.match(pw, /const resolveChatHeadless = \(_chat\) => playwrightHeadless\(\);/, "a chat can run visibly again");
 });
 
-// The language sample of the settings. Both clients show on the language page, per card, ONE real sentence from the UI, once in
-// German and once in English — the user sees what they get instead of reading it. The sentence stands as a literal in BOTH
-// clients (it is the sample itself, not a label; a route for it would be the intermediate layer that is merely cheaper). If one of
-// the two drifts away, web and iOS show different samples — and nothing would be red. The sentence must also be in both
-// dictionaries, otherwise the English card shows German text.
-test("language sample: web and iOS show the same sentence, and it is in both dictionaries", () => {
+// The language page. Whoever cannot read the current interface must still find the way back: both clients list every language under
+// its OWN name, never translated. Drops one side the native name (or runs it through the translation), the page is a dead end for
+// exactly the person who needs it.
+test("language page: web and iOS list the same languages, each under its own name", () => {
   const web = sourceOf("web", "src", "components", "settings", "LanguageSettings.tsx");
+  const list = [...web.matchAll(/\{ value: "([a-z]{2})", native: "([^"]+)" \}/g)].map((m) => [m[1], m[2]]);
+  assert.deepEqual(list, [["de", "Deutsch"], ["en", "English"]], "OPTIONS in LanguageSettings.tsx");
+  assert.match(web, /title=\{o\.native\}/, "the web card does not show the native name");
+  const kit = sourceOf("mobile", "CbaseMobile", "Kit", "Localization.swift");
+  const m = kit.match(/var nativeName: String \{ self == \.en \? "([^"]+)" : "([^"]+)" \}/);
+  assert.ok(m, "nativeName is in Localization.swift — renamed? Move the anchor, do not delete the test");
+  assert.deepEqual([m[2], m[1]], list.map(([, native]) => native), "web and iOS name the languages differently");
   const ios = sourceOf("mobile", "CbaseMobile", "Settings", "LanguageSettings.swift");
-  const mWeb = web.match(/^const EXAMPLE = "([^"]+)";$/m);
-  assert.ok(mWeb, "the declaration of EXAMPLE is in LanguageSettings.tsx — renamed? Move the anchor, do not delete the test");
-  const mIos = ios.match(/^private let languageProbe = "([^"]+)"$/m);
-  assert.ok(mIos, "the declaration of languageProbe is in LanguageSettings.swift — renamed? Move the anchor, do not delete the test");
-  assert.equal(mIos[1], mWeb[1], "web and iOS show different language samples");
-
-  // The sentence is looked up on the web via i18n-de.ts, on mobile via LocDE (which assembles the three tables) — a failure here
-  // means: the English card shows German text.
-  const set = mWeb[1];
-  const enWeb = sourceOf("web", "src", "lib", "i18n-de.ts");
-  assert.ok(enWeb.includes(`"${set}"`), `the language sample is missing in i18n-de.ts: "${set}"`);
-  const enIos = ["LocDE.swift", "LocDEBase.swift", "LocDEMobile.swift"]
-    .map((d) => sourceOf("mobile", "CbaseMobile", "Kit", d))
-    .join("\n");
-  assert.ok(enIos.includes(`"${set}"`), `the language sample is missing in the mobile dictionaries: "${set}"`);
-  console.log(`  [language sample] "${set}" — web == iOS, in both dictionaries`);
+  assert.match(ios, /CbSettingRow\(title: lang\.nativeName/, "the iOS row does not show the native name");
 });
 
 // The library of dynamic workflows. A stored workflow is called via `/name`; if it carries the name of a local slash command,

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { loadAutocompact, saveAutocompact, type AutocompactDoc } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { markerOnDenominator } from "@/lib/context-display";
+import { select } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
 
 // Auto-compact — the UI for the rule in autocompact.js (server).
@@ -333,7 +334,7 @@ export function AutocompactSetting() {
   // Both controls are SELECT LISTS: seven or twenty stages are not seven or twenty actions but a value on a scale — and two
   // differently built controls side by side would look like two different kinds of rule.
   const queue = (
-    title: string, set: string, identifier: string, choice: number | null,
+    title: string, set: string | undefined, identifier: string, choice: number | null,
     stagesList: number[], text: (n: number) => string, field: "percent" | "maxTokens",
     setChoice: (v: number | null) => void,
   ) => (
@@ -344,7 +345,7 @@ export function AutocompactSetting() {
         disabled={choice === null}
         aria-label={title}
         data-autocompact-global={identifier}
-        className="w-[150px] shrink-0 cursor-pointer rounded-xl border border-edge bg-panel px-3 py-2 text-[12.5px] outline-none transition-colors hover:bg-hover disabled:opacity-50"
+        className={`${select} w-[150px] shrink-0 cursor-pointer disabled:opacity-50`}
       >
         <option value="0">{t("Off")}</option>
         {stagesList.map((s) => <option key={s} value={String(s)}>{text(s)}</option>)}
@@ -358,18 +359,18 @@ export function AutocompactSetting() {
     <div data-autocompact-setting>
       <Group
         title={t("Auto-compact")}
-        hint={`${t("When a chat's context reaches either mark, cbase summarises the history after the run and continues with a fresh session — the same for Claude Code, Codex and third parties. The providers only compact at around 95 % themselves.")} ${t("Overridable per chat: the “Auto” menu on the context bar below the composer. Third-party providers additionally compact within a run at the same mark.")}`}
+        hint={t("Summarizes long chats on its own. Each chat can override this.")}
       >
         {queue(
           t("Share of the context window"),
-          t("Measured against the window of the model the chat runs on."),
+          undefined,
           "percent", value, stages, (s) => `${s} %`, "percent", setValue,
         )}
         {/* The cap in tokens. A share alone hangs on the context window, and that is 1,000,000 for almost all Claude models — 60 %
             there meant 600,000 tokens per request. */}
         {queue(
           t("No later than"),
-          t("Absolute cap in tokens, independent of the share above. Compaction happens at whichever point comes first; with both set to “Off”, nothing is compacted automatically."),
+          t("Whichever comes first."),
           "max", max, maxStages, tokenText, "maxTokens", setMax,
         )}
       </Group>

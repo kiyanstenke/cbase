@@ -85,26 +85,15 @@ struct NgrokSettings: View {
     private var group: some View {
         CbSettingGroup(
             title: L("Preview links"),
-            hint: L("Preview links to running services of your projects, through your own ngrok account. Anyone with a link sees the app without signing in to cbase.")
+            hint: L("Anyone with a link sees the app without signing in to cbase.")
         ) {
             if let access {
                 Text(modeSet(access))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("ngrok-mode")
-                // cbase cannot see the ngrok PLAN, only whether an API key is stored, so upgrading to Hobbyist changed nothing.
-                // The way forward is shown here, as on the web.
-                if access.mode == .dev {
-                    Text(L("cbase can't see your ngrok plan. On Hobbyist or higher, create a key in the ngrok dashboard under “API Keys” and enter it here — then every new link gets a name of its own, up to three at a time."))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .accessibilityIdentifier("ngrok-plan-hint")
-                }
                 if !access.sdk {
-                    Label(L("The ngrok SDK is not loaded on this server — links cannot be created."), systemImage: "exclamationmark.triangle")
+                    Label(L("ngrok is missing on this server — links can't be created."), systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -133,12 +122,12 @@ struct NgrokSettings: View {
     private func accessRows(_ access: NgrokAccess) -> some View {
         CbSettingRow(
             title: L("Authtoken"),
-            hint: access.authtoken ? L("stored") : L("not stored — without it there are no links"),
+            hint: access.authtoken ? L("stored") : L("not stored"),
             symbol: "key"
         )
         CbSettingRow(
             title: L("API key (optional)"),
-            hint: access.apiKey ? L("stored") : L("not stored — with it every link gets a name of its own"),
+            hint: access.apiKey ? L("stored") : L("not stored"),
             symbol: "key.horizontal"
         )
         HStack(spacing: 8) {
@@ -162,9 +151,9 @@ struct NgrokSettings: View {
     /// The mode as a sentence: off, free plan, own names.
     private func modeSet(_ access: NgrokAccess) -> String {
         switch access.mode {
-        case .off: return L("No authtoken stored — preview links are off.")
-        case .dev: return L("Authtoken only: always the same dev address, one link at a time.")
-        case .names: return L("With API key: a random name of its own per link, up to {n} at a time.", ["n": access.limit])
+        case .off: return L("not connected")
+        case .dev: return L("One link at a time, fixed address")
+        case .names: return L("Own name per link, up to {n} at a time", ["n": access.limit])
         case .none: return L("Unknown mode — this server is newer than the app.")
         }
     }
@@ -180,7 +169,7 @@ struct NgrokSettings: View {
                     .textSelection(.enabled)
             }
             if snapshot.active.isEmpty {
-                Text(L("No preview link active. You create one at the service (ports in the header)."))
+                Text(L("No preview link active."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -278,7 +267,7 @@ private struct NgrokAccessSheet: View {
                 } header: {
                     Text(L("Authtoken"))
                 } footer: {
-                    Text(L("In the ngrok dashboard under “Your Authtoken”. Enough for the free plan: one fixed address, one link at a time."))
+                    Text(L("In the ngrok dashboard under “Your Authtoken”."))
                 }
                 Section {
                     SecureField(apiKeyStored ? L("stored — leave empty to keep") : L("API key (optional)"), text: $apiKey)
@@ -288,7 +277,7 @@ private struct NgrokAccessSheet: View {
                 } header: {
                     Text(L("API key (optional)"))
                 } footer: {
-                    Text(L("In the ngrok dashboard under “API Keys” (Hobbyist and up). Then every link gets a random name of its own, released again when it ends."))
+                    Text(L("Hobbyist plan and up: own name per link"))
                 }
                 if !error.isEmpty {
                     Section {

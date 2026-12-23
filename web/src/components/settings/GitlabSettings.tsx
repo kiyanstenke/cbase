@@ -97,10 +97,7 @@ export function GitlabSettings({ onAccounts }: { onAccounts?: (accounts: GitlabA
     <div>
       {error && <div className="mb-3"><Hint tone="danger">{error}</Hint></div>}
 
-      <Group
-        title={t("Accounts")}
-        hint={t("Connected accounts for workflow triggers: cbase polls GitLab regularly and starts workflows on new merge requests, work items, comments, pushes or pipelines.")}
-      >
+      <Group title={t("Accounts")} hint={t("For workflow triggers.")}>
         {accounts.length === 0 && !adding && (
           <div className="px-3.5 py-6 text-center text-[13px] text-dim">
             {t("No GitLab account connected yet.")}
@@ -167,17 +164,11 @@ export function GitlabSettings({ onAccounts }: { onAccounts?: (accounts: GitlabA
           </div>
         ))}
 
-        {/* The two sentences about the token stand HERE, not as a footnote under the page: they belong in the moment someone wants
-            to fetch and enter a token. */}
+        {/* Where the token comes from stands HERE and only while connecting: that is the moment it is needed. */}
         <Row
           wide
           title={t("Connect GitLab")}
-          hint={
-            <>
-              {t("Create one in GitLab under Profile → Access Tokens. read_api is enough for listening; use api if the agent should also write (comments, MRs).")}{" "}
-              {t("The token stays on this machine (or in your server environment) and is never returned to the interface.")}
-            </>
-          }
+          hint={adding ? t("Token from GitLab → Profile → Access Tokens. read_api is enough; api if agents should also write.") : undefined}
         >
           {adding ? (
             <div className="flex flex-col gap-2">

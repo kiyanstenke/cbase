@@ -41,9 +41,9 @@ export function NgrokLogo({ width = 26 }: { width?: number }) {
   );
 }
 
-const SERVICES: { key: ServiceKey; name: string; logo: (large: boolean) => ReactNode }[] = [
-  { key: "gitlab", name: "GitLab", logo: (large) => <GitlabLogo size={large ? 26 : 19} /> },
-  { key: "ngrok", name: "ngrok", logo: (large) => <span className="text-fg"><NgrokLogo width={large ? 34 : 26} /></span> },
+const SERVICES: { key: ServiceKey; name: string; logo: ReactNode }[] = [
+  { key: "gitlab", name: "GitLab", logo: <GitlabLogo size={19} /> },
+  { key: "ngrok", name: "ngrok", logo: <span className="text-fg"><NgrokLogo width={26} /></span> },
 ];
 
 type Situation = { text: string; tone: "ok" | "off" | "error" | "open" };
@@ -82,7 +82,6 @@ export function IntegrationsSettings({ start }: { start?: string }) {
     return { text: access.mode === "names" ? t("own name per link") : t("dev address only"), tone: "ok" };
   };
   const active = SERVICES.find((d) => d.key === choice) ?? SERVICES[0];
-  const activeSituation = situation(active.key);
 
   return (
     <div className="flex flex-col gap-4 @[600px]/kit:flex-row @[600px]/kit:items-start @[600px]/kit:gap-6">
@@ -104,7 +103,7 @@ export function IntegrationsSettings({ start }: { start?: string }) {
                 on ? "bg-edge" : "hover:bg-hover"
               }`}
             >
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px] border border-edge bg-panel">{d.logo(false)}</span>
+              <span className="grid h-7 w-7 shrink-0 place-items-center">{d.logo}</span>
               <span className="flex min-w-0 flex-col">
                 <span className={`truncate text-[13.5px] font-medium ${on ? "text-fg" : "text-fg/90"}`}>{d.name}</span>
                 <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-dim">
@@ -119,16 +118,6 @@ export function IntegrationsSettings({ start }: { start?: string }) {
 
       <div className="min-w-0 flex-1">
         <AnimatedSwitch token={choice}>
-          <div className="mb-5 flex items-center gap-3" data-integration-header={active.key}>
-            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-edge bg-panel">{active.logo(true)}</span>
-            <div className="min-w-0">
-              <div className="truncate text-[15px] font-semibold tracking-tight">{active.name}</div>
-              <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-dim">
-                <Point tone={activeSituation.tone} />
-                <span className="truncate">{activeSituation.text}</span>
-              </div>
-            </div>
-          </div>
           {active.key === "gitlab" ? <GitlabSettings onAccounts={setAccounts} /> : <NgrokSettings />}
         </AnimatedSwitch>
       </div>

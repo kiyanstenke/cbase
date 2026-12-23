@@ -36,7 +36,7 @@ struct WorkflowCapSection: View {
     @State private var round = 0
 
     private var hint: String {
-        L("At most this many agents run at the same time, across all workflows together (default {n}). The rest wait and start as soon as a slot frees up. A single run is additionally limited to {run}.",
+        L("Default {n}, at most {run} per run.",
           ["n": String(snapshot?.preset ?? 8), "run": snapshot.map { String($0.runCap) } ?? "—"])
     }
 

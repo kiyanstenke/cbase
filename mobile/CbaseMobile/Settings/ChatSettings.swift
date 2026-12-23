@@ -78,10 +78,10 @@ struct ChatAutoArchiveSection: View {
     @State private var inFlight: Task<Void, Never>?
 
     var body: some View {
-        CbSettingGroup(title: L("Archive##noun")) {
+        CbSettingGroup {
             CbSettingRow(
                 title: L("Archive chats automatically"),
-                hint: L("Pinned chats and chats with open work stay. Nothing is deleted.")
+                hint: L("Pinned chats and open work stay.")
             ) {
                 if let s = snapshot {
                     Toggle("", isOn: Binding(
@@ -110,8 +110,7 @@ struct ChatAutoArchiveSection: View {
             }
 
             CbSettingRow(
-                title: L("After days without a new message"),
-                hint: L("Every message resets the clock — including one from an agent or a scheduled task. 1 to 365 days are allowed.")
+                title: L("After days without a new message")
             ) {
                 if let s = snapshot {
                     HStack(spacing: 8) {

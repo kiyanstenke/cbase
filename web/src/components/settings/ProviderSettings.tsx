@@ -11,7 +11,7 @@ import { defaultLevelEntries } from "@/lib/effort";
 import { AnthropicMark, OpenAIMark, OpenRouterMark } from "@/components/ProviderMarks";
 import { ModelChoice, type ModelGroup, type ModelOption } from "@/components/ModelChoice";
 import { field, ghostSm, primary, quietDangerSm, Toggle, select as selectCls } from "@/components/CbKit";
-import { Group, Info, Ring, Row, type Tone } from "@/components/settings/SettingsKit";
+import { Group, Ring, Row, type Tone } from "@/components/settings/SettingsKit";
 import { usd } from "@/components/settings/UsageKit";
 import type { RingWindow } from "@/components/TopNav";
 
@@ -78,35 +78,24 @@ const CAPS: { key: keyof ProviderCaps; label: string }[] = [
 ];
 
 function Dot({ ok }: { ok: boolean }) { return <span className={`h-2 w-2 shrink-0 rounded-full ${ok ? "bg-[#1a7f37]" : "bg-dim/40"}`} />; }
-function CheckIcon() { return <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 8.5l3.5 3.5L13 4.5" /></svg>; }
-function DashIcon() { return <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><path d="M4 8h8" /></svg>; }
-
-function CapChip({ ok, label }: { ok: boolean; label: string }) {
-  return <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${ok ? "bg-accent/12 text-accent" : "bg-hover text-dim/60"}`}>{ok ? <CheckIcon /> : <DashIcon />}{label}</span>;
-}
-function Meta({ label, value }: { label: string; value: string }) {
-  return <div className="flex items-baseline gap-3"><span className="w-[84px] shrink-0 text-[11px] text-dim">{label}</span><span className="min-w-0 flex-1 truncate text-[12px] font-medium">{value}</span></div>;
-}
-
 // Card frame — ONE shape for native and third-party cards, so a new provider does not look different from a built-in
 // one. `edge`/accent edge means "active" here.
 const card = (on: boolean) =>
-  `flex h-full flex-col rounded-2xl border p-4 text-left transition-colors ${on ? "border-accent/55 bg-accent/[0.035]" : "border-edge bg-bg"}`;
-const markerTile = "grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-edge bg-panel text-fg";
+  `cb-kit-pane flex h-full flex-col rounded-2xl p-4 text-left transition-colors ${on ? "border-accent/55!" : ""}`;
+const markerTile = "grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-hover text-fg";
 
-/**
- * The "Active" mark with its explanation.
- *
- * The sentence explains exactly THIS mark, so it sits on it instead of in a paragraph under the page heading.
- */
+/** The "Active" mark: this provider handles new chats and the side tasks. */
 function ActiveMarker() {
   const t = useT();
-  return (
-    <span className="flex items-center gap-1">
-      <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">{t("Active")}</span>
-      <Info text={t("The active provider handles new chats and all AI side tasks (titles, context curation). Sign in here and switch between providers anytime.")} />
-    </span>
-  );
+  return <span className="text-[11.5px] font-medium text-accent">{t("Active")}</span>;
+}
+
+/** What this provider cannot do, as one quiet line — nothing when it can do everything. */
+function MissingCaps({ caps }: { caps: ProviderInfo["caps"] }) {
+  const t = useT();
+  const missing = CAPS.filter((c) => !caps[c.key]).map((c) => t(c.label));
+  if (!missing.length) return null;
+  return <p className="mt-3 text-[11.5px] text-dim">{t("Without: {list}", { list: missing.join(", ") })}</p>;
 }
 
 /**
@@ -144,7 +133,6 @@ function QuotaBlock({ k }: { k: Quota }) {
         label={
           <span className="block max-w-[112px]">
             {k.name}
-            {reset && <><br />{t("resets {reset}", { reset })}</>}
           </span>
         }
       />
@@ -449,9 +437,9 @@ function NativeCard({ p, active, quota, connecting, switching, busy, account, on
   const on = active === p.id;
   const isClaude = p.id === "claude";
   const mark = isClaude ? <AnthropicMark /> : <OpenAIMark />;
-  const subtitle = isClaude ? t("Runs via the Claude Code CLI with your Claude plan.") : t("Runs via the codex CLI with your ChatGPT subscription.");
   const statusSuffix = !isClaude && p.connected && p.authMethod === "chatgpt" ? t("ChatGPT subscription") : "";
-  const accountData = isClaude && p.connected && account && (account.email || account.orgName || account.subscriptionType);
+  const plan = isClaude && p.connected && account?.subscriptionType ? PLAN[account.subscriptionType] || account.subscriptionType : statusSuffix;
+  const email = isClaude && p.connected ? account?.email : "";
   return (
     <article className={card(on)} data-set-provider={p.id}>
       <div className="flex items-start gap-3">
@@ -461,18 +449,18 @@ function NativeCard({ p, active, quota, connecting, switching, busy, account, on
             <h3 className="text-[14.5px] font-semibold">{p.label}</h3>
             {on && <ActiveMarker />}
           </div>
-          <p className="mt-0.5 text-[11.5px] leading-snug text-dim">{subtitle}</p>
+          <p className="mt-1 flex items-center gap-1.5 text-[12px] text-dim">
+            <Dot ok={p.connected} />
+            <span className="min-w-0 truncate">{p.connected ? t("Connected") : t("Not connected")}{plan && ` · ${plan}`}</span>
+          </p>
+          {email && <p className="mt-0.5 truncate text-[12px] text-dim" title={account?.orgName || undefined}>{email}</p>}
+          <MissingCaps caps={p.caps} />
         </div>
         <QuotaBlock k={quota} />
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-edge pt-3">
-        <Dot ok={p.connected} />
-        <span className="text-[12.5px] font-medium">
-          {p.connected ? t("Connected") : t("Not connected")}
-          {statusSuffix && <span className="font-normal text-dim"> · {statusSuffix}</span>}
-        </span>
-        <span className="flex-1" />
+      <span className="flex-1" />
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         {!on && p.connected && (
           <button onClick={() => onActivate(p.id)} disabled={!!switching} className={`${ghostSm} disabled:opacity-50`}>
             {switching === p.id ? t("Switching…") : t("Activate")}
@@ -488,15 +476,6 @@ function NativeCard({ p, active, quota, connecting, switching, busy, account, on
         )}
       </div>
 
-      {accountData && (
-        <div className="mt-3 flex flex-col gap-1 border-t border-edge pt-3">
-          {account.email && <Meta label={t("Email")} value={account.email} />}
-          {account.orgName && <Meta label={t("Organization")} value={account.orgName} />}
-          {account.subscriptionType && <Meta label={t("Plan##subscription")} value={PLAN[account.subscriptionType] || account.subscriptionType} />}
-        </div>
-      )}
-
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">{CAPS.map((c) => <CapChip key={c.key} ok={!!p.caps[c.key]} label={t(c.label)} />)}</div>
     </article>
   );
 }
@@ -526,7 +505,6 @@ function OpenRouterCard({ p, access, active, quota, switching, busy, onActivate,
   const state = access && access.onlyWithoutSaving !== null && access.noDataUsage !== null
     ? { onlyWithoutSaving: access.onlyWithoutSaving, noDataUsage: access.noDataUsage }
     : null;
-  const subtitle = t("The whole catalog with tools behind one key — billed by usage.");
   const modelCount = p ? p.models.filter((m) => m.id).length : 0;
 
   async function save() {
@@ -544,18 +522,19 @@ function OpenRouterCard({ p, access, active, quota, switching, busy, onActivate,
             <h3 className="text-[14.5px] font-semibold">{p?.label || "OpenRouter"}</h3>
             {on && <ActiveMarker />}
           </div>
-          <p className="mt-0.5 text-[11.5px] leading-snug text-dim">{subtitle}</p>
+          <p className="mt-1 flex items-center gap-1.5 text-[12px] text-dim" data-openrouter-key={access === null ? "unknown" : set ? "set" : "missing"}>
+            <Dot ok={set} />
+            <span className="min-w-0 truncate">
+              {access === null ? t("state unknown") : set ? t("Key stored") : t("No key")}
+              {set && modelCount > 0 && ` · ${t("{n} models", { n: modelCount })}`}
+            </span>
+          </p>
+          {p && <MissingCaps caps={p.caps} />}
         </div>
         <QuotaBlock k={quota} />
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-edge pt-3">
-        <Dot ok={set} />
-        <span className="text-[12.5px] font-medium" data-openrouter-key={access === null ? "unknown" : set ? "set" : "missing"}>
-          {access === null ? t("state unknown") : set ? t("Key stored") : t("No key")}
-          {set && modelCount > 0 && <span className="font-normal text-dim"> · {t("{n} models", { n: modelCount })}</span>}
-        </span>
-        <span className="flex-1" />
+      {(set || (!on && connected)) && <div className="mt-3 flex flex-wrap items-center gap-2">
         {!on && connected && (
           <button onClick={() => onActivate(OPENROUTER_ID)} disabled={!!switching} className={`${ghostSm} disabled:opacity-50`}>
             {switching === OPENROUTER_ID ? t("Switching…") : t("Activate")}
@@ -566,7 +545,7 @@ function OpenRouterCard({ p, access, active, quota, switching, busy, onActivate,
             {busy ? "…" : t("Remove key")}
           </button>
         )}
-      </div>
+      </div>}
 
       <form className="mt-3 flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <input
@@ -587,8 +566,7 @@ function OpenRouterCard({ p, access, active, quota, switching, busy, onActivate,
       <div className="mt-3 flex flex-col gap-2.5 border-t border-edge pt-3">
         <div className="flex items-center gap-3" data-openrouter-toggle="onlyWithoutSaving">
           <div className="min-w-0 flex-1">
-            <div className="text-[12.5px] font-medium">{t("Only providers without data retention")}</div>
-            <div className="text-[11.5px] leading-snug text-dim">{t("Requests only go to endpoints that keep nothing (zero data retention).")}</div>
+            <div className="text-[12.5px]">{t("Only providers without data retention")}</div>
           </div>
           <Toggle
             on={state?.onlyWithoutSaving === true}
@@ -598,8 +576,7 @@ function OpenRouterCard({ p, access, active, quota, switching, busy, onActivate,
         </div>
         <div className="flex items-center gap-3" data-openrouter-toggle="noDataUsage">
           <div className="min-w-0 flex-1">
-            <div className="text-[12.5px] font-medium">{t("No data use by providers")}</div>
-            <div className="text-[11.5px] leading-snug text-dim">{t("Providers that store requests or use them for training are skipped.")}</div>
+            <div className="text-[12.5px]">{t("No data use by providers")}</div>
           </div>
           <Toggle
             on={state?.noDataUsage === true}
@@ -608,8 +585,6 @@ function OpenRouterCard({ p, access, active, quota, switching, busy, onActivate,
           />
         </div>
       </div>
-
-      {p && <div className="mt-3 flex flex-wrap items-center gap-1.5">{CAPS.map((c) => <CapChip key={c.key} ok={!!p.caps[c.key]} label={t(c.label)} />)}</div>}
     </article>
   );
 }

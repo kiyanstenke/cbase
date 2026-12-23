@@ -53,11 +53,11 @@ export function ChatSettings() {
       <Group>
         <Row
           title={t("Archive chats automatically")}
-          hint={t("Pinned chats and chats with open work stay. Nothing is deleted.")}
+          hint={t("Pinned chats and open work stay.")}
         >
           <Toggle on={status?.enabled ?? false} onClick={toggle} disabled={status === null} />
         </Row>
-        <Row title={t("Archive after")} hint={t("Whole days from 1 to 365. Applies to the chats of all workspaces.")}>
+        <Row title={t("Archive after")}>
           <span className="flex items-center gap-2">
             <input
               type="number" min={AUTO_ARCHIVE_DAYS.min} max={AUTO_ARCHIVE_DAYS.max} step={1}

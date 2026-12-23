@@ -82,7 +82,7 @@ const WORDS = {
     project_categorize: "Classify project", project_merge: "Merge project context", project_assign: "Assign project",
     context_maintain: "Curate context", services: "Detect services", retrieval: "Summary on request", outer_loop: "Outer loop",
   },
-  equivalent: "Estimate at API list price — the subscription counts its quota itself.",
+  equivalent: "Estimate at API list prices.",
   // If web and iOS differ, the web wording wins.
   gate: "Do not start a new turn above {pct}%",
 };

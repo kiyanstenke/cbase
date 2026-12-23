@@ -125,10 +125,7 @@ struct AdministrationSettingsView: View {
             }
             if let snapshot = model.snapshot {
                 AdministrationServerGroup(server: snapshot.server)
-                CbSettingGroup(
-                    title: L("Users"),
-                    hint: L("Every change applies to the container right away and also holds when the gateway recreates it.")
-                ) {
+                CbSettingGroup(title: L("Users")) {
                     Button {
                         createOpen = true
                     } label: {
@@ -201,11 +198,6 @@ private struct AdministrationServerGroup: View {
                             }
                         }
                     }
-                if let r = server.reserveBytes {
-                    Text(L("The mark shows where the host's reserve ({r}) begins.", ["r": administrationGiBText(r)]))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
             }
             .padding(.vertical, 2)
             .accessibilityIdentifier("administration-server")
@@ -215,7 +207,7 @@ private struct AdministrationServerGroup: View {
             }
             if server.overcommitted {
                 Label(
-                    L("Overcommitted: the RAM limits together exceed what the host has after its reserve. That is allowed — limits are caps, not reservations."),
+                    L("The limits together exceed the available RAM. That is allowed."),
                     systemImage: "exclamationmark.triangle"
                 )
                 .font(.caption)
@@ -308,7 +300,7 @@ struct AdministrationUserView: View {
             Button(L("Delete with data"), role: .destructive) { Task { await erase(withData: true) } }
             Button(L("Cancel"), role: .cancel) {}
         } message: {
-            Text(L("Workspaces, chats and provider logins (the volumes) — cannot be undone. Without it they stay on the server."))
+            Text(L("Cannot be undone. Without the data, workspaces, chats and provider logins stay on the server."))
         }
     }
 
@@ -325,7 +317,7 @@ struct AdministrationUserView: View {
             }
             if model.runningStill.contains(n.id) {
                 Section {
-                    Label(L("Still running — the gateway did not answer in time and keeps working. The page reloads until the state shows it."),
+                    Label(L("Still running — this updates by itself."),
                           systemImage: "hourglass")
                         .font(.footnote)
                         .foregroundStyle(.orange)
@@ -337,7 +329,7 @@ struct AdministrationUserView: View {
                 resourcesGroup(n, e, busy: busy)
             } else {
                 Section {
-                    Text(L("The gateway reported no stored limits for this user."))
+                    Text(L("No stored limits."))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -428,8 +420,7 @@ struct AdministrationUserView: View {
                 .accessibilityIdentifier("administration-ram")
             }
             if toTight, let v = n.consumption?.ramBytes {
-                Text(L("Less than the usage ({v}) plus {clearance} headroom — the gateway rejects that.",
-                       ["v": administrationGiBText(v), "clearance": "\(Int(AdministrationContract.ramBufferBytes / 1024 / 1024)) MiB"]))
+                Text(L("Too little — {v} are in use.", ["v": administrationGiBText(v)]))
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
@@ -594,7 +585,7 @@ private struct AdministrationCreateSheet: View {
                         ForEach(AdministrationContract.roles, id: \.self) { r in Text(administrationRoleWord(r)).tag(r) }
                     }
                 } footer: {
-                    Text(L("The new user gets the template limits; you can change them afterwards in their row."))
+                    Text(L("Limits can be changed afterwards."))
                 }
                 if !error.isEmpty {
                     Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.footnote) }

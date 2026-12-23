@@ -85,7 +85,7 @@ export function UsageOpenRouter() {
         {credit === null ? (
           <Row title={<span className="text-dim">{t("Loading…")}</span>} />
         ) : !g || !g.known ? (
-          <Row title={t("Unavailable")} hint={t("Without a key, or when OpenRouter does not answer, there is no figure here.")} />
+          <Row title={t("Unavailable")} />
         ) : (
           <>
             <Row title={t("Left")}><span className="text-[15px] font-semibold tabular-nums" data-or-credit-rest>{usd(g.restUsd, loc)}</span></Row>

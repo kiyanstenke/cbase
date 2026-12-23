@@ -21,10 +21,11 @@ struct SaverSection: View {
     @State private var round = 0
 
     var body: some View {
-        CbSettingGroup(title: L("Computing power")) {
+        CbSettingGroup {
             CbSettingRow(
                 title: L("Spare computing power"),
-                hint: L("Commands of subagents, workflow and outer-loop agents and monitors run at lower CPU priority, and under full load a new command of theirs waits up to two minutes — a chat's main agent never does.")
+                hint: L("Background agents yield to your chats."),
+                    info: L("Commands of background agents run at lower priority and wait up to two minutes under full load. A chat's main agent never waits.")
             ) {
                 if let value = on {
                     Toggle("", isOn: Binding(get: { value }, set: { fresh in Task { await save(fresh) } }))

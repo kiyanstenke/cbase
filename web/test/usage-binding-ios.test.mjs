@@ -90,7 +90,7 @@ const WORD_ROLE = {
   project_categorize: "Classify project", project_merge: "Merge project context", project_assign: "Assign project",
   context_maintain: "Curate context", services: "Detect services", retrieval: "Summary on request", outer_loop: "Outer loop",
 };
-const EQUIVALENT_HINT = "Estimate at API list price — the subscription counts its quota itself.";
+const EQUIVALENT_HINT = "Estimate at API list prices.";
 
 const FILES = {
   models: ios("Models", "UsageModels.swift"),

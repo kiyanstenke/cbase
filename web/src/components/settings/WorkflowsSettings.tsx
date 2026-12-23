@@ -54,11 +54,12 @@ function SaverGroup() {
   }
 
   return (
-    <Group title={t("Computing power")}>
+    <Group>
       <div data-cpu-saver>
         <Row
           title={t("Spare computing power")}
-          hint={t("Commands of subagents, workflow and outer-loop agents and monitors run at lower CPU priority, and under full load a new command of theirs waits up to two minutes — a chat's main agent never does.")}
+          hint={t("Background agents yield to your chats.")}
+          info={t("Commands of background agents run at lower priority and wait up to two minutes under full load. A chat's main agent never waits.")}
         >
           <Toggle on={on ?? false} onClick={() => void toggle()} disabled={on === null} title={t("Spare computing power")} />
         </Row>
@@ -109,7 +110,7 @@ function WorkflowCapGroup() {
       <div data-dynwf-cap>
         <Row
           title={t("Concurrent workflow agents")}
-          hint={t("At most this many agents run at the same time, across all workflows together (default {n}). The rest wait and start as soon as a slot frees up. A single run is additionally limited to {run}.", { n: status?.preset ?? 8, run: status?.runCap ?? "—" })}
+          hint={t("Default {n}, at most {run} per run.", { n: status?.preset ?? 8, run: status?.runCap ?? "—" })}
         >
           <input
             type="number" min={1} max={status?.max ?? 64} step={1}
@@ -169,7 +170,8 @@ function WorkflowSizeRow() {
     <div data-dynwf-size>
       <Row
         title={t("Dynamic workflow size")}
-        hint={t("How large the agent plans dynamic workflows — a hint to the model, not a hard limit. Independently, a run with more than 25 agents or 1.5M tokens gets a warning (not in Ultracode mode). A hard ceiling is set by “+500k” in the message.")}
+        hint={t("A guideline, not a limit.")}
+        info={t("A run with more than 25 agents or 1.5M tokens gets a warning. “+500k” in a message sets a hard cap.")}
       >
         <select
           value={status?.size ?? ""} disabled={!status}

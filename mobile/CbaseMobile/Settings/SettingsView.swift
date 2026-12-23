@@ -35,50 +35,50 @@ struct SettingsView: View {
         NavigationStack {
             CbList {
                 CbSettingGroup(title: L("Account & connections")) {
-                    row(L("Providers"), "square.stack.3d.down.right", L("Sign in to and switch between Claude, Codex and OpenRouter")) {
+                    row(L("Providers"), "square.stack.3d.down.right") {
                         ProviderSettingsView()
                     }
-                    row(L("Usage"), "chart.bar", L("Quotas, API value and OpenRouter costs")) {
+                    row(L("Usage"), "chart.bar") {
                         UsageSettingsView()
                     }
-                    row(L("Integrations"), "link.badge.plus", L("GitLab for workflow triggers, ngrok for preview links")) {
+                    row(L("Integrations"), "link.badge.plus") {
                         IntegrationsSettingsView()
                     }
-                    row(L("Environment"), "server.rack", L("Storage and status of your server environment")) {
+                    row(L("Environment"), "server.rack") {
                         EnvironmentSettingsView()
                     }
                 }
                 CbSettingGroup(title: L("Behavior")) {
-                    row(L("Models"), "cpu", L("Models of the internal tasks")) {
+                    row(L("Models"), "cpu") {
                         AgentModelSettingsView()
                     }
-                    row(L("Hooks"), "link", L("Shell commands on agent events")) {
+                    row(L("Hooks"), "link") {
                         HooksSettingsView()
                     }
-                    row(L("Browser"), "globe", L("Built-in Playwright browser")) {
+                    row(L("Browser"), "globe") {
                         BrowserSettingsView()
                     }
-                    row(L("Chats"), "archivebox", L("Archive old chats automatically")) {
+                    row(L("Chats"), "archivebox") {
                         ChatSettingsView()
                     }
-                    row(L("Workflows"), "point.3.connected.trianglepath.dotted", L("Cap and size guideline of dynamic workflows")) {
+                    row(L("Workflows"), "point.3.connected.trianglepath.dotted") {
                         WorkflowsSettingsView()
                     }
                 }
                 CbSettingGroup(title: L("Appearance & device")) {
-                    row(L("Appearance"), "paintpalette", L("Color scheme and text size")) {
+                    row(L("Appearance"), "paintpalette") {
                         AppearanceSettingsView()
                     }
-                    row(L("Notifications"), "bell", L("What reaches the iPhone — and whether it arrives")) {
+                    row(L("Notifications"), "bell") {
                         NotificationSettingsView()
                     }
-                    row(L("Language"), "character.bubble", L("German / English")) {
+                    row(L("Language"), "character.bubble") {
                         LanguageSettingsView()
                     }
                 }
                 if session.user?.role == "admin" {
                     CbSettingGroup(title: L("Admin")) {
-                        row(L("Admin"), "person.2.badge.gearshape", L("Users and resources per container")) {
+                        row(L("Admin"), "person.2.badge.gearshape") {
                             AdministrationSettingsView()
                         }
                     }
@@ -184,7 +184,6 @@ struct SettingsView: View {
     private func row<Destination: View>(
         _ title: String,
         _ symbol: String,
-        _ subtitle: String,
         @ViewBuilder destination: () -> Destination
     ) -> some View {
         NavigationLink {
@@ -194,9 +193,7 @@ struct SettingsView: View {
                 // The color scheme needs the appearance page; without this line a pushed view crashes on `@EnvironmentObject var theme`.
                 .environmentObject(theme)
         } label: {
-            // `withInfo: false`: the hint here is a signpost, not explanatory text, and in the label of a `NavigationLink` an (i) would
-            // never get the tap anyway, the whole cell is the button. Whoever wants to know more opens the page.
-            CbSettingRow(title: title, hint: subtitle, symbol: symbol, withInfo: false)
+            CbSettingRow(title: title, symbol: symbol, withInfo: false)
         }
         .accessibilityIdentifier("settings-\(symbol)")
     }

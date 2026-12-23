@@ -98,9 +98,9 @@ export function NgrokSettings() {
   }
 
   const modeSet = !access ? t("…")
-    : access.mode === "names" ? t("With API key: each link gets its own name, up to {n} at a time.", { n: access.limit })
-    : access.mode === "dev" ? t("Authtoken only: always the same dev address, one link at a time.")
-    : t("No authtoken stored yet — without it there are no preview links.");
+    : access.mode === "names" ? t("Own name per link, up to {n} at a time", { n: access.limit })
+    : access.mode === "dev" ? t("One link at a time, fixed address")
+    : t("not connected");
   const checked = access?.checkedAt ? new Date(access.checkedAt).toLocaleString(dateLocale()) : "";
   const reasonText = (l: PreviewLink) =>
     l.endedReason === "revoke" ? t("revoked") : l.endedReason === "expired" ? t("expired") : l.endedReason === "error" ? t("Error") : t("terminated");
@@ -112,10 +112,10 @@ export function NgrokSettings() {
 
       <Group
         title={t("Preview links")}
-        hint={t("Preview links: a project's service becomes reachable at a public address through your ngrok account — for showing and testing with others. Links are created in the services list of the header.")}
+        hint={t("Share a project's service publicly through your ngrok account.")}
       >
         {access && !access.sdk && (
-          <div className="px-3.5 pt-2.5"><Hint tone="warn">{t("The ngrok module is missing in this cbase environment — links can't be created here.")}</Hint></div>
+          <div className="px-3.5 pt-2.5"><Hint tone="warn">{t("ngrok is missing on this server — links can't be created.")}</Hint></div>
         )}
 
         <Row
@@ -128,8 +128,6 @@ export function NgrokSettings() {
           hint={
             <>
               {modeSet}
-              {access?.authtoken ? ` · ${t("authtoken stored")}` : ""}
-              {access?.apiKey ? ` · ${t("API key stored")}` : ""}
               {checked ? ` · ${t("checked {time}", { time: checked })}` : ""}
             </>
           }
@@ -146,27 +144,12 @@ export function NgrokSettings() {
           )}
         </Row>
         {access?.error && <div className="px-3.5 pb-2.5"><Hint tone="danger">{access.error}</Hint></div>}
-        {/* cbase does not see the ngrok PLAN, only whether an API key is stored (the mode is computed, not detected), so
-            an upgrade to Hobbyist changes nothing by itself — hence this visible sentence instead of only the
-            shortened row hint. */}
-        {access?.mode === "dev" && (
-          <div className="px-3.5 pb-2.5" data-ngrok-plan-hint>
-            <div className="rounded-xl bg-hover px-3 py-2 text-[12px] leading-relaxed text-dim">
-              {t("cbase can't see your ngrok plan. On Hobbyist or higher, create a key in the ngrok dashboard under “API Keys” and enter it below — then every new link gets a name of its own, up to three at a time.")}
-            </div>
-          </div>
-        )}
-
         {/* Both fields in ONE row with one Save: the server checks exactly the changed values and stores only afterwards.
             A field left empty goes out as `null` — "unchanged". */}
         <Row
           wide
           title={access?.authtoken ? t("Change access") : t("Store access")}
-          hint={
-            <>
-              {t("Authtoken in the ngrok dashboard under “Your Authtoken”, API key under “API Keys”. Both stay in your cbase environment and are never returned to the interface.")}
-            </>
-          }
+          hint={t("Both are in the ngrok dashboard.")}
         >
           <div className="flex flex-col gap-2">
             <label className="text-[11.5px] font-medium text-dim" htmlFor="ngrok-authtoken">
@@ -193,7 +176,7 @@ export function NgrokSettings() {
               onKeyDown={(e) => { if (e.key === "Enter") save(); }}
               type="password"
               autoComplete="off"
-              placeholder={access?.apiKey ? t("stored — leave empty to keep it") : t("only for a name of its own per link")}
+              placeholder={access?.apiKey ? t("stored — leave empty to keep it") : t("Hobbyist plan and up: own name per link")}
               className={`w-full ${field}`}
               data-ngrok-apikey
             />
@@ -215,9 +198,6 @@ export function NgrokSettings() {
           title={t("Active links")}
           hint={status ? (status.limit > 0 ? t("{n} of {g}", { n: status.active.length, g: status.limit }) : t("{n} active", { n: status.active.length })) : t("…")}
         />
-        {status?.active.length === 0 && (
-          <div className="px-3.5 pb-2.5 text-[12px] text-dim">{t("No link active.")}</div>
-        )}
         {status?.active.map((l) => (
           <div key={l.id} className="flex items-center gap-2 px-3.5 py-2" data-ngrok-link={l.id} data-ngrok-link-state={l.state}>
             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${l.state === "online" ? "bg-ok" : l.state === "error" ? "bg-danger" : "border border-edge"}`} />
@@ -239,7 +219,7 @@ export function NgrokSettings() {
 
         {status && status.history.length > 0 && (
           <div>
-            <Row title={t("History")} hint={t("the last {n} ended links", { n: status.history.length })}>
+            <Row title={t("History")}>
               <button onClick={() => setHistoryOpen((v) => !v)} className={ghostSm} aria-expanded={historyOpen}>
                 {historyOpen ? t("Dismiss##hide") : t("Show")}
               </button>

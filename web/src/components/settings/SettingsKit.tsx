@@ -7,14 +7,14 @@ import { useT } from "@/lib/i18n";
 
 // ── The building blocks of the settings ──────────────────────────────────────────────────────
 //
-// The basic form is the ROW: title, up to THREE lines of explanation below it, control on the right. The explanatory
-// text was too much, not wrong: before, every page carried an extra sentence under its heading, and the longest single
-// hints ran nine lines.
+// The basic form is the ROW: title on the left, control on the right. A page should be readable at a glance, so text is
+// the exception and there are two places for it:
 //
-// Nothing is cut silently: if the hint does not fit in three lines, the row measures that itself (scrollHeight >
-// clientHeight) and puts an (i) next to the title that shows the full wording. The (i) IS thereby the announcement
-// "there is more here" — an invisible cut could not be told from a complete text. No wording is rewritten and no
-// dictionary key invented: it is the same string, once clipped and once whole.
+//   `hint`  one short line under the title — only where the title alone leaves open what the control decides.
+//   `info`  behind a quiet (i) — a consequence one cannot guess (what is discarded, what still costs money).
+//
+// Rows without a control, previews of what the app shows anyway, and sentences that repeat the title do not belong here.
+// Nothing is cut silently: a hint that does not fit in two lines (narrow window, long value) gets the (i) as well.
 //
 // What is NOT here: toggle, segments, overline, `field`/`ghost`/`primary`/`select`. They come from `CbKit` and are not
 // re-exported here either — two ways to one building block are two building blocks as soon as one of them changes.
@@ -150,7 +150,7 @@ export function Info({ text }: { text?: ReactNode }) {
             if (held) release(); else setHeld(true);
           }}
           className={`grid h-[18px] w-[18px] place-items-center rounded-full border transition-colors ${
-            open ? "border-accent/60 bg-accent/10 text-accent" : "border-edge text-dim hover:border-accent/50 hover:text-accent"
+            open ? "border-accent/60 text-accent" : "border-edge text-dim hover:text-fg"
           }`}
         >
           <InfoCharacter />
@@ -180,11 +180,10 @@ export function Info({ text }: { text?: ReactNode }) {
 // ── Row and group ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * The basic form of every setting: title, below it the hint (up to three lines), the control on the right.
+ * The basic form of every setting: title, at most a short hint below it, the control on the right.
  *
- * `hint` is the visible explanatory text. If it runs beyond three lines, the row clips it and shows an (i) next to the
- * title with the full wording — measured, not guessed, so a cut is never silent. `info` overrides what this (i) shows
- * (for the rare case that the full text stands elsewhere than the sketched one).
+ * `hint` is visible, `info` waits behind the (i). A hint that runs beyond two lines is clipped and shows the (i) with
+ * its full wording — measured, not guessed, so a cut is never silent.
  *
  * `wide` moves the control into a second line below — for text fields and inputs that need the full width. Otherwise a
  * field would stand on the right in a column as wide as its neighbor is tall.
@@ -223,7 +222,7 @@ export function Row({ title, hint, info, children, wide = false }: {
       ref={textRef}
       data-set-hint
       className="mt-0.5 overflow-hidden text-[12px] leading-[1.45] text-dim"
-      style={{ display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 3 }}
+      style={{ display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2 }}
     >
       {hint}
     </p>
@@ -252,9 +251,8 @@ export function Row({ title, hint, info, children, wide = false }: {
 }
 
 /**
- * Overline plus ONE surface with hairlines between the rows — never a card per row. `hint` is the case where something
- * stands above the whole group and fits no single row; like the row hint it is clamped to three lines and then gets its
- * (i) — otherwise the wall of text simply moves from the rows to the top.
+ * Overline plus ONE surface with hairlines between the rows — never a card per row. `hint` is one short line that
+ * applies to the whole group and fits no single row; it is clamped like the row hint.
  */
 export function Group({ title, hint, children }: { title?: ReactNode; hint?: ReactNode; children: ReactNode }) {
   const [truncated, setTruncated] = useState(false);
@@ -281,7 +279,7 @@ export function Group({ title, hint, children }: { title?: ReactNode; hint?: Rea
           ref={textRef}
           data-set-group-hint
           className="-mt-0.5 mb-2 overflow-hidden text-[11.5px] leading-relaxed text-dim"
-          style={{ display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 3 }}
+          style={{ display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2 }}
         >
           {hint}
         </p>
@@ -302,19 +300,14 @@ function CheckMarkIcon() {
 }
 
 /**
- * The card from the former "Appearance", pulled out: icon, title, small hint, check badge at the top right. It is the
- * model of the whole conversion — a choice with three to four options reads faster as a card than in a select, because
- * all options are there at once.
- *
- * `children` takes an embedded preview (a sentence in the chosen language, a ring with the provider's remaining quota).
+ * One option of a choice with two to four: icon, title, and a check mark on the chosen one. All options are visible at
+ * once, which reads faster than a select.
  */
-export function ChoiceCard({ icon, title, hint, active, onClick, children, data}: {
+export function ChoiceCard({ icon, title, active, onClick, data }: {
   icon?: ReactNode;
   title: ReactNode;
-  hint?: ReactNode;
   active: boolean;
   onClick: () => void;
-  children?: ReactNode;
   /** Probe marks for the test rigs (e.g. data-design) — they belong on the button itself. */
   data?: Record<string, string>;
 }) {
@@ -324,21 +317,13 @@ export function ChoiceCard({ icon, title, hint, active, onClick, children, data}
       onClick={onClick}
       aria-pressed={active}
       data-set-choice={active ? "1" : "0"}
-      className={`flex flex-col items-start gap-2.5 rounded-2xl border p-3.5 text-left transition-colors ${
-        active ? "border-accent/60 bg-hover" : "border-edge bg-bg hover:bg-hover"
+      className={`flex min-h-[42px] items-center gap-2.5 rounded-xl border px-3.5 py-2 text-left text-[13.5px] transition-colors ${
+        active ? "border-accent/60 bg-panel" : "border-edge bg-panel hover:bg-hover"
       }`}
     >
-      <span className="flex w-full items-center justify-between gap-2">
-        <span className={active ? "text-accent" : "text-dim"}>{icon}</span>
-        <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full ${active ? "bg-accent text-white" : "border border-edge text-transparent"}`}>
-          <CheckMarkIcon />
-        </span>
-      </span>
-      <span className="block w-full min-w-0">
-        <span className="block text-[13.5px] font-semibold">{title}</span>
-        {hint != null && <span className="block text-[11.5px] leading-snug text-dim">{hint}</span>}
-      </span>
-      {children != null && <span className="block w-full min-w-0">{children}</span>}
+      {icon != null && <span className={`shrink-0 ${active ? "text-accent" : "text-dim"}`}>{icon}</span>}
+      <span className="min-w-0 flex-1 truncate">{title}</span>
+      {active && <span className="shrink-0 text-accent"><CheckMarkIcon /></span>}
     </button>
   );
 }
@@ -393,67 +378,6 @@ export function ProgressBar({ percent, tone }: { percent: number; tone?: Tone })
         className={`h-full rounded-full ${SURFACE[tone ?? toneFor(p)]} transition-[width] duration-700`}
         style={{ width: `${p}%` }}
       />
-    </div>
-  );
-}
-
-// ── Preview and chain ─────────────────────────────────────────────────────────────────────────
-
-/**
- * Framed box with the overline "Preview". It shows what a setting DOES — with the same classes as the real thing, not
- * as a replica with its own computation; otherwise the preview eventually shows something other than the application.
- */
-export function Preview({ children, title }: { children: ReactNode; title?: ReactNode }) {
-  const t = useT();
-  return (
-    <div data-set-preview className="rounded-2xl border border-edge bg-bg px-5 py-4">
-      <Overline>{title ?? t("Preview")}</Overline>
-      {children}
-    </div>
-  );
-}
-
-export type ChainPlace = {
-  label: ReactNode;
-  /** Is there something at this place? Otherwise it is an empty dot. */
-  occupied?: boolean;
-  /** How many — the number stands IN the dot. Without a number it stays a full dot. */
-  n?: number | null;
-  title?: string;
-};
-
-/**
- * Horizontal event chain: per place a dot with a label below, occupied places in the accent color, empty ones muted,
- * connected by a hairline.
- *
- * Built for the hooks page: a list of groups does not say that the places have an ORDER and that an empty one lies
- * between two occupied ones.
- */
-export function Chain({ places }: { places: ChainPlace[] }) {
-  const count = places.length;
-  if (!count) return null;
-  // The line runs from the middle of the first to the middle of the last place, not over the full width: the columns are
-  // equally wide, so half a column is 50/n percent. Over the full width it would stick out into the void on both sides.
-  const inset = `${50 / count}%`;
-  return (
-    <div data-set-chain className="relative">
-      <span aria-hidden className="absolute top-[10px] h-px bg-edge" style={{ left: inset, right: inset }} />
-      <div className="relative flex items-start">
-        {places.map((s, i) => (
-          <div key={i} className="flex min-w-0 flex-1 flex-col items-center gap-1.5" title={s.title}>
-            {s.occupied ? (
-              <span className="grid h-5 w-5 place-items-center rounded-full bg-accent text-[10.5px] font-semibold leading-none text-white">
-                {s.n != null && s.n > 0 ? s.n : null}
-              </span>
-            ) : (
-              <span className="grid h-5 w-5 place-items-center rounded-full border border-edge bg-bg">
-                <span className="h-1.5 w-1.5 rounded-full bg-dim/50" />
-              </span>
-            )}
-            <span className={`text-center text-[11px] leading-tight ${s.occupied ? "text-fg" : "text-dim"}`}>{s.label}</span>
-          </div>
-        ))}
-      </div>
     </div>
   );
 }

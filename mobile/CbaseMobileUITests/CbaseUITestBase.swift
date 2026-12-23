@@ -729,19 +729,10 @@ class CbaseUITestBase: XCTestCase {
         Thread.sleep(forTimeInterval: 0.35)
     }
 
-    /// The height of the preview on the appearance page. The identifier sits on a block
-    /// without an accessibility element of its own and therefore moves onto every child — so what is measured
-    /// is the enclosing frame of ALL hits, not of the first.
+    /// The height of the step's name on the appearance page: a caption of the page itself, it grows with the chosen step.
     func previewHeight(_ app: XCUIApplication) -> CGFloat {
-        let hits = app.descendants(matching: .any)
-            .matching(identifier: "settings-text-size-preview")
-            .allElementsBoundByIndex
-            .filter { $0.exists }
-        guard !hits.isEmpty else { return 0 }
-        let frame = hits.map { $0.frame }
-        let top = frame.map { $0.minY }.min() ?? 0
-        let bottom = frame.map { $0.maxY }.max() ?? 0
-        return bottom - top
+        let value = app.staticTexts["settings-text-size-value"]
+        return value.exists ? value.frame.height : 0
     }
 
     // ── Helpers for the settings tests ──────────────────────────────────────

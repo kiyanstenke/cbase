@@ -4,14 +4,6 @@ import Foundation
 let LocDEUsage: [String: String] = [
     // Subpages and list
     "At the limit": "Am Limit",
-    "Quotas, API value and costs at a glance": "Kontingente, Gegenwert und Kosten auf einen Blick",
-    "Subscription: windows, limits, API value, where it goes": "Abo: Fenster, Limits, Gegenwert, wohin es geht",
-    "Subscription: windows, API value, where it goes": "Abo: Fenster, Gegenwert, wohin es geht",
-    "Credits and costs per model and chat": "Guthaben und Kosten je Modell und Chat",
-    "Continuing at the limit, credit gate, what is waiting": "Weitermachen am Limit, Guthaben-Gate, wer wartet",
-    "Quotas, API value and OpenRouter costs": "Kontingente, Gegenwert und OpenRouter-Kosten",
-    "Sign in to and switch between Claude, Codex and OpenRouter": "Claude, Codex und OpenRouter anmelden und wechseln",
-    "Cap and size guideline of dynamic workflows": "Deckel und Größenleitlinie der dynamischen Workflows",
     "Opens the usage of {name}": "Öffnet die Nutzung von {name}",
 
     // Windows
@@ -25,7 +17,6 @@ let LocDEUsage: [String: String] = [
 
     // Equivalent and tokens
     "API equivalent": "API-Gegenwert",
-    "Estimate at API list price — the subscription counts its quota itself.": "Schätzung nach API-Listenpreis — das Abo rechnet sein Kontingent selbst.",
     "No price is known for the models in this window.": "Für die Modelle dieses Fensters ist kein Preis bekannt.",
     "Lower bound — not everything has a known price.": "Untergrenze — nicht für alles ist ein Preis bekannt.",
     "Cache read": "Cache lesen",
@@ -86,9 +77,7 @@ let LocDEUsage: [String: String] = [
     "API key (sk-or-…)": "API-Schlüssel (sk-or-…)",
     "Enter a new key": "Neuen Schlüssel eintragen",
     "Only providers without data retention": "Nur Anbieter ohne Datenspeicherung",
-    "OpenRouter only routes to providers that do not store requests (zero data retention).": "OpenRouter leitet nur an Anbieter weiter, die Anfragen nicht speichern (Zero Data Retention).",
     "No data use by providers": "Keine Datennutzung durch Anbieter",
-    "Providers that use requests for training or otherwise are skipped.": "Anbieter, die Anfragen zum Training oder anderweitig nutzen, werden übersprungen.",
 
     // Model choice with search
     "Search models": "Modell suchen",

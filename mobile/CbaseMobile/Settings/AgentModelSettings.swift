@@ -6,8 +6,7 @@ import SwiftUI
 // below the other FOUR GROUPS BY OCCASION, the same four with the same keys as `GROUPS` in
 // `web/src/components/settings/AgentModelSettings.tsx`.
 //
-// Each agent's explanation (`desc`) is a hint IN its row, clamped to three lines. If it needs more, `CbSettingRow`
-// measures that itself and fades in the (i) with the full wording.
+// Each agent's explanation (`desc`) is one short line IN its row.
 struct AgentModelSettingsView: View {
     @EnvironmentObject private var session: SessionStore
     @State private var providers: [ProviderInfo] = []
@@ -27,15 +26,15 @@ struct AgentModelSettingsView: View {
     @State private var autocompactLoaded = false
 
     private static let entries: [(key: String, label: String, desc: String)] = [
-        ("title", "Auto title", "Names new chats after the first exchange."),
-        ("goal", "Goal check", "Judges after each run with an active /goal whether the goal is achieved (line in the chat)."),
+        ("title", "Auto title", "Names new chats."),
+        ("goal", "Goal check", "Checks after each run whether /goal is reached."),
         // The web editor has it too; the catalogue guard is web/test/app-agents-catalog.test.mjs.
-        ("workflow", "Workflow verdicts", "Decides conditions in running workflows, produces loop lists, interprets answers at the round cap and checks a step's completion. One short call per verdict; the completion-check model can be overridden per workflow in its run settings."),
-        ("compact", "Compact context", "Summarizes the history on /compact. Auto = the respective chat's model."),
-        ("curator", "Context curator", "Routes dumpster drops into projects and merges project context."),
-        ("classify", "Context classification", "Assigns dropped snippets to a category (title, summary, tags). Auto = the active provider's default model."),
-        ("services", "Service scan", "Inventories a project's stack (services, ports) on creation or re-scan."),
-        ("channel_status", "Summary on request", "Summarises a chat freshly on request — for any reader that reads it via cbase_agents_list (summarize). One call per request, sandboxed.")
+        ("workflow", "Workflow verdicts", "Decides conditions and completion checks."),
+        ("compact", "Compact context", "Summarizes the history."),
+        ("curator", "Context curator", "Sorts new material into projects."),
+        ("classify", "Context classification", "Titles and tags new snippets."),
+        ("services", "Service scan", "Finds a project's services and ports."),
+        ("channel_status", "Summary on request", "Summarizes a chat for any reader.")
     ]
 
     /// The page's order: by the OCCASION on which the task arises — the same four groups with the same keys as on the web.
@@ -97,7 +96,7 @@ struct AgentModelSettingsView: View {
             }
 
             Section {
-                Text(L("Chat answers are unaffected — you pick their model per chat."))
+                Text(L("Each chat picks its own model."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -110,10 +109,10 @@ struct AgentModelSettingsView: View {
 
     /// An agent row: title, below it its explanation, on the right the picker.
     ///
-    /// The picker is clamped to a width because the label of a menu picker grows as wide as its longest value ("Auto
-    /// (provider default)" alone is 24 characters) — unchecked it pushed title and hint out of the row.
+    /// Model above effort: side by side the two squeezed the title to one word per line. The width is clamped because the
+    /// label of a menu picker grows as wide as its longest value.
     private func row(_ entry: (key: String, label: String, desc: String)) -> some View {
-        CbSettingRow(title: L(entry.label), hint: L(entry.desc)) {
+        CbSettingRow(title: L(entry.label), hint: L(entry.desc)) { VStack(alignment: .trailing, spacing: 0) {
             let choiceBinding = Binding(
                 get: { value(for: entry.key) },
                 set: { choice in Task { await pick(entry.key, choice) } }
@@ -132,7 +131,7 @@ struct AgentModelSettingsView: View {
             .labelsHidden()
             .disabled(!loaded)
             .accessibilityIdentifier("agent-model-\(entry.key)")
-            .frame(maxWidth: 150, alignment: .trailing)
+            .frame(maxWidth: 220, alignment: .trailing)
             // The effort: the same building block as in the four other places. It computes with the model that ACTUALLY runs
             // (the choice, otherwise the effective one from "Auto"), and does not show on a model without grades.
             // Empty = "Default · <grade>" — this empty is sent EXPLICITLY (`pickEffort`).
@@ -151,19 +150,17 @@ struct AgentModelSettingsView: View {
                 .pickerStyle(.menu)
                 .labelsHidden()
                 .accessibilityIdentifier("agent-effort-\(entry.key)")
-                .frame(maxWidth: 150, alignment: .trailing)
+                .frame(maxWidth: 220, alignment: .trailing)
             }
-        }
+        } }
     }
 
     /// "Auto compact": the global level and the absolute cap.
-    ///
-    /// Each sentence sits at its own control; they are the same two dictionary keys, word for word.
     private var compact: some View {
         CbSettingGroup {
             CbSettingRow(
                 title: L("Auto-compact"),
-                hint: L("Once a chat’s context reaches this mark, cbase summarizes the history after the run and continues with a fresh session — the same for Claude Code, Codex and third-party providers. Overridable per chat in the chat menu.")
+                hint: L("Summarizes long chats on its own. Each chat can override this.")
             ) {
                 Picker(L("Auto-compact"), selection: Binding(
                     get: { autocompact.percent },
@@ -182,7 +179,7 @@ struct AgentModelSettingsView: View {
             // points.
             CbSettingRow(
                 title: L("No later than"),
-                hint: L("“No later than” is an absolute cap in tokens, independent of the share above; compaction happens at whichever point comes first. With both set to “Off”, nothing is compacted automatically. Both marks can be overridden per chat.")
+                hint: L("Whichever comes first.")
             ) {
                 Picker(L("No later than"), selection: Binding(
                     get: { autocompact.maxTokens },
@@ -247,7 +244,7 @@ struct AgentModelSettingsView: View {
     private func autoLabel(_ key: String) -> String {
         let fallback = defaults[key] ?? ""
         if fallback.isEmpty {
-            return key == "compact" ? L("Auto (chat model)") : L("Auto (provider default)")
+            return key == "compact" ? L("Auto (chat model)") : L("Auto")
         }
         for provider in providers {
             if let hit = provider.models.first(where: { $0.id == fallback }) {

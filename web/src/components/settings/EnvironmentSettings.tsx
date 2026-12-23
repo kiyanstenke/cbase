@@ -70,11 +70,7 @@ export function EnvironmentSettings() {
       {err && <p className="text-[12.5px] text-danger">{t("Error: {msg}", { msg: err })}</p>}
 
       {storage && (
-        // The sentence says WHOSE storage is shown here, and so belongs to the first group rather than to a single row.
-        <Group
-          title={t("Storage")}
-          hint={t("Your personal, isolated environment on the server — home to your workspaces, chats, and provider logins.")}
-        >
+        <Group title={t("Storage")}>
           <div className="flex items-center gap-3 px-3.5 py-3">
             <span className="min-w-0 flex-1"><ProgressBar percent={pct} /></span>
             <button onClick={load} disabled={loading} className={`${ghostSm} shrink-0 disabled:opacity-40`}>
@@ -92,7 +88,7 @@ export function EnvironmentSettings() {
       )}
 
       {own?.resources && (
-        <Group title={t("Resources")} hint={t("The limits of your container. An admin can change them under Settings → Admin.")}>
+        <Group title={t("Resources")}>
           <Row title={t("RAM limit")}><Value>{own.resources.ramGiB} GiB</Value></Row>
           {own.consumption?.ramBytes != null && (
             <div className="flex items-center gap-3 px-3.5 py-2.5">

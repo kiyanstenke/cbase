@@ -28,10 +28,7 @@ struct EnvironmentSettingsView: View {
                 Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
             }
             if let storage {
-                CbSettingGroup(
-                    title: L("Storage"),
-                    hint: L("Your personal, isolated environment on the server — home to your workspaces, chats, and provider logins.")
-                ) {
+                CbSettingGroup(title: L("Storage")) {
                     let total = storage.quotaBytes ?? storage.hostFreeBytes.map { storage.usedBytes + $0 }
                     let available = storage.quotaBytes.map { max(0, $0 - storage.usedBytes) } ?? storage.hostFreeBytes
                     let percent = total.map { min(100, storage.usedBytes / $0 * 100) } ?? 0
@@ -90,10 +87,7 @@ struct EnvironmentSettingsView: View {
     /// The own limits. If `resources` is missing (a gateway from before the administration), the group is missing — never "no limit".
     @ViewBuilder
     private func resourcesGroup(_ r: AdministrationResources) -> some View {
-        CbSettingGroup(
-            title: L("Resources"),
-            hint: L("The limits of your container. An admin can change them under Settings → Admin.")
-        ) {
+        CbSettingGroup(title: L("Resources")) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(L("RAM limit")).font(.subheadline.weight(.medium))

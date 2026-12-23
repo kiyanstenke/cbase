@@ -109,7 +109,7 @@ export function UsageLimit() {
                   {isGateWaitRow(w)
                     // The gate row is self-sufficient: it continues at the reset, the button in the chat is the second
                     // way, not the only one.
-                    ? t("Credit gate: parked — continues at the reset or when you release it in the chat")
+                    ? t("Held — continues at the reset or when released in the chat")
                     : w.reason === "probe"
                     ? t("Reset time unknown — checking")
                     : w.kind === "compact"
@@ -124,10 +124,10 @@ export function UsageLimit() {
 
       {/* Both toggles are the kit `Toggle`. (The class name of the old hand-built switch is deliberately NOT written
           here: the guard against it greps this directory, and it also reads comments.) */}
-      <Group title={t("Behavior at the limit")}>
+      <Group>
         <Row
           title={t("Continue automatically when the limit resets")}
-          hint={t("When a chat, a workflow or a scheduled task runs into the 5-hour or weekly limit, the work is parked and resumed as soon as the limit resets — even across a restart. After 12 consecutive continuations it gives up. Usage credits and spend caps do not recover on their own, so those are not waited on. Switching this off discards waiting continuations — except those parked by the usage gate, which belong to the switch below.")}
+          info={t("Waits for the 5-hour or weekly reset, even across a restart, and gives up after 12 tries. Credits and spend caps are not waited for. Switching this off discards waiting runs, except those held by the switch below.")}
         >
           <Toggle on={autoOn !== false} onClick={() => toggleAuto(!(autoOn !== false))} disabled={autoOn === null} />
         </Row>
@@ -138,14 +138,12 @@ export function UsageLimit() {
             turn — and whoever wants it hard switches it off in the account. A cap must say that it is one.
             Wording identical with iOS: the gate applies to EVERY model work (also verdicts and the filing chain) and
             INDEPENDENTLY of the toggle above — an older version promised a parking that silently did not happen with
-            auto-continue switched off.
-            The two paragraphs go out as ONE hint, separated by a blank line: the clipped row reads them as running text,
-            the bubble at the (i) as two paragraphs (`whitespace-pre-line`). Both sentences remain their own dictionary
-            keys. */}
+            auto-continue switched off. */}
         <div data-credit-gate>
           <Row
             title={t("Do not start a new turn above {pct}%", { pct: threshold })}
-            hint={`${t("Once the blocking time window is {pct} percent full, cbase starts no new model work — no turn, no verdict — but parks it until the reset, regardless of the switch above. The chat then offers a button that releases this one turn, including its subagents.", { pct: threshold })}\n\n${t("cbase prevents the START — not the credit spend of work that is already running: the provider's server decides that. The hard stop lives in your account. Applies to Claude only: Codex reports its utilization only after a run, third-party providers have no windows.")}`}
+            hint={t("Claude only.")}
+            info={t("New work waits for the reset; the chat offers a button to let one turn through. Work already running can still spend credits — only your Claude account can stop that.")}
           >
             <Toggle on={!!gateOn} onClick={() => toggleGate(!gateOn)} disabled={gateOn === null} />
           </Row>

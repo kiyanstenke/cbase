@@ -119,17 +119,12 @@ struct AutoContinueSection: View {
     @State private var toggles = false
     @State private var error = ""
 
-    // The row form of the settings kit: title, below it up to THREE lines of hint, on the right the switch. The two labels
-    // were the longest of all the settings (nine and six lines) and pushed every number of the usage page below the edge.
-    // The wording is unchanged — it is only truncated, and the (i) at the title shows it in full.
     var body: some View {
         Group {
-            CbSettingGroup(title: L("Behavior at the limit")) {
+            CbSettingGroup {
                 CbSettingRow(
                     title: L("Continue automatically when the limit resets"),
-                    // Wording identical to the web client: the old sentence promised "exactly then" and "one chat", while
-                    // workflow, schedule and scheduled job park the same way and after twelve continuations it is over.
-                    hint: L("When a chat, a workflow or a scheduled task runs into the 5-hour or weekly limit, the work is parked and resumed as soon as the limit resets — even across a restart. After 12 consecutive continuations it gives up. Usage credits and spend caps do not recover on their own, so those are not waited on. Switching this off discards waiting continuations — except those parked by the usage gate, which belong to the switch below.")
+                    info: L("Waits for the 5-hour or weekly reset, even across a restart, and gives up after 12 tries. Credits and spend caps are not waited for. Switching this off discards waiting runs, except those held by the switch below.")
                 ) {
                     Toggle("", isOn: Binding(
                         get: { on != false },
@@ -164,7 +159,7 @@ struct AutoContinueSection: View {
                 // by the provider's server and communicated only in the response headers of the model request; there is no
                 // flag for it. A promise of "no credit" would be a lie, and the hard stop sits in the account — that is
                 // what it points to.
-                CbSettingRow(title: gateTitle, hint: gateHint) {
+                CbSettingRow(title: gateTitle, hint: L("Claude only."), info: gateInfo) {
                     if let gateState = gate {
                         Toggle("", isOn: Binding(
                             get: { gateState },
@@ -200,10 +195,7 @@ struct AutoContinueSection: View {
             }
 
             if !waiting.isEmpty {
-                CbSettingGroup(
-                    title: L("Waiting for a reset"),
-                    hint: L("Tap to open the chat that is waiting.")
-                ) {
+                CbSettingGroup(title: L("Waiting for a reset")) {
                     ForEach(waiting) { waiting in row(waiting) }
                 }
             }
@@ -219,13 +211,9 @@ struct AutoContinueSection: View {
         L("Do not start a new turn above {p}%", ["p": threshold])
     }
 
-    /// Two paragraphs in ONE hint, separated by a blank line — as on the web: the first says WHAT is parked (not just the
-    /// turn: the verdict too, and independently of the switch above), the second what cbase can NOT do. The truncated row
-    /// reads them as running text, the popover at the (i) shows both. Both sentences remain keys of their own.
-    private var gateHint: String {
-        L("Once the blocking time window is {p} percent full, cbase starts no new model work — no turn, no verdict — but parks it until the reset, regardless of the switch above. The chat then offers a button that releases this one turn, including its subagents.", ["p": threshold])
-            + "\n\n"
-            + L("cbase prevents the START — not the credit spend of work that is already running: the provider's server decides that. The hard stop lives in your account. Applies to Claude only: Codex reports its utilization only after a run, third-party providers have no windows.")
+    /// What the switch cannot do stands here: work already running can still spend credits.
+    private var gateInfo: String {
+        L("New work waits for the reset; the chat offers a button to let one turn through. Work already running can still spend credits — only your Claude account can stop that.")
     }
 
     /// A waiting row.

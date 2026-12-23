@@ -285,7 +285,6 @@ export function SettingsModal({ onClose, start }: { onClose: () => void; start?:
       >
         {/* Sidebar (from md) or tab strip (below) */}
         <aside className="flex shrink-0 flex-col border-b border-edge bg-bg/60 p-2 md:w-[236px] md:overflow-y-auto md:border-b-0 md:border-r md:p-3">
-          <div className="hidden px-2 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-wider text-dim md:block">{t("Settings")}</div>
           {/* ONE list, two forms: below md the group wrapper is `display: contents`, so its buttons become children of the
               scrolling strip themselves and the heading drops out. Two separate versions would have put every button
               into the DOM twice. */}

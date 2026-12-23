@@ -39,14 +39,14 @@ type Effective = { provider: string; model: string; asChat?: boolean };
 // must therefore keep exactly this form (one `const AGENTS` array of key/label/desc, one per line) — grouping happens below via a
 // second structure that POINTS to the keys instead of breaking up this list.
 const AGENTS: { key: string; label: string; desc: string }[] = [
-  { key: "title", label: "Auto title", desc: "Names new chats after the first exchange." },
-  { key: "goal", label: "Goal check", desc: "Judges after each run with an active /goal whether the goal is achieved (line in the chat)." },
-  { key: "workflow", label: "Workflow verdicts", desc: "Decides conditions in running workflows, produces loop lists, interprets answers at the round cap and checks a step's completion. One short call per verdict; the completion-check model can be overridden per workflow in its run settings." },
-  { key: "compact", label: "Compact context", desc: "Summarizes the history on /compact. Auto = the respective chat's model." },
-  { key: "curator", label: "Context curator", desc: "Routes dumpster drops into projects and merges project context." },
-  { key: "classify", label: "Context classification", desc: "Assigns dropped snippets to a category (title, summary, tags). Auto = the active provider's default model." },
-  { key: "services", label: "Service scan", desc: "Inventories a project's stack (services, ports) on creation or re-scan." },
-  { key: "channel_status", label: "Summary on request", desc: "Summarises a chat freshly on request — for any reader that reads it via cbase_agents_list (summarize). One call per request, sandboxed." },
+  { key: "title", label: "Auto title", desc: "Names new chats." },
+  { key: "goal", label: "Goal check", desc: "Checks after each run whether /goal is reached." },
+  { key: "workflow", label: "Workflow verdicts", desc: "Decides conditions and completion checks." },
+  { key: "compact", label: "Compact context", desc: "Summarizes the history." },
+  { key: "curator", label: "Context curator", desc: "Sorts new material into projects." },
+  { key: "classify", label: "Context classification", desc: "Titles and tags new snippets." },
+  { key: "services", label: "Service scan", desc: "Finds a project's services and ports." },
+  { key: "channel_status", label: "Summary on request", desc: "Summarizes a chat for any reader." },
 ];
 
 // The order of the page: by the OCCASION at which the task arises. It points to the keys above and does NOT carry the entries
@@ -106,7 +106,7 @@ export function AgentModelSettings() {
   // "Auto" label per task: fixed default → its label; "" → dynamic.
   const autoLabel = (key: string) => {
     const d = defaults[key] || "";
-    if (!d) return key === "compact" ? t("Auto (chat model)") : t("Auto (provider default)");
+    if (!d) return key === "compact" ? t("Auto (chat model)") : t("Auto");
     for (const p of providers) {
       const hit = p.models.find((m) => m.id === d);
       if (hit) return `${t("Auto")} (${hit.label})`;
@@ -163,6 +163,8 @@ export function AgentModelSettings() {
     return (
       <div key={a.key}>
         <Row title={t(a.label)} hint={t(a.desc)}>
+          {/* On a narrow window model above effort: side by side they ran over the title. */}
+          <div className="flex items-center gap-2 max-sm:flex-col-reverse max-sm:items-end">
           {withLevel && (
             <select
               value={set}
@@ -189,14 +191,15 @@ export function AgentModelSettings() {
             ]}
             groups={providers.map((p) => ({ key: p.id, label: p.label, options: p.models.filter((m) => m.id).map((m) => ({ value: `${p.id}|${m.id}`, label: m.label })) }))}
             warn={!!stale}
-            className="w-[220px] shrink-0"
+            className="w-[220px] shrink-0 max-sm:w-[150px]"
             data={{ "data-agent-model": a.key }}
           />
+          </div>
         </Row>
         {/* The warning stands UNDER the row, not in its hint: that is cut to three lines, and a cut-off warning is none. */}
         {stale && (
           <p className="-mt-1 px-3.5 pb-2.5 text-[11.5px] leading-relaxed text-warn">
-            {t("The selected model is no longer on the list. Whether it still goes out or “Auto” takes over is decided only by the next run — only a new choice is reliable.")}
+            {t("No longer available — please choose again.")}
           </p>
         )}
       </div>
@@ -222,7 +225,7 @@ export function AgentModelSettings() {
       {rest.length > 0 && <Group>{rest.map(row)}</Group>}
 
       <p className="mt-4 text-[12px] leading-relaxed text-dim">
-        {t("Chat replies are unaffected — you pick their model per chat in the composer.")}
+        {t("Each chat picks its own model.")}
       </p>
     </div>
   );

@@ -179,7 +179,7 @@ export function AdministrationSettings() {
           {server.overcommitted && (
             <div className="px-3.5 py-2.5">
               <Hint tone="warn">
-                {t("Overcommitted: the RAM limits together exceed what the host has after its reserve. That is allowed — limits are caps, not reservations.")}
+                {t("The limits together exceed the available RAM. That is allowed.")}
               </Hint>
             </div>
           )}
@@ -190,7 +190,6 @@ export function AdministrationSettings() {
         <Group title={t("Users")}>
           <Row
             title={t("{n} users", { n: status.user.length })}
-            hint={t("Every change applies to the container right away and also holds when the gateway recreates it.")}
           >
             <button type="button" onClick={() => setCreate(true)} className={primary} data-administration-create>
               {t("Create user")}
@@ -219,7 +218,7 @@ export function AdministrationSettings() {
                 {stillOpen[n.id] && (
                   <div className="px-3.5 pb-2.5" data-administration-running-still={n.id}>
                     <Hint tone="warn">
-                      {t("Still running — the gateway did not answer in time and keeps working. The page reloads until the state shows it.")}
+                      {t("Still running — this updates by itself.")}
                     </Hint>
                   </div>
                 )}
@@ -238,7 +237,7 @@ export function AdministrationSettings() {
                         onDismiss={() => setDrafts((e) => draftGone(e, n.id))}
                       />
                     ) : (
-                      <p className="text-[12px] text-dim">{t("The gateway reported no stored limits for this user.")}</p>
+                      <p className="text-[12px] text-dim">{t("No stored limits.")}</p>
                     )}
                     <ManualActions
                       n={n}
@@ -292,7 +291,6 @@ function ServerRow({ server }: { server: Administration["server"] }) {
   return (
     <Row
       title={t("RAM allocated")}
-      hint={reserve !== null ? t("The mark shows where the host's reserve ({r}) begins.", { r: gibText(reserve) }) : undefined}
       wide
     >
       <div className="flex items-center gap-3">
@@ -300,7 +298,7 @@ function ServerRow({ server }: { server: Administration["server"] }) {
           {/* Colored deliberately: here the reserve mark counts, not the 70/90 thresholds of the usage ring. */}
           <ProgressBar percent={percent} tone={server.overcommitted ? "warn" : "accent"} />
           {marker !== null && (
-            <span aria-hidden className="absolute -top-1 h-4 w-0.5 rounded-full bg-fg/70" style={{ left: `calc(${marker}% - 1px)` }} />
+            <span title={t("The host's reserve ({r}) begins here", { r: gibText(reserve ?? 0) })} className="absolute -top-1 h-4 w-0.5 rounded-full bg-fg/70" style={{ left: `calc(${marker}% - 1px)` }} />
           )}
         </span>
         <span className="shrink-0 font-mono text-[12.5px] font-medium tabular-nums">
@@ -462,7 +460,7 @@ function ResourcesEditor({ n, draft, threads, ramMaxGiB, work, onChange, onSave,
         </button>
         {toTight && consumption !== null && (
           <span className="text-[12px] text-warn">
-            {t("Less than the usage ({v}) plus {clearance} headroom — the gateway rejects that.", { v: gibText(consumption), clearance: `${RAM_BUFFER_BYTES / 1024 ** 2} MiB` })}
+            {t("Too little — {v} are in use.", { v: gibText(consumption) })}
           </span>
         )}
       </Field>
@@ -584,7 +582,7 @@ function CreateSheet({ onClose, onFinished }: { onClose: () => void; onFinished:
   return (
     <Modal onClose={onClose} width={440} label={t("Create user")} z="z-[70]">
       <form onSubmit={run} className="space-y-3">
-        <ModalTitle hint={t("The new user gets the template limits; you can change them afterwards in their row.")}>
+        <ModalTitle hint={t("Limits can be changed afterwards.")}>
           {t("Create user")}
         </ModalTitle>
         <label className="block text-[12.5px] text-dim">
@@ -678,7 +676,7 @@ function DeleteSheet({ n, onClose, onFinished, onRunningStill }: {
         <span className="min-w-0">
           <span className="block text-[13px]">{t("Delete data too")}</span>
           <span className="mt-0.5 block text-[12px] leading-snug text-dim">
-            {t("Workspaces, chats and provider logins (the volumes) — cannot be undone. Without it they stay on the server.")}
+            {t("Workspaces, chats and provider logins. Cannot be undone.")}
           </span>
         </span>
         <Toggle on={withData} onClick={() => setWithData((x) => !x)} title={t("Delete data too")} />

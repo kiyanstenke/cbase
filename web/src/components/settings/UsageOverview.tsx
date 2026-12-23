@@ -7,7 +7,7 @@ import {
 } from "@/lib/api";
 import { dateLocale, useT } from "@/lib/i18n";
 import { AnthropicMark, OpenAIMark } from "@/components/ProviderMarks";
-import { Overline, ghostSm } from "@/components/CbKit";
+import { Overline } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
 import { SubscriptionCard, claudeWindow, codexWindow, usd, beforeText, type CodexState } from "@/components/settings/UsageKit";
 import { claudeEmptySentence, codexEmptySentence, statusValue, incompleteSet, type State as State } from "@/lib/usage-status";
@@ -62,7 +62,12 @@ export function UsageOverview({ onGo }: { onGo: (u: UsageSubpage) => void }) {
     return set ? t(set) : undefined;
   };
   const open = (u: UsageSubpage) => (
-    <button type="button" onClick={() => onGo(u)} className={ghostSm} data-usage-go={u}>{t("Details")}</button>
+    <button
+      type="button" onClick={() => onGo(u)} title={t("Details")} aria-label={t("Details")} data-usage-go={u}
+      className="grid h-7 w-7 place-items-center rounded-full text-dim transition-colors hover:bg-hover hover:text-fg"
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 6l6 6-6 6" /></svg>
+    </button>
   );
 
   return (
@@ -112,7 +117,7 @@ export function UsageOverview({ onGo }: { onGo: (u: UsageSubpage) => void }) {
 
       <div className="mt-5">
         <Group title={t("At the limit")}>
-          <Row title={t("Waiting runs")} hint={t("Parked until the reset or until released in the chat.")}>
+          <Row title={t("Waiting runs")}>
             <span className="text-[13px] font-semibold tabular-nums" data-usage-waiting>{waiting === null ? "…" : waiting === "error" ? "—" : waiting}</span>
             {open("limit")}
           </Row>

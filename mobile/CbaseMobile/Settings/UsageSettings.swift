@@ -58,24 +58,10 @@ struct UsageSettingsView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(usageSubpageWord(page))
                     .font(.subheadline.weight(.medium))
-                Text(Self.hint(page))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
             }
             Spacer(minLength: 0)
         }
         .padding(.vertical, 2)
-    }
-
-    private static func hint(_ page: String) -> String {
-        switch page {
-        case "overview": return L("Quotas, API value and costs at a glance")
-        case "claude": return L("Subscription: windows, limits, API value, where it goes")
-        case "codex": return L("Subscription: windows, API value, where it goes")
-        case "openrouter": return L("Credits and costs per model and chat")
-        default: return L("Continuing at the limit, credit gate, what is waiting")
-        }
     }
 }
 
@@ -237,7 +223,7 @@ struct UsageEquivalentGroup: View {
     let sums: UsageSums
 
     var body: some View {
-        CbSettingGroup(title: L("API equivalent"), hint: L("Estimate at API list price — the subscription counts its quota itself.")) {
+        CbSettingGroup(title: L("API equivalent"), hint: L("Estimate at API list prices.")) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(usageUsdText(sums.equivalentUsd))
                     .cbFont(26, weight: .semibold)

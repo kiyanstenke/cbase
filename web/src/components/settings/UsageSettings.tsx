@@ -36,12 +36,12 @@ function LimitCharacter({ size = 18 }: { size?: number }) {
   );
 }
 
-const CHARACTER: Record<UsageSubpage, (large: boolean) => ReactNode> = {
-  overview: (g) => <OverviewCharacter size={g ? 22 : 17} />,
-  claude: (g) => <AnthropicMark size={g ? 22 : 17} />,
-  codex: (g) => <OpenAIMark size={g ? 21 : 16} />,
-  openrouter: (g) => <OpenRouterMark size={g ? 22 : 17} />,
-  limit: (g) => <LimitCharacter size={g ? 22 : 17} />,
+const CHARACTER: Record<UsageSubpage, () => ReactNode> = {
+  overview: () => <OverviewCharacter size={17} />,
+  claude: () => <AnthropicMark size={17} />,
+  codex: () => <OpenAIMark size={16} />,
+  openrouter: () => <OpenRouterMark size={17} />,
+  limit: () => <LimitCharacter size={17} />,
 };
 
 /**
@@ -54,15 +54,6 @@ const CONTENT: Record<UsageSubpage, (go: (u: UsageSubpage) => void) => ReactNode
   codex: () => <UsageSubscription key="codex" provider="codex" />,
   openrouter: () => <UsageOpenRouter />,
   limit: () => <UsageLimit />,
-};
-
-/** The line below the name of the chosen subpage (header as in Integrations) — what stands there, in one sentence. */
-const SUBLINE: Record<UsageSubpage, string> = {
-  overview: "Quotas, cost and waiting runs at a glance",
-  claude: "Subscription — usage, API equivalent and limits",
-  codex: "Subscription — usage, API equivalent and quota",
-  openrouter: "Billed by usage — cost and credits",
-  limit: "Behavior at the limit and waiting runs",
 };
 
 export function UsageSettings({ start }: { start?: string }) {
@@ -91,7 +82,7 @@ export function UsageSettings({ start }: { start?: string }) {
                 on ? "bg-edge" : "hover:bg-hover"
               }`}
             >
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-[10px] border border-edge bg-panel text-fg">{CHARACTER[u](false)}</span>
+              <span className="grid h-7 w-7 shrink-0 place-items-center text-fg">{CHARACTER[u]()}</span>
               <span className={`truncate text-[13.5px] font-medium ${on ? "text-fg" : "text-fg/90"}`}>{t(SUBPAGE_LABEL[u])}</span>
             </button>
           );
@@ -100,13 +91,6 @@ export function UsageSettings({ start }: { start?: string }) {
 
       <div className="min-w-0 flex-1">
         <AnimatedSwitch token={choice}>
-          <div className="mb-5 flex items-center gap-3" data-usage-header={choice}>
-            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-edge bg-panel text-fg">{CHARACTER[choice](true)}</span>
-            <div className="min-w-0">
-              <div className="truncate text-[15px] font-semibold tracking-tight">{t(SUBPAGE_LABEL[choice])}</div>
-              <div className="truncate text-[12px] text-dim">{t(SUBLINE[choice])}</div>
-            </div>
-          </div>
           {CONTENT[choice](setChoice)}
         </AnimatedSwitch>
       </div>

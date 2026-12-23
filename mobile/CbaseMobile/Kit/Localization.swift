@@ -10,7 +10,6 @@ enum AppLang: String, CaseIterable, Sendable {
     case en
 
     var nativeName: String { self == .en ? "English" : "Deutsch" }
-    var displayLabel: String { self == .en ? "English" : "German" }
     var localeIdentifier: String { self == .en ? "en_US" : "de_DE" }
 }
 

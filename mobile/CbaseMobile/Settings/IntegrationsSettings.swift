@@ -149,7 +149,7 @@ struct GitlabSettingsView: View {
             // same wording, same key.
             CbSettingGroup(
                 title: L("Accounts"),
-                hint: L("Connected accounts for workflow triggers: cbase polls GitLab regularly and starts workflows on new merge requests, work items, comments, pushes or pipelines.")
+                hint: L("For workflow triggers.")
             ) {
                 if accounts.isEmpty && !loading {
                     Text(L("No GitLab account connected yet."))
@@ -158,10 +158,8 @@ struct GitlabSettingsView: View {
                         .accessibilityIdentifier("gitlab-empty")
                 }
                 ForEach(accounts) { account in accountRow(account) }
-                // The sentence about the token stands on THIS row — where someone is just fetching and entering a token.
                 CbSettingRow(
                     title: L("Connect GitLab"),
-                    hint: L("The token stays on this machine (or in your server environment) and is never returned to the interface."),
                     symbol: "plus.circle"
                 ) {
                     Button(L("Connect")) { connectOpen = true }
@@ -463,7 +461,7 @@ private struct GitlabConnectSheet: View {
                 } header: {
                     Text(L("Personal access token"))
                 } footer: {
-                    Text(L("Create one in GitLab under Profile → Access Tokens. read_api is enough for listening; use api if the agent should also write (comments, MRs)."))
+                    Text(L("Token from GitLab → Profile → Access Tokens. read_api is enough; api if agents should also write."))
                 }
                 if !error.isEmpty {
                     Section {

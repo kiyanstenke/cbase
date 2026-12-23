@@ -3,12 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ACCENT_DEFAULT, ACCENT_DEFAULTS, accentValues, normAccent, setAccent, useAccent } from "@/lib/accent";
 import { useResolvedTheme } from "@/lib/theme";
-import { accent, field, ghostSm } from "@/components/CbKit";
-import { Group, Preview, Row } from "@/components/settings/SettingsKit";
+import { field, ghostSm } from "@/components/CbKit";
+import { Group, Row } from "@/components/settings/SettingsKit";
 import { useT } from "@/lib/i18n";
 
 // Settings → Appearance → Accent colour. The calculation lives in `lib/accent.ts`; here only the choice (eight presets, custom
-// colour, hex field, reset) and the preview. Like colour scheme and text size the choice takes effect at once, without a save
+// colour, hex field, reset). The app itself is the preview. Like colour scheme and text size the choice takes effect at once, without a save
 // button — it is a device preference.
 //
 // The swatches show the accent that really applies in the CURRENT design (in dark the derived lighter step), not the chosen base
@@ -95,7 +95,6 @@ export function AccentColorSection() {
         <Row
           wide
           title={t("Accent color")}
-          hint={t("Colors buttons, selections, links and highlights across the app — on this device only. The dark theme uses a lighter shade, the light theme a deeper one where needed, so white text on it stays readable.")}
         >
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5" data-accent-choice={current}>
             <div className="flex flex-wrap items-center gap-2.5" role="group" aria-label={t("Accent color")}>
@@ -170,38 +169,6 @@ export function AccentColorSection() {
         </Row>
       </Group>
 
-      {/* The preview carries the SAME classes as the app (kit button, markdown link, tinted surface) — it shows what the CSS
-          really yields. Plus the two values derived from the choice: you see what the other design gets. */}
-      <div className="mt-3">
-        <Preview>
-          <div className="flex flex-wrap items-center gap-3" aria-hidden data-accent-preview>
-            <span className={accent}>{t("Adopt")}</span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 text-[12px] font-medium text-accent">
-              <CheckMark />
-              {t("Selected")}
-            </span>
-            <span className="text-[13px]">
-              <span className="text-accent underline decoration-accent/45 underline-offset-2">{t("A link in the text")}</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-[12px] text-dim">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-accent" />
-              {t("running")}
-            </span>
-          </div>
-          <div className="cb-kit-pane cb-kit-pane-accent mt-3 rounded-xl px-3 py-2 text-[12.5px]" aria-hidden>
-            {t("A highlighted surface — this is how running work and open proposals appear.")}
-          </div>
-          <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-dim" data-accent-values>
-            {(["light", "dark"] as const).map((m) => (
-              <span key={m} className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full border border-edge" style={{ background: values[m].accent }} />
-                {t(m === "light" ? "Light" : "Dark")}
-                <span className="font-mono">{values[m].accent}</span>
-              </span>
-            ))}
-          </div>
-        </Preview>
-      </div>
     </>
   );
 }

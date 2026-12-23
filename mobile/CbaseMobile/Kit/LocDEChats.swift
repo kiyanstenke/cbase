@@ -3,11 +3,8 @@ import Foundation
 // German translations: chat settings, archive view, composer strip and slash answers.
 let LocDEChats: [String: String] = [
     // Settings → Chats
-    "Archive old chats automatically": "Alte Chats automatisch archivieren",
     "Archive chats automatically": "Chats automatisch archivieren",
-    "Pinned chats and chats with open work stay. Nothing is deleted.": "Angeheftete Chats und Chats mit offener Arbeit bleiben. Nichts wird gelöscht.",
     "After days without a new message": "Nach Tagen ohne neue Nachricht",
-    "Every message resets the clock — including one from an agent or a scheduled task. 1 to 365 days are allowed.": "Jede Nachricht setzt die Uhr zurück — auch die eines Agenten oder eines geplanten Auftrags. Erlaubt sind 1 bis 365 Tage.",
     "Days without a new message": "Tage ohne neue Nachricht",
     "Please enter a whole number from 1 to 365.": "Bitte eine ganze Zahl von 1 bis 365.",
     // Archive view

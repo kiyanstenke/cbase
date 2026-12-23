@@ -22,7 +22,7 @@ export function PublicLinksSettings() {
   return (
     <Group title={t("Public links")}>
       {error && <Row title={<span className="text-danger">{error}</span>}>{null}</Row>}
-      {links && links.length === 0 && <Row title={<span className="text-dim">{t("No public links. Share a file in the viewer to create one.")}</span>}>{null}</Row>}
+      {links && links.length === 0 && <Row title={<span className="text-dim">{t("None yet.")}</span>}>{null}</Row>}
       {links?.map((l) => (
         <Row key={l.id} title={<span className="flex min-w-0 flex-col"><span className="truncate" title={l.source.path}>{l.name}</span><span className="text-[11.5px] text-dim">{when(l.expiresAt)}</span></span>}>
           <span className="flex shrink-0 items-center gap-1.5" data-public-link={l.id}>

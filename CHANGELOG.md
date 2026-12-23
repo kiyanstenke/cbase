@@ -140,6 +140,10 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Changed
 
+- Calmer settings, on the web and in the iOS app: a row is a title and its control, with one short line only where the title
+  leaves open what it decides and the rest behind the (i). Sample texts, previews, state badges, repeated headings and the hook
+  chain are gone, and "Save" appears only once something changed. The iOS Browser page now has the setting itself: after how
+  many minutes without a viewer a page is paused.
 - iOS: the sheet "Running tasks" shows a workflow in full, with the same card as "Background tasks": phases, agents, tokens and
   stop, instead of a short row with "Open". A tap on one of its agents opens the agent's page in the same sheet.
 - The backend image moves to Claude Code 2.1.354 (Opus 5.6 and Sonnet 5.6) and Codex 0.179.0.

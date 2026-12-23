@@ -51,7 +51,8 @@ struct WorkflowSizeRow: View {
     var body: some View {
         CbSettingRow(
             title: L("Dynamic workflow size"),
-            hint: L("How large the agent plans dynamic workflows — a hint to the model, not a hard limit. Independently, a run with more than 25 agents or 1.5M tokens gets a warning (not in Ultracode mode). A hard ceiling is set by “+500k” in the message.")
+            hint: L("A guideline, not a limit."),
+                    info: L("A run with more than 25 agents or 1.5M tokens gets a warning. “+500k” in a message sets a hard cap.")
         ) {
             if let s = snapshot {
                 Picker(L("Dynamic workflow size"), selection: Binding(

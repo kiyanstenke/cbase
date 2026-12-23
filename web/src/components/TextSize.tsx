@@ -13,7 +13,7 @@ import {
   useTextSize,
   type TextLevel,
 } from "@/lib/appearance";
-import { hasTextShortcut, listenShellTextSize, inShell, reportTextSize } from "@/lib/shell-bridge";
+import { hasTextShortcut, listenShellTextSize, reportTextSize } from "@/lib/shell-bridge";
 import { useT } from "@/lib/i18n";
 
 // ── The controls for the app-wide text size ─────────────────────────────────────────────────────
@@ -105,22 +105,6 @@ export function TextSizeSlider() {
       </button>
     </div>
   );
-}
-
-/** The sentence under the slider: what the text size does — and what enlarges EVERYTHING instead. */
-export function useTextSizeHint(): string {
-  const t = useT();
-  // Only after mount: prerendered there is no `window`, and a sentence that changes after hydration would be a mismatch.
-  const [location, setLocation] = useState<"browser" | "client" | "shell">("browser");
-  useEffect(() => {
-    setLocation(hasTextShortcut(window) ? "client" : inShell(window) ? "shell" : "browser");
-  }, []);
-  const set = t("Applies to the whole app on this device: headings, lists, menus and chats grow in the same proportion. Icons and spacing stay the same.");
-  const everything =
-    location === "client" ? t("To enlarge everything at once, use ⌥⌘+.")
-    : location === "shell" ? t("To enlarge everything at once, use ⌘+.")
-    : t("To enlarge everything at once, use the browser’s zoom.");
-  return `${set} ${everything}`;
 }
 
 /**

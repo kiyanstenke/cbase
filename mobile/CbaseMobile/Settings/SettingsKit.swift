@@ -20,11 +20,11 @@ import SwiftUI
 
 /// How many lines a hint shows before it is clipped. One number, one place: row and group must share the same clamp, or one
 /// measures what the other shows.
-let cbHintRows = 3
+let cbHintRows = 2
 
 // ── The hint that measures its own truncation ──
 
-/// The dimmed explanatory text under a title: at most `rows` lines (`nil`: whole), and the truncation reports back through
+/// The dimmed explanatory text under a title: at most `cbHintRows` lines, and the truncation reports back through
 /// `trimmed`. Color: `.secondary` in a row; in a group header (`inHeader`) `CbColor.textMuted`, because the header is already
 /// tinted secondary and `.secondary` on it would be the secondary level OF that level (measured light #c1c0bf on #faf9f5 ≈
 /// 1.7 : 1, dark #5c5c5e on #1e1e1d ≈ 2.7 : 1).
@@ -34,7 +34,6 @@ let cbHintRows = 3
 /// would be wrong: the text width depends on the control beside it, the device's font size and the language.
 private struct CbHintText: View {
     let text: String
-    var rows: Int? = cbHintRows
     var inHeader = false
     @Binding var trimmed: Bool
 
@@ -44,7 +43,7 @@ private struct CbHintText: View {
         Text(text)
             .font(font)
             .foregroundStyle(inHeader ? AnyShapeStyle(CbColor.textMuted) : AnyShapeStyle(.secondary))
-            .lineLimit(rows)
+            .lineLimit(cbHintRows)
             .fixedSize(horizontal: false, vertical: true)
             .background { measurer }
     }
@@ -126,11 +125,10 @@ struct CbInfoButton: View {
 
 // ── The row ──
 
-/// The basic form of every setting: title, below it the hint (up to three lines), the control on the right.
+/// The basic form of every setting: title, at most a short hint below it, the control on the right.
 ///
-/// `hint` is the visible explanatory text. If it runs beyond that, the row clips it and shows the (i): measured, not guessed.
-/// `info` overrides what this (i) shows and ALWAYS shows it (for when the full text lives elsewhere than the clipped one); same
-/// rule as on the web.
+/// `hint` is one short line, only where the title leaves open what the control decides. `info` waits behind the (i): a
+/// consequence one cannot guess. A clipped hint shows the (i) as well: measured, not guessed. Same rule as on the web.
 ///
 /// `symbol` is the only addition to the web version: a row that leads to a subpage carries its SF Symbol on the iPhone.
 ///
@@ -204,9 +202,6 @@ extension CbSettingRow where Control == EmptyView {
 struct CbSettingGroup<Content: View>: View {
     var title: String? = nil
     var hint: String? = nil
-    /// Show the hint WHOLE instead of clipping it after `cbHintRows` with an (i), for a group whose hint makes the choice below
-    /// understandable in the first place (accent color: what it tints and what not).
-    var hintWhole = false
     @ViewBuilder var content: () -> Content
 
     @State private var trimmed = false
@@ -231,7 +226,7 @@ struct CbSettingGroup<Content: View>: View {
                     }
                     if let hint, !hint.isEmpty {
                         CbHintText(
-                            text: hint, rows: hintWhole ? nil : cbHintRows, inHeader: true,
+                            text: hint, inHeader: true,
                             trimmed: $trimmed
                         )
                     }
@@ -323,23 +318,5 @@ struct CbProgressBar: View {
         }
         .frame(height: height)
         .accessibilityHidden(true)
-    }
-}
-
-// ── Preview ──
-
-/// A framed box with the "Preview" mark. It shows what a setting DOES, with the same building blocks as the real thing, not as
-/// a re-creation with its own calculation; otherwise the preview eventually shows something other than the application.
-struct CbPreview<Content: View>: View {
-    var title: String? = nil
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            CbOverline(title ?? L("Preview"))
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 2)
     }
 }

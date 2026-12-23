@@ -39,10 +39,7 @@ struct AppearanceSettingsView: View {
             CbSettingGroup {
                 TextSizeBar(font: font)
 
-                CbSettingRow(
-                    title: L("Text size"),
-                    hint: L("Applies to the whole app. Normal follows your iPhone’s text size; each step is one size above or below.")
-                ) {
+                CbSettingRow(title: L("Text size")) {
                     // Value and "Default" ONE BELOW THE OTHER, each on one line at its natural width: side by side, the
                     // button broke mid-word at "Very large" ("Defau/lt"), the value took two lines, and the hint next to it
                     // was cut to one word.
@@ -61,74 +58,27 @@ struct AppearanceSettingsView: View {
                         }
                     }
                 }
-
-                // Real styles instead of a replica: a heading, a paragraph, a muted meta line and a paragraph of the
-                // history. That way "relative" is visible at a glance — they grow together, their spacing to each other
-                // stays. No `.environment` any more: the step acts via the window trait on this page like on any other.
-                CbPreview {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(L("Heading"))
-                            .font(.headline)
-                        Text(L("Paragraphs, lists and menus grow in the same proportion."))
-                            .font(.body)
-                        Text(L("Meta line · stays smaller"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        MarkdownView(source: previewSource)
-                    }
-                    // The identifier sits on a block WITHOUT buttons: on a stack with buttons it moved to every child and
-                    // made it unfindable.
-                    .accessibilityIdentifier("settings-text-size-preview")
-                }
             }
 
-            // The chat's typeface. Each row stands IN its typeface, below it a piece of history in the chosen one — message
-            // and reply as they stand in the chat. Applies only to the chat's text, not to the rest of the app.
-            CbSettingGroup(
-                title: L("Chat font"),
-                hint: L("Applies to messages, replies and the input field. Code stays monospaced, the rest of the app uses the system font.")
-            ) {
+            // The chat's typeface: each row stands IN its typeface. Applies only to the chat's text, not to the rest of the app.
+            CbSettingGroup(title: L("Chat font")) {
                 Picker(L("Chat font"), selection: Binding(
                     get: { typeface.choice },
                     set: { typeface.choice = $0 }
                 )) {
                     ForEach(ChatTypeface.allCases) { kind in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L(kind.displayLabel))
-                                .chatFont(.body, typeface: kind)
-                            Text(L(kind.germanHint))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .tag(kind)
-                        .accessibilityIdentifier("settings-typeface-\(kind.rawValue)")
+                        Text(L(kind.displayLabel))
+                            .chatFont(.body, typeface: kind)
+                            .tag(kind)
+                            .accessibilityIdentifier("settings-typeface-\(kind.rawValue)")
                     }
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
                 .accessibilityIdentifier("settings-typeface")
-
-                CbPreview {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(L("Can you briefly explain what the build error was?"))
-                            .chatFont(.body)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(.cbElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                        Text(markdown: L("The build failed because a file was registered **twice**. I removed the duplicate entry — `npm run build` runs through again."))
-                            .chatFont(.body)
-                    }
-                    .accessibilityIdentifier("settings-typeface-preview")
-                }
             }
 
-            // The explanatory sentence applies to ALL settings of the page and therefore sits on a group, not on a row — it
-            // is the only place that says nothing here goes to the server.
-            CbSettingGroup(
-                title: L("Theme"),
-                hint: L("Color scheme, text size and font apply to this device — they are stored here, not on the server.")
-            ) {
+            CbSettingGroup(title: L("Theme")) {
                 Picker(L("Appearance"), selection: Binding(
                     get: { theme.preference },
                     set: { theme.preference = $0 }
@@ -143,17 +93,11 @@ struct AppearanceSettingsView: View {
                 .accessibilityIdentifier("settings-theme")
             }
 
-            // Accent colour — choice, preview and computation in AccentColorSection / Kit/AccentColor.swift.
+            // Accent colour — choice and computation in AccentColorSection / Kit/AccentColor.swift.
             AccentColorSection()
         }
         .navigationTitle(L("Appearance"))
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    /// Prose with inline code. A FENCED code block would be the more honest excerpt (it grows along), but brings its copy
-    /// button — and an identifier on the container moves to every child and would take away its own.
-    private var previewSource: String {
-        L("This is how a reply reads in the conversation — paragraphs, lists and quotes at this size, plus `npm run build` as inline code.")
     }
 }
 

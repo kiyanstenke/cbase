@@ -312,8 +312,8 @@ test("(6) Web and iOS: the same route, the same sentence, on the \"Workflows\" p
   const ios = read("mobile", "CbaseMobile", "Settings", "SaverSection.swift");
   const iosPage = read("mobile", "CbaseMobile", "Settings", "WorkflowsSettings.swift");
   const set = (t, re) => re.exec(t)?.[1];
-  const webSet = set(web, /hint=\{t\("(Commands of subagents[^"]+)"\)\}/);
-  const iosSet = set(ios, /hint: L\("(Commands of subagents[^"]+)"\)/);
+  const webSet = set(web, /hint=\{t\("(Background agents[^"]+)"\)\}/);
+  const iosSet = set(ios, /hint: L\("(Background agents[^"]+)"\)/);
   assert.ok(webSet, "anchor: the sentence in web");
   assert.equal(iosSet, webSet, "the same sentence in web and iOS");
   for (const [n, t] of [["Web", web], ["iOS", ios]]) assert.ok(t.includes('"/api/cpu-saver"'), `${n}: the route`);

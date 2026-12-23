@@ -115,7 +115,7 @@ export const ONCE_ROLES_LABEL: Readonly<Record<OnceRole, string>> = {
   outer_loop: "Outer loop",
 };
 /** The sentence next to every equivalent: the number is an estimate, not a price anyone pays. */
-export const EQUIVALENT_HINT = "Estimate at API list price — the subscription counts its quota itself.";
+export const EQUIVALENT_HINT = "Estimate at API list prices.";
 
 /** The windows a provider knows (the server answers 400 for another). */
 export const windowOf = (provider: Provider): readonly UsageWindow[] => (provider === OPENROUTER_ID ? OPENROUTER_WINDOW : SUBSCRIPTION_WINDOW);

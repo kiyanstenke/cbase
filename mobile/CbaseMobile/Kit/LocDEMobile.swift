@@ -87,7 +87,6 @@ let LocDEMobile: [String: String] = [
     "Completion judged by": "Fertigstellung prüft",
     // Internal LLM tasks
     "Internal task “Workflow verdicts”": "Interne Aufgabe „Workflow-Urteile“",
-    "Models of the internal tasks": "Modelle der internen Aufgaben",
     "Open chat": "Chat öffnen",
     "Yardstick (optional)": "Maßstab (optional)",
     "Finished: {title}": "Fertig: {title}",
@@ -157,44 +156,14 @@ let LocDEMobile: [String: String] = [
     "Watch": "Zuschauen",
 
     // ── Settings (wording identical to web/src/lib/i18n-de.ts) ──
-    "The agents' browser": "Browser der Agenten",
-    "Your browser": "Dein Browser",
-    "The browser in the “Browser” tab and in the chat's right-hand sidebar — yours, not the agent's.":
-        "Der Browser im Reiter „Browser“ und in der rechten Chat-Leiste — deiner, nicht der des Agenten.",
-    "How it is drawn": "Wie er gezeichnet wird",
-    "In the cbase client the window draws the page itself, with no picture going over the wire. Otherwise it arrives as a stream from the server environment. The client version decides this, not a setting.":
-        "Im cbase Client zeichnet das Fenster die Seite selbst, ohne Bild über die Leitung. Sonst kommt sie als Strom aus der Server-Umgebung. Das entscheidet die Version des Clients, nicht eine Einstellung.",
-    "Streamed via the server": "Gestreamt über den Server",
     // Deliberately differs from the web: names the cbase client
-    "Native in the cbase client": "Im cbase Client nativ",
-    "Session profiles": "Sitzungsprofile",
-    "One profile per project and per workspace: sign-ins, cookies and the open tabs survive a restart and apply only inside their scope. A chat uses the profile of its project or of its workspace.":
-        "Je Projekt und je Workspace ein eigenes Profil: Anmeldungen, Cookies und die offenen Tabs überleben den Neustart und gelten nur in ihrem Bereich. Ein Chat benutzt das Profil seines Projekts bzw. seines Workspace.",
-    "Per project": "Je Projekt",
-    "Per workspace": "Je Workspace",
-    "Automatic port forwarding": "Automatische Port-Weiterleitung",
-    "When a page calls a localhost port that only the server environment has, the client binds it on this device — without asking. If another program is already listening on that port here, it asks instead of quietly redirecting it.":
-        "Ruft eine Seite einen localhost-Port auf, den nur die Server-Umgebung hat, bindet der Client ihn auf diesem Gerät — ohne zu fragen. Lauscht hier schon ein anderes Programm auf dem Port, fragt er nach, statt ihn stillschweigend umzubiegen.",
-    "Only in the cbase client.": "Nur im cbase Client.",
     // Notifications preview card
-    "{on} of {all} kinds go to your phone.": "{on} von {all} Arten gehen aufs Telefon.",
-    "No kind is switched on — nothing appears on the iPhone. The bell in the header still shows everything.":
-        "Keine Art ist eingeschaltet — auf dem iPhone erscheint nichts. Die Glocke in der Kopfzeile zeigt trotzdem alles.",
     "now": "jetzt",
     // Language page section header
-    "Interface language": "Sprache der Oberfläche",
     // Usage page
     "Plan quotas": "Abo-Kontingente",
-    "Behavior at the limit": "Verhalten am Limit",
     "left": "übrig",
     // Hooks: event chain (wording identical to the web)
-    "Session start": "Sitzungsstart",
-    "Before the tool": "Vor dem Werkzeug",
-    "After the tool": "Nach dem Werkzeug",
-    "Subagent done": "Subagent fertig",
-    "Before compacting": "Vor dem Verdichten",
-    "End of the run": "Ende des Laufs",
-    "Session end": "Sitzungsende",
 
     // ── Code ──
     "Save file": "Datei speichern",
@@ -272,7 +241,6 @@ let LocDEMobile: [String: String] = [
     "Call stack": "Call-Stack",
     "Chat": "Chat",
     "Fork chat": "Chat verzweigen",
-    "Chat answers are unaffected — you pick their model per chat.": "Chat-Antworten sind hiervon unberührt — deren Modell wählst du pro Chat.",
     "Chat settings": "Chat-Einstellungen",
     "Search chats…": "Chats durchsuchen…",
     "Commit": "Commit",
@@ -288,7 +256,6 @@ let LocDEMobile: [String: String] = [
     "After every run the harness checks whether this goal is met and can continue automatically up to the defined limit.": "Der Harness prüft nach jedem Lauf, ob dieses Ziel erreicht ist, und kann bis zur definierten Grenze automatisch fortsetzen.",
     "The history, attachments, and artifacts will be removed.": "Der Verlauf, seine Anhänge und seine Artefakte werden entfernt.",
     "Details": "Details",
-    "German / English": "Deutsch / Englisch",
     "The app expects a cbase gateway with /gw/info and then uses the same account session as the desktop client.": "Die App erwartet ein cbase-Gateway mit /gw/info und verwendet anschließend die gleiche Account-Session wie der Desktop-Client.",
     "The apps view uses the left drawer for projects and ports.": "Die Apps-Ansicht nutzt die linke Schublade für Projekte und Ports.",
     "The AI decides on category and merging by itself.": "Die KI entscheidet selbst über Kategorie und Zusammenführung.",
@@ -300,7 +267,6 @@ let LocDEMobile: [String: String] = [
     "Add project-specific skills or adopt workspace skills.": "Eigene Projekt-Skills oder Workspace-Skills übernehmen.",
     "Add project-specific subagents or enable workspace subagents for this project.": "Eigene Projekt-Subagenten oder Workspace-Subagenten für dieses Projekt aktivieren.",
     "Own browser": "Eigener Browser",
-    "Built-in Playwright browser": "Eingebauter Playwright-Browser",
     "Entry": "Eintrag",
     "Event": "Ereignis",
     "Result truncated — please narrow the search term.": "Ergebnis gekürzt — bitte den Suchbegriff eingrenzen.",
@@ -367,9 +333,6 @@ let LocDEMobile: [String: String] = [
     "Change server connection?": "Serververbindung ändern?",
     "Set": "Setzen",
     "Shell command": "Shell-Befehl",
-    "Shell commands on agent events": "Shell-Befehle an Agenten-Ereignissen",
-    "Shell commands the built-in harness (third-party providers such as Nebius) runs on agent events — just like Claude Code. The command receives the event as JSON on stdin. Claude/Codex use their own CLI hooks.": "Shell-Befehle, die der eigene Harness (Drittanbieter wie Nebius) an Agenten-Ereignissen ausführt — wie in Claude Code. Der Befehl erhält das Ereignis als JSON über stdin. Claude/Codex nutzen ihre eigenen CLI-Hooks.",
-    "Storage and status of your server environment": "Speicher und Status deiner Server-Umgebung",
     "Off by default — enable deliberately for this project here. On an identical key the project wins.": "Standardmäßig aus — hier gezielt für dieses Projekt aktivieren. Bei gleichem Key gewinnt das Projekt.",
     "Start command": "Startbefehl",
     "Stash": "Stashen",
@@ -693,15 +656,10 @@ let LocDEMobile: [String: String] = [
     "Reset all to default": "Alles auf Standard",
     "From a chat": "Aus einem Chat",
     "Without a chat": "Ohne Chat",
-    "What reaches the iPhone — and whether it arrives": "Was aufs iPhone kommt — und ob es ankommt",
-    "Default for all chats. Individual chats may deviate.": "Vorgabe für alle Chats. Einzelne Chats können davon abweichen.",
-    "These notifications belong to no conversation — they can only be set here.": "Diese Mitteilungen gehören keinem Gespräch — sie lassen sich nur hier regeln.",
     "Applies to iPhone notifications only. The bell still shows everything.": "Gilt nur für Mitteilungen auf dem iPhone. Die Glocke zeigt weiterhin alles.",
     "Devices": "Geräte",
     "No device registered.": "Kein Gerät angemeldet.",
     "No device registered — allow notifications in the iOS settings.": "Kein Gerät angemeldet — erlaube Mitteilungen in den iOS-Einstellungen.",
-    "The gateway has no APNs key — nothing can be delivered at all.": "Im Gateway liegt kein APNs-Schlüssel — es kann gar nichts zugestellt werden.",
-    "What APNs last said about this device. Without this line a silent push is indistinguishable from a disabled one.": "Was APNs zuletzt zu diesem Gerät gesagt hat. Ohne diese Zeile ist ein stiller Push von einem abgeschalteten nicht zu unterscheiden.",
     "No notification delivered yet.": "Noch keine Mitteilung zugestellt.",
     "last delivered": "zuletzt zugestellt",
     "delivered": "zugestellt",
@@ -759,15 +717,12 @@ let LocDEMobile: [String: String] = [
     "no": "nein",
     // Auto-compact
     "Auto-compact": "Automatisch verdichten",
-    "Once a chat’s context reaches this mark, cbase summarizes the history after the run and continues with a fresh session — the same for Claude Code, Codex and third-party providers. Overridable per chat in the chat menu.": "Erreicht der Kontext eines Chats diese Marke, fasst cbase den Verlauf nach dem Lauf zusammen und setzt mit frischer Session fort — gleich für Claude Code, Codex und Drittanbieter. Je Chat im Chat-Menü überstimmbar.",
     // Internal tasks on the models page
     "Summary on request": "Zusammenfassung auf Abruf",
-    "Summarises a chat freshly on request — for any reader that reads it via cbase_agents_list (summarize). One call per request, sandboxed.": "Fasst einen Chat auf Abruf frisch zusammen — für jeden Leser, der ihn über cbase_agents_list liest (summarize). Ein Aufruf je Abruf, abgeschottet.",
     // Adjust: rephrase selected text
     "Adjust": "Anpassen",
     // Auto-compact cap
     "No later than": "Spätestens bei",
-    "“No later than” is an absolute cap in tokens, independent of the share above; compaction happens at whichever point comes first. With both set to “Off”, nothing is compacted automatically. Both marks can be overridden per chat.": "„Spätestens bei“ ist ein absoluter Deckel in Token, unabhängig vom Anteil darüber; verdichtet wird beim früheren der beiden Punkte. Stehen beide auf „Aus“, wird nicht automatisch verdichtet. Beide Marken sind je Chat überstimmbar.",
     // Per-chat controls
     "Share of the window": "Anteil des Fensters",
     "Off for this chat": "Für diesen Chat aus",
@@ -779,7 +734,6 @@ let LocDEMobile: [String: String] = [
     // Settings → Integrations
     "Integrations": "Integrationen",
     "Connected GitLab accounts for workflow triggers": "Verbundene GitLab-Konten für Workflow-Trigger",
-    "Connected accounts for workflow triggers: cbase polls GitLab regularly and starts workflows on new merge requests, work items, comments, pushes or pipelines.": "Verbundene Konten für Workflow-Trigger: cbase fragt GitLab regelmäßig ab und startet Workflows bei neuen Merge Requests, Work Items, Kommentaren, Pushes oder Pipelines.",
     "Accounts": "Konten",
     "Loading accounts…": "Lade Konten…",
     "No GitLab account connected yet.": "Noch kein GitLab-Konto verbunden.",
@@ -794,42 +748,26 @@ let LocDEMobile: [String: String] = [
     "e.g. company GitLab": "z. B. Firmen-GitLab",
     "Host": "Host",
     "Personal access token": "Personal Access Token",
-    "Create one in GitLab under Profile → Access Tokens. read_api is enough for listening; use api if the agent should also write (comments, MRs).": "In GitLab unter Profil → Access Tokens erzeugen. Zum Lauschen genügt read_api; soll der Agent auch schreiben (Kommentare, MRs), nimm api.",
     "New access token for {name}:": "Neues Access-Token für {name}:",
     "The old token stays in place until the new one has been verified.": "Der alte Token bleibt stehen, bis der neue geprüft ist.",
-    "The token stays on this machine (or in your server environment) and is never returned to the interface.": "Das Token bleibt auf diesem Rechner (bzw. in deiner Server-Umgebung) und wird nie an die Oberfläche zurückgegeben.",
     // Settings → Hooks (web-search provider names dynamic)
     "Standing permissions": "Dauerhafte Freigaben",
-    "Tool calls that go through without asking in the “Ask” and “Auto-edit” modes. They usually come from “Always allow” on the permission card. Same notation as Claude Code: Bash(git status:*) allows everything starting like that, Read(src/**) a path area, WebFetch the whole tool.":
-        "Tool-Aufrufe, die in den Modi „Fragen“ und „Auto-Edit“ ohne Rückfrage durchgehen. Entstehen normalerweise über „Immer erlauben“ auf der Freigabe-Karte. Schreibweise wie in Claude Code: Bash(git status:*) erlaubt alles, was so beginnt; Read(src/**) einen Pfadbereich; WebFetch das ganze Tool.",
-    "No standing permissions — every sensitive call asks.": "Keine dauerhaften Freigaben — es wird bei jedem heiklen Aufruf gefragt.",
     "Web search": "Websuche",
-    "Source for the WebSearch tool of the built-in harness (third-party chats). Without a key it scrapes DuckDuckGo's HTML page, which breaks as soon as that page changes. Claude and Codex use their own search.":
-        "Quelle für das WebSearch-Tool des eigenen Harness (Drittanbieter-Chats). Ohne Schlüssel wird die HTML-Seite von DuckDuckGo ausgewertet — das bricht, sobald sie sich ändert. Claude und Codex nutzen ihre eigene Suche.",
     "DuckDuckGo (no key, best effort)": "DuckDuckGo (ohne Schlüssel, Best-Effort)",
     "Brave Search API": "Brave Search API",
     "Tavily": "Tavily",
     "SearxNG (self-hosted)": "SearxNG (eigene Instanz)",
     "Read aloud (ElevenLabs)": "Vorlesen (ElevenLabs)",
-    "Without a key the device's system voice reads aloud. An ElevenLabs key sounds more natural; identical messages are cached so they are not paid for twice.":
-        "Ohne Schlüssel liest die Systemstimme des Geräts vor. Mit ElevenLabs-Schlüssel klingt es natürlicher; gleiche Nachrichten werden zwischengespeichert, damit sie nicht zweimal kosten.",
     "ElevenLabs key": "ElevenLabs-Schlüssel",
     "Voice": "Stimme",
     "Load voices": "Stimmen laden",
     "Remove key": "Schlüssel entfernen",
     // ── Usage: continue automatically at the limit ──
     "Continue automatically when the limit resets": "Am Limit automatisch weitermachen",
-    "When a chat, a workflow or a scheduled task runs into the 5-hour or weekly limit, the work is parked and resumed as soon as the limit resets — even across a restart. After 12 consecutive continuations it gives up. Usage credits and spend caps do not recover on their own, so those are not waited on. Switching this off discards waiting continuations — except those parked by the usage gate, which belong to the switch below.":
-        "Läuft ein Chat, ein Workflow oder ein geplanter Auftrag gegen das 5-Stunden- oder Wochenlimit, wird die Arbeit geparkt und fortgesetzt, sobald das Limit zurückgesetzt ist — auch über einen Neustart hinweg. Nach 12 Fortsetzungen in Folge wird aufgegeben. Guthaben- und Ausgabengrenzen laufen nicht von selbst zurück; dort wird nicht gewartet. Ausschalten verwirft wartende Fortsetzungen — außer den vom Guthaben-Gate geparkten, die gehören dem Schalter darunter.",
     "Waiting for a reset": "Wartet auf einen Reset",
-    "Tap to open the chat that is waiting.": "Tippen öffnet den Chat, der wartet.",
     "The setting could not be saved.": "Die Einstellung konnte nicht gespeichert werden.",
     // ── Credit gate and model switch row ──
     "Do not start a new turn above {p}%": "Ab {p} % keinen neuen Turn starten",
-    "Once the blocking time window is {p} percent full, cbase starts no new model work — no turn, no verdict — but parks it until the reset, regardless of the switch above. The chat then offers a button that releases this one turn, including its subagents.":
-        "Ist das blockierende Zeitfenster zu {p} Prozent voll, beginnt cbase keine neue Modellarbeit — kein Turn, kein Urteil — sondern parkt sie bis zum Reset, unabhängig vom Schalter darüber. Am Chat steht dann ein Knopf, der genau diesen einen Turn samt seiner Subagenten freigibt.",
-    "cbase prevents the START — not the credit spend of work that is already running: the provider's server decides that. The hard stop lives in your account. Applies to Claude only: Codex reports its utilization only after a run, third-party providers have no windows.":
-        "cbase verhindert den START — nicht den Guthabenverbrauch von Arbeit, die schon läuft: darüber entscheidet der Server des Anbieters. Die harte Sperre sitzt im Konto. Gilt nur für Claude: Codex meldet seine Auslastung erst nach dem Lauf, Dritt-Anbieter haben keine Fenster.",
     "Credit gate": "Guthaben-Gate",
     "Start anyway (spends credits)": "Trotzdem starten (kostet Guthaben)",
     // Stop waiting on the limit strip
@@ -852,10 +790,8 @@ let LocDEMobile: [String: String] = [
     "allow": "erlauben",
     "Images": "Bilder",
     // ── Settings → Appearance ──
-    "Color scheme, text size and font apply to this device — they are stored here, not on the server.": "Farbschema, Textgröße und Schriftart gelten für dieses Gerät — sie werden hier gespeichert, nicht auf dem Server.",
     // Chat font (names and hints dynamic)
     "Chat font": "Schriftart im Chat",
-    "Applies to messages, replies and the input field. Code stays monospaced, the rest of the app uses the system font.": "Gilt für Nachrichten, Antworten und das Eingabefeld. Code bleibt in Monospace, die übrige App in der Systemschrift.",
     "Default (SF Pro)": "Standard (SF Pro)",
     "SF Pro Rounded": "SF Pro Rounded",
     "Avenir Next": "Avenir Next",
@@ -868,29 +804,9 @@ let LocDEMobile: [String: String] = [
     "Inter": "Inter",
     "Geist": "Geist",
     "Manrope": "Manrope",
-    "Made for screens: neutral, very legible, the font of many modern apps.": "Für Bildschirme gemacht: neutral, sehr gut lesbar, die Schrift vieler moderner Apps.",
-    "Crisp and technical, with a precise, modern look.": "Klar und technisch, mit präzisem, modernem Auftritt.",
-    "Modern and slightly rounded, open and friendly.": "Modern und leicht gerundet, offen und freundlich.",
-    "Geometric and clear, built from circles and straight lines.": "Geometrisch und klar, gebaut aus Kreisen und geraden Linien.",
-    "Humanist and friendly, with lively, open letters.": "Humanistisch und freundlich, mit lebendigen, offenen Buchstaben.",
-    "Elegant, with strokes that gently flare at the ends.": "Elegant, mit Strichen, die zu den Enden sanft auslaufen.",
-    "Every character the same width, like in a terminal.": "Jedes Zeichen gleich breit, wie im Terminal.",
-    "The iOS system font.": "Die Systemschrift von iOS.",
-    "The system font with rounded ends, softer and friendlier.": "Die Systemschrift mit runden Enden, weicher und freundlicher.",
-    "Open and warm, with plenty of room between the letters.": "Offen und warm, mit viel Luft zwischen den Zeichen.",
-    "The classic, a little more compact than the system font.": "Der Klassiker, etwas kompakter als die Systemschrift.",
-    "A calm reading face with serifs.": "Eine ruhige Leseschrift mit Serifen.",
-    "Can you briefly explain what the build error was?": "Kannst du mir kurz erklären, was der Fehler im Build war?",
-    "The build failed because a file was registered **twice**. I removed the duplicate entry — `npm run build` runs through again.": "Der Build brach ab, weil eine Datei **zweimal** registriert war. Ich habe den doppelten Eintrag entfernt — jetzt läuft `npm run build` wieder durch.",
-    "Color scheme and text size": "Farbschema und Textgröße",
     "Theme": "Design",
     "Text size": "Textgröße",
-    "Applies to the whole app. Normal follows your iPhone’s text size; each step is one size above or below.": "Gilt für die ganze App. Normal folgt der Textgröße deines iPhones, jede Stufe ist ein Schritt darüber oder darunter.",
     "Preview": "Vorschau",
-    "Heading": "Überschrift",
-    "Paragraphs, lists and menus grow in the same proportion.": "Absätze, Listen und Menüs wachsen im selben Verhältnis.",
-    "Meta line · stays smaller": "Metazeile · bleibt kleiner",
-    "This is how a reply reads in the conversation — paragraphs, lists and quotes at this size, plus `npm run build` as inline code.": "So liest sich eine Antwort im Verlauf — Absätze, Aufzählungen und Zitate in dieser Größe, dazu `npm run build` als Code in der Zeile.",
     // Text size steps (TextSize.displayLabel, dynamic)
     "Compact##adjective": "Kompakt",
     "Small": "Klein",
@@ -899,7 +815,6 @@ let LocDEMobile: [String: String] = [
     "Extra large": "Sehr groß",
     // ── Settings → Hooks: loading state ──
     "No connection to the server.": "Keine Verbindung zum Server.",
-    "As long as the server state is missing, this block stays locked — otherwise saving would replace the stored settings with defaults.": "Solange der Stand vom Server fehlt, bleibt dieser Block gesperrt — ein Speichern würde den Bestand sonst durch Vorgabewerte ersetzen.",
     // ── Settings → Providers: auto-continue ──
     "No connection to the server — the setting was not saved.": "Keine Verbindung zum Server — die Einstellung wurde nicht gespeichert.",
     "The waiting chat sits in a workspace this login cannot see.": "Der wartende Chat liegt in einem Workspace, den diese Anmeldung nicht sieht.",
@@ -1021,4 +936,5 @@ let LocDEMobile: [String: String] = [
     "Full screen": "Vollbild",
     "Reading options": "Leseoptionen",
     "Source##mode": "Quelle",
+    "Summarizes a chat for any reader.": "Fasst einen Chat für andere Leser zusammen.",
 ]

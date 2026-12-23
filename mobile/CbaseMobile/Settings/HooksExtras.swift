@@ -170,7 +170,7 @@ private func blockStateRows(
             .font(.caption)
             .foregroundStyle(.red)
             .accessibilityIdentifier("\(identifier)-error")
-        Text(L("As long as the server state is missing, this block stays locked — otherwise saving would replace the stored settings with defaults."))
+        Text(L("Locked until the settings are loaded."))
             .font(.caption)
             .foregroundStyle(.secondary)
         Button(L("Try again")) { again() }
@@ -206,12 +206,10 @@ struct HooksApprovalsSection: View {
     @State private var loadError = ""
     @State private var status = ""
 
-    // The explanatory text is carried by the group: same wording, same key, truncated to three lines and with (i) at the
-    // title.
     var body: some View {
         CbSettingGroup(
             title: L("Standing permissions"),
-            hint: L("Tool calls that go through without asking in the “Ask” and “Auto-edit” modes. They usually come from “Always allow” on the permission card. Same notation as Claude Code: Bash(git status:*) allows everything starting like that, Read(src/**) a path area, WebFetch the whole tool.")
+            hint: L("These tool calls run without asking.")
         ) {
             blockStateRows(identifier: "permrule", loading: loading, error: loadError) {
                 Task { await load() }
@@ -244,7 +242,7 @@ struct HooksApprovalsSection: View {
             }
 
             if loaded && rules.isEmpty {
-                Text(L("No standing permissions — every sensitive call asks."))
+                Text(L("None yet."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("permrule-empty")
@@ -347,6 +345,8 @@ struct HooksWebSearchSection: View {
     @EnvironmentObject private var session: SessionStore
 
     @State private var provider = "duckduckgo"
+    /// What the server holds — "Save" stands there only once something differs.
+    @State private var saved = (provider: "duckduckgo", base: "")
     @State private var providerList = ["duckduckgo", "brave", "tavily", "searxng"]
     @State private var base = ""
     @State private var key = ""
@@ -359,7 +359,7 @@ struct HooksWebSearchSection: View {
     var body: some View {
         CbSettingGroup(
             title: L("Web search"),
-            hint: L("Source for the WebSearch tool of the built-in harness (third-party chats). Without a key it scrapes DuckDuckGo's HTML page, which breaks as soon as that page changes. Claude and Codex use their own search.")
+            hint: L("Only for third-party models.")
         ) {
             blockStateRows(identifier: "websearch", loading: loading, error: loadError) {
                 Task { await load() }
@@ -401,17 +401,20 @@ struct HooksWebSearchSection: View {
                     .accessibilityIdentifier("websearch-key")
             }
 
-            Button(L("Save")) { Task { await save() } }
+            if loaded, changed { Button(L("Save")) { Task { await save() } }
                 // The server replaces `provider` and `baseUrl` outright with what is sent. Without a read state the default
                 // "duckduckgo" would go out with an empty address — a configured SearxNG instance would be gone without ever
                 // having been told that the page did not know the state at all.
-                .disabled(!loaded)
-                .accessibilityIdentifier("websearch-save")
+                .accessibilityIdentifier("websearch-save") }
 
             if !status.isEmpty {
                 Text(status).font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var changed: Bool {
+        provider != saved.provider || base != saved.base || !key.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// The web client's labels, word for word. An unknown value shows its identifier raw — the server may extend the list
@@ -438,6 +441,7 @@ struct HooksWebSearchSection: View {
             let doc: WebSearchDoc = try await client.get("/api/web-search")
             provider = doc.provider
             base = doc.baseUrl
+            saved = (doc.provider, doc.baseUrl)
             hasKey = doc.hasKey
             if !doc.providers.isEmpty { providerList = doc.providers }
             loaded = true
@@ -461,6 +465,7 @@ struct HooksWebSearchSection: View {
                 baseUrl: base))
             provider = doc.provider
             base = doc.baseUrl
+            saved = (doc.provider, doc.baseUrl)
             hasKey = doc.hasKey
             // The PUT response carries NO `providers` — the choice list therefore stays.
             key = ""
@@ -482,6 +487,8 @@ struct HooksReadAloudSection: View {
     @State private var key = ""
     @State private var hasKey = false
     @State private var voice = ""
+    /// The voice the server holds — "Save" stands there only once something differs.
+    @State private var savedVoice = ""
     @State private var voices: [TtsVoice] = []
     @State private var loaded = false
     @State private var loading = true
@@ -491,7 +498,7 @@ struct HooksReadAloudSection: View {
     var body: some View {
         CbSettingGroup(
             title: L("Read aloud (ElevenLabs)"),
-            hint: L("Without a key the device's system voice reads aloud. An ElevenLabs key sounds more natural; identical messages are cached so they are not paid for twice.")
+            hint: L("Without a key, the system voice reads.")
         ) {
             blockStateRows(identifier: "tts", loading: loading, error: loadError) {
                 Task { await load() }
@@ -534,11 +541,12 @@ struct HooksReadAloudSection: View {
 
             // In a List every button belongs in a row of its own: three tappable zones side by side are hard to hit at phone
             // width.
-            Button(L("Save")) { Task { await save() } }
+            if loaded, voice != savedVoice || !key.trimmingCharacters(in: .whitespaces).isEmpty {
+                Button(L("Save")) { Task { await save() } }
                 // Unread, `voice` is "" — and an empty `voiceId` makes the server set its default voice. The chosen voice
                 // would be reset without anyone having touched it.
-                .disabled(!loaded)
-                .accessibilityIdentifier("tts-save")
+                    .accessibilityIdentifier("tts-save")
+            }
 
             if hasKey {
                 Button(L("Load voices")) { Task { await voicesLoad() } }
@@ -554,7 +562,7 @@ struct HooksReadAloudSection: View {
                 .accessibilityIdentifier("tts-remove-key")
                 Text(L("Key stored"))
                     .font(.caption)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.secondary)
                     .accessibilityIdentifier("tts-has-key")
             }
 
@@ -576,6 +584,7 @@ struct HooksReadAloudSection: View {
             let doc: TtsConfigDoc = try await client.get("/api/tts/config")
             hasKey = doc.hasKey
             voice = doc.voiceId
+            savedVoice = doc.voiceId
             loaded = true
             status = ""
         } catch {
@@ -594,6 +603,7 @@ struct HooksReadAloudSection: View {
                 voiceId: voice))
             hasKey = doc.hasKey
             voice = doc.voiceId          // sent empty ⇒ the server sets its default
+            savedVoice = doc.voiceId
             key = ""
             status = L("Saved.")
         } catch {

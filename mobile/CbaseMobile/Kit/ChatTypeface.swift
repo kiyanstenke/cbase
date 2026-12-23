@@ -48,24 +48,6 @@ enum ChatTypeface: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// A sentence on the kind of typeface — under the name in the list.
-    var germanHint: String {
-        switch self {
-        case .standard: return "The iOS system font."
-        case .rounded: return "The system font with rounded ends, softer and friendlier."
-        case .inter: return "Made for screens: neutral, very legible, the font of many modern apps."
-        case .geist: return "Crisp and technical, with a precise, modern look."
-        case .manrope: return "Modern and slightly rounded, open and friendly."
-        case .avenir: return "Open and warm, with plenty of room between the letters."
-        case .helvetica: return "The classic, a little more compact than the system font."
-        case .futura: return "Geometric and clear, built from circles and straight lines."
-        case .gillSans: return "Humanist and friendly, with lively, open letters."
-        case .optima: return "Elegant, with strokes that gently flare at the ends."
-        case .mono: return "Every character the same width, like in a terminal."
-        case .charter: return "A calm reading face with serifs."
-        }
-    }
-
     /// The system font in one of its forms — `nil` for an own family.
     var systemDesign: Font.Design? {
         switch self {

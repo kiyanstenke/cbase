@@ -136,54 +136,7 @@ func notifyMarker(_ choice: [String: String]) -> String {
     return ""
 }
 
-/// The notification as it appears on the lock screen: app name, time, the kind as title, the text below. The real push
-/// carries the chat name as title and the kind as subtitle (`server/gateway/push.js`); this page cannot know the chat name,
-/// so it shows the kind. Nothing is invented: both lines come translated from the server.
-private struct NotificationCard: View {
-    let kind: NotifyKind
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "bell.fill")
-                .font(.symbol(14, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 30, height: 30)
-                .background(Color.primary.opacity(0.75), in: RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(verbatim: "cbase")
-                        .cbFont(12.5, weight: .semibold)
-                    Spacer(minLength: 4)
-                    Text(L("now"))
-                        .cbFont(11)
-                        .foregroundStyle(.secondary)
-                }
-                // Translated by the server (notify.js), the same source as the real push. An own L() here would give two wordings
-                // for one notification.
-                Text(kind.label)
-                    .cbFont(12.5, weight: .medium)
-                    .lineLimit(1)
-                Text(kind.hint)
-                    .cbFont(12)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
-        .accessibilityIdentifier("notify-preview")
-    }
-}
-
 // ── Settings: global defaults and device status ──
-//
-// A PREVIEW sits on top (as on the web): eleven switches only answer "what reaches me" if you read them all. The card
-// shows the first enabled kind the way the lock screen shows it, and says so when none is on.
-// The explanatory sentences that used to be `Section(footer:)` below the switches moved into their group
-// (`CbSettingGroup(hint:)`), same wording and keys. Nobody who needs a footnote under eleven switches reads it before switching.
 struct NotificationSettingsView: View {
     @EnvironmentObject private var session: SessionStore
     @State private var kinds: [NotifyKind] = []
@@ -192,9 +145,6 @@ struct NotificationSettingsView: View {
     @State private var error = ""
     @State private var probe = ""
     @State private var sends = false
-
-    /// The enabled kinds in the SAME order as the switches below; the preview should show the connection, not make you search.
-    private var enabled: [NotifyKind] { kinds.filter(\.value) }
 
     var body: some View {
         CbList {
@@ -205,45 +155,20 @@ struct NotificationSettingsView: View {
                 Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
             }
             if !kinds.isEmpty {
-                Section {
-                    CbPreview {
-                        if let first = enabled.first {
-                            VStack(alignment: .leading, spacing: 6) {
-                                NotificationCard(kind: first)
-                                Text(L("{on} of {all} kinds go to your phone.",
-                                       ["on": enabled.count, "all": kinds.count]))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityIdentifier("notify-preview-count")
-                            }
-                        } else {
-                            Text(L("No kind is switched on — nothing appears on the iPhone. The bell in the header still shows everything."))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("notify-preview-empty")
-                        }
-                    }
-                }
                 CbSettingGroup(
                     title: L("From a chat"),
-                    hint: L("Default for all chats. Individual chats may deviate.")
+                    hint: L("Each chat can override this.")
                 ) {
                     ForEach(kinds.filter(\.chat)) { kind in toggle(kind) }
                 }
-                CbSettingGroup(
-                    title: L("Without a chat"),
-                    hint: L("These notifications belong to no conversation — they can only be set here.")
-                ) {
+                CbSettingGroup(title: L("Without a chat")) {
                     ForEach(kinds.filter { !$0.chat }) { kind in toggle(kind) }
                 }
             }
             if let push {
                 CbSettingGroup(
                     title: L("Devices"),
-                    hint: !push.sandbox && !push.production
-                        ? L("The gateway has no APNs key — nothing can be delivered at all.")
-                        : L("What APNs last said about this device. Without this line a silent push is indistinguishable from a disabled one.")
+                    hint: !push.sandbox && !push.production ? L("Push is not set up on the server.") : nil
                 ) {
                     if push.devices.isEmpty {
                         Text(L("No device registered."))
@@ -287,11 +212,11 @@ struct NotificationSettingsView: View {
         return g.lastStatus == 200 ? "\(L("last delivered")) · \(s)" : "\(g.lastReason.isEmpty ? "HTTP \(g.lastStatus)" : g.lastReason) · \(s)"
     }
 
-    /// One kind: label and hint come TRANSLATED from the server (`notify.js`); they also appear on the lock screen, and two
+    /// One kind: the label comes TRANSLATED from the server (`notify.js`); it also appears on the lock screen, and two
     /// sources would drift apart. No L().
     @ViewBuilder
     private func toggle(_ kind: NotifyKind) -> some View {
-        CbSettingRow(title: kind.label, hint: kind.hint) {
+        CbSettingRow(title: kind.label) {
             Toggle("", isOn: Binding(
                 get: { kinds.first(where: { $0.key == kind.key })?.value ?? kind.preset },
                 set: { fresh in Task { await set(kind.key, fresh) } }
