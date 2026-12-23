@@ -13,6 +13,9 @@
 //   (7) A failed switch leaves the parked run as it was; a row that waits for the project container keeps waiting, only its provider
 //       changes; a verdict's row (its model is its own setting) is not touched.
 //   (8) The old reset comes while the summary is being written: the parked run does not start beside it.
+//   (9) Beside a running turn neither way changes the provider.
+//   (10) A compacted chat whose next turn was stopped after a first thought: the summary is in the session now. PATCH refuses, and
+//       /compact has something to do although only one message was spoken since.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -29,6 +32,8 @@ const claude = fakeClaude({
   const sid = arg("--resume") || "s-" + process.pid;
   if (fs.existsSync(path.join(LOCATION, "claude-limit"))) { process.stderr.write("You've hit your session limit. Try again in 2 hours.\\n"); process.exit(1); }
   say({ type: "system", subtype: "init", session_id: sid });
+  if (text.includes("THINK")) say({ type: "assistant", session_id: sid, message: { content: [{ type: "thinking", thinking: "hm" }] } });
+  if (text.includes("HOLD")) await gate("turn");
   finished();
   say({ type: "assistant", session_id: sid, message: { content: [{ type: "text", text: "ok" }] } });
   say({ type: "result", result: "ok", session_id: sid });`,
@@ -273,5 +278,40 @@ test("(8) the old reset comes while the summary is written: the parked run waits
     await ctx.waitForTruthy(() => codexTurns(ctx).length, "the parked run at the new provider");
     await ctx.waitForQuiet();
     assert.deepEqual(turns(ctx).slice(n).map((t) => t.provider), ["codex"], "once, at the new provider");
+  }, cli);
+});
+
+test("(9) beside a running turn the provider does not change, by neither way", async () => {
+  await withAgentsServer(async (ctx) => {
+    await send(ctx, "HOLD");
+    await ctx.gate.reached("turn");
+    const post = await change(ctx);
+    assert.equal(post.status, 409, JSON.stringify(post.body));
+    const patch = await request(`${ctx.base}/api/chats/${ctx.chat.id}`, "PATCH", { provider: "codex", model: "gpt-5.6-sol" });
+    assert.deepEqual([patch.status, patch.body.code], [409, "PROVIDER_SWITCH_NEEDS_SUMMARY"]);
+    assert.equal(store.getChat(ctx.chat.id).provider, "claude");
+    ctx.gate.open("turn");
+    await ctx.waitForQuiet();
+    assert.ok(store.getChat(ctx.chat.id).claudeSessionId, "the turn's session is the chat's");
+  }, cli);
+});
+
+test("(10) after a compaction and a turn stopped at its first thought the memory is in the session: PATCH refuses, /compact works", async () => {
+  await withAgentsServer(async (ctx) => {
+    const url = `${ctx.base}/api/chats/${ctx.chat.id}`;
+    await talked(ctx);
+    assert.equal((await request(`${url}/compact`, "POST", {})).body.ok, true);
+    await send(ctx, "THINK HOLD");
+    await ctx.gate.reached("turn");
+    await ctx.waitForTruthy(() => store.getChat(ctx.chat.id).claudeSessionId, "the session");
+    await request(`${url}/stop`, "POST", {});
+    await ctx.waitForQuiet();
+    assert.equal(store.getChat(ctx.chat.id).contextSummary, "", "the session carries it");
+    const no = await request(url, "PATCH", { provider: "codex", model: "gpt-5.6-sol" });
+    assert.deepEqual([no.status, no.body.code], [409, "PROVIDER_SWITCH_NEEDS_SUMMARY"]);
+    assert.ok(store.getChat(ctx.chat.id).claudeSessionId);
+    assert.equal((await request(`${url}/compact`, "POST", {})).body.ok, true);
+    assert.equal((await request(url, "PATCH", { provider: "codex", model: "gpt-5.6-sol" })).status, 200);
+    assert.match(store.getChat(ctx.chat.id).contextSummary, /SUMMARY-CLAUDE/);
   }, cli);
 });

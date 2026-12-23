@@ -331,7 +331,8 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
   // left it for the automatic compaction. Without the drain here a queued message would lie until the next one happened
   // to come. drainQueue asks every lock itself (turn, compaction, workflow decision, run wait row) — so a driver compacting
   // between two steps does NOT start it next to its next step; the end of its decision does.
-  if (msgs.length < (change ? 1 : 2)) { // a switch takes a single, unanswered message along too
+  // A switch takes a single, unanswered message along too; so does a compaction where the session holds what was before.
+  if (msgs.length < (change || memoryOnlyInSession(chat, rows[boundary]) ? 1 : 2)) {
     drainQueue(id);
     return { ok: false, note: T("Not enough history to compact.") };
   }
@@ -433,14 +434,18 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
 }
 
 const spoken = (x) => x.role === "user" || x.role === "assistant" || x.role === "tool";
+// After a compaction the first answer moves its summary into the session (do-run.js): from then on only the session has it, even if
+// that answer was no more than a thought before a stop — one row is worth a summary then.
+const memoryOnlyInSession = (chat, boundary) => boundary?.role === "meta" && Boolean(chat?.claudeSessionId) && !chat.contextSummary;
 /** Would a provider change without a summary lose this chat's memory — is there anything since the last boundary to compact? */
 function unsummarized(chatId) {
   let n = 0;
+  let boundary = null;
   for (const x of store.listMessages(chatId)) {
-    if (x.role === "clear" || (x.role === "meta" && /"compacted":true/.test(x.text))) n = 0;
+    if (x.role === "clear" || (x.role === "meta" && /"compacted":true/.test(x.text))) { n = 0; boundary = x; }
     else if (spoken(x)) n += 1;
   }
-  return n >= 2;
+  return n >= (memoryOnlyInSession(store.getChat(chatId), boundary) ? 1 : 2);
 }
 
 // The window (tokens) of the model that compacts — "provider::model" like runOnce; 0 = unknown.
