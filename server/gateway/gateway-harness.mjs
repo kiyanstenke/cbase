@@ -84,6 +84,7 @@ export async function startEchoBackend() {
       if (already) return Promise.resolve(already);
       return new Promise((resolve) => waiters.push({ check, resolve }));
     },
+    resetUpgrades: () => { for (const s of upgrades) s.resetAndDestroy(); }, // the backend dies in the middle of a tunnel
     close: () => new Promise((r) => { for (const s of upgrades) s.destroy(); srv.closeAllConnections?.(); srv.close(() => r()); }),
   };
 }

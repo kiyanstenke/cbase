@@ -778,7 +778,8 @@ async function upgrade(req, socket, head) {
     socket.setTimeout?.(0);
     socket.setKeepAlive?.(true, 30_000);
     const teardown = () => { try { up.destroy(); } catch {} try { socket.destroy(); } catch {} done(); touch(userId); };
-    up.on("error", () => { try { socket.write("HTTP/1.1 502 Bad Gateway\r\n\r\n"); } catch {} teardown(); });
+    // A 502 only as the answer to the upgrade — once the backend has spoken, it would land in the middle of the client's frames.
+    up.on("error", () => { if (!up.bytesRead) try { socket.write("HTTP/1.1 502 Bad Gateway\r\n\r\n"); } catch {} teardown(); });
     up.on("close", teardown);
     socket.on("error", teardown);
     socket.on("close", teardown);

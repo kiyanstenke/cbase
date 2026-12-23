@@ -162,6 +162,18 @@ export async function fetchJsonFromBackend(port, path, options) {
   try { return { json: JSON.parse(r.body.toString("utf8")) }; } catch { return { error: "no-json" }; }
 }
 
+// The backend's response is over (`close`) — what does the client get? `ur.pipe(res)` ends the client's response only at a complete
+// end; if the backend breaks off (crash, container swap, a failed archive) the client would wait on an open connection forever.
+//  · complete: `pipe` has ended it or is still flushing to a slow client — nothing to do;
+//  · broken off: the connection is torn down, so a half file can never pass for a whole one;
+//  · broken off, but an event stream: ended cleanly. An event stream has no length that could be missing, its end always means
+//    "reconnect", and over HTTP/2 a browser may take a reset for final instead of reconnecting.
+function endAsBackend(ur, res) {
+  if (ur.complete) return;
+  if (/^text\/event-stream\b/i.test(String(ur.headers["content-type"] || ""))) res.end();
+  else res.destroy();
+}
+
 export function proxyRequest(req, res, { port, userId, onActivity }) {
   // The response is closable while it runs — `res.destroy()` destroys the client socket, `res.on("close")` below the path to the
   // backend.
@@ -185,7 +197,7 @@ export function proxyRequest(req, res, { port, userId, onActivity }) {
       ur.pipe(res);
       ur.on("data", () => onActivity?.());
       ur.on("end", finish);
-      ur.on("close", finish);
+      ur.on("close", () => { endAsBackend(ur, res); finish(); });
     }
   );
   // No timeouts: SSE connections live arbitrarily long.
@@ -197,9 +209,9 @@ export function proxyRequest(req, res, { port, userId, onActivity }) {
     if (!res.headersSent) {
       res.writeHead(502, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "backend unreachable" }));
-    } else {
-      try { res.end(); } catch {}
     }
+    // After the response has begun, `ur` closes too and endAsBackend decides — an error of the request alone (the backend answered
+    // and stopped reading the upload) says nothing about the response.
     finish();
   });
   // If the client aborts, take upstream down with it (otherwise the SSE stream leaks in the container).

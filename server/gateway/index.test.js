@@ -87,6 +87,24 @@ test("a client reset while the upgrade handler waits on ensureBackend does not e
   } finally { await gw.end(); }
 });
 
+// Sabotage: the 502 in `up.on("error")` without the look at bytesRead => red ("HTTP/1.1 502" behind the 101).
+test("a backend that dies in the middle of a tunnel closes the client's side without writing an HTTP answer into the frames", async () => {
+  const gw = await prepareSetup();
+  let v = null;
+  try {
+    const u = gw.users.createUser({ username: "maintainer", password: "correct-123" });
+    const sess = gw.users.createSession(u.id);
+    await gw.start();
+    v = await gw.connect();
+    v.write("GET /api/tunnel?port=5432 HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+      + `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nCookie: cbase_gw=${sess}\r\n\r\n`);
+    assert.ok(await v.waitForTruthy(/101 Switching Protocols[\s\S]*\r\n\r\n/), gw.log());
+    gw.echo.resetUpgrades();
+    await v.whenClosed;
+    assert.doesNotMatch(v.text(), /502/);
+  } finally { v?.end(); await gw.end(); }
+});
+
 test("the login limit applies per real client address (CF-Connecting-IP from loopback) and counts only failures; a distributed guesser does not lock a proven address", async () => {
   const gw = await prepareSetup();
   try {

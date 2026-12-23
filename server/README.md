@@ -32,7 +32,8 @@ server/backend/build.sh
 - `users.js` — users and sessions (node:sqlite, scrypt, token hashes).
 - `containers.js` — Docker CLI: create/start/stop one container per user (`cbase-u-<id>`, volume `cbase-u-<id>-home`, dynamic
   host port on 127.0.0.1), health wait, single flight.
-- `proxy.js` — streaming proxy (SSE-safe; counts open streams for the idle reaper).
+- `proxy.js` — streaming proxy (SSE-safe; counts open streams for the idle reaper). A response the backend breaks off ends the
+  client's connection as broken, an event stream ends cleanly so the client reconnects.
 - `resources.js` — the pure computations of the administration: required keys of the bodies, `docker run` / `docker update`
   arguments, back-computation from `docker inspect`, response shapes, `resources-desired.json`. The numbers themselves (levels,
   shares, minimum RAM, buffer, reserve) live ONCE in `administration-contract.js` — the seam to web and iOS, a sheet without imports.

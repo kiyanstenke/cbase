@@ -171,3 +171,93 @@ test("gateway and backend strip the SAME lines the same way (bound); index.js fi
   assert.match(index, /if \(isDevtools\) passThroughUpgradeResponse\(up, socket\);\s*else up\.pipe\(socket\);/);
   assert.equal((index.match(/up\.pipe\(socket\)/g) || []).length, 1, "a second unfiltered path of the upgrade response");
 });
+
+// ── a response the backend breaks off ─────────────────────────────────────────────────────────────────────────────────────────
+// `ur.pipe(res)` ends the client only at a complete end: a backend that broke off midway (crash, container swap, failed archive)
+// left the client on an open connection forever, a reset ended the response as if it were whole.
+// Sabotage: proxy.js without endAsBackend => every "broken" row and the event-stream row "still open"; with the former `res.end()`
+// in up.on("error") => "reset, chunked" ends "whole"; `ur.complete` ignored => the response to the slow client is cut off.
+// No clock: "still open" is said once the backend's side is closed AND further requests have gone through the same gateway.
+function outcome(port, path, { method = "GET", body = null } = {}) {
+  let received;
+  const begun = new Promise((r) => { received = r; });
+  const end = new Promise((resolve) => {
+    const r = http.request({ host: "127.0.0.1", port, path, method, agent: false }, (res) => {
+      let b = "";
+      res.on("data", (d) => { b += d; received(); });
+      res.on("error", () => {});
+      res.on("close", () => resolve({ how: res.complete ? "whole" : "broken", body: b, status: res.statusCode }));
+    });
+    r.on("error", (e) => { received(); resolve({ how: `error ${e.code}` }); });
+    if (body) r.write(body); else r.end();
+  });
+  return { begun, end };
+}
+
+test("a response the backend breaks off ends the client's connection as broken; an event stream ends cleanly, a complete response stays whole", async () => {
+  const kinds = {
+    "/chunked": { "content-type": "application/zip" },
+    "/length": { "content-type": "application/zip", "content-length": "1000" },
+    "/events": { "content-type": "text/event-stream; charset=utf-8" },
+  };
+  let held = null;
+  let clientReads;
+  const clientReady = new Promise((r) => { clientReads = r; });
+  const backend = http.createServer((req, res) => {
+    if (req.url === "/ping") return res.end("ok");
+    if (req.url === "/slow-client") return res.end("all of it");
+    if (req.url === "/early") { res.writeHead(413, { "content-type": "text/plain", connection: "close" }); return res.end("too large"); }
+    res.writeHead(200, kinds[req.url]);
+    res.write("data: 1\n\n");
+    held = res;
+  });
+  const bPort = await listen(backend);
+  const gateway = http.createServer((req, res) => {
+    // A client that takes nothing yet: what the gateway sends waits in its own socket.
+    if (req.url === "/slow-client") {
+      for (const k of ["_write", "_writev"]) {
+        const real = req.socket[k];
+        req.socket[k] = (...a) => { clientReady.then(() => real.apply(req.socket, a)); };
+      }
+    }
+    proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} });
+  });
+  const gPort = await listen(gateway);
+  const verdict = async (o) => {
+    let r = null;
+    o.end.then((x) => { r = x; });
+    for (let i = 0; i < 30 && !r; i++) await retrieval(gPort, "/ping", {});
+    return r ?? { how: "still open" };
+  };
+  const ways = {
+    closed: (res) => res.socket.destroy(),
+    reset: (res) => res.socket.resetAndDestroy(),
+    ended: (res) => res.end(),
+  };
+  try {
+    for (const [path, way, how] of [
+      ["/chunked", "closed", "broken"], ["/length", "closed", "broken"], ["/chunked", "reset", "broken"], ["/length", "reset", "broken"],
+      ["/chunked", "ended", "whole"], ["/events", "closed", "whole"], ["/events", "reset", "whole"], ["/events", "ended", "whole"],
+    ]) {
+      const o = outcome(gPort, path);
+      await o.begun;
+      const closed = new Promise((r) => held.once("close", r));
+      ways[way](held);
+      await closed;
+      const r = await verdict(o);
+      assert.deepEqual([r.how, r.body], [how, "data: 1\n\n"], `${path} ${way}`);
+    }
+    // The backend is long done while the response still waits for a slow client: nothing is cut off.
+    const late = outcome(gPort, "/slow-client");
+    assert.equal((await verdict(late)).how, "still open");
+    clientReads();
+    const all = await late.end;
+    assert.deepEqual([all.how, all.body], ["whole", "all of it"]);
+    // The backend answers before the upload is through and closes: the answer is whole.
+    const early = await outcome(gPort, "/early", { method: "POST", body: Buffer.alloc(256 * 1024) }).end;
+    assert.deepEqual([early.how, early.status, early.body], ["whole", 413, "too large"]);
+  } finally {
+    await to(gateway);
+    await to(backend);
+  }
+});
