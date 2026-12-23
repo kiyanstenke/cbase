@@ -1704,6 +1704,7 @@ export const DE = {
   "failed": "gescheitert",
   "fetch: bundle missing for {}": "holen: Bündel fehlt für {0}",
   "fetching a copy": "das Holen einer Kopie",
+  "the agent \"{}\" (wf:{}:{}) is finished — the script has its result. An agent the script starts later you reach with \"wf:{}\" (every one from now on), or by its number once it runs": "der Agent \"{0}\" (wf:{1}:{2}) ist fertig — sein Ergebnis hat das Skript. Einen Agenten, den das Skript später startet, erreichst du mit \"wf:{3}\" (jeder ab jetzt) oder über seine Nummer, sobald er läuft",
   "finished — the script has its result; for follow-up restart the agent or run the workflow again with resume": "fertig — sein Ergebnis hat das Skript; für Nacharbeit den Agenten neu starten oder den Workflow mit Resume laufen lassen",
   "fixed name — another stack may use it": "fester Name — kann ein anderer Stack benutzen",
   "for \"{}\"": "für „{0}“",

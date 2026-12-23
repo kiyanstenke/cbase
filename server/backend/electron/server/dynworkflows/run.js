@@ -63,7 +63,7 @@ import { FAILED_ATTEMPTS_MAX, FOLLOW_UP, STRUCTURE_FRAME, openOutput, withoutRes
 import { budgetOfTheTurn, potFor } from "./budget.js";
 import { sizesWarning } from "./size.js";
 import { createProviderPark } from "./parking.js";
-import { jobWithMessages, earmarkParked, reportLeftBehind, deliverAfterStart, messagesFromJournal, setRunAccess, reportUndelivered, takeAhead, aheadFromJournal, reportAheadLeft } from "./message.js";
+import { jobWithMessages, earmarkParked, reportLeftBehind, deliverAfterStart, messagesFromJournal, setRunAccess, reportUndelivered, takeAhead, aheadFromJournal, reportAheadLeft, undeliveredRow } from "./message.js";
 import { reminderChatClosed } from "./reminder.js";
 import { TREE_EVENT, RUNS_CAP, treeView } from "./tree.js";
 import { broadcast, sse } from "../runtime/sse.js";
@@ -1028,11 +1028,14 @@ function completionNotice(run2, { status, returnValue, error: errorText, agentCo
   const full = returnValue === null || returnValue === undefined ? "" : (typeof returnValue === "string" ? returnValue : JSON.stringify(returnValue, null, 2));
   const result = full.length > FINISHED_RESULT_MAX ? `${full.slice(0, FINISHED_RESULT_MAX)}\n[… truncated — the full result is in the output file]` : full;
   const summary = finished ? `Workflow "${run2.name}" completed` : `Workflow "${run2.name}" failed: ${String(errorText || "").split("\n")[0].slice(0, 300)}`;
+  let undelivered = "";
+  try { undelivered = undeliveredRow(run2.runId, store.readDynJournal(run2.runId)); } catch { /* database gone: the notice still goes out */ }
   const hint = [
     `Run id ${run2.runId}, script ${run2.scriptPath}, agent() calls: ${Number(agentCount) || 0}.`,
     finished ? "The result, the journal per agent() and the log() lines are in the output file."
       : "What happened until then (journal per agent(), log() lines) is in the output file. Change the script at the path and start again with scriptPath.",
     ...(worktrees.length ? [worktreeRow(worktrees)] : []),
+    ...(undelivered ? [undelivered] : []),
   ].join("\n");
   return [
     FINISHED_MARKER,

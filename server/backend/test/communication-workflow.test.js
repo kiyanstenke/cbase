@@ -24,6 +24,8 @@
 //   - run.js without `takeAhead(run2, e)`                                            => "ahead" red (B and C get nothing)
 //   - message.js takeAhead leaves a label's message in `run.ahead`                   => "ahead" red (C gets MARK-LABEL too)
 //   - message.js reportAheadLeft returns at once                                     => "ahead" red (no "not_delivered" for "nobody")
+//   - message.js endedWithLabel always 0                                             => "finished by label" red (200, noted for nobody)
+//   - run.js completionNotice without `undeliveredRow`                               => "finished by label" red (no word about MARK-NONE)
 //   - message.js aheadFromJournal without the `assigned` check                       => "ahead after a restart" red (m1 twice)
 //   - message.js aheadFromJournal with `x.n != null` instead of `> 0` (n 0 from the store) => "ahead after a restart" red
 //   - tree.js shownAttempts without skipping n 0                                     => "ahead" red (phantom agent 0)
@@ -286,6 +288,38 @@ test("ahead: an agent the script has not called yet - by label the NEXT agent wi
     assert.ok(tree, JSON.stringify(trees).slice(0, 300));
     const ns = JSON.stringify(tree).match(/"n":\d+/g) || [];
     assert.ok(!ns.includes('"n":0'), `no phantom agent 0 in the tree: ${JSON.stringify(tree).slice(0, 400)}`);
+  }, { claude });
+});
+
+test("finished by label: a message to an agent whose result the script has is refused and says so; what was noted and reached nobody stands in the completion notice to the main agent", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { chat, gate, root } = ctx;
+    await ultracode(ctx);
+    const script = "export const meta = { name: 'late', description: 'Sequential' }\n"
+      + "const a = await agent('A {TAG:a}', { label: 'design' })\n"
+      + "const b = await agent('B {TAG:b} {GATE:b}', { label: 'build' })\n"
+      + "const c = await agent('C {TAG:c}', { label: 'check' })\n"
+      + "return [a, b, c]";
+    const runId = runIdFrom((await mainTurn(ctx, [WF("k", script)])).k);
+    await gate.reached("b");
+    const late = await send(ctx, { to: `wf:${runId}:design`, message: "MARK-LATE", from: "agent" });
+    const next = await send(ctx, { to: `wf:${runId}:check`, message: "MARK-NEXT", from: "agent" });
+    const none = await send(ctx, { to: `wf:${runId}:nobody`, message: "MARK-NONE", from: "agent" });
+    gate.open("b");
+    const row = await runEnd(ctx, runId);
+    assert.equal(row.status, "finished", row.error);
+    assert.equal(late.status, 409, JSON.stringify(late.body));
+    assert.equal(late.body.finished, `wf:${runId}:1`);
+    assert.match(late.body.error, /"design" .* ist fertig/);
+    assert.ok(!store.readDynJournal(runId).some((e) => e.text === "MARK-LATE"), "a refused message leaves no entry");
+    assert.equal(next.status, 200, JSON.stringify(next.body));
+    assert.match(read(root, "jobs-c"), /MARK-NEXT/);
+    assert.equal(none.status, 200, JSON.stringify(none.body));
+    await ctx.waitForIdle();
+    const notice = store.listMessages(chat.id).map((m) => String(m.text)).find((t) => t.startsWith("<task-notification>") && t.includes(runId));
+    assert.match(notice, /NOT DELIVERED — 1 message\(s\)/);
+    assert.ok(notice.includes(`wf:${runId}:nobody (from you): "MARK-NONE"`) || notice.includes(`wf:${runId}:nobody (from you): &quot;MARK-NONE&quot;`), notice);
+    assert.doesNotMatch(notice, /MARK-NEXT/, "what arrived is no loss");
   }, { claude });
 });
 

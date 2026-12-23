@@ -12,7 +12,7 @@
 //                                    so in its FIRST model request; in the race right after the start the same through
 //                                    agent-runtime control (the built attempt restarts with extended input) ⇒ "earmarked"
 //   parked at the limit              earmarked, appended to the input of the continuation              ⇒ "earmarked"
-//   finished, skipped, failed        denied (409), without an entry
+//   finished, skipped, failed        denied (409), without an entry — by run address and by label
 // What does not arrive afterwards (gate before the follow-up, stop, end, never started) becomes "not_delivered" with a
 // reason in journal and transcript — without a return channel to the sender.
 // It is fenced on EVERY path (frame, indented text, sender; "no user authority" for the main agent): on the job as
@@ -167,7 +167,22 @@ function aheadTarget(chatId, address) {
     const list = now.map((e) => `wf:${live.runId}:${e.n}`);
     return denied(400, T`The name "${address.label}" is ambiguous — it matches ${now.length} workflow agents. Give the run address: ${list.join(", ")}`, { candidates: list });
   }
+  const ended = endedWithLabel(live, address.label);
+  if (ended) {
+    return denied(409, T`the agent "${address.label}" (wf:${live.runId}:${ended}) is finished — the script has its result. An agent the script starts later you reach with "wf:${live.runId}" (every one from now on), or by its number once it runs`, { finished: `wf:${live.runId}:${ended}` });
+  }
   return { run: live, ahead: address.label };
+}
+
+// The newest agent with this label if its call is over (result, failure, or coming out of a resume's cache), else 0. Noting a
+// message for "the next one with that label" then would wait for an agent that in most scripts never comes, while the sender
+// believes the one it means got it.
+function endedWithLabel(run, label) {
+  const journal = store.readDynJournal(run.runId);
+  const n = journal.findLast((x) => x.kind === "launched" && nameOf(x) === label)?.n;
+  if (!n) return 0;
+  const state = lastStatus(journal, n);
+  return state === "result" || state === "failed" || run.fromCache?.has(n) ? n : 0;
 }
 
 /** A message for agents the script has not called yet (`ahead` = a label, or "*" for all). → `{ state, id, text }`. */
@@ -227,6 +242,27 @@ export function reportAheadLeft(run, status = "") {
     try { store.writeDynJournal(run.runId, { kind: "message", n: null, ahead: m.ahead, id: m.id, from: m.from, text: m.text, state: "not_delivered", reason }); } catch (x) { console.error("[dynworkflow] journal (message ahead):", x?.message || x); }
   }
 }
+
+/**
+ * The line of the completion notice about messages that reached nobody: to the main agent, which sent them (or whose human
+ * did) and was told "queued". Read from the journal — per message and agent the last state counts. "" when all arrived.
+ */
+export function undeliveredRow(runId, entries = []) {
+  const last = new Map();
+  for (const x of entries) if (x?.kind === "message" && x.id) last.set(`${x.id}:${Number(x.n) || 0}`, x);
+  const lost = [...last.values()].filter((x) => x.state === "not_delivered");
+  if (!lost.length) return "";
+  const one = (x) => {
+    const to = Number(x.n) > 0 ? `wf:${runId}:${x.n}` : x.ahead === ALL ? `wf:${runId}` : `wf:${runId}:${x.ahead}`;
+    const text = String(x.text ?? "").replace(/\s+/g, " ").trim();
+    return `${to} (${x.from === "human" ? "from the human" : "from you"}): "${text.length > UNDELIVERED_TEXT_MAX ? `${text.slice(0, UNDELIVERED_TEXT_MAX)}…` : text}" — ${x.reason || "not delivered"}`;
+  };
+  const more = lost.length - UNDELIVERED_MAX;
+  return `NOT DELIVERED — ${lost.length} message(s) reached no agent, the result does not take them into account: `
+    + `${lost.slice(0, UNDELIVERED_MAX).map(one).join(" · ")}${more > 0 ? ` · and ${more} more (journal in the output file)` : ""}`;
+}
+const UNDELIVERED_MAX = 10;
+const UNDELIVERED_TEXT_MAX = 200;
 
 // ── Journal and transcript ──────────────────────────────────────────────────────────────────────────────────────
 
