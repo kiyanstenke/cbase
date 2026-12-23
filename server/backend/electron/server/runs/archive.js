@@ -136,8 +136,7 @@ function openWork(chatId, { only = null } = {}) {
   const queue = wanted("queue") ? (pendingRunInputs.get(chatId) || []).length : 0;
   if (queue) add("queue", queue);
   if (wanted("waitRow") && store.getPendingResume(chatId)) add("waitRow");
-  // Likewise one this chat has accepted but not begun (earmarked, waiting for the lock): it starts by itself.
-  if (wanted("workflow") && (store.workflowOpenFor(chatId) || store.openForegroundStart(chatId))) add("workflow");
+  if (wanted("workflow") && store.workflowOpenFor(chatId)) add("workflow");
   if (wanted("question") && openAskOf(chatId)) add("question");
   if (wanted("approval") && [...pendingPermissions.values()].some((p) => p.chatId === chatId)) add("approval");
   if (wanted("target") && targetCheck.has(chatId)) add("target");

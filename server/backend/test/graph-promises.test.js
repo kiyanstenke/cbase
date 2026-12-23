@@ -9,7 +9,7 @@
 //   - graph-background.js runEnds: hint only for a row that had been waiting                     => "dismissed after the call" red
 //   - graph-start.js: `inCall` never set                                                         => "dismissed inside the call" red
 //   - server.js: graphLimitCancelHook out of "workflow-end"                                      => "parked start turn" red
-//   - runs/archive.js: without openForegroundStart                                               => "archive" red
+//   - chats/archive.js: without openForegroundStart                                               => "archive" red
 //   - graph-start.js graphCandidates: `return redeem(z)`                                         => "one per pass" red
 //   - graph-start.js worktreeCreateStart: `left` always null                                     => "half-created" red (dismissed)
 //   - workflows/worktree.js: `--force` once                                                      => "half-created" red
@@ -28,7 +28,7 @@ import { readJsonl } from "./jsonl.mjs";
 import { restartGraceCycles } from "../electron/server/server.js";
 import * as store from "../electron/server/store.js";
 import { cancelAutoContinue } from "../electron/server/runs/auto-continue.js";
-import { openWork } from "../electron/server/runs/archive.js";
+import { archiveOpenWork } from "../electron/server/chats/archive.js";
 import { isCompletionNotice } from "../electron/server/runs/completionNotice.js";
 import { deliverUserPrompt } from "../electron/server/runs/queue.js";
 import { graphCompletionNotice } from "../electron/server/workflows/graph-background.js";
@@ -143,11 +143,11 @@ test("parked start turn: discarding its continuation dismisses the workflow it h
 test("archive: a chat whose workflow is accepted but not begun is not archived", async () => {
   await withAgentsServer(async ({ base, ws, chat }) => {
     const z = row(chat, newWorkflow(ws, "Waits"), { status: "waiting_lock", reason: "waiting" });
-    assert.deepEqual(openWork(chat.id).map((o) => o.reason), ["workflow"]);
+    assert.deepEqual(archiveOpenWork(chat.id).map((o) => o.reason), ["workflow"]);
     const res = await fetch(`${base}/api/chats/${chat.id}/archive`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ archived: true }) });
     assert.equal(res.status, 409);
     store.changeGraphStart(z.id, { status: "stopped", stoppedOf: "human" });
-    assert.deepEqual(openWork(chat.id), []);
+    assert.deepEqual(archiveOpenWork(chat.id), []);
   }, { claude });
 });
 

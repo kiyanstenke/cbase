@@ -63,6 +63,14 @@ export function chatArchive(chatId, { reason = "user", dismissQuestion = false }
   return { archived: true, open: [], terminalsEnded, children };
 }
 
+// Also a workflow the chat has accepted but not begun (earmarked, waiting for the lock): it starts by itself. Only here: idle
+// (projectbox/idle.js) asks for it under a reason of its own, and deleting the chat dismisses it.
+function ownOpenWork(chatId) {
+  const open = openWork(chatId);
+  if (store.openForegroundStart(chatId)) open.push({ reason: "workflow", text: T("An announced graph workflow is waiting to start.") });
+  return open;
+}
+
 /**
  * A chat's open work as the archive sees it: its own (runs/archive.js openWork) plus that of its active descendants — they go
  * into the archive with it, and nothing ever runs in the archive. A running child is NOT stopped here: it is open work of the
@@ -71,9 +79,9 @@ export function chatArchive(chatId, { reason = "user", dismissQuestion = false }
  * own, the child counts there itself. The pre-check (GET …/archive) and the archive itself read THIS function.
  */
 export function archiveOpenWork(chatId) {
-  const open = openWork(chatId);
+  const open = ownOpenWork(chatId);
   for (const k of store.chatDescendantIds(chatId)) {
-    const own = openWork(k);
+    const own = ownOpenWork(k);
     if (!own.length) continue;
     const c = store.getChat(k);
     open.push({ reason: "children", chatId: k, text: T`Child chat “${c?.title || T("Untitled")}”: ${own.map((o) => o.text).join(", ")}` });

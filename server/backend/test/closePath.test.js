@@ -259,6 +259,8 @@ test("every delete path of a chat goes through the ONE closing path: shells, scr
       const fc = await makeChat(base, ws.id);
       await ok(`${base}/api/chats/${fc.id}`, { method: "PATCH", body: JSON.stringify({ folderId: f.id }) });
       v = await prepare(fc.id);
+      // A workflow the chat has accepted but not begun keeps it out of the archive (runs/archive.js) - here it is over.
+      for (const g of store.graphStartsOf(fc.id)) store.changeGraphStart(g.id, { status: "dismissed" });
       assert.equal((await json(`${base}/api/chat-folders/${f.id}/archive`, { method: "PUT", body: JSON.stringify({ archived: true }) })).status, 200);
       assert.equal((await json(`${base}/api/chat-folders/${f.id}?permanently=1`, { method: "DELETE" })).status, 200);
       // Archiving already ended the shell - the terminal counts here only as "not back".
