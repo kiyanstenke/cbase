@@ -79,10 +79,10 @@ test("Codex rollout: a compaction counts only in the growth since the process st
 
 // ── The main seam ──────────────────────────────────────────────────────────────────────────────────────────────────────
 // The main agent stores its input per turn; "VERDICHTE" (the marker the harness fakes recognise) makes it compact in the middle of the turn like the CLI (compact_boundary in
-// stream-json), "GATE:x" holds it at a gate; a resumed session "way" ends like a lost one (exit 1, no result) — then doRun runs the
+// stream-json), "GATE:x" holds it at a gate; a resumed session "way" ends like a lost one (the CLI's sentence, exit 1, no result) — then doRun runs the
 // resume retry without a session.
 const MAIN = `
-  if (arg("--resume") === "way") process.exit(1);
+  if (arg("--resume") === "way") { process.stderr.write("No conversation found with session ID: way\\n"); process.exit(1); }
   fs.appendFileSync(path.join(LOCATION, "prompts.jsonl"), JSON.stringify({ text, resume: arg("--resume") }) + "\\n");
   say({ type: "system", subtype: "init", session_id: "main-session" }); // like the CLI: the session is fixed from the start
   if (String(text).includes("VERDICHTE")) say({ type: "system", subtype: "compact_boundary", session_id: "main-session", uuid: "cb-" + turn, compact_metadata: { trigger: "auto", pre_tokens: 970484, post_tokens: 11527 } });
@@ -222,7 +222,7 @@ test("Chain: the second compaction summarizes the first one too — the summary 
   }, { claude });
 });
 
-test("Abort: if the first turn after a compaction aborts, the summary is brought in with its session — it does not stay on the chat", async () => {
+test("Abort: if the first turn after a compaction aborts before the model answered, its session is saved and the summary stays until a turn has ended in it", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, chat, root, gate } = ctx;
     await human(ctx, chat.id, "Job A");
@@ -235,9 +235,13 @@ test("Abort: if the first turn after a compaction aborts, the summary is brought
     await ctx.waitForIdle();
     const c = store.getChat(chat.id);
     assert.equal(c.claudeSessionId, "main-session", "the session of the aborted turn is saved");
-    assert.equal(c.contextSummary, "", "and with it the summary brought in");
+    assert.match(c.contextSummary, /SUMMARY-1/, "nothing proves yet that the session carries it");
     const p = prompts(root).find((x) => x.text.endsWith("Long GATE:a"));
     assert.ok(p.text.includes("SUMMARY-1"), "the aborted turn carried it");
+    const next = await human(ctx, chat.id, "Go on");
+    assert.equal(next.resume, "main-session");
+    assert.ok(!next.text.includes("SUMMARY-1"), "the session is resumed, the summary does not go out twice");
+    assert.equal(store.getChat(chat.id).contextSummary, "", "a clean turn in the session: the summary does not stay on the chat");
   }, { claude });
 });
 

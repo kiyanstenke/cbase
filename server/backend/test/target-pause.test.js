@@ -45,7 +45,7 @@ import { resumeInterruptedWork } from "../electron/server/runs/resume.js";
 // Main agent: logs per turn the text and whether the goal was in the system prompt; with "WITH-GATE" it waits at the gate
 // "main" (the run stays open until the test opens it). It answers "still open", to the continuation of the goal gate "done".
 // If "LIMIT-ONCE" is in the goal, the first continuation fails at the usage limit (CLI wording, reset in an hour — so only the
-// test wakes it): twice, because an exit ≠ 0 without result on resume makes doRun repeat once without a session (the same turn);
+// test wakes it): once, a failed turn keeps its session and is not repeated by itself;
 // again only when the test deletes the marker <LOCATION>/limit-seen. Judge (oneshot): "achieved" exactly when the last answer
 // is "done" — so open after the first turn, achieved after the continuation; if "JUDGE-GATE" is in the goal, it waits at the
 // gate "judge". The compaction (oneshot "You are compacting …" — its prompt also names the "overarching target", so it is
@@ -55,7 +55,7 @@ const fake = fakeClaude({
   const sp = arg("--append-system-prompt");
   fs.appendFileSync(path.join(LOCATION, "main.jsonl"), JSON.stringify({ text: text.slice(0, 2000), target: sp.includes("# Target of this chat") }) + "\\n");
   const limitSeen = (() => { try { return Number(fs.readFileSync(path.join(LOCATION, "limit-seen"), "utf8")) || 0; } catch { return 0; } })();
-  if (text.includes("[Target gate]") && text.includes("LIMIT-ONCE") && limitSeen < 2) {
+  if (text.includes("[Target gate]") && text.includes("LIMIT-ONCE") && limitSeen < 1) {
     fs.writeFileSync(path.join(LOCATION, "limit-seen"), String(limitSeen + 1));
     process.stderr.write("Claude usage limit reached · resets at " + new Date(Date.now() + 3600000).toISOString() + "\\n");
     process.exit(1);
@@ -390,7 +390,7 @@ test("parked goal gate continuation — paused it does not start at the reset, t
     await patch({ goal: "LIMIT-ONCE: write the report" });
     await parkResumption("First question");
     const parked = mainTurns(root).length;
-    assert.equal(parked, 3, "the turn and the continuation that parked at the limit (attempt with session and repetition without)");
+    assert.equal(parked, 2, "the turn and the continuation that parked at the limit — once, in its session (no repetition without it)");
 
     await patch({ goalPaused: true });
     // The alarm clock at the reset (without an account there are no windows — the limit counts as over; not "try now").

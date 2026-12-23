@@ -1138,6 +1138,11 @@ function reasoningText(item) {
   return "";
 }
 
+/** Does the CLI say that this thread does not exist? (measured at 0.151.0 and 0.162.1: `Error: thread/resume: thread/resume
+ *  failed: no rollout found for thread id <id> (code -32600)` on stderr, exit 1, no JSON event). Only with THIS id. */
+export const codexThreadMissing = (threadId, stderr) =>
+  Boolean(threadId) && String(stderr || "").includes(`no rollout found for thread id ${threadId}`);
+
 // ── Chat run: Codex event stream → Claude-shaped events ─────────────────────────
 export function runChatCodex({ spec, onEvent, onSpawn }) {
   healOwnCodexLogin(); // the project containers read the login through the shared folder (codex-login.js)
@@ -1162,6 +1167,8 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
     let pendingUsage = null;
     let turnBegin = 0; // for the consumption of a turn without turn.completed (codexConsumptionSince)
     let withoutBlockResumed = null; // the thread the first process was meant to resume WITHOUT the block (see startTurn)
+    let missing = false; // the CLI does not know the thread the first process was to resume (codexThreadMissing)
+    let turnCompleted = false; // did the last turn process report turn.completed?
     let rolloutPrior = { thread: null, size: 0 }; // the rollout before this turn process (codexCompactedFrom)
 
     const finish = (code = finalCode) => {
@@ -1171,7 +1178,8 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       // and its errors — turn.failed, error — are on stderr. The limit detection (runs/auto-continue.js) reads this
       // field instead of `resultText`: a turn in which the model wrote about "429" and "rate" and then died would
       // otherwise park as "limit, reset unknown" and be repeated up to twelve times.
-      resolve({ code, sessionId, resultText: lastResultText, errorText: "", stderr });
+      // `turnOpen`: every turn process ends with a `result` event below, also one that was killed.
+      resolve({ code, sessionId, resultText: lastResultText, errorText: "", stderr, ...(missing ? { sessionMissing: true } : {}), ...(code !== 0 && !turnCompleted ? { turnOpen: true } : {}) });
     };
 
     // `codex exec` is one process per prompt. The handle still keeps the logical cbase run open: an injection starts
@@ -1240,6 +1248,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         // Evaluate only at process end: then the token_count snapshot is certainly written completely to the rollout
         // file.
         pendingUsage = evt.usage || {};
+        turnCompleted = true;
         return;
       }
       if (evt.type === "turn.failed") {
@@ -1300,6 +1309,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       turnBegin = Date.now();
       currentTurnTexts = [];
       pendingUsage = null;
+      turnCompleted = false;
       let buf = "";
       let turnSettled = false;
       const turnSpec = {
@@ -1367,6 +1377,8 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         const resultText = currentTurnTexts.join("\n\n").trim() || null;
         lastResultText = resultText;
         if (finalCode !== 0) inputOpen = false;
+        // Only the first process resumes the chat's thread — a later one the thread this run itself opened or proved.
+        if (firstTurn && resumed && finalCode !== 0) missing = codexThreadMissing(resumed, stderr);
 
         if (pendingUsage) {
           // Without a thread id no baseline: otherwise all chats of this process would share `"_"`.

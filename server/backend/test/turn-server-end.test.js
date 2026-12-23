@@ -5,8 +5,9 @@
 //   (1) With the marker set (serverEndMarkerForTest — as endServer sets it FIRST; serverEnds() reads the gateway's foreign
 //       marker the same way): ONE spawn, no retry, the session stays, the active_runs row stays (for resumeInterruptedWork),
 //       one hint line "interrupted … continued", no "not found".
-//   (2) Counter-test in the same test: WITHOUT the marker the old path stays — retry without resume, session empty.
-// Without the guard (1) is red (two spawns, empty session, no active_runs row).
+//   (2) Counter-test in the same test: WITHOUT the marker the turn has failed — an error, no active_runs row. The session stays
+//       here too (only the CLI's own "does not exist" drops it, chat-memory.test.js), and nothing starts a second time.
+// Without the guard (1) is red (no active_runs row, no hint line).
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
@@ -24,7 +25,7 @@ const MAIN = `
 
 const send = (base, chatId, text) => fetch(`${base}/api/chats/${chatId}/message`, { method: "POST", headers: { "Content-Type": "application/json", Connection: "close" }, body: JSON.stringify({ text }) });
 
-test("(1)+(2) a CLI dying at server end keeps session and active_runs — without server end the old retry applies", async () => {
+test("(1)+(2) a CLI dying at server end keeps session and active_runs — without server end the turn has failed", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, chat, root, waitForTruthy } = ctx;
     const spawns = () => readJsonl(path.join(root, "spawns.jsonl"));
@@ -46,12 +47,12 @@ test("(1)+(2) a CLI dying at server end keeps session and active_runs — withou
       serverEndMarkerForTest(false);
       store.clearActiveRun(chat.id);
     }
-    // (2) Counter-test without marker: the old path (retry without resume, session empty).
+    // (2) Counter-test without marker: a failed turn — no row for a restart, the session stays.
     await send(base, chat.id, "DIE two");
-    await waitForTruthy(() => spawns().filter((s) => s.text.includes("DIE two")).length >= 2, "retry without resume");
     await ctx.waitForQuiet();
     const two = spawns().filter((s) => s.text.includes("DIE two"));
-    assert.deepEqual(two.map((s) => Boolean(s.resume)), [true, false], "first with, then without resume");
-    assert.equal(store.getChat(chat.id).claudeSessionId, "s-new", "the retry wrote its new session");
+    assert.deepEqual(two.map((s) => s.resume), ["s-old"], "one spawn, with the session");
+    assert.equal(store.getChat(chat.id).claudeSessionId, "s-old");
+    assert.equal(store.listActiveRuns().some((r) => r.chatId === chat.id), false, "the turn has ended");
   }, { claude: fakeClaude({ main: MAIN }) });
 });

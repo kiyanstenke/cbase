@@ -999,6 +999,24 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // The provider-neutral wakeup (cbase_wakeup) belongs to the CHAT (runs/wakeup.js); the route `POST …/wakeup`
     // sets it there. This turn does not hold its process open for it.
 
+    // The chat's session is kept from the first moment it is known (`init`), not only at a clean end: a turn that dies, runs into
+    // a limit or is forked while it runs must not cost the memory. Where something else still carries the memory — the session
+    // a fork branches off, the summary of a compaction in this input —, the new session replaces it only once the model has
+    // answered in it: a process that dies before that may have written nothing, and the next start would find an empty one.
+    // Not after a provider switch in between: the id would belong to a foreign CLI.
+    const memoryElsewhere = Boolean(chat.forkPending || injectSummary);
+    let liveSession = "";
+    let sessionKept = false;
+    const keepSession = (answered = false) => {
+      if (sessionKept || !liveSession) return;
+      try {
+        const now = store.getChat(chat.id);
+        if (!now || providerForChat(now) !== providerId) return;
+        store.updateChat(chat.id, { claudeSessionId: liveSession, ...(answered ? { forkPending: 0, contextSummary: "" } : {}) });
+        sessionKept = true;
+      } catch (e) { console.error("[run] session not stored:", chat.id, e?.message || e); }
+    };
+
     const inputIds = []; // this run's input rows (see handleRunEvent) — a retry takes them back
     const handleRunSpawn = (child) => {
       runChildren.set(chat.id, child);
@@ -1035,6 +1053,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         return;
       }
       if (evt.type === "assistant") {
+        if (!parentId && memoryElsewhere) keepSession(true);
         const u = evt.message?.usage;
         if (u && !parentId) {
           ctxIn = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
@@ -1156,6 +1175,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         // lengths of time.
         if (evt.subtype === "init" && !parentId) {
           rememberTurnSession(chat.id, { session: evt.session_id, provider: providerId, model: spec.model || "" }); // late booking after a crash
+          if (evt.session_id && evt.session_id !== liveSession) { liveSession = String(evt.session_id); sessionKept = false; }
+          if (!memoryElsewhere) keepSession();
           // New turn: the scheduled continuation is redeemed and the idle clock of the background commands starts over.
           // Every new turn redeems the PROVIDER'S OWN wakeup (if the provider does wake itself, the timer must find
           // nothing afterwards). The native one (cbase_wakeup) stands at the chat (runs/wakeup.js) — so a turn for
@@ -1304,9 +1325,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       console.warn(`[run] ${chat.id}: turn interrupted at the server end (exit ${res.code}) — active_runs stays for the restart`);
       return;
     }
-    if (!aborted && res.code !== 0 && useResume && res.resultText === null) {
-      // Session gone (e.g. after a migration) → retry once without resume.
-      store.updateChat(chat.id, { claudeSessionId: null });
+    // ONLY when the CLI itself says it does not know the session (contract.js `sessionMissing`, e.g. after a migration) → retry
+    // once without resume. Every other end without a result — a limit, a crash, the network — keeps the session and goes the
+    // normal error or limit way below: the next turn continues where this one broke off.
+    if (!aborted && useResume && res.sessionMissing) {
+      store.updateChat(chat.id, { claudeSessionId: null, forkPending: 0 });
       // The failed attempt's input goes out once more — the lookback then has it once, not twice.
       if (inputIds.length) { try { store.deleteInputs(chat.id, inputIds); } catch { /* the lookback then shows it twice */ } }
       sse(chat.id, { type: "harness", subtype: "resume_failed_retrying" });
@@ -1319,15 +1342,22 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       handedOff = true;
       // The preamble goes along — unless it was computed for the resumed session, which no longer exists: then the
       // retry computes it anew (without a session, hence with the full ultracode reminder; the counter starts anew anyway).
-      return doRun({ ...chat, claudeSessionId: null }, text, { noResume: true, goalDepth, cause, overruled, resumption, inputs, turnPreambleText: preambleResumed ? null : turnPreambleText, turnBegin: turnSince });
+      return doRun({ ...chat, claudeSessionId: null, forkPending: false }, text, { noResume: true, goalDepth, attachments, cause, overruled, resumption, inputs, turnPreambleText: preambleResumed ? null : turnPreambleText, turnBegin: turnSince });
     }
-    if (aborted) {
+    // Does the end write this session's id — unless the chat has another provider by now (then it is a foreign one)?
+    const sessionStands = () => {
+      const now = store.getChat(chat.id);
+      return Boolean(res.sessionId && now && providerForChat(now) === providerId);
+    };
+    const endAborted = () => {
+      runAborted = true;
       // Aborted on purpose: save the session (as far as known) so a follow-up prompt can continue; not an error but a
       // clean "aborted" signal. Blocks already streamed stay persisted.
-      // If this turn carried the summary of the last compaction, it now stands in the saved session — it is brought
-      // in as after a clean end. Otherwise it would stay at the chat, and the next start without a session (resume
-      // retry, provider switch) would prepend it weeks later as the "conversation so far".
-      if (res.sessionId) store.updateChat(chat.id, { claudeSessionId: res.sessionId, forkPending: 0, ...(injectSummary ? { contextSummary: "" } : {}), updatedAt: Date.now() });
+      // If the model has answered, the summary of the last compaction this turn carried stands in the saved session and
+      // goes. Before the first answer it stays next to the session until a turn has ended cleanly in it (below) — if the
+      // CLI had written nothing yet, the retry without a session still begins with it. A fork aborted that early
+      // branches off its source once more.
+      if (!chat.forkPending || sessionKept) store.updateChat(chat.id, { ...(sessionStands() ? { claudeSessionId: res.sessionId, forkPending: 0 } : {}), ...(injectSummary && sessionKept ? { contextSummary: "" } : {}), updatedAt: Date.now() });
       const runMeta = { secs: Math.max(1, Math.round((Date.now() - runStart) / 1000)), inTok: ctxIn, outTok: runOut, aborted: true };
       store.addMessage(chat.id, "meta", JSON.stringify(runMeta));
       sse(chat.id, { type: "harness", subtype: "run_aborted", meta: runMeta });
@@ -1340,6 +1370,12 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // would run into workflowGateAfterRun, count as the open step's result and drive the whole rest of the workflow
       // through to "done".
       fireHooks("afterRunFailed", { chat, code: 0, aborted: true });
+    };
+    // Stopped while the limit check below was reading the windows: the CLI had already ended, there was nothing left to kill.
+    // The stop counts all the same — nothing is parked (maybeAutoContinue steps back on the marker), the turn ends as aborted.
+    const stoppedInCheck = () => abortedRuns.delete(chat.id);
+    if (aborted) {
+      endAborted();
     } else if (res.code === 0) {
       // Code 0 means "process ended cleanly" — NOT "work done". If a subagent failed at the usage limit, the CLI
       // passes the error on to the main agent as a tool result; it writes a refusal and ends regularly. Without this
@@ -1354,10 +1390,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
           payload: cause !== "user" ? { cause } : null, resumption, cause,
         }).catch((e) => { console.error("[limit] check (subagent) failed:", e?.message || e); return false; })
         : false;
+      if (stoppedInCheck()) { endAborted(); return; }
       // The run is through → a possible waiting state at the limit (including the attempt counter) is settled.
       // Only the run row: a parked compaction or a parked verdict wait for something else and stay.
       if (!parkedAfterOk) clearAwayRunRow(chat.id);
-      store.updateChat(chat.id, { ...(res.sessionId ? { claudeSessionId: res.sessionId } : {}), ...(chat.forkPending ? { forkPending: 0 } : {}), ...(ctxTokens ? { contextTokens: ctxTokens } : {}), ...(injectSummary ? { contextSummary: "" } : {}), updatedAt: Date.now() });
+      store.updateChat(chat.id, { ...(sessionStands() ? { claudeSessionId: res.sessionId, forkPending: 0 } : {}), ...(chat.forkPending ? { forkPending: 0 } : {}), ...(ctxTokens ? { contextTokens: ctxTokens } : {}), ...(injectSummary || chat.contextSummary ? { contextSummary: "" } : {}), updatedAt: Date.now() });
       // The first confirmed turn at the new location — only now does the old copy of the session go.
       sessionConfirmed(sessionTransaction, res.sessionId);
       // Fallback: if no text came via assistant events (untypical), at least save the final result.
@@ -1403,6 +1440,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         providerId, res, prompt: text, goalDepth, attachments,
         payload: cause !== "user" ? { cause } : null, resumption, cause,
       }).catch((e) => { console.error("[limit] check failed:", e?.message || e); return false; });
+      if (stoppedInCheck()) { endAborted(); return; }
       scheduleParked = Boolean(parked);
       if (!parked) {
         // Only the run row (see above) — and WITH an event to the clients, as in the code-0 branch: without

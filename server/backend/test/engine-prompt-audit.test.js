@@ -149,10 +149,10 @@ test("1: turn 2 and turn 3 (after a restart) begin with the bytes of the last re
   }, { engine: { round } });
 });
 
-// The retry without a session (runs/do-run.js: exit != 0 without an answer with a session id set): it takes back the
-// failed attempt's input — in the lookback the turn appears ONCE.
-// Counter-test: do-run.js with `if (false)` instead of the call of `store.deleteInputs` => red; do-run.js in its old state => red.
-test("1: a failed attempt leaves no second input — the retry takes back its own", async () => {
+// A failed turn is not sent a second time by itself (runs/do-run.js repeats only when the CLI says the session does not exist,
+// which the engine never does): one request, one input — in the next turn's lookback it appears ONCE.
+// Counter-test: do-run.js repeating every failed turn (`if (!aborted && useResume && res.code !== 0)`) => red.
+test("1: a failed turn is sent once and leaves one input — the next turn's lookback carries it once", async () => {
   const store = await import("../electron/server/store.js");
   let fail = false;
   const round = async () => {
@@ -169,10 +169,13 @@ test("1: a failed attempt leaves no second input — the retry takes back its ow
     };
     await turn("T1", 1);
     fail = true;
-    await turn("T2 second", 2);
-    assert.equal(fail, false, "the first attempt of T2 failed (otherwise this test checks nothing)");
+    const beforeT2 = engine.requests.length;
+    await json(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text: "T2 second" }) });
+    await waitForTruthy(() => !fail, "the failing request of T2");
+    await waitForIdle();
     const beforeT3 = engine.requests.length;
-    await turn("T3", 3);
+    assert.equal(beforeT3 - beforeT2, 1, "the failed turn went out once");
+    await turn("T3", 2);
     const inputs = store.listMessagesWithInputs(chat.id).filter((m) => m.role === "input");
     assert.equal(inputs.length, 3, inputs.map((m) => m.text).join("\n"));
     const t3 = engine.requests[beforeT3];

@@ -22,7 +22,11 @@ import { ultracodeFollowUp } from "./ultracode.js";
 export function forkChat(chat, { child = null } = {}) {
   const id = chat.id;
   const now = Date.now();
-  const parentSession = chat.claudeSessionId || null;
+  // The memory FRESH from the row: an agent forks from inside its own turn (cbase_child_chat), and `chat` may be older than the
+  // session that turn has opened meanwhile. After a compaction the memory is not a session but the summary the next one begins
+  // with — it goes along (the original keeps its own).
+  const parent = store.getChat(id) || chat;
+  const parentSession = parent.claudeSessionId || null;
   // The fork is a Coding chat like its original and stays in its folder — it keeps working on the same thing.
   // The schedule binding (`scheduleId`/`scheduleRunId`) does NOT go along: a fork is no run of the schedule —
   // otherwise it would stand as a second chat of the same run in its list, carry the clock marker and die
@@ -44,7 +48,7 @@ export function forkChat(chat, { child = null } = {}) {
     model: chat.model, permissionMode: chat.permissionMode, effort: chat.effort, ultracode: !!chat.ultracode,
     provider: providerForChat(chat), browserMode: child ? chat.browserMode : "",
     ...(child ? { instance: chat.instance || null, parentChatId: child.parentChatId } : {}), createdAt: now, updatedAt: now,
-  }), { claudeSessionId: parentSession, forkPending: parentSession ? 1 : 0, goal: child ? "" : chat.goal || "", goalPaused: !child && chat.goalPaused && String(chat.goal || "").trim() ? 1 : 0, titled: 1, effortOwn: chat.effortOwn ? 1 : 0, updatedAt: now });
+  }), { claudeSessionId: parentSession, forkPending: parentSession ? 1 : 0, contextSummary: parent.contextSummary || "", goal: child ? "" : chat.goal || "", goalPaused: !child && chat.goalPaused && String(chat.goal || "").trim() ? 1 : 0, titled: 1, effortOwn: chat.effortOwn ? 1 : 0, updatedAt: now });
   // The agenda goes along as a copy: the fork keeps working on the same plan, and from here each keeps its own. Not into a
   // child chat — like the target (goal) above: the child has its own task; the parent's goal and plan would let the goal
   // gate and the agenda's review gate drive it toward the parent's work.

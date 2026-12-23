@@ -628,16 +628,19 @@ test("main seam 2: continuation books the increase, lost rounds make the amount 
       let z = await waitForTruthy(() => { const m = rowsKind(chat.id, "main"); return m.length >= 3 ? m : null; }, "turn without usage booked");
       assert.deepEqual([z[2].input, z[2].output, z[2].cost], [500, 10, null], "the reported round alone is not the amount of the run");
 
-      // (3) The stream breaks after the head: the same — the run fails, it is booked anyway, without an amount. Afterwards do-run.js
-      // tries the turn once without resume (`resume_failed_retrying`, existing behavior) — a run of its own, reported.
+      // (3) The stream breaks after the head: the same — the run fails, it is booked anyway, without an amount. It is not repeated by
+      // itself (chat-memory.test.js); the human's next message is a run of its own, reported.
       router.z.main.push({ provider: "Z.AI", toolCalls: [{ id: "call_g2", name: "Glob", arguments: { pattern: "*.doesnotexist" } }], usage: usage(600, 12, { cost: 0.004 }) },
-        { provider: "DeepInfra", text: "breaks off", abort: true, usage: usage(0, 0) },
-        { provider: "DeepInfra", text: "neu versucht", usage: usage(50, 5, { cost: 0.0005 }) });
+        { provider: "DeepInfra", text: "breaks off", abort: true, usage: usage(0, 0) });
       await json(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text: "Abort" }) });
       await waitForIdle();
-      z = await waitForTruthy(() => { const m = rowsKind(chat.id, "main"); return m.length >= 5 ? m : null; }, "broken-off turn and its retry booked");
+      await waitForTruthy(() => rowsKind(chat.id, "main").length >= 4, "broken-off turn booked");
+      router.z.main.push({ provider: "DeepInfra", text: "tried again", usage: usage(50, 5, { cost: 0.0005 }) });
+      await json(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text: "Again" }) });
+      await waitForIdle();
+      z = await waitForTruthy(() => { const m = rowsKind(chat.id, "main"); return m.length >= 5 ? m : null; }, "the next turn booked");
       assert.deepEqual([z[3].input, z[3].output, z[3].cost], [600, 12, null], "the broken-off run: tokens known, amount not");
-      assert.deepEqual([z[4].input, z[4].output, round6(z[4].cost)], [50, 5, 0.0005], "the retry: fully reported");
+      assert.deepEqual([z[4].input, z[4].output, round6(z[4].cost)], [50, 5, 0.0005], "the next turn: fully reported");
       assert.equal(router.z.empty, 0, `every model request had its round in the script: ${JSON.stringify(router.z.emptyLog)}`);
       assert.equal(router.z.main.length, 0);
 

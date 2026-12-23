@@ -14,7 +14,7 @@ import { recordNotice } from "../services.js";
 import { autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, creditGateOn, limitGroupText, limitWindowsFor, parkOrQueue, lockingWindow, waitTimeFor, rowMayWrite } from "./limit-gate.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { compactChatContext, goalGateAfterRun, targetResumptionDropped } from "./post-run.js";
-import { CAUSES, compacting, pendingRunInputs, persistRunInputs, running, workflowDecides } from "./state.js";
+import { CAUSES, abortedRuns, compacting, pendingRunInputs, persistRunInputs, running, workflowDecides } from "./state.js";
 import { startRun } from "./do-run.js";
 import { fireHooks, turnout } from "./hooks.js";
 import { emitPendingInputs, controlActive, takeNextRunInput } from "./queue.js";
@@ -261,6 +261,9 @@ async function maybeAutoContinue(chat, {
   // the gate was free again after the session.
   const gateModel = gate && typeof gate.model === "string" ? gate.model : undefined;
   const windows = await limitWindowsFor(providerId, gateModel ? { ...chat, model: gateModel } : chat);
+  // Stopped during the read above (state.js stopRun sets the marker, the run is still in `running`): a stopped turn does not
+  // park — no row, no history line, no notification. Its run end takes the marker and ends as aborted (do-run.js).
+  if (kind === "run" && abortedRuns.has(chat.id)) return false;
   const wait = gate
     ? waitTimeFor({ gateRow: true, chat, providerId, windows, now, model: gateModel, hintResetAt: hit.resetAt })
     : limits.chooseWait({ windows, now, hintResetAt: hit.resetAt, creditsHint: hit.credits });

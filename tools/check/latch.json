@@ -69,6 +69,7 @@
     "chat-auto-archive.test.js",
     "chat-clear.test.js",
     "chat-compact.test.js",
+    "chat-memory.test.js",
     "chat-folders.test.js",
     "chat-instance.test.js",
     "child-chats.test.js",

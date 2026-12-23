@@ -534,8 +534,18 @@ export function openTasksLedger() {
 // that does not know the request or hangs). Measured, 2.1.280 and 2.1.296 answer in 2–5 ms.
 const STOP_TASK_DEADLINE_MS = 5000;
 
+/** Does the CLI say that the session `sid` does not exist? `said`: its result event or its stderr. Measured at 2.1.335: exit 1,
+ *  the same sentence on stderr and in the event's `errors`, plus `startup_failure_reason: "resume_target_not_found"`; 2.1.280 had
+ *  only the sentence. Never read from the model's text. */
+export function claudeSessionMissing(sid, said) {
+  if (!sid || !said) return false;
+  if (typeof said === "object" && said.startup_failure_reason === "resume_target_not_found") return true;
+  const text = typeof said === "string" ? said : (Array.isArray(said.errors) ? said.errors : []).filter((x) => typeof x === "string").join("\n");
+  return text.includes(`No conversation found with session ID: ${sid}`);
+}
+
 // Chat run with streaming. onEvent gets every stream-json event (Claude shape).
-// Resolves with {code, sessionId, resultText, errorText, stderr}.
+// Resolves with {code, sessionId, resultText, errorText, stderr, sessionMissing?} (contract.js RunResult).
 export function runChatClaude({ spec, onEvent, onSpawn }) {
   return new Promise((resolve) => {
     const args = buildClaudeChatArgs(spec);
@@ -608,6 +618,7 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
     // limit detection (runs/auto-continue.js) therefore reads this field.
     let errorText = "";
     let stderr = "";
+    let missing = false; // the CLI does not know the session to resume (claudeSessionMissing)
     child.stdout.on("data", (d) => {
       buf += d.toString();
       let idx;
@@ -633,12 +644,13 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
           resultText = typeof evt.result === "string" ? evt.result : null;
           const error = resultError(evt);
           errorText = error ? error.message : "";
+          missing ||= claudeSessionMissing(spec.sessionId, evt);
         }
         onEvent(evt);
       }
     });
     child.stderr.on("data", (d) => { stderr += d.toString(); });
     child.on("error", (e) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code: -1, sessionId, resultText, errorText, stderr: String(e) }); });
-    child.on("close", (code) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code, sessionId, resultText, errorText, stderr }); });
+    child.on("close", (code) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code, sessionId, resultText, errorText, stderr, ...(code !== 0 && (missing || claudeSessionMissing(spec.sessionId, stderr)) ? { sessionMissing: true } : {}) }); });
   });
 }

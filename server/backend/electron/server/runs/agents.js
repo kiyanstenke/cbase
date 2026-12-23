@@ -311,7 +311,9 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     const ownsAgentLoop = PROVIDERS[prov]?.caps?.ownsAgentLoop !== false;
     // "fork" inherits the chat's context. A native CLI can do that FOR REAL (resume of the session with its own branch,
     // so the running main process keeps its session); a completion provider gets the history as a transcript.
-    const forkNative = Boolean(inheritContext && ownsAgentLoop && prov === provider && chat.claudeSessionId && !sid);
+    // The chat's session from the row: in its first turn the session came into being after this core got its `chat`.
+    const chatSession = inheritContext && ownsAgentLoop && prov === provider && !sid ? store.getChat(chat.id)?.claudeSessionId || chat.claudeSessionId : "";
+    const forkNative = Boolean(chatSession);
     // The OWN session of a continued subagent lies, before the spawn, in its instance's home, in the slug of its
     // working folder (runs/session-location.js). A fork branches off the chat's session — the turn has fetched that.
     // The move travels with the spec: only the successful turn at the new location confirms it (agent-runtime.js drive →
@@ -418,7 +420,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
       // none, the subagent inherits the default level of the PARENT provider, not its own.
       // An outer-loop run inherits NOTHING from the observed chat: its level is the agent's, otherwise ITS provider's default.
       effort: effortRunning(prov, agentModel, agentLevel || (ol ? effortDesired(prov, "") : effortDesired(provider, chat.effort)), { report: true }),
-      sessionId: forkNative ? chat.claudeSessionId : (sid || null),
+      sessionId: forkNative ? chatSession : (sid || null),
       forkPending: forkNative,
       input: withHints(relocationPreamble, agentInput),
       // After a successful turn with the same session the old copies go; without a move nothing.

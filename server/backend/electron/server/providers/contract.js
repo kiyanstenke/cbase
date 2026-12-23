@@ -58,6 +58,11 @@
  * @property {string|null} sessionId
  * @property {string|null} resultText
  * @property {string}      stderr
+ * @property {boolean}     [sessionMissing]  the CLI itself says the session it was to resume does not exist — the ONLY
+ *                                           reason to drop a chat's session (runs/do-run.js). Every other failure (limit,
+ *                                           crash, network) leaves it out, and the session stays.
+ * @property {boolean}     [turnOpen]        the process ended in the middle of a turn although it sent a `result` event
+ *                                           (Codex closes every turn process with one). Without the field the event decides.
  */
 
 /**
