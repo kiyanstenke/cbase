@@ -139,6 +139,8 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 - How does a chat change its provider without losing its memory? → `POST …/provider-switch` in `routes.js`, one operation of
   `post-run.js:compactChatContext` (`change`): summary, provider and model in one write, or nothing. The chat PATCH refuses a
   provider whose first turn would know nothing of the conversation (`post-run.js:unsummarized`).
+- What happens to a run parked at the old provider's limit after a provider switch? → `auto-continue.js:parkedAfterSwitch`: it
+  continues at once with the new provider, the queue behind it follows; what waits for a container keeps waiting.
 - When is a chat's CLI session given up? → only when the CLI says it does not exist (`sessionMissing`,
   `providers/contract.js`): then `do-run.js` starts the turn once more without it. Every other failure keeps it.
 - Why does a subagent keep running after the turn, and how does the main agent learn that it is done? → `agents.js`

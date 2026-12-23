@@ -20,7 +20,7 @@ import { imageDimensionsFromFile, withImageDimensions } from "../runtime/image-d
 import { answerWorkflow, holdWorkflow } from "../workflows/gates.js";
 import { askAnswerDisplay, askAnswerPrompt, normalizeAskAnswers, normalizeAskQuestions, openAskOf, postAsk } from "./ask.js";
 import { autoContinueEnabled } from "./limit-gate.js";
-import { autoContinueView, cancelAutoContinue, clearAwayCompactRow, fireAutoContinue } from "./auto-continue.js";
+import { autoContinueView, cancelAutoContinue, fireAutoContinue, parkedAfterSwitch } from "./auto-continue.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { cancelRunInput, deliverUserPrompt, freeEntries, publicPendingInputs, controlNow } from "./queue.js";
 import { compactChatContext, maybeAutoTitle } from "./post-run.js";
@@ -111,7 +111,7 @@ async function compactAndSwitch(chat, change, other) {
   const fields = other ? { ...change, claudeSessionId: null, contextTokens: 0 } : { model: change.model };
   const compacted = other && (await compactChatContext(chat, { change })).ok === true;
   if (!compacted) store.updateChat(chat.id, ultracodeFollowUp(chat, fields));
-  if (other) clearAwayCompactRow(chat);
+  if (other) await parkedAfterSwitch(store.getChat(chat.id));
   return compacted;
 }
 const CONTAINER_ID = /^[0-9a-f]{64}$/;

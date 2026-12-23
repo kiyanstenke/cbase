@@ -175,6 +175,24 @@ function clearAwayCompactRow(chat) {
   fireHooks("afterCompactResume", { chat, row });
   return true;
 }
+// The chat has changed its provider (POST …/provider-switch, the chat PATCH): what it had parked at the OLD provider's limit has no
+// reason to wait any more. A parked compaction falls (above). A parked RUN continues now, with the new provider and — `manual` —
+// without a look at the old limit; the queue follows it as after every continuation, and if the new provider is at its limit too, the
+// run parks again there. A run that waits for its project container or the server's restart keeps waiting for exactly that. A verdict's
+// row stays: its model is a setting of its own, not the chat's provider. Never throws: the switch itself has succeeded.
+async function parkedAfterSwitch(chat) {
+  try {
+    if (clearAwayCompactRow(chat)) return;
+    const row = store.getPendingResume(chat.id);
+    if (!row || (row.kind || "run") !== "run") return;
+    const waits = isLockReason(row.reason);
+    store.movePendingResume(chat.id, { provider: providerForChat(chat), dueAt: waits ? row.dueAt : Date.now() });
+    if (waits) return;
+    // Its own timer or the sweep may be in the middle of asking the old provider: it steps back (the row has changed), and the row's
+    // timer, due now, starts it.
+    if ((await fireAutoContinue(chat.id, { manual: true, switched: true })).reason === "in-flight") scheduleAutoContinue(store.getPendingResume(chat.id));
+  } catch (e) { console.error("[limit] parked run after the provider switch:", chat.id, e?.message || e); }
+}
 // The counterpart for a parked VERDICT: a judge row hangs on a node of the workflow. If the node goes away (the run
 // ends, the step is skipped), the re-entry is moot — otherwise it would fire after the reset into a run that no
 // longer exists, and until then the chat would show a wait strip for a verdict nobody waits for.
@@ -457,12 +475,13 @@ function verdictOutdated(chatId) {
 // rightly so, because the button at the gate is "start anyway" in both clients and sends `anyway:true`. A release
 // kept as a marker in memory would be consumed by some later start.
 // `early`: the sweeper wakes a gate row before its reset because a newer measurement shows the gate free (account
-// switch) — only the wording of the history row depends on it: nothing has reset.
-async function fireAutoContinue(chatId, { manual = false, anyway = false, early = false } = {}) {
+// switch) — only the wording of the history row depends on it: nothing has reset. `switched`: likewise only the wording — the chat
+// has another provider now (parkedAfterSwitch).
+async function fireAutoContinue(chatId, { manual = false, anyway = false, early = false, switched = false } = {}) {
   if (autoContinueFiring.has(chatId)) return { ok: false, reason: "in-flight" };
   autoContinueFiring.add(chatId);
   try {
-    return await fireAutoContinueInner(chatId, { manual, anyway, early });
+    return await fireAutoContinueInner(chatId, { manual, anyway, early, switched });
   } finally {
     autoContinueFiring.delete(chatId);
     wakeupCounter.set(chatId, wakeupCycles(chatId) + 1);
@@ -474,7 +493,7 @@ async function fireAutoContinue(chatId, { manual = false, anyway = false, early 
 // duration does not say under load whether it got its turn at all.
 const wakeupCounter = new Map();
 const wakeupCycles = (chatId) => wakeupCounter.get(chatId) || 0;
-async function fireAutoContinueInner(chatId, { manual = false, anyway = false, early = false } = {}) {
+async function fireAutoContinueInner(chatId, { manual = false, anyway = false, early = false, switched = false } = {}) {
   clearAutoContinueTimer(chatId);
   const row = store.getPendingResume(chatId);
   if (!row) return { ok: false, reason: "none" };
@@ -492,8 +511,10 @@ async function fireAutoContinueInner(chatId, { manual = false, anyway = false, e
   // typing then. Only a `run` row is moot then: the running turn IS the chat, and there are no two turns in one chat.
   const waitsForChat = (row.kind || "run") !== "run";
   const runningAlready = () => {
-    if (!running.has(chatId)) return null;
-    if (!waitsForChat) { cancelAutoContinue(chatId); return { ok: false, reason: "running" }; }
+    // While the context is compacted nothing starts beside it, whatever the row's kind: a turn would work in the session the
+    // compaction is about to replace, and before a provider switch at the provider the chat is leaving.
+    if (!running.has(chatId) && !compacting.has(chatId)) return null;
+    if (!waitsForChat && !compacting.has(chatId)) { cancelAutoContinue(chatId); return { ok: false, reason: "running" }; }
     const nowMs = Date.now();
     store.reschedulePendingResume(chatId, { dueAt: nowMs + autoContinueSweepMs(), now: nowMs });
     scheduleAutoContinue(store.getPendingResume(chatId), { now: nowMs });
@@ -641,7 +662,9 @@ async function fireAutoContinueInner(chatId, { manual = false, anyway = false, e
   //   "gate-free" the human pressed "start anyway (costs credit)". For a TURN creditGateHolds writes this row
   //               itself, with the percentage of now; for verdict and compaction it is here, because their start
   //               gate writes none.
-  const resumeText = manual
+  const resumeText = switched
+    ? T("The provider was switched — continuing the parked run.")
+    : manual
     ? T("Trying again now.")
     : early
       ? compactKind
@@ -798,4 +821,4 @@ function runInputsRestartGrace() {
   return started;
 }
 
-export { autoContinueView, cancelAutoContinue, emitAutoContinue, fireAutoContinue, startFollowUpRun, isLimitError, clearAwayCompactRow, clearAwayJudgeRow, limitLine, limitNotification, maybeAutoContinue, clearAwayOnlyReadable, parkJudge, runInputsRestartGrace, clearAwayRunRow, scheduleAutoContinue, drainQueue, sweepAutoContinues, verdictOutdated, wakeupCycles };
+export { autoContinueView, cancelAutoContinue, emitAutoContinue, fireAutoContinue, startFollowUpRun, isLimitError, clearAwayCompactRow, parkedAfterSwitch, clearAwayJudgeRow, limitLine, limitNotification, maybeAutoContinue, clearAwayOnlyReadable, parkJudge, runInputsRestartGrace, clearAwayRunRow, scheduleAutoContinue, drainQueue, sweepAutoContinues, verdictOutdated, wakeupCycles };

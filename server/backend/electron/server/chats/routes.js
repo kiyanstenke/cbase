@@ -48,6 +48,7 @@ import { communicationChatRoutes } from "../communication/routes.js";
 import { outerLoopChatRoutes } from "../outerloop/routes.js";
 import { AGENT_HINT, chatSkills, skillMeta, skillOfAgent } from "../toolchain/skill-catalog.js";
 import { clearChatContext, unsummarized } from "../runs/post-run.js";
+import { parkedAfterSwitch } from "../runs/auto-continue.js";
 import { deliverUserPrompt, publicPendingInputs } from "../runs/queue.js";
 import { workflowChatRoutes } from "../workflows/routes.js";
 import { graphWorkflowChatRoutes } from "../workflows/graph-routes.js";
@@ -752,6 +753,8 @@ export async function coreChatRoutes(ctx) {
             && (updated.goal !== chat.goal || updated.goalPaused !== chat.goalPaused)) {
             sse(id, { type: "harness", subtype: "target", goal: updated.goal, goalPaused: updated.goalPaused });
           }
+          // What waits for the old provider's limit — last: a parked run that starts now sees every field of this PATCH.
+          if ("provider" in fields) await parkedAfterSwitch(updated);
           return send(res, 200, updated);
         }
         if (sub === "" && m === "DELETE") {

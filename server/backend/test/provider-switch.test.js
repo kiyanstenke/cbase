@@ -7,12 +7,18 @@
 //   (4) A slow summary: 202 `pending`, the outcome on the stream; nothing to summarize: only provider and model change.
 //   (5) PATCH `provider` with an unsummarized conversation is refused (clients that still compact and switch in two steps),
 //       after /compact and in an empty chat it goes through.
+//   (6) A run parked at the old provider's limit continues at once with the new one: summary plus its message, once, the queue after
+//       it in order, the strip goes, and the old reset starts nothing. The same for a chat that changes by PATCH.
+//   (7) A failed switch leaves the parked run as it was; a row that waits for the project container keeps waiting, only its provider
+//       changes; a verdict's row (its model is its own setting) is not touched.
+//   (8) The old reset comes while the summary is being written: the parked run does not start beside it.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
+import { fireAutoContinue } from "../electron/server/runs/auto-continue.js";
 import { fakeClaude, json, LOCATION, withAgentsServer } from "./agent-harness.mjs";
 import { readJsonl } from "./jsonl.mjs";
 
@@ -20,6 +26,7 @@ const claude = fakeClaude({
   main: `
   fs.appendFileSync(path.join(LOCATION, "turns.jsonl"), JSON.stringify({ provider: "claude", resume: arg("--resume"), text }) + "\\n");
   const sid = arg("--resume") || "s-" + process.pid;
+  if (fs.existsSync(path.join(LOCATION, "claude-limit"))) { process.stderr.write("You've hit your session limit. Try again in 2 hours.\\n"); process.exit(1); }
   say({ type: "system", subtype: "init", session_id: sid });
   finished();
   say({ type: "assistant", session_id: sid, message: { content: [{ type: "text", text: "ok" }] } });
@@ -156,5 +163,100 @@ test("(5) PATCH refuses a provider that would begin without memory; after /compa
     assert.equal((await request(`${url}/compact`, "POST", {})).body.ok, true);
     assert.equal((await request(url, "PATCH", { provider: "codex", model: "gpt-5.6-sol" })).status, 200);
     assert.match(store.getChat(ctx.chat.id).contextSummary, /SUMMARY-CLAUDE/);
+  }, cli);
+});
+
+const queued = (ctx) => store.listRunInputs().filter((x) => x.chatId === ctx.chat.id).flatMap((x) => x.entries.map((e) => e.prompt));
+const strip = (ctx) => json(`${ctx.base}/api/chats/${ctx.chat.id}/auto-continue`).then((r) => r.wait ?? null);
+/** A conversation whose second turn is parked at the old provider's limit. */
+async function parked(ctx, text = "PARKED TASK") {
+  await talked(ctx);
+  flag(ctx, "claude-limit");
+  await send(ctx, text);
+  await ctx.waitForTruthy(() => store.getPendingResume(ctx.chat.id), "the wait row");
+  await ctx.waitForTruthy(async () => !(await json(`${ctx.base}/api/runs/active`)).runs, "run end");
+  return store.getPendingResume(ctx.chat.id);
+}
+const codexTurns = (ctx) => turns(ctx).filter((t) => t.provider === "codex");
+
+test("(6) a run parked at the old provider's limit continues at once with the new one, once, and the queue follows in order", async () => {
+  await withAgentsServer(async (ctx) => {
+    assert.equal((await parked(ctx)).kind, "run");
+    assert.equal((await send(ctx, "QUEUED ONE")).parked, true);
+    assert.equal((await send(ctx, "QUEUED TWO")).parked, true);
+    assert.ok(await strip(ctx));
+    assert.equal((await change(ctx)).status, 200);
+    await ctx.waitForTruthy(() => codexTurns(ctx).some((t) => t.text.includes("QUEUED TWO")), "the parked run and its queue at the new provider");
+    await ctx.waitForQuiet();
+    const [first, ...rest] = codexTurns(ctx);
+    assert.match(first.text, /SUMMARY-CODEX[\s\S]*PARKED TASK/, "summary plus the parked message");
+    assert.ok(!first.text.includes("QUEUED"), "the queue does not overtake it");
+    const after = rest.map((t) => t.text).join("\n");
+    assert.ok(!after.includes("PARKED TASK"), "exactly once");
+    assert.ok(after.indexOf("QUEUED ONE") >= 0 && after.indexOf("QUEUED ONE") < after.indexOf("QUEUED TWO"), after.slice(-400));
+    assert.deepEqual([queued(ctx), store.getPendingResume(ctx.chat.id), await strip(ctx)], [[], null, null]);
+    const n = turns(ctx).length;
+    assert.equal((await fireAutoContinue(ctx.chat.id)).reason, "none", "the old reset finds nothing to start");
+    assert.equal(turns(ctx).length, n);
+  }, cli);
+});
+
+test("(6b) a chat that changes by PATCH (nothing left to summarize) takes its parked run along too", async () => {
+  await withAgentsServer(async (ctx) => {
+    flag(ctx, "claude-limit");
+    await send(ctx, "FIRST TASK");
+    await ctx.waitForTruthy(() => store.getPendingResume(ctx.chat.id), "the wait row");
+    await ctx.waitForTruthy(async () => !(await json(`${ctx.base}/api/runs/active`)).runs, "run end");
+    assert.equal((await request(`${ctx.base}/api/chats/${ctx.chat.id}`, "PATCH", { provider: "codex", model: "gpt-5.6-sol" })).status, 200);
+    await ctx.waitForTruthy(() => codexTurns(ctx).length, "the parked run at the new provider");
+    await ctx.waitForQuiet();
+    assert.equal(codexTurns(ctx).length, 1);
+    assert.match(codexTurns(ctx)[0].text, /FIRST TASK/);
+    assert.equal(store.getPendingResume(ctx.chat.id), null);
+  }, cli);
+});
+
+test("(7) a failed switch leaves the parked run alone; a container's row keeps waiting, a verdict's row is not touched", async () => {
+  await withAgentsServer(async (ctx) => {
+    const id = ctx.chat.id;
+    const before = await parked(ctx);
+    flag(ctx, "codex-broken");
+    assert.equal((await change(ctx)).status, 409);
+    assert.deepEqual(store.getPendingResume(id), before, "parked as before");
+    assert.ok(await strip(ctx));
+    fs.rmSync(path.join(ctx.root, "codex-broken"));
+
+    store.setPendingResume(id, { ...before, reason: "project", dueAt: Date.now() + 3_600_000 });
+    const waits = store.getPendingResume(id);
+    assert.equal((await change(ctx)).status, 200);
+    const moved = store.getPendingResume(id);
+    assert.deepEqual([moved.reason, moved.dueAt, moved.prompt, moved.provider], ["project", waits.dueAt, before.prompt, "codex"], "it waits for the container, not for a limit");
+    assert.equal(codexTurns(ctx).length, 0);
+
+    store.setPendingResume(id, { kind: "judge", payload: { at: "goal" }, provider: "codex", dueAt: Date.now() + 3_600_000 });
+    const judge = store.getPendingResume(id);
+    fs.rmSync(path.join(ctx.root, "claude-limit"));
+    assert.equal((await change(ctx, "claude", "claude-haiku-4-5-20251001")).status, 200);
+    assert.deepEqual(store.getPendingResume(id), judge);
+    store.clearPendingResume(id);
+  }, cli);
+});
+
+test("(8) the old reset comes while the summary is written: the parked run waits for the switch", async () => {
+  await withAgentsServer(async (ctx) => {
+    await parked(ctx);
+    fs.rmSync(path.join(ctx.root, "claude-limit"));
+    flag(ctx, "hold");
+    const n = turns(ctx).length;
+    const answer = change(ctx);
+    await ctx.gate.reached("summary");
+    const r = await fireAutoContinue(ctx.chat.id, { manual: true });
+    assert.equal(r.ok, false, "no turn beside the compaction");
+    assert.ok(store.getPendingResume(ctx.chat.id), "and the row is not lost");
+    ctx.gate.open("summary");
+    assert.equal((await answer).status, 200);
+    await ctx.waitForTruthy(() => codexTurns(ctx).length, "the parked run at the new provider");
+    await ctx.waitForQuiet();
+    assert.deepEqual(turns(ctx).slice(n).map((t) => t.provider), ["codex"], "once, at the new provider");
   }, cli);
 });

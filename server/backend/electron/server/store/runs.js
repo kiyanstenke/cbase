@@ -124,6 +124,11 @@ export function reschedulePendingResume(chatId, { dueAt, resetsAt = null, reason
     WHERE chat_id = ?`)
     .run(TS(dueAt), TS(now), resetsAt == null ? null : TS(resetsAt), reason, limitGroup, limitLabel, probe ? 1 : 0, chatId).changes;
 }
+// The chat has another provider now (runs/auto-continue.js parkedAfterSwitch): the row belongs to it, and attempts and probes at the
+// old one's limit do not count there.
+const movePendingResume = (chatId, { provider, dueAt, now = Date.now() }) =>
+  db.prepare("UPDATE pending_resumes SET provider = ?, due_at = ?, attempts = 0, probes = 0, updated_at = ? WHERE chat_id = ?")
+    .run(provider || "", TS(dueAt), TS(now), chatId).changes;
 export const bumpPendingResumeAttempts = (chatId) =>
   db.prepare("UPDATE pending_resumes SET attempts = attempts + 1, updated_at = ? WHERE chat_id = ?")
     .run(Date.now(), chatId).changes;
@@ -217,4 +222,4 @@ function deleteHints(ids) {
 }
 const deleteChatHints = (chatId) =>
   db.prepare("DELETE FROM chat_hints WHERE chat_id = ?").run(chatId).changes;
-export { initAnnouncementsSchema, initActiveRunConsumptionSchema, initActiveRunTurnSchema, setActiveRunTurn, extendActiveRunTurn, setActiveRunSession, initHintSchema, createHint, openHints, deleteHints, deleteChatHints };
+export { initAnnouncementsSchema, initActiveRunConsumptionSchema, initActiveRunTurnSchema, setActiveRunTurn, extendActiveRunTurn, movePendingResume, setActiveRunSession, initHintSchema, createHint, openHints, deleteHints, deleteChatHints };
