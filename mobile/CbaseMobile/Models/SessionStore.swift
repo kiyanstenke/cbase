@@ -39,10 +39,15 @@ final class SessionStore: ObservableObject {
     func connect() async {
         phase = .connecting
         do {
-            let url = try normalizedURL(serverAddress)
-            let nextClient = APIClient(baseURL: url)
-            let info: GatewayInfo = try await nextClient.get("/gw/info")
+            var url = try normalizedURL(serverAddress)
+            var nextClient = APIClient(baseURL: url)
+            let (info, answeredAt): (GatewayInfo, URL?) = try await nextClient.getWithAddress("/gw/info")
             guard info.gateway else { throw APIError(status: 0, message: L("No cbase gateway is running at this address.")) }
+            // A gateway behind TLS redirects a GET to https and refuses every other http request, signing in first of all.
+            if let secured = ServerAddress.secured(url, answeredAt: answeredAt) {
+                url = secured
+                nextClient = APIClient(baseURL: secured)
+            }
             serverAddress = url.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             defaults.set(serverAddress, forKey: "cbase.mobile.server")
             client = nextClient
@@ -214,5 +219,20 @@ final class SessionStore: ObservableObject {
             throw APIError(status: 0, message: L("Please enter a valid server address."))
         }
         return url
+    }
+}
+
+// MARK: - Server address (executed by web/test/ios-server-address.test.mjs: from here to the end, Foundation only)
+
+enum ServerAddress {
+    /// The https form of the stored server address if the server answered there after a redirect, else nil: only http ⇒ https, only
+    /// on the same host name (the desktop client's rule, client/shell-rules.js `securedServerUrl`).
+    static func secured(_ address: URL, answeredAt: URL?) -> URL? {
+        guard let answeredAt, address.scheme?.lowercased() == "http", answeredAt.scheme?.lowercased() == "https",
+              let host = address.host?.lowercased(), host == answeredAt.host?.lowercased(),
+              var components = URLComponents(url: address, resolvingAgainstBaseURL: false) else { return nil }
+        components.scheme = "https"
+        components.port = answeredAt.port
+        return components.url
     }
 }

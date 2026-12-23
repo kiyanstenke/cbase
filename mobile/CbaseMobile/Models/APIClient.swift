@@ -63,6 +63,12 @@ final class APIClient: @unchecked Sendable {
         try await request(path, method: .get, query: query, timeout: timeout)
     }
 
+    /// Like `get`, plus the address the answer came from — after a redirect another one than asked for.
+    func getWithAddress<T: Decodable>(_ path: String) async throws -> (value: T, answeredAt: URL?) {
+        let (data, response) = try await abortAsCancellation { try await self.session.data(for: try self.makeRequest(path, method: .get)) }
+        return (try decoded(data, response), response.url)
+    }
+
     /// `timeout` like for `get`, but upward here: an upload of several PDFs is read on the server while being accepted, and the
     /// session's 45 s do not suffice. `query`: the git view of a chat appends `chat=<id>` to every call — also to a POST. Encoding
     /// happens in `makeURL`, never before.
@@ -332,6 +338,10 @@ final class APIClient: @unchecked Sendable {
 
     private func execute<T: Decodable>(_ request: URLRequest) async throws -> T {
         let (data, response) = try await abortAsCancellation { try await self.session.data(for: request) }
+        return try decoded(data, response)
+    }
+
+    private func decoded<T: Decodable>(_ data: Data, _ response: URLResponse) throws -> T {
         try validate(response: response, data: data)
         do {
             return try decoder.decode(T.self, from: data)

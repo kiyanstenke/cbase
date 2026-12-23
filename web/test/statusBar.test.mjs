@@ -1491,7 +1491,7 @@ test("Web ↔ iOS (f3): in gateway operation the machine comes only from /gw/hos
   const builder = swiftFiles(app).filter((p) => /\bAPIClient\(/.test(withoutComments(fs.readFileSync(p, "utf8")))).map((p) => path.relative(repo, p));
   const sess = withoutComments(readRepo(SESSION));
   const connect = inBracket(sess, /\bfunc connect\(\)\s*(?:async\s*)?(?:throws\s*)?\{/, SESSION, "func connect()");
-  const build = connect.match(/\blet\s+(\w+)\s*=\s*APIClient\(/);
+  const build = connect.match(/\b(?:let|var)\s+(\w+)\s*=\s*APIClient\(/);
   const watchdog = connect.search(/\bguard\s+\w+\.gateway\s+else\s*\{\s*throw\b/);
   const sets = [...sess.matchAll(/(?<![.\w])(?:self\.)?client\s*=(?!=)\s*(\w+)/g)].map((m) => m[1]);
   const ops = builder.length === 1 && builder[0] === SESSION && build && watchdog >= 0
