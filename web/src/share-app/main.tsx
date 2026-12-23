@@ -16,6 +16,7 @@ import { applyMode, getStoredMode } from "@/lib/theme";
 import { useT } from "@/lib/i18n";
 import { newsAsker, type Shared } from "./news";
 import { placeKeeper } from "./keep-place";
+import { unlock } from "./unlock";
 
 const token = (/^\/s\/([A-Za-z0-9_-]+)\/?$/.exec(location.pathname) ?? [])[1] ?? "";
 const base = `/gw/public/${token}`;
@@ -51,13 +52,15 @@ function Unlock() {
     if (busy || !password) return;
     setBusy(true); setError("");
     try {
-      const r = await fetch(`${base}/unlock`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password }) });
-      if (r.ok || r.status === 404) { location.reload(); return; }
-      const wait = Number((await r.json().catch(() => null))?.retryAfter) || 60;
-      setError(r.status === 401 ? t("Wrong password.")
-        : r.status !== 429 ? t("That did not work. Try again.")
-        : wait < 60 ? t("Try again in a moment.")
-        : t("Too many attempts. Try again in {n} min.", { n: Math.ceil(wait / 60) }));
+      const answer = await unlock(async () => {
+        const r = await fetch(`${base}/unlock`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password }) });
+        return { status: r.status, retryAfter: (await r.json().catch(() => null))?.retryAfter };
+      }, (seconds) => new Promise((done) => window.setTimeout(done, seconds * 1000)));
+      if (answer === "open") { location.reload(); return; }
+      setError(answer === "wrong" ? t("Wrong password.")
+        : answer === "failed" ? t("That did not work. Try again.")
+        : answer.waitSeconds < 60 ? t("Try again in a moment.")
+        : t("Too many attempts. Try again in {n} min.", { n: Math.ceil(answer.waitSeconds / 60) }));
     } catch { setError(t("That did not work. Try again.")); }
     setBusy(false);
   };

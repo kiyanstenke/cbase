@@ -5,6 +5,7 @@
 //       that is shown;
 //   (3) keep-place.ts: the block at the top of the surface keeps its place over a redraw, also when heights come later, until the reader
 //       moves;
+//   (5) unlock.ts: a password refused only because another is being checked is sent again by itself, a few times; the brake's wait is not;
 //   (4) the seams in main.tsx and the owner's panel, read as text.
 // Counter-tests: each sabotage (one spot changed) is caught.
 //
@@ -115,6 +116,24 @@ function placeStays({ placeKeeper }) {
   assert.equal(f.s.scrollTop, 0);
 }
 
+async function unlockWaits({ unlock }) {
+  const run = async (...answers) => {
+    const waits = [];
+    let sent = 0;
+    const result = await unlock(async () => { const a = answers[Math.min(sent, answers.length - 1)]; sent += 1; assert.ok(sent < 50, "never gives up"); return a; }, async (s) => { waits.push(s); });
+    return { result, sent, waits };
+  };
+  const busy = { status: 429, retryAfter: 1 };
+  assert.deepEqual(await run(busy, busy, { status: 200 }), { result: "open", sent: 3, waits: [1, 1] }, "nobody has to click again");
+  assert.deepEqual(await run(busy, { status: 401 }), { result: "wrong", sent: 2, waits: [1] });
+  assert.deepEqual(await run(busy), { result: { waitSeconds: 1 }, sent: 6, waits: [1, 1, 1, 1, 1] }, "it ends");
+  assert.deepEqual(await run({ status: 429, retryAfter: 240 }), { result: { waitSeconds: 240 }, sent: 1, waits: [] }, "a lock is said at once");
+  assert.deepEqual(await run({ status: 429 }), { result: { waitSeconds: 60 }, sent: 1, waits: [] });
+  assert.deepEqual(await run({ status: 401 }), { result: "wrong", sent: 1, waits: [] });
+  assert.equal((await run({ status: 404 })).result, "open");
+  assert.equal((await run({ status: 502 })).result, "failed");
+}
+
 function seams({ main, panel, settings, build }) {
   assert.match(main, /window\.setInterval\(now, ASK_MS\)/, "a calm interval");
   assert.match(main, /document\.addEventListener\("visibilitychange", now\)/, "the tab comes into view");
@@ -122,6 +141,7 @@ function seams({ main, panel, settings, build }) {
   assert.match(main, /visible: \(\) => document\.visibilityState === "visible"/);
   assert.match(main, /surfaceRef=\{place\.surface\} onDrawn=\{place\.drawn\}/, "the reader's place");
   assert.match(main, /embedded\.error === "password" \? <Unlock \/> : <App \/>/, "the form instead of the file");
+  assert.match(main, /await unlock\(async \(\) => \{\n\s*const r = await fetch\(`\$\{base\}\/unlock`/, "the form asks through unlock.ts");
   assert.match(main, /type="password" name="password" autoComplete="current-password"/, "the password manager knows the field");
   assert.match(main, /name="username" autoComplete="username" value=\{`link-/, "and keeps links apart");
   // From an opaque origin the browser ignores the link's `download`: the answer has to be an attachment, or the file replaces the page.
@@ -133,7 +153,7 @@ function seams({ main, panel, settings, build }) {
   assert.match(settings, /l\.protected && <ProtectedMark \/>/);
 }
 
-const NEWS = read("share-app", "news.ts"), PLACE = read("share-app", "keep-place.ts");
+const NEWS = read("share-app", "news.ts"), PLACE = read("share-app", "keep-place.ts"), UNLOCK = read("share-app", "unlock.ts");
 const TEXTS = {
   main: read("share-app", "main.tsx"), panel: read("components", "viewer", "SharePanel.tsx"),
   settings: read("components", "settings", "PublicLinksSettings.tsx"), build: fs.readFileSync(path.join(web, "tools", "viewer-app.mjs"), "utf8"),
@@ -141,6 +161,7 @@ const TEXTS = {
 test("(1) what an answer means", async () => newsMeans(await load(NEWS)));
 test("(2) when the page asks, and about what", async () => askerAsks(await load(NEWS)));
 test("(3) the reading position over a redraw", async () => placeStays(await load(PLACE)));
+test("(5) a password that only had to wait its turn", async () => unlockWaits(await load(UNLOCK)));
 test("(4) the seams of the page and the owner's panel", () => seams(TEXTS));
 
 test("counter-tests: each sabotage is caught", async () => {
@@ -161,6 +182,10 @@ test("counter-tests: each sabotage is caught", async () => {
   await tried("no place noted", PLACE, "marks = all.map(", "[] = all.map(", place);
   await tried("the reader is pulled back", PLACE, "const release = () => { held = null; };", "const release = () => {};", place);
   await tried("a late picture shifts the text", PLACE, 'el.addEventListener("load", hold, true);', "", place);
+  const turn = async (s) => unlockWaits(await load(s));
+  await tried("the visitor has to click again", UNLOCK, "waitSeconds > SHORT || tried >= TRIES", "true", turn);
+  await tried("asks for ever", UNLOCK, " || tried >= TRIES", "", turn);
+  await tried("knocks at a lock", UNLOCK, "waitSeconds > SHORT || ", "", turn);
   for (const [name, file, old, fresh] of [
     ["no interval", "main", "window.setInterval(now, ASK_MS)", "0"],
     ["the panel forgets the password", "panel", "createPublicLink(source, expires, password || null)", "createPublicLink(source, expires)"],
