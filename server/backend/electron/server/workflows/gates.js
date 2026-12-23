@@ -19,7 +19,7 @@ import { AgendaError } from "../agenda/operations.js";
 import { openCard } from "../dynworkflows/approval.js";
 // Every turn a gate starts carries what is earmarked for the graph run (withEarmarked); the "follow-up run" switch
 // never turns a message into an answer (messageFromQueue).
-import { withEarmarked, messageFromQueue, putBackMessage } from "./graph-message.js";
+import { withEarmarked, messageFromQueue, putBackInput } from "./graph-message.js";
 
 
 // ONE gate per run state at a time. The entry check in `gateAfterRunWithoutClaim`
@@ -918,23 +918,19 @@ function workflowFailedHook({ chat, code, aborted }) {
 // Switch "followUpRun"/"workflow-response": if a workflow run is waiting in this chat, the human's queued message is its
 // ANSWER — just like a message via /message; as a turn of its own it would bypass the run. Answer `true` = taken (the
 // answer itself continues as fire and forget), `undefined` = no waiting workflow.
-// A MESSAGE (cause "message") never answers a gate — it is not the human's decision. In the child chat of a graph run
-// it is earmarked and goes along with the next node turn (`true`, no turn of its own); in any other chat it runs as a
-// turn of its own (`undefined`).
-// If a workflow is waiting for the human in that other chat, it goes back to the head of the queue (`true`, no turn
-// next to the waiting run — the same as the queue drain does with such a head); it goes along with the next turn of
-// the run or after the answer. In the child chat of an ENDED run it lapses (messageFromQueue).
+// Only the human answers. A message, a schedule, an event or a completion notice goes back to the head of the queue
+// (`true`, no turn next to the waiting run — runs/queue.js startableEntries keeps them there as a rule; this is the
+// workflow that began to wait after the entry had left the queue); it goes along with the next turn of the run or after
+// the answer. Without a waiting workflow it runs as a turn of its own (`undefined`).
+// A MESSAGE (cause "message") in the child chat of a graph run is earmarked before that and goes along with the next node
+// turn (`true`, no turn of its own); in the child chat of an ENDED run it lapses (messageFromQueue).
 function followUpRunSwitch({ chat, next }) {
-  if (next?.cause === "message") {
-    if (messageFromQueue(chat, next)) return true;
-    if (store.getWorkflowRun(chat.id)?.status !== "waiting") return undefined;
-    putBackMessage(chat.id, next);
+  if (next?.cause === "message" && messageFromQueue(chat, next)) return true;
+  if (store.getWorkflowRun(chat.id)?.status !== "waiting") return undefined;
+  if ((next?.cause || "user") !== "user") {
+    putBackInput(chat.id, next);
     return true;
   }
-  // Only the human answers: a schedule, an event or a completion notice never does (runs/queue.js startableEntries keeps
-  // them in the queue meanwhile).
-  if ((next?.cause || "user") !== "user") return undefined;
-  if (store.getWorkflowRun(chat.id)?.status !== "waiting") return undefined;
   answerWorkflow(chat, next.prompt)
     .catch((e) => console.error("[workflow] queued answer failed:", e?.message || e));
   return true;

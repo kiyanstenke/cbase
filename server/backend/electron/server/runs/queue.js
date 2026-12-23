@@ -12,7 +12,7 @@ import { injectionPreamble, withTurnPreamble, startRun } from "./do-run.js";
 import { fireHooks } from "./hooks.js";
 import { runOverruled } from "./limit-gate.js";
 import { sse } from "../runtime/sse.js";
-import { isCompletionNotice } from "./completionNotice.js";
+import { FINISHED_MARKER, isCompletionNotice } from "./completionNotice.js";
 import { isMessage } from "./message-marker.js";
 import { announcementForm, humanFrom, inputOf, pickedUpInTurn, turnBegins } from "./human-input.js";
 import { startLock, waitingInTheQueue } from "./project-lock.js";
@@ -170,8 +170,8 @@ function deliverUserPrompt(chat, { prompt, display, attachments = null, cause: c
   const decides = workflowDecides.has(id);
   // The workflow of this chat waits at its gate and this is not the human: queued, nothing starts. A turn now would count as
   // the waiting step's result once the human has answered, or close the card the step waits for. After the answer the
-  // workflow goes on and the queue follows it (auto-continue.js drainQueue; workflows/graph-message.js putBackMessage keeps
-  // a message from answering the gate).
+  // workflow goes on and the queue follows it (auto-continue.js drainQueue; workflows/graph-message.js putBackInput keeps
+  // an entry that left the queue a moment too early from answering the gate).
   if (cause !== "user" && !running.has(id) && !parked && !decides && store.getWorkflowRun(id)?.status === "waiting") {
     const entry = { id: crypto.randomUUID(), prompt, display, attachments: attachments || [], cause, causeSpecified, silent, ...withDetails };
     const position = enqueueRunInput(id, entry);
@@ -272,6 +272,17 @@ function injectEntry(chatId, entry) {
   });
   if (wasPresent) sse(chatId, { type: "harness", subtype: "run_busy", monitors: [] });
   return true;
+}
+/**
+ * Does the completion notice of `taskId` already stand in this chat — in its history or still in its queue? For whoever makes up
+ * after a restart for an end the last server life did not report. A notice in the history has had its turn or gets it: the turn
+ * is marked in the same step (do-run.js setActiveRun).
+ */
+function noticeStands(chatId, taskId) {
+  const id = `<task-id>${taskId}</task-id>`;
+  const mine = (text) => { const t = String(text || ""); return t.startsWith(FINISHED_MARKER) && t.includes(id); };
+  return (pendingRunInputs.get(chatId) || []).some((e) => mine(e.display))
+    || store.listMessages(chatId).some((m) => m.role === "user" && mine(m.text));
 }
 // Discard a queued entry. A SYSTEM NOTICE (a subagent's completion notice) is not the human's input: discarded, the
 // main agent would never get the report — it stays and is delivered.
@@ -512,4 +523,4 @@ async function controlNow(chat) {
   return { ok: true, sent: including.length, queue: publicPendingInputs(id) };
 }
 
-export { cancelRunInput, deliverUserPrompt, emitPendingInputs, enqueueRunInput, freeEntries, startableEntries, injectNextRunInput, publicPendingInputs, controlActive, controlNow, takeNextRunInput };
+export { cancelRunInput, deliverUserPrompt, emitPendingInputs, enqueueRunInput, freeEntries, startableEntries, injectNextRunInput, publicPendingInputs, controlActive, controlNow, noticeStands, takeNextRunInput };

@@ -21,7 +21,7 @@
 //   messageFromQueue(chat, next)    the "follow-up run" switch (gates.js followUpRunSwitch): a follow-up run with cause
 //                                   "message" in a child chat is earmarked or lapses (run ended) — never a turn of its
 //                                   own, never the answer to a waiting gate. In another chat with a waiting workflow the
-//                                   switch puts it back (putBackMessage).
+//                                   switch puts it back (putBackInput).
 //   graphChildRun(chatId)            the background row whose child chat this is — ONLY while its run is OPEN (without
 //                                   the check every reply after the end would go into the earmark store of a run that
 //                                   has no node left, and the sender would read "delivered"). communication/target-chat.js
@@ -245,14 +245,16 @@ export function messageFromQueue(chat, next) {
 }
 
 /**
- * A message the switch could not take while the chat's workflow is waiting for the human goes back to the head of the
- * queue — it answers no gate and does not run as a turn next to it (the queue drain leaves such a head in place). Its
- * history row is already there (takeNextRunInput), hence silent.
+ * An input that is not the human's and left the queue while the chat's workflow is waiting for them goes back to the head — it
+ * answers no gate and does not run as a turn next to it (the queue drain leaves such a head in place). Its history row is
+ * already there (takeNextRunInput), hence silent. An occurrence keeps what makes it one (runs/limit-gate.js parkOrQueue).
  */
-export function putBackMessage(chatId, next) {
+export function putBackInput(chatId, next) {
+  const occurrence = (next.inputs || []).find((e) => e?.scheduledRun);
   const entry = {
-    id: crypto.randomUUID(), prompt: String(next?.prompt || ""), display: String(next?.prompt || ""), attachments: next?.attachments || [],
-    cause: "message", causeSpecified: "message", silent: true,
+    id: crypto.randomUUID(), prompt: String(next.prompt || ""), display: String(next.prompt || ""), attachments: next.attachments || [],
+    cause: next.cause, causeSpecified: next.cause, silent: true,
+    ...(occurrence ? { human: occurrence.text || "", scheduledRun: occurrence.scheduledRun, ...(occurrence.announcement ? { announcement: occurrence.announcement } : {}) } : {}),
   };
   pendingRunInputs.set(chatId, [entry, ...(pendingRunInputs.get(chatId) || [])]);
   persistRunInputs(chatId);
