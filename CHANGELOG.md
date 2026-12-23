@@ -6,6 +6,59 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- Public file links can carry a password, set when sharing or later, changed or removed while the address stays. Visitors see only a
+  password field until they enter it; repeated wrong attempts are locked for a few minutes.
+- An open public link keeps itself current: it picks up a new version of the file while it is visible and when you come back to it,
+  keeps the reading position, and says so when the link has ended or needs a password.
+- If a copy of a project cannot be backed up completely, deleting it stops and names the files; "Delete anyway" is a separate second
+  step, on the web and in the iOS app. Clean-ups that run by themselves never delete such a copy.
+
+### Changed
+
+- Switching a chat's provider is one step on the server: the conversation is summarised first, by the new provider if the old one is
+  at its usage limit. If that fails, the chat stays as it was and says why.
+- API: `PATCH /api/chats/:id` refuses a change of provider that would lose the conversation; use
+  `POST /api/chats/:id/provider-switch`.
+- API: a git action that takes longer than 25 seconds answers 409 `GIT_RUNNING` with an id; `GET …/git/action?id=` gives its result.
+- A turn that failed is no longer started a second time by itself.
+- A file that is not UTF-8 opens read-only with the reason, on the web and in the iOS app.
+
+### Fixed
+
+- A chat keeps its memory when a turn crashes, reaches a usage limit or is stopped; its session is dropped only when the CLI says that
+  it no longer exists.
+- Forks of a compacted chat keep its summary, and a child chat forked during the first turn gets the conversation.
+- After a restart of the server the interrupted turn continues, waiting messages are kept, and an unfinished run is no longer reported
+  as finished.
+- Stopping a turn while its usage limit is being checked no longer schedules it to continue.
+- Runs that check a chat from outside no longer make its next turn believe that the chat has moved to another project.
+- Saving or editing a file that is not UTF-8 no longer destroys its other characters: the change is refused with a clear message.
+  This holds for the editors, artifacts, the agents' file tools and copies of a project.
+- Saving a file with mixed line endings no longer changes the lines you did not touch.
+- The editor and an agent no longer overwrite each other's text unnoticed, nor do rename, format and code actions of agents.
+- Git actions with long hooks, big checkouts or large pushes are no longer ended after a few seconds or shown as failed while git goes
+  on. A push, pull or fetch on a dead connection ends after about 90 seconds of silence.
+- Lines of your own in a project's `info/exclude` keep their encoding.
+- iOS, Code tab: a file that loaded late could appear under another file's name and overwrite it when saved. Unsaved text now belongs
+  to its file and is kept across files, projects, instances and a restart of the app, and deleting asks first.
+- Saving a file on iOS, an artifact on the web, a workflow or the permission list no longer overwrites a version saved elsewhere; the
+  editors let you choose.
+- Workflow editor: changes made while a save is running stay, leaving with unsaved changes asks, and on iOS closing the step sheet by
+  swiping keeps its input.
+- The settings for hooks, permissions, search and voice on the web cannot be saved before they are loaded.
+- The code map keeps its saved layout when an instance knows fewer areas.
+- Deleting a copy proves that everything in it is backed up. Shallow clones, submodules, files staged with `add -f`, older stashes,
+  worktrees of new repositories, files the agent cannot read and work in an initially empty project folder are no longer lost.
+- A copy that fetched a branch with `--depth 1`, or that holds a file the agent cannot read, can be deleted again; fetching a copy
+  without deleting it also saves its open files.
+- Switching the branch of an instance no longer leaves commits of a detached HEAD behind, and a worktree with commits on no branch is
+  kept when its chat is deleted.
+- Changing a project's layout stops a stack that only binds a left-out folder instead of deleting it.
+- An interrupted project setup or session copy is redone instead of being taken for complete.
+- "Download" on the page of a public link downloads the file instead of replacing the page with it.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added
