@@ -14,6 +14,8 @@
 //   - drop the safety net (`.catch(… resumptionFailed …)` in run.js) => the throwing continuation becomes an unhandled
 //     rejection, the server process dies => "attempt cap" red (ECONNREFUSED at the next request);
 //   - run.js wasCutOff writes `failed` (with another error) again => both "resumeFromRunId after …" red (B and C start new processes);
+//   - run.js: a start the stop cut off is journaled `failed` (condition only `!run2.serverEnd`) => "stop in the middle of a start"
+//     red (B starts a new process);
 //   - run.js: `const n = call` instead of `numberOf(key, call)` => "every agent keeps its number" red (3 is refine:a, one is missing);
 //   - remove the cache hit in run() (`cache` ignored) => "restart" and "resumeFromRunId" red (a new spawn for the finished agent).
 //   - newRun ignores the row's `startedAt` (Date.now() again) => "restart" red (the duration counted from the restart).
@@ -48,6 +50,7 @@ import { backgroundWork } from "../electron/server/runs/background.js";
 import { running } from "../electron/server/runs/state.js";
 import { DYN_RESUME_CAP, dynWorkflowsAtStart, dynWorkflowsRestartGrace } from "../electron/server/dynworkflows/run.js";
 import { replacedKey, newRunId, newTaskId, normOptions, key } from "../electron/server/dynworkflows/journal.js";
+import { setStartGate } from "../electron/server/providers/index.js";
 import * as store from "../electron/server/store.js";
 import { db as rawDb } from "../electron/server/store/db.js";
 
@@ -404,6 +407,33 @@ return [await open, ...rest];`;
     }, { claude });
   });
 }
+
+// The start gate of the providers (server.js sets it, every server start anew) holds A's start: it is asked twice per agent, for the
+// slot and in the core right before the process — the second answer waits until the run is stopped.
+test("resumeFromRunId after a stop in the middle of a start: the agent that had not begun runs, the finished one behind it comes from the journal", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { base, chat, root } = ctx;
+    await ultracodeOn(base, chat.id);
+    let release, asked = 0;
+    const held = new Promise((r) => { release = r; });
+    setStartGate(async ({ model }) => { if (model === "claude-sonnet-5" && ++asked === 2) await held; return { ok: true }; });
+    const body = "const open = agent('A {TAG:da}', { model: 'claude-sonnet-5' });\nconst b = await agent('B {TAG:db}');\nreturn [await open, b];";
+    const r1 = await startAt(ctx, chat.id, "d1", { script: script("cut-start", body) });
+    const b = await waitForTruthy(() => store.readDynJournal(r1.runId).find((e) => e.kind === "result") || null, "B is finished");
+    assert.equal(b.n, 2);
+    await waitForTruthy(() => asked === 2, "A's start waits in the core");
+    await post(`${base}/api/chats/${chat.id}/dyn-workflows/runs/${r1.runId}/stop`, {});
+    release();
+    await ctx.waitForIdle();
+    assert.equal(spawns(root, "da"), 0, "A never began");
+    const r2 = await startAt(ctx, chat.id, "d2", { scriptPath: r1.scriptPath, resumeFromRunId: r1.runId });
+    const e2 = await notMoreRunning(r2.runId);
+    assert.equal(e2.status, "finished", e2.error);
+    assert.deepEqual(e2.returnValue, ["Finding da #1", "Finding db #1"]);
+    assert.equal(spawns(root, "db"), 1, "B comes from the journal");
+    await ctx.waitForIdle();
+  }, { claude });
+});
 
 // Seam of approval and resume: a resume without opt-in goes through the approval card — and stays a resume when accepted. The
 // card's job remembers the predecessor (`resumeOf`); without it the accepted run would start from scratch (spawn instead of
