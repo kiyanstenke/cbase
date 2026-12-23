@@ -29,8 +29,9 @@
 //                                                             touched. Paths go after `--` and under `--literal-pathspecs` (no `*`
 //                                                             as a pattern, never an option). Checked afterwards: what is STILL open
 //                                                             (an embedded repo, a submodule with changes of its own — git leaves
-//                                                             both alone) is 409 STILL_OPEN `{ files (cap 50), count }`, never
-//                                                             a silent 200. → 200 `{ repo: <repo row after> }`.
+//                                                             both alone; CRLF in the commit where .gitattributes asks for LF) is
+//                                                             409 STILL_OPEN `{ files (cap 50), count }`, never a silent 200, with
+//                                                             a reason only where it was found (`whyStillOpen`). → 200 `{ repo: <repo row after> }`.
 //   POST …/instances/:instance/stack-restart                  work lock; per compose project of the instance (detected like the
 //                                                             restore: the labels of the inner containers, compose-config.js) ONE
 //                                                             `docker compose … up -d --build` IN the instance (docker.js dockerIn,
@@ -415,6 +416,27 @@ async function branchRun(proj, inst, { repo, branch, keep }) {
   return { repo: await rowOf(inst, r) };
 }
 
+const someOf = (list) => `${list.slice(0, 10).join(", ")}${list.length > 10 ? ", …" : ""}`;
+// Why git leaves files open — only what was FOUND, per reason with its files; a file without a finding gets no reason.
+async function whyStillOpen(inst, root, still) {
+  // With `--untracked-files=all` git lists a folder only if it is a repository of its own.
+  const inner = still.filter((p) => p.endsWith("/"));
+  const rest = still.filter((p) => !p.endsWith("/")).slice(0, OPEN_CAP);
+  const listed = async (option) => {
+    if (!rest.length) return [];
+    try { return String(await g(inst, root, ["--literal-pathspecs", "ls-files", "-z", option, "--", ...rest])).split("\0").filter(Boolean).map((z) => [z.slice(0, z.indexOf("\t")), z.slice(z.indexOf("\t") + 1)]); }
+    catch (e) { if (e?.code === "CONTAINER_STANDS") throw e; return []; }
+  };
+  const modules = (await listed("--stage")).filter(([head]) => head.startsWith("160000 ")).map(([, p]) => p);
+  // `i/crlf … attr/text eol=lf`: the commit holds CRLF, the attributes ask for LF — whatever git writes there counts as changed.
+  const endings = (await listed("--eol")).filter(([head]) => /^i\/(crlf|mixed)\s/.test(head) && /attr\/(text|.*\beol=)/.test(head)).map(([, p]) => p);
+  return [
+    ...(inner.length ? [T`A repository of its own, which discarding never touches: ${someOf(inner)} — commit or clear it there, in a terminal or a chat.`] : []),
+    ...(modules.length ? [T`A submodule with changes in it, which discarding never touches: ${someOf(modules)} — commit or clear them there, in a terminal or a chat.`] : []),
+    ...(endings.length ? [T`Only the line endings differ: the last commit holds others than .gitattributes asks for: ${someOf(endings)} — "git add --renormalize ." and one commit settle it.`] : []),
+  ];
+}
+
 /** POST …/dismiss. → `{ repo }` */
 export async function filesDismiss(proj, inst, body) {
   return asAction(inst, "dismiss", () => dismissRun(proj, inst, body)).finished;
@@ -446,7 +468,7 @@ async function dismissRun(proj, inst, { repo, files }) {
   const after = new Set((await statusOf(inst, r.root)).map((o) => o.path));
   const still = files.filter((p) => after.has(p));
   if (still.length) {
-    throw error(409, "STILL_OPEN", T`Not discarded in "${repo || r.name}": ${still.slice(0, 10).join(", ")}${still.length > 10 ? ", …" : ""} — usually a repository of its own inside this one or a submodule with changes, and discarding never touches those. Commit or clear them there, in a terminal or a chat.`,
+    throw error(409, "STILL_OPEN", [T`Not discarded in "${repo || r.name}": ${someOf(still)}.`, ...await whyStillOpen(inst, r.root, still)].join(" "),
       { files: still.slice(0, OPEN_CAP), count: still.length });
   }
   return { repo: await rowOf(inst, r) };

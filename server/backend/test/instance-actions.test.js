@@ -554,7 +554,8 @@ test("(6) commits on a detached HEAD => 409 DETACHED_COMMITS, nothing switched; 
 // ── (7) Discarding says "done" only for what is gone ─────────────────────────────────────────────────────────────────────────────
 // `git clean -fd` leaves a repository inside the repo alone, `checkout -- <submodule>` does not touch the work in it — both with exit 0.
 // COUNTER-TESTS: instance-actions.js without the comparison after the run => red (200); `clean -ffd` instead => red (the content is
-// gone); the untracked row winning for a path with two rows => red (the file is deleted, not brought back).
+// gone); whyStillOpen naming the repo reason for every file => red (win.txt); the untracked
+// row winning for a path with two rows => red (the file is deleted, not brought back).
 test("(7) discarding what git leaves alone (a repo inside, a submodule with changes) => 409 STILL_OPEN with the names, the content stays; a file gone from the index comes back", async () => {
   const fd = await fakeDocker();
   const o = gitLocation("cbase-git-in7e-");
@@ -585,6 +586,24 @@ test("(7) discarding what git leaves alone (a repo inside, a submodule with chan
         assert.equal(realGit(inner, ["log", "-1", "--format=%s"], o.env).trim(), "only here");
         assert.equal(fs.readFileSync(path.join(A, "sub", "a.txt"), "utf8"), "work in the submodule\n");
         assert.equal(fs.existsSync(path.join(A, "loose.txt")), false, "what git can discard is gone");
+
+        assert.match(r.body.error, /Repository, [^.]*: inner\/ — [^.]*\. [^.]*Submodul [^.]*: sub — /);
+        assert.doesNotMatch(r.body.error, /Zeilenenden/);
+
+        // Committed with CRLF, then .gitattributes asks for LF: whatever git writes back counts as changed.
+        fs.writeFileSync(path.join(A, "win.txt"), "one\r\ntwo\r\n");
+        realGit(A, ["add", "win.txt"], o.env);
+        fs.writeFileSync(path.join(A, ".gitattributes"), "* text eol=lf\n");
+        realGit(A, ["add", ".gitattributes"], o.env);
+        realGit(A, ["commit", "-q", "-m", "endings"], o.env);
+        fs.writeFileSync(path.join(A, "win.txt"), "one\r\nthree\r\n");
+        const crlf = await dismiss(["win.txt"]);
+        assert.deepEqual([crlf.status, crlf.body.code, crlf.body.files], [409, "STILL_OPEN", ["win.txt"]], JSON.stringify(crlf.body));
+        assert.match(crlf.body.error, /Zeilenenden .*win\.txt/);
+        assert.doesNotMatch(crlf.body.error, /Repository|Submodul/);
+        realGit(A, ["add", "--renormalize", "win.txt"], o.env);
+        realGit(A, ["commit", "-q", "-m", "renormalized"], o.env);
+        assert.equal(realGit(A, ["status", "--porcelain", "--", "win.txt"], o.env).trim(), "", "what the message advises settles it");
 
         // Taken out of the index, still on disk: git lists the path twice (deleted and untracked) — discarding means HEAD.
         realGit(A, ["rm", "-q", "--cached", "a.txt"], o.env);
