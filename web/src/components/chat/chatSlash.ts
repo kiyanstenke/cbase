@@ -9,6 +9,7 @@
 import { api, type Attachment } from "@/lib/api";
 import { isInsertion, targetText } from "@/lib/slash";
 import { CLAUDE_MODELS, CODEX_MODELS, EFFORT_ALIAS, MODEL_ALIAS, MODE_ALIAS, PERM_MODES, SLASH_COMMANDS, SLASH_RE, aliasProvider } from "@/components/chat/ChatCatalog";
+import { patchChat } from "@/components/chat/chatPatch";
 import { type EffortCatalog, ULTRACODE, effortSelection, effortEntryLabel, effortLevels, effortWithoutSelection, effortWithoutSelectionText } from "@/lib/effort";
 
 // What the switch needs from ChatPane, one line per value, in the order of first access in the body. Values are the state of
@@ -88,7 +89,7 @@ export async function runSlash(text: string, attachments: Attachment[], h: Slash
       pushInfo("Goal", goal ? state : t("No goal set. Use `/goal <text>` to set one."));
       return true;
     }
-    await api(`/api/chats/${id}`, { method: "PATCH", body: JSON.stringify({ goal: target }) });
+    await patchChat(id, { goal: target });
     if (id === activeIdRef.current) setGoal(target); // not into the chat the user has gone to since
     loadList().catch(console.error);
     // The typed text counts as a prompt too (the insertion travels along as an attachment); the bubble shows the input with "/goal".

@@ -8,12 +8,16 @@
 //   (6) a step skipped on an outdated strip is refused, and the strip shows where the workflow stands
 //   (7) a chat that could not be created: the error is visible in the empty view
 //   (8) an error in the middle of a reply: the text after it does not run into the error row
+//   (9) a chat without a message stands in no list: its text, quotes, files and errors belong to the draft it came from, and the next
+//       message of that draft goes into the same chat, where its files lie
+//   (10) quotes stay with their chat; for a deleted chat nothing is kept
+//   (11) a change to a chat that failed is said: a picker's in its history, the list's as a message, a goal comes back
 // Counter-tests: each sabotage (in memory) is caught by its check. Never hand a DOM element to `assert.equal`: its diff walks the page.
 //
 // Run:  node --test web/test/chat-switch.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AROUND, BUBBLES, FILES, PANE, cases, down, held, request, run, workflow } from "./fixtures/chat-bench.mjs";
+import { AROUND, BUBBLES, FILES, PANE, PATCH, PLACES, cases, down, held, request, run, workflow } from "./fixtures/chat-bench.mjs";
 
 const meta = (name) => ({ name, file: `1-${name}`, size: 1, mime: "text/plain" });
 const LS = "cbase-draft:";
@@ -176,12 +180,161 @@ const errorInReply = run(async (s, b) => {
   assert.match(s.column(), /The reply begins.*container is starting.*and goes on\./s);
 });
 
+// ── (9) the draft and the chat it has created ──
+const NEW = "0c0c";
+const fresh = { id: NEW, workspaceId: "w1", title: "New", model: "claude-opus-5-6", provider: "claude", permissionMode: "", contextTokens: 0, goal: "", createdAt: 5, updatedAt: 5 };
+/** The server creates one empty chat; its stream says "connected" once it stands. */
+const creating = (s, b, answer = () => fresh) => {
+  s.rows[NEW] = [];
+  b.on("POST", /^\/api\/chats$/, answer);
+  b.on("PATCH", /^\/api\/chats\/0c0c$/, (m, body) => ({ ...fresh, ...body }));
+  b.on("GET", /^\/api\/chats\/0c0c$/, () => fresh);
+  b.on("POST", /^\/api\/chats\/0c0c\/attachments\?name=(.*)$/, (m) => meta(m[1]));
+};
+const opened = async (s, b) => { await b.until(() => s.stream(NEW), "the new chat's stream"); s.connected(NEW); };
+const draftAgain = async (s, b) => { b.click(await b.until(() => b.button("New chat"), "the row New chat")); await b.settle(); };
+
+const firstMessage = run(async (s, b) => {
+  const answer = held();
+  let n = 0;
+  creating(s, b);
+  b.on("POST", /^\/api\/chats\/0c0c\/message$/, async () => { if (n++) return { ok: true }; await answer.promise; return down; });
+  await s.send("my first message");
+  await opened(s, b);
+  await b.until(() => n === 1, "the message");
+  await s.go("B");
+  answer.give();
+  await b.settle();
+  assert.equal(s.field().value, "", "the text landed in B");
+  assert.doesNotMatch(s.column(), /container is starting/, "its error stands in B");
+  assert.equal(b.w.localStorage.getItem(`${LS}${NEW}`), null, "kept under a chat that stands in no list");
+  await draftAgain(s, b);
+  assert.equal(s.field().value, "my first message", "back in the draft");
+  assert.match(s.column(), /container is starting/, "with the reason");
+  await s.send("my first message");
+  await opened(s, b);
+  await b.until(() => n === 2, "the second try");
+  assert.equal(b.calls.filter((c) => c.method === "POST" && c.path === "/api/chats").length, 1, "no second empty chat");
+  await b.settle();
+  b.type(s.field(), "typed in the new chat");
+  await s.go("B");
+  await draftAgain(s, b);
+  assert.equal(s.field().value, "", "the message is there: from now on its text is the chat's");
+});
+
+const leftWhileCreating = run(async (s, b) => {
+  const answer = held();
+  creating(s, b, async () => { await answer.promise; return fresh; });
+  b.on("POST", /^\/api\/chats\/0c0c\/message$/, () => down);
+  await s.send("my first message");
+  await b.until(() => s.posts(/^\/api\/chats$/).length === 1, "the creation");
+  await s.go("B");
+  answer.give();
+  await b.until(() => s.posts(/0c0c\/message/).length === 1, "the message");
+  await b.settle();
+  assert.equal(s.field().value, "");
+  await draftAgain(s, b);
+  assert.equal(s.field().value, "my first message");
+  assert.match(s.column(), /container is starting/);
+});
+
+const firstFile = run(async (s, b) => {
+  creating(s, b);
+  b.on("POST", /^\/api\/chats\/0c0c\/message$/, () => ({ ok: true }));
+  s.attach("a.txt");
+  await opened(s, b);
+  await b.until(() => s.waiting().length === 1, "the file");
+  await s.go("B");
+  assert.deepEqual(s.waiting(), []);
+  await draftAgain(s, b);
+  assert.equal(s.waiting().length, 1, "the file waits at the draft");
+  await s.send("look at it");
+  await opened(s, b);
+  await b.until(() => s.posts(/0c0c\/message/).length === 1, "the message into the chat the file lies in");
+  assert.deepEqual(s.posts(/0c0c\/message/)[0].body.attachments.map((x) => x.file), ["1-a.txt"]);
+  await b.settle();
+  assert.deepEqual(s.waiting(), []);
+});
+
+// ── (10) quotes, a deleted chat ──
+const quoteFrom = async (s, b) => {
+  const text = [...b.doc.querySelectorAll("[data-contain] *")].find((e) => !e.children.length && /question in/.test(e.textContent));
+  b.w.Range.prototype.getBoundingClientRect = () => ({ top: 10, left: 10, width: 50, height: 10, right: 60, bottom: 20 });
+  const range = b.doc.createRange();
+  range.selectNodeContents(text);
+  b.w.getSelection().removeAllRanges();
+  b.w.getSelection().addRange(range);
+  text.dispatchEvent(new b.w.MouseEvent("mouseup", { bubbles: true }));
+  b.click(await b.until(() => b.button("Reply"), "the selection menu"));
+  await b.until(() => quoted(b), "the mark at the field");
+};
+const quoted = (b) => !!b.doc.querySelector('[aria-label="Remove all annotations"]');
+
+const quotes = run(async (s, b) => {
+  const answer = held();
+  b.on("POST", /^\/api\/chats\/A\/message$/, async () => { await answer.promise; return down; });
+  await s.go("A");
+  await quoteFrom(s, b);
+  await s.go("B");
+  assert.ok(!quoted(b), "A's quote waits in B");
+  await s.go("A");
+  assert.ok(quoted(b), "a switch lost the quote");
+  await s.send("about this");
+  await b.until(() => s.posts(/A\/message/).length === 1, "the message");
+  assert.ok(!quoted(b), "sent along");
+  await s.go("B");
+  answer.give();
+  await b.settle();
+  await s.go("A");
+  assert.ok(quoted(b), "the failed send gives it back");
+  assert.equal(s.field().value, "about this");
+});
+
+const deleted = run(async (s, b) => {
+  const answer = held();
+  b.on("POST", /^\/api\/chats\/A\/message$/, async () => { await answer.promise; return down; });
+  await s.go("A");
+  await s.send("for A");
+  await b.until(() => s.posts(/A\/message/).length === 1, "the message");
+  b.w.dispatchEvent(new b.w.CustomEvent("cbase-chats-deleted", { detail: ["A"] }));
+  await b.settle();
+  answer.give();
+  await b.settle();
+  assert.equal(b.w.localStorage.getItem(`${LS}A`), null, "a draft for a chat that is gone");
+  assert.doesNotMatch(s.column(), /container is starting/);
+  assert.equal(s.field().value, "");
+});
+
+// ── (11) what fails is said ──
+const pickers = run(async (s, b) => {
+  b.on("PATCH", /^\/api\/chats\/A$/, () => down);
+  b.on("POST", /^\/api\/chats\/A\/control$/, () => down);
+  const said = () => s.column().split("container is starting").length - 1;
+  await s.go("A", { running: true, goal: "ship it", queued: [{ id: "q1", text: "next" }] });
+  b.click(await b.until(() => b.doc.querySelector('button[title="Delete goal"]'), "the goal's trash"));
+  await b.until(() => said() === 1, "why the goal is still there");
+  assert.match(s.text(), /ship it/, "it still applies");
+  b.click(await b.until(() => b.button("Steer"), "Steer"));
+  await b.until(() => said() === 2, "why nothing was steered");
+});
+
+const fromTheList = run(async (s, b) => {
+  const said = [];
+  globalThis.alert = b.w.alert = (text) => said.push(text);
+  b.on("PATCH", /^\/api\/chats\/A$/, () => down);
+  const row = await b.until(() => [...b.doc.querySelectorAll("span.block")].find((x) => x.textContent === "Chat A"), "the row");
+  row.dispatchEvent(new b.w.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  b.click(await b.until(() => [...b.doc.querySelectorAll("button")].find((x) => /^Pin/.test(x.textContent.trim())), "the entry Pin"));
+  await b.until(() => said.length === 1, "the message");
+  assert.match(said[0], /container is starting/);
+});
+
 cases(test, assert, {
   "(1) uploads belong to the chat they were started in": [attachments, { [FILES]: [["        setFilesOf(chatId, (prev) => [...prev, att]);\n      }", "        setFiles((prev) => [...prev, att]);\n      }"]] }],
-  "(1) … and so does their error": [failedUpload, { [PANE]: [["if (activeIdRef.current === id) addError(text);", "if (id !== undefined) addError(text);"]] }],
-  "(2) a failed send goes back to its chat": [failedSend, { [PANE]: [["changeText(from.id, (cur) => (cur.trim() && back", "changeText(activeIdRef.current, (cur) => (cur.trim() && back"]] }],
+  "(1) … and so does their error": [failedUpload, { [PLACES]: [["if (keyOf(activeIdRef.current) === key) addError(text);", "if (key) addError(text);"]] }],
+  "(2) a failed send goes back to its chat": [failedSend, { [PANE]: [["changeText(from, (cur) => (cur.trim() && back", "changeText(activeIdRef.current, (cur) => (cur.trim() && back"]] }],
   "(2) … and what was typed since stays": [failedSendTyped, { [PANE]: [["(cur.trim() && back ? `${back}\\n\\n${cur}` : cur || back)", "(cur || back)"]] }],
-  "(3) a slash command that fails says so and stays": [slashError, { [PANE]: [["catch (e) { addErrorTo(from.id, String((e as Error).message)); return; } // the command stays in the field", "catch (e) { console.error(e); return; }"]] }],
+  "(3) a slash command that fails says so and stays": [slashError, { [PANE]: [["catch (e) { addErrorTo(from, String((e as Error).message)); return; } // the command stays in the field", "catch (e) { console.error(e); return; }"]] }],
   "(3) /clear clears only its own chat": [slashSwitch, { [PANE]: [["if (activeIdRef.current === id) applyClear(r.at);", "applyClear(r.at);"]] }],
   "(3) … and empties only its own field": [slashSwitch, { [PANE]: [["if (from.here()) { composerRef.current?.clear(); draft.erase(); }", "composerRef.current?.clear(); draft.erase();"]] }],
   "(4) a decision that did not arrive brings the card back": [approvalLost, { [AROUND]: [["if (activeIdRef.current === id) { undo(); decided(false); }", "undo();"]] }],
@@ -190,4 +343,12 @@ cases(test, assert, {
   "(6) a click on an outdated workflow strip changes nothing and shows the present step": [outdatedStrip, { [AROUND]: [["=== id) setWfRun(now);", "=== id) applyWfRun(now);"]] }],
   "(7) a chat that could not be created says why": [notCreated, { [PANE]: [["const empty = !firstInFlight && !bubbles.length && (!activeId ||", "const empty = !firstInFlight && (!activeId || !bubbles.length) && (!activeId ||"]] }],
   "(8) an error in the middle of a reply does not swallow the rest of it": [errorInReply, { [PANE]: [["    streamRef.current = { ...streamRef.current, open: false }; // the error row closes the running reply; text after it begins a new one\n", ""]], [BUBBLES]: [["  return [...withoutOpen(bubbles), {", "  return [...bubbles, {"], ["|| onlyError(bubbles[i])) return [...bubbles,", ") return [...bubbles,"]] }],
+  "(9) a first message that failed goes back to the draft, and from there into the same chat": [firstMessage, { [PLACES]: [["unsent.current.set(chat.id, { chat, key, sending: false });", "void key;"]] }],
+  "(9) … also if the draft was left while the chat was being created": [leftWhileCreating, { [PLACES]: [["(where.id ? keyOf(where.id) : where.key)", "draftKey(where.id ?? \"\")"]] }],
+  "(9) … and a file attached before the first message": [firstFile, { [PLACES]: [["filesChat: activeId ?? waitingFor(heroKey)?.id ?? null,", "filesChat: activeId,"]] }],
+  "(10) quotes stay with their chat": [quotes, { [PLACES]: [["quotes: quotesOf[keyOf(activeId)] ?? NONE,", "quotes: Object.values(quotesOf)[0] ?? NONE,"]] }],
+  "(10) for a deleted chat nothing is kept": [deleted, { [PLACES]: [["    gone.current.add(key);\n", ""]] }],
+  "(11) a goal that could not be removed comes back, and \"Steer\" says why it did not": [pickers, { [PANE]: [["setGoal(target, paused); // it still applies", "void paused; // it still applies"]] }],
+  "(11) … a picker at the open chat too": [pickers, { [PATCH]: [["say(String((e as Error).message || e));", "void say;"]] }],
+  "(11) a change from the list that failed is said": [fromTheList, { [PATCH]: [["say(String((e as Error).message || e));", "void say;"]] }],
 });

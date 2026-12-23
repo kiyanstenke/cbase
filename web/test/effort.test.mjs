@@ -691,8 +691,8 @@ test("Ultracode is a switch: no level of the order, no entry in the slider, sepa
   assert.match(sheet, /<Toggle on=\{ultracode\} onClick=\{\(\) => \{ void setUltracode\(!ultracode\); \}\}/, "the sheet carries the switch from the form system");
   assert.ok(sheet.indexOf("<Toggle") > sheet.indexOf("effortChoice.length > 0"), "... below the slider, outside its condition");
   const choice = fs.readFileSync(path.join(webDir, "src", "components", "chat", "chatModelChoice.ts"), "utf8");
-  assert.match(choice, /JSON\.stringify\(effortChoiceBody\(id\)\)/, "the coding chat sends the level choice's body");
-  assert.match(choice, /JSON\.stringify\(ultracodeBody\(on\)\)/, "... and that of the switch");
+  assert.match(choice, /patchChat\(activeIdRef\.current, effortChoiceBody\(id\)\)/, "the coding chat sends the level choice's body");
+  assert.match(choice, /patchChat\(activeIdRef\.current, ultracodeBody\(on\)\)/, "... and that of the switch");
   const en = fs.readFileSync(path.join(webDir, "src", "lib", "i18n-de.ts"), "utf8");
   for (const k of ["Ultracode on.", "Ultracode off.", "Multi-agent orchestration without asking — independent of the effort level."]) {
     assert.equal(en.split("\n").filter((z) => z.trimStart().startsWith(`"${k}":`)).length, 1, `exactly one German row for "${k}"`);

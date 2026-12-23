@@ -49,6 +49,7 @@ export type ChatComposerProps = {
   input: string;
   setInput: React.Dispatch<React.SetStateAction<string>>;
   files: Attachment[];
+  filesChat: string | null; // the chat the files lie in: the open one, or the one the draft has created
   setFiles: React.Dispatch<React.SetStateAction<Attachment[]>>;
   quotes: string[]; // quotes from the history ("reply" on selected text): mark in the field, card above it (chat/ChatQuotes.tsx); they go out with `send` (lib/quotes.ts)
   setQuotes: React.Dispatch<React.SetStateAction<string[]>>;
@@ -94,7 +95,7 @@ const noCatalog: EffortCatalog = []; // without a catalog the five default level
 
 export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(function ChatComposer(props, ref) {
   const {
-    t, hero, activeId, wsId, focusProjectId, input, setInput, files, setFiles, quotes, setQuotes, uploading, dragOver,
+    t, hero, activeId, wsId, focusProjectId, input, setInput, files, filesChat, setFiles, quotes, setQuotes, uploading, dragOver,
     busy, stopping, send, stop, addFiles, addPastedText, wfRun, taRef,
     currentProvider, effectiveModel, currentModelLabel, pickerProviders, providerDefault, pickModel, modelPickerOpen, setModelPickerOpen,
     // Picker group: without a value, "none chosen, none open" applies.
@@ -393,14 +394,14 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
           like the @ list). */}
       {quotes.length > 0 && <QuoteAnnotations t={t} quotes={quotes} setQuotes={setQuotes} obscured={slashOpen || mentionOpen} />}
       {/* Waiting attachments (removable before sending) */}
-      {files.length > 0 && activeId && (
+      {files.length > 0 && filesChat && (
         <div className="flex flex-wrap gap-2 px-2 pt-1.5">
           {files.map((f, i) => (
             <span key={f.file} className="group relative">
               {f.mime.startsWith("image/") ? (
-                <img src={attUrl(activeId, f.file)} alt={f.name} title={f.name} className="h-14 w-14 rounded-lg object-cover" />
+                <img src={attUrl(filesChat, f.file)} alt={f.name} title={f.name} className="h-14 w-14 rounded-lg object-cover" />
               ) : isPastedText(f) ? (
-                <PastedTextCard chatId={activeId} att={f} onDark={false} />
+                <PastedTextCard chatId={filesChat} att={f} onDark={false} />
               ) : (
                 <span className="flex h-14 max-w-[200px] items-center gap-1.5 rounded-lg bg-bg px-2.5 text-xs" title={f.name}>
                   <FileIcon />

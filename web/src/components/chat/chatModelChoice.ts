@@ -15,6 +15,7 @@ import { useEffect, useState } from "react";
 import { api, type Chat } from "@/lib/api";
 import { effortFallback, effortLabel, effortChoiceBody, ultracodeBody, type EffortTranslator } from "@/lib/effort";
 import { CLAUDE_MODELS, CODEX_MODELS, DEFAULT_MODEL_FALLBACK, modelLabelFor } from "@/components/chat/ChatCatalog";
+import { patchChat } from "@/components/chat/chatPatch";
 import type { ProviderMeta } from "@/components/chat/ChatCatalog";
 
 // The model line of a chat row's tooltip (components/chat/ChatTooltip.tsx): "Opus 5.5 · High", "… · Ultracode", for a third
@@ -132,7 +133,7 @@ export function useModelChoice({ activeId, activeChat, activeIdRef, loadList }: 
     setEffortPickerOpen(false);
     if (!id) return;
     if (activeIdRef.current) {
-      await api(`/api/chats/${activeIdRef.current}`, { method: "PATCH", body: JSON.stringify(effortChoiceBody(id)) });
+      await patchChat(activeIdRef.current, effortChoiceBody(id));
       loadList().catch(console.error);
     } else {
       setEffortSel(id);
@@ -141,7 +142,7 @@ export function useModelChoice({ activeId, activeChat, activeIdRef, loadList }: 
   // The ultracode toggle (toggle in the effort sheet and `/effort ultracode`): sets ONLY the toggle, the level stays.
   async function setUltracode(on: boolean) {
     if (activeIdRef.current) {
-      await api(`/api/chats/${activeIdRef.current}`, { method: "PATCH", body: JSON.stringify(ultracodeBody(on)) });
+      await patchChat(activeIdRef.current, ultracodeBody(on));
       loadList().catch(console.error);
     } else {
       setUltracodeSel(on);

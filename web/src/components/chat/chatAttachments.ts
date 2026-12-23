@@ -1,9 +1,11 @@
 // The waiting attachments of the coding chat as a hook, kept PER CHAT: what is uploaded for a chat, waits for its next message or came
 // back from a failed send belongs to that chat, whichever one is open when the answer arrives. (One list for "the open chat" put the
 // upload of chat A into the field of chat B, and from there into its message; a click on the chat's own row emptied it.) Memory only,
-// like the list before: a reload clears it. Before a chat exists its place is the draft (`DRAFT`); `ensureChat` creates the chat first.
+// like the list before: a reload clears it. Before a chat exists its place is the draft (`DRAFT`); `ensureChat` creates the chat first,
+// and until its first message the draft shows what waits in it (chatPlaces.ts `filesChat`).
 import { useCallback, useRef, useState } from "react";
 import { api, type Attachment } from "@/lib/api";
+import { type Place } from "@/components/chat/chatPlaces";
 import { filesOf, readableFile, type UploadSource } from "@/lib/drop-files";
 import { useT } from "@/lib/i18n";
 import { PASTE_PREVIEW_CHARS, pastedFileName, pastedPreviews } from "@/components/chat/ChatBubbleRow";
@@ -12,18 +14,15 @@ const DRAFT = "";
 const NONE: Attachment[] = [];
 type Box = { files: Attachment[]; uploads: number };
 
-/** Where something was started: the chat open then (`null` = the draft; `ensureChat` enters the chat it creates), and whether it is
- *  still the open one. */
-export type Place = { id: string | null; here: () => boolean };
-
 export type AttachmentsDeps = {
-  activeId: string | null;
+  /** Whose waiting attachments stand at the field. */
+  filesChat: string | null;
   place: () => Place;
   ensureChat: (from: Place) => Promise<string>;
-  addErrorTo: (id: string | null, text: string) => void;
+  addErrorTo: (where: Place, text: string) => void;
 };
 
-export function useAttachments({ activeId, place, ensureChat, addErrorTo }: AttachmentsDeps) {
+export function useAttachments({ filesChat, place, ensureChat, addErrorTo }: AttachmentsDeps) {
   const t = useT();
   const [boxes, setBoxes] = useState<Record<string, Box>>({});
   const change = useCallback((id: string | null, f: (box: Box) => Box) => {
@@ -37,10 +36,10 @@ export function useAttachments({ activeId, place, ensureChat, addErrorTo }: Atta
   const setFilesOf = useCallback((id: string | null, u: React.SetStateAction<Attachment[]>) => {
     change(id, (box) => ({ ...box, files: typeof u === "function" ? u(box.files) : u }));
   }, [change]);
-  const activeRef = useRef(activeId);
-  activeRef.current = activeId;
+  const activeRef = useRef(filesChat);
+  activeRef.current = filesChat;
   const setFiles: React.Dispatch<React.SetStateAction<Attachment[]>> = useCallback((u) => setFilesOf(activeRef.current, u), [setFilesOf]);
-  const box = boxes[activeId ?? DRAFT];
+  const box = boxes[filesChat ?? DRAFT];
 
   // Upload into ONE chat: the one open at the start, or the one created for it. "Uploading" stands at the place it belongs to.
   async function upload(from: Place, work: (chatId: string) => Promise<void>) {
@@ -49,12 +48,10 @@ export function useAttachments({ activeId, place, ensureChat, addErrorTo }: Atta
     count(at, 1);
     try {
       const chatId = await ensureChat(from);
-      // Left while the chat was being created: a chat without a message stands in no list, the file would wait where nobody finds it.
-      if (at === null && !from.here()) { from.id = null; throw new Error(t("The new chat was left before the file was uploaded. Attach it again.")); }
       if (at !== chatId) { count(at, -1); at = chatId; count(at, 1); }
       await work(chatId);
     } catch (e) {
-      addErrorTo(from.id, t("Upload failed: {msg}", { msg: String((e as Error).message) }));
+      addErrorTo(from, t("Upload failed: {msg}", { msg: String((e as Error).message) }));
     } finally {
       count(at, -1);
     }
@@ -70,7 +67,7 @@ export function useAttachments({ activeId, place, ensureChat, addErrorTo }: Atta
     const pending = filesOf(source);
     let list: Awaited<typeof pending>;
     try { list = await pending; }
-    catch (e) { return addErrorTo(from.id, t("Upload failed: {msg}", { msg: String((e as Error).message) })); }
+    catch (e) { return addErrorTo(from, t("Upload failed: {msg}", { msg: String((e as Error).message) })); }
     if (!list.length) return;
     await upload(from, async (chatId) => {
       for (const d of list) {

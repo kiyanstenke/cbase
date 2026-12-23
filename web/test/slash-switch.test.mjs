@@ -22,6 +22,7 @@ try {
   execFileSync(process.execPath, [
     tsc,
     path.join(webDir, "src", "components", "chat", "chatSlash.ts"),
+    path.join(webDir, "src", "components", "chat", "chatPatch.ts"),
     path.join(webDir, "src", "components", "chat", "ChatCatalog.tsx"),
     path.join(webDir, "src", "components", "chat", "ChatIcons.tsx"),
     path.join(webDir, "src", "lib", "slash.ts"),
@@ -36,10 +37,10 @@ try {
   const rewrite = (file, depth) => {
     let s = fs.readFileSync(file, "utf8");
     s = s.replace(/from "@\/lib\/api"/g, `from "${depth}lib/api.js"`).replace(/from "@\/lib\/slash"/g, `from "${depth}lib/slash.js"`).replace(/from "@\/lib\/effort"/g, `from "${depth}lib/effort.js"`)
-      .replace(/from "@\/components\/chat\/ChatCatalog"/g, `from "./ChatCatalog.js"`).replace(/from "@\/components\/chat\/ChatIcons"/g, `from "./ChatIcons.js"`);
+      .replace(/from "@\/components\/chat\/ChatCatalog"/g, `from "./ChatCatalog.js"`).replace(/from "@\/components\/chat\/(ChatIcons|chatPatch)"/g, `from "./$1.js"`);
     fs.writeFileSync(file, s);
   };
-  for (const f of ["chatSlash.js", "ChatCatalog.js", "ChatIcons.js"]) rewrite(path.join(out, "components", "chat", f), "../../");
+  for (const f of ["chatSlash.js", "ChatCatalog.js", "ChatIcons.js", "chatPatch.js"]) rewrite(path.join(out, "components", "chat", f), "../../");
   mod = await import(pathToFileURL(path.join(out, "components", "chat", "chatSlash.js")).href);
 } finally {
   try { fs.rmSync(out, { recursive: true, force: true }); } catch (e) { console.warn("cleanup:", e.message); }

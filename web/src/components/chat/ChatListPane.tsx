@@ -17,6 +17,7 @@ import { ArchiveIcon } from "@/components/ArchiveEntry";
 import { folderArchivePrecheck, type ActiveRun } from "@/lib/api";
 import { RailChats } from "@/components/chat/ChatRail";
 import { ChatTooltipCard, useRowsTooltip, type TooltipContent } from "@/components/chat/ChatTooltip";
+import { patchChat, told } from "@/components/chat/chatPatch";
 import type { ModelRow } from "@/components/chat/chatModelChoice";
 import { copyText, lastActivity, stateSet } from "@/lib/chat-tooltip";
 import { chatCopyLocation } from "@/lib/chat-location";
@@ -282,8 +283,10 @@ export function ChatListPane(props: ChatListPaneProps) {
   async function renameFolder(folder: ChatFolder) {
     const name = await ask(t("New name:"), folder.name);
     if (!name?.trim()) return;
-    await api(`/api/chat-folders/${folder.id}`, { method: "PATCH", body: JSON.stringify({ name: name.trim() }) });
-    loadFolders().catch(console.error);
+    await told(async () => {
+      await api(`/api/chat-folders/${folder.id}`, { method: "PATCH", body: JSON.stringify({ name: name.trim() }) });
+      loadFolders().catch(console.error);
+    }, (text) => alert(text))();
   }
 
   async function deleteFolder(folder: ChatFolder) {
@@ -302,7 +305,7 @@ export function ChatListPane(props: ChatListPaneProps) {
 
   async function moveToFolder(chat: Chat, folderId: string | null) {
     try {
-      await api(`/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ folderId }) });
+      await patchChat(chat.id, { folderId });
     } catch (e) {
       alert((e as Error).message || t("Move failed"));
       return;

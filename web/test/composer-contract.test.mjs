@@ -405,8 +405,9 @@ test("ChatStage: ChatPane passes every prop of the contract under its own name, 
   assert.deepEqual(foreign, [], "ChatPane passes props the contract does not know");
   // Everything that stays in ChatPane (stream state, pop flags, selection menu, folder view, the handlers, the provider
   // derivations, the refs) under the SAME name — no literal, no foreign value, no `.current`: the stage writes
-  // stickRef/setJumpDown/setDragOver itself, a value instead of the object would be a silent copy.
-  const wrong = stageNames.filter((n) => n !== "children" && inPaneStage.get(n) !== n).map((n) => `${n}={${inPaneStage.get(n)}}`);
+  // stickRef/setJumpDown/setDragOver itself, a value instead of the object would be a silent copy. `picked(…)` (chat/chatPatch.ts
+  // `told`) says a failure in the history; the command `/goal clear` gets the bare one and keeps its line in the field.
+  const wrong = stageNames.filter((n) => n !== "children" && ![n, ...(n === "clearGoal" ? [`picked(${n})`] : [])].includes(inPaneStage.get(n))).map((n) => `${n}={${inPaneStage.get(n)}}`);
   assert.deepEqual(wrong, [], "prop not passed through under its own name");
   // `taRef` and `setInput` are not in the stage (the entry cards of the empty chat are gone) — the composer still gets both (list
   // `passedThrough`).

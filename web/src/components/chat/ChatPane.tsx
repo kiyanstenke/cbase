@@ -13,7 +13,7 @@ import { artifactIsText, artifactKey, artifactOpener, ArtifactModal, ArtifactsEm
 import { ARTIFACTS, openViewTab } from "@/lib/chat-tabs";
 import { AT_PARAMETER, VIEW_PARAMETER, viewFromAddress, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { type AskAnswer } from "@/components/AskCard";
-import { draftKey, draftKeyNew, readDraft, deleteDraft, useDraft, moveDraft, writeDraft } from "@/lib/draft";
+import { draftKeyNew, readDraft, deleteDraft, useDraft } from "@/lib/draft";
 import { useT } from "@/lib/i18n";
 import { useAutoCollapse } from "@/lib/viewport";
 import { isSection } from "@/lib/chat-bar";
@@ -31,7 +31,9 @@ import { ChatStage } from "@/components/chat/ChatStage";
 import { useChatStream } from "@/components/chat/chatStream";
 import { useHistoryCache } from "@/components/chat/chatCache";
 import { useAround } from "@/components/chat/chatAround";
-import { useAttachments, type Place } from "@/components/chat/chatAttachments";
+import { useAttachments } from "@/components/chat/chatAttachments";
+import { draftAgain, patchChat, told } from "@/components/chat/chatPatch";
+import { usePlaces, type Place } from "@/components/chat/chatPlaces";
 import { useModelChoice } from "@/components/chat/chatModelChoice";
 import { useBackground } from "@/components/chat/chatBackground";
 import { useDynTree } from "@/components/chat/chatDynTree";
@@ -107,15 +109,14 @@ export function ChatPane({
   const { graphRuns, graphEvent, stopGraphStart, respondGraph, graphHidden, fadeGraphOut } = useGraphRuns(activeId);
   const [input, setInput] = useState("");
   // Draft per chat: the text survives tab, page and chat switches and ⌘R (localStorage). On a chat switch it stays with the chat
-  // being left (it used to move along to the next one). Without a chat (hero) one key per scope applies; ensureChat re-keys it
-  // to the new id on creation. open() saves and loads explicitly because it knows before switching which chat is being left.
-  const currentDraftKey = activeId ? draftKey(activeId) : draftKeyNew(wsId, focusProjectId);
-  const draft = useDraft(currentDraftKey, input, setInput);
-  // Quotes from the history ("reply" on selected text): a list of their own next to the text: card above the field, mark inside
-  // it (chat/ChatQuotes.tsx); `send` prepends them as "> …" to the message (lib/quotes.ts). They belong to the open chat and go with
-  // every chat switch (effect below).
-  const [quotes, setQuotes] = useState<string[]>([]);
-  useEffect(() => { setQuotes([]); }, [activeId]);
+  // being left (it used to move along to the next one). Without a chat (hero) one key per scope applies, also for the chat created
+  // from it until its first message (chatPlaces.ts). open() saves and loads explicitly because it knows before switching which chat
+  // is being left.
+  const activeIdRef = useRef<string | null>(null);
+  const { openKey, quotes, setQuotes, setQuotesOf, filesChat, keyOf, place, changeText, addErrorTo, showKeptErrors, created, waitingFor, sending, arrived, forget, flushRef } =
+    usePlaces({ activeId, activeIdRef, chats, heroKey: draftKeyNew(wsId, focusProjectId), setInput, addError });
+  const draft = useDraft(openKey, input, setInput);
+  flushRef.current = draft.flush;
   const [artifacts, setArtifacts] = useState<ChatArtifact[]>([]);
   const [rightSidebarTab, setRightSidebarTabState] = useState<RightSidebarTab>(() => {
     // Allowlist: whatever is missing from BAR_SECTIONS (lib/chat-bar.ts) silently falls back to "gitlab"; a new section belongs
@@ -239,7 +240,6 @@ export function ChatPane({
   const [headerMenu, setHeaderMenu] = useState(false);
   // Returned into a running run? Then reload the history from the DB after run_done.
   const joinedMidRunRef = useRef(false);
-  const activeIdRef = useRef<string | null>(null);
   activeIdRef.current = activeId;
   // Is a turn running? Then the reconciliation from the cache must not write into the live history: it would enter a state from
   // seconds ago.
@@ -255,7 +255,7 @@ export function ChatPane({
   // Open approvals, workflow strip and wait at the limit (chat/chatAround.ts): one place takes them from the stream.
   const { permReqs, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission } = useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp: openChatStream });
   // Waiting attachments, kept per chat (chat/chatAttachments.ts).
-  const { files, uploading, setFiles, setFilesOf, dropFiles, addFiles, addPastedText } = useAttachments({ activeId, place, ensureChat, addErrorTo });
+  const { files, uploading, setFiles, setFilesOf, dropFiles, addFiles, addPastedText } = useAttachments({ filesChat, place, ensureChat, addErrorTo });
   const timeWindow = windowOf(activeId); // the open chat's window (older rows before it? chat/chatOlder.ts, chatRowsJump.ts)
 
   // Project of a chat to be created: in project focus the focus project, otherwise the preselection.
@@ -583,28 +583,6 @@ export function ChatPane({
     streamRef.current = { ...streamRef.current, open: false }; // the error row closes the running reply; text after it begins a new one
     setBubbles((prev) => addErrorPure(prev, text));
   }
-  // ── Results belong to the chat they were started in ──
-  // An answer can come after the user has switched. `place()` before the first await remembers the chat; behind it `here()` says
-  // whether it is still the open one. An error of another chat waits until that chat is opened, a text goes into ITS draft.
-  function place(): Place {
-    const p: Place = { id: activeIdRef.current, here: () => activeIdRef.current === p.id };
-    return p;
-  }
-  const keptErrors = useRef(new Map<string | null, string[]>());
-  function addErrorTo(id: string | null, text: string) {
-    if (activeIdRef.current === id) addError(text);
-    else keptErrors.current.set(id, [...(keptErrors.current.get(id) ?? []), text]);
-  }
-  function showKeptErrors(id: string | null) { // they stay behind the rows that are still loading (`rowsAsHistory`)
-    const texts = keptErrors.current.get(id) ?? [];
-    keptErrors.current.delete(id);
-    texts.forEach(addError);
-  }
-  const draftKeyOf = (id: string | null) => (id ? draftKey(id) : draftKeyNew(wsId, focusProjectId));
-  function changeText(id: string | null, change: (text: string) => string) {
-    if (activeIdRef.current === id) setInput(change);
-    else writeDraft(draftKeyOf(id), change(readDraft(draftKeyOf(id))));
-  }
   function applyClear(at: number) {
     setCtxTokens(0);
     setBubbles((prev) => applyClearPure(prev, at));
@@ -923,7 +901,7 @@ export function ChatPane({
     if (cached) {
       activeIdRef.current = id;
       setActiveId(id);
-      setInput(readDraft(draftKey(id)));
+      setInput(readDraft(keyOf(id)));
       setBubbles(cached.bubbles);
       setArtifacts(cached.artifacts);
       setCtxTokens(cached.chat?.contextTokens ?? 0);
@@ -946,7 +924,7 @@ export function ChatPane({
     // values while loading.
     activeIdRef.current = id;
     setActiveId(id);
-    setInput(readDraft(draftKey(id)));
+    setInput(readDraft(keyOf(id)));
     setBubbles([]);
     setArtifacts([]);
     setCtxTokens(0);
@@ -959,14 +937,12 @@ export function ChatPane({
     await loaded;
   }
 
-  // The hero draft belongs to the newly created chat from now on. Flush first (the last keystroke may still be in the throttle),
-  // then re-key; otherwise open() wiped the just-typed text because it loads the (empty) draft of the new id. Only `ensureChat`
-  // creates: "+" of the sidebar and "+" of a folder open the hero instead of creating from it. With an open chat there is
-  // nothing to re-key: the text in the field belongs to the chat being left, and open() saves it there.
+  // The draft opens as the chat just created. Its text keeps the draft's key until the first message has arrived (chatPlaces.ts); what
+  // may still be in the throttle is written now, because open() reads it back. The draft's code tabs go to THIS chat.
   function heroDraftReattach(chatId: string) {
     if (activeIdRef.current) return;
     draft.flush();
-    moveDraft(draftKeyNew(wsId, focusProjectId), draftKey(chatId)); rememberCreationFromDraft(wsId, chatId); // the draft's code tabs go to THIS chat
+    rememberCreationFromDraft(wsId, chatId);
   }
 
   // New chat = draft: every entry (row and sheet "New chat in …", "+" of the collapsed list, folder menu with key N, "Start chat" on
@@ -987,14 +963,17 @@ export function ChatPane({
   // (then `activeIdRef` answers).
   const [creation] = useState(() => oneCreation<string>());
   // `from`: the place that asks. If the user has left the draft during the creation, the new chat does not open over the one they are
-  // in now; the caller goes on with its id.
+  // in now; the caller goes on with its id. A chat this draft created before and that got no message (it failed, or only files were
+  // attached) is taken up again, with what is chosen now: the attachments lie in it, and it stands in no list.
   async function ensureChat(from: Place = place()): Promise<string> {
     if (from.id) return from.id;
     return from.id = await creation(async () => {
-      const chat = await api<Chat>("/api/chats", {
-        method: "POST",
-        body: JSON.stringify({ workspaceId: wsId, projectId: newChatProjectId(), folderId: folderSel || undefined, model: modelSel, permissionMode: permSel, ...effortForCreation, ...instanceForCreation, provider: providerSel || undefined }),
-      });
+      const settings = { projectId: newChatProjectId(), folderId: folderSel || undefined, model: modelSel, permissionMode: permSel, ...effortForCreation, ...instanceForCreation, provider: providerSel || undefined };
+      const waiting = waitingFor(from.key);
+      const chat = waiting
+        ? await patchChat(waiting.id, draftAgain(settings, waiting)).catch((e) => { if (e.httpStatus === 404) chatAway(waiting.id); throw e; })
+        : await api<Chat>("/api/chats", { method: "POST", body: JSON.stringify({ workspaceId: wsId, ...settings }) });
+      created(chat, from.key);
       if (folderSel) revealFolder(folderSel);
       onChanged?.();
       if (!from.here()) return chat.id;
@@ -1031,6 +1010,9 @@ export function ChatPane({
     if (!onlyChat) try { localStorage.removeItem(chatKey); } catch { /* local preference is optional */ }
     showKeptErrors(null);
   }
+
+  /** A choice from a picker or a button at the open chat: what fails is said in its history. */
+  const picked = <A extends unknown[]>(work: (...args: A) => Promise<unknown>) => { const from = place(); return told(work, (text) => addErrorTo(from, text)); };
 
   // Push an info/divider bubble into the history (client side only, not persisted).
   const pushInfo = (title: string, body: string) =>
@@ -1076,7 +1058,7 @@ export function ChatPane({
     const trimmedInput = (preset ?? input).trim();
     // Waiting quotes go FIRST (lib/quotes.ts): with them the text never starts with "/", so it is no command, and a `/workflow:x`
     // in a quote line is no mention for the server (workflows/shortName.js:mentions).
-    const quoteList = quotes;
+    const quoteList = quotes, filesFrom = filesChat;
     let text = withQuotes(quoteList, trimmedInput);
     let display = ""; // differing display (/goal prompts show the input with its prefix)
     const attachments = files;
@@ -1086,7 +1068,7 @@ export function ChatPane({
     // stands in the draft of its chat.
     const taken = () => {
       if (from.here()) { composerRef.current?.clear(); draft.erase(); }
-      if (from.here() || readDraft(draftKeyOf(from.id)).trim() === trimmedInput) deleteDraft(draftKeyOf(from.id));
+      if (from.here() || readDraft(from.key).trim() === trimmedInput) deleteDraft(from.key);
     };
     // Slash commands: run known ones locally and do NOT send them to the LLM, unless the command returns {send} (/goal): then the
     // text continues as an ordinary task, attachments included. A command handled locally leaves the attachments in the composer;
@@ -1094,17 +1076,17 @@ export function ChatPane({
     if (text.startsWith("/")) {
       let r: Awaited<ReturnType<typeof runSlash>>;
       try { r = await runSlash(text, attachments, from); }
-      catch (e) { addErrorTo(from.id, String((e as Error).message)); return; } // the command stays in the field
+      catch (e) { addErrorTo(from, String((e as Error).message)); return; } // the command stays in the field
       if (r === true) { taken(); return; }
       if (r && typeof r === "object") { text = r.send; display = r.display; }
     }
     taken();
-    setFilesOf(from.id, (cur) => cur.filter((f) => !attachments.includes(f)));
+    setFilesOf(filesFrom, (cur) => cur.filter((f) => !attachments.includes(f)));
+    setQuotesOf(from, []);
     const wasBusy = busy;
     // During compaction nobody answers the message, so it is queued. "busy" would mean "the agent is working on your message" here
     // and would simply be wrong; the state is shown by the compaction row of the strip base, with the queue.
     if (from.here()) {
-      setQuotes([]);
       if (!compacting) { setBusy(true); startPendingRef.current = true; }
       stickRef.current = true;
       // The first message of an empty chat: the field moves down NOW, not only when it appears in the history.
@@ -1112,6 +1094,7 @@ export function ChatPane({
     }
     try {
       const chatId = await ensureChat(from);
+      sending(chatId, true);
       // Send only once this chat's event stream is up. Otherwise, with a just-created chat, the POST wins the race against the
       // connection setup and the message's own run stays invisible (the server sends nothing afterwards).
       const streaming = await awaitChatStream(chatId);
@@ -1122,6 +1105,7 @@ export function ChatPane({
         method: "POST",
         body: JSON.stringify({ text, ...(display ? { display } : {}), attachments }),
       });
+      arrived(chatId, draft.flush);
       // `parked`: the chat waits at the limit, the message is queued BEHIND the continuation; nobody is working on it, so `busy`
       // would be a lie. The state is shown by the limit strip and the queue.
       if (r?.parked && from.here()) { startPendingRef.current = false; setBusy(false); }
@@ -1131,18 +1115,15 @@ export function ChatPane({
       // path was closed, and without it the view would stay on the empty hero image. If the stream is there after all, it leads again.
       if (!streaming && from.here()) await reloadOpenChatLog(chatId).catch(console.error);
     } catch (e) {
-      // Back to where it was sent from, BEFORE whatever has been typed there since: nothing of either is lost. With quotes back into
-      // their card and the typed text into the field; into the draft of a chat that is no longer open goes the composed text.
-      const here = from.here();
-      const back = quoteList.length && here ? trimmedInput : (display || text);
-      changeText(from.id, (cur) => (cur.trim() && back ? `${back}\n\n${cur}` : cur || back));
-      setFilesOf(from.id, (cur) => [...attachments, ...cur]);
-      if (here) {
-        setBusy(wasBusy);
-        setFirstInFlight(false);
-        setQuotes((cur) => [...quoteList, ...cur]);
-      }
-      addErrorTo(from.id, String((e as Error).message));
+      // Back to where it was sent from (a chat without a message: to its draft), BEFORE whatever has been typed there since: nothing
+      // of either is lost.
+      if (from.id) sending(from.id, false);
+      const back = quoteList.length ? trimmedInput : (display || text);
+      changeText(from, (cur) => (cur.trim() && back ? `${back}\n\n${cur}` : cur || back));
+      setFilesOf(filesFrom ?? from.id, (cur) => [...attachments, ...cur]);
+      setQuotesOf(from, (cur) => [...quoteList, ...cur]);
+      if (from.here()) { setBusy(wasBusy); setFirstInFlight(false); }
+      addErrorTo(from, String((e as Error).message));
     }
   }
 
@@ -1263,14 +1244,16 @@ export function ChatPane({
   async function clearGoal() {
     const id = activeIdRef.current;
     if (!id) return;
+    const target = goal, paused = goalPaused;
     setGoal("");
     const revision = targetStatusRef.current;
     try {
-      const r = await api<Chat>(`/api/chats/${id}`, { method: "PATCH", body: JSON.stringify({ goal: "" }) });
+      const r = await patchChat(id, { goal: "" });
       takeOverTarget(id, r.goal ?? "", r.goalPaused ?? false, revision);
       loadList().catch(console.error);
-    } catch {
-      /* silent: the banner is already gone, the server follows next time */
+    } catch (e) {
+      if (targetStatusRef.current === revision) setGoal(target, paused); // it still applies: the agent goes on working towards it
+      throw e;
     }
   }
 
@@ -1283,7 +1266,7 @@ export function ChatPane({
     setGoal(target, p);
     const revision = targetStatusRef.current;
     try {
-      const r = await api<Chat>(`/api/chats/${id}`, { method: "PATCH", body: JSON.stringify({ goalPaused: p }) });
+      const r = await patchChat(id, { goalPaused: p });
       takeOverTarget(id, r.goal ?? "", r.goalPaused ?? false, revision);
     } catch (e) {
       // The judge clears a reached goal before `goal_check` arrives here; the server answers pausing it with 400 ("There is no goal
@@ -1350,8 +1333,8 @@ export function ChatPane({
     setControlRunning(true);
     try {
       await api(`/api/chats/${id}/control`, { method: "POST" });
-    } catch {
-      /* silent: the queue is still there, the user can try again */
+    } catch (e) {
+      addErrorTo(id, String((e as Error).message)); // the queue is still there, the user can try again
     } finally {
       setControlRunning(false);
     }
@@ -1395,21 +1378,21 @@ export function ChatPane({
     }
   }
 
+  // A change from the list or its menu, to any chat: said where the menu is, like a failed deletion.
+  const changeChat = told(async (id: string, fields: Record<string, unknown>) => { await patchChat(id, fields); loadList().catch(console.error); }, (text) => alert(text));
+
   async function renameChat(chat: Chat) {
     const title = await ask(t("New title:"), chat.title);
     if (!title) return;
-    await api(`/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ title }) });
-    loadList().catch(console.error);
+    await changeChat(chat.id, { title });
   }
 
   async function togglePin(chat: Chat) {
-    await api(`/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ pinned: !chat.pinned }) });
-    loadList().catch(console.error);
+    await changeChat(chat.id, { pinned: !chat.pinned });
   }
 
   async function moveToProject(chat: Chat, projectId: string | null) {
-    await api(`/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ projectId }) });
-    loadList().catch(console.error);
+    await changeChat(chat.id, { projectId });
   }
 
   // Start a new chat IN a folder (folder menu, key N): a draft with the folder and its project; created on the first send, via
@@ -1447,18 +1430,17 @@ export function ChatPane({
     onChanged?.();
   }
   function chatAway(id: string) { // what a deleted chat leaves behind here, also from a deleted folder (useArchive)
-    dropChatCache(id); chatDeleted(id); dropFiles(id); keptErrors.current.delete(id); // whatever only this chat held goes with it
+    dropChatCache(id); chatDeleted(id); dropFiles(id); // whatever only this chat held goes with it
     // The server ended its PTYs on DELETE (tag "chat:<id>"); the terminal bar's layout for them would otherwise be an orphan.
     try { localStorage.removeItem(terminalLayoutKey(terminalScope(id))); } catch { /* local storage is optional */ }
     if (activeIdRef.current === id) {
       esWatchdogRef.current?.stop();
       esRef.current?.close();
-      draft.erase(); // via the handle: a plain removal would be written straight back by the throttle
+      if (openKey !== draftKeyNew(wsId, focusProjectId)) draft.erase(); // via the handle: a plain removal would be written straight back by the throttle
       setActiveId(null);
       setBubbles([]);
-    } else {
-      deleteDraft(draftKey(id));
     }
+    forget(id);
   }
 
   const activeChat = chats.find((c) => c.id === activeId) ?? archiveChat;
@@ -1511,7 +1493,7 @@ export function ChatPane({
       return "deferred";
     }
     // Pure model switch (same provider) or chat without history → switch directly.
-    await api(`/api/chats/${activeIdRef.current}`, { method: "PATCH", body: JSON.stringify({ model: id, provider: providerId }) });
+    await patchChat(activeIdRef.current, { model: id, provider: providerId });
     loadList().catch(console.error);
     return "applied";
   }
@@ -1542,7 +1524,7 @@ export function ChatPane({
   async function pickPerm(id: string) {
     setPermPickerOpen(false);
     if (activeIdRef.current) {
-      await api(`/api/chats/${activeIdRef.current}`, { method: "PATCH", body: JSON.stringify({ permissionMode: id }) });
+      await patchChat(activeIdRef.current, { permissionMode: id });
       loadList().catch(console.error);
     } else {
       setPermSel(id);
@@ -1740,7 +1722,7 @@ export function ChatPane({
         askAboutSelection={askAboutSelection}
         toComposer={toComposer}
         copySelection={copySelection}
-        clearGoal={clearGoal}
+        clearGoal={picked(clearGoal)}
         pauseGoal={pauseGoal}
         compact={compact}
         control={control}
@@ -1779,6 +1761,7 @@ export function ChatPane({
           input={input}
           setInput={setInput}
           files={files}
+          filesChat={filesChat}
           setFiles={setFiles}
           quotes={quotes}
           setQuotes={setQuotes}
@@ -1797,19 +1780,19 @@ export function ChatPane({
           currentModelLabel={currentModelLabel}
           pickerProviders={pickerProviders}
           providerDefault={providerDefault}
-          pickModel={pickModel}
+          pickModel={picked(pickModel)}
           modelPickerOpen={modelPickerOpen}
           setModelPickerOpen={setModelPickerOpen}
           currentPerm={currentPerm}
           currentPermLabel={currentPermLabel}
-          pickPerm={pickPerm}
+          pickPerm={picked(pickPerm)}
           permPickerOpen={permPickerOpen}
           setPermPickerOpen={setPermPickerOpen}
           currentEffort={currentEffort}
           currentEffortLabel={currentEffortLabel}
-          ultracode={ultracode} setUltracode={setUltracode}
+          ultracode={ultracode} setUltracode={picked(setUltracode)}
           effortCatalog={allProviders}
-          pickEffort={pickEffort}
+          pickEffort={picked(pickEffort)}
           effortPickerOpen={effortPickerOpen}
           setEffortPickerOpen={setEffortPickerOpen}
         />

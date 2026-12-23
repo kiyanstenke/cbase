@@ -594,7 +594,6 @@ export const DE: Record<string, string> = {
   "This chat keeps no agenda — only coding chats have one.": "Dieser Chat führt keine Agenda — nur Coding-Chats haben eine.",
   "The agenda could not be loaded: {error}": "Die Agenda ließ sich nicht laden: {error}",
   "The history could not be loaded: {error}": "Der Verlauf ließ sich nicht laden: {error}",
-  "The new chat was left before the file was uploaded. Attach it again.": "Der neue Chat wurde verlassen, bevor die Datei hochgeladen war. Bitte noch einmal anhängen.",
   "Show note": "Notiz zeigen",
   "Show description": "Beschreibung zeigen",
   "Open a chat to see its agenda.": "Öffne einen Chat, um seine Agenda zu sehen.",

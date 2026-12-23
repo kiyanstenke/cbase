@@ -6,7 +6,7 @@ import { bench, held } from "./component-bench.mjs";
 const ENTRY = `export { PromptProvider } from "@/components/Prompts";
 export { ChatPane } from "@/components/chat/ChatPane";`;
 export const PANE = "components/chat/ChatPane.tsx", AROUND = "components/chat/chatAround.ts", CACHE = "components/chat/chatCache.ts",
-  BUBBLES = "components/chat/chatBubbles.ts", FILES = "components/chat/chatAttachments.ts";
+  BUBBLES = "components/chat/chatBubbles.ts", FILES = "components/chat/chatAttachments.ts", PLACES = "components/chat/chatPlaces.ts", PATCH = "components/chat/chatPatch.ts";
 export { held };
 
 const chat = (id, more = {}) => ({ id, workspaceId: "w1", projectId: null, folderId: null, title: `Chat ${id}`, model: "claude-opus-5-6", permissionMode: "default",
