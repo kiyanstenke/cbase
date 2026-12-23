@@ -198,7 +198,7 @@ function kvTargets(t, ctx, result) {
     if (v.length > 1 && ((q === "{" && v.endsWith("}")) || ((q === "'" || q === '"') && v.endsWith(q)))) v = v.slice(1, -1).trim();
     if (!v) continue;
     if (key === "datasource") { if (!fileLike(v)) serverValue(v, ctx, result); }
-    else if (["server", "host", "hostname", "hostaddr", "serverName", "address", "addr", "networkaddress"].includes(key)) serverValue(v, ctx, result);
+    else if (["server", "host", "hostname", "hostaddr", "servername", "address", "addr", "networkaddress"].includes(key)) serverValue(v, ctx, result);
     else if (key.endsWith("endpoint")) { azure = true; if (!singleTarget(v, "ENDPOINT", ctx, result)) result.open += 1; }
     else if (key === "endpointsuffix") { azure = true; hostAlongside(v, ctx, result); }
     else if (key === "usedevelopmentstorage") { azure = true; if (v.toLowerCase() === "true") classAlongside("local", result); }

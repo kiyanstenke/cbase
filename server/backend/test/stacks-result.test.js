@@ -174,6 +174,8 @@ async function build(ctx, { composeBroken = [], shBroken = false } = {}) {
     "KAFKA_BROKERS=b1.kafka.example.com:9092,b2.kafka.example.com:9092",
     'ES_NODES=["https://es.prod.example.com:9200"]',
     "ORA_URL=jdbc:oracle:thin:@ora.prod.example.com:1521:ORCL",
+    // (the driver's own spelling with a capital N, and no host before the `;`)
+    "MSSQL_JDBC=jdbc:sqlserver://;serverName=mssql.prod.example.com;databaseName=app",
     // … local …
     "LOCAL_JDBC=jdbc:postgresql://localhost:5432/app",
     "LOCAL_ADO=Server=(localdb)\\MSSQLLocalDB;Database=app",
@@ -232,7 +234,7 @@ test("(1) bait: none in result or log; real targets, classification, services, h
       // ADO.NET, Azure connection string, Npgsql, PDO, broker list, JSON list, Oracle) and every `*.cbase` except the copy's
       // name (the main, the main of another project).
       assert.deepEqual(e.envRealTargets.key, ["API_BASE", "AZURE_CONN", "AZURE_STORAGE", "ConnectionStrings__Default", "DATABASE_URL", "DB_HOST",
-        "ES_NODES", "FOREIGN_CBASE_DB", "KAFKA_BROKERS", "LAN_API", "MAIN_API", "NPGSQL", "ORA_URL", "OTHER", "PDO_DSN", "SECRET_URL", "SOLO_TARGET",
+        "ES_NODES", "FOREIGN_CBASE_DB", "KAFKA_BROKERS", "LAN_API", "MAIN_API", "MSSQL_JDBC", "NPGSQL", "ORA_URL", "OTHER", "PDO_DSN", "SECRET_URL", "SOLO_TARGET",
         "SPRING_DATASOURCE_URL"]);
       for (const local of ["LOCAL_API", "LOOP_ADDR", "V6_URL", "ZEROS", "DOCKER_HOST_URL", "OWN_URL", "STACK_URL", "ALIAS_URL", "CONT_URL",
         "LOCAL_UPSTREAM", "REDIS_URL", "INTERN", "CACHE", "SOLO_SELF", "PASSWORD", "NM_URL", "LOCAL_JDBC", "LOCAL_ADO", "LOCAL_LIST", "SQLITE_CS"]) {
@@ -244,7 +246,7 @@ test("(1) bait: none in result or log; real targets, classification, services, h
       assert.ok(e.hints.includes(`${SET.notClassified}: OPEN_URL.`), "hint for the not classified keys missing");
       assert.deepEqual(e.envRealTargets.where.map((w) => `${w.source}:${w.location}:${w.key.join(",")}:${w.notClassified.join(",")}`), [
         "compose:app/web:API_BASE:", "container:app-web-1:SECRET_URL:", "container:solo:SOLO_TARGET:",
-        "env-file:.env:AZURE_CONN,AZURE_STORAGE,ConnectionStrings__Default,DATABASE_URL,DB_HOST,ES_NODES,FOREIGN_CBASE_DB,KAFKA_BROKERS,LAN_API,MAIN_API," +
+        "env-file:.env:AZURE_CONN,AZURE_STORAGE,ConnectionStrings__Default,DATABASE_URL,DB_HOST,ES_NODES,FOREIGN_CBASE_DB,KAFKA_BROKERS,LAN_API,MAIN_API,MSSQL_JDBC," +
           "NPGSQL,ORA_URL,PDO_DSN,SPRING_DATASOURCE_URL:OPEN_URL",
         "env-file:sub/.env.local:OTHER:",
       ]);
