@@ -1574,7 +1574,8 @@ test("(6) restart in `code-repos` (restart(), git init at the gate): the old row
 
 // ── (19) Crash between git init and the creation commit, server as a process ─────────────────────────────────────
 
-test("(19) crash between `git init` and the creation commit (server as a process, git at the gate): after the restart exactly ONE commit “Creation” with the marker", async () => {
+// `commit`: everything before the first commit is written. `user.name`: right after the marker — identity, hooks path and hook are missing.
+for (const gate of ["commit", "user.name"]) test(`(19) crash between \`git init\` and the creation commit (server as a process, git at the gate “${gate}”): after the restart exactly ONE commit “Creation” with marker, identity and hook`, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-setup-kind-"));
   const situation = kindSituation(root);
   const bin = path.join(root, "fake-bin");
@@ -1592,18 +1593,18 @@ test("(19) crash between `git init` and the creation commit (server as a process
   try {
     for (const [k, v] of Object.entries(environment)) process.env[k] = v;
     await withAgentsServer(async (ctx) => {
-      gitHold(gates, "commit");
+      gitHold(gates, gate);
       const r = await request(`${ctx.base}/api/workspaces/${ctx.ws.id}/projects`, { method: "POST", body: { name: "Crash", sources: [] } });
       assert.equal(r.status, 201, JSON.stringify(r.body));
       const proj = r.body;
-      await gitWaiting(gates, "commit");
+      await gitWaiting(gates, gate);
       assert.ok(fs.statSync(path.join(proj.path, ".git")).isDirectory(), "git init ran");
       assert.throws(() => execFileSync(REAL_GIT, ["-C", proj.path, "rev-parse", "--verify", "--quiet", "HEAD"], { stdio: "ignore" }), "no commit yet");
 
       await ctx.crash(); // SIGKILL, then a new server process
       // A git that survived the crash ends without writing.
-      fs.writeFileSync(path.join(gates, "abort-commit"), "");
-      gitContinue(gates, "commit");
+      fs.writeFileSync(path.join(gates, `abort-${gate}`), "");
+      gitContinue(gates, gate);
       // Without “Try again”: the restore brings the container back, `atReady` continues the setup.
       await waitForTruthy(async () => {
         const p = (await request(`${ctx.base}/api/workspaces/${ctx.ws.id}`)).body.projects?.find((x) => x.id === proj.id);
@@ -1615,6 +1616,9 @@ test("(19) crash between `git init` and the creation commit (server as a process
       }, "setup finished after the restart");
       assert.deepEqual(git(proj.path, "log", "--format=%s").split("\n"), ["Creation"], "exactly one commit “Creation”");
       assert.equal(carriesProjectRepoMarker(proj.path), true, "the marker is there");
+      assert.equal(git(proj.path, "log", "--format=%an"), "cbase", "the commit carries the identity of cbase");
+      assert.equal(git(proj.path, "config", "--local", "core.hooksPath"), ".git/hooks");
+      assert.ok(fs.existsSync(path.join(proj.path, ".git", "hooks", "pre-commit")), "the hook against embedded repos is there");
     }, { childProcess: true });
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }

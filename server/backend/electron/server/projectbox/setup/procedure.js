@@ -91,7 +91,7 @@ import { runInstance } from "../run-instance.js";
 import { wakeProject } from "../idle.js";
 import { onlyOwn } from "../erase.js";
 import { creationOptionsFor } from "../recreate.js";
-import { GIT_HARDENING, commitProjectRepo, createProjectRepo, carriesProjectRepoMarker } from "../projectRepo.js";
+import { GIT_HARDENING, createProjectRepo, carriesProjectRepoMarker } from "../projectRepo.js";
 import { createCodeRepo } from "./code-repos.js";
 import { removeArchive, archivePath } from "./archive.js";
 import { unpackArchive, archiveList, stagedBytes, place, placeClone, countConflicts } from "./provisioner.js";
@@ -820,16 +820,15 @@ const headExists = async (inst, root, signal) => (await commandRun(inst, root, "
   withoutDeadline: true, signal, env: { GIT_TERMINAL_PROMPT: "0" }, envAlways: ["GIT_TERMINAL_PROMPT"],
 })).code === 0;
 
-// Repeatable in three stages: marker + HEAD ⇒ done; marker without HEAD ⇒ only the creation commit; a `.git` without
-// marker and without HEAD (an own half `init`) ⇒ remove it in the container and start anew. A `.git` WITH HEAD and
-// without marker ⇒ GIT.
+// Repeatable: marker + HEAD ⇒ done; a `.git` without HEAD (an own creation that ended anywhere before its first commit —
+// the marker is written first, so it says nothing about identity, `core.hooksPath` and the hook) ⇒ remove it in the
+// container and start anew. A `.git` WITH HEAD and without marker ⇒ GIT.
 async function stepProjectRepo(pid, inst, root, signal) {
   const git = await access.stat(inst, path.join(root, ".git"), { withoutDeadline: true, signal });
   if (git) {
     const marker = carriesProjectRepoMarker(root);
     const head = git.kind === "folder" && await headExists(inst, root, signal);
     if (marker && head) return "finished";
-    if (marker) { await commitProjectRepo(root, "Creation", { empty: true, instance: inst, withoutDeadline: true, harden: true }); return "finished"; }
     if (head) throw new StepError("GIT", T("The project root carries a foreign Git repository (with commits, without the cbase mark)."));
     const r = await commandRun(inst, root, "rm", ["-rf", "--", path.join(root, ".git")], { withoutDeadline: true, signal });
     if (r.code !== 0) throw new StepError("GIT", `rm .git: exit ${r.code ?? r.signal} ${short(r.stderr, 200)}`);
