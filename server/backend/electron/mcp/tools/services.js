@@ -118,7 +118,7 @@ const serviceTools = [
   },
   {
     name: "cbase_service_delete",
-    description: "Removes a service (project_services) — e.g. when it no longer exists. id from cbase_ports_list.",
+    description: "Removes a service (project_services) — e.g. when it no longer exists. A running one is rejected: stop it first with cbase_service_stop, without its entry nothing could stop it any more. id from cbase_ports_list.",
     inputSchema: obj({ id: int("service id from cbase_ports_list") }, ["id"]),
     handler: async (a) => api("DELETE", `/api/project-services/${enc(await assertServiceInScope(a.id))}`),
   },

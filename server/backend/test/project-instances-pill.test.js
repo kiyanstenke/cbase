@@ -81,12 +81,12 @@ const ops = (fd, local) => ({
 });
 const withoutOps = (fd, local) => ({ ...ops(fd, local), CBASE_CONTAINER: undefined, CBASE_DIND: undefined });
 
-async function project(ctx, fd, name = "Checkout") {
+async function project(ctx, fd, name = "Checkout", { net = [] } = {}) {
   const projPath = path.join(ctx.root, "workspace", name.toLowerCase());
   fs.mkdirSync(projPath, { recursive: true });
   const p = await ctx.projectWithoutInstance({ name, path: projPath });
   const container = `cbase-p-${p.id}`;
-  execFileSync(fd.bin, ["run", "-d", "--name", container, "cbase-projectbox:test"], { env: { ...process.env, ...fd.env } });
+  execFileSync(fd.bin, ["run", "-d", "--name", container, ...net, "cbase-projectbox:test"], { env: { ...process.env, ...fd.env } });
   store.createProjectInstance({ projectId: p.id, state: "ready", convertedAt: Date.now(), containerId: container, ip: "127.0.0.1", dnsName: `${name.toLowerCase()}.cbase` });
   return { p, container };
 }
@@ -561,6 +561,89 @@ test("(8) a copy whose row falls between copy list and enrichment is not in `ins
       });
     });
   } finally {
+    fd.cleanUp();
+  }
+});
+
+// ── (9) Removing a service ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// Its row is the one handle for stopping: removed under a living run, the process ran on and nothing showed or stopped it any more.
+// COUNTER-TESTS: the route deletes at once (`store.deleteProjectService` without the look) => red (200 while the copy runs); the look
+// only at main => red the same way; `null` treated as "does not run" => red (removed while docker does not answer); without
+// forgetServiceRuns => red (the entry stays in service-runs.json).
+test("(9) a service is removed only when nothing of it runs in any instance: 409 SERVICE_RUNNING names where, 409 SERVICE_UNKNOWN when it cannot be said", async () => {
+  const second = await secondLoopback();
+  const fd = await fakeDocker();
+  const groups = [];
+  let lst = null;
+  try {
+    await withAgentsServer(async (ctx) => {
+      const local = localDockerStub(ctx.root);
+      await withEnvironment(ops(fd, local), async () => {
+        const o = await project(ctx, fd, "Checkout", { net: ["--network", "bridge", "--ip", "127.0.0.1"] }); // where `lsof` in main looks
+        const k = copyAlongside(fd, o, { ip: second, chatId: null });
+        const remove = async (id) => {
+          const r = await fetch(`${ctx.base}/api/project-services/${id}`, { method: "DELETE", headers: { Connection: "close" } });
+          return { status: r.status, body: await r.json() };
+        };
+        const has = (id) => store.listProjectServices(o.p.id).some((s) => s.id === id);
+        const runsFile = path.join(ctx.dataRoot, "data", "service-runs.json");
+        const entries = (id) => (fs.existsSync(runsFile) ? JSON.parse(fs.readFileSync(runsFile, "utf8")).filter((e) => Number(e.serviceId) === id) : []);
+        const marker = path.join(ctx.root, "worker.marker");
+        // Portless: only the run entry knows of the process.
+        const worker = await createService(ctx, o.p, { name: "worker", startCommand: `${markerCommand(ctx.root, "worker")}; exec sleep 100000` });
+        const start = await serviceCall(ctx, o, worker, "start", k.identifier, { mode: "simple" });
+        assert.equal(start.status, 202, JSON.stringify(start.body));
+        await waitForTruthy(() => fs.existsSync(marker), "marker of the worker");
+        const pgid = Number(fs.readFileSync(marker, "utf8").trim().split(/\s+/)[1]);
+        groups.push(pgid);
+        await waitForTruthy(() => entries(worker.id).some((e) => e.pgid === pgid), "pgid in the entry");
+
+        let r = await remove(worker.id);
+        assert.deepEqual([r.status, r.body.code, r.body.instances], [409, "SERVICE_RUNNING", [COPY]], JSON.stringify(r.body));
+        assert.match(r.body.error, /worker.*copy-k1/);
+        assert.ok(has(worker.id) && groupAlive(pgid), "row and process stay");
+
+        // The copy is frozen (by somebody else): no verdict about the process in it — not "does not run".
+        const docker = (...args) => execFileSync(fd.bin, args, { env: { ...process.env, ...fd.env } });
+        docker("pause", k.container);
+        r = await remove(worker.id);
+        docker("unpause", k.container);
+        assert.deepEqual([r.status, r.body.code, r.body.instances], [409, "SERVICE_UNKNOWN", [COPY]], JSON.stringify(r.body));
+        assert.ok(has(worker.id));
+
+        // It ends by itself: its entry is still there, and goes with the row.
+        process.kill(-pgid, "SIGKILL");
+        await waitForTruthy(() => !groupAlive(pgid), "the group ended");
+        assert.deepEqual((await remove(worker.id)).body, { ok: true });
+        assert.deepEqual([has(worker.id), entries(worker.id)], [false, []]);
+
+        // A listener no stop would reach (the container of the copy has no address here, its `lsof` names nobody) does not hold the row.
+        lst = await listenerOn(second);
+        const beside = await createService(ctx, o.p, { name: "beside", port: lst.port, startCommand: "true" });
+        assert.equal((await remove(beside.id)).status, 200);
+        await lst.close();
+
+        // One it does reach does — unless another row of the project carries the port as well and keeps the handle.
+        lst = await listenerOn("127.0.0.1");
+        const web = await createService(ctx, o.p, { name: "web", port: lst.port, startCommand: "true" });
+        r = await remove(web.id);
+        assert.deepEqual([r.status, r.body.instances], [409, ["main"]], JSON.stringify(r.body));
+        const twin = store.addProjectService(o.p.id, { name: "web again", port: lst.port });
+        assert.equal((await remove(twin.id)).status, 200, "the duplicate goes, `web` still shows and stops it");
+        await lst.close();
+        lst = null;
+        assert.equal((await remove(web.id)).status, 200);
+
+        // Main does not run at all: nothing of its services does.
+        const last = await createService(ctx, o.p, { name: "last", port: 1, startCommand: "true" });
+        docker("stop", o.container);
+        assert.equal((await remove(last.id)).status, 200);
+        await waitForTruthy(() => openServiceObservations() === 0, "observers empty");
+      });
+    });
+  } finally {
+    if (lst) await lst.close();
+    for (const g of groups) { try { process.kill(-g, "SIGKILL"); } catch { /* gone */ } }
     fd.cleanUp();
   }
 });

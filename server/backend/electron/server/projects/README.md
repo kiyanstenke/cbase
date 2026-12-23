@@ -73,6 +73,10 @@ checks before it ask the instance: `serviceStatus` and `portOccupied`. The route
 iOS offer "Stop" on `running || holdsStart`. Guards `server/backend/test/projectbox-services.test.js`,
 `web/test/service-stoppable.test.mjs`.
 
+**Removing a service** (`DELETE /api/project-services/:id`, `routes.js:serviceRemove`): only when nothing of it runs in any instance
+(`services.js:serviceNeedsRow`) — the row is the one handle for stopping. 409 `SERVICE_RUNNING` `{ instances }`, or
+`SERVICE_UNKNOWN` when an instance does not answer. Guard `server/backend/test/project-instances-pill.test.js` (9).
+
 **Services per instance:** start, stop and log read `?instance=<projectId>/<instance>` (`serviceInstance`): missing or empty
 = main (unlike the tunnel, where empty means B), `<id>/main` = main, a copy only with the ops marker and a row. No
 identifier or one of ANOTHER project ⇒ 400 `code: "INSTANCE_INVALID"`, unknown copy ⇒ 404 `code: "UNKNOWN_INSTANCE"`

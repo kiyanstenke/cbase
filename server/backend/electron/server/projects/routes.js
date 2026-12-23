@@ -21,7 +21,7 @@ import * as wf from "../workflows.js";
 import { hostResources, quotaResources, storageLimitInQuota } from "../host-resources.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
-import { checkCommandSyntax, checkNow, clearMonitorEvents, currentEventSeq, ServiceInstanceError, ServiceRunningError, serviceRunning, getMonitorEvents, portOccupied, projectResources, checkStartFree, recordAgentRun, serviceStatus, startHeld, startSimple, stopService, tailLogAny } from "../services.js";
+import { checkCommandSyntax, checkNow, clearMonitorEvents, currentEventSeq, ServiceInstanceError, ServiceRunningError, serviceRunning, getMonitorEvents, portOccupied, projectResources, checkStartFree, recordAgentRun, serviceStatus, startHeld, startSimple, stopService, serviceNeedsRow, forgetServiceRuns, tailLogAny } from "../services.js";
 import { DIRS } from "../app-state.js";
 import { FILE_CATEGORY_MAP, PROJECT_CATEGORIES, PROJECT_CATEGORY_SLUGS, dumpIntoProject, firstHeading, markContextWrite, resolveContextLinks, validateOkf } from "./context.js";
 import { formRejectionText, withFormHints, checkContextForm } from "./context-form.js";
@@ -43,6 +43,7 @@ import { running } from "../runs/state.js";
 import { dynWorkflowProjectRoutes } from "../dynworkflows/routes.js";
 import { projectDelete } from "../projectbox/erase.js";
 import { projectInstanceField } from "../projectbox/names.js";
+import { copiesOf } from "../projectbox/services.js";
 import { instanceForProject } from "../runs/instance.js";
 import { instanceTarget, instanceTargets, identifierParts, convertedProjects } from "../projectbox/network-targets.js";
 import { MAIN } from "../projectbox/creation.js";
@@ -152,6 +153,31 @@ export async function projectListRoutes(ctx) {
   return NEXT;
 }
 
+// Remove a service row: only when nothing of it runs in ANY instance — the row is the one handle for stopping, without it the process
+// lives on unseen. 409 SERVICE_RUNNING names where; what cannot be said counts the same (409 SERVICE_UNKNOWN). Stopping first is left
+// to the caller: a copy has its own run, and nobody who removes a row in main means that one.
+async function serviceRemove(res, service) {
+  const pid = String(service.projectId);
+  // Another row of the project with the same container, or one with the same port in the same network namespace.
+  const converted = convertedProjects();
+  const containerShared = Boolean(service.container) && store.listProjectServices(pid)
+    .some((s) => s.id !== service.id && s.container === service.container && (s.dir || "") === (service.dir || ""));
+  const portShared = service.port != null && store.listAllProjectServices()
+    .some((s) => s.id !== service.id && s.port === service.port && (String(s.projectId) === pid || (!converted.has(pid) && !converted.has(String(s.projectId)))));
+  let states;
+  try {
+    states = await Promise.all([MAIN, ...copiesOf(pid)].map(async (instance) => ({ instance, runs: await serviceNeedsRow(pid, service, { instance, containerShared, portShared }) })));
+  } catch (e) { return serviceError(res, e); }
+  const inState = (runs) => states.filter((s) => s.runs === runs).map((s) => s.instance);
+  const runs = inState(true);
+  if (runs.length) return send(res, 409, { code: "SERVICE_RUNNING", instances: runs, error: T`"${service.name}" is still running (${runs.join(", ")}) — stop it there first (cbase_service_stop or the stop button), then remove it. Without its entry nothing could stop it any more.` });
+  const open = inState(null);
+  if (open.length) return send(res, 409, { code: "SERVICE_UNKNOWN", instances: open, error: T`Whether "${service.name}" is still running cannot be determined right now (${open.join(", ")}) — not removed, try again.` });
+  const ok = store.deleteProjectService(service.id);
+  if (ok) forgetServiceRuns(pid, service.id);
+  return send(res, 200, { ok });
+}
+
 export async function serviceGlobalRoutes(ctx) {
   const { req, res, url, p, m } = ctx;
       // ALL scanned project services (incl. portless ones) + live status — for the Apps page.
@@ -255,7 +281,7 @@ export async function serviceGlobalRoutes(ctx) {
             const fresh = store.updateProjectService(sid, fields);
             return send(res, 200, inContainer && fresh ? portsWithHint([fresh], converted)[0] : fresh);
           }
-          if (m === "DELETE") return send(res, 200, { ok: store.deleteProjectService(sid) });
+          if (m === "DELETE") return serviceRemove(res, service);
         }
         const pshm = p.match(/^\/api\/project-services\/(\d+)\/command-history$/);
         if (pshm && m === "GET") {

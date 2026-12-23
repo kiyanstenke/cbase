@@ -287,7 +287,8 @@ function localDocker(args, opts, cb) {
   return execFile("docker", args, opts, cb);
 }
 
-let dockerCache = { at: 0, list: null };
+let dockerCache = { at: 0, list: null }; // plus `off`: the daemon does not run at all (not installed, not started) — then no container does
+const DOCKER_OFF = /Cannot connect to the Docker daemon|failed to connect to the docker API|Is the docker daemon running/i;
 let dockerInFlight = null;
 let dockerGeneration = 0;
 function dockerContainer() {
@@ -295,10 +296,10 @@ function dockerContainer() {
   if (dockerInFlight) return dockerInFlight;
   const generation = dockerGeneration;
   const running = new Promise((resolve) => {
-    localDocker(["ps", "-a", "--format", PS_TEMPLATE], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+    localDocker(["ps", "-a", "--format", PS_TEMPLATE], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       const list = err ? null : containerFromPs(stdout); // null = docker not available/not started
       if (generation === dockerGeneration) {
-        dockerCache = { at: Date.now(), list };
+        dockerCache = { at: Date.now(), list, off: Boolean(err) && (err.code === "ENOENT" || DOCKER_OFF.test(String(stderr || ""))) };
         dockerInFlight = null;
       }
       resolve(list);
@@ -752,6 +753,49 @@ export async function startHeld(projectId, service, { instance = MAIN } = {}) {
   if (!runHoldsStart(run, targetOf(projectId, instance))) return false;
   if (run.instance && (await instanceRunAlive(run)) === false) return false;
   return RUNS.get(run.key) === run;
+}
+
+/**
+ * Does something of `service` run in this instance that only its row can still stop — for removing the row? true · false · null
+ * (cannot be said; the caller treats it like "runs"). Its own run (group, wrapper) always counts; its container and an open port only
+ * without `containerShared`/`portShared` — another row names the same one (a duplicate, a conflict) and still shows and stops it. In
+ * an instance whose container does not run, nothing runs.
+ */
+export async function serviceNeedsRow(projectId, service, { instance = MAIN, projectPath = "", containerShared = false, portShared = false } = {}) {
+  let target;
+  try { target = targetOf(projectId, instance); } catch (e) { if (e instanceof ServiceInstanceError) return null; throw e; }
+  if (target) {
+    const c = await containerStart(target, { fresh: true });
+    if (!c || !c.running) return c ? false : null;
+  }
+  const run = RUNS.get(key(projectId, service.id, instance));
+  if (run?.instance) {
+    const alive = await instanceRunAlive(run);
+    if (alive !== false) return alive;
+  } else if (run && groupOfTheEntry(run) === "own") return true;
+  if (service.container && !containerShared) {
+    if (!target) dockerCache.at = 0; // no answer from before a start
+    const c = await containerRunning({ container: service.container, projectId, projectPath, instance, fresh: true, dir: service.dir || "" });
+    if (c === true || (c === null && (target || !dockerCache.off))) return c;
+  }
+  if (service.port == null || portShared || !(await portOccupied(projectId, service.port, { instance }))) return false;
+  // Someone answers there. It counts only if a stop would reach it: a listener of someone else (cbase itself, another user) stays
+  // whether the row exists or not, and would hold the row forever.
+  if (!target) return (await foreignListener(service.port)).length > 0;
+  let answered = true;
+  const pids = await pidsOnPortIn(target, service.port, async (command) => {
+    const r = await inInstance(target, command);
+    if (r.code === null) answered = false;
+    return r;
+  });
+  return answered ? pids.length > 0 : null;
+}
+/** The entries of a removed service: its runs have ended (serviceNeedsRow), nothing asks for them any more. */
+export function forgetServiceRuns(projectId, serviceId) {
+  let n = 0;
+  for (const [k, run] of RUNS) if (String(run.projectId) === String(projectId) && Number(run.serviceId) === Number(serviceId)) { RUNS.delete(k); n += 1; }
+  if (n) persist();
+  return n;
 }
 
 // The start goes through `inProject` (runtime/inProject.js): without an instance that is EXACTLY today's `spawn` (login shell,
