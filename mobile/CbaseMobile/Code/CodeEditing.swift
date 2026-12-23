@@ -13,12 +13,15 @@ import Foundation
 //   the server gives every line nobody touched its own back (server runtime/text-bytes.js `keepLineEndings`).
 // - A file that is not UTF-8 is `locked`: its text carries replacement characters and the server refuses to write it. An unsaved text
 //   remembered for such a file becomes the choice.
+// - Texts are compared by their bytes (Kit/FileText.swift): replacing a decomposed letter by the composed one is a change.
 
 /// An unsaved text: what was typed, and the state of the file it was typed on.
 struct CodeDraft: Codable, Equatable {
     var content: String
     var base: String
     var sha: String?
+
+    static func == (a: Self, b: Self) -> Bool { a.sha == b.sha && a.content.sameText(as: b.content) && a.base.sameText(as: b.base) }
 }
 
 struct EditedFile: Equatable {
@@ -26,6 +29,20 @@ struct EditedFile: Equatable {
     enum Inquiry: Equatable {
         case changed(text: String, sha: String?, crlf: Bool, locked: Bool = false)
         case deleted
+
+        static func == (a: Self, b: Self) -> Bool {
+            switch (a, b) {
+            case (.changed(let t1, let s1, let c1, let l1), .changed(let t2, let s2, let c2, let l2)):
+                return s1 == s2 && c1 == c2 && l1 == l2 && t1.sameText(as: t2)
+            case (.deleted, .deleted): return true
+            default: return false
+            }
+        }
+    }
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.path == b.path && a.sha == b.sha && a.crlf == b.crlf && a.locked == b.locked && a.inquiry == b.inquiry
+            && a.text.sameText(as: b.text) && a.saved.sameText(as: b.saved)
     }
 
     let path: String
@@ -38,7 +55,7 @@ struct EditedFile: Equatable {
     private(set) var locked = false
     private(set) var inquiry: Inquiry?
 
-    var dirty: Bool { text != saved }
+    var dirty: Bool { !text.sameText(as: saved) }
     /// The unsaved text to remember — nil when there is none.
     var draft: CodeDraft? { dirty || inquiry != nil ? CodeDraft(content: text, base: saved, sha: sha) : nil }
     /// The text as it goes to disk.
@@ -66,7 +83,7 @@ struct EditedFile: Equatable {
         text = draft?.content ?? disk
         saved = disk
         self.sha = sha
-        if let draft, draft.content != disk, draft.base != disk || notUtf8 {
+        if let draft, !draft.content.sameText(as: disk), !draft.base.sameText(as: disk) || notUtf8 {
             saved = draft.base
             self.sha = draft.sha
             inquiry = .changed(text: disk, sha: sha, crlf: crlf, locked: notUtf8)
@@ -95,7 +112,7 @@ struct EditedFile: Equatable {
     /// The save was refused: what stands there now. The very text typed here is no question.
     mutating func found(_ content: String, sha: String?, notUtf8: Bool = false) {
         let disk = Self.norm(content)
-        if disk == text { saved = disk; self.sha = sha; crlf = Self.hasCRLF(content); locked = notUtf8; inquiry = nil }
+        if disk.sameText(as: text) { saved = disk; self.sha = sha; crlf = Self.hasCRLF(content); locked = notUtf8; inquiry = nil }
         else { inquiry = .changed(text: disk, sha: sha, crlf: Self.hasCRLF(content), locked: notUtf8) }
     }
     mutating func foundGone() { inquiry = .deleted }
@@ -187,7 +204,7 @@ final class CodeDrafts {
     /// A save arrived for a file that is no longer open: its draft is done, or what was typed after it is based on it.
     func wrote(_ scope: Scope, _ path: String, sent: String, sha: String?) {
         guard let d = self[scope, path] else { return }
-        self[scope, path] = d.content == sent ? nil : CodeDraft(content: d.content, base: sent, sha: sha)
+        self[scope, path] = d.content.sameText(as: sent) ? nil : CodeDraft(content: d.content, base: sent, sha: sha)
     }
 
     private func writeSoon() {
@@ -320,7 +337,7 @@ final class CodeEditing {
 
     /// The editor of `path` says its text. The last word of an editor that is going does not reach the next file.
     func type(_ text: String, in path: String) {
-        guard status.file?.path == path, status.file?.text != text, status.file?.locked == false else { return }
+        guard let f = status.file, f.path == path, !f.locked, !f.text.sameText(as: text) else { return }
         status.file?.text = text
         remember()
     }

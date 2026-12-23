@@ -25,6 +25,7 @@ const webDir = path.resolve(here, "..");
 const ios = path.resolve(webDir, "..", "mobile", "CbaseMobile");
 const read = (...p) => fs.readFileSync(path.join(ios, ...p), "utf8");
 const EDITING = read("Code", "CodeEditing.swift");
+const FILE_TEXT = read("Kit", "FileText.swift");
 const SAVING = read("Workflows", "WorkflowSaving.swift");
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-editor-drafts-"));
@@ -76,7 +77,7 @@ struct Offline: Error {}
             write: { path, content, base in
                 await self.pass("write " + path)
                 self.bases.append(base ?? "-")
-                if let base, self.files[path].map(self.sha) != base { throw CodeEditing.Changed() }
+                if let base, self.files[path].map({ Array(self.sha($0).utf8) }) != Array(base.utf8) { throw CodeEditing.Changed() }
                 self.files[path] = content
                 return self.sha(content)
             })
@@ -196,6 +197,26 @@ var out: [String: String] = [:]
     e.revert()
     out["lockedTaken"] = "\(e.status.file!.locked)|" + show(e)
 
+    // One "ü" is another than the other: "u" with two dots of its own replaced by the one character is a change.
+    let decomposed = "gru\u{308}n", composed = "gr\u{fc}n"
+    disk.files["u"] = decomposed
+    try await e.open("u")
+    var told = 0
+    e.willChange = { told += 1 }
+    e.type(composed, in: "u")
+    out["letter"] = "\(told > 0)|\(e.status.file?.dirty == true)|" + e.status.unsaved.joined(separator: ",")
+    e.willChange = {}
+    try await e.save()
+    out["letterSaved"] = "\(disk.files["u"]!.utf8.count)|\(e.status.file?.dirty == true)"
+    disk.files["u"] = decomposed + "!"
+    e.type(composed + "!", in: "u")
+    try await e.save()
+    out["letterConflict"] = q(e) == "-" ? "none" : "choice"
+    e.revert()
+    e.type(composed + "!", in: "u")
+    out["letterDraft"] = "\(drafts[.init(server: "s", apiBase: "/p", instance: nil), "u"]?.content.utf8.count ?? 0)"
+    e.revert()
+
     // Rename and delete by hand, the folder included; a layout that swaps two files and drops one.
     try await e.open("d/x")
     e.type("X1", in: "d/x")
@@ -229,19 +250,20 @@ const CODE_EXPECTED = {
   conflict: "a|mine|dirty|changed:theirs|theirs", noSaveBeforeChoice: "theirs", conflictStays: "a|mine|dirty|changed:theirs",
   newerAsksAgain: "a|mine|dirty|changed:newer|newer", kept: "a|mine|clean|-|mine", taken: "a|theirs 2|clean|-|",
   gone: "a|last copy|dirty|deleted", goneStays: "a|last copy|dirty|deleted", recreated: "a|last copy|clean|-|last copy",
+  letter: "true|true|u", letterSaved: "5|false", letterConflict: "choice", letterDraft: "6",
   norm: "w|one\ntwo\n|clean|-", crlf: "one\r\ntwo\r\nthree\r\n",
   locked: "true|l|M?ller|clean|-|M?ller", lockedDraft: "false|l|mine|dirty|changed:M?ller", lockedTaken: "true|l|M?ller|clean|-",
   renamed: "n/x|X1|dirty|-|n/x", layout: "m/x|X1|dirty|-|m/x", layoutGone: "true|-|X1", removed: "-|-|clean|-|",
   offline: "error", offlineDisk: "B2", missing: "truefalsefalse",
 };
-const codeRun = (source) => JSON.parse(runSwift({ "CodeEditing.swift": source }, CODE_DRIVER));
+const codeRun = (source, fileText = FILE_TEXT) => JSON.parse(runSwift({ "CodeEditing.swift": source, "FileText.swift": fileText }, CODE_DRIVER));
 
 test("(1) the open file and its unsaved text", () => assert.deepEqual(codeRun(EDITING), CODE_EXPECTED));
 
 test("(1) counter-tests: each sabotage is caught", () => {
   for (const [name, caught, ...edits] of [
     ["a late answer counts", "late", ["            guard mine == opening else { return false }\n            switch reading", "            switch reading"]],
-    ["the keystroke of another file counts", "foreignKeystroke", ["guard status.file?.path == path, status.file?.text != text", "guard status.file?.text != text"]],
+    ["the keystroke of another file counts", "foreignKeystroke", ["let f = status.file, f.path == path, !f.locked", "let f = status.file, !f.locked"]],
     ["typing is not remembered", "back", ["        status.file?.text = text\n        remember()", "        status.file?.text = text"]],
     ["one drawer for all instances", "copy", ["[server, apiBase, instance ?? \"\", \"\"]", "[server, apiBase, \"\"]"]],
     ["nothing on disk", "restart", ["if (try? data.write(to: file, options: options)) != nil { unwritten = false }", "_ = (data, options)"]],
@@ -250,11 +272,15 @@ test("(1) counter-tests: each sabotage is caught", () => {
     ["a save of a left file stays unsaved", "leftWhileSaving", ["                drafts.wrote(scope, f.path, sent: f.text, sha: sha)\n", ""]],
     ["saving without the choice", "noSaveBeforeChoice", ["f.dirty, f.inquiry == nil, !status.saving", "f.dirty, !status.saving"], ["try await write(f.path, f.outgoing, f.sha)", "try await write(f.path, f.outgoing, f.inquiry == nil ? f.sha : nil)"]],
     ["keep mine without a base", "newerAsksAgain", ["            saved = theirs\n            self.sha = sha\n            self.crlf = crlf\n        case .deleted", "            saved = theirs\n            self.sha = nil\n            self.crlf = crlf\n        case .deleted"]],
-    ["a draft on an older state is simply unsaved", "conflictStays", ["draft.content != disk, draft.base != disk || notUtf8 {", "draft.content != disk, draft.base != disk && false || notUtf8 {"]],
+    ["a draft on an older state is simply unsaved", "conflictStays", ["!draft.base.sameText(as: disk) || notUtf8 {", "false || notUtf8 {"]],
     ["line endings lost", "crlf", ["crlf = Self.hasCRLF(content)\n        text", "crlf = false\n        text"]],
-    ["a locked file is typed into", "locked", [", status.file?.locked == false else", " else"]],
-    ["a draft is locked in", "lockedDraft", ["draft.base != disk || notUtf8 {", "draft.base != disk {"]],
+    ["a locked file is typed into", "locked", ["f.path == path, !f.locked, ", "f.path == path, "]],
+    ["a draft is locked in", "lockedDraft", ["!draft.base.sameText(as: disk) || notUtf8 {", "!draft.base.sameText(as: disk) {"]],
     ["reload forgets the lock", "lockedTaken", ["        self.locked = locked\n", ""]],
+    ["the letter counts as unchanged", "letter", ["var dirty: Bool { !text.sameText(as: saved) }", "var dirty: Bool { text != saved }"]],
+    ["the other letter found is no question", "letterConflict", ["if disk.sameText(as: text) { saved", "if disk == text { saved"]],
+    ["the letter is not taken from the editor", "letter", ["!f.text.sameText(as: text) else", "f.text != text else"]],
+    ["the view is not told", "letter", ["&& a.text.sameText(as: b.text) && a.saved", "&& a.text == b.text && a.saved"], ["        status.unsaved = drafts.paths(scope)\n    }\n\n    /// Open a file.", "    }\n\n    /// Open a file."]],
     ["rename leaves the texts behind", "renamed", ["drafts.move(scope) { p in CodeDrafts.covers(from, p) ? to + p.dropFirst(from.count) : nil }", ""]],
     ["saving recreates what a layout deleted", "layoutGone", ["!status.saving, !status.deleted else", "!status.saving else"], ["try await write(f.path, f.outgoing, f.sha)", "try await write(f.path, f.outgoing, status.deleted ? nil : f.sha)"]],
   ]) {
@@ -278,7 +304,7 @@ test("(2b) mixed line endings: app and web save the same file, untouched lines k
     { disk: "one\rtwo\r", typed: "one\ntwo\nthree\n", saved: "one\rtwo\rthree\r" }, // only CR
     { disk: "one\r\ntwo\r\n", typed: "one\ntwo!\n", saved: "one\r\ntwo!\r\n" }, // not mixed
   ];
-  const app = JSON.parse(runSwift({ "CodeEditing.swift": EDITING }, ENDS_DRIVER, JSON.stringify(cases.map(({ disk, typed }) => ({ disk, typed })))));
+  const app = JSON.parse(runSwift({ "CodeEditing.swift": EDITING, "FileText.swift": FILE_TEXT }, ENDS_DRIVER, JSON.stringify(cases.map(({ disk, typed }) => ({ disk, typed })))));
   const file = path.join(tmp, "file-status.mjs");
   fs.writeFileSync(file, transformSync(fs.readFileSync(path.join(webDir, "src", "lib", "file-status.ts"), "utf8"), { loader: "ts" }).code);
   const { fromReading, writeBody } = await import(pathToFileURL(file).href);
@@ -287,6 +313,41 @@ test("(2b) mixed line endings: app and web save the same file, untouched lines k
     const page = writeBody("x", typed, fromReading({ content: disk }).lineEnding, null).content;
     for (const [who, sent] of [["app", app[i]], ["web", page]]) assert.equal(keepLineEndings(Buffer.from(disk), Buffer.from(sent)).toString(), saved, `${who}: ${JSON.stringify(disk)}`);
   });
+});
+
+// The artifact's draft (Chat/ChatFolderViews.swift `ArtifactDraft`), taken out of its file.
+const ARTIFACT = read("Chat", "ChatFolderViews.swift").match(/@MainActor\nfinal class ArtifactDraft: ObservableObject \{[\s\S]*?\n\}\n/)[0];
+const ARTIFACT_DRIVER = String.raw`
+import Foundation
+let decomposed = "gru\u{308}n", composed = "gr\u{fc}n"
+@MainActor func run() async {
+    let d = ArtifactDraft()
+    d.takeOver(ChatArtifactContent(content: decomposed, sha256: "1"))
+    d.text = composed
+    let dirty = d.dirty
+    // The agent writes the other letter: that is not the text standing here.
+    d.takeOver(ChatArtifactContent(content: decomposed + " ", sha256: "2"))
+    d.text = composed + " "
+    d.takeOver(ChatArtifactContent(content: decomposed + " ", sha256: "3"))
+    let stale = d.stale
+    var sent = 0
+    let e = ArtifactDraft()
+    e.takeOver(ChatArtifactContent(content: decomposed, sha256: "1"))
+    e.text = composed
+    _ = await e.save { text, _ in sent = text.utf8.count; return "2" }
+    print("\(dirty)|\(stale)|\(sent)|\(e.dirty)")
+}
+await run()
+`;
+const artifactRun = (source) => runSwift({ "FileText.swift": FILE_TEXT, "Draft.swift": `import Foundation\nimport Combine\nstruct ChatArtifactContent { let content: String; let sha256: String; var encoding = "utf8"; var truncated = false }\n${source}` }, ARTIFACT_DRIVER).trim();
+
+test("(1) an artifact's text is compared by its bytes too", () => {
+  assert.equal(artifactRun(ARTIFACT), "true|true|5|false");
+  for (const edit of [
+    ["!text.sameText(as: base) }", "text != base }"],
+    ["if content.content.sameText(as: text) {", "if content.content == text {"],
+    ["if pending.sameText(as: base) {", "if pending == base {"],
+  ]) assert.notEqual(artifactRun(replaced(ARTIFACT, edit)), "true|true|5|false", `stayed green: ${edit[1]}`);
 });
 
 // ── (2) Saving a workflow ──
@@ -365,6 +426,7 @@ test("(2) counter-tests: each sabotage is caught", async () => {
 const VIEWS = {
   code: read("Code", "CodePane.swift"), choice: read("Code", "CodeInstanceChoice.swift"), instances: read("Code", "ProjectInstances.swift"),
   flow: read("Workflows", "WorkflowCanvasEditor.swift"), shell: read("Shell", "AppShell.swift"), hooks: read("Settings", "HooksExtras.swift"),
+  viewer: read("Kit", "FileViewer.swift"),
 };
 const CHECKS = {
   typedIntoItsFile: (v) => (v.code.match(/model\.type\(\$0, in: path\)/g) || []).length === 2 && !/content = \$0|\$model\.content/.test(v.code) && /set: \{ model\.type\(\$0, in: path\) \}\), readOnly: model\.locked\)\n\s+\.id\(path\)/.test(v.code),
@@ -377,6 +439,7 @@ const CHECKS = {
   flowBase: (v) => /active: activate, base: startedFrom\.at\)/.test(v.flow) && /dirty = changedSince/.test(v.flow) && /WorkflowSaving\.after\(sent: sent\.graph, now: graph, saved: saved\.graph\)/.test(v.flow),
   flowChoice: (v) => /if let conflict \{ conflictBanner\(conflict\.theirs\) \}/.test(v.flow) && /Task \{ await save\(active: c\.active\) \}/.test(v.flow),
   sheetHandsOver: (v) => /\.onChange\(of: WorkflowSaving\.handedOver\(node, itemsText: itemsText\)\) \{ _, fresh in onChange\(fresh\) \}/.test(v.flow),
+  viewerSeesLetters: (v) => /\.onChange\(of: FileText\(text\)\) \{ _, t in if trail\.isEmpty && t != model\.echo\.map\(FileText\.init\)/.test(v.viewer),
   rulesBase: (v) => /PermissionRulesBody\(rules: next, base: rules\)/.test(v.hooks) && /if await write\(rules \+ \[trimmed\]\) \{ draft = "" \}/.test(v.hooks),
 };
 const failing = (v) => Object.entries(CHECKS).filter(([, ok]) => !ok(v)).map(([name]) => name);
@@ -395,6 +458,7 @@ test("(3) counter-tests: each sabotage is caught", () => {
     ["flowBase", "flow", "dirty = changedSince", "dirty = false"],
     ["flowChoice", "flow", "Task { await save(active: c.active) }", "Task { await save() }"],
     ["sheetHandsOver", "flow", "{ _, fresh in onChange(fresh) }\n", "{ _, _ in }\n"],
+    ["viewerSeesLetters", "viewer", ".onChange(of: FileText(text))", ".onChange(of: text)"],
     ["rulesBase", "hooks", "PermissionRulesBody(rules: next, base: rules)", "PermissionRulesBody(rules: next, base: next)"],
   ]) assert.deepEqual(failing({ ...VIEWS, [view]: replaced(VIEWS[view], edit) }), [name], `${name}: not caught`);
 });

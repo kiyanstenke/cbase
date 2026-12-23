@@ -373,7 +373,7 @@ struct FileViewerScreen: View {
                 present()
             }
             // The host's new text: its own edit coming back is not shown anew (the caret stays), a change from elsewhere is.
-            .onChange(of: text) { _, t in if trail.isEmpty && t != model.echo { present() } }
+            .onChange(of: FileText(text)) { _, t in if trail.isEmpty && t != model.echo.map(FileText.init) { present() } }
             .onChange(of: rendered) { _, _ in present() }
             // The host's file became editable (its draft loaded) or read-only (stale): show it again with the new right and handler.
             .onChange(of: onEdit != nil) { _, _ in

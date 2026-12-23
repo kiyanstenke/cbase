@@ -81,7 +81,7 @@ function checkContract(page, swift) {
   assert.match(swift, /shown = \["place": FileViewer\.places\[path\] as Any,/, "and hands it back");
   assert.match(page, /onExternal=\{external\}\n\s+openOnTap/, "outward links go to the app, a tap opens a drawn link");
   assert.match(swift, /if let text = m\["text"\] as\? String \{ model\.echo = text; model\.onEdit\(text\) \}/, "the app hands the edit to its host and remembers it");
-  assert.match(swift, /if trail\.isEmpty && t != model\.echo \{ present\(\) \}/, "the echo of an own edit is not shown anew");
+  assert.match(swift, /if trail\.isEmpty && t != model\.echo\.map\(FileText\.init\) \{ present\(\) \}/, "the echo of an own edit is not shown anew");
   assert.match(page, /messageHandlers\?\.cbase\?\.postMessage/, "the page posts to it");
 }
 
@@ -112,7 +112,7 @@ test("counter-tests: each sabotage is caught", () => {
     "the app ignores link": () => checkContract(PAGE, SWIFT.replace('case "link":', 'case "lnk":')),
     "another scheme": () => checkContract(PAGE, SWIFT.replace('forURLScheme: "cbase-file"', 'forURLScheme: "cbase-files"')),
     "the edit not handed on": () => checkContract(PAGE, SWIFT.replace("model.echo = text; model.onEdit(text)", "model.echo = text")),
-    "the echo shown anew": () => checkContract(PAGE, SWIFT.replace("if trail.isEmpty && t != model.echo { present() }", "if trail.isEmpty { present() }")),
+    "the echo shown anew": () => checkContract(PAGE, SWIFT.replace("if trail.isEmpty && t != model.echo.map(FileText.init) { present() }", "if trail.isEmpty { present() }")),
     "a foreign file editable": () => checkContract(PAGE.replace("onChange={shown.editable ? (text) => post({ type: \"change\", text }) : undefined}", "onChange={(text) => post({ type: \"change\", text })}"), SWIFT),
     "the app ignores jumps": () => checkContract(PAGE, SWIFT.replace("FileViewerWeb.scroll(web, to: top)", "_ = (web, top)")),
     "the table of contents past the surface": () => checkContract(PAGE.replace("if (scrollToHeading) { scrollToHeading(id); return; }", ""), SWIFT),

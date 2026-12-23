@@ -639,7 +639,7 @@ final class ArtifactDraft: ObservableObject {
     /// shoot each other down with 409. So all hang on ONE chain.
     private var chain: Task<Bool, Never>?
 
-    var dirty: Bool { loaded && text != base }
+    var dirty: Bool { loaded && !text.sameText(as: base) }
 
     static func editable(_ content: ChatArtifactContent) -> Bool {
         content.encoding == "utf8" && !content.truncated
@@ -656,10 +656,10 @@ final class ArtifactDraft: ObservableObject {
         guard loaded else { set(content); return }
         if content.sha256 == sha { stale = false; return }
         // The own text on its way to the server: the save's answer sets the base state.
-        if content.content == inFlight { return }
+        if let inFlight, content.content.sameText(as: inFlight) { return }
         // The same text already standing here is no conflict — only the new base state. The
         // editor is NOT touched (cursor, scroll position, undo stay).
-        if content.content == text { base = text; sha = content.sha256; stale = false; return }
+        if content.content.sameText(as: text) { base = text; sha = content.sha256; stale = false; return }
         if dirty { stale = true; return }
         set(content)
     }
@@ -690,7 +690,7 @@ final class ArtifactDraft: ObservableObject {
     private func writeNow(_ write: (String, String) async throws -> String) async -> Bool {
         guard loaded else { return false }
         let pending = text
-        if pending == base { return true }
+        if pending.sameText(as: base) { return true }
         inFlight = pending
         saving = true
         defer {
