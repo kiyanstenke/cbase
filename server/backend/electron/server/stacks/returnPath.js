@@ -28,10 +28,10 @@
 //   holds   (agent) which files of the upper layer does a commit hold, read back and compared — `notHeld`.
 //   tarred  (root) which entries does a tar hold as they lie in the layer now — `notInTar`.
 //   size    (agent) the bytes below named paths, lstat only — `sizeIn`, the basis of `returnPathDeadline`.
-//   Every git in it runs with `-c transfer.fsckObjects=true -c fetch.fsckObjects=true`,
+//   Every git in it (except the restore of an own bundle) runs with `-c transfer.fsckObjects=true -c fetch.fsckObjects=true`,
 //   `GIT_NO_LAZY_FETCH=1`, `GIT_TERMINAL_PROMPT=0` and WITHOUT the redirectors from projectbox/projectRepo.js GIT_REDIRECTOR
 //   (removed in the program itself: the wrapper's allow-list cannot transport “unset”). `fetch.fsckObjects=true` in addition
-//   to `transfer.fsckObjects` — a `fetch.fsckObjects=false` in main's
+//   to `transfer.fsckObjects` (without the header flaws old tools wrote, FSCK) — a `fetch.fsckObjects=false` in main's
 //   configuration would otherwise win over `transfer`. No git reads a configuration of the copy: the source is never its
 //   repo, the empty repo has cbase's configuration (`init --template=`, fresh at every fetch).
 //   What every command brings: SIGTERM (the cap of asAgent) becomes SystemExit — every `finally` clears its leftover;
@@ -247,8 +247,13 @@ def git_environment(a):
             del env[k]
     env["GIT_NO_LAZY_FETCH"] = "1"; env["GIT_TERMINAL_PROMPT"] = "0"
     return env
-def git(env, *args, stdin=None, gitdir=None, cwd=None):
-    prefix_args = ["git", "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true"] + (["--git-dir=" + gitdir] if gitdir else [])
+# Flaws of a commit header that old tools wrote and that whole histories carry: harmless, and no reason to refuse a branch.
+FSCK = ["-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true"]
+for _id in ("badTimezone", "missingSpaceBeforeDate", "missingSpaceBeforeEmail", "missingNameBeforeEmail", "missingEmail", "badEmail", "zeroPaddedDate", "multipleAuthors"):
+    FSCK += ["-c", "fetch.fsck." + _id + "=ignore"]
+NO_FSCK = ["-c", "transfer.fsckObjects=false", "-c", "fetch.fsckObjects=false"]
+def git(env, *args, stdin=None, gitdir=None, cwd=None, fsck=True):
+    prefix_args = ["git"] + (FSCK if fsck else NO_FSCK) + (["--git-dir=" + gitdir] if gitdir else [])
     return subprocess.run(prefix_args + list(args), input=stdin, capture_output=True, env=env, cwd=cwd)
 def emit(obj, code=0):
     sys.stdout.write(json.dumps(obj)); sys.stdout.flush(); sys.exit(code)
@@ -924,26 +929,29 @@ elif cmd == "merge":
 
 elif cmd in ("clones", "trial"):
     # ONE restore of a bundle: "clones" for a human (onto a free path of the project folder), "trial" right after the backup was
-    # written - only what this very function brings back counts as secured.
+    # written - only what this very function brings back counts as secured. Without fsck: the bundle is cbase's own, and it has to
+    # hold what the repo holds, flaws of an old history included; that nothing is missing is checked by clone and fetch anyway.
     a = read_input(); env = git_environment(a)
+    def own(*args, **more):
+        return git(env, *args, fsck=False, **more)
     def restore(target, checkout):
         bundle = a["bundle"]
         if not a.get("shallow"):
-            r = git(env, "-c", "core.fsync=committed", "clone", "-q", "--no-hardlinks", *([] if checkout else ["--no-checkout"]), bundle, target)
+            r = own("-c", "core.fsync=committed", "clone", "-q", "--no-hardlinks", *([] if checkout else ["--no-checkout"]), bundle, target)
             if r.returncode:
                 return r
-            git(env, "remote", "remove", "origin", cwd=target)
+            own("remote", "remove", "origin", cwd=target)
         else:
             # A shallow repo: "git clone" knows no cut points and would fail on the missing parents.
-            h = git(env, "bundle", "list-heads", bundle)
+            h = own("bundle", "list-heads", bundle)
             if h.returncode:
                 return h
             tips = [z.split(" ", 1) for z in h.stdout.decode(errors="surrogateescape").splitlines()]
-            r = git(env, "init", "-q", *(["--object-format=sha256"] if any(len(o) == 64 for o, _ in tips) else []), target)
+            r = own("init", "-q", *(["--object-format=sha256"] if any(len(o) == 64 for o, _ in tips) else []), target)
             if r.returncode:
                 return r
             shutil.copyfile(a["shallow"], os.path.join(target, ".git", "shallow"))
-        r = git(env, "fetch", "-q", "--no-write-fetch-head", "--update-head-ok", *(["--update-shallow"] if a.get("shallow") else []), bundle,
+        r = own("fetch", "-q", "--no-write-fetch-head", "--update-head-ok", *(["--update-shallow"] if a.get("shallow") else []), bundle,
             "refs/*:refs/*", cwd=target)
         if r.returncode:
             return r
@@ -952,9 +960,9 @@ elif cmd in ("clones", "trial"):
             if head:
                 names = [n for o, n in tips if o == head[0] and n.startswith("refs/heads/")]
                 names.sort(key=lambda n: (n not in ("refs/heads/main", "refs/heads/master"), n))
-                r = git(env, *(["symbolic-ref", "HEAD", names[0]] if names else ["update-ref", "--no-deref", "HEAD", head[0]]), cwd=target)
+                r = own(*(["symbolic-ref", "HEAD", names[0]] if names else ["update-ref", "--no-deref", "HEAD", head[0]]), cwd=target)
                 if r.returncode == 0 and checkout:
-                    r = git(env, "reset", "-q", "--hard", cwd=target)
+                    r = own("reset", "-q", "--hard", cwd=target)
                 if r.returncode:
                     return r
         return None

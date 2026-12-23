@@ -7,6 +7,7 @@
 //       in such a worktree, files below a gitlink without a repo there; what git ignores in the worktree is named.
 //   (2) Main has a submodule set up: the copy is deleted normally, commits and open work of the repo are in main. A `.git` that is
 //       no repo (a test fixture, a copied submodule folder) and a file below a gitlink without a repo do not stop it either.
+//   (3) An old commit with a flaw fsck rejects (bad time zone) stops neither the bundle of a new repo nor a branch of a code repo.
 //   (4) "Delete anyway" goes on part by part: a new repo without a bundle, a branch whose commit is missing and a file above the cap
 //       of the tar cost nothing else its backup; the unbundled repo is in the tar as it is, the report names branch and file.
 //   (5) A partial clone whose source is gone stops the removal, and the message says what helps.
@@ -23,6 +24,8 @@
 //   fetch.js WIP `add -u` without the exclusion of dead submodules          => (2) red
 //   clearAway.js stepLayer: a `.git` without a repo needs a bundle          => (2) red
 //   layer.js IGNORED_SCRIPT asks about paths below a gitlink                => (2) red
+//   returnPath.js restore with fsck                                         => (3) red (new repo)
+//   returnPath.js FSCK without the harmless flaws                           => (3) red (code repo)
 //   layer.js attempt always throws                                          => (4) red
 //   returnPath.js `tar` without `fit`                                       => (4) red
 //   clearAway.js stepLayer without the check of `listen.unreadable`         => (6) red
@@ -141,6 +144,24 @@ test("(2) main has a submodule set up: the copy is deleted normally; a `.git` th
     assert.match(git(app, "ls-tree", "refs/heads/copy/k1/wip", "sub"), /^160000 /, "the gitlink of the submodule stays as it was");
     for (const [rel, text] of Object.entries(files)) assert.equal(inTar(openTar(out), `app/${rel}`), text, rel);
     nothingLeftOver(b, "(2)");
+  });
+});
+
+test("(3) a commit with a flaw of old tools (bad time zone) stops neither the bundle of a new repo nor a branch of a code repo", async () => {
+  await withCopy(situationDefault, async ({ b }) => {
+    const k = await buildCopy(b);
+    const old = path.join(b.s.path, "old");
+    newRepo(b, old);
+    const flawed = "T=$(git rev-parse HEAD^{tree}); git update-ref refs/heads/flawed $(printf 'tree %s\\nauthor A <a@example.com> 1313584730 +051800\\ncommitter A <a@example.com> 1313584730 +051800\\n\\nold\\n' $T | git hash-object -t commit -w --stdin --literally)";
+    for (const dir of [old, b.app]) shell(b, dir, flawed);
+    // A flaw no list of harmless ones names: cbase's own bundle of a new repo is not judged at all.
+    shell(b, old, "T=$(git rev-parse HEAD^{tree}); git update-ref refs/heads/odd $(printf 'tree %s\\ncommitter A <a@example.com> 1313584730 +0200\\n\\nodd\\n' $T | git hash-object -t commit -w --stdin --literally)");
+    const out = await remove(b, k, { retrieve: ["old"] });
+    removed(out);
+    assert.match(git(b.app, "cat-file", "-p", "refs/heads/copy/k1/flawed"), /\+051800/);
+    assert.match(git(old, "cat-file", "-p", "flawed"), /\+051800/, JSON.stringify(out.report.layer.denied));
+    assert.match(git(old, "cat-file", "-p", "odd"), /odd$/);
+    nothingLeftOver(b, "(3)");
   });
 });
 
