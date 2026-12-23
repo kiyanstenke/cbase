@@ -99,6 +99,23 @@ export function sameOriginRequest(req) {
   return origin.host === hostUrl(h.host, origin.protocol)?.host || origin.origin === publicOrigin()?.origin;
 }
 
+// ── The open connections of a session ───────────────────────────────────────────────────────────────────────────────────────
+// What a session opened (event streams, downloads, tunnels) ends when it signs out — the user's other devices keep theirs (locking
+// and deleting a user close all of them: proxy.js closeStreams).
+export function sessionConnections() {
+  const open = new Map(); // session token → Set of responses and sockets
+  return {
+    add(token, connection) {
+      if (connection.destroyed) return;
+      const set = open.get(token) || new Set();
+      open.set(token, set.add(connection));
+      connection.once("close", () => { set.delete(connection); if (!set.size && open.get(token) === set) open.delete(token); });
+    },
+    close(token) { for (const c of [...(open.get(token) || [])]) c.destroy(); },
+    get sessions() { return open.size; },
+  };
+}
+
 // ── The key of an address for the brake ──────────────────────────────────────────────────────────────────────────────────────
 // Counting per FULL address would mean /128 for IPv6, yet a connection gets a whole /64 (often more), and a requester could take
 // a new address from it per attempt: no limit reached, and every attempt costing a scrypt. A phone with privacy addresses also

@@ -128,6 +128,8 @@ rejects or reports expired.
   `ORIGIN`): `Sec-Fetch-Site` must be `same-origin` or `none`; where the browser sends none, `Origin` must be the gateway's own
   address. Requests with neither header (iOS app, desktop tunnel, curl) are not affected, nor are public file links. A link on
   another page to a `/api/…` address therefore answers 403; opened from the address bar it works.
+- **Signing out** closes the event streams and tunnels of that session; the user's other devices keep theirs. A tunnel ticket
+  belongs to the session that fetched it.
 - **No delivery token any more:** `/gw/ingest-tokens` is gone, the table `ingest_tokens` is dropped at start, and `/api/ingest/*`
   is a path like any other — 401 without a session, without waking a backend.
 - **Deleting a user** locks first (sessions, login, container start), then tears down; the user disappears only when the container

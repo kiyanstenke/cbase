@@ -24,7 +24,7 @@ import { publicLinks } from "./public-links.js";
 import { ACCOUNT_DELETE_PATH, CONTAINER_ACTIONS, ADMINISTRATION_JUMP } from "./administration-contract.js";
 import {
   requestUrl, clientAddress, installErrorPolicy, loginBrake, parseCookies as cookiesFrom, checkSlots,
-  forwardedProto, HSTS, httpsAddress, sameOriginRequest,
+  forwardedProto, HSTS, httpsAddress, sameOriginRequest, sessionConnections,
 } from "./outerShell.js";
 
 // An unhandled rejection is reported and does not end the gateway — the reasoning is in outerShell.js installErrorPolicy. A
@@ -86,7 +86,10 @@ function setSessionCookie(res, token) {
 const clearSessionCookie = (res) =>
   res.setHeader("set-cookie", `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${SECURE ? "; Secure" : ""}`);
 
-const sessionOf = (req) => users.getSession(parseCookies(req)[COOKIE]);
+const sessionTokenOf = (req) => parseCookies(req)[COOKIE];
+const sessionOf = (req) => users.getSession(sessionTokenOf(req));
+// What each session has open — signing out closes it (outerShell.js sessionConnections).
+const connections = sessionConnections();
 
 // The two questions before anything else, for requests and upgrades alike (outerShell.js): did it come over plain http although TLS
 // stands in front (GW_SECURE), and does another page ask? The first refusal of the second kind is logged with the way out: behind a
@@ -446,7 +449,9 @@ async function handle(req, res) {
     }
 
     if (p === "/gw/logout" && m === "POST") {
-      users.deleteSession(parseCookies(req)[COOKIE]);
+      const token = sessionTokenOf(req);
+      users.deleteSession(token);
+      connections.close(token); // this session's streams and tunnels, not the user's other devices
       clearSessionCookie(res);
       return send(res, 200, { ok: true });
     }
@@ -543,10 +548,11 @@ async function handle(req, res) {
       }
 
       // One-time ticket for the port tunnel: WebSocket clients (Node/undici) send no cookies — the client fetches a short-lived
-      // ticket here, authenticated, and attaches it to the upgrade URL. Usable once, valid 30 s.
+      // ticket here, authenticated, and attaches it to the upgrade URL. Usable once, valid 30 s — and only as long as the session
+      // that fetched it: the tunnel belongs to that session.
       if (p === "/gw/tunnel-ticket" && m === "POST") {
         const ticket = crypto.randomBytes(24).toString("hex");
-        tunnelTickets.set(ticket, { userId: sess.user.id, expires: Date.now() + 30_000 });
+        tunnelTickets.set(ticket, { session: sessionTokenOf(req), expires: Date.now() + 30_000 });
         return send(res, 200, { ticket });
       }
 
@@ -719,6 +725,7 @@ async function handle(req, res) {
       const { port } = await ensureBackend(sess.user.id);
       // the session no longer holds after the wait (locked, deleted, new password) — then no stream that would stay open afterwards.
       if (sessionOf(req)?.user.id !== sess.user.id) return send(res, 401, { error: "not signed in", gateway: true });
+      connections.add(sessionTokenOf(req), res);
       return proxyRequest(req, res, { port, userId: sess.user.id, onActivity: () => touch(sess.user.id) });
     }
 
@@ -741,7 +748,7 @@ server.headersTimeout = 60_000;
 // ── Port tunnel: pass the WebSocket upgrade on /api/tunnel through to the container ──
 // The gateway speaks NO WebSocket protocol — it only checks the ticket (or cookie), writes the upgrade request raw to the
 // container and then splices both TCP sockets. Framing is settled between client (undici WebSocket) and backend (ws).
-const tunnelTickets = new Map(); // ticket -> { userId, expires }
+const tunnelTickets = new Map(); // ticket -> { session, expires }
 setInterval(() => {
   const now = Date.now();
   for (const [t, v] of tunnelTickets) if (v.expires < now) tunnelTickets.delete(t);
@@ -767,24 +774,24 @@ async function upgrade(req, socket, head) {
     const isStream = /^\/api\/browsers\/[0-9a-f-]+\/stream$/.test(url.pathname);
     if (url.pathname !== "/api/tunnel" && !isDevtools && !isStream) { socket.destroy(); return; }
     // Auth: one-time ticket from the query or (browser clients/DevTools iframe) the session cookie.
-    let userId = null;
-    let perTicket = false;
     const t = url.searchParams.get("ticket");
     const tk = t ? tunnelTickets.get(t) : null;
-    if (tk && tk.expires > Date.now() && users.isActive(tk.userId)) { userId = tk.userId; perTicket = true; tunnelTickets.delete(t); }
-    else { const sess = sessionOf(req); if (sess) userId = sess.user.id; }
+    if (tk) tunnelTickets.delete(t);
+    const session = tk && tk.expires > Date.now() ? tk.session : sessionTokenOf(req);
+    const userId = users.getSession(session)?.user.id;
     if (!userId) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); socket.destroy(); return; }
 
     const { port } = await ensureBackend(userId);
     if (socket.destroyed) return; // the client left during the wait
-    // Locked or deleted during the wait (with a cookie also: new password) — then no tunnel. closeStreams saw only the sockets
+    // Signed out, locked, deleted or given a new password during the wait — then no tunnel. closeStreams saw only the sockets
     // already carried in that time; this one would otherwise have stayed open after the lock.
-    if (!(perTicket ? users.isActive(userId) : sessionOf(req)?.user.id === userId)) {
+    if (users.getSession(session)?.user.id !== userId) {
       try { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); } catch {}
       socket.destroy();
       return;
     }
     touch(userId);
+    connections.add(session, socket);
     const done = trackStream(userId, socket); // open tunnel = active (idle reaper); closable via closeStreams
 
     const up = net.connect({ host: "127.0.0.1", port }, () => {

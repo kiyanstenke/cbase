@@ -1,4 +1,4 @@
-// Who gets in, and how: TLS in front of the gateway, the origin of a request. Against the REAL process
+// Who gets in, and how: TLS in front of the gateway, the origin of a request, the connections of a session. Against the REAL process
 // (index.js as a child, gateway-harness.mjs) and an echo backend; the pure rules (outerShell.js) at the end.
 //
 //   (1) GW_SECURE=1 and a trusted `X-Forwarded-Proto: http`: GET/HEAD ⇒ 308 to the same address under https (never another host), any
@@ -7,16 +7,19 @@
 //   (2) A request of another page — Sec-Fetch-Site other than same-origin/none, or without it a foreign or "null" Origin — is 403 on
 //       /gw/*, /api/* and every upgrade, and neither changes anything nor reaches the backend. The own page, the desktop client
 //       (Sec-Fetch-Site: none; its tunnel sends neither header) and curl pass; public links and the web UI are not asked.
+//   (3) Signing out closes the event stream and both kinds of tunnels (cookie, ticket) of THIS session; another session of the same
+//       user keeps its own. A ticket ends with the session that fetched it.
 //
 // COUNTER-TESTS (index.js): `overHttp` always false ⇒ (1) red; the HSTS line removed ⇒ (1) red; `fromElsewhere` always false ⇒ (2) red,
-// only in upgrade() ⇒ (2) red.
+// only in upgrade() ⇒ (2) red; `connections.close` removed ⇒ (3) red; closeStreams(userId) in its place ⇒ (3) red (the other device).
 //
 // No clock: waits on answers, on requests at the echo backend and on closed connections.
 import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
+import { RIPCORD_MS } from "../../server/backend/test/ripcord.mjs";
 import { prepareSetup } from "./gateway-harness.mjs";
-import { forwardedProto, httpsAddress, requestUrl, sameOriginRequest } from "./outerShell.js";
+import { forwardedProto, httpsAddress, requestUrl, sameOriginRequest, sessionConnections } from "./outerShell.js";
 
 const PUBLIC = "cbase.example.com";
 const UPGRADE = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
@@ -37,6 +40,11 @@ async function openRaw(gw, path, headers) {
   v.write(`GET ${path} HTTP/1.1\r\nHost: ${PUBLIC}\r\n${headers}\r\n`);
   const text = await v.waitForTruthy(/\r\n\r\n/);
   return { v, status: Number(/^HTTP\/1\.1 (\d{3})/.exec(text || "")?.[1] || 0) };
+}
+/** Waits for an event; the emergency brake (no deadline, it only acts when the event never comes) turns a hang into a red line. */
+function withBrake(event, text) {
+  let brake;
+  return Promise.race([event, new Promise((_, no) => { brake = setTimeout(() => no(new Error(text)), RIPCORD_MS); })]).finally(() => clearTimeout(brake));
 }
 const signedIn = (gw, name, role = "user") => {
   const u = gw.users.createUser({ username: name, password: "correct-123", role });
@@ -130,6 +138,42 @@ test("(2) a request of another page is refused before /gw, /api and every upgrad
   } finally { await gw.end(); }
 });
 
+test("(3) signing out closes this session's stream and tunnels, not those of the user's other device; its tickets end too", async () => {
+  const gw = await prepareSetup();
+  const open = [];
+  try {
+    const { u, cookie } = signedIn(gw, "maintainer");
+    const other = `cbase_gw=${gw.users.createSession(u.id)}`;
+    await gw.start();
+    const ticket = async (c) => JSON.parse((await ask(gw, "POST", "/gw/tunnel-ticket", { cookie: c })).text).ticket;
+    const connectionsOf = async (c) => {
+      const list = [
+        await openRaw(gw, "/api/events", `Cookie: ${c}\r\n`),
+        await openRaw(gw, "/api/tunnel?port=5432", `${UPGRADE}Cookie: ${c}\r\n`),
+        await openRaw(gw, `/api/tunnel?port=5432&ticket=${await ticket(c)}`, UPGRADE),
+      ];
+      open.push(...list);
+      assert.deepEqual(list.map((x) => x.status), [200, 101, 101]);
+      return list.map((x) => x.v);
+    };
+    const mine = await connectionsOf(cookie);
+    const theirs = await connectionsOf(other);
+    const unused = await ticket(cookie);
+
+    assert.equal((await ask(gw, "POST", "/gw/logout", { cookie })).status, 200);
+    await withBrake(Promise.all(mine.map((v) => v.whenClosed)), "the three connections of the ended session are still open");
+    const late = await openRaw(gw, `/api/tunnel?port=5432&ticket=${unused}`, UPGRADE);
+    assert.equal(late.status, 401, "a ticket of the ended session");
+    late.v.end();
+    // The other device: still open, and its session answers (a round trip behind the logout).
+    assert.equal((await ask(gw, "GET", "/api/probe", { cookie: other })).status, 200);
+    assert.deepEqual(theirs.map((v) => v.isClosed()), [false, false, false]);
+  } finally {
+    for (const x of open) x.v.end();
+    await gw.end();
+  }
+});
+
 test("outerShell: X-Forwarded-Proto counts only from a trusted hop; the https address keeps to the own host; GW_PUBLIC_ORIGIN", () => {
   const from = (remoteAddress, headers) => ({ socket: { remoteAddress }, headers });
   assert.equal(forwardedProto(from("127.0.0.1", { "x-forwarded-proto": "HTTP, https" })), "http");
@@ -154,4 +198,18 @@ test("outerShell: X-Forwarded-Proto counts only from a trusted hop; the https ad
   } finally { if (before === undefined) delete process.env.GW_PUBLIC_ORIGIN; else process.env.GW_PUBLIC_ORIGIN = before; }
   assert.equal(sameOriginRequest({ headers: { host: "cbase.example.com:443", origin: "https://cbase.example.com" } }), true, "the default port");
   assert.equal(sameOriginRequest({ headers: { origin: "https://cbase.example.com" } }), false, "an Origin without a Host");
+});
+
+test("outerShell: sessionConnections forgets what closed and never remembers what is already closed", () => {
+  const c = sessionConnections();
+  const fake = () => { const f = { destroyed: false, on: [], once: (_e, fn) => f.on.push(fn), destroy: () => { f.destroyed = true; for (const fn of f.on.splice(0)) fn(); } }; return f; };
+  const [a, b, d] = [fake(), fake(), fake()];
+  c.add("s1", a); c.add("s1", b); c.add("s2", d);
+  a.destroy();
+  c.close("s1");
+  assert.deepEqual([b.destroyed, d.destroyed, c.sessions], [true, false, 1]);
+  c.add("s3", b);
+  d.destroy();
+  assert.equal(c.sessions, 0);
+  c.close("unknown");
 });
