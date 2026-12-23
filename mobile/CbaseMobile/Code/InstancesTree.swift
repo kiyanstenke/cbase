@@ -13,6 +13,7 @@ import Foundation
 //   - `progress` per instance, `copyProgressFrom` and `progressDetail`: twin of web/src/lib/api/copy-progress.ts (the web keeps the
 //     type and allowlist there because the "Active runs" pill reads them too) — a broken core is NO progress, single fields beside
 //     it fall back to nil.
+//   - `AnswerOrder` has no twin: the web fetches one after the other (retrievalAirlock).
 //   - `chatInstanceOptions` delivers in EVERY converted project at least main — the choice below offers "Create copy …"
 //     (Chat/ChatHeader.swift).
 // Foundation only, no L(…): the test compiles the file alone.
@@ -23,6 +24,19 @@ enum InstancesTree {
     static let liveInstance: [String] = ["ready", "start", "stopped"]
     /// The state of a copy row (stack_copies) in which a chat may switch into the copy (runs/instance-switch.js instanceChoice).
     static let copyReady = "ready"
+
+    /// Fetches overlap (the tick, an event, an own action): only an answer asked for LATER than the last one taken counts, otherwise an
+    /// old one arriving late would stand until the next tick.
+    struct AnswerOrder {
+        private var asked = 0
+        private var taken = 0
+        mutating func ask() -> Int { asked += 1; return asked }
+        mutating func take(_ n: Int) -> Bool {
+            guard n > taken else { return false }
+            taken = n
+            return true
+        }
+    }
 
     struct Waiting: Equatable, Hashable, Sendable {
         /// "queue" | "storage"

@@ -400,6 +400,18 @@ test("iOS: error response without text carries the status code, IGNORED_FILES as
   assert.match(swift("Code/CopyCreate.swift"), /case "MAIN_STOPPED":\s*return L\(/, "MAIN_STOPPED without own words");
 });
 
+// Counter-tests: `dismiss` in BranchSwitch.swift without the STILL_OPEN line => red (the list kept discarded files, the next try is 400);
+// `load` in ProjectInstances.swift without `order.take` => red.
+test("iOS: a partly discarded list keeps only what is still open; an answer that arrives late does not replace a later one", () => {
+  const swift = (rel) => withoutComments(read(`../mobile/CbaseMobile/${rel}`));
+  const branch = swift("Code/BranchSwitch.swift");
+  const dismiss = branch.slice(branch.indexOf("private func dismiss() async"), branch.indexOf("private func stackRestart() async"));
+  assert.match(dismiss, /e\.code == "STILL_OPEN" \{ open = Self\.openFrom\(e, o\.branch\) \}/);
+  const page = swift("Code/ProjectInstances.swift");
+  const load = page.slice(page.indexOf("func load(fresh"), page.indexOf("func running("));
+  assert.match(load, /let mine = order\.ask\(\)[\s\S]*await client\.data\([^\n]*\n\s*guard order\.take\(mine\) else \{ return \}[\s\S]*if order\.take\(mine\) \{ self\.error/);
+});
+
 // Counter-test: the menu entry again only for `stopped` => red (the start of a main in `error` was allowed and nowhere to click).
 test("menu: Start stands wherever actionsOf allows it (stopped, main in error), on the web and in the app", () => {
   assert.match(withoutComments(read("src/components/projects/InstancesPage.tsx")), /i\.state === "stopped" \|\| a\.start\.on \? \(\s*<MenuEntry label=\{t\("Start"\)\}/);

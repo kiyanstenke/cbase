@@ -307,8 +307,7 @@ struct BranchSwitchSheet: View {
             switched = L("“{repo}” is now on {branch}.", ["repo": r.title, "branch": branch])
             restart = nil
         } catch let e as APIError where e.code == "OPEN_CHANGES" {
-            let files = (e.body?["files"]?.arrayValue ?? []).compactMap { CopyDeleteModel.text($0) }
-            open = (files, max(e.body?["count"]?.intValue ?? files.count, files.count), branch)
+            open = Self.openFrom(e, branch)
         } catch let e as APIError where e.code == "IGNORED_FILES" {
             let files = (e.body?["files"]?.arrayValue ?? []).compactMap { CopyDeleteModel.text($0) }
             ignored = (files, max(e.body?["count"]?.intValue ?? files.count, files.count))
@@ -322,6 +321,12 @@ struct BranchSwitchSheet: View {
         await load()
     }
 
+    /// The files an answer names as open (409 OPEN_CHANGES, STILL_OPEN).
+    private static func openFrom(_ e: APIError, _ branch: String) -> (files: [String], count: Int, branch: String) {
+        let files = (e.body?["files"]?.arrayValue ?? []).compactMap { CopyDeleteModel.text($0) }
+        return (files, max(e.body?["count"]?.intValue ?? files.count, files.count), branch)
+    }
+
     /// Discard exactly the reported files, then the same switch once more, in the SAME repo (`r`), not the meanwhile chosen one.
     private func dismiss() async {
         guard let r = selected, let o = open, !o.files.isEmpty else { return }
@@ -332,6 +337,8 @@ struct BranchSwitchSheet: View {
         } catch {
             running = false
             self.error = InstancesPageModel.errorText(error)
+            // Part of it is gone: only what the server still names may be asked for again (a discarded file is unknown to it).
+            if let e = error as? APIError, e.code == "STILL_OPEN" { open = Self.openFrom(e, o.branch) }
             await load()
             return
         }

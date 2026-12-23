@@ -29,6 +29,7 @@
 //   - `actionFrom` with `stacks` as `[]` instead of nil when the field is no list (case "dismiss" with `stacks: "x"`);
 //   - `progressDetail` with `restMin` also at `overrun` (case `overrun: true, restMs: 0`);
 //   - `copyProgressFrom` without the check `step <= steps` (case `step: 7`);
+//   - InstancesTree.swift `AnswerOrder.take` without the guard (iOS only: there the fetches overlap);
 //   - `chatInstanceOptions` again with `if copies.isEmpty { return [] }` (field 5: converted without a copy).
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
@@ -307,9 +308,13 @@ let results: [Any] = (root["trees"] as! [Any]).map { raw in
         "open": open.map { nn(IB.openParam($0, tree)) },
     ] as [String: Any]
 }
+// Asked 1, 2, 3; the answers arrive as 2, 1, 3, 3.
+var order = IB.AnswerOrder()
+let asked = [order.ask(), order.ask(), order.ask()]
+let taken = [asked[1], asked[0], asked[2], asked[2]].map { order.take($0) }
 let names = root["names"] as! [String]
 let result: [String: Any] = [
-    "results": results,
+    "results": results, "taken": taken,
     "withoutTree": open.map { nn(IB.openParam($0, nil)) },
     "baseWithout": IB.baseOptions(nil).map(option),
     "fields": (root["fields"] as! [String]).map { IB.chatInstanceOptions(fieldOf($0)).map(option) },
@@ -333,7 +338,8 @@ test("Binding: web and iOS read the instance tree the same — allowlist, situat
   fs.writeFileSync(file, JSON.stringify({ trees: TREES, open: OPEN, fields: FIELDS.map((f) => JSON.stringify({ instance: f })), names: NAMES, actions: ACTIONS,
     progressItems: PROGRESS_ITEMS, states: STATES }));
   const web = runWeb(file);
-  const ios = runIos(file);
+  const { taken, ...ios } = runIos(file);
+  assert.deepEqual(taken, [true, false, true, false], "an answer asked for earlier replaces a later one");
 
   // The cases measure something: a full tree, every situation, every part situation, every service action, every reason, options with copies.
   assert.equal(web.results.length, TREES.length);

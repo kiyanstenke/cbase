@@ -90,6 +90,7 @@ final class InstancesPageModel: ObservableObject {
     @Published var notice: String?
     /// What is being worked on right now (`<action>:<instance>` or `service:<instance>:<id>`).
     @Published private(set) var working: Set<String> = []
+    private var order = InstancesTree.AnswerOrder()
 
     init(client: APIClient, projectId: String) {
         self.client = client
@@ -101,8 +102,10 @@ final class InstancesPageModel: ObservableObject {
     func load(fresh: Bool = false) async {
         var query = InstancesTree.openParam(opened.map { [$0] } ?? [], tree).map { [URLQueryItem(name: "open", value: $0)] } ?? []
         if fresh { query.append(URLQueryItem(name: "fresh", value: "1")) }
+        let mine = order.ask()
         do {
             let data = try await client.data("/api/projects/\(projectId)/instances", query: query)
+            guard order.take(mine) else { return }
             if let b = InstancesTree.readTree(try? JSONSerialization.jsonObject(with: data)) {
                 tree = b
                 error = nil
@@ -110,7 +113,7 @@ final class InstancesPageModel: ObservableObject {
                 error = L("The server's answer is not an instance tree.")
             }
         } catch {
-            self.error = error.localizedDescription
+            if order.take(mine) { self.error = error.localizedDescription }
         }
     }
 
