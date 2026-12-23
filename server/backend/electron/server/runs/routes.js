@@ -997,7 +997,7 @@ export async function runChatRoutes(ctx) {
         }
         // Change the provider of a chat, ONE operation (web and iOS call it): a CLI session belongs to its provider, so the
         // conversation is summarized first and the summary, provider and model are set together (runs/post-run.js, `change`). If the
-        // old provider is at its limit, the new one summarizes. If neither can, NOTHING changes: 409 `PROVIDER_NOT_SWITCHED` with
+        // old provider cannot (limit, logged out), the new one summarizes. If neither can, NOTHING changes: 409 `PROVIDER_NOT_SWITCHED` with
         // the reason. Slow as /compact: 202 `pending`, the outcome comes as `compacted` / `compact_failed` (with `switch: true`).
         if (sub === "/provider-switch" && m === "POST") {
           const b = await readBody(req);

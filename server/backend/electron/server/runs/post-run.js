@@ -313,7 +313,8 @@ function clearChatContext(chat) {
 //
 // `change` — `{ provider, model }`: the chat goes to ANOTHER provider with this summary (POST …/provider-switch,
 // runs/routes.js), one operation: summary, provider and model stand in ONE UPDATE, before the queue starts in the finally. If the
-// chat's own provider is at its limit, the new one writes the summary; nothing is parked — a compaction made up for after the
+// chat's own provider cannot write the summary — at its limit, logged out, broken: often the very reason to leave it —, the new one
+// does; only a history that is too long is no reason to ask a second time. Nothing is parked — a compaction made up for after the
 // reset would summarise with a provider the chat has left. If neither can, the chat stays as it was and the error says so.
 async function compactChatContext(chat, { auto = false, percent = 0, overruled = false, instruction = "", change = null } = {}) {
   const id = chat.id;
@@ -373,7 +374,8 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
       // `chatId`: the compaction runs between two turns and checks the start gate itself — an intercepted call lands via
       // the catch below on the parking path, as a GATE row (`e.gate`), not as a time limit. Sandboxed — no cwd.
       raw = await summarize(providerForChat(chat), model).catch((e) => {
-        if (!change || e?.tooLong || !(e?.gate || isLimitError(e))) throw e;
+        if (!change || e?.tooLong) throw e;
+        console.warn(`[compact] ${id}: ${providerForChat(chat)} cannot summarize (${String(e?.message || e).slice(0, 200)}) — asking ${change.provider}`);
         return summarize(change.provider, change.model || defaultModelFor(change.provider));
       });
     } catch (e) {

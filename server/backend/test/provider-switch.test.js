@@ -2,7 +2,8 @@
 // provider and model stand together — or nothing changes.
 //   (1) The old provider summarizes: the first turn at the new one begins with the summary, a message sent meanwhile too.
 //   (2) The old provider is at its limit: the new one summarizes; no compaction stays parked with the old one, and one parked
-//       earlier is dropped.
+//       earlier is dropped. The same for any other reason the old one cannot, such as being logged out (2b) — only not for a
+//       history that is too long.
 //   (3) Neither can: 409 with the reason, the chat keeps provider, model and session; nothing is parked.
 //   (4) A slow summary: 202 `pending`, the outcome on the stream; nothing to summarize: only provider and model change.
 //   (5) PATCH `provider` with an unsummarized conversation is refused (clients that still compact and switch in two steps),
@@ -36,6 +37,7 @@ const claude = fakeClaude({
   else {
     fs.appendFileSync(path.join(LOCATION, "compactions.jsonl"), JSON.stringify({ provider: "claude" }) + "\\n");
     if (fs.existsSync(path.join(LOCATION, "claude-limit"))) { process.stderr.write("You've hit your session limit. Try again in 2 hours.\\n"); process.exit(1); }
+    if (fs.existsSync(path.join(LOCATION, "claude-out"))) { process.stderr.write("Invalid API key · Please run /login\\n"); process.exit(1); }
     Promise.resolve(fs.existsSync(path.join(LOCATION, "hold")) ? gate("summary") : null).then(() => respond("SUMMARY-CLAUDE"));
   }`,
 });
@@ -108,6 +110,19 @@ test("(2) the old provider is at its limit: the new one summarizes, no compactio
     await send(ctx, "which word?");
     await ctx.waitForQuiet();
     assert.match(turns(ctx).at(-1).text, /SUMMARY-CODEX/);
+  }, cli);
+});
+
+test("(2b) the old provider is logged out: the chat can leave it all the same", async () => {
+  await withAgentsServer(async (ctx) => {
+    await talked(ctx);
+    flag(ctx, "claude-out");
+    const r = await change(ctx);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(compactions(ctx), ["claude", "codex"]);
+    const c = store.getChat(ctx.chat.id);
+    assert.equal(c.provider, "codex");
+    assert.match(c.contextSummary, /SUMMARY-CODEX/);
   }, cli);
 });
 
