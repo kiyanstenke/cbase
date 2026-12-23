@@ -23,6 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { gitRun } from "../runtime/git-run.js";
+import { worktreeWorkSync } from "../runtime/worktree-work.js";
 
 import { PROJECT_REPO_SECTION, PROJECT_REPO_KEY, isProjectRepo } from "../git.js";
 import { formatModelRef, mcpOfTheType, parseModelRef, withParent } from "./contract.js";
@@ -190,8 +191,10 @@ const git = (args, cwd) => gitRun(null, cwd, args, { fallback: () => gitInB(args
  * `git worktree prune` — so the entry under .git/worktrees/ falls even if the folder is already gone or the caller
  * removes it itself. The branch `cbase/agent-<aid>` STAYS: it lives in the project's repo, not in the runtime folder,
  * and carries the agent's commits. Nothing without a repo. → true if `remove` succeeded. ONLY WITHOUT an instance: with
- * one, the same step goes as a teardown job into the project container (runs/git-post-work.js).
+ * one, the same step goes as a teardown job into the project container (runs/git-post-work.js). The caller asks
+ * `worktreeCarriesWork(dir)` first — `--force` would take open files and commits no branch holds along.
  */
+export const worktreeCarriesWork = (dir) => worktreeWorkSync({ dir }, (args) => git(args, dir)).changed;
 export function unregisterWorktree({ dir, repo } = {}) {
   if (!dir || !repo || !fs.existsSync(repo)) return false;
   const r = git(["worktree", "remove", "--force", dir], repo);
@@ -676,10 +679,8 @@ export function createAgentRuntime({
       }
       return text;
     }
-    const dirty = git(["status", "--porcelain"], wt.dir);
     // The agent's own commits count just like uncommitted changes: both are work an automatic clean-up would destroy.
-    const ahead = wt.base ? git(["rev-list", "--count", `${wt.base}..HEAD`], wt.dir) : { ok: false, out: "0" };
-    const changed = Boolean(dirty.out) || (ahead.ok && Number(ahead.out) > 0);
+    const { changed } = worktreeWorkSync({ dir: wt.dir, base: wt.base, branch: wt.branch }, (args) => git(args, wt.dir));
     if (changed) return `Worktree with changes is left standing: ${wt.dir} (branch ${wt.branch}).`;
     git(["worktree", "remove", "--force", wt.dir], wt.repo);
     git(["branch", "-D", wt.branch], wt.repo);

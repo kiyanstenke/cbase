@@ -3,7 +3,7 @@
 // In the background the worktree is the cwd of the child chat (resolveCwd), in the foreground the cwd stays and the worktree
 // is added via --add-dir (do-run.js runAddDirs). Unchanged it is removed at the end, changed it stays (path in the view, in
 // the completion notice or as a silent hint). Without a project 400 `project`, without a repo 400 `repo`; deleting the chat
-// cleans up with force.
+// leaves a changed one standing.
 //
 // Main seam via `withAgentsServer` with a project whose folder is a temp repo. The fake main agent stores per call text, cwd,
 // --add-dir and system prompt under prompts.jsonl, calls `cbase_workflow_start` through the REAL cbase MCP server on every
@@ -196,10 +196,17 @@ test("background: two worktree runs under the project lock run at the same time,
     assert.ok(!noticeB.text.includes("Worktree with changes"), "the cleaned-up one is not named");
     await waitForTruthy(() => !running.has(chat.id), "turn of the orchestrator finished");
 
-    // Deleting cleans up with force - the changed one too.
-    const way = await raw(`${base}/api/chats/${chat.id}`, "DELETE");
-    assert.equal(way.status, 200, JSON.stringify(way.body));
-    await waitForTruthy(() => !fs.existsSync(za.worktreePath) && !branches(projPath).includes(`cbase/graph-${za.id.slice(0, 8)}`), "worktree cleaned up on deleting");
+    // Deleting the chat asks the same question: the worktree with changes stays, with its branch.
+    const said = [];
+    const log = console.log;
+    console.log = (...x) => { said.push(x.join(" ")); log(...x); };
+    try {
+      const way = await raw(`${base}/api/chats/${chat.id}`, "DELETE");
+      assert.equal(way.status, 200, JSON.stringify(way.body));
+      await waitForTruthy(() => said.some((x) => x.includes(za.worktreePath) && x.includes("it stays")), "the worktree was checked on deleting");
+    } finally { console.log = log; }
+    assert.ok(fs.existsSync(za.worktreePath));
+    assert.ok(branches(projPath).includes(`cbase/graph-${za.id.slice(0, 8)}`));
   }, { claude });
 });
 

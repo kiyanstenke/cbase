@@ -128,6 +128,38 @@ test("a repo as project folder: run folder = worktree, .env copied, node_modules
   assert.equal(fs.readFileSync(path.join(proj, ".env"), "utf8"), "SECRET=1\n");
 });
 
+// Every state in which the run's commit hangs on nothing but what the removal takes along: its branch, the worktree's HEAD, its reflog.
+const LEAVE_THE_COMMIT = {
+  "HEAD detached on the start": (dir) => git(["checkout", "-q", "--detach", "main"], dir),
+  "HEAD on another branch": (dir) => git(["switch", "-qc", "compare", "main"], dir),
+  "branch deleted, HEAD detached on the start": (dir) => {
+    const own = git(["symbolic-ref", "--short", "HEAD"], dir);
+    git(["checkout", "-q", "--detach", "main"], dir);
+    git(["branch", "-D", own], dir);
+  },
+  "reset to the start (only the reflog)": (dir) => git(["reset", "-q", "--hard", "main"], dir),
+};
+for (const [what, leave] of Object.entries(LEAVE_THE_COMMIT)) test(`a commit of the run counts as work wherever HEAD stands at the end: ${what}`, async (t) => {
+  const { base, root } = temp(t);
+  const proj = repo(path.join(base, "app"));
+  const info = await createGraphWorktree({ startId: "0f0f1e1e2d2d", project: { name: "App", path: proj }, root });
+  write(path.join(info.dir, "work.txt"), "hours of work\n");
+  git(["add", "-A"], info.dir);
+  git(["commit", "-qm", "the work"], info.dir);
+  const commit = git(["rev-parse", "HEAD"], info.dir);
+  leave(info.dir);
+  assert.equal(git(["status", "--porcelain"], info.dir), "", "the tree is clean");
+  assert.equal(await graphWorktreeChanged(info), true);
+  assert.deepEqual(await removeGraphWorktree(info), { removed: false, changed: true, error: [] });
+  assert.ok(fs.existsSync(info.dir), "the worktree stays");
+  // Once a branch somebody keeps holds the commit, the reflog alone is no reason to stay.
+  if (what.includes("reflog")) {
+    git(["branch", "kept", commit], proj);
+    assert.deepEqual(await removeGraphWorktree(info), { removed: true, changed: false, error: [] });
+    assert.equal(git(["rev-parse", "kept"], proj), commit);
+  }
+});
+
 test("git add -A does not take the links (info/exclude), the main folder stays as it was, no line twice", async (t) => {
   const { base, root } = temp(t);
   const proj = repo(path.join(base, "app"));

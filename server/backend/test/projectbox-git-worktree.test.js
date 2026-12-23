@@ -329,6 +329,31 @@ test("(4) graph worktree with an instance: create, check, remove in the containe
   });
 });
 
+test("(4b) the teardown in the container sees a commit on the branch although HEAD stands elsewhere — of a graph worktree and of a subagent's", async () => {
+  await unit(async ({ o, inst }) => {
+    const K = path.join(o.location, "proj", "till");
+    createRepo(K, o.env);
+    const root = locationFor({ projectId: "p1", converted: true }).worktrees;
+    const info = await createGraphWorktree({ startId: "4b4b4b4b4b4b4b4b", project: { id: "p1", name: "Till", path: K }, root });
+    fs.writeFileSync(path.join(info.dir, "fresh.txt"), "work\n");
+    realGit(info.dir, ["add", "."], o.env);
+    realGit(info.dir, ["commit", "-q", "-m", "the work"], o.env);
+    const commit = realGit(info.dir, ["rev-parse", "HEAD"], o.env).trim();
+    realGit(info.dir, ["checkout", "-q", "--detach", "main"], o.env);
+    assert.deepEqual(await removeGraphWorktree(info), { removed: false, changed: true, error: [] });
+    assert.equal(realGit(K, ["rev-parse", `refs/heads/${info.branch}`], o.env).trim(), commit, "branch and commit stay");
+    // The deletion of a chat names neither base nor branch: a detached HEAD holds the only commit.
+    const dir = path.join(root, "agent-b1");
+    realGit(K, ["worktree", "add", "-q", "--detach", dir, "main"], o.env);
+    fs.writeFileSync(path.join(dir, "fresh.txt"), "work\n");
+    realGit(dir, ["add", "."], o.env);
+    realGit(dir, ["commit", "-q", "-m", "detached work"], o.env);
+    const r = await worktreeTeardown(inst, { who: "test", worktrees: [{ repo: K, dir }] });
+    assert.equal(r.changed, true, JSON.stringify(r));
+    assert.ok(fs.existsSync(dir));
+  });
+});
+
 // ── (5) Delete path ─────────────────────────────────────────────────────────────────────────────────────────────────────
 test("(5) delete path with an instance: checked in the container, unchanged gone, changed stays with a warning — no git in B", async () => {
   await unit(async ({ o }) => {

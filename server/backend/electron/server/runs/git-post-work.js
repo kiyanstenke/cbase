@@ -16,8 +16,9 @@
 //             links?: [path], folder? }
 //     1. CHECK (contract: "no cleanup removes a worktree with unsaved changes" — there is no `force` here): per
 //        existing folder `status --porcelain -z` (with `allUnversioned` every unversioned file individually)
-//        without the `own` paths, and with `base` commits in `base..HEAD`. If ONE carries something ⇒ nothing is
-//        removed (`changed`). A git that does not answer does not mean "unchanged": then everything stays.
+//        without the `own` paths, and commits that only HEAD, the branch to be deleted or the worktree's reflog hold
+//        (the rule: runtime/worktree-work.js). If ONE carries something ⇒ nothing is removed (`changed`). A git that
+//        does not answer does not mean "unchanged": then everything stays.
 //     2. resolve the `links` — no teardown may reach into the `node_modules` of the main folder; IN the project
 //        container (see below);
 //     3. per worktree `worktree remove --force <dir>` (only if the folder exists), `worktree prune`, and with
@@ -83,6 +84,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { commandRun, containerPaused, containerStands, gitRun, lfsFetch, networkHosts, accessAsEnvironment } from "../runtime/git-run.js";
+import { worktreeWork } from "../runtime/worktree-work.js";
 import * as store from "../store.js";
 import { locationFor, worktreeRoot } from "./runtime-location.js";
 
@@ -301,19 +303,6 @@ export async function lfsInWorktree(inst, dir) {
   }
 }
 
-// The rows of `status --porcelain -z` as paths (relative to the worktree root); for renames both count.
-function porcelainPaths(out) {
-  const parts = String(out || "").split("\0");
-  const paths = [];
-  for (let i = 0; i < parts.length; i++) {
-    const z = parts[i];
-    if (!z) continue;
-    paths.push(z.slice(3));
-    if (z[0] === "R" || z[0] === "C") { paths.push(parts[i + 1] || ""); i++; }
-  }
-  return paths.filter(Boolean);
-}
-
 const list = (a) => (Array.isArray(a) ? a : []);
 const result = (x) => ({ removed: false, changed: false, postWork: false, error: [], ...x });
 
@@ -356,15 +345,9 @@ async function teardownNow(inst, a, { enter = true, limit = null } = {}) {
   // 1. Check — never remove unchecked.
   for (const w of worktrees) {
     if (!fs.existsSync(w.dir)) continue;
-    const st = await g(w.dir, ["status", "--porcelain", "-z", ...(a.allUnversioned ? ["--untracked-files=all"] : [])]);
-    if (st.stands) return stands();
-    if (!st.ok) return result({ changed: true, error: [`status ${w.dir}: ${st.err}`] });
-    if (porcelainPaths(st.out).some((p) => !own.has(path.resolve(w.dir, p.replace(/\/$/, ""))))) return result({ changed: true });
-    if (w.base) {
-      const ahead = await g(w.dir, ["rev-list", "--count", `${w.base}..HEAD`]);
-      if (ahead.stands) return stands();
-      if (!ahead.ok || Number(ahead.out.trim()) > 0) return result({ changed: true, error: ahead.ok ? [] : [`rev-list ${w.dir}: ${ahead.err}`] });
-    }
+    const r = await worktreeWork({ dir: w.dir, base: w.base, branch: w.branch, deleteBranch: Boolean(w.deleteBranch), own, allUnversioned: Boolean(a.allUnversioned) }, (args) => g(w.dir, args));
+    if (r.stands) return stands();
+    if (r.changed) return result({ changed: true, error: r.error ? [r.error] : [] });
   }
   // 2. Resolve the own links — in the project container (see header); the check of a post-work row before that, in the backend.
   const resolve = [];

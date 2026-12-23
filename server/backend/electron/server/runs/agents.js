@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { PROVIDERS, agentHosts, effortDesired, effortRunning, resolveModelRef, runChat, startGateVerdict } from "../providers/index.js";
 import { saverOn, saverField } from "./saver.js";
-import { createAgentRuntime, knowledgeFrame, subagentFrame, workflowStallRule, unregisterWorktree } from "../providers/agent-runtime.js";
+import { createAgentRuntime, knowledgeFrame, subagentFrame, workflowStallRule, unregisterWorktree, worktreeCarriesWork } from "../providers/agent-runtime.js";
 import { adjustableClock } from "../providers/stall-watchdog.js";
 import { subscriptionBooking, meteredBooking } from "../providers/connectors/consumption.js";
 import { codexIntersectionOfTheBuiltins } from "../providers/codex-builtins.js";
@@ -1215,11 +1215,9 @@ export function cleanUpAgent(chatId, agentId, { rm = removeAgentLane, warn = con
 
 /**
  * Remove the worktrees of a chat's subagents when the chat falls. The only caller is the closing path (chat deletion),
- * AFTER closing the cores and BEFORE the records are deleted — the records name folder and repo. A changed worktree
- * stays at the agent's end (agent-runtime.js releaseWorktree), and its name does not carry the chat id — without this
- * step it would stay forever after the deletion. Only in the runtime folder of a converted project: "nothing of the
- * chat left after deletion" is the runtime folder's promise; a flat worktree stays, and without a project location
- * not even the records are read. Unregister with git (the branch stays), then the rest via removeTrace (root-owned ⇒
+ * AFTER closing the cores and BEFORE the records are deleted — the records name folder and repo. Only in the runtime
+ * folder of a converted project; a flat worktree stays, and without a project location not even the records are read. A
+ * worktree that carries work (runtime/worktree-work.js) stays here too, with a warning — nothing else holds its files. Unregister with git (the branch stays), then the rest via removeTrace (root-owned ⇒
  * `rootFallback`). Never throws.
  * The row step of the closing path reads the entries BEFORE the records are deleted (`agentWorktreeEntries`) and
  * passes them as `opts.entries` — removal happens afterwards.
@@ -1302,6 +1300,12 @@ export function cleanUpWorktreesInRuntimeFolder(chatId, supply, { rootFallback =
           const w = removeTrace(dir, location, { rootFallback, warn });
           if (w) warn(w);
         }).catch((err) => warn(`[agent] ${chatId}: worktree ${dir}: ${err?.message || err}`)));
+        continue;
+      }
+      if (repo && fs.existsSync(dir) && worktreeCarriesWork(dir)) {
+        const w = `[agent] ${chatId}: worktree of the ${who} with changes stays: ${dir}`;
+        warnings.push(w);
+        warn(w);
         continue;
       }
       const unregistered = unregisterWorktree({ dir, repo });

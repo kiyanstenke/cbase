@@ -42,7 +42,7 @@
 // or strip) and in the completion notice; in the foreground a silent hint to the own chat is added ("The worktree with
 // changes stays: …"). In the background the completion notice only goes out AFTER this check — it names the path only
 // if it stays. Checked once per start (remembered in memory). On deletion (graphChatClosed) the worktrees of all rows
-// of the chat or of the child are removed with force before chats/erase.js tidyUp deletes the rows.
+// of the chat or of the child are checked the same way before chats/erase.js tidyUp deletes the rows; one with work stays.
 //
 // Whatever was still on its way to the node agent at the end lapses in the SAME transition that writes the completion
 // notice, for every outcome (finished, failed, stopped — by the agent or by deletion too —, dismissed) and when the
@@ -274,13 +274,16 @@ function foregroundFollowUps(z, run) {
     .catch((e) => console.error("[graph-background] worktree at end:", z.id, e?.message || e));
 }
 
-/** On deletion: the worktrees of all rows of this chat (as orchestrator) and of its child row, with force. */
+/** On deletion: the worktrees of all rows of this chat (as orchestrator) and of its child row — one that carries work stays. */
 function removeWorktrees(chatId) {
   for (const w of store.graphWorktreesOf(chatId)) {
     worktreeChecked.add(w.startId);
     store.changeGraphStart(w.startId, { worktreePath: "" });
-    removeGraphWorktree(w.info, { force: true })
-      .then((r) => { if (r.error.length) console.error("[graph-background] worktree on deletion:", w.startId, r.error.join(" · ")); })
+    removeGraphWorktree(w.info)
+      .then((r) => {
+        if (r.changed) console.log(`[graph-background] ${w.startId}: the worktree ${w.info.dir} carries work — it stays (branch ${w.info.branch})`);
+        if (r.error.length) console.error("[graph-background] worktree on deletion:", w.startId, r.error.join(" · "));
+      })
       .catch((e) => console.error("[graph-background] worktree on deletion:", w.startId, e?.message || e));
   }
 }
@@ -342,7 +345,7 @@ function graphApprovalRulingHook({ chatId }) {
 }
 
 /**
- * Hook "chatClosed": every chat passes through here. First the worktrees of all its rows, with force — as orchestrator
+ * Hook "chatClosed": every chat passes through here. First the worktrees of all its rows — as orchestrator
  * tidyUp deletes the rows right afterwards. Then the case that a child chat fell (deleted by hand) and its
  * orchestrator lives.
  */

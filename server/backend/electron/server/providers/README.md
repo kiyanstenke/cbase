@@ -190,7 +190,8 @@ contract (`contract.js`), not a byte proof.
   knows no container); `makeWorktree` is then asynchronous and stands in `start()` BEFORE the await-free section, and
   a rejected start hands the fresh worktree back as a teardown order (`worktreeBack`). At the turn end `turnEnd`
   awaits the teardown before `settle` writes the report; stop and close hand it over as an order
-  (`releaseWorktree`). Unchanged it falls together with its branch, changed it stays. WITHOUT an instance the core
+  (`releaseWorktree`). Unchanged it falls together with its branch, changed it stays. What counts as changed is
+  the one rule of `../runtime/worktree-work.js` (open files, commits on HEAD, on the branch or only in the reflog). WITHOUT an instance the core
   never asks `gitFor` — the synchronous path in the backend is byte-equal. `unregisterWorktree({ dir, repo })`
   deregisters an agent worktree in the repo (the branch stays).
 - **`confirmSession`:** if the spec carries it (the factory moved the session of a resumed subagent into another

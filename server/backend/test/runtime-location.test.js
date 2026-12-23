@@ -94,7 +94,7 @@ import { DIRS, setDirs } from "../electron/server/app-state.js";
 import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js";
 import { chatProfileDir } from "../electron/server/browser-profiles.js";
-import { idleNow } from "../electron/server/runs/agents.js";
+import { cleanUpWorktreesInRuntimeFolder, idleNow } from "../electron/server/runs/agents.js";
 import { createCard } from "../electron/server/dynworkflows/approval.js";
 import {
   allLocations, attachmentFile, attachmentFolderToRead, attachmentPath, archiveFile, archiveIdFromName, outputFile, chatTraces, serviceLogFile,
@@ -1025,7 +1025,7 @@ const gitIn = (args, cwd) => {
   return r.stdout.trim();
 };
 
-test("(7) the closing path removes the changed worktree of a subagent in the runtime folder — the branch stays", async () => {
+test("(7) the closing path leaves the changed worktree of a subagent in the runtime folder standing", async () => {
   await withGitEnvironment(() => withAgentsServer(async (ctx) => {
     const { chat, dataRoot, base, root } = ctx;
     const p = await project(ctx, "Repo");
@@ -1045,7 +1045,12 @@ test("(7) the closing path removes the changed worktree of a subagent in the run
 
     const res = await fetch(`${base}/api/chats/${chat.id}`, { method: "DELETE", headers: { Connection: "close" } });
     assert.equal(res.status, 200);
-    assert.ok(!fs.existsSync(wt), "after deleting the chat its worktree is gone");
+    assert.ok(fs.existsSync(path.join(wt, "changed.txt")), "the open work outlives the chat — nothing else holds it");
+    assert.ok(gitIn(["worktree", "list", "--porcelain"], repo).includes(`agent-${x}`), "git still knows the worktree");
+    // Once the work is gone from it, the same path removes it (the branch stays).
+    fs.rmSync(path.join(wt, "changed.txt"));
+    cleanUpWorktreesInRuntimeFolder(chat.id, () => [{ dir: wt, repo, agentId: x }]);
+    assert.ok(!fs.existsSync(wt), "unchanged: gone");
     assert.ok(!gitIn(["worktree", "list", "--porcelain"], repo).includes(`agent-${x}`), "and deregistered in git");
     assert.equal(gitIn(["branch", "--list", `cbase/agent-${x}`], repo).replace(/^[*+ ]+/, ""), `cbase/agent-${x}`, "the branch stays (commits of the agent)");
     assert.deepEqual(lanesOf(path.join(dataRoot, "data", "projects", p.id), chat.id), [], "nothing of the chat left in the runtime folder");
@@ -1123,7 +1128,7 @@ test("(8) in the project container with a deferred move — attachments COPIED t
   }
 });
 
-test("(9) the closing path also removes the changed worktree of a workflow agent in the runtime folder — the branch stays", async () => {
+test("(9) the closing path also leaves the changed worktree of a workflow agent in the runtime folder standing", async () => {
   await withGitEnvironment(() => withAgentsServer(async (ctx) => {
     const { chat, dataRoot, base } = ctx;
     const p = await project(ctx, "Repo");
@@ -1150,8 +1155,8 @@ test("(9) the closing path also removes the changed worktree of a workflow agent
 
     const res = await fetch(`${base}/api/chats/${chat.id}`, { method: "DELETE", headers: { Connection: "close" } });
     assert.equal(res.status, 200);
-    assert.ok(!fs.existsSync(wt), "after deleting the chat the worktree of the workflow agent is gone");
-    assert.ok(!gitIn(["worktree", "list", "--porcelain"], repo).includes(names[0]), "and deregistered in git");
+    assert.ok(fs.existsSync(path.join(wt, "changed.txt")), "the open work of the workflow agent outlives the chat");
+    assert.ok(gitIn(["worktree", "list", "--porcelain"], repo).includes(names[0]), "git still knows the worktree");
     assert.equal(gitIn(["branch", "--list", `cbase/${names[0]}`], repo).replace(/^[*+ ]+/, ""), `cbase/${names[0]}`, "the branch stays");
   }, { claude: CLAUDE }));
 });

@@ -17,6 +17,7 @@ folder); instances come in as objects from the caller, never from the store.
 | `origin.js` | The origin check `originVerdict(req.headers)`: locally only an IP literal or `localhost` as Host (DNS rebinding), a present Origin exactly `http://<Host>`, Sec-Fetch-Site only `same-origin`/`none`; otherwise 403. In server mode only the Host rule applies (the gateway rewrites Host and passes the public Origin through). |
 | `inProject.js` | The ONE start function of the project containers (see below). |
 | `git-run.js` | The ONE starter of the management git (see below). |
+| `worktree-work.js` | What a removal of a worktree would destroy (open files, commits only its HEAD, its branch or its reflog hold): the ONE rule of every automatic removal, sync and async. |
 | `real-path.js` | The real location of a path and access through a checked descriptor (see below). |
 | `target.js` | The target of a connection the backend opens on behalf of an instance, and the watch against B's own addresses (see below). |
 | `fileAccess.js` | File access of a copy through its container (see below). |

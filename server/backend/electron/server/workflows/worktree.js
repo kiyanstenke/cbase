@@ -13,10 +13,12 @@
 //                                  would commit it); both are listed in `info.own`. No repo ⇒ error `reason: "repo"`.
 //                                  If creation fails halfway, the function removes what it created and then throws.
 // graphWorktreeChanged(info)       true as soon as a repo carries something a removal would destroy: a line in
-//                                  `status --porcelain` other than the own copies/links, or commits in `base..HEAD`.
+//                                  `status --porcelain` other than the own copies/links, or commits on HEAD, on the run's
+//                                  branch or only in the worktree's reflog (the rule: runtime/worktree-work.js).
 // removeGraphWorktree(info, { force })  per repo `worktree remove --force` and `branch -D`, then the run folder.
 //                                  Without `force` only if unchanged (a run's work is never removed silently); with
-//                                  `force` always (chat deleted). Never throws: errors are in `error`.
+//                                  `force` always (a start that failed after creating it). Never throws: errors are in
+//                                  `error`.
 //
 // graphWorktreeRepos(project)      the repos it would be created from, or the error `reason: "repo"` (the start asks
 //                                  this already at the tool call, so "no repo" comes back as a 400 instead of a
@@ -60,6 +62,7 @@ import path from "node:path";
 import { projectRepos } from "../git.js";
 import { T } from "../i18n.js";
 import { commandRun, gitRun } from "../runtime/git-run.js";
+import { worktreeWork } from "../runtime/worktree-work.js";
 import { instanceFromIdentifier, instanceForProject } from "../runs/instance.js";
 import { lfsInWorktree, worktreeTeardown } from "../runs/git-post-work.js";
 import { createWorktreeRoot } from "../runs/runtime-location.js";
@@ -332,37 +335,16 @@ export async function createGraphWorktree({ startId, project, root, instance = u
   return info;
 }
 
-// The lines of `status --porcelain -z` as paths (relative to the worktree root). For renames the new path is followed
-// by the old one as a separate entry — both count.
-function porcelainPaths(out) {
-  const parts = out.split("\0");
-  const paths = [];
-  for (let i = 0; i < parts.length; i++) {
-    const z = parts[i];
-    if (!z) continue;
-    const xy = z.slice(0, 2);
-    paths.push(z.slice(3));
-    if (xy[0] === "R" || xy[0] === "C") { paths.push(parts[i + 1] || ""); i++; }
-  }
-  return paths.filter(Boolean);
-}
-
 /** Does a repo of the worktree carry work a removal would destroy? The own copies and links do not count. */
 export async function graphWorktreeChanged(info) {
   const inst = instanceOfThe(info); // the instance of the copy if `info` carries one
   const own = new Set((info?.own || []).map((e) => path.resolve(e.path)));
   for (const r of info?.repos || []) {
     if (!fs.existsSync(r.target)) continue; // deleted by hand: nothing left to save here
-    // `-uall`: every unversioned file individually — otherwise a link in a newly created folder would show up as
+    // `allUnversioned`: every unversioned file individually — otherwise a link in a newly created folder would show up as
     // that folder and fall through the comparison with `own`.
-    const st = await git(r.target, ["status", "--porcelain", "-z", "--untracked-files=all"], inst);
-    // A git that does not answer does not mean "unchanged" — when in doubt the worktree stays.
-    if (!st.ok) return true;
-    if (porcelainPaths(st.out).some((p) => !own.has(path.resolve(r.target, p.replace(/\/$/, ""))))) return true;
-    if (r.base) {
-      const ahead = await git(r.target, ["rev-list", "--count", `${r.base}..HEAD`], inst);
-      if (!ahead.ok || Number(ahead.out.trim()) > 0) return true;
-    }
+    const w = await worktreeWork({ dir: r.target, base: r.base, branch: info.branch, own, allUnversioned: true }, (args) => git(r.target, args, inst));
+    if (w.changed) return true;
   }
   return false;
 }
