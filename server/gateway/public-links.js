@@ -222,6 +222,9 @@ export function publicLinks(deps) {
     return source ? { row, source } : null;
   }
 
+  /** The port of the owner's backend — null when their container cannot be reached; why is in the gateway's log, never in the answer. */
+  const portOf = (row) => deps.backend(row.user_id).then((b) => b.port, () => null);
+
   /** The current text of the shared file (null for a file that is not text), read from the owner's container. */
   async function currentText(port, source) {
     if (!isTextPath(source.path)) return { text: null, truncated: false };
@@ -243,7 +246,8 @@ export function publicLinks(deps) {
     const found = live(token);
     if (!found) return { code: 404, body: { error: "gone" } };
     const { row, source } = found;
-    const { port } = await deps.backend(row.user_id);
+    const port = await portOf(row);
+    if (!port) return { code: 502, body: { error: "unavailable" } };
     const t = await currentText(port, source);
     if (t.error) return { code: t.error, body: { error: t.error === 404 ? "gone" : "unavailable" } };
     return { code: 200, body: { name: sourceName(source), path: source.path, text: t.text, truncated: t.truncated, tooBig: !!t.tooBig, expiresAt: row.expires_at } };
@@ -276,7 +280,8 @@ export function publicLinks(deps) {
     const found = live(data[1]);
     if (!found) { json(res, 404, { error: "gone" }); return true; }
     const { row, source } = found;
-    const { port } = await deps.backend(row.user_id);
+    const port = await portOf(row);
+    if (!port) { json(res, 502, { error: "unavailable" }); return true; }
     const url = new URL(req.url, "http://x");
     const requested = url.searchParams.get("path") ?? "";
     let text = null;

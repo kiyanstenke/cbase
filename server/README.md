@@ -33,7 +33,7 @@ server/backend/build.sh
 - `containers.js` — Docker CLI: create/start/stop one container per user (`cbase-u-<id>`, volume `cbase-u-<id>-home`, dynamic
   host port on 127.0.0.1), health wait, single flight. The wait follows the container's name: when a deploy swaps the container
   meanwhile, the request goes to the successor. A container that runs without answering is never removed for that at once — the
-  request gets a 503 and the next one waits on.
+  request gets a 503 and the next one waits on. What docker reports stays in the log; a client gets a neutral 502.
 - `proxy.js` — streaming proxy (SSE-safe; counts open streams for the idle reaper). A response the backend breaks off ends the
   client's connection as broken, an event stream ends cleanly so the client reconnects.
 - `resources.js` — the pure computations of the administration: required keys of the bodies, `docker run` / `docker update`

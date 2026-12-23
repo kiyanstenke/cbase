@@ -15,6 +15,7 @@
 //   stop …           marker `hangs-stop` ⇒ the NEXT stop waits at gate `stop` (the marker is consumed — a second stop, e.g. a
 //                    delete's, runs through)
 //   rm -f <name>     sets `gone-<name>`; marker `rm-fails` ⇒ exit 1
+//   run …            marker `run-fails` ⇒ "no space left on device" (exit 125)
 //   volume rm|inspect  `vol-gone-<v>`; marker `volume-rm-fails` ⇒ rm fails
 //   anything else    exit 0 without output (network, system df …)
 // A container carries limits and a run state — per name `N` one file (all optional):
@@ -143,6 +144,7 @@ case "$1" in
     [ -f "$S/gone-$N" ] && { echo "Error response from daemon: No such container: $LAST" >&2; exit 1; }
     shift; limits "$@"; echo "$LAST" ;;
   run)
+    [ -f "$S/run-fails" ] && { echo "docker: Error response from daemon: no space left on device" >&2; exit 125; }
     N=""; prior=""
     for a in "$@"; do [ "$prior" = "--name" ] && N="$a"; prior="$a"; done
     rm -f "$S/gone-$N" "$S/stopped-$N" "$S/mem-$N" "$S/swap-$N" "$S/shares-$N" "$S/cpus-$N"

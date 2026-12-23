@@ -672,7 +672,7 @@ async function handle(req, res) {
               if (sub === "restart") { unwatchBackend(target); await containers.restart(target); }
               await ensureBackend(target);
               touch(target);
-            } catch (e) { return send(res, e?.status || 502, { error: String(e?.message || e) }); }
+            } catch (e) { return send(res, e?.status || 502, { error: String(e?.reason || e?.message || e) }); } // the admin gets docker's reason
             return respondWithUser(res, 200, target, sess.user.id);
           }
         }
@@ -700,9 +700,10 @@ async function handle(req, res) {
     if (m !== "GET" && m !== "HEAD") return send(res, 405, { error: "method not allowed" });
     return serveStatic(res, p);
   } catch (e) {
-    // 503 "busy" (containers.js ensureRunning): B is running but not answering right now — the client retries, nothing was
-    // replaced. Any other throw stays 500.
-    if (e?.busy) return errorResponse(res, 503, { error: String(e.message), busy: true, gateway: true });
+    // An error with a status is written for the client (containers.js ensureRunning): 503 "busy" — B is running but not answering
+    // right now, the client retries, nothing was replaced; 502 — the container could not be brought up, the reason is in the log.
+    // Any other throw stays 500.
+    if (e?.status) return errorResponse(res, e.status, { error: String(e.message), ...(e.busy ? { busy: true } : {}), gateway: true });
     return errorResponse(res, 500, { error: String(e?.message || e) });
   }
 }

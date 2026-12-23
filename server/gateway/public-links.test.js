@@ -4,7 +4,8 @@
 //   (2) a link serves the file itself and the images its text refers to — no other file, nothing outside the root;
 //   (3) the text is the CURRENT one (read per request), an expired, revoked or locked-owner link is dead, the brake holds;
 //   (4) answers are no-store, files carry a sandbox CSP and nosniff;
-//   (5) the signed-in side: create only for an existing file, a known expiry, revoke only one's own.
+//   (5) the signed-in side: create only for an existing file, a known expiry, revoke only one's own;
+//   (6) an owner's container that cannot be reached is 502 "unavailable" without the reason; a file the backend breaks off ends broken.
 // Counter-tests: each sabotage (one rule removed) turns a check red.
 //
 // Run:  node --test server/gateway/public-links.test.js
@@ -67,6 +68,7 @@ function fakeBackend(files) {
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify({ content: files[p], encoding: "utf8", truncated: false }));
     }
+    if (p === "img/broken.png") { res.writeHead(200, { "content-type": "image/png" }); return res.write("PN", () => res.socket.destroy()); }
     const type = p.endsWith(".svg") ? "image/svg+xml" : "image/png";
     const m2 = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
     if (m2) {
@@ -80,7 +82,7 @@ function fakeBackend(files) {
   return new Promise((r) => server.listen(0, "127.0.0.1", () => r(server)));
 }
 
-async function slice({ files, rows = [], active = () => true, perMinute = 1000, clock = () => 1_000 } = {}) {
+async function slice({ files, rows = [], active = () => true, perMinute = 1000, clock = () => 1_000, reach = null } = {}) {
   const backend = await fakeBackend(files);
   const store = {
     rows: [...rows],
@@ -90,7 +92,7 @@ async function slice({ files, rows = [], active = () => true, perMinute = 1000, 
     remove(u, id) { const n = this.rows.length; this.rows = this.rows.filter((r) => !(r.user_id === u && r.id === id)); return this.rows.length < n; },
   };
   const links = publicLinks({
-    store, isActive: active, backend: async () => ({ port: backend.address().port }),
+    store, isActive: active, backend: reach ?? (async () => ({ port: backend.address().port })),
     fetchJson: fetchJsonFromBackend, fetchRaw: fetchFromBackend, sharePage: () => Buffer.from("<!DOCTYPE html><!--cbase-share-->"),
     brake: brake({ perMinute, clock }), clock,
   });
@@ -176,6 +178,21 @@ test("(5) create, list, revoke — only one's own, only existing files, only kno
   } finally { s.close(); }
   assert.equal(expiryFrom("never", 5), null);
   assert.equal(expiryFrom("1d", 5), 5 + 86_400_000);
+});
+
+// Sabotage: `deps.backend` without the catch => the error reaches the caller (index.js answered 500 with its text).
+test("(6) the owner's container cannot be reached — 502 without the reason on all three addresses; a file broken off by the backend ends broken", async () => {
+  const s = await slice({ files: { "docs/report.md": DOC }, rows: [row()], reach: async () => { throw new Error("docker run -v SECRET failed"); } });
+  try {
+    for (const path of [`/gw/public/${TOKEN}`, `/gw/public/${TOKEN}/file?path=docs%2Freport.md`, `/s/${TOKEN}`]) {
+      const r = await s.call(path);
+      assert.equal(r.status, 502, path);
+      assert.match(r.body, /"error":"unavailable"/, path);
+      assert.ok(!/docker|SECRET/.test(r.body), r.body);
+    }
+  } finally { s.close(); }
+  const b = await slice({ files: { "img/broken.png": "PNG" }, rows: [row({ source: JSON.stringify({ type: "artifact", chatId: "c1", path: "img/broken.png" }) })] });
+  try { await assert.rejects(b.call(`/gw/public/${TOKEN}/file?path=img%2Fbroken.png`)); } finally { b.close(); }
 });
 
 test("counter-tests: each sabotage is caught", async () => {

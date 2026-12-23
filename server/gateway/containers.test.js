@@ -117,7 +117,7 @@ test("a really dead container is removed by ID, never by name", async () => {
   // The restart "succeeds" (run), but the successor gets no host port — so the call ends at once with an error instead of
   // after 90 s of waiting; only WHAT was removed is checked.
   fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "new-id", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
-  await assert.rejects(containers.ensureRunning("u2"), /no host port/);
+  await assert.rejects(containers.ensureRunning("u2"), { reason: /no host port/ });
   const c = calls();
   assert.ok(c.includes("rm -f old-id"), `removed by id: ${c.join(" | ")}`);
   assert.ok(!c.includes("rm -f cbase-u-u2"), "never by name");
@@ -143,7 +143,7 @@ test("an unhealthy B — first stop the project containers via exec, then rm -f 
   const deadPort = await freePort();
   fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("unhealthy-id", deadPort));
   fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "new-id", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
-  await assert.rejects(containers.ensureRunning("u-s15"), /no host port/);
+  await assert.rejects(containers.ensureRunning("u-s15"), { reason: /no host port/ });
   const c = calls();
   const exec = c.indexOf(`exec -u agent unhealthy-id ${PROJECT_STOP}`);
   const rm = c.indexOf("rm -f unhealthy-id");
@@ -304,7 +304,7 @@ test("if the exec stop hangs (inner dockerd stuck), ensureRunning returns anyway
     const deadPort = await freePort();
     fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("hangs-id", deadPort));
     fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "new-id", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
-    await assert.rejects(containers.ensureRunning("u-hangs"), /no host port/);
+    await assert.rejects(containers.ensureRunning("u-hangs"), { reason: /no host port/ });
     checkCap(warnings, "hangs-id");
   });
 });
@@ -416,7 +416,7 @@ test("ensureRunning (unhealthy B) sets the marker via `exec -u root` BEFORE the 
   const deadPort = await freePort();
   fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("unhealthy-rp94", deadPort));
   fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "new-id", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
-  await assert.rejects(containers.ensureRunning("u-rp94-ens"), /no host port/);
+  await assert.rejects(containers.ensureRunning("u-rp94-ens"), { reason: /no host port/ });
   const c = calls();
   const marker = c.indexOf(`exec -u root unhealthy-rp94 sh -c ${containers.B_ENDS_SCRIPT}`);
   const script = c.findIndex((l) => l.startsWith("exec -u agent unhealthy-rp94 "));
@@ -722,7 +722,7 @@ test("administration: a re-creation takes the limits of the resources source (sw
   const rows = { "u-source": { ramGiB: 3, cpuPrio: "up", cpuMax: 1 }, "u-open": { ramGiB: 2, cpuPrio: "low", cpuMax: null } };
   containers.setResourcesSource((uid) => rows[uid] ?? null);
   try {
-    for (const u of ["u-source", "u-open", "u-unit"]) await assert.rejects(containers.ensureRunning(u), /no host port/);
+    for (const u of ["u-source", "u-open", "u-unit"]) await assert.rejects(containers.ensureRunning(u), { reason: /no host port/ });
   } finally { containers.setResourcesSource(null); }
   const from = (u) => calls().find((l) => l.startsWith("run ") && l.includes(` --name cbase-u-${u} `)) || "";
   assert.ok(from("u-source").includes(` --memory ${3 * GIB} --memory-swap ${6 * GIB} --cpu-shares ${CPU_PRIO_SHARES.up} --cpus 1 `), from("u-source"));
@@ -823,7 +823,7 @@ test("a creation without GW_RUNTIME carries -e CBASE_USER_ID=<id> exactly once, 
   reset();
   fs.writeFileSync(path.join(state, "gone"), ""); // no container: ensureRunning creates one (and then fails at the missing port)
   fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "new-id", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
-  await assert.rejects(containers.ensureRunning("u-watch"), /no host port/);
+  await assert.rejects(containers.ensureRunning("u-watch"), { reason: /no host port/ });
   const run = calls().find((l) => l.startsWith("run ") && l.includes(" --name cbase-u-u-watch ")) || "";
   assert.ok(run, calls().join("\n"));
   assert.ok(!run.includes("--runtime"), `without GW_RUNTIME no runtime: ${run}`);
@@ -852,7 +852,7 @@ test("busy is not broken: a running B without an answer gets 503 and stays — r
     assert.equal(c1.some((l) => l.startsWith("rm ") || l.startsWith("run ") || l.startsWith("exec ")), false, `nothing touched: ${c1.join(" | ")}`);
     // After the duration has passed (grace period 1.2 s per call, clock from the first failure minus the grace period): replaced.
     await new Promise((r) => setTimeout(r, 1500));
-    await assert.rejects(containers.ensureRunning("u-busy"), /no host port/, "after the duration in a row it is replaced (and here fails at the new one's missing port)");
+    await assert.rejects(containers.ensureRunning("u-busy"), { reason: /no host port/ }, "after the duration in a row it is replaced (and here fails at the new one's missing port)");
     const c2 = calls();
     assert.ok(c2.includes("rm -f busy-id"), `replaced by id: ${c2.join(" | ")}`);
     assert.ok(c2.some((l) => l.startsWith("run ")), "created anew");
@@ -866,7 +866,7 @@ test("busy is not broken: a running B without an answer gets 503 and stays — r
 // once after `docker start` and knocked at the removed container's port for 90 s; its own `docker run` then hit the successor's
 // name and the request failed. And a start that took longer than the wait was removed with `rm -f`.
 // Sabotage: containers.js before the change => all but the crash loop red (after 90 s an error instead of the successor; the name
-// conflict thrown; "slow-id" removed).
+// conflict thrown; "slow-id" removed; the command line in the message).
 const stoppedJson = (id) => JSON.stringify([{ Id: id, State: { Running: false, Status: "exited" }, NetworkSettings: { Ports: {} } }]);
 const inspections = () => calls().filter((l) => l.startsWith("inspect ")).length;
 // Waits for an event in the fake's log — or for the end of the request (the red case, instead of hanging). `nextInspection`: from
@@ -968,4 +968,19 @@ test("a started container that keeps crashing is not \"still starting\" — it i
       assert.ok(rm > c.indexOf(`exec -u agent crash-id ${PROJECT_STOP}`) && rm > 0, c.join(" | "));
     } finally { await fresh.close(); reset(); }
   });
+});
+
+test("a failing docker: the message for the client is neutral with 502; command line and docker's text are in the journal, docker's text alone is the administration's reason", async () => {
+  reset();
+  fs.writeFileSync(path.join(state, "gone"), "");
+  fs.writeFileSync(path.join(state, "run-fails"), "docker: Error response from daemon: no space left on device");
+  const journal = [];
+  const error = console.error;
+  console.error = (...a) => { journal.push(a.join(" ")); };
+  let e;
+  try { e = await containers.ensureRunning("u-fails").then(() => null, (x) => x); } finally { console.error = error; reset(); }
+  assert.equal(e?.status, 502);
+  assert.equal(e.message, "The environment could not be started — try again in a moment");
+  assert.equal(e.reason, "docker run: docker: Error response from daemon: no space left on device");
+  assert.match(journal.join("\n"), /cbase-u-u-fails could not be brought up: .*docker run -d .*--name cbase-u-u-fails [\s\S]*no space left on device/);
 });

@@ -105,6 +105,36 @@ test("a backend that dies in the middle of a tunnel closes the client's side wit
   } finally { v?.end(); await gw.end(); }
 });
 
+// Sabotage: index.js answering every throw with 500 and its text, or containers.js without the neutral message => red.
+test("a container that cannot be created: visitors and users get a neutral 502, the admin docker's reason, the command line stays in the log", async () => {
+  const gw = await prepareSetup({ env: { CBASE_SUBNET_BLOCK_LIST: "192.0.2.0/24" } });
+  try {
+    const u = gw.users.createUser({ username: "maintainer", password: "correct-123", role: "admin" });
+    const cookie = `cbase_gw=${gw.users.createSession(u.id)}`;
+    const token = "T".repeat(32);
+    gw.users.publicLinkStore.create({ id: "l1", token, user_id: u.id, source: JSON.stringify({ type: "artifact", chatId: "c1", path: "a.md" }), name: "a.md", created_at: Date.now(), expires_at: null });
+    await gw.start();
+    gw.container(`cbase-u-${u.id}`, { gone: true });
+    gw.marker("run-fails");
+    const internal = new RegExp(`docker|192\\.0\\.2|no space|${u.id}`);
+    for (const [path, init, error] of [
+      [`/gw/public/${token}`, {}, "unavailable"],
+      ["/api/projects", { headers: { cookie } }, "The environment could not be started — try again in a moment"],
+      ["/gw/env/ensure", { method: "POST", headers: { cookie } }, "The environment could not be started — try again in a moment"],
+    ]) {
+      const r = await fetch(gw.base + path, init);
+      const text = await r.text();
+      assert.equal(r.status, 502, `${path}: ${text}`);
+      assert.equal(JSON.parse(text).error, error);
+      assert.doesNotMatch(text, internal, path);
+    }
+    const admin = await fetch(`${gw.base}/gw/admin/users/${u.id}/start`, { method: "POST", headers: { cookie } });
+    assert.equal(admin.status, 502);
+    assert.equal((await admin.json()).error, "docker run: docker: Error response from daemon: no space left on device");
+    assert.equal(await gw.waitForLog(/could not be brought up: .*docker run -d .*CBASE_SUBNET_BLOCK_LIST=192\.0\.2\.0\/24/), true, gw.log());
+  } finally { await gw.end(); }
+});
+
 test("the login limit applies per real client address (CF-Connecting-IP from loopback) and counts only failures; a distributed guesser does not lock a proven address", async () => {
   const gw = await prepareSetup();
   try {

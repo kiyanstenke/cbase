@@ -121,9 +121,20 @@ export function projectStopCapMs() {
   return Number.isInteger(ms) && ms > 0 ? ms : PROJECT_STOP_CAP_MS;
 }
 
+// execFile's own error message carries the whole command line (volumes, networks, limits, environment). It is therefore never the
+// `message` of what docker() throws — messages travel to clients —, but only `detail`, for the journal. `reason` is what docker
+// itself said, in one line: for the administration.
 async function docker(args, { timeout = 0 } = {}) {
-  const { stdout } = await run("docker", args, { maxBuffer: 8 * 1024 * 1024, timeout });
-  return stdout;
+  try {
+    const { stdout } = await run("docker", args, { maxBuffer: 8 * 1024 * 1024, timeout });
+    return stdout;
+  } catch (e) {
+    const stderr = String(e?.stderr || "").trim();
+    throw Object.assign(new Error(`docker ${args[0]} failed`), {
+      stderr, killed: !!e?.killed, detail: String(e?.message || e).trim(),
+      reason: `docker ${args[0]}: ${stderr.replace(/\s+/g, " ").slice(0, 300) || (e?.killed ? "no answer in time" : e?.code ?? "failed")}`,
+    });
+  }
 }
 
 // Before every `rm -f` of a user container that might be running: stop its project containers (label `cbase.project`) with a
@@ -221,7 +232,7 @@ async function inspectExactly(name) {
   try { out = await docker(["inspect", name]); }
   catch (e) {
     if (/no such/i.test(String(e?.stderr || e?.message || ""))) return null;
-    throw new Error(`docker inspect ${name}: ${String(e?.stderr || e?.message || e).trim().slice(0, 200)}`);
+    throw new Error(e.reason);
   }
   return JSON.parse(out)[0] || null;
 }
@@ -282,10 +293,16 @@ const busyError = () => Object.assign(new Error("The backend is busy and not ans
 // While destroy() runs for this user, ensureRunning creates NOTHING (no start, no run) — a request arriving mid-delete would
 // otherwise create a new B with `--restart unless-stopped` (orphaned, with the old home if purge=0), and the delete would still
 // report success. It is rejected with a plain message, not waited for: after the delete the user no longer exists.
+// Every error of the way is thrown with a `status` and a message meant for the client; what docker said goes to the journal, and as
+// `reason` to the administration.
 export function ensureRunning(userId) {
   if (teardown.has(userId)) return Promise.reject(new Error("This user's environment is currently being removed"));
   if (inflight.has(userId)) return inflight.get(userId);
-  const p = bringUp(userId).finally(() => inflight.delete(userId));
+  const p = bringUp(userId).catch((e) => {
+    if (e?.status) throw e;
+    console.error(`[gateway] ${cname(userId)} could not be brought up: ${e?.detail || e?.stack || e}`);
+    throw Object.assign(new Error("The environment could not be started — try again in a moment"), { status: 502, reason: e?.reason || e?.message });
+  }).finally(() => inflight.delete(userId));
   inflight.set(userId, p);
   return p;
 }
@@ -479,8 +496,8 @@ export async function applyResources(userId, values) {
     try { await docker(["update", ...args, info.Id]); }
     catch (e) {
       const now = await inspectExactly(cname(userId));
-      if (!now || now.Id === info.Id) throw new Error(`docker update: ${String(e?.stderr || e?.message || e).trim().slice(0, 300)}`);
-      await docker(["update", ...args, now.Id]);
+      if (!now || now.Id === info.Id) throw new Error(e.reason);
+      await docker(["update", ...args, now.Id]).catch((again) => { throw new Error(again.reason); });
     }
   }
   return situation(userId);
