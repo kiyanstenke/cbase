@@ -40,7 +40,7 @@ import { containerOf, runInstance } from "../run-instance.js";
 import { projectLocked } from "../idle.js";
 import { GIT_HARDENING, carriesProjectRepoMarker } from "../projectRepo.js";
 import {
-  affectedContainer, referencesOf, composeNameWithoutP, containerRow, dockerInventory, fixedContainerName, deleteSet, setPerPath,
+  affectedContainer, referencesOf, composeNameWithoutP, containerRow, dockerInventory, fixedContainerName, deleteSet, livesIn, setPerPath,
   modelReferences, normalizeProjectName, relInside, underAbs,
 } from "./docker-read.js";
 import { collectCitations } from "./citations.js";
@@ -383,7 +383,8 @@ async function check(pid, proj, steps, signal) {
   // for display (setPerPath). Computed per path, the container of ANOTHER left-out path held a shared volume: the question showed
   // "stays", step 9 deleted it.
   const leftOutX = affected.filter((y) => y.kind === "leaveOut");
-  const perOld = new Map(leftOutX.map((x) => [x.old, withDocker(x)]));
+  // Only what belongs to a left-out folder falls with it; a container that merely binds something from it is stopped (warning below).
+  const perOld = new Map(leftOutX.map((x) => [x.old, withDocker(x).filter((y) => livesIn(y.c, x.abs))]));
   const total = inv ? deleteSet(inv, [...new Set([...perOld.values()].flatMap((l) => l.map((y) => y.c.id)))]) : null;
   if (total) {
     for (const v of total.volumes) confirmable.volumes.set(v.name, v);
@@ -412,13 +413,15 @@ async function check(pid, proj, steps, signal) {
 
   // 5. Moving per path, containers without Compose, references between stacks.
   const move = [];
+  const withoutCompose = (y, old) => {
+    if (y.c.labels[LABEL.project] || !y.kinds.includes("bind")) return;
+    warnings.push({ code: "WITHOUT_COMPOSE", container: y.c.name, path: old, text: T`“${y.c.name}” binds “${old}” — it will be stopped and not recreated (there is no configuration cbase could rebuild it from); a later “docker start” would create an empty folder at the old location.` });
+  };
+  for (const x of leftOutX) for (const y of withDocker(x)) withoutCompose(y, x.old);
   for (const x of affected.filter((y) => y.kind === "move")) {
     const bet = withDocker(x);
     move.push({ old: x.old, fresh: x.fresh, kind: info.get(x.old)?.kind ?? null, container: inv ? bet.map(containerRow) : null });
-    for (const y of bet) {
-      if (y.c.labels[LABEL.project] || !y.kinds.includes("bind")) continue;
-      warnings.push({ code: "WITHOUT_COMPOSE", container: y.c.name, path: x.old, text: T`“${y.c.name}” binds “${x.old}” — it will be stopped and not recreated (there is no configuration cbase could rebuild it from); a later “docker start” would create an empty folder at the old location.` });
-    }
+    for (const y of bet) withoutCompose(y, x.old);
   }
   const stacks = [];
   if (inv) {
@@ -471,7 +474,7 @@ async function check(pid, proj, steps, signal) {
       const seen = new Set();
       for (const bz of references) {
         const x = affected.find((y) => underAbs(bz.path, y.abs));
-        if (!x || seen.has(x.old)) continue;
+        if (!x || seen.has(x.old) || (x.kind === "leaveOut" && cs.every((c) => livesIn(c, x.abs)))) continue;
         seen.add(x.old);
         const file = relTo(root, k.files[0]) ?? k.files[0];
         warnings.push({ code: "REFERENCE", stack: k.project, file, path: x.old, kind: bz.kind, text: T`“${file}” points to “${x.old}” — a start would create an empty folder there; the stack “${k.project}” is stopped and starts again only once someone adjusts the file.` });

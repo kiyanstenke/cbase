@@ -26,7 +26,7 @@ import * as store from "../../store.js";
 import { T } from "../../i18n.js";
 import { DockerError, dockerIn } from "../docker.js";
 import { ComposeConfigError, LABEL, composeConfig, configKey, dryrunVerdict, upWithoutStartArgs, upDryrunArgs } from "../compose-config.js";
-import { affectedContainer, composeNameWithoutP, dockerInventory, fixedContainerName, deleteSet, underAbs } from "./docker-read.js";
+import { affectedContainer, composeNameWithoutP, dockerInventory, fixedContainerName, deleteSet, livesIn, underAbs } from "./docker-read.js";
 import { missingLabelFiles } from "./label-files.js";
 
 const WITHOUT_CAP = { capMs: 0 };
@@ -128,17 +128,21 @@ export async function rulesBack(container, list) {
 
 /**
  * Step 9: remove the objects that NOW belong to the left-out folders (the same computation as the check) by id — containers, then
- * volumes, networks, images. → `{ removed: { container, volumes, networks, images }, add: [{ kind, name, size }] }`; `add` = what was
- * not in `confirmed.confirmable` (every one is named). `beforeEffect()` runs ONCE right before the first removal (so the procedure
+ * volumes, networks, images. → `{ removed: { container, volumes, networks, images }, add: [{ kind, name, size }], stopped: [{ id,
+ * name, stack }] }`; `stopped` = containers that only use a left-out folder (docker-read.js livesIn): step 3 stopped them, they and
+ * their volumes stay; `add` = what was not in `confirmed.confirmable` (every one is named). `beforeEffect()` runs ONCE right before the first removal (so the procedure
  * knows whether an error has already crossed the turnaround — before it, while reading the inventory, nothing has happened).
  */
 export async function removeAway(container, goneAbs, confirmed, { beforeEffect = null } = {}) {
   const removed = { container: [], volumes: [], networks: [], images: [] };
   const add = [];
-  if (!goneAbs.length) return { removed, add };
+  const stopped = [];
+  if (!goneAbs.length) return { removed, add, stopped };
   const inv = await dockerInventory(container);
   const inside = new Map();
-  for (const abs of goneAbs) for (const y of affectedContainer(inv, abs)) inside.set(y.c.id, y.c);
+  const users = new Map();
+  for (const abs of goneAbs) for (const y of affectedContainer(inv, abs)) (livesIn(y.c, abs) ? inside : users).set(y.c.id, y.c);
+  for (const c of users.values()) if (!inside.has(c.id)) stopped.push({ id: c.id, name: c.name, stack: c.labels[LABEL.project] ? String(c.labels[LABEL.project]) : null });
   const set = deleteSet(inv, [...inside.keys()]);
   const b = confirmed?.confirmable || { container: [], volumes: [], networks: [], images: [] };
   const contains = (list, key, value) => (list || []).some((x) => String(x?.[key] ?? "") === String(value));
@@ -168,7 +172,7 @@ export async function removeAway(container, goneAbs, confirmed, { beforeEffect =
     try { await dockerIn(container, ["rmi", "-f", i.id], WITHOUT_CAP); } catch (e) { if (!isMissing(e)) throw e; }
     removed.images.push({ id: i.id, size: i.size ?? null });
   }
-  return { removed, add };
+  return { removed, add, stopped };
 }
 
 /**

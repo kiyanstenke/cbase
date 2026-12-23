@@ -466,6 +466,11 @@ function effects(ctx) {
         const r = await removeAway(container, end.gone.map((p) => path.join(root, p)), confirmed, { beforeEffect: applies });
         const e = ctx.report.removed;
         for (const k of Object.keys(e)) for (const x of r.removed[k] || []) if (!e[k].some((y) => JSON.stringify(y) === JSON.stringify(x))) e[k].push(x);
+        for (const c of r.stopped) {
+          ctx.warn(c.stack
+            ? T`“${c.name}” (stack “${c.stack}”) uses a left-out folder — it was stopped, not deleted; its volumes stay. It starts again once someone adjusts its Compose file.`
+            : T`“${c.name}” uses a left-out folder — it was stopped, not deleted; its volumes stay.`);
+        }
         for (const h of r.add) if (!ctx.report.add.some((y) => y.kind === h.kind && y.name === h.name)) ctx.report.add.push(h);
         ctx.reports();
         const v = ctx.prior();

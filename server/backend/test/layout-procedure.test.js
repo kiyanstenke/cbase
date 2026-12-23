@@ -672,6 +672,43 @@ test("(D) Docker: a renamed stack with a built image is created under the new na
   }, { fdOpts: { compose: { ...COMPOSE, frontend: { app: { image: "frontend-app" } }, ui: { app: { image: "fehlt:1" } } } } });
 });
 
+test("(Db) a stack that only binds a left-out folder is stopped, not deleted — its volume stays, the check and the report say so", async () => {
+  await withLayout(async (a) => {
+    const { ctx, fd } = a;
+    const B = await inventory(a, { name: "Binds" });
+    const { pid, w, cname, d, name_ } = B;
+    write(path.join(w, "certs", "x.pem"), "x");
+    write(path.join(w, "shop", "compose.yaml"), "services:\n  app:\n    image: alpine:3\n");
+    write(path.join(w, "certs", "compose.yaml"), "services:\n  app:\n    image: alpine:3\n");
+    d("volume", "create", ...label(LP, "shop"), "shop_data");
+    d("volume", "create", ...label(LP, "issuer"), "issuer_data");
+    const bind = ["--mount", `type=bind,source=${path.join(w, "certs")},target=/certs`];
+    d("run", "-d", "--name", "shop-app-1", ...composeLabels("shop", "app", path.join(w, "shop")), "--mount", "type=volume,source=shop_data,target=/d", ...bind, "alpine:3");
+    d("run", "-d", "--name", "loner", ...bind, "alpine:3");
+    // The stack that lives in the folder falls with its volume.
+    d("run", "-d", "--name", "issuer-app-1", ...composeLabels("issuer", "app", path.join(w, "certs")), "--mount", "type=volume,source=issuer_data,target=/d", "alpine:3");
+    const steps = [{ kind: "leaveOut", path: "certs" }];
+    const check2 = await check(ctx, pid, steps);
+    const e = (await inProject(ctx, pid, `/layout/check/${check2}`)).body.result;
+    assert.deepEqual(e.leaveOut[0].docker.container.map((c) => c.name), ["issuer-app-1"], "the question names only what falls");
+    assert.deepEqual(e.leaveOut[0].docker.volumes.map((v) => v.name), ["issuer_data"]);
+    assert.deepEqual(e.confirmable.container.map((c) => c.name), ["issuer-app-1"]);
+    assert.deepEqual(e.warnings.filter((x) => ["REFERENCE", "WITHOUT_COMPOSE"].includes(x.code)).map((x) => x.stack || x.container).sort(), ["loner", "shop"]);
+    await takeOver(ctx, pid, steps, check2);
+    const job = await quiet(pid);
+    assert.equal(job.state, "finished", shortJob(job));
+    assert.equal(name_("issuer-app-1"), undefined);
+    assert.equal(fd.state(cname).volumes.issuer_data, undefined);
+    for (const n of ["shop-app-1", "loner"]) {
+      assert.equal(name_(n)?.status, "exited", `${n} is stopped, not deleted`);
+      assert.ok(job.report.warnings.some((t) => t.includes(`„${n}“`) && /gestoppt, nicht gel.scht/.test(t)), `${n}: ${JSON.stringify(job.report.warnings)}`);
+    }
+    assert.ok(fd.state(cname).volumes.shop_data, "the volume of the staying stack");
+    assert.deepEqual(job.report.removed.container.map((c) => c.name), ["issuer-app-1"]);
+    assert.ok(exists(path.join(w, "shop", "compose.yaml")) && !exists(path.join(w, "certs")));
+  });
+});
+
 test("(Wt) graph worktree: a left-out repo falls from the row, the others stay with their path; the linked dependencies point to the new place", async () => {
   await withLayout(async (a) => {
     const { ctx } = a;

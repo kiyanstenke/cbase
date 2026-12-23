@@ -10,6 +10,9 @@
 //   dockerInventory(container)                 → { container, images, volumes, networks } (normalized, see `containerView`)
 //   referencesOf(c)                             → [{ kind, path }] — working_dir, config_files, environment_file (labels), bind (mounts)
 //   affectedContainer(inv, abs)             the containers with a reference under `abs`
+//   livesIn(c, abs)                          does the container BELONG to the folder (its Compose folder or all its Compose files lie
+//                                             there)? Only such a container falls with a left-out folder; one that merely binds
+//                                             something from it is stopped
 //   deleteSet(inv, within)                  volumes, networks, images of the containers `within` that serve no container OUTSIDE —
 //                                             `{ volumes, networks, images, stays }`
 //   fetchedObjects(inv, within)             the same selection without the verdict "outside needs it"
@@ -135,6 +138,15 @@ export function affectedContainer(inv, abs) {
     if (kinds.length) out.push({ c, kinds });
   }
   return out;
+}
+
+/** Does the container belong to the folder `abs`: its Compose folder or ALL its Compose files lie there. A container that only binds
+ *  something out of it (or reads an environment file) belongs to a stack that stays — with its volumes. */
+export function livesIn(c, abs) {
+  const wd = c.labels[LABEL.folder];
+  if (wd && path.isAbsolute(String(wd)) && underAbs(wd, abs)) return true;
+  const files = list(c.labels[LABEL.files]);
+  return files.length > 0 && files.every((d) => path.isAbsolute(d) && underAbs(d, abs));
 }
 
 /** A container's view in the check result (no values, only names, state and Compose membership). */
