@@ -1,0 +1,118 @@
+// The page Hooks (components/settings/AgentHooksSettings.tsx) replaces with every PUT what is stored — so nothing can be saved before it
+// was read. The REAL page runs in jsdom (fixtures/component-bench.mjs) against answers the test holds back or refuses.
+//   (1) standing permissions: while the list loads and after a failed read neither the button nor Enter sends anything — it used to
+//       replace every rule by the one just typed, and said "Saved."; "Try again" reads it, then the rule is ADDED
+//   (2) the PUT names the list it was made on (`base`); on 409 the current list is shown and the typed rule stays in the field
+//   (3) voice, web search and hooks: their fields are locked until read (a key saved on a failed read reset the voice, the address)
+// Counter-tests (in memory, each red): the lock without `!loaded` => (1) · `base` not sent => (2) · the 409's list ignored => (2) · the
+// fieldsets without `disabled` => (3).
+//
+// Run:  node --test web/test/settings-loaded.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { bench, held } from "./fixtures/component-bench.mjs";
+
+const PAGE = "components/settings/AgentHooksSettings.tsx";
+const ENTRY = 'export { AgentHooksSettings } from "@/components/settings/AgentHooksSettings";';
+const refused = { status: 502, json: { error: "backend restarting" } };
+
+async function page(replace) {
+  const b = await bench({ entry: ENTRY, replace: replace ? { [PAGE]: replace } : {} });
+  b.on("GET", /^\/api\/agent-hooks$/, () => ({ hooks: [], events: ["PreToolUse"] }));
+  b.on("GET", /^\/api\/tts\/config$/, () => ({ hasKey: false, voiceId: "own-voice" }));
+  b.on("GET", /^\/api\/web-search$/, () => ({ provider: "searxng", baseUrl: "https://searx.example.org", hasKey: false }));
+  return b;
+}
+const puts = (b, path) => b.calls.filter((c) => c.method === "PUT" && c.path === path);
+const ruleField = (b) => b.doc.querySelector('input[placeholder^="Bash("]');
+
+async function unread(replace) {
+  const b = await page(replace);
+  try {
+    const list = held();
+    b.on("GET", /^\/api\/permission-rules$/, () => list.promise);
+    b.on("PUT", /^\/api\/permission-rules$/, (_m, body) => ({ rules: body.rules }));
+    b.render(b.h(b.M.AgentHooksSettings));
+    const field = await b.until(() => ruleField(b), "the field");
+    const tryToAdd = async () => { b.type(field, "Read(src/**)"); await b.settle(); b.key(field, "Enter"); b.click(b.button("Add")); await b.settle(); };
+    await tryToAdd();
+    assert.deepEqual(puts(b, "/api/permission-rules"), [], "still loading: nothing is sent");
+    list.give(refused);
+    await b.until(() => b.button("Try again"), "the failed read offers another try");
+    assert.match(b.doc.body.textContent, /backend restarting/);
+    await tryToAdd();
+    assert.deepEqual(puts(b, "/api/permission-rules"), [], "not read: nothing is sent");
+    b.on("GET", /^\/api\/permission-rules$/, () => ({ rules: ["WebFetch"] }));
+    b.click(b.button("Try again"));
+    await b.until(() => /WebFetch/.test(b.doc.body.textContent), "the list");
+    b.type(field, "Read(src/**)");
+    await b.until(() => !b.button("Add").disabled, "the button");
+    b.click(b.button("Add"));
+    await b.until(() => puts(b, "/api/permission-rules").length, "the PUT");
+    assert.deepEqual(puts(b, "/api/permission-rules")[0].body, { rules: ["WebFetch", "Read(src/**)"], base: ["WebFetch"] });
+    await b.until(() => field.value === "", "the saved rule leaves the field");
+  } finally { await b.close(); }
+}
+
+async function meanwhile(replace) {
+  const b = await page(replace);
+  try {
+    let stored = ["WebFetch"];
+    b.on("GET", /^\/api\/permission-rules$/, () => ({ rules: stored }));
+    b.on("PUT", /^\/api\/permission-rules$/, (_m, body) => {
+      if (body.base && JSON.stringify(body.base) !== JSON.stringify(stored)) return { status: 409, json: { error: "changed meanwhile", code: "CHANGED", rules: stored } };
+      stored = body.rules;
+      return { rules: stored };
+    });
+    b.render(b.h(b.M.AgentHooksSettings));
+    await b.until(() => /WebFetch/.test(b.doc.body.textContent), "the list");
+    stored = ["WebFetch", "Bash(git status:*)"]; // "Always allow" on a card
+    const field = ruleField(b);
+    b.type(field, "Read(src/**)");
+    await b.until(() => !b.button("Add").disabled, "the button");
+    b.click(b.button("Add"));
+    await b.until(() => /changed meanwhile/.test(b.doc.body.textContent) || stored.length === 2 && !stored.includes("Bash(git status:*)"), "the answer");
+    assert.deepEqual(stored, ["WebFetch", "Bash(git status:*)"], "the other's rule stays");
+    assert.match(b.doc.body.textContent, /Bash\(git status:\*\)/, "the current list is shown");
+    assert.equal(field.value, "Read(src/**)", "the typed rule is still there");
+    b.click(b.button("Add"));
+    await b.until(() => stored.length === 3, "the repeated change");
+    assert.deepEqual(stored, ["WebFetch", "Bash(git status:*)", "Read(src/**)"]);
+  } finally { await b.close(); }
+}
+
+async function others(replace) {
+  const b = await page(replace);
+  try {
+    b.on("GET", /^\/api\/permission-rules$/, () => ({ rules: [] }));
+    for (const p of [/^\/api\/agent-hooks$/, /^\/api\/tts\/config$/, /^\/api\/web-search$/]) b.on("GET", p, () => refused);
+    b.render(b.h(b.M.AgentHooksSettings));
+    await b.until(() => b.doc.querySelectorAll('[role="alert"]').length === 3, "three failed reads");
+    const locked = (el) => el.matches(":disabled");
+    assert.ok(locked(b.button("+ Hook")), "hooks");
+    assert.ok(locked(b.doc.querySelector('input[placeholder="ElevenLabs key"]')), "the voice key");
+    assert.ok(locked(b.doc.querySelector('input[placeholder="Voice"]')), "the voice");
+    assert.ok(locked(b.doc.querySelector('select[aria-label="Web search"]')), "the search provider");
+    b.on("GET", /^\/api\/tts\/config$/, () => ({ hasKey: false, voiceId: "own-voice" }));
+    b.click(b.doc.querySelector('input[placeholder="Voice"]').closest("fieldset").previousElementSibling.querySelector("button"));
+    await b.until(() => b.doc.querySelector('input[placeholder="Voice"]').value === "own-voice", "the stored voice");
+    assert.ok(!locked(b.doc.querySelector('input[placeholder="ElevenLabs key"]')), "open once read");
+  } finally { await b.close(); }
+}
+
+test("(1) a rule is not saved before the list was read", () => unread());
+test("(2) a rule added meanwhile is not dropped", () => meanwhile());
+test("(3) voice, web search and hooks are locked until read", () => others());
+
+test("counter-tests: each sabotage is caught", async () => {
+  const green = [];
+  for (const [name, check, replace] of [
+    ["saving before loading", unread, [["const locked = !loaded || saving;", "const locked = saving;"], ["          disabled={!loaded}\n          placeholder", "          placeholder"]]],
+    ["no base", meanwhile, [["{ rules: next, base: rules }", "{ rules: next }"]]],
+    ["the 409's list ignored", meanwhile, [["setRules(conflict.rules);", ";"]]],
+    ["a failed read counts as read", others, [['.catch((e) => setError(String((e as Error).message)));', '.catch((e) => { setError(String((e as Error).message)); setLoaded(true); });']]],
+  ]) {
+    try { await check(replace); green.push(name); } catch (e) { if (/anchor not exactly once|Build failed/.test(String(e))) throw e; }
+  }
+  assert.deepEqual(green, [], "these sabotages stayed green");
+});

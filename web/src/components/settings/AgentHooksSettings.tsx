@@ -16,20 +16,36 @@ import { Group } from "@/components/settings/SettingsKit";
 
 interface Hook { event: string; matcher: string; command: string; }
 
+/** Reads a block's stored value once. Every PUT of this page REPLACES what is stored with what the fields show, and before loading they
+ *  show defaults nobody chose (an empty list, the default voice): until `loaded`, a block's fields and buttons are disabled. A failed
+ *  read names the reason and offers another try — it is not an empty value. */
+function useStored<T>(path: string, take: (d: T) => void) {
+  const t = useT();
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState("");
+  const load = () => {
+    setError("");
+    api<T>(path).then((d) => { take(d); setLoaded(true); }).catch((e) => setError(String((e as Error).message)));
+  };
+  useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const failed = !loaded && error ? (
+    <div role="alert" className="flex items-center gap-2 px-3.5 py-2.5 text-[12px] text-danger">
+      <span className="min-w-0 flex-1">{error}</span>
+      <button type="button" onClick={load} className={`${ghost} shrink-0`}>{t("Try again")}</button>
+    </div>
+  ) : null;
+  return { loaded, failed };
+}
+
 export function AgentHooksSettings() {
   const t = useT();
   const [hooks, setHooks] = useState<Hook[]>([]);
   const [events, setEvents] = useState<string[]>(["PreToolUse", "PostToolUse", "UserPromptSubmit"]);
   const [status, setStatus] = useState("");
-  const [loaded, setLoaded] = useState(false);
   // "Save" stands there only once there is something to save.
   const [changed, setChanged] = useState(false);
 
-  useEffect(() => {
-    api<{ hooks: Hook[]; events: string[] }>("/api/agent-hooks")
-      .then((d) => { setHooks(d.hooks || []); if (d.events?.length) setEvents(d.events); setLoaded(true); })
-      .catch((e) => setStatus(String((e as Error).message)));
-  }, []);
+  const { loaded, failed } = useStored<{ hooks: Hook[]; events: string[] }>("/api/agent-hooks", (d) => { setHooks(d.hooks || []); if (d.events?.length) setEvents(d.events); });
 
   const update = (i: number, patch: Partial<Hook>) => { setChanged(true); setHooks((hs) => hs.map((h, k) => (k === i ? { ...h, ...patch } : h))); };
   const add = () => { setChanged(true); setHooks((hs) => [...hs, { event: events[0], matcher: "*", command: "" }]); };
@@ -52,6 +68,7 @@ export function AgentHooksSettings() {
         title={t("Hooks")}
         hint={t("Shell commands on agent events. Only for third-party models.")}
       >
+        {failed}
         {hooks.map((h, i) => (
           <div key={i} className="flex flex-col gap-2 px-3.5 py-2.5">
             <div className="flex items-center gap-2">
@@ -79,8 +96,8 @@ export function AgentHooksSettings() {
           </div>
         ))}
         <div className="flex items-center gap-2 px-3.5 py-2.5">
-          <button type="button" onClick={add} className={ghost}>{t("+ Hook")}</button>
-          {changed && <button type="button" onClick={save} disabled={!loaded} className={`${primary} disabled:opacity-50`}>{t("Save")}</button>}
+          <button type="button" onClick={add} disabled={!loaded} className={`${ghost} disabled:opacity-50`}>{t("+ Hook")}</button>
+          {changed && <button type="button" onClick={save} className={primary}>{t("Save")}</button>}
           {status && <span className="text-[12px] text-dim">{status}</span>}
         </div>
       </Group>
@@ -103,11 +120,7 @@ function TtsSettings() {
   const [voices, setVoices] = useState<{ id: string; name: string }[]>([]);
   const [status, setStatus] = useState("");
 
-  useEffect(() => {
-    api<{ hasKey: boolean; voiceId: string }>("/api/tts/config")
-      .then((d) => { setHasKey(d.hasKey); setVoiceId(d.voiceId || ""); setSavedVoice(d.voiceId || ""); })
-      .catch((e) => setStatus(String((e as Error).message)));
-  }, []);
+  const { loaded, failed } = useStored<{ hasKey: boolean; voiceId: string }>("/api/tts/config", (d) => { setHasKey(d.hasKey); setVoiceId(d.voiceId || ""); setSavedVoice(d.voiceId || ""); });
 
   async function save() {
     setStatus(t("Saving…"));
@@ -147,7 +160,8 @@ function TtsSettings() {
       title={t("Read aloud (ElevenLabs)")}
       hint={t("Without a key, the system voice reads.")}
     >
-      <div className="flex flex-col gap-2 px-3.5 py-2.5">
+      {failed}
+      <fieldset disabled={!loaded} className="flex min-w-0 flex-col gap-2 px-3.5 py-2.5 disabled:opacity-50">
         <input
           type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off"
           placeholder={hasKey ? `•••••••• (${t("leave empty to keep")})` : t("ElevenLabs key")}
@@ -174,7 +188,7 @@ function TtsSettings() {
         )}
         {status && <span className="text-[12px] text-dim">{status}</span>}
         </div>}
-      </div>
+      </fieldset>
     </Group>
   );
 }
@@ -191,11 +205,10 @@ function WebSearchSettings() {
   const [status, setStatus] = useState("");
   const [saved, setSaved] = useState({ provider: "duckduckgo", baseUrl: "" });
 
-  useEffect(() => {
-    api<{ provider: string; baseUrl: string; hasKey: boolean; providers: string[] }>("/api/web-search")
-      .then((d) => { setProvider(d.provider); setBaseUrl(d.baseUrl || ""); setHasKey(d.hasKey); setSaved({ provider: d.provider, baseUrl: d.baseUrl || "" }); if (d.providers?.length) setProviders(d.providers); })
-      .catch((e) => setStatus(String((e as Error).message)));
-  }, []);
+  const { loaded, failed } = useStored<{ provider: string; baseUrl: string; hasKey: boolean; providers: string[] }>("/api/web-search", (d) => {
+    setProvider(d.provider); setBaseUrl(d.baseUrl || ""); setHasKey(d.hasKey); setSaved({ provider: d.provider, baseUrl: d.baseUrl || "" });
+    if (d.providers?.length) setProviders(d.providers);
+  });
 
   async function save() {
     setStatus(t("Saving…"));
@@ -216,7 +229,8 @@ function WebSearchSettings() {
       title={t("Web search")}
       hint={t("Only for third-party models.")}
     >
-      <div className="flex flex-col gap-2 px-3.5 py-2.5">
+      {failed}
+      <fieldset disabled={!loaded} className="flex min-w-0 flex-col gap-2 px-3.5 py-2.5 disabled:opacity-50">
         <select value={provider} onChange={(e) => setProvider(e.target.value)} aria-label={t("Web search")} className={`${select} w-fit`}>
           {providers.map((p) => <option key={p} value={p}>{t(LABEL[p] || p)}</option>)}
         </select>
@@ -234,7 +248,7 @@ function WebSearchSettings() {
         {changed && <button type="button" onClick={save} className={primary}>{t("Save")}</button>}
         {status && <span className="text-[12px] text-dim">{status}</span>}
         </div>}
-      </div>
+      </fieldset>
     </Group>
   );
 }
@@ -246,21 +260,31 @@ function PermissionRulesSettings() {
   const [rules, setRules] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [status, setStatus] = useState("");
-  const [loaded, setLoaded] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const { loaded, failed } = useStored<{ rules: string[] }>("/api/permission-rules", (d) => setRules(d.rules || []));
 
-  useEffect(() => {
-    api<{ rules: string[] }>("/api/permission-rules")
-      .then((d) => { setRules(d.rules || []); setLoaded(true); })
-      .catch((e) => setStatus(String((e as Error).message)));
-  }, []);
-
-  async function put(next: string[]) {
+  // The PUT replaces the list, so it names the one the change was made on (`base`): a rule added meanwhile by "Always allow" on a card
+  // is a 409 with the current list — it is shown, and the human repeats the change on it.
+  async function put(next: string[]): Promise<boolean> {
     setStatus(t("Saving…"));
+    setSaving(true);
     try {
-      const r = await api<{ rules: string[] }>("/api/permission-rules", { method: "PUT", body: JSON.stringify({ rules: next }) });
+      const r = await api<{ rules: string[] }>("/api/permission-rules", { method: "PUT", body: JSON.stringify({ rules: next, base: rules }) });
       setRules(r.rules || []);
       setStatus(t("Saved."));
-    } catch (e) { setStatus(String((e as Error).message)); }
+      return true;
+    } catch (e) {
+      const conflict = e as { code?: string; rules?: string[] };
+      if (conflict.code === "CHANGED" && Array.isArray(conflict.rules)) setRules(conflict.rules);
+      setStatus(String((e as Error).message));
+      return false;
+    } finally { setSaving(false); }
+  }
+  const locked = !loaded || saving;
+  async function add() {
+    const rule = draft.trim();
+    if (locked || !rule) return;
+    if (await put([...rules, rule])) setDraft("");
   }
 
   return (
@@ -268,11 +292,12 @@ function PermissionRulesSettings() {
       title={t("Standing permissions")}
       hint={t("These tool calls run without asking.")}
     >
+      {failed}
       {/* The rules as rows with hairlines — the surface belongs to the group, not to the rule. */}
       {rules.map((r) => (
         <div key={r} className="flex items-center gap-2 px-3.5 py-2">
           <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{r}</span>
-          <RemoveButton label={t("Remove")} onClick={() => put(rules.filter((x) => x !== r))} />
+          <RemoveButton label={t("Remove")} disabled={locked} onClick={() => { void put(rules.filter((x) => x !== r)); }} />
         </div>
       ))}
       {loaded && !rules.length && (
@@ -283,14 +308,15 @@ function PermissionRulesSettings() {
         <input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && draft.trim()) { put([...rules, draft.trim()]); setDraft(""); } }}
+          onKeyDown={(e) => { if (e.key === "Enter") void add(); }}
+          disabled={!loaded}
           placeholder="Bash(npm run test:*)"
           className={`${field} min-w-0 flex-1 font-mono text-[12px]`}
         />
         <button
           type="button"
-          disabled={!draft.trim()}
-          onClick={() => { put([...rules, draft.trim()]); setDraft(""); }}
+          disabled={locked || !draft.trim()}
+          onClick={() => { void add(); }}
           className={`${ghost} shrink-0 disabled:opacity-50`}
         >
           {t("Add")}
