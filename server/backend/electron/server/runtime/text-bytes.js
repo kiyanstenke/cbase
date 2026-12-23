@@ -93,7 +93,10 @@ export function keepLineEndings(old, data) {
     for (const z of a) if (z.end) ends.set(z.text, ends.has(z.text) && ends.get(z.text) !== z.end ? "" : z.end);
     for (let i = top; i < endb; i++) from[i] = { end: ends.get(b[i].text) };
   }
-  return Buffer.from(b.map((z, i) => z.text + (z.end && (from[i]?.end || fresh))).join(""), "latin1");
+  const ends = b.map((z, i) => z.end && (from[i]?.end || fresh));
+  // A lone "\r" before an empty line that ends with "\n" would become ONE ending, and the line would be gone.
+  for (let i = b.length - 2; i >= 0; i--) if (ends[i] === "\r" && !b[i + 1].text && ends[i + 1] === "\n") ends[i] = sent[0] === "\r" ? "\n" : sent[0];
+  return Buffer.from(b.map((z, i) => z.text + ends[i]).join(""), "latin1");
 }
 
 export function replaceContent(fs, fd, compute) {

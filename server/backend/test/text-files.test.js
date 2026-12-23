@@ -17,6 +17,7 @@
 //   replaceContent cutting to 0 before writing                                              => (2) red
 //   code-route.js reading for the comparison first and writing afterwards (the old way)     => (6) red
 //   fileAccess.js write without `onlyOverText`                                              => (7) red
+//   keepLineEndings without the step for a lone CR before a blank line                       => (8) red
 //   keepLineEndings answering `data`                                                        => (8) red
 //   files.js answering the checksum of what was sent                                        => (8) red
 //   fileAccess.js write ignoring its option `keepLineEndings`                               => (8) red
@@ -213,8 +214,17 @@ test("(8) mixed line endings: the lines an editor did not touch keep theirs", as
     ["a\nb\n", "a\r\nb\r\n", "a\r\nb\r\n", "the same the other way round"],
     [MIXED, "one\ntwo\r\n", "one\ntwo\r\n", "mixed endings sent: they are meant"],
     [MIXED, "", "", "emptied"],
+    ["a\rb\n\nc\n", "a\n\nc\n", "a\n\nc\n", "a CR in front of a blank line would swallow it"],
     ["\u00fc\r\nb\n", "\u00fc\nb!\n", "\u00fc\r\nb!\n", "beyond ASCII"],
   ]) assert.equal(keep(old, sent), kept, why);
+  // Every file of up to three lines against every text of up to three lines with one ending: only endings change, never a line.
+  const texts = (n) => (n ? texts(n - 1).flatMap((t) => ["", "a"].map((x) => [...t, x])) : [[]]);
+  const files = (n) => (n ? files(n - 1).flatMap((f) => ["\n", "\r", "\r\n", "a\n", "a\r", "a\r\n"].map((x) => f + x)) : [""]);
+  const lines = (s) => s.replace(/\r\n?/g, "\n");
+  for (const old of [1, 2, 3].flatMap(files)) for (const t of [1, 2, 3].flatMap(texts)) for (const end of ["\n", "\r\n"]) {
+    const sent = t.map((x) => x + end).join("");
+    assert.equal(lines(keep(old, sent)), lines(sent), JSON.stringify([old, sent]));
+  }
 
   await withServer(async ({ base, wsPath, projPath }) => {
     const ws = await makeWorkspace(base, "Ends", wsPath);
