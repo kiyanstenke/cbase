@@ -7,7 +7,7 @@ import { REPO } from "../config-repo.mjs";
 import { probe, shProbe } from "../lib/sh.mjs";
 import { treeFiles } from "../lib/asar.mjs";
 import { locGate } from "../lib/loc-gate.mjs";
-import { isTapResult, stillRunningFiles, valuesSuite } from "../lib/test-output.mjs";
+import { failedTests, isTapResult, stillRunningFiles, valuesSuite } from "../lib/test-output.mjs";
 import { SLEPT_REASON, lastSleep, sleptBetween } from "../lib/sleep-watch.mjs";
 import { readRegister, guardInTree, guardRegister, guardRegisterText } from "../lib/guard-register.mjs";
 import { backImports, hookRegistry, hookRegistryText, routeRegistry, routeRuleViolations, schemaRegistry, schemaRegistryText } from "../lib/tree-rules.mjs";
@@ -573,7 +573,7 @@ export async function check({ quick = false, quickReason = "--quick", plan = DEF
       // Name the skipped — otherwise only a number stands there and nobody knows which guard
       // did not run.
       for (const l of r.stdout.split("\n").filter((l) => /^ok .*# SKIP/.test(l)).slice(0, 8)) log.detail(l.trim());
-      for (const l of r.stdout.split("\n").filter((l) => /^not ok |^\s+error:/.test(l)).slice(0, 8)) log.detail(l);
+      for (const l of failedTests(r.stdout)) log.detail(l);
     }
   }
 

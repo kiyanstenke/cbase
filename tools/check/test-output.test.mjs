@@ -18,7 +18,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { NO_TESTS, isTapResult, openSubtests, valuesSuite } from "./lib/test-output.mjs";
+import { NO_TESTS, failedTests, isTapResult, openSubtests, valuesSuite } from "./lib/test-output.mjs";
 import { isFlat } from "./lib/git.mjs";
 import { FLAT_SENTENCE, ROOT_DEPENDENT, environmentVerdict, playwrightMcpPackage } from "./targets/check.mjs";
 import { PUBLIC_PLAN, buildSuites, suiteContext } from "./lib/gate-plans.mjs";
@@ -63,6 +63,29 @@ test("green is green — and the row names the skipped ones, even when there are
   assert.equal(u.red, false, `a clean run was reported red: ${u.reason}`);
   assert.equal(u.skips, 0);
   assert.match(u.line, /# skipped 0/, "the number of skipped is missing from the row — then \"nothing skipped\" cannot be told from \"not measured\"");
+});
+
+test("a failed test is named with the TEXT of its error, also a nested one — and what is left out is said", () => {
+  const r = run(`${HEADER}test("fine", () => assert.ok(true));
+test("several rows", () => assert.deepEqual({ a: 1 }, { a: 2 }));
+test("one row", () => { throw new Error("short reason"); });
+test("group", async (t) => { await t.test("inner", () => { throw new Error("inner reason"); }); });
+`);
+  const rows = failedTests(r.stdout);
+  const at = (title) => rows.findIndex((z) => z.endsWith(`- ${title}`));
+  assert.equal(at("fine"), -1);
+  assert.match(rows[at("several rows") + 1], /^    Expected values to be strictly deep-equal/, rows.join("\n"));
+  assert.ok(rows.slice(at("several rows"), at("one row")).some((z) => /\ba: 2\b/.test(z)), rows.join("\n"));
+  assert.match(rows[at("one row") + 1], /short reason/);
+  assert.match(rows[at("inner") + 1], /inner reason/);
+  assert.ok(at("group") > at("inner"));
+
+  const many = failedTests(run(`${HEADER}for (let i = 0; i < 25; i++) test("t" + i, () => { throw new Error(Array(30).fill("row").join("\\n")); });\n`).stdout);
+  assert.equal(many.filter((z) => z.startsWith("not ok")).length, 20);
+  assert.ok(many.includes("    … (18 more rows)"), many.slice(0, 16).join("\n"));
+  assert.equal(many.at(-1), "… and 5 more failed tests");
+  // The gate prints exactly this.
+  assert.match(fs.readFileSync(path.join(here, "targets", "check.mjs"), "utf8"), /for \(const l of failedTests\(r\.stdout\)\) log\.detail\(l\);/);
 });
 
 test("a SKIPPED test is red — node --test counts it as passed", () => {

@@ -96,6 +96,40 @@ export function openSubtests(stdout) {
   return stack.map((s) => s.name);
 }
 
+const FAILED_MAX = 20;
+const FAILED_ROWS = 12;
+
+/**
+ * What the log says about the failed tests of a suite: per test its result line (without indentation) and the text of its error —
+ * the TAP reporter puts that BEHIND `error: |-`, over several rows. A machine nobody can log in to (the CI) shows nothing else. At
+ * most FAILED_MAX tests with FAILED_ROWS rows each; what is left out is said, never dropped silently.
+ */
+export function failedTests(stdout) {
+  const rows = stdout.split("\n");
+  const out = [];
+  let failed = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (!/^ *not ok \d+(?: |$)/.test(rows[i])) continue;
+    failed += 1;
+    if (failed > FAILED_MAX) continue;
+    out.push(rows[i].trim());
+    // The YAML block of this result: from `---` right behind it to `...`.
+    if (!/^ *---$/.test(rows[i + 1] ?? "")) continue;
+    for (let j = i + 2; j < rows.length && !/^ *\.\.\.$/.test(rows[j]); j++) {
+      const m = rows[j].match(/^( *)error: (.*)$/);
+      if (!m) continue;
+      if (!/^[|>]-?$/.test(m[2])) { out.push(`    ${m[2]}`); break; }
+      const text = [];
+      for (j += 1; j < rows.length && (rows[j].trim() === "" || rows[j].startsWith(`${m[1]}  `)); j++) if (rows[j].trim()) text.push(rows[j].slice(m[1].length + 2));
+      for (const t of text.slice(0, FAILED_ROWS)) out.push(`    ${t.slice(0, 300)}`);
+      if (text.length > FAILED_ROWS) out.push(`    … (${text.length - FAILED_ROWS} more rows)`);
+      break;
+    }
+  }
+  if (failed > FAILED_MAX) out.push(`… and ${failed - FAILED_MAX} more failed tests`);
+  return out;
+}
+
 /**
  * The verdict on a suite.
  *
