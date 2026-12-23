@@ -138,7 +138,8 @@ from `store/dynworkflow-runs.js`, never through this folder).
   reaches the script (see residual risk). Changed worktrees stay in place and appear in journal, completion notice and
   output file (`worktrees`) — never silently deleted.
 - **Safety net**: `run.js:runFailed` — a throw after the script's end (database, output file, delivery) ends "failed"
-  AND delivers exactly ONE completion notice "failed" (never after stop, deletion, server end).
+  AND delivers exactly ONE completion notice "failed" (never after stop, deletion, server end). A server that falls between the end
+  and the notice owes it (`notice_owed` on the run): the restart hook delivers it, unless it already stands in the chat.
 
 ## Journal, key chain, resume
 

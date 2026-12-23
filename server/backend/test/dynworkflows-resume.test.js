@@ -16,6 +16,7 @@
 //   - run.js wasCutOff writes `failed` (with another error) again => both "resumeFromRunId after …" red (B and C start new processes);
 //   - run.js: a start the stop cut off is journaled `failed` (condition only `!run2.serverEnd`) => "stop in the middle of a start"
 //     red (B starts a new process);
+//   - run.js dynWorkflowsRestartGrace without makeUpNotice / makeUpNotice without noticeStands => "ended when the server fell" red;
 //   - run.js: `const n = call` instead of `numberOf(key, call)` => "every agent keeps its number" red (3 is refine:a, one is missing);
 //   - remove the cache hit in run() (`cache` ignored) => "restart" and "resumeFromRunId" red (a new spawn for the finished agent).
 //   - newRun ignores the row's `startedAt` (Date.now() again) => "restart" red (the duration counted from the restart).
@@ -432,6 +433,35 @@ test("resumeFromRunId after a stop in the middle of a start: the agent that had 
     assert.deepEqual(e2.returnValue, ["Finding da #1", "Finding db #1"]);
     assert.equal(spawns(root, "db"), 1, "B comes from the journal");
     await ctx.waitForIdle();
+  }, { claude });
+});
+
+test("a run that ended when the server fell before its notice: the restart delivers it once, and none that already stands in the chat", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { base, chat, root } = ctx;
+    await ultracodeOn(base, chat.id);
+    const r = await startAt(ctx, chat.id, "e", { script: script("told", "return 'told';") });
+    await notMoreRunning(r.runId);
+    await ctx.waitForQuiet();
+    assert.deepEqual(store.dynNoticesOwed(), [], "delivered: nothing is owed");
+    // As the server leaves them: one ended without a notice, one fell right behind its delivery.
+    const lost = { runId: newRunId(), taskId: newTaskId() };
+    store.createDynRun({ ...lost, chatId: chat.id, name: "lost", meta: {}, scriptPath: r.scriptPath, outputPath: path.join(path.dirname(r.scriptPath), "lost.json") });
+    store.endDynRun(lost.runId, { status: "finished", returnValue: "found", agentCount: 1, noticeOwed: true });
+    rawDb.prepare("UPDATE dyn_workflow_runs SET notice_owed = 1 WHERE id = ?").run(r.runId);
+    for (let i = 0; i < 2; i++) {
+      await ctx.restart({ withBackground: true });
+      await fireHooks("restartGrace", {});
+      await new Promise((done) => setImmediate(done)); // the notice goes out behind the hook
+      await ctx.waitForQuiet();
+      assert.deepEqual(store.dynNoticesOwed(), [], "nothing is owed any more");
+    }
+    const told = (id) => notices(root).filter((t) => t.includes(`<task-id>${id}</task-id>`));
+    assert.equal(told(r.taskId).length, 1, "the delivered one is not told again");
+    assert.equal(told(lost.taskId).length, 1);
+    assert.equal(resultFrom(told(lost.taskId)[0]), "found");
+    assert.deepEqual(markers(await json(`${base}/api/chats/${chat.id}/log`), lost.runId), [["end", "finished"]]);
+    assert.ok(fs.existsSync(store.readDynRun(lost.runId).outputPath), "with its output file");
   }, { claude });
 });
 

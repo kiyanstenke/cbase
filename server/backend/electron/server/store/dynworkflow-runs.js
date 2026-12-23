@@ -123,6 +123,10 @@ function initDynWorkflowRunSchema() {
   // continuation attempts. Set only by endDynRun with `ordered`, back to 0 with every pick-up: a row "running" always
   // carries 0, hence also the one a crash leaves behind.
   if (!runColumns.includes("end_ordered")) db.exec("ALTER TABLE dyn_workflow_runs ADD COLUMN end_ordered INTEGER NOT NULL DEFAULT 0");
+  // Does the chat still get the completion notice of this end (1)? Set in the same statement as the end, back to 0 once it is
+  // delivered — a server that falls in between makes up for it at the next start (dynworkflows/run.js). 0 for every row from
+  // before the column, a stopped, an interrupted and a silently abandoned run.
+  if (!runColumns.includes("notice_owed")) db.exec("ALTER TABLE dyn_workflow_runs ADD COLUMN notice_owed INTEGER NOT NULL DEFAULT 0");
   // Git overview: the workflow agents for agent ids (dynWorkflowAgentsWithIds) are asked by the tick of the clients
   // for EVERY branch `cbase/agent-*` without a `subagents` row — without an index a full scan with json_extract over
   // the whole journal. ONE index instead of a memo: a memo would have to expire on every `started` write and at the
@@ -161,13 +165,13 @@ function dynRunBudgetStatus(runId, consumed) {
 
 /**
  * Complete a run: `status` ∈ finished · failed · stopped · interrupted; `stoppedOf` ("human" | "agent") only for a
- * stop; `ordered` only with "interrupted" — the orderly server end (column `end_ordered`, see schema). Only a
- * running run is completed — `true` if THIS call did it.
+ * stop; `ordered` only with "interrupted" — the orderly server end (column `end_ordered`, see schema); `noticeOwed`:
+ * the chat gets a completion notice of it (dynNoticeSent). Only a running run is completed — `true` if THIS call did it.
  */
-function endDynRun(runId, { status, error = "", returnValue = null, agentCount = 0, stoppedOf = "", ordered = false }) {
-  return db.prepare("UPDATE dyn_workflow_runs SET status = ?, error = ?, returnValue = ?, agent_count = ?, stopped_of = ?, end_ordered = ?, ended_at = ? WHERE id = ? AND status = 'running'")
+function endDynRun(runId, { status, error = "", returnValue = null, agentCount = 0, stoppedOf = "", ordered = false, noticeOwed = false }) {
+  return db.prepare("UPDATE dyn_workflow_runs SET status = ?, error = ?, returnValue = ?, agent_count = ?, stopped_of = ?, end_ordered = ?, notice_owed = ?, ended_at = ? WHERE id = ? AND status = 'running'")
     .run(status, String(error || ""), returnValue === null || returnValue === undefined ? null : JSON.stringify(returnValue), Number(agentCount) || 0, String(stoppedOf || ""),
-      status === "interrupted" && ordered === true ? 1 : 0, Date.now(), runId).changes > 0;
+      status === "interrupted" && ordered === true ? 1 : 0, noticeOwed ? 1 : 0, Date.now(), runId).changes > 0;
 }
 
 const readDynRun = (runId) => mapRun(db.prepare("SELECT * FROM dyn_workflow_runs WHERE id = ?").get(runId));
@@ -205,9 +209,13 @@ const pickUpDynRun = (runId) => db.prepare(`UPDATE dyn_workflow_runs SET status 
     attempt_from_event = (SELECT COUNT(*) FROM dyn_workflow_events WHERE run_id = ?)
   WHERE id = ? AND status = 'interrupted'`)
   .run(runId, runId, runId).changes > 0;
-/** Abandon an interrupted run (attempt cap, chat gone, superseded via resumeFromRunId) — `true` if THIS call did it. */
-const abandonDynRun = (runId, error) => db.prepare("UPDATE dyn_workflow_runs SET status = 'failed', error = ?, ended_at = ? WHERE id = ? AND status = 'interrupted'")
-  .run(String(error || ""), Date.now(), runId).changes > 0;
+/** Abandon an interrupted run (attempt cap, chat gone, superseded via resumeFromRunId) — `true` if THIS call did it. `noticeOwed` as at its end. */
+const abandonDynRun = (runId, error, { noticeOwed = false } = {}) => db.prepare("UPDATE dyn_workflow_runs SET status = 'failed', error = ?, notice_owed = ?, ended_at = ? WHERE id = ? AND status = 'interrupted'")
+  .run(String(error || ""), noticeOwed ? 1 : 0, Date.now(), runId).changes > 0;
+/** The completion notice of this run's end is delivered (or its chat takes none any more). */
+const dynNoticeSent = (runId) => db.prepare("UPDATE dyn_workflow_runs SET notice_owed = 0 WHERE id = ? AND notice_owed = 1").run(runId).changes > 0;
+/** The ended runs whose completion notice is still owed, oldest first. */
+const dynNoticesOwed = () => db.prepare("SELECT * FROM dyn_workflow_runs WHERE notice_owed = 1 ORDER BY ended_at").all().map(mapRun);
 /** The runs of a deleted chat with journal, transcripts, events and the (legacy) ToDo lists of its agents. */
 function deleteDynRuns(chatId) {
   for (const t of ["dyn_workflow_journal", "dyn_workflow_agent_history", "dyn_workflow_events"]) {
@@ -291,6 +299,6 @@ const readDynEvents = (runId) => db.prepare("SELECT * FROM dyn_workflow_events W
 
 export {
   initDynWorkflowRunSchema, createDynRun, dynRunBudgetStatus, endDynRun, readDynRun, dynRunInChat, dynRunsOpen, dynRunsInChat, interruptDynRuns,
-  dynRunsInterrupted, pickUpDynRun, abandonDynRun, deleteDynRuns, writeDynJournal, readDynJournal, dynWorkflowAgentsWithIds, dynWorkflowAgentsPlan, writeDynAgentRow, markDynAgentMessage, readDynAgentHistory, writeDynEvent,
+  dynRunsInterrupted, pickUpDynRun, abandonDynRun, dynNoticeSent, dynNoticesOwed, deleteDynRuns, writeDynJournal, readDynJournal, dynWorkflowAgentsWithIds, dynWorkflowAgentsPlan, writeDynAgentRow, markDynAgentMessage, readDynAgentHistory, writeDynEvent,
   readDynEvents,
 };

@@ -275,6 +275,19 @@ test("(7) restart: every kind of work that goes on keeps the run open by itself,
         pendingRunInputs.set(chat.id, [{ id: "e1", prompt: "n", display: "n", cause: "agent" }]);
         return () => pendingRunInputs.delete(chat.id);
       },
+      "the owed notice of a dynamic workflow": () => {
+        store.createDynRun({ runId: "wf_abcdeg", taskId: "wabd", chatId: chat.id, name: "x", meta: {}, scriptPath: "", outputPath: "" });
+        store.endDynRun("wf_abcdeg", { status: "finished", noticeOwed: true });
+        return () => store.deleteDynRuns(chat.id);
+      },
+      "the owed notice of a background workflow": () => {
+        const child = store.createChat({ id: crypto.randomUUID(), workspaceId: ws.id, createdAt: Date.now(), updatedAt: Date.now() });
+        const flow = store.startWorkflowRun({ id: `wr-${crypto.randomUUID()}`, chatId: child.id, workflowId: w.id, workflowName: w.name, workspaceId: ws.id });
+        const z = startIn(chat, w, { background: true, childChatId: child.id, status: "started" });
+        store.changeGraphStart(z.id, { runId: flow.id });
+        store.updateWorkflowRun(child.id, { status: "done" });
+        return () => store.changeGraphStart(z.id, { stoppedOf: "erase" });
+      },
     };
     for (const [what, begin] of Object.entries(WORK)) {
       await next(chat);

@@ -42,7 +42,7 @@ import { autoContinueEnabled } from "../runs/limit-gate.js";
 import { projectCheckBackMs } from "../runs/project-lock.js";
 import { agentContextWithoutTurn } from "../runs/do-run.js";
 import { instanceFromIdentifier, instanceIsCopy, instanceIdentifierOf, instanceOfChat, turnIdentifier } from "../runs/instance.js";
-import { deliverUserPrompt } from "../runs/queue.js";
+import { deliverUserPrompt, noticeStands } from "../runs/queue.js";
 import { workflowScripts } from "../runs/outputs.js";
 import { afterRelocation } from "../runs/runtime-location.js";
 import { writeInRuntimeFolder } from "../runs/runtime-write.js";
@@ -420,8 +420,8 @@ function startChecked(chat, { script, meta, args, callId, before = null, budget 
 function runFailed(run2, e) {
   const errorText = String(e?.message || e || "").slice(0, 1000) || "(without Notice)";
   console.error("[dynworkflow] run", run2.runId, "failed:", errorText);
-  try { store.endDynRun(run2.runId, { status: "failed", error: errorText, agentCount: run2.scheduled }); } catch { /* database gone */ }
   const report = !run2.stopped && !run2.silenced && !run2.serverEnd;
+  try { store.endDynRun(run2.runId, { status: "failed", error: errorText, agentCount: run2.scheduled, noticeOwed: report }); } catch { /* database gone */ }
   if (report) marker(run2, "end", "failed"); // at most ONE end marker (marker checks `endMarker`)
   try { closeCore(run2); } catch (err) { console.error("[dynworkflow] closing the core:", err?.message || err); }
   active.delete(run2.runId);
@@ -436,6 +436,7 @@ function runFailed(run2, e) {
         const text = completionNotice(run2, { status: "failed", returnValue: null, error: errorText, agentCount: run2.scheduled });
         run2.reported = true;
         deliverUserPrompt(chat, { prompt: text, display: text, cause: "agent" });
+        store.dynNoticeSent(run2.runId);
       }
     } catch (err) { console.error("[dynworkflow] notice:", err?.message || err); }
   }
@@ -1018,7 +1019,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
   }
   const status = r.ok ? "finished" : "failed";
   const errorText = r.ok ? "" : `${r.error?.name && r.error.name !== "Error" ? `${r.error.name}: ` : ""}${r.error?.text || ""}`;
-  store.endDynRun(runId, { status, error: errorText, returnValue: r.ok ? r.returnValue : null, agentCount: r.agentCount });
+  store.endDynRun(runId, { status, error: errorText, returnValue: r.ok ? r.returnValue : null, agentCount: r.agentCount, noticeOwed: true });
   marker(run2, "end", status); // before the completion notice: the marker is in the history before the follow-up turn begins
   const result = {
     runId, taskId: run2.taskId, name: run2.name, status, returnValue: r.ok ? r.returnValue : null, error: errorText || null,
@@ -1032,6 +1033,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
   const text = completionNotice(run2, { status, returnValue: result.returnValue, error: errorText, agentCount: r.agentCount, worktrees });
   run2.reported = true; // before delivery: if it throws, the safety net (runFailed) does not deliver a second time
   deliverUserPrompt(chat, { prompt: text, display: text, cause: "agent" });
+  store.dynNoticeSent(runId); // a server that falls before this line makes up for the notice (dynWorkflowsRestartGrace)
   // AFTER delivery: a holding turn has then already taken in the completion notice (wait phase) and only asks again at
   // its end — asked earlier, it would close its input before the notice arrives.
   backgroundEnds(chatId);
@@ -1367,20 +1369,36 @@ function errorLine(chatId, text) {
 const identifierTheRow = (row) => row?.instanceIdentifier || undefined;
 
 function abandon(row, reason) {
-  if (!store.abandonDynRun(row.runId, reason)) return;
+  if (!store.abandonDynRun(row.runId, reason, { noticeOwed: true })) return;
+  makeUpNotice({ ...row, status: "failed", returnValue: null, error: reason });
+}
+
+// The end of a run as the chat learns it after a restart: end marker, output file and completion notice, each only if it is not
+// there yet — for a run given up here, and for one that ended when the server fell before its notice was delivered (`notice_owed`).
+function makeUpNotice(row) {
   const run2 = newRun({ ...row, instanceIdentifier: identifierTheRow(row) });
-  marker(run2, "end", "failed");
+  const marked = store.listMessages(row.chatId).some((m) => {
+    if (m.role !== MARKER_ROLE) return false;
+    try { const v = JSON.parse(m.text); return v.runId === row.runId && v.phase === "end" && v.status === row.status; } catch { return false; }
+  });
+  if (!marked) marker(run2, "end", row.status);
   const chat = store.getChat(row.chatId);
   if (!chat) return;
-  const text = completionNotice(run2, { status: "failed", returnValue: null, error: reason, agentCount: row.agentCount });
-  const result = { runId: row.runId, taskId: row.taskId, name: row.name, status: "failed", returnValue: null, error: reason,
-    journal: store.readDynJournal(row.runId).map(({ at: _at, ...e }) => e) };
-  resultWrite(row.outputPath, result);
+  const { status, returnValue, error } = row;
+  const worktrees = changedWorktrees(row.runId);
+  const text = completionNotice(run2, { status, returnValue, error, agentCount: row.agentCount, worktrees });
+  if (!fs.existsSync(row.outputPath)) {
+    resultWrite(row.outputPath, { runId: row.runId, taskId: row.taskId, name: row.name, status, returnValue, error: error || null,
+      journal: store.readDynJournal(row.runId).map(({ at: _at, ...e }) => e), ...(worktrees.length ? { worktrees } : {}) });
+  }
   const alive = serverRun;
   // After the hook, not inside it: the completion notice starts a turn, and the filter of chat runs only runs afterwards.
   setImmediate(() => {
     if (alive !== serverRun) return;
-    try { deliverUserPrompt(store.getChat(row.chatId) || chat, { prompt: text, display: text, cause: "agent" }); } catch (e) { console.error("[dynworkflow] notice:", e?.message || e); }
+    try {
+      if (!noticeStands(row.chatId, row.taskId)) deliverUserPrompt(store.getChat(row.chatId) || chat, { prompt: text, display: text, cause: "agent" });
+      store.dynNoticeSent(row.runId);
+    } catch (e) { console.error("[dynworkflow] notice:", e?.message || e); }
   });
 }
 
@@ -1415,11 +1433,15 @@ function resumeValue(row) {
 }
 
 /**
- * Restart hook (runs/resume.js): resume every interrupted run or give it up after the attempt cap. NEVER resume the
+ * Restart hook (runs/resume.js): make up for owed completion notices, resume every interrupted run or give it up after the attempt cap. NEVER resume the
  * run of a manager chat: its agents ran through their own core, past the lock in doRun. Given up without a notice (the
  * chat accepts none, runs/manager-lock.js).
  */
 export function dynWorkflowsRestartGrace() {
+  // First what ended in the last server life without its notice — before a run given up below owes one.
+  for (const row of store.dynNoticesOwed()) {
+    try { makeUpNotice(row); } catch (e) { console.error("[dynworkflow] notice after the restart", row.runId, ":", e?.message || e); }
+  }
   for (const row of store.dynRunsInterrupted()) {
     try {
       if (active.has(row.runId)) continue;
