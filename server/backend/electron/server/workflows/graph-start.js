@@ -692,7 +692,8 @@ function graphCandidates() {
         try {
           if (!chatFree(z.background ? z.childChatId : z.chatId)) return null;
           if (z.status === "earmarked" && !z.background && store.getPendingResume(z.chatId)?.kind === "run") return null;
-          return redeem(z);
+          // A worktree being created is a start under way: it was let past the storage gate, the next one waits its turn.
+          return redeem(z) || (worktreeCreate.has(z.id) ? { started: true } : null);
         } catch (e) { console.error("[graph-start] wake:", z.id, e?.message || e); return null; }
       },
     });
