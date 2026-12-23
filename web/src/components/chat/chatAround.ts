@@ -5,8 +5,9 @@
 //
 // Every answer belongs to the chat it was asked for: after an await the id is compared with the open chat, an error goes to its chat
 // (`addErrorTo`), and `leaveAround` clears everything on a switch, so nothing of the chat being left stands over the next one.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type LimitWait, type WorkflowRun } from "@/lib/api";
+import { type ApprovalRuling } from "@/components/ApprovalCard";
 import { type PermReq } from "@/components/PermissionPrompt";
 import { markApprovalDecided } from "@/components/chat/chatBubbles";
 import type { Bubble, ChatEvent } from "@/components/chat/chatBubbles";
@@ -27,7 +28,12 @@ const requestOf = (r: ChatEvent): PermReq => ({
 const text = (e: unknown) => String((e as Error)?.message || e);
 
 export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp }: AroundDeps) {
-  const [permReqs, setPermReqs] = useState<PermReq[]>([]); // open interactive tool approvals
+  // Open interactive tool approvals: what the SERVER holds open, nothing else. It names them in the "connected", every request and every
+  // ruling is an event; the end of a run clears none (a background agent's request outlives the turn). One being decided here is only
+  // hidden: if the decision fails, the card is back exactly if the server still holds it.
+  const [openReqs, setOpenReqs] = useState<PermReq[]>([]);
+  const [deciding, setDeciding] = useState<readonly string[]>([]);
+  const permReqs = useMemo(() => openReqs.filter((r) => !deciding.includes(r.requestId)), [openReqs, deciding]);
   // Workflows: the running one. A graph workflow starts via `/workflow:<shortName>` in an ordinary message; the selectable list
   // is state of the slash picker in the composer.
   const [wfRun, setWfRun] = useState<WorkflowRun | null>(null);
@@ -59,7 +65,8 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
 
   /** The chat is being left: nothing of it stands over the next one. */
   function leaveAround() {
-    setPermReqs([]);
+    setOpenReqs([]);
+    setDeciding([]);
     setWfRun(null);
     setLimitWait(null);
     setWfBusy(false);
@@ -77,16 +84,14 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
   function aroundEvent(evt: ChatEvent) {
     if (evt.type !== "harness") return;
     if (evt.subtype === "connected") {
-      if (Array.isArray(evt.approvals)) setPermReqs(evt.approvals.map(requestOf));
+      if (Array.isArray(evt.approvals)) setOpenReqs(evt.approvals.map(requestOf));
       if (evt.workflow !== undefined && evt.limitWait !== undefined) { applyWfRun(evt.workflow); applyLimitWait(evt.limitWait); }
       else if (activeIdRef.current) void askRoutes(activeIdRef.current);
     } else if (evt.subtype === "permission_request") {
       // The agent wants to use a sensitive tool → show an approval card (avoid duplicates via requestId).
-      setPermReqs((prev) => [...prev.filter((r) => r.requestId !== evt.requestId), requestOf(evt)]);
-    } else if (evt.subtype === "permission_resolved") {
-      setPermReqs((prev) => prev.filter((r) => r.requestId !== evt.requestId));
-    } else if (evt.subtype === "run_done" || evt.subtype === "run_aborted" || evt.subtype === "run_error") {
-      setPermReqs([]);
+      setOpenReqs((prev) => [...prev.filter((r) => r.requestId !== evt.requestId), requestOf(evt)]);
+    } else if (evt.subtype === "permission_resolved" || evt.subtype === "approval_ruling") {
+      setOpenReqs((prev) => prev.filter((r) => r.requestId !== evt.requestId));
     } else if (evt.subtype === "workflow_run") {
       applyWfRun((evt.run as WorkflowRun) ?? null);
     } else if (evt.subtype === "limit_wait") {
@@ -144,25 +149,27 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
     extras?: { updatedInput?: Record<string, unknown>; message?: string; remember?: string },
   ) {
     const id = activeIdRef.current;
-    const request = permReqs.find((r) => r.requestId === requestId);
-    setPermReqs((prev) => prev.filter((r) => r.requestId !== requestId));
+    const decided = (on: boolean) => setDeciding((prev) => (on ? [...prev, requestId] : prev.filter((r) => r !== requestId)));
+    decided(true);
     // Optimistic: the history card flips at once; the server sends the real decision right afterwards and overwrites it.
-    setBubbles((prev) => markApprovalDecided(prev, requestId, {
+    const mine: ApprovalRuling = {
       behavior, reason: extras?.message ?? "", origin: "user", updatedInput: behavior === "allow" ? (extras?.updatedInput ?? null) : null, at: Date.now(),
       ...(behavior === "allow" && extras?.remember ? { remember: extras.remember } : {}),
-    }));
+    };
+    setBubbles((prev) => markApprovalDecided(prev, requestId, mine));
     if (!id) return;
-    const undo = () => setBubbles((prev) => markApprovalDecided(prev, requestId, null));
+    // Only what was assumed here is taken back: a ruling that came from the server in the meantime stands.
+    const undo = () => setBubbles((prev) => (prev.some((b) => b.approval?.ruling === mine) ? markApprovalDecided(prev, requestId, null) : prev));
     try {
       const r = await api<{ ok?: boolean }>(`/api/chats/${id}/permission-decision`, { method: "POST", body: JSON.stringify({ requestId, behavior, ...(extras || {}) }) });
       // `ok: false`: the request was no longer open, this decision reached nobody. What was decided instead stands in the rows.
-      if (r?.ok === false && activeIdRef.current === id) { undo(); catchUp(id); }
+      if (activeIdRef.current !== id) return;
+      setOpenReqs((prev) => prev.filter((x) => x.requestId !== requestId));
+      decided(false);
+      if (r?.ok === false) { undo(); catchUp(id); }
     } catch (e) {
-      // The agent still waits: the card comes back, with its buttons.
-      if (activeIdRef.current === id) {
-        undo();
-        if (request) setPermReqs((prev) => (prev.some((r) => r.requestId === requestId) ? prev : [...prev, request]));
-      }
+      // Not said whether it arrived. If the server still holds the request, the card is back with its buttons.
+      if (activeIdRef.current === id) { undo(); decided(false); }
       addErrorTo(id, text(e));
     }
   }

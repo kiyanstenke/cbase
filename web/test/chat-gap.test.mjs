@@ -141,8 +141,45 @@ const errorStays = run(async (s, b) => {
   assert.match(s.column(), /an answer from elsewhere.*container is starting/s, "the error is in no row, the reconcile must keep it");
 });
 
+// The decision arrived, its answer did not: what the server says about the request counts, not the failed call.
+const ruled = { requestId: "r1", behavior: "allow", reason: "", origin: "user", at: 6 };
+const askedRow = JSON.stringify({ requestId: "r1", toolName: "Bash", server: "", tool: "Bash", input: { command: "ls first" }, at: 5, coding: true });
+const answerLost = (gap) => run(async (s, b) => {
+  const answer = held();
+  b.on("POST", /^\/api\/chats\/A\/permission-decision$/, async () => { await answer.promise; return down; });
+  s.add("A", "approval", askedRow);
+  await s.go("A", { ...RUNNING, approvals: [request("r1", "ls first")] });
+  b.click(await b.until(() => b.button("Allow"), "the card"));
+  await b.until(() => s.posts(/permission-decision/).length === 1, "the decision");
+  s.add("A", "approval_ruling", JSON.stringify(ruled));
+  if (gap) s.connected("A", { ...RUNNING, approvals: [] });
+  else { s.harness("A", "approval_ruling", ruled); s.harness("A", "permission_resolved", { requestId: "r1", behavior: "allow" }); }
+  await b.settle();
+  answer.give();
+  await b.until(() => /container is starting/.test(s.column()), "the failed call is said");
+  await b.settle();
+  assert.ok(!b.button("Allow"), "decided: no card and no buttons");
+  assert.match(s.column(), /Approved/, "the history says what was decided");
+});
+
+// A background agent outlives the turn, and so does what it asks for; the server says when it is over.
+const agentsApproval = run(async (s, b) => {
+  await s.go("A", RUNNING);
+  s.harness("A", "permission_request", request("r1", "ls first"));
+  await b.until(() => b.button("Allow"), "the card");
+  s.harness("A", "run_done");
+  await b.settle();
+  assert.ok(b.button("Allow"), "the agent still waits after the end of the turn");
+  s.harness("A", "approval_ruling", { ...ruled, behavior: "deny", origin: "running" });
+  await b.settle();
+  assert.ok(!b.button("Allow"), "the agent is over, nobody waits for the decision");
+});
+
 const CASES = {
-  "(1) open approvals come and go with the \"connected\"": [approvals, { [AROUND]: [["if (Array.isArray(evt.approvals)) setPermReqs(evt.approvals.map(requestOf));", ""]] }],
+  "(1) open approvals come and go with the \"connected\"": [approvals, { [AROUND]: [["if (Array.isArray(evt.approvals)) setOpenReqs(evt.approvals.map(requestOf));", ""]] }],
+  "(1) a decision whose answer was lost does not bring the card back": [answerLost(false), { [AROUND]: [["prev.some((b) => b.approval?.ruling === mine)", "true"]] }],
+  "(1) … nor after a gap, in which the ruling came": [answerLost(true), { [AROUND]: [["if (Array.isArray(evt.approvals)) setOpenReqs(evt.approvals.map(requestOf));", ""]] }],
+  "(1) an approval a background agent asked for lives as long as the agent": [agentsApproval, { [AROUND]: [[" || evt.subtype === \"approval_ruling\") {", " || evt.subtype === \"run_done\") {"]] }],
   "(2) workflow strip and wait at the limit come and go with the \"connected\", and stay with their chat": [strips, { [PANE]: [["leaveAround(); // approvals, workflow and wait belong to the previous chat", ""]] }],
   "(2) an older server is asked over the routes; a failed fetch keeps what stands there": [olderServer, { [AROUND]: [["].map((p) => p.catch(console.error)));", "].map((p) => p.catch(() => { setWfRun(null); })));"]] }],
   "(2) … and its late answer does not land in the next chat": [lateAnswer, { [AROUND]: [["const here = () => activeIdRef.current === id;", "const here = () => Boolean(id);"]] }],

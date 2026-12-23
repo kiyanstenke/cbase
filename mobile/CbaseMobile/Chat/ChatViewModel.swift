@@ -32,7 +32,12 @@ final class ChatViewModel: ObservableObject {
     @Published var queued: [QueuedMessage] = []
     @Published var controlRunning = false // "Steer" in flight — the button blocks a second abort
 
+    /// Open interactive approvals: what the SERVER holds open, nothing else. It names them in `connected`, every request and every
+    /// ruling is an event; the end of a run clears none (a background agent's request outlives the turn).
     @Published var permissionRequests: [PermissionRequest] = []
+    /// The ones being decided here: hidden, not gone. If the decision fails, the card is back exactly if the server still holds it.
+    @Published var decidingRequests: Set<String> = []
+    var visibleRequests: [PermissionRequest] { permissionRequests.filter { !decidingRequests.contains($0.requestId) } }
     @Published var providers: [Provider] = []
     /// The GLOBALLY active provider (`active` from `/api/providers`): an old chat without a stored
     /// provider computes its effort levels with it — like the web (`activeChat.provider || globalProvider`).

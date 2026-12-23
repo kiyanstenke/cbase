@@ -765,7 +765,7 @@ struct MobileChatView: View {
     /// indicator, timeline (newest first), errors.
     private var timelineRows: [ChatTimelineRowKind] {
         var rows: [ChatTimelineRowKind] = []
-        for request in model.permissionRequests.reversed() {
+        for request in model.visibleRequests.reversed() {
             rows.append(.permission(request))
         }
         // The run indicator stands while the run runs — INDEPENDENT of whether text is streaming right now. It used to

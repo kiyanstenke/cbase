@@ -197,7 +197,6 @@ extension ChatViewModel {
             // `run_done` clears only the foreground (like `backgroundAfter` on the web): the background agents
             // live on. An abort clears everything — if one survives, the server reports it anew after the turn.
             if aborted { clearWaitState() } else { clearForeground() }
-            permissionRequests = []
             finishAssistant()
             // `historyAfterRun`: an instance switch came mid-turn — its separator only stands in the stored history.
             // Reloading brings the run summary along (role `meta`, written before `run_done`).
@@ -219,7 +218,6 @@ extension ChatViewModel {
             stopping = false
             waiting = false
             clearWaitState()
-            permissionRequests = []
             let code = event["code"]?.stringValue ?? "?"
             let stderr = event["stderr"]?.stringValue ?? L("Unknown error")
             let notice = L("Error (exit {code}):\n{stderr}", ["code": code, "stderr": stderr])
@@ -287,6 +285,8 @@ extension ChatViewModel {
             }
         case "approval_ruling":
             guard let id = event["requestId"]?.stringValue, !id.isEmpty else { return }
+            // Every way out of an open request writes this one: a decision, the end of the turn, the end of the asking agent.
+            permissionRequests.removeAll { $0.requestId == id }
             markApprovalDecided(requestId: id, ruling: ApprovalRuling(json: event))
         case "ask_request":
             // Question with answer options → tappable card in the history.

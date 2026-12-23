@@ -231,13 +231,23 @@ test("iOS: a \"connected\" puts the rows in place of everything, with the errors
   assert.match(block(source, "func takeOverHistory("), /applyTimeline\(buildTimeline\(rows\) \+ own\)/);
 });
 
+// Which approvals are open says the server alone: a list in every "connected", a ruling for every way out of a request (runs/approvals.js
+// fires "afterPermission" for each). A client that clears them itself loses the card of a background agent (web: chat-gap.test.mjs).
+test("iOS: a ruling takes the approval away, the end of a run does not", () => {
+  const stream = read(SOURCES.ios.stream), branch = (name) => { const at = stream.indexOf(`case ${name}:`); assert.ok(at > 0, name); return stream.slice(at, stream.indexOf("\n        case ", at + 1)); };
+  for (const end of ['"run_done", "run_aborted"', '"run_error"']) assert.ok(!branch(end).includes("permissionRequests"), `${end} clears the open approvals`);
+  for (const out of ['"approval_ruling"', '"permission_resolved"']) assert.match(branch(out), /permissionRequests\.removeAll \{ \$0\.requestId == id \}/, out);
+  const approvals = read("server/backend/electron/server/runs/approvals.js");
+  assert.equal(approvals.split("pendingPermissions.delete(").length, approvals.split('fireHooks("afterPermission"').length, "a request leaves without a ruling");
+});
+
 // What fails is said, and nothing that was typed or decided is lost (the picture: ChatReconcileUITests).
 test("iOS: a failed send, decision or removal gives back what it took", () => {
   const branch = (file, from, to) => { const text = read(`mobile/CbaseMobile/Chat/${file}`); const i = text.indexOf(from); assert.ok(i >= 0, from); return text.slice(i, text.indexOf(to, i)); };
   const send = branch("ChatViewModel+Lifecycle.swift", "func send() async", "\n    }\n\n");
   assert.ok(send.includes("input = Self.joinedDraft(") && send.includes("quotes = quoteList + quotes") && send.includes("attachments = selectedAttachments + attachments"), "a failed send overwrites what was typed since");
   const decide = branch("ChatViewModel+Questions.swift", "func decidePermission(", "\n    }\n}");
-  assert.ok(decide.includes("permissionRequests.append(request)") && decide.includes("response.ok == false"), "a failed decision loses the card, or one nobody waited for counts");
+  assert.ok(decide.includes("defer { decidingRequests.remove(request.requestId) }") && decide.includes("response.ok == false"), "a failed decision loses the card, or one nobody waited for counts");
   const cancel = branch("ChatViewModel+Assignments.swift", "func cancelQueued(", "\n    }\n\n");
   assert.ok(cancel.includes("status == 404") && cancel.includes("queued.insert(item") && cancel.includes("addError("), "a failed removal from the queue is silent");
 });
