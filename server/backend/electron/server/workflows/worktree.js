@@ -12,15 +12,18 @@
 //                                  LINKED absolutely (each link anchored in `info/exclude`, otherwise `git add -A`
 //                                  would commit it); both are listed in `info.own`. No repo ⇒ error `reason: "repo"`.
 //                                  If creation fails halfway, the function removes what it created and then throws.
-//                                  `plan(info)` is called BEFORE each `worktree add`, with that repo already in it: whoever
-//                                  stores it can remove a creation the server did not survive (removeGraphWorktree).
+//                                  `plan(info)` is called BEFORE each `worktree add`, with that repo already in it and marked
+//                                  `half`: whoever stores it can remove a creation the server did not survive
+//                                  (removeGraphWorktree `halfCreated`). The result carries no `half`.
 // graphWorktreeChanged(info)       true as soon as a repo carries something a removal would destroy: a line in
 //                                  `status --porcelain` other than the own copies/links, or commits on HEAD, on the run's
 //                                  branch or only in the worktree's reflog (the rule: runtime/worktree-work.js).
 // removeGraphWorktree(info, { force })  per repo `worktree remove --force` and `branch -D`, then the run folder.
 //                                  Without `force` only if unchanged (a run's work is never removed silently); with
-//                                  `force` always (a start that failed after creating it). Never throws: errors are in
-//                                  `error`.
+//                                  `force` always (a start that failed after creating it). `halfCreated`: `info` is the
+//                                  `plan` of a creation that did not come to its end, and no run ever worked there — it
+//                                  goes whatever its checkout looks like, with an instance too; only a branch that
+//                                  carries commits stays. Never throws: errors are in `error`.
 //
 // graphWorktreeRepos(project)      the repos it would be created from, or the error `reason: "repo"` (the start asks
 //                                  this already at the tool call, so "no repo" comes back as a 400 instead of a
@@ -298,7 +301,7 @@ export async function createGraphWorktree({ startId, project, root, instance = u
       const already = await git(k.root, ["rev-parse", "--verify", "--quiet", `refs/heads/${info.branch}`], inst);
       if (already.ok) throw new Error(T`In the repo "${k.name}" the branch ${info.branch} already exists.`);
       const entry = { name: k.name, relPath: k.relPath, root: k.root, target, base: base.out.trim() };
-      plan?.({ ...info, repos: [...info.repos, entry] });
+      plan?.({ ...info, repos: [...info.repos, entry], half: true });
       const add = await git(k.root, ["worktree", "add", "-b", info.branch, target, "HEAD"], inst);
       if (!add.ok) {
         // `-b` creates the branch before the checkout — if the checkout fails, it would otherwise be left behind.
@@ -332,7 +335,7 @@ export async function createGraphWorktree({ startId, project, root, instance = u
       throw err;
     }
   } catch (e) {
-    const r = await removeGraphWorktree(info, { force: true });
+    const r = await removeGraphWorktree(info, { halfCreated: true });
     if (r.error.length) console.error("[graph-worktree] cleanup after half a creation:", r.error.join(" · "));
     throw e;
   }
@@ -357,9 +360,9 @@ export async function graphWorktreeChanged(info) {
  * Removes the worktree. Without `force` only if unchanged (`{ removed: false, changed: true }` otherwise). Never throws.
  * Returns `{ removed, changed, error: [] }`. With an instance it is a teardown job in the project container — ALWAYS
  * checked (`force` has no effect there: no cleanup removes a worktree with unsaved changes), and if the container is
- * down, `postWork: true` (the folder stays until the next start).
+ * down, `postWork: true` (the folder stays until the next start). `halfCreated`: see header.
  */
-export async function removeGraphWorktree(info, { force = false } = {}) {
+export async function removeGraphWorktree(info, { force = false, halfCreated = false } = {}) {
   const error = [];
   if (!info?.dir) return { removed: false, changed: false, error };
   let inst = null;
@@ -374,12 +377,19 @@ export async function removeGraphWorktree(info, { force = false } = {}) {
       own: (info.own || []).map((e) => e.path),
       links: (info.own || []).filter((e) => e.kind === "link").map((e) => e.path),
       folder: info.dir,
+      ...(halfCreated ? { halfCreated: true } : {}),
     });
     return { removed: r.removed, changed: r.changed, error: r.error, ...(r.postWork ? { postWork: true } : {}) };
   }
   try {
-    if (!force && await graphWorktreeChanged(info)) return { removed: false, changed: true, error };
+    if (!force && !halfCreated && await graphWorktreeChanged(info)) return { removed: false, changed: true, error };
   } catch (e) { return { removed: false, changed: true, error: [String(e?.message || e)] }; }
+  if (halfCreated) {
+    for (const r of info.repos || []) {
+      const ahead = await git(r.root, ["rev-list", "--count", "--ignore-missing", `refs/heads/${info.branch}`, "--not", r.base]);
+      if (ahead.ok && Number(ahead.out.trim()) > 0) return { removed: false, changed: true, error };
+    }
+  }
   // Unlink the own links first: no cleanup may ever end up in the `node_modules` of the main folder.
   for (const e of info.own || []) {
     if (e.kind !== "link") continue;
@@ -388,8 +398,8 @@ export async function removeGraphWorktree(info, { force = false } = {}) {
   }
   for (const r of info.repos || []) {
     if (!fs.existsSync(r.root)) { error.push(`repo ${r.root} missing`); continue; }
-    // With `force` twice: a creation that was killed leaves its worktree locked ("initializing").
-    const rm = await git(r.root, ["worktree", "remove", "--force", ...(force ? ["--force"] : []), r.target]);
+    // Twice for a half-created one: a creation that was killed leaves its worktree locked ("initializing").
+    const rm = await git(r.root, ["worktree", "remove", "--force", ...(halfCreated ? ["--force"] : []), r.target]);
     if (!rm.ok) {
       // Folder already gone (deleted by hand): `prune` clears the bookkeeping in the repo.
       if (!fs.existsSync(r.target)) await git(r.root, ["worktree", "prune"]);

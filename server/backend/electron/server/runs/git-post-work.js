@@ -13,12 +13,17 @@
 //
 //   worktreeTeardown(inst, job) → Promise<{ removed, changed, postWork, error: [] }>   never throws
 //     job = { who, worktrees: [{ repo, dir, branch?, base?, deleteBranch? }], allUnversioned?, own?: [path],
-//             links?: [path], folder? }
+//             links?: [path], folder?, halfCreated? }
 //     1. CHECK (contract: "no cleanup removes a worktree with unsaved changes" — there is no `force` here): per
 //        existing folder `status --porcelain -z` (with `allUnversioned` every unversioned file individually)
 //        without the `own` paths, and commits that only HEAD, the branch to be deleted or the worktree's reflog hold
 //        (the rule: runtime/worktree-work.js). If ONE carries something ⇒ nothing is removed (`changed`). A git that
 //        does not answer does not mean "unchanged": then everything stays.
+//        `halfCreated` (workflows/worktree.js: a creation that did not come to its end, in which nobody ever worked) is
+//        no exception from the contract but another question: the tree of an interrupted checkout says nothing (missing
+//        files, no index), so only commits on the branch beyond `base` count. Its entry in the repo is still locked by
+//        git ("initializing"): it is unlocked, the folder removed in the container, and 3. does the rest as for a
+//        folder that is already gone;
 //     2. resolve the `links` — no teardown may reach into the `node_modules` of the main folder; IN the project
 //        container (see below);
 //     3. per worktree `worktree remove --force <dir>` (only if the folder exists), `worktree prune`, and with
@@ -343,7 +348,10 @@ async function teardownNow(inst, a, { enter = true, limit = null } = {}) {
   const worktrees = list(a.worktrees).filter((w) => w && typeof w.dir === "string" && w.dir);
   const own = new Set(list(a.own).map((p) => path.resolve(String(p))));
   // 1. Check — never remove unchecked.
-  for (const w of worktrees) {
+  if (a.halfCreated) {
+    const r = await halfCreatedAway(inst, worktrees, limit);
+    if (r) return r.stands ? stands() : r;
+  } else for (const w of worktrees) {
     if (!fs.existsSync(w.dir)) continue;
     const r = await worktreeWork({ dir: w.dir, base: w.base, branch: w.branch, deleteBranch: Boolean(w.deleteBranch), own, allUnversioned: Boolean(a.allUnversioned) }, (args) => g(w.dir, args));
     if (r.stands) return stands();
@@ -404,6 +412,29 @@ async function teardownNow(inst, a, { enter = true, limit = null } = {}) {
   }
   const removed = worktrees.every((w) => !fs.existsSync(w.dir)) && (!a.folder || !fs.existsSync(a.folder));
   return result({ removed, error });
+}
+
+// Step 1 for a half-created worktree (see header): checked by its branch, unlocked, its folder gone. → null when the job goes on,
+// otherwise its result (`{ stands: true }` for a stopped container).
+async function halfCreatedAway(inst, worktrees, limit) {
+  const g = (cwd, args) => gitIn(inst, cwd, args);
+  for (const w of worktrees) {
+    if (!w.base || !w.branch) return result({ changed: true, error: [`${w.dir}: half created, but without base and branch`] });
+    const ahead = await g(w.repo, ["rev-list", "--count", "--ignore-missing", `refs/heads/${w.branch}`, "--not", w.base]);
+    if (ahead.stands) return { stands: true };
+    if (!ahead.ok) return result({ changed: true, error: [`rev-list ${w.dir}: ${ahead.err}`] });
+    if (Number(ahead.out.trim()) > 0) return result({ changed: true });
+  }
+  // All unlocked first: the worktree of one repo can lie inside that of another. One that is not locked only says so.
+  for (const w of worktrees) if ((await g(w.repo, ["worktree", "unlock", w.dir])).stands) return { stands: true };
+  for (const w of worktrees) {
+    const f = limit ? pathError(limit, w.dir, "dir") : null;
+    if (f) return result({ error: [`folder not removed — ${f}`] });
+    const r = await commandIn(inst, "rm", ["-rf", "--", w.dir]);
+    if (r.stands) return { stands: true };
+    if (!r.ok) return result({ error: [`${w.dir}: ${r.err}`] });
+  }
+  return null;
 }
 
 /** A teardown job in the instance's project container — see header. Never throws. */

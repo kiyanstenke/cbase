@@ -507,6 +507,7 @@ const change = (z, fields) => {
   const fresh = store.changeGraphStart(z.id, fields);
   const run = reportGraphRun(fresh);
   try { rowsObserver?.(fresh, run, { inCall: inCall.has(z.id) }); } catch (e) { console.error("[graph-start] row observer:", z.id, e?.message || e); }
+  halfCreatedAway(fresh);
   return fresh;
 };
 const dismiss = (z, reason) => (change(z, { status: "dismissed", reason }), null);
@@ -597,9 +598,26 @@ const worktreesBeingCreated = (projectId) => {
   return n;
 };
 
-// What a creation wrote down before it began (createGraphWorktree `plan`) — `null` without one.
+// What a creation that has not come to its end wrote down before it began (createGraphWorktree `plan`) — `null` without one.
 function worktreePlan(z) {
-  try { const v = JSON.parse(z.worktreeInfo || "null"); return v?.dir ? v : null; } catch { return null; }
+  try { const v = JSON.parse(z.worktreeInfo || "null"); return v?.dir && v.half === true && !z.worktreePath ? v : null; } catch { return null; }
+}
+
+/**
+ * A row that ended (stopped, dismissed) before its worktree stood: what its creation left goes. While the creation still runs, its
+ * own end does that; after the restart graphStartsRestartGrace asks for every row. The plan falls once nothing is left of it (or
+ * the stopped project container has the job as post-work). Never throws.
+ */
+async function halfCreatedAway(z) {
+  const plan = ["stopped", "dismissed"].includes(z?.status) && !worktreeCreate.has(z.id) ? worktreePlan(z) : null;
+  if (!plan) return;
+  if (plan.projectId) worktreeProject.set(z.id, String(plan.projectId));
+  try {
+    const removal = await removeGraphWorktree(plan, { halfCreated: true });
+    if (removal.removed || removal.postWork) store.changeGraphStart(z.id, { worktreeInfo: "" });
+    else console.error("[graph-start] half-created worktree stays:", z.id, plan.dir, removal.changed ? "commits on its branch" : "", removal.error.join(" · "));
+  } catch (e) { console.error("[graph-start] half-created worktree:", z.id, e?.message || e); }
+  finally { worktreeProject.delete(z.id); }
 }
 
 const withoutProjectText = () => T("A separate worktree needs a project — this chat has none. Start without worktree.");
@@ -628,19 +646,19 @@ function worktreeCreateStart(z, runChat) {
       // the plan names only what that creation made itself — it goes before the folder and the branch are made anew.
       const left = worktreePlan(z);
       if (left) {
-        const removal = await removeGraphWorktree(left, { force: true });
+        const removal = await removeGraphWorktree(left, { halfCreated: true });
         if (removal.error.length) console.error("[graph-start] half-created worktree:", z.id, removal.error.join(" · "));
       }
       info = await createGraphWorktree({ startId: z.id, project, root: worktreeRoot(locationForProject(project.id), inst?.instance), instance: inst,
         plan: (p) => store.changeGraphStart(z.id, { worktreeInfo: JSON.stringify(p) }) });
     } catch (e) {
       worktreeCreate.delete(z.id);
-      const now = store.changeGraphStart(z.id, { worktreeInfo: "" }); // it cleaned up after itself, the plan is moot
+      const now = store.graphStart(z.id);
       const text = String(e?.message || e).slice(0, 400);
       console.error("[graph-start] worktree not created:", z.id, text);
       if (now && WAITING.includes(now.status)) {
         dismiss(now, T`The worktree for "${z.workflowName}" could not be created: ${text}`);
-      }
+      } else await halfCreatedAway(now);
       return;
     }
     worktreeCreate.delete(z.id);
@@ -648,6 +666,7 @@ function worktreeCreateStart(z, runChat) {
     if (!now || !WAITING.includes(now.status)) {
       const removal = await removeGraphWorktree(info, { force: true });
       if (removal.error.length) console.error("[graph-start] worktree of an ended row not removed:", z.id, removal.error.join(" · "));
+      if (now) await halfCreatedAway(now); // nothing left as a rule: the plan falls
       return;
     }
     const fresh = change(now, { worktreePath: info.dir, worktreeInfo: JSON.stringify(info), reason: "" });
@@ -737,8 +756,9 @@ function wakeGraphStarts() {
   wakeStorageQueue();
 }
 
-/** After the restart: redeem earmarked foreground starts without a running turn, then the wait queue. */
+/** After the restart: clear what creations left whose row has ended, redeem earmarked foreground starts without a running turn, then the wait queue. */
 function graphStartsRestartGrace() {
+  for (const z of store.graphStartsInStatus(["stopped", "dismissed"])) halfCreatedAway(z);
   for (const z of store.graphStartsInStatus(["earmarked"])) {
     // A background row is only still `earmarked` if its worktree was being created when the server fell: redeem once
     // more (worktreeCreateStart first removes what the interrupted creation left). With a finished worktree the wait

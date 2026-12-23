@@ -329,6 +329,53 @@ test("(4) graph worktree with an instance: create, check, remove in the containe
   });
 });
 
+// A creation the server did not survive leaves its folder, its branch and git's lock in the repo; its checkout may be anywhere.
+test("(4a) a half-created graph worktree with an instance goes whatever its checkout looks like, and the same start can create it anew; a commit on its branch keeps it; down ⇒ post-work", async () => {
+  await unit(async ({ fd, o, name, inst }) => {
+    const K = path.join(o.location, "proj", "till");
+    createRepo(K, o.env);
+    const project = { id: "p1", name: "Till", path: path.join(o.location, "proj") };
+    const root = locationFor({ projectId: "p1", converted: true }).worktrees;
+    const half = async (startId, { checkout = true } = {}) => {
+      let plan = null;
+      await createGraphWorktree({ startId, project, root, plan: (p) => { plan = JSON.parse(JSON.stringify(p)); } });
+      const target = plan.repos[0].target;
+      realGit(K, ["worktree", "lock", "--reason", "initializing", target], o.env);
+      if (!checkout) {
+        for (const f of fs.readdirSync(target)) if (f !== ".git") fs.rmSync(path.join(target, f), { recursive: true });
+        fs.rmSync(realGit(target, ["rev-parse", "--path-format=absolute", "--git-path", "index"], o.env).trim());
+      }
+      return plan;
+    };
+    fs.writeFileSync(o.log, "");
+    for (const checkout of [true, false]) {
+      const plan = await half("aa11bb22", { checkout });
+      assert.deepEqual(await removeGraphWorktree(plan, { halfCreated: true }), { removed: true, changed: false, error: [] }, `checkout ${checkout}`);
+      assert.deepEqual(branches(K, o.env), ["main"]);
+    }
+    const anew = await createGraphWorktree({ startId: "aa11bb22", project, root });
+    assert.deepEqual(await removeGraphWorktree(anew), { removed: true, changed: false, error: [] });
+
+    // A stopped container: the job waits as post-work and still knows what it is.
+    const later = await half("cc33dd44", { checkout: false });
+    dockerDo(fd, "stop", name);
+    assert.deepEqual(await removeGraphWorktree(later, { halfCreated: true }), { removed: false, changed: false, error: [], postWork: true });
+    dockerDo(fd, "start", name);
+    assert.equal((await gitPostWork(inst)).removed, 1);
+    assert.deepEqual(branches(K, o.env), ["main"]);
+
+    // Somebody's commit on that branch: everything stays.
+    const work = await half("ee55ff66");
+    fs.writeFileSync(path.join(work.repos[0].target, "fresh.txt"), "work\n");
+    realGit(work.repos[0].target, ["add", "."], o.env);
+    realGit(work.repos[0].target, ["commit", "-q", "-m", "the work"], o.env);
+    assert.deepEqual(await removeGraphWorktree(work, { halfCreated: true }), { removed: false, changed: true, error: [] });
+    assert.deepEqual(branches(K, o.env), [work.branch, "main"]);
+    assert.ok(fs.existsSync(path.join(work.repos[0].target, "fresh.txt")));
+    assert.deepEqual(inB(o), [], "no git in B");
+  });
+});
+
 test("(4b) the teardown in the container sees a commit on the branch although HEAD stands elsewhere — of a graph worktree and of a subagent's", async () => {
   await unit(async ({ o, inst }) => {
     const K = path.join(o.location, "proj", "till");
