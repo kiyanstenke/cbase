@@ -30,7 +30,8 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 - **Queue:** the entries of a chat waiting for a turn (`pendingRunInputs`, persisted in `run_inputs`). **Bundle:**
   contiguous `user` entries from the head become ONE turn (`queue.js:headerBundle`). **Steer:** abort the running turn
   and run all queued user messages as one run (`queue.js:controlNow`). **Held entry:** an entry that waits while a card
-  for the human is open (`queue.js:setInputHolds`).
+  for the human is open (`queue.js:setInputHolds`), or while a graph workflow of the chat waits for the human: only what the
+  human typed starts a turn then — it is the answer (`queue.js:startableEntries`).
 - **Wait row:** the ONE parked continuation per chat (`pending_resumes`), kind `run` > `judge` > `compact`
   (`limit-gate.js:rowMayWrite`), reason `reset`, `probe`, `credit`, `project` or `serverEnd`. A lower kind never displaces
   a higher one; a second parked `run` is queued behind the first (`limit-gate.js:parkOrQueue`). What a `run` row carries is the turn that

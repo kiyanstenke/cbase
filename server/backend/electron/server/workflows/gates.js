@@ -918,7 +918,7 @@ function workflowGateHook({ chat, resultText, parkedAfterOk, workflowRunning }) 
 function workflowFailedHook({ chat, code, aborted }) {
   workflowRunFailed(chat, code, { aborted });
 }
-// Switch "followUpRun"/"workflow-response": if a workflow run is waiting in this chat, the queued message is its
+// Switch "followUpRun"/"workflow-response": if a workflow run is waiting in this chat, the human's queued message is its
 // ANSWER — just like a message via /message; as a turn of its own it would bypass the run. Answer `true` = taken (the
 // answer itself continues as fire and forget), `undefined` = no waiting workflow.
 // A MESSAGE (cause "message") never answers a gate — it is not the human's decision. In the child chat of a graph run
@@ -934,6 +934,9 @@ function followUpRunSwitch({ chat, next }) {
     putBackMessage(chat.id, next);
     return true;
   }
+  // Only the human answers: a schedule, an event or a completion notice never does (runs/queue.js startableEntries keeps
+  // them in the queue meanwhile).
+  if ((next?.cause || "user") !== "user") return undefined;
   if (store.getWorkflowRun(chat.id)?.status !== "waiting") return undefined;
   answerWorkflow(chat, next.prompt)
     .catch((e) => console.error("[workflow] queued answer failed:", e?.message || e));

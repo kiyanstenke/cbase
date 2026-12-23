@@ -121,7 +121,7 @@ function scheduleAutoContinue(row, { now = Date.now() } = {}) {
 }
 
 // Start the next queue entry as a run of its own — ONE form for all places that do it (run end in doRun, end of
-// compaction, discarded wait row). If a workflow run is waiting in this chat, the queued message is its ANSWER —
+// compaction, discarded wait row). If a workflow run is waiting in this chat, the human's queued message is its ANSWER —
 // just like a message via /message. As a turn of its own it would bypass the run, which would stay waiting forever
 // and hold its lock. Whether a workflow waits and takes the message is answered by the switch "followUpRun"
 // (responder in workflows/gates.js) — SYNCHRONOUSLY: the answer itself continues there as fire-and-forget, and
@@ -141,16 +141,11 @@ function startFollowUpRun(chatId, next) {
 // WITHOUT a turn ends and a queued entry would otherwise stay: the end of a decision of the graph workflow
 // (workflows/gates.js, workflows/driver.js) and the early return of the compaction (post-run.js compactChatContext).
 // A chat is occupied by a turn, a compaction, an open workflow decision (state.js workflowDecides) and a run wait row
-// ("parked is like running" — its continuation drains the queue). If the workflow waits for the human (question, cap,
-// review), a USER message in front is its answer (switch "followUpRun"); a message, event or agent row in front
-// stays — it answers no question of the human, and as a turn it would bypass the waiting run. It goes with the run's
-// next turn (at the `result`) or after the answer.
+// ("parked is like running" — its continuation drains the queue). What may start while the workflow waits for the human
+// is decided by takeNextRunInput, for every drain alike.
 function drainQueue(chatId) {
   if (running.has(chatId) || compacting.has(chatId) || workflowDecides.has(chatId)) return false;
-  const header = pendingRunInputs.get(chatId)?.[0];
-  if (!header) return false;
   if (store.getPendingResume(chatId)?.kind === "run") return false;
-  if ((header.cause || "user") !== "user" && store.getWorkflowRun(chatId)?.status === "waiting") return false;
   return startFollowUpRun(chatId, takeNextRunInput(chatId));
 }
 
@@ -801,8 +796,8 @@ function sweepAutoContinues() {
 //   · workflow run `running`: the chat belongs to its driver (resumeInterruptedWork drives it, or a parked verdict
 //     does after the reset). A turn of its own next to it would be a second run in the same chat — doRun has no
 //     re-entry lock, and driveWorkflow steps back on `running` instead of waiting. The end of the next node turn
-//     takes the entries over, as in operation; a WAITING run gets the entry as its answer instead
-//     (startFollowUpRun), just as via /message.
+//     takes the entries over, as in operation; a WAITING run gets the human's entry as its answer instead
+//     (startFollowUpRun), just as via /message, and every other entry waits for that answer (takeNextRunInput).
 //   · `compacting`/`controlActive` cannot stand at startup; the check is there anyway so the condition here is
 //     literally that of the handover places.
 // An entry for a deleted chat falls together with its rows.

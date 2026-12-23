@@ -61,6 +61,15 @@ function held(chatId, entry) {
   }
 }
 const freeEntries = (chatId, queue) => (queue || []).filter((e) => !held(chatId, e));
+// The entries that may start a turn in a chat without one. While the chat's graph workflow waits for the human (question,
+// cap, review), the next follow-up run IS its answer (switch "followUpRun") — so only what the human typed may leave the
+// queue. A schedule, an event, a completion notice or a message stays, whoever drains, and goes with the run's next turn
+// or after its end; the human's answer passes it.
+const startableEntries = (chatId, queue) => {
+  const free = freeEntries(chatId, queue);
+  if (free.every((e) => (e.cause || "user") === "user") || store.getWorkflowRun(chatId)?.status !== "waiting") return free;
+  return free.filter((e) => (e.cause || "user") === "user");
+};
 // If these inputs bypass an open question card (runs/ask.js bypassedCard), the agent learns it in THEIR turn — asked
 // BEFORE the user rows are written. If the turn begins as a new run, doRun carries the silent hint; the handover into
 // the running process (at the `result`, in the wait phase, at the tool boundary) reads no silent hints and gets the
@@ -385,8 +394,8 @@ function takeNextRunInput(chatId) {
   if (pendingRunInputs.get(chatId)?.length && managerLocked(store.getChat(chatId))) return null;
   const queue = pendingRunInputs.get(chatId);
   if (!queue?.length) return null;
-  // A held entry (open card) does not become a follow-up run — it stays until the human has answered.
-  const block = headerBundle(freeEntries(chatId, queue));
+  // A held entry (open card, waiting workflow) does not become a follow-up run — it stays until the human has answered.
+  const block = headerBundle(startableEntries(chatId, queue));
   if (!block.length) return null;
   bundleWithdraw(queue, block);
   if (!queue.length) pendingRunInputs.delete(chatId);
@@ -501,4 +510,4 @@ async function controlNow(chat) {
   return { ok: true, sent: including.length, queue: publicPendingInputs(id) };
 }
 
-export { cancelRunInput, deliverUserPrompt, emitPendingInputs, enqueueRunInput, freeEntries, injectNextRunInput, publicPendingInputs, controlActive, controlNow, takeNextRunInput };
+export { cancelRunInput, deliverUserPrompt, emitPendingInputs, enqueueRunInput, freeEntries, startableEntries, injectNextRunInput, publicPendingInputs, controlActive, controlNow, takeNextRunInput };

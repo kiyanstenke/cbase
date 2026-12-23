@@ -22,7 +22,7 @@ import { askAnswerDisplay, askAnswerPrompt, normalizeAskAnswers, normalizeAskQue
 import { autoContinueEnabled } from "./limit-gate.js";
 import { autoContinueView, cancelAutoContinue, fireAutoContinue, parkedAfterSwitch } from "./auto-continue.js";
 import { broadcast, sse } from "../runtime/sse.js";
-import { cancelRunInput, deliverUserPrompt, freeEntries, publicPendingInputs, controlNow } from "./queue.js";
+import { cancelRunInput, deliverUserPrompt, freeEntries, startableEntries, publicPendingInputs, controlNow } from "./queue.js";
 import { compactChatContext, maybeAutoTitle, switchChatProvider } from "./post-run.js";
 import { emitWorkflowRun, logRunStep, withoutControlCharacters, countCalculator } from "../workflows/run-state.js";
 import { runningVerdicts } from "../workflows/driver.js";
@@ -142,11 +142,9 @@ function openWork({ agents, monitors = 0, dynWorkflows, projectInstances, outerL
     try { if (managerLocked(store.getChat(chatId))) continue; } catch { /* display */ }
     let parked = false;
     try { parked = store.getPendingResume(chatId)?.kind === "run"; } catch { /* display */ }
-    // An entry held by an open card (queue.js freeEntries) waits for the HUMAN — like the waiting row for its clock:
-    // nothing happens with it on its own. So does a message queued behind a workflow gate (queue.js `afterGate`): it
-    // goes only after the human's answer.
-    const atGate = !running.has(chatId) && store.getWorkflowRun(chatId)?.status === "waiting";
-    if (!parked) queue += freeEntries(chatId, entries).filter((e) => !(atGate && e.cause === "message")).length;
+    // An entry held by an open card or behind a workflow gate (queue.js startableEntries) waits for the HUMAN — like the
+    // waiting row for its clock: nothing happens with it on its own. In a running turn only the card holds.
+    if (!parked) queue += (running.has(chatId) ? freeEntries : startableEntries)(chatId, entries).length;
   }
   let targetCheck2 = 0;
   for (const n of targetCheck.values()) targetCheck2 += n;
