@@ -489,7 +489,7 @@
    "config",
    "--name-only",
    "--get-regexp",
-   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+   "^(core\\.sshcommand|ssh\\.variant)$"
   ]
  },
  {
@@ -535,7 +535,7 @@
    "config",
    "--name-only",
    "--get-regexp",
-   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+   "^(core\\.sshcommand|ssh\\.variant)$"
   ]
  },
  {
@@ -571,7 +571,7 @@
    "config",
    "--name-only",
    "--get-regexp",
-   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+   "^(core\\.sshcommand|ssh\\.variant)$"
   ]
  },
  {
@@ -1211,7 +1211,7 @@
    "config",
    "--name-only",
    "--get-regexp",
-   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+   "^(core\\.sshcommand|ssh\\.variant)$"
   ]
  },
  {
@@ -1269,7 +1269,7 @@
    "config",
    "--name-only",
    "--get-regexp",
-   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+   "^(core\\.sshcommand|ssh\\.variant)$"
   ]
  },
  {
@@ -1336,7 +1336,7 @@
    "config",
    "--name-only",
    "--get-regexp",
-   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+   "^(core\\.sshcommand|ssh\\.variant)$"
   ]
  },
  {
@@ -1396,7 +1396,7 @@
    "config",
    "--name-only",
    "--get-regexp",
-   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+   "^(core\\.sshcommand|ssh\\.variant)$"
   ]
  },
  {
@@ -1563,7 +1563,7 @@
    "config",
    "--name-only",
    "--get-regexp",
-   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+   "^(core\\.sshcommand|ssh\\.variant)$"
   ]
  },
  {
@@ -1623,7 +1623,7 @@
    "config",
    "--name-only",
    "--get-regexp",
-   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+   "^(core\\.sshcommand|ssh\\.variant)$"
   ]
  },
  {
@@ -1678,7 +1678,7 @@
    "config",
    "--name-only",
    "--get-regexp",
-   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+   "^(core\\.sshcommand|ssh\\.variant)$"
   ]
  },
  {

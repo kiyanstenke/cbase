@@ -1,13 +1,15 @@
-// A dead line ends a network command of git (runtime/git-silence.js, git.js pull/push/fetch/submodule update) — in B and in the project
-// container. The peers are real and local: a server that accepts and never says a word, and one that sends a few bytes at a time.
-//   (1) What the user has configured stays: silenceEnv sets nothing for a transport they set up themselves, nor if git cannot be asked.
-//   (2) http: fetch, pull and push against the silent server end by themselves, with curl's reason — not by the 30-minute deadline.
-//   (3) http: a transfer that takes several times the silence but moves is NOT ended.
-//   (4) ssh: the same silent peer ends the connection; an own `core.sshCommand` is the one that runs.
+// A network command of git on a dead line (runtime/git-silence.js; git.js pull/push/fetch/submodule update) — in B and in the project
+// container, against real local peers.
+//   (1) What the user has set up for ssh stays: silenceEnv sets nothing then, nor if git cannot be asked.
+//   (2) http: NO speed limit reaches git. A server that runs the hooks of a push sends 5 bytes every 5 s, which curl counts as 0 bytes per
+//       second (measured once, see git-silence.js): with a limit living pushes were ended. The environment is read where it counts, in a
+//       credential helper that git itself starts in the middle of the network command.
+//   (3) ssh: a peer that accepts and never says a word ends fetch, pull and push by themselves — not by the 30-minute deadline.
+//   (4) An own `core.sshCommand` is the one that runs.
 // The silence is one second here (setSilence). If the feature breaks, git waits for ever: the ripcord makes that red.
 // COUNTER-TESTS (each shown red once):
-//   git.js `silent` answering {}                                         => (2)(4) red (ripcord)
-//   GIT_HTTP_LOW_SPEED_LIMIT=1000                                        => (3) red
+//   git.js `silent` answering {}                                         => (3) red (ripcord)
+//   silenceEnv with GIT_HTTP_LOW_SPEED_LIMIT=1 and …_TIME, however long  => (1)(2) red
 //   silenceEnv without the question to git                               => (1)(4) red
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/git-silence.test.js
 import assert from "node:assert/strict";
@@ -27,17 +29,13 @@ import { fakeDocker } from "./fake-docker.mjs";
 import { createRepo, gitLocation, realGit } from "./projectbox-git-scenario.mjs";
 import { RIPCORD_MS } from "./ripcord.mjs";
 
-test("(1) what the user has set stays, per transport; a git that cannot answer sets nothing", async () => {
+test("(1) ssh only, and what the user has set up stays; a git that cannot answer sets nothing", async () => {
   const none = () => Promise.reject(Object.assign(new Error(""), { code: 1 }));
-  const names = async (ask, own) => Object.keys(await silenceEnv(ask, "/r", own)).sort();
-  const HTTP = ["GIT_HTTP_LOW_SPEED_LIMIT", "GIT_HTTP_LOW_SPEED_TIME"], SSH = ["GIT_SSH_COMMAND"];
-  assert.deepEqual(await names(none), [...HTTP, ...SSH]);
-  assert.deepEqual(await names(async () => "core.sshcommand\n"), HTTP);
-  assert.deepEqual(await names(async () => "ssh.variant\n"), HTTP);
-  assert.deepEqual(await names(async () => "http.https://git.example.com/.lowspeedtime\n"), SSH);
-  assert.deepEqual(await names(async () => "http.lowspeedlimit\ncore.sshcommand\n"), []);
-  assert.deepEqual(await names(none, { GIT_SSH: "/x" }), HTTP);
-  assert.deepEqual(await names(none, { GIT_SSH_COMMAND: "x", GIT_HTTP_LOW_SPEED_TIME: "5" }), []);
+  const names = async (ask, own) => Object.keys(await silenceEnv(ask, "/r", own));
+  assert.deepEqual(await names(none), ["GIT_SSH_COMMAND"]);
+  assert.deepEqual(await names(async () => "core.sshcommand\n"), []);
+  assert.deepEqual(await names(none, { GIT_SSH: "/x" }), []);
+  assert.deepEqual(await names(none, { GIT_SSH_COMMAND: "x" }), []);
   assert.deepEqual(await names(() => Promise.reject(new Error("container is not running"))), []);
 });
 
@@ -81,43 +79,40 @@ async function onBothWays(t, fn) {
   }
 }
 
-test("(2) http: a peer that accepts and stays silent ends fetch, pull and push", { timeout: RIPCORD_MS }, async (t) => {
+test("(2) http: no speed limit reaches git — a living server is never too slow", { timeout: RIPCORD_MS }, async (t) => {
+  await onBothWays(t, async ({ root, g, opts, where }) => {
+    const server = http.createServer((req, res) => { res.writeHead(401, { "www-authenticate": 'Basic realm="x"' }).end(); });
+    g("remote", "add", "origin", `http://127.0.0.1:${await listening(server)}/r.git`);
+    g("config", "branch.main.remote", "origin"); g("config", "branch.main.merge", "refs/heads/main");
+    const seen = path.join(root, "..", `env-${where}`);
+    g("config", "credential.helper", `!env > '${seen}'; :`);
+    try {
+      for (const [name, step] of [["fetch", git.gitFetch], ["pull", git.gitPull], ["push", git.gitPush]]) {
+        await assert.rejects(step(root, "", null, opts), `${where} ${name}`);
+        const env = fs.readFileSync(seen, "utf8");
+        assert.match(env, /^GIT_SSH_COMMAND=ssh -o ConnectTimeout=1 /m, `${where} ${name}: the helper saw the environment of the call`);
+        assert.doesNotMatch(env, /LOW_SPEED/, `${where} ${name}`);
+        fs.rmSync(seen);
+      }
+    } finally { server.closeAllConnections(); server.close(); }
+  });
+});
+
+test("(3) ssh: a peer that accepts and stays silent ends fetch, pull and push", { timeout: RIPCORD_MS }, async (t) => {
   await onBothWays(t, async ({ root, g, opts, where, port }) => {
-    g("remote", "add", "origin", `http://127.0.0.1:${port}/r.git`);
+    g("remote", "add", "origin", `ssh://nobody@127.0.0.1:${port}/r.git`);
     g("config", "branch.main.remote", "origin"); g("config", "branch.main.merge", "refs/heads/main");
     for (const [name, step] of [["fetch", git.gitFetch], ["pull", git.gitPull], ["push", git.gitPush]]) {
       const e = await step(root, "", null, opts).then(() => null, (x) => x);
-      assert.match(String(e?.message), /too slow|timed out/i, `${where} ${name}`);
+      assert.match(String(e?.message), /timed out/i, `${where} ${name}`);
       assert.equal(e.cap, undefined, `${where} ${name}: ended by the deadline, not by the transport`);
     }
   });
 });
 
-test("(3) http: slow but moving goes on, longer than the silence", { timeout: RIPCORD_MS }, async (t) => {
-  await onBothWays(t, async ({ root, g, opts, where }) => {
-    // The remote's refs, sent four bytes at a time: the transfer takes a multiple of the silence.
-    const refs = `${g("rev-parse", "HEAD")}\trefs/heads/fresh\n`;
-    let steps = 0;
-    const slow = http.createServer((req, res) => {
-      if (!req.url.startsWith("/r.git/info/refs")) { res.writeHead(404).end(); return; }
-      res.writeHead(200, { "content-type": "text/plain" });
-      const next = (i) => { if (i >= refs.length) { res.end(); return; } steps += 1; res.write(refs.slice(i, i + 4)); setTimeout(next, 200, i + 4); };
-      next(0);
-    });
-    g("remote", "add", "origin", `http://127.0.0.1:${await listening(slow)}/r.git`);
-    try {
-      await git.gitFetch(root, "", null, opts);
-      assert.ok(steps > 10, String(steps));
-      assert.equal(g("rev-parse", "origin/fresh"), g("rev-parse", "HEAD"), where);
-    } finally { slow.closeAllConnections(); slow.close(); }
-  });
-});
-
-test("(4) ssh: the silent peer ends the connection; an own core.sshCommand is the one that runs", { timeout: RIPCORD_MS }, async (t) => {
+test("(4) ssh: an own core.sshCommand is the one that runs", { timeout: RIPCORD_MS }, async (t) => {
   await onBothWays(t, async ({ root, g, opts, where, port }) => {
     g("remote", "add", "origin", `ssh://nobody@127.0.0.1:${port}/r.git`);
-    const e = await git.gitFetch(root, "", null, opts).then(() => null, (x) => x);
-    assert.match(String(e?.message), /timed out/i, where);
     const own = path.join(root, "..", `own-${where}`, "ssh"); // git tells the kind of ssh by its name
     fs.mkdirSync(path.dirname(own));
     fs.writeFileSync(own, `#!/bin/sh\necho "own ssh: $GIT_SSH_COMMAND" >&2\nexit 1\n`, { mode: 0o755 });
