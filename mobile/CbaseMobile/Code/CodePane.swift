@@ -15,14 +15,18 @@ final class CodeBrowserModel: ObservableObject {
     @Published var listings: [String: [FileEntry]] = [:]
     @Published var expanded: Set<String> = []
     @Published var loadingPaths: Set<String> = []
-    @Published var openPath: String?
-    /// A taken-over layout deleted the open file — the content stays visible, saving is blocked
-    /// (otherwise `files/write` would silently recreate the old location).
-    @Published var deleted = false
-    @Published var content = ""
-    @Published var originalContent = ""
-    @Published var fileState: FileLoadState = .none
-    @Published var saving = false
+    /// The open file and the unsaved texts (CodeEditing.swift).
+    let editing: CodeEditing
+    private var file: CodeEditing.Status { editing.status }
+    var openPath: String? { file.path }
+    var fileState: CodeEditing.LoadState { file.state }
+    var content: String { file.file?.text ?? "" }
+    var inquiry: EditedFile.Inquiry? { file.file?.inquiry }
+    var saving: Bool { file.saving }
+    var deleted: Bool { file.deleted }
+    var dirty: Bool { file.file?.dirty ?? false }
+    /// Files of this area with unsaved text, the open one included.
+    var unsaved: Set<String> { file.unsaved }
     @Published var error = ""
     @Published var searchQuery = ""
     @Published var searchResults: [FileSearchResult] = []
@@ -44,15 +48,6 @@ final class CodeBrowserModel: ObservableObject {
         let url: URL
     }
 
-    enum FileLoadState: Equatable {
-        case none
-        case loading
-        case text
-        case tooLarge
-        case binary
-        case image
-    }
-
     let client: APIClient
     let apiBase: String
     /// The Code tab's chosen COPY (`instance=<identifier>`, Code/CodeInstance.swift) — nil is the main, every address unchanged.
@@ -64,13 +59,41 @@ final class CodeBrowserModel: ObservableObject {
     var onError: ((Error) -> Void)?
     private var instanceQuery: [URLQueryItem] { CodeInstance.query(instance) }
 
-    var dirty: Bool { fileState == .text && content != originalContent }
-
-    init(client: APIClient, apiBase: String, instance: String? = nil, copy: String? = nil) {
+    init(client: APIClient, apiBase: String, drafts: CodeDrafts, account: String, instance: String? = nil, copy: String? = nil) {
         self.client = client
         self.apiBase = apiBase
         self.instance = instance
         self.copy = copy
+        editing = CodeEditing(
+            scope: CodeDrafts.Scope(server: "\(client.baseURL.absoluteString) \(account)", apiBase: apiBase, instance: instance),
+            drafts: drafts,
+            read: { path in
+                do {
+                    let file: FileContent = try await client.get(
+                        "\(apiBase)/files/read",
+                        query: [URLQueryItem(name: "path", value: path)] + CodeInstance.query(instance)
+                    )
+                    if file.tooLarge { return .tooLarge }
+                    if file.image { return .image(bytes: file.size) }
+                    if file.binary { return .binary }
+                    return .text(file.content ?? "", sha: file.sha)
+                } catch let e as APIError where CodeEditing.isMissing(status: e.status, message: e.message) {
+                    return .missing
+                }
+            },
+            write: { path, content, base in
+                struct Body: Encodable { let path: String; let content: String; let base: String? }
+                struct Answer: Decodable { let sha: String? }
+                do {
+                    let answer: Answer = try await client.put("\(apiBase)/files/write", query: CodeInstance.query(instance),
+                                                              body: Body(path: path, content: content, base: base))
+                    return answer.sha
+                } catch let e as APIError where e.code == "CHANGED" {
+                    throw CodeEditing.Changed()
+                }
+            }
+        )
+        editing.willChange = { [weak self] in self?.objectWillChange.send() }
     }
 
     private func error(_ error: Error) {
@@ -107,38 +130,25 @@ final class CodeBrowserModel: ObservableObject {
         }
     }
 
+    /// Every way to a file (tree, search hit, new file) goes through here; what was typed into the one before stays unsaved there.
     func open(_ path: String) async {
-        openPath = path
-        deleted = false
-        fileState = .loading
-        content = ""
-        originalContent = ""
         image = nil
         imageBytes = 0
         do {
-            let file: FileContent = try await client.get(
-                "\(apiBase)/files/read",
-                query: [URLQueryItem(name: "path", value: path)] + instanceQuery
-            )
-            if file.tooLarge {
-                fileState = .tooLarge
-            } else if file.image {
-                fileState = .image
-                imageBytes = file.size
-                await loadImage(path)
-            } else if file.binary {
-                fileState = .binary
-            } else {
-                content = file.content ?? ""
-                originalContent = content
-                fileState = .text
-            }
+            guard try await editing.open(path) else { return } // meanwhile moved on
             error = ""
+            if case .image(let bytes) = fileState {
+                imageBytes = bytes
+                await loadImage(path)
+            }
+        } catch is CodeEditing.Missing {
+            error = L("The file does not exist any more.")
         } catch {
-            fileState = .none
             self.error(error)
         }
     }
+
+    func type(_ text: String, in path: String) { editing.type(text, in: path) }
 
     /// Fetch image bytes via the inline route. If nothing decodable comes back (e.g. HEIC
     /// without system support), the binary display stays instead of an empty surface.
@@ -161,11 +171,11 @@ final class CodeBrowserModel: ObservableObject {
             if let decoded = UIImage(data: data) {
                 image = decoded
             } else {
-                fileState = .binary
+                editing.asBinary(path)
             }
         } catch {
             guard openPath == path else { return }
-            fileState = .binary
+            editing.asBinary(path)
             self.error(error)
         }
     }
@@ -196,21 +206,14 @@ final class CodeBrowserModel: ObservableObject {
     }
 
     func save() async {
-        guard let path = openPath, fileState == .text, !deleted else { return }
-        struct Body: Encodable { let path: String; let content: String }
-        saving = true
-        defer { saving = false }
         do {
-            try await client.send("\(apiBase)/files/write", method: .put, query: instanceQuery, body: Body(path: path, content: content))
-            originalContent = content
+            try await editing.save()
             error = ""
+        } catch is CodeEditing.Changed {
+            error = L("The file is no longer text — it was not saved.")
         } catch {
             self.error(error)
         }
-    }
-
-    func revert() {
-        content = originalContent
     }
 
     /// After a taken-over layout (AppState.applyLayout — the caller knows whether this area shows the project and under which
@@ -218,9 +221,7 @@ final class CodeBrowserModel: ObservableObject {
     /// is missing — there only reload.
     func afterLayout(_ end: LayoutEnd, prefix: String) {
         guard instance == nil else { return }
-        if let p = openPath {
-            if let fresh = LayoutPaths.newPath(p, end, prefix: prefix) { openPath = fresh } else { deleted = true }
-        }
+        editing.moved { LayoutPaths.newPath($0, end, prefix: prefix) }
         expanded = Set(expanded.compactMap { LayoutPaths.newPath($0, end, prefix: prefix) })
         listings = [:]
         let open = expanded
@@ -376,9 +377,9 @@ final class CodeBrowserModel: ObservableObject {
         struct Body: Encodable { let from: String; let to: String }
         do {
             try await client.send("\(apiBase)/files/rename", query: instanceQuery, body: Body(from: from, to: to))
+            if let moved = editing.renamed(from: from, to: to) { await open(moved) }
             await refreshParent(of: from)
             await refreshParent(of: to)
-            if openPath == from { await open(to) }
         } catch {
             self.error(error)
         }
@@ -390,13 +391,8 @@ final class CodeBrowserModel: ObservableObject {
                 "\(apiBase)/files",
                 query: [URLQueryItem(name: "path", value: path)] + instanceQuery
             )
+            editing.removed(path)
             await refreshParent(of: path)
-            if openPath == path {
-                openPath = nil
-                fileState = .none
-                content = ""
-                originalContent = ""
-            }
         } catch {
             self.error(error)
         }
@@ -468,12 +464,14 @@ struct CodePane: View {
     @EnvironmentObject private var state: AppState
     /// Preview or Source of the open file (the editor first, as before).
     @State private var codeMode: FileViewMode = .source
+    /// The other version of a file changed elsewhere, to look at before choosing.
+    @State private var showingTheirs = false
 
     var body: some View {
         VStack(spacing: 0) {
         // The instance choice "Main | Copy k1" above every subview (only with a ready copy or a fallback hint).
         if let choice = state.codeInstance {
-            CodeInstanceBar(model: choice, unsaved: model.dirty)
+            CodeInstanceBar(model: choice)
         }
         Group {
             switch state.codeSub {
@@ -516,13 +514,13 @@ struct CodePane: View {
                 }
                 Spacer()
                 if model.dirty {
-                    PillButton(title: L("Dismiss")) { model.revert() }
+                    PillButton(title: L("Dismiss")) { model.editing.revert() }
                 }
                 PillButton(
                     title: model.saving ? "…" : L("Save"),
                     systemImage: "arrow.down.doc",
                     prominent: true,
-                    disabled: !model.dirty || model.saving || model.deleted
+                    disabled: !model.dirty || model.saving || model.deleted || model.inquiry != nil
                 ) {
                     Task { await model.save() }
                 }
@@ -534,6 +532,7 @@ struct CodePane: View {
             .overlay(alignment: .bottom) { CbHairline() }
 
             InlineError(message: model.error)
+            if let inquiry = model.inquiry, !model.deleted { choice(inquiry) }
 
             switch model.fileState {
             case .none:
@@ -542,6 +541,7 @@ struct CodePane: View {
                     message: L("Swipe right and pick a file from the tree."),
                     systemImage: "folder"
                 )
+                if !model.unsaved.isEmpty { unsavedFiles }
                 Spacer()
             case .loading:
                 CbLoading(label: L("Loading…"))
@@ -573,7 +573,7 @@ struct CodePane: View {
                 if let path = model.openPath, FileViewer.available, FileViewer.live(path) {
                     FileViewerScreen(path: path, name: (path as NSString).lastPathComponent, text: model.content,
                                      fetch: { p in try await model.siblingData(p) }, ownBar: true,
-                                     onEdit: { model.content = $0 })
+                                     onEdit: { model.type($0, in: path) })
                         // One viewer per file: two files with the same text must not share the page (its links resolve per path).
                         .id(path)
                 // Preview | Source for a file the viewer draws with a rendered view (spec "Datei-Viewer" E7): Source is the editor.
@@ -584,10 +584,10 @@ struct CodePane: View {
                         FileViewerScreen(path: path, name: (path as NSString).lastPathComponent, text: model.content,
                                          fetch: { p in try await model.siblingData(p) }, ownBar: true)
                     } else {
-                        CodeTextEditor(text: $model.content)
+                        textEditor(path)
                     }
-                } else {
-                    CodeTextEditor(text: $model.content)
+                } else if let path = model.openPath {
+                    textEditor(path)
                 }
             }
         }
@@ -599,6 +599,75 @@ struct CodePane: View {
         .sheet(item: $model.downloaded) { file in
             ShareSheet(items: [file.url])
         }
+    }
+
+    /// One editor per file; what it says counts only for that file.
+    private func textEditor(_ path: String) -> some View {
+        CodeTextEditor(text: Binding(get: { model.content }, set: { model.type($0, in: path) }))
+            .id(path)
+    }
+
+    /// The file changed or went elsewhere while its text here is unsaved: the choice — until then nothing is saved.
+    private func choice(_ inquiry: EditedFile.Inquiry) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch inquiry {
+            case .changed:
+                Text(L("The file was changed — reload it or keep your changes?")).font(.caption)
+            case .deleted:
+                Text(L("The file was deleted — your text is still here; “Keep mine” recreates it when you save.")).font(.caption)
+            }
+            HStack(spacing: 14) {
+                if case .changed = inquiry {
+                    Button(L("Show their version")) { showingTheirs = true }
+                        .accessibilityIdentifier("code-inquiry-show")
+                    Button(L("Reload")) { model.editing.revert() }
+                        .accessibilityIdentifier("code-inquiry-reload")
+                }
+                Button(L("Keep mine")) { model.editing.keepMine() }
+                    .accessibilityIdentifier("code-inquiry-keep")
+            }
+            .font(.caption.weight(.semibold))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("code-inquiry")
+        .sheet(isPresented: $showingTheirs) {
+            NavigationStack {
+                ScrollView([.vertical, .horizontal]) {
+                    if case .changed(let theirs, _, _) = inquiry {
+                        Text(verbatim: theirs)
+                            .cbFont(12.5, design: .monospaced)
+                            .textSelection(.enabled)
+                            .padding(12)
+                    }
+                }
+                .navigationTitle(((model.openPath ?? "") as NSString).lastPathComponent)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { SheetClose { showingTheirs = false } }
+            }
+            .cbSheet(.whole)
+        }
+    }
+
+    /// What was typed and not saved — also a file the tree no longer shows.
+    private var unsavedFiles: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L("Unsaved files")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            ForEach(model.unsaved.sorted(), id: \.self) { path in
+                Button { Task { await model.open(path) } } label: {
+                    Text(verbatim: path)
+                        .cbFont(12, design: .monospaced)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+                .accessibilityIdentifier("code-unsaved-\(path)")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
     }
 
     // ── Full-text search ──
@@ -819,6 +888,7 @@ struct CodeSidebar: View {
     @EnvironmentObject private var state: AppState
     @State private var creating: CreateEntryDraft?
     @State private var renaming: FileEntry?
+    @State private var deleting: FileEntry?
     @State private var importing = false
     /// Target folder of the next upload (empty = root) — set by the button or context menu.
     @State private var uploadDir = ""
@@ -913,6 +983,18 @@ struct CodeSidebar: View {
             }
             .cbSheet(.whole)
         }
+        .confirmationDialog(
+            deleting.map {
+                $0.isDirectory ? L("Delete the folder “{name}” with everything in it? This cannot be undone.", ["name": $0.name])
+                    : L("Delete “{name}”? This cannot be undone.", ["name": $0.name])
+            } ?? "",
+            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            titleVisibility: .visible,
+            presenting: deleting
+        ) { entry in
+            Button(L("Delete"), role: .destructive) { Task { await model.delete(path: entry.path) } }
+            Button(L("Cancel"), role: .cancel) {}
+        }
         // Put files OR whole folders into the project — the counterpart of
         // dropping a folder in the desktop client.
         .fileImporter(
@@ -983,6 +1065,10 @@ struct CodeSidebar: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
+                    if model.unsaved.contains(entry.path) {
+                        Circle().fill(Color.orange).frame(width: 7, height: 7)
+                            .accessibilityLabel(L("unsaved"))
+                    }
                     if model.downloading == entry.path {
                         ProgressView().controlSize(.mini)
                     }
@@ -1022,9 +1108,7 @@ struct CodeSidebar: View {
                 }
                 .disabled(model.downloading != nil)
                 Button(L("Rename"), systemImage: "pencil") { renaming = entry }
-                Button(L("Delete"), systemImage: "trash", role: .destructive) {
-                    Task { await model.delete(path: entry.path) }
-                }
+                Button(L("Delete"), systemImage: "trash", role: .destructive) { deleting = entry }
             }
         }
     }

@@ -86,8 +86,8 @@ final class APIClient: @unchecked Sendable {
         try await request(path, method: .patch, body: body)
     }
 
-    func put<T: Decodable, Body: Encodable>(_ path: String, body: Body, timeout: TimeInterval? = nil) async throws -> T {
-        try await request(path, method: .put, body: body, timeout: timeout)
+    func put<T: Decodable, Body: Encodable>(_ path: String, query: [URLQueryItem] = [], body: Body, timeout: TimeInterval? = nil) async throws -> T {
+        try await request(path, method: .put, query: query, body: body, timeout: timeout)
     }
 
     func delete<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {

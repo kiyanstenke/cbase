@@ -605,6 +605,7 @@
     "artifact-editor.test.mjs",
     "settings-loaded.test.mjs",
     "workflow-save.test.mjs",
+    "editor-drafts-ios.test.mjs",
     "files-beside.test.mjs",
     "live-editor.test.mjs",
     "web-dependencies.test.mjs",
@@ -777,6 +778,7 @@
     "hint": "What cannot run on Linux (a clone without macOS). `files` do not run there at all (sixth suite \"macOS\" in check.mjs, skipped on Linux); `tests` are the titles whose skip is EXPECTED there: every other skip stays red, and a title here that no longer skips is red too. The list may only shrink. On macOS it has no effect: everything runs.",
     "files": [
       "web/test/cap-binding.test.mjs",
+      "web/test/editor-drafts-ios.test.mjs",
       "web/test/geometry-binding.test.mjs",
       "web/test/effort-ios.test.mjs",
       "web/test/history-binding.test.mjs",

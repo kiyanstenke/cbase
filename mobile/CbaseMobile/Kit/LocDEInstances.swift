@@ -90,7 +90,6 @@ let LocDEInstances: [String: String] = [
     "Main cannot be deleted.": "Das Haupt lässt sich nicht löschen.",
     "The copy is being deleted.": "Die Kopie wird gerade gelöscht.",
     "The instance has no code repos.": "Die Instanz hat keine Code-Repos.",
-    "A file in the Code tab is not saved — switch the instance there yourself.": "Im Code-Reiter ist eine Datei nicht gespeichert — die Instanz dort selbst wechseln.",
     "Instance": "Instanz",
     // Delete copy
     "No preview: the copy is not ready ({state}). Deleting still saves everything.": "Keine Vorschau: die Kopie ist nicht bereit ({state}). Gesichert wird beim Löschen trotzdem alles.",

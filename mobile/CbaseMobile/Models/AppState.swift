@@ -402,6 +402,9 @@ final class AppState: ObservableObject {
     static let archiveBundleNs: UInt64 = 300_000_000
     @Published private(set) var terminals: TerminalSessionsModel?
     @Published private(set) var codeModel: CodeBrowserModel?
+    /// The Code tab's unsaved texts, for every project and instance — they outlive the models and the app (CodeEditing.swift).
+    let codeDrafts = CodeDrafts(file: .applicationSupportDirectory.appending(path: "code-drafts.json"))
+    private var account = ""
     /// Per project a counter of the `project/layout` events; the "Outline" page reloads on it.
     @Published var layoutEvents: [String: Int] = [:]
     /// Per project a counter of the `project/superseded` events and the last end (for display in the sheet).
@@ -485,9 +488,10 @@ final class AppState: ObservableObject {
     // (see LeftDrawerBody).
 
     // ── Setup ──
-    func attach(client: APIClient) {
+    func attach(client: APIClient, account: String = "") {
         guard self.client !== client else { return }
         self.client = client
+        self.account = account
         restorePersisted()
         Task { await loadWorkspaces(initial: true) }
         startEventStream()
@@ -895,7 +899,7 @@ final class AppState: ObservableObject {
         let param = choice?.param
         let copy = choice?.copy
         terminals = TerminalSessionsModel(client: client, apiBase: scopeApiBase, scopeKey: scopeKey, instance: param, copy: copy)
-        let code = CodeBrowserModel(client: client, apiBase: scopeApiBase, instance: param, copy: copy)
+        let code = CodeBrowserModel(client: client, apiBase: scopeApiBase, drafts: codeDrafts, account: account, instance: param, copy: copy)
         code.onError = { [weak self] e in self?.codeInstance?.error(e) }
         codeModel = code
         gitModel = GitModel(client: client, apiBase: scopeApiBase, scopeName: scopeName, instance: param)

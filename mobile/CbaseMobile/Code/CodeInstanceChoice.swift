@@ -95,7 +95,7 @@ final class CodeInstanceModel: ObservableObject {
         }
     }
 
-    /// The human chooses (after asking when a file is unsaved) — never held.
+    /// The human chooses — never held.
     func select(_ identifier: String) {
         guard let target = shown.options.first(where: { $0.identifier == identifier }) else { return }
         hint = nil
@@ -130,10 +130,6 @@ final class CodeInstanceModel: ObservableObject {
 /// The bar above the Code tab: "Main | Copy k1 | …" (only with a ready copy), below it a fallback hint.
 struct CodeInstanceBar: View {
     @ObservedObject var model: CodeInstanceModel
-    /// Does the editor have an unsaved file? Then a switch asks first.
-    let unsaved: Bool
-    @State private var earmarked: String?
-
     @State private var releaseAsk = false
 
     var body: some View {
@@ -152,7 +148,8 @@ struct CodeInstanceBar: View {
                             get: { choice.param ?? choice.options.first?.identifier ?? "" },
                             set: { fresh in
                                 guard fresh != (choice.param ?? choice.options.first?.identifier) else { return }
-                                if unsaved { earmarked = fresh } else { model.select(fresh) }
+                                // Unsaved texts stay with the instance they were typed in (CodeEditing.swift).
+                                model.select(fresh)
                             }
                         ),
                         fills: choice.options.count <= 3
@@ -180,17 +177,6 @@ struct CodeInstanceBar: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .confirmationDialog(
-                L("Unsaved changes are lost when you switch the instance."),
-                isPresented: Binding(get: { earmarked != nil }, set: { if !$0 { earmarked = nil } }),
-                titleVisibility: .visible
-            ) {
-                Button(L("Switch anyway"), role: .destructive) {
-                    if let target = earmarked { model.select(target) }
-                    earmarked = nil
-                }
-                Button(L("Cancel"), role: .cancel) { earmarked = nil }
-            }
             .confirmationDialog(
                 L("Unsaved changes are lost when you switch the instance."),
                 isPresented: $releaseAsk,

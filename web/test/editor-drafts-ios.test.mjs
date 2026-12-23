@@ -1,0 +1,349 @@
+// Unsaved text in the iOS editors. The Foundation-only rules are COMPILED and driven, the views are held to them by source:
+//   (1) mobile/CbaseMobile/Code/CodeEditing.swift with a disk whose answers come when the case says so: a late answer never lands under
+//       another file; text survives a change of file, instance and a restart; saving names the state it started from, "changed" and "gone"
+//       become a choice; what is typed during a save stays unsaved; rename, delete and a new layout take the texts along
+//   (2) mobile/CbaseMobile/Workflows/WorkflowSaving.swift gives the same answers as web/src/lib/workflow-save.ts on the same cases;
+//       the step as the sheet hands it over
+//   (3) the views use them: CodePane.swift, CodeInstanceChoice.swift, WorkflowCanvasEditor.swift, HooksExtras.swift
+// Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
+//
+// Run:  node --test web/test/editor-drafts-ios.test.mjs
+import { after, test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { transformSync } from "esbuild";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const webDir = path.resolve(here, "..");
+const ios = path.resolve(webDir, "..", "mobile", "CbaseMobile");
+const read = (...p) => fs.readFileSync(path.join(ios, ...p), "utf8");
+const EDITING = read("Code", "CodeEditing.swift");
+const SAVING = read("Workflows", "WorkflowSaving.swift");
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-editor-drafts-"));
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+let n = 0;
+function runSwift(sources, driver, input = "") {
+  const dir = path.join(tmp, String(++n));
+  fs.mkdirSync(dir);
+  const files = [...Object.entries(sources), ["main.swift", driver]].map(([name, text]) => { const f = path.join(dir, name); fs.writeFileSync(f, text); return f; });
+  execFileSync("xcrun", ["swiftc", "-Onone", ...files, "-o", path.join(dir, "run")], { stdio: "pipe" });
+  return execFileSync(path.join(dir, "run"), [dir], { timeout: 60_000, input, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] });
+}
+function replaced(text, [old, fresh]) {
+  assert.equal(text.split(old).length, 2, `anchor not exactly once: ${old}`);
+  return text.replace(old, () => fresh);
+}
+
+// ── (1) The open file ──
+const CODE_DRIVER = String.raw`
+import Foundation
+struct Offline: Error {}
+/// A disk. A held call reports its arrival and waits until it is let go; what it does to the disk happens then.
+@MainActor final class Disk {
+    var files: [String: String] = [:]
+    var bases: [String] = []
+    var held: Set<String> = []
+    var offline = false
+    private var waiting: [String: CheckedContinuation<Void, Never>] = [:]
+    private var arrivals: [String: CheckedContinuation<Void, Never>] = [:]
+    func pass(_ call: String) async {
+        guard held.contains(call) else { return }
+        await withCheckedContinuation { waiting[call] = $0; arrivals.removeValue(forKey: call)?.resume() }
+    }
+    func arrived(_ call: String) async { if waiting[call] == nil { await withCheckedContinuation { arrivals[call] = $0 } } }
+    /// The work is over: nobody waits any longer for a call it did not make.
+    func over() { let all = arrivals.values; arrivals = [:]; all.forEach { $0.resume() } }
+    func letGo(_ call: String) { held.remove(call); waiting.removeValue(forKey: call)?.resume() }
+    func sha(_ text: String) -> String { "sha:" + text }
+    func editing(_ drafts: CodeDrafts, instance: String? = nil) -> CodeEditing {
+        CodeEditing(
+            scope: .init(server: "s", apiBase: "/p", instance: instance), drafts: drafts,
+            read: { path in
+                await self.pass("read " + path)
+                if self.offline { throw Offline() }
+                guard let text = self.files[path] else { return .missing }
+                return .text(text, sha: self.sha(text))
+            },
+            write: { path, content, base in
+                await self.pass("write " + path)
+                self.bases.append(base ?? "-")
+                if let base, self.files[path].map(self.sha) != base { throw CodeEditing.Changed() }
+                self.files[path] = content
+                return self.sha(content)
+            })
+    }
+}
+var out: [String: String] = [:]
+@MainActor func q(_ e: CodeEditing) -> String {
+    switch e.status.file?.inquiry { case .changed(let t, _, _): return "changed:" + t; case .deleted: return "deleted"; case nil: return "-" }
+}
+@MainActor func show(_ e: CodeEditing) -> String { [e.status.path ?? "-", e.status.file?.text ?? "-", e.status.file?.dirty == true ? "dirty" : "clean", q(e)].joined(separator: "|") }
+
+@MainActor func run() async throws {
+    let store = URL(fileURLWithPath: CommandLine.arguments[1]).appending(path: "sub/drafts.json")
+    let disk = Disk()
+    let drafts = CodeDrafts(file: store)
+    let e = disk.editing(drafts)
+    disk.files = ["a": "A", "b": "B", "d/x": "X", "w": "one\r\ntwo\r\n"]
+
+    // Two openings, the first answer comes last.
+    disk.held = ["read a"]
+    let first = Task { defer { disk.over() }; return try await e.open("a") }
+    await disk.arrived("read a")
+    try await e.open("b")
+    disk.letGo("read a")
+    out["lateFirst"] = "\(try await first.value)"
+    out["late"] = show(e)
+    // The last keystroke of the editor that is going.
+    e.type("from a", in: "a")
+    out["foreignKeystroke"] = show(e)
+
+    // Text stays with its file: over a change of file and instance, and a restart.
+    e.type("B1", in: "b")
+    try await e.open("a")
+    out["other"] = show(e)
+    out["unsaved"] = e.status.unsaved.sorted().joined(separator: ",")
+    let copy = disk.editing(drafts, instance: "k1")
+    try await copy.open("b")
+    out["copy"] = show(copy)
+    drafts.write()
+    let again = CodeDrafts(file: store)
+    let e2 = disk.editing(again)
+    try await e2.open("b")
+    out["restart"] = show(e2)
+    try await e.open("b")
+    out["back"] = show(e)
+
+    // Typing while a save is on its way; then changing the file while one is.
+    disk.held = ["write b"]
+    let saving = Task { defer { disk.over() }; try await e.save() }
+    await disk.arrived("write b")
+    e.type("B2", in: "b")
+    disk.letGo("write b")
+    try await saving.value
+    out["typedWhileSaving"] = show(e) + "|" + (disk.files["b"] ?? "-")
+    disk.held = ["write b"]
+    let leaving = Task { defer { disk.over() }; try await e.save() }
+    await disk.arrived("write b")
+    try await e.open("a")
+    disk.letGo("write b")
+    try await leaving.value
+    out["leftWhileSaving"] = show(e) + "|" + (disk.files["b"] ?? "-") + "|" + e.status.unsaved.joined(separator: ",")
+    out["bases"] = disk.bases.joined(separator: ",")
+
+    // Changed elsewhere: nothing is written, the human chooses.
+    e.type("mine", in: "a")
+    disk.files["a"] = "theirs"
+    try await e.save()
+    out["conflict"] = show(e) + "|" + (disk.files["a"] ?? "-")
+    try await e.save()
+    out["noSaveBeforeChoice"] = (disk.files["a"] ?? "-")
+    try await e.open("b")
+    try await e.open("a")
+    out["conflictStays"] = show(e)
+    e.keepMine()
+    disk.files["a"] = "newer"
+    try await e.save()
+    out["newerAsksAgain"] = show(e) + "|" + (disk.files["a"] ?? "-")
+    e.keepMine()
+    try await e.save()
+    out["kept"] = show(e) + "|" + (disk.files["a"] ?? "-")
+    e.type("mine 2", in: "a")
+    disk.files["a"] = "theirs 2"
+    try await e.save()
+    e.revert()
+    out["taken"] = show(e) + "|" + e.status.unsaved.joined(separator: ",")
+    // Gone elsewhere.
+    e.type("last copy", in: "a")
+    disk.files["a"] = nil
+    try await e.save()
+    out["gone"] = show(e)
+    try await e.open("b")
+    try await e.open("a")
+    out["goneStays"] = show(e)
+    e.keepMine()
+    try await e.save()
+    out["recreated"] = show(e) + "|" + (disk.files["a"] ?? "-")
+
+    // Line endings.
+    try await e.open("w")
+    out["norm"] = show(e)
+    e.type("one\ntwo\nthree\n", in: "w")
+    try await e.save()
+    out["crlf"] = (disk.files["w"] ?? "-")
+
+    // Rename and delete by hand, the folder included; a layout that swaps two files and drops one.
+    try await e.open("d/x")
+    e.type("X1", in: "d/x")
+    disk.files["n/x"] = disk.files.removeValue(forKey: "d/x")
+    try await e.open(e.renamed(from: "d", to: "n") ?? "none")
+    out["renamed"] = show(e) + "|" + e.status.unsaved.joined(separator: ",")
+    e.moved { $0 == "n/x" ? "m/x" : $0 }
+    out["layout"] = show(e) + "|" + e.status.unsaved.joined(separator: ",")
+    e.moved { $0 == "m/x" ? nil : $0 }
+    disk.files["m/x"] = nil
+    try await e.save()
+    out["layoutGone"] = "\(e.status.deleted)|" + (disk.files["m/x"] ?? "-") + "|" + (e.status.file?.text ?? "-")
+    e.removed("m")
+    out["removed"] = show(e) + "|" + e.status.unsaved.joined(separator: ",")
+
+    // Not loaded is not empty: there is nothing to type into or to save.
+    disk.offline = true
+    do { try await e.open("b"); out["offline"] = "opened" } catch { out["offline"] = "error" }
+    e.type("", in: "b")
+    try await e.save()
+    out["offlineDisk"] = (disk.files["b"] ?? "-")
+    out["missing"] = "\(CodeEditing.isMissing(status: 400, message: "ENOENT: no such file"))\(CodeEditing.isMissing(status: 404, message: "ENOENT"))\(CodeEditing.isMissing(status: 400, message: "outside"))"
+}
+try await run()
+print(String(data: try JSONEncoder().encode(out), encoding: .utf8)!)
+`;
+const CODE_EXPECTED = {
+  lateFirst: "false", late: "b|B|clean|-", foreignKeystroke: "b|B|clean|-",
+  other: "a|A|clean|-", unsaved: "b", copy: "b|B|clean|-", restart: "b|B1|dirty|-", back: "b|B1|dirty|-",
+  typedWhileSaving: "b|B2|dirty|-|B1", leftWhileSaving: "a|A|clean|-|B2|", bases: "sha:B,sha:B1",
+  conflict: "a|mine|dirty|changed:theirs|theirs", noSaveBeforeChoice: "theirs", conflictStays: "a|mine|dirty|changed:theirs",
+  newerAsksAgain: "a|mine|dirty|changed:newer|newer", kept: "a|mine|clean|-|mine", taken: "a|theirs 2|clean|-|",
+  gone: "a|last copy|dirty|deleted", goneStays: "a|last copy|dirty|deleted", recreated: "a|last copy|clean|-|last copy",
+  norm: "w|one\ntwo\n|clean|-", crlf: "one\r\ntwo\r\nthree\r\n",
+  renamed: "n/x|X1|dirty|-|n/x", layout: "m/x|X1|dirty|-|m/x", layoutGone: "true|-|X1", removed: "-|-|clean|-|",
+  offline: "error", offlineDisk: "B2", missing: "truefalsefalse",
+};
+const codeRun = (source) => JSON.parse(runSwift({ "CodeEditing.swift": source }, CODE_DRIVER));
+
+test("(1) the open file and its unsaved text", () => assert.deepEqual(codeRun(EDITING), CODE_EXPECTED));
+
+test("(1) counter-tests: each sabotage is caught", () => {
+  for (const [name, caught, ...edits] of [
+    ["a late answer counts", "late", ["            guard mine == opening else { return false }\n            switch reading", "            switch reading"]],
+    ["the keystroke of another file counts", "foreignKeystroke", ["guard status.file?.path == path, status.file?.text != text", "guard status.file?.text != text"]],
+    ["typing is not remembered", "back", ["        status.file?.text = text\n        remember()", "        status.file?.text = text"]],
+    ["one drawer for all instances", "copy", ["[server, apiBase, instance ?? \"\", \"\"]", "[server, apiBase, \"\"]"]],
+    ["nothing on disk", "restart", ["if (try? data.write(to: file, options: options)) != nil { unwritten = false }", "_ = (data, options)"]],
+    ["no base", "conflict", ["try await write(f.path, f.outgoing, f.sha)", "try await write(f.path, f.outgoing, nil)"]],
+    ["a save answers for the text on screen", "typedWhileSaving", ["status.file?.wrote(f.text, sha: sha)", "status.file?.wrote(status.file!.text, sha: sha)"]],
+    ["a save of a left file stays unsaved", "leftWhileSaving", ["                drafts.wrote(scope, f.path, sent: f.text, sha: sha)\n", ""]],
+    ["saving without the choice", "noSaveBeforeChoice", ["f.dirty, f.inquiry == nil, !status.saving", "f.dirty, !status.saving"], ["try await write(f.path, f.outgoing, f.sha)", "try await write(f.path, f.outgoing, f.inquiry == nil ? f.sha : nil)"]],
+    ["keep mine without a base", "newerAsksAgain", ["            saved = theirs\n            self.sha = sha\n            self.crlf = crlf\n        case .deleted", "            saved = theirs\n            self.sha = nil\n            self.crlf = crlf\n        case .deleted"]],
+    ["a draft on an older state is simply unsaved", "conflictStays", ["draft.content != disk, draft.base != disk {", "draft.content != disk, draft.base != disk, false {"]],
+    ["line endings lost", "crlf", ["crlf = Self.hasCRLF(content)\n        text", "crlf = false\n        text"]],
+    ["rename leaves the texts behind", "renamed", ["drafts.move(scope) { p in CodeDrafts.covers(from, p) ? to + p.dropFirst(from.count) : nil }", ""]],
+    ["saving recreates what a layout deleted", "layoutGone", ["!status.saving, !status.deleted else", "!status.saving else"], ["try await write(f.path, f.outgoing, f.sha)", "try await write(f.path, f.outgoing, status.deleted ? nil : f.sha)"]],
+  ]) {
+    const got = codeRun(edits.reduce(replaced, EDITING));
+    assert.notEqual(got[caught], CODE_EXPECTED[caught], `stayed green: ${name}`);
+  }
+});
+
+// ── (2) Saving a workflow ──
+const MODELS = {
+  "WorkflowModels.swift": read("Models", "WorkflowModels.swift"), "JSONValue.swift": read("Models", "JSONValue.swift"), "DecodeHelpers.swift": read("Models", "DecodeHelpers.swift"),
+  "WorkflowRules.swift": read("Workflows", "WorkflowRules.swift"),
+  // What the models name and these cases do not need.
+  "Shims.swift": "import Foundation\nfunc L(_ s: String, _ p: [String: Any] = [:]) -> String { s }\nstruct Project: Codable, Hashable, Sendable {}\nstruct ContextCategory: Codable, Hashable, Sendable {}\n",
+};
+const FLOW_DRIVER = String.raw`
+import Foundation
+struct Case: Decodable { let before: WorkflowGraph; let theirs: WorkflowGraph }
+struct Input: Decodable { let steps: [Case]; let after: [[Int]]; let bodies: [Body]; struct Body: Decodable { let code: String?; let body: [String: JSONValue]? } }
+struct Output: Encodable { let steps: [[String]]; let after: [Int]; let bodies: [String?]; let handed: [String]; let base: Int? }
+let input = try JSONDecoder().decode(Input.self, from: FileHandle.standardInput.readDataToEndOfFile())
+var node = input.steps[0].before.nodes[0]
+node.command = "/clear "
+let handed = WorkflowSaving.handedOver(node, itemsText: " one \n\ntwo")
+let theirs = input.bodies.map { WorkflowSaving.savedElsewhere(code: $0.code, body: $0.body) }
+print(String(data: try JSONEncoder().encode(Output(
+    steps: input.steps.map { WorkflowSaving.stepsChanged(before: $0.before, theirs: $0.theirs) },
+    after: input.after.map { WorkflowSaving.after(sent: $0[0], now: $0[1], saved: $0[2]) },
+    bodies: theirs.map { $0?.name },
+    handed: handed.items + [handed.command],
+    base: theirs[0]?.updatedAt)), encoding: .utf8)!)
+`;
+const step = (id, more) => ({ id, type: "instruction", title: `Step ${id}`, text: "do", x: 0, y: 0, ...more });
+const graph = (...nodes) => ({ nodes, edges: [] });
+const stored = { id: "w", name: "Theirs", graph: graph(step("a")), updatedAt: 1766500000123 };
+const INPUT = {
+  steps: [
+    { before: graph(step("a"), step("b")), theirs: graph(step("a"), step("b")) },
+    { before: graph(step("a"), step("b"), step("c")), theirs: graph(step("n", { title: "" }), step("b", { text: "other" }), step("a", { x: 90, y: 40 })) },
+    { before: graph(), theirs: graph(step("a")) },
+  ],
+  after: [[1, 1, 3], [1, 2, 3]],
+  bodies: [{ code: "CHANGED", body: { current: stored } }, { code: "LOCKED", body: { current: stored } }, { code: "CHANGED", body: {} }, { code: null, body: null }],
+};
+const flowRun = (source) => JSON.parse(runSwift({ ...MODELS, "WorkflowSaving.swift": source }, FLOW_DRIVER, JSON.stringify(INPUT)));
+let web = null;
+async function webRun() {
+  if (!web) {
+    const file = path.join(tmp, "workflow-save.mjs");
+    fs.writeFileSync(file, transformSync(fs.readFileSync(path.join(webDir, "src", "lib", "workflow-save.ts"), "utf8"), { loader: "ts" }).code);
+    web = await import(pathToFileURL(file).href);
+  }
+  return {
+    steps: INPUT.steps.map((c) => web.stepsChanged(c.before, c.theirs)),
+    after: INPUT.after.map(([sent, now, saved]) => web.afterSaving(sent, now, saved)),
+    bodies: INPUT.bodies.map((b) => web.savedElsewhere({ code: b.code, ...b.body })?.name ?? null),
+  };
+}
+
+test("(2) saving a workflow: the same rules as on the web", async () => {
+  const { handed, base, ...same } = flowRun(SAVING);
+  const expected = await webRun();
+  assert.deepEqual(expected, { steps: [[], ["n", "Step b", "Step c"], ["Step a"]], after: [3, 2], bodies: ["Theirs", null, null, null] });
+  assert.deepEqual({ ...same, bodies: INPUT.bodies.map((_, i) => same.bodies[i] ?? null) }, expected);
+  assert.equal(base, stored.updatedAt, "the stored version names its state");
+  assert.deepEqual(handed, ["one", "two", "/clear"]);
+});
+
+test("(2) counter-tests: each sabotage is caught", async () => {
+  const expected = await webRun();
+  for (const edit of [
+    ["now == sent ? saved : now", "saved"],
+    ["n.x = 0; n.y = 0; return n", "return n"],
+    [" + before.nodes.filter { !there.contains($0.id) }", ""],
+  ]) {
+    const got = flowRun(replaced(SAVING, edit));
+    assert.notDeepEqual({ steps: got.steps, after: got.after }, { steps: expected.steps, after: expected.after }, `stayed green: ${edit[0]}`);
+  }
+});
+
+// ── (3) The views ──
+const VIEWS = {
+  code: read("Code", "CodePane.swift"), choice: read("Code", "CodeInstanceChoice.swift"), instances: read("Code", "ProjectInstances.swift"),
+  flow: read("Workflows", "WorkflowCanvasEditor.swift"), shell: read("Shell", "AppShell.swift"), hooks: read("Settings", "HooksExtras.swift"),
+};
+const CHECKS = {
+  typedIntoItsFile: (v) => (v.code.match(/model\.type\(\$0, in: path\)/g) || []).length === 2 && !/content = \$0|\$model\.content/.test(v.code) && /set: \{ model\.type\(\$0, in: path\) \}\)\)\n\s+\.id\(path\)/.test(v.code),
+  codeBase: (v) => /body: Body\(path: path, content: content, base: base\)/.test(v.code) && /where e\.code == "CHANGED" \{\n\s+throw CodeEditing\.Changed\(\)/.test(v.code),
+  codeChoice: (v) => /if let inquiry = model\.inquiry/.test(v.code) && /model\.editing\.keepMine\(\)/.test(v.code) && /disabled: [^\n]*model\.inquiry != nil/.test(v.code),
+  deleteAsks: (v) => (v.code.match(/model\.delete\(path:/g) || []).length === 1 && /presenting: deleting\n\s+\) \{ entry in\n\s+Button\(L\("Delete"\), role: \.destructive\) \{ Task \{ await model\.delete\(path: entry\.path\) \} \}/.test(v.code),
+  switchKeeps: (v) => !/earmarked/.test(v.choice) && !/codeModel\?\.dirty/.test(v.instances),
+  writtenInBackground: (v) => /guard scenePhase == \.active else \{ state\.codeDrafts\.write\(\); return \}/.test(v.shell),
+  flowBase: (v) => /active: activate, base: startedFrom\.at\)/.test(v.flow) && /dirty = changedSince/.test(v.flow) && /WorkflowSaving\.after\(sent: sent\.graph, now: graph, saved: saved\.graph\)/.test(v.flow),
+  flowChoice: (v) => /if let conflict \{ conflictBanner\(conflict\.theirs\) \}/.test(v.flow) && /Task \{ await save\(active: c\.active\) \}/.test(v.flow),
+  sheetHandsOver: (v) => /\.onChange\(of: WorkflowSaving\.handedOver\(node, itemsText: itemsText\)\) \{ _, fresh in onChange\(fresh\) \}/.test(v.flow),
+  rulesBase: (v) => /PermissionRulesBody\(rules: next, base: rules\)/.test(v.hooks) && /if await write\(rules \+ \[trimmed\]\) \{ draft = "" \}/.test(v.hooks),
+};
+const failing = (v) => Object.entries(CHECKS).filter(([, ok]) => !ok(v)).map(([name]) => name);
+
+test("(3) the views use the rules", () => assert.deepEqual(failing(VIEWS), []));
+
+test("(3) counter-tests: each sabotage is caught", () => {
+  for (const [name, view, ...edit] of [
+    ["typedIntoItsFile", "code", "onEdit: { model.type($0, in: path) })", "onEdit: { model.type($0, in: model.openPath ?? \"\") })"],
+    ["codeBase", "code", "body: Body(path: path, content: content, base: base)", "body: Body(path: path, content: content, base: nil)"],
+    ["codeChoice", "code", " || model.inquiry != nil", ""],
+    ["deleteAsks", "code", "role: .destructive) { deleting = entry }", "role: .destructive) { Task { await model.delete(path: entry.path) } }"],
+    ["switchKeeps", "instances", "{ choice.select(identifier) }\n", "{ if codeModel?.dirty == true { return nil }; choice.select(identifier) }\n"],
+    ["writtenInBackground", "shell", "else { state.codeDrafts.write(); return }", "else { return }"],
+    ["flowBase", "flow", "dirty = changedSince", "dirty = false"],
+    ["flowChoice", "flow", "Task { await save(active: c.active) }", "Task { await save() }"],
+    ["sheetHandsOver", "flow", "{ _, fresh in onChange(fresh) }\n", "{ _, _ in }\n"],
+    ["rulesBase", "hooks", "PermissionRulesBody(rules: next, base: rules)", "PermissionRulesBody(rules: next, base: next)"],
+  ]) assert.deepEqual(failing({ ...VIEWS, [view]: replaced(VIEWS[view], edit) }), [name], `${name}: not caught`);
+});

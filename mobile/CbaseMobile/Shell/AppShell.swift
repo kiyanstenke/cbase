@@ -357,7 +357,7 @@ struct AppShell: View {
         .ignoresSafeArea(.all, edges: .bottom)
         .task {
             guard let client = session.client else { return }
-            state.attach(client: client)
+            state.attach(client: client, account: session.user?.username ?? "")
             if usage == nil {
                 let store = UsageStore(client: client)
                 usage = store
@@ -397,7 +397,7 @@ struct AppShell: View {
         // Back from the background: refresh lists and usage values. A request that hung in a sleeping socket when switching away would
         // otherwise have stayed at "still loading" until the user changes scope.
         .onChange(of: scenePhase) {
-            guard scenePhase == .active else { return }
+            guard scenePhase == .active else { state.codeDrafts.write(); return }
             // First the event stream: its "init" carries the current list of running chats. Without this rebuild the UI would show the run
             // state from before the background and correct it only at some point, visibly.
             state.restartEventStream()

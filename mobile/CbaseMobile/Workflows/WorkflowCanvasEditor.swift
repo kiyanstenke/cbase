@@ -54,6 +54,10 @@ struct WorkflowCanvasEditor: View {
     @State private var armError = ""
     @State private var dirty = false
     @State private var saving = false
+    /// The state the editor's work is based on (`updatedAt` and graph as loaded or last saved, WorkflowSaving.swift).
+    @State private var startedFrom: (at: Int?, graph: WorkflowGraph)
+    /// Saved elsewhere since: the stored workflow, and what the refused save was to do with the switch.
+    @State private var conflict: (theirs: WorkflowDetail, active: Bool?)?
     @State private var error = ""
     @State private var selected: WorkflowNode?
     /// Connecting in progress: source, branch and the dock that was tapped (on the right for fixed nodes).
@@ -96,6 +100,7 @@ struct WorkflowCanvasEditor: View {
             ? WorkflowGraph(nodes: [WorkflowNode(id: "start", type: .start, title: L("Start##noun"), x: 40, y: 120)], edges: [])
             : detail.graph
         _graph = State(initialValue: initial)
+        _startedFrom = State(initialValue: (detail.updatedAt, detail.graph))
         _problems = State(initialValue: detail.problems)
         _dirty = State(initialValue: detail.graph.nodes.isEmpty)
     }
@@ -105,6 +110,7 @@ struct WorkflowCanvasEditor: View {
             VStack(spacing: 0) {
                 InlineError(message: error)
                     .padding(.horizontal, 12)
+                if let conflict { conflictBanner(conflict.theirs) }
                 if let link = linkFrom {
                     linkBanner(link)
                 }
@@ -151,7 +157,7 @@ struct WorkflowCanvasEditor: View {
                     rule: run.rule,
                     limits: detail.limits,
                     onChange: { updated in
-                        if let i = graph.nodes.firstIndex(where: { $0.id == updated.id }) {
+                        if let i = graph.nodes.firstIndex(where: { $0.id == updated.id }), graph.nodes[i] != updated {
                             graph.nodes[i] = updated
                             dirty = true
                         }
@@ -354,6 +360,34 @@ struct WorkflowCanvasEditor: View {
         graph.nodes[i].x = situation.x
         graph.nodes[i].y = situation.y
         dirty = true
+    }
+
+    /// Someone saved this workflow meanwhile (409): which steps differ, and the choice — nothing goes over it by itself.
+    private func conflictBanner(_ theirs: WorkflowDetail) -> some View {
+        let steps = WorkflowSaving.stepsChanged(before: startedFrom.graph, theirs: theirs.graph)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(L("The workflow was saved elsewhere in the meantime.")).font(.caption.weight(.semibold))
+            if theirs.name != savedMeta.name {
+                Text(L("It is now called “{name}”.", ["name": theirs.name])).font(.caption)
+            }
+            if !steps.isEmpty {
+                Text(L("Changed steps: {list}", ["list": steps.joined(separator: ", ")])).font(.caption).lineLimit(3)
+            }
+            HStack(spacing: 14) {
+                Button(L("Reload")) { take(theirs) }
+                    .accessibilityIdentifier("workflow-conflict-reload")
+                Button(L("Keep mine")) { keepMine() }
+                    .accessibilityIdentifier("workflow-conflict-keep")
+            }
+            .font(.caption.weight(.semibold))
+            .disabled(saving)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.14))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("workflow-conflict")
     }
 
     private func linkBanner(_ link: (node: String, branch: WorkflowBranch?, side: WorkflowGeometry.Side)) -> some View {
@@ -582,32 +616,73 @@ struct WorkflowCanvasEditor: View {
             let lock: WorkflowLock
             let run: WorkflowRunSettings
             let active: Bool?
+            let base: Int?
         }
+        let sent = (meta: metaState, graph: graph)
         saving = true
         defer { saving = false }
         do {
             let saved: WorkflowDetail = try await client.put(
                 "\(base)/\(detail.id)",
-                body: Body(name: name.trimmingCharacters(in: .whitespacesAndNewlines), description: description, graph: graph, lock: lock, run: run, active: activate)
+                body: Body(name: sent.meta.name.trimmingCharacters(in: .whitespacesAndNewlines), description: sent.meta.description, graph: sent.graph,
+                           lock: sent.meta.lock, run: sent.meta.run, active: activate, base: startedFrom.at)
             )
+            // What was changed while the save was on its way is not in it: it stays, unsaved.
+            let changedSince = graph != sent.graph || metaState != sent.meta
+            startedFrom = (saved.updatedAt, saved.graph)
+            conflict = nil
             // First the comparison state, then the fields: this way `onChange(metaState)` sees the new
             // state equal to the saved one and does not set the mark again.
-            savedMeta = MetaState(name: name, description: description, run: saved.run, lock: saved.lock)
-            graph = saved.graph
-            problems = saved.problems
-            run = saved.run
-            lock = saved.lock
-            active = saved.active
-            triggers = saved.triggers
-            holding = saved.holding
-            dirty = false
+            savedMeta = MetaState(name: sent.meta.name, description: sent.meta.description, run: saved.run, lock: saved.lock)
+            graph = WorkflowSaving.after(sent: sent.graph, now: graph, saved: saved.graph)
+            run = WorkflowSaving.after(sent: sent.meta.run, now: run, saved: saved.run)
+            lock = WorkflowSaving.after(sent: sent.meta.lock, now: lock, saved: saved.lock)
+            takeStatus(saved)
+            dirty = changedSince
             error = ""
             armError = ""
             onSaved()
         } catch {
             if activate != nil { armError = error.localizedDescription }
-            self.error = error.localizedDescription
+            if let e = error as? APIError, let theirs = WorkflowSaving.savedElsewhere(code: e.code, body: e.body) {
+                conflict = (theirs, activate)
+                self.error = ""
+            } else {
+                self.error = error.localizedDescription
+            }
         }
+    }
+
+    private func takeStatus(_ w: WorkflowDetail) {
+        problems = w.problems
+        active = w.active
+        triggers = w.triggers
+        holding = w.holding
+    }
+
+    /// The stored workflow instead of the own changes.
+    private func take(_ w: WorkflowDetail) {
+        startedFrom = (w.updatedAt, w.graph)
+        savedMeta = MetaState(name: w.name, description: w.description, run: w.run, lock: w.lock)
+        name = w.name
+        description = w.description
+        run = w.run
+        lock = w.lock
+        graph = w.graph
+        takeStatus(w)
+        conflict = nil
+        linkFrom = nil
+        dirty = false
+        error = ""
+        armError = ""
+    }
+
+    /// Knowingly over the version just shown — it is the new base, so a still newer one is asked about again.
+    private func keepMine() {
+        guard let c = conflict else { return }
+        startedFrom = (c.theirs.updatedAt, c.theirs.graph)
+        conflict = nil
+        Task { await save(active: c.active) }
     }
 }
 
@@ -1652,16 +1727,14 @@ struct WorkflowNodeSheet: View {
             .navigationTitle(node.title.isEmpty ? L(node.type.displayLabel) : node.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                // The ✕ takes the step over and closes — like "Done" on the right before (`cbSheet`).
+                // The ✕ closes — like "Done" on the right before (`cbSheet`); the step is already taken over (below).
                 SheetClose(identifier: "workflow-node-done", label: L("Done")) {
-                    node.items = itemsText.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                    // Picker and chips write "/name " — the space closes the picker
-                    // and makes room for an argument, it is not stored.
-                    node.command = node.command.trimmingCharacters(in: .whitespaces)
-                    onChange(node)
+                    onChange(WorkflowSaving.handedOver(node, itemsText: itemsText))
                     dismiss()
                 }
             }
+            // Every change goes into the graph as it is made: the sheet can also be swiped away, which calls no button.
+            .onChange(of: WorkflowSaving.handedOver(node, itemsText: itemsText)) { _, fresh in onChange(fresh) }
             .onChange(of: node.command) { _, fresh in
                 let before = slashQuery != nil
                 slashQuery = slashWord(in: fresh)

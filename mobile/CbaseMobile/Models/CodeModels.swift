@@ -43,11 +43,14 @@ struct FileContent: Codable, Sendable {
     /// Images are binary but shown as a preview instead of being rejected.
     var image: Bool
     var mime: String
+    /// Checksum of the text; a save sends it back as `base` (Code/CodeEditing.swift). nil: no text, or an older server.
+    var sha: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         path = c.str(.path)
         content = c.strOpt(.content)
+        sha = c.strOpt(.sha)
         size = c.int(.size)
         tooLarge = c.bool(.tooLarge)
         binary = c.bool(.binary)

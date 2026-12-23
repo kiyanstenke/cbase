@@ -139,7 +139,7 @@ const APP = [
   // The live editor (ops spec 2026-12-21): only the own file is editable, the viewer follows a change of that right, one page per file.
   ["Chat/ChatArtifactSheets.swift", /onEdit: editable \? \{ draft\.text = \$0 \} : nil\)/, "a foreign (neighbour chat's) artifact stays read-only"],
   ["Chat/FolderContentSheet.swift", /onEdit: draft\.loaded \? \{ draft\.text = \$0 \} : nil\)/, "a folder file is editable only once its draft holds the text"],
-  ["Code/CodePane.swift", /onEdit: \{ model\.content = \$0 \}\)\n(?:\s*\/\/.*\n)*\s*\.id\(path\)/, "two code-tab files with equal text do not share one page"],
+  ["Code/CodePane.swift", /onEdit: \{ model\.type\(\$0, in: path\) \}\)\n(?:\s*\/\/.*\n)*\s*\.id\(path\)/, "two code-tab files with equal text do not share one page"],
   ["Kit/FileViewer.swift", /\.onChange\(of: onEdit != nil\) \{ _, _ in\n\s+model\.onEdit = \{ onEdit\?\(\$0\) \}\n\s+present\(\)/, "a file that becomes editable is shown again with the right"],
   ["Models/AppState.swift", /guard let client else \{ pendingViewLink = url; return false \}/, "a link before sign-in waits"],
   ["Models/AppState.swift", /if let pendingViewLink \{\n\s+self\.pendingViewLink = nil\n\s+Task \{ await openViewLink\(pendingViewLink\) \}/, "and is opened once the session is there"],

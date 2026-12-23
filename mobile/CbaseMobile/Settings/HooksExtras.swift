@@ -135,6 +135,8 @@ struct SecretBody: Encodable {
 /// The approval list always goes out in full — the server knows no delta.
 struct PermissionRulesBody: Encodable {
     let rules: [String]
+    /// The list the change was made on: if the server holds another one by now ("Always allow" on a card), it answers 409 with it.
+    let base: [String]
 }
 
 // MARK: - Shared state rows
@@ -297,8 +299,7 @@ struct HooksApprovalsSection: View {
     private func add() {
         let trimmed = draft.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
-        draft = ""
-        Task { await write(rules + [trimmed]) }
+        Task { if await write(rules + [trimmed]) { draft = "" } }
     }
 
     private func load() async {
@@ -320,19 +321,24 @@ struct HooksApprovalsSection: View {
         loading = false
     }
 
-    private func write(_ next: [String]) async {
+    @discardableResult
+    private func write(_ next: [String]) async -> Bool {
         // Second guard next to the locked buttons: a swipe gesture knows no `disabled`, and a PUT based on an unread list
         // would delete the whole stock.
-        guard loaded, let client = session.client else { return }
+        guard loaded, let client = session.client else { return false }
         status = L("Saving…")
         do {
             let doc: PermissionRulesDoc = try await client.put(
-                "/api/permission-rules", body: PermissionRulesBody(rules: next))
+                "/api/permission-rules", body: PermissionRulesBody(rules: next, base: rules))
             // The server deduplicates, trims and caps at 500 — its list applies.
             rules = doc.rules
             status = L("Saved.")
+            return true
         } catch {
+            // Changed meanwhile: show the current list, the human repeats the change on it (the input keeps its text).
+            if let e = error as? APIError, e.code == "CHANGED", let now = e.body?["rules"]?.arrayValue { rules = now.compactMap(\.stringValue) }
             status = error.localizedDescription
+            return false
         }
     }
 }

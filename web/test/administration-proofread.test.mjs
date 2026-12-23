@@ -250,7 +250,7 @@ test("(I1, web) api() puts the status on the error; at 524 the page keeps the ma
 test("(I1, iOS) own deadlines on the long paths, \"still running\" on deadline and 524, same cases and deadlines as in the web", () => {
   const api = readIos("Models/APIClient.swift");
   assert.ok(api.includes("func post<T: Decodable>(_ path: String, timeout: TimeInterval? = nil) async throws -> T {"), "post without deadline");
-  assert.ok(api.includes("func put<T: Decodable, Body: Encodable>(_ path: String, body: Body, timeout: TimeInterval? = nil) async throws -> T {"), "put without deadline");
+  assert.ok(api.includes("func put<T: Decodable, Body: Encodable>(_ path: String, query: [URLQueryItem] = [], body: Body, timeout: TimeInterval? = nil) async throws -> T {"), "put without deadline");
   assert.ok(api.includes("func send(_ path: String, method: HTTPMethod = .post, query: [URLQueryItem] = [], timeout: TimeInterval? = nil) async throws -> Data {"), "send without deadline");
   const send = body(api, "func send<Body: Encodable>(");
   assert.ok(send.includes("if let timeout { request.timeoutInterval = timeout }"), "send does not set the deadline on the request");

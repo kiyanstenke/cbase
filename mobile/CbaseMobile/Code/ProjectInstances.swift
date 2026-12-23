@@ -1394,13 +1394,7 @@ extension AppState {
             let category: WorkspaceCategory = { if case .code = jump { return .code } else { return .terminal } }()
             let copy = CodeInstance.copyNameOf(identifier) != nil
             if enteredProject?.id == project.id, let choice = codeInstance {
-                if choice.shown.param != (copy ? identifier : nil) {
-                    if codeModel?.dirty == true {
-                        openCoding(category)
-                        return L("A file in the Code tab is not saved — switch the instance there yourself.")
-                    }
-                    choice.select(identifier)
-                }
+                if choice.shown.param != (copy ? identifier : nil) { choice.select(identifier) }
             } else {
                 let key = CodeInstance.rememberKey(project.id)
                 if copy { UserDefaults.standard.set(identifier, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }

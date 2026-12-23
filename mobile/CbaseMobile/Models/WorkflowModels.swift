@@ -568,11 +568,14 @@ struct WorkflowDetail: Codable, Identifiable, Hashable, Sendable {
     var triggers: [WorkflowTriggerView]
     var lock: WorkflowLock
     var holding: [WorkflowHolding]
+    /// Names the stored state; a save sends it back as `base` (Workflows/WorkflowSaving.swift). nil: an older server.
+    var updatedAt: Int?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = c.str(.id)
         name = c.str(.name, "Workflow")
+        updatedAt = c.intOpt(.updatedAt)
         description = c.str(.description)
         projectId = c.strOpt(.projectId)
         graph = (try? c.decode(WorkflowGraph.self, forKey: .graph)) ?? WorkflowGraph()
@@ -585,7 +588,7 @@ struct WorkflowDetail: Codable, Identifiable, Hashable, Sendable {
         holding = c.list(.holding, WorkflowHolding.self)
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, description, projectId, graph, problems, run, limits, active, triggers, lock, holding }
+    enum CodingKeys: String, CodingKey { case id, name, description, projectId, graph, problems, run, limits, active, triggers, lock, holding, updatedAt }
 }
 
 /// Running (or last run) workflow of a chat — basis of the progress strip.
