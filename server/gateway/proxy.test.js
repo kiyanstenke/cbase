@@ -14,10 +14,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
-  DEVTOOLS_RESPONSE_FORBIDDEN, isDevtoolsPath, withoutForbiddenHeaders, proxyRequest, rawHeaderWithoutForbidden, passThroughUpgradeResponse,
+  DEVTOOLS_RESPONSE_FORBIDDEN, isDevtoolsPath, withoutForbiddenHeaders, proxyRequest, rawHeaderWithoutForbidden, passThroughUpgradeResponse, destroyWhenLeft,
 } from "./proxy.js";
 import * as inBackend from "../../server/backend/electron/server/runtime/response-header.js";
 
@@ -260,4 +261,35 @@ test("a response the backend breaks off ends the client's connection as broken; 
     await to(gateway);
     await to(backend);
   }
+});
+
+test("destroyWhenLeft — a client that leaves during the wait is noticed; what one that stays has already sent is still there for the pipe", async () => {
+  const server = net.createServer({ allowHalfOpen: true, pauseOnConnect: true });
+  const port = await listen(server);
+  const pair = async () => {
+    const accepted = new Promise((r) => server.once("connection", r));
+    const client = net.connect(port, "127.0.0.1");
+    return [client, await accepted];
+  };
+  const [leaver, one] = await pair();
+  destroyWhenLeft(one);
+  const closed = new Promise((r) => one.once("close", r));
+  leaver.destroy();
+  await closed;
+
+  const [stayer, two] = await pair();
+  const lookEnds = destroyWhenLeft(two);
+  const arrived = new Promise((r) => two.once("readable", r));
+  stayer.write("early frame;");
+  await arrived;
+  assert.equal(two.destroyed, false);
+  lookEnds();
+  const out = new PassThrough();
+  two.pipe(out);
+  stayer.end("late frame");
+  let text = "";
+  for await (const d of out) text += d;
+  assert.equal(text, "early frame;late frame");
+  two.destroy();
+  await to(server);
 });

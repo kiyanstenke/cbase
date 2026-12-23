@@ -14,7 +14,7 @@ import { ensureSetupToken, removeSetupToken, setupTokenMatches } from "./setup-t
 import { startupWarnings } from "./startup-warnings.js";
 import { buildStampReader, infoVersionFields } from "./build-info.js";
 import * as containers from "./containers.js";
-import { fetchFromBackend, fetchJsonFromBackend, proxyRequest, activeStreams, trackStream, passThroughUpgradeResponse, closeStreams } from "./proxy.js";
+import { fetchFromBackend, fetchJsonFromBackend, proxyRequest, activeStreams, trackStream, passThroughUpgradeResponse, closeStreams, destroyWhenLeft } from "./proxy.js";
 import { pushConfiguration, sendTestPush, unwatchBackend, watchBackend } from "./push.js";
 import {
   deviating, lastAdmin, userView, checkAccountDelete, checkCreate, checkPassword, checkPatch, checkResources, ramUnderConsumption, resourcesFields,
@@ -788,7 +788,8 @@ async function upgrade(req, socket, head) {
     if (!userId) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); socket.destroy(); return; }
 
     const signedIn = () => users.getSession(session)?.user.id === userId;
-    const ready = await ensureBackend(userId).catch((e) => { if (signedIn()) throw e; });
+    const lookEnds = destroyWhenLeft(socket);
+    const ready = await ensureBackend(userId).finally(lookEnds).catch((e) => { if (signedIn()) throw e; });
     if (socket.destroyed) return; // the client left during the wait
     // Signed out, locked, deleted or given a new password during the wait — then no tunnel. closeStreams saw only the sockets
     // already carried in that time; this one would otherwise have stayed open after the lock.

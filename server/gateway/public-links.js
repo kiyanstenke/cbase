@@ -164,6 +164,7 @@ export function disposition(name) {
 /** Streams `path` from the backend, at most `limit` bytes for a whole file; a `Range` request passes through (media players need 206). */
 function pipeFromBackend(port, path, req, res, { limit = FILE_LIMIT, filename } = {}) {
   return new Promise((resolve) => {
+    if (res.destroyed) return resolve(); // the visitor left while the container was started or the text read
     const range = typeof req.headers.range === "string" && /^bytes=\d*-\d*$/.test(req.headers.range) ? req.headers.range : null;
     const up = http.get({ host: "127.0.0.1", port, path, agent: false, headers: range ? { range } : {} }, (ur) => {
       const status = ur.statusCode || 502;
@@ -187,6 +188,7 @@ function pipeFromBackend(port, path, req, res, { limit = FILE_LIMIT, filename } 
       ur.pipe(res);
       ur.on("end", resolve); ur.on("close", resolve); ur.on("error", () => { res.destroy(); resolve(); });
     });
+    res.on("close", () => up.destroy());
     up.setTimeout(30_000, () => up.destroy(new Error("deadline")));
     up.on("error", () => { if (!res.headersSent) json(res, 502, { error: "unavailable" }); else res.destroy(); resolve(); });
   });

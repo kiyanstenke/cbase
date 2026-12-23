@@ -114,6 +114,17 @@ export function passThroughUpgradeResponse(up, socket, { cap = UPGRADE_HEADER_CA
   up.on("data", read);
 }
 
+// Nobody reads an upgrade's socket until it is connected through, so a client that leaves while we wait for the container would go
+// unnoticed. This looks for its end without consuming what it may already have sent, and destroys the socket. Returns the function
+// that ends the look — call it before the socket is piped.
+export function destroyWhenLeft(socket) {
+  const look = () => { if (socket.readableLength === 0) socket.read(); }; // nothing buffered: what is readable can only be the end
+  const left = () => socket.destroy();
+  socket.on("readable", look);
+  socket.on("end", left);
+  return () => { socket.off("readable", look); socket.off("end", left); };
+}
+
 // ── A short question to the container, with cap and deadline ──────────────────────────────────────────────────────────────────
 // The gateway reads an ANSWER from the user container itself in several places (busy, next schedule occurrence, notices to catch
 // up). Collecting the body without a limit (`b += c`) with only http.get's `timeout` — an IDLE deadline of the socket — would let
@@ -175,6 +186,9 @@ function endAsBackend(ur, res) {
 }
 
 export function proxyRequest(req, res, { port, userId, onActivity }) {
+  // The client left while its request waited for the backend: `close` is already past, nobody would ever end what is opened or
+  // counted from here on.
+  if (res.destroyed) return;
   // The response is closable while it runs — `res.destroy()` destroys the client socket, `res.on("close")` below the path to the
   // backend.
   const done = trackStream(userId, res);

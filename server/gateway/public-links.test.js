@@ -60,6 +60,7 @@ test("(2) a link reaches the file and the images its text refers to — nothing 
 // ── A gateway slice over real HTTP: the routes of public-links.js, a fake store and a fake backend ──
 function fakeBackend(files) {
   const server = http.createServer((req, res) => {
+    server.seen.push(req.url);
     const u = new URL(req.url, "http://x");
     const p = u.searchParams.get("path");
     const m = /^\/api\/chats\/(\w+)\/artifacts\/(file|download)$/.exec(u.pathname);
@@ -69,6 +70,7 @@ function fakeBackend(files) {
       return res.end(JSON.stringify({ content: files[p], encoding: "utf8", truncated: false }));
     }
     if (p === "img/broken.png") { res.writeHead(200, { "content-type": "image/png" }); return res.write("PN", () => res.socket.destroy()); }
+    if (p === "img/endless.png") { res.writeHead(200, { "content-type": "image/png" }); res.write("PN"); return res.on("close", () => { server.left += 1; }); }
     const type = p.endsWith(".svg") ? "image/svg+xml" : "image/png";
     const m2 = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range ?? "");
     if (m2) {
@@ -79,6 +81,7 @@ function fakeBackend(files) {
     res.writeHead(200, { "content-type": type });
     res.end(files[p]);
   });
+  Object.assign(server, { seen: [], left: 0 });
   return new Promise((r) => server.listen(0, "127.0.0.1", () => r(server)));
 }
 
@@ -107,7 +110,7 @@ async function slice({ files, rows = [], active = () => true, perMinute = 1000, 
   await new Promise((r) => gw.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${gw.address().port}`;
   const call = async (path, init) => { const r = await fetch(base + path, init); return { status: r.status, headers: r.headers, body: await r.text() }; };
-  return { store, files, call, close: () => { gw.close(); backend.close(); } };
+  return { store, files, call, base, backend, close: () => { gw.close(); backend.close(); } };
 }
 
 const TOKEN = "T".repeat(32);
@@ -193,6 +196,42 @@ test("(6) the owner's container cannot be reached — 502 without the reason on 
   } finally { s.close(); }
   const b = await slice({ files: { "img/broken.png": "PNG" }, rows: [row({ source: JSON.stringify({ type: "artifact", chatId: "c1", path: "img/broken.png" }) })] });
   try { await assert.rejects(b.call(`/gw/public/${TOKEN}/file?path=img%2Fbroken.png`)); } finally { b.close(); }
+});
+
+// Sabotage: pipeFromBackend without the look at `res.destroyed` => red (2 requests); without `res.on("close")` => red (0 left).
+test("(7) a visitor who leaves takes the way to the backend down; one who left during the wait opens none", async () => {
+  const source = (path) => row({ source: JSON.stringify({ type: "artifact", chatId: "c1", path }) });
+  const visit = (s, path) => {
+    const req = http.get(`${s.base}/gw/public/${TOKEN}/file?path=${encodeURIComponent(path)}`, { agent: false });
+    req.on("error", () => {});
+    return req;
+  };
+  const roundTrips = async (s, until = () => false) => { for (let i = 0; i < 50 && !until(); i++) await s.call("/"); };
+
+  let arrived, open;
+  const waiting = new Promise((r) => { arrived = r; });
+  const gate = new Promise((r) => { open = r; });
+  let port = 0;
+  const w = await slice({ files: { "img/a.png": "PNG" }, rows: [source("img/a.png")], reach: async () => { arrived(); await gate; return { port }; } });
+  port = w.backend.address().port;
+  try {
+    const gone = visit(w, "img/a.png");
+    await waiting;
+    gone.destroy();
+    await roundTrips(w);
+    open();
+    assert.equal((await w.call(`/gw/public/${TOKEN}/file?path=img%2Fa.png`)).body, "PNG");
+    assert.equal(w.backend.seen.length, 1, "asked the backend for a visitor who had left");
+  } finally { w.close(); }
+
+  const s = await slice({ files: { "img/endless.png": "" }, rows: [source("img/endless.png")] });
+  try {
+    const req = visit(s, "img/endless.png");
+    await new Promise((r) => req.on("response", (res) => { res.on("error", () => {}); res.once("data", r); }));
+    req.destroy();
+    await roundTrips(s, () => s.backend.left > 0);
+    assert.equal(s.backend.left, 1);
+  } finally { s.backend.closeAllConnections(); s.close(); }
 });
 
 test("counter-tests: each sabotage is caught", async () => {

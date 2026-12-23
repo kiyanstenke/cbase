@@ -87,6 +87,34 @@ test("a client reset while the upgrade handler waits on ensureBackend does not e
   } finally { await gw.end(); }
 });
 
+// A client that left while its request waited for the container was registered afterwards — after its `close`, so nobody ever took
+// it out again: `activeStreams` never came back to 0 and the idle stop never applied.
+// Sabotage: proxyRequest without the look at `res.destroyed` => red (2 streams, and the requests reached the backend); upgrade()
+// without destroyWhenLeft => red (the tunnel reached the backend).
+test("a client that leaves while its request waits for the container is neither counted nor passed on — event stream, download and tunnel", async () => {
+  const gw = await prepareSetup();
+  const clients = [];
+  try {
+    const u = gw.users.createUser({ username: "maintainer", password: "correct-123" });
+    const cookie = `cbase_gw=${gw.users.createSession(u.id)}`;
+    await gw.start();
+    gw.marker("hangs-inspect");
+    for (const [path, more] of [["/api/events", ""], ["/api/left", ""], ["/api/tunnel?port=5432", "Connection: Upgrade\r\nUpgrade: websocket\r\n"]]) {
+      const v = await gw.connect();
+      v.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nCookie: ${cookie}\r\n${more}\r\n`);
+      clients.push(v);
+    }
+    assert.equal(await gw.waitAtGate("inspect"), true, gw.log());
+    for (let i = 0; i < 5; i++) await fetch(`${gw.base}/gw/info`); // all three have been read
+    for (const v of clients) v.end();
+    for (let i = 0; i < 5; i++) await fetch(`${gw.base}/gw/info`); // … and their end as well
+    gw.openGate("inspect");
+    assert.equal((await fetch(`${gw.base}/api/stayed`, { headers: { cookie } })).status, 200); // shares the wait, comes after them
+    assert.equal((await (await fetch(`${gw.base}/gw/env`, { headers: { cookie } })).json()).activeStreams, 0);
+    assert.deepEqual(gw.echo.seen.filter((e) => e.cookie || e.upgrade).map((e) => e.url), ["/api/stayed"]);
+  } finally { for (const v of clients) v.end(); await gw.end(); }
+});
+
 // Sabotage: index.js without setActiveSource => the lock red (a `start` for the locked user); the route calling idleStop => the stop red.
 test("the administration stops or locks a user whose request still waits: the request ends with 503 (stopped) or 401 (locked) and the container stays down", async () => {
   for (const [method, sub, body, status, expected] of [["POST", "/stop", undefined, 503, ["stop"]], ["PATCH", "", { locked: true }, 401, []]]) {
