@@ -1,6 +1,7 @@
 // The gateway's outer shell: what index.js reads from every request before it decides — as pure functions, so they can be
 // tested without a running server (index.js starts a server on load). Wired and checked against the real process in
 // index.test.js.
+import crypto from "node:crypto";
 import net from "node:net";
 
 // ── The request URL ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -113,6 +114,29 @@ export function sessionConnections() {
     },
     close(token) { for (const c of [...(open.get(token) || [])]) c.destroy(); },
     get sessions() { return open.size; },
+  };
+}
+
+// ── The tickets of the port tunnel ───────────────────────────────────────────────────────────────────────────────────────────
+// WebSocket clients (Node/undici) send no cookies: a ticket in the upgrade's URL stands for the session that fetched it — once, and
+// only for a moment, because an address ends up in logs.
+export const TICKET_MS = 30_000;
+export function tunnelTickets({ clock = Date.now } = {}) {
+  const open = new Map(); // ticket → { session, expires }
+  return {
+    issue(session) {
+      const ticket = crypto.randomBytes(24).toString("hex");
+      open.set(ticket, { session, expires: clock() + TICKET_MS });
+      return ticket;
+    },
+    /** The session of a valid ticket, which is used up by asking — null for an unknown, used or expired one. */
+    take(ticket) {
+      const t = open.get(ticket);
+      open.delete(ticket);
+      return t && t.expires > clock() ? t.session : null;
+    },
+    sweep() { for (const [ticket, t] of open) if (t.expires <= clock()) open.delete(ticket); },
+    get size() { return open.size; },
   };
 }
 

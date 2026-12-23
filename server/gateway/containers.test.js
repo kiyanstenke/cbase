@@ -1064,3 +1064,66 @@ test("a `docker start` on its way is awaited by the administration's stop — th
   assert.deepEqual(c, ["started cbase-u-u-late", `stop -t ${containers.B_STOP_DEADLINE} cbase-u-u-late`]);
   reset();
 });
+
+// Sabotage: the line `if (!started) continue;` removed => red (removed and created anew).
+test("a container stopped from outside during the wait is started again, not replaced", async () => {
+  reset();
+  const back = await healthServer();
+  try {
+    fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("outside-id", await freePort()));
+    fs.writeFileSync(path.join(state, "after-start.json"), inspectJson("outside-id", back.port));
+    const run = containers.ensureRunning("u-outside").then((r) => r, (e) => e);
+    await nextInspection(run);
+    fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("outside-id"));
+    assert.deepEqual(await run, { port: back.port });
+    assert.deepEqual(changes(), ["start"]);
+  } finally { await back.close(); reset(); }
+});
+
+// Sabotage: the line `if (startError) throw startError;` removed => red (the container is deleted and created anew).
+test("a `docker start` that fails is an error with docker's reason — the container is not deleted", async () => {
+  reset();
+  fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("unstartable-id"));
+  fs.writeFileSync(path.join(state, "start-fails"), "");
+  await assert.rejects(containers.ensureRunning("u-unstartable"), { status: 502, reason: "docker start: Error response from daemon: cannot start" });
+  assert.deepEqual(changes(), ["start"]);
+  reset();
+});
+
+// Sabotage: `.catch(() => null)` at the inspect in followToHealth => red (a `docker run` while the container is there).
+test("a docker that falls silent during the wait does not make the container \"gone\" — 503, nothing is created", async () => {
+  await withReplaceAfter(60_000, async () => {
+    reset();
+    fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("there-id", await freePort()));
+    const run = containers.ensureRunning("u-silent").then((r) => r, (e) => e);
+    await nextInspection(run);
+    fs.writeFileSync(path.join(state, "inspect-fails"), "");
+    const e = await run;
+    assert.deepEqual([e.status, e.busy], [503, true], e.message);
+    assert.deepEqual(changes(), []);
+  });
+  reset();
+});
+
+// The successor answers only after the old container's window is over by the number of rounds (each at least 500 ms); its own window
+// is set so long here that load cannot end it. Sabotage: `windowMs = startMs()` at the new id removed => red (503).
+test("a successor under the same name gets a full window of its own", async () => {
+  reset();
+  process.env.GW_HEALTH_START_MS = "60000";
+  await withReplaceAfter(60_000, async () => {
+    const port = await freePort();
+    let up = null;
+    try {
+      fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("before-id", await freePort()));
+      const run = containers.ensureRunning("u-window").then((r) => r, (e) => e);
+      await nextInspection(run);
+      fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("after-id", port));
+      const from = inspections();
+      await during(run, () => inspections() >= from + 5);
+      up = await healthServer(port);
+      assert.deepEqual(await run, { port });
+      assert.deepEqual(changes(), []);
+    } finally { process.env.GW_HEALTH_START_MS = "2500"; await up?.close(); }
+  });
+  reset();
+});

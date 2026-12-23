@@ -19,7 +19,7 @@ import http from "node:http";
 import test from "node:test";
 import { RIPCORD_MS } from "../../server/backend/test/ripcord.mjs";
 import { prepareSetup } from "./gateway-harness.mjs";
-import { forwardedProto, httpsAddress, requestUrl, sameOriginRequest, sessionConnections } from "./outerShell.js";
+import { forwardedProto, httpsAddress, requestUrl, sameOriginRequest, sessionConnections, tunnelTickets } from "./outerShell.js";
 
 const PUBLIC = "cbase.example.com";
 const UPGRADE = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
@@ -218,4 +218,22 @@ test("outerShell: sessionConnections forgets what closed and never remembers wha
   d.destroy();
   assert.equal(c.sessions, 0);
   c.close("unknown");
+});
+
+// Sabotage: `take` without the comparison with the clock => red.
+test("outerShell: a tunnel ticket stands for its session once and for 30 s", () => {
+  let now = 1_000;
+  const t = tunnelTickets({ clock: () => now });
+  const [a, b, c] = [t.issue("s1"), t.issue("s2"), t.issue("s3")];
+  assert.match(a, /^[0-9a-f]{48}$/);
+  now += 29_999;
+  assert.equal(t.take(a), "s1");
+  assert.equal(t.take(a), null, "used");
+  now += 1;
+  assert.equal(t.take(b), null, "expired");
+  assert.equal(t.take(null), null);
+  assert.equal(t.size, 1);
+  t.sweep();
+  assert.equal(t.size, 0, "the sweep drops what nobody asked for");
+  assert.equal(t.take(c), null);
 });

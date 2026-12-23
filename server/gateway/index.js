@@ -3,7 +3,6 @@
 // /api/* → container, serving the shared web UI (web/out). No external dependencies — only Node built-ins.
 // The administration: users and the resources of their containers under /gw/admin/*; the UI is Settings → Administration in web
 // and iOS.
-import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -24,7 +23,7 @@ import { publicLinks } from "./public-links.js";
 import { ACCOUNT_DELETE_PATH, CONTAINER_ACTIONS, ADMINISTRATION_JUMP } from "./administration-contract.js";
 import {
   requestUrl, clientAddress, installErrorPolicy, loginBrake, parseCookies as cookiesFrom, checkSlots,
-  forwardedProto, HSTS, httpsAddress, sameOriginRequest, sessionConnections,
+  forwardedProto, HSTS, httpsAddress, sameOriginRequest, sessionConnections, tunnelTickets,
 } from "./outerShell.js";
 
 // An unhandled rejection is reported and does not end the gateway — the reasoning is in outerShell.js installErrorPolicy. A
@@ -555,9 +554,7 @@ async function handle(req, res) {
       // ticket here, authenticated, and attaches it to the upgrade URL. Usable once, valid 30 s — and only as long as the session
       // that fetched it: the tunnel belongs to that session.
       if (p === "/gw/tunnel-ticket" && m === "POST") {
-        const ticket = crypto.randomBytes(24).toString("hex");
-        tunnelTickets.set(ticket, { session: sessionTokenOf(req), expires: Date.now() + 30_000 });
-        return send(res, 200, { ticket });
+        return send(res, 200, { ticket: tickets.issue(sessionTokenOf(req)) });
       }
 
       if (p === "/gw/env" && m === "GET") {
@@ -754,11 +751,8 @@ server.headersTimeout = 60_000;
 // ── Port tunnel: pass the WebSocket upgrade on /api/tunnel through to the container ──
 // The gateway speaks NO WebSocket protocol — it only checks the ticket (or cookie), writes the upgrade request raw to the
 // container and then splices both TCP sockets. Framing is settled between client (undici WebSocket) and backend (ws).
-const tunnelTickets = new Map(); // ticket -> { session, expires }
-setInterval(() => {
-  const now = Date.now();
-  for (const [t, v] of tunnelTickets) if (v.expires < now) tunnelTickets.delete(t);
-}, 30_000).unref();
+const tickets = tunnelTickets();
+setInterval(() => tickets.sweep(), 30_000).unref();
 
 // The error listener on the socket must attach FIRST, before any await (model: server/backend/electron/server/tunnel.js): a client
 // reset during `await ensureBackend` (tab closed, dead spot, deliberate) would otherwise be an 'error' without a listener and end
@@ -780,10 +774,7 @@ async function upgrade(req, socket, head) {
     const isStream = /^\/api\/browsers\/[0-9a-f-]+\/stream$/.test(url.pathname);
     if (url.pathname !== "/api/tunnel" && !isDevtools && !isStream) { socket.destroy(); return; }
     // Auth: one-time ticket from the query or (browser clients/DevTools iframe) the session cookie.
-    const t = url.searchParams.get("ticket");
-    const tk = t ? tunnelTickets.get(t) : null;
-    if (tk) tunnelTickets.delete(t);
-    const session = tk && tk.expires > Date.now() ? tk.session : sessionTokenOf(req);
+    const session = tickets.take(url.searchParams.get("ticket")) ?? sessionTokenOf(req);
     const userId = users.getSession(session)?.user.id;
     if (!userId) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); socket.destroy(); return; }
 
