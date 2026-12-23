@@ -428,7 +428,11 @@ test("(e3) Binding iOS: the git view of a chat (ChatGitButton) carries the chat 
     return model.slice(m.index, i + 1).replace(/\s+/g, " ");
   });
   assert.ok(calls.length >= 6, `GitModel: only ${calls.length} calls found — the count no longer measures anything`);
-  assert.deepEqual(calls.filter((a) => !a.includes("chatQuery")), [], "GitModel: these calls do not carry the chat (chatQuery)");
+  // The one exception: the answer of a running action is asked for by its id — the server keeps it under the project's folder, whatever
+  // the chat's instance is (devtools/git-long-action.js; web/test/git-long-action.test.mjs).
+  const byId = calls.filter((a) => a.includes("/git/action"));
+  assert.equal(byId.length, 1, "GitModel: the call for a running action's answer");
+  assert.deepEqual(calls.filter((a) => !a.includes("chatQuery") && !byId.includes(a)), [], "GitModel: these calls do not carry the chat (chatQuery)");
   assert.ok(!/addingPercentEncoding/.test(model), "GitModel pre-encodes — APIClient.makeURL encodes itself (do not encode the path beforehand on mobile)");
   const button = swift.slice(swift.indexOf("struct ChatGitButton"));
   assert.ok(/chatId: chatId/.test(button), "ChatGitButton does not pass the chat on to the GitModel");

@@ -294,7 +294,7 @@ test("(i) Binding: the bar goes through the computation — git state and panel 
   assert.ok(/role=\{choice \? "menuitemradio" : "menuitem"\}/.test(kit) && /"aria-checked": Boolean\(selected\)/.test(kit), "MenuEntry: `selected` does not set role=menuitemradio and aria-checked");
   assert.ok(/\[role="menuitemradio"\]\[aria-checked="true"\]/.test(kit), "Menu: the focus does not find a menuitemradio (it would stand nowhere on opening)");
   const git = fs.readFileSync(path.join(webDir, "src", "components", "GitSidebar.tsx"), "utf8");
-  assert.ok(/onError\?\.\(e\);\s*throw e;/.test(git), "GitSidebar: `act` does not pass an error to onError");
+  assert.ok(/onError\?\.\(e\);\n(?:\s*\/\/.*\n)*\s*refresh\(\)\.catch\(\(\) => \{\}\);\s*throw e;/.test(git), "GitSidebar: `act` does not pass an error to onError");
   const ci = fs.readFileSync(path.join(webDir, "src", "lib", "chat-instance.ts"), "utf8");
   assert.ok(/UNKNOWN_INSTANCE/.test(ci), "gitErrorTree discards `code` — the 404 of the chosen copy would stand until the next event");
 });
