@@ -185,6 +185,20 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- A download or an answer that the backend breaks off midway now fails visibly, instead of hanging or passing for complete.
+- Requests made while an update swaps a user's container wait for the new one instead of failing after 90 seconds, and a container
+  that starts slowly is no longer removed while it starts.
+- Signing out closes the event streams and tunnels of that session at once; other devices stay connected.
+- "Stop" in the administration is no longer undone by a request that was already waiting for the container.
+- A client that leaves while a container starts is no longer counted as an open connection, which kept the idle stop from ever
+  applying.
+- The desktop app and the iOS app follow their server from http to https.
+- A search with an expensive regular expression no longer stops the backend for everyone: after 30 seconds, reading included, it
+  ends and says so, and a new search ends the one before it. The search tool of the built-in engine no longer blocks either, and it
+  ends at once when the run is stopped.
+- A document whose preview conversion hangs no longer blocks the previews of the documents after it for good.
+- "Import folders" says what it skipped and why, on the web and in the iOS app. Links and special files are skipped instead of
+  followed, and one unreadable file or folder no longer ends the import.
 - An agent parked at a usage limit continues as soon as the limit is free, not only at the reset the provider had named. A limit
   lifted earlier (a redeemed reset, another account) left a background workflow or a subagent waiting for hours. While one is
   parked, cbase asks Claude or Codex again every few minutes.
@@ -238,6 +252,17 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   header is measured again before paint when its title row comes or goes.
 - The agent's task list no longer vanishes for a moment when an item is checked off: a task-list call that is still
   streaming its arguments no longer counts as an empty list (web and iOS).
+
+### Security
+
+- A preview link is bound to the instance of its project. A project without a project container cannot be shared by a link any more,
+  and existing links of such projects end. The control port of a browser or debugger is refused, whoever started it.
+- The gateway refuses requests to its API that another web page sends in the user's name. A proxy that does not pass the public
+  `Host` on needs the new setting `GW_PUBLIC_ORIGIN`.
+- With `GW_SECURE=1` the gateway sends http visitors to https and tells browsers to stay there (HSTS). The warning at the start
+  about a missing `GW_SECURE` now also comes with a gateway on the loopback address.
+- A container that cannot be started no longer shows the internal `docker` command line in its error, not even to visitors of a
+  public link; it is in the gateway's log.
 
 ## [0.8.1] - 2026-12-11
 
