@@ -48,7 +48,7 @@ created is known by `../projectbox/`.
 | `result.js` | The tool result of the creation (`collectResult`, stored in `stack_copies.result`): services, ports, names, hints — keys only, never a value | step of the build |
 | `dismantling.js` | `dismantleCopy` — container and network by id with the labels of THIS instance, then what the freeze created, last the instance row; two callers: the build and the queue | way back |
 | `returnPath.js` | The return-path helper (no network, project folder rw, layers read-only) and its ONE program: list the upper layer, fetch into bare repos, merge, bundles | way back |
-| `layer.js` | The upper layer of a copy and the ONE answer to "is everything in it secured?": `upperLists`, `layerFiles` (what no commit holds, split into ignored and open), `tarOpenFiles` and `openNotInTar` (`open.tar`) | way back |
+| `layer.js` | The upper layer of a copy and the ONE answer to "is everything in it secured?": `upperLists`, `layerFiles` (what no commit holds, split into ignored and open), `tarOpenFiles` and `openNotInTar` (`open.tar`), `attempt` (one part of a backup, for “delete anyway”) | way back |
 | `fetch.js` | `copyFetch` (REST, idempotent) and the building blocks the clearing away shares: the state IN the copy, the fetch jobs (branches, detached HEADs, stashes, tags, notes, WIP), new repos as bundles | way back |
 | `project-repo-copy.js` | The project repo of a copy: `commitInTheCopy` (with the pre-commit hook from its own hooks path) and `mergeProjectRepo` (one merge at a time per project folder) | way back |
 | `clearAway.js` | `clearAwayCopy` → `removed` / `earmarked` / `error`, never throws: lock and idle check, then fetch, back up, project repo, layer, remove — each a journal step | way back |
@@ -87,7 +87,7 @@ Guard: `server/backend/test/import-direction.test.js`.
 ## Guards
 
 `server/backend/test/stacks-*.test.js` (schema and path guard, queue, busy, freeze, code, creation, result, fetch,
-return-path program, clearing away, lossless, secured, remove, inset, new attempt, routes, stand), `copy-tools.test.js`,
+return-path program, clearing away, lossless, secured, anyway, remove, inset, new attempt, routes, stand), `copy-tools.test.js`,
 `copy-from-copy.test.js`, `copy-worktrees.test.js`, `copy-progress.test.js`, `memory-copy.test.js`,
 `fence-stacks.test.js`. The path guard in `stacks-schema.test.js` counts every literal of a
 copy's folders outside `location.js`.
@@ -105,7 +105,8 @@ copy's folders outside `location.js`.
   memory (`../projectbox/env-key.js`) and keeps only key names; a failing call only passes on its code.
 - **Where is the work of a cleared-away copy?** Commits and open work under `refs/heads/copy/<name>/…` in the repos of
   the main instance (branches, WIP, stashes, detached tips, fallback refs `-<n>`), tags under
-  `refs/tags/copy/<name>/…`, notes under `refs/notes/copy/<name>/…`, new repos (and submodules) as
+  `refs/tags/copy/<name>/…`, notes under `refs/notes/copy/<name>/…`, other refs and what a
+  stopped rebase put aside under `refs/tags/copy/<name>/…` and `copy/<name>/autostash-<n>`, new repos (and submodules) as
   `n<j>.bundle` — a shallow one with its cut points in `n<j>.shallow` —, open files no commit can hold as `open.tar`
   and, on an automatic clearing away, the ignored files as `ignored.tar` under `<data>/copies-backup/<pid>/<name>/`; the report is in
   `stack_copies.result`.
@@ -114,8 +115,10 @@ copy's folders outside `location.js`.
 - **A copy is in `error` with "Backup pending" and cannot be deleted?** Something in it is not secured
   (`inset.js:backupPending`, journal section `clearAway.pending`). A new `DELETE` tries the backup again; the delete
   preview (409 `COPY_STATE` with `pending`) names the files, and `DELETE` with `{ anyway: true }` removes the copy
-  although they are lost — only then, only by a human (409 `COPY_NOT_PENDING`, 403 through the fence). No automatic
-  trigger ever does that: it leaves the copy and reports it once.
+  nevertheless — only then, only by a human (409 `COPY_NOT_PENDING`, 403 through the fence). No automatic
+  trigger ever does that: it leaves the copy and reports it once. “Anyway” still backs up part by part (`layer.js:attempt`,
+  the code repos first): a repo, worktree or file that fails costs no other its backup. A new repo without a bundle goes into
+  `open.tar` as it is, a tar above its cap holds what fits, and `result.anyway.notSecured` names what is lost.
 - **Why is a copy not cleared away although `DELETE` said 202?** It is `clearAway`/`earmarked` until `instanceIdle`
   reports it empty — a turn, subagent or monitor in it holds it; the wake-up asks at the end of a turn and on the
   check tick. The job is in the journal (`trigger`) and survives a restart.

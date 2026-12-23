@@ -12,12 +12,13 @@
 //
 //   upperLists(k, helper)                 the entries of all layers (form: there)
 //   layerFiles(k, { helperInst, listen, owners, proofs })  → { ignored, open } — `open` = not ignored and held by no commit
-//   tarOpenFiles(k, { helper, open })     writes the tar → { file, size, count }
+//   tarOpenFiles(k, { helper, open })     writes the tar → { tar: { file, size, count }, left }
+//   attempt(k, names, fn)                 one part of the backup; “delete anyway” goes on after its failure and names it
 //   openNotInTar(k, { helper, open })     the entries of `open` the tar does not hold
-//   worktreeRest(k, { helper, missed })   the same kind of entries for what the WIP of a worktree OUTSIDE the layers could not take
+//   worktreeRest(k, { helper, missed })   the same kind of entries for what the WIP of a worktree OUTSIDE the layers does not hold
 //
 // An entry is `{ part, rel, inPart }` (`rel` relative to the PROJECT FOLDER); one of a worktree outside the layers carries
-// `root` instead of `part` and lies in the tar under `worktrees/<id>/`. A leaf below fetch.js and clearAway.js.
+// `root` instead of `part` and lies in the tar under `worktrees/<path below the worktree root of the copy>/`. A leaf below fetch.js and clearAway.js.
 // Guard: server/backend/test/stacks-secured.test.js.
 import fs from "node:fs";
 import path from "node:path";
@@ -40,6 +41,22 @@ export const tarCap = () => count(process.env.CBASE_COPY_IGNORED_CAP, TAR_CAP);
 /** “Backup pending”: the removal stops. `files` = what is not secured, for the dialog (the text names the first ones). */
 export const pending = (msg, code = "COPY_BACKUP", files = []) => new CopyError(msg, { code, status: 500, ...(files.length ? { files } : {}) });
 export const firstNames = (xs, n = 5) => `${xs.slice(0, n).join(", ")}${xs.length > n ? ` (+${xs.length - n})` : ""}`;
+
+/**
+ * One part of a backup (a repo, a worktree, a file). Its failure ends the removal — unless a human said “delete anyway”: then
+ * `k.goOn(e, names)` (clearAway.js) records it with the names of what it leaves unsecured (null: the error's own `files`; [] if
+ * the part is secured another way), the result is `fallback`, and the other parts go on.
+ */
+export async function attempt(k, names, fn, fallback = null) {
+  try { return await fn(); } catch (e) {
+    if (!k.goOn) throw e;
+    await k.goOn(e, names ?? e?.files ?? []);
+    return fallback;
+  }
+}
+/** The names a human reads: of a repo, and of a ref in it. */
+export const shown = (k, rel) => (rel === "." ? path.basename(k.projectPath) : rel);
+export const refShown = (k, rel, source) => `${shown(k, rel)}: ${source.replace(/^refs\/(heads|cbase)\//, "")}`;
 
 /** The reason why a named path is not in form — or null. */
 export function pathError(rel) {
@@ -77,12 +94,32 @@ async function notIgnoredDependents(k, rels) {
 }
 
 /**
+ * The lists of `root` (`at` its path relative to the project folder, or absolute): of the folder itself — a dependency folder git
+ * does NOT ignore is entered like any folder — and of every repo in a dependency folder. Such a folder is only named, but what
+ * its repo holds is somebody's work: `[{ in: <path below root>, ...layerList }]`.
+ */
+async function listsOf(k, helper, { root, at, without = () => [], start = [] }) {
+  const out = [];
+  const waiting = [""];
+  for (const below of waiting) {
+    const folder = path.join(root, below);
+    const rel = below ? full(at, below) : at;
+    const options = { without: without(below), ...(below ? {} : { start }) };
+    let l = await layerList(helper, folder, options);
+    const enter = await notIgnoredDependents(k, l.dependent.map((x) => full(rel, x)));
+    if (enter.size) l = await layerList(helper, folder, { ...options, enter: l.dependent.filter((x) => enter.has(full(rel, x))) });
+    out.push({ in: below, ...l });
+    for (const g of l.gitInside) if (!l.gitInside.some((x) => x !== g && under(g, x))) waiting.push(below ? `${below}/${g}` : g);
+  }
+  return out;
+}
+
+/**
  * Per part the upper layer (returnPath.js layerList), every entry `{ part, rel, inPart }` — `rel` relative to the PROJECT
  * FOLDER, `inPart` relative to the part —, without the `.git` of a repo of the snapshot and without the mount points of other
  * parts. Entries with a path component `.git` (the `.git` of a new or embedded repo) are not in `files` but in `gitFiles`,
  * and yield `gitInside` (the folders into whose `.git` the copy wrote, "." the project folder). `parts`: `{ part, rel, path }`
- * per listed part. `dependent`: dependency folders git ignores, named as a whole — one it does NOT ignore is entered like any
- * folder. `depIncomplete`: the dependency folders in which the search for `.git` stopped at the cap.
+ * per listed part. `dependent`: dependency folders git ignores, named as a whole (listsOf). `depIncomplete`: the dependency folders in which the search for `.git` stopped at the cap.
  */
 export async function upperLists(k, helper) {
   const out = { parts: [], files: [], gitFiles: [], dependent: [], deleted: [], opaque: [], special: [], unreadable: [], depIncomplete: [], gitInside: new Set() };
@@ -90,22 +127,23 @@ export async function upperLists(k, helper) {
   for (const t of parts) {
     const filePath = k.location.root.layer(t.part);
     if (!fs.existsSync(filePath)) continue;
+    out.parts.push({ part: t.part, rel: t.rel, path: filePath });
     const inner = k.snapshot.repos.filter((r) => r.part !== t.part && r.rel !== t.rel && under(r.rel, t.rel)).map((r) => relTo(r.rel, t.rel));
     // The `.git` of a repo of the snapshot is fetched as refs. Without one there (an empty project folder) it is the copy's own.
     const without = [...(k.snapshot.repos.some((r) => r.rel === t.rel) ? [".git"] : []), ...inner];
-    let l = await layerList(helper, filePath, { without });
-    const enter = await notIgnoredDependents(k, l.dependent.map((x) => full(t.rel, x)));
-    if (enter.size) l = await layerList(helper, filePath, { without, enter: l.dependent.filter((x) => enter.has(full(t.rel, x))) });
-    out.parts.push({ part: t.part, rel: t.rel, path: filePath });
-    for (const kind of ["dependent", "deleted", "opaque", "special", "unreadable", "depIncomplete"]) out[kind].push(...l[kind].map((x) => ({ part: t.part, rel: full(t.rel, x || "."), inPart: x })));
-    // A repo in a dependency folder (record `i` of the list) — like a `.git` the copy wrote into.
-    for (const x of l.gitInside || []) out.gitInside.add(full(t.rel, x));
-    for (const x of l.files) {
-      const stages = x.split("/");
-      const g = stages.indexOf(".git");
-      const e = { part: t.part, rel: full(t.rel, x), inPart: x };
-      if (g >= 0) { out.gitInside.add(full(t.rel, stages.slice(0, g).join("/") || ".")); out.gitFiles.push(e); continue; }
-      out.files.push(e);
+    const lists = await attempt(k, [shown(k, t.rel)], () => listsOf(k, helper, { root: filePath, at: t.rel, without: (below) => without.filter((x) => below === "" || under(x, below)).map((x) => (below ? relTo(x, below) : x)) }), []);
+    for (const l of lists) {
+      const inPart = (x) => (l.in ? full(l.in, x || ".") : x);
+      for (const kind of ["dependent", "deleted", "opaque", "special", "unreadable", "depIncomplete"]) out[kind].push(...l[kind].map((x) => ({ part: t.part, rel: full(t.rel, inPart(x) || "."), inPart: inPart(x) })));
+      // A repo in a dependency folder (record `i` of the list) — like a `.git` the copy wrote into.
+      for (const x of l.gitInside) out.gitInside.add(full(t.rel, inPart(x)));
+      for (const x of l.files.map(inPart)) {
+        const stages = x.split("/");
+        const g = stages.indexOf(".git");
+        const e = { part: t.part, rel: full(t.rel, x), inPart: x };
+        if (g >= 0) { out.gitInside.add(full(t.rel, stages.slice(0, g).join("/") || ".")); out.gitFiles.push(e); continue; }
+        out.files.push(e);
+      }
     }
   }
   return out;
@@ -129,13 +167,16 @@ export function ownerFrom(owners) {
 // BYTES (returnPath.js nulBytes); output per ignored path its NUMBER in the input — never the path itself: a name that is not
 // UTF-8 would come back as text with U+FFFD and match none of the asked ones — and `x` behind it if only the repo's
 // info/exclude ignores it (cbase itself lists there what the agent cannot read). Exit 22: git failed (exit > 1 — 1 only means
-// “none ignored”); exit 23: git named a path that was not asked.
+// “none ignored”); exit 23: git named a path that was not asked. A path below a gitlink is not asked: no repo lies there (its
+// owner would be that repo otherwise), and git refuses the question — so it does not count as ignored.
 export const IGNORED_SCRIPT = `${PERL_HELPERS}
 my @paths = split /\\0/, input(), -1; pop @paths if @paths && $paths[-1] eq "";
 my $target = shift @paths;
 chdir $target or die "chdir $target: $!\\n";
+my %link = map { m{\\A160000 [^\\t]*\\t(.*)\\z}s ? ($1 => 1) : () } nul("git", "ls-files", "-s", "-z");
+sub below_link { my ($p) = @_; while ($p =~ s{/[^/]*\\z}{}s) { return 1 if $link{$p}; } return 0; }
 my %seq; $seq{$paths[$_]} = $_ for 0 .. $#paths;
-my ($fh, $tmp) = tempfile(UNLINK => 1); binmode $fh; print $fh join("", map { "$_\\0" } @paths); close($fh) or die "tmp: $!\\n";
+my ($fh, $tmp) = tempfile(UNLINK => 1); binmode $fh; print $fh join("", map { "$_\\0" } grep { !below_link($_) } @paths); close($fh) or die "tmp: $!\\n";
 open(STDIN, "<", $tmp) or die "$tmp: $!\\n";
 open(my $p, "-|", "git", "-c", "core.fsmonitor=false", "check-ignore", "-v", "-z", "--stdin") or die "check-ignore: $!\\n";
 binmode $p; my $o = do { local $/; <$p> }; close $p;
@@ -163,6 +204,7 @@ async function ignoredOf(k, owner, paths) {
   return out;
 }
 
+const byRel = (a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0);
 const fileOf = (listen) => {
   const paths = new Map(listen.parts.map((t) => [t.part, t.path]));
   return (d) => path.join(paths.get(d.part), d.inPart);
@@ -191,8 +233,10 @@ export async function layerFiles(k, { helperInst, listen, owners, proofs, gitKep
     const inRepo = ds.map((d) => relTo(d.rel, owner));
     const proof = proofs[owner];
     const files = ds.map((d, i) => [inRepo[i], inLayer(d)]);
-    const not = proof ? await notHeld({ helperInst, at: proof.at, commit: proof.commit || null, lfs: proof.lfs || [], files, bytes: await sizeIn(helperInst, proof.at, files.map((f) => f[1])) }) : ds.map((_, i) => i);
-    const ign = await ignoredOf(k, owner, not.map((i) => inRepo[i]));
+    const every = ds.map((_, i) => i);
+    // “Delete anyway”: a file nothing is known about counts as open and goes into the tar.
+    const not = proof ? await attempt(k, [], async () => notHeld({ helperInst, at: proof.at, commit: proof.commit || null, lfs: proof.lfs || [], files, bytes: await sizeIn(helperInst, proof.at, files.map((f) => f[1])) }), every) : every;
+    const ign = await attempt(k, [], () => ignoredOf(k, owner, not.map((i) => inRepo[i])), new Map());
     for (const i of not) {
       const z = ign.get(inRepo[i]);
       if (z?.byExclude) {
@@ -208,27 +252,31 @@ export async function layerFiles(k, { helperInst, listen, owners, proofs, gitKep
     const g = stages.indexOf(".git");
     if (!gitKept(stages.slice(0, g).join("/") || ".") || (stages[g + 1] === "lfs" && stages[g + 2] === "objects")) open.push(d);
   }
-  const byRel = (a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0);
   return { ignored: ignored.sort(byRel), open: open.sort(byRel) };
 }
 
-const tarEntries = (k, entries) => entries.map((d) => (d.root ? [d.root, d.inRoot, d.rel] : [k.location.root.layer(d.part), d.inPart, d.rel]));
+/** Entries as the programs `tar` and `tarred` take them. */
+export const tarEntries = (k, entries) => entries.map((d) => (d.root ? [d.root, d.inRoot, d.rel] : [k.location.root.layer(d.part), d.inPart, d.rel]));
 
-/** The open files as one tar in the backup folder — as root, so an owner or mode that locks the agent out does not matter. */
+/**
+ * The open files as one tar in the backup folder — as root, so an owner or mode that locks the agent out does not matter. Above
+ * the cap it holds as many of them as fit: `left` names the others, and those that could not be read.
+ */
 export async function tarOpenFiles(k, { helper, open }) {
   createBackup(k.location);
   const file = k.location.openTar;
   const part = `${file}.part`; // the tar of an earlier fetch stays until this one is whole
   try {
-    const t = await tarOfTheLayers({ helper, entries: tarEntries(k, open), file: part, cap: tarCap() });
+    const t = await tarOfTheLayers({ helper, entries: tarEntries(k, open), file: part, cap: tarCap(), fit: true });
     placeBackupFile(k.location, part, file);
-    return { file, size: t.size, count: open.length - t.missingCount };
+    return { tar: { file, size: t.size, count: open.length - t.missingCount - t.left.length }, left: t.left.map((i) => open[i].rel) };
   } catch (e) {
     try { dismissBackupFile(k.location, part); } catch { /* the error above counts */ }
-    const names = open.map((d) => d.rel);
-    throw pending(T`${names.length} open file(s) lie in no commit and could not be backed up (${firstNames(names)}): ${String(e?.message || e).split("\n")[0]}`, e?.code === "COPY_CAP" ? "COPY_CAP" : "COPY_UNSECURED", names);
+    throw openPending(open.map((d) => d.rel), String(e?.message || e).split("\n")[0], e?.code);
   }
 }
+const openPending = (names, reason, code) => pending(T`${names.length} open file(s) lie in no commit and could not be backed up (${firstNames(names)}): ${reason}`, code === "COPY_CAP" ? "COPY_CAP" : "COPY_UNSECURED", names);
+export const openLeft = (left) => openPending(left, T`the tar holds at most ${tarCap()} bytes (cap, estimated, not measured; knob CBASE_COPY_IGNORED_CAP), or the file cannot be read`, "COPY_CAP");
 
 /** The entries of `open` the tar does not hold as they are now. */
 export async function openNotInTar(k, { helper, open }) {
@@ -239,22 +287,37 @@ export async function openNotInTar(k, { helper, open }) {
 }
 
 /**
- * What the WIP commit of a worktree outside the layers could not take (`missed`: [{ worktree, id, paths }], a folder with "/")
- * as entries for the tar; folders are listed as root. A worktree at a place the helper does not see stays unsecured.
+ * What the WIP commit of a worktree outside the layers does not hold (`missed`: [{ worktree, paths, ignored }], a folder with
+ * "/") → `{ open, ignored, dependent }` as entries for the tar and the report; folders are listed as root. A repo in one of them
+ * is taken as it is, with its `.git`. `paths: null`: no commit was made of it, everything in it counts as open. A worktree at a place the helper does not see: what is open there stays unsecured, what
+ * git ignores is named.
  */
 export async function worktreeRest(k, { helper, missed }) {
-  const out = [];
-  for (const { worktree, id, paths } of missed) {
-    const names = paths.map((p) => `${worktree}/${p}`);
-    if (!under(worktree, k.runtimeRoot)) throw pending(T`${names.length} open file(s) of the worktree ${worktree} could not be backed up (${firstNames(names)})`, "COPY_UNSECURED", names);
-    const entry = (rel) => out.push({ root: worktree, inRoot: rel, rel: `worktrees/${id}/${rel}` });
-    for (const p of paths) {
-      if (!p.endsWith("/")) { entry(p); continue; }
-      const dir = p.slice(0, -1);
-      const l = await layerList(helper, path.join(worktree, dir), {});
-      if (l.unreadable.length) throw pending(T`${names.length} open file(s) of the worktree ${worktree} could not be backed up (${firstNames(names)})`, "COPY_UNSECURED", names);
-      for (const x of l.files) entry(`${dir}/${x}`);
+  const out = { open: [], ignored: [], dependent: [] };
+  for (const { worktree, paths, ignored = [] } of missed) await attempt(k, paths?.length ? paths.map((p) => `${worktree}/${p}`) : [worktree], async () => {
+    const at = `worktrees/${relTo(worktree, under(worktree, k.worktreeRoot) ? k.worktreeRoot : k.runtimeRoot)}`;
+    const entry = (rel) => ({ root: worktree, inRoot: rel, rel: `${at}/${rel}` });
+    const unsecured = (rels) => {
+      const names = rels.map((p) => `${worktree}/${p}`);
+      if (names.length) throw pending(T`${names.length} open file(s) of the worktree ${worktree} could not be backed up (${firstNames(names)})`, "COPY_UNSECURED", names);
+    };
+    if (!under(worktree, k.runtimeRoot)) {
+      out.ignored.push(...ignored.map((p) => ({ named: true, rel: `${worktree}/${p}` })));
+      unsecured(paths || [""]);
+      return;
     }
-  }
+    for (const [kind, xs] of [["open", paths || ["/"]], ["ignored", ignored]]) {
+      out[kind].push(...xs.filter((p) => !p.endsWith("/")).map(entry));
+      const start = xs.filter((p) => p.endsWith("/")).map((p) => p.slice(0, -1));
+      if (!start.length) continue;
+      const lists = await listsOf(k, helper, { root: worktree, at: worktree, ...(paths ? { start } : { without: (below) => (below ? [] : [".git"]) }) });
+      unsecured(lists.flatMap((l) => [...l.unreadable, ...l.depIncomplete].map((x) => (l.in ? `${l.in}/${x}` : x))));
+      const files = lists.flatMap((l) => l.files.map((x) => (l.in ? `${l.in}/${x}` : x)));
+      const repos = new Set(files.flatMap((x) => { const g = x.split("/").indexOf(".git"); return g > 0 ? [x.split("/").slice(0, g).join("/")] : []; }));
+      for (const x of files) (x.split("/").some((_, i, all) => repos.has(all.slice(0, i).join("/"))) ? out.open : out[kind]).push(entry(x));
+      out.dependent.push(...lists.flatMap((l) => l.dependent.map((x) => entry(l.in ? `${l.in}/${x}` : x))));
+    }
+  });
+  for (const xs of Object.values(out)) xs.sort(byRel);
   return out;
 }

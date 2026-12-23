@@ -31,6 +31,7 @@
 //                                  it is NOT in the upper layer).
 //   situationDefault(b, ctx)      project repo + code repo `app` (main, feature, `.gitignore` with `*.log` and `node_modules/`, an
 //                                  ignored `old.log` in the main) + the main with an inner container.
+//   upstream, commitInCopy, lockInCopy, hiddenInLayer, fromBundle, inTar   what a copy holds, and what its backup holds (at the end)
 //   refs(cwd, pattern), treeOf(cwd, rev), gitlinksIn(cwd, rev), returnPathCalls(b), nothingLeftOver(b, part)
 //
 // The clone program of the freeze (cbase-clone) is played in as in stacks-creation.test.js; every OTHER python3 call of a helper
@@ -51,6 +52,7 @@ import { desiredFromInspect } from "../electron/server/projectbox/serverEnd.js";
 import { submitCopyRequest } from "../electron/server/stacks/request.js";
 import { copyBuild } from "../electron/server/stacks/build.js";
 import { CLONE_PROGRAM } from "../electron/server/stacks/freeze.js";
+import { copyContext } from "../electron/server/stacks/fetch.js";
 import { copyLocation } from "../electron/server/stacks/location.js";
 import { buildAlive, wakeQueue, setCopyProcedure } from "../electron/server/stacks/queue.js";
 import { RETURN_PATH_PROGRAM } from "../electron/server/stacks/returnPath.js";
@@ -352,4 +354,50 @@ export function nothingLeftOver(b, part) {
   assert.equal(store.projectInstance(pid, inst), null, `${part}: the instance row stayed`);
   assert.equal(copyView(b.fd.dir, b.copy), null, `${part}: the view stayed (container never removed)`);
   assert.equal(heavyLoadStatus(), null, `${part}: the heavy load stayed occupied`);
+}
+
+// ── What a copy holds, and what the backup holds ────────────────────────────────────────────────────────────────────
+
+/** A repo outside the project with `n` commits (u1.txt … un.txt) on `main`. */
+export function upstream(ctx, name, n = 3) {
+  const d = path.join(ctx.root, "upstream", name);
+  fs.mkdirSync(d, { recursive: true });
+  git(d, "init", "-q", "-b", "main");
+  for (let i = 1; i <= n; i++) { fs.writeFileSync(path.join(d, `u${i}.txt`), `${i}\n`); git(d, "add", "."); git(d, "commit", "-q", "-m", `u${i}`); }
+  return d;
+}
+export function commitInCopy(b, cwd, file, text) {
+  writeInCopy(b, path.join(cwd, file), text);
+  gitCopy(b, cwd, "add", file);
+  gitCopy(b, cwd, "commit", "-q", "-m", file);
+  return gitCopy(b, cwd, "rev-parse", "HEAD");
+}
+/** The refs and files of a bundle, mirrored into a throwaway repo. */
+export function fromBundle(file, check) {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-bundle-"));
+  try {
+    execFileSync("git", ["clone", "-q", "--mirror", file, path.join(d, "r")], { stdio: ["ignore", "ignore", "pipe"] });
+    return check(path.join(d, "r"));
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+}
+export const inTar = (tar, name) => execFileSync("tar", ["-xOf", tar, name], { encoding: "utf8" });
+// A file the agent cannot read but root can: locked in the view of the copy, readable in the layer (the helper is root there) —
+// with the view's manifest brought along, so that the fake does not copy it up again.
+export function lockInCopy(b, file) {
+  const stateFile = path.join(b.fd.dir, "copy-view", encodeURIComponent(b.copy), "state.json");
+  const s = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+  const z = s.rows.filter((x) => file.startsWith(`${x.target}/`)).sort((x, y) => y.target.length - x.target.length)[0];
+  const rel = path.relative(z.target, file);
+  const m = path.join(z.m, rel);
+  fs.chmodSync(m, 0);
+  const st = fs.lstatSync(m);
+  z.man[rel].id = `${st.ino}:${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.mode}`;
+  fs.writeFileSync(stateFile, JSON.stringify(s));
+}
+// A folder the agent cannot list: only the layer (root) has it, the agent's git never sees it.
+export function hiddenInLayer(b, repo, rel, text) {
+  const part = copyContext(store.stackCopy(b.k.id)).snapshot.repos.find((r) => r.rel === repo).part;
+  const file = path.join(b.location.root.layer(part), rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
 }

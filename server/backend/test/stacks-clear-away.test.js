@@ -24,8 +24,8 @@
 //       lies in the backup (`copy/k1/wip`).
 //   (7) The worktree folder of the copy (copy-worktrees/<name>) falls with it, B never deletes it recursively itself, and a link
 //       in its place is never followed.
-//   (8) A worktree of the copy under copy-worktrees/ with a newline in the path ⇒ `error` "Backup pending", its open work
-//       still stands; renamed ⇒ `removed`, the work under `copy/k1/wip-<id>`.
+//   (8) A worktree of the copy under copy-worktrees/ with a newline in the path ⇒ `removed`, its open work under
+//       `copy/k1/wip-<id>`, a file git ignores there named in the report.
 //   (9) If the search for repos in node_modules of the copy broke off at its own cap ⇒ `error` "Backup pending"
 //       (COPY_CAP, knob CBASE_COPY_DEP_SEARCH_CAP), the copy stands; without the small knob ⇒ `removed`.
 //   Through the test seam setClearAwayObserverForTest (before each of the steps 1–4, after its phase):
@@ -75,7 +75,7 @@
 //   clearAway.js ignoredOf: stdin as a string (`${p}\0` concatenated)                    ⇒ (6) red (the name arrives as U+FFFD, not ignored)
 //   objects.js removeCopyWorktrees: `fs.rmSync(root, …)` ⇒ `void 0`                      ⇒ (7) red; without the link and real-path check ⇒ (7b) red
 //   objects.js removeCopyWorktrees deleting recursively in B before the main way         ⇒ (7) and (7c) red, plus projectbox-rm-in-b.test.js
-//   clearAway.js without withoutWorktreeFinding                                          ⇒ (8) red (`removed` instead of `error` — the open work of the worktree is gone)
+//   fetch.js stateFromOutput drops a worktree in the JSON form                           ⇒ (8) red (no wip-<id>)
 //   returnPath.js, fetch.js, clearAway.js on the state before the knob                   ⇒ (9) red (`removed` at the first call — the knob had no effect)
 //   clearAway.js without `await check();` in the step `layer`                            ⇒ (11) red (no ref at all, silently `removed`), (12) red
 //   devtools `writeLock: writeLockCopy,` removed                                         ⇒ (10) red (the copy accepted writing and commit; the post-check caught it)
@@ -517,10 +517,10 @@ test("(7b) if copy-worktrees/<name> is a link it is not followed — error \"Cle
 
 // ── (8) a worktree of the copy outside the project folder ────────────────────────────────────────────────────────────────
 // A worktree of the copy OUTSIDE the project folder (copy-worktrees/<name>/ — subagents and graph runs put theirs there) is not
-// in the overlay: only step 2 backs up its open work, and step 5 deletes the folder. If its path carries a newline it stands in
-// the state only as a finding — formerly the clearing then went to `removed` and the work was gone.
+// in the overlay: only step 2 backs up its open work, and step 5 deletes the folder. A path with a newline comes in the
+// JSON form and goes on as bytes.
 
-test("(8) a worktree of the copy with a newline in the path ⇒ error \"Backup pending\", its open work still stands; renamed ⇒ removed, the work under copy/k1/wip-<id>", async () => {
+test("(8) a worktree of the copy with a newline in the path is backed up like any other: removed, its open work under copy/k1/wip-<id>, what git ignores there named", async () => {
   await withCopy(situationDefault, async ({ b }) => {
     const k = await buildCopy(b);
     const app = b.app;
@@ -529,17 +529,11 @@ test("(8) a worktree of the copy with a newline in the path ⇒ error \"Backup p
     const wt = path.join(folder, "wt\ntwo");
     gitCopy(b, app, "worktree", "add", "-q", "-b", "wt-n", wt);
     fs.writeFileSync(path.join(wt, "only-in-worktree.txt"), "open\n");
+    fs.writeFileSync(path.join(wt, "kept.log"), "ignored\n");
 
     const one = await clearAwayCopy(k.id, { reason: "test", ...b.opts });
-    assert.equal(one.state, "error", JSON.stringify(one.report).slice(0, 1500));
-    assert.match(one.report.error, /^Sicherung ausstehend: fetch: 1 Worktree\(s\) der Kopie .*Zeilenumbruch.*\(COPY_BACKUP\) — die Schicht bleibt: /);
-    assert.equal(store.stackCopy(k.id).state, "error");
-    assert.equal(fs.readFileSync(path.join(wt, "only-in-worktree.txt"), "utf8"), "open\n", "the open work of the worktree is gone");
-
-    // Renamed ⇒ the second clearing continues and backs it up.
-    gitCopy(b, app, "worktree", "move", wt, path.join(folder, "wt-two"));
-    const two = await clearAwayCopy(k.id, { reason: "test", ...b.opts });
-    assert.equal(two.state, "removed", JSON.stringify(two.report).slice(0, 1500));
+    assert.equal(one.state, "removed", JSON.stringify(one.report).slice(0, 1500));
+    assert.deepEqual(one.report.layer.ignored.paths, ["worktrees/wt\ntwo/kept.log"], JSON.stringify(one.report.layer));
     const r = refs(app);
     const wip = Object.keys(r).filter((n) => /^refs\/heads\/copy\/k1\/wip-/.test(n));
     assert.equal(wip.length, 1, JSON.stringify(r));

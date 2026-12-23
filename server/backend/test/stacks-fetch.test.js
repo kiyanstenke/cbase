@@ -20,8 +20,8 @@
 //   (5) the list of the upper layer has a bytes cap next to the count cap — above it COPY_CAP with the knob CBASE_COPY_LAYER_BYTES
 //       (instead of a string over V8's limit in B), the copy stays `ready`, without the knob it works.
 //   (6) COPY_STATUS (real perl, fake git on the PATH) prints `caf\xe9/` from `ls-files --others` and a worktree with `\n` in its path
-//       in the upper-case form — stateFromOutput reads `caf\udce9` (nameBytes 63 61 66 e9) and turns the worktree into a finding instead of
-//       discarding the whole state.
+//       in the upper-case form — stateFromOutput reads `caf\udce9` (nameBytes 63 61 66 e9) and keeps the worktree with its real path
+//       instead of discarding the whole state.
 //   (7) the search (projectRepo.js searchProject) reads names as bytes — a folder `caf\xe9` with `.git` (macOS creates none: the read
 //       seam `fs.readdirSync` shows it) appears in newRepos as `caf\udce9`; WIP and BUNDLE get the repo as bytes (stdin or hex),
 //       REPO_EXISTS answers with the index; source guard: no `k.pathOf(rel)` as cwd/argv.
@@ -365,7 +365,7 @@ function perl(script, { args = [], cwd, env = {}, stdin = Buffer.alloc(0) } = {}
   });
 }
 
-test("(6) COPY_STATUS prints names that are not UTF-8 or carry \\n in the upper-case form — stateFromOutput reads caf\\udce9 and turns the worktree into a finding", async () => {
+test("(6) COPY_STATUS prints names that are not UTF-8 or carry \\n in the upper-case form — stateFromOutput reads caf\\udce9 and keeps the worktree", async () => {
   const d = fs.mkdtempSync(path.join(TMPR, "cbase-stand-"));
   try {
     const bin = path.join(d, "bin"); fs.mkdirSync(bin);
@@ -388,9 +388,8 @@ exit 1
     assert.deepEqual(st.gitfile, ["caf\udce9"]);
     assert.ok(nameBytes(st.gitfile[0]).equals(Buffer.from([0x63, 0x61, 0x66, 0xe9])), "not the bytes from the copy");
     assert.deepEqual(st.embedded, ["ok"]);
-    assert.deepEqual(st.worktrees, [], "a worktree with \\n in its path is among the worktrees whose open work is backed up");
-    assert.deepEqual(st.findings.map((b) => b.worktree), ["/tmp/a\nb"]);
-    assert.deepEqual(st.wtHeads, [{ path: null, detached: true, head: id2, id: "" }], "its HEAD still counts");
+    assert.deepEqual(st.worktrees, ["/tmp/a\nb"], "the open work of a worktree with \\n in its path is not backed up");
+    assert.deepEqual(st.wtHeads, [{ path: "/tmp/a\nb", detached: true, head: id2, id: "" }], "its HEAD still counts");
     // The lower-case form with U+FFFD stays blocked.
     assert.throws(() => stateFromOutput("g caf�\0", "repo"), /unerwartete Zeile/);
     assert.throws(() => stateFromOutput('G "caf\\ufffd"\0', "repo"), /unerwartete Zeile/);
@@ -445,7 +444,7 @@ test("(7) a repo `caf\\xe9` appears in newRepos as caf\\udce9; WIP, BUNDLE and R
 
     // Source guard: no path of a new repo as text at cwd (WIP) or argv (BUNDLE).
     const q = fs.readFileSync(path.join(import.meta.dirname, "../electron/server/stacks/fetch.js"), "utf8");
-    assert.match(q, /k\.run\(inProject \? k\.projectPath : cwd, "perl", \["-e", WIP,[^\n]*stdin: nulBytes\(\[target, \.\.\.top\]\)/, "WIP does not run in the project folder with the target as bytes");
+    assert.match(q, /k\.run\(k\.projectPath, "perl", \["-e", WIP,[^\n]*stdin: nulBytes\(\[target, \.\.\.top\]\)/, "WIP does not run in the project folder with the target as bytes");
     assert.match(q, /\["perl", "-e", BUNDLE, k\.projectPath, nameBytes\(rel\)\.toString\("hex"\),/, "BUNDLE does not get the repo as hex");
     assert.doesNotMatch(q, /BUNDLE, k\.pathOf\(rel\)/);
     assert.doesNotMatch(q, /k\.run\(cwd, "perl", \["-e", WIP/);

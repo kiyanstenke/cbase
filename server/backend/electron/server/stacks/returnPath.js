@@ -28,12 +28,12 @@
 //   holds   (agent) which files of the upper layer does a commit hold, read back and compared — `notHeld`.
 //   tarred  (root) which entries does a tar hold as they lie in the layer now — `notInTar`.
 //   size    (agent) the bytes below named paths, lstat only — `sizeIn`, the basis of `returnPathDeadline`.
-//   Every git in it runs with `-c transfer.fsckObjects=true -c fetch.fsckObjects=true`, `GIT_NO_LAZY_FETCH=1`,
-//   `GIT_TERMINAL_PROMPT=0` and WITHOUT the redirectors from projectbox/projectRepo.js GIT_REDIRECTOR (removed in the program
-//   itself: the wrapper's allow-list cannot transport “unset”). `fetch.fsckObjects=true` in addition to `transfer.fsckObjects`
-//   — a `fetch.fsckObjects=false` in main's configuration would otherwise win over `transfer`. No git reads a configuration
-//   of the copy: the source is never its repo, the empty repo has cbase's configuration (`init --template=`, fresh at every
-//   fetch).
+//   Every git in it runs with `-c transfer.fsckObjects=true -c fetch.fsckObjects=true`,
+//   `GIT_NO_LAZY_FETCH=1`, `GIT_TERMINAL_PROMPT=0` and WITHOUT the redirectors from projectbox/projectRepo.js GIT_REDIRECTOR
+//   (removed in the program itself: the wrapper's allow-list cannot transport “unset”). `fetch.fsckObjects=true` in addition
+//   to `transfer.fsckObjects` — a `fetch.fsckObjects=false` in main's
+//   configuration would otherwise win over `transfer`. No git reads a configuration of the copy: the source is never its
+//   repo, the empty repo has cbase's configuration (`init --template=`, fresh at every fetch).
 //   What every command brings: SIGTERM (the cap of asAgent) becomes SystemExit — every `finally` clears its leftover;
 //   nothing is written DIRECTLY to a target path in main but into a leftover next to it (fixed name per copy and path, so
 //   that the leftover of a killed run — SIGKILL — is replaced by the next one) and only moved into place when complete (file
@@ -43,13 +43,13 @@
 //   fsync, every created folder before the `rename`, every newly created level on its parent; `clones` with
 //   `-c core.fsync=committed`. The program's own texts (reasons, notices) are English and are part of its output contract.
 //
-// layerList(helper, path, { without, enter, cap, bytes, depCap }) → { files, dependent, deleted, opaque, special, unreadable,
+// layerList(helper, path, { without, enter, start, cap, bytes, depCap }) → { files, dependent, deleted, opaque, special, unreadable,
 //   gitInside, depIncomplete }
 //   per entry relative to `path`, sorted. `files` regular files and symlinks; `dependent` dependency folders
 //   (projectRepo.js DEPENDENCIES — named as a WHOLE, not entered); `deleted` whiteouts (deleted in the copy, NEVER executed
 //   in main); `opaque` opaque folders (main below is invisible to the copy); `special` FIFO/socket/device; `unreadable`
-//   folders. `enter`: dependency folders to enter like any other. `without`: relative paths that are neither named nor entered (`.git`, `.git` of new repos). A whiteout is the
-//   real thing: character device 0/0 or an empty file with `user.overlay.whiteout`; opaque `user.overlay.opaque=y`.
+//   folders. `enter`: dependency folders to enter like any other. `start`: only these folders of `path` instead of all of it.
+//   `without`: relative paths that are neither named nor entered (`.git`, `.git` of new repos). A whiteout is the real thing: character device 0/0 or an empty file with `user.overlay.whiteout`; opaque `user.overlay.opaque=y`.
 //   TEST SEAM (the same as stacks/objects.js setOpaque): with CBASE_COPY_OPAQUE_PROGRAM the program reads the markers that
 //   one writes and that the copy view of the fake docker speaks — `.wh.<n>` and `.wh..wh..opq` (macOS knows neither
 //   `os.getxattr` nor device files for the user). Cap LAYER_CAP entries (knob CBASE_COPY_LAYER_CAP) with a message; the end
@@ -108,9 +108,10 @@
 //   `link`/`rename` — a read/write error anywhere in it (unreadable subfolder, ENOSPC, SIGTERM) leaves NOTHING under the
 //   path and is in `error` (not `denied`: that is foreign material that never comes); clearAway.js turns it into
 //   “Backup pending”.
-// tarOfTheLayers({ helper, entries, file, cap }) → { size, missing, missingCount } (`missing` at most MISSING_CAP names,
+// tarOfTheLayers({ helper, entries, file, cap, fit }) → { size, missing, missingCount, left } (`missing` at most MISSING_CAP names,
 //   the count next to it): `entries` [[root, rel, name in the tar]] as ONE tar into `file` (B writes the bytes, docker.js
-//   stdoutFile); above the cap `CopyError` COPY_CAP (the caller discards the half file).
+//   stdoutFile); above the cap `CopyError` COPY_CAP (the caller discards the half file) — with `fit` it holds what fits,
+//   the smallest first, and `left` has the numbers of the entries it does not hold.
 //
 // Caps (ESTIMATED, NOT MEASURED): per call RETURN_PATH_CAP_MS (knob CBASE_COPY_RETURN_PATH_MS) — `lfs` and `back` plus
 // their bytes at the rate COPY_RETURN_PATH_RATE (knob CBASE_COPY_RETURN_PATH_RATE: returnPathDeadline); LAYER_CAP entries and
@@ -305,6 +306,17 @@ if cmd == "list":
     if real_folder(root_dir) is not True:
         sys.stderr.write("no upper layer: " + os.fsdecode(root_dir) + "\n"); sys.exit(2)
     stack = [(root_dir, b"")]
+    if a.get("start"):
+        # Only the named folders of the root — each like a folder found on the way.
+        stack = []
+        for r in sorted(set(os.fsencode(x) for x in a["start"]), reverse=True):
+            p = os.path.join(root_dir, r)
+            if not stages_real(root_dir, r) or real_folder(p) is not True:
+                continue
+            if os.path.basename(r) in dependent_set and not entered(r):
+                gib(b"a", r); git_in_dep(p, r)
+            else:
+                stack.append((p, r))
     while stack:
         abs_, rel = stack.pop()
         try:
@@ -363,7 +375,7 @@ elif cmd == "size":
     emit({"bytes": total})
 
 elif cmd == "tar":
-    a = read_input(); cap = int(a["cap"])
+    a = read_input(); cap = int(a["cap"]); fit = bool(a.get("fit"))
     class CountingSink:
         n = 0
         def write(self, b):
@@ -371,22 +383,55 @@ elif cmd == "tar":
             if self.n > cap:
                 sys.stdout.buffer.flush(); os._exit(4)
             sys.stdout.buffer.write(b); return len(b)
-    missing_arcs = []
-    with tarfile.open(fileobj=CountingSink(), mode="w|", format=tarfile.PAX_FORMAT) as t:
-        for root_dir, rel, arc in a["entries"]:
-            w = os.fsencode(root_dir); r = os.fsencode(rel)
-            p = os.path.join(w, r)
-            if not stages_real(w, r):
-                missing_arcs.append(arc); continue
+    class Whole:
+        # A file that ends early or fails while it is read would break the tar for all behind it: filled up, and named as left out.
+        def __init__(self, f):
+            self.f = f; self.broken = False
+        def read(self, n):
+            x = b""
             try:
-                st = os.lstat(p)
-            except FileNotFoundError:
-                missing_arcs.append(arc); continue
-            if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
-                missing_arcs.append(arc); continue
-            t.add(os.fsdecode(p), arcname=arc, recursive=False)
+                while not self.broken and len(x) < n:
+                    y = self.f.read(n - len(x))
+                    if not y: self.broken = True
+                    x += y
+            except OSError:
+                self.broken = True
+            return x + bytes(n - len(x))
+    missing_arcs = []; left = []; sink = CountingSink(); found = []
+    for i, (root_dir, rel, arc) in enumerate(a["entries"]):
+        w = os.fsencode(root_dir); r = os.fsencode(rel)
+        p = os.path.join(w, r)
+        if not stages_real(w, r):
+            missing_arcs.append(arc); continue
+        try:
+            st = os.lstat(p)
+        except FileNotFoundError:
+            missing_arcs.append(arc); continue
+        if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+            missing_arcs.append(arc); continue
+        found.append((st.st_size if stat.S_ISREG(st.st_mode) else 0, i, p, arc))
+    with tarfile.open(fileobj=sink, mode="w|", format=tarfile.PAX_FORMAT) as t:
+        if not fit:
+            for _, i, p, arc in found:
+                t.add(os.fsdecode(p), arcname=arc, recursive=False)
+        else:
+            # Smallest first: one file above the cap costs no other its place. Two empty blocks end the tar, whole records fill it.
+            whole_records = lambda n: -(-n // tarfile.RECORDSIZE) * tarfile.RECORDSIZE
+            for _, i, p, arc in sorted(found):
+                try:
+                    t.inodes = {}  # a hard link to a file left out would lead nowhere: every file with its content
+                    info = t.gettarinfo(os.fsdecode(p), arcname=arc)
+                    if whole_records(t.offset + len(info.tobuf(t.format, t.encoding, t.errors)) + info.size + 3 * tarfile.BLOCKSIZE) > cap:
+                        left.append(i); continue
+                    if not info.isreg():
+                        t.addfile(info); continue
+                    with open(p, "rb") as f:
+                        whole = Whole(f); t.addfile(info, whole)
+                    if whole.broken: left.append(i)
+                except OSError:
+                    left.append(i)
     sys.stdout.buffer.flush()
-    sys.stderr.write(json.dumps({"missing": missing_arcs[:int(a.get("missingCap") or 200)], "count": len(missing_arcs)}) + "\n")
+    sys.stderr.write(json.dumps({"missing": missing_arcs[:int(a.get("missingCap") or 200)], "count": len(missing_arcs), "left": sorted(left)}) + "\n")
 
 elif cmd == "tarred":
     # Read the tar back and compare it with the layer: the numbers of the entries it does not hold as they are now. An entry
@@ -899,7 +944,7 @@ elif cmd in ("clones", "trial"):
                 return r
             shutil.copyfile(a["shallow"], os.path.join(target, ".git", "shallow"))
         r = git(env, "fetch", "-q", "--no-write-fetch-head", "--update-head-ok", *(["--update-shallow"] if a.get("shallow") else []), bundle,
-            "refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*", "refs/notes/*:refs/notes/*", "refs/cbase/*:refs/cbase/*", cwd=target)
+            "refs/*:refs/*", cwd=target)
         if r.returncode:
             return r
         if a.get("shallow"):
@@ -1082,8 +1127,8 @@ export function layerSets(stdout, filePath) {
   return out;
 }
 
-export async function layerList(helper, filePath, { without = [], enter = [], cap = layerCap(), bytes = layerBytesCap(), depCap = depSearchCap() } = {}) {
-  const input = JSON.stringify({ root: filePath, onto: ontoMarkers(), cap, bytes, depCap, without, enter, dependent: DEPENDENCIES.map((x) => x.replace(/\/$/, "")) });
+export async function layerList(helper, filePath, { without = [], enter = [], start = [], cap = layerCap(), bytes = layerBytesCap(), depCap = depSearchCap() } = {}) {
+  const input = JSON.stringify({ root: filePath, onto: ontoMarkers(), cap, bytes, depCap, without, enter, start, dependent: DEPENDENCIES.map((x) => x.replace(/\/$/, "")) });
   let r;
   try {
     r = await executeHelper(helper, ["python3", "-c", RETURN_PATH_PROGRAM, "list"], { stdin: input, capMs: returnPathCapMs(), maxBytes: bytes + LIST_MARGIN });
@@ -1122,7 +1167,7 @@ export async function fetchIntoMain({ helperInst, location, part, mainPath, refs
   const { r, response, error } = await asAgent(helperInst, mainPath, "fetch", [empty], input, T`Fetch ${part}`);
   if (r.code === 35) {
     const f = response?.missing || [];
-    throw new CopyError(T`${part}: ${f.length} object(s) are missing in both layers (${f.slice(0, 5).join(", ")}) — nothing fetched`, { code: "COPY_OBJECT_MISSING", status: 500 });
+    throw Object.assign(new CopyError(T`${part}: ${f.length} object(s) are missing in both layers (${f.slice(0, 5).join(", ")}) — nothing fetched`, { code: "COPY_OBJECT_MISSING", status: 500 }), { missing: f });
   }
   if (r.code !== 0 || !Array.isArray(response?.results)) throw new CopyError(`${part}: ${error()}`, { code: "COPY_FETCH", status: 500 });
   return response.results.map((e, i) => ({ ...e, oid: jobs[i].oid }));
@@ -1203,19 +1248,22 @@ export async function notInTar({ helper, entries, file, bytes = 0 }) {
   }
 }
 
-export async function tarOfTheLayers({ helper, entries, file, cap }) {
+/** `fit`: above the cap the tar holds what fits; `left` are the numbers of the entries it does not hold. */
+export async function tarOfTheLayers({ helper, entries, file, cap, fit = false }) {
   try {
     const r = await executeHelper(helper, ["python3", "-c", RETURN_PATH_PROGRAM, "tar"], {
-      stdin: JSON.stringify({ entries, cap, missingCap: MISSING_CAP }), stdoutFile: file, capMs: returnPathCapMs(),
+      stdin: JSON.stringify({ entries, cap, fit, missingCap: MISSING_CAP }), stdoutFile: file, capMs: returnPathCapMs(),
     });
     let missing = [];
     let missingCount = null;
+    let left = [];
     try {
       const j = JSON.parse(String(r.stderr || "").trim().split("\n").pop());
       missing = Array.isArray(j.missing) ? j.missing : [];
       if (Number.isInteger(j.count)) missingCount = j.count;
+      if (Array.isArray(j.left)) left = j.left;
     } catch { /* no statement */ }
-    return { size: fs.statSync(file).size, missing, missingCount: missingCount ?? missing.length };
+    return { size: fs.statSync(file).size, missing, missingCount: missingCount ?? missing.length, left };
   } catch (e) {
     if (e?.code === 4) throw new CopyError(T`Tar of the ignored files above ${cap} bytes (cap, estimated, not measured; knob CBASE_COPY_IGNORED_CAP) — not backed up`, { code: "COPY_CAP", status: 500 });
     throw new CopyError(T`Tar of the ignored files failed: ${text(e)}`, { code: "COPY_BACKUP", status: 500 });

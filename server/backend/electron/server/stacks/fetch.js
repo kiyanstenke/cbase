@@ -8,7 +8,8 @@
 //
 // copyFetch(copyId, { retrieve, home, system, data }) → result (REST fetch route of a copy, idempotent)
 //   Only in ops mode, only for a copy in `ready` with its instance row `ready`, under the instance occupancy “copy-fetch” (a
-//   clear-away or re-creation of the same copy never runs alongside: OCCUPIED, 409). fetchEverything in this order, ONE helper:
+//   clear-away or re-creation of the same copy never runs alongside: OCCUPIED, 409). fetchEverything in this order, ONE helper
+//   (the clear-away takes 4 first: what is committed in a code repo is safe before a new repo can fail):
 //     1. the upper layer per part (upperLists) and the new repos (foundRepos: submodules, `modules/` of a git folder, and
 //        newRepos — the search INSIDE the copy — projectRepo.js
 //        searchProject with its instance — and per code repo the embedded ones from `ls-files --others`; plus an embedded
@@ -16,11 +17,11 @@
 //        the copy including `.git`, and what happened there would otherwise live only in the layer; and EVERY folder into
 //        whose `.git` the copy wrote — a repo inside a new repo, below an ignored folder, a named one);
 //     2. per new repo the backup (WIP, see below, also of its worktrees; stash entries and reflog tips as refs under
-//        refs/cbase/, the cut points of a shallow one beside the bundle) and `git bundle create - --all` INSIDE the copy as a stream into the
-//        backup folder as `n<j>.bundle` (docker.js stdoutFile, cap with message BUNDLE_CAP). `j` is fixed per path (journal
-//        section `fetch`, `fresh`: { rel: j }, written BEFORE the first bundle) — a second fetch overwrites the same bundle,
-//        never a foreign one. Each bundle is restored on trial right away (returnPath.js trialRestore) and has to bring every
-//        ref back. A repo numbered earlier without a bundle that is no longer among the new ones is looked up
+//        refs/cbase/, the cut points of a shallow one beside the bundle) and `git bundle create - --all` INSIDE the copy as a
+//        stream into the backup folder as `n<j>.bundle` (docker.js stdoutFile, cap with message BUNDLE_CAP). `j` is fixed per
+//        path (journal section `fetch`, `fresh`: { rel: j }, written BEFORE the first bundle) — a second fetch overwrites the
+//        same bundle, never a foreign one. Each bundle is restored on trial right away (returnPath.js trialRestore) and has
+//        to bring every ref back. A repo numbered earlier without a bundle that is no longer among the new ones is looked up
 //        INSIDE the copy (REPO_EXISTS) — bundled, `gitfile` or `gone`;
 //     3. the project repo (fetchProjectRepo): the commit entirely INSIDE the copy (stacks/project-repo-copy.js), then fetched
 //        like a code repo, then its LFS objects (only this commit makes the clean filter run), then merged in the helper —
@@ -29,10 +30,11 @@
 //        that sits on no branch head and is not the start point of the copy (target `copy/<name>/detached`) — target
 //        `refs/heads/copy/<name>/<b>` without `+`, rejected ⇒ `<b>-<n>` (stacks/returnPath.js fetchIntoMain). Plus (jobsFor)
 //        every stash entry (`stash-<n>`), the HEAD of every detached linked worktree (`detached-<wt-id>`), new/moved tags
-//        (`refs/tags/copy/<name>/…`, an annotated one as a tag object) and notes (`refs/notes/copy/<name>/…`). The contract
-//        “only refs under `refs/heads/copy/<name>/`” holds for commits; tags and notes carry the same space `copy/<name>/`
-//        under their own kind (refs/heads does not accept a tag object). “Stashes do not come along” means the direction
-//        main → copy, not back;
+//        (`refs/tags/copy/<name>/…`, an annotated one as a tag object) and notes (`refs/notes/copy/<name>/…`), what a stopped
+//        `--autostash` put aside (`autostash-<n>`) and commits only another ref holds (`refs/tags/copy/<name>/original/…`).
+//        The contract “only refs under `refs/heads/copy/<name>/`” holds for commits; tags and notes carry the same space
+//        `copy/<name>/` under their own kind (refs/heads does not accept a tag object). “Stashes do not come along” means the
+//        direction main → copy, not back;
 //        Then its open work (saveOpenWork: the WIP of the clone and of every worktree) — the fetch deletes nothing, but whoever
 //        relies on it finds the open files in main;
 //     5. LFS: new LFS objects of the copy, content-addressed, into main (returnPath.js copyLfs);
@@ -79,12 +81,12 @@ import { execIn } from "../projectbox/docker.js";
 import { withInstanceOccupancy } from "../projectbox/instance.js";
 import { searchProject } from "../projectbox/projectRepo.js";
 import { commandRun, containerStands } from "../runtime/git-run.js";
-import { locationFor } from "../runs/runtime-location.js";
+import { locationFor, worktreeRoot } from "../runs/runtime-location.js";
 import { readSnapshot } from "./build.js";
 import { refValid } from "./code-snapshot.js";
 import { cleanUpBackup, createBackup, dismissBackupFile, writeBackupFile } from "./objects.js";
 import {
-  full, layerFiles, openNotInTar, pathError, pending, tarOpenFiles, topUnder, under, upperLists, worktreeRest,
+  attempt, full, layerFiles, openNotInTar, pathError, pending, refShown, shown, tarOpenFiles, topUnder, under, upperLists, worktreeRest,
 } from "./layer.js";
 import { copyLocation } from "./location.js";
 import { DETACHED_SOURCE, commitInTheCopy, mergeProjectRepo } from "./project-repo-copy.js";
@@ -138,30 +140,54 @@ sub set { my ($kind, $b) = @_; print(raw_ok($b) ? "$kind $b\0" : uc($kind) . " "
 // a `reset --hard` or a deleted branch of the copy would otherwise lose the commit when the copy is removed.
 // Without stash, tags, notes and detached worktrees here, a stash without `pop`, a tag on a commit without a branch, notes
 // and the commits of a detached worktree with a clean tree would be lost silently on removal.
-// Called with the argument `at`, stdin names the repo relative to the cwd as BYTES (a new repo of the copy). Refs under
+// Called with the argument `at`, stdin names the repo relative to the cwd as BYTES (a new repo of the copy). With a second
+// argument (“delete anyway”) a part that cannot be read becomes `! <part>` instead of ending the whole answer. Refs under
 // refs/cbase/ are cbase's own (WIP, and in a new repo the stash and reflog tips it puts there for the bundle): `l` counts
 // without them, so the state reads the same before and after a backup.
+// `o <ref> <id>` per other ref (refs/original/…, refs/backup/…) that holds something no branch, tag or remote branch does, and
+// `a <n> <id>` per open work a stopped `rebase --autostash` or `merge --autostash` put aside (of the repo or of a worktree): both
+// lie in no reflog, and `l` counts what such a ref holds as held.
 export const COPY_STATUS = `${PERL_HELPERS}${NAME_HELPERS}
 binmode STDOUT;
 if (@ARGV && $ARGV[0] eq "at") { my $t = input(); chdir $t or die "chdir $t: $!\\n"; bare_module(); }
+my $tolerant = @ARGV > 1;
+sub unread { my ($code, $part) = @_; exit $code unless $tolerant; print "! $part\\0"; }
 sub row { my @c = @_; open(my $p, "-|", @c) or die "$c[0]: $!\\n"; binmode $p; my $o = do { local $/; <$p> }; close $p;
   my $rc = $? >> 8; $o = "" unless defined $o; chomp $o; return ($rc, $o); }
 my ($rc, $o) = row("git", "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads", "refs/tags", "refs/notes");
-exit 21 if $rc;
+unread(21, "refs") if $rc;
 for (grep { length } split /\\n/, $o) { print((m{^refs/heads/} ? "r" : m{^refs/tags/} ? "t" : "n") . " $_\\0"); }
+($rc, $o) = row("git", "for-each-ref", "--format=%(refname) %(objectname) %(objecttype)");
+unread(21, "other refs") if $rc;
+if (my @other = map { [split / /] } grep { !m{^refs/(?:(?:heads|tags|notes|remotes|prefetch|cbase)/|stash )} } split /\\n/, $o) {
+  my @commits = map { $_->[2] eq "commit" ? $_->[1] : () } @other;
+  my %only;
+  if (@commits) { ($rc, $o) = row("git", "rev-list", @commits, "--not", "--branches", "--tags", "--remotes"); unread(21, "other refs") if $rc; $only{$_} = 1 for split /\\n/, $o; }
+  for (@other) { print "o $_->[0] $_->[1]\\0" if $_->[2] ne "commit" || $only{$_->[1]}; }
+}
+{
+  (undef, my $common) = row("git", "rev-parse", "--git-common-dir");
+  my @dirs = ($common);
+  if (opendir(my $h, "$common/worktrees")) { push @dirs, map { "$common/worktrees/$_" } sort grep { !/^\\.\\.?\\z/ } readdir $h; closedir $h; }
+  my $n = 0;
+  for my $f (map { my $d = $_; map { "$d/$_" } "rebase-merge/autostash", "rebase-apply/autostash", "MERGE_AUTOSTASH" } @dirs) {
+    open(my $h, "<", $f) or next; my $z = <$h>; close $h;
+    print "a " . $n++ . " $1\\0" if defined $z && $z =~ /\\A([0-9a-f]{40}(?:[0-9a-f]{24})?)\\s*\\z/;
+  }
+}
 my %stash;
 (undef, $o) = row("git", "rev-parse", "-q", "--verify", "refs/stash");
 if (length $o) {
   my $s0 = $o;
   ($rc, $o) = row("git", "log", "-g", "--no-show-signature", "--format=%H", "refs/stash", "--");
-  exit 27 if $rc;
+  unread(27, "stash") if $rc;
   my @s = grep { length } split /\\n/, $o;
   @s = ($s0) unless @s;
   my $n = 0; print "z " . $n++ . " $_\\0" for @s;
   $stash{$_} = 1 for @s;
 }
 ($rc, $o) = row("git", "rev-list", "--reflog", "--parents", "--reverse", "--not", "--exclude=refs/cbase/*", "--all");
-exit 28 if $rc;
+unread(28, "reflog") if $rc;
 {
   my (@order, %in, %parents);
   for my $z (grep { length } split /\\n/, $o) { my ($c, @p) = split / /, $z; push @order, $c; $in{$c} = 1; $parents{$_} = 1 for @p; }
@@ -171,7 +197,7 @@ exit 28 if $rc;
 (undef, $o) = row("git", "symbolic-ref", "-q", "HEAD"); print "s $o\\0";
 (undef, $o) = row("git", "rev-parse", "-q", "--verify", "HEAD"); print "h $o\\0";
 ($rc, $o) = row("git", "worktree", "list", "--porcelain", "-z");
-exit 26 if $rc;
+unread(26, "worktrees") if $rc;
 my ($first, $path, $prunable, $head_id, $detached) = (1, undef, 0, "-", 0);
 for my $z (split /\\0/, $o, -1) {
   if ($z eq "") {
@@ -188,7 +214,9 @@ for my $z (split /\\0/, $o, -1) {
   if ($z =~ /^worktree (.*)\\z/s) { $path = $1; } elsif ($z =~ /^prunable/) { $prunable = 1; }
   elsif ($z =~ /^HEAD ([0-9a-f]+)\\z/) { $head_id = $1; } elsif ($z eq "detached") { $detached = 1; }
 }
-for my $e (nul("git", "ls-files", "-z", "--others", "--exclude-standard")) {
+my @others = eval { nul("git", "ls-files", "-z", "--others", "--exclude-standard") };
+if ($@) { die $@ unless $tolerant; unread(29, "files"); }
+for my $e (@others) {
   next unless $e =~ m{/\\z};
   my $d = substr($e, 0, -1);
   set((-d "$d/.git" && ! -l "$d/.git") ? "e" : "g", $d);
@@ -204,7 +232,11 @@ for my $e (nul("git", "ls-files", "-z", "--others", "--exclude-standard")) {
 // list — it is added by name. A file the agent cannot read ends no backup: git adds the others (`--ignore-errors`), and what
 // is missing is found by comparing (stacks/layer.js layerFiles). For a worktree (mode `all`) no layer is there to compare
 // with: `missed=<hex>` names per path what the commit does not hold — still untracked, differing, or a folder that cannot be
-// opened (with "/").
+// opened (with "/") —, and `ignored=<hex>` what git ignores there (a folder as a whole, with "/"): it goes with the worktree, so it
+// is named.
+// A gitlink whose folder carries a `.git` git cannot follow (main has the submodule set up, but its git folder lies in main's
+// `.git`, which the copy does not have) ends every `git add` that looks at it: it is left out and keeps the state of HEAD, its
+// files count as lying in no repo.
 export const WIP = `${PERL_HELPERS}
 my ($mode, $time, $msg, $kind) = @ARGV;
 my @items = split /\\0/, input(), -1;
@@ -225,6 +257,15 @@ unlink $idx;
 my $head = "";
 { open(my $p, "-|", "git", "rev-parse", "-q", "--verify", "HEAD^{commit}") or die "rev-parse: $!\\n"; $head = do { local $/; <$p> }; close $p;
   $head = "" unless defined $head && $? == 0; chomp $head; }
+sub dot_git { return -l "$_[0]/.git" || -e "$_[0]/.git"; }
+sub repo_at {
+  my ($d) = @_;
+  return 0 unless dot_git($d);
+  open(my $saved, ">&", \\*STDERR) or die "stderr: $!\\n"; open(STDERR, ">", "/dev/null");
+  open(my $p, "-|", "git", "-C", $d, "rev-parse", "--show-prefix") or die "rev-parse: $!\\n"; my $in = do { local $/; <$p> }; close $p;
+  my $rc = $?; open(STDERR, ">&", $saved) or die "stderr: $!\\n";
+  return $rc == 0 && defined $in && $in !~ /[^\\n]/;
+}
 my $null = length $head ? "" : with_stdin("", "git", "hash-object", "-t", "tree", "--stdin"); chomp $null;
 my @staged = nul("git", @h, "diff-index", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "--ignore-submodules=none", "-z", (length $head ? $head : $null), "--");
 $ENV{GIT_INDEX_FILE} = $idx;
@@ -232,17 +273,19 @@ sub add {
   my ($in, @args) = @_;
   my ($fh, $tmp) = tempfile(UNLINK => 1); binmode $fh; print $fh $in; close($fh) or die "tmp: $!\\n";
   open(my $saved, "<&", \\*STDIN) or die "stdin: $!\\n"; open(STDIN, "<", $tmp) or die "$tmp: $!\\n";
-  my $rc = system("git", @h, "--literal-pathspecs", "add", "--ignore-errors", @args); open(STDIN, "<&", $saved) or die "stdin: $!\\n";
+  my $rc = system("git", @h, "add", "--ignore-errors", @args); open(STDIN, "<&", $saved) or die "stdin: $!\\n";
   $rc == 0 || ($rc >> 8) == 1 or die "git add: Exit " . ($rc >> 8) . "\\n";
 }
-sub add_list { my ($force, @x) = @_; add(join("", map { "$_\\0" } @x), @$force, "--pathspec-from-file=-", "--pathspec-file-nul") if @x; }
+sub add_list { my ($force, @x) = @_; local $ENV{GIT_LITERAL_PATHSPECS} = 1; add(join("", map { "$_\\0" } @x), @$force, "--pathspec-from-file=-", "--pathspec-file-nul") if @x; }
 if (length $head) { run("git", @h, "read-tree", $head); } else { run("git", @h, "read-tree", "--empty"); }
-add("", "-u");
+my @links = grep { !repo_at($_) } map { m{\\A160000 [^\\t]*\\t(.*)\\z}s ? $1 : () } nul("git", "ls-files", "-s", "-z");
+my @dead = grep { dot_git($_) } @links;
+add("", "-u", (@dead ? ("--", ".", map { ":(exclude,literal)$_" } @dead) : ()));
 my @files = grep { !m{/\\z} } nul("git", @h, "ls-files", "-z", "--others", "--exclude-standard");
 @files = grep { $top{$_} } @files if $mode eq "top";
 @files = grep { -l $_ || -r $_ } @files;
 add_list([], @files);
-@staged = grep { -l $_ || (-f $_ && -r $_) || (-d $_ && -e "$_/.git") } @staged;
+@staged = grep { -l $_ || (-f $_ && -r $_) || (-d $_ && repo_at($_)) } @staged;
 add_list(["-f"], @staged);
 my $tree = with_stdin("", "git", @h, "write-tree"); chomp $tree;
 if ($mode eq "all") {
@@ -256,6 +299,9 @@ if ($mode eq "all") {
   close $f;
   system("git", @h, "update-index", "-q", "--refresh");
   $missed{$_} = 1 for nul("git", @h, "diff-files", "--name-only", "--ignore-submodules=all", "-z");
+  # git looks at no file below a gitlink without a repo.
+  $missed{"$_/"} = 1 for grep { !-l $_ && -d $_ } @links;
+  print "ignored=" . unpack("H*", $_) . "\\n" for nul("git", @h, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory");
   print "missed=" . unpack("H*", $_) . "\\n" for sort keys %missed;
 }
 my $old_tree = "";
@@ -292,7 +338,8 @@ while (my $z = <$h>) { die "$f: not a list of ids\\n" unless $z =~ /\\A[0-9a-f]{
 
 // The submodules of the copy's repos: a commit in one lies in `<git folder>/modules/<name>`, also when its folder is gone.
 // stdin (NUL): the repos relative to the cwd (project folder); output (NUL) `m <rel>` per working folder of one, `d <rel>` per
-// git folder without a working folder of its own.
+// git folder without a working folder of its own — for a submodule of a worktree outside the project folder, whose git folder is
+// `<git folder>/worktrees/<id>/modules/<name>`, followed by `w <path>`, its working folder there.
 export const MODULES = `${PERL_HELPERS}${NAME_HELPERS}
 use Cwd qw(abs_path getcwd); use File::Find;
 binmode STDOUT;
@@ -303,7 +350,11 @@ my $rel_of = sub { my ($p) = @_; return $p eq $root ? "." : index($p, "$root/") 
 open(STDERR, ">", "/dev/null");
 for my $r (grep { length } split /\\0/, input()) {
   my $g = -d "$r/.git" && ! -l "$r/.git" ? abs_path("$r/.git") : $git_of->($r);
-  next unless defined $g && -d "$g/modules";
+  next unless defined $g;
+  my @in = ("$g/modules");
+  if (opendir(my $h, "$g/worktrees")) { push @in, map { "$g/worktrees/$_/modules" } sort grep { !/^\\.\\.?\\z/ } readdir $h; closedir $h; }
+  @in = grep { -d $_ } @in;
+  next unless @in;
   find({ no_chdir => 1, wanted => sub {
     my $m = $File::Find::name;
     if (m{/(?:objects|refs|logs|hooks|info|lfs)\\z}) { $File::Find::prune = 1; return; }
@@ -316,7 +367,8 @@ for my $r (grep { length } split /\\0/, input()) {
     if (defined $rel) { set("m", $rel); return; }
     $rel = $rel_of->($m); exit 24 unless defined $rel;
     set("d", $rel);
-  } }, "$g/modules");
+    set("w", $w) if defined $own && $own eq $m;
+  } }, @in);
 }
 `;
 
@@ -363,6 +415,7 @@ export function copyContext(copy, { data = null } = {}) {
     copy, pid, name: copy.name, instance, projectPath, location, snapshot, start, data: d,
     container: containerName(pid, instance),
     runtimeRoot: locationFor({ projectId: pid, converted: true }).root,
+    worktreeRoot: worktreeRoot(locationFor({ projectId: pid, converted: true }), instance),
     inst: () => store.projectInstance(pid, instance),
     pathOf: (rel) => (rel === "." ? projectPath : path.join(projectPath, rel)),
   };
@@ -386,28 +439,28 @@ async function inTheCopy(k, cwd, cmd, args, { stdin, what } = {}) {
 
 /**
  * The output of COPY_STATUS, read (pure, exported for the guard). `E`/`G`/`W` with a JSON name (bytes in surrogateescape
- * form) — `e`/`g` from it are checked by nameRelValid (a surrogate is allowed, U+FFFD never); a worktree whose path cannot
- * be passed as text becomes a FINDING (`findings`) and is skipped for the backup of its open work — its HEAD (record `x`)
- * still counts (wtHeads, `path: null`) instead of the whole state being discarded. The U+FFFD block applies to the
- * lower-case form (there it would mean: git passed on something raw that was not UTF-8).
+ * form) — `e`/`g` from it are checked by nameRelValid (a surrogate is allowed, U+FFFD never); a worktree keeps the form, every
+ * command gets its path as bytes (nulBytes). The U+FFFD block applies to the lower-case form (there it would mean: git passed
+ * on something raw that was not UTF-8).
  */
 export function stateFromOutput(stdout, where) {
-  const st = { refs: new Map(), tags: new Map(), notes: new Map(), stash: [], reflog: [], symref: null, head: null, worktrees: [], wtHeads: [], embedded: [], gitfile: [], findings: [] };
+  const st = { refs: new Map(), tags: new Map(), notes: new Map(), others: new Map(), stash: [], autostash: [], reflog: [], symref: null, head: null, worktrees: [], wtHeads: [], embedded: [], gitfile: [], unread: [] };
   const broken = (s) => error(T`${where}: unexpected line ${JSON.stringify(String(s).slice(0, 120))} from the copy — not taken over`);
-  const SPACE = { r: ["refs/heads/", st.refs], t: ["refs/tags/", st.tags], n: ["refs/notes/", st.notes] };
-  const SKIPPED = Symbol("skipped");
+  const SPACE = { r: ["refs/heads/", st.refs], t: ["refs/tags/", st.tags], n: ["refs/notes/", st.notes], o: ["refs/", st.others] };
+  const NUMBERED = { z: st.stash, l: st.reflog, a: st.autostash };
   let lastWt = null;
   for (const s of String(stdout || "").split("\0")) {
     if (!s) continue;
     if (s[1] !== " ") throw broken(s);
+    if (s[0] === "!") { st.unread.push(s.slice(2)); continue; }
     if ("EGW".includes(s[0])) {
       let name = null;
       try { name = JSON.parse(s.slice(2)); } catch { /* below */ }
       if (typeof name !== "string") throw broken(s);
       if (s[0] === "W") {
         if (!path.isAbsolute(name) || name.includes("\0")) throw broken(s);
-        st.findings.push({ worktree: name, reason: T("path is not UTF-8 or carries a line break — its open work is not backed up (its HEAD is)") });
-        lastWt = SKIPPED;
+        st.worktrees.push(name);
+        lastWt = name;
         continue;
       }
       if (!nameRelValid(name)) throw broken(s);
@@ -417,32 +470,27 @@ export function stateFromOutput(stdout, where) {
     if (s.includes("\ufffd")) throw broken(s);
     const value = s.slice(2);
     switch (s[0]) {
-      case "r": case "t": case "n": {
+      case "r": case "t": case "n": case "o": {
         const [space, target] = SPACE[s[0]];
         const [n, o, ...rest] = value.split(" ");
         if (rest.length || !refValid(n) || !n.startsWith(space) || !HEX.test(o || "")) throw broken(s);
         target.set(n, o);
         break;
       }
-      case "z": {
+      case "z": case "l": case "a": {
+        const target = NUMBERED[s[0]];
         const [n, o, ...rest] = value.split(" ");
-        if (rest.length || n !== String(st.stash.length) || !HEX.test(o || "")) throw broken(s);
-        st.stash.push(o);
+        if (rest.length || n !== String(target.length) || !HEX.test(o || "")) throw broken(s);
+        target.push(o);
         break;
       }
       case "s": if (value && !refValid(value)) throw broken(s); st.symref = value || null; break;
       case "h": if (value && !HEX.test(value)) throw broken(s); st.head = value || null; break;
       case "w": if (!path.isAbsolute(value) || /[\n\r]/.test(value)) throw broken(s); st.worktrees.push(value); lastWt = value; break;
-      case "l": {
-        const [n, o, ...rest] = value.split(" ");
-        if (rest.length || n !== String(st.reflog.length) || !HEX.test(o || "")) throw broken(s);
-        st.reflog.push(o);
-        break;
-      }
       case "x": {
         const m = /^([01]) (-|[0-9a-f]{40}|[0-9a-f]{64}) ([^\n\r/]*)$/.exec(value);
         if (!m || lastWt === null) throw broken(s);
-        st.wtHeads.push({ path: lastWt === SKIPPED ? null : lastWt, detached: m[1] === "1", head: m[2] === "-" ? null : m[2], id: m[3] });
+        st.wtHeads.push({ path: lastWt, detached: m[1] === "1", head: m[2] === "-" ? null : m[2], id: m[3] });
         lastWt = null;
         break;
       }
@@ -454,15 +502,20 @@ export function stateFromOutput(stdout, where) {
 }
 
 export async function statusOfTheCopy(k, repo) {
-  const r = await k.run(k.projectPath, "perl", ["-e", COPY_STATUS, "at"], { stdin: nulBytes([repo.rel]).subarray(0, -1), what: T`the state of ${repo.rel}` });
+  const r = await k.run(k.projectPath, "perl", ["-e", COPY_STATUS, "at", ...(k.goOn ? ["anyway"] : [])], { stdin: nulBytes([repo.rel]).subarray(0, -1), what: T`the state of ${repo.rel}` });
   if (r.code !== 0) throw error(T`${repo.rel}: state in the copy cannot be read (exit ${r.code ?? r.signal}): ${last(r.stderr)}`);
-  return stateFromOutput(r.stdout, repo.rel);
+  const st = stateFromOutput(r.stdout, repo.rel);
+  if (st.unread.length) await k.goOn(error(T`${repo.rel}: not everything can be read (${st.unread.join(", ")}): ${last(r.stderr)}`), st.unread.map((x) => `${shown(k, repo.rel)} (${x})`));
+  return st;
 }
 
-/** The state per repo INSIDE the copy (Map part → state). */
+/** The state per repo INSIDE the copy (Map part → state; “delete anyway”: without a repo that cannot be read). */
 export async function statusesOfTheCopy(k) {
   const statuses = new Map();
-  for (const repo of k.snapshot.repos) statuses.set(repo.part, await statusOfTheCopy(k, repo));
+  for (const repo of k.snapshot.repos) {
+    const st = await attempt(k, [shown(k, repo.rel)], () => statusOfTheCopy(k, repo));
+    if (st) statuses.set(repo.part, st);
+  }
   return statuses;
 }
 
@@ -470,7 +523,9 @@ export async function statusesOfTheCopy(k) {
  * The fetch jobs of a repo — new and moved branches, a detached HEAD outside every branch head. Also what would otherwise
  * hang only in the copy (header, item 4):
  *   - every stash entry (`stash@{n}`, the commit brings its index and untracked parents) → `copy/<name>/stash-<n>`;
- *   - every tip that only a reflog holds (COPY_STATUS `l`) → `copy/<name>/reflog-<n>` (`onlyNew` like a stash);
+ *   - every tip that only a reflog holds (COPY_STATUS `l`) → `copy/<name>/reflog-<n>` (`onlyNew` like a stash), likewise what a
+ *     stopped rebase or merge put aside (`a`) → `copy/<name>/autostash-<n>`;
+ *   - what only another ref holds (`o`) → `refs/tags/copy/<name>/<ref without refs/>` (a tag takes every kind of object);
  *   - the HEAD of every DETACHED linked worktree that sits on no branch head and is not the start point →
  *     `copy/<name>/detached-<wt-id>` (without a readable name `detached-wt<i>`);
  *   - new and moved tags → `refs/tags/copy/<name>/<tag>` (an annotated tag as a tag object — git puts nothing meant as a
@@ -497,6 +552,13 @@ export function jobsFor(k, repo, state) {
   (state.reflog || []).forEach((oid, i) => {
     jobs.push({ source: `refs/cbase/reflog-${i}`, target: copyTarget(k.name, `reflog-${i}`), oid, onlyNew: true });
   });
+  (state.autostash || []).forEach((oid, i) => {
+    jobs.push({ source: `refs/cbase/autostash-${i}`, target: copyTarget(k.name, `autostash-${i}`), oid, onlyNew: true });
+  });
+  for (const [n, oid] of state.others || []) {
+    if (old.get(n) === oid) continue;
+    jobs.push({ source: n, target: copyTagTarget(k.name, n.slice("refs/".length)), oid, onlyNew: true });
+  }
   const taken = new Set([state.head].filter(Boolean));
   (state.wtHeads || []).forEach((w, i) => {
     if (!w.detached || !w.head || w.head === start || headers.has(w.head) || taken.has(w.head)) return;
@@ -537,12 +599,22 @@ export function fetchedFrom(repo, results) {
   return { fetched, error: errorList, trap };
 }
 
-/** Fetches the jobs of a repo into main — the refs for it are exactly the sources of the jobs. */
+/** Fetches the jobs of a repo into main — the refs for it are exactly the sources of the jobs. One missing tip refuses all of
+ *  them; “delete anyway” then fetches the others. */
 export async function fetchRepo(k, { helperInst, repo, jobs }) {
-  const results = await fetchIntoMain({
+  const go = (some) => fetchIntoMain({
     helperInst, location: k.location, part: repo.part, mainPath: k.pathOf(repo.rel),
-    refs: jobs.map((a) => [a.source, a.oid]), jobs,
+    refs: some.map((a) => [a.source, a.oid]), jobs: some,
   });
+  const names = (some) => some.map((a) => refShown(k, repo.rel, a.source));
+  const results = await attempt(k, names(jobs), async () => {
+    try { return await go(jobs); } catch (e) {
+      const gone = jobs.filter((a) => e?.missing?.includes(a.oid));
+      if (!k.goOn || !gone.length) throw e;
+      await k.goOn(e, names(gone));
+      return go(jobs.filter((a) => !gone.includes(a)));
+    }
+  }, []);
   return { results, ...fetchedFrom(repo, results) };
 }
 
@@ -550,9 +622,10 @@ export async function fetchRepo(k, { helperInst, repo, jobs }) {
 export async function fetchCodeRepos(k, { helperInst, statuses }) {
   const out = [];
   for (const repo of k.snapshot.repos.filter((r) => !r.projectRepo)) {
-    const state = statuses.get(repo.part) || await statusOfTheCopy(k, repo);
+    const state = statuses.get(repo.part);
+    if (!state) continue; // “delete anyway”: named by statusesOfTheCopy
     const { results: _e, ...r } = await fetchRepo(k, { helperInst, repo, jobs: jobsFor(k, repo, state) });
-    out.push({ part: repo.part, rel: repo.rel, ...r, ...(state.findings?.length ? { findings: state.findings } : {}) });
+    out.push({ part: repo.part, rel: repo.rel, ...r });
   }
   return out;
 }
@@ -587,9 +660,11 @@ export async function newRepos(k, { statuses, listen }) {
     if (nameRelValid(rel)) return true;
     throw error(T`new repo ${JSON.stringify(String(rel).slice(0, 200))} (${whereFrom}) is not a path in form — not backed up, backup pending`, "COPY_BACKUP");
   };
-  for (const rel of listen.gitInside || []) if ((rel === "." && !known.has(".")) || (rel !== "." && inForm(rel, T("upper layer")) && !known.has(rel))) { candidates.add(rel); written.add(rel); }
-  const search = await searchProject(k.projectPath, { instance: k.inst() });
-  for (const rel of search.repos) if (inForm(rel, "Search") && !known.has(rel)) candidates.add(rel);
+  const valid = (rel, whereFrom) => attempt(k, [rel], () => inForm(rel, whereFrom), false);
+  for (const rel of listen.gitInside || []) if (!known.has(rel) && (rel === "." || await valid(rel, T("upper layer")))) { candidates.add(rel); written.add(rel); }
+  // Without the search nothing is lost: a new repo has its `.git` in the upper layer.
+  const search = await attempt(k, [], () => searchProject(k.projectPath, { instance: k.inst() }), { repos: [] });
+  for (const rel of search.repos) if (!known.has(rel) && await valid(rel, "Search")) candidates.add(rel);
   const gitfile = [];
   for (const repo of k.snapshot.repos) {
     const st = statuses.get(repo.part);
@@ -610,12 +685,15 @@ async function modulesOf(k, rels) {
   if (!rels.length) return [];
   const r = await k.run(k.projectPath, "perl", ["-e", MODULES], { stdin: nulBytes(rels), what: T("the search for submodules") });
   if (r.code !== 0) throw error(T`the submodules of the copy cannot be read (exit ${r.code ?? r.signal}): ${last(r.stderr)} — backup pending`, "COPY_BACKUP");
-  return String(r.stdout || "").split("\0").filter(Boolean).map((x) => {
+  const out = [];
+  for (const x of String(r.stdout || "").split("\0").filter(Boolean)) {
     let rel = x.slice(2);
     if (x[0] !== x[0].toLowerCase()) { try { rel = JSON.parse(rel); } catch { rel = ""; } }
+    if (/^[wW] /.test(x) && out.length && path.isAbsolute(rel)) { out[out.length - 1].folder = rel; continue; }
     if (!/^[mdMD] /.test(x) || !(rel === "." || nameRelValid(rel))) throw error(T`Submodules: unexpected line ${JSON.stringify(x.slice(0, 120))} — not taken over`, "COPY_BACKUP");
-    return rel;
-  });
+    out.push({ rel });
+  }
+  return out;
 }
 
 /**
@@ -628,36 +706,49 @@ async function modulesOf(k, rels) {
 export async function foundRepos(k, { statuses, listen }) {
   const { fresh, gitfile } = await newRepos(k, { statuses, listen });
   const asked = [...new Set([...fresh, ...gitfile])];
-  const kinds = asked.length ? await reposExist(k, asked) : new Map();
+  const kinds = asked.length ? await attempt(k, [], () => reposExist(k, asked), new Map()) : new Map();
   const known = new Set(k.snapshot.repos.map((r) => r.rel));
   const live = new Set(asked.filter((rel) => kinds.get(rel) === "d"));
-  for (const rel of await modulesOf(k, [...known, ...live])) if (!known.has(rel)) live.add(rel);
+  const folders = new Map(); // a submodule of a worktree outside the project folder: where its files lie
+  const supers = [...known, ...live];
+  for (const some of k.goOn ? supers.map((rel) => [rel]) : [supers]) {
+    const modules = await attempt(k, some.map((rel) => `${shown(k, rel)} (submodules)`), () => modulesOf(k, some), []);
+    for (const { rel, folder } of modules) if (!known.has(rel)) { live.add(rel); if (folder) folders.set(rel, folder); }
+  }
   const states = new Map();
-  for (const rel of [...live].sort()) states.set(rel, await statusOfTheCopy(k, { rel }));
+  const asIs = []; // “delete anyway”: git cannot read it — its files and its `.git` go into the tar as they are
+  for (const rel of [...live].sort()) {
+    const st = await attempt(k, isGitFolder(rel) ? [rel] : [], () => statusOfTheCopy(k, { rel }));
+    if (st) states.set(rel, { ...st, ...(folders.has(rel) ? { folder: folders.get(rel) } : {}) });
+    else if (!isGitFolder(rel)) asIs.push(rel);
+  }
   const mains = [...[...statuses.values()].map((st) => ({ st })), ...[...states].filter(([rel, st]) => !st.worktrees.includes(k.pathOf(rel))).map(([rel, st]) => ({ rel, st }))];
   for (const rel of [...states.keys()]) if (mains.some((m) => m.rel !== rel && m.st.worktrees.includes(k.pathOf(rel)))) states.delete(rel);
-  return { fresh: [...states.keys()], gitfile: asked.filter((rel) => kinds.get(rel) !== "d").sort(), states };
+  return { fresh: [...states.keys()], gitfile: [...asked.filter((rel) => kinds.get(rel) !== "d"), ...asIs].sort(), states };
 }
 
 export async function wip(k, { cwd, kind = "clone", mode = "top", top = [], time, message }) {
   // The names as BYTES (nulBytes) — a name of the layer that is not UTF-8 must arrive with the same bytes that `ls-files
   // -z` names INSIDE the copy, otherwise it is silently missing in the backup. The target itself (`cwd`, the repo or the
   // worktree) also goes first on stdin as bytes, the script changes into it; the command runs in the project folder.
-  // If the target lies below the project folder (every repo, a worktree there), the command runs IN the project folder and
-  // the target is relative; a worktree outside stays its own cwd (target “.”) — its path came as text from `worktree list`.
-  const inProject = cwd === k.projectPath || cwd.startsWith(`${k.projectPath}/`);
-  const target = inProject ? path.relative(k.projectPath, cwd) || "." : ".";
-  const r = await k.run(inProject ? k.projectPath : cwd, "perl", ["-e", WIP, mode, String(time), message, kind], { stdin: nulBytes([target, ...top]), what: T("the backup (WIP)") });
+  // If the target lies below the project folder (every repo, a worktree there) it is relative, a worktree outside absolute.
+  const target = withinProject(k, cwd) ? path.relative(k.projectPath, cwd) || "." : cwd;
+  const r = await k.run(k.projectPath, "perl", ["-e", WIP, mode, String(time), message, kind], { stdin: nulBytes([target, ...top]), what: T("the backup (WIP)") });
   if (r.code !== 0) throw error(T`Backup (WIP) in ${cwd} failed (exit ${r.code ?? r.signal}): ${last(r.stderr)}`, "COPY_BACKUP");
-  const missed = [...String(r.stdout).matchAll(/^missed=([0-9a-f]+)$/gm)].map((m) => nameFromBytes(Buffer.from(m[1], "hex")));
+  const names = (kind) => [...String(r.stdout).matchAll(new RegExp(`^${kind}=([0-9a-f]+)$`, "gm"))].map((m) => nameFromBytes(Buffer.from(m[1], "hex")));
+  const [missed, ignored] = [names("missed"), names("ignored")];
   const z = Object.fromEntries(String(r.stdout).split("\n").filter(Boolean).map((l) => { const i = l.indexOf("="); return i < 0 ? [l, true] : [l.slice(0, i), l.slice(i + 1)]; }));
   if (z.gitfile || z["no-worktree"]) return { without: z.gitfile ? "gitfile" : "no-worktree" };
   const id = String(z.id || "");
   if (!refValid(`refs/cbase/wip/${id}`)) throw error(T`Backup (WIP) in ${cwd}: unexpected identifier ${JSON.stringify(id)}`, "COPY_BACKUP");
-  if (z.empty) return { id, empty: true, missed };
+  if (z.empty) return { id, empty: true, missed, ignored };
   if (!HEX.test(String(z.wip || ""))) throw error(T`Backup (WIP) in ${cwd}: no id returned`, "COPY_BACKUP");
-  return { id, oid: z.wip, count: Number(z.count || 0), missed };
+  return { id, oid: z.wip, count: Number(z.count || 0), missed, ignored };
 }
+
+// The open work of a worktree. If git cannot make a commit of it (“delete anyway”): one in the project folder has its files in the
+// upper layer, where they are found as held by no commit; one outside is taken as it is (`paths: null`, layer.js worktreeRest).
+const wipOfWorktree = async (k, cwd, opts) => await attempt(k, [], () => wip(k, { cwd, kind: "wt", mode: "all", ...opts })) || { id: "", failed: true };
 
 const fetchStatus = (k) => store.stackCopy(k.copy.id)?.journal?.data?.fetch || {};
 
@@ -703,23 +794,26 @@ export const wipMessageNew = (k, rel) => `cbase: open work of copy ${k.name} (re
  *  reflog or a detached worktree holds — ONE function for the bundle and the post-check of the clear-away. */
 export async function newRepoWork(k, rel, { listen, time, state }) {
   const message = wipMessageNew(k, rel);
-  const w = isGitFolder(rel) ? { id: "clone", empty: true, missed: [] }
-    : await wip(k, { cwd: k.pathOf(rel), kind: "clone", mode: "top", top: topUnder(listen, rel), time, message });
+  const w = state.folder ? await wip(k, { cwd: state.folder, kind: "clone", mode: "all", time, message })
+    : isGitFolder(rel) ? { id: "clone", empty: true, missed: [], ignored: [] }
+      : await wip(k, { cwd: k.pathOf(rel), kind: "clone", mode: "top", top: topUnder(listen, rel), time, message });
   const worktrees = [];
-  if (!w.without) for (const wt of state.worktrees) worktrees.push({ worktree: wt, w: await wip(k, { cwd: wt, kind: "wt", mode: "all", time, message }) });
+  if (!w.without) for (const wt of state.worktrees) worktrees.push({ worktree: wt, w: await wipOfWorktree(k, wt, { time, message }) });
   const refs = jobsFor(k, { rel, part: rel, refs: [] }, state).filter((a) => a.source.startsWith("refs/cbase/")).map((a) => [a.source, a.oid]);
   return { w, worktrees, refs };
 }
 
 const withinProject = (k, p) => p === k.projectPath || p.startsWith(`${k.projectPath}/`);
-// The proofs (stacks/layer.js) of a repo and of its worktrees in the project folder, and what the WIP of one OUTSIDE it missed.
+// The proofs (stacks/layer.js) of a repo and of its worktrees in the project folder, and what the WIP of one OUTSIDE it missed or
+// git ignores there.
 function proofsOf(k, { rel, at, lfs = [], commit, worktrees, state }) {
   const proofs = commit === undefined ? {} : { [rel]: { at, commit, lfs } };
   const missed = [];
   for (const { worktree, w } of worktrees) {
     const head = state.wtHeads.find((x) => x.path === worktree)?.head || null;
     if (withinProject(k, worktree)) proofs[path.relative(k.projectPath, worktree) || "."] = { at, commit: w.oid || head, lfs };
-    else if (w.missed?.length) missed.push({ worktree, id: w.id, paths: w.missed });
+    else if (w.failed) missed.push({ worktree, paths: null });
+    else if (w.missed?.length || w.ignored?.length) missed.push({ worktree, paths: w.missed || [], ignored: w.ignored || [] });
   }
   return { proofs, missed };
 }
@@ -751,7 +845,7 @@ export async function saveNewRepos(k, { helperInst, listen, fresh, states = new 
   const toSave = [...fresh];
   const open = Object.keys(numbers).filter((rel) => !fresh.includes(rel) && !withoutBundle[rel] && !bundleExists(k, numbers[rel])).sort();
   if (open.length) {
-    const found = await reposExist(k, open);
+    const found = await attempt(k, open, () => reposExist(k, open), new Map());
     for (const rel of open) {
       if (found.get(rel) === "d") { toSave.push(rel); continue; }
       withoutBundle[rel] = found.get(rel) === "g" ? "gitfile" : "gone";
@@ -760,38 +854,68 @@ export async function saveNewRepos(k, { helperInst, listen, fresh, states = new 
   }
   for (const rel of toSave) {
     delete withoutBundle[rel];
-    const st = states.get(rel) || await statusOfTheCopy(k, { rel });
-    const { w, worktrees, refs } = await newRepoWork(k, rel, { listen, time, state: st });
-    if (w.without) { withoutBundle[rel] = w.without; out.push({ rel, without: w.without }); continue; }
-    if (refs.length) {
-      const r = await k.run(k.projectPath, "perl", ["-e", KEEP_REFS], { stdin: nulBytes([rel, ...refs.flat()]), what: T("the refs of a new repo") });
-      if (r.code !== 0) throw error(T`Backup (WIP) in ${rel} failed (exit ${r.code ?? r.signal}): ${last(r.stderr)}`, "COPY_BACKUP");
-    }
     const j = Number(numbers[rel]);
-    const file = k.location.bundle(j);
-    const cap = bundleCap();
-    await saveShallow(k, rel, j);
-    try {
-      // The repo as hex of its bytes (BUNDLE), never as text.
-      await execIn(k.container, ["perl", "-e", BUNDLE, k.projectPath, nameBytes(rel).toString("hex"), String(cap)], { user: "agent", stdoutFile: file, capMs: fetchCapMs() });
-    } catch (e) {
-      dismissBackupFile(k.location, file);
-      if (e?.code === 37) { withoutBundle[rel] = "empty"; out.push({ rel, without: "empty" }); continue; }
-      if (e?.code === 36) throw error(T`Bundle of the repo ${rel} above ${cap} bytes (cap, estimated, not measured; knob CBASE_COPY_BUNDLE_CAP) — backup pending`, "COPY_CAP");
-      throw error(T`Bundle of the repo ${rel} failed: ${last(e?.stderr || e?.message)} — backup pending`, "COPY_BACKUP");
+    const z = await attempt(k, isGitFolder(rel) ? [rel] : [], () => saveNewRepo(k, rel, { helperInst, listen, time, j, state: states.get(rel) }));
+    if (!z) {
+      // “Delete anyway”: no bundle that can be restored — the repo goes into the tar as it is, with its `.git`.
+      dismissBackupFile(k.location, k.location.bundle(j));
+      withoutBundle[rel] = "raw";
+      for (const wt of states.get(rel)?.worktrees || []) if (!withinProject(k, wt)) missed.push({ worktree: wt, paths: null });
+      out.push({ rel, without: "raw" });
+      continue;
     }
-    const oids = [...st.refs.values(), ...st.tags.values(), ...st.notes.values(), ...refs.map((x) => x[1]), w.oid, ...worktrees.map((x) => x.w.oid)].filter(Boolean);
-    const reason = await trialRestore({ helperInst, cwd: k.projectPath, bundle: file, shallow: k.location.shallow(j), target: k.location.root.trial(j), oids: [...new Set(oids)] });
-    if (reason) throw pending(T`the bundle of the repo ${rel} cannot be restored: ${reason}`, "COPY_UNSECURED", [rel]);
-    const z = proofsOf(k, { rel, at: k.location.root.trial(j), commit: w.oid || st.head, worktrees, state: st });
+    if (z.without) { withoutBundle[rel] = z.without; out.push({ rel, without: z.without }); continue; }
     Object.assign(proofs, z.proofs);
     missed.push(...z.missed);
-    out.push({ rel, bundle: file, size: fs.statSync(file).size, wip: w.oid || null });
+    out.push(z.entry);
   }
   // What needs no bundle (a repo without a ref, a `.git` that is no repo) is in the journal — the clear-away only
   // removes once every other bundle is there (backedUpRepos).
   await copyJournal(k.copy.id).note({ fetch: { ...fetchStatus(k), fresh: numbers, withoutBundle } });
   return { list: out, proofs, missed };
+}
+
+// One new repo → `{ without }` or `{ entry, proofs, missed }`.
+async function saveNewRepo(k, rel, { helperInst, listen, time, j, state }) {
+  const st = state || await statusOfTheCopy(k, { rel });
+  const { w, worktrees, refs } = await newRepoWork(k, rel, { listen, time, state: st });
+  if (w.without) return { without: w.without };
+  if (refs.length) {
+    const r = await k.run(k.projectPath, "perl", ["-e", KEEP_REFS], { stdin: nulBytes([rel, ...refs.flat()]), what: T("the refs of a new repo") });
+    if (r.code !== 0) throw error(T`Backup (WIP) in ${rel} failed (exit ${r.code ?? r.signal}): ${last(r.stderr)}`, "COPY_BACKUP");
+  }
+  const file = k.location.bundle(j);
+  const cap = bundleCap();
+  await saveShallow(k, rel, j);
+  try {
+    // The repo as hex of its bytes (BUNDLE), never as text.
+    await execIn(k.container, ["perl", "-e", BUNDLE, k.projectPath, nameBytes(rel).toString("hex"), String(cap)], { user: "agent", stdoutFile: file, capMs: fetchCapMs() });
+  } catch (e) {
+    dismissBackupFile(k.location, file);
+    if (e?.code === 37) return { without: "empty" };
+    if (e?.code === 36) throw pending(T`Bundle of the repo ${rel} above ${cap} bytes (cap, estimated, not measured; knob CBASE_COPY_BUNDLE_CAP) — backup pending`, "COPY_CAP", [rel]);
+    const partial = await partialSource(k, rel);
+    const why = last(e?.stderr || e?.message);
+    throw pending(partial === null ? T`Bundle of the repo ${rel} failed: ${why} — backup pending`
+      : T`Bundle of the repo ${rel} failed: it is a partial clone, and its source ${partial} does not hand out the missing objects: ${why}. Make the source reachable and delete the copy again, or delete it anyway: then the repo is kept as it is, without what was never downloaded`, "COPY_BACKUP", [rel]);
+  }
+  const oids = [...st.refs.values(), ...st.tags.values(), ...st.notes.values(), ...st.others.values(), ...refs.map((x) => x[1]), w.oid, ...worktrees.map((x) => x.w.oid)].filter(Boolean);
+  const reason = await trialRestore({ helperInst, cwd: k.projectPath, bundle: file, shallow: k.location.shallow(j), target: k.location.root.trial(j), oids: [...new Set(oids)] });
+  if (reason) throw pending(T`the bundle of the repo ${rel} cannot be restored: ${reason}`, "COPY_UNSECURED", [rel]);
+  const outside = st.folder ? [{ worktree: st.folder, w }] : [];
+  return {
+    entry: { rel, bundle: file, size: fs.statSync(file).size, wip: w.oid || null },
+    ...proofsOf(k, { rel, at: k.location.root.trial(j), commit: w.oid || st.head, worktrees: [...worktrees, ...outside], state: st }),
+  };
+}
+
+// The source of a partial clone (`git clone --filter`), whose missing objects only it has — null if the repo is none.
+async function partialSource(k, rel) {
+  const r = await k.run(k.pathOf(rel), "git", ["config", "--get-regexp", "^remote\\..*\\.promisor$"], { what: "git config" }).catch(() => null);
+  const name = /^remote\.(.*)\.promisor true$/m.exec(String(r?.stdout || ""))?.[1];
+  if (!name) return null;
+  const url = await k.run(k.pathOf(rel), "git", ["remote", "get-url", name], { what: "git remote" }).catch(() => null);
+  return String(url?.stdout || "").trim().replace(/\/\/[^/@]*@/, "//") || name;
 }
 
 async function saveShallow(k, rel, j) {
@@ -806,9 +930,10 @@ async function saveShallow(k, rel, j) {
  *  ONE function for the backup and the post-check of the clear-away (the same messages, the same date ⇒ the same state yields the
  *  same id). The messages are commit messages in the user's repo and keep their wording. */
 export async function wipOfTheRepos(k, repo, state, listen, time) {
-  const out = [{ target: "clone", w: await wip(k, { cwd: k.pathOf(repo.rel), kind: "clone", mode: "top", top: topUnder(listen, repo.rel), time, message: `cbase: open work of copy ${k.name}` }) }];
+  const own = await attempt(k, [], () => wip(k, { cwd: k.pathOf(repo.rel), kind: "clone", mode: "top", top: topUnder(listen, repo.rel), time, message: `cbase: open work of copy ${k.name}` }));
+  const out = [{ target: "clone", w: own || { id: "clone", failed: true } }];
   for (const wt of state?.worktrees || []) {
-    out.push({ target: wt, w: await wip(k, { cwd: wt, kind: "wt", mode: "all", time, message: `cbase: open work of copy ${k.name} (worktree)` }) });
+    out.push({ target: wt, w: await wipOfWorktree(k, wt, { time, message: `cbase: open work of copy ${k.name} (worktree)` }) });
   }
   return out;
 }
@@ -827,11 +952,13 @@ export async function saveOpenWork(k, { helperInst, statuses, listen, time }) {
   const missed = [];
   for (const repo of k.snapshot.repos.filter((r) => !r.projectRepo)) {
     const state = statuses.get(repo.part);
+    if (!state) continue; // “delete anyway”: no commit is proven, so all its files go into the tar
     const ws = await wipOfTheRepos(k, repo, state, listen, time);
     const jobs = ws.filter(({ w }) => w.oid).map(({ target, w }) => ({
       source: `refs/cbase/wip/${w.id}`, target: copyTarget(k.name, target === "clone" ? "wip" : `wip-${w.id.slice(3)}`), oid: w.oid, onlyNew: true,
     }));
     const { results: _e, ...r } = await fetchRepo(k, { helperInst, repo, jobs });
+    if (k.goOn) for (const { w } of ws) if (w.oid && !r.fetched.some((g) => g.oid === w.oid)) w.failed = true;
     wips[repo.part] = Object.fromEntries(ws.map(({ target, w }) => [target, w]));
     const z = proofsOf(k, {
       rel: repo.rel, at: k.pathOf(repo.rel), lfs: lfsOf(k.pathOf(repo.rel)), commit: ws[0].w.oid || state.head,
@@ -845,14 +972,14 @@ export async function saveOpenWork(k, { helperInst, statuses, listen, time }) {
 }
 
 /**
- * What the commits do not hold (stacks/layer.js layerFiles) — `{ ignored, open }`, `open` including what the WIP of a worktree
- * outside the layers missed. Every way that deletes a copy asks this function, and so does the fetch.
+ * What the commits do not hold (stacks/layer.js layerFiles) — `{ ignored, open, dependent }`, including what lies in a worktree
+ * outside the layers (`dependent` only its dependency folders, those of the layers are in `listen`). Every way that deletes a copy asks this function, and so does the fetch.
  */
 export async function restOfTheCopy(k, { helper, helperInst, listen, statuses, states, gitfile, proofs, missed }) {
   const owners = new Map(k.snapshot.repos.map((r) => [r.rel, "repo"]));
   const dead = new Set(gitfile);
   // “gone”: no repo lies there any more — what still lies below counts as in no repo.
-  for (const g of backedUpRepos(k)) { const no = g.without === "gitfile" || g.without === "gone"; owners.set(g.rel, no ? "without" : "repo"); if (no) dead.add(g.rel); }
+  for (const g of backedUpRepos(k)) { const no = ["gitfile", "gone", "raw"].includes(g.without); owners.set(g.rel, no ? "without" : "repo"); if (no) dead.add(g.rel); }
   for (const st of [...statuses.values(), ...states.values()]) {
     for (const wt of st.worktrees) {
       const rel = path.relative(k.projectPath, wt);
@@ -862,7 +989,8 @@ export async function restOfTheCopy(k, { helper, helperInst, listen, statuses, s
   for (const rel of dead) owners.set(rel, "without");
   for (const n of k.snapshot.notLinked || []) if (n.reason !== "embedded" && !owners.has(n.rel)) owners.set(n.rel, "without");
   const { ignored, open } = await layerFiles(k, { helperInst, listen, owners, proofs, gitKept: (rel) => owners.get(rel) === "repo" });
-  return { ignored, open: [...open, ...await worktreeRest(k, { helper, missed })] };
+  const outside = await worktreeRest(k, { helper, missed });
+  return { ignored: [...ignored, ...outside.ignored], open: [...open, ...outside.open], dependent: outside.dependent };
 }
 
 /** The bundles the journal knows: `[{ rel, bundle, present, without }]` — for the clear-away (remove only when each is there;
@@ -898,7 +1026,7 @@ export async function retrieveRepos(k, { helperInst, rels }) {
 export async function fetchLfs(k, { helperInst }) {
   const out = [];
   for (const repo of k.snapshot.repos) {
-    const r = await copyLfs({ helperInst, location: k.location, part: repo.part, mainPath: k.pathOf(repo.rel) });
+    const r = await attempt(k, [`${shown(k, repo.rel)} (LFS)`], () => copyLfs({ helperInst, location: k.location, part: repo.part, mainPath: k.pathOf(repo.rel) }), { denied: [] });
     if (r.copied || r.existing || r.denied.length) out.push({ part: repo.part, rel: repo.rel, ...r });
   }
   return out;
@@ -915,11 +1043,13 @@ export async function fetchLfs(k, { helperInst }) {
 export async function fetchProjectRepo(k, { helperInst, listen }) {
   const repo = k.snapshot.repos.find((r) => r.projectRepo);
   if (!repo) return null;
-  const c = await commitInTheCopy(k, { top: topUnder(listen, repo.rel) });
-  const state = await statusOfTheCopy(k, repo);
+  const c = await attempt(k, [], () => commitInTheCopy(k, { top: topUnder(listen, repo.rel) }), { commit: null }); // without it the files go into the tar
+  const state = await attempt(k, [shown(k, repo.rel)], () => statusOfTheCopy(k, repo));
+  if (!state) return null;
   const { results, fetched, error: f, trap } = await fetchRepo(k, { helperInst, repo, jobs: jobsFor(k, repo, state) });
-  const lfs = await copyLfs({ helperInst, location: k.location, part: repo.part, mainPath: k.pathOf(repo.rel) });
-  const z = await mergeProjectRepo(k, { helperInst, results, start: k.start?.get(repo.part) || null });
+  const lfs = await attempt(k, [`${shown(k, repo.rel)} (LFS)`], () => copyLfs({ helperInst, location: k.location, part: repo.part, mainPath: k.pathOf(repo.rel) }), { denied: [] });
+  // Not merged, the commits still lie on their refs.
+  const z = await attempt(k, [], () => mergeProjectRepo(k, { helperInst, results, start: k.start?.get(repo.part) || null }), { mainCommit: null, together: null });
   return { part: repo.part, rel: repo.rel, proof: { at: k.pathOf(repo.rel), commit: state.head, lfs: lfsOf(k.pathOf(repo.rel)) }, copyCommit: c.commit, fetched, error: f, trap, ...(lfs.copied || lfs.existing || lfs.denied.length ? { lfs } : {}), ...z };
 }
 
@@ -954,7 +1084,7 @@ export async function fetchEverything(k, { retrieve = [], home, system } = {}) {
         const proofs = { ...saved.proofs, ...work.proofs, ...(projectRepo ? { [projectRepo.rel]: projectRepo.proof } : {}) };
         const rest = await restOfTheCopy(k, { helper, helperInst, listen, statuses, states, gitfile, proofs, missed: [...saved.missed, ...work.missed] });
         if (rest.open.length) {
-          open = await tarOpenFiles(k, { helper, open: rest.open });
+          open = (await tarOpenFiles(k, { helper, open: rest.open })).tar;
           notSecured.push(...(await openNotInTar(k, { helper, open: rest.open })).map((d) => d.rel));
         }
       } catch (e) {

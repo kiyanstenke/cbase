@@ -8,8 +8,8 @@
 //   reason in the row and in the report. `home`/`system`/`data` are test seams (default: home of B, SYSTEM_PATHS, DIRS.data),
 //   `root`/`addresses` those of the creation when the copy's container is missing (projectbox/instance.js; empty in the product).
 //   `anyway` (“delete anyway”, only a human's second explicit step after a stopped backup — stacks/routes.js): steps
-//   1–4 back up what they can, a failure in them goes into the report (`anyway: { error, notSecured }`) instead of
-//   stopping, then step 5.
+//   1–4 back up part by part (layer.js attempt: per repo, worktree, file). A part that fails costs no other its backup; it goes
+//   into the report (`anyway: { error, notSecured }`, by name) instead of stopping, then step 5. It belongs to this one call.
 //   By the state of the row:
 //     waiting_*                straight to `removed` (no build, nothing to fetch) — report `{ discarded: true }`.
 //     build                    nothing changed, `earmarked` waiting for the build — only a ready copy is cleared away (the
@@ -51,20 +51,18 @@
 //      them anyway; this way what they still write while stopping lands in the first backup, and a stack that writes into a
 //      versioned path no longer makes the post-check fail on every call. The report lists it (services, containers, and
 //      what kept running or could not be read).
-//   1. fetch (stacks/fetch.js): new repos (WIP + bundle, restored on trial — also every one into whose `.git` the copy
-//      wrote, and submodules; one numbered earlier that disappeared, as `gone`), the branches of
-//      every code repo including stash, tags, notes and detached
-//      worktree heads (`stashes` in the report), LFS. Afterwards every repo the journal knows has its bundle or the reason
-//      why it needs none — otherwise the step stays open.
+//   1. fetch (stacks/fetch.js): the code repos first, then new repos (WIP + bundle, restored on trial — also every one into
+//      whose `.git` the copy wrote, and submodules; one numbered earlier that disappeared, as `gone`), LFS. Of a code repo:
+//      the branches including stash, autostash, tags, notes, other refs and detached worktree heads (`stashes` in the
+//      report). Afterwards every repo the journal knows has its bundle or the reason why it needs none — otherwise the step
+//      stays open.
 //   2. save: per code repo the backup `refs/cbase/wip/clone` (only the upper layer) → `copy/<name>/wip`, per worktree of
 //      the copy `wt-<id>` (everything untracked — it does not lie in the overlay) → `copy/<name>/wip-<id>`; both `onlyNew`
 //      (a backup never pushes a branch forward — occupied ⇒ fallback ref); then LFS once more.
 //   3. projectRepo (stacks/project-repo-copy.js, with hook); the LFS objects that only this commit creates are fetched by
 //      fetch.js fetchProjectRepo before the merge.
-//   A ref not fetched in 1–3 (object missing, fsck) is an error: “Backup pending”. Likewise a worktree of the copy
-//   whose path is not UTF-8 or carries a line break (state `findings`): its open work would bypass the backup — 1, 2 and 4
-//   stop before it (withoutWorktreeFinding). And a search for repos in a dependency folder that stopped at the cap (record
-//   `x` of the list): 1 and 4 stop (searchesComplete, COPY_CAP).
+//   A ref not fetched in 1–3 (object missing, fsck) is an error: “Backup pending”. And a search for repos in a dependency
+//   folder that stopped at the cap (record `x` of the list): 1 and 4 stop (searchesComplete, COPY_CAP).
 //   4. layer: first the safety net — every folder into whose `.git` the copy wrote is a part of the snapshot or backed up,
 //      otherwise “Backup pending”. Then every file of the upper layers that no commit of 1–3 holds (stacks/layer.js — read
 //      back and compared): what git ignores there is only named, everything else (in no repo, unreadable for the agent, …)
@@ -127,9 +125,9 @@ import { locationFor, worktreeRoot } from "../runs/runtime-location.js";
 import { serverEnds } from "../runs/server-end.js";
 import {
   jobsFor, backedUpRepos, fetchCodeRepos, fetchLfs, fetchProjectRepo, copyContext, foundRepos, newRepoWork, restOfTheCopy,
-  retrieveRepos, saveNewRepos, saveOpenWork, statusOfTheCopy, statusesOfTheCopy, wip, wipOfTheRepos,
+  retrieveRepos, saveNewRepos, saveOpenWork, statusesOfTheCopy, wip, wipOfTheRepos,
 } from "./fetch.js";
-import { firstNames, openNotInTar, pathError, pending, tarCap, tarOpenFiles, topUnder, under, upperLists } from "./layer.js";
+import { attempt, firstNames, openLeft, openNotInTar, pathError, pending, refShown, shown, tarCap, tarEntries, tarOpenFiles, topUnder, under, upperLists } from "./layer.js";
 import { neverBuilt } from "./inset.js";
 import { removeCopyWorktrees, createBackup, cleanUpBackup, dismissBackupFile } from "./objects.js";
 import { copyLocation } from "./location.js";
@@ -161,22 +159,11 @@ const folderStands = (p) => { try { return fs.lstatSync(p).isDirectory(); } catc
 
 // ── The steps ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-function checkFetched(what, entries) {
+function checkFetched(k, what, entries) {
   // The FIRST line: the program puts the error lines first (returnPath.js `fetch`) — the last one was git's hint about
   // `git remote prune`, not the blocking ref.
-  const f = entries.flatMap((r) => (r?.error || []).map((x) => `${r.rel}: ${x.source} — ${String(x.notice).split("\n")[0]}`));
-  if (f.length) throw pending(T`${what}: ${f.length} ref(s) not fetched (${f.slice(0, 3).join("; ")})`, "COPY_FETCH");
-}
-
-// A worktree whose path is not UTF-8 or carries a line break is in the state only as a FINDING (fetch.js stateFromOutput — not in
-// the list of worktrees). stepSave does not back up its open work (WIP only per worktree of that list), and step 5 would
-// take it along. Until it is backed up as bytes, every step that reads the state stops here: “Backup pending”, the
-// copy stays.
-function withoutWorktreeFinding(statuses, step) {
-  const b = [...statuses.values()].flatMap((st) => st.findings || []);
-  if (!b.length) return;
-  const names = b.slice(0, 3).map((x) => JSON.stringify(String(x.worktree))).join(", ");
-  throw pending(T`${step}: ${b.length} worktree(s) of the copy with a path that is not UTF-8 or carries a line break (${names}${b.length > 3 ? ` (+${b.length - 3})` : ""}) — their open work cannot be backed up; rename the worktree in the copy (worktree move) or remove it`);
+  const f = entries.flatMap((r) => (r?.error || []).map((x) => ({ ref: refShown(k, r.rel, x.source), text: `${r.rel}: ${x.source} — ${String(x.notice).split("\n")[0]}` })));
+  if (f.length) throw pending(T`${what}: ${f.length} ref(s) not fetched (${f.slice(0, 3).map((x) => x.text).join("; ")})`, "COPY_FETCH", f.map((x) => x.ref));
 }
 
 // If the search for repos in a dependency folder stopped at the cap (returnPath.js DEP_SEARCH_CAP, record `x`), a repo of
@@ -185,7 +172,7 @@ function withoutWorktreeFinding(statuses, step) {
 function searchesComplete(listen, step) {
   const open = (listen.depIncomplete || []).map((x) => x.rel);
   if (!open.length) return;
-  throw pending(T`${step}: the search for repos in ${open.slice(0, 5).join(", ")}${open.length > 5 ? ` (+${open.length - 5})` : ""} stopped (more than ${depSearchCap()} entries — cap, estimated, not measured; knob CBASE_COPY_DEP_SEARCH_CAP); a repo in there would have no bundle`, "COPY_CAP");
+  throw pending(T`${step}: the search for repos in ${open.slice(0, 5).join(", ")}${open.length > 5 ? ` (+${open.length - 5})` : ""} stopped (more than ${depSearchCap()} entries — cap, estimated, not measured; knob CBASE_COPY_DEP_SEARCH_CAP); a repo in there would have no bundle`, "COPY_CAP", open);
 }
 
 const shortRepos = (repos) => repos.map((r) => ({ part: r.part, rel: r.rel, fetched: r.fetched.map((g) => ({ source: g.source, target: g.target, fallback: g.fallback })), error: r.error }));
@@ -202,7 +189,7 @@ const sorted = (m) => [...m].map(([n, o]) => `${n} ${o}`).sort();
 /** The fingerprint of a state (COPY_STATUS, fetch.js stateFromOutput) — everything a backup fetches or names, in a fixed order. */
 function statusFingerprint(st) {
   const form = {
-    refs: sorted(st.refs), tags: sorted(st.tags), notes: sorted(st.notes), stash: st.stash, reflog: st.reflog,
+    refs: sorted(st.refs), tags: sorted(st.tags), notes: sorted(st.notes), others: sorted(st.others), stash: st.stash, autostash: st.autostash, reflog: st.reflog,
     symref: st.symref, head: st.head, worktrees: [...st.worktrees].sort(),
     headers: st.wtHeads.map((w) => `${w.detached ? 1 : 0} ${w.head || "-"} ${w.id} ${w.path || ""}`).sort(),
     embedded: [...st.embedded].sort(), gitfile: [...st.gitfile].sort(),
@@ -216,23 +203,22 @@ async function newFingerprint(k, rel, listen, time, state) {
 }
 
 async function stepFetch(k, { helper, helperInst, time, backedUp }) {
+  // The code repos first: what somebody committed there is safe before anything else can fail.
   const statuses = await statusesOfTheCopy(k);
-  withoutWorktreeFinding(statuses, "fetch");
+  const repos = await fetchCodeRepos(k, { helperInst, statuses });
+  await attempt(k, null, async () => checkFetched(k, "fetch", repos));
+  backedUp.refs = Object.fromEntries(repos.map((r) => [r.part, fetchedAs(r.fetched)]));
   const listen = await upperLists(k, helper);
-  searchesComplete(listen, "fetch");
+  await attempt(k, null, async () => searchesComplete(listen, "fetch"));
   const { fresh, gitfile, states } = await foundRepos(k, { statuses, listen });
-  withoutWorktreeFinding(states, "fetch");
   // The fingerprint of every new repo BEFORE its bundle — what happens in it afterwards is seen by the post-check.
   const newFingerprints = {};
-  for (const rel of fresh) newFingerprints[rel] = await newFingerprint(k, rel, listen, time, states.get(rel));
+  for (const rel of fresh) newFingerprints[rel] = await attempt(k, [], () => newFingerprint(k, rel, listen, time, states.get(rel)));
   const { list: newR, proofs, missed } = await saveNewRepos(k, { helperInst, listen, fresh, states, time });
   // Every repo the journal knows has its bundle here or the reason why it needs none — otherwise the step stays open (the
   // next attempt repeats it) instead of step 5 repeating “bundle missing” forever.
-  const missing = backedUpRepos(k).filter((g) => !g.present && !g.without);
-  if (missing.length) throw pending(T`fetch: bundle missing for ${missing.map((g) => g.rel).join(", ")}`);
-  const repos = await fetchCodeRepos(k, { helperInst, statuses });
-  checkFetched("fetch", repos);
-  backedUp.refs = Object.fromEntries(repos.map((r) => [r.part, fetchedAs(r.fetched)]));
+  const missing = backedUpRepos(k).filter((g) => !g.present && !g.without).map((g) => g.rel);
+  await attempt(k, null, async () => { if (missing.length) throw pending(T`fetch: bundle missing for ${missing.join(", ")}`, "COPY_BACKUP", missing); });
   backedUp.fresh = newFingerprints;
   backedUp.held = { ...(backedUp.held || {}), fresh: { proofs, missed } };
   const lfs = await fetchLfs(k, { helperInst });
@@ -246,10 +232,10 @@ async function stepFetch(k, { helper, helperInst, time, backedUp }) {
 
 async function stepSave(k, { helper, helperInst, time, backedUp }) {
   const statuses = await statusesOfTheCopy(k);
-  withoutWorktreeFinding(statuses, "save");
   const listen = await upperLists(k, helper);
   const { repos, wips, proofs, missed } = await saveOpenWork(k, { helperInst, statuses, listen, time });
-  checkFetched("save", repos);
+  // “Delete anyway”: open work that did not get into main as a commit goes into the tar (saveOpenWork) — it is not lost here.
+  await attempt(k, [], async () => checkFetched(k, "save", repos));
   backedUp.wip = Object.fromEntries(Object.entries(wips).map(([part, ws]) => [part, Object.fromEntries(Object.entries(ws).map(([target, w]) => [target, wipValue(w)]))]));
   backedUp.held = { ...(backedUp.held || {}), work: { proofs, missed } };
   return {
@@ -261,7 +247,7 @@ async function stepSave(k, { helper, helperInst, time, backedUp }) {
 async function stepProjectRepo(k, { helper, helperInst, backedUp }) {
   const listen = await upperLists(k, helper);
   const pr = await fetchProjectRepo(k, { helperInst, listen });
-  if (pr) checkFetched("projectRepo", [pr]);
+  if (pr) await attempt(k, null, async () => checkFetched(k, "projectRepo", [pr]));
   backedUp.projectRepo = pr ? fetchedAs(pr.fetched) : null;
   backedUp.held = { ...(backedUp.held || {}), projectRepo: { proofs: pr ? { [pr.rel]: pr.proof } : {}, missed: [] } };
   const { proof: _p, ...rest } = pr || {};
@@ -298,70 +284,76 @@ const heldBy = (backedUp) => {
 
 async function postCheck(k, { helper, helperInst, time, backedUp }) {
   const deviation = [];
+  const names = [];
+  const differs = (name, text) => { deviation.push(text); names.push(name); };
   const statuses = await statusesOfTheCopy(k);
-  withoutWorktreeFinding(statuses, T("post-check"));
   const listen = await upperLists(k, helper);
-  searchesComplete(listen, T("post-check"));
+  await attempt(k, null, async () => searchesComplete(listen, T("post-check")));
   for (const repo of codeRepos(k)) {
     const st = statuses.get(repo.part);
     const refs = backedUp.refs?.[repo.part];
     const wips = backedUp.wip?.[repo.part];
-    if (!refs || !wips) { deviation.push(T`${repo.rel}: no backed-up state in the journal`); continue; }
-    const open = jobsFor(k, repo, st).filter((a) => refs[a.source] !== a.oid);
-    if (open.length) deviation.push(T`${repo.rel}: ${open.length} ref(s) new or moved (${open.slice(0, 3).map((a) => a.source).join(", ")})`);
+    if (k.goOn && !(st && refs && wips)) continue; // could not be backed up, and is named
+    if (!refs || !wips) { differs(repo.rel, T`${repo.rel}: no backed-up state in the journal`); continue; }
+    const open = jobsFor(k, repo, st).filter((a) => refs[a.source] !== a.oid && !k.named?.has(refShown(k, repo.rel, a.source)));
+    if (open.length) differs(repo.rel, T`${repo.rel}: ${open.length} ref(s) new or moved (${open.slice(0, 3).map((a) => a.source).join(", ")})`);
     for (const { target, w } of await wipOfTheRepos(k, repo, st, listen, time)) {
-      if (wips[target] !== wipValue(w)) deviation.push(target === "clone" ? T`${repo.rel}: open work changed` : T`${repo.rel}: open work in the worktree ${target} changed`);
+      if (wips[target] !== wipValue(w)) differs(target === "clone" ? repo.rel : target, target === "clone" ? T`${repo.rel}: open work changed` : T`${repo.rel}: open work in the worktree ${target} changed`);
     }
   }
   const { fresh, gitfile, states } = await foundRepos(k, { statuses, listen });
   const newPrior = backedUp.fresh || null;
-  if (!newPrior) deviation.push(T("new repos: no backed-up state in the journal"));
+  if (!newPrior) { if (!k.goOn) differs(T("new repos"), T("new repos: no backed-up state in the journal")); }
   else {
     for (const rel of fresh) {
-      if (!(rel in newPrior)) deviation.push(T`new repo ${rel}: created after the fetch`);
-      else if (newPrior[rel] !== await newFingerprint(k, rel, listen, time, states.get(rel))) deviation.push(T`new repo ${rel}: changed after its bundle`);
+      if (!(rel in newPrior)) differs(rel, T`new repo ${rel}: created after the fetch`);
+      // null (“delete anyway”): it is in the tar as it is, compared below.
+      else if (newPrior[rel] !== null && newPrior[rel] !== await attempt(k, [], () => newFingerprint(k, rel, listen, time, states.get(rel)), newPrior[rel])) differs(rel, T`new repo ${rel}: changed after its bundle`);
     }
   }
   const pr = k.snapshot.repos.find((r) => r.projectRepo);
   if (pr) {
     const refs = backedUp.projectRepo;
-    if (!refs) deviation.push(T("Project repo: no backed-up state in the journal"));
-    else {
-      const open = jobsFor(k, pr, await statusOfTheCopy(k, pr)).filter((a) => refs[a.source] !== a.oid);
-      if (open.length) deviation.push(T`Project repo: ${open.length} ref(s) new or moved`);
-      const w = await wip(k, { cwd: k.pathOf(pr.rel), kind: "clone", mode: "top", top: topUnder(listen, pr.rel), time, message: `cbase: post-check of the copy ${k.name}` });
-      if (!w.empty) deviation.push(T("Project repo: open work after the commit"));
+    const st = statuses.get(pr.part);
+    if (!refs) { if (!k.goOn) differs(shown(k, pr.rel), T("Project repo: no backed-up state in the journal")); }
+    else if (st) {
+      const open = jobsFor(k, pr, st).filter((a) => refs[a.source] !== a.oid && !k.named?.has(refShown(k, pr.rel, a.source)));
+      if (open.length) differs(shown(k, pr.rel), T`Project repo: ${open.length} ref(s) new or moved`);
+      const w = await attempt(k, [], () => wip(k, { cwd: k.pathOf(pr.rel), kind: "clone", mode: "top", top: topUnder(listen, pr.rel), time, message: `cbase: post-check of the copy ${k.name}` }));
+      if (w && !w.empty && !k.goOn) differs(shown(k, pr.rel), T("Project repo: open work after the commit"));
     }
   }
   if (!deviation.length) {
     const { open } = await restOfTheCopy(k, { helper, helperInst, listen, statuses, states, gitfile, ...heldBy(backedUp) });
-    const not = (await openNotInTar(k, { helper, open })).map((d) => d.rel);
-    if (not.length) { deviation.push(T`${not.length} open file(s) are not in the backup as they are now (${firstNames(not)})`); deviation.files = not; }
+    const not = (await openNotInTar(k, { helper, open })).map((d) => d.rel).filter((rel) => !k.named?.has(rel));
+    if (not.length) { deviation.push(T`${not.length} open file(s) are not in the backup as they are now (${firstNames(not)})`); names.push(...not); }
   }
-  return deviation;
+  return { deviation, names };
 }
 
 async function stepLayer(k, { helper, helperInst, retrieve, automatic, backedUp: secured }) {
   const statuses = await statusesOfTheCopy(k);
-  withoutWorktreeFinding(statuses, T("upper layer"));
   const listen = await upperLists(k, helper);
-  searchesComplete(listen, T("upper layer"));
+  await attempt(k, null, async () => searchesComplete(listen, T("upper layer")));
   // The safety net: every folder into whose `.git` the copy wrote is a part of the snapshot or backed up (a bundle or the
   // reason why none) — otherwise its history would lie only in the layer, and step 5 would take it along.
   const known = new Set(k.snapshot.repos.map((r) => r.rel));
   const backedUpAll = new Set(backedUpRepos(k).map((g) => g.rel));
-  const notBackedUp = [...listen.gitInside].filter((rel) => rel !== "." && !known.has(rel) && !backedUpAll.has(rel)).sort();
-  if (notBackedUp.length) throw pending(T`layer: the copy wrote into the .git of ${notBackedUp.slice(0, 5).join(", ")}${notBackedUp.length > 5 ? ` (+${notBackedUp.length - 5})` : ""}, without a bundle`);
+  // A `.git` git does not accept as a repo needs none: its files lie in no repo and go into the tar below.
+  const { gitfile, states } = await foundRepos(k, { statuses, listen });
+  const noRepo = new Set(gitfile);
+  const notBackedUp = [...listen.gitInside].filter((rel) => rel !== "." && !known.has(rel) && !backedUpAll.has(rel) && !noRepo.has(rel)).sort();
+  await attempt(k, null, async () => { if (notBackedUp.length) throw pending(T`layer: the copy wrote into the .git of ${firstNames(notBackedUp)}, without a bundle`, "COPY_BACKUP", notBackedUp); });
   // A folder even root cannot list (or a name lstat rejects) may hold anything.
-  if (listen.unreadable.length) {
+  await attempt(k, null, async () => {
     const names = listen.unreadable.map((x) => x.rel);
-    throw pending(T`${names.length} path(s) of the upper layer cannot be read (${firstNames(names)}) — what lies there would be lost`, "COPY_UNSECURED", names);
-  }
+    if (names.length) throw pending(T`${names.length} path(s) of the upper layer cannot be read (${firstNames(names)}) — what lies there would be lost`, "COPY_UNSECURED", names);
+  });
   // The files no commit holds: those git ignores are only named, all others go into the tar (stacks/layer.js). Whether it
   // really holds them is asked by the post-check.
-  const { gitfile, states } = await foundRepos(k, { statuses, listen });
-  const { ignored, open } = await restOfTheCopy(k, { helper, helperInst, listen, statuses, states, gitfile, ...heldBy(secured) });
-  const openTar = open.length ? await tarOpenFiles(k, { helper, open }) : null;
+  const { ignored, open, dependent } = await restOfTheCopy(k, { helper, helperInst, listen, statuses, states, gitfile, ...heldBy(secured) });
+  const { tar: openTar, left } = (open.length && await attempt(k, null, () => tarOpenFiles(k, { helper, open }))) || { tar: null, left: [] };
+  await attempt(k, null, async () => { if (left.length) throw openLeft(left); });
   if (!openTar) dismissBackupFile(k.location, k.location.openTar); // an earlier fetch or round: nothing of it is open any more
   const partPath = new Map(listen.parts.map((t) => [t.part, t]));
 
@@ -377,7 +369,7 @@ async function stepLayer(k, { helper, helperInst, retrieve, automatic, backedUp:
     if (f) { denied.push({ rel: String(rel), reason: f }); continue; }
     if (backedUp.has(rel)) { repos.push(rel); continue; }
     const dep = listen.dependent.find((a) => a.rel === rel);
-    const hits = dep ? [dep] : [...ignored, ...open.filter((d) => !d.root && pathError(d.rel) === null)].filter((d) => d.rel === rel || under(d.rel, rel));
+    const hits = dep ? [dep] : [...ignored, ...open.filter((d) => pathError(d.rel) === null)].filter((d) => d.part).filter((d) => d.rel === rel || under(d.rel, rel));
     if (!hits.length) { denied.push({ rel, reason: T("not in the list of the ignored or unversioned files of the copy") }); continue; }
     for (const t of hits) take(t);
   }
@@ -396,27 +388,27 @@ async function stepLayer(k, { helper, helperInst, retrieve, automatic, backedUp:
   // A read or write error while retrieving is not “denied” — the human asked for the path, and the layer is its only
   // complete version. Step 4 then does not count as done, step 5 does not run; a new attempt retrieves what is still
   // missing (what already came back this time is then listed as occupied in the report).
-  if (broken.length) throw pending(T`Retrieving: ${broken.length} path(s) not retrieved (${broken.slice(0, 3).join("; ")})`, "COPY_RETRIEVE");
+  await attempt(k, broken, async () => { if (broken.length) throw pending(T`Retrieving: ${broken.length} path(s) not retrieved (${broken.slice(0, 3).join("; ")})`, "COPY_RETRIEVE"); });
 
   // automatic ⇒ the ignored files (without dependencies) as ONE tar, never played back.
   let tar = null;
-  if (automatic && ignored.length) {
+  const toKeep = ignored.filter((d) => !d.named);
+  if (automatic && toKeep.length) await attempt(k, [], async () => {
     createBackup(k.location);
     const file = k.location.ignoredTar;
-    const cap = tarCap();
     try {
-      const t = await tarOfTheLayers({ helper, entries: ignored.map((d) => [partPath.get(d.part).path, d.inPart, d.rel]), file, cap });
-      tar = { file, size: t.size, count: ignored.length - t.missingCount, missing: t.missing, ...(t.missingCount > t.missing.length ? { missingCount: t.missingCount, truncated: true } : {}) };
+      const t = await tarOfTheLayers({ helper, entries: tarEntries(k, toKeep), file, cap: tarCap() });
+      tar = { file, size: t.size, count: toKeep.length - t.missingCount, missing: t.missing, ...(t.missingCount > t.missing.length ? { missingCount: t.missingCount, truncated: true } : {}) };
     } catch (e) {
       try { dismissBackupFile(k.location, file); } catch { /* the error above counts */ }
       throw e;
     }
-  }
+  });
   const names = (xs) => xs.map((x) => x.rel);
   return {
-    ignored: list(names(ignored)), dependent: list(names(listen.dependent)), deleted: list(names(listen.deleted)),
+    ignored: list(names(ignored)), dependent: list(names([...listen.dependent, ...dependent])), deleted: list(names(listen.deleted)),
     opaque: list(names(listen.opaque)), special: list(names(listen.special)), unreadable: list(names(listen.unreadable)),
-    back, denied, tar, ...(openTar ? { open: { ...openTar, ...list(names(open)) } } : {}),
+    back, denied, tar, ...(openTar ? { open: { ...openTar, ...list(names(open.filter((d) => !left.includes(d.rel)))) } } : {}),
   };
 }
 
@@ -689,14 +681,23 @@ async function run(copy, opts) {
     }
   }
 
-  // “Delete anyway” (header): what a backup step could not do is written into the report instead of ending the removal.
-  if (opts.anyway) run2.report.anyway = { error: [], notSecured: { count: 0, paths: [] } };
-  const goOn = async (e) => {
+  // “Delete anyway” (header): what a part of the backup could not do is written into the report instead of ending the removal, with
+  // the names of what is not secured. Called per part (layer.js attempt), so nothing else is left out because of it.
+  const named = new Set();
+  const newRound = () => { named.clear(); if (opts.anyway) run2.report.anyway = { error: [], notSecured: list([]) }; };
+  // Continued after a restart: what the steps before it left out stays named.
+  if (from !== CLEAR_AWAY_STEPS[0] && run2.report.anyway) for (const n of run2.report.anyway.notSecured.paths) named.add(n);
+  else newRound();
+  const goOn = async (e, names = []) => {
     if (!opts.anyway || serverEnds()) throw e;
     const a = run2.report.anyway;
-    a.error.push(`${text(e)}${codeOf(e) ? ` (${codeOf(e)})` : ""}`);
-    if (e?.files?.length) a.notSecured = list([...new Set([...a.notSecured.paths, ...e.files])]);
-    console.warn(`[stacks] copy ${pid}/${instance}: deleted anyway despite an incomplete backup — ${a.error[a.error.length - 1]}`);
+    const line = `${text(e)}${codeOf(e) ? ` (${codeOf(e)})` : ""}`;
+    if (!a.error.includes(line)) {
+      a.error.push(line);
+      console.warn(`[stacks] copy ${pid}/${instance}: deleted anyway despite an incomplete backup — ${line}`);
+    }
+    for (const n of names) named.add(n);
+    a.notSecured = list([...named]);
     await remember();
   };
 
@@ -709,7 +710,8 @@ async function run(copy, opts) {
       if (n) return { state: "earmarked", report: { open: n.open } };
     }
     await remember();
-    try { await backUp(); } catch (e) { await goOn(e); }
+    // Not even the copy is reachable: then nothing of it is secured in this round.
+    try { await backUp(); } catch (e) { await goOn(e, [T("everything in the copy that an earlier attempt did not back up")]); }
   }
   async function backUp() {
     // Steps 1–4 need the running copy; if its container is missing, copyRunning creates it anew (header there).
@@ -723,6 +725,7 @@ async function run(copy, opts) {
     openNow.push(...initial.open);
     if (hasHalted(initial)) { run2.report.halted = withHalted(run2.report.halted, initial); await remember(); }
     const k = copyContext(store.stackCopy(copy.id), { data });
+    if (opts.anyway) Object.assign(k, { goOn, named });
     createBackup(location); // the helper mounts it
     try { await withReturnPathHelper({ copy, location, projectPath: k.projectPath, snapshot: k.snapshot, home: opts.home, system: opts.system }, async ({ helper, helperInst }) => {
       const g = run2.backedUp;
@@ -733,7 +736,7 @@ async function run(copy, opts) {
         const again = await holdWriterOn(pid, instance, running.id);
         openNow.push(...again.open);
         if (hasHalted(again)) run2.report.postCheck = withHalted(run2.report.postCheck, again);
-        const deviation = await postCheck(k, { helper, helperInst, time: run2.time, backedUp: g });
+        const { deviation, names } = await postCheck(k, { helper, helperInst, time: run2.time, backedUp: g });
         if (!deviation.length) return;
         const set = `${deviation.slice(0, POST_CHECK_TEXT_MAX).join("; ")}${deviation.length > POST_CHECK_TEXT_MAX ? ` (+${deviation.length - POST_CHECK_TEXT_MAX})` : ""}`;
         if (repeated) {
@@ -741,7 +744,7 @@ async function run(copy, opts) {
           // it could NOT stop, and what it never stops — for that the client has no way except the one named there.
           const notOn = [...new Set(openNow)].map((x) => String(x).slice(0, 240));
           const not = notOn.length ? T` Not stopped: ${notOn.slice(0, 5).join("; ")}${notOn.length > 5 ? ` (+${notOn.length - 5})` : ""}.` : "";
-          throw pending(T`Post-check: the copy is still being written to after the backup (${set}) — nothing removed. Services and stack containers of the copy are stopped by the clear-away itself.${not} End whatever else writes there (a VS Code window, cbase-project) and call the clear-away again`, "COPY_POST_CHECK", deviation.files || []);
+          throw pending(T`Post-check: the copy is still being written to after the backup (${set}) — nothing removed. Services and stack containers of the copy are stopped by the clear-away itself.${not} End whatever else writes there (a VS Code window, cbase-project) and call the clear-away again`, "COPY_POST_CHECK", names);
         }
         repeated = true;
         console.log(`[stacks] copy ${pid}/${instance}: post-check — written after the backup (${set}); steps 1–4 run once more`);
@@ -773,13 +776,14 @@ async function run(copy, opts) {
         if (observerForTest) await observerForTest({ copyId: copy.id, step: s, repeated });
         try {
           await journal.step(s, async () => {
-            try { await effect[s](); } catch (e) { if (e instanceof StillOnce) throw e; await goOn(e); }
+            try { await effect[s](); } catch (e) { if (e instanceof StillOnce) throw e; await goOn(e, e?.files || k.snapshot.repos.map((r) => shown(k, r.rel))); }
             await remember();
           });
         } catch (e) {
           // The post-check differed: the layer step stays announced, not done — from the start (the fetch step), once.
           if (!(e instanceof StillOnce)) throw e;
           i = 0;
+          newRound();
           continue;
         }
         i += 1;

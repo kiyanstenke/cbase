@@ -29,7 +29,7 @@
 //   routes.js without the check of backupPending                          => (9) red (202)
 // No clock: every state is awaited through the promise of the call.
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,42 +39,20 @@ import * as store from "../electron/server/store.js";
 import { copyInstance } from "../electron/server/projectbox/creation.js";
 import { locationFor, worktreeRoot } from "../electron/server/runs/runtime-location.js";
 import { clearAwayCopy } from "../electron/server/stacks/clearAway.js";
-import { copyContext, copyFetch, foundRepos, statusOfTheCopy } from "../electron/server/stacks/fetch.js";
+import { copyFetch, foundRepos, statusOfTheCopy } from "../electron/server/stacks/fetch.js";
 import { backupPending } from "../electron/server/stacks/inset.js";
 import { removeCopy, setCopyClearerForTest } from "../electron/server/stacks/remove.js";
 import { removeJob } from "../electron/server/stacks/state.js";
 import {
-  buildCopy, git, gitCopy, inCopy, situationDefault, withCopy, nothingLeftOver, refs, writeInCopy,
+  buildCopy, commitInCopy, fromBundle, git, gitCopy, hiddenInLayer, inCopy, inTar, lockInCopy, nothingLeftOver, refs, situationDefault,
+  upstream, withCopy, writeInCopy,
 } from "./stacks-copy-harness.mjs";
 
 const FILE_OK = ["-c", "protocol.file.allow=always"];
 const remove = (b, k, more = {}) => clearAwayCopy(k.id, { reason: "test", ...b.opts, ...more });
 const removed = (out) => assert.equal(out.state, "removed", JSON.stringify(out.report).slice(0, 2000));
 
-/** A repo outside the project with `n` commits (u1.txt … un.txt) on `main`. */
-function upstream(ctx, name, n = 3) {
-  const d = path.join(ctx.root, "upstream", name);
-  fs.mkdirSync(d, { recursive: true });
-  git(d, "init", "-q", "-b", "main");
-  for (let i = 1; i <= n; i++) { fs.writeFileSync(path.join(d, `u${i}.txt`), `${i}\n`); git(d, "add", "."); git(d, "commit", "-q", "-m", `u${i}`); }
-  return d;
-}
-function commitInCopy(b, cwd, file, text) {
-  writeInCopy(b, path.join(cwd, file), text);
-  gitCopy(b, cwd, "add", file);
-  gitCopy(b, cwd, "commit", "-q", "-m", file);
-  return gitCopy(b, cwd, "rev-parse", "HEAD");
-}
-/** The refs and files of a bundle, mirrored into a throwaway repo. */
-function fromBundle(file, check) {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-bundle-"));
-  try {
-    execFileSync("git", ["clone", "-q", "--mirror", file, path.join(d, "r")], { stdio: ["ignore", "ignore", "pipe"] });
-    return check(path.join(d, "r"));
-  } finally { fs.rmSync(d, { recursive: true, force: true }); }
-}
 const bundleOf = (out, rel) => out.report.fetch.newRepos.find((n) => n.rel === rel)?.bundle;
-const inTar = (tar, name) => execFileSync("tar", ["-xOf", tar, name], { encoding: "utf8" });
 const has = (cwd, oid) => { try { git(cwd, "cat-file", "-e", `${oid}^{commit}`); return true; } catch { return false; } };
 
 test("(1) a repo cloned with --depth 1 in the copy can be restored: retrieved with its commit, the cut points lie beside its bundle", async () => {
@@ -239,27 +217,6 @@ test("(7) a fetch without removal brings the open work of the code repos; the re
   });
 });
 
-// A file the agent cannot read but root can: locked in the view of the copy, readable in the layer (the helper is root there) —
-// with the view's manifest brought along, so that the fake does not copy it up again.
-function lockInCopy(b, file) {
-  const stateFile = path.join(b.fd.dir, "copy-view", encodeURIComponent(b.copy), "state.json");
-  const s = JSON.parse(fs.readFileSync(stateFile, "utf8"));
-  const z = s.rows.filter((x) => file.startsWith(`${x.target}/`)).sort((x, y) => y.target.length - x.target.length)[0];
-  const rel = path.relative(z.target, file);
-  const m = path.join(z.m, rel);
-  fs.chmodSync(m, 0);
-  const st = fs.lstatSync(m);
-  z.man[rel].id = `${st.ino}:${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.mode}`;
-  fs.writeFileSync(stateFile, JSON.stringify(s));
-}
-// A folder the agent cannot list: only the layer (root) has it, the agent's git never sees it.
-function hiddenInLayer(b, repo, rel, text) {
-  const part = copyContext(store.stackCopy(b.k.id)).snapshot.repos.find((r) => r.rel === repo).part;
-  const file = path.join(b.location.root.layer(part), rel);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text);
-}
-
 test("(8) a file the agent cannot read and a folder it cannot list are in open.tar, the readable work beside them in the WIP", async () => {
   await withCopy(situationDefault, async ({ b }) => {
     const k = await buildCopy(b);
@@ -308,8 +265,8 @@ test("(8b) the same in a worktree outside the project folder: staged with `add -
     }
     // Removing the locked folder needs root as well, which the fake does not have — the backup is what counts here.
     const tar = store.stackCopy(k.id).journal.data.clearAway.report.layer.open;
-    assert.deepEqual(tar?.paths, ["worktrees/wt-agent-x/data/1", "worktrees/wt-agent-x/dump.sql"], JSON.stringify(out.report));
-    assert.equal(inTar(tar.file, "worktrees/wt-agent-x/data/1"), "rows\n");
+    assert.deepEqual(tar?.paths, ["worktrees/agent-x/data/1", "worktrees/agent-x/dump.sql"], JSON.stringify(out.report));
+    assert.equal(inTar(tar.file, "worktrees/agent-x/data/1"), "rows\n");
     assert.equal(git(b.app, "show", "refs/heads/copy/k1/wip-agent-x:forced.log"), "forced");
   });
 });
