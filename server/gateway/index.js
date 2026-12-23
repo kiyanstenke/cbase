@@ -400,7 +400,9 @@ async function handle(req, res) {
     // ── Public file links: without a session (public-links.js) ──
     if (await links.handlePublic(req, res, p, m, clientAddress(req))) return;
 
-    if (/^\/(gw|api)(\/|$)/.test(p) && fromElsewhere(req)) return send(res, 403, { error: "request from another origin", code: "ORIGIN" });
+    // Not GET /gw/admin: it only redirects into the UI, and a link to it may stand anywhere (bookmark page, mail in the browser).
+    const onlyRedirects = p === "/gw/admin" && m === "GET";
+    if (/^\/(gw|api)(\/|$)/.test(p) && !onlyRedirects && fromElsewhere(req)) return send(res, 403, { error: "request from another origin", code: "ORIGIN" });
 
     // ── Gateway API (/gw/*) ──
     if (p === "/gw/info" && m === "GET") {

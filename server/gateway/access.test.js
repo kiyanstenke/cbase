@@ -6,7 +6,7 @@
 //       header (health check, deploy tool on the host) and without GW_SECURE nothing changes.
 //   (2) A request of another page — Sec-Fetch-Site other than same-origin/none, or without it a foreign or "null" Origin — is 403 on
 //       /gw/*, /api/* and every upgrade, and neither changes anything nor reaches the backend. The own page, the desktop client
-//       (Sec-Fetch-Site: none; its tunnel sends neither header) and curl pass; public links and the web UI are not asked.
+//       (Sec-Fetch-Site: none; its tunnel sends neither header) and curl pass; public links, the web UI and GET /gw/admin (only a redirect) are not asked.
 //   (3) Signing out closes the event stream and both kinds of tunnels (cookie, ticket) of THIS session; another session of the same
 //       user keeps its own. A ticket ends with the session that fetched it.
 //
@@ -117,6 +117,12 @@ test("(2) a request of another page is refused before /gw, /api and every upgrad
         up.v.end();
       }
       assert.equal((await ask(gw, "GET", "/", h)).status, 200, "the web UI is not asked");
+      for (const session of [{}, { cookie }]) {
+        const jump = await ask(gw, "GET", "/gw/admin", { ...h, ...session });
+        assert.deepEqual([jump.status, jump.headers.location], [302, "/?settings=administration"], `a link to the administration ${name}`);
+        assert.equal((await ask(gw, "POST", "/gw/admin", { ...h, ...session })).status, 403, "only its GET");
+        assert.equal((await ask(gw, "GET", "/gw/admin/administration", { ...h, ...session })).status, 403, "and only this path");
+      }
       assert.equal((await ask(gw, "GET", "/gw/public/abcdefghijklmnopqrstuvwxyz012345", h)).status, 404, "a public link answers itself");
     }
     assert.equal(count(), before, "no user was created");
