@@ -266,6 +266,16 @@ test("(2) routes: the token of a copy and ?chat=<copy chat> write, read, create,
       assert.match(r.json.content, /overwritten in the copy/);
       mainIntact(`${name} after writing`);
 
+      // A file that is not UTF-8: shown with `notUtf8` and without `sha`, saving it is refused (text-files.test.js (5) for the main).
+      const latin1 = Buffer.from("M\xfcller\n", "latin1");
+      r = await R("POST", "/upload", { dir: "ed", files: [{ path: "latin1.txt", dataB64: latin1.toString("base64") }] });
+      assert.equal(r.status, 200, `${name}: ${JSON.stringify(r.json)}`);
+      r = await R("GET", "/files/read", undefined, "path=ed/latin1.txt");
+      assert.deepEqual([r.json.notUtf8, "sha" in r.json], [true, false], `${name}: ${JSON.stringify(r.json)}`);
+      r = await R("PUT", "/files/write", { path: "ed/latin1.txt", content: `${r.json.content}x` });
+      assert.deepEqual([r.status, r.json.code], [400, "NOT_UTF8"], `${name}: ${JSON.stringify(r.json)}`);
+      assert.ok((await copy.downloadCopy(inst, W, "ed/latin1.txt")).data.equals(latin1), `${name}: the bytes changed`);
+
       // Tree and search see their own.
       r = await R("GET", "/files/tree", undefined, "path=ed");
       assert.ok(r.json.entries.some((e) => e.name === "copy-only.txt"), `${name}: tree without the copy file`);

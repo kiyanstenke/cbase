@@ -16,7 +16,7 @@
 import path from "node:path";
 import * as access from "./runtime/fileAccess.js";
 import { T } from "./i18n.js";
-import { HEAVY_DIRS, CHAIN_DEPTH, CHAINS_READ_MAX, MAX_READ, NAME_SEARCH_MAX_FILES, FAST_WALK_MAX, EMPTY_SEARCH, imageMime, resolveInside, searchDeadlineMs, searchOptions, searchResponse, searchTooLong, toRel } from "./files.js";
+import { HEAVY_DIRS, CHAIN_DEPTH, CHAINS_READ_MAX, MAX_READ, NAME_SEARCH_MAX_FILES, FAST_WALK_MAX, EMPTY_SEARCH, imageMime, resolveInside, searchDeadlineMs, searchOptions, searchResponse, searchTooLong, textReading, toRel, writeError } from "./files.js";
 
 const error = (text) => new Error(text);
 // What files.js asks via `fs.statSync(abs).isDirectory()` / `statType`: the kind after following the reference.
@@ -60,7 +60,7 @@ export async function readFile(inst, projectPath, rel) {
   if (mime) return { path: p, binary: true, image: true, mime, size: r.size };
   if (r.tooBig) return { path: p, tooLarge: true, size: r.size };
   if (r.data.subarray(0, 8192).includes(0)) return { path: p, binary: true, size: r.size };
-  return { path: p, content: r.data.toString("utf8"), size: r.size };
+  return textReading(p, r.data);
 }
 
 /** File batch (base64) into a folder; `append` continues a follow-up chunk (files.js uploadFiles). */
@@ -98,15 +98,12 @@ export async function downloadCopy(inst, projectPath, rel) {
   return { dir: false, name, size: r.data.length, data: r.data };
 }
 
-/** Write a file (parent folders are created as needed). */
-export async function writeFile(inst, projectPath, rel, content) {
+/** Write a file — with `base` only onto that state, without it over nothing but UTF-8 text (files.js writeFile). */
+export async function writeFile(inst, projectPath, rel, content, { base = null } = {}) {
   const abs = resolveInside(projectPath, rel);
-  const text = String(content ?? "");
-  try { await access.write(inst, abs, Buffer.from(text, "utf8")); } catch (e) {
-    if (e?.code === "EISDIR") throw error(T("Is a directory"));
-    throw e;
-  }
-  return { ok: true, path: toRel(projectPath, abs), size: Buffer.byteLength(text) };
+  const data = Buffer.from(String(content ?? ""), "utf8");
+  try { await access.write(inst, abs, data, base ? { expect: base } : { onlyOverText: true }); } catch (e) { throw writeError(e, base); }
+  return { ok: true, path: toRel(projectPath, abs), size: data.length };
 }
 
 /** Create a file or folder (error if it exists — a reference without a target is an existing name too). */

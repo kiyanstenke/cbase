@@ -29,6 +29,8 @@ export interface FileContent {
   /** Image file: binary, but displayable as a preview (mime comes from the server). */
   image?: boolean;
   mime?: string;
+  /** Not UTF-8: `content` carries replacement characters, saving answers 400 `NOT_UTF8`. */
+  notUtf8?: boolean;
 }
 export interface FileSearchMatch {
   line: number;

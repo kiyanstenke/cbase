@@ -19,6 +19,7 @@
 //                                          → { size, sha256 }; missing folders are created. `expect`: the sha256 of the content
 //                                            that must be there now, or null (the file must not exist) — otherwise ECONFLICT
 //                                            (compared in the container, no window between reading and writing in B)
+//                                            `onlyOverText`: a file that is there must be UTF-8 — otherwise ENOTUTF8
 //   edit(inst, path, fn, { maxBytes })     read → fn(text) → write with expect = sha256 of what was read (compare-and-swap):
 //                                            if the file changed in between, ECONFLICT instead of a silent overwrite
 //   readSeveral(inst, paths, { maxBytes }) the project memory — several candidates in one call, each `{ real, data }` or `null`
@@ -52,6 +53,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { commandRun } from "./git-run.js";
 import { fastPattern, fastOpen, fastMatches } from "./fast-open.js";
+import { decodeText, encodeText, isUtf8, replaceContent } from "./text-bytes.js";
 
 export const READ_MAX = 32 * 1024 * 1024; // default for read(): nothing larger comes over the wire
 export const DEADLINE_SMALL_MS = 60_000;
@@ -618,14 +620,26 @@ function programCore(fs, path, crypto, op, o, paths, readStdin) {
     }
     case "write": {
       const data = readStdin();
-      if (Object.prototype.hasOwnProperty.call(o, "expect")) {
-        let actual = null;
-        try {
-          const st = fs.statSync(p);
-          if (st.isDirectory()) throw error("EISDIR", "Is a directory");
-          actual = sha(fs.readFileSync(p));
-        } catch (e) { if (e.code !== "ENOENT") throw e; }
-        if (actual !== o.expect) throw error("ECONFLICT", "The file has changed since it was read");
+      const expecting = Object.prototype.hasOwnProperty.call(o, "expect");
+      if (expecting || o.onlyOverText) { // compared and replaced through ONE descriptor (text-bytes.js)
+        const changed = () => error("ECONFLICT", "The file has changed since it was read");
+        let fd = null;
+        try { fd = fs.openSync(p, fs.constants.O_RDWR | fs.constants.O_NONBLOCK); } catch (e) {
+          if (e.code === "EISDIR") throw error("EISDIR", "Is a directory");
+          if (e.code !== "ENOENT") throw e;
+        }
+        if (fd !== null) {
+          try {
+            if (!fs.fstatSync(fd).isFile()) throw error("ENOFILE", `Not a regular file: ${p}`);
+            replaceContent(fs, fd, (old) => {
+              if (expecting && sha(old) !== o.expect) throw changed();
+              if (o.onlyOverText && !isUtf8(old)) throw error("ENOTUTF8", `The file is not UTF-8 text: ${p} — nothing written, a change would damage its other characters. Convert it to UTF-8 first.`);
+              return data;
+            });
+          } finally { fs.closeSync(fd); }
+          return { size: data.length, sha256: sha(data) };
+        }
+        if (expecting && o.expect !== null) throw changed();
       }
       fs.mkdirSync(path.dirname(p), { recursive: true });
       try { if (fs.statSync(p).isDirectory()) throw error("EISDIR", "Is a directory"); } catch (e) { if (e.code !== "ENOENT") throw e; }
@@ -725,7 +739,7 @@ export const PROGRAM = `"use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-${[globToRegExp, searchGlob, searchPattern, searchArea, searchLines, stackWalk, globCore, grepCore, searchCore, namesCore, fastOpen, fastPattern, fastMatches, fastCore, programCore].map((f) => f.toString()).join("\n")}
+${[globToRegExp, searchGlob, searchPattern, searchArea, searchLines, stackWalk, globCore, grepCore, searchCore, namesCore, fastOpen, fastPattern, fastMatches, fastCore, isUtf8, replaceContent, programCore].map((f) => f.toString()).join("\n")}
 const [op, options, ...paths] = process.argv.slice(1);
 let response;
 try {
@@ -741,7 +755,7 @@ export const CORES = Object.freeze({ globCore, grepCore, searchCore, namesCore, 
 
 // ── The call from B ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** What the access reports. `code`: ENOENT, EEXIST, EISDIR, ENOTDIR, ECONFLICT (stale content), CAP (deadline/output), PROGRAM
+/** What the access reports. `code`: ENOENT, EEXIST, EISDIR, ENOTDIR, ECONFLICT (stale content), ENOTUTF8, CAP (deadline/output), PROGRAM
  *  (the program itself failed: container down, Node missing …), otherwise the file system's code in the container. */
 export class FileAccessError extends Error {
   constructor(code, message, extra = {}) {
@@ -792,9 +806,9 @@ export async function readSeveral(inst, paths, { maxBytes = 160_000, timeout, ma
 }
 
 /** Write a file in the copy (create or replace, `append`: continue). `expect`: see the header. */
-export async function write(inst, filePath, data, { expect, append = false, mode, timeout, maxBuffer, withoutDeadline, signal } = {}) {
+export async function write(inst, filePath, data, { expect, append = false, onlyOverText = false, mode, timeout, maxBuffer, withoutDeadline, signal } = {}) {
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(String(data ?? ""));
-  const o = { ...(expect !== undefined ? { expect } : {}), ...(append ? { append: true } : {}), ...(typeof mode === "number" ? { mode } : {}) };
+  const o = { ...(expect !== undefined ? { expect } : {}), ...(append ? { append: true } : {}), ...(onlyOverText ? { onlyOverText: true } : {}), ...(typeof mode === "number" ? { mode } : {}) };
   const r = await run(inst, "write", o, [filePath], { stdin: buf, timeout, maxBuffer, withoutDeadline, signal });
   return { size: r.size, sha256: r.sha256 };
 }
@@ -804,8 +818,8 @@ export async function edit(inst, filePath, fn, { maxBytes = READ_MAX, ...rest } 
   const r = await read(inst, filePath, { maxBytes, ...rest });
   if (r.kind !== "file") throw new FileAccessError(r.kind === "folder" ? "EISDIR" : "ENOFILE", r.kind === "folder" ? "Is a directory" : `Not a regular file: ${filePath}`);
   if (r.tooBig) throw new FileAccessError("TOO_LARGE", `File too large (${r.size} bytes)`);
-  const fresh = await fn(r.data.toString("utf8"));
-  return write(inst, filePath, Buffer.from(String(fresh)), { expect: r.sha256, ...rest });
+  const fresh = await fn(decodeText(r.data, filePath));
+  return write(inst, filePath, encodeText(fresh, filePath), { expect: r.sha256, ...rest });
 }
 
 /** Kind, size, modification time and mode (lstat; for a symlink also `target`) — `null` if the path does not exist. */

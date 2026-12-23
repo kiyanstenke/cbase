@@ -1029,6 +1029,7 @@ export const DE = {
   "The field “{}” is missing or not a boolean.": "Das Feld „{0}“ fehlt oder ist kein Wahrheitswert.",
   "The file for the time axis is missing": "Die Datei der Zeitachse fehlt",
   "The file has a conflict — resolve it first.": "Die Datei steht im Konflikt — erst den Konflikt lösen.",
+  "This file is not UTF-8 — saving it here would destroy its other characters, so nothing was written. Convert it to UTF-8 first.": "Diese Datei ist nicht UTF-8 — Speichern würde ihre übrigen Zeichen zerstören, deshalb wurde nichts geschrieben. Wandle sie zuerst in UTF-8 um.",
   "The file has changed in the meantime — reload or overwrite deliberately.": "Die Datei wurde inzwischen geändert — neu laden oder bewusst überschreiben.",
   "The file in the index is larger than {} MB — staging by block only goes up to this limit.": "Die Datei im Index ist größer als {0} MB — blockweise gestagt wird nur bis zu dieser Grenze.",
   "The file is empty": "Die Datei ist leer",

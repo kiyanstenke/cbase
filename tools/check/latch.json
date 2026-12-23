@@ -135,6 +135,7 @@
     "first-set.test.js",
     "file-download.test.js",
     "files-base.test.js",
+    "text-files.test.js",
     "files-find.test.js",
     "files-chains.test.js",
     "files-in-copy.test.js",

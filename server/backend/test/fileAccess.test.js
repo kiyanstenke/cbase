@@ -470,6 +470,13 @@ test("(4) edit: read, change, write back with comparison — if the file changed
     }));
     assert.equal(e?.code, "ECONFLICT", String(e));
     assert.equal((await dz.read(inst, file)).data.toString(), "between\n", "the stale state overwrote the newer one");
+    // Not UTF-8: refused before the change is asked for, every byte stays (text-files.test.js holds the rule).
+    const latin1 = Buffer.from("M\xfcller\n", "latin1");
+    const foreign = path.join(b.s.path, "latin1.txt");
+    await dz.write(inst, foreign, latin1);
+    assert.equal((await errorOf(dz.edit(inst, foreign, (t) => `${t}x`))).code, "ENOTUTF8");
+    assert.equal((await errorOf(dz.write(inst, foreign, "x", { onlyOverText: true }))).code, "ENOTUTF8");
+    assert.ok((await dz.read(inst, foreign)).data.equals(latin1));
     // The change itself fails: nothing written.
     const e2 = await errorOf(dz.edit(inst, file, () => { throw new Error("old_string not found"); }));
     assert.match(e2.message, /old_string not found/);

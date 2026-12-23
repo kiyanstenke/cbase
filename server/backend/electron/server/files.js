@@ -19,6 +19,8 @@ import {
 import { boundedWork } from "./runtime/bounded-work.js";
 import { searchArea } from "./runtime/fileAccess.js";
 import { fastPattern, fastOpen, fastMatches } from "./runtime/fast-open.js";
+import { isUtf8 } from "./runtime/text-bytes.js";
+import { onlyOverText, replaceTextFile } from "./runtime/text-file.js";
 import { T } from "./i18n.js";
 
 const MAX_READ = 5 * 1024 * 1024;        // larger files are not opened in the editor
@@ -157,8 +159,12 @@ export function readFile(projectPath, rel, { limit } = {}) {
   const buf = fs.readFileSync(abs);
   const sniff = buf.subarray(0, 8192);
   if (sniff.includes(0)) return { path: toRel(projectPath, abs), binary: true, size: st.size };
-  return { path: toRel(projectPath, abs), content: buf.toString("utf8"), size: st.size };
+  return textReading(toRel(projectPath, abs), buf);
 }
+
+/** The answer for the bytes of a text file. A file that is not UTF-8 is shown with replacement characters and says so (`notUtf8`);
+ *  `writeFile` refuses it, whatever a client sends. */
+export const textReading = (rel, buf) => ({ path: rel, content: buf.toString("utf8"), size: buf.length, ...(isUtf8(buf) ? {} : { notUtf8: true }) });
 
 // With a limit: ONE checked descriptor (O_NONBLOCK — a FIFO does not stall B), only regular files are read.
 function readFileInArea(projectPath, abs, area) {
@@ -172,7 +178,7 @@ function readFileInArea(projectPath, abs, area) {
     if (st.size > MAX_READ) return { path: toRel(projectPath, abs), tooLarge: true, size: st.size };
     const buf = fs.readFileSync(fd);
     if (buf.subarray(0, 8192).includes(0)) return { path: toRel(projectPath, abs), binary: true, size: st.size };
-    return { path: toRel(projectPath, abs), content: buf.toString("utf8"), size: st.size };
+    return textReading(toRel(projectPath, abs), buf);
   } finally { fs.closeSync(fd); }
 }
 
@@ -299,21 +305,22 @@ export function openDownload(projectPath, rel, { limit } = {}) {
   throw Object.assign(new Error(T`Not a regular file: ${toRel(projectPath, abs) || "."}`), { code: "ENOFILE" });
 }
 
-// Write a file (parent folders are created as needed).
-export function writeFile(projectPath, rel, content, { limit } = {}) {
+// Write a file. With `base` (see below) only onto exactly that state — throws `CHANGED`, also for a file that is gone; without it
+// parent folders are created as needed, and what is there must be UTF-8 (`NOT_UTF8`).
+export function writeFile(projectPath, rel, content, { limit, base = null } = {}) {
   const abs = resolveInside(projectPath, rel);
-  const area = areaFor(limit, abs);
-  if (area) {
-    try { writeInArea(abs, String(content ?? ""), area); } catch (e) {
-      if (e?.code === "EISDIR") throw new Error(T("Is a directory"));
-      throw e;
-    }
-    return { ok: true, path: toRel(projectPath, abs), size: Buffer.byteLength(String(content ?? "")) };
-  }
-  if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) throw new Error(T("Is a directory"));
-  fs.mkdirSync(path.dirname(abs), { recursive: true });
-  fs.writeFileSync(abs, String(content ?? ""), "utf8");
-  return { ok: true, path: toRel(projectPath, abs), size: Buffer.byteLength(String(content ?? "")) };
+  const data = Buffer.from(String(content ?? ""), "utf8");
+  const judge = base ? (old) => { if (crypto.createHash("sha256").update(old).digest("hex") !== base) throw changed(); } : onlyOverText(abs);
+  try { replaceTextFile(abs, areaFor(limit, abs), data, judge, { create: !base }); } catch (e) { throw writeError(e, base); }
+  return { ok: true, path: toRel(projectPath, abs), size: data.length };
+}
+const changed = () => Object.assign(new Error(T("The file has changed in the meantime — reload or overwrite deliberately.")), { code: "CHANGED" });
+/** An error of a text writer (runtime/text-file.js, runtime/fileAccess.js) in the words of the editor — here and in a copy. */
+export function writeError(e, base = null) {
+  if (e?.code === "EISDIR") return new Error(T("Is a directory"));
+  if (base && (e?.code === "ENOENT" || e?.code === "ECONFLICT")) return changed();
+  if (e?.code === "ENOTUTF8") return Object.assign(new Error(T("This file is not UTF-8 — saving it here would destroy its other characters, so nothing was written. Convert it to UTF-8 first.")), { code: "NOT_UTF8" });
+  return e;
 }
 
 // ── The precondition of writing ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -321,11 +328,12 @@ export function writeFile(projectPath, rel, content, { limit } = {}) {
 // `base` — "I am writing on the state I read". If the file has meanwhile deviated (an agent wrote, it is deleted, it is no longer
 // text), the route answers 409 `{ code: "CHANGED", current, missing? }` instead of silently overwriting; the editor (web
 // lib/file-status.ts) then asks "reload / keep mine", and "keep" deliberately writes WITHOUT `base`. Without `base` the route writes
-// as before (iOS, older clients). Checking and writing are two steps, no lock — the gap between them is milliseconds, the window
-// before it (an open editor) minutes. Applies in the main and in a copy (devtools/code-route.js). Guard: files-base.test.js.
+// as before (iOS, older clients). Comparing and writing are ONE step on one descriptor (`writeFile`, runtime/text-bytes.js) — the bytes
+// on disk against `base`, which is the same number for a text that is valid UTF-8; one that is not carries no `sha`. Applies in the main
+// and in a copy (devtools/code-route.js, files-in-copy.js). Guards: files-base.test.js, text-files.test.js.
 export const contentSha = (text) => crypto.createHash("sha256").update(String(text ?? ""), "utf8").digest("hex");
-/** A readFile response with `sha` when it carries text (binary, too large, image: without). */
-export const withSha = (r) => (r && typeof r.content === "string" ? { ...r, sha: contentSha(r.content) } : r);
+/** A readFile response with `sha` when it carries text (binary, too large, image, not UTF-8: without). */
+export const withSha = (r) => (r && typeof r.content === "string" && !r.notUtf8 ? { ...r, sha: contentSha(r.content) } : r);
 /** `base` from the body: missing/null ⇒ null (no precondition); 64 hex ⇒ the value; anything else throws (the route answers 400). */
 export function baseFromBody(b) {
   const v = b?.base;
@@ -333,14 +341,12 @@ export function baseFromBody(b) {
   if (typeof v !== "string" || !/^[0-9a-f]{64}$/.test(v)) throw new Error(T("base must be a sha256 (64 hex characters) or absent"));
   return v;
 }
-/** Does the precondition hold? `reading` = what /files/read says NOW, null = the file does not exist. Null ⇒ it holds; else the 409 body. */
-export function baseDeviation(base, reading) {
-  const error = T("The file has changed in the meantime — reload or overwrite deliberately.");
-  if (reading === null) return { error, code: "CHANGED", current: null, missing: true };
-  const current = typeof reading?.content === "string" ? contentSha(reading.content) : null;
-  return current === base ? null : { error, code: "CHANGED", current };
+/** The 409 body after `writeFile` threw `CHANGED`. `reading` = what /files/read says now, null = the file does not exist. */
+export function changedBody(reading) {
+  const body = { error: changed().message, code: "CHANGED", current: null };
+  return reading === null ? { ...body, missing: true } : { ...body, current: withSha(reading).sha ?? null };
 }
-/** Read for the check: a missing file is null, any other error passes on (the route answers as with writing). */
+/** Read for that body: a missing file is null, any other error passes on (the route answers as with writing). */
 export async function readingOrMissing(read) {
   try { return await read(); } catch (e) { if (e?.code === "ENOENT") return null; throw e; }
 }

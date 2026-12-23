@@ -11,7 +11,7 @@
 //
 // COUNTER-TESTS (each shown red once):
 //   devtools/code-route.js without the precondition (no sha, no 409)                  => (a)(b)(c)(d)(e)(f)(g) red
-//   files.js `baseDeviation` always returns null (the check is missing)               => (c)(d)(e)(g) red
+//   files.js `writeFile` without the comparison with `base` in the write              => (a)–(g) red
 //   files.js `readingOrMissing` without the ENOENT case (missing => throw)            => (d) red (400 instead of 409 missing)
 //
 // Run alone: CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_SWEEP_MS=2000 CBASE_AGENT_STALL_MS=3600000

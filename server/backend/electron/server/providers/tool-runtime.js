@@ -8,7 +8,9 @@
 import { opsMarker, inProject } from "../runtime/inProject.js";
 // With an instance: file tools check the REAL place (symlinks resolved), WebFetch connects localhost to the instance.
 // Without an instance in server operation likewise the real place of the roots (see areaOf), in the local server the literal check.
-import { editInArea, realRoots, realPath, entriesInArea, inArea, readInArea, writeInArea, statInArea, tooBig as tooBigError } from "../runtime/real-path.js";
+import { realRoots, realPath, entriesInArea, inArea, readInArea, statInArea, tooBig as tooBigError } from "../runtime/real-path.js";
+import { editTextFile, onlyOverText, replaceTextFile } from "../runtime/text-file.js";
+import { isUtf8 } from "../runtime/text-bytes.js";
 import { requestInProject } from "../runtime/target.js";
 // The trusted anchors of the instance (project folder, runtime folder): only their realpath counts, every root below
 // applies relatively, a link in their place does not count.
@@ -67,7 +69,7 @@ function sandboxRoots(ctx) {
 //
 // Through the descriptor: the check at the path (resolveInSandbox) rejects what lies outside by its real place,
 // without opening it (no information whether something is there); reading and writing then go through a descriptor
-// whose place is checked once more AFTER opening (readInArea/writeInArea/editInArea) — a path part that becomes a link
+// whose place is checked once more AFTER opening (readInArea, runtime/text-file.js) — a path part that becomes a link
 // in between leads nowhere. The literal branches (`area` null) are the local server and a call that explicitly passes
 // no area.
 //
@@ -387,18 +389,18 @@ async function readFileTool(a, ctx) {
   const end = a.limit ? Math.min(lines.length, start - 1 + a.limit) : lines.length;
   const out = [];
   for (let i = start; i <= end; i++) out.push(`${String(i).padStart(6)}\t${lines[i - 1] ?? ""}`);
-  return clip(out.join("\n"));
+  // Said behind the lines: the numbering and the text stay what a reader expects.
+  const foreign = isUtf8(raw) ? "" : "\n\n[This file is not UTF-8: characters outside ASCII appear as \uFFFD. Edit and Write refuse it — convert it to UTF-8 first.]";
+  return clip(out.join("\n")) + foreign;
 }
 async function writeFileTool(a, ctx) {
   const area = areaOf(ctx);
   const abs = resolveInSandbox(a.file_path, ctx, area);
-  if (overCopy(abs, ctx)) await access.write(ctx.instance, abs, Buffer.from(String(a.content ?? ""))); // in the copy's container
-  else if (area) writeInArea(abs, String(a.content ?? ""), area);
-  else {
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, String(a.content ?? ""));
-  }
-  return `File written: ${abs} (${Buffer.byteLength(String(a.content ?? ""))} bytes)`;
+  const data = Buffer.from(String(a.content ?? ""));
+  // Not over a file that is not UTF-8: the model knows its content only with replacement characters (readFileTool says so).
+  if (overCopy(abs, ctx)) await access.write(ctx.instance, abs, data, { onlyOverText: true }); // in the copy's container
+  else replaceTextFile(abs, area, data, onlyOverText(abs), { create: true });
+  return `File written: ${abs} (${data.length} bytes)`;
 }
 function applyEdit(text, { old_string, new_string, replace_all }) {
   if (old_string === "") throw new Error("old_string must not be empty");
@@ -415,11 +417,8 @@ async function editTool(a, ctx) {
   const area = areaOf(ctx);
   const abs = resolveInSandbox(a.file_path, ctx, area);
   // In the copy: read, change and write back with a comparison (conflict instead of silent overwriting).
-  if (overCopy(abs, ctx)) { await access.edit(ctx.instance, abs, (text) => applyEdit(text, a)); return `File edited: ${abs}`; }
-  if (area) { editInArea(abs, area, (text) => applyEdit(text, a)); return `File edited: ${abs}`; }
-  const text = fs.readFileSync(abs, "utf8");
-  const next = applyEdit(text, a);
-  fs.writeFileSync(abs, next);
+  if (overCopy(abs, ctx)) await access.edit(ctx.instance, abs, (text) => applyEdit(text, a));
+  else editTextFile(abs, area, (text) => applyEdit(text, a));
   return `File edited: ${abs}`;
 }
 async function multiEditTool(a, ctx) {
@@ -427,8 +426,7 @@ async function multiEditTool(a, ctx) {
   const abs = resolveInSandbox(a.file_path, ctx, area);
   const all = (text) => { for (const e of a.edits || []) text = applyEdit(text, e); return text; };
   if (overCopy(abs, ctx)) await access.edit(ctx.instance, abs, all);
-  else if (area) editInArea(abs, area, all);
-  else fs.writeFileSync(abs, all(fs.readFileSync(abs, "utf8")));
+  else editTextFile(abs, area, all);
   return `File edited (${(a.edits || []).length} changes): ${abs}`;
 }
 // The stat of the target opened checked (Glob, Grep) — `null` if it is not there ("No matches."); a place outside
@@ -900,18 +898,10 @@ async function webSearchTool(a, ctx) {
 async function notebookEditTool(a, ctx) {
   const area = areaOf(ctx);
   const abs = resolveInSandbox(a.notebook_path, ctx, area);
-  if (overCopy(abs, ctx)) { // in the copy's container, with a comparison
-    let idx = 0; let mode = "";
-    await access.edit(ctx.instance, abs, (text) => { const r = notebookChange(JSON.parse(text), a); idx = r.idx; mode = r.mode; return JSON.stringify(r.nb, null, 1); });
-    return `Notebook edited (${mode}, cell ${idx}): ${abs}`;
-  }
-  if (area) {
-    let idx = 0; let mode = "";
-    editInArea(abs, area, (text) => { const r = notebookChange(JSON.parse(text), a); idx = r.idx; mode = r.mode; return JSON.stringify(r.nb, null, 1); });
-    return `Notebook edited (${mode}, cell ${idx}): ${abs}`;
-  }
-  const { nb, idx, mode } = notebookChange(JSON.parse(fs.readFileSync(abs, "utf8")), a);
-  fs.writeFileSync(abs, JSON.stringify(nb, null, 1));
+  let idx = 0; let mode = "";
+  const change = (text) => { const r = notebookChange(JSON.parse(text), a); idx = r.idx; mode = r.mode; return JSON.stringify(r.nb, null, 1); };
+  if (overCopy(abs, ctx)) await access.edit(ctx.instance, abs, change); // in the copy's container, with a comparison
+  else editTextFile(abs, area, change);
   return `Notebook edited (${mode}, cell ${idx}): ${abs}`;
 }
 function notebookChange(nb, a) {

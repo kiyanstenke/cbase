@@ -16,6 +16,7 @@ import { killTerminalsByTag } from "../terminal.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
+import { onlyOverText, replaceTextFile } from "../runtime/text-file.js";
 import { foreignProviderIn } from "../providers/index.js";
 import { agentRunFor } from "../settings/agent-models.js";
 import { agentSkillsField } from "../toolchain/skill-catalog.js";
@@ -318,8 +319,7 @@ export async function tailWorkspaceRoutes(ctx) {
           const content = String(b.content ?? "").trim();
           if (content) { try { JSON.parse(content); } catch (e) { return send(res, 400, { error: T("Invalid JSON: ") + String(e.message || e) }); } }
           try {
-            fs.mkdirSync(path.dirname(file), { recursive: true });
-            fs.writeFileSync(file, content ? content + "\n" : "{}\n");
+            replaceTextFile(file, null, Buffer.from(content ? content + "\n" : "{}\n"), onlyOverText(file), { create: true });
             return send(res, 200, { ok: true });
           } catch (e) { return send(res, 400, { error: String(e.message || e) }); }
         }

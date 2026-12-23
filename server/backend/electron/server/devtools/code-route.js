@@ -19,7 +19,7 @@ import { gitAuthCtx, gitErrPayload, wsForCode } from "../workspaces/git-auth.js"
 import { BODY_MAX, dispositionHeader, readBody, readBodyOrEmpty, readRawBody, send, serveDownload } from "../runtime/http.js";
 // The file routes of a COPY go through its container (files-in-copy.js), never through the backend (= main).
 import * as filesCopy from "../files-in-copy.js";
-import { baseDeviation, baseFromBody, imageMime, contentSha, readingOrMissing, withSha } from "../files.js";
+import { baseFromBody, changedBody, imageMime, contentSha, readingOrMissing, withSha } from "../files.js";
 import { instanceForProject, instanceIsCopy } from "../runs/instance.js";
 import { startLock } from "../runs/project-lock.js";
 import { CONTAINER_PAUSED, CONTAINER_STANDS } from "../runtime/git-run.js";
@@ -550,7 +550,7 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null) 
     // An existing target when copying is 409 with `code` (as in the backend) — otherwise the ordinary responses.
     const copyError = (e) => (e?.code === "TARGET_EXISTS" || e?.code === "COPY_TOO_LARGE"
       ? done(e.code === "TARGET_EXISTS" ? 409 : 400, { code: e.code, error: String(e?.message || e) })
-      : done(e?.code === "PROGRAM" || e?.code === "CAP" ? 409 : 400, { error: String(e?.message || e) }));
+      : done(e?.code === "PROGRAM" || e?.code === "CAP" ? 409 : 400, { ...(e?.code === "NOT_UTF8" ? { code: e.code } : {}), error: String(e?.message || e) }));
     try {
       if (sub === "/files/tree" && m === "GET") { if (!fs.existsSync(root)) return done(400, { error: notFound() }); return done(200, await filesCopy.listDir(inst, root, url.searchParams.get("path") || "")); }
       if (sub === "/files/read" && m === "GET") return done(200, withSha(await filesCopy.readFile(inst, root, url.searchParams.get("path") || "")));
@@ -567,12 +567,14 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null) 
         return true;
       }
       if (sub === "/files/write" && m === "PUT") {
-        // The precondition `base` (see files.js) — read in the copy through the same file access.
+        // The precondition `base` (see files.js) — compared in the copy's container.
         const b = await readBody(req);
         const base = baseFromBody(b);
-        const deviation = base ? baseDeviation(base, await readingOrMissing(() => filesCopy.readFile(inst, root, String(b.path || "")))) : null;
-        if (deviation) return done(409, deviation);
-        return done(200, { ...(await filesCopy.writeFile(inst, root, String(b.path || ""), b.content)), sha: contentSha(b.content) });
+        try { return done(200, { ...(await filesCopy.writeFile(inst, root, String(b.path || ""), b.content, { base })), sha: contentSha(b.content) }); }
+        catch (e) {
+          if (e?.code !== "CHANGED") throw e;
+          return done(409, changedBody(await readingOrMissing(() => filesCopy.readFile(inst, root, String(b.path || "")))));
+        }
       }
       if (sub === "/files/create" && m === "POST") { const b = await readBody(req); return done(201, await filesCopy.createEntry(inst, root, String(b.path || ""), b.type === "dir" ? "dir" : "file")); }
       if (sub === "/files/rename" && m === "POST") { const b = await readBody(req); return done(200, await filesCopy.renameEntry(inst, root, String(b.from || ""), String(b.to || ""))); }
@@ -604,11 +606,12 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null) 
     // The precondition `base` (see files.js): read the same way as /files/read (with the limit).
     const b = await readBody(req);
     try {
-      const base = baseFromBody(b);
-      const deviation = base ? baseDeviation(base, await readingOrMissing(() => readProjectFile(root, String(b.path || ""), dg))) : null;
-      if (deviation) return done(409, deviation);
-      return done(200, { ...writeProjectFile(root, String(b.path || ""), b.content, dg), sha: contentSha(b.content) });
-    } catch (e) { return done(400, { error: String(e.message || e) }); }
+      try { return done(200, { ...writeProjectFile(root, String(b.path || ""), b.content, { ...dg, base: baseFromBody(b) }), sha: contentSha(b.content) }); }
+      catch (e) {
+        if (e?.code !== "CHANGED") throw e;
+        return done(409, changedBody(await readingOrMissing(() => readProjectFile(root, String(b.path || ""), dg))));
+      }
+    } catch (e) { return done(400, { ...(e?.code === "NOT_UTF8" ? { code: e.code } : {}), error: String(e.message || e) }); }
   }
   if (sub === "/files/create" && m === "POST") { const b = await readBody(req); try { return done(201, createEntry(root, String(b.path || ""), b.type === "dir" ? "dir" : "file", dg)); } catch (e) { return done(400, { error: String(e.message || e) }); } }
   if (sub === "/files/rename" && m === "POST") { const b = await readBody(req); try { return done(200, renameEntry(root, String(b.from || ""), String(b.to || ""), dg)); } catch (e) { return done(400, { error: String(e.message || e) }); } }

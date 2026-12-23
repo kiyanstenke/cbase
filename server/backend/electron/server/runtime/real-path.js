@@ -45,7 +45,6 @@
 //                                   (`readDescriptor` — at most maxBytes + 1 bytes are read).
 //   readBeginningInArea(p, realW, n)  the same open, but only the BEGINNING: `{ data, truncated }` with at most n bytes
 //                                   (`readBeginning(fd, n)`) — for readers that truncate anyway (project memory).
-//   editInArea(p, realW, fn)        the same with O_RDWR, `fn(text)` → new text, written through the descriptor.
 //   writeInArea(p, data, realW)     open and check the deepest existing ancestor, create missing folders AFTERWARDS and inside
 //                                   it (Linux: `/proc/self/fd/<fd>/<name>` — the checked folder is pinned; every new part
 //                                   O_NOFOLLOW), create the file with O_CREAT|O_EXCL (never follows a symlink) or open the
@@ -58,6 +57,8 @@
 // /home/agent/.bashrc`, a folder symlink into the data directory) would let them read, write, rename and delete outside.
 // For that, each via an OPENED, checked folder (`realW` = null means: only pinned, without an area check — the workspace
 // level for paths that belong to no converted project):
+//   writeInArea(…, { judge })       replaces only if `judge(old bytes)` does not throw — read and written through the same
+//                                   descriptor (text-bytes.js replaceContent; the text writers of text-file.js).
 //   writeInArea(…, { append })      appends instead of truncating (chunked upload).
 //   writeInArea(…, { offset })      the contract of a chunk with an operation: `0` replaces (create, or truncate to 0 on the
 //                                   DESCRIPTOR), `> 0` appends only if it equals the size at the opened descriptor (fstat
@@ -94,6 +95,7 @@
 // memory-copy.test.js.
 import fs from "node:fs";
 import path from "node:path";
+import { replaceContent } from "./text-bytes.js";
 
 const MAX_JUMPS = 40;
 const O = fs.constants;
@@ -308,17 +310,6 @@ export function entriesInArea(folder, realW) {
   try { return fs.readdirSync(inFolder(fd, folder, ""), { withFileTypes: true }); } finally { fs.closeSync(fd); }
 }
 
-/** Read, modify, write back — all through ONE checked descriptor. `fn(text)` → new text. */
-export function editInArea(filePath, realW, fn) {
-  const fd = openInArea(filePath, realW, O.O_RDWR | O.O_NONBLOCK);
-  try {
-    onlyFile(fd, filePath);
-    const fresh = Buffer.from(String(fn(fs.readFileSync(fd, "utf8"))));
-    fs.ftruncateSync(fd, 0);
-    writeEverything(fd, fresh);
-  } finally { fs.closeSync(fd); }
-}
-
 // The deepest existing ancestor of `folder`, opened and checked; the missing parts are created only AFTERWARDS, each
 // O_NOFOLLOW. What is checked is whether the ancestor itself — or, if it lies above a root, the location that arises with the
 // missing parts — lies in the area (a root that does not exist yet is created this way); at the end the finished folder once
@@ -365,19 +356,20 @@ function createFolder(folder, realW, display) {
 }
 
 /** Write a file (create or replace) without ever creating or truncating anything outside the real roots. */
-export function writeInArea(filePath, data, realW, { display = filePath, jumps = 0, append = false, offset = null } = {}) {
+export function writeInArea(filePath, data, realW, { display = filePath, jumps = 0, append = false, offset = null, judge = null } = {}) {
   const abs = path.resolve(String(filePath));
   const { fd: ofd, path: opath } = createFolder(path.dirname(abs), realW, display);
   const name = path.basename(abs);
   const at = inFolder(ofd, opath, name);
   let fd = null;
+  const access = judge ? O.O_RDWR : O.O_WRONLY;
   let created = false;
   let folderOpen = true;
   try {
-    try { fd = fs.openSync(at, O.O_WRONLY | O.O_CREAT | O.O_EXCL | O.O_NONBLOCK, 0o666); created = true; } catch (e) {
+    try { fd = fs.openSync(at, access | O.O_CREAT | O.O_EXCL | O.O_NONBLOCK, 0o666); created = true; } catch (e) {
       if (e?.code !== "EEXIST") throw e;
       if (fs.lstatSync(at).isSymbolicLink()) {
-        try { fd = fs.openSync(at, O.O_WRONLY | O.O_NONBLOCK); } catch (e2) {
+        try { fd = fs.openSync(at, access | O.O_NONBLOCK); } catch (e2) {
           if (e2?.code === "ELOOP") throw loop(display);
           if (e2?.code !== "ENOENT") throw e2;
           // A symlink without a target: a write would create the file at its target — the same check applies there.
@@ -385,9 +377,9 @@ export function writeInArea(filePath, data, realW, { display = filePath, jumps =
           const target = path.resolve(opath, fs.readlinkSync(at));
           fs.closeSync(ofd);
           folderOpen = false;
-          return writeInArea(target, data, realW, { display, jumps: jumps + 1, append, offset });
+          return writeInArea(target, data, realW, { display, jumps: jumps + 1, append, offset, judge });
         }
-      } else fd = open(at, O.O_WRONLY | O.O_NOFOLLOW | O.O_NONBLOCK, display);
+      } else fd = open(at, access | O.O_NOFOLLOW | O.O_NONBLOCK, display);
     }
     onlyFile(fd, abs);
     try { checkFd(fd, path.join(opath, name), realW, display); } catch (e) {
@@ -404,6 +396,7 @@ export function writeInArea(filePath, data, realW, { display = filePath, jumps =
       }
       if (offset === 0) { fs.ftruncateSync(fd, 0); writeEverything(fd, buf); } else writeEverything(fd, buf, size);
     } else if (append) writeEverything(fd, buf, fs.fstatSync(fd).size);
+    else if (judge) replaceContent(fs, fd, (old) => { judge(old); return buf; });
     else {
       fs.ftruncateSync(fd, 0);
       writeEverything(fd, buf);

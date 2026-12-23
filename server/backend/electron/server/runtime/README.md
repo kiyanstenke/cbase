@@ -20,6 +20,8 @@ folder); instances come in as objects from the caller, never from the store.
 | `real-path.js` | The real location of a path and access through a checked descriptor (see below). |
 | `target.js` | The target of a connection the backend opens on behalf of an instance, and the watch against B's own addresses (see below). |
 | `fileAccess.js` | File access of a copy through its container (see below). |
+| `text-bytes.js` | The ONE rule for a text file that is written back: strict UTF-8 (`decodeText`/`encodeText`, `ENOTUTF8` — nothing written; BOM and line endings stay) and `replaceContent`, compare and replace through one descriptor. Its functions also run inside the program of `fileAccess.js`. Guard: `server/backend/test/text-files.test.js`. |
+| `text-file.js` | The ways in B for it, plain or through a checked area: `editTextFile` (read, change, write back), `replaceTextFile` (whole content, with a judge over what is there now), `onlyOverText`. Users: `../files.js`, `../providers/tool-runtime.js`, `../lsp/limit.js`. |
 | `fast-open.js` | Quick Open (⌘P) like VS Code: prefilter, score and order — the same computation as `web/src/lib/fuzzy-scorer.ts`, bound by `web/test/quick-input.test.mjs`. |
 | `upgrade-way.js` | The ONE classification of WebSocket upgrades: `upgradeWay(rawUrl)` → "tunnel", "stream", "devtools" or `null`. |
 | `response-header.js` | Response headers of an instance without Set-Cookie and relatives; the filtered upgrade handshake. |
@@ -80,7 +82,7 @@ other commands; it refuses without an instance.
   trusted anchor (project folder, runtime folder) counts as `realpath(anchor) + relative rest` and does not count if a path
   part in between is a symlink. For a COPY: `realRoot(…, { strict })` and `withLocks(realW, lock)`.
 - Access THROUGH THE DESCRIPTOR: `descriptorLocation`, `readInArea` (with `{ maxBytes }`: `ETOOLARGE`), `readBeginningInArea`,
-  `editInArea`, `writeInArea`, `statInArea`, `entriesInArea`; a location outside throws `code: "EOUTSIDE"`. For the code view:
+  `writeInArea`, `statInArea`, `entriesInArea`; a location outside throws `code: "EOUTSIDE"`. For the code view:
   `inFolderInArea`, `folderContentInArea`, `createFileInArea`/`createFolderInArea`, `renameInArea`, `removeInArea`,
   `traverseWithoutReferences`. `openFileWithoutReference` opens a REGULAR file whose last part must not be a symlink.
   B's own writers in the runtime folder use these primitives through `../runs/runtime-write.js`.
