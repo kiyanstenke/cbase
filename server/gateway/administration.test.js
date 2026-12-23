@@ -510,7 +510,8 @@ test("account deletion: exactly {password}, re-authenticated (wrong => 403, noth
     assert.equal(await login(gw, "ute"), 401, "no login after the deletion");
     assert.ok(await rowGone(gw, U.id), `the row stays:\n${gw.log()}`);
     assert.ok(volumeGone(gw, U.id, "home") && volumeGone(gw, U.id, "docker"), `both volumes removed:\n${gw.calls().join("\n")}`);
-    assert.equal(desired(gw)[U.id], undefined);
+    // The gateway writes the file right after the row is gone — in another process, so this read may come in between.
+    assert.ok(await untilOrRipcord(gw, () => !desired(gw)[U.id]), `the desired entry stays:\n${gw.log()}`);
     assert.equal(gw.users.getResources(U.id), null);
     assert.equal(fs.existsSync(path.join(gw.data, "setup-token")), false, "no setup token while a user exists");
 
