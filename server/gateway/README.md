@@ -27,9 +27,10 @@ into view, whether the file changed. Such a question never wakes a sleeping cont
 With a password (set when creating the link or later; the address stays) every address of the link answers 401 without a word about the
 file. The password is stored as a salted scrypt hash and never returned. The right one opens the link in that browser for 12 hours, at
 most until the link ends; a changed or removed password and a revoked link end that at once. Ten wrong attempts within five minutes lock
-an address, thirty over all addresses lock the link for addresses that have not opened it before; the owner's side is not affected. A
-protected link can be told from an unknown one (401 instead of 404). The addresses of the page's pictures and media carry a key that
-expires with the visit: who gets such an address can load that one link's file until then.
+an address, thirty over all addresses lock the link for addresses that have not opened it with this password before; a new password
+starts the link's count anew (an address keeps its own). The owner's side is not affected. A protected link can be told from an unknown
+one (401 instead of 404). The addresses of the page's pictures and media carry a key that expires with the visit: who gets such an
+address can load that one link's file until then.
 
 An older gateway does not know the password column and would serve protected links openly: revoke them before going back to one.
 

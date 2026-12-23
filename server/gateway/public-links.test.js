@@ -5,7 +5,7 @@
 //   (3) the text is the CURRENT one (read per request), an expired, revoked or locked-owner link is dead, the brake holds;
 //   (4) answers are no-store, files carry a sandbox CSP and nosniff;
 //   (5) the signed-in side: create only for an existing file, a known expiry, revoke only one's own;
-//   (8)–(12) a password on a link and the open page's question for news — described at their checks below, with their own sabotages;
+//   (8)–(13) a password on a link and the open page's question for news — described at their checks below, with their own sabotages;
 //   (6) an owner's container that cannot be reached is 502 "unavailable" without the reason; a file the backend breaks off ends broken.
 // Counter-tests: each sabotage (one rule removed) turns a check red.
 //
@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import * as real from "./public-links.js";
 import { sameOriginRequest } from "./outerShell.js";
+import { newPassword } from "./users.js";
 import { fetchFromBackend, fetchJsonFromBackend } from "./proxy.js";
 const { checkSource, fileAllowed, referencedImages, resolveRef, expiryFrom } = real;
 
@@ -368,10 +369,10 @@ async function guessCheck(mod) {
     const locked = await guess(s, PW);
     assert.equal(locked.status, 429, "locked, even with the right one");
     assert.deepEqual([JSON.parse(locked.body).retryAfter, locked.headers.get("retry-after")], [240, "240"]);
-    assert.equal((await guess(s, PW, "v2")).status, 200, "another address is not locked");
-    assert.equal((await own(s, "/l1/password", "PUT", { password: PW })).status, 200, "nor is the owner");
+    assert.equal((await own(s, "/l1/password", "PUT", { password: PW })).status, 200, "the owner is not locked");
+    assert.equal((await guess(s, PW, "v2")).status, 200, "nor is another address");
     // Spread over addresses: thirty for the link, then new addresses wait — one that opened it before does not.
-    for (const a of ["v3", "v4"]) for (let i = 0; i < 10; i++) assert.equal((await guess(s, "not this one", a)).status, 401);
+    for (const a of ["v3", "v4", "v6"]) for (let i = 0; i < 10; i++) assert.equal((await guess(s, "not this one", a)).status, 401);
     assert.equal((await guess(s, PW, "v5")).status, 429);
     assert.equal((await guess(s, PW, "v2")).status, 200);
     now += 300_000;
@@ -427,10 +428,38 @@ async function newsCheck(mod) {
   } finally { s.close(); }
 }
 
+/** (13) The link's count of failures belongs to the password: a new one starts anew, also when a check of the old one is still running. */
+async function countCheck(mod) {
+  const s = await slice({ mod, files: { "docs/report.md": DOC }, rows: [row()] });
+  const miss = async (addresses, each = 10) => { for (const a of addresses) for (let i = 0; i < each; i++) assert.equal((await guess(s, "not this one", a)).status, 401, a); };
+  const set = (password) => own(s, "/l1/password", "PUT", { password });
+  try {
+    await set(PW);
+    await miss(["a1", "a2", "a3"]);
+    assert.equal((await guess(s, PW, "new1")).status, 429, "thirty failures lock the link for a new address");
+    await set(PW);
+    assert.equal((await guess(s, PW, "new1")).status, 200, "set again");
+    await miss(["b1", "b2", "b3"]);
+    await set(null);
+    await set("another one");
+    assert.equal((await guess(s, "another one", "new2")).status, 200, "removed and set");
+    // A failure is being checked while the password changes: the row is another one before scrypt is done.
+    await miss(["c3"], 9);
+    const next = await newPassword(PW), byToken = s.store.byToken;
+    s.store.byToken = function (t) { const r = byToken.call(this, t); queueMicrotask(() => s.store.setPassword("u1", "l1", next)); s.store.byToken = byToken; return r; };
+    assert.equal((await guess(s, "not this one", "c3")).status, 401);
+    await miss(["d1", "d2"]);
+    await miss(["d3"], 9); // twenty-nine of its own
+    assert.equal((await guess(s, PW, "new3")).status, 200, "the late failure counted for the new password");
+    assert.equal((await guess(s, PW, "c3")).status, 429, "an address keeps its own failures");
+  } finally { s.close(); }
+}
+
 test("(8) a protected link says nothing about its file without the password, and works whole with it", () => lockCheck(real));
 test("(9) the password is set, changed and removed at the same address and never comes back", () => changeCheck(real));
 test("(10) guesses are braked exactly, per address and per link; the owner is not", () => guessCheck(real));
 test("(11) a password set during the wait for the container counts", () => waitCheck(real));
+test("(13) a new password starts the link's count of failures anew", () => countCheck(real));
 test("(12) an open page asks for news without the file being sent or the container woken", () => newsCheck(real));
 
 test("counter-tests of the password and the news: each sabotage is caught", async () => {
@@ -455,9 +484,13 @@ test("counter-tests of the password and the news: each sabotage is caught", asyn
   });
   await sabotaged(passes(guessCheck), {
     "a foreign page may guess": ["if (deps.fromElsewhere(req))", "if (false)"],
-    "failures are not counted": ["guesses.failure(address, row.id, clock());", ""],
+    "failures are not counted": ["guesses.failure(address, countOf(row), clock());", ""],
     "many checks at once": ["const checks = checkSlots(1);", "const checks = checkSlots(100);"],
-    "a success is not remembered": ["guesses.success(address, row.id, clock());", ""],
+    "a success is not remembered": ["guesses.success(address, countOf(row), clock());", ""],
+  });
+  await sabotaged(passes(countCheck), {
+    "the count hangs on the link": ["const countOf = (row) => `${row.id} ${row.pass_salt}`;", "const countOf = (row) => row.id;"],
+    "a late failure counts for the new password": ["guesses.failure(address, countOf(row), clock());", "guesses.failure(address, countOf(live(token)?.row ?? row), clock());"],
   });
   await sabotaged(passes(waitCheck), { "the state before the wait counts": ["return !!now && (now.row.pass_hash ?? null) === (row.pass_hash ?? null);", "return true;"] });
   await sabotaged(passes(newsCheck), {

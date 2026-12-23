@@ -259,6 +259,9 @@ export function publicLinks(deps) {
   // addresses except those that already opened it. One check at a time: the count is exact however many attempts arrive at once, and
   // the sign-in keeps its own places in the thread pool.
   const guesses = loginBrake();
+  // The link's count belongs to its password: the salt is new with every one that is set, so the count starts anew — and a check that is
+  // still running at that moment books to the old one.
+  const countOf = (row) => `${row.id} ${row.pass_salt}`;
   const checks = checkSlots(1);
   // The text per link for a few seconds: a document with many images asks for it once per image (`fileAllowed`).
   const recent = new Map();
@@ -331,13 +334,13 @@ export function publicLinks(deps) {
     const { row } = found;
     if (!row.pass_hash) return json(res, 200, { ok: true }); // no longer protected
     if (typeof body?.password !== "string" || !body.password) return json(res, 400, { error: "password: text" });
-    const until = guesses.lockedUntil(address, row.id, clock());
+    const until = guesses.lockedUntil(address, countOf(row), clock());
     if (until) return tooMany(res, Math.ceil((until - clock()) / 1000));
     if (!checks.proofs()) return tooMany(res, 1);
     let right = false;
     try { right = await passwordMatches(body.password, row.pass_hash, row.pass_salt); } finally { checks.gib(); }
-    if (!right) { guesses.failure(address, row.id, clock()); return json(res, 401, { error: "wrong password" }); }
-    guesses.success(address, row.id, clock());
+    if (!right) { guesses.failure(address, countOf(row), clock()); return json(res, 401, { error: "wrong password" }); }
+    guesses.success(address, countOf(row), clock());
     const now = clock();
     const end = Math.min(now + UNLOCK_MS, row.expires_at ?? Infinity);
     // Signed with the hash that was checked: changed or revoked meanwhile, the cookie opens nothing.
