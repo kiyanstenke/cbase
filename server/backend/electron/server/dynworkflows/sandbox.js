@@ -94,6 +94,8 @@ const DETERMINISM = `(() => {
       globalThis.Date = ShimDate;
     })()`;
 
+export const budgetExceededText = (spent, total) => `Workflow token budget exceeded (${spent.toLocaleString("en-US")} / ${total.toLocaleString("en-US")} output tokens). Stopping further agent() calls. In-flight agents will complete; their results are preserved.`;
+
 // The prelude runs in the context. It gets the bridge as an argument, not as a global variable.
 const PRELUDE = `(function (bridge) {
   "use strict";
@@ -115,7 +117,7 @@ const PRELUDE = `(function (bridge) {
   class WorkflowAgentCapError extends Error { constructor() { super(AGENT_CAP_TEXT); this.name = "WorkflowAgentCapError"; } }
   class WorkflowBudgetExceededError extends Error {
     constructor(spent, total) {
-      super("Workflow token budget exceeded (" + spent.toLocaleString("en-US") + " / " + total.toLocaleString("en-US") + " output tokens). Stopping further agent() calls. In-flight agents will complete; their results are preserved.");
+      super(bridge.budgetText(spent, total));
       this.name = "WorkflowBudgetExceededError";
     }
   }
@@ -130,6 +132,8 @@ const PRELUDE = `(function (bridge) {
   }
   function capCheck() { if (count >= AGENT_CAP) throw new WorkflowAgentCapError(); }
   function budgetCapCheck() {
+    // A run that continues a journal: only the host knows whether a call starts an agent or takes a finished result.
+    if (bridge.budgetAtHost) return;
     if (budgetTotal == null || budgetTotal <= 0) return;
     const s = consumed();
     if (s < budgetTotal) return;
@@ -328,7 +332,8 @@ const ERASE = `(() => { for (const g of ${JSON.stringify(DELETED_GLOBALS)}) dele
  * @param {string} [o.script]  a whole script (`export const meta = …` first) — or
  * @param {string} [o.body]    a body without meta (fragments of the guide; the host has already read meta)
  * @param {*} [o.args]         the value of `args`, verbatim (as JSON into the context)
- * @param {{ total?: number|null, consumed?: () => number }} [o.budget]  the turn's target and its counter
+ * @param {{ total?: number|null, consumed?: () => number, atHost?: boolean }} [o.budget]  the turn's target and its counter;
+ *        `atHost`: agent(), parallel() and pipeline() do not throw over it, the host refuses the single call (run.js)
  * @param {{ agent: (call: {n, prompt, opts, phase}, lane: Object|null) => any, fork?: (lane: Object|null, variety: string) => { slot: (i: number) => Object|null, connect: () => void }, event?: (e: Object) => void }} o.host
  *        `fork` (see header, "Lanes"): without it there are no lanes — `agent` always gets `null` as `lane`.
  *        `agent` answers with a value (also as a promise; `null` = skipped/died) or rejects (the script sees an
@@ -509,6 +514,7 @@ export function startScript(o) {
     },
     connect: (seq) => { const g = seq ? forks.get(seq) : null; if (g) { forks.delete(seq); g.connect(); } },
     AGENT_CAP, LIST_CAP, AGENT_CAP_TEXT, WORKFLOW_FORM_TEXT, NESTED_TEXT, budgetTotal: total,
+    budgetText: budgetExceededText, budgetAtHost: o.budget?.atHost === true,
   };
   const inside = vm.runInContext(PRELUDE, context, { filename: "prelude.js" })(bridge);
   receive = inside.receive;

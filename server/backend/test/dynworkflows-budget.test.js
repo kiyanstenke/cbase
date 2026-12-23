@@ -8,6 +8,8 @@
 //     270,000, `agent()` does not throw, d starts);
 //   - the budget-in-turn reading the raw history (the last user row) instead of the completion-notice reading turns "channel,
 //     schedule, event, completion notice" red;
+//   - run.js `atHost: false` (the sandbox throws before the journal is asked) => "restart over the budget" red (the run fails);
+//   - run.js without the check in the host => "restart over the budget" red (o5 and o6 run);
 //   - removing the base value taken before the restart (run.js resume) turns "restart" red (r3 runs).
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -211,6 +213,41 @@ test("approval card: the budget of the turn travels along; accepted, the workflo
     assert.match(turnedOn.runId, /^wf_/, JSON.stringify(turnedOn));
     assert.deepEqual((await toEnd(turnedOn.runId)).returnValue, { total: 2_000_000, unlimited: false });
     await waitForIdle();
+  }, { claude });
+});
+
+test("restart over the budget: the finished results come from the journal, the interrupted agent runs again, only a new call is refused — inside parallel() and behind it", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { base, chat, root } = ctx;
+    await ultracodeOn(base, chat.id);
+    const body = [
+      "const r = await parallel([",
+      "  () => agent('x {TAG:o1}{OUT:150000}'),",
+      "  () => agent('x {TAG:o2}{OUT:100000}').then(async (v) => { const w = await agent('x {TAG:o3}{GATE:o3}'); return [v, w]; }),",
+      "  () => agent('x {TAG:o4}{GATE:o4}').then(() => agent('x {TAG:o5}')),",
+      "]);",
+      "try { await agent('x {TAG:o6}'); } catch (e) { return [r, e.name]; }",
+      "return 'o6 ran';",
+    ].join("\n");
+    // Main run 200,000 + o1 150,000 + o2 100,000: 450,000 of 500,000 while o3 and o4 work; what the row carries then is raised
+    // over the limit below (a third agent's booking in the same moment the server dies).
+    await send(base, chat.id, `+500k HAUPTOUT:200000 ${wf("o", { script: script("over", body) })}`);
+    const r = await result(root, "o");
+    assert.equal(r.status, "started", JSON.stringify(r));
+    await ctx.gate.reached("o3");
+    await ctx.gate.reached("o4");
+    await waitForTruthy(() => store.readDynRun(r.runId).budgetConsumed === 450_000, "o1 and o2 are booked");
+    await ctx.restart({ withBackground: true });
+    store.dynRunBudgetStatus(r.runId, 600_000);
+    await fireHooks("restartGrace", {});
+    ctx.gate.open("o3");
+    ctx.gate.open("o4");
+    const end = await toEnd(r.runId);
+    assert.equal(end.status, "finished", end.error);
+    assert.deepEqual(end.returnValue, [["Finding o1", ["Finding o2", "Finding o3"], null], "WorkflowBudgetExceededError"]);
+    assert.deepEqual(store.readDynJournal(r.runId).filter((e) => e.kind === "started").map((e) => e.n), [1, 2, 3, 4, 3, 4], "o1 and o2 (1 and 2) started once, the interrupted ones again");
+    assert.deepEqual(["o5", "o6"].map((t) => started(root, t)), [false, false], "nothing new starts over the budget");
+    await ctx.waitForIdle();
   }, { claude });
 });
 

@@ -54,7 +54,7 @@ import { ownServerEnd } from "../runs/server-end.js";
 import { managerLocked, managerLockText } from "../runs/manager-lock.js";
 import { readJob, writeRuling, graphStep, createCard, readCard, nodeOpens, keywordInTurn } from "./approval.js";
 import { RUN_ID_PATTERN, createChain, createNumbers, createPlayback, newRunId, newTaskId, normOptions } from "./journal.js";
-import { startScript, unknownWorkflowText } from "./sandbox.js";
+import { budgetExceededText, startScript, unknownWorkflowText } from "./sandbox.js";
 import { MetaError, ScriptError, checkScript } from "./script.js";
 import { resolveAgentModel } from "./model.js";
 import { WORKFLOW_AGENT_FRAME, framedJob, sanitizeResult } from "./frame.js";
@@ -772,7 +772,13 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
     // predecessor the same options with its name and the effort IT carried.
     const fallback = predecessorOf(target.provider, target.model).map((v) => normOptions(
       { ...opts, ...typeInKey, effort: level.kind === "level" ? effortFallback(level.level, v.oldEfforts) : "" }, { model: `${target.provider}::${v.old}`, kind: chain.kind }));
-    const segment = chain.further(prompt, normOptions({ ...opts, ...typeInKey, effort }, { model: target.ref, kind: chain.kind }), fallback, lane);
+    const norm = normOptions({ ...opts, ...typeInKey, effort }, { model: target.ref, kind: chain.kind });
+    // Over the budget a continued run still takes what the journal has and repeats what was interrupted — that was granted
+    // before; only a NEW call is refused, as the sandbox does in a fresh run.
+    if (old.length && run2.pot.total !== null && run2.pot.consumed() >= run2.pot.total && !chain.knows(prompt, norm, fallback, lane)) {
+      throw Object.assign(new Error(budgetExceededText(run2.pot.consumed(), run2.pot.total)), { name: "WorkflowBudgetExceededError" });
+    }
+    const segment = chain.further(prompt, norm, fallback, lane);
     const { key, cache } = segment;
     const n = numberOf(key, call);
     // Every `launched` names the chain kind of its run (journal.js chainKindOf: if missing, it was the linear one).
@@ -978,7 +984,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
   run2.sandbox = startScript({
     script, args,
     // The turn's budget: `budget.total` in the script, the counter is the pot (main run + agents).
-    budget: { total: run2.pot.total, consumed: run2.pot.consumed },
+    budget: { total: run2.pot.total, consumed: run2.pot.consumed, atHost: old.length > 0 },
     host: {
       agent,
       // The forks of parallel()/pipeline() (journal.js "branches"). In the linear chain (a run that continues an old
