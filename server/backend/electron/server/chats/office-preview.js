@@ -6,7 +6,12 @@
 //   officePdf(fd, name, o)  → the path of the PDF (cached), or throws with `status`: 501 no converter, 413 too large, 422 failed
 //
 // One conversion at a time per process (LibreOffice is heavy and its profile is not shared safely); the same content requested
-// twice while it converts waits behind it and then finds the PDF. Each run gets a profile and a work folder of its own, removed afterwards.
+// again while it waits or converts shares that conversion, its failure included. Each run gets a profile and a work folder of its
+// own, removed afterwards.
+//
+// NOTHING HOLDS THE QUEUE LONGER THAN THE DEADLINE. The converter is a launcher with children: it runs in a process group of its
+// own (runtime/process-group.js), the deadline ends the whole group and frees the queue AT ONCE — waiting for `close` would mean
+// waiting for a pipe that a child can keep open. The group also ends when the launcher does, and with the backend.
 // Guard: server/backend/test/office-preview.test.js.
 import fs from "node:fs";
 import os from "node:os";
@@ -14,12 +19,16 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 
+import { endGroup, trackGroup } from "../runtime/process-group.js";
+
 export const OFFICE_EXTENSIONS = Object.freeze([".pptx", ".ppt", ".pps", ".ppsx", ".odp", ".key", ".docx", ".doc", ".odt", ".rtf", ".xlsx", ".xls", ".ods"]);
 export const officeKind = (name) => OFFICE_EXTENSIONS.includes(path.extname(String(name)).toLowerCase());
 
 /** Larger files are not converted (a deck of that size is rare; the conversion would hold the queue for minutes). */
 export const OFFICE_MAX_BYTES = 100 * 1024 * 1024;
 const TIMEOUT_MS = 120_000;
+/** After the launcher's end: how long its last output is awaited before the run counts as done (`close` may never come). */
+const OUTPUT_GRACE_MS = 1_000;
 /** The cache keeps the newest PDFs up to this many; older ones go when a new one is written. */
 const CACHE_KEEP = 200;
 
@@ -29,6 +38,7 @@ const defaultBinary = () => process.env.CBASE_SOFFICE || "soffice";
 const failure = (status, message) => Object.assign(new Error(message), { status });
 
 let queue = Promise.resolve();
+const open = new Map(); // target PDF -> its waiting or running conversion
 
 /** Hash the open file (the checked descriptor, never the path again) and copy it into `target` at the same time. */
 async function copyAndHash(fd, target) {
@@ -45,16 +55,32 @@ async function copyAndHash(fd, target) {
   return hash.digest("hex");
 }
 
+// → { out, timedOut } — settles on the launcher's end or at the deadline, whatever its children do.
 function run(binary, args, timeoutMs) {
   return new Promise((resolve, reject) => {
     let out = "";
-    let child;
-    try { child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { reject(e); return; }
-    const timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, timeoutMs);
+    let child, grace, settled = false;
+    try { child = trackGroup(spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], detached: true })); } catch (e) { reject(e); return; }
+    const stop = () => {
+      settled = true;
+      clearTimeout(deadline);
+      clearTimeout(grace);
+      void endGroup(child, { graceMs: 0 });
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    const finish = (timedOut) => { stop(); resolve({ timedOut, out: out.slice(-2000) }); };
+    const deadline = setTimeout(() => finish(true), timeoutMs);
     child.stdout.on("data", (d) => { out += d; });
     child.stderr.on("data", (d) => { out += d; });
-    child.on("error", (e) => { clearTimeout(timer); reject(e); });
-    child.on("close", (code, signal) => { clearTimeout(timer); resolve({ code, signal, out: out.slice(-2000) }); });
+    child.on("error", (e) => { stop(); reject(e); });
+    child.on("exit", () => {
+      if (settled) return;
+      clearTimeout(deadline);
+      void endGroup(child, { graceMs: 0 });
+      grace = setTimeout(() => finish(false), OUTPUT_GRACE_MS);
+    });
+    child.on("close", () => finish(false));
   });
 }
 
@@ -76,7 +102,7 @@ async function convert({ work, input, cache, target, binary, timeoutMs }) {
     throw failure(422, `The conversion did not start: ${e?.message || e}`);
   });
   const made = path.join(work, `${path.parse(input).name}.pdf`);
-  if (res.signal) throw failure(422, "The conversion took too long and was stopped.");
+  if (res.timedOut) throw failure(422, "The conversion took too long and was stopped.");
   if (!fs.existsSync(made) || fs.statSync(made).size === 0) throw failure(422, `The document could not be converted.${res.out.trim() ? ` ${res.out.trim()}` : ""}`);
   fs.mkdirSync(cache, { recursive: true });
   const partial = `${target}.${process.pid}.part`;
@@ -105,12 +131,16 @@ export async function officePdf(fd, name, o = {}) {
       try { const now = new Date(); fs.utimesSync(target, now, now); } catch {}
       return { path: target };
     }
-    // In the queue the cache is asked AGAIN: a request for the same content that waited behind its conversion finds the PDF.
-    const job = queue.then(() => (fs.existsSync(target) ? undefined : convert({ work, input, cache, target, binary, timeoutMs })));
-    queue = job.catch(() => {});
+    let job = open.get(target);
+    if (!job) {
+      job = queue.then(() => convert({ work, input, cache, target, binary, timeoutMs })).finally(() => open.delete(target));
+      open.set(target, job);
+      queue = job.catch(() => {});
+    }
     await job;
     return { path: target };
   } finally {
-    fs.rmSync(work, { recursive: true, force: true });
+    // With retries: a child killed a moment ago may still have written into the folder.
+    await fs.promises.rm(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(() => {});
   }
 }

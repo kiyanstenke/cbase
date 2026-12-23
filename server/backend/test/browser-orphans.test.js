@@ -9,7 +9,7 @@
 //       Counter-test: sweepOrphanedBrowsers without the kill ⇒ red (on macOS; on Linux the death signal already ends it).
 //   (3) SIGTERM to a process without its own signal handler (no headless.js) ends its browsers too, and the process still dies by
 //       SIGTERM (the default action stays).
-//       Counter-test: the signal net without killAllBrowserGroups ⇒ red.
+//       Counter-test: the signal net (runtime/process-group.js) without killAllGroups ⇒ red.
 //   (4) The sweep at server start ends a planted leftover with the marker of a dead owner — and leaves alone a process with the
 //       marker of a LIVING owner and a process without the marker (never by name).
 //       Counter-test: server.js without `void sweepOrphanedBrowsers()` ⇒ red; the sweep without the owner question ⇒ red.

@@ -8,10 +8,16 @@
 //   (2) Cache: the same content again does not convert again; a rewritten file converts anew; two requests at once convert once.
 //   (3) Refusals: not an office document => 415, no converter => 501, a converter that writes nothing => 422; a path leading out
 //       of the output folder => 400/403 and the converter never runs.
+//   (4) A converter that never finishes and whose child keeps the pipe open: the deadline answers 422, ends the whole process group
+//       and the next document converts; two requests for the hanging document share its one run. A launcher that ends while a child
+//       keeps the pipe open is done at its end, not at the deadline.
+//   (5) The end of the backend process ends a running converter's group.
 //
 // COUNTER-TESTS (each shown red, then restored):
-//   office-preview.js in the queue `fs.existsSync(target) ? undefined :` removed => (2) red (two requests at once convert twice,
-//     and with the outer check also gone every open converts again);
+//   office-preview.js `open.get(target)` -> `null` => (2) red (two requests at once convert twice) and (4) red (two runs);
+//   office-preview.js `run` with `child.kill("SIGKILL")` at the deadline and waiting for `close` (the old state) => (4) red: the
+//     first document never answers;
+//   office-preview.js `spawn` without `trackGroup` => (4) and (5) red (the child outlives the deadline and the process);
 //   office-preview.js `if (!officeKind(name)) throw failure(415, …)` removed => (3) red (a text file goes to the converter);
 //   office-preview.js `e?.code === "ENOENT"` -> `false` => (3) red (no converter reads as a failed conversion, 422).
 //
@@ -22,6 +28,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { spawn } from "node:child_process";
+import { officePdf } from "../electron/server/chats/office-preview.js";
 import { outputLocation } from "../electron/server/runs/outputs.js";
 import { makeChat, makeWorkspace, withServer } from "./server-harness.mjs";
 
@@ -133,4 +141,90 @@ test("(3) refusals: not office 415, no converter 501, nothing written 422, a pat
       assert.equal((await preview(base, chat.id, "deck.pptx")).status, 422);
     });
   });
+});
+
+// A converter that hangs for a document with the content HANG: the launcher starts a child that inherits its pipe, notes both
+// process ids and waits for it. LEAVE: the launcher writes the PDF and ends, the child stays. Anything else converts at once.
+function hangingSoffice(dir) {
+  const pids = path.join(dir, "pids");
+  const runs = path.join(dir, "runs");
+  const bin = path.join(dir, "soffice");
+  fs.writeFileSync(bin, `#!/bin/sh
+out=""; input=""
+while [ $# -gt 0 ]; do
+  case "$1" in --outdir) out="$2"; shift ;; -*) ;; *) input="$1" ;; esac
+  shift
+done
+content=$(cat "$input")
+echo "$content" >> "${runs}"
+case "$content" in HANG*|LEAVE*) sleep 600 & echo "$$ $!" >> "${pids}.part"; mv "${pids}.part" "${pids}" ;; esac
+case "$content" in HANG*) wait ;; esac
+printf '%%PDF-1.4 %s' "$content" > "$out/document.pdf"
+`, { mode: 0o755 });
+  return {
+    bin,
+    runs: () => fs.readFileSync(runs, "utf8").trim().split("\n"),
+    pids: () => (fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").trim().split(/\s+/).map(Number) : []),
+  };
+}
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const until = async (check, what) => {
+  const start = Date.now();
+  while (!check()) {
+    assert.ok(Date.now() - start < 20_000, `cap of 20 s: ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
+const deck = (dir, content) => { const f = path.join(dir, `${content}.pptx`); fs.writeFileSync(f, content); return fs.openSync(f, "r"); };
+const hardKill = (pids) => { for (const p of pids) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } } };
+
+test("(4) a converter that never finishes is ended with its group at the deadline, the next document converts", { timeout: 60_000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-office-hang-"));
+  const fake = hangingSoffice(dir);
+  const o = { cache: path.join(dir, "cache"), binary: fake.bin };
+  const fds = ["HANG", "NEXT", "LEAVE"].map((c) => deck(dir, c));
+  try {
+    const refusal = (e) => { assert.equal(e.status, 422); assert.match(e.message, /took too long/); return true; };
+    const hanging = [1, 2].map(() => assert.rejects(officePdf(fds[0], "a.pptx", { ...o, timeoutMs: 4_000 }), refusal));
+    await until(() => fake.pids().length === 2, "the converter hangs with its child");
+    const next = officePdf(fds[1], "b.pptx", o);
+    await Promise.all(hanging);
+    assert.equal(fs.readFileSync((await next).path, "utf8"), "%PDF-1.4 NEXT");
+    assert.deepEqual(fake.runs(), ["HANG", "NEXT"], "both requests for the hanging document share one run");
+    await until(() => !fake.pids().some(alive), "launcher and child are gone");
+
+    fs.rmSync(path.join(dir, "pids"));
+    // Without a deadline of its own: with the default (120 s) this file's cap would be over long before.
+    assert.equal(fs.readFileSync((await officePdf(fds[2], "c.pptx", o)).path, "utf8"), "%PDF-1.4 LEAVE");
+    await until(() => !fake.pids().some(alive), "the child the launcher left behind is gone");
+  } finally {
+    hardKill(fake.pids());
+    for (const fd of fds) fs.closeSync(fd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("(5) the end of the backend process ends a running converter with its group", { timeout: 60_000 }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-office-end-"));
+  const fake = hangingSoffice(dir);
+  const module = new URL("../electron/server/chats/office-preview.js", import.meta.url).href;
+  const file = path.join(dir, "deck.pptx");
+  fs.writeFileSync(file, "HANG");
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import fs from "node:fs";
+    import { officePdf } from ${JSON.stringify(module)};
+    officePdf(fs.openSync(${JSON.stringify(file)}, "r"), "deck.pptx", ${JSON.stringify({ cache: path.join(dir, "cache"), binary: fake.bin })});
+  `], { stdio: "inherit" });
+  const ended = new Promise((r) => child.once("exit", (code, signal) => r(signal)));
+  try {
+    await until(() => fake.pids().length === 2, "the converter hangs with its child");
+    assert.ok(fake.pids().every(alive));
+    child.kill("SIGTERM");
+    assert.equal(await ended, "SIGTERM", "the default action of the signal stays");
+    await until(() => !fake.pids().some(alive), "launcher and child are gone");
+  } finally {
+    child.kill("SIGKILL");
+    hardKill(fake.pids());
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

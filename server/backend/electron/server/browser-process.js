@@ -1,6 +1,6 @@
 // The processes of the own browsers (browsers.js launchUserBrowser: chat, workspace and project browser in B) and their end.
-// A leaf: node:* only. The start itself stays in browsers.js (the one start function inProject); this file says HOW it starts
-// and HOW it ends.
+// The start itself stays in browsers.js (the one start function inProject); this file says HOW it starts; HOW a group ends is
+// runtime/process-group.js.
 //
 // What went wrong before (measured 2026-11-21, Chrome 157 on macOS and Debian chromium in the backend image): the Chromium of an
 // own browser was a plain child of B, in B's process group. `proc.kill()` reached only its main process, and nothing ended it at
@@ -13,8 +13,8 @@
 //
 // The three ways, each measured:
 //   1. ITS OWN PROCESS GROUP (`detached: true`, B only): the Chromium is the leader of a group that holds its helpers (zygotes,
-//      renderer, GPU, network service; on Linux also both crashpad handlers end with it). `endGroup` sends TERM to the GROUP and,
-//      if it still lives after `graceMs`, KILL — on macOS and Linux a group TERM leaves no process (measured).
+//      renderer, GPU, network service; on Linux also both crashpad handlers end with it). `endGroup` (runtime/process-group.js) sends
+//      TERM to the GROUP and, if it still lives after `graceMs`, KILL — on macOS and Linux a group TERM leaves no process (measured).
 //   2. DIES WITH ITS PARENT (Linux, B only): started as `setpriv --pdeathsig KILL -- <chromium> …` — setpriv sets
 //      PR_SET_PDEATHSIG and replaces itself (exec) with the browser, the pid stays. SIGKILL of node ⇒ 0 processes three seconds
 //      later (measured through Debian's /usr/bin/chromium launcher script, which execs the real binary). Only if setpriv knows
@@ -26,10 +26,7 @@
 // In a project container (instance) none of this applies: there the docker child's `kill` ends the wrapper's group in the
 // container (runtime/inProject.js), and the marker only rides along.
 //
-// THE NETS: every started group stays in `liveGroups` until it is provably empty. `process.on("exit")` sends KILL to every one
-// still there (synchronous — the gentle end belongs to `server.close`/"serverEnd", browsers.js). At SIGTERM/SIGINT the same,
-// but ONLY if no one else listens for the signal (headless.js does: its endServer runs "serverEnd", which closes the browsers
-// gently): then the signal is raised again with the default action — the process ends as it would have without this file.
+// Every started browser is registered with `trackGroup`: the exit and signal nets there catch what "serverEnd" did not end gently.
 //
 // Guard: server/backend/test/browser-orphans.test.js.
 import { execFile, execFileSync } from "node:child_process";
@@ -67,88 +64,6 @@ export function browserCall(bin, args, opts, { instance = null } = {}) {
     args: sp ? ["--pdeathsig", "KILL", "--", bin, ...marked] : marked,
     opts: { ...opts, detached: true },
   };
-}
-
-const liveGroups = new Map(); // pgid -> proc (own group in B, not yet provably empty)
-export const liveBrowserGroups = () => [...liveGroups.keys()];
-
-function groupAlive(pgid) {
-  try { process.kill(-pgid, 0); return true; } catch (e) { return e.code === "EPERM"; }
-}
-function signalGroup(proc, sig) {
-  if (proc.cbaseGroup) {
-    try { process.kill(-proc.cbaseGroup, sig); return; } catch { /* group gone */ }
-    return;
-  }
-  try { proc.kill(sig); } catch { /* already gone */ }
-}
-
-/** Remember a just started browser (browserCall without an instance ⇒ own group). */
-export function trackBrowser(proc, { instance = null } = {}) {
-  if (instance || !proc?.pid) return proc;
-  proc.cbaseGroup = proc.pid;
-  liveGroups.set(proc.pid, proc);
-  installNets();
-  return proc;
-}
-
-/**
- * End the browser `proc`: TERM to its group (instance: to the docker child, whose kill reaches the group in the container), KILL
- * after `graceMs` if the group still lives. → promise, fulfilled when the group is gone (B) or the child has ended (instance).
- */
-export function endGroup(proc, { graceMs = 2_000 } = {}) {
-  if (!proc) return Promise.resolve();
-  if (proc.cbaseEnd) return proc.cbaseEnd;
-  signalGroup(proc, "SIGTERM");
-  proc.cbaseEnd = proc.cbaseGroup ? groupGone(proc, graceMs) : childGone(proc, graceMs);
-  return proc.cbaseEnd;
-}
-function childGone(proc, graceMs) {
-  return new Promise((resolve) => {
-    if (proc.exitCode !== null || proc.signalCode) return resolve();
-    const hard = setTimeout(() => { try { proc.kill("SIGKILL"); } catch {} }, graceMs);
-    hard.unref?.();
-    proc.once("exit", () => { clearTimeout(hard); resolve(); });
-  });
-}
-// The group outlives its leader by a moment (helpers end after the browser process) — asked until empty, KILL after the grace.
-function groupGone(proc, graceMs) {
-  const pgid = proc.cbaseGroup;
-  const start = Date.now();
-  return new Promise((resolve) => {
-    let killed = false;
-    const look = () => {
-      if (!groupAlive(pgid)) { liveGroups.delete(pgid); return resolve(); }
-      if (!killed && Date.now() - start >= graceMs) { killed = true; try { process.kill(-pgid, "SIGKILL"); } catch {} }
-      const t = setTimeout(look, 50);
-      t.unref?.();
-    };
-    look();
-  });
-}
-
-/** Every own group still alive: KILL at once (synchronous). → how many. For the exit net and tests. */
-export function killAllBrowserGroups() {
-  let n = 0;
-  for (const pgid of liveGroups.keys()) { try { process.kill(-pgid, "SIGKILL"); n++; } catch { /* gone */ } }
-  liveGroups.clear();
-  return n;
-}
-
-let nets = false;
-function installNets() {
-  if (nets) return;
-  nets = true;
-  process.on("exit", killAllBrowserGroups);
-  for (const sig of ["SIGTERM", "SIGINT"]) {
-    const net = () => {
-      if (process.listenerCount(sig) > 1) return; // someone else ends the process (headless.js → endServer → "serverEnd")
-      killAllBrowserGroups();
-      process.removeListener(sig, net);
-      process.kill(process.pid, sig); // the default action, as without this listener
-    };
-    process.on(sig, net);
-  }
 }
 
 // ── The sweep ────────────────────────────────────────────────────────────────

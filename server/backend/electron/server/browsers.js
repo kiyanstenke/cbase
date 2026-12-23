@@ -13,7 +13,8 @@
 // /json/version, the DevTools proxy and its upgrade go there — with `Host: <IP>:<port>` (Chromium rejects every host that is neither
 // an IP nor localhost: 500; a WebSocket WITH Origin: 403 — so the Origin is dropped). Names (`<project>.cbase`) never work here.
 import { inProject } from "./runtime/inProject.js";
-import { browserCall, endGroup, killAllBrowserGroups, trackBrowser } from "./browser-process.js";
+import { browserCall } from "./browser-process.js";
+import { endGroup, killAllGroups, trackGroup } from "./runtime/process-group.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -629,7 +630,7 @@ function destroySession(s, _reason) {
   if (s.kind === "user" && s.proc && _reason !== "cdp-closed") endGentle(s);
   else {
     try { s.cdp.close(); } catch {}
-    if (s.proc) endGroup(s.proc); // the whole group, hard after the grace (browser-process.js)
+    if (s.proc) endGroup(s.proc); // the whole group, hard after the grace (runtime/process-group.js)
   }
   sessions.delete(s.id);
   notify();
@@ -827,7 +828,7 @@ async function launchUserBrowser({ scopeKey, profileDir, label, workspaceId, ins
   // marker only rides along. With a display the script is the group's leader; Chromium, Xvfb and openbox are its children.
   const call = browserCall(bin, args, { stdio: ["ignore", "ignore", "pipe"] }, { instance });
   const run = withRunner(call, bin, runner);
-  const proc = trackBrowser(inProject(instance, run.cmd, run.args, run.opts), { instance });
+  const proc = trackGroup(inProject(instance, run.cmd, run.args, run.opts), { instance });
   let display = null;
   // Read the WS URL from stderr; fallback: poll the DevToolsActivePort file.
   const wsUrl = await new Promise((resolve, reject) => {
@@ -1535,10 +1536,10 @@ export async function closeAllUserBrowsers() {
   }));
   return own.length;
 }
-// Safety net: do not orphan Chromium children when the process ends hard — every own group gets KILL (browser-process.js holds
+// Safety net: do not orphan Chromium children when the process ends hard — every own group gets KILL (runtime/process-group.js holds
 // the same net for the groups; here the docker children of instance browsers).
 process.on("exit", () => {
-  killAllBrowserGroups();
+  killAllGroups();
   for (const s of sessions.values()) { if (s.proc && !s.proc.cbaseGroup) { try { s.proc.kill(); } catch {} } }
   devtoolsSourceEndImmediately();
 });
