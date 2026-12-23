@@ -117,7 +117,7 @@ function webDeviations(t) {
   const deviations = [];
   for (const f of SEAM.state) {
     if (!new RegExp(`evt\\.${f}\\b`).test(block(t.reconcile, "export function reconcileNeeded("))) deviations.push(`Web history-reconcile.ts: reconcileNeeded does not read '${f}'`);
-    if (!new RegExp(`\\b${f}: evt\\.${f}\\b`).test(t.cache)) deviations.push(`Web chatCache.ts: the remembered 'connected' does not carry '${f}'`);
+    if (!new RegExp(`evt\\.${f}\\b`).test(block(t.cache, "async function rowsOf("))) deviations.push(`Web chatCache.ts: the rows of a 'connected' do not go by '${f}'`);
   }
   const connected = block(t.bubbles, 'if (evt.subtype === "connected")');
   for (const f of ["streamText", "streamTextTruncated"]) if (!new RegExp(`evt\\.${f}\\b`).test(connected)) deviations.push(`Web chatBubbles.ts: 'connected' does not read '${f}'`);

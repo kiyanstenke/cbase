@@ -95,8 +95,8 @@ interface Bubble {
   dimmed?: boolean; // everything before the last /clear stays visible but recedes visually
   clearedAt?: number; // dedupes the HTTP response and the parallel SSE event
   rowId?: number; // only from the event `row`: the log row, against duplicates and for the reconcile
-  // Only on a stored reply that the stream reopened (`openResponse`): this many blocks were already there; what comes behind
-  // came live. The reconcile (lib/history-reconcile.ts `withLiveTail`) folds only this part into the rows.
+  // Only on a reply the stream continues that did not begin live (`openResponse`, `seedStreamedText`): this many blocks were already
+  // there. A delta never continues a stored block, it begins the next one (`liveBlocks`).
   liveFrom?: number;
 }
 
@@ -436,8 +436,8 @@ function startInjectedTurn(bubbles: Bubble[], st: StreamState, text: string, att
 
 // On connect the server sends along the text the RUNNING turn has streamed since its last stored block. Without it whoever joined
 // mid-run never saw the start of the reply until the run ended, and after a gap in the stream the piece from the gap was missing MID-
-// sentence. Afterwards the text stands exactly once (`streamedText`), and `liveFrom` says from which block on the bubble is live: all
-// before it is stored by now, and the reconcile behind the "connected" brings it as rows (chatCache.ts `reconcileAfterConnected`).
+// sentence. The rows before it stand there already (chatCache.ts `inOrder`), so it is the next block of the last reply. Only if they
+// could not be fetched does the old open reply still stand there, and then the text completes it (`streamedText`): it stands once.
 function seedStreamedText(bubbles: Bubble[], st: StreamState, server: string, truncated: boolean, t: ReducerCtx["t"]): Bubble[] {
   // The stream is open from here and has delivered text; otherwise the next delta would create a SECOND bubble.
   Object.assign(st, { open: true, gotText: true });
@@ -458,8 +458,7 @@ function seedStreamedText(bubbles: Bubble[], st: StreamState, server: string, tr
   if (text !== null) {
     return [...before, { ...last, blocks: [...last.blocks.slice(0, -1), withCap(text)], liveFrom: last.blocks.length - 1 }];
   }
-  // The buffer is a NEWER block: of this turn's stored reply (chat opened mid-run, `openResponse`), or its block ended while the
-  // stream was down. It belongs in the same bubble, as after a reload, but never into the older text.
+  // The buffer is a NEWER block of this turn's stored reply. It belongs in the same bubble, as after a reload, but never into the older text.
   return [...before, { ...last, blocks: [...last.blocks, withCap(server)], streaming: true, liveFrom: last.blocks.length }];
 }
 
@@ -566,9 +565,9 @@ function mutateBlocks(bubbles: Bubble[], st: StreamState, parentId: string | nul
   if (parentId) return mutateUnderParent(bubbles, parentId, fn);
   // Without a parent: into the running REPLY and only there. The last bubble can be a card (question, approval, message,
   // separator, clear marker); it does not render `blocks` at all, and what was filed there would be invisible until a reload.
-  // Better a fresh reply bubble: one bubble too many is seen, missing text is not.
+  // Better a fresh reply bubble: one bubble too many is seen, missing text is not. Nor into an error row: it stands in no row of the log.
   const i = bubbles.length - 1;
-  if (i < 0 || bubbles[i].role !== "assistant") return [...bubbles, { role: "assistant", blocks: fn([]), streaming: st.open }];
+  if (i < 0 || bubbles[i].role !== "assistant" || onlyError(bubbles[i])) return [...bubbles, { role: "assistant", blocks: fn([]), streaming: st.open }];
   const copy = [...bubbles];
   copy[i] = { ...copy[i], blocks: fn(copy[i].blocks) };
   return copy;

@@ -14,6 +14,7 @@ export type ResultBlock = {
   result?: string;
   resultIsError?: boolean;
   done?: boolean;
+  truncated?: number; // the held result is shortened (a window's row); a full one takes the mark away
   children?: ResultBlock[];
 };
 
@@ -22,7 +23,11 @@ export function applyToolResult<B extends { role: string; blocks: ResultBlock[] 
     let found = false;
     const out = blocks.map((bl) => {
       if (bl.kind !== "tool") return bl;
-      if (bl.id === id) { found = true; return { ...bl, result, resultIsError: isError, done: true }; }
+      if (bl.id === id) {
+        found = true;
+        const { truncated: _, ...rest } = bl;
+        return { ...rest, result, resultIsError: isError, done: true };
+      }
       if (bl.children?.length) {
         const [ch, f] = walk(bl.children);
         if (f) { found = true; return { ...bl, children: ch }; }

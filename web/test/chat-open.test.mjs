@@ -3,19 +3,16 @@
 // anchor by web/test/end-anchor.test.mjs, the DOM proof by the probes chat-open/probe.mjs and chat-open-image/image.mjs (not in the gate).
 //
 // What is EXECUTED are the REAL leaves (compiled with tsc, as in reducer.test.mjs): `imageFrame` (B2), the key of the height memory
-// (B3), the reconcile rules (C1/C2/C4/C5) and the event `row` in the reducer (C6, N2). The wiring in ChatPane, chatCache, ChatStage and
+// (B3), the rules of the history and the event `row` in the reducer (C6, N2). The wiring in ChatPane, chatCache, ChatStage and
 // contain.tsx is read as text below — it is what a refactoring silently loses (the rule would stay green, and nobody would call it).
 //
+// That the rules together give what a reload shows is held by web/test/history-order.test.mjs (random turns, with its counter-tests).
+//
 // COUNTER-TESTS (each one sabotage, red):
-//   in lib/history-reconcile.ts `historyAfterReconcile` the condition `b.streaming === true || b.rowId != null` shortened to
-//     `b.rowId != null` ⇒ "the open answer of the running turn stays behind the rows" red (the result would have been discarded — C2:
-//     the stream text landed on the OLD bubbles again).
-//   finding 1 — `errorTail` returns `history.slice(history.length)` ⇒ "errorTail (finding 1) …" red (the error bubble of run_error
-//              dropped out with the reload).
-//   finding 2 — `const base = Promise.resolve(bubbles);` instead of the queue ⇒ "wiring C5/C6" red (the base would again be the
-//              state before finish; the counter-image in the test shows that loading then never reconciled).
-//   finding 3 — `reconcileInUpdater` reports `done(true)` ⇒ "reconcileInUpdater (finding 3) …" red (the fallback dropped out silently).
-//   finding 4 — revalidateChat without applying in the Promise.all (`syncChatCache(id),`) ⇒ "wiring C1–C4" red.
+//   `rowsAsHistory` returns `fresh` ⇒ "rowsAsHistory …" red (the error bubble of run_error dropped out with the rows).
+//   `rowsUpTo` returns `state` ⇒ "rowsUpTo …" red (a row whose event is still on the way would stand twice).
+//   `olderBefore` returns `[...head, ...prev]` always ⇒ "olderBefore …" red (a reply cut by the page border stood as two).
+//   in chatCache.ts `inOrder` without waiting ⇒ "wiring C1–C4" red.
 //
 // Run:  node --test web/test/chat-open.test.mjs
 import { test } from "node:test";
@@ -44,7 +41,7 @@ const load = (rel) => import(pathToFileURL(path.join(out, rel)).href);
 const bubblesMod = await load("components/chat/chatBubbles.js");
 const { imageFrame } = await load("lib/image-frame.js");
 const { memoryKey, operable, rowOfTheBubble } = await load("lib/bubbles-key.js");
-const { historyAfterReconcile, historyWithLiveTail, reconcileNeeded, appendRow, baseAfterQueued, reconcileInUpdater, errorTail, deltaAddsUp } = await load("lib/history-reconcile.js");
+const { rowsAsHistory, rowsUpTo, olderBefore, reconcileNeeded, appendRow, deltaAddsUp } = await load("lib/history-reconcile.js");
 try { fs.rmSync(out, { recursive: true, force: true }); }
 catch (e) { console.warn("[test] temp directory stayed behind:", String(e?.message || e).slice(0, 120)); }
 
@@ -102,121 +99,36 @@ test("Height memory (B3): a bubble created or changed live is NEVER served from 
   assert.equal(memoryKey("c1", started[0], 0), memoryKey("c1", built[0], 0));
 });
 
-// ── C1/C2/C4/C5: the reconcile rules ──────────────────────────────────────────────────────────────────────────────
+// ── The history: rows up to the "connected", then the events ─────────────────────────────────────────────────────
 
-test("historyAfterReconcile: unchanged since the start ⇒ the new rows; base changed ⇒ null", () => {
-  const base = [{ id: "a" }, { id: "b" }];
-  const fresh = [{ id: "a" }, { id: "b" }, { id: "c" }];
-  assert.equal(historyAfterReconcile(base, base, fresh, 3), fresh);
-  const changed = [base[0], { id: "b", changed: true }];
-  assert.equal(historyAfterReconcile(changed, base, fresh, 3), null, "a bubble of the base was replaced");
-  assert.equal(historyAfterReconcile([base[0]], base, fresh, 3), null, "shorter than the base");
-  // A user row (no live bubble) was added: not sure whether the rows carry it.
-  assert.equal(historyAfterReconcile([...base, { id: "user" }], base, fresh, 3), null);
+test("rowsAsHistory: the rows are the history; behind them only what no row holds, until the next message of the user", () => {
+  const user = { role: "user", blocks: [{ kind: "text", text: "q" }] }, reply = { role: "assistant", streaming: true, blocks: [{ kind: "text", text: "half" }] };
+  const error = { role: "assistant", blocks: [{ kind: "error", text: "Error" }] }, info = { role: "info", blocks: [] };
+  const fresh = [{ role: "user", blocks: [] }, { role: "assistant", blocks: [] }];
+  assert.equal(rowsAsHistory([user, reply], fresh), fresh, "what was live is in the rows or on its way");
+  assert.deepEqual(rowsAsHistory([user, reply, error, info, reply], fresh), [...fresh, error, info], "an error in the middle of the reply takes nothing along behind it");
+  assert.equal(rowsAsHistory([user, error, user, reply], fresh), fresh, "an error of a turn that is over");
+  const same = [user, reply];
+  assert.equal(rowsAsHistory(same, [...same]), same, "nothing changed: nothing renders");
 });
 
-test("historyAfterReconcile: the open answer of the running turn stays behind the rows (C2)", () => {
-  const base = [{ id: "a" }];
-  const open = { id: "open", streaming: true };
-  const fresh = [{ id: "a" }, { id: "fresh" }];
-  assert.deepEqual(historyAfterReconcile([...base, open], base, fresh, 5), [...fresh, open]);
-  // When opening without a cache the base is empty — the same.
-  const empty = [];
-  assert.deepEqual(historyAfterReconcile([open], empty, fresh, 5), [...fresh, open]);
+test("rowsUpTo: a row behind the state of the \"connected\" is not taken along, and the total follows", () => {
+  const state = { total: 10, rows: [{ id: 4 }, { id: 7 }, { id: 9 }] };
+  assert.deepEqual(rowsUpTo(state, 7), { total: 9, rows: [{ id: 4 }, { id: 7 }] });
+  assert.deepEqual(rowsUpTo(state, 9), state);
+  assert.deepEqual(rowsUpTo(state, 3), { total: 7, rows: [] });
 });
 
-test("historyAfterReconcile: `row` bubbles beyond the state stay, those already carried by the rows drop", () => {
-  const base = [];
-  const old = { id: "z4", rowId: 4 };
-  const recent = { id: "z9", rowId: 9 };
-  const fresh = [{ id: "a" }];
-  assert.deepEqual(historyAfterReconcile([old, recent], base, fresh, 6), [...fresh, recent]);
-});
-
-test("historyWithLiveTail: if the rule did not reconcile, the rows stand and behind them only the live bubbles from the end", () => {
-  const open = { id: "open", streaming: true };
-  const user = { id: "user" };
-  const fresh = [{ id: "a" }, { id: "user-from-db" }];
-  // The user row that started the turn is in the rows — it drops out of `prev`, the open answer stays.
-  assert.deepEqual(historyWithLiveTail([{ id: "alt" }, user, open], fresh, 7), [...fresh, open]);
-  assert.deepEqual(historyWithLiveTail([{ id: "alt" }, user], fresh, 7), fresh);
-  assert.deepEqual(historyWithLiveTail([{ id: "z", rowId: 3 }, { id: "z", rowId: 9 }, open], fresh, 7), [...fresh, { id: "z", rowId: 9 }, open]);
-});
-
-// ── React's queue (findings 1–3) ────────────────────────────────────────────────────────────────────────────────────
-// A replica of what the reconciles need from React: a setter queues updaters, only `render()` applies them in their order and pulls the
-// "ref" (`drawn`) along — like `bubblesRef.current = bubbles` in the body of the component.
-function reactLike(start) {
-  const r = { state: start, drawn: start, queue: [] };
-  r.set = (u) => { r.queue.push(u); };
-  r.render = () => { for (const u of r.queue.splice(0)) r.state = typeof u === "function" ? u(r.state) : u; r.drawn = r.state; };
-  return r;
-}
-
-test("baseAfterQueued (finding 2): the base of a load right after `run_done` is the history AFTER finish — the load reconciles", async () => {
-  const user = { id: "user" };
-  const r = reactLike([user, { id: "response", streaming: true }]);
-  // run_done: finish() queues — the open answer is completed, as a NEW object.
-  r.set((prev) => [...prev.slice(0, -1), { ...prev[prev.length - 1], streaming: false }]);
-  const fromTheRef = r.drawn; // the old way: `const base = bubblesRef.current` right afterwards
-  const baseReady = baseAfterQueued(r.set); // open()
-  r.render();
-  const base = await baseReady;
-  assert.equal(base, r.state, "the base is the history after finish");
-  const fresh = [{ id: "user-db" }, { id: "response-db" }];
-  assert.equal(historyAfterReconcile(r.state, fromTheRef, fresh, 9), null, "counter-image: with the base from the ref the load never reconciled (catch-up 1, 2, then standstill)");
-  const absorbed = reconcileInUpdater(r.set, base, fresh, 9);
-  r.render();
-  assert.equal(await absorbed, true, "exactly one load: it reconciles, no catch-up");
-  assert.equal(r.state, fresh);
-});
-
-test("reconcileInUpdater (finding 3): if the rule fails only in the updater, that is reported — and the rows stand there, not silently the old history", async () => {
-  const base = [{ id: "a" }];
-  const foreign = { id: "user-from-iphone" }; // a stream event, queued, not yet drawn
-  const fresh = [{ id: "a" }, { id: "b" }];
-  const r = reactLike(base);
-  r.set((prev) => [...prev, foreign]);
-  const result = reconcileInUpdater(r.set, base, fresh, 5);
-  r.render();
-  assert.equal(await result, false, "the caller learns it and takes the fallback (end of run or reload immediately)");
-  assert.deepEqual(r.state, fresh, "the rows stand there (historyWithLiveTail) — the foreign row comes with the reload");
-  // Counter-image: the old way checked against the DRAWN state (reconciled) and silently discarded in the updater (`?? prev`).
-  const old = reactLike(base);
-  old.set((prev) => [...prev, foreign]);
-  const now = old.drawn;
-  const probe = historyAfterReconcile(now, base, fresh, 5);
-  assert.ok(probe);
-  old.set((prev) => (prev === now ? probe : historyAfterReconcile(prev, base, fresh, 5) ?? prev));
-  old.render();
-  assert.deepEqual(old.state, [base[0], foreign], "counter-image: the rows silently dropped out");
-});
-
-test("errorTail (finding 1): joined in the middle of the run, then `run_error` — after the reload the error bubble stands behind the history", async () => {
-  const ctx0 = { stream: { open: false, gotText: false }, now: 0, activeId: "c1", joined: true, runStart: null, inTok: 0, outTok: 0, t: (k) => k, resultToText: (c) => String(c ?? ""), lastId: 13 };
-  // The reducer like ChatPane.onEvent: one setBubbles per event, then the stream state.
-  const r = reactLike(bubblesMod.buildBubbles(rows));
-  let stream = ctx0.stream;
-  for (const evt of [{ type: "harness", subtype: "run_started" }, { type: "harness", subtype: "run_error", code: 1, stderr: "broken" }]) {
-    const ctx = { ...ctx0, stream };
-    r.set((prev) => bubblesMod.reduceChatEvent(prev, evt, ctx));
-    stream = bubblesMod.streamAfterEvent(evt, ctx);
-  }
-  // run_error, joined: reloadOpenChatLog(id) reads the errors in the updater, after the queued run_error.
-  const errorReady = baseAfterQueued(r.set).then(errorTail);
-  r.render();
-  const error = await errorReady;
-  assert.equal(error.length, 1, "exactly the error bubble of run_error");
-  assert.deepEqual(error[0].blocks, [{ kind: "error", text: "Error (exit {code}):\n{stderr}" }]);
-  const loaded = bubblesMod.buildBubbles([...rows, { id: 14, role: "assistant", text: "half an answer", ts: 4 }]);
-  assert.ok(!loaded.some((b) => b.blocks?.some((bl) => bl.kind === "error")), "the DB carries no run_error");
-  const after = [...loaded, ...error];
-  assert.equal(after[after.length - 1], error[0], "the error bubble stands at the end of the newly loaded history");
-  // The chat appends it to the loaded rows, and the rule lets it stand.
-  assert.equal(historyAfterReconcile(r.state, r.state, after, 14)[after.length - 1], error[0]);
-  // Only the tail: an error bubble in the middle of the history (older error, work continued afterwards) does not belong to it.
-  assert.deepEqual(errorTail([error[0], { role: "user", blocks: [{ kind: "text", text: "further" }] }]), []);
-  assert.deepEqual(errorTail([]), []);
+test("olderBefore: the page stands before the history, and a reply cut by its border is one again", () => {
+  const T = (...texts) => texts.map((text) => ({ kind: "text", text }));
+  const prev = [{ role: "assistant", blocks: T("stored", "live") }, { role: "user", blocks: T("q2") }];
+  const page = [{ role: "user", blocks: T("q1") }, { role: "assistant", blocks: T("first") }];
+  const all = [page[0], { role: "assistant", blocks: T("first", "stored") }, { role: "user", blocks: T("q2") }];
+  const after = olderBefore(prev, all, page);
+  assert.deepEqual(after.map((b) => b.blocks.map((x) => x.text)), [["q1"], ["first", "stored", "live"], ["q2"]]);
+  assert.equal(after[2], prev[1], "what already stands is not touched");
+  const own = [page[0], page[1], { role: "user", blocks: T("q2") }];
+  assert.deepEqual(olderBefore([prev[1]], own, page), [page[0], page[1], prev[1]], "a border between two bubbles");
 });
 
 // Plays events from an empty history; the stream state as in ChatPane.
@@ -312,29 +224,26 @@ test("Wiring B2/B3: images with a frame, key by content, the memory serves only 
   assert.match(stage, /bringAlongRef\.current = requestAnimationFrame\(/);
 });
 
-test("Wiring C1–C4 (coding chat): open() resets the run state, the stream comes first, every \"connected\" reconciles, run_error loads like run_done", () => {
+test("Wiring C1–C4 (coding chat): open() resets the run state, the stream comes first, the events follow the rows of the \"connected\", run_error loads like run_done", () => {
   const pane = read("src/components/chat/ChatPane.tsx");
   assert.match(pane, /if \(!afterCreation\) \{ setBusy\(false\); busyRef\.current = false; joinedMidRunRef\.current = false; setCompacting\(false\); stopClock\(\); clearTokens\(\); \}/, "C1: busy belonged to the abandoned chat");
   const withoutCache = pane.slice(pane.indexOf("// ── Without cache: switch at once ANYWAY ──"));
   assert.ok(withoutCache.indexOf("attachChatStream(id);") >= 0 && withoutCache.indexOf("attachChatStream(id);") < withoutCache.indexOf("loadChat(id)"), "C4: the stream before /log (the window since then)");
   assert.ok(!/attachChatStream\(id\);\s*\n\s*\}\n\n  \/\/ The hero draft/.test(pane), "no attaching AFTER the loading any more");
-  assert.match(pane, /if \(activeIdRef\.current\) reconcileAfterConnected\(activeIdRef\.current, evt\);/);
-  const runError = pane.slice(pane.indexOf('evt.subtype === "run_error"'), pane.indexOf('evt.subtype === "compacting"'));
-  // Finding 1: the reload after run_error keeps the error bubble — it is in no row.
-  assert.match(runError, /if \(joinedMidRunRef\.current && activeIdRef\.current\) \{ joinedMidRunRef\.current = false; reloadOpenChatLog\(activeIdRef\.current\)/, "C3");
+  const shell = pane.slice(pane.indexOf("  function onEvent(evt: Record<string, any>) {"), pane.indexOf('    if (evt.type === "harness") {'));
+  assert.match(shell, /inOrder\(evt, \(\) => \{\n\s+const now = \{ \.\.\.ctx, stream: streamRef\.current, lastId: shownUpTo\(activeIdRef\.current\) \};\n\s+setBubbles\(\(prev\) => reduceChatEvent\(prev, evt, now\)\);\n\s+streamRef\.current = streamAfterEvent\(evt, now\);/, "every event goes to the history in its order");
+  // Joined mid-run: at the end a new "connected" brings the rows, for a broken off turn too; it also says which events follow them.
+  const end = (from, to) => pane.slice(pane.indexOf(`evt.subtype === "${from}"`), pane.indexOf(`evt.subtype === "${to}"`));
+  assert.match(end("run_done", "run_error"), /joinedMidRunRef\.current = false;\n\s+openChatStream\(doneId\);/);
+  assert.match(end("run_error", "compacting"), /if \(joinedMidRunRef\.current && activeIdRef\.current\) \{ joinedMidRunRef\.current = false; openChatStream\(activeIdRef\.current\); \}/, "C3");
   const cache = read("src/components/chat/chatCache.ts");
-  const reload = cache.slice(cache.indexOf("async function reloadOpenChatLog("), cache.indexOf("function applyReconcile("));
-  assert.match(reload, /setBubbles\(\(prev\) => \{ const behind = errorTail\(prev\); return behind\.length \? \[\.\.\.bs, \.\.\.behind\] : bs; \}\);/, "the error bubble, read in the updater (after the queued run_error), behind the loaded rows");
-  assert.ok(!/if \(bs && !busyRef\.current\) setBubbles\(bs\)/.test(cache), "the old guard \"only without busy\" is gone");
-  // Findings 2/3: every base from the queue, every apply in the updater, the fallback afterwards; no ref to the drawn history.
-  assert.ok(!/bubblesRef/.test(cache) && !/bubblesRef/.test(pane), "no ref to the drawn history any more — it only catches up on rendering");
-  assert.match(cache, /reconcileInUpdater\(setBubbles, base, bs, lastId\)\n      \.then\(\(absorbed\) => \{\n        if \(absorbed \|\| activeIdRef\.current !== id\) return;\n        if \(busyRef\.current\) \{ joinedMidRunRef\.current = true; catchUp\(id\); \}\n        else reloadOpenChatLog\(id\)\.catch\(console\.error\);/, "applyReconcile: rule in the updater, fallback after rendering");
-  assert.match(cache, /const base = baseAfterQueued\(setBubbles\);[^\n]*\n    syncChatCache\(id\)\n      \.then\(async \(r\) => \{ if \(r && activeIdRef\.current === id\) applyReconcile\(id, await base, r\.bs, r\.lastId\); \}\)/, "catchUp");
-  // Finding 4: revalidateChat applies AS SOON AS its reconcile is back — with its state —, never only after the chat row.
+  assert.ok(!/bubblesRef/.test(cache) && !/bubblesRef/.test(pane), "no ref to the drawn history: it only catches up on rendering");
+  const order = cache.slice(cache.indexOf("function inOrder("), cache.indexOf("async function rowsOf("));
+  assert.match(order, /if \(e\) show\(id, e\.bubbles, e\.lastId\);[^\n]*\n\s+for \(const f of waiting\.todo\) f\(\);/, "first the rows, then the events that waited");
+  assert.match(order, /else if \(waitingRef\.current\?\.seq === seq\) waitingRef\.current\.todo\.push\(apply\);/);
+  // A stream that does not come up must not keep the history old; once it stands, only it decides.
   const reval = cache.slice(cache.indexOf("async function revalidateChat("), cache.indexOf("\n  return { chatCacheRef,"));
-  const beforeGet = reval.slice(0, reval.indexOf("if (!applies()) return;"));
-  assert.match(beforeGet, /syncChatCache\(id\)\.then\(async \(r\) => \{ if \(r && applies\(\)\) applyReconcile\(id, await prior, r\.bs, r\.lastId\); \}\),\n    \]\);/, "revalidateChat applies in the Promise.all, next to the chat GET");
-  assert.ok(!reval.slice(reval.indexOf("if (!applies()) return;")).includes("applyReconcile("), "no applying after the chat GET any more");
+  assert.match(reval, /connectedRef\.current === seq \? null : syncChatCache\(id\)\.then\(\(r\) => \{ if \(r && applies\(\) && connectedRef\.current !== seq\) show\(id, r\.bs, r\.lastId\); \}\),\n    \]\);/, "applied as soon as it is back, next to the chat GET");
   assert.match(cache, /return \{ bs, lastId: rows\.length \? rows\[rows\.length - 1\]\.id : 0 \};/, "a reconcile carries its state");
 });
 
@@ -365,7 +274,7 @@ test("Window: wiring — open() loads the window, the reconcile computes via del
   assert.ok(!pane.includes("api<LogEntry[]>(`/api/chats/${id}/log`)"), "no full log on opening");
   has(cache, "const complete = deltaAddsUp(entry, delta);", "the reconcile computes against total");
   assert.ok(!/entry\.rows\.length \+ delta\.rows\.length/.test(cache), "the old computation is gone");
-  has(cache, "reconcileNeeded({ lastId: entry.lastId, count: entry.total }, c)", "the \"connected\" compares with total");
+  has(cache, "reconcileNeeded({ lastId: entry.lastId, count: entry.total }, evt)", "the \"connected\" compares with total");
   has(cache, "api<LogDelta>(deltaPath(id, entry.lastId))", "the delta comes truncated");
   has(cache, "loadWindow(id, { from: entry.rows[0]?.id })", "a deletion loads the same range, not the full history");
   has(cache, "loadWindow(id, { from: chatCacheRef.current.get(id)?.rows[0]?.id })", "reloadOpenChatLog loads the same range");

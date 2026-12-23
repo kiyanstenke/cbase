@@ -146,11 +146,11 @@ const CASES = {
   "(2) workflow strip and wait at the limit come and go with the \"connected\", and stay with their chat": [strips, { [PANE]: [["leaveAround(); // approvals, workflow and wait belong to the previous chat", ""]] }],
   "(2) an older server is asked over the routes; a failed fetch keeps what stands there": [olderServer, { [AROUND]: [["].map((p) => p.catch(console.error)));", "].map((p) => p.catch(() => { setWfRun(null); })));"]] }],
   "(2) … and its late answer does not land in the next chat": [lateAnswer, { [AROUND]: [["const here = () => activeIdRef.current === id;", "const here = () => Boolean(id);"]] }],
-  "(3) the running reply is whole after a gap, and the rows of the gap appear mid-run": [runningReply, { [BUBBLES]: [["const text = last.streaming && end?.kind === \"text\" ? streamedText(end.text, server) : null;", "const text = last.streaming && end?.kind === \"text\" ? (server.endsWith(end.text) ? server : end.text) : null;"]] }],
-  "(3) … not only at the end of the run": [runningReply, { [PANE]: [["reconcileAfterConnected(activeIdRef.current, evt);", "if (!evt.running) reconcileAfterConnected(activeIdRef.current, evt);"]] }],
+  "(3) the running reply is whole after a gap, and the rows of the gap appear mid-run": [runningReply, { [CACHE]: [["for (const f of waiting.todo) f();", ""]] }],
+  "(3) … not only at the end of the run": [runningReply, { [CACHE]: [["if (e) show(id, e.bubbles, e.lastId);", "if (e && !evt.running) show(id, e.bubbles, e.lastId);"]] }],
   "(4) an abort that went through in the gap does not lock the stop button": [stopping, { [PANE]: [["        setStopping(false);\n        if (!evt.running)", "        if (!evt.running)"]] }],
   "(5) the run clock counts from the server's start": [clock, { [PANE]: [["else if (Number(evt.runStartedAt) > 0) startClock(Math.min(Date.now(), Number(evt.runStartedAt)));", ""]] }],
   "(6) a history that could not be read says so and offers \"Try again\"": [unread, { [CACHE]: [["loadWindow(id).catch((e) => ({ error: String((e as Error)?.message || e) }))", "loadWindow(id).catch(() => ({ total: 0, lastId: 0, older: false, rows: [] as LogEntry[] }) as never)"]] }],
-  "(7) an error only this client knows survives the reconcile": [errorStays, { "lib/history-reconcile.ts": [["while (known > 0 && onlyHere(base[known - 1])) known--;", ""]] }],
+  "(7) an error only this client knows survives the reconcile": [errorStays, { "lib/history-reconcile.ts": [["const next = own.length ? [...fresh, ...own] : fresh;", "const next = fresh;"]] }],
 };
 cases(test, assert, CASES);

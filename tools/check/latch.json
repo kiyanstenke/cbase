@@ -608,6 +608,7 @@
     "bar-instance.test.mjs",
     "list-binding.test.mjs",
     "live-as-history.test.mjs",
+    "history-order.test.mjs",
     "loc-audit.test.mjs",
     "lsp-binding.test.mjs",
     "lsp-editor.test.mjs",

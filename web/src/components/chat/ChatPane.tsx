@@ -246,14 +246,14 @@ export function ChatPane({
   const busyRef = useRef(false);
   busyRef.current = busy;
   // The chat's event stream (chat/chatStream.ts): refs and the three healers.
-  const { esRef, streamSeenRef, streamReadyRef, esRetryRef, esWatchdogRef, awaitChatStream, attachChatStream } = useChatStream({ activeIdRef, onEvent });
+  const { esRef, streamSeenRef, streamReadyRef, esRetryRef, esWatchdogRef, awaitChatStream, attachChatStream, openChatStream } = useChatStream({ activeIdRef, onEvent });
 
   // ── History cache per chat ──────────────────────────────────────────────────
   // History cache (chatCache.ts; the hook sits at THIS place: the hook position of the ref and two useCallbacks). What the
   // reconcile functions read goes in as a GETTER (`loadArtifacts` is declared further down, an object would hit the TDZ).
-  const { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, catchUp, reconcileAfterConnected, loadChat, unreadOf, loadOlder, windowOf } = useHistoryCache(() => ({ activeIdRef, setBubbles, setCtxTokens, setGoal, openSeqRef, busyRef, setArtifacts, setChatLoading, loadArtifacts, targetStatusRef, joinedMidRunRef }));
+  const { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, inOrder, shownUpTo, loadChat, unreadOf, loadOlder, windowOf } = useHistoryCache(() => ({ activeIdRef, setBubbles, setCtxTokens, setGoal, openSeqRef, busyRef, setArtifacts, setChatLoading, loadArtifacts, targetStatusRef, streamRef }));
   // Open approvals, workflow strip and wait at the limit (chat/chatAround.ts): one place takes them from the stream.
-  const { permReqs, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission } = useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp });
+  const { permReqs, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission } = useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp: openChatStream });
   // Waiting attachments, kept per chat (chat/chatAttachments.ts).
   const { files, uploading, setFiles, setFilesOf, dropFiles, addFiles, addPastedText } = useAttachments({ activeId, place, ensureChat, addErrorTo });
   const timeWindow = windowOf(activeId); // the open chat's window (older rows before it? chat/chatOlder.ts, chatRowsJump.ts)
@@ -574,7 +574,7 @@ export function ChatPane({
   const reducerCtx = (): ReducerCtx => ({
     stream: streamRef.current, now: Date.now(), wfStatus: wfRunRef.current?.status, activeId: activeIdRef.current,
     joined: joinedMidRunRef.current, runStart: runStartRef.current, inTok: inTokensRef.current, outTok: outTokensRef.current,
-    t, resultToText, lastId: chatCacheRef.current.get(activeIdRef.current ?? "")?.lastId ?? 0,
+    t, resultToText, lastId: shownUpTo(activeIdRef.current),
     compactPending: !!compactPendingRef.current && compactPendingRef.current === activeIdRef.current,
   });
   // The mutators that are also called outside the stream (send, runSlash, clearContext, answerAsk, sidebar), as shells over the
@@ -595,7 +595,7 @@ export function ChatPane({
     if (activeIdRef.current === id) addError(text);
     else keptErrors.current.set(id, [...(keptErrors.current.get(id) ?? []), text]);
   }
-  function showKeptErrors(id: string | null) { // AFTER the load has taken its base: the reconcile keeps what stands behind it
+  function showKeptErrors(id: string | null) { // they stay behind the rows that are still loading (`rowsAsHistory`)
     const texts = keptErrors.current.get(id) ?? [];
     keptErrors.current.delete(id);
     texts.forEach(addError);
@@ -615,9 +615,14 @@ export function ChatPane({
   function onEvent(evt: Record<string, any>) {
     // First the snapshot (before any ref mutation of this switch), then the bubbles via the reducer and the stream state AT ONCE,
     // both from the same ctx (React batches the updater until render and computes it twice in StrictMode; so it must not write a ref).
+    // `inOrder` (chatCache.ts): behind the rows of the last "connected", which itself brings everything from before it. Only the
+    // stream state and the state of the rows are read then: the events before it may have moved them.
     const ctx = reducerCtx();
-    setBubbles((prev) => reduceChatEvent(prev, evt, ctx));
-    streamRef.current = streamAfterEvent(evt, ctx);
+    inOrder(evt, () => {
+      const now = { ...ctx, stream: streamRef.current, lastId: shownUpTo(activeIdRef.current) };
+      setBubbles((prev) => reduceChatEvent(prev, evt, now));
+      streamRef.current = streamAfterEvent(evt, now);
+    });
     backgroundEvent(evt); // waiting phase and wait states (connected, run_*, background): chat/chatBackground.ts
     treeEvent(evt); // progress tree (connected loads the route, the tree event updates it): chat/chatDynTree.ts
     graphEvent(evt); // graph workflow starts (connected loads the route, the graph run event updates it): chat/chatGraphRuns.ts
@@ -659,9 +664,6 @@ export function ChatPane({
           // the gap is gone forever, and exactly that made a just-written file appear only after a page reload.
           loadArtifacts(activeIdRef.current).catch(console.error);
         }
-        // Every "connected" reconciles against the server's state (`lastId`/`total`): also the FIRST one after opening, also when an
-        // earlier reconciliation could not apply its result, and also in the middle of a run (chatCache.ts).
-        if (activeIdRef.current) reconcileAfterConnected(activeIdRef.current, evt);
       }
       else if (evt.subtype === "run_started") {
         setBusy(true);
@@ -682,10 +684,10 @@ export function ChatPane({
         // independent of the history path below.
         if (doneId) loadArtifacts(doneId).catch(console.error);
         if (joinedMidRunRef.current && doneId) {
-          // Joined during the run: the live stream was incomplete, so load the history fresh (incl. meta). Deliberately NOT via
-          // open(): that tore down the event stream and redrew the chat from the still-old cache in between, a visible flicker.
+          // Joined during the run: the live stream was incomplete (a full buffer, the run's summary), so the rows count now. Asked
+          // with a new "connected", which also says from which event on the next turn follows them.
           joinedMidRunRef.current = false;
-          reloadOpenChatLog(doneId).catch(console.error);
+          openChatStream(doneId);
         } else {
           // attachSummaryToLast → reducer (the same branch there, from ctx.joinedMidRun/activeId). The history is now complete in
           // the DB → update the cache so a later switch back to this chat shows the right thing at once.
@@ -700,7 +702,7 @@ export function ChatPane({
         // addError + finish → reducer.
         setBusy(false); // finish()
         // Like run_done: if joined mid-run, the stream was incomplete; the history comes from the DB, the error bubble behind it.
-        if (joinedMidRunRef.current && activeIdRef.current) { joinedMidRunRef.current = false; reloadOpenChatLog(activeIdRef.current).catch(console.error); }
+        if (joinedMidRunRef.current && activeIdRef.current) { joinedMidRunRef.current = false; openChatStream(activeIdRef.current); }
       } else if (evt.subtype === "compacting") {
         setCompacting(true);
       } else if (evt.subtype === "compacted") {
@@ -932,7 +934,7 @@ export function ChatPane({
       attachChatStream(id);
       // Not after creation: the POST response IS the state, and a reconciliation behind it would overwrite, with its GET, the goal
       // that `/goal X` had just set in the fresh chat. The basis is the cache entry (chatCache.ts).
-      if (!afterCreation) revalidateChat(id, seq, cached.bubbles).catch(console.error);
+      if (!afterCreation) revalidateChat(id, seq).catch(console.error);
       showKeptErrors(id);
       return;
     }
@@ -950,7 +952,7 @@ export function ChatPane({
     setCtxTokens(0);
     setGoal("");
     // The stream FIRST: it used to wait for /log AND /artifacts, and whatever happened in between never arrived. The gap between
-    // reading the history and "connected" is closed by the reconciliation over its state (`reconcileAfterConnected`).
+    // reading the history and "connected" is closed over its state (`inOrder`).
     attachChatStream(id);
     const loaded = loadChat(id);
     showKeptErrors(id);

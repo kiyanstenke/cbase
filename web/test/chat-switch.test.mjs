@@ -189,5 +189,5 @@ cases(test, assert, {
   "(5) a removal from the queue that failed is said and undone": [queue, { [PANE]: [["if (row && activeIdRef.current === id) setQueued(", "if (!row) setQueued("]] }],
   "(6) a click on an outdated workflow strip changes nothing and shows the present step": [outdatedStrip, { [AROUND]: [["if (now !== undefined && activeIdRef.current === id) applyWfRun(now);", ""]] }],
   "(7) a chat that could not be created says why": [notCreated, { [PANE]: [["const empty = !firstInFlight && !bubbles.length && (!activeId ||", "const empty = !firstInFlight && (!activeId || !bubbles.length) && (!activeId ||"]] }],
-  "(8) an error in the middle of a reply does not swallow the rest of it": [errorInReply, { [PANE]: [["    streamRef.current = { ...streamRef.current, open: false }; // the error row closes the running reply; text after it begins a new one\n", ""]], [BUBBLES]: [["  return [...withoutOpen(bubbles), {", "  return [...bubbles, {"]] }],
+  "(8) an error in the middle of a reply does not swallow the rest of it": [errorInReply, { [PANE]: [["    streamRef.current = { ...streamRef.current, open: false }; // the error row closes the running reply; text after it begins a new one\n", ""]], [BUBBLES]: [["  return [...withoutOpen(bubbles), {", "  return [...bubbles, {"], ["|| onlyError(bubbles[i])) return [...bubbles,", ") return [...bubbles,"]] }],
 });

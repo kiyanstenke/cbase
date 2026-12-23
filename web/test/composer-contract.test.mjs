@@ -578,14 +578,12 @@ const withoutComments = (s) => s.replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S
 test("reducer: onEvent in ChatPane is the shell — one setBubbles at the head, no bubble mutation in the body", () => {
   const code = withoutComments(onEventBody);
   const setBubblesCalls = [...code.matchAll(/setBubbles\(/g)].length;
-  // The cache reconciliation in "connected" goes through `reconcileAfterConnected` (chatCache.ts) — onEvent mutates only via the
-  // reducer.
+  // The rows of a "connected" are put in place by `inOrder` (chatCache.ts); onEvent mutates only via the reducer.
   assert.equal(setBubblesCalls, 1, "exactly one setBubbles in onEvent: the reducer call at the head");
-  assert.ok(code.includes("if (activeIdRef.current) reconcileAfterConnected(activeIdRef.current, evt);"), "\"connected\" reconciles via the hook");
-  assert.ok(code.includes("setBubbles((prev) => reduceChatEvent(prev, evt, ctx));"), "the reducer call stands literally");
-  assert.ok(code.includes("streamRef.current = streamAfterEvent(evt, ctx);"), "the stream state comes from streamAfterEvent");
+  assert.ok(code.includes("setBubbles((prev) => reduceChatEvent(prev, evt, now));"), "the reducer call stands literally");
+  assert.ok(code.includes("streamRef.current = streamAfterEvent(evt, now);"), "the stream state comes from streamAfterEvent");
   assert.ok(code.indexOf("const ctx = reducerCtx();") < code.indexOf("setBubbles((prev) => reduceChatEvent"), "the snapshot stands BEFORE the reducer call");
-  const header = code.indexOf("streamRef.current = streamAfterEvent(evt, ctx);");
+  const header = code.indexOf("streamRef.current = streamAfterEvent(evt, now);");
   assert.ok(header < code.indexOf('if (evt.type === "harness")'), "snapshot, reducer and stream state stand before the first switch");
   // Marks of a mutation that must no longer occur in the body.
   for (const marker of ['{ role: "', ".blocks", "streaming:", "streamRef.current = {", "streamRef.current.open", "streamRef.current.gotText", "startAssistant(", "pushAsk(", "pushApproval(", "pushCapture(", "pushOutgoing(", "appendText(", "appendThinking(", "addTool(", "upsertTool(", "setToolResult(", "finish(", "attachSummaryToLast(", "startInjectedTurn(", "appendUserMessage(", "seedStreamedText(", "applyClear(", "addError(", "markAskAnswered(", "markApprovalDecided(", "mutateBlocks(", "closeOpenAsks(", "resultToText("]) {
@@ -808,10 +806,10 @@ test("ProviderSwitchModal: ChatPane passes every prop of the contract under its 
 test("useHistoryCache: once, unconditionally, at the place of the cache ref; the three cache hooks exist only in the hook; the getter carries exactly the deps of the type under their own names; open() stays", () => {
   assert.equal([...pane.matchAll(/useHistoryCache\(/g)].length, 1, "exactly one call of useHistoryCache in ChatPane");
   const row = pane.split("\n").find((l) => l.includes("useHistoryCache("));
-  // The returns include `catchUp` (fetch what is missing), `reconcileAfterConnected` (reconciliation against the state in "connected"),
+  // The returns include `inOrder` (the events behind the rows of the last "connected"), `shownUpTo` (up to which row those go),
   // `loadChat` and `unreadOf` (a chat without an entry, and why it could not be read), `loadOlder` (older page in front) and
   // `windowOf` (are there rows before?).
-  const m = row.match(/^  const \{ chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, catchUp, reconcileAfterConnected, loadChat, unreadOf, loadOlder, windowOf \} = useHistoryCache\(\(\) => \(\{ (.*) \}\)\);$/);
+  const m = row.match(/^  const \{ chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, inOrder, shownUpTo, loadChat, unreadOf, loadOlder, windowOf \} = useHistoryCache\(\(\) => \(\{ (.*) \}\)\);$/);
   assert.ok(m, "at component level, all twelve returns destructured, the deps as getter object");
   const deps = shorthand(m[1]);
   assert.deepEqual(deps, typeFields(cache, "HistoryCacheDeps"), "getter object == fields of HistoryCacheDeps");
@@ -821,42 +819,40 @@ test("useHistoryCache: once, unconditionally, at the place of the cache ref; the
   assert.ok(iStream > 0 && iStream < iCache && iCache < iMemo, "useHistoryCache stands after useChatStream and before newChatFolders (the old hook position of the cache ref)");
   // The three hooks and the three reconcile functions exist only in the hook; open() stays in ChatPane. `syncChatCache` is a queue
   // per chat via `syncOnce` (ONE reconciliation at a time) — no longer `async`.
-  for (const marker of ["const chatCacheRef = useRef", "const putChatCache = useCallback", "const dropChatCache = useCallback", "function syncChatCache(", "async function syncOnce(", "async function reloadOpenChatLog(", "async function revalidateChat(", "function applyReconcile(", "function afterTheLoad(", "async function loadChat(", "CHAT_CACHE_MAX"]) {
+  for (const marker of ["const chatCacheRef = useRef", "const putChatCache = useCallback", "const dropChatCache = useCallback", "function syncChatCache(", "async function syncOnce(", "async function reloadOpenChatLog(", "async function revalidateChat(", "function inOrder(", "async function rowsOf(", "async function loadChat(", "CHAT_CACHE_MAX"]) {
     assert.ok(!pane.includes(marker), `cache remnant in ChatPane: ${marker}`);
     assert.ok(cache.includes(marker), `missing in the hook: ${marker}`);
   }
   // `afterCreation` — ensureChat opens the just-created chat without taking the marker of the first message.
   assert.ok(pane.includes("  async function open(id: string, { afterCreation = false }: { afterCreation?: boolean } = {}) {"), "open() stays in ChatPane");
-  // Without cache the stream comes first, the artifacts come in parallel and afterwards into the entry; applied via
-  // `applyReconcile` with the empty base; the reconciliation from the cache gets the cache history as base. `log` is the window
+  // Without cache the stream comes first, the artifacts come in parallel and afterwards into the entry. `log` is the window
   // `{ total, lastId, older, rows }` (lib/api/log-window.ts).
-  assert.ok(pane.includes("const loaded = loadChat(id);") && pane.includes("revalidateChat(id, seq, cached.bubbles).catch(console.error);"), "open() calls loadChat and revalidateChat from the hook");
+  assert.ok(pane.includes("const loaded = loadChat(id);") && pane.includes("revalidateChat(id, seq).catch(console.error);"), "open() calls loadChat and revalidateChat from the hook");
   const load = cache.slice(cache.indexOf("async function loadChat("), cache.indexOf("const unreadOf ="));
-  assert.ok(load.includes("putChatCache(id, { ...log, bubbles: bs, chat, artifacts: [] });") && load.includes("applyReconcile(id, await base, bs);") && load.includes("afterTheLoad(id);"), "loadChat applies the loaded history via the rule and then reconciles against \"connected\"");
+  assert.ok(load.includes("putChatCache(id, { ...log, bubbles: bs, chat, artifacts: [] });") && load.includes("show(id, bs, log.lastId);") && load.includes("loadingRef.current = loading;"), "loadChat shows the loaded history, and a \"connected\" waits for it");
   // After creation no reconciliation — its GET overwrote the goal of a `/goal X` in the fresh chat.
-  assert.ok(pane.includes("if (!afterCreation) revalidateChat(id, seq, cached.bubbles).catch(console.error);"), "open() does not reconcile a just-created chat");
+  assert.ok(pane.includes("if (!afterCreation) revalidateChat(id, seq).catch(console.error);"), "open() does not reconcile a just-created chat");
   const hookCalls = [...withoutComments(cache).matchAll(/\b(use[A-Z]\w*)[<(]/g)].map((x) => x[1]).filter((h) => h !== "useHistoryCache");
-  // Plus the per-chat queue ref and `connectedRef` (the remembered "connected"), the state "could not be read" with its ref, `useState` (tick of sorting in — `windowOf` is read
-  // while rendering), the loading-full state, the resolve ref, `depsRef` and the `useEffect` of the event that loads a truncated
+  // Plus the per-chat queue ref, up to which row the rows go, the waiting events and which opening said "connected"; the state "could
+  // not be read" with its ref and the running load; `useState` before them is the tick of sorting in (`windowOf` is read while
+  // rendering); at the end the loading-full state, the resolve ref, `depsRef` and the `useEffect` of the event that loads a truncated
   // row in full.
-  assert.deepEqual(hookCalls, ["useRef", "useState", "useCallback", "useCallback", "useRef", "useRef", "useState", "useRef", "useRef", "useRef", "useRef", "useEffect"], "the hook calls exactly these hooks — in this order");
-  assert.ok(cache.includes("\n  return { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, catchUp, reconcileAfterConnected, loadChat, unreadOf, loadOlder, windowOf };\n"), "the hook returns exactly the twelve");
+  assert.deepEqual(hookCalls, ["useRef", "useState", "useCallback", "useCallback", "useRef", "useRef", "useRef", "useRef", "useState", "useRef", "useRef", "useRef", "useRef", "useRef", "useEffect"], "the hook calls exactly these hooks — in this order");
+  assert.ok(cache.includes("\n  return { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, inOrder, shownUpTo, loadChat, unreadOf, loadOlder, windowOf };\n"), "the hook returns exactly the twelve");
   // Every function that reads deps fetches them in ONE line at the head (state of the render, like the old closure). Both read
   // `targetStatusRef` too — a GET that went out before the last setting of the target no longer shows its target (it would
-  // overwrite a just-set pause). `bubblesRef` is not among the deps — the base of a reconciliation comes from React's queue
-  // (`baseAfterQueued(setBubbles)`), applied inside the updater; `reloadOpenChatLog` keeps the error
-  // bubbles at the end, `applyReconcile` the state of the result (`lastId`) — guard and counter-tests in web/test/chat-open.test.mjs.
-  assert.match(cache, /async function reloadOpenChatLog\(id: string\) \{\n    const \{ activeIdRef, setBubbles, setCtxTokens, setGoal, targetStatusRef \} = deps\(\);\n/, "reloadOpenChatLog destructures at the head");
-  // revalidateChat takes the base of the reconciliation (open(): the cache history; otherwise the one after everything queued) and
-  // sets nothing itself — `applyReconcile` does; the two other functions read their deps likewise in one line at the head.
-  assert.match(cache, /async function revalidateChat\(id: string, seq: number, base\?: Bubble\[\]\) \{\n    const \{ openSeqRef, activeIdRef, busyRef, setCtxTokens, setGoal, loadArtifacts, targetStatusRef, setBubbles \} = deps\(\);\n/, "revalidateChat destructures at the head");
-  assert.match(cache, /function applyReconcile\(id: string, base: Bubble\[\], bs: Bubble\[\], lastId = chatCacheRef\.current\.get\(id\)\?\.lastId \?\? 0\) \{\n    const \{ setBubbles, activeIdRef, busyRef, joinedMidRunRef \} = deps\(\);\n/, "applyReconcile destructures at the head");
-  assert.match(cache, /function catchUp\(id: string\) \{\n    const \{ setBubbles, activeIdRef \} = deps\(\);\n/, "catchUp destructures at the head");
-  // Three more functions read deps, each once at the head — `applyRowsAn`, `loadOlder`, `resolveTruncation`; the event of the
-  // truncated row reads them via `depsRef` (an effect that is not re-attached on every render).
-  assert.match(cache, /async function applyRows\([^\n]*\) \{\n    const \{ activeIdRef \} = deps\(\);\n/, "applyRows destructures at the head");
-  assert.match(cache, /function loadOlder\(until\?: number\): Promise<void> \{\n    const \{ activeIdRef, setBubbles \} = deps\(\);\n/, "loadOlder destructures at the head");
-  assert.match(cache, /function resolveTruncation\(id: string, row: number\): Promise<void> \{\n    const \{ setBubbles \} = deps\(\);\n/, "resolveTruncation destructures at the head");
+  // overwrite a just-set pause). `bubblesRef` is not among the deps: what stands there is read in the updater. The guards of the order
+  // are in web/test/chat-open.test.mjs and history-order.test.mjs.
+  for (const [head, names] of Object.entries({
+    "async function reloadOpenChatLog(id: string) {": "activeIdRef, openSeqRef, setCtxTokens, setGoal, targetStatusRef",
+    "async function revalidateChat(id: string, seq: number) {": "openSeqRef, activeIdRef, busyRef, setCtxTokens, setGoal, loadArtifacts, targetStatusRef",
+    "function show(id: string, bs: Bubble[], lastId: number) {": "setBubbles, streamRef",
+    "function inOrder(evt: { type?: unknown; subtype?: unknown } & StateOf, apply: () => void) {": "activeIdRef, openSeqRef",
+    "async function loadChat(id: string) {": "openSeqRef, activeIdRef, setArtifacts",
+    "async function loadRows(id: string, applies: () => boolean): Promise<boolean> {": "targetStatusRef, setCtxTokens, setGoal, setChatLoading",
+    "function loadOlder(until?: number): Promise<void> {": "activeIdRef, setBubbles",
+    "function resolveTruncation(id: string, row: number): Promise<void> {": "setBubbles, activeIdRef",
+  })) assert.ok(cache.includes(`${head}\n    const { ${names} } = deps();\n`), `destructures at the head: ${head}`);
   assert.equal([...cache.matchAll(/deps\(\)/g)].length, 8, "deps() is called exactly eight times, once per function at the head — syncChatCache reads nothing from outside");
 });
 

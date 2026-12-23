@@ -3,14 +3,13 @@
 // The stored rows were right; the stream laid a second response bubble next to the stored one of the same turn:
 //   1. Chat opened mid-run: open() resets the stream, the history ends with the stored response of this turn, and the
 //      next tool opened a NEW bubble via `startAssistant` (`buildBubbles` appends it to the last response).
-//   2. Reconcile mid-run (revalidateChat on open, "connected", older page, shortened row): the rows and the stream's open
-//      response stood side by side — two bubbles, the calls that had already come live twice.
+//   2. Reconcile mid-run (after a gap): the rows and the stream's open response stood side by side — two bubbles, the calls that
+//      had already come live twice. Now the rows replace it, and the stream reopens the stored response as in 1.
 // The event sequence is that of a real turn (cbase_lsp ×2, cbase_artifacts_read, cbase_agenda_write,
 // cbase_artifacts_write, Bash), the rows have the shape that runs/do-run.js writes.
 //
-// COUNTER-TEST: with `startAssistant` instead of `openResponse` in chatBubbles.ts and `[...fresh, ...extra]` instead of
-// `withLiveTail` in lib/history-reconcile.ts the four stream tests are red (two response bubbles after the completion
-// notice, in the second case with the first call twice); only the opposite direction stays green. The iOS binding below
+// COUNTER-TEST: with `startAssistant` instead of `openResponse` in chatBubbles.ts the stream tests are red (two response bubbles
+// after the completion notice); only the opposite direction stays green. The iOS binding below
 // is red as soon as `startAssistant()` is back there.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -86,7 +85,7 @@ function stream(bubbles, state = { open: false, gotText: false }) {
     t: (s) => s, resultToText: (c) => String(c), lastId: 0 });
   return {
     ev(...evts) { for (const e of evts) { const c = ctx(); bs = mod.reduceChatEvent(bs, e, c); st = mod.streamAfterEvent(e, c); } return this; },
-    set(fresh) { bs = fresh; return this; },
+    set(fresh, state) { bs = fresh; st = state; return this; },
     get bubbles() { return bs; },
   };
 }
@@ -107,30 +106,15 @@ test("chat opened mid-run: the next tool lands in the stored response of this tu
   assert.deepEqual(image(s.bubbles), image(mod.buildBubbles(rows(CALLS.length, true))));
 });
 
-test("reconcile mid-run: rows and open response become ONE bubble, without duplicate calls", { skip: !mod }, () => {
-  // open() with a cache from BEFORE the completion notice: the first call arrives live (it opens the last stored response — that
-  // of the previous turn, the client does not know the completion notice yet), then the reconcile applies the rows up to call 1.
-  const cache = mod.buildBubbles(rows(0).slice(0, -1));
-  const s = stream(cache).ev(...call(CALLS[0]));
-  const fresh = mod.buildBubbles(rows(1));
-  const prev = s.bubbles;
-  s.set(reconcile.historyAfterReconcile(prev, cache, fresh, 8) ?? reconcile.historyWithLiveTail(prev, fresh, 8));
-  for (const a of CALLS.slice(1)) s.ev(...call(a));
+test("a gap mid-run: the rows replace what stood there, and the calls after it go on in the same response", { skip: !mod }, () => {
+  // Two calls came live, then the stream was down; the "connected" names the state after call 3, the rest arrives behind it.
+  const s = stream(mod.buildBubbles(rows(0))).ev(...call(CALLS[0]), ...call(CALLS[1]));
+  s.set(reconcile.rowsAsHistory(s.bubbles, mod.buildBubbles(rows(3))), { open: false, gotText: false });
+  s.ev({ type: "harness", subtype: "connected", running: true, streamText: "" });
+  for (const a of CALLS.slice(3)) s.ev(...call(a));
   assert.equal(responsesAfterFinished(s.bubbles), 1);
   assert.deepEqual(image(s.bubbles), image(mod.buildBubbles(rows())));
-});
-
-test("reconcile with unchanged base: the open response folds into the stored one (historyAfterReconcile)", { skip: !mod }, () => {
-  // The cache ends with the completion notice (base untouched); two calls arrive live and open a bubble BEHIND the base; then
-  // the reconcile brings the rows up to call 2 — the same two calls the open response already carries.
-  const base = mod.buildBubbles(rows(0));
-  const s = stream(base).ev(...call(CALLS[0]), ...call(CALLS[1]));
-  const applied = reconcile.historyAfterReconcile(s.bubbles, base, mod.buildBubbles(rows(2)), 10);
-  assert.ok(applied, "only live bubbles behind the base — the rule applies");
-  s.set(applied);
-  for (const a of CALLS.slice(2)) s.ev(...call(a));
-  assert.deepEqual(image(s.bubbles), image(mod.buildBubbles(rows())));
-  assert.equal(s.bubbles[s.bubbles.length - 1].streaming, true, "the folded bubble stays the open one");
+  assert.equal(s.bubbles[s.bubbles.length - 1].streaming, true, "the stored response is the open one again");
 });
 
 test("opened mid-run with buffer text: the text belongs in the stored response", { skip: !mod }, () => {

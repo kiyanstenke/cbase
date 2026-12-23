@@ -94,8 +94,8 @@ export function useChatStream({ activeIdRef, onEvent }: {
     esRef.current = es;
     // Third healer: the stream STANDS but nothing arrives any more, neither event nor the server's 25 s heartbeat. Neither
     // `onerror` nor the focus healer saw this case (readyState stays OPEN); the view showed "Pondering…" while the answer was
-    // long in the DB, and only reload helped. The re-entry brings a second "connected": if nothing runs any more, that pulls
-    // the history; if something still runs, joinedMidRun loads it at run end; both without reloading the page.
+    // long in the DB, and only reload helped. The re-entry brings a second "connected", and with it
+    // the rows and the text of a reply still running (chatCache.ts `inOrder`), without reloading the page.
     esWatchdogRef.current = watch(es, () => {
       if (esRef.current !== es || activeIdRef.current !== id) return;
       const pending = streamReadyRef.current;
