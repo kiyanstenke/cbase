@@ -19,6 +19,8 @@
 //   (4) The hook rejects a new embedded repo and names it — also with a set GLOBAL `core.hooksPath`. Built-in sabotage: without
 //       the LOCAL `core.hooksPath` the same commit goes through (the guard is not empty).
 //   (5) An own commit maintains `info/exclude` BEFOREHAND; foreign lines stay; only with the marker.
+//  (5a) The same upkeep as the program in the container of a copy (EXCLUDE_PROGRAM, run as a process): foreign lines byte for byte, one
+//       block, no write through a link. CT: `old` read as "utf8" => red; without the check of the kind of file => red.
 //  (5b) An already versioned folder that becomes a repo after the first commit drops out of the index at the next own commit
 //       (an exclusion only affects untracked files); its files stay.
 //  (5c) Leftovers of the return-path program (`.cbase-back-*.tmp`) never enter the project repo; the pattern is the one of
@@ -79,7 +81,7 @@ import { groupPathsByRepo } from "../electron/server/okf.js";
 import { setInProjectSeam } from "../electron/server/runtime/inProject.js";
 import { dockerKind, dockerProgram } from "../electron/server/projectbox/docker.js";
 import {
-  DEPENDENCIES, FIRST_COMMIT, EXCLUDE_BEGINNING, EXCLUDE_END, GIT_FILE_CAP, HOOK_MARKER, IDENTITY, RETURN_PATH_REST,
+  DEPENDENCIES, FIRST_COMMIT, EXCLUDE_BEGINNING, EXCLUDE_END, EXCLUDE_PROGRAM, GIT_FILE_CAP, HOOK_MARKER, IDENTITY, RETURN_PATH_REST,
   commitProjectRepo, embeddedRepos, removeProjectRepo, createProjectRepo, upkeepExclude,
 } from "../electron/server/projectbox/projectRepo.js";
 import { fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
@@ -383,6 +385,34 @@ test("(5) own commit: info/exclude maintained beforehand, foreign lines stay, on
   await assert.rejects(commitProjectRepo(p, "  "), /message missing/);
   const foreign = codeRepo(path.join(temp(t, "foreign"), "r"));
   await assert.rejects(commitProjectRepo(foreign, "x"), /carries no marker/);
+});
+
+// ── (5a) ────────────────────────────────────────────────────────────────────────────────────────
+test("(5a) the program that keeps info/exclude in a copy: only the cbase block changes, foreign lines stay byte for byte, a link is refused", (t) => {
+  const p = temp(t);
+  codeRepo(p);
+  const f = path.join(p, ".git", "info", "exclude");
+  const run = (block) => JSON.parse(execFileSync(process.execPath, ["-e", EXCLUDE_PROGRAM, p], { input: block, encoding: "utf8" }));
+  const block = (line) => `${EXCLUDE_BEGINNING}\n${line}\n${EXCLUDE_END}`;
+  const before = Buffer.from("*.tmp\r\n/M\xfcller/\n", "latin1"), after = Buffer.from("/\xe9t\xe9/\n", "latin1");
+  fs.writeFileSync(f, before);
+  assert.deepEqual(run(block("/app/")), { changed: true });
+  fs.appendFileSync(f, after);
+  assert.deepEqual(run(block("/second/")), { changed: true });
+  const now = fs.readFileSync(f);
+  assert.ok(now.includes(before) && now.includes(after), now.toString("latin1"));
+  assert.ok(now.includes("\n/second/\n") && !now.includes("/app/"), now.toString("latin1"));
+  assert.equal(now.toString("utf8").split(EXCLUDE_BEGINNING).length, 2, "exactly one cbase block");
+  assert.deepEqual(run(block("/second/")), { changed: false });
+  // Without the folder it is created; a link in its place is not written through.
+  fs.rmSync(path.dirname(f), { recursive: true });
+  assert.deepEqual(run(block("/app/")), { changed: true });
+  const other = path.join(p, "other");
+  fs.writeFileSync(other, "mine\n");
+  fs.rmSync(f);
+  fs.symlinkSync(other, f);
+  assert.match(run(block("/app/")).error, /not a regular file/);
+  assert.equal(fs.readFileSync(other, "utf8"), "mine\n");
 });
 
 // ── (5b) ────────────────────────────────────────────────────────────────────────────────────────

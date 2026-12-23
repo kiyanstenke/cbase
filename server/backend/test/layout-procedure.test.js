@@ -53,6 +53,8 @@
 //        back; "..old" with write-protected content goes into the root fallback instead of synchronously throwing "not in the
 //        project folder"; step 13 fails at the commit of the second code repo (git gate) â€” the report already carries the first,
 //        and after a lost report the repetition finds it at its commit (report and hint name both).
+//   (Al) `objects/info/alternates`: a moved row is rewritten, a removed one drops, the rows that stay keep their bytes (Latin-1). CT:
+//        read or written as "utf8" => red.
 //   (A)  plus: the start instruction of the dropped service goes with it (CT: the one of the remaining one stays).
 //
 // SABOTAGES ON THE PRODUCT (each red):
@@ -88,6 +90,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import * as store from "../electron/server/store.js";
@@ -107,6 +110,7 @@ import {
   forgetJobs, checkBackLayout, layoutRestartGrace, quietCheckRunning, lockStands,
 } from "../electron/server/projectbox/layout/job.js";
 import { PARK, forgetProcedures, layoutProcedureAlive, setLayoutServices } from "../electron/server/projectbox/layout/procedure.js";
+import { rebuildCore } from "../electron/server/projectbox/layout/rebuild-program.js";
 import { supersede } from "../electron/server/projectbox/layout/docker-rebuild.js";
 import { dockerInventory, deleteSet } from "../electron/server/projectbox/layout/docker-read.js";
 import { CODE_REPO_MESSAGE, CODE_REPO_MESSAGE_BEFORE } from "../electron/server/projectbox/setup/code-repos.js";
@@ -820,4 +824,17 @@ test("(Wd) repeatable: an occupied parking place holds BEFORE the turnaround; â€
       try { fs.chmodSync(shielded, 0o755); } catch { /* already gone */ }
     }
   });
+});
+
+test("(Al) alternates: a moved row is rewritten, a removed one drops, what stays keeps its bytes", () => {
+  const root = real(fs.mkdtempSync(path.join(os.tmpdir(), "cbase-alternates-")));
+  try {
+    const f = path.join(root, "app", ".git", "objects", "info", "alternates");
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const stays = Buffer.from("/srv/M\xfcller/objects\n", "latin1");
+    fs.writeFileSync(f, Buffer.concat([stays, Buffer.from(`${root}/libs/c\u00f6re/objects\n../../../gone/objects\n`)]));
+    const r = rebuildCore(fs, path, null, "alternates", { root, repos: [{ rel: "app", replace: [{ old: path.join(root, "libs"), fresh: path.join(root, "p\u00e4ckages") }] }], remove: [path.join(root, "gone")] });
+    assert.deepEqual(r, { changed: ["app"] });
+    assert.deepEqual(fs.readFileSync(f), Buffer.concat([stays, Buffer.from(`${root}/p\u00e4ckages/c\u00f6re/objects\n`)]));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

@@ -162,13 +162,13 @@ export function rebuildCore(fs, path, cp, op, o) {
         const s = fs.fstatSync(fd);
         if (!s.isFile() || s.size > 65536) throw error("UNREADABLE", `${repo.rel}: alternates is not a small regular file`);
         const b = Buffer.alloc(s.size);
-        text = b.toString("utf8", 0, fs.readSync(fd, b, 0, b.length, 0));
+        text = b.toString("latin1", 0, fs.readSync(fd, b, 0, b.length, 0)); // a row that stays keeps its bytes, whatever its encoding
       } finally { fs.closeSync(fd); }
       const objects = path.dirname(path.dirname(x.abs));
       let different = false;
       const rows = [];
       for (const z of text.split("\n")) {
-        const t = z.trim();
+        const t = Buffer.from(z, "latin1").toString("utf8").trim();
         if (!t || t.startsWith("#")) { rows.push(z); continue; }
         const abs = path.resolve(objects, t);
         if ((o.remove || []).some((e) => both(abs).some((a) => both(path.resolve(e)).some((b) => underAbs(a, b))))) { different = true; continue; }
@@ -178,11 +178,11 @@ export function rebuildCore(fs, path, cp, op, o) {
             if (fresh === null && underAbs(a, b)) fresh = path.join(path.resolve(w.fresh), path.relative(b, a));
           }
         }
-        if (fresh !== null) { rows.push(fresh); different = true; } else rows.push(z);
+        if (fresh !== null) { rows.push(Buffer.from(fresh, "utf8").toString("latin1")); different = true; } else rows.push(z);
       }
       if (!different) continue;
       const tmp = `${x.abs}.cbase-${process.pid}-${Date.now()}`;
-      try { fs.writeFileSync(tmp, rows.join("\n"), { flag: "wx" }); fs.renameSync(tmp, x.abs); } finally { try { fs.rmSync(tmp, { force: true }); } catch { /* gone */ } }
+      try { fs.writeFileSync(tmp, rows.join("\n"), { flag: "wx", encoding: "latin1" }); fs.renameSync(tmp, x.abs); } finally { try { fs.rmSync(tmp, { force: true }); } catch { /* gone */ } }
       changed.push(String(repo.rel || ""));
     }
     return { changed };
