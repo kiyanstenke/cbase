@@ -34,7 +34,8 @@ import { unknownInWorkspace, unknownText, toolListFromBody } from "../toolchain/
 import { agentMcpFromBody } from "../toolchain/agent-mcp.js";
 import { runServicesScan, serviceScans } from "./scans.js";
 import { codeProjectRoutes } from "../devtools/routes.js";
-import { gitStandsSituation } from "../devtools/code-route.js";
+import { fileLimit, gitStandsSituation } from "../devtools/code-route.js";
+import { entriesBelow, readTextBelow } from "../files.js";
 import { withLosses, saveWorkflow, workflowFull, workflowMeta, workflowTriggerRoute } from "../workflows/definitions.js";
 import { headersChange, normalizeMcpBody, varsBody, varsMcpRow } from "../toolchain/mcp-config.js";
 import { serviceCwd, startServiceChat } from "./coding-jobs.js";
@@ -711,31 +712,27 @@ export async function contextProjectRoutes(ctx) {
 
         if (sub === "/context/import-folders" && m === "POST") {
           if (!fs.existsSync(proj.path) || !fs.statSync(proj.path).isDirectory()) return send(res, 400, { error: T("Project path not found##2") });
+          // The same limit as /files/read (devtools/code-route.js fileLimit); links and special files are named, never opened.
+          let dg = {};
+          try { const limit = fileLimit(proj.path, { instance: instanceForProject(pid) }); if (limit) dg = { limit }; } catch (e) { return send(res, 409, { error: String(e?.message || e) }); }
           const imported = [], skipped = [];
-          const readAll = (root, cb) => {
-            const walk = (dir) => {
-              for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-                const fp = path.join(dir, entry.name);
-                if (entry.isDirectory()) { walk(fp); continue; }
-                if (entry.name.startsWith(".")) continue;
-                cb(fp, entry.name, path.relative(root, dir) === "" ? "" : path.relative(root, dir));
-              }
-            };
-            walk(root);
-          };
+          const REASON = { link: "link, not followed", special: "not a regular file", EOUTSIDE: "link, not followed", ENOFILE: "not a regular file", ETOOLARGE: "too large" };
           // PROJECT_INFORMATION → project_context (every file one entry, category from the file name)
           const seen = new Set(store.listProjectContext(pid, { withBody: false }).map((c) => c.source));
           for (const rootName of ["PROJECT_INFORMATION", "PROJECT-INFORMATION"]) {
-            const root = path.join(proj.path, rootName);
-            if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) continue;
-            readAll(root, (fp, name, folder) => {
-              const source = `${rootName}/${folder ? folder + "/" : ""}${name}`;
+            let entries;
+            try { entries = entriesBelow(proj.path, rootName, dg); } catch (e) { return send(res, 400, { error: String(e?.message || e) }); }
+            for (const { rel: source, kind } of entries) {
+              const name = path.posix.basename(source);
+              if (name.startsWith(".")) continue;
               const label = `context: ${source}`;
-              if (seen.has(source)) { skipped.push(label + " (exists already)"); return; }
-              if (fs.statSync(fp).size > 2_000_000) { skipped.push(label + " (too large)"); return; }
+              if (seen.has(source)) { skipped.push(label + " (exists already)"); continue; }
+              if (kind !== "file") { skipped.push(`${label} (${REASON[kind]})`); continue; }
+              let content;
+              try { content = readTextBelow(proj.path, source, { ...dg, maxBytes: 2_000_000 }); }
+              catch (e) { skipped.push(`${label} (${REASON[e?.code] || "not readable"})`); continue; }
               const base = name.replace(/\.md$/i, "").toLowerCase();
               const category = FILE_CATEGORY_MAP[base] || "overview";
-              const content = fs.readFileSync(fp, "utf8");
               store.createProjectContext(pid, {
                 category,
                 title: firstHeading(content) || name.replace(/\.md$/i, ""),
@@ -745,7 +742,7 @@ export async function contextProjectRoutes(ctx) {
               });
               seen.add(source);
               imported.push(label);
-            });
+            }
           }
           return send(res, 200, { imported, skipped });
         }

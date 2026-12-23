@@ -300,8 +300,26 @@ test("(C) code view of a converted project: no file path follows a link out of t
         assert.equal(fs.readFileSync(path.join(depot.path, "secret.txt"), "utf8"), "NEIGHBOR-SECRET\n");
       };
 
+      // The import into the project context goes the same way: what a link in PROJECT_INFORMATION points to stays outside.
+      const info = path.join(K, "PROJECT_INFORMATION");
+      const importWithReferences = async () => {
+        fs.mkdirSync(info);
+        fs.writeFileSync(path.join(info, "own.md"), "# Own\n");
+        fs.symlinkSync(BASHRC, path.join(info, "bashrc.md"));
+        fs.symlinkSync(path.join(home, "data"), path.join(info, "data"));
+        try {
+          const r = JSON.parse((await enabled(`${P}/context/import-folders`, { method: "POST" })).text);
+          assert.deepEqual(r, {
+            imported: ["context: PROJECT_INFORMATION/own.md"],
+            skipped: ["bashrc.md", "data"].map((n) => `context: PROJECT_INFORMATION/${n} (link, not followed)`),
+          });
+          assert.doesNotMatch((await enabled(`${P}/context`)).text, /B-SECRET|B-DATA/);
+        } finally { fs.rmSync(info, { recursive: true }); }
+      };
+
       // ── With the operating mark ──
       await withEnvironment({ CBASE_CONTAINER: "1", CBASE_DIND: "1", CBASE_DOCKER_BIN: fd.bin }, async () => {
+        await importWithReferences();
         for (const e of [P, W]) {
           const before = e === P ? "" : "till/";
           const where = e === P ? "Project" : "Workspace";

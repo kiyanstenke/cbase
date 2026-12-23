@@ -14,7 +14,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import {
   renameInArea, descriptorLocation, traverseWithoutReferences, removeInArea, inFolderInArea, createFileInArea, createFolderInArea,
-  nameInFolder, openFileWithoutReference, openInArea, folderContentInArea, writeInArea, statInArea,
+  nameInFolder, openFileWithoutReference, openInArea, folderContentInArea, writeInArea, statInArea, readDescriptor, realPath,
 } from "./runtime/real-path.js";
 import { searchArea, searchPattern, searchLines } from "./runtime/fileAccess.js";
 import { fastPattern, fastOpen, fastMatches } from "./runtime/fast-open.js";
@@ -173,6 +173,43 @@ function readFileInArea(projectPath, abs, area) {
     if (buf.subarray(0, 8192).includes(0)) return { path: toRel(projectPath, abs), binary: true, size: st.size };
     return { path: toRel(projectPath, abs), content: buf.toString("utf8"), size: st.size };
   } finally { fs.closeSync(fd); }
+}
+
+// ── Taking in a whole folder ───────────────────────────────────────────────────────────────────────────────────────────────────
+// For a caller that copies the content of a project folder elsewhere (projects/routes.js: the import into the project context). No
+// one named the single files, so NO link counts, not even one that stays in the project, and nothing but regular files is opened: a
+// link the project container creates would carry a file of B into the project, a FIFO would stall B. This applies without a limit
+// too: then the project folder itself is the area.
+const areaOrProject = (limit, base) => areaFor(limit, base) || [realPath(base)];
+
+/** Everything below `folder` (a name in the project root) that is no folder: `[{ rel, kind: "file" | "link" | "special" }]`, per
+ *  level by name, folders in their place. `folder` as a link is reported itself; a missing one gives an empty list. */
+export function entriesBelow(projectPath, folder, { limit } = {}) {
+  const base = path.resolve(projectPath);
+  const start = path.join(base, folder);
+  const out = [];
+  traverseWithoutReferences(base, areaOrProject(limit, base), (abs, e) => {
+    if (abs !== start && !abs.startsWith(start + path.sep)) return false;
+    if (e.isDirectory()) return true;
+    if (abs === start && !e.isSymbolicLink()) return false;
+    out.push({ rel: toRel(projectPath, abs), kind: e.isFile() ? "file" : e.isSymbolicLink() ? "link" : "special" });
+    return false;
+  });
+  const byLevel = (a, b) => {
+    const x = a.rel.split("/"), y = b.rel.split("/");
+    let i = 0;
+    while (i < x.length - 1 && i < y.length - 1 && x[i] === y[i]) i++;
+    return x[i].localeCompare(y[i]);
+  };
+  return out.sort(byLevel);
+}
+
+/** The text of one of these files, through ONE checked descriptor. Throws with `code`: EOUTSIDE (by now a link), ENOFILE (not a
+ *  regular file), ETOOLARGE (above `maxBytes`), otherwise the file system's code. */
+export function readTextBelow(projectPath, rel, { limit, maxBytes } = {}) {
+  const abs = resolveInside(projectPath, rel);
+  const fd = openFileWithoutReference(abs, areaOrProject(limit, path.resolve(projectPath)));
+  try { return readDescriptor(fd, "utf8", { maxBytes, display: abs }); } finally { fs.closeSync(fd); }
 }
 
 // Write a batch of files (base64) into a folder. `dir` is the target directory relative to

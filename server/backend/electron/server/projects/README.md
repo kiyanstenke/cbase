@@ -35,7 +35,8 @@ sub-slices in order — among them `itemProjectRoutes` (base GET/PATCH/DELETE, `
 `/services[/scan]`, `/vars`, `/workspace-vars`, `/skills`, `/workspace-skills`, `/workflows`, `/workspace-workflows`),
 `devtools/routes.js:codeProjectRoutes` (`/git/*`, `/files/*`, `/upload`, `/lsp/*`, `/terminal`, `/debug/launch` via
 `devtools/code-route.js:codeRoute`), `serviceProjectRoutes` (`/services/:id/*`), `contextProjectRoutes` (`/context`,
-`/context/import-folders`, `/context/adopt`, `/context/dump`, `/context/categories`, `/context/:id`,
+`/context/import-folders` (regular files of `PROJECT_INFORMATION` only, through the limit of `/files/read`; links and special files
+under `skipped` with the reason), `/context/adopt`, `/context/dump`, `/context/categories`, `/context/:id`,
 `/context-suggestions`). The first result ≠ `NEXT` answers; an unknown sub-path falls through to the dispatcher's 404.
 `GET /api/projects` appends the field `instance` to converted or relocating projects
 (`../projectbox/names.js:projectInstanceField`), and `DELETE /api/projects/:id` deletes via

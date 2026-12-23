@@ -90,6 +90,7 @@
     "build-context.test.js",
     "connector-wire.test.js",
     "context-dedup.test.js",
+    "context-import-folders.test.js",
     "context-search.test.js",
     "cron.test.js",
     "file-search-fields.test.js",
