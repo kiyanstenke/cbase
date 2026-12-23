@@ -490,7 +490,7 @@ elif cmd == "holds":
                 meta, name = z.split(b"\t", 1); tree[name] = meta.split(b" ")
     batch = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
     def blob(oid):
-        batch.stdin.write(oid + b"\n"); batch.stdin.flush()
+        ask = batch.stdin; ask.write(oid + b"\n"); ask.flush()
         head = batch.stdout.readline().split()
         return int(head[2]) if len(head) == 3 and head[1] == b"blob" else None
     def drain(n):
