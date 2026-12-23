@@ -21,28 +21,6 @@ try { WebSocket = require("ws"); } catch { WebSocket = null; }
 export function debugAvailable() { return !!WebSocket; }
 
 const sessions = new Map();
-
-// The inspector ports of the sessions in project containers: `{ projectId, instance, ports }` per started program. Kept apart from
-// `sessions`, because a session is gone at once when it is stopped while its program may still need its grace after TERM — the ports
-// stay known until the start is quiet (runtime/inProject.js, "THE QUIET"). Every line Node writes counts, not only the first: a
-// process the program forks opens an inspector of its own.
-const inspectorPorts = new Set();
-const LISTENING_RE = /Debugger listening on ws:\/\/\S*?:(\d+)\//g;
-function keepInspectorPorts(proc, { projectId, instance }) {
-  const entry = { projectId, instance, ports: new Set() };
-  inspectorPorts.add(entry);
-  let rest = "";
-  proc.stderr.on("data", (d) => {
-    rest += d;
-    for (const m of rest.matchAll(LISTENING_RE)) entry.ports.add(Number(m[1]));
-    rest = rest.slice(rest.lastIndexOf("\n") + 1).slice(-256);
-  });
-  proc.inProject.afterQuiet().then(() => inspectorPorts.delete(entry));
-}
-/** Is `port` the inspector of a debug session in this instance — running or still ending? */
-export function isInspectorPort({ projectId, instance, port }) {
-  return [...inspectorPorts].some((e) => e.projectId === projectId && e.instance === instance && e.ports.has(Number(port)));
-}
 const TS_RE = /\.(ts|tsx|mts|cts)$/i;
 
 function cdp(sess, method, params) {
@@ -95,7 +73,6 @@ export function debugLaunch({ cwd, file, breakpoints, instance = null, tag = "" 
   const proc = inProject(instance, "node", args, { cwd: cwd || process.env.HOME, env: process.env });
   const sess = { id, proc, ws: null, subs: new Set(), seq: 0, pending: new Map(), scripts: new Map(), paused: null, cwd: cwd || process.env.HOME, breakpoints: breakpoints || [], bpIds: new Map(), connected: false, stderr: "", tag: typeof tag === "string" ? tag : "" };
   sessions.set(id, sess);
-  if (instance) keepInspectorPorts(proc, instance);
 
   proc.stdout.on("data", (d) => emit(sess, "output", { stream: "stdout", text: d.toString() }));
   proc.stderr.on("data", (d) => {

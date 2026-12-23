@@ -32,9 +32,9 @@
 // the same address works again without any action. No ending: stopping is reversible.
 //
 // WHAT A LINK MAY REACH (`publicTarget`): services of an instance of its project, nothing else. A project without a project
-// container has no address of its own, so a link is refused at creation and an existing one is ended (`targetGone`); a port that
-// belongs to a browser or a debug session of the instance is not a service either. The rewrite proxy asks the same function before
-// EVERY request and upgrade, with the port that request goes to (`refusalOf`).
+// container has no address of its own, so a link is refused at creation and an existing one is ended (`targetGone`). The rewrite proxy
+// asks the same function before EVERY request and upgrade, with the port that request goes to (`refusalOf`). The control port of a
+// browser or debugger is not a service either: that the proxy asks the port itself (inspector-ask.js), whoever started it.
 //
 // The ONE ngrok session is in ngrok-session.js, the API in ngrok-api.js, the names in names.js; the routes in routes.js.
 import { randomUUID } from "node:crypto";
@@ -43,9 +43,6 @@ import { T } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
 import { hostPort } from "../projectbox/address.js";
 import { instanceTarget } from "../projectbox/network-targets.js";
-import { isDebugPort } from "../browsers.js";
-import { isInspectorPort } from "../debug.js";
-import { locationForProject } from "../runs/runtime-location.js";
 import * as session from "./ngrok-session.js";
 import * as api from "./ngrok-api.js";
 import { NAMES_ATTEMPTS, domainFor } from "./names.js";
@@ -163,20 +160,13 @@ export function targetFor({ projectId, instance, port }, { target = instanceTarg
 /**
  * The target of a link for ONE port — `targetFor` plus what a public address may not reach (header "WHAT A LINK MAY REACH").
  * Throws `PreviewError`; creation, reopening, the tick and every single request ask here. `l` = `{ projectId, instance, port }`
- * with the link's own port; `port` = the port asked for (default: the own one). The profile folders are only read for a port no
- * service of the project registers: a port file outlives its browser, and a registered service must not be lost to an old one.
+ * with the link's own port; `port` = the port asked for (default: the own one).
  */
 export function publicTarget(l, port = l.port) {
   if (l.instance == null && !instanceTarget(`${l.projectId}/main`)) {
     throw new PreviewError(409, T("A preview link needs a project container — this project runs without one."), "WITHOUT_CONTAINER");
   }
-  const url = targetFor({ projectId: l.projectId, instance: l.instance, port });
-  const registered = port === l.port || store.listProjectServices(l.projectId).some((s) => Number(s.port) === port);
-  const location = registered ? null : locationForProject(l.projectId);
-  if (isInspectorPort({ projectId: l.projectId, instance: l.instance, port }) || isDebugPort(hostOf(url).replace(/^\[|\]$/g, ""), port, location ? [location.playwrightProfiles, location.browserProfiles] : [])) {
-    throw new PreviewError(403, T`Port ${port} belongs to a browser or debugger of the instance — it is not reachable through the link.`, "DEBUG_PORT");
-  }
-  return url;
+  return targetFor({ projectId: l.projectId, instance: l.instance, port });
 }
 
 /**

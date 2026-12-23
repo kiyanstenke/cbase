@@ -29,7 +29,7 @@ import http from "node:http";
 import path from "node:path";
 import test from "node:test";
 
-import { _idleExpired, act, closeBrowser, getBrowser, listBrowsers, resolveChromium, isDebugPort } from "../electron/server/browsers.js";
+import { _idleExpired, act, closeBrowser, getBrowser, listBrowsers, resolveChromium } from "../electron/server/browsers.js";
 import { writeMcpConfig } from "../electron/server/toolchain/mcp-config.js";
 import { PLAYWRIGHT_CAPABILITIES, loginStockRoot } from "../electron/server/toolchain/playwright.js";
 import { CHAT_BROWSER_SENTENCE, userBrowserApplies } from "../electron/server/devtools/user-browser.js";
@@ -173,8 +173,6 @@ test("(3)–(6) the main agent works in the chat's browser — real @playwright/
       const s = getBrowser(session.id);
       const { file, cfg, server } = playwrightConfig(turn.argv);
       assert.equal(cfg.browser.cdpEndpoint, `http://127.0.0.1:${s.debugPort}`, "cdpEndpoint = debug port of this chat's browser");
-      assert.deepEqual([isDebugPort("127.0.0.1", s.debugPort), isDebugPort("192.0.2.1", s.debugPort), isDebugPort("127.0.0.1", s.debugPort + 1)], [true, false, false],
-        "its debug port is known at its address (a preview link never goes there)");
       assert.equal(cfg.browser.userDataDir, undefined, "no Playwright profile in the configuration");
       assert.equal(cfg.browser.launchOptions, undefined, "no launchOptions");
       assert.equal(cfg.browser.contextOptions, undefined, "no window — the browser's own applies");

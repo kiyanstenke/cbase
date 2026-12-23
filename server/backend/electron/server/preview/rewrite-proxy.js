@@ -52,10 +52,10 @@
 // error of the upload after the service has already answered; a response the proxy itself discards (unusable status
 // line — that has its own line); `close()`.
 //
-// Only node:* — a leaf. Caller: preview/ngrok-session.js (`open` starts it before the listener, `close`/`sessionClosed`
+// Only node:* and the leaf inspector-ask.js. Caller: preview/ngrok-session.js (`open` starts it before the listener, `close`/`sessionClosed`
 // close it along).
 //
-// startRewriteProxy({ target, refusal, log, stoppedText, quietServiceMs })  → { url, port, target, close() } — `target` =
+// startRewriteProxy({ target, refusal, log, stoppedText, quietServiceMs, askMs })  → { url, port, target, close() } — `target` =
 //     `http://<host>:<port>` of the service (the link's own port; the other ports of `<host>` go through PORT_PREFIX); `quietServiceMs` only for the test (default `QUIET_SERVICE_MS`);
 //     `stoppedText()` asks BEFORE every request and every upgrade whether the instance is stopped: a text means yes — 502
 //     with exactly that text, nothing goes to the service; null/empty means continue as usual. Without the question a
@@ -64,15 +64,23 @@
 //     `refusal({ host, port })` (required) decides for EVERY request and upgrade whether the proxy may connect there — asked
 //     with the resolved port, whether it came from the path, a Referer or the link itself: `""` means yes, a text is the 403
 //     for the visitor and nothing is connected. If it throws, the answer is no. `admit` is the only way to a target.
+//     The control port of a browser or debugger is refused the same way: `admit` asks the port itself (inspector-ask.js) before a
+//     request that could read its list of targets and before every upgrade. `askMs` = `{ request, upgrade }`, how long it may take
+//     to answer: afterwards a request is refused, an upgrade goes on (an app that is silent or busy compiling keeps its WebSockets;
+//     the id a control port wants stays unknown without the list).
+// One admitted request is ONE request at the service — otherwise a second one could follow it unasked: a body keeps its framing
+// (`Transfer-Encoding` is set anew, node sends a GET body without it as bare bytes), and an upgrade is spliced only once the service
+// has answered 101; every other answer is passed on and the connection closed.
 // rewriter(port, pub)                 → { replace(text), Stream() } — the replacement, also for the test
 // routeOf(url, referer, port, pub)     → { port, path } | null — which port a request goes to (null: an impossible port)
 // cookiesToService / cookieToVisitor   the Supabase cookie names between public and local label (see LOCAL_LABELS)
 // proxyTarget(url)                    the target of the open proxy under `url`, else null (test, diagnosis)
 // openProxies()                       how many are listening right now (the test holds them against the open listeners)
 import http from "node:http";
-import net from "node:net";
 import { Transform, pipeline } from "node:stream";
 import zlib from "node:zlib";
+
+import { isControlPort, namesDiscovery } from "./inspector-ask.js";
 
 const open = new Map(); // url → target
 
@@ -82,6 +90,10 @@ const QUIET_VISITOR_MS = 10 * 60 * 1000;
 // How long an idle socket to the service stays open (see header: the proxy should close first). The service's
 // `Keep-Alive` hint shortens it further.
 const QUIET_SERVICE_MS = 2000;
+// How long a port may take to say whether it is a control port (see header, `askMs`). A request may wait as long as a dev server
+// compiles a page for the first time — it would have waited for its own page as well.
+const ASK_MS = { request: 10_000, upgrade: 2000 };
+const MAX_EARLY = 64 * 1024; // what is held of a visitor before the service has accepted an upgrade — a WebSocket sends none
 
 export const proxyTarget = (url) => open.get(url) ?? null;
 /** The path under which the link reaches another port of the same instance. */
@@ -322,6 +334,7 @@ function headersToService(req, port, pub, { upgrade = false, own = port, labels 
   out.unshift(["Host", `localhost:${port}`]);
   out.push(["X-Forwarded-For", from ? (xff ? `${xff}, ${from}` : from) : xff], ["X-cbase-Public-Host", pub.host], ["X-cbase-Public-Proto", pub.schema]);
   if (!upgrade) out.push(["Accept-Encoding", "identity"]);
+  if (!upgrade && req.headers["transfer-encoding"] !== undefined) out.push(["Transfer-Encoding", "chunked"]);
   return out.filter(([, w]) => w !== "");
 }
 
@@ -347,7 +360,7 @@ function headersToVisitor(upRes, u, { text, gzip, prefix = "", pub = null }) {
 const UNPACKER = { gzip: () => zlib.createGunzip(), "x-gzip": () => zlib.createGunzip(), deflate: () => zlib.createInflate(), br: () => zlib.createBrotliDecompress() };
 
 /** A proxy to `target` (`http://<host>:<port>`), listening on 127.0.0.1 on a free port. */
-export async function startRewriteProxy({ target, refusal, log = () => {}, stoppedText = null, quietServiceMs = QUIET_SERVICE_MS }) {
+export async function startRewriteProxy({ target, refusal, log = () => {}, stoppedText = null, quietServiceMs = QUIET_SERVICE_MS, askMs = ASK_MS }) {
   if (typeof refusal !== "function") throw new TypeError("startRewriteProxy: refusal is missing");
   const z = new URL(target);
   const targetHost = z.hostname.replace(/^\[|\]$/g, "");
@@ -372,7 +385,8 @@ export async function startRewriteProxy({ target, refusal, log = () => {}, stopp
   };
 
   // The ONE decision before a target, for requests and upgrades: `{ pub, route }` or `{ status, text }`.
-  const admit = (req) => {
+  const unknown = "The target of this link cannot be checked right now.";
+  const admit = async (req, { upgrade = false } = {}) => {
     const pub = publicOf(req);
     if (!pub) return { status: 400, text: "The request names no host — the preview link cannot determine the public address." };
     const stopped = stands();
@@ -380,12 +394,19 @@ export async function startRewriteProxy({ target, refusal, log = () => {}, stopp
     const route = routeOf(req.url, req.headers.referer, port, pub, { mode: req.headers["sec-fetch-mode"] });
     if (!route) return { status: 400, text: noPort };
     let no;
-    try { no = refusal({ host: z.hostname, port: route.port }); } catch (e) { log("refusal", e?.message || e); no = "The target of this link cannot be checked right now."; }
-    return no ? { status: 403, text: String(no) } : { pub, route };
+    try { no = refusal({ host: z.hostname, port: route.port }); } catch (e) { log("refusal", e?.message || e); no = unknown; }
+    if (no) return { status: 403, text: String(no) };
+    if (upgrade || namesDiscovery(route.path)) {
+      const control = await isControlPort({ host: targetHost, port: route.port, ms: upgrade ? askMs.upgrade : askMs.request });
+      if (control) return { status: 403, text: `Port ${route.port} belongs to a browser or debugger of the instance — it is not reachable through the link.` };
+      if (control === null && !upgrade) return { status: 403, text: unknown };
+    }
+    return { pub, route };
   };
 
-  const server = http.createServer({ requireHostHeader: false, requestTimeout: 0 }, (req, res) => {
-    const { pub, route, status, text: reason } = admit(req);
+  const server = http.createServer({ requireHostHeader: false, requestTimeout: 0 }, async (req, res) => {
+    const { pub, route, status, text: reason } = await admit(req);
+    if (res.destroyed) return; // the visitor left while the port was asked
     if (status) {
       res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
       res.end(reason);
@@ -478,36 +499,58 @@ export async function startRewriteProxy({ target, refusal, log = () => {}, stopp
     req.pipe(upReq);
   });
 
-  server.on("upgrade", (req, plinth, header) => {
+  server.on("upgrade", async (req, plinth, header) => {
     rawSocket.add(plinth);
     plinth.on("close", () => rawSocket.delete(plinth));
     plinth.on("error", () => {});
-    const { pub, route, status, text: reason } = admit(req);
-    if (status) {
-      plinth.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(reason)}\r\nConnection: close\r\n\r\n${reason}`);
-      return;
-    }
+    // Until the service has accepted, what the visitor sends is only held: read, so that their leaving is noticed, never passed on.
+    let answered = false;
+    const early = header?.length ? [header] : [];
+    let held = 0;
+    const hold = (d) => { early.push(d); held += d.length; if (held > MAX_EARLY) plinth.destroy(); };
+    plinth.on("data", hold);
+    plinth.on("end", () => { if (!answered) plinth.destroy(); });
+    const { pub, route, status, text: reason } = await admit(req, { upgrade: true });
+    if (plinth.destroyed) return; // the visitor left while the port was asked
+    const refuse = (code, text) => plinth.end(`HTTP/1.1 ${code} ${http.STATUS_CODES[code]}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(text)}\r\nConnection: close\r\n\r\n${text}`);
+    if (status) { refuse(status, reason); return; }
     const to = route.port;
     const headers = headersToService(req, to, pub, { upgrade: true, own: port, labels: seenHosts });
-    const service = net.connect({ host: targetHost, port: to });
-    rawSocket.add(service);
-    service.on("close", () => { rawSocket.delete(service); plinth.destroy(); });
-    plinth.on("close", () => service.destroy());
-    let connected = false;
-    service.on("error", (e) => {
-      if (connected) return;
-      reportTot(`service ${target} not reachable (WebSocket, port ${to})`, e);
-      const text = notReachable(to);
-      const body = Buffer.from(text, "utf8");
-      plinth.end(`HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${text}`);
+    const upReq = http.request({ host: targetHost, port: to, method: req.method, path: route.path, headers: arrayToHeaders(headers), agent: false, setHost: false });
+    // The answer's head as the service wrote it — for a refused upgrade without the headers of one connection.
+    const head = (upRes, keep) => {
+      const lines = [];
+      for (let i = 0; i < upRes.rawHeaders.length; i += 2) if (keep(upRes.rawHeaders[i].toLowerCase())) lines.push(`${upRes.rawHeaders[i]}: ${upRes.rawHeaders[i + 1]}\r\n`);
+      return `HTTP/1.1 ${upRes.statusCode} ${upRes.statusMessage}\r\n${lines.join("")}`;
+    };
+    upReq.on("socket", (service) => {
+      rawSocket.add(service);
+      service.on("close", () => rawSocket.delete(service));
+      plinth.on("close", () => service.destroy());
     });
-    service.on("connect", () => {
-      connected = true;
-      service.write(`${req.method} ${route.path} HTTP/1.1\r\n${headers.map(([k, w]) => `${k}: ${w}`).join("\r\n")}\r\n\r\n`);
-      if (header?.length) service.write(header);
+    upReq.on("upgrade", (upRes, service, first) => {
+      answered = true;
+      service.on("error", () => {});
+      service.on("close", () => plinth.destroy());
+      plinth.write(`${head(upRes, () => true)}\r\n`, "latin1");
+      if (first.length) plinth.write(first);
+      plinth.off("data", hold);
+      for (const d of early) service.write(d);
       plinth.pipe(service);
       service.pipe(plinth);
     });
+    upReq.on("response", (upRes) => {
+      answered = true;
+      plinth.write(`${head(upRes, (k) => !HOP.has(k))}Connection: close\r\n\r\n`, "latin1");
+      pipeline(upRes, plinth, () => {});
+    });
+    upReq.on("error", (e) => {
+      if (answered) { plinth.destroy(); return; }
+      if (plinth.destroyed) return;
+      reportTot(`service ${target} not reachable (WebSocket, port ${to})`, e);
+      refuse(502, notReachable(to));
+    });
+    upReq.end();
   });
   server.on("clientError", (_e, plinth) => { if (plinth.writable) plinth.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"); else plinth.destroy(); });
   // See header, first race: ngrok should close an idle connection first.

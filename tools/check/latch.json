@@ -407,6 +407,7 @@
     "verdicts-background.test.js",
     "usage-tally.test.js",
     "vars-free-text.test.js",
+    "preview-control-port.test.js",
     "preview-links.test.js",
     "preview-rewrite.test.js",
     "vscode-projects.test.js",
