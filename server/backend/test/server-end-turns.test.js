@@ -7,6 +7,11 @@
 //   (3) Codex killed after its first text: it closes with a `result` event all the same — the turn is unfinished.
 //   (4) A child chat interrupted by the server's end reports nothing to its parent; its report comes once, after the restart.
 //   (5) An input picked up in the middle of the turn is added to the row; a row of the old shape (no `turn_after`) reads as before.
+//   (6) A turn that is through, its process standing only for a background command: killed at the server's end it is a clean end, not
+//       an error (a scheduled run would be repeated). A turn whose last result was an error stays one.
+//   (7) A notice that arrives while the process waits begins a turn: the row names it, and it is what the restart runs again.
+//   (8) A graph step that waits for its subagent is not through: the row stays.
+//   (9) The interrupted turn pushes no "answer ready", and the silent hint it carried is carried again by the repetition.
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
@@ -17,22 +22,32 @@ import { runInputsRestartGrace } from "../electron/server/runs/auto-continue.js"
 import { setTurnCompletion } from "../electron/server/runs/do-run.js";
 import { observeHooks } from "../electron/server/runs/hooks.js";
 import { turnPicksUp } from "../electron/server/runs/active-turn.js";
+import { depositHint } from "../electron/server/runs/hints.js";
+import { deliverUserPrompt } from "../electron/server/runs/queue.js";
+import { runWaiting } from "../electron/server/runs/state.js";
 import { resumeInterruptedWork } from "../electron/server/runs/resume.js";
 import { serverEndMarkerForTest } from "../electron/server/runs/server-end.js";
 import { fakeClaude, json, LOCATION, withAgentsServer } from "./agent-harness.mjs";
 import { readJsonl } from "./jsonl.mjs";
 
-// GATE:x holds the turn at gate x after its first text.
+// GATE:x holds the turn at gate x after its first text. BACKGROUND starts a command that outlives the turn, SUBAGENT a background
+// agent (it stands at its gate), FAILS ends the turn with an error result.
 const MAIN = `
   const sid = arg("--resume") || "s-" + process.pid;
   fs.appendFileSync(path.join(LOCATION, "turns.jsonl"), JSON.stringify({ pid: process.pid, resume: arg("--resume"), text }) + "\\n");
   say({ type: "system", subtype: "init", session_id: sid });
   const name = (text.match(/GATE:(\\w+)/) || [])[1];
   if (name) { say({ type: "assistant", session_id: sid, message: { content: [{ type: "text", text: "working " + name }] } }); await gate(name); }
+  if (text.includes("BACKGROUND")) {
+    say({ type: "assistant", session_id: sid, message: { content: [{ type: "tool_use", name: "Bash", id: "toolu_sh", input: { command: "npm run dev", run_in_background: true } }] } });
+    say({ type: "system", subtype: "task_started", task_id: "sh-1", tool_use_id: "toolu_sh" });
+  }
+  if (text.includes("SUBAGENT")) await mcpCall("cbase_agent", { description: "aside", prompt: "look", run_in_background: true }, { "claudecode/toolUseId": "toolu_bg" });
   finished();
+  if (text.includes("FAILS")) { say({ type: "result", subtype: "success", is_error: true, result: "API Error: 500", session_id: sid }); return; }
   say({ type: "assistant", session_id: sid, message: { content: [{ type: "text", text: "ANSWER " + text.trim().split("\\n").at(-1) }] } });
   say({ type: "result", result: "ok", session_id: sid });`;
-const claude = fakeClaude({ main: MAIN });
+const claude = fakeClaude({ main: MAIN, sub: `await gate("sub"); finished(); say({ type: "result", result: "FINDING", session_id: "sub-session" });`, oneshot: `respond('{"done": true, "yes": true, "note": "ok"}');` });
 
 const send = (base, chatId, text) => json(`${base}/api/chats/${chatId}/message`, { method: "POST", body: JSON.stringify({ text }) });
 const last = (t) => t.text.trim().split("\n").at(-1);
@@ -175,5 +190,111 @@ test("(5) an input picked up mid-turn is added to the row; a row without `turn_a
     store.deleteMessagesAfter(id, next.turnAfter);
     assert.deepEqual(answers(store.listMessages(id)), ["earlier"]);
     store.clearActiveRun(id);
+  }, { claude });
+});
+
+// Kills the CLI of the last turn while the server is ending; afterwards the marker is off again. Returns what the hooks heard.
+async function killedAtTheEnd(ctx, check = () => {}) {
+  const heard = [];
+  const stop = observeHooks((e, payload) => heard.push({ kind: e?.kind || e, error: payload?.error }));
+  try {
+    serverEndMarkerForTest(true);
+    process.kill(readJsonl(path.join(ctx.root, "turns.jsonl")).at(-1).pid, "SIGKILL");
+    await ctx.waitForTruthy(async () => !(await json(`${ctx.base}/api/runs/active`)).runs, "run end");
+    await check();
+  } finally {
+    stop?.();
+    serverEndMarkerForTest(false);
+  }
+  return heard;
+}
+const rowOf = (chatId) => store.listActiveRuns().find((r) => r.chatId === chatId);
+const hintLines = (chatId) => store.listMessages(chatId).filter((m) => m.role === "hint").length;
+
+test("(6) a turn that is through and only waits for a background command ends cleanly at the server's end", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { chat } = ctx;
+    const ended = (heard) => [...new Set(heard.filter((h) => h.kind === "beforeRunBroadcast").map((h) => h.error))];
+    deliverUserPrompt(store.getChat(chat.id), { prompt: "BACKGROUND job", display: "job", cause: "schedule", human: "job" });
+    await ctx.waitForTruthy(() => runWaiting.has(chat.id), "the wait phase");
+    const heard = await killedAtTheEnd(ctx);
+    assert.deepEqual(ended(heard), [""], "the run went through");
+    assert.ok(heard.some((h) => h.kind === "afterRun"));
+    assert.deepEqual([rowOf(chat.id), hintLines(chat.id)], [undefined, 0], "nothing is left to repeat");
+
+    await send(ctx.base, chat.id, "BACKGROUND and FAILS");
+    await ctx.waitForTruthy(() => runWaiting.has(chat.id), "the wait phase");
+    assert.match(ended(await killedAtTheEnd(ctx)).join(), /^Exit/, "a failed turn stays failed");
+  }, { claude });
+});
+
+test("(7) a notice that begins a turn in the wait phase is the turn the restart repeats", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { chat } = ctx;
+    await send(ctx.base, chat.id, "BACKGROUND job");
+    await ctx.waitForTruthy(() => runWaiting.has(chat.id), "the wait phase");
+    assert.equal(deliverUserPrompt(store.getChat(chat.id), { prompt: "NOTICE GATE:n", display: "notice", cause: "agent" }).injected, true);
+    await ctx.gate.reached("n");
+    await killedAtTheEnd(ctx);
+    assert.equal(rowOf(chat.id)?.prompt, "NOTICE GATE:n");
+    ctx.gate.open("n");
+    resumeInterruptedWork();
+    await ctx.waitForQuiet();
+    assert.deepEqual(readJsonl(path.join(ctx.root, "turns.jsonl")).map(last), ["BACKGROUND job", "NOTICE GATE:n", "NOTICE GATE:n"]);
+  }, { claude });
+});
+
+test("(8) a graph step that waits for its subagent at the server's end is not through", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { base, chat } = ctx;
+    const flow = await json(`${base}/api/workspaces/${ctx.ws.id}/workflows`, { method: "POST", body: JSON.stringify({ name: "Hold", graph: {
+      nodes: [{ id: "s0", type: "start", title: "Start", x: 0, y: 0 }, { id: "n1", type: "instruction", title: "One", text: "STEP with SUBAGENT", x: 1, y: 0 }, { id: "e0", type: "end", title: "End", x: 2, y: 0 }],
+      edges: [{ from: "s0", to: "n1" }, { from: "n1", to: "e0" }],
+    } }) });
+    await json(`${base}/api/chats/${chat.id}/workflow`, { method: "POST", body: JSON.stringify({ workflowId: flow.id, input: "go" }) });
+    await ctx.gate.reached("sub");
+    await ctx.waitForTruthy(() => runWaiting.has(chat.id), "the wait phase");
+    await killedAtTheEnd(ctx, () => {
+      assert.match(rowOf(chat.id)?.prompt || "", /STEP with SUBAGENT/, "the step is repeated, not judged");
+      assert.equal(store.getWorkflowRun(chat.id).status, "running");
+    });
+    ctx.gate.open("sub");
+    store.clearActiveRun(chat.id);
+  }, { claude });
+});
+
+test("(9) the interrupted turn pushes no answer, and its silent hint comes again with the repetition", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { base, chat } = ctx;
+    await json(`${base}/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ notify: { finished: "on" } }) });
+    depositHint(chat.id, "HINT-MARK", { source: "test" });
+    const ends = [];
+    const events = new AbortController();
+    const reading = (async () => {
+      const res = await fetch(`${base}/api/events`, { signal: events.signal, headers: { Connection: "close" } });
+      const decoder = new TextDecoder();
+      let buf = "";
+      try {
+        for await (const part of res.body) {
+          buf += decoder.decode(part, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop();
+          for (const l of lines) if (l.startsWith("data: ")) { const e = JSON.parse(l.slice(6)); if (e.type === "init") ends.ready = true; if (e.type === "run" && e.running === false) ends.push(e.push); }
+        }
+      } catch { /* aborted */ }
+    })();
+    await ctx.waitForTruthy(() => ends.ready, "the event stream");
+    await send(base, chat.id, "JOB GATE:one");
+    await ctx.gate.reached("one");
+    await killedAtTheEnd(ctx);
+    ctx.gate.open("one");
+    resumeInterruptedWork();
+    await ctx.waitForTruthy(() => ends.length === 2, "both ends");
+    await ctx.waitForQuiet();
+    events.abort();
+    await reading;
+    assert.deepEqual([...ends], [false, true], "only the repetition has an answer to announce");
+    const texts = readJsonl(path.join(ctx.root, "turns.jsonl")).map((t) => t.text);
+    assert.deepEqual(texts.map((t) => t.includes("HINT-MARK")), [true, true]);
   }, { claude });
 });

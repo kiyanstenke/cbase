@@ -837,6 +837,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // state lie then — counters do not.
     let resultsSeen = 0;      // completed turns
     let turnActive = true;    // is a turn running right now? (the first begins with the prompt)
+    let resultFailed = false; // was the last result an error?
     let turnDone = null;      // identifier of the turn the last result ended (human-input.js) — a handover begins the next
     let agentOwedResults = 0; // up to which turn count an agent's report is outstanding
     let agentDrainUntil = 0;  // ABSOLUTE deadline for it (see holdMs) — otherwise it extends endlessly
@@ -1270,6 +1271,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         resultsSeen += 1;
         turnActive = false;
         turnDone = currentTurn(chat.id);
+        resultFailed = Boolean(evt.is_error) || String(evt.subtype || "").startsWith("error");
         // A turn marked as an error: that too can survive the process (the CLI concludes the turn and waits for the
         // next input). Keep the text for the limit check.
         // Three forms of the wording: the loop engine writes `error.message`; the ERROR variant of the Claude CLI
@@ -1277,7 +1279,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         // `error` but `errors: string[]`; only its success variant with `is_error` puts the text in `result`. Whoever
         // does not read `errors` sees a limit under exit 0 as an empty error — and the check at the run end has no
         // evidence for parking. The subtype is the second safeguard in case a build writes one without the other.
-        if (evt.is_error || String(evt.subtype || "").startsWith("error")) {
+        if (resultFailed) {
           const errors = Array.isArray(evt.errors) ? evt.errors.map((x) => (typeof x === "string" ? x.trim() : "")).filter(Boolean).join("\n") : "";
           const t = String(evt.error?.message || evt.error || errors || evt.result || "").trim();
           if (t) {
@@ -1345,7 +1347,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // closes also a killed process with a `result` event (`turnOpen`), and a turn waiting for work of its own (a graph step for
     // its subagents) is not through either.
     const turnUnfinished = () => res.turnOpen === true || res.resultText === null || turnActive || currentTurn(chat.id) !== turnDone || heldByWork();
-    if (!aborted && res.code !== 0 && serverEnds() && turnUnfinished()) {
+    const killedAtServerEnd = !aborted && res.code !== 0 && serverEnds();
+    if (killedAtServerEnd && turnUnfinished()) {
       atServerEnd = true;
       store.addMessage(chat.id, "hint", T("The turn was interrupted by a server restart — it will continue after the start."));
       sse(chat.id, { type: "harness", subtype: "run_interrupted_server_end" });
@@ -1403,7 +1406,9 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     const stoppedInCheck = () => abortedRuns.delete(chat.id);
     if (aborted) {
       endAborted();
-    } else if (res.code === 0) {
+    } else if (res.code === 0 || (killedAtServerEnd && !resultFailed)) {
+      // Killed at the server's end with its turn through (above): the process only stood for a background command or a monitor.
+      // That is the clean end of the run — as an error a scheduled run would be repeated although its work is done.
       // Code 0 means "process ended cleanly" — NOT "work done". If a subagent failed at the usage limit, the CLI
       // passes the error on to the main agent as a tool result; it writes a refusal and ends regularly. Without this
       // check the run would count as finished although the work never took place — and the waiting state would even
