@@ -600,7 +600,10 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
   }
   // An agent's project: that of its instance identifier (a picked-up agent carries its record's), otherwise the core's.
   const projectOfThe = (identifier) => projectFromIdentifier(identifier) || coreProject;
-  const outputFolder = agentOutputs(chatId, runLocation); // durable and readable (runs/outputs.js)
+  // Durable and readable (runs/outputs.js). An outer-loop run writes none: nobody gets its path (its note is the result), and a run
+  // without an instance has the backend's flat location — in a converted project the next turn found a file of the chat "at the old
+  // location", moved it and told the agent that the chat had switched projects.
+  const outputFolder = ol ? "" : agentOutputs(chatId, runLocation);
   // "SubagentStop" (see onFinish): the hooks from the settings, in the CORE's shell (its instance, its working
   // folder). Payload: `agent` = type, `result` or for "failed" `error`, at most 4,000 characters each, `cwd`,
   // `session_id` of the chat's session, plus `agent_id`; the matcher checks the type.

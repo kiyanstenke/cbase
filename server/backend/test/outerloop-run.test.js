@@ -55,6 +55,7 @@ import { FRAME_IDENTIFIER_LINE } from "../electron/server/outerloop/input.js";
 import { outerLoopSet, setRow } from "../electron/server/outerloop/set.js";
 import { wakeOuterLoopAtGate, outerLoopCoreCount, outerLoopWakeParkedNow, startOuterLoopRun } from "../electron/server/outerloop/run.js";
 import { abortOuterLoop } from "../electron/server/outerloop/abort.js";
+import { bringAlongChat, relocationHint } from "../electron/server/runs/runtime-location.js";
 import { fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
 
 const ANALYSIS = "cbase_chat_analysis";
@@ -378,6 +379,8 @@ test("(7) an agent without selection on the chat of a CONVERTED project: runtime
     const cfgLocation = fs.realpathSync(path.dirname(sah.cfgPath)) + path.sep;
     assert.equal(cfgLocation.startsWith(projects), false, `the MCP file is NOT in the runtime folder of the project: ${sah.cfgPath}`);
     assert.equal(fs.realpathSync(sah.cwd), fs.realpathSync(DIRS.empty), "cwd is the empty folder, not the project");
+    // Nothing of the run lies at the flat location afterwards: the next turn would move it and report a project switch.
+    assert.equal(relocationHint(bringAlongChat(store.getChat(chat.id))), "", "no hint about a project switch that never happened");
   }, { claude: fakeClaude({ main: OL_BODY }) });
 });
 
