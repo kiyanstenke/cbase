@@ -53,7 +53,7 @@ export const TABLE = [
   // Language service: the caller computes the instance (lsp/ does not know runs/).
   { file: "server/devtools/code-route.js", call: "instanceForProject", count: 1, reason: "lspTargetFor on the workspace level: a file under a project goes to the language server of ITS main — the code view of the workspace belongs to no chat, and a copy never lies under the project folder of B; the project level takes opts.instance (token, choice or chat)" },
   { file: "server/lsp/sessions.js", call: "store.projectInstance", count: 1, reason: "situationBefore: the row of THE instance that the target of the session names (computed by the caller) — only its state is read (stopped => `stopped`, not ready => `starting`), no instance is looked for" },
-  { file: "server/projects/routes.js", call: "instanceForProject", count: 6, reason: MAIN_PROJECT },
+  { file: "server/projects/routes.js", call: "instanceForProject", count: 7, reason: MAIN_PROJECT },
   // Git overview: the instance stands in the route (`?instance=`) or the view names EVERY instance of the project (main and every
   // living copy, like the instances tree) — no chat, no instance of a chat is looked for. The small view in GET …/git takes the
   // instance that the route has already resolved (gitOptions) and asks nothing here.

@@ -172,13 +172,8 @@ printf '%%PDF-1.4 %s' "$content" > "$out/document.pdf"
   };
 }
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const until = async (check, what) => {
-  const start = Date.now();
-  while (!check()) {
-    assert.ok(Date.now() - start < 20_000, `cap of 20 s: ${what}`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-};
+// Waits for `check` without a bound of its own — the ripcord is the `timeout` of the test.
+const until = async (check) => { while (!check()) await new Promise((r) => setTimeout(r, 20)); };
 const deck = (dir, content) => { const f = path.join(dir, `${content}.pptx`); fs.writeFileSync(f, content); return fs.openSync(f, "r"); };
 const hardKill = (pids) => { for (const p of pids) { try { process.kill(p, "SIGKILL"); } catch { /* gone */ } } };
 
@@ -211,12 +206,12 @@ test("(4) a converter that never finishes is ended with its group at the deadlin
         assert.equal(fs.readFileSync((await queued).path, "utf8"), `%PDF-1.4 NEXT${rounds}`);
       }
       assert.ok(fake.runs().filter((c) => c === "HANG").length <= rounds, "both requests for the hanging document share one run");
-      await until(() => !fake.pids().some(alive), "launcher and child are gone");
+      await until(() => !fake.pids().some(alive));
 
       fs.rmSync(path.join(dir, "pids"));
       // Without a deadline of its own: with the default (120 s) this file's cap would be over long before.
       assert.equal(fs.readFileSync((await officePdf(fds[1], "c.pptx", o)).path, "utf8"), "%PDF-1.4 LEAVE");
-      await until(() => !fake.pids().some(alive), "the child the launcher left behind is gone");
+      await until(() => !fake.pids().some(alive));
       assert.deepEqual(left(), [], "no work folder is left, neither of a conversion nor of a refusal");
     });
   } finally {
@@ -244,11 +239,11 @@ for (const [way, handler, verdict] of [
   `], { stdio: "inherit" });
   const ended = new Promise((r) => child.once("exit", (code, signal) => r([code, signal])));
   try {
-    await until(() => fake.pids().length === 2, "the converter hangs with its child");
+    await until(() => fake.pids().length === 2);
     assert.ok(fake.pids().every(alive));
     child.kill("SIGTERM");
     assert.deepEqual(await ended, verdict);
-    await until(() => !fake.pids().some(alive), "launcher and child are gone");
+    await until(() => !fake.pids().some(alive));
   } finally {
     child.kill("SIGKILL");
     hardKill(fake.pids());
