@@ -13,9 +13,9 @@ turn of its own, a small sandboxed model judges conditions, loop lists and compl
 | `routes.js` | `workflowChatRoutes` (`/api/chats/:id/workflow`, `/workflow/skip`, `/workflow/cancel`), `workflowRunRoutes` (`/api/workflow-runs[/:id]`, `/api/gitlab/accounts[/:id]` with `/test`, `/projects`, `/groups`), `workflowWorkspaceRoutes` (`/workflows[/:id]`, `/workflows/:id/trigger-status|trigger-test`, `/effective-workflows`) |
 | `shortName.js` | leaf without imports: `shortBase`, `withShortNames`, `WORKFLOW_MENTION`, `withoutQuotes`, `mentions` |
 | `slash-workflow.js` | `/workflow:<shortname>` at the message route: `graphSlash` (refusals or the announcement), `announcementText` (the prompt the model reads) |
-| `graph-start.js`, `graph-routes.js` | starting, viewing and stopping graph workflows from the chat (MCP `cbase_workflow_start/_status/_stop`): `startPerTool`, `graphRunView`, `reportGraphRun`, `stopGraphStart`, redeeming (`graphTurnCompletion`, `wakeGraphStarts`, `graphStartsRestartGrace`), the child chat in the background (`backgroundStart`, `graphRunsOpen`, `stopKindRuns`) |
+| `graph-start.js`, `graph-routes.js` | starting, viewing and stopping graph workflows from the chat (MCP `cbase_workflow_start/_status/_stop`): `startPerTool`, `graphRunView`, `reportGraphRun`, `stopGraphStart`, redeeming (`graphTurnCompletion`, `wakeGraphStarts`, `graphStartsRestartGrace`; `graphLimitCancelHook` when the parked start turn is discarded), the child chat in the background (`backgroundStart`, `graphRunsOpen`, `stopKindRuns`) |
 | `graph-wait.js` | leaf: what a run is waiting for (`waitDetail`, `instanceOf`) |
-| `graph-background.js` | the observer of background runs: silent hint and notification when a wait begins, output file and completion notice at the end, lapsing of undelivered messages (`letExpire`), worktree cleanup, hooks `graphApprovalRequestHook`, `graphApprovalRulingHook`, `graphChatClosed` |
+| `graph-background.js` | the observer of background runs: silent hint and notification when a wait begins, output file and completion notice at the end, lapsing of undelivered messages (`letExpire`), worktree cleanup, hooks `graphApprovalRequestHook`, `graphApprovalRulingHook`, `graphChatClosed`; after a restart `graphWaitsAtStart` (known waits, settled bells) and `graphEndsRestartGrace` (ends not reported yet) |
 | `graph-message.js` | messages to the node agent of a background run (`graphTarget`, `messageToNode`, `withEarmarked`, `messageFromQueue`, `putBackMessage`, `graphRunsSummary`, `messageFrame`) |
 | `storage-gate.js` | leaf: the save gate (`storageSituation`) |
 | `storage-queue.js` | leaf without imports: the shared arbiter of waiting for memory (`setStorageQueueSource`, `wakeStorageQueue`, `storageQueueSoon`) |
@@ -44,7 +44,8 @@ turn of its own, a small sandboxed model judges conditions, loop lists and compl
   or failed turn dismisses the earmark, a parked one keeps it. In the foreground at most one workflow is open per chat.
 - **Background runs** run in a child chat of their own (`kind = 'normal'`, linked only through `graph_starts.child_chat_id`, in
   no chat list, following the orchestrator into archive and deletion). One level only. The orchestrator never answers for the
-  human: a wait is reported to it as a silent hint, the end as a `<task-notification>` (`graph-background.js`).
+  human: a wait is reported to it as a silent hint, the end as a `<task-notification>` (`graph-background.js`), each once, also
+  across a restart.
 - **Save gate:** a background start waits as `waiting_storage` while the user container is above 80 % of its memory limit
   (working set, without page cache) or the host is below 20 % free. Per pass at most ONE start leaves the memory wait, the
   oldest — counted across graph starts, stack copies and the other registered sources by the one arbiter `storage-queue.js`

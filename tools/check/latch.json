@@ -183,6 +183,7 @@
     "graph-short-name.test.js",
     "graph-mcp-view.test.js",
     "graph-report.test.js",
+    "graph-promises.test.js",
     "graph-slash.test.js",
     "graph-save-gate.test.js",
     "graph-start-run.test.js",

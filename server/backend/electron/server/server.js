@@ -195,7 +195,7 @@ import { childWorktreeClosed, reportToParent } from "./chats/child-chats.js";
 import { isQuestionChat, questionRunKind } from "./questions/run-kind.js";
 import { questionRoutes } from "./questions/routes.js";
 import { noteRoutes } from "./notes/routes.js";
-import { graphChatClosed, graphApprovalRequestHook, graphApprovalRulingHook, graphRunSeen, graphRowChanged, letExpire } from "./workflows/graph-background.js";
+import { graphChatClosed, graphApprovalRequestHook, graphApprovalRulingHook, graphEndsRestartGrace, graphRunSeen, graphRowChanged, graphWaitsAtStart, letExpire } from "./workflows/graph-background.js";
 import { setExpiredConsumer } from "./workflows/graph-message.js";
 import { ultracodePreamble } from "./dynworkflows/reminder.js";
 import { wakeGateWaitingIfFree } from "./dynworkflows/gate-wakeup.js";
@@ -1051,6 +1051,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
         try { copiesRemoveRestartGrace(); } catch (e) { console.error("[stacks] restart grace (removal):", e?.message || e); }
         // A "ready" wake-up call the server lost before sending is caught up (mark in the copy's journal).
         try { copiesWakeRestartGrace(); } catch (e) { console.error("[stacks] restart grace (wake-up call):", e?.message || e); }
+        try { graphEndsRestartGrace(); } catch (e) { console.error("[graph-background] restart grace:", e?.message || e); }
         try { graphStartsRestartGrace(); } catch (e) { console.error("[graph-start] restart grace:", e?.message || e); }
         restartGraces += 1;
       }, restartGraceMs());
@@ -1117,6 +1118,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
       // auto-archive stops at the next portion — it would otherwise keep writing after the server end.
       // The scheduled jobs: at start clean up runs an earlier server run left as "running" (parked counts as running), then the
       // tick. The "close" listener is the auto-archive's.
+      try { graphWaitsAtStart(); } catch (e) { console.error("[graph-background] open waits:", e?.message || e); }
       try { scheduledAtStart(); } catch (e) { console.error("[scheduled] cleanup:", e?.message || e); }
       const scheduledTimer = setInterval(() => {
         try { scheduledTick(); } catch (e) { console.error("[scheduled] tick:", e?.message || e); }

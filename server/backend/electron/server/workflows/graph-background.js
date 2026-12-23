@@ -4,7 +4,7 @@
 // graphRunSeen(chatId, view)     the observer at emitWorkflowRun (run-state.js setGraphRunObserver, server.js): the row
 //                                of the run (ONE query — without a row nothing happens), the event `graph_run` to the
 //                                orchestrator, then the wait and the end (graphFollowUps).
-// graphRowChanged(z, {prior})    the observer at every change of a row (graph-start.js setGraphRowsObserver): the
+// graphRowChanged(z, {inCall})   the observer at every change of a row (graph-start.js setGraphRowsObserver): the
 //                                event has already been sent; here only wait and end — so an end WITHOUT a run also
 //                                reaches the orchestrator (stopped by the human while the row waited for the lock;
 //                                dismissed in the queue).
@@ -18,16 +18,16 @@
 //                                becomes `stopped` (by "erase", without child), a silent hint, no completion notice
 //                                (the same happens when a dynamic workflow is deleted).
 //
-// When a wait begins (a NEW instance, graph-wait.js instanceOf — remembered in memory; after a restart a hint arrives
-// twice at most): a silent hint to the orchestrator (runs/hints.js — it does not wake: the orchestrator never answers)
+// When a wait begins (a NEW instance, graph-wait.js instanceOf — remembered in memory, rebuilt at the server start by
+// graphWaitsAtStart): a silent hint to the orchestrator (runs/hints.js — it does not wake: the orchestrator never answers)
 // and for question · cap · done · stopped · permission a notification of kind "question" on the child chat (bell,
 // push, can be switched off per kind; no new kind in notify.js). review, agent_ask and dyn_approval already report
 // themselves (workflows/gates.js, runs/ask.js) — no double report. When a wait ends: its own notification is settled
 // (resolveNotices with its requestId `graph:<startId>:<instance>`).
 //
 // At the end (finished, failed, stopped) of a background run: the output file `graph-<startId>.json` in the
-// orchestrator's output location (runs/outputs.js — it is also the permanent marker "already reported"), the completion
-// notice via the ONE wake path (runs/queue.js deliverUserPrompt, cause "agent" — if a turn is running, it arrives at
+// orchestrator's output location (runs/outputs.js — it is also the permanent marker "already reported"; an end without it is
+// reported after the restart, graphEndsRestartGrace), the completion notice via the ONE wake path (runs/queue.js deliverUserPrompt, cause "agent" — if a turn is running, it arrives at
 // the tool boundary), then backgroundEnds (a turn that deferred asks again; modelled on dynworkflows/run.js). If the
 // agent stopped it itself (`stoppedOf` "agent": cbase_workflow_stop tells it that nothing more is coming) or the
 // deletion of the orchestrator stopped it ("erase"), only backgroundEnds. A stop by the human gets the notice with
@@ -57,11 +57,13 @@ import fs from "node:fs";
 import path from "node:path";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
-import { recordNotice, resolveNotices } from "../services.js";
+import { getMonitorEvents, recordNotice, resolveNotices } from "../services.js";
 import { depositHint } from "../runs/hints.js";
 import { deliverUserPrompt } from "../runs/queue.js";
+import { pendingRunInputs } from "../runs/state.js";
 import { backgroundEnds } from "../runs/background.js";
 import { createOutputLocation } from "../runs/outputs.js";
+import { outputFile as outputFileToRead } from "../runs/runtime-location.js";
 import { writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { FINISHED_RESULT_MAX, FINISHED_MARKER } from "../runs/completionNotice.js";
 import { lastOutput } from "./run-state.js";
@@ -168,18 +170,25 @@ function graphCompletionNotice(z, { status, run = null, note = "", result: resul
   ].join("\n");
 }
 
+// Is this start's completion notice already in the orchestrator — in its history or still in its queue?
+function noticeStands(orchestratorId, startId) {
+  const mine = (text) => { const t = String(text || ""); return t.startsWith(FINISHED_MARKER) && t.includes(`<task-id>${xml(startId)}</task-id>`); };
+  return (pendingRunInputs.get(orchestratorId) || []).some((e) => mine(e.display))
+    || store.listMessages(orchestratorId).some((m) => m.role === "user" && mine(m.text));
+}
+
 const STATUS_OF = { finished: "completed", failed: "failed", stopped: "stopped" };
 
-function runEnds(z, runItem, { prior = "" } = {}) {
+function runEnds(z, runItem, { inCall = false } = {}) {
   const orch = store.getChat(z.chatId);
   if (!orch) return; // the orchestrator was deleted first — nobody left to wake
   // Stopped by the agent itself, or the deletion of the orchestrator stopped it: no notice, only the holding turn asks again.
   if (z.stoppedOf === "agent" || z.stoppedOf === "erase") { backgroundEnds(orch.id); return; }
   const run = runItem.run;
   // Dismissed in the queue (the workflow is gone, the child chat is missing): no run, hence no completion notice — a
-  // silent hint if the row had already been accepted and was waiting; dismissed within the call itself is said by the tool result.
+  // silent hint — unless the start's tool call is still open (`inCall`): then its result says so.
   if (runItem.state === "dismissed") {
-    if (prior === "waiting_lock" || prior === "waiting_storage") {
+    if (!inCall) {
       depositHint(orch.id, T`Your graph workflow "${z.workflowName}" in the background does not start: ${z.reason}`, { source: "graph-workflow" });
     }
     backgroundEnds(orch.id);
@@ -190,7 +199,7 @@ function runEnds(z, runItem, { prior = "" } = {}) {
   let file;
   try {
     file = outputFile(orch.id, z.id);
-    if (fs.existsSync(file)) return; // already reported (across a restart too)
+    if (fs.existsSync(file)) return; // already reported
   } catch (e) { console.error("[graph-background] output location:", e?.message || e); return; }
   const note = run?.note || (status === "stopped" ? T("Stopped by the human.") : "");
   const result = z.runId ? lastOutput(z.runId) : "";
@@ -200,11 +209,15 @@ function runEnds(z, runItem, { prior = "" } = {}) {
   };
   // Inside the runtime folder via the descriptor (runs/runtime-write.js): a dangling link `graph-<id>.json → /somewhere`
   // passes the pre-check above (existsSync follows it into nowhere) and would make the backend create the notice there.
+  // First the notice, then the file that marks it as reported: a server that ends in between finds the notice in the chat
+  // (noticeStands) and only makes up for the file; the other way round the notice would be lost.
+  if (!noticeStands(orch.id, z.id)) {
+    const text = graphCompletionNotice(z, { status, run, note, result, outputPath: file });
+    try { deliverUserPrompt(orch, { prompt: text, display: text, cause: "agent" }); }
+    catch (e) { console.error("[graph-background] completion notice:", e?.message || e); return; }
+  }
   const json = `${JSON.stringify(content, null, 2)}\n`;
   try { if (!writeInRuntimeFolder(file, json)) fs.writeFileSync(file, json); } catch (e) { console.error("[graph-background] output file:", e?.message || e); }
-  const text = graphCompletionNotice(z, { status, run, note, result, outputPath: file });
-  try { deliverUserPrompt(orch, { prompt: text, display: text, cause: "agent" }); }
-  catch (e) { console.error("[graph-background] completion notice:", e?.message || e); }
   // AFTER the delivery (as in dynworkflows/run.js): a holding turn has already taken up the notice by then.
   backgroundEnds(orch.id);
 }
@@ -291,7 +304,7 @@ function removeWorktrees(chatId) {
 // ── The observers ────────────────────────────────────────────────────────────────────────────────────────────
 
 /** Wait and end of a row whose view `run` was just reported. Background; in the foreground only the worktree (see header). */
-function graphFollowUps(z, run, { prior = "" } = {}) {
+function graphFollowUps(z, run, { inCall = false } = {}) {
   if (!z || !run) return;
   if (!z.background) { foregroundFollowUps(z, run); return; }
   waitReconcile(z, run);
@@ -302,11 +315,11 @@ function graphFollowUps(z, run, { prior = "" } = {}) {
     // With a worktree check first and remove if applicable — the completion notice names the path only if it stays.
     if (z.worktreePath) {
       worktreeAtEnd(z)
-        .then((fresh) => runEnds(fresh, fresh.worktreePath === z.worktreePath ? run : (reportGraphRun(fresh) || run), { prior }))
+        .then((fresh) => runEnds(fresh, fresh.worktreePath === z.worktreePath ? run : (reportGraphRun(fresh) || run), { inCall }))
         .catch((e) => console.error("[graph-background] worktree at end:", z.id, e?.message || e));
       return;
     }
-    runEnds(z, run, { prior });
+    runEnds(z, run, { inCall });
   }
 }
 
@@ -321,8 +334,45 @@ function graphRunSeen(chatId, view) {
 }
 
 /** The observer at every change of a row (graph-start.js) — the event has already been sent. */
-function graphRowChanged(z, run, { prior = "" } = {}) {
-  graphFollowUps(z, run, { prior });
+function graphRowChanged(z, run, { inCall = false } = {}) {
+  graphFollowUps(z, run, { inCall });
+}
+
+/**
+ * At the server start, before the first request: the waits that were reported in the last server life are known again — no
+ * second hint or bell for them —, and a bell whose wait is over (answered, ended, a permission that fell with its process)
+ * is settled. The bell itself survives a restart, the memory of it (`openWait`) does not.
+ */
+function graphWaitsAtStart() {
+  const stands = new Set();
+  for (const z of store.graphRunsOpenOf()) {
+    const run = graphRunView(z);
+    const instance = run?.wait ? instanceOf(run.wait, run.run) : "";
+    if (!instance) continue;
+    const requestId = `graph:${z.id}:${instance}`;
+    openWait.set(z.id, { instance, requestId, chatId: z.childChatId || z.chatId });
+    stands.add(requestId);
+  }
+  for (const e of getMonitorEvents()) {
+    if (e.kind !== "question" || e.resolved || !String(e.requestId || "").startsWith("graph:") || stands.has(e.requestId)) continue;
+    resolveNotices({ id: e.chatId, requestId: e.requestId, kinds: ["question"] });
+  }
+}
+
+/**
+ * After the restart, once the interrupted turns run again: a background run that ended without its end having been reported
+ * (the server fell between the two, or while the worktree was being checked) goes through the end now. What is reported has
+ * its output file.
+ */
+function graphEndsRestartGrace() {
+  for (const z of store.graphStartsInStatus(["started", "stopped"])) {
+    if (!z.background || z.stoppedOf === "agent" || z.stoppedOf === "erase") continue;
+    try {
+      if (store.workflowOpen(z.runId ? store.getWorkflowRunById(z.runId) : null)) continue;
+      if (!store.getChat(z.chatId) || fs.existsSync(outputFileToRead(z.chatId, `graph-${z.id}.json`))) continue;
+      graphFollowUps(z, graphRunView(z));
+    } catch (e) { console.error("[graph-background] end after the restart:", z.id, e?.message || e); }
+  }
 }
 
 // The row of a background run whose child chat this is and whose run is open — otherwise `null`.
@@ -373,5 +423,5 @@ const _runEnds = runEnds;
 
 export {
   _runEnds, graphChatClosed, graphCompletionNotice, graphApprovalRequestHook, graphApprovalRulingHook, graphRunSeen,
-  graphRowChanged, letExpire,
+  graphEndsRestartGrace, graphRowChanged, graphWaitsAtStart, letExpire,
 };

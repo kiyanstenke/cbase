@@ -384,11 +384,14 @@ async function backgroundStart(chat, { flow, input, announcement, callId, worktr
     shortName: flow.shortName, input, attachments: copyAttachments(announcement.attachments, child.id), background: true, worktree,
     announcementId: announcement.id, callId, status: "earmarked", instance: pin,
   });
-  redeem(created);
   // With a worktree, redeeming first creates it and then redeems once more — the call awaits that, so the tool result
   // says what became of it (started, waiting or dismissed including the reason).
-  const creating = worktreeCreate.get(created.id);
-  if (creating) await creating;
+  inCall.add(created.id);
+  try {
+    redeem(created);
+    const creating = worktreeCreate.get(created.id);
+    if (creating) await creating;
+  } finally { inCall.delete(created.id); }
   const row = store.graphStart(created.id);
   const start = graphRunView(row);
   // The way to the running node agent, named where the agent gets hold of the run (communication/target-graph.js accepts it).
@@ -492,6 +495,9 @@ function graphTickMs() {
 // WITHOUT a run also reaches the orchestrator (stopped by the human while the row waited; dismissed in the queue).
 // Unset (unit tests without a server) only the event. A throw of the observer costs the change nothing.
 let rowsObserver = null;
+// The starts whose tool call is still open (backgroundStart): what happens to the row meanwhile is said by its result, every
+// later dismissal reaches the orchestrator only through the observer (`inCall`).
+const inCall = new Set();
 function setGraphRowsObserver(fn) {
   rowsObserver = typeof fn === "function" ? fn : null;
 }
@@ -500,7 +506,7 @@ function setGraphRowsObserver(fn) {
 const change = (z, fields) => {
   const fresh = store.changeGraphStart(z.id, fields);
   const run = reportGraphRun(fresh);
-  try { rowsObserver?.(fresh, run, { prior: z.status }); } catch (e) { console.error("[graph-start] row observer:", z.id, e?.message || e); }
+  try { rowsObserver?.(fresh, run, { inCall: inCall.has(z.id) }); } catch (e) { console.error("[graph-start] row observer:", z.id, e?.message || e); }
   return fresh;
 };
 const dismiss = (z, reason) => (change(z, { status: "dismissed", reason }), null);
@@ -591,17 +597,17 @@ const worktreesBeingCreated = (projectId) => {
   return n;
 };
 
+// What a creation wrote down before it began (createGraphWorktree `plan`) — `null` without one.
+function worktreePlan(z) {
+  try { const v = JSON.parse(z.worktreeInfo || "null"); return v?.dir ? v : null; } catch { return null; }
+}
+
 const withoutProjectText = () => T("A separate worktree needs a project — this chat has none. Start without worktree.");
 
 /**
  * Create the worktree of a row (workflows/worktree.js createGraphWorktree, in the project of the run chat) and then
  * redeem once more if the run chat is free — otherwise the end of its turn or the tick redeems. If creation fails, the
  * row is dismissed (the reason names the error). If the row is no longer open by then (stopped, dismissed, deleted),
-// What a creation wrote down before it began (createGraphWorktree `plan`) — `null` without one.
-function worktreePlan(z) {
-  try { const v = JSON.parse(z.worktreeInfo || "null"); return v?.dir ? v : null; } catch { return null; }
-}
-
  * the fresh worktree is removed again right away. The body only runs in the next microtask — so the promise is in the
  * map before any path removes it again.
  */
@@ -680,6 +686,15 @@ function graphTurnCompletion(chat, { clean = false, aborted = false, parked = fa
   return null;
 }
 
+/**
+ * Hook "afterLimitCancel": the parked continuation of the start turn is discarded — that turn has no clean end any more, so
+ * its earmarked workflow is dismissed like after a stop (the human cancelled or switched auto-continue off) or an error
+ * (cbase gave up). A compaction's or verdict's row is not the turn.
+ */
+function graphLimitCancelHook({ chat, row, kind }) {
+  if ((row?.kind || "run") === "run") graphTurnCompletion(chat, { aborted: kind === "cancel" || kind === "off" });
+}
+
 // Free means: no turn, no compaction, no open run.
 const chatFree = (chatId) => !running.has(chatId) && !compacting.has(chatId) && !store.workflowOpen(store.getWorkflowRun(chatId));
 
@@ -699,15 +714,6 @@ function graphCandidates() {
     // other earmarked row is redeemed by the end of its turn (or by backgroundStart).
     if (z.status === "earmarked" && !(z.worktree && z.worktreePath)) continue;
     list.push({
-/**
- * Hook "afterLimitCancel": the parked continuation of the start turn is discarded — that turn has no clean end any more, so
- * its earmarked workflow is dismissed like after a stop (the human cancelled or switched auto-continue off) or an error
- * (cbase gave up). A compaction's or verdict's row is not the turn.
- */
-function graphLimitCancelHook({ chat, row, kind }) {
-  if ((row?.kind || "run") === "run") graphTurnCompletion(chat, { aborted: kind === "cancel" || kind === "off" });
-}
-
       waitingSince: z.createdAt,
       storage: z.status === "waiting_storage",
       attempts: () => {
