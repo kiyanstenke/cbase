@@ -27,7 +27,10 @@
 //                                                             an untracked one is removed). A path that is not in the CURRENT open
 //                                                             list (read without a cap) is 400 UNKNOWN_FILES — and nothing is
 //                                                             touched. Paths go after `--` and under `--literal-pathspecs` (no `*`
-//                                                             as a pattern, never an option). → 200 `{ repo: <repo row after> }`.
+//                                                             as a pattern, never an option). Checked afterwards: what is STILL open
+//                                                             (an embedded repo, a submodule with changes of its own — git leaves
+//                                                             both alone) is 409 STILL_OPEN `{ files (cap 50), count }`, never
+//                                                             a silent 200. → 200 `{ repo: <repo row after> }`.
 //   POST …/instances/:instance/stack-restart                  work lock; per compose project of the instance (detected like the
 //                                                             restore: the labels of the inner containers, compose-config.js) ONE
 //                                                             `docker compose … up -d --build` IN the instance (docker.js dockerIn,
@@ -418,7 +421,9 @@ export async function filesDismiss(proj, inst, body) {
 async function dismissRun(proj, inst, { repo, files }) {
   const r = await repoFrom(proj, inst, repo);
   const open = await statusOf(inst, r.root);
-  const perPath = new Map(open.map((o) => [o.path, o]));
+  // A path with two rows (deleted in the index, there again untracked) is tracked: it comes back from HEAD.
+  const perPath = new Map();
+  for (const o of open) if (o.x !== "?" || !perPath.has(o.path)) perPath.set(o.path, o);
   const unknown = files.filter((p) => !perPath.has(p));
   if (unknown.length) {
     throw error(400, "UNKNOWN_FILES", T`Not open in "${repo || r.name}": ${unknown.slice(0, OPEN_CAP).join(", ")} — nothing discarded.`, { files: unknown.slice(0, OPEN_CAP), count: unknown.length });
@@ -436,6 +441,13 @@ async function dismissRun(proj, inst, { repo, files }) {
   }
   // Untracked: git itself removes them (only untracked, never ignored, only in the repo) — no `rm` with a path from the body.
   if (untracked.length) await g(inst, r.root, ["--literal-pathspecs", "clean", "-f", "-q", "--", ...untracked]);
+  // git answers 0 also for what it left alone — deleting harder (`clean -ff`) would take a whole repo with its commits.
+  const after = new Set((await statusOf(inst, r.root)).map((o) => o.path));
+  const still = files.filter((p) => after.has(p));
+  if (still.length) {
+    throw error(409, "STILL_OPEN", T`Not discarded in "${repo || r.name}": ${still.slice(0, 10).join(", ")}${still.length > 10 ? ", …" : ""} — usually a repository of its own inside this one or a submodule with changes, and discarding never touches those. Commit or clear them there, in a terminal or a chat.`,
+      { files: still.slice(0, OPEN_CAP), count: still.length });
+  }
   return { repo: await rowOf(inst, r) };
 }
 

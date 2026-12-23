@@ -550,3 +550,53 @@ test("(6) commits on a detached HEAD => 409 DETACHED_COMMITS, nothing switched; 
     fs.rmSync(o.location, { recursive: true, force: true });
   }
 });
+
+// ── (7) Discarding says "done" only for what is gone ─────────────────────────────────────────────────────────────────────────────
+// `git clean -fd` leaves a repository inside the repo alone, `checkout -- <submodule>` does not touch the work in it — both with exit 0.
+// COUNTER-TESTS: instance-actions.js without the comparison after the run => red (200); `clean -ffd` instead => red (the content is
+// gone); the untracked row winning for a path with two rows => red (the file is deleted, not brought back).
+test("(7) discarding what git leaves alone (a repo inside, a submodule with changes) => 409 STILL_OPEN with the names, the content stays; a file gone from the index comes back", async () => {
+  const fd = await fakeDocker();
+  const o = gitLocation("cbase-git-in7e-");
+  try {
+    await withAgentsServer(async (ctx) => {
+      const P = path.join(ctx.root, "workspace", "till-in7e");
+      fs.mkdirSync(P, { recursive: true });
+      const A = appWithRemote(o, P);
+      await withEnvironment({ ...o.env, ...ops(fd, o) }, async () => {
+        const p = await convertedProject(ctx, fd, o, "Checkout inner", P);
+        const dismiss = (files) => post(`${ctx.base}/api/projects/${p.id}/instances/main/dismiss`, { repo: "app", files });
+        // A submodule from the remote, then work in it.
+        realGit(A, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", path.join(o.location, "remote-app.git"), "sub"], o.env);
+        realGit(A, ["commit", "-q", "-m", "sub"], o.env);
+        fs.writeFileSync(path.join(A, "sub", "a.txt"), "work in the submodule\n");
+        // A repository of its own inside, with a commit nobody else has.
+        const inner = path.join(A, "inner");
+        fs.mkdirSync(inner);
+        realGit(inner, ["init", "-q", "-b", "main"], o.env);
+        fs.writeFileSync(path.join(inner, "only.txt"), "only here\n");
+        realGit(inner, ["add", "-A"], o.env);
+        realGit(inner, ["commit", "-q", "-m", "only here"], o.env);
+        fs.writeFileSync(path.join(A, "loose.txt"), "loose\n");
+
+        const r = await dismiss(["inner/", "sub", "loose.txt"]);
+        assert.deepEqual([r.status, r.body.code, r.body.count, [...(r.body.files || [])].sort()], [409, "STILL_OPEN", 2, ["inner/", "sub"]], JSON.stringify(r.body));
+        assert.equal(fs.readFileSync(path.join(inner, "only.txt"), "utf8"), "only here\n", "the repository inside was touched");
+        assert.equal(realGit(inner, ["log", "-1", "--format=%s"], o.env).trim(), "only here");
+        assert.equal(fs.readFileSync(path.join(A, "sub", "a.txt"), "utf8"), "work in the submodule\n");
+        assert.equal(fs.existsSync(path.join(A, "loose.txt")), false, "what git can discard is gone");
+
+        // Taken out of the index, still on disk: git lists the path twice (deleted and untracked) — discarding means HEAD.
+        realGit(A, ["rm", "-q", "--cached", "a.txt"], o.env);
+        fs.writeFileSync(path.join(A, "a.txt"), "changed\n");
+        const two = await dismiss(["a.txt"]);
+        assert.equal(two.status, 200, JSON.stringify(two.body));
+        assert.equal(fs.readFileSync(path.join(A, "a.txt"), "utf8"), "a\n");
+      });
+    });
+  } finally {
+    fd.cleanUp();
+    fs.rmSync(o.location, { recursive: true, force: true });
+  }
+});
+

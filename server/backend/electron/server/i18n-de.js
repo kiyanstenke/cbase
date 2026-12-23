@@ -264,6 +264,7 @@ export const DE = {
   "Cap: an agenda holds at most {} items (it would be {}) — archive finished subtrees (op archive) or merge items; nothing written.": "Deckel: eine Agenda trägt höchstens {0} Punkte (es wären {1}) — archiviere erledigte Teilbäume (op archive) oder fasse Punkte zusammen; nichts geschrieben.",
   "everything in the copy that an earlier attempt did not back up": "alles in der Kopie, was kein früherer Versuch gesichert hat",
   "layer: the copy wrote into the .git of {}, without a bundle": "schicht: in das .git von {0} schrieb die Kopie, ohne Bündel",
+  "Not discarded in \"{}\": {}{} — usually a repository of its own inside this one or a submodule with changes, and discarding never touches those. Commit or clear them there, in a terminal or a chat.": "Nicht verworfen in „{0}“: {1}{2} — meist ein eigenes Repository in diesem oder ein Submodul mit Änderungen, und die fasst das Verwerfen nie an. Dort committen oder aufräumen, im Terminal oder in einem Chat.",
   "Not saved, and gone: {}.": "Nicht gesichert und damit weg: {0}.",
   "Repos and files no commit there can hold are on the server in {} (docs/deleted-copies.md says how to get them back).": "Repos und Dateien, die dort kein Commit halten kann, liegen auf dem Server in {0} (docs/deleted-copies.md beschreibt den Rückweg).",
   "the tar holds at most {} bytes (cap, estimated, not measured; knob CBASE_COPY_IGNORED_CAP), or the file cannot be read": "das Tar fasst höchstens {0} Bytes (Deckel, geschätzt, nicht gemessen; Regler CBASE_COPY_IGNORED_CAP), oder die Datei ist nicht lesbar",
