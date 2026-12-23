@@ -27,7 +27,9 @@
 //  - EVERY reading call (status, diff, diff-tree, show, log, blame, ls-files, check-attr, check-ignore, stash show) carries
 //    `-c core.hooksPath=/dev/null -c core.fsmonitor=false` in front and `--no-ext-diff`/`--no-textconv` after the subcommand
 //    unless it already did (runtime/git-run.js readingArgs): exactly 30 calls changed, each is `readingArgs(<old argv>)`,
-//    place, prompt and access unchanged, 227 entries before and after. Guard of that promise: git-read-paths.test.js.
+//    place, prompt and access unchanged, 227 entries before and after. Guard of that promise: git-read-paths.test.js;
+//  - before every pull, push, fetch and submodule update one `config --name-only --get-regexp`: has the user set up the transport
+//    (runtime/git-silence.js)? Ten calls inserted, none changed or removed.
 //
 // RE-RECORD (deliberately, with the current tree's git.js only):
 //   node server/backend/test/projectbox-git-scenario.mjs <path-to-git.js> > server/backend/test/fixtures/projectbox-git/argv-without-instance.json

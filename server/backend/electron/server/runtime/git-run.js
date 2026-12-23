@@ -139,7 +139,7 @@ export function readingArgs(args) {
 export const READ_DEADLINE_MS = 6000;
 export const WRITE_DEADLINE_MS = 30 * 60_000;
 const READING = new Set([...Object.keys(READ_ADDITION), "rev-parse", "rev-list", "symbolic-ref", "ls-tree", "cat-file", "merge-base", "for-each-ref",
-  "config --get", "remote get-url", "stash list", "worktree list", "submodule status"]);
+  "config --get", "config --name-only", "remote get-url", "stash list", "worktree list", "submodule status"]);
 /** `{ name, writing, timeout }` of a git call — `name` the subcommand, `timeout` in ms. */
 export function gitDeadline(args) {
   const i = subcommandAt(args);

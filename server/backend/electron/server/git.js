@@ -29,6 +29,7 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import { gitRun, commandRun, lfsFetch, networkHosts, accessAsEnvironment, readingArgs, gitDeadline, READ_TOGGLE, GIT_RUN_CAP_MS, CONTAINER_STANDS, CONTAINER_PAUSED, HOST_WITH_PORT } from "./runtime/git-run.js";
+import { silenceEnv } from "./runtime/git-silence.js";
 import { realRoots, openFileWithoutReference } from "./runtime/real-path.js";
 import { T } from "./i18n.js";
 
@@ -754,7 +755,7 @@ async function repoAt(projectPath, relPath, opts = {}) {
     root, instance, access, git: g,
     raw: (cwd, args, o) => raw(cwd, args, including(o)),
     gitStdin: (cwd, args, input, o) => gitStdin(cwd, args, input, including(o)),
-    pushRepo: (r, env) => pushRepo(r, env, g),
+    pushRepo: (r, env) => pushRepo(r, env, g, instance),
   };
 }
 
@@ -867,11 +868,15 @@ async function networkAccess(instance, root, auth, opts, kind) {
   const hosts = await networkHosts(instance, root, kind);
   return accessAsEnvironment([...list, ...(opts.accessesFor(hosts) || [])]);
 }
+// A dead line ends every network command by itself (runtime/git-silence.js) — what the user has configured for that stays. B's own
+// environment counts only for a git in B; into a project container it does not go.
+const silent = (git, root, instance) => silenceEnv(git, root, instance ? {} : process.env);
 export async function gitPull(projectPath, relPath, auth, opts = {}) {
   const { root, git, access, instance } = await repoAt(projectPath, relPath, opts);
-  await git(root, ["pull"], { env: instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth) });
+  const quiet = await silent(git, root, instance);
+  await git(root, ["pull"], { env: { ...quiet, ...(instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth)) } });
   if (instance) {
-    const l = await lfsFetch(instance, root, { env: await networkAccess(instance, root, auth, opts, { lfs: true }) });
+    const l = await lfsFetch(instance, root, { env: { ...quiet, ...await networkAccess(instance, root, auth, opts, { lfs: true }) } });
     if (!l.ok) {
       const row = l.withoutLfs ? T("git-lfs is missing in the project container") : String(l.stderr || "").trim().split("\n").filter(Boolean).pop() || `Exit ${l.code}`;
       throw withStatus(new Error(T`Pull done, but the LFS files did not arrive: ${row.slice(0, 300)}`), instance, l);
@@ -879,9 +884,12 @@ export async function gitPull(projectPath, relPath, auth, opts = {}) {
   }
   return { ok: true };
 }
+// `opts.timeout`: a caller whose request waits for the end (gitView/fetch.js).
 export async function gitFetch(projectPath, relPath, auth, opts = {}) {
   const { root, git, access, instance } = await repoAt(projectPath, relPath, opts);
-  await git(root, ["fetch", "--all", "--prune"], { timeout: 90000, env: instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth) });
+  await git(root, ["fetch", "--all", "--prune"], {
+    timeout: opts.timeout, env: { ...await silent(git, root, instance), ...(instance ? await networkAccess(instance, root, auth, opts, { submodule: true }) : access(auth)) },
+  });
   return { ok: true };
 }
 
@@ -1883,12 +1891,13 @@ export async function gitSubmoduleStatus(projectPath, relPath, opts = {}) {
 // access. Without an instance the call as it was, byte-equal.
 export async function gitSubmoduleUpdate(projectPath, relPath, opts = {}) {
   const { root, git, instance } = await repoAt(projectPath, relPath, opts);
+  const quiet = await silent(git, root, instance);
   if (!instance) {
-    await git(root, ["submodule", "update", "--init", "--recursive"]);
+    await git(root, ["submodule", "update", "--init", "--recursive"], { env: quiet });
     return { ok: true };
   }
   const hosts = await networkHosts(instance, root, { submodule: true });
-  const env = accessAsEnvironment(typeof opts.accessesFor === "function" ? opts.accessesFor(hosts) : []);
+  const env = { ...quiet, ...accessAsEnvironment(typeof opts.accessesFor === "function" ? opts.accessesFor(hosts) : []) };
   await git(root, ["submodule", "update", "--init", "--recursive"], { withoutDeadline: true, env });
   return { ok: true };
 }
@@ -1897,7 +1906,8 @@ export async function gitSubmoduleUpdate(projectPath, relPath, opts = {}) {
 // Fails fast thanks to GIT_TERMINAL_PROMPT=0 when credentials are missing; the deadline is that of a writing action (pre-push hooks,
 // LFS objects).
 // `git` is the repo's starter (repoAt) — without it the module starter as before.
-async function pushRepo(root, env = {}, git = gitModule) {
+async function pushRepo(root, env = {}, git = gitModule, instance = null) {
+  env = { ...await silent(git, root, instance), ...env };
   let hasUpstream = true;
   try { await git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]); }
   catch { hasUpstream = false; }

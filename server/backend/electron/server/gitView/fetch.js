@@ -46,6 +46,10 @@ import { readyInstance } from "./instance-choice.js";
 import { repoChoice } from "./repos.js";
 import { dismissReading } from "./cache.js";
 
+// The request (the button, the opening of the view) waits for the end: a fetch that takes longer is ended here — the one of the git bar
+// goes on (devtools/git-long-action.js).
+const FETCH_CAP_MS = 90_000;
+
 let clock = () => Date.now();
 /** Test seam: the clock of the throttle (`null` = Date.now). */
 export function setFetchClock(fn) { clock = typeof fn === "function" ? fn : () => Date.now(); }
@@ -111,7 +115,7 @@ async function fetch(proj, repo, { inst, internalName }, key) {
   const accessesFor = (hosts) => (ws ? store.gitAccessesFor(ws.id, hosts) : []);
   const ctx = await gitAuthCtx(proj.path, repo, g, { workspaceId: proj.workspaceId });
   try {
-    await gitFetch(proj.path, repo, ctx.auth, { ...g, accessesFor });
+    await gitFetch(proj.path, repo, ctx.auth, { ...g, accessesFor, timeout: FETCH_CAP_MS });
   } catch (e) {
     if (e?.situation?.setupLock) return response(409, setupRunningResponse(e.situation.setupLock));
     if (e?.situation) { const { projectId: _p, ...situation } = e.situation; return response(409, { error: String(situation.error || situation.notice || ""), ...situation }); }

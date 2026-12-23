@@ -486,6 +486,18 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
    "rev-parse",
    "--abbrev-ref",
    "--symbolic-full-name",
@@ -520,6 +532,18 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
    "fetch",
    "--all",
    "--prune"
@@ -536,6 +560,18 @@
   "argv": [
    "rev-parse",
    "--show-toplevel"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
   ]
  },
  {
@@ -1172,6 +1208,18 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
    "submodule",
    "update",
    "--init",
@@ -1210,6 +1258,18 @@
    "commit",
    "-m",
    "mit push"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
   ]
  },
  {
@@ -1273,6 +1333,18 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
    "rev-parse",
    "--abbrev-ref",
    "--symbolic-full-name",
@@ -1313,6 +1385,18 @@
   "argv": [
    "rev-parse",
    "--show-toplevel"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
   ]
  },
  {
@@ -1476,6 +1560,18 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
    "rev-parse",
    "--abbrev-ref",
    "--symbolic-full-name",
@@ -1522,6 +1618,18 @@
   "where": "B",
   "cwd": "<T>/proj/app",
   "prompt": "0",
+  "access": "",
+  "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
   "access": "accessaskpass",
   "argv": [
    "pull"
@@ -1559,6 +1667,18 @@
    "commit",
    "-m",
    "mit Zugang"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
+   "config",
+   "--name-only",
+   "--get-regexp",
+   "^(core\\.sshcommand|ssh\\.variant|http\\.(.*\\.)?lowspeed(limit|time))$"
   ]
  },
  {
