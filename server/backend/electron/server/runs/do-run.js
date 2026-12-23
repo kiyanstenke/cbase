@@ -1429,7 +1429,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // be deleted below. Strict: only an evidenced reset time counts here (requireReset), for unlike a process error
       // the limit is not proven by the failure itself.
       // BEFORE clearing the waiting row — it carries the attempt counter against endless loops.
-      const parkedAfterOk = limitEvidence.length
+      const parkedAfterOk = limitedTurns.size
         ? await maybeAutoContinue(chat, {
           providerId, res: { resultText: "", stderr: "" }, events: limitEvidence,
           ...waitingTurn(), goalDepth, requireReset: true, resumption, cause,

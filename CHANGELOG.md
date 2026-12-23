@@ -28,6 +28,13 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- A usage limit in a later turn of a run parks that turn: the messages that hit the limit continue after the reset, the first one is not
+  run again, and queued messages are no longer spent on the same limit.
+- A chat can leave a provider that is logged out or broken: the new provider writes the summary. A workflow with its own provider and a
+  question thread in the code map take the conversation along too.
+- A first message the provider rejects no longer makes every further message in the chat fail, and a Codex chat whose session file is
+  empty starts a new thread instead of failing on every message.
+- A scheduled run that had finished and only waited for a background command is no longer repeated after a server restart.
 - A file that could not be read no longer shows the error as its text, where saving would have overwritten the file: you can try again,
   and unsaved text is kept. A chat folder whose files could not be loaded no longer looks empty.
 - Unsaved text of an artifact that was deleted meanwhile is offered under "Unsaved files" after a reload.
