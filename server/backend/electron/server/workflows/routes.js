@@ -24,7 +24,8 @@ import { running } from "../runs/state.js";
 
 // "Skip" and "Cancel" act on what the human SAW: the client names it as `seen` (fields of workflowRunView). If the run stands
 // elsewhere by now (the client's stream was down), the click would hit another step — at a waiting review a skip even counts as
-// its approval. A field that is not named is not compared (an older client).
+// its approval. The node counts beside the step number: a compaction between two steps already names the next node, still under the old
+// number. So whoever writes the node of a run also reports it (emitWorkflowRun). A field that is not named is not compared (an older client).
 const movedOn = (run, seen, fields) => {
   const now = workflowRunView(run);
   return fields.some((f) => seen?.[f] !== undefined && seen[f] !== (now?.[f] ?? null));
@@ -108,7 +109,7 @@ export async function workflowChatRoutes(ctx) {
           const skip = sub === "/workflow/skip";
           const { seen } = (await readBodyOrEmpty(req)) || {};
           const run = store.getWorkflowRun(id);
-          if (movedOn(run, seen, skip ? ["id", "step", "status", "pending"] : ["id"])) return send(res, 409, { error: T("The workflow has moved on in the meantime. Nothing was changed."), run: workflowRunView(run) });
+          if (movedOn(run, seen, skip ? ["id", "step", "status", "pending", "nodeId"] : ["id"])) return send(res, 409, { error: T("The workflow has moved on in the meantime. Nothing was changed."), run: workflowRunView(run) });
           return send(res, 200, { ok: await (skip ? skipWorkflowStep : cancelWorkflow)(chat), run: workflowRunView(store.getWorkflowRun(id)) });
         }
   return NEXT;

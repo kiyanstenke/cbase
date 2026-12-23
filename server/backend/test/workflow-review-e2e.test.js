@@ -364,7 +364,7 @@ test("Skipping at a waiting review node acts like an approval (not like a findin
     // for a run that is another one by now; without `seen` (an older client) the click counts as before.
     const act = (what, seen) => fetch(`${base}/api/chats/${chat.id}/workflow/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ seen }) });
     const { run: now } = await json(`${base}/api/chats/${chat.id}/workflow`);
-    const { id, step, status, pending } = now;
+    const { id, step, status, pending, nodeId } = now;
     assert.deepEqual([status, pending], ["waiting", "review"]);
     // The same view in the first event of the chat's stream (chat-stream-reconcile.test.js, N4).
     const ac = new AbortController();
@@ -373,13 +373,13 @@ test("Skipping at a waiting review node acts like an approval (not like a findin
     while (!first.includes("\n\n")) first += Buffer.from((await reader.read()).value).toString();
     ac.abort();
     assert.deepEqual(JSON.parse(first.slice("data: ".length, first.indexOf("\n\n"))).workflow, now);
-    for (const [what, seen] of [["skip", { id, step, status: "running", pending: "" }], ["skip", { id, step: step - 1, status, pending }], ["cancel", { id: "another run" }]]) {
+    for (const [what, seen] of [["skip", { id, step, status: "running", pending: "" }], ["skip", { id, step: step - 1, status, pending }], ["skip", { id, step, status, pending, nodeId: "s0" }], ["cancel", { id: "another run" }]]) {
       const refused = await act(what, seen);
       assert.equal(refused.status, 409, `${what} ${JSON.stringify(seen)}`);
       assert.deepEqual((await refused.json()).run, now, "the answer carries where the run stands");
     }
     assert.deepEqual((await json(`${base}/api/chats/${chat.id}/workflow`)).run, now, "nothing was changed");
-    assert.equal((await act("skip", { id, step, status, pending })).status, 200);
+    assert.equal((await act("skip", { id, step, status, pending, nodeId })).status, 200);
     const finished = await untilStatus(base, r.run.id, "done", "failed");
     assert.equal(finished.run.status, "done", `Run ended as ${finished.run.status}: ${finished.run.note}`);
     assert.match(turns().at(-1), /PHASE FIVE/);
@@ -581,4 +581,20 @@ test("An archived chat does not stop the review gate — creating and completion
       db.exec("DROP TRIGGER IF EXISTS rep2_archive_create; DROP TRIGGER IF EXISTS rep2_archive_completion;");
     }
   });
+});
+
+// A click names the node it saw, so the clients must know every one: a write that is not reported makes the server refuse the next
+// click although nothing changed (or, before the node was compared, let it hit a step nobody had seen: a compaction between two steps
+// names the next node under the old number). Counter-test: driver.js without `emitWorkflowRun(` around one of the four writes ⇒ red.
+test("Every change of a run's node is reported before the driver goes on", () => {
+  let writes = 0;
+  for (const file of ["driver.js", "gates.js"]) {
+    const source = fs.readFileSync(new URL(`../electron/server/workflows/${file}`, import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, "");
+    for (const m of source.matchAll(/[^\n]*updateWorkflowRun\([^\n]*\bnodeId: [^\n]*\n/g)) {
+      writes++;
+      const rest = source.slice(m.index), stop = rest.search(/\n\s*(?:continue|return)\b|\bawait /);
+      assert.ok(rest.slice(0, Math.max(stop, m[0].length)).includes("emitWorkflowRun("), `${file}: not reported: ${m[0].trim()}`);
+    }
+  }
+  assert.ok(writes >= 14, `${writes} writes found, the pattern no longer matches`);
 });

@@ -36,7 +36,7 @@ const SEAM = {
   connected: ["lastId", "total", "streamText", "streamTextTruncated"],
   around: ["approvals", "workflow", "limitWait", "runStartedAt", "goal", "goalPaused"],
   approval: ["requestId", "toolName", "input", "toolUseId", "suggestedRule"],
-  seen: ["id", "step", "status", "pending"],
+  seen: ["id", "step", "status", "pending", "nodeId"],
   state: ["lastId", "total"],
   delta: ["total", "lastId", "rows"],
   row: { type: "row", field: "row" },

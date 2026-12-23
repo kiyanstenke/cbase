@@ -145,12 +145,12 @@ const queue = run(async (s, b) => {
 });
 
 const outdatedStrip = run(async (s, b) => {
-  const now = workflow({ step: 2, nodeTitle: "Approve", status: "waiting", pending: "review", updatedAt: 20 });
+  const now = workflow({ step: 2, nodeTitle: "Approve", status: "waiting", pending: "review", updatedAt: 5 }); // the server's clock was set back
   b.on("POST", /^\/api\/chats\/A\/workflow\/skip$/, () => ({ status: 409, json: { error: "The workflow has moved on in the meantime. Nothing was changed.", run: now } }));
   await s.go("A", { workflow: workflow() });
   b.click(await b.until(() => b.button("Skip"), "the strip"));
   await b.until(() => /has moved on/.test(s.column()), "the refusal");
-  assert.deepEqual(s.posts(/workflow\/skip/)[0].body, { seen: { id: "run1", step: 1, status: "running", pending: "" } }, "the click names what stood there");
+  assert.deepEqual(s.posts(/workflow\/skip/)[0].body, { seen: { id: "run1", step: 1, status: "running", pending: "", nodeId: "n1" } }, "the click names what stood there");
   assert.match(s.text(), /Approve/, "the strip shows where the workflow stands");
 });
 
@@ -187,7 +187,7 @@ cases(test, assert, {
   "(4) a decision that did not arrive brings the card back": [approvalLost, { [AROUND]: [["if (activeIdRef.current === id) { undo(); decided(false); }", "undo();"]] }],
   "(4) a decision nobody waited for is not shown as made": [approvalGone, { [AROUND]: [["if (r?.ok === false) { undo(); catchUp(id); }", ""]] }],
   "(5) a removal from the queue that failed is said and undone": [queue, { [PANE]: [["if (row && activeIdRef.current === id) setQueued(", "if (!row) setQueued("]] }],
-  "(6) a click on an outdated workflow strip changes nothing and shows the present step": [outdatedStrip, { [AROUND]: [["if (now !== undefined && activeIdRef.current === id) applyWfRun(now);", ""]] }],
+  "(6) a click on an outdated workflow strip changes nothing and shows the present step": [outdatedStrip, { [AROUND]: [["=== id) setWfRun(now);", "=== id) applyWfRun(now);"]] }],
   "(7) a chat that could not be created says why": [notCreated, { [PANE]: [["const empty = !firstInFlight && !bubbles.length && (!activeId ||", "const empty = !firstInFlight && (!activeId || !bubbles.length) && (!activeId ||"]] }],
   "(8) an error in the middle of a reply does not swallow the rest of it": [errorInReply, { [PANE]: [["    streamRef.current = { ...streamRef.current, open: false }; // the error row closes the running reply; text after it begins a new one\n", ""]], [BUBBLES]: [["  return [...withoutOpen(bubbles), {", "  return [...bubbles, {"], ["|| onlyError(bubbles[i])) return [...bubbles,", ") return [...bubbles,"]] }],
 });

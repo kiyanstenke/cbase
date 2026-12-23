@@ -138,8 +138,8 @@ extension ChatViewModel {
             permissionRequests = open.compactMap(PermissionRequest.init(json:))
         }
         if let run = event["workflow"], let wait = event["limitWait"] {
-            applyWorkflowRun(decode(run, as: WorkflowRunState.self))
-            applyLimitWait(decode(wait, as: LimitWaitState.self))
+            workflowRun = decode(run, as: WorkflowRunState.self)
+            limitWait = decode(wait, as: LimitWaitState.self)
         } else {
             Task { await loadLimitWait() }
             Task { await loadWorkflows() }
@@ -418,7 +418,7 @@ extension ChatViewModel {
             closeOpenBubble()
             timeline.append(TimelineItem(role: .workflow, workflow: WorkflowLine(json: event["line"] ?? event)))
         case "workflow_run":
-            applyWorkflowRun(decode(event["run"], as: WorkflowRunState.self))
+            workflowRun = decode(event["run"], as: WorkflowRunState.self)
         case "workflow_marker":
             // Start/end marker of a dynamic workflow, nested under `marker`.
             pushWorkflowMarker(event["marker"])
@@ -434,7 +434,7 @@ extension ChatViewModel {
             closeOpenBubble()
             timeline.append(TimelineItem(role: .limit, limit: LimitLine(json: event["line"] ?? event)))
         case "limit_wait":
-            applyLimitWait(decode(event["wait"], as: LimitWaitState.self))
+            limitWait = decode(event["wait"], as: LimitWaitState.self)
         case "artifact_changed":
             Task { await loadArtifacts() }
         default:

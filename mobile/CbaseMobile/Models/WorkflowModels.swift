@@ -601,6 +601,8 @@ struct WorkflowRunState: Decodable, Identifiable, Hashable, Sendable {
     let step: Int
     let total: Int
     let approx: Bool
+    /// The node the run stands on: a tap on "Skip" names it beside the step (`ChatViewModel.workflowAction`).
+    let nodeId: String
     let nodeTitle: String
     let question: String
     let note: String
@@ -641,6 +643,7 @@ struct WorkflowRunState: Decodable, Identifiable, Hashable, Sendable {
         step = c.int(.step)
         total = c.int(.total)
         approx = c.bool(.approx)
+        nodeId = c.str(.nodeId)
         nodeTitle = c.str(.nodeTitle)
         question = c.str(.question)
         note = c.str(.note)
@@ -675,7 +678,7 @@ struct WorkflowRunState: Decodable, Identifiable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, chatId, workflowId, name, status, step, total, approx, nodeTitle, question, note, pending, loop, startedAt, updatedAt, endedAt, compaction
+        case id, chatId, workflowId, name, status, step, total, approx, nodeId, nodeTitle, question, note, pending, loop, startedAt, updatedAt, endedAt, compaction
     }
 }
 

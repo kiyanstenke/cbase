@@ -221,7 +221,7 @@ test("the chat renders strip and limit row from the SAME component", () => {
     assert.ok(source.includes('"limit_wait"'), `${name} does not listen to limit_wait`);
     assert.ok(source.includes('"limit_line"'), `${name} does not listen to limit_line`);
     assert.ok(source.includes('e.role === "limit"'), `${name} skips the history role "limit" on loading`);
-    assert.ok(source.includes("applyLimitWait(evt.limitWait)") && source.includes("/auto-continue`"), `${name} does not take the wait row from "connected" (nor, from an older server, from its route)`);
+    assert.ok(source.includes("setLimitWait(evt.limitWait)") && source.includes("/auto-continue`"), `${name} does not take the wait row from "connected" (nor, from an older server, from its route)`);
     // The "Start anyway" button sends the release as the body — without `anyway` the server parked again at once.
     assert.ok(source.includes("JSON.stringify({ anyway })"), `${name} does not send the release as {anyway}`);
     // No second strip next to it: the button's marker lives only in the component.

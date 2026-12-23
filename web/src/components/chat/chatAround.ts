@@ -41,8 +41,9 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
   // card (see closeAsks).
   const wfRunRef = useRef<WorkflowRun | null>(null);
   wfRunRef.current = wfRun;
-  // Take over states of the same run ONLY forward: the HTTP response of the start still carries step 0 and REGULARLY arrives
-  // AFTER the first SSE events (measured); without this barrier the strip jumped back to "step 0" and stayed there.
+  // Take over the ANSWER of a call only forward: the HTTP response of the start still carries step 0 and REGULARLY arrives
+  // AFTER the first SSE events (measured); without this barrier the strip jumped back to "step 0" and stayed there. What the stream
+  // says comes in its order and counts as it is, and so does a refusal (409): it names where the run stands, whatever a clock says.
   const applyWfRun = useCallback((next: WorkflowRun | null) => {
     setWfRun((prev) => (prev && next && prev.id === next.id && next.updatedAt < prev.updatedAt ? prev : next));
   }, []);
@@ -85,7 +86,7 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
     if (evt.type !== "harness") return;
     if (evt.subtype === "connected") {
       if (Array.isArray(evt.approvals)) setOpenReqs(evt.approvals.map(requestOf));
-      if (evt.workflow !== undefined && evt.limitWait !== undefined) { applyWfRun(evt.workflow); applyLimitWait(evt.limitWait); }
+      if (evt.workflow !== undefined && evt.limitWait !== undefined) { setWfRun(evt.workflow); setLimitWait(evt.limitWait); }
       else if (activeIdRef.current) void askRoutes(activeIdRef.current);
     } else if (evt.subtype === "permission_request") {
       // The agent wants to use a sensitive tool → show an approval card (avoid duplicates via requestId).
@@ -93,10 +94,10 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
     } else if (evt.subtype === "permission_resolved" || evt.subtype === "approval_ruling") {
       setOpenReqs((prev) => prev.filter((r) => r.requestId !== evt.requestId));
     } else if (evt.subtype === "workflow_run") {
-      applyWfRun((evt.run as WorkflowRun) ?? null);
+      setWfRun((evt.run as WorkflowRun) ?? null);
     } else if (evt.subtype === "limit_wait") {
       // Run parked at the usage limit, or free again (null).
-      applyLimitWait((evt.wait as LimitWait) ?? null);
+      setLimitWait((evt.wait as LimitWait) ?? null);
     }
   }
 
@@ -125,14 +126,14 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
   async function workflowAction(action: "skip" | "cancel") {
     const id = activeIdRef.current, run = wfRunRef.current;
     if (!id) return;
-    const seen = run ? { id: run.id, step: run.step, status: run.status, pending: run.pending } : undefined;
+    const seen = run ? { id: run.id, step: run.step, status: run.status, pending: run.pending, nodeId: run.nodeId } : undefined;
     setWfBusy(true);
     try {
       const r = await api<{ run: WorkflowRun | null }>(`/api/chats/${id}/workflow/${action}`, { method: "POST", body: JSON.stringify({ seen }) });
       if (activeIdRef.current === id) applyWfRun(r.run);
     } catch (e) {
       const now = (e as { run?: WorkflowRun | null }).run;
-      if (now !== undefined && activeIdRef.current === id) applyWfRun(now);
+      if (now !== undefined && activeIdRef.current === id) setWfRun(now);
       addErrorTo(id, text(e));
     } finally {
       if (activeIdRef.current === id) setWfBusy(false);

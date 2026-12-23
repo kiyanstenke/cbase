@@ -410,7 +410,7 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
         // with "the state is clean" while the last verdict was "not clean". `arrival` therefore
         // travels in the cursor and is rendered ONCE at the next turn (see wf.withoutArrival).
         const target = { ...wf.jumpTo(graph, cursor, exit), arrival: { kind: "cap", from: name, target: exitNode?.title || exitNode?.id || "", rounds, cap: budget, note } };
-        store.updateWorkflowRun(chatId, { cursor: target, nodeId: node.id, nodeTitle: title, note });
+        emitWorkflowRun(chatId, store.updateWorkflowRun(chatId, { cursor: target, nodeId: node.id, nodeTitle: title, note }));
         continue;
       }
       const question = T`Round cap reached: “${name}” has already run ${rounds} times in this run (allowed: ${budget}${giver ? T`, inherited from “${giver}”` : ""}).\n\n“continue” grants the whole loop ${more} more rounds (or e.g. “2 more” for exactly two), “finish” ends the run here.`;
@@ -512,7 +512,7 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
     const command = wf.renderText(node.command, { ...vars, item: loop?.item, answer: vars.answer }).trim();
     if (command && !wf.commandDone(cursor, node.id)) {
       const commandCursor = wf.beginCommand(cursor, node.id);
-      store.updateWorkflowRun(chatId, { cursor: commandCursor, nodeId: node.id, nodeTitle: title, note: "" });
+      emitWorkflowRun(chatId, store.updateWorkflowRun(chatId, { cursor: commandCursor, nodeId: node.id, nodeTitle: title, note: "" }));
       // Whether the harness knows the command itself is decided by the RAW version — and only
       // when nothing follows it. With the rendered result "/clear please redo everything" would
       // silently drop its rest, "/compact-now" would run as a compaction, and a command
@@ -670,7 +670,7 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
       const rowId = logRunStep(run, "decision", { ...base, detail: { yes: verdict.yes, note: verdict.note, prompt: verdict.prompt, tries: verdict.tries } });
       store.finishRunStep(rowId, { durationMs: Date.now() - t0 });
       const next = wf.advance(graph, cursor, verdict.yes ? "true" : "false");
-      store.updateWorkflowRun(chatId, { cursor: next, nodeId: node.id, nodeTitle: title, note: verdict.note });
+      emitWorkflowRun(chatId, store.updateWorkflowRun(chatId, { cursor: next, nodeId: node.id, nodeTitle: title, note: verdict.note }));
       workflowNote(chatId, { kind: "decision", title: node.title || "", yes: verdict.yes, note: verdict.note });
       continue;
     }
@@ -707,7 +707,7 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
       const next = wf.enterLoop(graph, cursor, items);
       const isRunning = next.frames.length > cursor.frames.length ? next.frames[next.frames.length - 1].items.length : 0;
       const dropped = Math.max(0, items.filter((x) => String(x || "").trim()).length - isRunning);
-      store.updateWorkflowRun(chatId, { cursor: next, nodeId: node.id, nodeTitle: title });
+      emitWorkflowRun(chatId, store.updateWorkflowRun(chatId, { cursor: next, nodeId: node.id, nodeTitle: title }));
       // A list that truncates silently cannot be told from a complete one — the number of
       // DROPPED elements belongs on the same row as that of the running ones.
       workflowNote(chatId, { kind: "loop", title: node.title || "", count: isRunning, ...(dropped ? { dropped } : {}) });

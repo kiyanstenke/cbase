@@ -101,7 +101,7 @@ extension ChatViewModel {
         }
     }
 
-    /// Adopt states of the same run ONLY forward: the HTTP response of the start still carries
+    /// Adopt the ANSWER of a call only forward (what the stream says comes in its order and counts as it is): the HTTP response of the start still carries
     /// step 0 and regularly arrives AFTER the first SSE events — without this barrier
     /// the strip jumped back to "step 0" and stayed there.
     func applyWorkflowRun(_ next: WorkflowRunState?) { // internal, for extensions
@@ -120,16 +120,17 @@ extension ChatViewModel {
         workflowBusy = true
         defer { workflowBusy = false }
         struct Body: Encodable {
-            struct Seen: Encodable { let id: String; let step: Int; let status: String; let pending: String }
+            struct Seen: Encodable { let id: String; let step: Int; let status: String; let pending: String; let nodeId: String }
             let seen: Seen?
         }
-        let seen = workflowRun.map { Body.Seen(id: $0.id, step: $0.step, status: $0.status, pending: $0.pending) }
+        let seen = workflowRun.map { Body.Seen(id: $0.id, step: $0.step, status: $0.status, pending: $0.pending, nodeId: $0.nodeId) }
         do {
             let response: WorkflowRunResponse = try await client.post("/api/chats/\(chat.id)/workflow/\(action)", body: Body(seen: seen))
             applyWorkflowRun(response.run)
         } catch {
             addError(error.localizedDescription)
-            await loadWorkflows()
+            // A refusal names where the run stands: that counts as it is, whatever a clock says.
+            if let run = (error as? APIError)?.body?["run"] { workflowRun = decode(run, as: WorkflowRunState.self) } else { await loadWorkflows() }
         }
     }
 }

@@ -170,7 +170,7 @@ export async function routesRun(ctx) {
     const act = path === `/api/chats/${S.chat.id}/workflow/skip` ? "skip" : path === `/api/chats/${S.chat.id}/workflow/cancel` ? "cancel" : "";
     if (act && method === "POST") {
       const { seen } = (await body(req)) || {};
-      if ((act === "skip" ? ["id", "step", "status", "pending"] : ["id"]).some((f) => seen?.[f] !== undefined && seen[f] !== (S.workflowRun?.[f] ?? null))) {
+      if ((act === "skip" ? ["id", "step", "status", "pending", "nodeId"] : ["id"]).some((f) => seen?.[f] !== undefined && seen[f] !== (S.workflowRun?.[f] ?? null))) {
         return json(res, 409, { error: "The workflow has moved on in the meantime. Nothing was changed.", run: S.workflowRun });
       }
     }
