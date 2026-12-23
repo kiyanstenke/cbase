@@ -118,6 +118,8 @@ export function copyNotReady({ identifier, state }) {
 //                                          "/" and "\" drop), `uploadFiles` (`\` → `/` in the file path), a worktree
 //                                          path relative to the repo AND to every folder above it up to the root (git
 //                                          interprets it relative to the repo root, which can lie above the given folder).
+//   opts.projectsAt(paths) → [projectId]   workspace level: the projects a request with these paths touches (the same rule) — what a git
+//                                          action works on (runtime/git-work.js)
 // The same lock for a running layout (`code: "LAYOUT_RUNNING"` from the lock — status.js layoutWriteLock), with its own
 // wording: the folder is being rebuilt. Exported for the fetch of the Git overview (gitView/fetch.js): the same
 // response, no copy.
@@ -382,12 +384,12 @@ async function codeRoute(root, sub, m, req, res, url, opts = {}) {
   // A writing git action may outlive its request (git-long-action.js).
   if (sub === "/git/action" && m === "GET") { await gitActionAnswer({ root, id: url.searchParams.get("id"), res }); return true; }
   if (underPrefix(sub, "/git") && m !== "GET" && copyWritePath(m, sub)) {
-    return runGitAction({ root, sub, res }, (answer) => codeRouteInBody(root, sub, m, req, res, url, opts, null, answer));
+    return runGitAction({ root, sub, res }, (answer, work) => codeRouteInBody(root, sub, m, req, res, url, opts, null, answer, work));
   }
   return codeRouteInBody(root, sub, m, req, res, url, opts);
 }
 
-async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, answer = send) {
+async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, answer = send, work = null) {
   let handled = false;
   const done = (code, obj) => { handled = true; answer(res, code, obj); return true; };
   // The instance of git (see above) and the fresh tree after an action — with an instance including the situation. The
@@ -455,13 +457,18 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
   // The write lock of the setup (see header). FIRST the body, THEN the question — on both levels, whether one runs or
   // not; from here to the effect of a file path no more I/O (header "TIMING"). The git actions ask it once more in
   // their situation, before their first docker call.
-  if (typeof opts.setupLock === "function" && copyWritePath(m, sub)) {
+  // Where a git action works (runtime/git-work.js) is known before it asks a lock: whoever locks the project and then asks whether it is
+  // quiet sees it, and the action sees the lock. Workspace level: the projects its paths touch, so there too the body comes first.
+  if (work && opts.projectId) work.at([{ projectId: String(opts.projectId), instance: String(g.instance?.instance || "main") }]);
+  const workPerPath = work !== null && typeof opts.projectsAt === "function";
+  if ((typeof opts.setupLock === "function" || workPerPath) && copyWritePath(m, sub)) {
     let raw;
     try { raw = await readRawBody(req, sub === "/upload" ? undefined : BODY_MAX); }
     catch (e) { return done(Number(e?.status) || 400, { error: String(e?.message || e) }); }
     req = againReadable(raw, req);
-    const paths = opts.setupPerPath ? pathsTheRequest(root, sub, url, raw) : undefined;
-    const lockNow = () => (paths === undefined ? opts.setupLock() : opts.setupLock(paths));
+    const paths = opts.setupPerPath || workPerPath ? pathsTheRequest(root, sub, url, raw) : undefined;
+    if (workPerPath) work.at(opts.projectsAt(paths).map((projectId) => ({ projectId, instance: "main" })));
+    const lockNow = () => (typeof opts.setupLock !== "function" ? null : paths === undefined ? opts.setupLock() : opts.setupLock(paths));
     const running = lockNow();
     if (running) return done(409, setupRunningResponse(running));
     if (underPrefix(sub, "/git") && typeof g.situation === "function") {

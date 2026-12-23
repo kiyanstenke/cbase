@@ -51,6 +51,7 @@ import { heavyLoadStatus } from "../projectbox/heavyLoad.js";
 import { copyInstance } from "../projectbox/creation.js"; // only the naming rule (leaf, reads no state)
 import { BOOT_ID } from "../app-state.js"; // this process's boot id (setup in work)
 import { uploadsActive as uploadsNow } from "../runtime/upload-stamp.js"; // the upload stamp (leaf)
+import { gitWork } from "../runtime/git-work.js"; // running git actions of a human (leaf)
 import { projectboxOps } from "../projectbox/ops.js";
 import { withoutInstanceRow as withoutInstanceRowList } from "../projectbox/relocation/routes.js"; // ONE computation for count and names
 import { episodesMultiple } from "./episodes-count.js"; // the episodes axis of the rollback lock (leaf)
@@ -285,6 +286,13 @@ export async function activeRunsGateRoute(ctx) {
           if (alreadyThere.has(store.instanceIdentifier(a.projectId, a.instance))) continue;
           alreadyThere.add(store.instanceIdentifier(a.projectId, a.instance));
           projectWork.push({ projectId: a.projectId, instance: a.instance, state: "action", phase: a.kind, since: a.since });
+        }
+        // A git action of a human (commit with its hooks, checkout, push — runtime/git-work.js) while it runs: up to half an hour, and it
+        // outlives its request. `state: "git"`, the action as the phase; one in a repo outside every project has empty ids.
+        for (const a of gitWork()) {
+          if (a.projectId && alreadyThere.has(store.instanceIdentifier(a.projectId, a.instance))) continue;
+          if (a.projectId) alreadyThere.add(store.instanceIdentifier(a.projectId, a.instance));
+          projectWork.push({ projectId: a.projectId, instance: a.instance, state: "git", phase: a.action, since: a.since });
         }
         // The three numbers without ids — open and failed (error or INTERRUPTED) setups and, in operation, the projects
         // without an instance row (0 without operation). None makes `busy` true. Plus `uploadsActive`: projects whose

@@ -219,6 +219,21 @@ function realOrNear(abs) {
 const below = (a, b) => { const r = path.relative(b, a); return r === "" || (!r.startsWith("..") && !path.isAbsolute(r)); };
 const touched = (filePath, project) => below(filePath, project) || below(project, filePath);
 
+// Does one of the paths lie in the project, or is it a parent folder of it? Both also by their real locations.
+function pathsTouch(p, paths) {
+  const locations = [path.resolve(String(p.path))];
+  const real = realOrNear(p.path);
+  if (real && real !== locations[0]) locations.push(real);
+  return (paths || []).some((x) => {
+    const candidates = [path.resolve(String(x))];
+    const ex = realOrNear(x);
+    if (ex && ex !== candidates[0]) candidates.push(ex);
+    return candidates.some((k) => locations.some((o) => touched(k, o)));
+  });
+}
+/** The ids of the workspace's projects that a request with these paths touches. */
+export const projectsAtPath = (workspaceId, paths) => store.listProjects(workspaceId).filter((p) => pathsTouch(p, paths)).map((p) => String(p.id));
+
 export function setupAtPath(workspaceId, paths) {
   let running;
   try { running = store.setups().filter((e) => store.setupServerStepRunning(e, BOOT_ID)); } catch { return null; }
@@ -233,15 +248,7 @@ export function setupAtPath(workspaceId, paths) {
     if (!p || (workspaceId && String(p.workspaceId) !== String(workspaceId))) continue;
     const info = { projectId: String(p.id), name: String(p.name || ""), ...(e.code ? { code: e.code } : {}) };
     if (paths === undefined) return info;
-    const locations = [path.resolve(String(p.path))];
-    const real = realOrNear(p.path);
-    if (real && real !== locations[0]) locations.push(real);
-    for (const x of paths || []) {
-      const candidates = [path.resolve(String(x))];
-      const ex = realOrNear(x);
-      if (ex && ex !== candidates[0]) candidates.push(ex);
-      if (candidates.some((k) => locations.some((o) => touched(k, o)))) return info;
-    }
+    if (pathsTouch(p, paths)) return info;
   }
   return null;
 }

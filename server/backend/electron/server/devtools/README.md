@@ -11,7 +11,7 @@ found" — a parameter, not a common denominator.
 
 **`git-long-action.js`:** a writing git path answers after 25 s at the latest — if git is not done, with 409
 `{ code: "GIT_RUNNING", id }`, and `GET …/git/action?id=` delivers the action's own answer afterwards (410 `GIT_ACTION_UNKNOWN`
-after a restart). Web (`lib/api/core.ts`) and app (`Code/GitPane.swift`) wait on it instead of showing a failure. Guards
+after a restart). While it runs it counts as work on its project (`../runtime/git-work.js`). Web (`lib/api/core.ts`) and app (`Code/GitPane.swift`) wait on it instead of showing a failure. Guards
 `server/backend/test/git-long-action.test.js`, `web/test/git-long-action.test.mjs`.
 
 **`browser-names.js`:** `describeProfile(dirName)` — name and workspace of an agent browser for the scanner in `../browsers.js`

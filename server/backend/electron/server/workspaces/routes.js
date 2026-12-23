@@ -52,7 +52,7 @@ import { GIT_ACCESS_HEADER, gitInstanceForWorkspace, gitAccessResponse } from ".
 import { requestSource } from "../projectbox/fence.js"; // the same source as the fence
 // The switch of POST …/projects in ops mode and the fields `instance`/`setup` of the projects.
 import { projectCreateInOps } from "../projectbox/setup/routes.js";
-import { setupAtPath, setupField } from "../projectbox/setup/status.js";
+import { projectsAtPath, setupAtPath, setupField } from "../projectbox/setup/status.js";
 import { uploadBegins } from "../runtime/upload-stamp.js"; // the upload stamp on the workspace level too
 import { projectInstanceField } from "../projectbox/names.js";
 import { withRepoCount } from "../gitView/repos.js"; // `repos` per project
@@ -485,7 +485,7 @@ export async function tailWorkspaceRoutes(ctx) {
           setupLock: (paths) => setupAtPath(ws.id, paths),
           setupPerPath: true,
         } : {};
-        if (await codeRoute(ws.path, sub, m, req, res, url, { gitInstanceSource: gitInstanceForWorkspace, workspaceId: ws.id, ...creation })) return; // access of THIS workspace
+        if (await codeRoute(ws.path, sub, m, req, res, url, { gitInstanceSource: gitInstanceForWorkspace, workspaceId: ws.id, projectsAt: (paths) => projectsAtPath(ws.id, paths), ...creation })) return; // access of THIS workspace
   return NEXT;
 }
 

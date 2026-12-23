@@ -29,7 +29,7 @@
 //     answer is a new turn, which the lock holds) and without the copy being built or cleared away (reason "copy" — an
 //     operation on the instance, see IDLE_WITHOUT; a live monitor is part of openWork since it outlives the turn), plus running verdicts, running oneshots of the chat and an
 //     announced graph start in the foreground — plus (reason "detection", without a chat) the computing service detection
-//     of the project (./detection.js). Terminals (and debuggers of a project route) do NOT count; they are ended with a
+//     of the project (./detection.js) and (reason "gitaction") a running git action of a human. Terminals (and debuggers of a project route) do NOT count; they are ended with a
 //     notice when locking (`terminals` only says how many). A VS Code window attached to the project container does NOT
 //     count either and is not asked: recreating and clearing away a copy close it hard — counting it would let a window
 //     that stays open for days block every recreation.
@@ -147,6 +147,7 @@ import { controlActive, takeNextRunInput } from "../runs/queue.js";
 import { isLockReason, takeHalted } from "../runs/project-lock.js";
 import { turnIdentifier, turnsInProject } from "../runs/instance.js";
 import { openGitJobsOf } from "../runs/git-post-work.js";
+import { gitWorkOf } from "../runtime/git-work.js"; // reason "gitaction"
 import { runningOneshotsOf } from "../providers/index.js";
 import { runningVerdicts } from "../workflows/driver.js";
 import { wakeProjectWaiting } from "../dynworkflows/parking.js";
@@ -751,6 +752,8 @@ function idleOf(pid, onlyInstance) {
   // null) waits for all.
   const git = openGitJobsOf(pid, onlyInstance === null ? null : onlyInstance || MAIN);
   if (git) open.push({ chatId: "", reason: "git", text: T`${git} Git job(s) (worktree removal) running in the project container.` });
+  // A git action of a human (commit with its hooks, checkout, push — runtime/git-work.js): it may take half an hour and belongs to no chat.
+  for (const action of gitWorkOf(pid, onlyInstance)) open.push({ chatId: "", reason: "gitaction", text: T`The Git action "${action}" is running.` });
   // A service detection that is COMPUTING right now (./detection.js) — it reads the project folder, in the project
   // container in the main instance (without an instance in B). A waiting one does not count: it holds nothing.
   const detections = onlyInstance === null || onlyInstance === MAIN ? runningDetectionsOf(pid) : 0;

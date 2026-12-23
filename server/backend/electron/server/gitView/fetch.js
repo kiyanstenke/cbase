@@ -37,6 +37,7 @@ import path from "node:path";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { commandRun } from "../runtime/git-run.js";
+import { gitWorkBegins } from "../runtime/git-work.js";
 import { gitFetch } from "../git.js";
 import { gitAuthCtx, gitErrPayload, wsForCode } from "../workspaces/git-auth.js";
 import { setupRunningResponse, gitSituation } from "../devtools/code-route.js";
@@ -101,7 +102,11 @@ export async function gitViewFetch(proj, body = {}) {
   return run;
 }
 
-async function fetch(proj, repo, { inst, internalName }, key) {
+async function fetch(proj, repo, choice, key) {
+  const work = gitWorkBegins("fetch", [{ projectId: String(proj.id), instance: choice.internalName }]);
+  try { return await fetchInWork(proj, repo, choice, key); } finally { work.end(); }
+}
+async function fetchInWork(proj, repo, { inst, internalName }, key) {
   // The write lock of setup/layout BEFORE any docker call — and once more in the situation git.js asks for before its
   // first call (the same pattern as code-route.js).
   const lock = () => setupLockOf(proj);

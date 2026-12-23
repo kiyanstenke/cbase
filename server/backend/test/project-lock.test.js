@@ -1561,6 +1561,7 @@ const PROJECT_WIDE = {
   git: "projectbox-git-worktree.test.js (11) — a teardown job in the project container belongs to no chat",
   running: "(12) — a turn keeps running whose chat has switched projects",
   agent: "(12)/(12b) — a core (subagent, dynamic workflow) whose chat has switched projects",
+  gitaction: "git-long-action.test.js (5) — a git action of a human (commit, push) belongs to no chat",
   detection: "project-detection.test.js (f)(g) — a computing service detection belongs to no chat",
   worktree: "layout-quiet.test.js — a graph workflow creates its worktree; the creation no longer belongs to a turn",
 };

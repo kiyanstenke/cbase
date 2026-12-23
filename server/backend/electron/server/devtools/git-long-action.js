@@ -9,9 +9,12 @@
 //                                ANSWER_AFTER_MS; 410 `GIT_ACTION_UNKNOWN` for an id this process does not know (it was restarted).
 // The web client does that inside `api()` (web/src/lib/api/core.ts), for every caller at once.
 //
+// While it runs it counts as work on its project (runtime/git-work.js): no container is swapped or stopped under it.
+//
 // Answers are kept in memory, the newest KEPT ones; an id is only valid under the folder it was given out for.
 // Guard: server/backend/test/git-long-action.test.js.
 import crypto from "node:crypto";
+import { gitWorkBegins } from "../runtime/git-work.js";
 import { send } from "../runtime/http.js";
 import { T } from "../i18n.js";
 
@@ -35,9 +38,11 @@ function remember(id, entry) {
   for (const [old] of finished.slice(0, Math.max(0, finished.length - KEPT))) actions.delete(old);
 }
 
-/** Run a writing git path: `run(answer)` with `answer(res, status, body)` in the place of `send`. → what `run` returns. */
+/** Run a writing git path: `run(answer, work)` with `answer(res, status, body)` in the place of `send`; `work.at(places)` says where it
+ *  works (git-work.js). → what `run` returns. */
 export async function runGitAction({ root, sub, res }, run) {
   const action = sub.replace(/^\/git\//, "");
+  const work = gitWorkBegins(action);
   let entry = null; // set as soon as the request has been answered with GIT_RUNNING
   const tick = setTimeout(() => {
     const id = crypto.randomUUID();
@@ -51,11 +56,11 @@ export async function runGitAction({ root, sub, res }, run) {
     entry.answer = { status, body };
     for (const w of [...entry.waiters]) w();
   };
-  try { return await run(answer); } catch (e) {
+  try { return await run(answer, work); } catch (e) {
     if (!entry) throw e;
     answer(res, 500, { error: String(e?.message || e) }); // the request is answered already — the error belongs to the id
     return true;
-  } finally { clearTimeout(tick); }
+  } finally { clearTimeout(tick); work.end(); }
 }
 
 /** `GET …/git/action?id=` (see the header). */

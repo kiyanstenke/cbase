@@ -19,6 +19,7 @@
 //   (4) An instance that is not `ready` (main stopped, copy starting) is neither asked nor woken: 409 INSTANCE_NOT_READY with state, NO
 //       docker call to any daemon; an unknown copy 404. Sabotage: readyInstance without the state check => (4) red (docker exec into the
 //       stopped container).
+//   (6) A running fetch counts as work on its instance (projectbox/idle.js). Sabotage: fetch.js without gitWorkBegins => (6) red.
 // No time limit: waits for answers, never for a duration.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -31,7 +32,7 @@ import { FETCH_GAP_MS } from "../electron/server/gitView/contract.js";
 import { setFetchClock, forgetFetchDrossel } from "../electron/server/gitView/fetch.js";
 import { setLayoutReader } from "../electron/server/projectbox/setup/status.js";
 import { layoutReader } from "../electron/server/projectbox/layout/job.js";
-import { projectLocks } from "../electron/server/projectbox/idle.js";
+import { projectIdle, projectLocks } from "../electron/server/projectbox/idle.js";
 import { containerName } from "../electron/server/projectbox/creation.js";
 import { withAgentsServer } from "./agent-harness.mjs";
 import { fakeDocker } from "./fake-docker.mjs";
@@ -139,6 +140,18 @@ test("(1)–(4) fetch of the git overview: server mode and conversion, throttle 
         assert.deepEqual([two.body.skipped, two.body.remoteState], [true, one.body.remoteState]);
         assert.ok(two.body.nextNotBefore > Date.now(), JSON.stringify(two.body));
         assert.equal(allCalls(fd), before, "the throttle called docker");
+        // (6) While it runs it is work on the instance: the remote's program waits at a FIFO.
+        const gate = path.join(o.location, "gate"), slow = path.join(o.location, "slow-upload-pack");
+        execFileSync("mkfifo", [gate]);
+        fs.writeFileSync(slow, `#!/bin/sh\nread x < '${gate}'\nexec git upload-pack "$@"\n`, { mode: 0o755 });
+        realGit(A, ["config", "remote.origin.uploadpack", slow], o.env);
+        const waiting = fetchData(base, p.id, { repo: "app", instance: "main", auto: false });
+        const fh = await fs.promises.open(gate, "w"); // resolves once the program reads
+        assert.deepEqual(projectIdle(p.id).open.map((x) => x.reason), ["gitaction"]);
+        await fh.write("go\n"); await fh.close();
+        assert.equal((await waiting).status, 200);
+        assert.equal(projectIdle(p.id).quiet, true);
+        realGit(A, ["config", "--unset", "remote.origin.uploadpack"], o.env);
 
         // The button (auto: false) bypasses it.
         before = allCalls(fd);
