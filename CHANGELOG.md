@@ -28,6 +28,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ### Fixed
 
+- A file that could not be read no longer shows the error as its text, where saving would have overwritten the file: you can try again,
+  and unsaved text is kept. A chat folder whose files could not be loaded no longer looks empty.
+- Unsaved text of an artifact that was deleted meanwhile is offered under "Unsaved files" after a reload.
+- iOS: replacing an accented letter by its other Unicode form counts as a change and can be saved; signing in with another account no
+  longer keeps the previous account's views and drafts.
 - iOS: a short file in the editor starts at the top instead of the middle of the screen, and line numbers stay beside their lines.
 - A chat keeps its memory when a turn crashes, reaches a usage limit or is stopped; its session is dropped only when the CLI says that
   it no longer exists.
