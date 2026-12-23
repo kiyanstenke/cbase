@@ -13,7 +13,9 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - An open public link keeps itself current: it picks up a new version of the file while it is visible and when you come back to it,
   keeps the reading position, and says so when the link has ended or needs a password.
 - If a copy of a project cannot be backed up completely, deleting it stops and names the files; "Delete anyway" is a separate second
-  step, on the web and in the iOS app. Clean-ups that run by themselves never delete such a copy.
+  step, on the web and in the iOS app. Clean-ups that run by themselves never delete such a copy. "Delete anyway" still saves
+  every repository, branch and file it can, and names what it could not save.
+- The message about a deleted copy names its backup folder; `docs/deleted-copies.md` explains how to get the work back.
 
 ### Changed
 
@@ -74,6 +76,13 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   kept when its chat is deleted.
 - Changing a project's layout stops a stack that only binds a left-out folder instead of deleting it.
 - An interrupted project setup or session copy is redone instead of being taken for complete.
+- Deleting a copy also keeps commits that only `refs/original` or another ref holds, changes a stopped `rebase --autostash` put
+  aside, new files in a repository below `node_modules`, and submodules or nested repositories of a worktree outside the project
+  folder.
+- A copy can be deleted again when main has a submodule set up, when it holds a `.git` that is no repository, when a worktree path
+  has a line break, or when an old commit has a flaw such as a bad time zone.
+- A chat's worktree is kept when its changes are hidden by Git settings, by `assume-unchanged` or in a submodule.
+- Setting up a project no longer deletes a Git repository that merely cannot be read.
 - "Download" on the page of a public link downloads the file instead of replacing the page with it.
 
 ## [0.9.0] - 2026-12-23
