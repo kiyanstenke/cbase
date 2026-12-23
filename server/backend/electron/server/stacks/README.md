@@ -21,7 +21,7 @@ created is known by `../projectbox/`.
   `copy/<name>/…`; clearing away fetches, backs up and then removes the copy — without loss.
 - **Secured.** Every file a copy wrote is held by a commit in the main instance (or in a bundle restored on trial), or
   lies in `open.tar`, or is ignored by git — each read back and compared, never concluded from an exit code
-  (`layer.js`).Without that the removal stops and names the files.
+  (`layer.js`). Without that the removal stops and names the files; only a human can then delete the copy anyway.
 - **Journal.** Every step of build and clearing away is a step of the copy's journal (column `journal`, mechanism in
   `../projectbox/journal.js`); a second call or a restart continues from it.
 - **Wake call.** The system message a chat receives when its copy is ready, failed or removed. Web and iOS read its
@@ -111,6 +111,11 @@ copy's folders outside `location.js`.
   `stack_copies.result`.
 - **Why can a project with a copy not be deleted at once?** The copy step in `../projectbox/erase.js` kicks off the
   clearing away of every live copy and answers 409; after `removed` deleting works as usual.
+- **A copy is in `error` with "Backup pending" and cannot be deleted?** Something in it is not secured
+  (`inset.js:backupPending`, journal section `clearAway.pending`). A new `DELETE` tries the backup again; the delete
+  preview (409 `COPY_STATE` with `pending`) names the files, and `DELETE` with `{ anyway: true }` removes the copy
+  although they are lost — only then, only by a human (409 `COPY_NOT_PENDING`, 403 through the fence). No automatic
+  trigger ever does that: it leaves the copy and reports it once.
 - **Why is a copy not cleared away although `DELETE` said 202?** It is `clearAway`/`earmarked` until `instanceIdle`
   reports it empty — a turn, subagent or monitor in it holds it; the wake-up asks at the end of a turn and on the
   check tick. The job is in the journal (`trigger`) and survives a restart.

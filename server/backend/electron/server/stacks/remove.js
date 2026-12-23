@@ -13,6 +13,7 @@
 //               workspace, after a restart — `automatic: true` to clearAwayCopy: the upper layer of the ignored files is
 //               backed up as a tar, never back into main); also `{ who, chatId }` (the calling chat).
 //   retrieve    paths of ignored files or new repos that shall go back into main (checked by the clear-away path).
+//   anyway      “delete anyway”: also if not everything can be backed up. Only from “human”; no later trigger inherits it.
 //   Throws only synchronously for a wrong form (TypeError); the promise never rejects.
 //
 // THE JOB is in the copy's journal BEFORE any effect (section `trigger`: reason, from, retrieve, automatic, since; a second
@@ -115,7 +116,7 @@ import { depositHint } from "../runs/hints.js";
 import { deliverUserPrompt } from "../runs/queue.js";
 import { serverEnds } from "../runs/server-end.js";
 import { clearAwayCopy } from "./clearAway.js";
-import { neverBuilt, setClearAwayRunning, wasReady, waitingStill } from "./inset.js";
+import { backupPending, neverBuilt, setClearAwayRunning, wasReady, waitingStill } from "./inset.js";
 import { wakeQueue } from "./queue.js";
 import { removeJob, setCopyState } from "./state.js";
 
@@ -181,13 +182,14 @@ export function copyRowTo(identifier) {
 const identifierOf = (k) => store.instanceIdentifier(k.projectId, copyInstance(k.name));
 
 // Record the job (header “THE JOB”) — synchronously, before any effect.
-function rememberJob(k, { reason, from, retrieve }) {
+function rememberJob(k, { reason, from, retrieve, anyway = false }) {
   const old = removeJob(k);
   const a = {
     reason, from,
     retrieve: [...new Set([...(Array.isArray(old?.retrieve) ? old.retrieve : []), ...retrieve])],
     automatic: Boolean(old?.automatic) || from.who === "cbase",
     since: old?.since || Date.now(),
+    ...(anyway ? { anyway: true } : {}), // never taken over from an earlier job: every other trigger insists on the backup
     ...(old && old.reason !== reason ? { prior: old.reason } : {}),
   };
   store.writeStackCopyJournal(k.id, { data: { trigger: a } });
@@ -218,15 +220,16 @@ export function removeLock(k, { caller = null } = {}) {
 
 // ── The entry ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function removeCopy(identifier, { reason, retrieve = [], from = "human" } = {}) {
+export function removeCopy(identifier, { reason, retrieve = [], from = "human", anyway = false } = {}) {
   if (!TRIGGER.includes(reason)) throw new TypeError(`removeCopy: reason “${reason}” — ${TRIGGER.join(", ")}`);
   const v = ofForm(from);
+  if (anyway && v.who !== "human") throw new TypeError("removeCopy: `anyway` belongs to a human");
   const list = retrieveForm(retrieve);
   const k = copyRowTo(identifier);
   if (!k || k.state === "removed") return Promise.resolve({ state: "removed", copy: k || null, report: k ? "already removed" : "no live copy" });
   const s = key(k);
   if (running.has(s)) return running.get(s); // already being cleared away: another job changes nothing about that
-  rememberJob(k, { reason, from: v, retrieve: list });
+  rememberJob(k, { reason, from: v, retrieve: list, anyway: anyway === true });
   open.set(s, k.id);
   return decide(k.id);
 }
@@ -286,7 +289,7 @@ function performAction(k, a) {
   (async () => {
     let r;
     try {
-      r = await clearer(k.id, { reason: a.reason, retrieve: a.retrieve || [], automatic: a.automatic === true });
+      r = await clearer(k.id, { reason: a.reason, retrieve: a.retrieve || [], automatic: a.automatic === true, ...(a.anyway === true ? { anyway: true } : {}) });
     } catch (e) { r = { state: "error", report: `clearing away threw: ${text(e)}` }; } // contract: never throws — better safe than sorry
     const state = ["removed", "earmarked", "error"].includes(r?.state) ? r.state : "error";
     const report = reportText(r?.report);
@@ -403,6 +406,10 @@ function report2(k, a, state, report, { wasWaiting = false, neverBuilt = false }
   reportedRemember(k, a, state);
   if (ok && neverBuilt) {
     hint(k, T`Your copy "${k.name}" was never built and is removed (${a.reason}) — there was nothing in it to save; this chat works ${locationShown(location)}.`);
+    return;
+  }
+  if (ok && k.result?.anyway) {
+    hint(k, T`Your copy "${k.name}" was deleted although its backup was incomplete: what could be backed up is in the main instance under copy/${k.name}/…; this chat works ${locationShown(location)}.`);
     return;
   }
   hint(k, ok
@@ -563,11 +570,14 @@ export function copyDeleteStep(projectIds, { way = "workspace" } = {}) {
   });
   const names = copies.map((k) => k.name).join(", ");
   const one = copies.length === 1;
+  // A copy whose backup stopped stays: this deletion only tries it once more, the way out is its delete dialog.
+  const stuck = live.filter((k) => backupPending(k)).map((k) => k.name);
   return {
     status: 409,
     body: {
       // User-visible like the neighbouring routes — through T.
-      error: one ? T`Copy ${names} is being removed — delete again afterwards` : T`Copies ${names} are being removed — delete again afterwards`,
+      error: (one ? T`Copy ${names} is being removed — delete again afterwards` : T`Copies ${names} are being removed — delete again afterwards`)
+        + (stuck.length ? ` ${T`The last removal of ${stuck.join(", ")} stopped because not everything could be backed up. If it stops again, delete it in “Instances” — it names the files there.`}` : ""),
       code: "COPY_CLEAR_AWAY", projectId: copies[0].projectId, copies,
     },
   };

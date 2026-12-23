@@ -6,13 +6,16 @@ import SwiftUI
 //    what lands there (`GET …/stack-copies/:name/state`: branch, commits, open files, new repo) and which chats work in the copy.
 //    If the preview fails, its reason is shown — never an empty list that would read as "nothing to save" (empty is not unknown);
 //    deleting stays possible anyway (a copy in `error` has no preview and has to go precisely then).
+//  – If the last deletion stopped because its backup is incomplete, the sheet names the files (`pending` of the 409) and offers a
+//    second, explicit step: "Delete anyway" (`{ anyway: true }`) with a question of its own.
 //  – Lock instead of queueing: if a chat, an agent or a workflow works in the copy, the DELETE answers 409
 //    INSTANCE_WORKING and names it — the sheet shows the list instead of silently queueing.
 //  – Path: `DELETE /api/projects/<project>/stack-copies/<name>` with `name` = `k1` from the identifier `p1/copy-k1`
 //    (`ServicesRules.copyTarget`); the main is not a copy and gets no request. Guard: client/test/services-instances-ios.test.mjs
 //    (path template executed, confirmation, texts).
 //
-// Identifiers: `copy-delete-sheet`, `copy-delete-repo-<rel>`, `copy-delete-work`, `copy-delete-button`.
+// Identifiers: `copy-delete-sheet`, `copy-delete-repo-<rel>`, `copy-delete-work`, `copy-delete-button`,
+// `copy-delete-pending`, `copy-delete-anyway-button`.
 
 @MainActor
 final class CopyDeleteModel: ObservableObject {
@@ -38,9 +41,18 @@ final class CopyDeleteModel: ObservableObject {
         case loaded(repos: [RepoState], chats: [ChatState])
     }
 
+    /// The last deletion stopped because its backup is incomplete (409 COPY_STATE with `pending`): what is not saved.
+    struct PendingBackup: Equatable {
+        let error: String
+        let files: [String]
+        let count: Int
+    }
+
     let client: APIClient
     let identifier: String
     @Published private(set) var preview: Preview = .loading
+    /// Only with it the sheet offers "Delete anyway".
+    @Published private(set) var pending: PendingBackup?
     /// 409 INSTANCE_WORKING of the delete: who is still working.
     @Published private(set) var work: InstanceWork?
     @Published private(set) var error: String?
@@ -63,11 +75,18 @@ final class CopyDeleteModel: ObservableObject {
             let data = try await client.data("/api/projects/\(target.project)/stack-copies/\(target.name)/state")
             preview = Self.read(data)
         } catch let e as APIError where e.code == "COPY_STATE" {
+            pending = Self.pending(e.body?["pending"])
             let state = Self.text(e.body?["state"]) ?? ""
             preview = .error(L("No preview: the copy is not ready ({state}). Deleting still saves everything.", ["state": state.isEmpty ? "?" : state]))
         } catch {
             preview = .error(error.localizedDescription)
         }
+    }
+
+    nonisolated static func pending(_ raw: JSONValue?) -> PendingBackup? {
+        guard let o = raw?.objectValue else { return nil }
+        let files = (o["files"]?.arrayValue ?? []).compactMap { text($0) }
+        return PendingBackup(error: text(o["error"]) ?? "", files: files, count: max(o["count"]?.intValue ?? files.count, files.count))
     }
 
     /// The preview's answer. `loaded: false` (or anything but the expected shape) is an error with a reason, never "nothing".
@@ -100,8 +119,11 @@ final class CopyDeleteModel: ObservableObject {
         return nil
     }
 
+    private struct EraseBody: Encodable { let anyway: Bool? }
+
     /// Delete. Returns the sentence for the caller on success; nil if it failed (then `work` or `error` is set).
-    func erase() async -> String? {
+    /// `anyway`: the second, explicit step after a stopped backup — what could not be saved is lost.
+    func erase(anyway: Bool = false) async -> String? {
         guard let target = ServicesRules.copyTarget(identifier: identifier) else {
             error = L("The main instance is never removed.")
             return nil
@@ -111,7 +133,8 @@ final class CopyDeleteModel: ObservableObject {
         work = nil
         error = nil
         do {
-            _ = try await client.send("/api/projects/\(target.project)/stack-copies/\(target.name)", method: .delete)
+            _ = try await client.send("/api/projects/\(target.project)/stack-copies/\(target.name)", method: .delete, body: EraseBody(anyway: anyway ? true : nil))
+            if anyway { return L("“{name}” is being deleted — what could be saved lands under copy/{name}/… in main.", ["name": target.name]) }
             return L("Deleting “{name}” is queued — commits and open changes land under copy/{name}/… in main.", ["name": target.name])
         } catch {
             if let a = InstanceWork.from(error) {
@@ -128,6 +151,7 @@ struct CopyDeleteSheet: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var model: CopyDeleteModel
     @State private var question = false
+    @State private var questionAnyway = false
     /// After ordering: the sentence for the place that opened the sheet.
     let finished: (String) -> Void
 
@@ -178,6 +202,15 @@ struct CopyDeleteSheet: View {
                     }
                     .disabled(model.running || model.name.isEmpty || !runningChats.isEmpty)
                     .accessibilityIdentifier("copy-delete-button")
+                    if model.pending != nil {
+                        Button(role: .destructive) {
+                            questionAnyway = true
+                        } label: {
+                            Text(L("Delete anyway")).cbFont(16, weight: .medium)
+                        }
+                        .disabled(model.running)
+                        .accessibilityIdentifier("copy-delete-anyway-button")
+                    }
                 } footer: {
                     if !runningChats.isEmpty {
                         Text(L("Locked while a chat runs in the copy."))
@@ -205,12 +238,46 @@ struct CopyDeleteSheet: View {
             } message: {
                 Text(L("This cannot be undone. What is listed above is saved."))
             }
+            .confirmationDialog(L("Delete anyway"), isPresented: $questionAnyway, titleVisibility: .visible) {
+                Button(L("Delete anyway"), role: .destructive) {
+                    Task {
+                        if let text = await model.erase(anyway: true) {
+                            finished(text)
+                            dismiss()
+                        }
+                    }
+                }
+                Button(L("Cancel"), role: .cancel) {}
+            } message: {
+                Text(L("The backup of this copy is incomplete. What could not be saved is gone for good."))
+            }
             .task { await model.load() }
         }
     }
 
     @ViewBuilder
     private var previewSections: some View {
+        if let p = model.pending { pendingSection(p) } else { stateSections }
+    }
+
+    private func pendingSection(_ p: CopyDeleteModel.PendingBackup) -> some View {
+        Section {
+            Text(verbatim: p.error).cbFont(13).foregroundStyle(CbColor.textSecondary).fixedSize(horizontal: false, vertical: true)
+            ForEach(p.files, id: \.self) { path in
+                Text(verbatim: path).cbFont(12, design: .monospaced).foregroundStyle(CbColor.textMuted).lineLimit(1).truncationMode(.middle)
+            }
+            if p.count > p.files.count {
+                Text(L("and {n} more", ["n": p.count - p.files.count])).cbFont(12).foregroundStyle(CbColor.textMuted)
+            }
+        } header: {
+            Text(L("Not saved")).accessibilityIdentifier("copy-delete-pending")
+        } footer: {
+            Text(L("The last deletion stopped because not everything could be saved. Nothing was deleted. “Delete copy” tries it again."))
+        }
+    }
+
+    @ViewBuilder
+    private var stateSections: some View {
         switch model.preview {
         case .loading:
             Section { CbLoading(label: L("Loading…")) }

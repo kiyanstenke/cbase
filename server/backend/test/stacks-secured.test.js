@@ -12,7 +12,9 @@
 //   (7) A fetch without removal brings the open work of the code repos; the removal after it creates no second backup.
 //   (8) A file the agent cannot read and a folder it cannot list are in `open.tar`; the readable work beside them in the WIP.
 //       (8b) The same in a worktree outside the project folder.
-//   (9) What is not in the backup stops the removal: `error` with the names, the copy stands; an automatic trigger stops as well.
+//   (9) What is not in the backup stops the removal: `error` with the names, the copy stands; an automatic trigger stops as well;
+//       only `anyway` deletes it, and the report names what is missing.
+//       REST: `anyway` without a stopped backup is 409, the delete preview names the files (through the fence: stacks-remove (4b)).
 //
 // COUNTER-TESTS (each shown red, then reverted):
 //   fetch.js saveShallow writes nothing                                   => (1) red
@@ -24,6 +26,7 @@
 //   fetch.js fetchEverything without saveOpenWork                         => (7) red
 //   clearAway.js stepLayer writes no `open.tar`                           => (4) and (8) red
 //   clearAway.js postCheck without openNotInTar                           => (9) red (removed)
+//   routes.js without the check of backupPending                          => (9) red (202)
 // No clock: every state is awaited through the promise of the call.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -37,6 +40,9 @@ import { copyInstance } from "../electron/server/projectbox/creation.js";
 import { locationFor, worktreeRoot } from "../electron/server/runs/runtime-location.js";
 import { clearAwayCopy } from "../electron/server/stacks/clearAway.js";
 import { copyContext, copyFetch, foundRepos, statusOfTheCopy } from "../electron/server/stacks/fetch.js";
+import { backupPending } from "../electron/server/stacks/inset.js";
+import { removeCopy, setCopyClearerForTest } from "../electron/server/stacks/remove.js";
+import { removeJob } from "../electron/server/stacks/state.js";
 import {
   buildCopy, git, gitCopy, inCopy, situationDefault, withCopy, nothingLeftOver, refs, writeInCopy,
 } from "./stacks-copy-harness.mjs";
@@ -319,18 +325,39 @@ const TAR_LOSES = [
   "    _t.TarFile.addfile = _lose",
 ].join("\n");
 
-test("(9) what is not in the backup stops the removal — by hand and automatic, with the names", async () => {
-  await withCopy(situationDefault, async ({ b }) => {
+test("(9) what is not in the backup stops the removal — by hand and automatic; only `anyway` deletes the copy, and the report names it", async () => {
+  await withCopy(situationDefault, async ({ b, ctx }) => {
+    const url = `${ctx.base}/api/projects/${b.s.projectId}/stack-copies/k1`;
+    const rest = async (u, init) => { const r = await fetch(u, { headers: { "Content-Type": "application/json", Connection: "close" }, ...init }); return { status: r.status, body: await r.json() }; };
+    const anyway = () => rest(url, { method: "DELETE", body: JSON.stringify({ anyway: true }) });
     const k = await buildCopy(b);
     hiddenInLayer(b, "app", "pgdata/base/1", "rows\n");
+    commitInCopy(b, b.app, "kept.txt", "kept\n");
     b.clone.prelude(TAR_LOSES);
+    setCopyClearerForTest((id, o) => clearAwayCopy(id, { ...o, ...b.opts }));
     try {
-      for (const automatic of [false, true]) {
-        const out = await remove(b, k, { automatic });
-        assert.equal(out.state, "error", JSON.stringify(out.report));
-        assert.match(store.stackCopy(k.id).error, /app\/pgdata\/base\/1/);
+      const early = await anyway();
+      assert.deepEqual([early.status, early.body.code], [409, "COPY_NOT_PENDING"], JSON.stringify(early.body));
+      assert.equal(removeJob(store.stackCopy(k.id)), null, "the rejected DELETE wrote a job");
+      for (const job of [{ reason: "rest" }, { reason: "project-deleted", from: "cbase" }]) {
+        const r = await removeCopy(k.id, job);
+        assert.equal(r.state, "error", JSON.stringify(r));
+        const now = store.stackCopy(k.id);
+        assert.deepEqual(backupPending(now)?.files, ["app/pgdata/base/1"], now.error);
+        assert.match(now.error, /app\/pgdata\/base\/1/);
         assert.ok(fs.existsSync(b.location.root.base), "the layer of the copy is gone");
       }
-    } finally { b.clone.prelude(null); }
+      const state = await rest(`${url}/state`);
+      assert.deepEqual([state.status, state.body.pending?.files, state.body.pending?.count], [409, ["app/pgdata/base/1"], 1], JSON.stringify(state.body));
+      const yes = await anyway();
+      assert.equal(yes.status, 202, JSON.stringify(yes.body));
+      const r = await removeCopy(k.id, { reason: "rest" }); // already running: the same promise
+      assert.equal(r.state, "removed", JSON.stringify(r));
+      const { result } = store.stackCopy(k.id);
+      assert.deepEqual(result.anyway.notSecured.paths, ["app/pgdata/base/1"], JSON.stringify(result.anyway));
+      assert.equal(git(b.app, "show", "refs/heads/copy/k1/main:kept.txt"), "kept");
+      assert.throws(() => removeCopy(k.id, { reason: "tool", from: "agent", anyway: true }), /anyway/);
+      nothingLeftOver(b, "(9)");
+    } finally { b.clone.prelude(null); setCopyClearerForTest(null); }
   });
 });

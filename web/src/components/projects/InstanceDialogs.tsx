@@ -18,14 +18,15 @@
 //  · CopyDelete  the SAME component in the tab and the services pill. The delete preview (GET …/stack-copies/:name/state) shows per
 //                   repo what lands in main as `copy/<name>/…` (always saved, no checkbox), and the copy's chats. Without a preview
 //                   (copy not ready, read failed) the reason shows and deleting stays possible — "not read" is never "nothing to
-//                   save". 409 INSTANCE_WORKING stays in the dialog and names the chats.
+//                   save". 409 INSTANCE_WORKING stays in the dialog and names the chats. If the last deletion stopped because its
+//                   backup is incomplete, the dialog names the files, and "Delete anyway" is a second step with its own question.
 //  · BranchSwitch per repo: choose a branch (local + remote); open files show BEFORE the switch, each with "Discard" after a
 //                   confirmation (discarding exists only here, file by file). After the switch "Restart stack" (nothing happens
 //                   automatically).
 import { useEffect, useMemo, useState } from "react";
 import {
   errorFields, loadInstanceRepos, loadInstancesTree, loadCopyStatus, createCopy, deleteCopy, restartStack, subscribeGlobalEvents, dismissFiles, switchBranch,
-  type WorkingChat, type ErrorFields, type InstanceRepo, type InstanceRepos, type CopyStatus,
+  type WorkingChat, type ErrorFields, type InstanceRepo, type InstanceRepos, type CopyStatus, type PendingBackup,
 } from "@/lib/api";
 import { MAIN, actionFrom, baseOptions, copyName, readTree, type Tree, type TreeAction } from "@/lib/instances-tree";
 import { clearAwayQuestion } from "@/lib/services-status";
@@ -237,8 +238,11 @@ export function CopyDelete({ projectId, projectName, name, onClose, onDeleted }:
   onDeleted: (body: Record<string, unknown>) => void;
 }) {
   const t = useT();
+  const question = useConfirm();
   const [status, setStatus] = useState<CopyStatus | null>(null);
   const [statusError, setStatusError] = useState("");
+  // The last deletion stopped because its backup is incomplete — only then "Delete anyway" exists.
+  const [pending, setPending] = useState<PendingBackup | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorFields | null>(null);
 
@@ -246,15 +250,16 @@ export function CopyDelete({ projectId, projectName, name, onClose, onDeleted }:
     let alive = true;
     loadCopyStatus(projectId, name)
       .then((s) => { if (alive) setStatus(s); })
-      .catch((e) => { if (alive) setStatusError(errorFields(e).text); });
+      .catch((e) => { if (alive) { const f = errorFields(e); setStatusError(f.text); setPending(f.pending); } });
     return () => { alive = false; };
   }, [projectId, name]);
 
-  const erase = async () => {
+  const erase = async (anyway = false) => {
+    if (anyway && !(await question(t("Delete copy {name} although its backup is incomplete? What could not be saved is gone for good.", { name }), { ok: t("Delete anyway"), danger: true }))) return;
     setBusy(true);
     setError(null);
     try {
-      const body = await deleteCopy(projectId, name);
+      const body = await deleteCopy(projectId, name, anyway);
       onClose();
       onDeleted(body ?? {});
     } catch (e) {
@@ -272,7 +277,19 @@ export function CopyDelete({ projectId, projectName, name, onClose, onDeleted }:
     <Modal onClose={onClose} label={t("Delete copy {name}", { name })} width={560}>
       <div data-copy-delete={name}>
         <ModalTitle hint={hint}>{t("Delete copy {name}", { name })}</ModalTitle>
-        {statusError ? (
+        {pending ? (
+          <div data-copy-pending>
+            <Hint tone="warn">{t("The last deletion stopped because not everything could be saved. Nothing was deleted. “Delete” tries it again.")}</Hint>
+            <p className="mt-2 text-[12px] text-dim">{pending.error}</p>
+            {pending.count > 0 && <div className="mt-2 text-[12px] font-medium text-dim">{t("Not saved: {n} file(s)", { n: pending.count })}</div>}
+            {pending.count > 0 && (
+              <ul className="mt-0.5 max-h-48 overflow-y-auto font-mono text-[11px] text-dim">
+                {pending.files.map((p) => <li key={p} className="truncate" title={p}>{p}</li>)}
+                {pending.count > pending.files.length && <li>{t("… and {n} more", { n: pending.count - pending.files.length })}</li>}
+              </ul>
+            )}
+          </div>
+        ) : statusError ? (
           <Hint tone="warn">{t("cbase could not read the state of the copy: {reason} — deleting still saves everything.", { reason: statusError })}</Hint>
         ) : !status ? (
           <p className="flex items-center gap-2 text-[12.5px] text-dim"><Spinner /> {t("Loading…##inline")}</p>
@@ -318,6 +335,9 @@ export function CopyDelete({ projectId, projectName, name, onClose, onDeleted }:
         {error && <ErrorRow f={error} t={t} />}
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" className={ghost} onClick={onClose}>{t("Cancel")}</button>
+          {pending && (
+            <button type="button" className={quietDanger} disabled={busy} onClick={() => void erase(true)} data-copy-delete-anyway>{t("Delete anyway")}</button>
+          )}
           <button type="button" className={quietDanger} disabled={busy} onClick={() => void erase()} data-copy-delete-ok>
             {busy ? t("…") : t("Delete")}
           </button>

@@ -440,6 +440,10 @@ test("(4b) DELETE under the work of a foreign chat: the tool of another chat get
       const wrong = await convertedDuring(pid, () => withOps(fd, () => response(`${url}/k1`, { method: "DELETE", headers: { [TOKEN_HEADER]: tokenK }, body: JSON.stringify({ chatId: c.id }) })));
       assert.equal(wrong.status, 403, JSON.stringify(wrong.body));
       assert.equal(removeJob(store.stackCopy(k.id)), null);
+      // An agent never deletes over an incomplete backup.
+      const over = await convertedDuring(pid, () => withOps(fd, () => response(`${url}/k1`, { method: "DELETE", headers: { [TOKEN_HEADER]: tokenK }, body: JSON.stringify({ anyway: true }) })));
+      assert.deepEqual([over.status, over.body.code], [403, "HUMAN_ONLY"], JSON.stringify(over.body));
+      assert.equal(removeJob(store.stackCopy(k.id)), null);
       assert.deepEqual(callsSince(n, k.id), []);
 
       ctx.gate.open("w24");

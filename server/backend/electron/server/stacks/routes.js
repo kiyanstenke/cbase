@@ -24,7 +24,9 @@
 //                                                 openCount, fresh }], chats: [{ id, title, running }] }` or
 //                                                 `{ loaded: false, error }`; read IN the copy. Only for a ready copy
 //                                                 with a ready instance (otherwise 409 COPY_STATE with `state`); no live
-//                                                 one: 404. Refused from a project network (the fence).
+//                                                 one: 404. Refused from a project network (the fence). If the last
+//                                                 removal stopped at the backup, the 409 carries `pending: { error, count,
+//                                                 files }` — what is not secured.
 //   GET  /api/projects/:pid/stack-copies/:name    `{ copy }` — the live one of this name, otherwise the latest removed
 //                                                 one; 404
 //   POST /api/projects/:pid/stack-copies/:name/fetch  body `{ retrieve? }` (other fields: 400). Fetches the commits of
@@ -35,7 +37,7 @@
 //                                                 bundle is cloned back; every other path is listed as rejected) —
 //                                                 ignored files of the upper layer are only retrieved by the clearing
 //                                                 away, if its `retrieve` names them.
-//   DELETE /api/projects/:pid/stack-copies/:name  body `{ retrieve?, chatId? }` (other fields: 400) — clear away the
+//   DELETE /api/projects/:pid/stack-copies/:name  body `{ retrieve?, chatId?, anyway? }` (other fields: 400) — clear away the
 //                                                 live copy of this name, via stacks/remove.js removeCopy. Answer 202
 //                                                 `{ copy, job, neverBuilt, dismissed }` at once: a `ready` one is then
 //                                                 `clearAway`/`earmarked` (only in stack_copies, the instance row stays
@@ -43,6 +45,9 @@
 //                                                 waiting one is `removed`. It is executed as soon as the copy is empty
 //                                                 (instanceIdle; from the copy itself so only after the turn); the
 //                                                 RESULT comes as a wake call into the chat. No live copy: 404. Trigger
+//                                                 `anyway: true` deletes it although not everything can be backed up:
+//                                                 only after a removal stopped there (otherwise 409 COPY_NOT_PENDING),
+//                                                 never through the fence (403). Trigger
 //                                                 "rest"/"human"; through the fence (from a project container, the tool
 //                                                 cbase_copy_stack_remove) "tool"/"agent". `neverBuilt`: the copy was in
 //                                                 `error` and was never ready — its clearing away is only the
@@ -84,7 +89,7 @@ import { copyFetch } from "./fetch.js";
 import { removeLock, removeCopy } from "./remove.js";
 import { copyStatus } from "./status.js";
 import { copyInstance } from "../projectbox/creation.js";
-import { neverBuilt, waitingStill } from "./inset.js";
+import { backupPending, neverBuilt, waitingStill } from "./inset.js";
 import { removeJob } from "./state.js";
 
 const BODY_FIELDS = ["chatId", "name", "base", "baseInstance"];
@@ -100,9 +105,9 @@ const withoutJournal = (k) => {
   return { ...rest, createdOf: k.chatId ? { chatId: k.chatId, title: chat ? chat.title : null } : null, chatIds };
 };
 
-const DELETE_FIELDS = ["retrieve", "chatId"];
+const DELETE_FIELDS = ["retrieve", "chatId", "anyway"];
 
-/** The body of a DELETE (empty is `{}`) → `{ retrieve, chatId }`; throws with a sentence. `chatId` (optional) is named
+/** The body of a DELETE (empty is `{}`) → `{ retrieve, chatId, anyway }`; throws with a sentence. `chatId` (optional) is named
  *  by the caller through the fence — the tool cbase_copy_stack_remove sends the chat whose agent clears away. */
 export function removeFromBody(d) {
   if (!d || typeof d !== "object" || Array.isArray(d)) throw new Error(T("The body is not a JSON object"));
@@ -111,7 +116,8 @@ export function removeFromBody(d) {
   const r = d.retrieve ?? [];
   if (!Array.isArray(r) || r.some((x) => typeof x !== "string" || !x)) throw new Error(T("`retrieve` is a list of paths (strings)"));
   if (d.chatId !== undefined && d.chatId !== null && (typeof d.chatId !== "string" || !d.chatId)) throw new Error(T("`chatId` is a string (the chat of the calling agent) or absent"));
-  return { retrieve: r, chatId: d.chatId ?? null };
+  if (d.anyway !== undefined && typeof d.anyway !== "boolean") throw new Error(T("`anyway` is true or false"));
+  return { retrieve: r, chatId: d.chatId ?? null, anyway: d.anyway === true };
 }
 
 /** The body of a POST (readBody: empty is `{}`) → `{ chatId, name, base, baseInstance }`; throws with a sentence.
@@ -176,7 +182,8 @@ export async function stackCopyProjectRoutes(ctx) {
     const inst = store.projectInstance(pid, copyInstance(name));
     if (k.state !== "ready" || inst?.state !== "ready") {
       const state = k.state !== "ready" ? k.state : inst?.state ?? null;
-      return send(res, 409, { error: T`the copy "${name}" is not ready (${state ?? T("without an instance row")}) — its status can only be read from a running copy`, code: "COPY_STATE", state });
+      const pending = backupPending(k);
+      return send(res, 409, { error: T`the copy "${name}" is not ready (${state ?? T("without an instance row")}) — its status can only be read from a running copy`, code: "COPY_STATE", state, ...(pending ? { pending } : {}) });
     }
     return send(res, 200, await copyStatus(k));
   }
@@ -214,6 +221,9 @@ export async function stackCopyProjectRoutes(ctx) {
     }
     const k = store.liveStackCopy(pid, name);
     if (!k) return send(res, 404, { error: T`no live copy "${name}" in project ${pid}` });
+    // The second, explicit step: only after a removal stopped because its backup was incomplete, and only by a human.
+    if (a.anyway && fromTool) return send(res, 403, { error: T("Deleting a copy although its backup is incomplete is decided by a human — in the delete dialog of the copy"), code: "HUMAN_ONLY" });
+    if (a.anyway && !backupPending(k)) return send(res, 409, { error: T`the copy "${name}" has no stopped backup — remove it without \`anyway\``, code: "COPY_NOT_PENDING" });
     // The lock BEFORE the job — if something other than the calling agent's own turn works in the copy, 409
     // INSTANCE_WORKING with the list; no job is written to the journal, nothing is touched.
     try { removeLock(k, { caller: a.chatId }); } catch (e) { return errorResponse(res, e, `remove ${pid}/${name}`); }
@@ -222,7 +232,7 @@ export async function stackCopyProjectRoutes(ctx) {
       const never = neverBuilt(k); // read BEFORE the job: afterwards the row can already be `removed`
       const dismissed = waitingStill(k); // likewise: the request was waiting — the job dismisses it (head)
       const from = fromTool ? (a.chatId ? { who: "agent", chatId: a.chatId } : "agent") : "human";
-      removeCopy(k.id, { reason: fromTool ? "tool" : "rest", retrieve: a.retrieve, from })
+      removeCopy(k.id, { reason: fromTool ? "tool" : "rest", retrieve: a.retrieve, from, ...(a.anyway ? { anyway: true } : {}) })
         .catch((e) => console.error(`[stacks] remove ${pid}/${name}:`, e?.message || e));
       await Promise.resolve();
       const now = store.stackCopy(k.id) || k;

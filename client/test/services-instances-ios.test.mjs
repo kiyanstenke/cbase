@@ -98,8 +98,11 @@ test("removing: only a copy, only after confirmation, on the copy's route — an
   // The route (stacks/routes.js): DELETE /api/projects/:pid/stack-copies/:name.
   const routes = read("server/backend/electron/server/stacks/routes.js");
   assert.match(routes, /DELETE \/api\/projects\/:pid\/stack-copies\/:name/, "the copy's route has a different name — update iOS");
-  const model = body(sheet, "func erase() async -> String?");
-  assert.match(model, /client\.send\("\/api\/projects\/\\\(target\.project\)\/stack-copies\/\\\(target\.name\)", method: \.delete\)/, "path or method differ from the route");
+  const model = body(sheet, "func erase(anyway: Bool = false) async -> String?");
+  assert.match(model, /client\.send\("\/api\/projects\/\\\(target\.project\)\/stack-copies\/\\\(target\.name\)", method: \.delete, body: EraseBody\(anyway: anyway \? true : nil\)\)/, "path or method differ from the route");
+  // "Delete anyway" exists only after a deletion stopped at the backup, with a question of its own.
+  const shown = body(sheet, "var body: some View");
+  assert.match(shown, /if model\.pending != nil \{\s*Button\(role: \.destructive\) \{\s*questionAnyway = true/, "\"Delete anyway\" shows without a stopped backup or acts without a question");
   assert.match(model, /guard let target = ServicesRules\.copyTarget\(identifier: identifier\) else/, "main could be removed (no check before the request)");
   // Main is not a copy: an identifier without a slash and `<project>/main` yield no target.
   const target = body(rules, "static func copyTarget(identifier: String) -> (project: String, name: String)?");
@@ -124,7 +127,8 @@ test("removing: only a copy, only after confirmation, on the copy's route — an
   assert.match(hint, /ignored files/);
   assert.doesNotMatch(button, /Die Kopie wird entfernt, sobald sie leer ist/, "the old confirmation is still in the pill");
   assert.match(sheet, /Button\(L\("Delete copy"\), role: \.destructive\) \{\s*Task \{\s*if let text = await model\.erase\(\)/, "the call is not in the confirmation's destructive button");
-  assert.equal([...sheet.matchAll(/model\.erase\(/g)].length, 1, "erase is called in more than one place — only the confirmation may");
+  assert.match(sheet, /Button\(L\("Delete anyway"\), role: \.destructive\) \{\s*Task \{\s*if let text = await model\.erase\(anyway: true\)/, "\"Delete anyway\" is not in its own confirmation");
+  assert.equal([...sheet.matchAll(/model\.erase\(/g)].length, 2, "erase is called in more places than the two confirmations");
   // NO switchover — iOS has no port forwarding.
   assert.doesNotMatch(button + rules, /umschalt|selectInstance|ports:waehle/i, "iOS switches instances — there must be no switchover");
 });
@@ -202,7 +206,7 @@ function runSwift() {
   if (withGroups) parts.push(block(rules, IG_HEADER));
   const withOffer = rules.includes(AA_HEADER);
   if (withOffer) parts.push(block(rules, AA_HEADER));
-  const filePath = /client\.send\(("[^"\n]*"), method: \.delete\)/.exec(body(sheet, "func erase() async -> String?"));
+  const filePath = /client\.send\(("[^"\n]*"), method: \.delete, body: /.exec(body(sheet, "func erase(anyway: Bool = false) async -> String?"));
   assert.ok(filePath, "CopyDeleteModel.erase: the path template of the DELETE can no longer be found — update the anchor");
   const groupsDriver = withGroups
     ? `let rows = [

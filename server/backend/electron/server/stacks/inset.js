@@ -293,6 +293,13 @@ export const wasReady = (k) => readyInLog(k, "done") || (readyInLog(k) && Boolea
 /** Never built (head): `error` without wasReady — its clearing away is only the dismantling of the leftovers of its build, it fetches and backs up nothing. */
 export const neverBuilt = (k) => k?.state === "error" && !wasReady(k);
 
+/** The backup before the removal stopped (stacks/clearAway.js, journal `clearAway.pending`) → `{ error, count, files }`, otherwise
+ *  null. Only then a human may delete the copy anyway (stacks/routes.js). */
+export function backupPending(k) {
+  const p = k?.state === "error" && wasReady(k) ? k.journal?.data?.clearAway?.pending : null;
+  return p ? { error: k.error || "", count: Number(p.count) || 0, files: Array.isArray(p.paths) ? p.paths : [] } : null;
+}
+
 /** The request is still waiting (head): a job to remove dismisses it — never built, nothing to fetch, no wake call. */
 export const waitingStill = (k) => store.STACK_COPY_WAITING.includes(k?.state);
 
@@ -351,13 +358,14 @@ export function newAttemptSet(k, h = copyHolds(k)) {
 
 function extract(k, prior) {
   const identifier = identifierOf(k);
+  const incomplete = k.result?.anyway ? ` ${T("It was deleted although its backup was incomplete — its report names what is missing.")}` : "";
   const children = store.graphStartsInstanceBack(identifier);
   for (const id of children) {
     terminalEnd(id, "main");
     turnInstanceSwitched(id);
     try {
       if (store.getChat(id)) {
-        depositHint(id, T`The copy "${k.name}" in which this run began was removed — this chat's next turn works in the main instance (its commits and open work are there under copy/${k.name}/…).`, { source: SOURCE });
+        depositHint(id, T`The copy "${k.name}" in which this run began was removed — this chat's next turn works in the main instance (its commits and open work are there under copy/${k.name}/…).` + incomplete, { source: SOURCE });
       }
     } catch (e) { console.error(`[stacks] child chat ${id}: notice:`, text(e)); }
   }
@@ -368,7 +376,7 @@ function extract(k, prior) {
     try {
       chatInstanceSet(id, null);
       terminalEnd(id, "main");
-      hint(k, T`The copy "${k.name}" this chat worked in was removed — its next turn works in main (its commits and open work are there under copy/${k.name}/…).`, id);
+      hint(k, T`The copy "${k.name}" this chat worked in was removed — its next turn works in main (its commits and open work are there under copy/${k.name}/…).` + incomplete, id);
     } catch (e) { console.error(`[stacks] moving out ${identifier}: chat ${id}:`, text(e)); }
   }
   // Open: the browser profile of the copy (`proj-<id>@copy-<name>`, devtools/routes.js) stays in the runtime folder —

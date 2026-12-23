@@ -101,6 +101,13 @@ test("wire: typed bodies, the field `instance` is always there, error lists only
     response = { status: 202, body: { name: "k1" } };
     await m.deleteCopy("p1", "k1");
     assert.deepEqual(last(), { url: "/api/projects/p1/stack-copies/k1", method: "DELETE", body: null });
+    // The second step after a deletion stopped at the backup; the preview's 409 names what is not saved.
+    await m.deleteCopy("p1", "k1", true);
+    assert.deepEqual(last(), { url: "/api/projects/p1/stack-copies/k1", method: "DELETE", body: '{"anyway":true}' });
+    response = { status: 409, body: { error: "not ready", code: "COPY_STATE", state: "error", pending: { error: "Backup pending", files: ["app/a"], count: 3 } } };
+    let fp = null;
+    try { await m.loadCopyStatus("p1", "k1"); } catch (e) { fp = m.errorFields(e); }
+    assert.deepEqual(fp?.pending, { error: "Backup pending", files: ["app/a"], count: 3 });
 
     // Copy from a copy — `baseInstance` is the instance name, `base` is missing without a deviating branch, and a chatId NEVER goes
     // out. The rejection of a template arrives with its code.

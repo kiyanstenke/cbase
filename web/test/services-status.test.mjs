@@ -700,7 +700,7 @@ test("Pill (by path), instances: group from the leaf (only without choice), no s
   const dlg = fs.readFileSync(path.join(webDir, "src", "components", "projects", "InstanceDialogs.tsx"), "utf8").replace(/^\s*\/\/.*$/gm, "");
   const kl = dlg.slice(dlg.indexOf("export function CopyDelete"));
   assert.ok(/const hint = clearAwayQuestion\(/.test(kl) && /<ModalTitle hint=\{hint\}>/.test(kl), "the dialog does not name the wording of the question (what stays, what goes)");
-  assert.ok(/const erase = async \(\) => \{[\s\S]*?await deleteCopy\(projectId, name\)/.test(kl) && (kl.match(/deleteCopy\(/g) ?? []).length === 1,
+  assert.ok(/const erase = async \(anyway = false\) => \{[\s\S]*?await deleteCopy\(projectId, name, anyway\)/.test(kl) && (kl.match(/deleteCopy\(/g) ?? []).length === 1,
     "the DELETE does not stand alone in the delete button of the dialog");
   assert.ok(/setPullResult\(clearAwayResult\(202, body, i, t\)\)/.test(start) && /data-instance-result/.test(pill), "the result does not stand in the menu");
   // After an accepted clear-away resources and projects ask again at once — otherwise "Clear away" stood until the next tick.

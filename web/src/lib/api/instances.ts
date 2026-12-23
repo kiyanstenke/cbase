@@ -39,8 +39,17 @@ const post = <T>(path: string, body: object) => api<T>(path, { method: "POST", b
 /** A chat of a 409 INSTANCE_WORKING (projectbox/idle.js) or of the delete preview. */
 export type WorkingChat = { id: string; title: string; reason: string; running: boolean };
 
+/** The last deletion of a copy stopped because its backup is incomplete (409 COPY_STATE of the preview): what is not saved. */
+export type PendingBackup = { error: string; files: string[]; count: number };
+function pendingFrom(raw: unknown): PendingBackup | null {
+  if (!raw || typeof raw !== "object") return null;
+  const p = raw as Record<string, unknown>;
+  const files = Array.isArray(p.files) ? p.files.filter((x): x is string => typeof x === "string") : [];
+  return { error: typeof p.error === "string" ? p.error : "", files, count: typeof p.count === "number" ? Math.max(p.count, files.length) : files.length };
+}
+
 /** The fields of a thrown error that the dialogs read; each list only if it is one (never guessed). */
-export type ErrorFields = { text: string; code: string; chats: WorkingChat[] | null; files: string[] | null; count: number | null; state: string | null; keep: string | null };
+export type ErrorFields = { text: string; code: string; chats: WorkingChat[] | null; files: string[] | null; count: number | null; state: string | null; keep: string | null; pending: PendingBackup | null };
 export function errorFields(e: unknown): ErrorFields {
   const f = (e ?? {}) as Record<string, unknown>;
   const chats = Array.isArray(f.chats)
@@ -60,6 +69,7 @@ export function errorFields(e: unknown): ErrorFields {
     count: typeof f.count === "number" && Number.isFinite(f.count) ? f.count : null,
     state: typeof f.state === "string" ? f.state : null,
     keep: typeof f.keep === "string" && f.keep ? f.keep : null,
+    pending: pendingFrom(f.pending),
   };
 }
 
@@ -149,8 +159,10 @@ export async function loadCopyStatus(pid: string, name: string): Promise<CopySta
     chats: errorFields({ chats: r.chats }).chats ?? [],
   };
 }
-/** DELETE without a body: a human over REST gets 409 on ANY work in the copy; `scheduled` exists only for the agent. */
-export const deleteCopy = (pid: string, name: string) => api<Record<string, unknown>>(copyPath(pid, name), { method: "DELETE" });
+/** DELETE without a body: a human over REST gets 409 on ANY work in the copy; `scheduled` exists only for the agent. `anyway`: the
+ *  second, explicit step after a deletion stopped at an incomplete backup — what could not be backed up is lost. */
+export const deleteCopy = (pid: string, name: string, anyway = false) =>
+  api<Record<string, unknown>>(copyPath(pid, name), { method: "DELETE", ...(anyway ? { body: JSON.stringify({ anyway: true }) } : {}) });
 export const fetchCopy = (pid: string, name: string) => post<{ result?: unknown }>(`${copyPath(pid, name)}/fetch`, {});
 
 // ── Chats in an instance ────────────────────────────────────────────────────────────────────────────────────────

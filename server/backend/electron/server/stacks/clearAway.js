@@ -3,10 +3,13 @@
 // copy is left. The triggers (DELETE, deleting a project, restart, wake-up) belong to stacks/remove.js — here only the
 // procedure.
 //
-// clearAwayCopy(copyId, { reason, retrieve = [], automatic = false, home, system, data, root, addresses })
+// clearAwayCopy(copyId, { reason, retrieve = [], automatic = false, anyway = false, home, system, data, root, addresses })
 //   → Promise<{ state: "removed" | "earmarked" | "error", report }>. NEVER THROWS: a failure is recorded as `error` with its
 //   reason in the row and in the report. `home`/`system`/`data` are test seams (default: home of B, SYSTEM_PATHS, DIRS.data),
 //   `root`/`addresses` those of the creation when the copy's container is missing (projectbox/instance.js; empty in the product).
+//   `anyway` (“delete anyway”, only a human's second explicit step after a stopped backup — stacks/routes.js): steps
+//   1–4 back up what they can, a failure in them goes into the report (`anyway: { error, notSecured }`) instead of
+//   stopping, then step 5.
 //   By the state of the row:
 //     waiting_*                straight to `removed` (no build, nothing to fetch) — report `{ discarded: true }`.
 //     build                    nothing changed, `earmarked` waiting for the build — only a ready copy is cleared away (the
@@ -91,7 +94,8 @@
 //      `wakeProject` (after `removed` — the waiting turns of the chat run in main). The report names the backup folder ONLY
 //      if it still exists afterwards (bundles of new repos, the tar of the ignored files) — cleanUpBackup deletes an empty one.
 //   If 0–4 fail (the copy is stopped, a cap, a ref is missing, the post-check): `error` “Backup pending: …”, the
-//   layer stays, the report names the copy's location.
+//   layer stays, the report names the copy's location. The journal section names in `pending` the files that are not
+//   secured — the delete preview shows them and offers “delete anyway” (stacks/inset.js backupPending).
 //   If 5 fails: `error` “Clear-away incomplete: …” (everything is backed
 //   up then).
 //   SERVER END (runs/server-end.js serverEnds): no `error` — the row stays in `clearAway`, the restart continues
@@ -486,9 +490,9 @@ function withHalted(old, fresh) {
 const hasHalted = (fresh) => Boolean(fresh.services.length || fresh.container.length || fresh.open.length);
 
 // Step 5 (header). No longer needs the copy — only its location and its instance.
-async function removeStep({ copy, pid, instance, location, data, journal }) {
+async function removeStep({ copy, pid, instance, location, data, journal, anyway = false }) {
   const missing = backedUpRepos({ copy, location }).filter((g) => !g.present && !g.without);
-  if (missing.length) throw pending(`Bundle missing: ${missing.map((g) => `${g.rel} (${g.bundle})`).join(", ")} — nothing removed`);
+  if (missing.length && !anyway) throw pending(`Bundle missing: ${missing.map((g) => `${g.rel} (${g.bundle})`).join(", ")} — nothing removed`);
   const report = { services: [], stopped: null };
   const inst = store.projectInstance(pid, instance);
   if (inst) {
@@ -677,13 +681,24 @@ async function run(copy, opts) {
   if (from !== STEP(REMOVE) && !run2.backedUp.held) from = CLEAR_AWAY_STEPS[0];
   if (from === STEP(REMOVE)) {
     // If the copy ran again after the backup (wasAliveAgain): fetch and back up first, then remove.
-    const why = await wasAliveAgain(copy, pid, instance);
+    const why = opts.anyway ? null : await wasAliveAgain(copy, pid, instance);
     if (why) {
       console.warn(`[stacks] copy ${pid}/${instance}: ran again after the backup (${why}) — steps 0–4 run once more before step 5`);
       run2.report.revived = why;
       from = CLEAR_AWAY_STEPS[0];
     }
   }
+
+  // “Delete anyway” (header): what a backup step could not do is written into the report instead of ending the removal.
+  if (opts.anyway) run2.report.anyway = { error: [], notSecured: { count: 0, paths: [] } };
+  const goOn = async (e) => {
+    if (!opts.anyway || serverEnds()) throw e;
+    const a = run2.report.anyway;
+    a.error.push(`${text(e)}${codeOf(e) ? ` (${codeOf(e)})` : ""}`);
+    if (e?.files?.length) a.notSecured = list([...new Set([...a.notSecured.paths, ...e.files])]);
+    console.warn(`[stacks] copy ${pid}/${instance}: deleted anyway despite an incomplete backup — ${a.error[a.error.length - 1]}`);
+    await remember();
+  };
 
   const openPrior = CLEAR_AWAY_STEPS.indexOf(from) < CLEAR_AWAY_STEPS.indexOf(STEP(REMOVE));
   if (openPrior) {
@@ -694,6 +709,9 @@ async function run(copy, opts) {
       if (n) return { state: "earmarked", report: { open: n.open } };
     }
     await remember();
+    try { await backUp(); } catch (e) { await goOn(e); }
+  }
+  async function backUp() {
     // Steps 1–4 need the running copy; if its container is missing, copyRunning creates it anew (header there).
     const running = await copyRunning(pid, instance, { home: opts.home, system: opts.system, data: opts.data, root: opts.root, addresses: opts.addresses });
     if (running.started) { run2.report.copyStarted = running.started; await remember(); }
@@ -754,7 +772,10 @@ async function run(copy, opts) {
         phase(copy.id, [FETCH, SAVE, PROJECT_REPO, LAYER][i]);
         if (observerForTest) await observerForTest({ copyId: copy.id, step: s, repeated });
         try {
-          await journal.step(s, async () => { await effect[s](); await remember(); });
+          await journal.step(s, async () => {
+            try { await effect[s](); } catch (e) { if (e instanceof StillOnce) throw e; await goOn(e); }
+            await remember();
+          });
         } catch (e) {
           // The post-check differed: the layer step stays announced, not done — from the start (the fetch step), once.
           if (!(e instanceof StillOnce)) throw e;
@@ -768,11 +789,12 @@ async function run(copy, opts) {
   // Step 5.
   phase(copy.id, REMOVE);
   await journal.step(STEP(REMOVE), async () => {
-    run2.report.remove = await removeStep({ copy, pid, instance, location, data, journal });
+    run2.report.remove = await removeStep({ copy, pid, instance, location, data, journal, anyway: opts.anyway });
     await remember();
   });
   // The backup folder only if it still exists after step 5 (bundles of new repos, the tar of the ignored files) —
   // cleanUpBackup deletes an empty one.
+  if (!run2.report.anyway?.error.length) delete run2.report.anyway; // this time everything could be backed up
   const report = { reason: run2.reason, automatic: run2.automatic, ...run2.report, ...(folderStands(location.backup) ? { backup: location.backup } : {}) };
   setCopyState(copy.id, "removed", { result: report });
   wakeProject(pid);
@@ -811,8 +833,8 @@ async function clearAway(copyId, opts) {
   }
 }
 
-export async function clearAwayCopy(copyId, { reason = "", retrieve = [], automatic = false, home = os.homedir(), system = null, data = null, root = "", addresses = null } = {}) {
-  const opts = { reason: String(reason || ""), retrieve: Array.isArray(retrieve) ? retrieve : [], automatic: automatic === true, home, system, data, root, addresses };
+export async function clearAwayCopy(copyId, { reason = "", retrieve = [], automatic = false, anyway = false, home = os.homedir(), system = null, data = null, root = "", addresses = null } = {}) {
+  const opts = { anyway: anyway === true, reason: String(reason || ""), retrieve: Array.isArray(retrieve) ? retrieve : [], automatic: automatic === true, home, system, data, root, addresses };
   try {
     return await clearAway(copyId, opts);
   } catch (e) {
@@ -842,7 +864,7 @@ export async function clearAwayCopy(copyId, { reason = "", retrieve = [], automa
       : { ...(now?.journal?.data?.clearAway?.report || {}), error: set, ...(location ? { layer: location.root.base, ...(folderStands(location.backup) ? { backup: location.backup } : {}) } : {}) };
     try {
       if (now && now.state !== "removed") {
-        if (!never) { try { await copyJournal(copyId).note({ clearAway: { ...(now.journal?.data?.clearAway || {}), error: set } }); } catch { /* the reason is in the row */ } }
+        if (!never) { try { await copyJournal(copyId).note({ clearAway: { ...(now.journal?.data?.clearAway || {}), error: set, ...(inRemove ? {} : { pending: list(e?.files || []) }) } }); } catch { /* the reason is in the row */ } }
         setCopyState(copyId, "error", { error: set.slice(0, 1600) });
       }
     } catch (x) { report.error = T`${set} — and the row was not set: ${text(x)}`; }
