@@ -9,6 +9,7 @@
 //   git.js `git` with `opts.timeout || 6000`                    => (2) red
 //   gitDeadline counting "stash" as reading                     => (1)(2) red
 //   gitUnstage with `.catch(() => …)` for every error           => (3) red
+//   conflictsOr without the question for `cap`                  => (3) red
 //   gitInB without `deadline`                                   => (4) red
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/git-write-deadline.test.js
 import assert from "node:assert/strict";
@@ -127,6 +128,15 @@ test("(3) an ended action says what that means, tries no second way and is no co
     assert.equal(u.values.filter((v) => v === WRITE_DEADLINE_MS).length, 1, "a second way was tried after the first had been ended");
     const m = await deadlines(() => git.gitMerge(root, "", "main", opts), 1);
     assert.equal(m.result.cap, "deadline", JSON.stringify(m.result));
+    // Also where the tree really is in conflict — from an earlier merge: the ended call did not stop at it.
+    fs.rmSync(path.join(root, ".git", "hooks", "pre-commit"));
+    g("commit", "-q", "-m", "two"); g("checkout", "-q", "-b", "other", "HEAD~1");
+    fs.writeFileSync(path.join(root, "a.txt"), "three\n"); g("commit", "-q", "-am", "three");
+    assert.deepEqual(await git.gitMerge(root, "", "main", opts), { ok: true, conflicts: true }, "a merge that stops at a conflict says so");
+    for (const step of [() => git.gitMerge(root, "", "main", opts), () => git.gitRebase(root, "", "main", opts), () => git.gitCherryPick(root, "", g("rev-parse", "main").trim(), opts)]) {
+      const x = await deadlines(step, 1);
+      assert.equal(x.result.cap, "deadline", JSON.stringify(x.result));
+    }
   });
 });
 

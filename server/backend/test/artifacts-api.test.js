@@ -125,6 +125,24 @@ test("manual upload creates artifacts and overwrites only after confirmation", a
   });
 });
 
+// The editors of artifacts and of a folder's context files ask for it, an agent does not (artifacts.test.js: what it then means). Counter-test:
+// one of the two PUT routes in chats/routes.js without `keepLineEndings` => red.
+test("saving with keepLineEndings: the lines the editor did not touch keep their ending — artifact and folder context", async () => {
+  await withServer(async ({ base, workspace, chat }) => {
+    const folder = (await json(`${base}/api/chat-folders`, { method: "POST", body: JSON.stringify({ workspaceId: workspace.id, name: "F" }) })).body;
+    for (const file of [`${base}/api/chats/${chat.id}/artifacts/file`, `${base}/api/chat-folders/${folder.id}/context/file`]) {
+      const put = async (body) => { const r = await json(file, { method: "PUT", body: JSON.stringify({ path: "m.md", ...body }) }); assert.equal(r.status, 200, `${file}: ${JSON.stringify(r.body)}`); return r.body.sha256; };
+      const read = async () => (await json(`${file}?path=m.md`)).body.content;
+      const first = await put({ content: "a\r\nb\nc\r\n" });
+      const sent = "a\r\nb\r\nC\r\n";
+      const kept = await put({ content: sent, expectedSha256: first, keepLineEndings: true });
+      assert.equal(await read(), "a\r\nb\nC\r\n", file);
+      await put({ content: sent, expectedSha256: kept });
+      assert.equal(await read(), sent, `${file}: exactly as sent without the wish`);
+    }
+  });
+});
+
 // ── Active types never run under the cbase origin ───────────────────────────
 // An agent (also one in a project container) writes `report.html` and links it; "show in window" fetches the same route
 // with `inline=1`. Without a CSP its script would run with the user's session (full API, terminal). Counter-test: drop the

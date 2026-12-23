@@ -258,6 +258,13 @@ test("(2) routes: the token of a copy and ?chat=<copy chat> write, read, create,
       assert.deepEqual([r.status, r.json.code, r.json.missing], [409, "CHANGED", true], `${name}: ${JSON.stringify(r.json)}`);
       r = await R("GET", "/files/read", undefined, "path=ed/never-there.txt");
       assert.equal(r.status, 400, `${name}: the missing file was created despite 409`);
+      // A file with mixed line endings: the lines the editor did not touch keep theirs, and the checksum is that of the file. Counter-test:
+      // files-in-copy.js without `keepLineEndings` => red. The mixed text goes in over a file that does not exist — as sent.
+      const mixed = `ed/mixed-${sha(name).slice(0, 6)}.txt`, kept = "one\r\ntwo\nTHREE\r\n";
+      r = await R("PUT", "/files/write", { path: mixed, content: "one\r\ntwo\nthree\r\n" });
+      r = await R("PUT", "/files/write", { path: mixed, content: "one\r\ntwo\r\nTHREE\r\n", base: r.json.sha });
+      assert.deepEqual([r.status, r.json.sha], [200, sha(kept)], `${name}: ${JSON.stringify(r.json)}`);
+      assert.equal((await R("GET", "/files/read", undefined, `path=${mixed}`)).json.content, kept, name);
       r = await R("PUT", "/files/write", { path: "ed/copy-only.txt", content: `Copy ${name}\n`, base: sha(`Copy ${name}\n`) });
       assert.equal(r.status, 200, `${name}: ${JSON.stringify(r.json)}`);
       r = await R("PUT", "/files/write", { path: "ed/text.txt", content: `overwritten in the copy (${name})\n` });
