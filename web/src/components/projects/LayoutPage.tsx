@@ -75,7 +75,7 @@ function missingLevels(node: Node[], steps: Step[], rules: Rules, plan: Plan, lo
   return { load, first };
 }
 export function LayoutPage({
-  project, rules, onBack, onRepoOpen, embedded = false,
+  project, rules, onBack, onRepoOpen, onInstances, embedded = false,
 }: {
   project: { id: string; name: string };
   rules: Rules | null;
@@ -85,6 +85,8 @@ export function LayoutPage({
   embedded?: boolean;
   /** "Open in the Code tab" on a block — the path relative to the project root. */
   onRepoOpen?: (path: string) => void;
+  /** To the project's "Instances" tab, where main is started. */
+  onInstances?: () => void;
 }) {
   const t = useT();
   const jobState = useLayoutJob(project.id);
@@ -219,7 +221,13 @@ export function LayoutPage({
           <h3 className="min-w-0 truncate text-[14px] font-semibold tracking-tight">{t("Outline · {name}", { name: project.name })}</h3>
         </div>
       )}
-      {loadError && <Hint tone="danger">{loadError}</Hint>}
+      {/* Above everything: while main stands, the tree does not load either. */}
+      {job?.startMain ? (
+        <div className="flex flex-wrap items-center gap-2" data-layout-start-main>
+          <Hint tone="warn">{t("The outline is half applied and main is not running. Start main — then it goes on by itself.")}</Hint>
+          {onInstances && <button type="button" onClick={onInstances} className={ghostSm}>{t("To the instances")}</button>}
+        </div>
+      ) : loadError && <Hint tone="danger">{loadError}</Hint>}
       {Object.entries(truncated).map(([p, g]) => (
         <Hint key={p} tone="warn">{t("“{path}” has {total} entries — the first {cap} are shown.", { path: p || "/", total: g.total, cap: g.cap })}</Hint>
       ))}

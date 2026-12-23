@@ -426,6 +426,8 @@ export function jobView(pid) {
     state: z, turned: a.turned, backward: a.backward, step: z === "waiting" ? "" : a.step, error: a.error || null, since: a.since,
     steps: a.plan?.steps || [], finalMapping: a.plan?.finalMapping || null, codeRepos: a.plan?.codeRepos || [],
     holders: quiet.holders, hints: quiet.hints, report: a.report || null,
+    // The job goes on at main's `ready` — in these two states nobody but a person brings that about.
+    startMain: z === "running" && ["stopped", "error"].includes(store.projectInstance(pid, MAIN)?.state),
   };
 }
 

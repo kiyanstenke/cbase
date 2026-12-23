@@ -412,6 +412,18 @@ test("iOS: a partly discarded list keeps only what is still open; an answer that
   assert.match(load, /let mine = order\.ask\(\)[\s\S]*await client\.data\([^\n]*\n\s*guard order\.take\(mine\) else \{ return \}[\s\S]*if order\.take\(mine\) \{ self\.error/);
 });
 
+// Counter-test: without the branch on `startMain` in one of the pages => red (it said "Applying: …" for ever, and nobody named main).
+test("a layout job over a main that does not run says so, with the way to the instances — above the tree, which does not load then either; web and app", () => {
+  const page = withoutComments(read("src/components/projects/LayoutPage.tsx"));
+  assert.ok(page.indexOf("job?.startMain ?") > 0 && page.indexOf("job?.startMain ?") < page.indexOf('!loaded.has("")'), "the hint hangs on the loaded tree");
+  assert.match(page, /onClick=\{onInstances\}/);
+  assert.match(withoutComments(read("src/components/projects/ProjectsPane.tsx")), /onInstances=\{instancesTab \? \(\) => selectTab\("instances"\)/);
+  assert.match(withoutComments(read("src/components/projects/LayoutTakeOver.tsx")), /\{job\.startMain \? t\("On hold: \{step\}"/);
+  const app = withoutComments(read("../mobile/CbaseMobile/Code/LayoutInventory.swift"));
+  assert.match(app, /else if model\.job\?\.startMain == true \{\s*CbEmpty\([^\n]*state\.instancesShow\(projectId: project\.id\)/);
+  assert.match(withoutComments(read("../mobile/CbaseMobile/Code/LayoutTakeOver.swift")), /if a\.startMain \{\s*Section \{[\s\S]{0,200}toInstances\(\)/);
+});
+
 // Counter-test: the menu entry again only for `stopped` => red (the start of a main in `error` was allowed and nowhere to click).
 test("menu: Start stands wherever actionsOf allows it (stopped, main in error), on the web and in the app", () => {
   assert.match(withoutComments(read("src/components/projects/InstancesPage.tsx")), /i\.state === "stopped" \|\| a\.start\.on \? \(\s*<MenuEntry label=\{t\("Start"\)\}/);

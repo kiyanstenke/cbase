@@ -68,8 +68,10 @@ struct LayoutJob: Decodable, Equatable {
     let holders: [LayoutHolder]
     let hints: [LayoutHolder]
     let report: LayoutReport?
+    /// The job runs on only once main runs again, and main does not come back by itself (stopped or in error).
+    let startMain: Bool
 
-    private enum CodingKeys: String, CodingKey { case state, turned, backward, step, error, steps, holders, hints, report }
+    private enum CodingKeys: String, CodingKey { case state, turned, backward, step, error, steps, holders, hints, report, startMain }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         state = try c.decode(String.self, forKey: .state)
@@ -81,6 +83,7 @@ struct LayoutJob: Decodable, Equatable {
         holders = (try? c.decodeIfPresent([LayoutHolder].self, forKey: .holders)) ?? []
         hints = (try? c.decodeIfPresent([LayoutHolder].self, forKey: .hints)) ?? []
         report = (try? c.decodeIfPresent(LayoutReport.self, forKey: .report)) ?? nil
+        startMain = (try? c.decodeIfPresent(Bool.self, forKey: .startMain)) ?? false
     }
 }
 
@@ -246,6 +249,8 @@ struct LayoutTakeOverSheet: View {
     @ObservedObject var model: LayoutExistingModel
     /// Errors of the computation on the device — they block the take-over (the server computes again on the whole tree).
     let planError: Int
+    /// To the project's "Instances" tab, where main is started.
+    let toInstances: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var questionTakeOver = false
     @State private var stopQuestion: LayoutHolder?
@@ -500,10 +505,18 @@ struct LayoutTakeOverSheet: View {
                     .accessibilityIdentifier("layout-revert")
             }
         case "running":
+            if a.startMain {
+                Section {
+                    Text(LayoutDisplay.startMain).cbFont(14).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    Button(L("To the instances")) { dismiss(); toInstances() }
+                        .accessibilityIdentifier("layout-start-main")
+                }
+            }
             Section {
                 HStack(spacing: 8) {
-                    ProgressView()
-                    Text(a.backward ? L("Reverting: {step}", ["step": LayoutDisplay.stepName(a.step)])
+                    if !a.startMain { ProgressView() }
+                    Text(a.startMain ? L("On hold: {step}", ["step": LayoutDisplay.stepName(a.step)])
+                         : a.backward ? L("Reverting: {step}", ["step": LayoutDisplay.stepName(a.step)])
                          : L("Applying: {step}", ["step": LayoutDisplay.stepName(a.step)]))
                         .cbFont(14)
                 }

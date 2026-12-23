@@ -21,6 +21,9 @@ struct LayoutDisplay {
     let deleteLocked: Bool
     let uploadLocked: Bool
 
+    /// What stands where the step would run while main does not (`LayoutJob.startMain`).
+    static var startMain: String { L("The outline is half applied and main is not running. Start main — then it goes on by itself.") }
+
     static let stepNames: [String: String] = [
         "quiet": "checking for idle", "prior": "taking stock", "marker": "pausing services", "stop": "stopping services and containers",
         "postWork": "git follow-up", "foreign": "processes in the project", "terminals": "closing terminals",
@@ -440,6 +443,9 @@ struct LayoutExistingPage: View {
                 .onChange(of: model.loaded) { model.targetsReload(plan, rules) }
                 .safeAreaInset(edge: .top) { hints }
                 .safeAreaInset(edge: .bottom) { bar(plan) }
+            } else if model.job?.startMain == true {
+                // While main stands, the tree does not load either.
+                CbEmpty(symbol: "pause.circle", text: LayoutDisplay.startMain, button: L("To the instances")) { state.instancesShow(projectId: project.id) }
             } else if !model.loadError.isEmpty {
                 CbEmpty(symbol: "exclamationmark.triangle", text: model.loadError, button: L("Try again")) { model.loadAgain() }
             } else if rules == nil {
@@ -479,7 +485,7 @@ struct LayoutExistingPage: View {
                     let plan = memory.plan(model.node, model.displayed, r, .inventory)
                     let startAt = model.missingLevels(plan, r).openStartingAt
                     return plan.error.filter { f in startAt.map { a in f.step.map { $0 < a } ?? true } ?? true }.count + (startAt == nil ? 0 : 1)
-                } ?? 0)
+                } ?? 0, toInstances: { state.instancesShow(projectId: project.id) })
             }
             .cbSheet(.half)
         }
@@ -530,6 +536,7 @@ struct LayoutExistingPage: View {
             if let a = model.job, model.jobOpen || a.state == "error" {
                 // The same computation as the project list row (twin of layoutRow on the web).
                 if a.state == "waiting" { return L("Outline waiting for idle ({n})", ["n": a.holders.count]) }
+                if a.startMain { return LayoutDisplay.startMain }
                 return LayoutDisplay.compute(ProjectLayoutRow(state: a.state, turned: a.turned, backward: a.backward, step: a.step, error: a.error, holders: a.holders.count)).text
             }
             if model.situation?.locked != nil { return model.situation?.locked?.text }

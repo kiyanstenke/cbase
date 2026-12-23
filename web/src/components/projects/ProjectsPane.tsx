@@ -433,6 +433,7 @@ export function ProjectsPane({
             embedded
             project={{ id: op.id, name }}
             rules={rules}
+            onInstances={instancesTab ? () => selectTab("instances") : undefined}
             onRepoOpen={onCode ? (path) => { showInCode(op.id, path); onCode({ id: op.id, name }); } : undefined}
           />
         ) : (

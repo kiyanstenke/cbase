@@ -1112,6 +1112,8 @@ test("(Rt) a failed way back over a stopped main: “try again” asks for the s
     store.layoutSet(pid, { state: "running", process: "" });
     layoutRestartGrace();
     assert.equal(lockStands(pid), true);
+    const says = async () => (await inProject(ctx, pid, "/layout/job")).body.job;
+    assert.deepEqual([(await says()).state, (await says()).startMain], ["running", true], "the job names what it waits for");
     const start = await call("/instances/main/start");
     assert.equal(start.status, 202, JSON.stringify(start.body));
     await waitForTruthy(() => instance() !== "start", "main has started");

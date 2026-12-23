@@ -108,6 +108,8 @@ export interface Job {
   holders: Holder[];
   hints: Holder[];
   report: Partial<Report> | null;
+  /** The job runs on only once main runs again, and main does not come back by itself (stopped or in error). */
+  startMain?: boolean;
 }
 
 /** Does this job block editing (header: waiting, running, error after the cutover, and an open way back)? */
@@ -495,8 +497,8 @@ export function LayoutTakeOver({
         )}
         {job.state === "running" && (
           <div className="flex items-center gap-2 px-2 py-2.5 text-[12.5px]">
-            <Spinner />
-            <span>{job.backward ? t("Reverting: {step}", { step: stepName(job.step, t) }) : t("Applying: {step}", { step: stepName(job.step, t) })}</span>
+            {!job.startMain && <Spinner />}
+            <span>{job.startMain ? t("On hold: {step}", { step: stepName(job.step, t) }) : job.backward ? t("Reverting: {step}", { step: stepName(job.step, t) }) : t("Applying: {step}", { step: stepName(job.step, t) })}</span>
           </div>
         )}
         {job.state === "error" && (

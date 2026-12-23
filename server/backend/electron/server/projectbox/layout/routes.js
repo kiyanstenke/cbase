@@ -16,7 +16,7 @@
 //   POST   /api/projects/:id/layout/takeOver { steps, check } → 202 { job }; 400 STEPS · CHECK · RULES · NO_CHANGE; 409 JOB_OPEN ·
 //          CHECK_OLD · DOCKER_UNREAD · LOCKED · NOT_CONVERTED · NOT_READY · relocation · SETUP_OPEN · COPY_OPEN · ROOT_IS_REPO
 //   GET    /api/projects/:id/layout/job → 200 { job: { state, turned, backwards, step, error, since, steps, finalMapping, codeRepos,
-//          holders, notices, report } } · 404 NO_JOB
+//          holders, notices, report, startMain } } · 404 NO_JOB (`startMain`: it goes on only once somebody has started main)
 //   DELETE /api/projects/:id/layout/job → 200 { ok } — only in `waiting` and `error` before the turning point; else 409 JOB_RUNNING,
 //          without a job 404 NO_JOB
 //   POST   /api/projects/:id/layout/job/again → 202 { job } — only in `error` (409 NOT_ERROR); after the turning point or
