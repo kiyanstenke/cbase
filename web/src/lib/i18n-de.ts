@@ -1922,6 +1922,7 @@ export const DE: Record<string, string> = {
   "Provider and model for this chat": "Anbieter und Modell für diesen Chat",
   "ships a shell": "bringt eine Shell mit",
   "Prioritise …\nAlways ask me before …\nFor research use …": "Priorisiere …\nFrag mich immer, bevor …\nFür Recherche nimm …",
+  "Unsaved files": "Nicht gespeicherte Dateien",
   "Unsaved changes": "Ungespeicherte Änderungen",
   "Documents": "Dokumente",
   "Add documents": "Dokumente hinzufügen",

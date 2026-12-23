@@ -16,6 +16,7 @@ import type { DynTreeStatus } from "@/lib/dyn-tree";
 import type { GraphRequest, GraphRunsStatus } from "@/lib/graph-runs";
 import { useBackgroundTasks } from "@/components/chat/chatBackgroundTasks";
 import { artifactDirPath, artifactKey, ArtifactTree, type ChatArtifact } from "@/components/ArtifactBrowser";
+import { UnsavedInChat } from "@/components/UnsavedArtifacts";
 import { OutputsWindow, OutputsFolder } from "@/components/chat/OutputsFolder";
 import { GitSidebar, type DiffDisplay } from "@/components/GitSidebar";
 import { draftChat, openDiffTab, type DiffSource, type TabTarget } from "@/lib/chat-tabs";
@@ -67,7 +68,7 @@ import { artifactNameFromTitle } from "@/components/chat/ChatCatalog";
 // LIST (`artifacts`: `open()` sets it from the cache on chat switch, `loadArtifacts` from the event stream),
 // `agentSelected` (`onAgentOpen` picks the agent from the history).
 //
-// The ArtifactModal stays in ChatPane: its state (`artifactSelected`, `artifactContent`, `artifactLoading`) is reset on chat
+// The ArtifactModal stays in ChatPane: its state (`artifactSelected`, `artifactContent`, `artifactReading`) is reset on chat
 // switch in `open()` and read and written by `loadArtifacts` (event stream "artifact_changed", run end, re-entry) via
 // `artifactSelectedRef`/`selectArtifactRef` (deleted -> closed, overwritten -> reload); `saveArtifact` calls
 // `loadArtifacts`. Moving the modal would drag half the stream tracking along, so the bar gets only the selection (mark in
@@ -915,6 +916,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
                     locale={dateLocale()}
                   />
                 )}
+                <UnsavedInChat chatId={activeId} artifacts={artifacts} onOpen={selectArtifact} />
               </div>
             </section>
           )}

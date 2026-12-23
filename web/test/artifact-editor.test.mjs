@@ -1,4 +1,4 @@
-// An artifact's unsaved text belongs to its FILE. The REAL ChatPane and ChatFolderView run in jsdom (fixtures/component-bench.mjs) with
+// An artifact's unsaved text belongs to its FILE. The REAL ChatPane and ChatFolderView run in jsdom (fixtures/artifact-bench.mjs) with
 // JSON artifacts (a plain text field); the test holds answers back to decide their order.
 //   (1) line endings: a CRLF file is not "unsaved" on opening and is saved with CRLF
 //   (2) A clicked, then B, A's answer last: B shows B — in the chat and in the folder view
@@ -8,85 +8,14 @@
 //   (5) the agent overwrites it: nothing goes over its version by itself (⌘S sends nothing); it can be read; "Keep mine" saves on the
 //       version just seen, "Reload" takes it — also when the change only shows as a 409 of the save
 //   (6) a reload of the page brings the text back, onto a file changed meanwhile with the choice; discarded or saved it stays gone; it
-//       never lands in another file
+//       never lands in another file; the last keystrokes before the page goes are in it
 // Counter-tests: each sabotage (in memory) is caught by its check.
 //
 // Run:  node --test web/test/artifact-editor.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bench, held } from "./fixtures/component-bench.mjs";
-
-const ENTRY = `export { PromptProvider } from "@/components/Prompts";
-export { ChatPane } from "@/components/chat/ChatPane";
-export { ChatFolderView } from "@/components/ChatFolderView";`;
-const MODAL = "components/ArtifactBrowser.tsx", PANE = "components/chat/ChatPane.tsx", FOLDER = "components/ChatFolderView.tsx";
-
-const chat = (id, more = {}) => ({ id, workspaceId: "w1", projectId: null, folderId: null, title: `Chat ${id}`, model: "claude-opus-5-6", permissionMode: "default",
-  effort: "medium", provider: "claude", contextTokens: 0, goal: "", contextSummary: "", claudeSessionId: null, pinned: false, createdAt: 1, updatedAt: 1, ...more });
-const nf = { status: 404, json: { error: "not found" } };
-
-/** A server with the artifacts of chat A (and a neighbour chat N): `files[key] = text`, key = "A:path". */
-async function start(replace) {
-  const b = await bench({ entry: ENTRY, replace, url: "http://localhost/workspaces/" });
-  const files = new Map(), puts = [], hold = new Map();
-  let version = 0;
-  const put = (key, text) => { files.set(key, { text, sha: `sha-${++version}` }); };
-  const meta = (key) => { const [chatId, path] = key.split(":"); const f = files.get(key); return { path, name: path, mime: "application/json", size: f.text.length, createdAt: 1, modifiedAt: 1, sha256: f.sha, chatId, chatTitle: `Chat ${chatId}`, own: chatId === "A" }; };
-  const list = () => [...files.keys()].map(meta);
-  b.on("GET", /^\/api\//, () => nf);
-  b.on("GET", /^\/api\/providers/, () => [{ id: "claude", label: "Claude", connected: true, models: [{ id: "claude-opus-5-6", label: "Opus 5.6", efforts: ["medium"] }], caps: { effort: true } }]);
-  b.on("GET", /^\/api\/chat-folders/, () => []);
-  b.on("GET", /^\/api\/chats\?/, () => [chat("A")]);
-  b.on("GET", /^\/api\/chats\/A$/, () => chat("A"));
-  b.on("GET", /^\/api\/chats\/A\/(workflows|skills)$/, () => []);
-  b.on("GET", /^\/api\/chats\/A\/workflow$/, () => ({ run: null }));
-  b.on("GET", /^\/api\/chats\/A\/auto-continue$/, () => ({ wait: null }));
-  const row = { id: 1, chatId: "A", role: "user", text: "hello", ts: 1 };
-  b.on("GET", /^\/api\/chats\/A\/log\?/, () => ({ total: 1, lastId: 1, older: false, rows: [row] }));
-  b.on("GET", /^\/api\/chats\/A\/log\/delta/, () => ({ total: 1, lastId: 1, rows: [] }));
-  b.on("GET", /^\/api\/chats\/A\/artifacts$/, () => list());
-  b.on("GET", /^\/api\/chat-folders\/f1\/artifacts$/, () => list());
-  b.on("GET", /^\/api\/chat-folders\/f1\/context$/, () => []);
-  const at = (path) => new URLSearchParams(path.split("?")[1]);
-  b.on("GET", /^\/api\/chats\/(\w+)\/artifacts\/file\?(.*)$/, async (m) => {
-    const q = at(`?${m[2]}`), key = `${q.get("chatId") ?? m[1]}:${q.get("path")}`;
-    if (!files.has(key)) return nf;
-    const answer = { ...meta(key), offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: files.get(key).text };
-    if (hold.has(key)) await hold.get(key).promise;
-    return answer;
-  });
-  b.on("PUT", /^\/api\/chats\/(\w+)\/artifacts\/file$/, (m, body) => {
-    const key = `${m[1]}:${body.path}`, now = files.get(key);
-    puts.push(body);
-    if (now ? body.expectedSha256 !== now.sha : body.expectedSha256) return { status: 409, json: { error: "changed in the meantime" } };
-    put(key, body.content);
-    return meta(key);
-  });
-  const text = () => b.doc.body.textContent;
-  const field = (path) => b.doc.querySelector(`textarea[aria-label="${path}"]`);
-  const treeRow = (path) => [...b.doc.querySelectorAll('[role="tree"] button')].find((x) => x.title.startsWith(`${path} ·`));
-  const s = {
-    b, files, put, puts, hold, text, field,
-    mount: async () => {
-      b.w.localStorage.setItem("cbase-chat-right-sidebar-tab", "artifacts");
-      b.w.localStorage.setItem("cbase-chat-right-sidebar-open", "1");
-      b.render(b.h(b.M.PromptProvider, null, b.h(b.M.ChatPane, { workspace: { id: "w1", name: "WS", path: "/w", createdAt: 1, projects: [] } })));
-      await b.until(() => /Chat A/.test(text()), "the chat list");
-      b.w.dispatchEvent(new b.w.CustomEvent("cbase-open-chat", { detail: "A" }));
-      await b.until(() => b.stream("/api/chats/A/stream"), "the chat's stream");
-      b.stream("/api/chats/A/stream").emit({ type: "harness", subtype: "connected", total: 1, lastId: 1, running: false, compacting: false, waiting: false, monitors: [], agents: [], tasks: [], wakeupAt: 0, contextTokens: 0, streamText: "", queued: [] });
-      if (files.size) await b.until(() => b.doc.querySelector('[role="tree"] button'), "the artifacts' tree");
-    },
-    unmount: async () => { b.w.dispatchEvent(new b.w.Event("pagehide")); b.render(null); await b.until(() => !b.doc.querySelector("#root").childNodes.length, "the page is gone"); },
-    treeRow,
-    open: async (path) => { b.click(await b.until(() => treeRow(path), `the row ${path}`)); return b.until(() => field(path)?.value && field(path), `the editor of ${path}`); },
-    edit: async (path, value) => { b.type(field(path), value); await b.until(() => /unsaved/.test(text()), "unsaved"); },
-    changed: () => b.stream("/api/chats/A/stream").emit({ type: "harness", subtype: "artifact_changed", op: "write", artifact: {} }),
-    save: () => b.key(b.doc, "s", { metaKey: true }),
-  };
-  return s;
-}
-const run = (check) => async (replace) => { const s = await start(replace); try { await check(s, s.b); } finally { await s.b.close(); } };
+import { held } from "./fixtures/component-bench.mjs";
+import { FOLDER, MODAL, PANE, run } from "./fixtures/artifact-bench.mjs";
 
 const lineEndings = run(async (s, b) => {
   s.put("A:a.json", '{\r\n  "x": 1\r\n}\r\n');
@@ -98,10 +27,21 @@ const lineEndings = run(async (s, b) => {
   s.save();
   await b.until(() => s.puts.length, "the save");
   assert.equal(s.puts[0].content, '{\r\n  "x": 2\r\n}\r\n');
+  assert.equal(s.puts[0].keepLineEndings, true, "in a file with mixed endings the server keeps those of untouched lines");
   await b.until(() => !/unsaved/.test(s.text()), "saved");
   await b.settle();
   assert.equal(s.field("a.json").value, '{\n  "x": 2\n}\n');
   assert.equal(b.doc.querySelector("[data-artifact-stale]"), null, "the own save is no change elsewhere");
+});
+
+const lineEndingsInFolder = run(async (s, b) => {
+  s.put("A:a.json", '"one"');
+  s.folder();
+  await s.open("a.json");
+  await s.edit("a.json", '"two"');
+  s.save();
+  await b.until(() => s.puts.length, "the save");
+  assert.equal(s.puts[0].keepLineEndings, true);
 });
 
 const order = run(async (s, b) => {
@@ -119,7 +59,7 @@ const order = run(async (s, b) => {
 const orderInFolder = run(async (s, b) => {
   s.put("A:a.json", '"text of A"'); s.put("A:b.json", '"text of B"');
   s.hold.set("A:a.json", held());
-  b.render(b.h(b.M.PromptProvider, null, b.h(b.M.ChatFolderView, { folder: { id: "f1", name: "Folder" }, chats: [chat("A")], locale: "en", onOpenChat() {}, onClose() {} })));
+  s.folder();
   b.click(await b.until(() => s.treeRow("a.json"), "row A"));
   await b.until(() => b.calls.some((c) => /artifacts\/file\?path=a\.json/.test(c.path)), "A is asked for");
   await s.open("b.json");
@@ -221,27 +161,44 @@ const reload = run(async (s, b) => {
   assert.equal((await s.open("a.json")).value, '"the agent"');
 });
 
+// The timer of the draft never fires here: only the page's going can have written it.
+const NO_TIMER = ["setTimeout(flushDraft, 300)", "setTimeout(flushDraft, 1e9)"];
+const pageGoes = (sabotage) => run(async (s, b) => {
+  s.put("A:a.json", '"one"');
+  await s.mount();
+  await s.open("a.json");
+  await s.edit("a.json", '"the last words"');
+  assert.deepEqual(s.kept(), []);
+  b.w.dispatchEvent(new b.w.Event("pagehide"));
+  assert.equal(JSON.parse(b.w.localStorage.getItem("cbase-artifact-draft:A:a.json"))?.content, '"the last words"');
+})({ [MODAL]: [NO_TIMER, ...(sabotage ?? [])] });
+
 test("(1) CRLF stays CRLF", () => lineEndings());
+test("(1) the folder view asks to keep the line endings too", () => lineEndingsInFolder());
 test("(2) A clicked, then B: B shows B (chat)", () => order());
 test("(2) A clicked, then B: B shows B (folder view)", () => orderInFolder());
 test("(3) the same name in a neighbour chat asks", () => neighbour());
 test("(4) deleted elsewhere: unsaved text stays", () => gone());
 test("(5) overwritten elsewhere: the human chooses", () => overwritten());
 test("(6) a reload brings the unsaved text back", () => reload());
+test("(6) the page goes: the last keystrokes are remembered", () => pageGoes());
 
 test("counter-tests: each sabotage is caught", async () => {
   const green = [];
   for (const [name, check, replace] of [
     ["LF written over CRLF", lineEndings, { [MODAL]: [["write(withLineEnding(text, current.ending),", "write(text,"]] }],
-    ["any answer is taken (chat)", order, { [PANE]: [["if (isOpen() && (!reload || artifactSelectedRef.current?.sha256 === content.sha256)) setArtifactContent(content);", "setArtifactContent(content);"]] }],
-    ["any answer is taken (folder)", orderInFolder, { [FOLDER]: [["if (isOpen()) setOpenContent(content);", "setOpenContent(content);"]] }],
+    ["any answer is taken (chat)", order, { [PANE]: [["if (isOpen() && (!reload || artifactSelectedRef.current?.sha256 === content.sha256)) { setArtifactContent(content);", "{ setArtifactContent(content);"]] }],
+    ["any answer is taken (folder)", orderInFolder, { [FOLDER]: [["if (isOpen()) { setOpenContent(content);", "{ setOpenContent(content);"]] }],
     ["the path names the file", neighbour, { [MODAL]: [["artifactKey(next) === open.key", "next.path === open.path"]] }],
     ["a deleted file closes the editor", gone, { [PANE]: [["const keep = unsavedArtifact.current?.key === artifactKey(open);", "const keep = false;"]] }],
     ["created with the old checksum", gone, { [MODAL]: [['goneRef.current ? "" : current.sha', "current.sha"]] }],
+    ["mixed endings lost (chat)", lineEndings, { [PANE]: [["expectedSha256, keepLineEndings: true", "expectedSha256"]] }],
+    ["mixed endings lost (folder)", lineEndingsInFolder, { [FOLDER]: [["expectedSha256, keepLineEndings: true", "expectedSha256"]] }],
     ["the 409 brings no choice", overwritten, { [PANE]: [["if (e?.httpStatus === 409) loadArtifacts(chatId).catch(console.error); throw e;", "throw e;"]] }],
     ["the text is not remembered", reload, { [MODAL]: [["if (p) writeArtifactDraft(p.id, p.draft);", ""]] }],
     ["discarding does not forget it", reload, { [MODAL]: [["if (ok) { open.forget(); unsavedArtifact.current = null; }", "if (ok) unsavedArtifact.current = null;"]] }],
     ["a remembered text goes over a changed file", reload, { [MODAL]: [["sha: m.inquiry ? kept.sha : content.sha256", "sha: content.sha256"]] }],
+    ["the page's going writes nothing", (r) => pageGoes(r), [['window.addEventListener("pagehide", flushDraft);', ""]]],
   ]) {
     try { await check(replace); green.push(name); } catch (e) { if (/anchor not exactly once|Build failed/.test(String(e))) throw e; }
   }

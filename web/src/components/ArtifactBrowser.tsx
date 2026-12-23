@@ -46,6 +46,11 @@ export interface ChatArtifactContent extends ChatArtifact {
   content: string;
 }
 
+/** Reading the open file, beside its content: a failed reading is a state of its own and NEVER the content — the error's text would be
+ *  editable, and a save would write it over the file. `missing`: there is no such file. */
+export type ArtifactReading = "idle" | "loading" | { error: string; missing: boolean };
+export const failedReading = (e: unknown): ArtifactReading => ({ error: String((e as Error)?.message || e), missing: (e as { httpStatus?: number })?.httpStatus === 404 });
+
 // An artifact is unique by chat origin + path — in a folder two chats can carry the same path (both "plan.md"), and the
 // selection must not jump to the wrong file.
 export const artifactKey = (a: { path: string; chatId?: string }) => `${a.chatId ?? ""}:${a.path}`;
@@ -283,7 +288,9 @@ export function ArtifactsEmpty({ slot }: { slot: HTMLElement | null }) {
 interface ModalProps {
   artifact: ChatArtifact;
   content: ChatArtifactContent | null;
-  loading: boolean;
+  reading: ArtifactReading;
+  /** "Try again" after a failed reading. */
+  onReread: () => void;
   /** Download (Content-Disposition: attachment). */
   downloadUrl: string;
   /** Show in the window (image/PDF) — the same route with `inline=1`. */
@@ -342,8 +349,10 @@ const noImage = () => "";
 // no — there `**` and `#` mean nothing, and a rendering that swallows them would simply be wrong.
 const editsAsMarkdown = (mime: string) => mime.startsWith("text/markdown") || mime.startsWith("text/plain");
 
-export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineUrl, previewUrl, onClose, slot, onSave, draftId: namedDraft, viewer }: ModalProps) {
+export function ArtifactModal({ artifact, content, reading, onReread, downloadUrl, inlineUrl, previewUrl, onClose, slot, onSave, draftId: namedDraft, viewer }: ModalProps) {
   const inline = slot !== undefined;
+  const loading = reading === "loading";
+  const failed = typeof reading === "object" ? reading : null;
   const t = useT();
   const flat = useFlat();
   const win = useViewerWindow();
@@ -401,6 +410,8 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // header.
   const [askToClose, setCloseQuestions] = useState(false);
   const dirty = base !== null && draft !== base.text;
+  // Deleted while its text stands here: the list says so, or the reading found no such file.
+  const gone = artifact.gone === true || (failed?.missing === true && base !== null);
   // The unsaved text survives a reload of the page and a mount elsewhere (lib/artifact-draft.ts), under the file's name; saved or
   // discarded it is forgotten.
   const source = viewer?.source;
@@ -416,10 +427,10 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   useEffect(() => {
     if (!draftId || !base || !writable) return;
     if (!dirty) { forgetDraft(); return; }
-    pending.current = { id: draftId, draft: { base: base.text, sha: base.sha, content: draft } };
+    pending.current = { id: draftId, draft: { base: base.text, sha: base.sha, content: draft, crlf: base.ending !== "\n", mime: artifact.mime } };
     const h = setTimeout(flushDraft, 300);
     return () => clearTimeout(h);
-  }, [draftId, base, draft, dirty, writable, flushDraft, forgetDraft]);
+  }, [draftId, base, draft, dirty, writable, artifact.mime, flushDraft, forgetDraft]);
   useEffect(() => {
     window.addEventListener("pagehide", flushDraft);
     return () => { window.removeEventListener("pagehide", flushDraft); flushDraft(); };
@@ -441,7 +452,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // The one tick between the content arriving and the reconciliation: the editor follows right away — until then "Loading…"
   // stays instead of the read text for one tick.
   const editorComes = canEdit && base === null;
-  const canSave = edited && (dirty || artifact.gone === true) && !saving && !stale;
+  const canSave = edited && (dirty || gone) && !saving && !stale;
 
   // File switch: the draft is dropped. Without it the next file would carry the previous one's text. Stands FIRST so the
   // reconciliation below is not reset immediately on the first render.
@@ -472,8 +483,14 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // unsaved work.
   useEffect(() => {
     // No content: it is being (re)loaded. Draft AND base text stay — the editor stays (`edited`), and unsaved work keeps
-    // counting as unsaved instead of being written away by the reloaded text.
-    if (!content) return;
+    // counting as unsaved instead of being written away by the reloaded text. Only of a file that is gone the remembered text is all
+    // there is: it comes back by itself.
+    if (!content) {
+      const kept = failed?.missing && !base && draftId && onSave ? readArtifactDraft(draftId) : null;
+      const m = withDraft(null, kept);
+      if (m && kept) { setBase({ key: fileKey, sha: kept.sha, text: m.saved, ending: kept.crlf ? "\r\n" : "\n" }); setDraft(m.editor); }
+      return;
+    }
     if (content.encoding !== "utf8" || content.truncated) { if (!dirtyRef.current) setBase(null); return; }
     if (awaiting) {
       if (content.sha256 !== awaiting) return;
@@ -503,11 +520,12 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
     setDraft(text);
     setStale(false);
     setError("");
-  }, [content, base?.sha, awaiting, fileKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [content, base?.sha, awaiting, fileKey, failed?.missing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The choice after a change elsewhere: take the other version, or keep this text ON it — the next save then names the version just
   // seen, so a still newer one is asked about again.
-  const theirs = content?.encoding === "utf8" && !content.truncated ? content : null;
+  // While its newest version could not be read there is nothing to take: the own text only goes for one that is there.
+  const theirs = !failed && content?.encoding === "utf8" && !content.truncated ? content : null;
   const takeTheirs = (take: boolean) => {
     if (!theirs) return;
     const text = norm(theirs.content);
@@ -531,7 +549,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   const saveRef = useRef(onSave);
   saveRef.current = onSave;
   const goneRef = useRef(false);
-  goneRef.current = artifact.gone === true;
+  goneRef.current = gone;
   const staleRef = useRef(false);
   staleRef.current = stale;
   const fileKeyRef = useRef(fileKey);
@@ -647,7 +665,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
   // The file changed or went elsewhere while unsaved text stands here. A line above the text, no box — the content lies flat in the
   // sheet. Changed: the same choice as in the code tab (reload, keep mine), and the other version to read.
   const choice = "shrink-0 rounded-md px-1.5 py-0.5 text-[11.5px] text-fg hover:bg-hover";
-  const staleRow = artifact.gone ? (
+  const staleRow = gone ? (
     <div role="status" data-artifact-gone className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-3 text-[11.5px] text-warn">
       <span className="min-w-0 flex-1">{t("The file was deleted elsewhere. Your text is still here — saving creates the file again.")}</span>
       <button type="button" className={choice} onClick={() => { forgetDraft(); onClose(); }}>{t("Discard changes")}</button>
@@ -663,6 +681,13 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
         </>}
       </div>
       {showTheirs && theirs && <pre data-artifact-theirs className="cb-scroll mt-2 max-h-[40vh] overflow-auto whitespace-pre-wrap break-words border-y border-edge py-2 font-mono text-[12px] leading-relaxed text-fg">{theirs.content}</pre>}
+    </div>
+  );
+
+  const failedRow = failed && !gone && (
+    <div role="alert" data-artifact-unread className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-3 text-[11.5px] text-danger">
+      <span className="min-w-0 flex-1">{t("The file could not be read: {error}", { error: failed.error })}</span>
+      <button type="button" className={choice} onClick={onReread}>{t("Try again")}</button>
     </div>
   );
 
@@ -809,6 +834,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
             </button>
           </div>
         )}
+        {failedRow}
         <div className={selfScrolling ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "cb-scroll min-h-0 flex-1 overflow-auto p-4"}>
           {liveDoc ? (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -856,7 +882,7 @@ export function ArtifactModal({ artifact, content, loading, downloadUrl, inlineU
             <OfficePreview url={previewUrl} name={artifact.name} />
           ) : content?.encoding === "utf8" ? (
             read(content)
-          ) : (
+          ) : failed ? null : (
             <div className="grid h-full place-items-center px-5 text-center text-[12.5px] text-dim">
               <div>
                 <p>{t("No preview is available for this file type.")}</p>

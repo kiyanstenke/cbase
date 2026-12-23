@@ -50,6 +50,7 @@ import { useConfirm } from "@/components/Prompts";
 import { useT } from "@/lib/i18n";
 import { inShell } from "@/lib/shell-bridge";
 import { isMac } from "@/lib/chat-bar";
+import { forgetArtifactDrafts } from "@/lib/artifact-draft";
 import type { PermReq } from "@/components/PermissionPrompt";
 import type { Bubble } from "@/components/chat/chatBubbles";
 import {
@@ -214,6 +215,7 @@ const deleted = new Set<string>();
 export const chatIsDeleted = (chatKey: string): boolean => deleted.has(chatKey);
 export function chatDeleted(chatId: string): void {
   deleted.add(chatId);
+  forgetArtifactDrafts(chatId);
   for (const t of loadStatus(chatId).tabs) {
     const p = tabBuffer(t);
     if (dismissesDeletedChat(p, readDraft(read(draftKey(chatId, keyName(t)))))) p?.dismiss();

@@ -26,6 +26,7 @@ import { relative } from "@/lib/chat-format";
 import { dateLocale } from "@/lib/i18n";
 import { chatWorking, type WorkflowChats } from "@/lib/workflow-chats";
 import { contextFilesSentence } from "@/lib/archive";
+import { forgetArtifactDrafts } from "@/lib/artifact-draft";
 import { CHAT_TREE_COLLAPSED_KEY, chatTree, parseCollapsed, toggleCollapsed, type ChatTreeRow } from "@/lib/chat-tree";
 
 // The chat list of the Coding chat: the WHOLE left side as ONE fragment: the docked list (`<aside>`, animated width), the rail of
@@ -293,6 +294,7 @@ export function ChatListPane(props: ChatListPaneProps) {
     const files = set ? ` ${set}` : "";
     if (!(await question(t("Delete folder \"{name}\"? The chats inside are kept and simply move out of the folder.", { name: folder.name }) + files, { ok: t("Delete"), danger: true }))) return;
     await api(`/api/chat-folders/${folder.id}`, { method: "DELETE" });
+    forgetArtifactDrafts(`folder/${folder.id}`);
     setFolderView((cur) => (cur?.id === folder.id ? null : cur));
     await loadList();
     onChanged?.();

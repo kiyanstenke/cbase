@@ -23,6 +23,7 @@ import {
   type ArchiveChatEntry, type ChatFolder,
 } from "@/lib/api";
 import { CHATS_DELETED, archiveEventImmediately, archiveGroups, archiveSearch, archiveRowLabel, bundler, folderPermanentlyProcedure } from "@/lib/archive";
+import { forgetArtifactDrafts } from "@/lib/artifact-draft";
 import { dateLocale, useT } from "@/lib/i18n";
 import { useConfirm } from "@/components/Prompts";
 import { BackButton, Chevron, DotsIcon, Menu, MenuEntry, MenuSeparator, Search } from "@/components/CbKit";
@@ -118,6 +119,7 @@ export function ArchiveView({
     } catch (e) { setError((e as Error).message); return; }
     if (r.status === "without-counts") { setError(t("The numbers for the confirmation could not be loaded — nothing was deleted. Please try again.")); return; }
     if (r.status !== "deleted") return;
+    forgetArtifactDrafts(`folder/${o.id}`);
     if (r.ids.length) window.dispatchEvent(new CustomEvent<string[]>(CHATS_DELETED, { detail: r.ids }));
     onChanged();
   }

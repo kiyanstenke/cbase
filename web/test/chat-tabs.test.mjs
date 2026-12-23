@@ -91,7 +91,9 @@ const SABOTAGES = {
   "main becomes a copy": { old: "name && name !== \"main\" ?", fresh: "name ?", catches: "target" },
   "rename hits another target": { old: "    } else if (!o.onlyCompare && targetEqual(t.target, target)) {\n      if (t.kind !== \"diff\")", fresh: "    } else if (!o.onlyCompare) {\n      if (t.kind !== \"diff\")", catches: "rename" },
   "cleanup without loaded list": { old: "  if (!loaded) return out;\n", fresh: "", catches: "cleanUp" },
-  "cleanup hits the draft": { old: "if (!chat || chat.includes(\"@\") || known.has(chat)) continue;", fresh: "if (!chat || known.has(chat)) continue;", catches: "cleanUp" },
+  "cleanup hits the draft": { old: "if (!chat || chat.includes(\"@\") || chat.includes(\"/\") ||", fresh: "if (!chat || chat.includes(\"/\") ||", catches: "cleanUp" },
+  "cleanup asks for a folder as a chat": { old: "chat.includes(\"@\") || chat.includes(\"/\") ||", fresh: "chat.includes(\"@\") ||", catches: "cleanUp" },
+  "cleanup leaves the artifacts' drafts": { old: "    else if (k.startsWith(ARTIFACT_DRAFT_PREFIX)) chat = k.slice(ARTIFACT_DRAFT_PREFIX.length).split(\":\")[0];\n", fresh: "", catches: "cleanUp" },
   "Left without wrap-around": { old: "case \"ArrowLeft\": return { kind: \"focus\", target: queue[(i - 1 + n) % n] };", fresh: "case \"ArrowLeft\": return { kind: \"focus\", target: queue[Math.max(0, i - 1)] };", catches: "keyPress" },
   "Delete closes the chat": { old: "case \"Delete\": return now === CHAT ? null : { kind: \"close\", target: now };", fresh: "case \"Delete\": return { kind: \"close\", target: now };", catches: "keyPress" },
   "Space does not open": { old: "case \"Enter\": case \" \":", fresh: "case \"Enter\":", catches: "keyPress" },
@@ -485,11 +487,11 @@ const CHECKS = {
     assert.equal(w.active, k(d("src/a.ts", K)), "the active deleted tab hands over to its neighbour");
   },
   cleanUp(m) {
-    const keys = ["cbase-chat-tabs:c1", "cbase-chat-tabs:c2", `cbase-chat-tab-draft:c2|${m.key(d("a.ts"))}`, "cbase-chat-tabs:draft@w1", "cbase-chat-tab-draft:draft@w1|x", "foreign"];
+    const keys = ["cbase-chat-tabs:c1", "cbase-chat-tabs:c2", `cbase-chat-tab-draft:c2|${m.key(d("a.ts"))}`, "cbase-chat-tabs:draft@w1", "cbase-chat-tab-draft:draft@w1|x", "cbase-artifact-draft:c2:a/b.md", "cbase-artifact-draft:c1:a.md", "cbase-artifact-draft:folder/f1:c.md", "foreign"];
     assert.equal(m.cleanupCandidates(keys, new Set(["c1"]), false).size, 0, "without a loaded list no candidate (empty is not unknown)");
     const r = m.cleanupCandidates(keys, new Set(["c1"]), true);
     assert.deepEqual([...r.keys()], ["c2"], "only chats outside the list, never the draft");
-    assert.equal(r.get("c2").length, 2, "list AND draft of the chat");
+    assert.equal(r.get("c2").length, 3, "list AND drafts of the chat, an artifact's too");
   },
 };
 

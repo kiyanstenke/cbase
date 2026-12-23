@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/lib/i18n";
 import { ArtifactTree, artifactDirPath, artifactKey, artifactOpener, useArtifactInFront, type ChatArtifact } from "@/components/ArtifactBrowser";
+import { UnsavedArtifacts } from "@/components/UnsavedArtifacts";
 import { OutputsFolder } from "@/components/chat/OutputsFolder";
 import { openViewTab } from "@/lib/chat-tabs";
 import type { ViewSource } from "@/lib/viewer/source";
@@ -101,6 +102,7 @@ export function FilesBeside({ chatId, nudge, source }: { chatId: string; nudge: 
             : !artifacts.length
               ? <p className="px-3 py-2 text-[11.5px] text-dim">{t("Nothing here yet.")}</p>
               : <div className="pl-[13px]"><ArtifactTree artifacts={artifacts} openDirs={dirs} onToggleDir={toggleDir} onOpenFile={openArtifact} selectedKey={shownKey} /></div>)}
+          {artifactsOpen && <UnsavedArtifacts owners={[{ id: chatId, chatId }]} files={artifacts} onOpen={openArtifact} />}
         </div>
       </div>
       <div

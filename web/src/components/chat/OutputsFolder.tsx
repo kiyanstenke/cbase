@@ -12,7 +12,7 @@
 //                  Markdown directly, other text as source (up to 1 MiB), everything else as a download. Always mounted
 //                  in the bar: a click on a path in the chat opens the file and the bar on Artifacts (`onJump`).
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArtifactModal, FULL_MAX, artifactIsText, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
+import { ArtifactModal, FULL_MAX, artifactIsText, failedReading, type ArtifactReading, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
 import { loadText } from "@/components/viewer/viewer-file";
 import { openViewTab } from "@/lib/chat-tabs";
 import { viewLink, type ViewSource } from "@/lib/viewer/source";
@@ -220,7 +220,8 @@ export function OutputsWindow({ chatId, workspaceId, onJump }: { chatId: string 
   const jump = useOutputsJump();
   const state = useOutputs(chatId);
   const [content, setContent] = useState<ChatArtifactContent | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [reading, setReading] = useState<ArtifactReading>("idle");
+  const [attempt, setAttempt] = useState(0);
   // "Load anyway" (spec "Datei-Viewer" E11): the file whose whole text (up to 20 MiB) was asked for.
   const [fullFor, setFullFor] = useState<string | null>(null);
 
@@ -243,17 +244,21 @@ export function OutputsWindow({ chatId, workspaceId, onJump }: { chatId: string 
   const full = !!file && fullFor === file.path;
   useEffect(() => {
     setContent(null);
+    setReading("idle");
     if (!file || !chatId) return;
     const text = artifactIsText(file.mime, file.path);
     if (!text || file.size > FULL_MAX) return;
     const ac = new AbortController();
-    setLoading(true);
+    setReading("loading");
     loadText({ type: "output", chatId, path: file.path }, full ? FULL_MAX : PREVIEW_MAX, ac.signal)
-      .then((r) => { if (!ac.signal.aborted) setContent({ ...file, offset: 0, nextOffset: null, truncated: r.truncated, encoding: "utf8", content: r.text }); })
-      .catch(() => { if (!ac.signal.aborted) setContent(null); })
-      .finally(() => { if (!ac.signal.aborted) setLoading(false); });
+      .then((r) => {
+        if (ac.signal.aborted) return;
+        setContent({ ...file, offset: 0, nextOffset: null, truncated: r.truncated, encoding: "utf8", content: r.text });
+        setReading("idle");
+      })
+      .catch((e) => { if (!ac.signal.aborted) setReading(failedReading(e)); });
     return () => ac.abort();
-  }, [file, chatId, full]);
+  }, [file, chatId, full, attempt]);
 
   if (!file || !chatId) return null;
   const source: ViewSource = { type: "output", chatId, path: file.path };
@@ -262,7 +267,8 @@ export function OutputsWindow({ chatId, workspaceId, onJump }: { chatId: string 
     <ArtifactModal
       artifact={file}
       content={content}
-      loading={loading}
+      reading={reading}
+      onReread={() => setAttempt((n) => n + 1)}
       downloadUrl={outputUrl(chatId, file.path)}
       inlineUrl={outputUrl(chatId, file.path, true)}
       previewUrl={officeDocument(file.name) ? outputPreviewUrl(chatId, file.path) : undefined}

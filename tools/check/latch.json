@@ -614,6 +614,7 @@
     "viewer-ios.test.mjs",
     "artifacts-tab.test.mjs",
     "artifact-editor.test.mjs",
+    "artifact-unread.test.mjs",
     "settings-loaded.test.mjs",
     "workflow-save.test.mjs",
     "editor-drafts-ios.test.mjs",

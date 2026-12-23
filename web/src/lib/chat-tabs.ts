@@ -589,6 +589,8 @@ export function removeFiles(state: TabState, target: TabTarget, path: string, di
 
 export const STORAGE_PREFIX = "cbase-chat-tabs:";
 export const DRAFT_PREFIX = "cbase-chat-tab-draft:";
+/** The unsaved text of an artifact: `<chat>:<path>`, or `folder/<id>:<path>` for a chat folder's context (lib/artifact-draft.ts). */
+export const ARTIFACT_DRAFT_PREFIX = "cbase-artifact-draft:";
 /** The collapse state of the file tree: ONCE for all chats. */
 export const TREE_TO_KEY = "cbase-chat-code-tree-closed";
 /** The state key of a draft (new chat before the first send): `@` appears in no chat id. */
@@ -719,7 +721,8 @@ export function cleanupCandidates(keys: readonly string[], known: ReadonlySet<st
     let chat: string | null = null;
     if (k.startsWith(STORAGE_PREFIX)) chat = k.slice(STORAGE_PREFIX.length);
     else if (k.startsWith(DRAFT_PREFIX)) chat = k.slice(DRAFT_PREFIX.length).split("|")[0];
-    if (!chat || chat.includes("@") || known.has(chat)) continue;
+    else if (k.startsWith(ARTIFACT_DRAFT_PREFIX)) chat = k.slice(ARTIFACT_DRAFT_PREFIX.length).split(":")[0];
+    if (!chat || chat.includes("@") || chat.includes("/") || known.has(chat)) continue;
     out.set(chat, [...(out.get(chat) ?? []), k]);
   }
   return out;

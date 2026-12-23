@@ -10,7 +10,7 @@ import { chatDeleteProcedure, chatDescendants } from "@/lib/chat-tree";
 import { FlatContext } from "@/components/CbKit";
 import { resultToText } from "@/components/AssistantBlocks";
 import { isGateWaitRow } from "@/lib/credit";
-import { artifactIsText, artifactKey, artifactOpener, ArtifactModal, ArtifactsEmpty, leaveArtifact, afterTheSave, FULL_MAX, unsavedArtifact, type ArtifactViewer, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
+import { artifactIsText, artifactKey, artifactOpener, ArtifactModal, ArtifactsEmpty, leaveArtifact, afterTheSave, FULL_MAX, unsavedArtifact, failedReading, type ArtifactReading, type ArtifactViewer, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
 import { ARTIFACTS, openViewTab } from "@/lib/chat-tabs";
 import { AT_PARAMETER, VIEW_PARAMETER, viewFromAddress, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { type PermReq } from "@/components/PermissionPrompt";
@@ -138,7 +138,7 @@ export function ChatPane({
   useAutoCollapse(1250, rightSidebarOpen, setRightSidebarOpenState);
   const [artifactSelected, setArtifactSelected] = useState<ChatArtifact | null>(null);
   const [artifactContent, setArtifactContent] = useState<ChatArtifactContent | null>(null);
-  const [artifactLoading, setArtifactLoading] = useState(false);
+  const [artifactReading, setArtifactReading] = useState<ArtifactReading>("idle");
   const [uploading, setUploading] = useState(false);
   // Copying a bubble (index → brief "copied" check mark).
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
@@ -386,17 +386,15 @@ export function ChatPane({
     artifactSelectedRef.current = artifact;
     const chatId = activeIdRef.current, text = !!chatId && artifactIsText(artifact.mime, artifact.path);
     const isOpen = () => activeIdRef.current === chatId && !!artifactSelectedRef.current && artifactKey(artifactSelectedRef.current) === artifactKey(artifact);
-    if (!reload) { setArtifactContent(null); setArtifactLoading(text); }
+    if (!reload) { setArtifactContent(null); setArtifactReading(text ? "loading" : "idle"); }
     if (!text) return;
     try {
       // Shared artifacts (chat folders) belong to another chat: the server checks via the folder whether this chat may see them.
       const from = artifact.chatId && artifact.chatId !== chatId ? `&chatId=${encodeURIComponent(artifact.chatId)}` : "";
       const content = await api<ChatArtifactContent>(`/api/chats/${chatId}/artifacts/file?path=${encodeURIComponent(artifact.path)}${from}&maxBytes=${maxBytes}`);
-      if (isOpen() && (!reload || artifactSelectedRef.current?.sha256 === content.sha256)) setArtifactContent(content);
-    } catch (e) {
-      if (!reload && isOpen()) setArtifactContent({ ...artifact, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: String(e) });
-    } finally {
-      if (!reload && isOpen()) setArtifactLoading(false);
+      if (isOpen() && (!reload || artifactSelectedRef.current?.sha256 === content.sha256)) { setArtifactContent(content); setArtifactReading("idle"); }
+    } catch (e) { // a state of its own, never the content; of a reload only while no newer one runs
+      if (isOpen() && (!reload || artifactSelectedRef.current?.sha256 === artifact.sha256)) setArtifactReading(failedReading(e));
     }
   }
   selectArtifactRef.current = artifactOpener.current = selectArtifact; // the tree in the middle opens the same way (FilesBeside)
@@ -444,7 +442,7 @@ export function ChatPane({
       const { file, content } = afterTheSave(isOpen, saved, text);
       artifactSelectedRef.current = file;
       setArtifactSelected(file);
-      setArtifactContent(content);
+      setArtifactContent(content); setArtifactReading("idle");
     }
     await loadArtifacts(chatId);
     return saved.sha256;
@@ -1972,7 +1970,8 @@ export function ChatPane({
           slot={tabView.kind === ARTIFACTS ? tabView.slot : null}
           artifact={artifactSelected}
           content={artifactContent}
-          loading={artifactLoading}
+          reading={artifactReading}
+          onReread={() => { void selectArtifact(artifactSelected); }}
           downloadUrl={artifactUrl(activeId, artifactSelected.path, false, artifactSelected.chatId)}
           inlineUrl={artifactUrl(activeId, artifactSelected.path, true, artifactSelected.chatId)}
           onClose={closeArtifact}
