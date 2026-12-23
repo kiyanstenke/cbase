@@ -77,6 +77,12 @@ async function ensureNetwork(userId) {
 
 // One ensureRunning per user at a time (single flight) — parallel requests share the start.
 const inflight = new Map();
+// The administration's stop per user while it runs: userId → its promise (see `stop`).
+const stopping = new Map();
+// Whether the user may have a running container at all: `(userId) => boolean`. Set by index.js (users.js isActive), like the
+// resources source above.
+let activeSource = null;
+export function setActiveSource(fn) { activeSource = typeof fn === "function" ? fn : null; }
 // One destroy per user at a time: userId → { p: promise of the report, purge }. While it runs, ensureRunning refuses.
 const teardown = new Map();
 // How long a RUNNING but unresponsive container gets before it counts as broken. Adjustable only for the test (which would
@@ -98,7 +104,8 @@ const replaceAfterMs = () => {
 const unhealthySince = new Map();
 const GAP_MS = () => 2 * GRACE_MS + 60_000;
 // How long a STARTED container (docker start, docker run, a successor under the same name) gets until its first answer.
-const START_MS = Number(process.env.GW_HEALTH_START_MS || 90_000);
+// Read at runtime; only the tests set it.
+const startMs = () => Number(process.env.GW_HEALTH_START_MS || 90_000);
 // How long a name without a container is watched for a successor before the gateway creates one itself: a deploy stops, removes
 // and creates in one go, the name is free only for a moment.
 const SUCCESSOR_MS = Math.min(10_000, GRACE_MS);
@@ -259,8 +266,9 @@ function probeHealth(port) {
 // Wait until the container of this NAME answers. A deploy swaps it at any moment (stop, rm, run under the same name) — a port read
 // once would then be knocked at until the deadline, and the host may meanwhile have given it to ANOTHER user's container. Hence
 // every round reads the name first and asks the port it finds; a successor gets its own full window. Returns `{ port }`, or
-// `{ info, waitedMs }`: what stands under the name after the window (null = nothing).
-async function followToHealth(name, info, windowMs) {
+// `{ info, waitedMs }`: what stands under the name after the window (null = nothing). `stillWanted` throws when the wait is over for
+// another reason (bringUp).
+async function followToHealth(name, info, windowMs, stillWanted) {
   let id = info?.Id;
   let from = Date.now();
   let goneSince = info ? null : from;
@@ -272,10 +280,11 @@ async function followToHealth(name, info, windowMs) {
     if (up && !port) return { info, waitedMs: now - from }; // no way to it, waiting changes nothing
     if (now - from >= windowMs || (goneSince !== null && now - goneSince >= SUCCESSOR_MS)) return { info, waitedMs: now - from };
     await new Promise((r) => setTimeout(r, 500));
+    stillWanted();
     info = await inspectExactly(name).catch(() => info); // docker silent: unknown is not "gone"
     if (!info) { goneSince ??= Date.now(); continue; }
     goneSince = null;
-    if (info.Id !== id) { id = info.Id; from = Date.now(); windowMs = START_MS; }
+    if (info.Id !== id) { id = info.Id; from = Date.now(); windowMs = startMs(); }
   }
 }
 
@@ -288,6 +297,7 @@ function bookSilence(userId, id, waitedMs) {
   return now - since;
 }
 const busyError = () => Object.assign(new Error("The backend is busy and not answering — try again in a moment"), { status: 503, busy: true });
+const stoppedError = () => Object.assign(new Error("The environment is being stopped — try again in a moment"), { status: 503 });
 
 // Make sure the user's container is running and healthy. Returns { port }.
 // While destroy() runs for this user, ensureRunning creates NOTHING (no start, no run) — a request arriving mid-delete would
@@ -309,17 +319,25 @@ export function ensureRunning(userId) {
 
 async function bringUp(userId) {
   const name = cname(userId);
+  // Whoever stops, removes or locks meanwhile has the last word: a request that has been waiting since before must not undo it by
+  // starting, replacing or creating. Asked in every round of the wait and before every change. (A deploy's stop comes from outside
+  // and is not meant here.)
+  const stillWanted = () => {
+    if (stopping.has(userId) || teardown.has(userId) || activeSource?.(userId) === false) throw stoppedError();
+  };
   let info = await inspect(name);
   let started = false;
 
   while (info) {
     let startError = null;
     if (!info.State?.Running) {
+      stillWanted();
       started = true;
       startError = await docker(["start", name]).then(() => null, (e) => e);
     }
     // A failed start gets only the moment in which a deploy may have taken the container away.
-    const seen = await followToHealth(name, info, info.State?.Running ? GRACE_MS : startError ? SUCCESSOR_MS : START_MS);
+    const seen = await followToHealth(name, info, info.State?.Running ? GRACE_MS : startError ? SUCCESSOR_MS : startMs(), stillWanted);
+    stillWanted();
     if (seen.port) { unhealthySince.delete(userId); return { port: seen.port }; }
     info = seen.info;
     if (!info) break; // removed, and nobody created a successor
@@ -344,11 +362,12 @@ async function bringUp(userId) {
     unhealthySince.delete(userId);
     // Removal is by ID, never by name: the name may belong to someone else by now (the volume stays). Project containers first
     // with a long deadline — no stop path begins with `rm -f` of a running B.
-    await stopProjectContainer(info.Id);
+    await stopProjectContainer(info.Id).then(stillWanted);
     await docker(["rm", "-f", info.Id]).catch(() => {});
     break;
   }
 
+  stillWanted();
   const net = await ensureNetwork(userId);
   // `--stop-timeout`: the deadline for every `docker stop` without `-t` (host reboot, `docker restart`).
   const args = ["run", "-d", "--init", "--stop-timeout", String(B_STOP_DEADLINE), "--name", name,
@@ -381,6 +400,7 @@ async function bringUp(userId) {
   // server/backend/electron/server/projectbox/creation.js. A swap keeps it (container env, not image env).
   if (process.env.CBASE_SUBNET_BLOCK_LIST) args.push("-e", `CBASE_SUBNET_BLOCK_LIST=${process.env.CBASE_SUBNET_BLOCK_LIST}`);
   args.push(IMAGE);
+  stillWanted();
   console.log(`[gateway] ${name}: creating container (${IMAGE})`);
   try { await docker(args); }
   catch (e) {
@@ -388,7 +408,8 @@ async function bringUp(userId) {
     if (!/container name .*already in use/i.test(e.stderr)) throw e;
     console.log(`[gateway] ${name}: someone else created the container in the meantime — adopted`);
   }
-  const seen = await followToHealth(name, await inspect(name), START_MS);
+  const seen = await followToHealth(name, await inspect(name), startMs(), stillWanted);
+  stillWanted();
   if (seen.port) return { port: seen.port };
   if (!seen.info?.State?.Running) throw new Error("Container was created but does not stay up");
   if (!hostPortOf(seen.info)) throw new Error("Container started, but no host port assigned");
@@ -454,17 +475,28 @@ export async function nextScheduleOccurrence(userId) {
 }
 
 // Idle stop: TERM to the backend, which runs the stop chain, with the deadline above it (10 s would end a dockerd by SIGKILL
-// before its containers are down).
-export async function stop(userId) {
+// before its containers are down). A request that arrives meanwhile waits and starts the container again.
+export async function idleStop(userId) {
   await docker(["stop", "-t", String(B_STOP_DEADLINE), cname(userId)]).catch(() => {});
+}
+
+// The administration's stop holds against requests that are already waiting: it ends a running bringUp (`stillWanted`, 503), awaits
+// it — a `docker start` or `run` already on its way would otherwise overtake the stop —, then stops. A request that arrives before
+// it is through ends the same way; one after it starts the container again. A second stop shares the first.
+export function stop(userId) {
+  if (stopping.has(userId)) return stopping.get(userId);
+  const p = Promise.resolve(inflight.get(userId)).catch(() => {}).then(() => idleStop(userId)).finally(() => stopping.delete(userId));
+  stopping.set(userId, p);
+  return p;
 }
 
 // Restart (administration): a running start is awaited (otherwise the stop would overtake its `run`), then the same stop as
 // above, then the same start as on any request. During a teardown 409 — the user is being removed.
 export async function restart(userId) {
   if (teardown.has(userId)) throw conflict("This user's environment is currently being removed");
+  await stopping.get(userId);
   await inflight.get(userId)?.catch(() => {});
-  await stop(userId);
+  await idleStop(userId);
   return ensureRunning(userId);
 }
 

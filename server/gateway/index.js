@@ -51,6 +51,8 @@ users.initUsers(DATA_DIR);
 let setupToken = users.countUsers() === 0 ? ensureSetupToken(DATA_DIR) : null;
 // Every creation of a user container reads that user's limits from gateway.db (without a row: the unit applies).
 containers.setResourcesSource((userId) => users.getResources(userId));
+// And no start goes on for a user who was locked or deleted while it was waiting.
+containers.setActiveSource((userId) => users.isActive(userId));
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 const send = (res, code, obj) => {
@@ -724,11 +726,13 @@ async function handle(req, res) {
       // /api/ingest/* is a path like any other: there is no delivery token any more, 401 without a session — and no B is woken.
       const sess = sessionOf(req);
       if (!sess) return send(res, 401, { error: "not signed in", gateway: true });
-      const { port } = await ensureBackend(sess.user.id);
-      // the session no longer holds after the wait (locked, deleted, new password) — then no stream that would stay open afterwards.
-      if (sessionOf(req)?.user.id !== sess.user.id) return send(res, 401, { error: "not signed in", gateway: true });
+      const signedIn = () => sessionOf(req)?.user.id === sess.user.id;
+      const ready = await ensureBackend(sess.user.id).catch((e) => { if (signedIn()) throw e; });
+      // the session no longer holds after the wait (locked, deleted, new password) — then no stream that would stay open afterwards,
+      // and that is the answer, even if the lock is also what ended the wait.
+      if (!signedIn()) return send(res, 401, { error: "not signed in", gateway: true });
       connections.add(sessionTokenOf(req), res);
-      return proxyRequest(req, res, { port, userId: sess.user.id, onActivity: () => touch(sess.user.id) });
+      return proxyRequest(req, res, { port: ready.port, userId: sess.user.id, onActivity: () => touch(sess.user.id) });
     }
 
     // ── Static UI ──
@@ -783,11 +787,12 @@ async function upgrade(req, socket, head) {
     const userId = users.getSession(session)?.user.id;
     if (!userId) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); socket.destroy(); return; }
 
-    const { port } = await ensureBackend(userId);
+    const signedIn = () => users.getSession(session)?.user.id === userId;
+    const ready = await ensureBackend(userId).catch((e) => { if (signedIn()) throw e; });
     if (socket.destroyed) return; // the client left during the wait
     // Signed out, locked, deleted or given a new password during the wait — then no tunnel. closeStreams saw only the sockets
     // already carried in that time; this one would otherwise have stayed open after the lock.
-    if (users.getSession(session)?.user.id !== userId) {
+    if (!signedIn()) {
       try { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); } catch {}
       socket.destroy();
       return;
@@ -796,9 +801,9 @@ async function upgrade(req, socket, head) {
     connections.add(session, socket);
     const done = trackStream(userId, socket); // open tunnel = active (idle reaper); closable via closeStreams
 
-    const up = net.connect({ host: "127.0.0.1", port }, () => {
+    const up = net.connect({ host: "127.0.0.1", port: ready.port }, () => {
       // Reconstruct the original upgrade request; do not leak the cookie into the container.
-      const h = { ...req.headers, host: `127.0.0.1:${port}` };
+      const h = { ...req.headers, host: `127.0.0.1:${ready.port}` };
       delete h.cookie;
       const lines = [`GET ${req.url} HTTP/1.1`];
       for (const [k, v] of Object.entries(h)) for (const vv of (Array.isArray(v) ? v : [v])) lines.push(`${k}: ${vv}`);
@@ -887,7 +892,7 @@ if (IDLE_STOP_MIN > 0) {
           if (await containers.busy(c.userId)) continue;
           console.log(`[gateway] Idle stop for ${c.userId} (inactive for ${Math.round(idleMs / 60000)} min)`);
           unwatchBackend(c.userId);
-          await containers.stop(c.userId);
+          await containers.idleStop(c.userId);
         }
       }
     } catch (e) { console.error("[gateway] Idle-Reaper:", e?.message || e); }

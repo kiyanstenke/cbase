@@ -16,6 +16,8 @@ import test from "node:test";
 // (server/backend/test/ripcord.mjs): if the waiter never ends because the gateway waits without a cap, it writes "ripcord exec"
 // into the log and ends with 9 — the test turns red (no cap message) instead of hanging.
 // `start` puts after-start.json in place, `run` after-run.json (and the name exists again); with run-fails `run` prints that file on stderr and exits with 125.
+// `start` fails with start-fails and with start-hangs waits for start-gate; "started <name>" in the log is its end. `stop` puts
+// after-stop.json in place.
 // `update` succeeds; with the marker update-fails-once it fails ONCE and first puts after-update-error.json in place as the new
 // inspect.json (a deploy replaced the container at that moment).
 import { RIPCORD_MS } from "../../server/backend/test/ripcord.mjs";
@@ -34,8 +36,20 @@ case "$1" in
     [ -f "${state}/after-run.json" ] && { cp "${state}/after-run.json" "${state}/inspect.json"; rm -f "${state}/gone"; }
     [ -f "${state}/run-fails" ] && { cat "${state}/run-fails" >&2; exit 125; }
     echo new-id ;;
-  start) [ -f "${state}/after-start.json" ] && cp "${state}/after-start.json" "${state}/inspect.json"; : ;;
-  stop) [ -f "${state}/stop-fails" ] && { echo "Error response from daemon: cannot stop" >&2; exit 1; }; : > "${state}/b-stands" ;;
+  start)
+    [ -f "${state}/start-fails" ] && { echo "Error response from daemon: cannot start" >&2; exit 1; }
+    if [ -f "${state}/start-hangs" ]; then
+      i=0
+      while [ ! -f "${state}/start-gate" ]; do
+        i=$((i + 1)); [ "$i" -ge ${RIPCORD_TICKS} ] && { echo "ripcord start" >> "${state}/calls.log"; exit 9; }
+        sleep 0.05
+      done
+    fi
+    [ -f "${state}/after-start.json" ] && cp "${state}/after-start.json" "${state}/inspect.json"
+    echo "started $2" >> "${state}/calls.log" ;;
+  stop)
+    [ -f "${state}/after-stop.json" ] && cp "${state}/after-stop.json" "${state}/inspect.json"
+    [ -f "${state}/stop-fails" ] && { echo "Error response from daemon: cannot stop" >&2; exit 1; }; : > "${state}/b-stands" ;;
   rm) rm -f "${state}/b-stands"; [ -f "${state}/rm-removed" ] && : > "${state}/gone"; : ;;
   volume)
     case "$2" in
@@ -84,7 +98,7 @@ const calls = () => { try { return fs.readFileSync(path.join(state, "calls.log")
 // Also the markers of destroy's report — `rm-removed` (rm makes inspect say "No such object" afterwards), `inspect-fails` (the
 // daemon does not answer), `volume-rm-fails`, and the remembered removed volumes `vol-gone-*`.
 const reset = () => {
-  for (const f of ["calls.log", "b-stands", "gone", "rm-removed", "inspect-fails", "volume-rm-fails", "update-fails-once", "after-update-error.json", "after-start.json", "run-fails"]) { try { fs.unlinkSync(path.join(state, f)); } catch { /* empty */ } }
+  for (const f of ["calls.log", "b-stands", "gone", "rm-removed", "inspect-fails", "volume-rm-fails", "update-fails-once", "after-update-error.json", "after-start.json", "after-stop.json", "run-fails", "start-fails", "start-hangs", "start-gate"]) { try { fs.unlinkSync(path.join(state, f)); } catch { /* empty */ } }
   for (const f of fs.readdirSync(state)) if (f.startsWith("vol-gone-")) fs.rmSync(path.join(state, f), { force: true });
 };
 
@@ -583,19 +597,22 @@ test("while destroy runs, ensureRunning creates nothing (plain message instead o
   }
 });
 
-test("destroy awaits a running start of the same user instead of overtaking it (otherwise its `run` came after the `rm -f`)", async () => {
+test("destroy awaits a `docker start` of the same user that is already on its way instead of overtaking it; the request ends with 503 and creates nothing", async () => {
   reset();
-  const deadPort = await freePort();
-  fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("m26b-old", deadPort));
-  fs.writeFileSync(path.join(state, "after-run.json"), JSON.stringify([{ Id: "m26b-new", State: { Running: true }, NetworkSettings: { Ports: {} } }]));
-  const start = containers.ensureRunning("u-m26b").catch((e) => e); // unhealthy: waits the grace period, removes by id, run
+  fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("m26b-old"));
+  fs.writeFileSync(path.join(state, "after-start.json"), inspectJson("m26b-old", await freePort()));
+  fs.writeFileSync(path.join(state, "start-hangs"), "");
+  const start = containers.ensureRunning("u-m26b").then((r) => r, (e) => e);
+  await during(start, () => calls().some((l) => l.startsWith("start ")));
   const teardown = containers.destroy("u-m26b");
-  await start;
+  await roundTrips();
+  fs.writeFileSync(path.join(state, "start-gate"), "");
+  assert.equal((await start).status, 503);
   await teardown;
-  const c = calls();
-  const run = c.findIndex((l) => l.startsWith("run "));
-  const rmName = c.indexOf("rm -f cbase-u-u-m26b");
-  assert.ok(run >= 0 && rmName > run, `the teardown overtook the start — its run then created an orphaned B: ${c.join(" | ")}`);
+  const c = calls().filter((l) => /^(started|exec|stop|rm|run) /.test(l)).map((l) => l.split(" ").slice(0, 2).join(" "));
+  assert.deepEqual(c, ["started cbase-u-u-m26b", "exec -u", "exec -u", "stop -t", "rm -f"], "the teardown overtook the start, or the start went on");
+  assert.ok(calls().includes("rm -f cbase-u-u-m26b"));
+  reset();
 });
 
 test("destroy reports what is REALLY missing — container and, with purge, both volumes; if `volume rm` fails, nothing is \"purged\"; unknown is not gone", async () => {
@@ -882,6 +899,8 @@ const healthServer = async (port = 0) => {
   await new Promise((r) => srv.listen(port, "127.0.0.1", r));
   return { port: srv.address().port, close: () => new Promise((r) => { srv.closeAllConnections?.(); srv.close(r); }) };
 };
+// Several docker calls one after the other: time enough for what must NOT happen meanwhile (under load at most falsely green).
+const roundTrips = async () => { for (let i = 0; i < 10; i++) await containers.status("u-other"); };
 async function withReplaceAfter(ms, fn) {
   const prior = process.env.GW_UNHEALTHY_REPLACE_MS;
   process.env.GW_UNHEALTHY_REPLACE_MS = String(ms);
@@ -983,4 +1002,65 @@ test("a failing docker: the message for the client is neutral with 502; command 
   assert.equal(e.message, "The environment could not be started — try again in a moment");
   assert.equal(e.reason, "docker run: docker: Error response from daemon: no space left on device");
   assert.match(journal.join("\n"), /cbase-u-u-fails could not be brought up: .*docker run -d .*--name cbase-u-u-fails [\s\S]*no space left on device/);
+});
+
+// ── what the wait must not undo, and what it must not mistake ────────────────────────────────────────────────────────────────
+// A request that has been waiting since before a stop used to start the container again after its window — or, if it had started it
+// itself, to remove and recreate it. Sabotage: `stillWanted` empty => the three rows red (start or rm behind the stop); `stop`
+// without awaiting the running start => "a `docker start` on its way" red.
+const changes = () => calls().filter((l) => /^(start|stop|rm|run) /.test(l)).map((l) => l.split(" ")[0]);
+
+test("the administration's stop, a teardown and a lock end a request that is still waiting (503) — nothing is started, replaced or created; a later request starts it again", async () => {
+  for (const [name, startsItself, end, after] of [
+    ["stop, running", false, (u) => containers.stop(u), ["stop"]],
+    ["stop, started by the request", true, (u) => containers.stop(u), ["start", "stop"]],
+    ["destroy, running", false, (u) => containers.destroy(u), ["stop", "rm"]],
+    ["lock, then stopped from outside", false, async (u) => {
+      containers.setActiveSource((x) => x !== u);
+      fs.copyFileSync(path.join(state, "after-stop.json"), path.join(state, "inspect.json"));
+    }, []],
+  ]) {
+    reset();
+    const user = `u-halt-${after.length}-${startsItself}`;
+    const port = await freePort();
+    fs.writeFileSync(path.join(state, "inspect.json"), startsItself ? stoppedJson("halt-id") : inspectJson("halt-id", port));
+    fs.writeFileSync(path.join(state, "after-start.json"), inspectJson("halt-id", port));
+    fs.writeFileSync(path.join(state, "after-stop.json"), stoppedJson("halt-id"));
+    try {
+      const run = containers.ensureRunning(user).then((r) => r, (e) => e);
+      if (startsItself) await during(run, () => calls().some((l) => l.startsWith("started ")));
+      await nextInspection(run);
+      const ended = end(user);
+      if (name.startsWith("stop")) assert.equal((await containers.ensureRunning(user).then(() => null, (e) => e))?.status, 503, `${name}: a request during the stop`);
+      const e = await run;
+      assert.deepEqual([e.status, e.busy], [503, undefined], `${name}: ${e.message}`);
+      await ended;
+      assert.deepEqual(changes(), after, name);
+    } finally { containers.setActiveSource(null); }
+    if (!name.startsWith("stop")) continue;
+    const up = await healthServer(port);
+    try {
+      assert.deepEqual(await containers.ensureRunning(user), { port }, `${name}: a request after the stop`);
+      assert.deepEqual(changes(), [...after, "start"], name);
+    } finally { await up.close(); }
+  }
+  reset();
+});
+
+test("a `docker start` on its way is awaited by the administration's stop — the stop has the last word", async () => {
+  reset();
+  fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("late-id"));
+  fs.writeFileSync(path.join(state, "after-start.json"), inspectJson("late-id", await freePort()));
+  fs.writeFileSync(path.join(state, "start-hangs"), "");
+  const run = containers.ensureRunning("u-late").then((r) => r, (e) => e);
+  await during(run, () => calls().some((l) => l.startsWith("start ")));
+  const stop = containers.stop("u-late");
+  assert.equal(containers.stop("u-late"), stop, "a second stop shares the first");
+  await roundTrips();
+  fs.writeFileSync(path.join(state, "start-gate"), "");
+  await stop;
+  assert.equal((await run).status, 503);
+  const c = calls().filter((l) => /^(started|stop|rm|run) /.test(l));
+  assert.deepEqual(c, ["started cbase-u-u-late", `stop -t ${containers.B_STOP_DEADLINE} cbase-u-u-late`]);
+  reset();
 });

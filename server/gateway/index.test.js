@@ -20,7 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { prepareSetup } from "./gateway-harness.mjs";
+import { freePort, prepareSetup } from "./gateway-harness.mjs";
 // As a namespace: a missing export (addressKey, checkSlots, users.loginProbation) turns the single test red, not the whole file.
 import * as outerShell from "./outerShell.js";
 import * as users from "./users.js";
@@ -85,6 +85,32 @@ test("a client reset while the upgrade handler waits on ensureBackend does not e
     assert.equal((await fetch(`${gw.base}/gw/info`)).status, 200);
     assert.equal(gw.alive(), true);
   } finally { await gw.end(); }
+});
+
+// Sabotage: index.js without setActiveSource => the lock red (a `start` for the locked user); the route calling idleStop => the stop red.
+test("the administration stops or locks a user whose request still waits: the request ends with 503 (stopped) or 401 (locked) and the container stays down", async () => {
+  for (const [method, sub, body, status, expected] of [["POST", "/stop", undefined, 503, ["stop"]], ["PATCH", "", { locked: true }, 401, []]]) {
+    const gw = await prepareSetup();
+    try {
+      const admin = gw.users.createUser({ username: "maintainer", password: "correct-123", role: "admin" });
+      const u = gw.users.createUser({ username: "guest", password: "correct-123" });
+      const [a, c] = [admin, u].map((x) => `cbase_gw=${gw.users.createSession(x.id)}`);
+      await gw.start();
+      fs.writeFileSync(path.join(gw.state, "port"), String(await freePort())); // running, but busy
+      const name = `cbase-u-${u.id}`;
+      const seen = () => gw.calls().filter((l) => l === `inspect ${name}`).length;
+      const before = seen();
+      const waiting = fetch(`${gw.base}/api/chats`, { headers: { cookie: c } });
+      await gw.waitUntil(() => seen() > before);
+      const r = await fetch(`${gw.base}/gw/admin/users/${u.id}${sub}`, { method, headers: { cookie: a }, body: body && JSON.stringify(body) });
+      assert.equal(r.status, 200, await r.text());
+      if (!expected.length) gw.container(name, { stopped: true }); // goes down by itself while the locked user's request waits
+      const w = await waiting;
+      assert.equal(w.status, status, await w.text());
+      assert.deepEqual(gw.calls().filter((l) => /^(start|stop|rm|run) /.test(l)).map((l) => l.split(" ")[0]), expected);
+      assert.equal(fs.existsSync(path.join(gw.state, `stopped-${name}`)), true);
+    } finally { await gw.end(); }
+  }
 });
 
 // Sabotage: the 502 in `up.on("error")` without the look at bytesRead => red ("HTTP/1.1 502" behind the 101).
