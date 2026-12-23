@@ -18,7 +18,8 @@ import { InstanceChoiceError, instanceChoice } from "../runs/instance-switch.js"
 import { deliverUserPrompt } from "../runs/queue.js";
 import { depositHint } from "../runs/hints.js";
 import { pendingRunInputs, running, runStreamText, stopRun } from "../runs/state.js";
-import { maybeAutoTitle } from "../runs/post-run.js";
+import { parkedAfterSwitch } from "../runs/auto-continue.js";
+import { maybeAutoTitle, switchChatProvider } from "../runs/post-run.js";
 import { instanceForChat } from "../runs/instance.js";
 import {
   CONTEXT_SOURCE, PREFS_DEFAULT, PREFS_SETTING, PREVIEW_MAX, QUESTION_KIND, QUESTION_MAX, TITLE_MAX, chipFunctionIds, chipsFrom, chipsText,
@@ -201,13 +202,14 @@ export async function patchThread(chat, b) {
   const run = runValues(body, { partial: true });
   if (run.error) return fail(400, run.error);
   if (run.values.provider !== undefined && run.values.provider !== providerForChat(chat)) {
-    // The session is the provider's: a switch starts the next turn in a fresh session (as chats/routes.js does).
-    fields.provider = run.values.provider;
-    fields.claudeSessionId = null;
-    fields.contextTokens = 0;
-    if (run.values.model === undefined) fields.model = defaultModelFor(run.values.provider);
-  }
-  if (run.values.model !== undefined) fields.model = run.values.model || defaultModelFor(fields.provider ?? providerForChat(chat));
+    // The session is the provider's: the thread goes over with a summary of what was asked and answered, as every chat does
+    // (post-run.js switchChatProvider) — not beside a turn, which still writes its session for the old provider.
+    if (running.has(chat.id)) return fail(409, T("The thread is still answering"), { running: true });
+    const provider = run.values.provider;
+    try { await switchChatProvider(chat, { provider, model: run.values.model || defaultModelFor(provider) }); }
+    catch (e) { return fail(409, e?.message || String(e), { code: "PROVIDER_NOT_SWITCHED" }); }
+    await parkedAfterSwitch(store.getChat(chat.id));
+  } else if (run.values.model !== undefined) fields.model = run.values.model || defaultModelFor(providerForChat(chat));
   if (run.values.effort !== undefined) fields.effort = run.values.effort;
   if (body.archived !== undefined) {
     if (typeof body.archived !== "boolean") return fail(400, T("archived must be a boolean"));

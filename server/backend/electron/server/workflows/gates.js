@@ -12,7 +12,7 @@ import { cancelAutoContinue, emitAutoContinue, isLimitError, clearAwayJudgeRow, 
 import { clearAutoContinueTimer } from "../runs/limit-gate.js";
 import { dismissAsk, openAskOf } from "../runs/ask.js";
 import { doRun } from "../runs/do-run.js";
-import { doneJudgeModel, driveWorkflow, finishWorkflow, jsonObject, judgeNodeDone, limitEndNote, verdictOneshot } from "./driver.js";
+import { doneJudgeModel, driveWorkflow, finishWorkflow, jsonObject, judgeNodeDone, limitEndNote, providerDue, verdictOneshot } from "./driver.js";
 import { running, stopRun, waitForRunEnd, workflowDecidesOn, workflowDecidesOff } from "../runs/state.js";
 import { changeAgenda } from "../agenda/change.js";
 import { AgendaError } from "../agenda/operations.js";
@@ -1027,7 +1027,7 @@ function workflowRunsHook({ flows }) {
     if (gateOpen) {
       workflowGateAfterRun(chat, output).catch((e) => console.error("[resume] workflow gate", r.chatId, "failed:", e?.message || e));
     } else {
-      driveWorkflow(r.chatId, output).catch((e) => console.error("[resume] workflow", r.chatId, "failed:", e?.message || e));
+      driveWorkflow(r.chatId, output, { change: lastStep ? null : providerDue(chat, store.getWorkflow(r.workflowId)) }).catch((e) => console.error("[resume] workflow", r.chatId, "failed:", e?.message || e));
     }
   }
 }

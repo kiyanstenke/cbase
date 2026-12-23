@@ -23,7 +23,7 @@ import { autoContinueEnabled } from "./limit-gate.js";
 import { autoContinueView, cancelAutoContinue, fireAutoContinue, parkedAfterSwitch } from "./auto-continue.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { cancelRunInput, deliverUserPrompt, freeEntries, publicPendingInputs, controlNow } from "./queue.js";
-import { compactChatContext, maybeAutoTitle } from "./post-run.js";
+import { compactChatContext, maybeAutoTitle, switchChatProvider } from "./post-run.js";
 import { emitWorkflowRun, logRunStep, withoutControlCharacters, countCalculator } from "../workflows/run-state.js";
 import { runningVerdicts } from "../workflows/driver.js";
 import { loadPermissionRules, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission } from "./permissions.js";
@@ -105,13 +105,11 @@ async function answerOrPending(id, work) {
   if (!first) outcome.then(({ e }) => { if (e) console.error("[compact] after the answer:", id, e?.message || e); });
   return first;
 }
-// The switch behind POST …/provider-switch. Returns whether a summary was written; nothing to summarize (a new or cleared chat, or
-// one just compacted — its summary stays on the chat): only provider and model change. Throws with the full sentence.
+// The switch behind POST …/provider-switch: the provider (post-run.js switchChatProvider) — with the same one only the model.
 async function compactAndSwitch(chat, change, other) {
-  const fields = other ? { ...change, claudeSessionId: null, contextTokens: 0 } : { model: change.model };
-  const compacted = other && (await compactChatContext(chat, { change })).ok === true;
-  if (!compacted) store.updateChat(chat.id, ultracodeFollowUp(chat, fields));
-  if (other) await parkedAfterSwitch(store.getChat(chat.id));
+  if (!other) { store.updateChat(chat.id, ultracodeFollowUp(chat, { model: change.model })); return false; }
+  const compacted = await switchChatProvider(chat, change);
+  await parkedAfterSwitch(store.getChat(chat.id));
   return compacted;
 }
 const CONTAINER_ID = /^[0-9a-f]{64}$/;

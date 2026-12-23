@@ -16,13 +16,20 @@
 //   (9) Beside a running turn neither way changes the provider.
 //   (10) A compacted chat whose next turn was stopped after a first thought: the summary is in the session now. PATCH refuses, and
 //       /compact has something to do although only one message was spoken since.
+//   (11) A graph workflow with a provider of its own, started in a chat with a conversation: summary first, then the first step, a
+//       message sent meanwhile waits. If nobody can summarize, the workflow fails with the reason and the chat stays. In a new chat no
+//       summary is written; a restart before the first step makes the change up.
+//   (12) A question thread's PATCH: the same way — with summary, refused beside a turn, unchanged on a failure.
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
 import { fireAutoContinue } from "../electron/server/runs/auto-continue.js";
+import { resumeInterruptedWork } from "../electron/server/runs/resume.js";
+import { initialCursor } from "../electron/server/workflows.js";
 import { fakeClaude, json, LOCATION, withAgentsServer } from "./agent-harness.mjs";
 import { readJsonl } from "./jsonl.mjs";
 
@@ -313,5 +320,92 @@ test("(10) after a compaction and a turn stopped at its first thought the memory
     assert.equal((await request(`${url}/compact`, "POST", {})).body.ok, true);
     assert.equal((await request(url, "PATCH", { provider: "codex", model: "gpt-5.6-sol" })).status, 200);
     assert.match(store.getChat(ctx.chat.id).contextSummary, /SUMMARY-CLAUDE/);
+  }, cli);
+});
+
+const GRAPH = {
+  nodes: [{ id: "s0", type: "start", title: "Start", x: 0, y: 0 }, { id: "n1", type: "instruction", title: "One", text: "STEP ONE", x: 1, y: 0 }, { id: "e0", type: "end", title: "End", x: 2, y: 0 }],
+  edges: [{ from: "s0", to: "n1" }, { from: "n1", to: "e0" }],
+};
+const flowFor = async (ctx) => {
+  const flow = await json(`${ctx.base}/api/workspaces/${ctx.ws.id}/workflows`, { method: "POST", body: JSON.stringify({ name: "Codex flow", graph: GRAPH }) });
+  return json(`${ctx.base}/api/workspaces/${ctx.ws.id}/workflows/${flow.id}`, { method: "PUT", body: JSON.stringify({ graph: GRAPH, run: { provider: "codex", model: "gpt-5.6-sol", doneAll: false } }) });
+};
+const startFlow = (ctx, workflowId, input = "") => json(`${ctx.base}/api/chats/${ctx.chat.id}/workflow`, { method: "POST", body: JSON.stringify({ workflowId, input }) });
+const closed = (ctx, runId) => ctx.waitForTruthy(async () => {
+  const { run } = await json(`${ctx.base}/api/workflow-runs/${runId}`);
+  return ["done", "failed", "cancelled"].includes(run.status) ? run : null;
+}, "the run's end");
+
+test("(11) a workflow with another provider takes the conversation along as a summary, or does not start", async () => {
+  await withAgentsServer(async (ctx) => {
+    const flow = await flowFor(ctx);
+    const before = await talked(ctx);
+    flag(ctx, "claude-out");
+    flag(ctx, "codex-broken");
+    const failed = await closed(ctx, (await startFlow(ctx, flow.id, "go")).run.id);
+    assert.equal(failed.status, "failed");
+    assert.match(failed.note, /^Der Anbieter wurde nicht gewechselt/);
+    const stays = store.getChat(ctx.chat.id);
+    assert.deepEqual([stays.provider, stays.model, stays.claudeSessionId], [before.provider, before.model, before.claudeSessionId]);
+    assert.equal(codexTurns(ctx).length, 0);
+
+    for (const f of ["claude-out", "codex-broken"]) fs.rmSync(path.join(ctx.root, f));
+    flag(ctx, "hold");
+    const { run } = await startFlow(ctx, flow.id, "go");
+    await ctx.gate.reached("summary");
+    assert.equal((await send(ctx, "MEANWHILE")).queued, true);
+    ctx.gate.open("summary");
+    assert.equal((await closed(ctx, run.id)).status, "done");
+    await ctx.waitForQuiet();
+    const texts = codexTurns(ctx).map((t) => t.text);
+    assert.match(texts[0], /SUMMARY-CLAUDE[\s\S]*STEP ONE/);
+    assert.ok(!texts[0].includes("MEANWHILE"));
+    assert.ok(texts.slice(1).join().includes("MEANWHILE"));
+    assert.equal(store.getChat(ctx.chat.id).provider, "codex");
+  }, cli);
+});
+
+test("(11b) a new chat goes over without a summary; a restart before the first step makes the change up", async () => {
+  await withAgentsServer(async (ctx) => {
+    const flow = await flowFor(ctx);
+    store.updateChat(ctx.chat.id, { claudeSessionId: "s-left-over" });
+    assert.equal((await closed(ctx, (await startFlow(ctx, flow.id, "go")).run.id)).status, "done");
+    assert.deepEqual(compactions(ctx), []);
+    assert.equal(codexTurns(ctx)[0].resume, false, "the other provider's session is not resumed");
+
+    store.updateChat(ctx.chat.id, { provider: "claude", model: "claude-haiku-4-5-20251001", claudeSessionId: "s-1" });
+    const id = crypto.randomUUID();
+    store.startWorkflowRun({ id, chatId: ctx.chat.id, workflowId: flow.id, workflowName: flow.name, input: "again", total: 1, cursor: initialCursor(GRAPH, "again"), workspaceId: ctx.ws.id });
+    resumeInterruptedWork();
+    assert.equal((await closed(ctx, id)).status, "done");
+    assert.deepEqual(compactions(ctx), ["claude"]);
+    assert.match(codexTurns(ctx)[1].text, /SUMMARY-CLAUDE[\s\S]*STEP ONE/);
+  }, cli);
+});
+
+test("(12) a question thread goes to another provider with its summary, not beside a turn, and not without one", async () => {
+  await withAgentsServer(async (ctx) => {
+    const proj = await ctx.projectWithoutInstance({ name: "P", path: path.join(ctx.root, "workspace") });
+    const { thread } = await json(`${ctx.base}/api/projects/${proj.id}/questions`, { method: "POST", body: JSON.stringify({ text: "What is this? HOLD", context: [], instance: null }) });
+    const url = `${ctx.base}/api/questions/${thread.id}`;
+    const to = { provider: "codex", model: "gpt-5.6-sol", effort: "medium" };
+    await ctx.gate.reached("turn");
+    assert.equal((await request(url, "PATCH", to)).status, 409);
+    ctx.gate.open("turn");
+    await ctx.waitForQuiet();
+    const before = store.getChat(thread.id);
+    assert.ok(before.claudeSessionId);
+    flag(ctx, "claude-out");
+    flag(ctx, "codex-broken");
+    const no = await request(url, "PATCH", to);
+    assert.deepEqual([no.status, no.body.code], [409, "PROVIDER_NOT_SWITCHED"]);
+    assert.deepEqual([store.getChat(thread.id).provider, store.getChat(thread.id).claudeSessionId], ["claude", before.claudeSessionId]);
+    for (const f of ["claude-out", "codex-broken"]) fs.rmSync(path.join(ctx.root, f));
+    const yes = await request(url, "PATCH", to);
+    assert.deepEqual([yes.status, yes.body.thread.provider, yes.body.thread.effort], [200, "codex", "medium"]);
+    await json(`${url}/ask`, { method: "POST", body: JSON.stringify({ text: "And that?", context: [] }) });
+    await ctx.waitForQuiet();
+    assert.match(codexTurns(ctx)[0].text, /SUMMARY-CLAUDE[\s\S]*And that\?/);
   }, cli);
 });

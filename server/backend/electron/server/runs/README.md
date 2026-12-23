@@ -137,9 +137,11 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
   to the front of the queue.
 - Who starts the queue after a compaction? → `post-run.js:compactChatContext` (finally) through `drainQueue`, never
   directly.
-- How does a chat change its provider without losing its memory? → `POST …/provider-switch` in `routes.js`, one operation of
-  `post-run.js:compactChatContext` (`change`): summary, provider and model in one write, or nothing. The chat PATCH refuses a
-  provider whose first turn would know nothing of the conversation (`post-run.js:unsummarized`).
+- How does a chat change its provider without losing its memory? → `post-run.js:switchChatProvider`, one operation of
+  `compactChatContext` with `change`: the summary of the old provider's conversation (of the new one, if the old cannot write it),
+  provider and model in one update. Three ways use it: `POST …/provider-switch` in `routes.js`, the PATCH of a question thread
+  (`questions/threads.js`) and a graph workflow with a provider of its own (`workflows/driver.js:providerDue`, before its first step).
+  The chat PATCH only refuses a provider whose first turn would know nothing of the conversation (`post-run.js:unsummarized`).
 - What happens to a run parked at the old provider's limit after a provider switch? → `auto-continue.js:parkedAfterSwitch`: it
   continues at once with the new provider, the queue behind it follows; what waits for a container keeps waiting.
 - When is a chat's CLI session given up? → only when the CLI says it does not exist (`sessionMissing`,

@@ -27,6 +27,7 @@ import { defaultModelFor } from "../account/providers.js";
 import { doRun } from "./do-run.js";
 import { openAskOf } from "./ask.js";
 import { turnWithoutHuman } from "./human-input.js";
+import { ultracodeFollowUp } from "../chats/ultracode.js";
 
 
 // Teaser of an answer for the lock screen: code blocks, tool lines and bullet characters are dropped — the banner shows
@@ -433,6 +434,17 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
   }
 }
 
+// The ONE way a chat with a conversation goes to another provider (POST …/provider-switch, a question thread's PATCH, a graph workflow
+// with a provider of its own). Returns whether a summary was written; nothing to summarize (a new or cleared chat, or one just
+// compacted — its summary stays on the chat): only provider and model change. Throws with the full sentence, the chat is unchanged
+// then. The caller has made sure that no turn runs.
+async function switchChatProvider(chat, change) {
+  if (compacting.has(chat.id)) throw new Error(T("The context is already being compacted."));
+  const compacted = (await compactChatContext(chat, { change })).ok === true;
+  if (!compacted) store.updateChat(chat.id, ultracodeFollowUp(chat, { provider: change.provider, model: change.model, claudeSessionId: null, contextTokens: 0 }));
+  return compacted;
+}
+
 const spoken = (x) => x.role === "user" || x.role === "assistant" || x.role === "tool";
 // After a compaction the first answer moves its summary into the session (do-run.js): from then on only the session has it, even if
 // that answer was no more than a thought before a stop — one row is worth a summary then.
@@ -524,4 +536,4 @@ function autoCompactionDue(chat) {
   return compactionDue(chat);
 }
 
-export { teaser, autoTitleHook, autoCompactionDue, autocompactMax, autocompactPercent, clearChatContext, compactChatContext, goalGateAfterRun, contextWindowForChat, maybeAutoTitle, unsummarized, compactionDue, targetResumptionDropped, targetNow };
+export { teaser, autoTitleHook, autoCompactionDue, autocompactMax, autocompactPercent, clearChatContext, compactChatContext, goalGateAfterRun, contextWindowForChat, maybeAutoTitle, switchChatProvider, unsummarized, compactionDue, targetResumptionDropped, targetNow };

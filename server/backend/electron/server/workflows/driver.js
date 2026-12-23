@@ -3,7 +3,7 @@
 
 import crypto from "node:crypto";
 import { runOnce } from "../claude.js";
-import { isProviderId } from "../providers/index.js";
+import { isProviderId, providerForChat } from "../providers/index.js";
 import { ultracodeFollowUp } from "../chats/ultracode.js";
 import * as wf from "../workflows.js";
 import * as store from "../store.js";
@@ -11,7 +11,7 @@ import { T } from "../i18n.js";
 import { WORKFLOW_MAX_STEPS, WORKFLOW_MAX_VISITS, closeRunStep, emitWorkflowRun, runStillOur, logRunStep, notifyNodeReached, runLockKey, runStepStart, workflowGraph, workflowIntent, workflowNote } from "./run-state.js";
 import { agentRunFor, agentModelFor } from "../settings/agent-models.js";
 import { broadcast, sse } from "../runtime/sse.js";
-import { autocompactPercent, clearChatContext, compactChatContext, compactionDue } from "../runs/post-run.js";
+import { autocompactPercent, clearChatContext, compactChatContext, compactionDue, switchChatProvider, unsummarized } from "../runs/post-run.js";
 import { defaultModelFor } from "../account/providers.js";
 import { dismissAsk } from "../runs/ask.js";
 import { doRun } from "../runs/do-run.js";
@@ -23,6 +23,15 @@ import { onceBooking } from "../runs/booking.js";
 // The job of every node turn carries what is earmarked for the graph run.
 import { withEarmarked } from "./graph-message.js";
 
+
+// The provider change a workflow with a provider of its own brings to `chat`, as far as it needs a summary: a conversation does not go
+// to another provider without one, and that takes a model call — the DRIVER makes it before the first step (driveWorkflow
+// `change`), at the start and when a restart takes up a run that had none yet. null = nothing to summarize, or the same provider.
+function providerDue(chat, workflow) {
+  const { provider, model } = wf.chatFieldsFromRun(workflow?.run);
+  if (!provider || provider === providerForChat(chat) || !unsummarized(chat.id)) return null;
+  return { provider, model: model || defaultModelFor(provider) };
+}
 
 // Starts a workflow in a chat. Returns: { run } — or { blocked, key, lock } when another run
 // holds the lock. The caller then decides: the trigger puts the event back (it returns at the
@@ -46,11 +55,15 @@ function beginWorkflow(chatArg, workflow, input = "", opts = {}) {
   // set on the workflow.
   // Ultracode (via the ONE rule `chats/ultracode.js`): switch on ⇒ the chat carries it; the effort stays untouched
   // (two independent axes). The rule returns the switch as 0/1 (SQLite binds no booleans).
-  const runFields = ultracodeFollowUp(chat, wf.chatFieldsFromRun(workflow.run));
+  const { provider, model, ...others } = wf.chatFieldsFromRun(workflow.run);
+  const change = providerDue(chat, workflow);
+  const runFields = ultracodeFollowUp(chat, change ? others : { ...others, ...(provider ? { provider } : {}), ...(model ? { model } : {}) });
   const changed = Object.keys(runFields).filter((k) => (k === "ultracode" ? !!chat.ultracode !== !!runFields.ultracode : (chat[k] || "") !== runFields[k]));
   if (changed.length) {
     try {
-      store.updateChat(chat.id, runFields);
+      // Nothing to summarize, another provider: the old one's session goes with it.
+      const fresh = Boolean(runFields.provider) && runFields.provider !== providerForChat(chat);
+      store.updateChat(chat.id, ultracodeFollowUp(chat, { ...runFields, ...(fresh ? { claudeSessionId: null, contextTokens: 0 } : {}) }));
       chat = { ...chat, ...runFields, ...("ultracode" in runFields ? { ultracode: !!runFields.ultracode } : {}) };
       sse(chat.id, { type: "harness", subtype: "chat_settings", ...runFields });
       broadcast({ type: "chat_meta", chatId: chat.id }); // header/list show model + permissions
@@ -72,7 +85,7 @@ function beginWorkflow(chatArg, workflow, input = "", opts = {}) {
   logRunStep(run, "start", { detail: { name: workflow.name, total, approx, input: String(input || "").slice(0, 4000) } });
   workflowNote(chat.id, { kind: "start", name: workflow.name, total, approx });
   emitWorkflowRun(chat.id, run);
-  driveWorkflow(chat.id).catch((e) => console.error("[workflow] start failed:", e?.message || e));
+  driveWorkflow(chat.id, "", { change }).catch((e) => console.error("[workflow] start failed:", e?.message || e));
   return { run };
 }
 // The ONE wording with which a workflow ends when a verdict failed at the usage limit (or at the
@@ -310,10 +323,18 @@ async function driveWorkflow(chatId, lastOutput = "", opts = {}) {
     }
   }
 }
-async function driveWorkflowIntern(chatId, lastOutput = "", { overruled = false } = {}) {
+async function driveWorkflowIntern(chatId, lastOutput = "", { overruled = false, change = null } = {}) {
   // The gate calls from inside doRun — let its finally block pass first, otherwise the next
   // turn would stand in the `running` set of the one just ending.
   await Promise.resolve();
+  // The workflow names another provider than the chat's (providerDue): over with the summary, then the first step. If that is not
+  // possible, the workflow ends with the reason — its steps would run without the conversation or with a provider it did not choose.
+  if (change) {
+    try { await switchChatProvider(store.getChat(chatId), change); }
+    catch (e) { finishWorkflow(chatId, "failed", e?.message || String(e)); return; }
+    sse(chatId, { type: "harness", subtype: "chat_settings", ...change });
+    broadcast({ type: "chat_meta", chatId });
+  }
   for (let guard = 0; guard < 200; guard++) {
     const chat = store.getChat(chatId);
     const run = store.getWorkflowRun(chatId);
@@ -763,4 +784,4 @@ function workflowContinueHook({ chat }) {
   driveWorkflow(chat.id).catch((e) => console.error("[limit] Workflow", chat.id, "failed:", e?.message || e));
 }
 
-export { beginWorkflow, doneJudgeModel, driveWorkflow, finishWorkflow, jsonObject, judgeNodeDone, runningVerdicts, limitEndNote, verdictOneshot, compactionWaitRounds, workflowDismissedHook, workflowContinueHook };
+export { beginWorkflow, doneJudgeModel, driveWorkflow, finishWorkflow, jsonObject, judgeNodeDone, providerDue, runningVerdicts, limitEndNote, verdictOneshot, compactionWaitRounds, workflowDismissedHook, workflowContinueHook };
