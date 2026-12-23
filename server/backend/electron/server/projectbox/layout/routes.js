@@ -19,7 +19,8 @@
 //          holders, notices, report } } · 404 NO_JOB
 //   DELETE /api/projects/:id/layout/job → 200 { ok } — only in `waiting` and `error` before the turning point; else 409 JOB_RUNNING,
 //          without a job 404 NO_JOB
-//   POST   /api/projects/:id/layout/job/again → 202 { job } — only in `error` (409 NOT_ERROR)
+//   POST   /api/projects/:id/layout/job/again → 202 { job } — only in `error` (409 NOT_ERROR); after the turning point or
+//          an unfinished way back only with a running container (409 NOT_READY)
 //   POST   /api/projects/:id/layout/holders/stop { kind, id } → 200 { ok, job } — 404 HOLDER_UNKNOWN, 409 NOT_STOPPABLE · NOT_WAITING
 //   Event `project/layout` (`kind: "job"`, `state`, `step`) at every transition of the job.
 //

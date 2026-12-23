@@ -43,8 +43,8 @@
 //                                                             sessions with a notice, `docker stop -t 30` by id over the seam).
 //                                                             → 202 `{ instance: <row in stopping> }`; the end is reported by the
 //                                                             event `project/instance`.
-//   POST …/instances/:instance/start                          only from `stopped` (409 INSTANCE_NOT_STOPPED), through the storage
-//                                                             gate. → 202 `{ instance, kind: "start" | "waiting", wait: { since,
+//   POST …/instances/:instance/start                          only from `stopped` (through the storage gate) or `error` (a new
+//                                                             attempt), else 409 INSTANCE_NOT_STOPPED. → 202 `{ instance, kind: "start" | "waiting", wait: { since,
 //                                                             reason } | null }` — `start`: the row is in `start` and boots;
 //                                                             `waiting`: it stays `stopped` with the phase `waiting_storage` and
 //                                                             starts by itself as soon as the gate opens.

@@ -513,3 +513,32 @@ test("(6) start rejected by an occupation ⇒ honest sentence; the end of the oc
     }
   }, { claude }));
 });
+
+// ── (7) start after a failed start ───────────────────────────────────────────────────────────────────────────────────────────────
+// A main in `error` had no way out but the next server start. COUNTER-TEST: instanceStart that accepts only `stopped` => red (409).
+test("(7) the start button is the new attempt for an instance in `error`: 202, the container starts, `ready`, the error is gone", async () => {
+  await withAgentsServer(async (ctx) => {
+    const s = scenario(ctx, { projectId: randomUUID() });
+    const fd = await fakeDocker({ programs: s.programs, stopsInside: true });
+    try {
+      await inOps(fd, s, async () => {
+        const { name, cid } = projectRunning(fd, s);
+        const pid = s.projectId;
+        dx(fd, "stop", name);
+        setInstanceState(pid, "main", "error", { error: "the daemon did not answer" });
+        const mark = fd.calls().length;
+        const r = await post(`${ctx.base}/api/projects/${pid}/instances/main/start`);
+        assert.equal(r.status, 202, JSON.stringify(r.body));
+        await waitForTruthy(() => notStart(pid), "the start is through");
+        assert.deepEqual([row(pid).state, row(pid).error], ["ready", ""], JSON.stringify(row(pid)));
+        assert.deepEqual(hostStarts(fd, mark).filter((a) => a.includes(cid)), [["start", cid]]);
+        assert.equal(status(fd, name), "running");
+        // Running already: still refused.
+        assert.equal((await post(`${ctx.base}/api/projects/${pid}/instances/main/start`)).status, 409);
+      });
+    } finally {
+      cleanUpRows();
+      fd.cleanUp();
+    }
+  });
+});

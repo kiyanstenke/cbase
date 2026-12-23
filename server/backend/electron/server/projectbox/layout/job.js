@@ -513,7 +513,8 @@ export function revertWaiting(pid) {
   return true;
 }
 
-/** POST …/layout/job/again — only in `error`: before the turn point back to `waiting`, after it on from the step. */
+/** POST …/layout/job/again — only in `error`: before the turn point back to `waiting`, after it on from the step (409 NOT_READY
+ *  without a running container — it can be started under the lock, ../instance-stop.js startLock). */
 export function again(pid) {
   if (!projectboxOps()) return { status: 404, body: { error: ONLY_IN_OPS } };
   const a = store.layoutJob(pid);
@@ -522,6 +523,9 @@ export function again(pid) {
     // After the turn point on from the step; a failed way back runs to its end — its lock was released and is earmarked
     // again.
     if (!execution) return response(409, "NOT_AVAILABLE", T("The execution is not connected."));
+    // Only with a running container: the job would otherwise stand in `running` and wait for a `ready` nobody asked for.
+    const state = store.projectInstance(pid, MAIN)?.state ?? null;
+    if (state !== "ready") return response(409, "NOT_READY", T`The project container is not ready (${state ?? "?"}) — start it in the “Instances” tab first, then retry.`, { state });
     store.layoutSet(pid, { state: "running", process: BOOT_ID, error: "" });
     const v = setLock(pid, store.layoutJob(pid));
     if (!v.ok) {

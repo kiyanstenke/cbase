@@ -4,7 +4,8 @@
 //       `null` (not "no instances"); foreign fields drop, main comes first;
 //   (b) `?open=` carries only names the tree knows, sorted; without names no parameter;
 //   (c) the situation: every state of instance and copy row has exactly one; a waiting start (stopped + storage) is "waiting";
-//   (d) the actions: stop/code/terminal/base only when ready, start only when stopped without a waiting start, abort only with
+//   (d) the actions: stop/code/terminal/base only when ready, start only when stopped without a waiting start (main also in
+//       `error`), abort only with
 //       one, delete never main and never while clearing away, branch only with loaded repos, chat also into a stopped instance;
 //   (e) the service row: a running or held service offers stopping even if the instance is not ready; an instance without a
 //       start command "startCommand" — copy like main (`startable` is calculated by the server for both from the command; the
@@ -120,6 +121,7 @@ test("(d) the actions per situation", async () => {
   assert.equal(acts("copy-k1", { state: "clearAway" }).erase.reason, "gets-cleared-away");
   assert.equal(acts("copy-k1", { state: "waiting_queue", waiting: { reason: "queue", since: 1 } }).erase.on, true, "a waiting copy can be deleted (cancelled)");
   assert.equal(acts("copy-k1", { state: "error" }).erase.on, true);
+  assert.deepEqual([acts("main", { state: "error" }).start.on, acts("copy-k1", { state: "error" }).start.on], [true, false], "main in `error` has no way out but the start; a copy can be deleted");
 });
 
 test("(e) the service row", async () => {

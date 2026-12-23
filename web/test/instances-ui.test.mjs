@@ -400,6 +400,12 @@ test("iOS: error response without text carries the status code, IGNORED_FILES as
   assert.match(swift("Code/CopyCreate.swift"), /case "MAIN_STOPPED":\s*return L\(/, "MAIN_STOPPED without own words");
 });
 
+// Counter-test: the menu entry again only for `stopped` => red (the start of a main in `error` was allowed and nowhere to click).
+test("menu: Start stands wherever actionsOf allows it (stopped, main in error), on the web and in the app", () => {
+  assert.match(withoutComments(read("src/components/projects/InstancesPage.tsx")), /i\.state === "stopped" \|\| a\.start\.on \? \(\s*<MenuEntry label=\{t\("Start"\)\}/);
+  assert.match(withoutComments(read("../mobile/CbaseMobile/Code/ProjectInstances.swift")), /if i\.state == "stopped" \|\| a\.start\.on \{\s*entry\(L\("Start"\)/);
+});
+
 test("jump and progress: dialog only with a tree, select copy, switch tab; step, bar, hint in row and header", () => {
   const pageValue = withoutComments(read("src/components/projects/InstancesPage.tsx"));
   assert.match(pageValue, /const fetch = \(\) => \{ const z = takeInstancesTarget\(projectId\); if \(z\) setTarget\(z\); \};\s*fetch\(\);/,

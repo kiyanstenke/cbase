@@ -24,8 +24,11 @@
 //   `ready`, then stop. A failure is `error` with a reason (B's next start retries the row, like every one in `error`).
 //
 // instanceStart(projectId, instance, { cause }) → { row, kind, fresh, since?, reason?, promise }   (POST …/start; one turn)
-//   Only from `stopped` (409 INSTANCE_NOT_STOPPED), without lock (409 INSTANCE_LOCKED) and occupation (409 OCCUPIED). First the
-//   STORAGE GATE (workflows/storage-gate.js storageSituation — the same as for graph starts and copies):
+//   From `stopped` or `error` (409 INSTANCE_NOT_STOPPED otherwise), without lock (409 INSTANCE_LOCKED) and occupation (409 OCCUPIED).
+//   The lock "layout" does not hold a start (startLock): its job waits for exactly this `ready`, and while its procedure works the
+//   project occupation "layout" holds — otherwise a stopped instance under an open job would never come back. From `error` (a failed
+//   stop or start) it is a new attempt at once, like the one a turn triggers (recreate.js recreateErrorAttempt); from `stopped` first
+//   the STORAGE GATE (workflows/storage-gate.js storageSituation — the same as for graph starts and copies):
 //     open   ⇒ restore.js restoreInstance(…, { fromStopped: true }) — synchronously `start`, then marker → container (`docker start`
 //            by id) → wait (inner dockerd, ≈ 3.5 s measured) → stages → services → names → `ready`. `kind` "start"; if it fails
 //            there, the row is `error` (the way of the restoration).
@@ -203,19 +206,26 @@ function startUp(pid, name, cause) {
   return { row, kind: begun ? "start" : "denied", promise: promise.then((r) => { if (!begun && denial) throw denial; return r; }) };
 }
 
+/** The explicit lock that holds a start — every one except "layout" (header). */
+function startLock(pid, name) {
+  const lock = projectLocked(pid, name);
+  return lock?.reason === "layout" ? null : lock;
+}
+
 /** POST …/start and the nudge of a turn (header). Throws the checks (status/code). */
 export function instanceStart(projectId, instance = MAIN, { cause = "human" } = {}) {
   const pid = String(projectId ?? "");
   const name = String(instance || MAIN);
   const z = store.projectInstance(pid, name);
   if (!z?.convertedAt) throw error(404, "UNKNOWN_INSTANCE", T`No living instance "${name}" in project ${pid}.`, { instance: name });
-  if (z.state !== "stopped") {
+  if (z.state !== "stopped" && z.state !== "error") {
     throw error(409, "INSTANCE_NOT_STOPPED", T`Instance ${name} is not stopped (${z.state}).`, { state: z.state });
   }
-  const lock = projectLocked(pid, name);
+  const lock = startLock(pid, name);
   if (lock) throw error(409, "INSTANCE_LOCKED", T`Instance ${name} is locked (${lock.reason}).`, { reason: lock.reason });
   const occupied = projectOccupied(pid) || instanceOccupied(pid, name);
   if (occupied) throw error(409, "OCCUPIED", T`${occupancySentence(occupied)} is running on instance ${name}.`, { occupancy: occupied });
+  if (z.state === "error") return { ...startUp(pid, name, cause), fresh: true };
   if (z.phase === WAITING_STORAGE) return { row: z, kind: "waiting", fresh: false, ...waitForInstanceStart(pid, name), promise: Promise.resolve(null) };
   const situation = storageSituation();
   if (!situation.free) {
@@ -276,7 +286,7 @@ export function instanceStartCandidates() {
     attempts: () => {
       const now = store.projectInstance(z.projectId, z.instance);
       if (now?.state !== "stopped" || now.phase !== WAITING_STORAGE) return { started: false };
-      if (projectLocked(z.projectId, z.instance) || projectOccupied(z.projectId) || instanceOccupied(z.projectId, z.instance)) return { started: false };
+      if (startLock(z.projectId, z.instance) || projectOccupied(z.projectId) || instanceOccupied(z.projectId, z.instance)) return { started: false };
       const situation = storageSituation();
       if (!situation.free) {
         const w = startWishes.get(z.identifier);

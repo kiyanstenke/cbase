@@ -1127,6 +1127,7 @@ export const DE = {
   "The project container is not ready yet.": "Der Projekt-Container ist noch nicht bereit.",
   "The project container is not ready — the staging folder can only be removed there.": "Der Projekt-Container ist nicht bereit — die Bereitstellung fällt nur dort.",
   "The project container is not ready.": "Der Projekt-Container ist nicht bereit.",
+  "The project container is not ready ({}) — start it in the “Instances” tab first, then retry.": "Der Projekt-Container ist nicht bereit ({0}) — erst im Reiter „Instanzen“ starten, dann erneut versuchen.",
   "The project container is not running ({}) — the Git overview does not wake it.": "Der Projekt-Container läuft nicht ({0}) — die Git-Übersicht weckt ihn nicht.",
   "The project container is not running: {}": "Der Projekt-Container läuft nicht: {0}",
   "The project container is starting": "Der Projekt-Container startet",

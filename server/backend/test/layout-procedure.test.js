@@ -59,6 +59,9 @@
 //        without a hand and without a warning about the stopped containers. CT: the catch without `serverEnds()` => (E1)(E2) red
 //        (`error`); `step` without the second hold and startUp without its own => (E3) red (the step
 //        counts as done, the service never starts); `step` without the second hold alone => (S1)(N1) red.
+//   (Rt) A failed way back, main stopped: "try again" is 409 NOT_READY and leaves the job in `error`; main starts, then it runs. A
+//        job already standing in `running` over a stopped main: the start gets past the lock "layout", `ready` resumes. CT: `again`
+//        without the look at the instance => red; startLock with every reason => red (409 INSTANCE_LOCKED).
 //   (Al) `objects/info/alternates`: a moved row is rewritten, a removed one drops, the rows that stay keep their bytes (Latin-1). CT:
 //        read or written as "utf8" => red.
 //   (A)  plus: the start instruction of the dropped service goes with it (CT: the one of the remaining one stays).
@@ -942,6 +945,42 @@ test("(E3) a step that only collects its failures does not count as done when th
     assert.equal(end.state, "finished", shortJob(end));
     assert.ok(started.includes(B.apiService.id), "the native service started in the second pass");
     assert.deepEqual([end.report.findings, end.report.warnings], [[], []]);
+  });
+});
+
+test("(Rt) a failed way back over a stopped main: “try again” asks for the start first, a job waiting for `ready` does not lock that start", async () => {
+  await withLayout(async (a) => {
+    const { ctx, fd, natives } = a;
+    const B = await inventory(a, { name: "Ways out" });
+    const { pid, cname } = B;
+    const steps = [{ kind: "move", from: "stacks/api", to: "api" }];
+    const check2 = await check(ctx, pid, steps);
+    setLayoutServices({ status: async () => natives.list, stop: async () => {}, start: async () => ({ error: [] }) });
+    const instance = () => store.projectInstance(pid, "main").state;
+    const call = (sub) => inProject(ctx, pid, sub, { method: "POST", body: {} });
+    fd.errorAt([{ daemon: cname, pattern: "^stop " }, { daemon: cname, pattern: "unless-stopped" }]);
+    await takeOver(ctx, pid, steps, check2);
+    const failed = await quiet(pid);
+    fd.errorAt([]);
+    assert.deepEqual([failed.state, failed.turned, failed.backward], ["error", false, true], shortJob(failed));
+    assert.equal((await call("/instances/main/stop")).status, 202);
+    await waitForTruthy(() => instance() === "stopped", "main stopped");
+    const refused = await call("/layout/job/again");
+    assert.deepEqual([refused.status, refused.body.code, refused.body.state], [409, "NOT_READY", "stopped"], JSON.stringify(refused.body));
+    assert.equal(store.layoutJob(pid).state, "error", "the job did not move");
+
+    // The state an older version left behind: `running` without a procedure, the lock on it, main stopped.
+    store.layoutSet(pid, { state: "running", process: "" });
+    layoutRestartGrace();
+    assert.equal(lockStands(pid), true);
+    const start = await call("/instances/main/start");
+    assert.equal(start.status, 202, JSON.stringify(start.body));
+    await waitForTruthy(() => instance() !== "start", "main has started");
+    await new Promise((r) => setImmediate(r));
+    const back = await quiet(pid, "the way back after the start");
+    assert.deepEqual([instance(), back.state, back.backward], ["ready", "error", false], shortJob(back));
+    assert.equal(lockStands(pid), false);
+    assert.equal((await inProject(ctx, pid, "/layout/job", { method: "DELETE" })).status, 200, "withdrawing works again");
   });
 });
 

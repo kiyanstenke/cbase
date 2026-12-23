@@ -294,7 +294,7 @@ private struct InstanceManualActions {
                     Task { await model.abortStart(i) }
                 }
             }
-            if i.state == "stopped" {
+            if i.state == "stopped" || a.start.on {
                 entry(L("Start"), "play", a.start) { questionStart(i) }
             } else {
                 entry(L("Stop"), "stop", a.stop) { questionStop(i) }

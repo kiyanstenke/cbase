@@ -204,7 +204,8 @@ export function actionsOf(i: TreeInstance): Actions {
   const reposPart = partSituation(i.repos);
   return {
     stop: ready ? on() : notReady,
-    start: i.state === "stopped" && !waitingStart ? on() : off(waitingStart ? "start-waiting" : situation === "clearAway" ? "gets-cleared-away" : "not-stopped"),
+    // Also the new attempt after a failed start: main has no other way out of `error` (a copy can be deleted).
+    start: (i.state === "stopped" && !waitingStart) || (main && situation === "error") ? on() : off(waitingStart ? "start-waiting" : situation === "clearAway" ? "gets-cleared-away" : "not-stopped"),
     abortStart: waitingStart ? on() : off("no-waiting-start"),
     // Only a copy can be deleted; in every situation except being cleared away itself — also a waiting or failed one (the server aborts).
     erase: main ? off("main") : situation === "clearAway" ? off("gets-cleared-away") : on(),

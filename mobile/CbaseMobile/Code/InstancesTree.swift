@@ -457,7 +457,8 @@ enum InstancesTree {
         let reposPart = partSituation(i.repos)
         return Actions(
             stop: ready ? on : notReady,
-            start: i.state == "stopped" && !waitingStart ? on : unavailable(waitingStart ? .startWaiting : situation == .clearAway ? .getsClearedAway : .notStopped),
+            // Also the new attempt after a failed start: main has no other way out of `error` (a copy can be deleted).
+            start: (i.state == "stopped" && !waitingStart) || (isMain && situation == .error) ? on : unavailable(waitingStart ? .startWaiting : situation == .clearAway ? .getsClearedAway : .notStopped),
             abortStart: waitingStart ? on : unavailable(.noWaitingStart),
             // Delete only a copy; in every situation except during the cleanup itself.
             erase: isMain ? unavailable(.main) : situation == .clearAway ? unavailable(.getsClearedAway) : on,

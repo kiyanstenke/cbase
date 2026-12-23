@@ -574,7 +574,7 @@ function InstanceMenu({ i, t, onStop, onStart, onStartAbort, onStackNew, onCopy,
     <Menu label={t("Actions for {instance}", { instance: instanceTitle(i.name, t) })} width={252}>
       {a.abortStart.on ? (
         <MenuEntry label={t("Cancel start")} onClick={onStartAbort} data={{ "data-instance-action": "start-abort" }} />
-      ) : i.state === "stopped" ? (
+      ) : i.state === "stopped" || a.start.on ? (
         <MenuEntry label={t("Start")} disabled={!a.start.on} hint={a.start.on ? undefined : reasonText(a.start.reason, t)} onClick={onStart} data={{ "data-instance-action": "start" }} />
       ) : (
         <MenuEntry label={t("Stop")} disabled={!a.stop.on} hint={a.stop.on ? undefined : reasonText(a.stop.reason, t)} onClick={onStop} data={{ "data-instance-action": "stop" }} />

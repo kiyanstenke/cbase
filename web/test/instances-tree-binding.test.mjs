@@ -136,6 +136,7 @@ const TREES = [
     { ...COPIES[0], state: "ready" }, { ...MAIN_FULL, state: "error" },
     { name: "k2", state: "ready" }, { name: "copy-", state: "ready" }, { name: "", state: "ready" }, { name: 5 }, null, "x", [1]] },
   { loaded: true, ops: 0, asOf: "5", instances: [copy("a", "ready"), { name: "main", state: "stopped" }] },
+  { loaded: true, instances: [{ name: "main", state: "error", error: "no answer" }, copy("a", "error")] },
   { loaded: true, ops: "no", instances: [{ name: "main", state: "start", waiting: { reason: "storage", since: 1 } }] },
   { loaded: true, instances: [copy("é", "ready"), copy("e\u0301", "ready"), copy("é", "error")] },
 ];
