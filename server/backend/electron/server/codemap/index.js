@@ -443,7 +443,7 @@ const validPoint = (p) => p && Number.isFinite(p.x) && Number.isFinite(p.y);
 const point = (p) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
 // The node keys of the current graph: "" (the root), every folder and file, every function id and its `e:<id>` (its position in the
 // entry-points view, spec Fassung 3 N1) — null while nothing is indexed
-// (then nothing is pruned: an empty index is not "everything is gone").
+// (then every key is taken: an empty index is not "nothing exists").
 function graphKeys(target) {
   const files = stateOf(target).cache.files;
   const rels = Object.keys(files).filter((rel) => !files[rel]?.generated);
@@ -456,9 +456,11 @@ function graphKeys(target) {
   }
   return keys;
 }
-// Prune keys the graph does not know, then cap — the LAST entries (the newest writes) stay.
-function finish(entries, keys) {
-  const kept = keys ? entries.filter(([k]) => keys.has(k)) : entries;
+// A NEW key the graph does not know is not taken; a STORED one stays although this graph does not know it: the layout belongs to the
+// project, the graph to one instance (a copy has other files) and to the moment (an index still growing). The cap clears what is gone —
+// the LAST entries (the newest writes) stay.
+function finish(entries, keys, stored) {
+  const kept = keys ? entries.filter(([k]) => keys.has(k) || Object.hasOwn(stored, k)) : entries;
   const max = seams.layoutMax;
   const clipped = kept.length > max;
   return { positions: Object.fromEntries(clipped ? kept.slice(-max) : kept), clipped };
@@ -486,7 +488,7 @@ export function codemapLayout(target, body) {
     }
     entries = [...map];
   }
-  const { positions, clipped } = finish(entries, graphKeys(target));
+  const { positions, clipped } = finish(entries, graphKeys(target), old.positions);
   const last = op.last === null ? undefined : typeof op.last === "string" ? op.last.slice(0, LAYOUT_KEY_MAX) : old.last;
   const value = { positions, ...(last ? { last } : {}) };
   store.setSetting(layoutSetting(projectId), JSON.stringify(value));

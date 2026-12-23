@@ -11,8 +11,10 @@
 //       touched file is read but costs no outline; a changed file is indexed again and `version` grows; the change marks alone
 //       move the version too
 //   (6) paused while an agent works in the instance (busy setter), then ready
-//   (7) layout get/set/patch: keys the graph does not know are pruned (`e:<function id>` of the entry-points view is known), `null` deletes, the cap keeps the newest writes; a body
+//   (7) layout get/set/patch: a NEW key the graph does not know is not taken (`e:<function id>` of the entry-points view is known), `null` deletes, the cap keeps the newest writes; a body
 //       without get/set/patch => 400; the workspace level => 400; an unknown action => 404
+//   (7b) the stored layout survives a graph that knows less: opening a level in a copy whose index has just begun (or whose files are
+//       others) writes `last` and leaves every position of the project. Counter-test: the stored keys not kept in `finish` => red
 //   (8) source heuristics: exports, arrow functions (an opened list only with a later `) =>`, never Python), client calls (`api`
 //       is a client), route styles, route matching, callbacks, imported names, the generated marker only in a comment line
 //   (9) parseDiff (header lines only before the first @@) and markOf (pure additions, the slide, replaced lines)
@@ -121,7 +123,7 @@ import { setLspTable } from "../electron/server/lsp/table.js";
 import { endAllSessions } from "../electron/server/lsp/sessions.js";
 import { codeRoute } from "../electron/server/devtools/code-route.js";
 import { lspEditorResponse } from "../electron/server/lsp/routes.js";
-import { LAYOUT_MAX, codemapReads, codemapSettled, forgetCodemaps, onCodemapState, setCodemapBusy, setCodemapSeams } from "../electron/server/codemap/index.js";
+import { CACHE_SCHEMA, LAYOUT_MAX, codemapLayout, codemapReads, codemapSettled, forgetCodemaps, onCodemapState, setCodemapBusy, setCodemapSeams } from "../electron/server/codemap/index.js";
 import { declaredExported, exportedNames, importedNames, looksLikeFunction, passedNames } from "../electron/server/codemap/source.js";
 import { httpCalls, matchRoutes, mountFacts, routeDeclarations, routeMatches } from "../electron/server/codemap/http.js";
 import { factsOf } from "../electron/server/codemap/syntax.js";
@@ -545,6 +547,19 @@ test("(7) layout get/set/patch: pruning of unknown keys, null deletes, the cap k
   const ws = await route("status", {}, { workspaceId: "w1" });
   assert.equal(ws.status, 400, "the workspace level has no code map");
   assert.equal((await route("nothing")).status, 404);
+});
+
+test("(7b) the project's layout survives an instance whose graph knows less", () => {
+  const main = { ...TARGET, projectId: "p7b" }, copy = { ...main, instance: { projectId: "p7b", instance: "copy-k1" } };
+  const index = (name, files) => fs.writeFileSync(path.join(cache, `p7b-${name}.json`), JSON.stringify({ schema: CACHE_SCHEMA, version: 1, files, changes: null, clipped: false }));
+  const file = (rel) => ({ language: "typescript", sha: rel, functions: [{ id: `${rel}#f`, name: "f", kind: "function", start: { line: 0 }, end: { line: 1 } }] });
+  index("main", { "src/a.ts": file("src/a.ts"), "src/b.ts": file("src/b.ts") });
+  index("copy-k1", { "README.md": { language: null, test: false } }); // the copy's first index: one file so far
+  const positions = { "src/a.ts": { x: 1, y: 1 }, "src/a.ts#f": { x: 2, y: 2 }, "src/b.ts": { x: 3, y: 3 } };
+  assert.deepEqual(codemapLayout(main, { patch: { positions } }).body.positions, positions);
+  codemapLayout(copy, { patch: { last: "" } }); // what the web sends when a level is opened
+  codemapLayout(copy, { patch: { positions: { "src/a.ts": { x: 5, y: 5 }, "never/seen.ts": { x: 1, y: 1 } } } });
+  assert.deepEqual(codemapLayout(main, { get: true }).body.positions, { ...positions, "src/a.ts": { x: 5, y: 5 } }, "every arranged box is still there");
 });
 
 test("(8) source heuristics", () => {
