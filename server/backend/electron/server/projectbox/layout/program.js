@@ -14,11 +14,16 @@
 //   tree    { root, cap }             the whole tree down to the blocks: `{ node: [{ path, kind, worktreeOf?, gitFile?, reference? }],
 //                                     rootGit, rootReal }` (`rootReal` = realpath of the root, git names paths so); above `cap` nodes
 //                                     `CAP` (never truncated — a truncated tree would compute a different plan).
-//   details { root, sizes, venv, alternates }
+//   details { root, sizes, venv }
 //                                     `sizes: [rel]` → `{ rel: { bytes, files } }` (sum of the lstat sizes, no link followed, hard links
 //                                     once); `venv: [{ rel, old }]` → `[{ folder, kind, file }]` (under `rel`: `pyvenv.cfg` or an
-//                                     executable file in a `bin/` whose shebang names `old`); `alternates: [rel]` → `{ rel: [abs] }`
-//                                     (`.git/objects/info/alternates` of a repo).
+//                                     executable file in a `bin/` whose shebang names `old`).
+//   borrowers { root }                EVERY git folder under the root and what it borrows — also where `tree` does not look: inside a
+//                                     repo (a clone, `.git/modules/…`), bare, a separate git folder: `{ gitDirs: [rel], borrowers:
+//                                     [{ gitDir, text, targets: [abs], real: [abs] }], unreadable: [rel] }`. `gitDir` = the folder with
+//                                     `HEAD`, `objects` and `refs` ("." for the root itself); per line of `objects/info/alternates` its
+//                                     place by wording (`targets`) and with links resolved (`real`); `text` the file as it is (latin1).
+//                                     What could not be read is in `unreadable` (the caller asks again as root), never silently none.
 //
 // BLOCK (like git.js findRepos: a folder with ANY entry `.git` is a repo): `.git` a folder ⇒ `code-repo` (`isRepo: true`); a regular
 // `.git` file whose `gitdir` points to `<repo>/.git/worktrees/<n>` of a repo under the root ⇒ `worktree` (`worktreeOf` = path of the
@@ -43,14 +48,14 @@ export function layoutCore(fs, path, op, o) {
   // Opened without following links and without waiting for a FIFO, checked at the opened descriptor (no window between lstat and
   // reading).
   const OPEN = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
-  const readBeginning = (p, max, whole) => {
+  const readBeginning = (p, max, whole, encoding = "utf8") => {
     let fd;
     try { fd = fs.openSync(p, OPEN); } catch { return null; }
     try {
       const s = fs.fstatSync(fd);
       if (!s.isFile() || (whole && s.size > max)) return null;
       const b = Buffer.alloc(Math.min(s.size, max));
-      return b.toString("utf8", 0, fs.readSync(fd, b, 0, b.length, 0));
+      return b.toString(encoding, 0, fs.readSync(fd, b, 0, b.length, 0));
     } catch { return null; } finally { fs.closeSync(fd); }
   };
   const readSmall = (p, max) => readBeginning(p, max, true);
@@ -192,16 +197,37 @@ export function layoutCore(fs, path, op, o) {
       }
       venv.push(...found.values());
     }
-    const alternates = {};
-    for (const rel of Array.isArray(o.alternates) ? o.alternates : []) {
-      const objects = path.join(root, rel, ".git", "objects");
-      const text = readSmall(path.join(objects, "info", "alternates"), 65536);
-      if (text === null) continue;
-      const targets = text.split("\n").map((z) => z.trim()).filter((z) => z && !z.startsWith("#")).map((z) => path.resolve(objects, z))
-        .map((z) => { const r = relToRoot(z); return r === null ? z : path.join(root, r); });
-      if (targets.length) alternates[rel] = targets;
+    return { sizes, venv };
+  }
+
+  if (op === "borrowers") {
+    // What a git folder keeps for itself — no repo lies in there. Everything else below it counts (`modules`, folders in a bare repo).
+    const OWN = new Set(["objects", "refs", "logs", "hooks", "info", "lfs"]);
+    const gitDirs = [], borrowers = [], unreadable = [];
+    const inRoot = (z) => { const r = relToRoot(z); return r === null ? z : path.join(root, r); };
+    const resolved = (z) => { try { return inRoot(fs.realpathSync(z)); } catch { return z; } };
+    const stack = [root];
+    while (stack.length) {
+      const dir = stack.pop();
+      const rel = path.relative(root, dir) || ".";
+      let list;
+      try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch (e) { if (e.code !== "ENOENT") unreadable.push(rel); continue; }
+      const folder = new Set(list.filter((e) => e.isDirectory()).map((e) => e.name));
+      const isGit = folder.has("objects") && folder.has("refs") && list.some((e) => e.name === "HEAD" && !e.isDirectory());
+      for (const n of folder) if (!isGit || !OWN.has(n)) stack.push(path.join(dir, n));
+      if (!isGit) continue;
+      gitDirs.push(rel);
+      const objects = path.join(dir, "objects");
+      const file = path.join(objects, "info", "alternates");
+      let there;
+      try { there = fs.lstatSync(file); } catch (e) { if (e.code !== "ENOENT" && e.code !== "ENOTDIR") unreadable.push(rel); continue; }
+      const text = there.isFile() ? readBeginning(file, 65536, true, "latin1") : null;
+      if (text === null) { unreadable.push(path.relative(root, file)); continue; }
+      const targets = Buffer.from(text, "latin1").toString("utf8").split("\n").map((z) => z.trim()).filter((z) => z && !z.startsWith("#")).map((z) => path.resolve(objects, z));
+      if (targets.length) borrowers.push({ gitDir: rel, text, targets: targets.map(inRoot), real: targets.map(resolved) });
     }
-    return { sizes, venv, alternates };
+    borrowers.sort((a, b) => vgl(a.gitDir, b.gitDir));
+    return { gitDirs: gitDirs.sort(vgl), borrowers, unreadable: unreadable.sort(vgl) };
   }
   throw error("EOP", `Unknown operation ${op}`);
 }

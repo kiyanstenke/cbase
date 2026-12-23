@@ -69,13 +69,17 @@
 //   (Rt) A failed way back, main stopped: "try again" is 409 NOT_READY and leaves the job in `error`; main starts, then it runs. A
 //        job already standing in `running` over a stopped main: the start gets past the lock "layout", `ready` resumes. CT: `again`
 //        without the look at the instance => red; startLock with every reason => red (409 INSTANCE_LOCKED).
-//   (Le) A left-out repo that lends its objects: directly (`user`) and through a staying repo (`over` borrows from `user` and uses a
+//   (Le) A left-out repo that lends its objects: directly (`base`) and through a staying repo (`over` borrows from `base` and uses a
 //        commit only the lender has). Afterwards no line to the old place, every object there, git silent. CT: rebuild-program.js
-//        with `o.remove` => red (the line stays); `repack` without `reaches` => red (`over` lost its commit).
+//        with `o.remove` => red (the line stays); `repack` without `reaches` => red (`over` lost its commit); the line of a repo
+//        dropped right after ITS repack => red (`over` can no longer fetch through `base`).
+//   (Lt) The borrowers the tree does not show: inside a repo, in `.git/modules`, bare, behind a bare one, with a relative line; a folder
+//        that cannot be read. CT: program.js `borrowers` without the way into a git folder => red (the submodule); procedure.js
+//        `repack` without BORROWED_UNREAD => red (the lender is gone).
 //   (Ch) Two stacks in a chain (web → frontend, api → web): no warning about the new container at the place another one left. CT:
 //        recheckDocker without `newStacks` in the first loop => red.
 //   (Al) `objects/info/alternates`: a moved row is rewritten, a removed one drops, the rows that stay keep their bytes (Latin-1). CT:
-//        read or written as "utf8" => red.
+//        read or written as "utf8" => red; a relative line counted from the new place => red.
 //   (A)  plus: the start instruction of the dropped service goes with it (CT: the one of the remaining one stays).
 //
 // SABOTAGES ON THE PRODUCT (each red):
@@ -856,9 +860,16 @@ test("(Al) alternates: a moved row is rewritten, a removed one drops, what stays
     fs.mkdirSync(path.dirname(f), { recursive: true });
     const stays = Buffer.from("/srv/M\xfcller/objects\n", "latin1");
     fs.writeFileSync(f, Buffer.concat([stays, Buffer.from(`${root}/libs/c\u00f6re/objects\n../../../gone/objects\n`)]));
-    const r = rebuildCore(fs, path, null, "alternates", { root, repos: [{ rel: "app", replace: [{ old: path.join(root, "libs"), fresh: path.join(root, "p\u00e4ckages") }], remove: [path.join(root, "gone")] }] });
-    assert.deepEqual(r, { changed: ["app"] });
-    assert.deepEqual(fs.readFileSync(f), Buffer.concat([stays, Buffer.from(`${root}/p\u00e4ckages/c\u00f6re/objects\n`)]));
+    const r = rebuildCore(fs, path, null, "alternates", { root, repos: [{ gitDir: "app/.git", replace: [{ old: path.join(root, "libs"), fresh: path.join(root, "p\u00e4ckages") }], remove: [path.join(root, "gone")] }] });
+    assert.deepEqual(r, { changed: ["app/.git"] });
+    const after = Buffer.concat([stays, Buffer.from(`${root}/p\u00e4ckages/c\u00f6re/objects\n`)]);
+    assert.deepEqual(fs.readFileSync(f), after);
+    // After a move: a relative line is counted from the OLD place of its repo; a file an earlier pass rewrote stays as it is.
+    const moved = (text) => rebuildCore(fs, path, null, "alternates", { root, repos: [{ gitDir: "app/.git", before: "x/y/app/.git", text, replace: [{ old: path.join(root, "x", "libs"), fresh: path.join(root, "new") }], remove: [] }] }).changed;
+    fs.writeFileSync(f, "../../../../libs/objects\n../../../../../stays/objects\n");
+    assert.deepEqual(moved("../../../../libs/objects\n../../../../../stays/objects\n"), ["app/.git"]);
+    assert.equal(fs.readFileSync(f, "utf8"), `${root}/new/objects\n${root}/stays/objects\n`);
+    assert.deepEqual(moved("something else\n"), []);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1069,8 +1080,9 @@ test("(Le) a left-out repo that lends its objects: the borrowers take them, also
     const lib = path.join(w, "services", "lib");
     gitInit(lib);
     commit(lib, "one");
-    const user = path.join(w, "apps", "user");
+    const user = path.join(w, "apps", "base");
     execFileSync("git", ["clone", "-q", "--shared", lib, user]);
+    // Its name sorts first: its line must not drop before `over` has fetched through it.
     // `over` borrows from `user` only, its branch points to a commit that lies in `lib` and that no ref of `user` holds.
     commit(lib, "two");
     const two = git(lib, "rev-parse", "HEAD");
@@ -1084,12 +1096,63 @@ test("(Le) a left-out repo that lends its objects: the borrowers take them, also
     assert.equal(job.state, "finished", shortJob(job));
     assert.ok(!exists(lib));
     assert.ok(!fs.readFileSync(line(user), "utf8").includes("lib"), "the line to the left-out repo dropped");
-    assert.ok(fs.readFileSync(line(over), "utf8").includes(path.join("apps", "user")), "the line between staying repos stays");
+    assert.ok(fs.readFileSync(line(over), "utf8").includes(path.join("apps", "base")), "the line between staying repos stays");
     for (const repo of [user, over]) {
       const r = spawnSync("git", ["-C", repo, "fsck", "--connectivity-only"], { encoding: "utf8" });
       assert.deepEqual([r.status, r.stderr.replace(/^(Checking|notice:).*\n?/gm, "")], [0, ""], repo);
     }
     assert.equal(git(over, "log", "-1", "--format=%s", "two"), "two");
+  });
+});
+
+
+test("(Lt) borrowers the tree does not show (a repo inside a repo, a submodule, a bare one and one behind it, a relative line): the check names them, each has its objects afterwards, one that cannot be read stops the job before the turnaround", async () => {
+  await withLayout(async (a) => {
+    const { ctx } = a;
+    const B = await inventory(a, { name: "Lender hidden" });
+    const { pid, w } = B;
+    const lib = path.join(w, "services", "lib");
+    gitInit(lib);
+    commit(lib, "one");
+    const clone = (from, to, ...more) => { execFileSync("git", ["clone", "-q", "--shared", ...more, from, to], { stdio: "pipe" }); return to; };
+    const outer = path.join(w, "stacks", "outer");
+    gitInit(outer);
+    commit(outer, "outer");
+    execFileSync("git", ["-C", outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "--reference", lib, lib, "sub"], { stdio: "pipe" });
+    clone(lib, path.join(outer, "vendor"));
+    const bare = clone(lib, path.join(w, "stays", "mirror.git"), "--bare");
+    clone(bare, path.join(w, "apps", "behind"));
+    const relative = clone(lib, path.join(w, "stacks", "relative"));
+    fs.writeFileSync(path.join(relative, ".git", "objects", "info", "alternates"), "../../../../services/lib/.git/objects\n");
+    const steps = [{ kind: "leaveOut", path: "services/lib" }, { kind: "move", from: "stacks/outer", to: "outer" }];
+    const check2 = await check(ctx, pid, steps);
+    const e = (await inProject(ctx, pid, `/layout/check/${check2}`)).body.result;
+    const named = ["stacks/outer/.git/modules/sub", "stacks/outer/vendor", "stacks/relative", "stays/mirror.git"];
+    assert.deepEqual([...new Set(e.borrowedObjects.map((g) => g.repo))].sort(), named, JSON.stringify(e.borrowedObjects));
+
+    // A folder nobody can look into (the root fallback is no root on the test machine).
+    const locked = path.join(w, "apps", "core", "locked");
+    fs.mkdirSync(locked, { mode: 0o000 });
+    try {
+      const unread = await check(ctx, pid, steps);
+      const warned = (await inProject(ctx, pid, `/layout/check/${unread}`)).body.result.warnings.filter((x) => x.code === "BORROWED_UNREAD");
+      assert.deepEqual(warned.map((x) => x.path), ["apps/core/locked"]);
+      await takeOver(ctx, pid, steps, unread);
+      const held = await quiet(pid);
+      assert.deepEqual([held.state, held.turned, exists(lib)], ["error", false, true], shortJob(held));
+      assert.match(held.error, /apps\/core\/locked/);
+    } finally { fs.chmodSync(locked, 0o700); }
+    assert.equal((await inProject(ctx, pid, "/layout/job", { method: "DELETE" })).status, 200);
+
+    await takeOver(ctx, pid, steps, await check(ctx, pid, steps));
+    const job = await quiet(pid);
+    assert.equal(job.state, "finished", shortJob(job));
+    assert.ok(!exists(lib));
+    for (const p of ["outer", "outer/vendor", "outer/sub", "stacks/relative", "stays/mirror.git", "apps/behind"]) {
+      const r = spawnSync("git", ["-C", path.join(w, p), "fsck", "--connectivity-only"], { encoding: "utf8" });
+      assert.deepEqual([r.status, r.stderr.replace(/^(Checking|notice:).*\n?/gm, "")], [0, ""], p);
+      assert.equal(spawnSync("git", ["-C", path.join(w, p), "log", "-1", "--format=%s"], { encoding: "utf8" }).stdout.trim() !== "", true, p);
+    }
   });
 });
 

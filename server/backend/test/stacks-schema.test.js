@@ -349,7 +349,7 @@ const PATH_EXCEPTIONS = [
     reason: "no path: the kind of the helper `returnPath` in withReturnPathHelper (the paths of the return path come from stacks/location.js).",
   },
   {
-    file: "server/projectbox/layout/program.js", marker: "objects", count: 1,
+    file: "server/projectbox/layout/program.js", marker: "objects", count: 3,
     reason: "no path of the copy: `.git/objects` — git's own object folder.",
   },
   {
@@ -357,7 +357,7 @@ const PATH_EXCEPTIONS = [
     reason: "no path of the copy: `.git/objects` — git's own object folder (who borrows from a repo that stays).",
   },
   {
-    file: "server/projectbox/layout/rebuild-program.js", marker: "objects", count: 1,
+    file: "server/projectbox/layout/rebuild-program.js", marker: "objects", count: 2,
     reason: "no path of the copy: `.git/objects` — git's own object folder.",
   },
   {

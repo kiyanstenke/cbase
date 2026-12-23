@@ -108,10 +108,11 @@ export function layoutSituation(pid, proj, rootGit) {
 
 // ── The container program ─────────────────────────────────────────────────────────────────────────────────────────────
 
+// `root`: only `borrowers`, for what the user of the container may not read (a data folder of an inner container).
 // Also used for the take-over (the fresh situation) and the counter-check before the turn point (the tree of NOW).
-export async function program(inst, op, o, { signal = null, withoutDeadline = true } = {}) {
+export async function program(inst, op, o, { signal = null, withoutDeadline = true, root = false } = {}) {
   const r = await commandRun(inst, "/", process.execPath, ["-e", PROGRAM, "--", op, JSON.stringify(o)], {
-    maxBuffer: OUTPUT, ...(withoutDeadline ? { withoutDeadline: true } : {}), ...(signal ? { signal } : {}),
+    maxBuffer: OUTPUT, ...(withoutDeadline ? { withoutDeadline: true } : {}), ...(signal ? { signal } : {}), ...(root ? { asUser: "root" } : {}),
   });
   if (r.aborted) throw new LayoutError("ABORTED", 409, `${op}: aborted`);
   if (r.cap) throw new LayoutError("CAP", 500, `${op} in the project container: cap of the ${r.cap === "deadline" ? "deadline" : "output"} reached — aborted, nothing truncated`);
@@ -121,6 +122,15 @@ export async function program(inst, op, o, { signal = null, withoutDeadline = tr
   if (a.ok === false) throw new LayoutError(a.code || "EERROR", 500, short(a.message || `${op} failed`), { ...(a.block ? { block: a.block } : {}), ...(a.cap ? { cap: a.cap } : {}) });
   return a;
 }
+
+/** Every repository under the root that borrows objects (program.js `borrowers`) — what the user of the project container may not read is
+ *  read once more as root. `{ gitDirs, borrowers, unreadable }`. */
+export async function borrowersIn(inst, root, { signal = null } = {}) {
+  const r = await program(inst, "borrowers", { root }, { signal });
+  return r.unreadable.length ? program(inst, "borrowers", { root }, { signal, root: true }) : r;
+}
+/** A git folder as a person knows it: the repo it belongs to ("." the root); one without a working tree keeps its own path. */
+export const repoOfGitDir = (g) => (g === ".git" ? "." : g.endsWith("/.git") ? g.slice(0, -5) : g);
 
 export function instanceOrError(pid) {
   const inst = runInstance(pid);
@@ -341,21 +351,28 @@ async function check(pid, proj, steps, signal) {
   ];
   const warnings = [...plan.warnings];
 
-  // 2. Files in the container: sizes of the left-out paths, virtual environments of the moved ones, alternates of all repos.
-  const repoBlocks = b.node.filter((k) => k.kind === "code-repo" && !k.gitFile).map((k) => k.path);
+  // 2. Files in the container: sizes of the left-out paths, virtual environments of the moved ones, who borrows objects.
   const movedFolder = affected.filter((x) => x.kind === "move" && ["folder", "code-repo", "worktree"].includes(info.get(x.old)?.kind));
   const d = await program(inst, "details", {
-    root, sizes: end.gone, venv: movedFolder.map((x) => ({ rel: x.old, old: x.abs })), alternates: repoBlocks,
+    root, sizes: end.gone, venv: movedFolder.map((x) => ({ rel: x.old, old: x.abs })),
   }, { signal });
   hold();
   for (const v of d.venv) {
     warnings.push({ code: "VENV", path: v.folder, file: v.file, text: T`The virtual environment “${v.folder}” contains absolute paths — recreate it after applying.` });
   }
   const borrowedObjects = [];
-  for (const [repo, targets] of Object.entries(d.alternates || {})) {
-    for (const z of targets) {
-      const x = affected.find((y) => underAbs(z, y.abs));
-      if (x) borrowedObjects.push({ repo, target: relTo(root, z) ?? z, path: x.old });
+  const bw = affected.length ? await borrowersIn(inst, root, { signal }) : { gitDirs: [], borrowers: [], unreadable: [] };
+  hold();
+  for (const { gitDir, targets, real } of bw.borrowers) {
+    targets.forEach((z, i) => {
+      const x = affected.find((y) => underAbs(z, y.abs) || underAbs(real[i], y.abs));
+      if (x) borrowedObjects.push({ repo: repoOfGitDir(gitDir), target: relTo(root, z) ?? z, path: x.old });
+    });
+  }
+  // Without a repo among what is left out nobody can lose objects — then an unread folder is no finding.
+  if (bw.gitDirs.some((g) => end.gone.some((p) => under(g, p)))) {
+    for (const p of bw.unreadable.filter((u) => !end.gone.some((w) => under(u, w)))) {
+      warnings.push({ code: "BORROWED_UNREAD", path: p, text: T`“${p}” cannot be read — whether a repository in it borrows objects from a left-out one is unknown, and applying stops there.` });
     }
   }
   for (const g of borrowedObjects) {

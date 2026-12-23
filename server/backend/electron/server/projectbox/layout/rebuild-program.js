@@ -23,11 +23,15 @@
 //   empty     { rel }                      remove an empty folder (`missing` if it does not exist; NOT_EMPTY if something lies in it —
 //                                          then a move did not run).
 //   exists    { paths: [rel] }             which ones exist (lstat) → `{ exists: [rel] }`.
-//   alternates { repos: [{ rel, replace: [{ old, fresh }], remove: [abs] }] }
-//                                          `.git/objects/info/alternates` per repo: a line that (resolved relative to the objects folder)
-//                                          lies under `remove` drops; one under `old` becomes `fresh` + rest (absolute). Compared in both
-//                                          versions of the root (git writes realpath). Read only as a regular file without a reference
-//                                          (O_NOFOLLOW); written through a file next to it and `rename`. → `{ changed: [rel] }`.
+//   alternates { repos: [{ gitDir, before?, text?, replace: [{ old, fresh }], remove: [abs] }] }
+//                                          `objects/info/alternates` of the git folder `gitDir` (program.js `borrowers`): a line that
+//                                          (resolved relative to the objects folder) lies under `remove` drops; one under `old` becomes
+//                                          `fresh` + rest (absolute). Compared in both versions of the root (git writes realpath). Read
+//                                          only as a regular file without a reference (O_NOFOLLOW); written through a file next to it and
+//                                          `rename`. After a move: `before` = the git folder before it (a relative line counted from there;
+//                                          it stays as it is if it still leads to the same place) and `text` = the file before it — one
+//                                          that reads differently has been rewritten by an earlier pass and stays (a place one repo left
+//                                          may be the new one of another, a second mapping would lead astray). → `{ changed: [gitDir] }`.
 //   links     { links: [{ path, source }], limits: [abs] }
 //                                          the linked dependencies of a graph worktree (workflows/worktree.js, own entries with
 //                                          `kind: "link"` — ABSOLUTE references to the main folder) to their new source (step 15 "set
@@ -152,25 +156,26 @@ export function rebuildCore(fs, path, cp, op, o) {
     const underAbs = (p, b) => inside(path.relative(b, p));
     const changed = [];
     for (const repo of Array.isArray(o.repos) ? o.repos : []) {
-      const rr = String(repo.rel || "");
-      const x = location(`${rr && rr !== "." ? `${rr}/` : ""}.git/objects/info/alternates`); // "." = the repo at the root
+      const x = location(path.posix.join(String(repo.gitDir || "."), "objects/info/alternates"));
       if (!x.parent) continue;
       let fd;
       try { fd = fs.openSync(x.abs, OPEN); } catch (e) { if (e.code === "ENOENT") continue; throw e; }
       let text;
       try {
         const s = fs.fstatSync(fd);
-        if (!s.isFile() || s.size > 65536) throw error("UNREADABLE", `${repo.rel}: alternates is not a small regular file`);
+        if (!s.isFile() || s.size > 65536) throw error("UNREADABLE", `${repo.gitDir}: alternates is not a small regular file`);
         const b = Buffer.alloc(s.size);
         text = b.toString("latin1", 0, fs.readSync(fd, b, 0, b.length, 0)); // a row that stays keeps its bytes, whatever its encoding
       } finally { fs.closeSync(fd); }
+      if (typeof repo.text === "string" && repo.text !== text) continue;
       const objects = path.dirname(path.dirname(x.abs));
+      const before = typeof repo.before === "string" ? path.join(root, repo.before, "objects") : objects;
       let different = false;
       const rows = [];
       for (const z of text.split("\n")) {
         const t = Buffer.from(z, "latin1").toString("utf8").trim();
         if (!t || t.startsWith("#")) { rows.push(z); continue; }
-        const abs = path.resolve(objects, t);
+        const abs = path.resolve(before, t);
         if ((repo.remove || []).some((e) => both(abs).some((a) => both(path.resolve(e)).some((b) => underAbs(a, b))))) { different = true; continue; }
         let fresh = null;
         for (const w of repo.replace || []) {
@@ -178,12 +183,14 @@ export function rebuildCore(fs, path, cp, op, o) {
             if (fresh === null && underAbs(a, b)) fresh = path.join(path.resolve(w.fresh), path.relative(b, a));
           }
         }
+        if (fresh === null && before !== objects && !path.isAbsolute(t)) fresh = abs; // the borrower moved away from under its relative line
+        if (fresh !== null && !path.isAbsolute(t) && path.resolve(objects, t) === fresh) fresh = null;
         if (fresh !== null) { rows.push(Buffer.from(fresh, "utf8").toString("latin1")); different = true; } else rows.push(z);
       }
       if (!different) continue;
       const tmp = `${x.abs}.cbase-${process.pid}-${Date.now()}`;
       try { fs.writeFileSync(tmp, rows.join("\n"), { flag: "wx", encoding: "latin1" }); fs.renameSync(tmp, x.abs); } finally { try { fs.rmSync(tmp, { force: true }); } catch { /* gone */ } }
-      changed.push(String(repo.rel || ""));
+      changed.push(String(repo.gitDir || "."));
     }
     return { changed };
   }

@@ -786,6 +786,7 @@ export const AS_ROOT = [
   // { file: "server/…", begin: "commandRun(inst, root, \"rm\"", reason: "…" },
   { file: "server/projectbox/cleanUp.js", begin: 'commandRun(inst, "/", process.execPath, ["-e", REBUILD_PROGRAM', reason: "layout rebuild step 11: an omitted path in the project folder that the agent must not delete (EACCES/EPERM — root-owned leftovers of inner containers), as root through `remove` with `asRoot`" },
   { file: "server/projectbox/layout/procedure.js", begin: 'commandRun(ctx.inst, "/", process.execPath, ["-e", REBUILD_PROGRAM', reason: "layout rebuild steps 10 and 12: moves that fail as agent with EACCES/EPERM, once more as root (parent folders get the owner of the root)" },
+  { file: "server/projectbox/layout/read.js", begin: 'commandRun(inst, "/", process.execPath, ["-e", PROGRAM', reason: "layout check and rebuild step 7: the search for repositories that borrow objects, once more as root where the agent may not read (data folders of inner containers) — PROGRAM only reads, without following a link" },
 ];
 const USER_DEFINITIONS = new Set(["server/runtime/git-run.js", "server/runtime/inProject.js"]);
 // The call `commandRun(` whose bracket encloses the place i — or null.

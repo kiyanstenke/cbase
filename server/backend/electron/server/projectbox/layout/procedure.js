@@ -11,7 +11,7 @@
 //    1 prior         the inventory, ONLY with an empty column (`setLayoutPrior`): affected containers with restart rule and
 //                    state, stacks with their kind (moved · gone · reference), running native services, the desired state
 //                    of the instance, the blocks of the tree, the linked worktrees per repo (worktree list, hardened,
-//                    `--no-optional-locks`), the alternates per repo, the fresh knowledge entries (staleInfo)
+//                    `--no-optional-locks`), the fresh knowledge entries (staleInfo)
 //    2 marker        the rebuild marker of the monitor (services.js setRebuildMarker — it does not report the stopped services)
 //    3 stop          the running native services, then the affected containers (`update --restart no` + `stop` per id);
 //                    the desired state of the instance without them (a restart in the middle of the rebuild would
@@ -26,8 +26,10 @@
 //    6 terminals     end project terminals and those of the chat rail with a notice; the editor sessions on the project
 //                    container (VS Code, proc-program.js EDITOR_LOCATIONS — SIGTERM/SIGKILL, sentence in the report); a
 //                    workspace terminal in B only if a process of its session works below an affected path
-//    7 repack        a repo that borrows objects from a left-out place (alternates), directly or through a staying repo,
-//                    fetches them to itself (`repack -a -d`); then the lines to the left-out place drop
+//    7 repack        EVERY repo below the root that borrows objects from a left-out place (alternates) — also one inside
+//                    another repo, a submodule, a bare one; directly or through a staying repo — fetches them to itself
+//                    (`repack -a -d`); then the lines to the left-out place drop. Whoever still borrows afterwards, or
+//                    could not be read, stops the job here, before the point of no return
 //    8 crossCheck    the tree of NOW against the check: the same computation (plan.js), the same final mapping, no rule
 //                    errors; otherwise LAYOUT_CHANGED. The parking spot `.cbase-layout` is free (otherwise
 //                    PARKING_SPOT_OCCUPIED — the interface hides it, and after the point of no return every "Try again"
@@ -115,7 +117,7 @@ import { JournalTurned, JournalReturnPathFailed, createJournal, run, journalPlan
 import { affectedPaths, report, releaseLock, setLock, backToWaiting } from "./job.js";
 import { awayPlan, supersede, composeNew, removeAway, recheckDocker, rulesBack, stopContainer, priorDocker } from "./docker-rebuild.js";
 import { dockerInventory, underAbs } from "./docker-read.js";
-import { treeCap, program } from "./read.js";
+import { borrowersIn, repoOfGitDir, treeCap, program } from "./read.js";
 import {
   projections, servicesPlan, graphPlan, bringAlongPostWork, writeServices, writeGraph, writeSubagents, writeKnowledge,
   subagentsPlan, knowledgePlan,
@@ -300,6 +302,10 @@ function linked(text) {
   return out;
 }
 
+// Who borrows objects, as step 7 wrote it down — a job that was past it before the journal carried this has the list of step 1.
+const borrowersBefore = (ctx) => ctx.data().borrowers
+  || Object.entries(ctx.prior()?.alternates || {}).map(([rel, targets]) => ({ gitDir: rel === "." ? ".git" : `${rel}/.git`, targets }));
+
 // The key of a rule error (as in ./read.js).
 const errorKey = (f) => `${f.code}\0${f.path ?? ""}\0${f.second ?? ""}`;
 
@@ -334,7 +340,6 @@ function effects(ctx) {
         const v = linked(r.stdout);
         if (v.length) worktrees.push({ repo: rel, paths: v });
       }
-      const d = await program(inst, "details", { root, sizes: [], venv: [], alternates: repos });
       const okfFresh = [];
       let knowledge = [];
       try { knowledge = store.listProjectContext(pid, { withBody: false }); } catch { knowledge = []; }
@@ -346,7 +351,7 @@ function effects(ctx) {
       ctx.reports();
       store.setLayoutPrior(pid, {
         time: Date.now(), rootReal: typeof b.rootReal === "string" ? b.rootReal : root, rootGit: b.rootGit ?? null,
-        docker, natives, desired: store.projectInstance(pid, MAIN)?.desired ?? null, blocks, worktrees, alternates: d.alternates || {}, okfFresh,
+        docker, natives, desired: store.projectInstance(pid, MAIN)?.desired ?? null, blocks, worktrees, okfFresh,
       });
     }),
 
@@ -426,22 +431,41 @@ function effects(ctx) {
     }),
 
     repack: step(async () => {
+      if (!end.ways.length && !end.gone.length) return;
       const v = ctx.prior();
+      const falls = (rel) => end.gone.some((w) => under(rel, w));
       const goneAbs = end.gone.flatMap((p) => uniq([path.join(root, p), path.join(v.rootReal || root, p)]));
-      const borrowers = Object.entries(v.alternates || {});
-      const loaned = (targets) => targets.filter((z) => goneAbs.some((w) => underAbs(z, w)));
-      // git follows alternates through a staying repo too: whoever reaches a left-out place that way fetches as well.
-      const lendsTo = (r, targets) => [root, v.rootReal || root].some((base) => targets.includes(path.join(base, r, ".git", "objects")));
-      const reaches = (targets, seen = new Set()) => loaned(targets).length > 0
-        || borrowers.some(([r, t]) => !seen.has(r) && lendsTo(r, targets) && reaches(t, seen.add(r)));
-      const affected = borrowers.filter(([repo, targets]) => (repo === "." || !end.gone.some((w) => under(repo, w))) && reaches(targets));
-      for (const [repo] of affected) {
-        const r = await git(ctx, repoAbs(ctx, repo), ["repack", "-a", "-d", "-q"]);
-        if (r.code !== 0) throw errorWith("REPACK", T`“${repo}” could not fetch the borrowed objects: ${short(r.stderr, 200)}`);
+      const inGone = (z) => goneAbs.some((w) => underAbs(z, w));
+      const read = async () => {
+        const r = await borrowersIn(inst, root);
+        const staying = r.borrowers.filter((b) => !falls(b.gitDir));
+        const lines = new Map(staying.map((b) => [b.gitDir, b.targets.filter((z, i) => inGone(z) || inGone(b.real[i]))]));
+        // git follows alternates through a staying repo too: whoever reaches a left-out place that way fetches as well.
+        const lender = (b) => staying.filter((x) => [...b.targets, ...b.real].includes(path.join(root, x.gitDir, "objects")));
+        const reaches = (b, seen = new Set()) => lines.get(b.gitDir).length > 0
+          || lender(b).some((x) => !seen.has(x.gitDir) && reaches(x, seen.add(x.gitDir)));
+        return { r, staying, lines, affected: staying.filter((b) => reaches(b)) };
+      };
+      let now = await read();
+      const unread = now.r.gitDirs.some(falls) ? now.r.unreadable.filter((u) => !falls(u)) : [];
+      if (unread.length) throw errorWith("BORROWED_UNREAD", T`Whether a repository in “${unread.slice(0, PATHS_IN_TEXT).join(", ")}” borrows objects from a left-out one could not be read — nothing was removed.`, { paths: unread.slice(0, PATHS_IN_TEXT) });
+      if (now.affected.length) {
+        for (const { gitDir } of now.affected) {
+          // `--work-tree`: the working tree of a submodule may be gone, git would not even start there.
+          const r = await git(ctx, path.join(root, gitDir), ["--git-dir=.", "--work-tree=.", "repack", "-a", "-d", "-q"]);
+          if (r.code !== 0) throw errorWith("REPACK", T`“${repoOfGitDir(gitDir)}” could not fetch the borrowed objects: ${short(r.stderr, 200)}`);
+        }
+        // The lines drop only once EVERY one of them has its objects.
+        const repos = now.affected.map(({ gitDir }) => ({ gitDir, replace: [], remove: now.lines.get(gitDir) })).filter((r) => r.remove.length);
+        await rebuild(ctx, "alternates", { repos });
+        now = await read();
+        if (now.affected.length) {
+          const names = now.affected.map((b) => repoOfGitDir(b.gitDir));
+          throw errorWith("BORROWED", T`“${names.slice(0, PATHS_IN_TEXT).join(", ")}” still borrows objects from a left-out location — nothing was removed.`, { paths: names.slice(0, PATHS_IN_TEXT) });
+        }
       }
-      // The lines drop only once EVERY one of them has its objects.
-      const repos = affected.map(([repo, targets]) => ({ rel: repo, replace: [], remove: loaned(targets) })).filter((r) => r.remove.length);
-      if (repos.length) await rebuild(ctx, "alternates", { repos });
+      // For the step "alternates": the lines as they stand before the move.
+      await ctx.journal.note({ borrowers: now.staying });
     }),
 
     crossCheck: step(async () => {
@@ -640,10 +664,10 @@ function effects(ctx) {
       const replace = end.ways.flatMap((w) => roots.map((x) => ({ old: path.join(x, w.old), fresh: path.join(root, w.fresh) })))
         .sort((x, y) => y.old.split(path.sep).length - x.old.split(path.sep).length || compare(x.old, y.old));
       const repos = [];
-      for (const [repo, targets] of Object.entries(v.alternates || {})) {
-        const fresh = repo === "." ? "." : projector.rel(repo);
-        if (fresh === null || !targets.some((z) => replace.some((e) => underAbs(z, e.old)))) continue;
-        repos.push({ rel: fresh, replace, remove: [] });
+      for (const { gitDir, text, targets } of borrowersBefore(ctx)) {
+        const fresh = gitDir === "." ? "." : projector.rel(gitDir);
+        if (fresh === null || (fresh === gitDir && !targets.some((z) => replace.some((e) => underAbs(z, e.old))))) continue;
+        repos.push({ gitDir: fresh, before: gitDir, text, replace, remove: [] });
       }
       if (repos.length) await rebuild(ctx, "alternates", { repos });
     }),
