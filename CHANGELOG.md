@@ -55,7 +55,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - Saving a file with mixed line endings no longer changes the lines you did not touch.
 - The editor and an agent no longer overwrite each other's text unnoticed, nor do rename, format and code actions of agents.
 - Git actions with long hooks, big checkouts or large pushes are no longer ended after a few seconds or shown as failed while git goes
-  on. A push, pull or fetch on a dead connection ends after about 90 seconds of silence.
+  on. Over a dead connection they end by themselves: after about 90 seconds over ssh, about ten minutes over https.
+- An update or a restart of a project container waits for a running commit, push or checkout instead of interrupting it.
 - Lines of your own in a project's `info/exclude` keep their encoding.
 - iOS, Code tab: a file that loaded late could appear under another file's name and overwrite it when saved. Unsaved text now belongs
   to its file and is kept across files, projects, instances and a restart of the app, and deleting asks first.
