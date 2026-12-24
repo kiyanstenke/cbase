@@ -36,6 +36,12 @@ struct ArchiveProcedure: ViewModifier {
     @Binding var job: ArchiveJob?
     let client: APIClient?
     @State private var dialog: ArchiveDialog?
+    /// What a button of the prompt leads to, once the prompt has gone: one put up before that goes with it, and nothing happens.
+    @State private var next: (() async -> Void)?
+
+    private func afterwards(_ work: @escaping () async -> Void) {
+        if dialog == nil { Task { await work() } } else { next = work }
+    }
 
     func body(content: Content) -> some View {
         content
@@ -43,6 +49,12 @@ struct ArchiveProcedure: ViewModifier {
                 guard id != nil, let a = job else { return }
                 job = nil
                 Task { await check(a) }
+            }
+            .onChange(of: dialog == nil) { _, gone in
+                guard gone, let work = next else { return }
+                next = nil
+                // Not before "no prompt" is on screen: SwiftUI drops one that takes the place of another within the same frame.
+                CATransaction.setCompletionBlock { Task { await work() } }
             }
             .alert(
                 title,
@@ -53,12 +65,12 @@ struct ArchiveProcedure: ViewModifier {
                 case .locked(let a, let h):
                     if h.onlyQuestion {
                         Button(L("Discard the question and archive"), role: .destructive) {
-                            Task { await further(a, h, dismiss: true) }
+                            afterwards { await further(a, h, dismiss: true) }
                         }
                     }
                     Button(L("OK"), role: .cancel) {}
                 case .shells(let a, _, _, let dismiss):
-                    Button(L("Archive")) { Task { await run(a, dismiss: dismiss) } }
+                    Button(L("Archive")) { afterwards { await run(a, dismiss: dismiss) } }
                     Button(L("Cancel"), role: .cancel) {}
                 case .error:
                     Button(L("OK"), role: .cancel) {}
