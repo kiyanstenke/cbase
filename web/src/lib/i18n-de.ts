@@ -383,6 +383,7 @@ export const DE: Record<string, string> = {
   "Disabled": "Deaktiviert",
   "Debug panel": "Debug-Panel",
   "Debug (Node) — stops at breakpoints": "Debuggen (Node) — hält an Breakpoints",
+  "Run": "Lauf",
   "Run or Debug…": "Ausführen oder Debuggen…",
   "Debugger not available: {msg}": "Debugger nicht verfügbar: {msg}",
   "The agent is reading the project folder…": "Der Agent liest gerade den Projektordner…",

@@ -4,7 +4,7 @@
 //   server  T("…") / T`… ${x}`         → server/backend/electron/server/i18n-de.js   (a template's key has "{}" per value)
 //   iOS     L("…")                     → mobile/CbaseMobile/Kit/LocDE*.swift
 //
-// Only calls with a literal first argument can be read from the source. Calls with a computed argument are counted
+// Only literal first arguments can be read from the source, also as the branches of a choice (`one ? "Run" : "runs"`). Calls with a computed argument are counted
 // (`dynamic`) so that their number is visible; their keys are checked where the table they come from is literal.
 //   node tools/check/translations.mjs   prints the missing keys, exit 1 when there are any
 import fs from "node:fs";
@@ -33,6 +33,16 @@ function objectKeys(file) {
   return keys;
 }
 
+/** The literal keys an argument can come out as — `one ? "Run" : "runs"`, `label || "None"` name theirs — and whether it can be another. */
+function literals(n) {
+  if (n.kind === K.StringLiteral || n.kind === K.NoSubstitutionTemplateLiteral) return { texts: [n.text], computed: false };
+  const parts = n.kind === K.ParenthesizedExpression ? [n.expression] : n.kind === K.ConditionalExpression ? [n.whenTrue, n.whenFalse]
+    : n.kind === K.BinaryExpression && (n.operatorToken.kind === K.BarBarToken || n.operatorToken.kind === K.QuestionQuestionToken) ? [n.left, n.right] : null;
+  if (!parts) return { texts: [], computed: true };
+  const all = parts.map(literals);
+  return { texts: all.flatMap((x) => x.texts), computed: all.some((x) => x.computed) };
+}
+
 /** Calls of the given function names with a literal (or template) first argument. */
 function callsJs(root, list, names, scriptKind) {
   const used = []; let dynamic = 0;
@@ -41,10 +51,9 @@ function callsJs(root, list, names, scriptKind) {
     const at = (n) => `${p}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`;
     const visit = (n) => {
       if (n.kind === K.CallExpression && n.expression.kind === K.Identifier && names.has(n.expression.text) && n.arguments.length) {
-        const a = n.arguments[0];
-        if (a.kind === K.StringLiteral || a.kind === K.NoSubstitutionTemplateLiteral) used.push([a.text, at(n)]);
-        else if (a.kind === K.SpreadElement || a.kind !== K.TemplateExpression) dynamic++;
-        else dynamic++;
+        const { texts, computed } = literals(n.arguments[0]);
+        for (const text of texts) used.push([text, at(n)]);
+        if (computed) dynamic++;
       }
       if (n.kind === K.TaggedTemplateExpression && n.tag.kind === K.Identifier && names.has(n.tag.text)) {
         const t = n.template;

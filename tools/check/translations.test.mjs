@@ -21,14 +21,14 @@ test("counter-test: a key the German file lacks is reported on every side", () =
   const put = (p, c) => { fs.mkdirSync(path.dirname(path.join(root, p)), { recursive: true }); fs.writeFileSync(path.join(root, p), c); };
   try {
     put("web/src/lib/i18n-de.ts", 'export const DE: Record<string, string> = {\n  "Known": "Bekannt",\n};\n');
-    put("web/src/a.tsx", 'export const A = () => <p>{t("Known")}{t("Not there")}{tr("Also missing##ctx")}{t("—")}</p>;\n');
+    put("web/src/a.tsx", 'export const A = () => <p>{t("Known")}{t("Not there")}{tr("Also missing##ctx")}{t("—")}{t(n === 1 ? "One" : (many || "Several"))}</p>;\n');
     put("server/backend/electron/server/i18n-de.js", 'export const DE = {\n  "Known {}": "Bekannt {0}",\n};\n');
-    put("server/backend/electron/server/a.js", 'const x = 1; export const a = [T`Known ${x}`, T("Missing here"), T`Missing ${x} too`];\n');
+    put("server/backend/electron/server/a.js", 'const x = 1; export const a = [T`Known ${x}`, T("Missing here"), T`Missing ${x} too`, T(x ? "Known {}" : "Missing in a choice")];\n');
     put("mobile/CbaseMobile/Kit/LocDEBase.swift", 'let de: [String: String] = [\n    "Known": "Bekannt",\n]\n');
     put("mobile/CbaseMobile/A.swift", 'let a = L("Known")\nlet b = L("Gone")\n');
     const keys = (r) => r.missing.map(([k]) => k);
-    assert.deepEqual(keys(web(root)), ["Not there", "Also missing##ctx"]);
-    assert.deepEqual(keys(server(root)), ["Missing here", "Missing {} too"]);
+    assert.deepEqual(keys(web(root)), ["Not there", "Also missing##ctx", "One", "Several"]);
+    assert.deepEqual(keys(server(root)), ["Missing here", "Missing {} too", "Missing in a choice"]);
     assert.deepEqual(keys(ios(root)), ["Gone"]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
