@@ -4613,6 +4613,7 @@ export const DE: Record<string, string> = {
   "Test notification": "Test-Mitteilung",
   "Child chats": "Unter-Chats",
   "Blocked": "Blockiert",
+  "No report": "Keine Meldung",
   "Idle": "Ruht",
   "This chat has no child chats.": "Dieser Chat hat keine Unter-Chats.",
   "Open a chat to see its child chats.": "Öffne einen Chat, um seine Unter-Chats zu sehen.",

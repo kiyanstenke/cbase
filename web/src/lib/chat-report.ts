@@ -13,9 +13,10 @@ export const REPORT_WORD: Record<ReportState, StateWord> = {
   stopped: { word: "Stopped", tone: "text-dim" },
 };
 
-/** The word for a state that came as text (the card of a report); `null` for none and for one this client does not know. */
+/** The word for a state that came as text (the card of a report); `null` for none and for one this client does not know. Only there stands
+ *  `silent`: a child that stopped working without a report. */
 export const reportWord = (state: unknown): StateWord | null =>
-  typeof state === "string" && Object.hasOwn(REPORT_WORD, state) ? REPORT_WORD[state as ReportState] : null;
+  state === "silent" ? { word: "No report", tone: "text-dim" } : typeof state === "string" && Object.hasOwn(REPORT_WORD, state) ? REPORT_WORD[state as ReportState] : null;
 
 export type SignState = Exclude<ReportState, "working" | "stopped">;
 export type SignReport = ChatReport & { state: SignState };

@@ -230,10 +230,10 @@ test("server <-> web <-> iOS: kind, sender, type, address and text; case by case
   if (server) assert.equal(server.MESSAGE_MARKER, web.MESSAGE_MARKER, "server and web recognize the kind by different beginnings");
   CASES.forEach((f, i) => {
     const w = { isMessage: web.isMessage(f.text), read: web.readMessage(f.text), card: web.messageCard(f.text) };
-    assert.deepEqual(plain(w.read), plain(f.read), `${f.title}: web reads wrongly`);
-    assert.deepEqual(plain(w.card), plain(f.card), `${f.title}: web shows a wrong card`);
+    assert.deepEqual(w.read, f.read, `${f.title}: web reads wrongly`);
+    assert.deepEqual(w.card, f.card, `${f.title}: web shows a wrong card`);
     assert.equal(w.isMessage, f.card !== null, `${f.title}: web recognizes the kind wrongly`);
-    assert.deepEqual({ isMessage: ios.cases[i].isMessage, read: ios.cases[i].read, card: ios.cases[i].card }, w, `${f.title}: iOS deviates from the web`);
+    assert.deepEqual({ isMessage: ios.cases[i].isMessage, read: ios.cases[i].read, card: ios.cases[i].card }, { ...w, read: plain(w.read), card: plain(w.card) }, `${f.title}: iOS deviates from the web`);
     if (server) assert.deepEqual(server.readMessage(f.text), f.read, `${f.title}: the server reads differently from web and iOS`);
   });
 });

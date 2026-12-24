@@ -30,7 +30,7 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
 import { amendReport, deliverUserPrompt, startableEntries } from "../runs/queue.js";
-import { buildMessage, readMessage } from "../runs/message-marker.js";
+import { readMessage } from "../runs/message-marker.js";
 import { pendingRunInputs, runWaiting, running, targetCheck, workflowDecides } from "../runs/state.js";
 import { endingWork } from "../runs/background.js";
 import { wakeupOf } from "../runs/wakeup.js";
@@ -38,14 +38,13 @@ import { openAskOf } from "../runs/ask.js";
 import { messageFrame } from "../workflows/graph-message.js";
 import { MESSAGE_OUT, sentCard } from "../communication/sent-card.js";
 import { isAgentChild } from "./genus.js";
+import { SILENT, before, messageOf } from "./report-message.js";
 import { AGENT_STATES, WAKING } from "./report-states.js";
 import { nextWake, wakesHuman, wakesProgress } from "./tree-notice.js";
 
 export const REPORT_TEXT_MAX = 2000;
 export const REPORT_REFS_MAX = 10;
 export const REPORT_REF_MAX = 500;
-// The word for a child that came to rest without a report; nothing stores it.
-const SILENT = "silent";
 /** How much of a silent child's last answer the net carries. */
 export const LAST_ANSWER_MAX = 1500;
 
@@ -81,9 +80,6 @@ const resting = new Set(); // chats whose turn is through while their process st
 const fromParent = (chat, display) => { const m = readMessage(display); return m?.kind === "agent" && m.address === `chat:${chat.parentChatId}`; };
 /** Is a message of the parent still to be read — in the queue, or as the input of the turn that begins right now? */
 const parentWaits = (chat, inputs) => (pendingRunInputs.get(chat.id) || []).some((e) => fromParent(chat, e.display)) || inputs.some((e) => fromParent(chat, e.text));
-
-// An earlier report of the same child below a newer word of it. The state stays the raw word everywhere: agents and clients read it.
-const before = (r) => T`Reported before (${r.state}): ${r.text}`;
 
 /** The turn of `chatId` is over: its last report counts. `stopped`: ended by a person, the parent or a cancelled workflow. */
 function closeTurn(chatId, { error = "", stopped = false, inputs = [] } = {}) {
@@ -259,27 +255,6 @@ function silentPart(chat) {
   return { chatId: chat.id, title: (chat.title || "Chat").trim(), state: SILENT, text, refs: [], ...place(chat) };
 }
 
-const oneLine = (s) => String(s).replace(/\s+/g, " ").trim();
-function details(p) {
-  return [
-    ...(p.refs.length ? [`${T("References")}: ${p.refs.join(", ")}`] : []),
-    ...(p.branch ? [T`Branch: ${p.branch} (${p.dir}) — merge it if your task needs that.`] : []),
-  ];
-}
-/**
- * One child: its address and the state of its newest word as attributes, that word as the text, older ones below it. Several children: no
- * address and no state, one line per report — `- "<title>" (chat:<id>) — <state>: <text> · <references> · <branch>`; clients read that form.
- */
-function messageOf(parts) {
-  const ids = new Set(parts.map((p) => p.chatId));
-  if (ids.size === 1) {
-    const [newest, ...older] = [...parts].reverse();
-    return buildMessage({ from: newest.title, kind: "report", address: `chat:${newest.chatId}`, state: newest.state === SILENT ? "" : newest.state,
-      text: [[newest.text, ...details(newest)].join("\n"), ...older.map((p) => [before(p), ...details({ ...p, branch: "" })].join("\n"))].join("\n\n") });
-  }
-  return buildMessage({ from: T`${ids.size} child chats`, kind: "report", address: "",
-    text: parts.map((p) => `- "${oneLine(p.title)}" (chat:${p.chatId}) — ${[`${p.state}: ${oneLine(p.text)}`, ...details(p)].join(" · ")}`).join("\n") });
-}
 // The frame of every message, and what a report is — the state is an attribute, the text does not repeat it.
 const reportFrame = () => `${messageFrame()} ${T("This one is a report of child chats of this chat: `state` on the block, or the word in front of each line, says how the work stands — done, blocked, question or error; silent = no report, the child has stopped working.")}`;
 const inputOf = (parts, sentence) => {
