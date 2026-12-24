@@ -30,7 +30,7 @@ import { formatModelRef, mcpOfTheType, parseModelRef, withParent } from "./contr
 import { buildTranscript } from "./transcript.js";
 import { createUsageTally } from "../usage-tally.js";
 import { tokenSum, consumptionPlus } from "./connectors/consumption.js";
-import { counterFold, partsNow, takeOpen, tokenKind, turnFold, usageNow, withParts } from "./agent-consumption.js";
+import { counterFold, openFromImage, partsNow, takeOpen, tokenKind, turnFold, usageNow, withParts } from "./agent-consumption.js";
 import { createStallWatchdog, realClock } from "./stall-watchdog.js";
 import { AGENT_DEPTH_MAX, remainingDepth } from "../../mcp/visibility.js";
 import { EFFORT_LEVELS, effortSavable } from "../workflows.js";
@@ -349,7 +349,8 @@ export function createAgentRuntime({
     // one — every other row stays as it was.
     ...(rec.status === "parked" ? { parkedUntil: rec.parkedUntil, resetsAt: rec.resetsAt || 0, parkAttempts: rec.parkAttempts, ...(typeof rec.parkMeasured === "boolean" ? { parkMeasured: rec.parkMeasured } : {}), ...supplyLaterImage(rec) } : {}),
     // The not yet booked consumption of a PARKED one (its turn ended at the limit, booking happens at its end) —
-    // otherwise a restart would lose it. Only then; every other image stays byte-equal.
+    // otherwise a crash would lose it. Only then; every other image stays byte-equal. If its core closes with the
+    // server, the owner books it and takes it out of the stored image in ONE write (runs/agents.js bookConsumption).
     ...(rec.status === "parked" && rec.open ? { open: rec.open } : {}),
   });
   // What a PARKED one still gets supplied later — only the messages to workflow agents (with `messageId`,
@@ -1893,7 +1894,7 @@ export function createAgentRuntime({
       rec.parkAttempts = Math.max(1, Number(image.parkAttempts) || 1);
       rec.supplyLater = supplyLaterFromImage(image); // see pasteboardImage
       // Its not yet booked consumption (see pasteboardImage) — booked at its end, with what comes after.
-      rec.open = image.open && typeof image.open === "object" ? consumptionPlus(null, image.open) : null;
+      rec.open = openFromImage(image.open, rec.billing);
       alarm(rec);
     }
     agents.set(agentId, rec);

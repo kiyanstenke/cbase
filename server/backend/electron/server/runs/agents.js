@@ -572,7 +572,8 @@ function worktreeRootTheIdentifier(runLocation, identifier) {
  *        `workflowAgent` (only with `own`): its agents are workflow agents (see agentSpecFactory) — with the stall
  *        rule of workflow agents (agent-runtime.js workflowStallRule).
  *        `deposit` (only with `own`): `{ remember(image), row(agentId, row) }` like the record deposit — that is how
- *        the owner keeps the parked state of its agents (dynamic workflow journal).
+ *        the owner keeps the parked state of its agents (dynamic workflow journal). `booked(agentId)`: the consumption of
+ *        this agent is booked, in the same transaction — an image the owner picks up again must lose its `open`.
  */
 export function openAgents(context, turn, { frame, own = false, sink: ownSink = null, workflowAgent = false, outerLoop = null, deposit: ownDeposit = null } = {}) {
   const { chat, cwd, provider: providerName, tools, agentDefs, limit = null, hold = true, deliver = null, booking = null, overruled = false } = context;
@@ -685,7 +686,9 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     if (!u.input && !u.output && !u.cached && !(Array.isArray(u.generations) && u.generations.length)) return;
     const metered = info.billing === "metered";
     try {
-      store.addUsageEvent({
+      // In ONE write with the image a restart may pick up: that carries the open amount of a parked agent, and the end of
+      // the server books it here — it must not be booked from there again. An outer-loop run picks no image up.
+      store.addUsageEventWith({
         chatId, runId: "", step: 0, agentId, ...(booking || {}),
         provider: info.provider || providerName,
         model: info.model || "",
@@ -694,8 +697,11 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
         kind: "sub",
         secs: 0,
         upstream: metered ? u.upstream || "" : "",
+      }, () => {
+        if (!agentId) return;
+        if (own) ownDeposit?.booked?.(agentId);
+        else if (!silenced) store.subagentBooked(chatId, agentId, Date.now());
       });
-      if (agentId && !own && !silenced) store.subagentBooked(chatId, agentId, Date.now());
     } catch (e) { console.error("[agent] consumption not booked:", e?.message || e); }
   };
 
@@ -1918,7 +1924,8 @@ function parkedPickUp(a, cores) {
 // The not yet booked consumption of a PARKED one that is not picked up again: its last turn ended at the limit, a
 // parked one is booked only at its end (agent-runtime.js deposit image `open`) — orphaned it has none any more, and
 // runs/lateBooking.js skips parked ones because their rest is in the image. Without this booking the turn before
-// parking would be missing forever. Exactly once: only if orphaning succeeded (conditional), and an orphaned image
+// parking would be missing forever. An orderly server end has booked it already and taken `open` out of the image
+// (bookConsumption) — then there is nothing left here. Exactly once: only if orphaning succeeded (conditional), and an orphaned image
 // carries its `open` into no continuation. The same shape as bookConsumption in the core.
 function bookOpenImage(a) {
   const u = a?.open;

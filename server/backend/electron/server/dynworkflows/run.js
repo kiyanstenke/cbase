@@ -496,7 +496,8 @@ function coreOf(run2, atEnd) {
     // The history of a workflow agent does not belong in the chat but in its transcript.
   }, { own: true, workflowAgent: true, frame: WORKFLOW_AGENT_FRAME, sink: (evt) => { if (!run2.silenced) transcript(run2, evt); },
     // The state of every agent at every sign of life: parking and continuing in the journal come from it (run: onImage).
-    deposit: { remember: (image) => { try { run2.onImage?.(image); } catch (e) { console.error("[dynworkflow] park state:", e?.message || e); } }, row: () => {} } });
+    deposit: { remember: (image) => { try { run2.onImage?.(image); } catch (e) { console.error("[dynworkflow] park state:", e?.message || e); } }, row: () => {},
+      booked: (agentId) => store.dynJournalBooked(run2.runId, agentId) } });
   return run2.ctl;
 }
 

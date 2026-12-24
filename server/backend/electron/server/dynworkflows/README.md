@@ -126,7 +126,8 @@ from `store/dynworkflow-runs.js`, never through this folder).
   the ONE wake path (`deliverUserPrompt`, cause "agent").
 - **A core of its own per run** (`openAgents(…, { own: true, workflowAgent: true, frame, sink, deposit })`): not the
   chat's core — `/stop`, `/agent/stop`, `/agents/stop`, idle clean-up, inventory and the cap of 20 subagents do not
-  reach it. Before every start the credit gate; consumption is booked per agent at once.
+  reach it. Before every start the credit gate; consumption is booked per agent at once
+  and leaves the park images of the journal in the same write (`store.dynJournalBooked`) — a restart picks an agent up without it.
 - **Workflow agent**: the chat's toolset 1:1 (browser included) MINUS `cbase_agent*`, `cbase_dynamic_workflow*`,
   `cbase_monitor*`, `cbase_ask`, `cbase_wakeup` (`runs/agent-set.js workflowAgentSet`); a definition (`agentType`)
   brings role and tool list ∩ toolset and — without `model` in the call — its model. Approval requests are rejected

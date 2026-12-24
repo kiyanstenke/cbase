@@ -186,6 +186,9 @@ contract (`contract.js`), not a byte proof.
   the start) `settle` books nothing of the running turn: the exact sum comes whole via `atLateConsumption`, until then
   the numbers are a lower bound (`only_output`), and `onFinish` carries the promise `late`, for which the orderly end of
   the server waits (`../runs/server-end.js` `holdServerEnd`). The turn is folded even if it throws (`turnFold`).
+  A PARKED agent carries its open amount in its stored image (`open`), so that a crash does not lose it; whoever books it takes
+  it out of the image in the same write (`../runs/agents.js` bookConsumption: `subagentBooked`, for a dynamic workflow
+  `dynJournalBooked`) — after an orderly server end the restart picks the agent up without an amount already booked.
 - **Output file** (`writeOutputFile`): if writing fails, the core warns, sets `outputMissing`, appends the sentence
   "Output file not written (<code>): <path>" once to the notes, and report and list name `outputFile: ""` — never a
   path that does not exist.

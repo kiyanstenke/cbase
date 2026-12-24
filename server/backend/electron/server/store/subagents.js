@@ -79,9 +79,12 @@ function initSubagentBookedColumn() {
   if (!have.has("booked_until")) db.exec("ALTER TABLE subagents ADD COLUMN booked_until INTEGER NOT NULL DEFAULT 0");
 }
 
-/** Set the booking state of a subagent (forward only). Returns whether the row carries it. */
+/** Set the booking state of a subagent (forward only) and take the open amount out of its image: a parked one whose core
+ *  closes with the server stays parked there and is picked up again — what is booked now must not come back with it.
+ *  Returns whether the row carries it. */
 const subagentBooked = (chatId, agentId, untilMs) =>
-  db.prepare("UPDATE subagents SET booked_until = MAX(booked_until, ?) WHERE chat_id = ? AND agent_id = ?")
+  db.prepare(`UPDATE subagents SET booked_until = MAX(booked_until, ?),
+      data = CASE WHEN json_valid(data) THEN json_remove(data, '$.open') ELSE data END WHERE chat_id = ? AND agent_id = ?`)
     .run(Math.max(0, Math.round(Number(untilMs) || 0)), String(chatId), String(agentId)).changes > 0;
 
 const STATES = new Set(["running", "parked", "finished", "orphaned"]);

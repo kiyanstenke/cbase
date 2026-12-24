@@ -235,6 +235,12 @@ function writeDynJournal(runId, { kind, n, key, phase = null, ...rest }) {
   db.prepare("INSERT INTO dyn_workflow_journal (run_id, n, kind, key, entry, phase, at) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(runId, Number(n) || 0, kind, String(key || ""), JSON.stringify(rest), phase === null || phase === undefined ? null : String(phase), Date.now());
 }
+/** The consumption of an agent is booked: its park images in the journal (`waiting`, reason "limit") lose the open amount —
+ *  a restart picks the agent up from there and would book it again. */
+function dynJournalBooked(runId, agentId) {
+  db.prepare(`UPDATE dyn_workflow_journal SET entry = json_remove(entry, '$.image.open')
+    WHERE run_id = ? AND kind = 'waiting' AND ${AGENT_EXPRESSION} = ? AND json_type(entry, '$.image.open') IS NOT NULL`).run(String(runId), String(agentId));
+}
 const readDynJournal = (runId) => db.prepare("SELECT * FROM dyn_workflow_journal WHERE run_id = ? ORDER BY seq").all(runId)
   .map((r) => ({ kind: r.kind, n: r.n, key: r.key, ...read(r.entry, {}), phase: r.phase ?? null, at: r.at }));
 
@@ -299,6 +305,6 @@ const readDynEvents = (runId) => db.prepare("SELECT * FROM dyn_workflow_events W
 
 export {
   initDynWorkflowRunSchema, createDynRun, dynRunBudgetStatus, endDynRun, readDynRun, dynRunInChat, dynRunsOpen, dynRunsInChat, interruptDynRuns,
-  dynRunsInterrupted, pickUpDynRun, abandonDynRun, dynNoticeSent, dynNoticesOwed, deleteDynRuns, writeDynJournal, readDynJournal, dynWorkflowAgentsWithIds, dynWorkflowAgentsPlan, writeDynAgentRow, markDynAgentMessage, readDynAgentHistory, writeDynEvent,
+  dynRunsInterrupted, pickUpDynRun, abandonDynRun, dynNoticeSent, dynNoticesOwed, deleteDynRuns, writeDynJournal, dynJournalBooked, readDynJournal, dynWorkflowAgentsWithIds, dynWorkflowAgentsPlan, writeDynAgentRow, markDynAgentMessage, readDynAgentHistory, writeDynEvent,
   readDynEvents,
 };

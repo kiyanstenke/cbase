@@ -58,3 +58,7 @@ export function takeOpen(rec) {
   rec.open = null;
   return increase;
 }
+
+// The open amount of a stored image (a parked agent picked up again), in the shape of its billing — the subscription one keeps
+// cache read and write apart. null: nothing open.
+export const openFromImage = (open, billing) => (!open || typeof open !== "object" ? null : billing === "metered" ? consumptionPlus(null, open) : subscriptionPlus(null, open));

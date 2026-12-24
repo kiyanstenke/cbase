@@ -411,6 +411,7 @@
     "tts.test.js",
     "provider-switch.test.js",
     "parked-turn.test.js",
+    "server-end-booking.test.js",
     "server-end-turns.test.js",
     "turn-server-end.test.js",
     "clock-counts.test.js",

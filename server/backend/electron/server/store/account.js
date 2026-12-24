@@ -6,7 +6,7 @@
 // usage routes (`usageGroups`, `usagePerDay`) are here — the computing happens in account/usage-report.js, the
 // prices of the equivalent value in account/equivalent.js.
 
-import { db } from "./db.js";
+import { db, inOneTransaction } from "./db.js";
 
 // ── Token/cost recording ─────────────────────────────────────────────────────
 // One record per finished run, kind (main stream/subagent) and model. History data survives the deletion of a chat
@@ -83,6 +83,14 @@ export function addUsageEvent({
       amount, String(upstream || "").slice(0, 200),
       read, write, gen, origin,
     ).lastInsertRowid);
+}
+
+/**
+ * A booking together with what makes it final (`alongside`: the agent's stored image loses its open amount) as ONE
+ * write — with a crash in between, the restart would book from the image once more, or the amount would be gone.
+ */
+export function addUsageEventWith(event, alongside) {
+  return inOneTransaction(() => { const id = addUsageEvent(event); alongside(); return id; });
 }
 
 // Consumption of a workflow run, broken down per step — answers "which step used up the quota". Main stream and
