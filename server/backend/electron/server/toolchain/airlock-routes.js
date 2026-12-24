@@ -4,7 +4,7 @@
 //   GET  /api/chats/:chat/mcp-airlock/:server/start   stdio: {transport, command, args, env} of the real server; http: {transport}
 //   POST /api/chats/:chat/mcp-airlock/:server/list    {tools} (raw tools/list response of the child) ⇒ update the cache, {tools} filtered
 //   POST /api/chats/:chat/mcp-airlock/:server/call    {name, arguments} ⇒ stream, last line {free, arguments} | {free: false, text}
-//   POST /api/chats/:chat/mcp-airlock/:server/rpc     http/sse: {message, session} ⇒ stream, last line {messages, session}
+//   POST /api/chats/:chat/mcp-airlock/:server/rpc     http/sse: {message, session, initialize} ⇒ stream, last line {messages, session}
 //
 // Every request carries the run token (`x-cbase-airlock`, toolchain/airlock-token.js); it must match the chat in the path
 // (otherwise 401). Checked live on EVERY request: is the server in the chat's set NOW (`effectiveMcpServers` with the run's
@@ -24,7 +24,7 @@
 
 import * as store from "../store.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
-import { requestInProject } from "../runtime/target.js";
+import { connectionReason, requestInProject } from "../runtime/target.js";
 import { requestPermission } from "../runs/permissions.js";
 import { agentAsOwner } from "../runs/agents.js";
 import { instanceFromIdentifier } from "../runs/instance.js";
@@ -37,6 +37,9 @@ import * as texts from "./airlock-texts.js";
 // Below the providers' call timeout (MCP_CALL_TIMEOUT_MS = 660 s; Claude sends notifications/cancelled "Request timed out" at
 // 660 s, Codex reports "timed out awaiting tools/call after 660s") — so the model gets a sentence instead of a timeout.
 export const CARDS_DEADLINE_MS = () => Number(process.env.CBASE_AIRLOCK_DEADLINE_MS) || 600_000;
+// How long a call to an http server may take, from the arrival of the call (an open card counts, the provider's clock runs too):
+// just below those 660 s, so the model gets a sentence with the reason instead of the provider's timeout.
+export const CALL_DEADLINE_MS = () => Number(process.env.CBASE_AIRLOCK_CALL_DEADLINE_MS) || 650_000;
 const HEARTBEAT_MS = () => Number(process.env.CBASE_AIRLOCK_HEARTBEAT_MS) || 20_000;
 const BODY_MAX = 64 * 1024 * 1024;
 const PAGES_MAX = 50;
@@ -140,20 +143,12 @@ function holdingStream(res) {
   };
 }
 
-// Read the body of a response, at most `max` bytes (otherwise an error that says it was a cap).
+// The body of a response as text, at most `max` bytes (otherwise an error that says it was a cap) — the request stopped reading at
+// `max + 1`.
 async function body(res, max) {
-  if (!res.body || typeof res.body.getReader !== "function") return await res.text();
-  const reader = res.body.getReader();
-  const parts = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n += value.length;
-    if (n > max) { try { await reader.cancel(); } catch { /* ignore */ } throw new Error(`Response over ${max} bytes — aborted`); }
-    parts.push(value);
-  }
-  return Buffer.concat(parts.map((t) => Buffer.from(t))).toString("utf8");
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.length > max) throw new Error(`Response over ${max} bytes — aborted`);
+  return bytes.toString("utf8");
 }
 
 // SSE body ⇒ JSON-RPC messages (per event the data: lines, joined with "\n").
@@ -167,22 +162,30 @@ export function sseMessages(text) {
   return out;
 }
 
-// One JSON-RPC message to the real http server (Streamable HTTP), with its headers — from the namespace of the run's instance,
-// otherwise from B. ⇒ { messages, session }.
-async function toTheServer(server, entry, message, session, signal) {
+// One POST with one JSON-RPC message to the real http server (Streamable HTTP), with its headers — from the namespace of the run's
+// instance, otherwise from B (requestInProject without an instance is a plain http.request: `fetch` would give up after 300 s
+// without headers). ⇒ the response with its body read, whatever its status.
+async function post(server, entry, message, session, signal) {
   const def = realEntry(server);
   if (!def?.url) throw new Error(`MCP "${server.name}": no url`);
   const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...(def.headers || {}) };
   if (session) headers["mcp-session-id"] = session;
-  const init = { method: "POST", headers, body: JSON.stringify(message), signal };
   let inst = null;
   if (entry.instance) {
     inst = instanceFromIdentifier(entry.instance);
     if (!inst) throw new Error(texts.instanceGone(server.name));
   }
-  const res = await (inst ? requestInProject(def.url, { ...init, maxBytes: BODY_MAX + 1 }, inst) : fetch(def.url, init));
-  const fresh = res.headers.get("mcp-session-id") || session || "";
-  const text = await body(res, BODY_MAX);
+  let res;
+  try {
+    res = await requestInProject(def.url, { method: "POST", headers, body: JSON.stringify(message), signal, maxBytes: BODY_MAX + 1 }, inst);
+  } catch (e) {
+    throw signal?.aborted ? signal.reason : new Error(`MCP "${server.name}": ${connectionReason(e)}`);
+  }
+  return { res, text: await body(res, BODY_MAX), session: res.headers.get("mcp-session-id") || session || "" };
+}
+
+// The answer of a post ⇒ { messages, session }; any refusal of the server is an error with its status and reason.
+function answerOf(server, { res, text, session }) {
   if (!res.ok && res.status !== 202) throw new Error(`MCP "${server.name}": HTTP ${res.status}${text ? ` — ${text.slice(0, 300)}` : ""}`);
   const ct = res.headers.get("content-type") || "";
   let messages = [];
@@ -191,7 +194,30 @@ async function toTheServer(server, entry, message, session, signal) {
     try { const j = JSON.parse(text); messages = Array.isArray(j) ? j : [j]; }
     catch { throw new Error(`MCP "${server.name}": not a JSON-RPC response`); }
   }
-  return { messages, session: fresh };
+  return { messages, session };
+}
+
+// One JSON-RPC message to the real http server. `link` = { session, initialize }: the session of the wrapper and the `initialize`
+// the CLI opened it with; `link.session` follows the server. ⇒ { messages, session }.
+//
+// A server that restarted no longer knows the session and answers 404 (Streamable HTTP: "the client MUST start a new session"). The
+// CLI does not see that — the wrapper speaks stdio to it. So the session is opened anew here, with the same `initialize`, and the
+// message goes out ONCE more. Only for a 404 on a message that carried a session: the server did not take it; any other error may
+// come from a call that already had its effect. The verdict (and its card) lies before this function and is not asked again.
+const RENEWED = "cbase-airlock-renewed";
+async function toTheServer(server, entry, message, link, signal) {
+  let r = await post(server, entry, message, link.session, signal);
+  if (r.res.status === 404 && link.session && link.initialize && message.method !== "initialize") {
+    const opened = answerOf(server, await post(server, entry, { jsonrpc: "2.0", id: RENEWED, method: "initialize", params: link.initialize.params }, "", signal));
+    const refused = opened.messages.find((n) => n?.id === RENEWED && n.error);
+    if (refused) throw new Error(`MCP "${server.name}": the session ended and a new one was refused — ${refused.error.message || refused.error.code}`);
+    link.session = opened.session;
+    answerOf(server, await post(server, entry, { jsonrpc: "2.0", method: "notifications/initialized" }, link.session, signal));
+    r = await post(server, entry, message, link.session, signal);
+  }
+  const answer = answerOf(server, r);
+  link.session = answer.session;
+  return answer;
 }
 
 const isRequest = (n) => n && typeof n === "object" && typeof n.method === "string" && n.id !== undefined && n.id !== null;
@@ -200,26 +226,25 @@ const denialTo = (id, text) => ({ jsonrpc: "2.0", id, result: { content: [{ type
 
 // tools/list across all pages: the cache gets the WHOLE list (one page would mean "the rest has disappeared"), the wrapper ONE
 // response without nextCursor.
-async function rpcList(situation, message, session, signal) {
+async function rpcList(situation, message, link, signal) {
   const { entry, server } = situation;
-  if (situation.not) return { messages: [{ jsonrpc: "2.0", id: message.id, result: { tools: [] } }], session };
+  if (situation.not) return { messages: [{ jsonrpc: "2.0", id: message.id, result: { tools: [] } }], session: link.session };
   const all = [];
   const onTheSide = [];
   let cursor = message.params?.cursor;
   let last = null;
   for (let page = 0; page < PAGES_MAX; page++) {
-    const r = await toTheServer(server, entry, { jsonrpc: "2.0", id: message.id, method: "tools/list", params: { ...(message.params || {}), ...(cursor ? { cursor } : {}) } }, session, signal);
-    session = r.session;
+    const r = await toTheServer(server, entry, { jsonrpc: "2.0", id: message.id, method: "tools/list", params: { ...(message.params || {}), ...(cursor ? { cursor } : {}) } }, link, signal);
     last = r.messages.find((n) => n.id === message.id && (n.result || n.error)) || null;
     onTheSide.push(...r.messages.filter((n) => n !== last));
-    if (!last || last.error) return { messages: [...onTheSide, last || errorFor(message.id, `MCP "${server.name}" tools/list: no response`)], session };
+    if (!last || last.error) return { messages: [...onTheSide, last || errorFor(message.id, `MCP "${server.name}" tools/list: no response`)], session: link.session };
     all.push(...(Array.isArray(last.result?.tools) ? last.result.tools : []));
     cursor = last.result?.nextCursor;
     if (!cursor) break;
   }
   const to = carryForwardTools(server.id, all) || server;
   const { nextCursor: _dropped, ...rest } = last.result || {};
-  return { messages: [...onTheSide, { jsonrpc: "2.0", id: message.id, result: { ...rest, tools: offering(situation, to, all) } }], session };
+  return { messages: [...onTheSide, { jsonrpc: "2.0", id: message.id, result: { ...rest, tools: offering(situation, to, all) } }], session: link.session };
 }
 
 export async function airlockChatRoutes(ctx) {
@@ -269,11 +294,14 @@ async function airlockRequest(req, res, m, id, serverId, kind) {
   if (server.transport !== "http" && server.transport !== "sse") return send(res, 400, { error: "rpc only for http/sse" });
   const message = b?.message;
   if (!message || typeof message !== "object" || Array.isArray(message)) return send(res, 400, { error: "message is missing" });
-  let session = typeof b.session === "string" ? b.session : "";
+  const link = { session: typeof b.session === "string" ? b.session : "", initialize: b.initialize?.method === "initialize" ? b.initialize : null };
   const stream = holdingStream(res);
+  const late = new AbortController();
+  const clock = setTimeout(() => late.abort(new Error(texts.callDeadline(server.name, Math.round(CALL_DEADLINE_MS() / 1000)))), CALL_DEADLINE_MS());
+  const signal = AbortSignal.any([stream.signal, late.signal]);
   try {
     if (isRequest(message) && message.method === "tools/list") {
-      stream.end(await rpcList(situation, message, session, stream.signal));
+      stream.end(await rpcList(situation, message, link, signal));
       return;
     }
     if (isRequest(message) && message.method === "tools/call") {
@@ -281,17 +309,19 @@ async function airlockRequest(req, res, m, id, serverId, kind) {
       const args = message.params?.arguments && typeof message.params.arguments === "object" ? message.params.arguments : {};
       const r = await verdictsCall(situation, name, args, stream.signal);
       // Aborted ⇒ forward nothing, not even after a late yes.
-      if (stream.signal.aborted) return stream.end({ messages: [], session });
-      if (!r.free) return stream.end({ messages: [denialTo(message.id, r.text)], session });
-      const w = await toTheServer(server, situation.entry, { ...message, params: { ...message.params, arguments: r.arguments } }, session, stream.signal);
+      if (stream.signal.aborted) return stream.end({ messages: [], session: link.session });
+      if (!r.free) return stream.end({ messages: [denialTo(message.id, r.text)], session: link.session });
+      const w = await toTheServer(server, situation.entry, { ...message, params: { ...message.params, arguments: r.arguments } }, link, signal);
       return stream.end(w);
     }
     // Everything else (initialize, notifications, resources/*, prompts/*, ping, responses to server requests) passes through
     // as long as the server is in the run.
-    if (situation.not) return stream.end({ messages: isRequest(message) ? [errorFor(message.id, situation.not)] : [], session });
-    stream.end(await toTheServer(server, situation.entry, message, session, stream.signal));
+    if (situation.not) return stream.end({ messages: isRequest(message) ? [errorFor(message.id, situation.not)] : [], session: link.session });
+    stream.end(await toTheServer(server, situation.entry, message, link, signal));
   } catch (e) {
     const text = String(e?.message || e).slice(0, 500);
-    stream.end({ messages: isRequest(message) ? [errorFor(message.id, text)] : [], session });
+    stream.end({ messages: isRequest(message) ? [errorFor(message.id, text)] : [], session: link.session });
+  } finally {
+    clearTimeout(clock);
   }
 }

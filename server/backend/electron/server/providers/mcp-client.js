@@ -14,7 +14,7 @@ import { inProject } from "../runtime/inProject.js";
 // out would otherwise take the whole server process down with it.
 import { closeStdin, writeStdin } from "./kind-stdin.js";
 // An HTTP MCP server FOR an instance — localhost is its container (runtime/target.js); without an instance plain fetch.
-import { requestInProject } from "../runtime/target.js";
+import { connectionReason, requestInProject } from "../runtime/target.js";
 import { PRODUCT_VERSION } from "../product-version.js";
 
 const PROTOCOL_VERSION = "2025-06-18";
@@ -230,7 +230,8 @@ class HttpClient {
       if (this.sessionId) headers["mcp-session-id"] = this.sessionId;
       const init = { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }), signal: ctrl.signal };
       const cap = rowsCap();
-      const res = await (this.instance ? requestInProject(this.url, { ...init, maxBytes: cap + 1 }, this.instance) : fetch(this.url, init));
+      const res = await (this.instance ? requestInProject(this.url, { ...init, maxBytes: cap + 1 }, this.instance) : fetch(this.url, init))
+        .catch((e) => { throw ctrl.signal.aborted ? e : new Error(`MCP "${this.name}": ${connectionReason(e)}`); });
       const sid = res.headers.get("mcp-session-id");
       if (sid) this.sessionId = sid;
       const ct = res.headers.get("content-type") || "";

@@ -9,7 +9,8 @@
 //                 whole list to the backend, the FILTERED one back, …/list) and tools/call (first …/call: free, rejected or a card
 //                 that stays open there).
 //   http/sse      every JSON-RPC message goes to …/rpc; the backend checks the same way, sets the headers (which the wrapper never
-//                 sees) and forwards. The wrapper holds the session (`mcp-session-id`).
+//                 sees) and forwards. The wrapper holds the session (`mcp-session-id`) and the CLI's `initialize`: with it
+//                 the backend opens a new session when the server has forgotten the old one.
 //
 // Abort: neither CLI sends notifications/cancelled on a stop — Claude ends the wrapper with SIGINT, Codex closes stdin. Both (and
 // SIGTERM/SIGHUP, and a notifications/cancelled for an open request) abort the open requests to the backend: the route then rejects
@@ -47,6 +48,7 @@ let end2 = false;
 let mode = null; // "stdio" | "http" | { error }
 let subprocess = null;
 let session = "";
+let initialize = null; // the CLI's `initialize` to an http server — sent along so a lost session can be opened anew
 const beforeStart = [];
 const open = new Map(); // request id of the CLI → AbortController of the request to the backend
 const pending = new Map(); // own request id to the child → resolve
@@ -167,10 +169,13 @@ async function rpc(n) {
   const k = isRequest(n) ? key(n.id) : null;
   const ac = new AbortController();
   if (k) open.set(k, ac);
+  if (n?.method === "initialize") initialize = n;
+  const sent = session;
   try {
-    const r = await backend("rpc", { message: n, session }, ac.signal);
+    const r = await backend("rpc", { message: n, session: sent, initialize }, ac.signal);
     if (ac.signal.aborted || end2) return;
-    if (typeof r.session === "string" && r.session) session = r.session;
+    // Only a NEW session counts: an answer that merely repeats the one sent must not undo a renewal in the meantime.
+    if (typeof r.session === "string" && r.session && r.session !== sent) session = r.session;
     for (const m of Array.isArray(r.messages) ? r.messages : []) write(m);
   } catch (e) {
     if (ac.signal.aborted || end2) return;

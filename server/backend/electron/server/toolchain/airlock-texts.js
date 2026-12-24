@@ -45,5 +45,8 @@ export const cardsAbort = () => T(
 /** The card stayed open until the deadline (CARDS_DEADLINE_MS, below the providers' call timeout of 660 s). */
 export const cardsDeadline = (minutes) => T`The approval card was not decided within ${minutes} min — declined, nothing executed. Ask again when the user is around.`;
 
+/** An http server that did not answer until just before the providers' call timeout. To the model only, like every text for it. */
+export const callDeadline = (server, seconds) => `MCP "${server}": no answer within ${seconds} s — given up. The server may still be working on the call; check its result before you repeat it.`;
+
 /** An http server whose instance no longer exists (never silently from B). */
 export const instanceGone = (server) => T`Server ${server}: this run's instance no longer exists — not forwarded.`;

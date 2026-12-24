@@ -44,11 +44,16 @@
 //                          levels). `init.maxBytes` caps the body read (unpacked); after that the connection is ended.
 //                          Returns what the callers read of a fetch Response: `ok`, `status`, `url`, `headers.get(name)`,
 //                          `text()`, `arrayBuffer()`.
+//                          Without an instance (`inst` null) a plain `http(s).request` without the watch: the airlock takes it for
+//                          an MCP server B addresses itself, because `fetch` gives up after 300 s without headers.
+// connectionReason(e)      what a failed connection says about itself: the message of a `fetch` is only "fetch failed" (the
+//                          reason sits in `cause`), that of a refused "localhost" is empty (one error per address).
 // setNetworkSeam({ lookup, interfaces })
 //                          tests ONLY: replaces the watch's `dns.lookup` / `os.networkInterfaces`; returns the undo.
 //
 // Callers: providers/tool-runtime.js (WebFetch), providers/monitor-runtime.js (WebSocket), providers/mcp-client.js (HTTP MCP)
-// — each ONLY with an instance; without one they make the plain call (`fetch`, `new WebSocket(url, protocols)`).
+// — each ONLY with an instance; without one they make the plain call (`fetch`, `new WebSocket(url, protocols)`) —, and
+// toolchain/airlock-routes.js (HTTP MCP of a run) with and without.
 // Guard: server/backend/test/network-target.test.js (a decoy on 127.0.0.1, the instance on the second loopback address; the
 // watch with a test lookup onto the decoy).
 import dns from "node:dns";
@@ -261,7 +266,7 @@ function unpacker(encoding) {
 }
 
 // ONE hop: the response with the body read (unpacked, capped). `network` from networkOptions (null without an instance: the
-// global agent without the watch — no caller does that, see the header); `inst` selects the watch's agent pool.
+// global agent without the watch, see the header); `inst` selects the watch's agent pool.
 function oneJump(u, { method, headers, body, signal, maxBytes }, network, inst) {
   return new Promise((resolve, reject) => {
     const module = u.protocol === "https:" ? https : http;
@@ -311,6 +316,15 @@ function oneJump(u, { method, headers, body, signal, maxBytes }, network, inst) 
     if (body !== undefined && body !== null) req.end(body);
     else req.end();
   });
+}
+
+/** The reason of a failed connection as text — see the header. Never carries header values. */
+export function connectionReason(e) {
+  const c = e?.cause && typeof e.cause === "object" ? e.cause : e;
+  const each = Array.isArray(c?.errors) ? c.errors.map((x) => x?.message).filter(Boolean).join("; ") : "";
+  const own = String(c?.message || each || c?.code || c || "unknown error");
+  const text = c !== e && e.message ? `${e.message} (${own})` : own;
+  return c?.code && !text.includes(c.code) ? `${text} [${c.code}]` : text;
 }
 
 export async function requestInProject(url, init = {}, inst) {
