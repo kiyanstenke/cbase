@@ -6,8 +6,43 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- A rebase, merge, cherry-pick or revert that stopped at a conflict shows a card in the Git bar and in the iOS app: which step and
+  commit it stands at, with "Continue", "Skip" and "Abort". Before anything is lost that exists nowhere else, the question names it:
+  commits, resolved files, changes that are only staged and ignored files such as `.env`.
+- Audio and video can be played and skipped through from artifacts, outputs, attachments and public links; behind a public link at any
+  size.
+
+### Changed
+
+- "Commit" and "Continue" ask before they commit files that still contain conflict markers; "Commit" without anything staged used to
+  take them along. A branch switch is refused while a rebase or merge is open.
+- A public link gives out only the images its Markdown page draws, no longer every image the text mentions.
+- What a file is - text, table, image, document - is decided by one table and by its content in the web client, the iOS app and behind
+  public links. Texts in an old encoding or in UTF-16 are shown read-only; a file with binary data says so.
+- The live editor draws a run of raw HTML around Markdown, such as `<details>`, as one block. HTML that wraps most of a long document,
+  such as `<div align="center">` around a whole README, stays source text there.
+
 ### Fixed
 
+- iOS: "Discard and switch" in the branch sheet discards the listed files and switches; it only closed the sheet.
+- iOS: a tapped notification or file link opens its chat after a cold start too, also while the server is still starting, and the
+  newest one wins.
+- A change the server refuses says why where it was made, and what was shown before comes back, on the web and in the iOS app: settings,
+  services, context, notifications, breakpoints and others used to fail without a word.
+- iOS: signing out always ends the session on the device and says if the server did not confirm it. On the web a sign-out the server
+  refused is no longer shown as done.
+- iOS: the browser tab follows the workspace or project on screen, is released when it is left or the app goes to the background, and
+  is found again afterwards.
+- iOS: files and outputs are shared in their current state, and a failed preview or download says so and offers "Try again". Saving a
+  workflow keeps the names of its parallel branches.
+- A large Markdown document behind a public link no longer keeps the server busy, and shows all of its images.
+- "Load anyway" gives the whole of a large artifact. Private keys named `.key` are shown as text.
+- Clicking into drawn HTML in a Markdown file puts the caret where you clicked, and a line break in a link no longer empties the page.
+- Enter while an input method is composing no longer sends the message or submits the field.
+- File names with blanks, quotes and accents are read correctly out of a diff, and a question's functions count as changed only when
+  they are.
 - A very long chat no longer stops the server for a moment at the end of each of its turns: the question card, the notices and the
   chat status read only the rows they need instead of the whole history.
 
