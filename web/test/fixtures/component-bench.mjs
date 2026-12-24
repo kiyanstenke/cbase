@@ -4,8 +4,9 @@
 //   b.render(b.h(b.M.X, { … }));
 //   await b.until(() => b.doc.querySelector("…"), "what is waited for");
 //   await b.close();
-// Waiting is for a condition, checked after every task of the page: no deadline measures the machine. A test holds an answer back with a
-// promise of its own and so decides the order of the answers. One bench per process at a time (the page's globals are the process's).
+// Waiting is for a condition, checked after every task of the page and given up when the page has nothing left to do: no deadline
+// measures the machine. A test holds an answer back with a promise of its own and so decides the order of the answers. One bench per
+// process at a time (the page's globals are the process's).
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -49,6 +50,9 @@ export async function bundle(entry, { replace = {}, stub = {} } = {}) {
   });
   return { outfile, dir };
 }
+
+/** Longer than any timer a component sets to show something that is already there, chained ones included. */
+const SHORT_TIMER = 1000;
 
 export async function bench({ entry, replace, stub, url = "http://localhost/" }) {
   const { outfile, dir } = await bundle(entry, { replace, stub });
@@ -105,8 +109,18 @@ export async function bench({ entry, replace, stub, url = "http://localhost/" })
   const root = M.createRoot(w.document.getElementById("root"));
   const tick = () => new Promise((r) => { setImmediate(r); });
   const until = async (condition, what = String(condition)) => {
-    // A cap on the turns, not a time: a page in which nothing moves any more will not get there.
-    for (let i = 0; i < 20_000; i++) { const v = condition(); if (v) return v; await tick(); }
+    // Given up is a page in which nothing moves any more: after many turns AND after every short timer it had set. The page has some of
+    // its own (React keeps a "Loading…" for 300 ms), and how many turns fit into them is the machine's affair. Timers fire in the order
+    // of their end, so one set here with SHORT_TIMER fires after all of them — an order, no deadline.
+    let quiet = false, set = false;
+    for (let i = 0; i < 20_000 || !quiet; i++) {
+      const v = condition();
+      if (v) return v;
+      if (i >= 20_000 && !set) { set = true; setTimeout(() => { quiet = true; }, SHORT_TIMER); }
+      await tick();
+    }
+    const v = condition();
+    if (v) return v;
     throw new Error(`never happened: ${what}\n${w.document.body.textContent.slice(0, 600)}`);
   };
   const type = (el, text) => {
