@@ -4,7 +4,7 @@
 // web/tools/viewer-app.mjs) without the app and without a sign-in, which reads
 //   GET /gw/public/<token>               { name, path, text, truncated, expiresAt, version } — text null for media (image, audio, video, pdf…);
 //                                        with ?have=<version> (an open page asking for news) { unchanged: true } while nothing is new
-//   GET /gw/public/<token>/file?path=…   the bytes of the file itself, or of an IMAGE its text refers to (Markdown/HTML), nothing else;
+//   GET /gw/public/<token>/file?path=…   the bytes of the file itself, or of an IMAGE its Markdown draws (markdown-images.js), nothing else;
 //                                        &download=1 as an attachment
 // What a link can never reach: another file of the chat (no listing, no linked documents), the chat, the container's API. A locked or
 // deleted owner takes every link with them (`isActive`). Every answer is `no-store` (Cloudflare caches what it may: the memory
@@ -27,10 +27,11 @@
 //   PUT    /gw/links/<id>/password { password: "…"|null }   sets, changes or removes it, the address stays → { link }
 //   DELETE /gw/links/<id>              revokes
 //
-// Pure parts (source check, reference resolution, expiry, the brake) are exported for tests; `publicLinks(deps)` binds them to the
+// Pure parts (source check, the images of a document, expiry, the brake) are exported for tests; `publicLinks(deps)` binds them to the
 // store (users.js) and the backend (a port per user).
 import crypto from "node:crypto";
 import http from "node:http";
+import { drawnImages } from "./markdown-images.js";
 import { addressKey, checkSlots, loginBrake, parseCookies } from "./outerShell.js";
 import { newPassword, passwordMatches, PASSWORD_MIN } from "./users.js";
 
@@ -87,6 +88,7 @@ export const DRAWN_FROM_ADDRESS = new Set(("png jpg jpeg gif webp avif bmp ico s
   + "docx doc pptx ppt pps ppsx key xlsx xls odt odp ods rtf "
   + "zip gz tgz bz2 xz 7z rar tar jar war apk ipa dmg iso exe dll so dylib bin o a class wasm pyc sqlite sqlite3 db "
   + "woff woff2 ttf otf eot psd ai sketch fig heic heif apng tif tiff mkv avi wmv mpg mpeg epub numbers pages").split(" "));
+const MARKDOWN_EXT = new Set(["md", "markdown", "mdown", "mkd", "mdx"]);
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico"]);
 const ext = (p) => { const n = p.split("/").pop() ?? ""; const i = n.lastIndexOf("."); return i > 0 ? n.slice(i + 1).toLowerCase() : n.toLowerCase(); };
 export const maybeText = (p) => !DRAWN_FROM_ADDRESS.has(ext(p));
@@ -109,53 +111,18 @@ export function resolveRef(file, href) {
   return out.length ? out.join("/") : null;
 }
 
-// A link target as the page's Markdown reads it (markdown-it in web/src/lib/viewer/markdown.ts): `<…>` with blanks in it, or without
-// blanks and with brackets in pairs; a backslash before punctuation and an entity stand for the character. This file has no packages, so
-// it reads targets itself — web/test/file-kinds.test.mjs draws the same samples with the page's renderer and compares.
-const PUNCTUATION = /\\([!-/:-@[-`{-~])/g;
-const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: "\u00a0", lpar: "(", rpar: ")", lowbar: "_", num: "#", auml: "\u00e4", ouml: "\u00f6", uuml: "\u00fc", Auml: "\u00c4", Ouml: "\u00d6", Uuml: "\u00dc", szlig: "\u00df", eacute: "\u00e9" };
-const entities = (s) => s.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([A-Za-z][A-Za-z0-9]*));/g, (whole, dec, hex, name) => {
-  if (name) return Object.hasOwn(ENTITIES, name) ? ENTITIES[name] : whole;
-  const code = dec ? Number(dec) : parseInt(hex, 16);
-  return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : "\ufffd";
-});
-/** The raw target that starts at `at` in `text` (blanks before it skipped), or "". */
-function targetAt(text, at) {
-  let i = at;
-  while (/[ \t\n]/.test(text[i] ?? "")) i += 1;
-  const from = i;
-  if (text[i] === "<") {
-    for (i += 1; i < text.length && text[i] !== "\n" && text[i] !== "<"; i += 1) {
-      if (text[i] === "\\") i += 1;
-      else if (text[i] === ">") return text.slice(from + 1, i);
-    }
-    return "";
-  }
-  for (let deep = 0; i < text.length && text[i] > " "; i += 1) {
-    if (text[i] === "\\" && text[i + 1] > " ") i += 1;
-    else if (text[i] === "(") deep += 1;
-    else if (text[i] === ")" && deep-- === 0) break;
-  }
-  return text.slice(from, i);
-}
-const target = (raw) => entities(raw.replace(PUNCTUATION, (_, c) => `&#${c.charCodeAt(0)};`)).replace(/%(?![0-9a-fA-F]{2})/g, "%25"); // a lone % is one
-
-/** Every image path the text refers to: Markdown `![…](x)`/`[…](x)`, reference definitions `[id]: x`, HTML `src=`/`href=`. */
-export function referencedImages(text, file) {
-  const refs = new Set();
-  const add = (href) => { const p = resolveRef(file, href); if (p && isImagePath(p)) refs.add(p); };
-  for (const m of text.matchAll(/\]\(/g)) add(target(targetAt(text, m.index + 2)));
-  for (const m of text.matchAll(/^[\s>]{0,12}\[[^\]\n]+\]:/gm)) add(target(targetAt(text, m.index + m[0].length)));
-  for (const m of text.matchAll(/\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi)) add(entities(m[1] ?? m[2] ?? m[3]));
-  return refs;
+/** The images the page draws next to the shared file (paths from the source root): those of a Markdown document (markdown-images.js). An
+ *  HTML file is drawn in a frame without an address, its relative images never load (web/src/components/viewer/HtmlView.tsx), and every
+ *  other text stands as text — nothing next to them is given out. */
+export function shownImages(source, text) {
+  const paths = new Set();
+  if (text === null || !MARKDOWN_EXT.has(ext(source.path))) return paths;
+  for (const href of drawnImages(text)) { const p = resolveRef(source.path, href); if (p && isImagePath(p)) paths.add(p); }
+  return paths;
 }
 
-/** Whether `requested` may be served for the link: the file itself, or an image its text refers to. */
-export function fileAllowed(source, text, requested) {
-  if (requested === source.path) return true;
-  if (!relPath(requested) || !isImagePath(requested) || text == null) return false;
-  return referencedImages(text, source.path).has(requested);
-}
+/** Whether `requested` may be served for the link: the file itself, or an image drawn next to it (`images`, from `shownImages`). */
+export const fileAllowed = (source, images, requested) => requested === source.path || (relPath(requested) && images.has(requested));
 
 export const newToken = () => crypto.randomBytes(24).toString("base64url");
 export const newId = () => crypto.randomBytes(9).toString("base64url");
@@ -284,11 +251,12 @@ const digest = (s) => crypto.createHash("sha256").update(s).digest("base64url").
 /**
  * Binds the routes. deps: { store: { create, list, get, byToken, remove }, isActive(userId), backend(userId) → { port }, fetchJson(port, path, opts),
  * fetchRaw(port, path, opts) → { status, body } | { error }, sharePage() → Buffer|null, isAwake(userId) → whether the owner's container
- * runs, fromElsewhere(req) → whether another page asks, readBody(req), secure (the cookie only over https), clock?, brake? }
+ * runs, fromElsewhere(req) → whether another page asks, readBody(req), secure (the cookie only over https), clock?, brake?, images? }
  */
 export function publicLinks(deps) {
   const clock = deps.clock ?? Date.now;
   const allow = deps.brake ?? brake();
+  const imagesOf = deps.images ?? shownImages;
   // Guesses at a password: the rules of the sign-in's brake (outerShell.js) with its own counts — per address, and per link over all
   // addresses except those that already opened it. One check at a time: the count is exact however many attempts arrive at once, and
   // the sign-in keeps its own places in the thread pool.
@@ -297,7 +265,8 @@ export function publicLinks(deps) {
   // still running at that moment books to the old one.
   const countOf = (row) => `${row.id} ${row.pass_salt}`;
   const checks = checkSlots(1);
-  // The text per link for a few seconds: a document with many images asks for it once per image (`fileAllowed`).
+  // The images next to the shared file, per link: a document with many of them asks once per image (`fileAllowed`). Asked anew after a
+  // few seconds, worked out anew only for a new state of the text. The text itself is not kept.
   const recent = new Map();
 
   /** The live row of a token — or null (unknown, expired, owner locked or deleted). */
@@ -352,12 +321,16 @@ export function publicLinks(deps) {
     const version = digest(head.etag ?? t.text ?? head.length);
     if (version === have) return same;
     if (!still(row)) return refusal(row.token);
-    remember(row.token, t.text);
+    remember(row, source, t.text);
     return { code: 200, body: { name: sourceName(source), path: source.path, text: t.text, truncated: t.truncated, tooBig: !!t.tooBig, expiresAt: row.expires_at, version } };
   }
-  function remember(token, text) {
-    recent.set(token, { at: clock(), text });
+  function remember(row, source, text) {
+    const known = recent.get(row.token), state = digest(`${row.source}\n${text}`);
+    const images = known?.state === state ? known.images : imagesOf(source, text);
+    recent.delete(row.token);
+    recent.set(row.token, { at: clock(), state, images });
     if (recent.size > 1_000) recent.delete(recent.keys().next().value);
+    return images;
   }
 
   /** POST …/unlock: the password of a protected link against its cookie. */
@@ -431,20 +404,19 @@ export function publicLinks(deps) {
     const port = await portOf(row);
     if (!port) { json(res, 502, { error: "unavailable" }); return true; }
     const requested = url.searchParams.get("path") ?? "";
-    let text = null;
+    let images = null;
     if (requested !== source.path) {
-      const now = clock();
-      let hit = recent.get(row.token);
-      if (!hit || now - hit.at > 5_000) {
+      const hit = recent.get(row.token);
+      if (!isImagePath(requested) || !MARKDOWN_EXT.has(ext(source.path))) { json(res, 404, { error: "not found" }); return true; }
+      if (hit && clock() - hit.at <= 5_000) images = hit.images;
+      else {
         const t = await currentText(port, source);
         if (t.error) { json(res, t.error, { error: "unavailable" }); return true; }
-        hit = { text: t.text };
-        remember(row.token, t.text);
+        images = remember(row, source, t.text);
       }
-      text = hit.text;
     }
     if (!still(row)) { const r = refusal(row.token); json(res, r.code, r.body); return true; }
-    if (!fileAllowed(source, text, requested)) { json(res, 404, { error: "not found" }); return true; }
+    if (!fileAllowed(source, images, requested)) { json(res, 404, { error: "not found" }); return true; }
     await pipeFromBackend(port, backendRoutes(source, requested).raw, req, res, {
       filename: requested.split("/").pop(), how: url.searchParams.get("download") === "1" ? "attachment" : "inline",
     });

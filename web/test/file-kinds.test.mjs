@@ -6,10 +6,10 @@
 //   (2) gateway: DRAWN_FROM_ADDRESS is exactly the server's kinds that are not text;
 //   (3) iOS: the office list of Chat/ChatOutputs.swift;
 //   (4) an output is shown by that table: an office document in the window, everything the tab can draw in the tab;
-//   (5) a public page: every image the page's own renderer asks for is one the gateway serves (`fileAllowed`), over the same samples —
-//       and nothing the text does not name.
-// Counter-tests: an extension struck or moved on one side turns (1)–(4) red (run below as sabotages of the sources); the old target
-// expression of referencedImages => (5) red.
+//   (5) a public page: every image the page's own renderer asks for is one the gateway serves (`shownImages`), over the same samples —
+//       and nothing the page does not draw.
+// Counter-tests: an extension struck or moved on one side turns (1)–(4) red (run below as sabotages of the sources); a rule of
+// server/gateway/markdown-images.js left out => (5) and (5b) red.
 //
 // Run:  node --test web/test/file-kinds.test.mjs
 import { after, test } from "node:test";
@@ -130,7 +130,8 @@ const IMAGES = [
   "![a](x\\_y.png)", "![a](x\\(1.png)", "![a](a&amp;b.png)", "![a](a&#40;1&#41;.png)", "![a](100%.png)", "![a]( sub/b.png 'title' )", "![a](./b.png)", "![a](../up.png)",
   "![a](/root.png)", "![a](b.png?x=1#y)", "![a](\u00fcber.png)", "![a](%C3%BCber.png)", "![a](a%23b.png)", "![a][r]\n\n[r]: ref.png", "![a][r]\n\n[r]: <ref (1).png> 't'", "![r]\n\n> [r]: quoted.png",
   "<img src=bare.png alt=x>", '<img src="a&amp;b.png">', "<img src='single (1).png'>", '<p align="center"><img width=10 src="sub/logo.svg"></p>', "[![a](badge(1).png)](other.md)",
-  "- item ![a](in(list).png)", "| a |\n|---|\n| ![a](cell(1).png) |",
+  "- item ![a](in(list).png)", "- one\n- [r]: listed.png\n\n![a][r]", "![a][r\\]s]\n\n[r\\]s]: x.png", "![a][two\nlines]\n\n[two\nlines]: x.png", "![a](&ntilde;&yuml;.png)", "![one [two] three](x.png)", "a `![b](code.png)` ![a](x.png)", "```\n![b](fence.png)\n```\n![a](x.png)", "<!-- ![b](gone.png) -->\n\n![a](x.png)", "[l](link.png) ![a](x.png)", "![b](broken.png ![a](x.png)", "[r]: unused.png\n\n![a](x.png)",
+  "<details>\n\n![a](x.png)\n\n</details>", "| a |\n|---|\n| ![a](cell(1).png) |",
 ];
 const { renderMarkdown, sanitizeHtml, imagePath } = await compile('export { renderMarkdown } from "@/lib/viewer/markdown"; export { sanitizeHtml } from "@/lib/viewer/sanitize"; export { imagePath } from "@/lib/md-preview";');
 const purify = createDOMPurify(new JSDOM("<!DOCTYPE html><body></body>").window);
@@ -140,12 +141,37 @@ function drawn(text, file) {
   sanitizeHtml(purify, renderMarkdown(text).html, { image: (src) => { const p = imagePath(file, src); if (p) out.push(p); return "x"; }, link: () => null });
   return out;
 }
+const named5 = (text, file = "docs/report.md") => gateway.shownImages({ path: file }, text);
 test("(5) every image the public page draws is one the gateway serves", () => {
   const source = { type: "artifact", chatId: "c1", path: "docs/report.md" };
   for (const text of IMAGES) {
     const asked = drawn(text, source.path);
     assert.equal(asked.length, 1, `the sample draws one image: ${text}`);
-    assert.ok(gateway.fileAllowed(source, text, asked[0]), `${text} -> ${asked[0]}`);
-    assert.deepEqual([...gateway.referencedImages(text, source.path)], asked, `${text}: this image and no other`);
+    const images = named5(text);
+    assert.ok(gateway.fileAllowed(source, images, asked[0]), `${text} -> ${asked[0]}`);
+    assert.deepEqual([...images], asked, `${text}: this image and no other`);
   }
+});
+
+// Random documents out of the pieces a document has, whole and broken. What the header of server/gateway/markdown-images.js names as
+// different is left out here (an HTML block, tables); beyond that a handful of broken ones may differ, by no more than the bounds below.
+// Counter-tests: `tag`, `inline` or the fence of markdown-images.js left out => far more than the bounds.
+test("(5b) random documents: the gateway names what the page's renderer draws", (t) => {
+  let seed = 1, name = 0;
+  const random = () => { seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+  const pieces = ["![a](@)", "![a](<@>)", '![a](@ "t")', "![a](@ 't' )", "![a [b] c](@)", "![a][r]", "![r]", "![r][]", "![s][r]", "[r]: @", '[s]: <@> "t"', "[R]:\n@", "<img src=@>", '<img alt="a>b" src="@">', "<IMG SRC='@' />",
+    "[l](@)", "[![a](@)](o.md)", "![a](@", "src=@", "<!-- ![a](@) -->", "\n", "\n", "\n\n", "\n\n", "\n- ", "\n1. ", "\n> ", " ", "words ", "`", "``", "\n```\n", "\n~~~\n", "[", "]", "(", ")", "!", "\\", "<", '"', "\n# ", "\n---\n", "*", "-->", "^", "[x] "];
+  const seen = { drawn: 0, refused: 0, extra: 0 };
+  for (let k = 0; k < 6000; k++) {
+    name = 0;
+    const text = Array.from({ length: 2 + Math.floor(random() * 9) }, () => pieces[Math.floor(random() * pieces.length)].replaceAll("@", () => `i${name++}.png`)).join("");
+    if (/^[ \t>-]*(?:\d\. )?<(?:img [^\n]*>\s*(?:\n|$)|!--)/im.test(text)) continue; // an HTML block
+    const page = new Set(drawn(text, "r.md").filter(gateway.isImagePath)), given = named5(text, "r.md");
+    seen.drawn += page.size;
+    seen.refused += [...page].filter((p) => !given.has(p)).length;
+    seen.extra += [...given].filter((p) => !page.has(p)).length;
+  }
+  t.diagnostic(JSON.stringify(seen));
+  assert.ok(seen.drawn > 4000, "the documents draw images");
+  assert.ok(seen.refused <= 5 && seen.extra <= 5, JSON.stringify(seen));
 });

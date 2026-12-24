@@ -1,7 +1,7 @@
 // Public file links (public-links.js; ops spec 2026-12-20 O1/O2). What a link reaches and what it never reaches, against a fake backend
 // over real HTTP:
 //   (1) the source rules are the web viewer's (web/src/lib/viewer/source.ts `checkSource`, imported as TypeScript);
-//   (2) a link serves the file itself and the images its text refers to — no other file, nothing outside the root;
+//   (2) a link serves the file itself and the images its Markdown draws — no other file, nothing outside the root, at a bounded cost;
 //   (3) the text is the CURRENT one (read per request), an expired, revoked or locked-owner link is dead, the brake holds;
 //   (4) answers are no-store, files carry a sandbox CSP and nosniff;
 //   (5) the signed-in side: create only for an existing file, a known expiry, revoke only one's own;
@@ -17,7 +17,8 @@ import * as real from "./public-links.js";
 import { sameOriginRequest } from "./outerShell.js";
 import { newPassword } from "./users.js";
 import { fetchFromBackend, fetchJsonFromBackend } from "./proxy.js";
-const { checkSource, fileAllowed, referencedImages, resolveRef, expiryFrom } = real;
+import { MAX_IMAGES, MAX_TARGET, drawnImages } from "./markdown-images.js";
+const { checkSource, fileAllowed, shownImages, resolveRef, expiryFrom } = real;
 
 // The web side of (1) is in web/test/viewer.test.mjs ("the gateway's public links check a source as the viewer does"), which
 // compiles source.ts; here the expected answers.
@@ -43,31 +44,83 @@ test("(1) the source rules", () => {
 const DOC = [
   "# Report",
   "![chart](img/chart.png) and ![up](../top.png)",
-  "[next](other.md) <img src=\"/assets/logo.svg\">",
+  "[next](other.md) <img src=\"/assets/logo.svg\"> ![r][ref]",
+  "",
   "[ref]: pics/ref.webp",
+  "",
   "![remote](https://example.org/x.png)",
 ].join("\n");
 
-test("(2) a link reaches the file and the images its text refers to — nothing else", () => {
+test("(2) a link reaches the file and the images its text shows — nothing else", () => {
   const s = { type: "artifact", chatId: "c1", path: "docs/report.md" };
+  const images = shownImages(s, DOC);
   assert.equal(resolveRef("docs/report.md", "../top.png"), "top.png");
   assert.equal(resolveRef("report.md", "../top.png"), null, "nothing above the root");
-  assert.deepEqual([...referencedImages(DOC, s.path)].sort(), ["assets/logo.svg", "docs/img/chart.png", "docs/pics/ref.webp", "top.png"]);
-  assert.equal(fileAllowed(s, null, "docs/report.md"), true, "the file itself");
-  assert.equal(fileAllowed(s, DOC, "docs/img/chart.png"), true, "a referenced image");
-  assert.equal(fileAllowed(s, DOC, "docs/img/other.png"), false, "an image next to it, not referenced");
-  assert.equal(fileAllowed(s, DOC, "docs/other.md"), false, "a linked document is not an image");
-  assert.equal(fileAllowed(s, DOC, "../x.png"), false);
-  assert.equal(fileAllowed(s, null, "docs/img/chart.png"), false, "without the text, nothing next to it");
+  assert.deepEqual([...images].sort(), ["assets/logo.svg", "docs/img/chart.png", "docs/pics/ref.webp", "top.png"]);
+  assert.equal(fileAllowed(s, new Set(), "docs/report.md"), true, "the file itself");
+  assert.equal(fileAllowed(s, images, "docs/img/chart.png"), true, "a referenced image");
+  assert.equal(fileAllowed(s, images, "docs/img/other.png"), false, "an image next to it, not referenced");
+  assert.equal(fileAllowed(s, images, "docs/other.md"), false, "a linked document is not an image");
+  assert.equal(fileAllowed(s, images, "../x.png"), false);
+  assert.equal(fileAllowed(s, shownImages(s, null), "docs/img/chart.png"), false, "without the text, nothing next to it");
 });
 
-// What the page draws with such names is compared in web/test/file-kinds.test.mjs; here what stays out.
-test("(2b) image names with brackets, blanks, entities and escapes — and still only named images", () => {
-  const doc = '![a](image%20(1).png) ![b](<my image.png> "t") ![c](a\\_b.png) ![d](x&amp;y.png) ![e](100%.png) <img src=bare.png alt=x>\n[r]: <ref (2).png>';
-  assert.deepEqual([...referencedImages(doc, "docs/r.md")].sort(),
-    ["100%.png", "a_b.png", "bare.png", "image (1).png", "my image.png", "ref (2).png", "x&y.png"].map((n) => `docs/${n}`).sort());
-  for (const p of ["docs/image.png", "docs/image (2).png", "docs/image (1", "image (1).png", "docs/y.png"]) assert.equal(fileAllowed({ path: "docs/r.md" }, doc, p), false, p);
-  assert.deepEqual([...referencedImages("![x](<../../up (1).png>) ![y](&#46;&#46;/&#46;&#46;/up.png) <img src=../../up.png>", "docs/r.md")], [], "nothing above the root, however it is written");
+// What the page draws is compared with its own renderer in web/test/file-kinds.test.mjs; here what is given out by a name, and what is not.
+// Counter-tests: markdown-images.js `inline` without the look for the closing bracket, `tag` without the end of the tag, the definitions
+// counted without a use, no MARKDOWN_EXT => red.
+test("(2b) only images the Markdown draws: whole targets and tags, used definitions, no code, no comment — and no other kind of text", () => {
+  const images = (doc, path = "docs/r.md") => [...shownImages({ path }, doc)].sort();
+  const doc = '![a](image%20(1).png) ![b](<my image.png> "t") ![c](a\\_b.png) ![d](x&amp;y.png) ![e](100%.png) <img src=bare.png alt=x>\n\n[r]: <ref (2).png>\n\n![f][r]';
+  assert.deepEqual(images(doc), ["100%.png", "a_b.png", "bare.png", "image (1).png", "my image.png", "ref (2).png", "x&y.png"].map((n) => `docs/${n}`).sort());
+  assert.deepEqual(images("- [a\\]b]: one.png\n- [two\n  lines]: two.png\n\n![a\\]b] ![x][two lines] ![&uuml;](&uuml;&#x2d;&eacute;.png)"), ["docs/one.png", "docs/two.png", "docs/\u00fc-\u00e9.png"].sort());
+  for (const none of ["![a](x.png", "[a](x.png", "](x.png", "src=x.png", "<img src=x.png", '<img src="x.png" ', "[link](x.png)", '<a href="x.png">x</a>', "[r]: x.png", "`![a](x.png)`", "```\n![a](x.png)\n```", "~~~\n![a](x.png)",
+    "<!-- ![a](x.png) -->", "<!--\n\n<img src=x.png>\n\n-->", "\\![a\\](x.png)", "![a](x.png b.png)", "![a](x&unheard;.png)", "![a](x.tiff)", "![a\n\nb](x.png)"]) assert.deepEqual(images(none), [], none);
+  assert.deepEqual(images("![x](<../../up (1).png>) ![y](&#46;&#46;/&#46;&#46;/up.png) <img src=../../up.png>"), [], "nothing above the root, however it is written");
+  for (const path of ["r.diff", "LICENSE", "r.ipynb", "r.txt", "r.html"]) assert.deepEqual(images("![a](x.png) <img src=y.png>", path), [], `${path}: the page draws no picture next to it`);
+});
+
+/** A text that counts what is read of it — and has nothing a regular expression or a search could use. */
+function counted(text) {
+  const t = { length: text.length, reads: 0, charCodeAt(i) { t.reads += 1; return text.charCodeAt(i); }, slice(a, b) { t.reads += b - a; return text.slice(a, b); } };
+  return t;
+}
+// Counter-tests: `goOn` always at the next character (`spare` ignored) => red ("](\\" and more); the comment looked for each time
+// (`noComment` left out) => red; the backticks without `allTicks` => red; without `full()` in the loop => red at the last part.
+test("(2c) reading a hostile document costs reads in proportion to its length", (t2) => {
+  const size = 200_000, most = {};
+  const runs = Array.from({ length: 600 }, (_, i) => "`".repeat(i + 1)); // every length once: none has a partner
+  for (const piece of [runs.join(" "), runs.reverse().join(" "), "](\\", "![a](", "![a](x ", '![a](x "', "![a](x '", "![a](x (", "![a](<", "![a](<x", "![", "[", "[a]:", "[a]: x\n", "[a\n", "[a]: x '\n", "<img ", "<img src=", '<img src="', "<img a='", "<img src=x ", "<!--", "<!-- -", "\n<!--", "\n<!-- -->",
+    "`", "` ", "`a``b```c", "`".repeat(300) + " ", "\n```", "\n~~~ ", "\n> ", ">", "- ", "\n- ", "1. ", "\n#", "\n---", "- - ", "\\", "&", "![a](&", "![a](%", "![a][", "![a][b", "![a]", "![[", "]", "]](", " ", "\n", "\n\n", "![a](x)", "![a][r] ", "(", ")", "![a]((", "a"]) {
+    for (const [before, after] of [["", ""], ["![a](", ")"], ["`<!--", "-->"], ["[r]: ", "\n\n![r]"]]) {
+      const t = counted(before + piece.repeat(size / piece.length | 0) + after);
+      drawnImages(t);
+      const each = t.reads / t.length;
+      assert.ok(each <= 16, `${JSON.stringify(before + piece)}: ${each.toFixed(1)} reads for each character`);
+      if (each > (most.each ?? 0)) Object.assign(most, { each, piece });
+    }
+  }
+  assert.ok(most.each > 2, "the reads are counted");
+  t2.diagnostic(`at most ${most.each.toFixed(1)} reads for each character (${JSON.stringify(most.piece)})`);
+
+  assert.deepEqual(drawnImages(`![a](${"x".repeat(MAX_TARGET + 1)}) ![b](<${"y".repeat(MAX_TARGET + 1)}>) ![c](z.png)`), ["z.png"], "a target has an end");
+  const many = counted("![a](x.png)\n\n".repeat(MAX_IMAGES * 10));
+  assert.equal(drawnImages(many).length, MAX_IMAGES, "a document has at most so many images");
+  assert.ok(many.reads < many.length, "and is not read further");
+  assert.equal(drawnImages("![a](x.png) ".repeat(MAX_IMAGES * 2)).length, MAX_IMAGES, "not even in one line");
+});
+
+// Counter-test: `remember` that works the images out each time => red.
+test("(2d) the images are worked out once for a state of the text, and anew for the next", async () => {
+  let now = 1_000, worked = 0;
+  const files = { "docs/report.md": DOC, "docs/img/chart.png": "PNG", "docs/new.png": "NEW" };
+  const s = await slice({ files, rows: [row()], clock: () => now, images: (...a) => { worked += 1; return shownImages(...a); } });
+  const status = async (path) => (await s.call(`/gw/public/${TOKEN}/file?path=${encodeURIComponent(path)}`)).status;
+  try {
+    for (let i = 0; i < 5; i++) { now += 6_000; assert.equal(await status("docs/img/chart.png"), 200); assert.equal(await status("docs/new.png"), 404); }
+    assert.equal(worked, 1);
+    files["docs/report.md"] = "![n](new.png)"; now += 6_000;
+    assert.deepEqual([await status("docs/new.png"), await status("docs/img/chart.png"), worked], [200, 404, 2]);
+  } finally { s.close(); }
 });
 
 // ── A gateway slice over real HTTP: the routes of public-links.js, a fake store and a fake backend ──
@@ -99,7 +152,7 @@ function fakeBackend(files) {
   return new Promise((r) => server.listen(0, "127.0.0.1", () => r(server)));
 }
 
-async function slice({ files, rows = [], active = () => true, perMinute = 1000, clock = () => 1_000, reach = null, awake = async () => true, secure = false, mod = real } = {}) {
+async function slice({ files, rows = [], active = () => true, perMinute = 1000, clock = () => 1_000, reach = null, awake = async () => true, secure = false, mod = real, images } = {}) {
   const backend = await fakeBackend(files);
   const store = {
     rows: [...rows],
@@ -118,7 +171,7 @@ async function slice({ files, rows = [], active = () => true, perMinute = 1000, 
     isAwake: awake, fromElsewhere: (req) => !sameOriginRequest(req), readBody: read, secure,
     store, isActive: active, backend: reach ?? (async () => ({ port: backend.address().port })),
     fetchJson: fetchJsonFromBackend, fetchRaw: fetchFromBackend, sharePage: () => Buffer.from("<!DOCTYPE html><!--cbase-share-->"),
-    brake: mod.brake({ perMinute, clock }), clock,
+    brake: mod.brake({ perMinute, clock }), clock, images,
   });
   const gw = http.createServer(async (req, res) => {
     const p = new URL(req.url, "http://x").pathname;
@@ -528,12 +581,12 @@ test("counter-tests of the password and the news: each sabotage is caught", asyn
   await sabotaged(passes(newsCheck), {
     "the text is read each time": ["if (head.etag && digest(head.etag) === have) return same;", ""],
     "a question wakes the container": ["if (have !== null && !(await deps.isAwake(row.user_id).catch(() => true))) return same;", ""],
-    "a new picture waits for the old text": ["    if (!still(row)) return refusal(row.token);\n    remember(row.token, t.text);", "    if (!still(row)) return refusal(row.token);"],
+    "a new picture waits for the old text": ["    if (!still(row)) return refusal(row.token);\n    remember(row, source, t.text);", "    if (!still(row)) return refusal(row.token);"],
   });
 });
 
 test("counter-tests: each sabotage is caught", () => sabotaged(stillGreen, {
-    "any file next to it": ["return referencedImages(text, source.path).has(requested);", "return true;"],
+    "any file next to it": ["(relPath(requested) && images.has(requested))", "relPath(requested)"],
     "no expiry check": ["if (row.expires_at != null && row.expires_at <= clock()) return null;", ""],
     "a locked owner's link lives": ["if (!deps.isActive(row.user_id)) return null;", ""],
     "no sandbox on files": ['"content-security-policy": FILE_CSP,', ""],
