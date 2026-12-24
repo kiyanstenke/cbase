@@ -4,6 +4,7 @@
 //       replace every rule by the one just typed, and said "Saved."; "Try again" reads it, then the rule is ADDED
 //   (2) the PUT names the list it was made on (`base`); on 409 the current list is shown and the typed rule stays in the field
 //   (3) voice, web search and hooks: their fields are locked until read (a key saved on a failed read reset the voice, the address)
+//   (4) hooks: the PUT names its list too; on 409 the hooks saved elsewhere are shown together with the changes made here
 // Counter-tests (in memory, each red): the lock without `!loaded` => (1) · `base` not sent => (2) · the 409's list ignored => (2) · the
 // fieldsets without `disabled` => (3).
 //
@@ -100,9 +101,42 @@ async function others(replace) {
   } finally { await b.close(); }
 }
 
+async function hooksMeanwhile(replace) {
+  const b = await page(replace);
+  const hook = (command) => ({ event: "PreToolUse", matcher: "*", command });
+  try {
+    let stored = [hook("echo a"), hook("echo b")];
+    b.on("GET", /^\/api\/permission-rules$/, () => ({ rules: [] }));
+    b.on("GET", /^\/api\/agent-hooks$/, () => ({ hooks: stored, events: ["PreToolUse"] }));
+    b.on("PUT", /^\/api\/agent-hooks$/, (_m, body) => {
+      if (body.base && JSON.stringify(body.base) !== JSON.stringify(stored)) return { status: 409, json: { error: "changed meanwhile", code: "CHANGED", hooks: stored } };
+      stored = body.hooks;
+      return { hooks: stored };
+    });
+    b.render(b.h(b.M.AgentHooksSettings));
+    const commands = () => [...b.doc.querySelectorAll('input[placeholder="Shell command"]')];
+    await b.until(() => commands().length === 2, "the list");
+    stored = [...stored, hook("echo elsewhere")];
+    // Here: one removed, one edited to something new.
+    b.click(b.doc.querySelector('button[aria-label="Remove"]'));
+    await b.until(() => commands().length === 1, "removed");
+    b.type(commands()[0], "echo b2");
+    await b.until(() => b.button("Save"), "the button");
+    b.click(b.button("Save"));
+    await b.until(() => /changed meanwhile/.test(b.doc.body.textContent) || !stored.some((h) => h.command === "echo elsewhere"), "the answer");
+    assert.deepEqual(stored.map((h) => h.command), ["echo a", "echo b", "echo elsewhere"], "nothing was overwritten");
+    await b.until(() => commands().length === 2, "both sides");
+    assert.deepEqual(commands().map((i) => i.value), ["echo elsewhere", "echo b2"]);
+    b.click(b.button("Save"));
+    await b.until(() => stored.length === 2, "saved on the current list");
+    assert.deepEqual(stored.map((h) => h.command), ["echo elsewhere", "echo b2"]);
+  } finally { await b.close(); }
+}
+
 test("(1) a rule is not saved before the list was read", () => unread());
 test("(2) a rule added meanwhile is not dropped", () => meanwhile());
 test("(3) voice, web search and hooks are locked until read", () => others());
+test("(4) hooks saved elsewhere are not dropped, nor the changes made here", () => hooksMeanwhile());
 
 test("counter-tests: each sabotage is caught", async () => {
   const green = [];
@@ -110,6 +144,8 @@ test("counter-tests: each sabotage is caught", async () => {
     ["saving before loading", unread, [["const locked = !loaded || saving;", "const locked = saving;"], ["          disabled={!loaded}\n          placeholder", "          placeholder"]]],
     ["no base", meanwhile, [["{ rules: next, base: rules }", "{ rules: next }"]]],
     ["the 409's list ignored", meanwhile, [["setRules(conflict.rules);", ";"]]],
+    ["hooks without a base", hooksMeanwhile, [["{ hooks: clean, base }", "{ hooks: clean }"]]],
+    ["the 409's hooks replace the own changes", hooksMeanwhile, [["withOwnChanges(conflict.hooks, base, hooks)", "conflict.hooks"]]],
     ["a failed read counts as read", others, [['.catch((e) => setError(String((e as Error).message)));', '.catch((e) => { setError(String((e as Error).message)); setLoaded(true); });']]],
   ]) {
     try { await check(replace); green.push(name); } catch (e) { if (/anchor not exactly once|Build failed/.test(String(e))) throw e; }

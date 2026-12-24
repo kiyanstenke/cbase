@@ -13,7 +13,7 @@ import * as notifications from "../notify.js";
 import * as autocompact from "../autocompact.js";
 import { AGENT_MODEL_DEFAULTS, AGENT_MODEL_KEYS, agentEffortSetting, agentModelFor, agentModelSetting, agentRow } from "./agent-models.js";
 import { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, creditGateOn } from "../runs/limit-gate.js";
-import { HOOK_EVENTS, loadAgentHooks } from "../toolchain/profiles.js";
+import { HOOKS_MAX, HOOK_EVENTS, cleanAgentHooks, loadAgentHooks } from "../toolchain/profiles.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
 import { TTS_DEFAULT_BASE, TTS_DEFAULT_MODEL, TTS_DEFAULT_VOICE, loadTtsConfig, plainForSpeech, ttsCachePath } from "./tts.js";
 import { WEB_SEARCH_PROVIDERS, loadPermissionRules, loadWebSearchConfig, savePermissionRules } from "../runs/permissions.js";
@@ -249,7 +249,16 @@ export async function settingsRoutes(ctx) {
           if (!h || !HOOK_EVENTS.includes(h.event)) return send(res, 400, { error: T`unknown event: ${h?.event}` });
           if (typeof h.command !== "string" || !h.command.trim()) return send(res, 400, { error: T("command required") });
         }
-        store.setSetting("agent_hooks", JSON.stringify(arr.slice(0, 50)));
+        if (arr.length > HOOKS_MAX) return send(res, 400, { error: T`At most ${HOOKS_MAX} hooks can be stored, these are ${arr.length}.` });
+        // `base` as in /api/permission-rules below: the list the change was made on, compared in the form the GET returns.
+        if (b.base !== undefined && b.base !== null) {
+          if (!Array.isArray(b.base)) return send(res, 400, { error: T("base must be the hooks array that was read, or absent") });
+          const current = loadAgentHooks();
+          if (JSON.stringify(cleanAgentHooks(b.base)) !== JSON.stringify(current)) {
+            return send(res, 409, { error: T("The hooks have changed in the meantime. Check the list and save again."), code: "CHANGED", hooks: current });
+          }
+        }
+        store.setSetting("agent_hooks", JSON.stringify(arr));
         return send(res, 200, { ok: true, hooks: loadAgentHooks() });
       }
 

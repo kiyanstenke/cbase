@@ -4,8 +4,10 @@
 //   (1) workflow, workspace and project route: the second of two editors is refused, name, graph and switch stay; with the state of the
 //       409 it goes through; every save moves `updatedAt`, also two within one millisecond; two saves at the same time: one passes
 //   (2) standing permissions: a rule added meanwhile ("Always allow" on a card) survives a change made on the older list
+//   (3) agent hooks: the same for a hook added in another window; more than fit are refused instead of cut off
 // Counter-tests, each red: the comparison in saveWorkflow dropped => (1) · `updatedAt` without the step past the stored one => (1) ·
-// a route without `saveError` (no `current`) => (1) · the comparison in settings/routes.js dropped => (2).
+// a route without `saveError` (no `current`) => (1) · the comparison in settings/routes.js dropped => (2), (3) ·
+// the count check dropped => (3).
 //
 // Run:  node --test server/backend/test/save-base.test.js
 import assert from "node:assert/strict";
@@ -100,4 +102,27 @@ test("(2) a standing permission added meanwhile survives a change made on the ol
   const again = await call("PUT", url, { base: late.body.rules, rules: [...late.body.rules, "Read(src/**)"] });
   assert.deepEqual([again.status, again.body.rules], [200, ["WebFetch", "Bash(git status:*)", "Read(src/**)"]]);
   assert.equal((await call("PUT", url, { base: "WebFetch", rules: [] })).status, 400);
+});
+
+test("(3) an agent hook added in another window survives a save made on the older list; too many are refused", async () => {
+  const url = "/api/agent-hooks";
+  const hook = (command, matcher = "*") => ({ event: "PreToolUse", matcher, command });
+  await call("PUT", url, { hooks: [hook("echo a")] });
+  const read = (await call("GET", url)).body.hooks;
+  assert.equal((await call("PUT", url, { base: read, hooks: [...read, hook("echo desktop")] })).status, 200); // the other window
+  const late = await call("PUT", url, { base: read, hooks: [...read, hook("echo phone")] });
+  assert.deepEqual([late.status, late.body.code, late.body.hooks.map((h) => h.command)], [409, "CHANGED", ["echo a", "echo desktop"]]);
+  assert.ok(late.body.error, "with a reason to show");
+  assert.deepEqual((await call("GET", url)).body.hooks, late.body.hooks, "nothing was written");
+  // The order of the fields is the client's business.
+  const base = late.body.hooks.map(({ event, matcher, command }) => ({ command, matcher, event }));
+  assert.equal((await call("PUT", url, { base, hooks: [...base, hook("echo phone")] })).status, 200);
+  assert.equal((await call("PUT", url, { hooks: [hook("echo older client")] })).status, 200, "without base as before");
+  assert.equal((await call("PUT", url, { base: "echo", hooks: [] })).status, 400);
+  const many = (n) => Array.from({ length: n }, (_, i) => hook(`echo ${i}`));
+  assert.equal((await call("PUT", url, { hooks: many(50) })).body.hooks.length, 50);
+  const over = await call("PUT", url, { hooks: many(51) });
+  assert.equal(over.status, 400);
+  assert.match(over.body.error, /50.*51/);
+  assert.equal((await call("GET", url)).body.hooks.length, 50, "the stored ones stay");
 });

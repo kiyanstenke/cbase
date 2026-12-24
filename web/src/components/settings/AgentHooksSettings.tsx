@@ -37,6 +37,14 @@ function useStored<T>(path: string, take: (d: T) => void) {
   return { loaded, failed };
 }
 
+const sameHook = (a: Hook, b: Hook) => a.event === b.event && a.matcher === b.matcher && a.command === b.command;
+/** The stored list with the changes made here on the older one (`base`): what this page added or edited stays, what it removed goes. */
+function withOwnChanges(stored: Hook[], base: Hook[], own: Hook[]): Hook[] {
+  const gone = base.filter((h) => !own.some((o) => sameHook(o, h)));
+  const added = own.filter((h) => ![...base, ...stored].some((x) => sameHook(x, h)));
+  return [...stored.filter((h) => !gone.some((g) => sameHook(g, h))), ...added];
+}
+
 export function AgentHooksSettings() {
   const t = useT();
   const [hooks, setHooks] = useState<Hook[]>([]);
@@ -45,21 +53,32 @@ export function AgentHooksSettings() {
   // "Save" stands there only once there is something to save.
   const [changed, setChanged] = useState(false);
 
-  const { loaded, failed } = useStored<{ hooks: Hook[]; events: string[] }>("/api/agent-hooks", (d) => { setHooks(d.hooks || []); if (d.events?.length) setEvents(d.events); });
+  const [base, setBase] = useState<Hook[]>([]); // the stored list these changes are made on
+  const { loaded, failed } = useStored<{ hooks: Hook[]; events: string[] }>("/api/agent-hooks", (d) => { setHooks(d.hooks || []); setBase(d.hooks || []); if (d.events?.length) setEvents(d.events); });
 
   const update = (i: number, patch: Partial<Hook>) => { setChanged(true); setHooks((hs) => hs.map((h, k) => (k === i ? { ...h, ...patch } : h))); };
   const add = () => { setChanged(true); setHooks((hs) => [...hs, { event: events[0], matcher: "*", command: "" }]); };
   const remove = (i: number) => { setChanged(true); setHooks((hs) => hs.filter((_, k) => k !== i)); };
 
+  // The PUT replaces the list and names the one the changes were made on, as with the standing permissions below: hooks saved
+  // elsewhere in the meantime are a 409. They are shown together with the changes made here, and the human saves again.
   async function save() {
     setStatus(t("Saving…"));
+    const clean = hooks.filter((h) => h.command.trim());
     try {
-      const clean = hooks.filter((h) => h.command.trim());
-      const r = await api<{ hooks: Hook[] }>("/api/agent-hooks", { method: "PUT", body: JSON.stringify({ hooks: clean }) });
+      const r = await api<{ hooks: Hook[] }>("/api/agent-hooks", { method: "PUT", body: JSON.stringify({ hooks: clean, base }) });
       setHooks(r.hooks || []);
+      setBase(r.hooks || []);
       setChanged(false);
       setStatus(t("Saved."));
-    } catch (e) { setStatus(String((e as Error).message)); }
+    } catch (e) {
+      const conflict = e as { code?: string; hooks?: Hook[] };
+      if (conflict.code === "CHANGED" && Array.isArray(conflict.hooks)) {
+        setHooks(withOwnChanges(conflict.hooks, base, hooks));
+        setBase(conflict.hooks);
+      }
+      setStatus(String((e as Error).message));
+    }
   }
 
   return (

@@ -13,13 +13,15 @@ import { PERMISSION_MODES } from "../workflows.js";
 // end of EVERY subagent of every provider (runs/agents.js).
 // Every kind here needs something that fires it — guard server/backend/test/system-prompt-proofread.test.js.
 const HOOK_EVENTS = ["PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart", "SessionEnd", "PreCompact", "SubagentStop", "Stop", "Notification"];
+const HOOKS_MAX = 50; // more are refused when saving (settings/routes.js), never cut off
+// The list as every reader sees it: known events with a command, each with exactly these three fields in this order.
+const cleanAgentHooks = (arr) => arr.filter((h) => h && HOOK_EVENTS.includes(h.event) && typeof h.command === "string" && h.command.trim())
+  .map((h) => ({ event: h.event, matcher: typeof h.matcher === "string" ? h.matcher : "*", command: String(h.command) }));
 function loadAgentHooks() {
   try {
     const arr = JSON.parse(store.getSetting("agent_hooks", "[]"));
-    if (!Array.isArray(arr)) return [];
-    return arr.filter((h) => h && HOOK_EVENTS.includes(h.event) && typeof h.command === "string" && h.command.trim())
-      .map((h) => ({ event: h.event, matcher: typeof h.matcher === "string" ? h.matcher : "*", command: String(h.command) }));
+    return Array.isArray(arr) ? cleanAgentHooks(arr) : [];
   } catch { return []; }
 }
 
-export { HOOK_EVENTS, PERMISSION_MODES, loadAgentHooks };
+export { HOOKS_MAX, HOOK_EVENTS, PERMISSION_MODES, cleanAgentHooks, loadAgentHooks };
