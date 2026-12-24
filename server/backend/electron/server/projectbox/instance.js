@@ -83,7 +83,7 @@
 // setNeverMountedAddition(fn)  fn({ data }) → further entries for creation.js `neverMounted` from areas that
 //   projectbox/ does not import (in server.js: stacks/location.js — `<data>/copies-backup`). Without it there is no
 //   context of the creation (empty is not unknown: a list without the backups would look complete).
-// creationPrecheck(projectId, opts)  step 1 and the image from step 2, WITHOUT a change — the recreate asks before
+// creationPrecheck(projectId, opts)  step 1, the mount sources and the image from step 2, WITHOUT a change — the recreate asks before
 //   removing the old container.
 //
 // withProjectOccupancy(projectId, what, fn) / projectOccupied(projectId)  ONE procedure per project in this process that
@@ -490,13 +490,26 @@ export async function createInstance(projectId, opts = {}) {
   return withProjectOccupancy(pid, "creation", run);
 }
 
+// The mounts of a creation, their sources checked: every required one there, none through a link.
+function checkedMounts(ctx) {
+  const mounts = mountsFor({ ...ctx, exists });
+  const missing = mounts.filter((m) => m.condition === "required" && !exists(m.source, m.kind)).map((m) => m.source);
+  if (missing.length) throw error("SOURCE_MISSING", `required source is missing: ${missing.join(", ")}`);
+  createSourcesOn(mounts); // BEFORE the first link check — `cli-vscode-server` is missing in every older project
+  const references = mountSourcesWithReference(mounts, ctx);
+  if (references.length) throw error("SOURCE_REFERENCE", `mount source leads through a link or out of its anchor: ${references.join("; ")} — no creation (the container would have mounted a directory of B)`);
+  return mounts;
+}
+
 // ── The preconditions of a creation, without changing anything ─────────────────────────────────────────────────────
 // The recreate asks them BEFORE removing the old container: ops, no server end, project, marker of the network
-// separation, login, runtime folder and CLI home (preconditions) and the image — if the creation only failed at that
+// separation, login, runtime folder and CLI home (preconditions), the mount sources (checkedMounts) and the image — if the creation only failed at that
 // afterwards, the project would be left without a container. Throws the `CreationError` of the creation; returns
-// `{ image }` (the id a creation would use NOW). Creates at most the runtime folder (idempotent, like the creation).
+// `{ image }` (the id a creation would use NOW). Creates at most the runtime folder and sources in it (idempotent, like the creation).
+// `opts.instance` as for the creation.
 export async function creationPrecheck(projectId, opts = {}) {
-  preconditions(String(projectId), opts);
+  const { ctx } = preconditions(String(projectId), opts);
+  checkedMounts(ctx);
   return { image: await imageId() };
 }
 
@@ -597,12 +610,7 @@ async function creation(pid, { ctx }, { state, own, prior, instance = MAIN, buil
   let network = null;
   try {
     phase("mounts");
-    const mounts = mountsFor({ ...ctx, exists });
-    const missing = mounts.filter((m) => m.condition === "required" && !exists(m.source, m.kind)).map((m) => m.source);
-    if (missing.length) throw error("SOURCE_MISSING", `required source is missing: ${missing.join(", ")}`);
-    createSourcesOn(mounts); // BEFORE the first link check — `cli-vscode-server` is missing in every older project
-    const references = mountSourcesWithReference(mounts, ctx);
-    if (references.length) throw error("SOURCE_REFERENCE", `mount source leads through a link or out of its anchor: ${references.join("; ")} — no creation (the container would have mounted a directory of B)`);
+    const mounts = checkedMounts(ctx);
     placeholder(mounts, ctx);
     linkCodexAuth(ctx);
     const hash = mountsHash(mounts, { inode });

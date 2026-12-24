@@ -29,7 +29,7 @@
 //   `proj:<id>` and `chat:<id>` with a notice), THE FLOW runs under the occupation "recreate" (instance occupation, instance.js
 //   withInstanceOccupancy — a project occupation excludes it: no deletion, no relocation, no build of a copy and no second creation in
 //   between) and as the flow of the instance (instances.js withProcedure):
-//     state `recreate` · precheck of the creation (instance.js creationPrecheck: marker, login, CLI home, image — BEFORE removing; if it
+//     state `recreate` · precheck of the creation (instance.js creationPrecheck: marker, login, CLI home, mount sources, image — BEFORE removing; if it
 //     fails, the old container still stands) · snapshot `desired` of the running stack (only if the instance was `ready` — from `error`
 //     the last one holds, for a broken stack is not the intent; written through serverEnd.js carryForwardDesired and withServicesOfNow:
 //     the marker "failed" stays, `services` fresh from the row) · `docker stop -t 30 <id>` · `docker rm <id>` · creation (instance.js
@@ -457,13 +457,14 @@ export function recreateErrorAttempt(projectId, row = null) {
 async function procedure(pid, inst, { reason, priorReady = false, resumption = false }) {
   const k = identifierOf(pid, inst);
   const opts = optionsFor(pid);
+  const creationOpts = { ...opts, ...(inst === MAIN ? {} : { instance: inst }) };
   const phase = (p) => setInstanceState(pid, inst, "recreate", { phase: p });
   console.log(`[projectbox] recreation ${who(pid, inst)}${resumption ? " (resumption)" : ""}: ${reason}`);
   try {
     phase("check");
-    // Before removing: can a creation succeed NOW at all? (marker, login, CLI home, image — otherwise the project would stand without a
-    // container.)
-    await creationPrecheck(pid, opts);
+    // Before removing: can a creation succeed NOW at all? (marker, login, CLI home, mount sources, image — otherwise the project would
+    // stand without a container.)
+    await creationPrecheck(pid, creationOpts);
     const row = store.projectInstance(pid, inst);
     const name = containerOf(row);
     const c = await readContainer(name);
@@ -491,7 +492,7 @@ async function procedure(pid, inst, { reason, priorReady = false, resumption = f
       phase("creation");
       // A copy like the main — its rule table, its volume, its IP (the network of the row); the layer under `<data>/copies/…` is not
       // touched by the creation. The main without `instance` (as before).
-      await createInstance(pid, { ...opts, ...(inst === MAIN ? {} : { instance: inst }), state: "recreate", occupancyHeld: true });
+      await createInstance(pid, { ...creationOpts, state: "recreate", occupancyHeld: true });
     }
     // Restore in the state of the recreation: stages from `desired`, native services, names, then `ready`.
     return await restoreInstance(pid, inst, { state: "recreate", occupancyHeld: true, reason: `recreation (${reason})`, root: opts.root });

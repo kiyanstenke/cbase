@@ -684,6 +684,46 @@ test("(8) if the restore fails AFTER the recreate (phase=error): error with reas
   }
 });
 
+// COUNTER-TEST: instance.js creationPrecheck without checkedMounts ⇒ red (the old container is stopped and removed first).
+test("(8b) the project folder is missing: the recreate is refused BEFORE the old container is touched; with the folder back it goes through", async () => {
+  const options = new Map();
+  setCreationOptions((pid) => options.get(pid) || {});
+  let fd = null;
+  try {
+    await withAgentsServer(async (ctx) => {
+      const s = scenario(ctx);
+      fd = await fakeDocker({ images: IMAGES, programs: s.programs });
+      const pid = s.projectId;
+      try {
+        await inOps(fd, s, async () => {
+          await created(s, options);
+          const oldId = dx(fd, "inspect", "--format", "{{.Id}}", `cbase-p-${pid}`);
+          const folder = store.getProject(pid).path;
+          fs.renameSync(folder, `${folder}-away`);
+          const marker = fd.calls().length;
+          assert.equal(earmarkRecreate(pid, { reason: "Test" }), true);
+          await everythingPasses(ctx, [pid]);
+          assert.deepEqual(fd.calls().slice(marker).filter((a) => a.daemon === "host" && ["stop", "rm", "run"].includes(a.args[0])), []);
+          const z = store.projectInstance(pid);
+          assert.equal(z.state, "error");
+          assert.ok(z.error.includes(`required source is missing: ${folder}`), z.error);
+          assert.equal(dx(fd, "inspect", "--format", "{{.State.Status}}", oldId), "running");
+          fs.renameSync(`${folder}-away`, folder);
+          assert.equal(earmarkRecreate(pid, { reason: "Test" }), true);
+          await everythingPasses(ctx, [pid]);
+          assert.equal(store.projectInstance(pid).state, "ready", store.projectInstance(pid).error);
+          assert.notEqual(dx(fd, "inspect", "--format", "{{.Id}}", `cbase-p-${pid}`), oldId);
+        });
+      } finally {
+        cleanUpRows();
+      }
+    });
+  } finally {
+    setCreationOptions(null);
+    fd?.cleanUp();
+  }
+});
+
 // ── (9) The resume at the old, broken container ────────────────────────────────────────────────────────────────────
 
 test("(9) if B crashed after the stop and before the rm, the resume finds the OLD (broken) container — if its restore fails (phase=error), there is ONE pass: stop/rm by id, run, ready", async () => {
