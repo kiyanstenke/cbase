@@ -6,6 +6,30 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- A child chat reports to the chat that started it whether its task is done or blocked, or whether it has a question, and names files,
+  its branch and what is open. A failed turn is reported too.
+- When an agent starts a child chat it can choose the model, the effort and a lasting role for it, and when the child's reports wake it:
+  each one, all of them together, or never.
+- Agents see at the beginning of a turn what has changed in their tree of chats.
+- Web and iOS: the chat list shows whether a child chat is done, blocked, has a question or failed. "Child chats" in the right bar (web)
+  and in the agenda sheet (iOS) lists all chats of the tree with their state and last report, and there the role of a chat is read and
+  changed.
+- Web and iOS: the card of a report shows its state and leads to each child chat.
+- You get a notice when the chats of a tree keep waking each other without progress. Settings, Chats: after how many times (30 by
+  default, 0 turns it off).
+
+### Changed
+
+- The end of a child chat's turn alone no longer wakes the chat that started it, so a message and the end of the turn no longer arrive as
+  two. If all child chats stop without a report, their parent hears it once.
+- iOS: the chat list follows chats that the server creates or changes.
+
+### Fixed
+
+- A message sent to a chat that is just being stopped waits for the next turn instead of being lost.
+
 ## [0.14.0] - 2026-12-24
 
 ### Added
