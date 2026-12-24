@@ -13,8 +13,9 @@
 // Guards: server/backend/test/outputs-view.test.js, outputs-folder-zip.test.js (GET /outputs/folder).
 import { T } from "../i18n.js";
 import { NEXT, dispositionHeader, supplyFile, send } from "../runtime/http.js";
+import { fileType } from "../runtime/file-kinds.js";
 import { servingHeader } from "../runtime/serving.js";
-import { outputType, outputsList, openOutput, openOutputFolder } from "../runs/outputs-view.js";
+import { outputsList, openOutput, openOutputFolder } from "../runs/outputs-view.js";
 import { zipDirectory } from "../zip.js";
 import { officePdf } from "./office-preview.js";
 import fs from "node:fs";
@@ -37,7 +38,7 @@ export async function outputsChatRoutes(ctx) {
       const status = e?.status || 500;
       return send(res, status, { error: errorText(status, e) });
     }
-    const type = outputType(file.name);
+    const type = fileType(file.name);
     const inline = url.searchParams.get("inline") === "1";
     // `private, no-cache`: the folder is LIVE — an agent rewrites a report and the view should show the new state; `private`
     // because Cloudflare otherwise caches image extensions publicly at the edge (see the attachment GET in chats/routes.js).

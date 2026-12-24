@@ -13,11 +13,12 @@
 //                  in the bar: a click on a path in the chat opens the file and the bar on Artifacts (`onJump`).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArtifactModal, FULL_MAX, artifactIsText, failedReading, type ArtifactReading, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
-import { loadText } from "@/components/viewer/viewer-file";
+import { isBinary, loadText } from "@/components/viewer/viewer-file";
 import { openViewTab } from "@/lib/chat-tabs";
+import { fileType, officeDocument } from "@/lib/viewer/kind";
 import { viewLink, type ViewSource } from "@/lib/viewer/source";
 import { outputFolderUrl, outputPreviewUrl, outputUrl } from "@/lib/api";
-import { type OutputEntry, type OutputsNode, INTERNAL_KEY, officeDocument, outputMime, outputsTree, outputsWay, filterOutputs } from "@/lib/outputs";
+import { type OutputEntry, type OutputsNode, INTERNAL_KEY, outputsTree, outputsWay, filterOutputs } from "@/lib/outputs";
 import { fmtSize } from "@/lib/chat-format";
 import { useT } from "@/lib/i18n";
 import { reloadOutputs, openOutputFile, showOutputFile, useOutputs, useOutputsJump, useOpenOutput } from "@/components/chat/outputsStore";
@@ -154,7 +155,7 @@ export function OutputsFolder({ chatId, reveal = null, jumps = true }: { chatId:
           title={`${k.entry.path} · ${fmtSize(k.entry.size)} · ${new Date(k.entry.changed).toLocaleString()}`}
           className={`flex min-w-0 flex-1 items-center gap-1.5 py-1.5 pr-2 text-left text-[12.5px] ${selected ? "text-fg" : "text-dim"}`}>
           <span className="w-3 shrink-0" aria-hidden />
-          <span className="shrink-0 text-dim"><File mime={outputMime(k.name)} /></span>
+          <span className="shrink-0 text-dim"><File mime={fileType(k.name)} /></span>
           <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{k.name}</span>
           <span className={`shrink-0 text-[10px] tabular-nums text-dim ${SWAPS_FOR_DOWNLOAD}`}>{fmtSize(k.entry.size)}</span>
         </button>
@@ -235,7 +236,7 @@ export function OutputsWindow({ chatId, workspaceId, onJump }: { chatId: string 
     ? state.list?.entries.find((e) => e.path === open.path) ?? { path: open.path, size: 0, changed: 0, internal: false }
     : null;
   const file: ChatArtifact | null = useMemo(() => entry && ({
-    path: entry.path, name: entry.path.split("/").pop() || entry.path, mime: outputMime(entry.path), size: entry.size,
+    path: entry.path, name: entry.path.split("/").pop() || entry.path, mime: fileType(entry.path), size: entry.size,
     createdAt: entry.changed, modifiedAt: entry.changed, sha256: "",
   }), [entry?.path, entry?.size, entry?.changed]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -256,7 +257,7 @@ export function OutputsWindow({ chatId, workspaceId, onJump }: { chatId: string 
         setContent({ ...file, offset: 0, nextOffset: null, truncated: r.truncated, encoding: "utf8", content: r.text });
         setReading("idle");
       })
-      .catch((e) => { if (!ac.signal.aborted) setReading(failedReading(e)); });
+      .catch((e) => { if (!ac.signal.aborted) setReading(isBinary(e) ? "idle" : failedReading(e)); });
     return () => ac.abort();
   }, [file, chatId, full, attempt]);
 

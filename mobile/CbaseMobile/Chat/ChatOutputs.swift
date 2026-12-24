@@ -34,19 +34,16 @@ struct OutputsList: Codable, Sendable {
 private var outputsName: String { L("Outputs##files") }
 private let previewMax = 1 << 20
 
-/// The kind of a file by its extension — same table as server and web (lib/outputs.ts outputMime).
+/// The kind of a file by its extension — the text kinds are the viewer's (FileViewer), plus an SVG's source.
 private typealias OutputKind = (image: Bool, markdown: Bool, text: Bool, pdf: Bool, office: Bool)
 
-/// Office documents the server shows as PDF — the same list as server chats/office-preview.js and web lib/outputs.ts.
+/// Office documents the server shows as PDF — the office kind of server runtime/file-kinds.js (web/test/file-kinds.test.mjs).
 let officeExtensions = ["pptx", "ppt", "pps", "ppsx", "odp", "key", "docx", "doc", "odt", "rtf", "xlsx", "xls", "ods"]
 
 private func outputKind(_ name: String) -> OutputKind {
     let ext = (name as NSString).pathExtension.lowercased()
     let image = ["png", "jpg", "jpeg", "gif", "webp"].contains(ext)
-    let markdown = ["md", "markdown"].contains(ext)
-    let text = markdown || ["txt", "log", "output", "json", "csv", "yaml", "yml", "html", "htm", "js", "mjs", "ts", "svg"].contains(ext)
-        || FileViewer.draws(name)
-    return (image, markdown, text, ext == "pdf", officeExtensions.contains(ext))
+    return (image, FileViewer.live(name), FileViewer.draws(name) || ext == "svg", ext == "pdf", officeExtensions.contains(ext))
 }
 
 /// A PDF document, scrolled and zoomed by PDFKit itself.
@@ -471,7 +468,8 @@ struct OutputFileView: View {
         guard kind.image || (kind.text && entry.size <= previewMax) else { return }
         do {
             let data = try await model.outputData(entry)
-            if kind.image { image = UIImage(data: data) } else { text = String(decoding: data, as: UTF8.self) }
+            if kind.image { image = UIImage(data: data) }
+            else if !data.contains(0) { text = String(decoding: data, as: UTF8.self) } // a NUL byte: no text, whatever the name says
         } catch {
             if Task.isCancelled { return }
             self.error = error.localizedDescription

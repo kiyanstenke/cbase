@@ -76,11 +76,12 @@ function fakeBackend(files) {
     server.seen.push(req.url);
     const u = new URL(req.url, "http://x");
     const p = u.searchParams.get("path");
-    const m = /^\/api\/chats\/(\w+)\/artifacts\/(file|download)$/.exec(u.pathname);
+    const m = /^\/api\/chats\/(\w+)\/(?:artifacts|outputs)\/(file|download)$/.exec(u.pathname);
     if (!m || !(p in files)) { res.writeHead(404); return res.end(); }
-    if (m[2] === "file") {
+    if (m[2] === "file" && u.pathname.includes("/artifacts/")) {
+      const binary = files[p].includes("\0"); // like the backend: the content decides
       res.writeHead(200, { "content-type": "application/json" });
-      return res.end(JSON.stringify({ content: files[p], encoding: "utf8", truncated: false }));
+      return res.end(JSON.stringify({ content: binary ? Buffer.from(files[p]).toString("base64") : files[p], encoding: binary ? "base64" : "utf8", truncated: false }));
     }
     if (p === "img/broken.png") { res.writeHead(200, { "content-type": "image/png" }); return res.write("PN", () => res.socket.destroy()); }
     if (p === "img/endless.png") { res.writeHead(200, { "content-type": "image/png" }); res.write("PN"); return res.on("close", () => { server.left += 1; }); }
@@ -251,6 +252,23 @@ test("(7) a visitor who leaves takes the way to the backend down; one who left d
     await roundTrips(s, () => s.backend.left > 0);
     assert.equal(s.backend.left, 1);
   } finally { s.backend.closeAllConnections(); s.close(); }
+});
+
+// Counter-tests: a list of text extensions instead of the content (currentText `if (!["md"].includes(ext(source.path)))`) => red at the first
+// name; without the NUL check on an output => red at x.epub2; without `maybeText` => red (the video is read as text).
+test("(14) what is text is decided by the content — of an artifact and of an output; media are not read for it", async () => {
+  const names = { "a.py": "print(1)\n", "b.ipynb": "{}", "c.patch": "+x\n", "d.tf": "x = 1\n", LICENSE: "MIT\n", "e.jsonl": "{}\n", "f.unheard": "words\n", "x.epub2": "PK\0\u0001", "g.csv": "a,b\n" };
+  for (const type of ["artifact", "output"]) {
+    for (const [path, content] of Object.entries(names)) {
+      const s = await slice({ files: { [path]: content }, rows: [row({ source: JSON.stringify({ type, chatId: "c1", path }) })] });
+      try { assert.equal(JSON.parse((await s.call(`/gw/public/${TOKEN}`)).body).text, content.includes("\0") ? null : content, `${type} ${path}`); } finally { s.close(); }
+    }
+    const s = await slice({ files: { "clip.mp4": "moving" }, rows: [row({ source: JSON.stringify({ type, chatId: "c1", path: "clip.mp4" }) })] });
+    try {
+      assert.equal(JSON.parse((await s.call(`/gw/public/${TOKEN}`)).body).text, null);
+      assert.equal(s.backend.seen.length, 1, "only its head");
+    } finally { s.close(); }
+  }
 });
 
 // ── A password on a link (8)–(11), an open page asking for news (12) ──

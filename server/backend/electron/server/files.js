@@ -18,6 +18,7 @@ import {
 } from "./runtime/real-path.js";
 import { boundedWork } from "./runtime/bounded-work.js";
 import { searchArea } from "./runtime/fileAccess.js";
+import { fileType } from "./runtime/file-kinds.js";
 import { fastPattern, fastOpen, fastMatches } from "./runtime/fast-open.js";
 import { isUtf8, keepLineEndings } from "./runtime/text-bytes.js";
 import { onlyOverText, replaceTextFile } from "./runtime/text-file.js";
@@ -135,13 +136,10 @@ export function chainsAlongside(out, projectPath, abs, read2) {
 
 // Image formats the code viewer previews instead of showing "binary file". SVG is deliberately absent:
 // it is text and belongs in the editor (readFile therefore returns it as text).
-export const IMAGE_MIME = {
-  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
-  ".webp": "image/webp", ".avif": "image/avif", ".bmp": "image/bmp", ".ico": "image/x-icon",
-  ".heic": "image/heic", ".heif": "image/heif", ".apng": "image/apng", ".tiff": "image/tiff",
-  ".tif": "image/tiff",
-};
-export const imageMime = (name) => IMAGE_MIME[path.extname(String(name || "")).toLowerCase()] || "";
+export function imageMime(name) {
+  const type = fileType(name);
+  return type.startsWith("image/") && !type.startsWith("image/svg") ? type : "";
+}
 
 // Read a file's text content. Too large / binary → flag instead of content. Images are additionally
 // marked as such so the viewer can show a preview instead of "binary file".

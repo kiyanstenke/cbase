@@ -25,11 +25,11 @@ enum FileViewer {
     static let tree: Set<String> = ["json", "jsonc", "json5", "geojson", "webmanifest", "yaml", "yml", "toml", "ipynb"]
     static let html: Set<String> = ["html", "htm", "xhtml"]
     static let code: Set<String> = [
-        "txt", "log", "text", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "rb", "go", "rs", "java", "kt", "kts", "swift", "c", "h", "cc",
+        "txt", "log", "text", "output", "jsonl", "ndjson", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "rb", "go", "rs", "java", "kt", "kts", "swift", "c", "h", "cc",
         "cpp", "hpp", "cs", "php", "sh", "bash", "zsh", "fish", "ps1", "sql", "css", "scss", "sass", "less", "xml", "xsd", "plist", "ini",
         "cfg", "conf", "env", "properties", "gradle", "make", "mk", "cmake", "dockerfile", "proto", "graphql", "gql", "lua", "r", "pl",
         "dart", "scala", "clj", "ex", "exs", "erl", "hs", "ml", "vue", "svelte", "astro", "tf", "hcl", "nix", "zig", "diff", "patch", "lock",
-        "gitignore", "editorconfig",
+        "gitignore", "editorconfig", "tex", "rst", "adoc",
     ]
 
     static func ext(_ path: String) -> String {

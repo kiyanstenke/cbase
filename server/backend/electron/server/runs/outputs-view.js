@@ -161,16 +161,3 @@ export function openOutputFolder(chat, rel) {
   if (hinaus) throw Object.assign(new Error(`The path leads out of the output location: ${rel}`), { status: 403 });
   throw Object.assign(new Error(`Not in the output location: ${rel}`), { status: 404 });
 }
-
-// The type by extension — for the view (image, Markdown, text) and the headers (`servingHeader` locks active types into
-// the sandbox). Unknown ⇒ octet-stream.
-const TYPES = {
-  ".md": "text/markdown; charset=utf-8", ".markdown": "text/markdown; charset=utf-8",
-  ".txt": "text/plain; charset=utf-8", ".log": "text/plain; charset=utf-8", ".output": "text/plain; charset=utf-8",
-  ".json": "application/json; charset=utf-8", ".csv": "text/csv; charset=utf-8", ".yaml": "application/yaml", ".yml": "application/yaml",
-  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
-  ".pdf": "application/pdf", ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".ts": "text/typescript; charset=utf-8",
-  ".zip": "application/zip", ".mp4": "video/mp4", ".webm": "video/webm",
-};
-export const outputType = (name) => TYPES[path.extname(String(name)).toLowerCase()] || "application/octet-stream";

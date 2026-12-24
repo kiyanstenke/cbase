@@ -80,13 +80,16 @@ export function backendRoutes(s, path) {
 }
 
 // ── What a file may show next to it ──
-const TEXT_EXT = new Set(["md", "markdown", "mdown", "mkd", "mdx", "txt", "csv", "tsv", "tab", "json", "jsonc", "json5", "yaml", "yml", "toml",
-  "html", "htm", "xhtml", "js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "rb", "go", "rs", "java", "kt", "swift", "c", "h", "cpp", "hpp", "cs",
-  "php", "sh", "bash", "zsh", "sql", "css", "scss", "xml", "ini", "conf", "log", "env", "gitignore", "dockerfile", "makefile", "lua", "r", "dart",
-  "scala", "vue", "svelte", "graphql", "proto", "tex", "rst", "adoc"]);
+// The kinds the page draws from the file's ADDRESS (or not at all): their text is never read. Everything else is text or not by its
+// CONTENT. A copy of the non-text kinds of the table server/backend/electron/server/runtime/file-kinds.js — the gateway is rolled out on
+// its own and imports nothing of the backend; web/test/file-kinds.test.mjs binds the two.
+export const DRAWN_FROM_ADDRESS = new Set(("png jpg jpeg gif webp avif bmp ico svg mp3 wav ogg oga m4a aac flac opus weba mp4 m4v webm mov ogv pdf "
+  + "docx doc pptx ppt pps ppsx key xlsx xls odt odp ods rtf "
+  + "zip gz tgz bz2 xz 7z rar tar jar war apk ipa dmg iso exe dll so dylib bin o a class wasm pyc sqlite sqlite3 db "
+  + "woff woff2 ttf otf eot psd ai sketch fig heic heif apng tif tiff mkv avi wmv mpg mpeg epub numbers pages").split(" "));
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico"]);
 const ext = (p) => { const n = p.split("/").pop() ?? ""; const i = n.lastIndexOf("."); return i > 0 ? n.slice(i + 1).toLowerCase() : n.toLowerCase(); };
-export const isTextPath = (p) => TEXT_EXT.has(ext(p));
+export const maybeText = (p) => !DRAWN_FROM_ADDRESS.has(ext(p));
 export const isImagePath = (p) => IMAGE_EXT.has(ext(p));
 
 /** A reference of `file` resolved to a path from the source root, as the web does (web/src/lib/md-preview.ts `resolveReference`). */
@@ -106,9 +109,6 @@ export function resolveRef(file, href) {
   return out.length ? out.join("/") : null;
 }
 
-/** Every image path the text refers to: Markdown `![…](x)`/`[…](x)`, reference definitions `[id]: x`, HTML `src=`/`href=`. */
-export function referencedImages(text, file) {
-  const refs = new Set();
 // A link target as the page's Markdown reads it (markdown-it in web/src/lib/viewer/markdown.ts): `<…>` with blanks in it, or without
 // blanks and with brackets in pairs; a backslash before punctuation and an entity stand for the character. This file has no packages, so
 // it reads targets itself — web/test/file-kinds.test.mjs draws the same samples with the page's renderer and compares.
@@ -140,6 +140,9 @@ function targetAt(text, at) {
 }
 const target = (raw) => entities(raw.replace(PUNCTUATION, (_, c) => `&#${c.charCodeAt(0)};`)).replace(/%(?![0-9a-fA-F]{2})/g, "%25"); // a lone % is one
 
+/** Every image path the text refers to: Markdown `![…](x)`/`[…](x)`, reference definitions `[id]: x`, HTML `src=`/`href=`. */
+export function referencedImages(text, file) {
+  const refs = new Set();
   const add = (href) => { const p = resolveRef(file, href); if (p && isImagePath(p)) refs.add(p); };
   for (const m of text.matchAll(/\]\(/g)) add(target(targetAt(text, m.index + 2)));
   for (const m of text.matchAll(/^[\s>]{0,12}\[[^\]\n]+\]:/gm)) add(target(targetAt(text, m.index + m[0].length)));
@@ -311,9 +314,10 @@ export function publicLinks(deps) {
   /** The port of the owner's backend — null when their container cannot be reached; why is in the gateway's log, never in the answer. */
   const portOf = (row) => deps.backend(row.user_id).then((b) => b.port, () => null);
 
-  /** The current text of the shared file (null for a file that is not text), read from the owner's container. */
+  /** The current text of the shared file (null for a file that is not text), read from the owner's container. The backend decides over an
+   *  artifact's content; an output comes raw, and a NUL byte in it is no text. */
   async function currentText(port, source) {
-    if (!isTextPath(source.path)) return { text: null, truncated: false };
+    if (!maybeText(source.path)) return { text: null, truncated: false };
     const routes = backendRoutes(source, source.path);
     if (routes.text) {
       const r = await deps.fetchJson(port, routes.text, { deadlineMs: 15_000, capBytes: TEXT_LIMIT * 6 + 64 * 1024 });
@@ -324,7 +328,7 @@ export function publicLinks(deps) {
     const r = await deps.fetchRaw(port, routes.raw, { deadlineMs: 15_000, capBytes: TEXT_LIMIT });
     if (r.error === "too-big") return { text: null, truncated: true, tooBig: true };
     if (r.error || r.status !== 200) return { error: r.status === 404 ? 404 : 502 };
-    return { text: r.body.toString("utf8"), truncated: false };
+    return { text: r.body.includes(0) ? null : r.body.toString("utf8"), truncated: false };
   }
 
   /** Whether the link is what it was before a wait (a container may take a while to start): neither ended nor given another password. */

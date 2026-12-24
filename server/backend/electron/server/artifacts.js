@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { T } from "./i18n.js";
+import { contentType, readsAsText } from "./runtime/file-kinds.js";
 import { isUtf8, keepLineEndings as withOldLineEndings } from "./runtime/text-bytes.js";
 
 export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
@@ -11,31 +12,6 @@ export const DEFAULT_READ_BYTES = 256 * 1024;
 export const MAX_READ_BYTES = 1024 * 1024;
 
 let artifactsRoot = "";
-
-const MIME = {
-  ".md": "text/markdown; charset=utf-8",
-  ".txt": "text/plain; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".jsonl": "application/x-ndjson; charset=utf-8",
-  ".yaml": "application/yaml; charset=utf-8",
-  ".yml": "application/yaml; charset=utf-8",
-  ".csv": "text/csv; charset=utf-8",
-  ".html": "text/html; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".ts": "text/typescript; charset=utf-8",
-  ".tsx": "text/typescript; charset=utf-8",
-  ".xml": "application/xml; charset=utf-8",
-  ".svg": "image/svg+xml; charset=utf-8",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".pdf": "application/pdf",
-  ".zip": "application/zip",
-};
 
 export class ArtifactError extends Error {
   constructor(message, status = 400) {
@@ -140,21 +116,13 @@ function sha256(buffer) {
   return crypto.createHash("sha256").update(buffer).digest("hex");
 }
 
-export function artifactMime(artifactPath) {
-  return MIME[path.extname(String(artifactPath)).toLowerCase()] || "application/octet-stream";
-}
-
-function isTextMime(mime) {
-  return mime.startsWith("text/") || /(?:json|yaml|xml|javascript|typescript)/.test(mime);
-}
-
 function artifactMeta(relative, target, buffer = null) {
   const stat = fs.statSync(target);
   const bytes = buffer || fs.readFileSync(target);
   return {
     path: relative.split(path.sep).join("/"),
     name: path.basename(relative),
-    mime: artifactMime(relative),
+    mime: contentType(relative, bytes),
     size: stat.size,
     createdAt: stat.birthtimeMs,
     modifiedAt: stat.mtimeMs,
@@ -206,9 +174,10 @@ function readIn(base, artifactPath, { offset = 0, maxBytes = DEFAULT_READ_BYTES 
   const all = fs.readFileSync(target);
   const start = Math.min(all.length, Math.max(0, Number(offset) || 0));
   const limit = Math.min(MAX_READ_BYTES, Math.max(1, Number(maxBytes) || DEFAULT_READ_BYTES));
-  const slice = all.subarray(start, Math.min(all.length, start + limit));
   const meta = artifactMeta(relative, target, all);
-  const text = isTextMime(meta.mime);
+  // Decided over the WHOLE file: a piece may end in the middle of a character.
+  const text = readsAsText(relative, all);
+  const slice = all.subarray(start, Math.min(all.length, start + limit));
   return {
     ...meta,
     offset: start,

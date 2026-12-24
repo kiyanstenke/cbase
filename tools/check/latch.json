@@ -539,6 +539,7 @@
     "composer-form.test.mjs",
     "composer-contract.test.mjs",
     "drop-files.test.mjs",
+    "file-kinds.test.mjs",
     "file-status.test.mjs",
     "not-utf8.test.mjs",
     "file-search.test.mjs",

@@ -12,33 +12,6 @@
 export type OutputEntry = { path: string; size: number; changed: number; internal: boolean };
 export type OutputsList = { roots: string[]; entries: OutputEntry[]; total: number; clipped: boolean; max: number };
 
-// The type by extension: the same table as the server (runs/outputs-view.js outputType, without charset). It decides the view in the window
-// (ArtifactModal: image, PDF, markdown/plain text read, other text as source, otherwise download). HTML and SVG are NEVER executed: HTML
-// is text (source), SVG goes into an <img>.
-const MIME: Record<string, string> = {
-  md: "text/markdown", markdown: "text/markdown", txt: "text/plain", log: "text/plain", output: "text/plain",
-  json: "application/json", csv: "text/csv", yaml: "application/yaml", yml: "application/yaml",
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
-  pdf: "application/pdf", html: "text/html", htm: "text/html", js: "text/javascript", mjs: "text/javascript", ts: "text/typescript",
-  zip: "application/zip", mp4: "video/mp4", webm: "video/webm",
-  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", ppt: "application/vnd.ms-powerpoint",
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", doc: "application/msword",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xls: "application/vnd.ms-excel",
-  odp: "application/vnd.oasis.opendocument.presentation", odt: "application/vnd.oasis.opendocument.text",
-  ods: "application/vnd.oasis.opendocument.spreadsheet",
-};
-
-/** Office documents the server shows as PDF (`GET …/outputs/preview`): the same list as server chats/office-preview.js. */
-export const OFFICE_EXTENSIONS = ["pptx", "ppt", "pps", "ppsx", "odp", "key", "docx", "doc", "odt", "rtf", "xlsx", "xls", "ods"] as const;
-export function officeDocument(name: string): boolean {
-  const i = name.lastIndexOf(".");
-  return i > name.lastIndexOf("/") && (OFFICE_EXTENSIONS as readonly string[]).includes(name.slice(i + 1).toLowerCase());
-}
-export function outputMime(name: string): string {
-  const i = name.lastIndexOf(".");
-  return (i > name.lastIndexOf("/") && MIME[name.slice(i + 1).toLowerCase()]) || "application/octet-stream";
-}
-
 /** The key of the "Internal" node (not a real path in the folder tree: real folders carry `<path>/`). */
 export const INTERNAL_KEY = "internal:";
 

@@ -12,7 +12,7 @@ import { siblingSource, sourceName, viewLink, type ViewSource } from "@/lib/view
 import { openViewTab, takeViewAnchor } from "@/lib/chat-tabs";
 import { Format, Live } from "@/components/viewer/lazy";
 import { SharePanel } from "@/components/viewer/SharePanel";
-import { FULL_LIMIT, PREVIEW_LIMIT, fileUrl, loadText, type LoadedFile } from "@/components/viewer/viewer-file";
+import { FULL_LIMIT, PREVIEW_LIMIT, fileUrl, isBinary, loadText, type LoadedFile } from "@/components/viewer/viewer-file";
 
 export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
   source: ViewSource;
@@ -24,6 +24,7 @@ export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
   const t = useT();
   const [file, setFile] = useState<LoadedFile | null>(null);
   const [error, setError] = useState("");
+  const [binary, setBinary] = useState(false);
   const [full, setFull] = useState(false);
   const [anchor] = useState(() => takeViewAnchor(tabKey));
   const kind = viewKind(source.path);
@@ -34,8 +35,8 @@ export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
     if (media) return;
     const ac = new AbortController();
     loadText(source, full ? FULL_LIMIT : PREVIEW_LIMIT, ac.signal)
-      .then((f) => { setFile(f); setError(""); })
-      .catch((e: unknown) => { if (!ac.signal.aborted) setError(String((e as Error)?.message || e)); });
+      .then((f) => { setFile(f); setError(""); setBinary(false); })
+      .catch((e: unknown) => { if (ac.signal.aborted) return; setBinary(isBinary(e)); setError(isBinary(e) ? "" : String((e as Error)?.message || e)); });
     return () => ac.abort();
   }, [source, full, nudge, media]);
 
@@ -47,8 +48,8 @@ export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
   const linkFor = useCallback((a: string | null) => (chatId && typeof window !== "undefined"
     ? viewLink(window.location.origin, { workspaceId, chatId, source, anchor: a }) : null), [workspaceId, chatId, source]);
 
-  if (media) {
-    if (kind === "pdf" || kind === "office" || kind === "none") {
+  if (media || binary) {
+    if (binary || kind === "pdf" || kind === "office" || kind === "none") {
       return (
         <div className="grid min-h-0 flex-1 place-items-center p-6 text-center text-[12.5px] text-dim">
           <div>

@@ -28,6 +28,7 @@ folder); instances come in as objects from the caller, never from the store.
 | `fast-open.js` | Quick Open (⌘P) like VS Code: prefilter, score and order — the same computation as `web/src/lib/fuzzy-scorer.ts`, bound by `web/test/quick-input.test.mjs`. |
 | `upgrade-way.js` | The ONE classification of WebSocket upgrades: `upgradeWay(rawUrl)` → "tunnel", "stream", "devtools" or `null`. |
 | `response-header.js` | Response headers of an instance without Set-Cookie and relatives; the filtered upgrade handshake. |
+| `file-kinds.js` | The ONE table of the kinds of files: extension → kind and type, and the rule that the CONTENT decides between text and bytes. Copies that cannot import it (web `lib/viewer/kind.ts`, the gateway, iOS) are bound by `web/test/file-kinds.test.mjs`. |
 | `serving.js` | How a foreign or agent-written file is served under the cbase origin: `nosniff` always, a CSP sandbox for every non-passive type. |
 | `image-dimensions.js` | Width and height of an image attachment from its file header. |
 | `upload-stamp.js` | The upload stamp: open chunk requests per project and operation; feeds `busy` of `/api/runs/active`. |

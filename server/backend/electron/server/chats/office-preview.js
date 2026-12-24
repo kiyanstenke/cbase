@@ -2,7 +2,7 @@
 // the clients already have. LibreOffice (`soffice --headless --convert-to pdf`, installed in the backend image) converts a copy of
 // the file once; the PDF is kept under the content's checksum, so opening it again costs nothing and a rewritten file converts anew.
 //
-//   officeKind(name)        → true for the extensions below
+//   officeKind(name)        → whether the name is an office document's (runtime/file-kinds.js)
 //   officePdf(fd, name, o)  → the path of the PDF (cached), or throws with `status`: 501 no converter, 413 too large, 422 failed
 //
 // One conversion at a time per process (LibreOffice is heavy and its profile is not shared safely); the same content requested
@@ -19,10 +19,10 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 
+import { fileKind } from "../runtime/file-kinds.js";
 import { endGroup, trackGroup } from "../runtime/process-group.js";
 
-export const OFFICE_EXTENSIONS = Object.freeze([".pptx", ".ppt", ".pps", ".ppsx", ".odp", ".key", ".docx", ".doc", ".odt", ".rtf", ".xlsx", ".xls", ".ods"]);
-export const officeKind = (name) => OFFICE_EXTENSIONS.includes(path.extname(String(name)).toLowerCase());
+export const officeKind = (name) => fileKind(name) === "office";
 
 /** Larger files are not converted (a deck of that size is rare; the conversion would hold the queue for minutes). */
 export const OFFICE_MAX_BYTES = 100 * 1024 * 1024;
@@ -39,6 +39,11 @@ const failure = (status, message) => Object.assign(new Error(message), { status 
 
 let queue = Promise.resolve();
 const open = new Map(); // target PDF -> its waiting or running conversion
+
+function isZip(fd) {
+  const head = Buffer.alloc(4);
+  return fs.readSync(fd, head, 0, 4, 0) === 4 && head.equals(Buffer.from("PK\x03\x04"));
+}
 
 /** Hash the open file (the checked descriptor, never the path again) and copy it into `target` at the same time. */
 async function copyAndHash(fd, target) {
@@ -117,6 +122,8 @@ async function convert({ work, input, cache, target, binary, timeoutMs }) {
  */
 export async function officePdf(fd, name, o = {}) {
   if (!officeKind(name)) throw failure(415, "Not an office document.");
+  // `.key` is also what a private key is called: a Keynote document is a ZIP, everything else never reaches the converter.
+  if (/\.key$/i.test(name) && !isZip(fd)) throw failure(415, "Not an office document.");
   const size = fs.fstatSync(fd).size;
   if (size > OFFICE_MAX_BYTES) throw failure(413, "The document is too large for a preview.");
   const cache = o.cache || defaultCache();

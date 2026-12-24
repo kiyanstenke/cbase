@@ -8,6 +8,7 @@ import zlib from "node:zlib";
 import { openDownload, downloadTarget, imageMime } from "../files.js";
 import { zipDirectory } from "../zip.js";
 import { T } from "../i18n.js";
+import { extensionOf, fileKind, fileType } from "./file-kinds.js";
 
 
 // ── Serving from a file ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -295,11 +296,9 @@ async function serveDownloadInArea(z, res, { inline }) {
   }
 }
 
-const ATTACH_MIME = {
-  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
-  ".webp": "image/webp", ".svg": "image/svg+xml", ".bmp": "image/bmp", ".pdf": "application/pdf",
-};
-const attachmentMime = (name) => ATTACH_MIME[path.extname(name).toLowerCase()] || "application/octet-stream";
+// The type of a chat attachment. An `image/…` type also sends the file to the model as an image block (runs/do-run.js, providers/engine.js):
+// the formats no model reads stay bytes.
+const attachmentMime = (name) => (["avif", "ico", "heic", "heif", "apng", "tif", "tiff"].includes(extensionOf(name)) ? "application/octet-stream" : fileType(name));
 // Defuse a file name for storage (no paths/special characters); the original name stays in the metadata.
 const safeFileName = (name) => (String(name || "file").split(/[\\/]/).pop() || "file").replace(/[^\w.\- ()À-ſ]/g, "_").slice(0, 120);
 

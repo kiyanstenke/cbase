@@ -70,7 +70,8 @@ test("manual upload: raw buffer, trimmed name, overwrite only on request", () =>
   assert.throws(() => writeArtifact("chat-a", "image.png", Buffer.from("fresh")), (e) => e.status === 409);
   // … with overwrite the human replaces the file without a read hash.
   assert.equal(writeArtifact("chat-a", "image.png", Buffer.from("fresh"), { overwrite: true }).unchanged, false);
-  assert.equal(Buffer.from(readArtifact("chat-a", "image.png").content, "base64").toString(), "fresh");
+  const replaced = readArtifact("chat-a", "image.png");
+  assert.equal(Buffer.from(replaced.content, replaced.encoding).toString(), "fresh");
 
   assert.equal(artifactExists("chat-a", "image.png"), true);
   assert.equal(artifactExists("chat-a", "missing.png"), false);
@@ -128,4 +129,18 @@ test("mixed line endings: an editor keeps the untouched lines, everyone else wri
   assert.equal(writeArtifact("chat-a", "m.md", sent, { expectedSha256: kept.sha256, keepLineEndings: true }).unchanged, true);
   writeArtifact("chat-a", "m.md", sent, { expectedSha256: kept.sha256 });
   assert.equal(bytes("m.md"), sent);
+}));
+
+// Counter-tests: readsAsText by the name alone (runtime/file-kinds.js) => red at .py/LICENSE and at
+// the binary .txt.
+test("the content decides between text and bytes, the name only the type", () => withArtifacts(() => {
+  const read = (name, bytes) => { writeArtifact("chat-a", name, Buffer.from(bytes)); const r = readArtifact("chat-a", name); return [r.encoding, r.mime]; };
+  for (const name of ["a.py", "b.toml", "c.tsv", "d.sh", "e.sql", "f.log", "g.jsonc", "h.diff", "i.ipynb", "LICENSE", "notes.unheard"]) {
+    assert.equal(read(name, "text \u00e4\n")[0], "utf8", name);
+  }
+  assert.equal(read("README", "hello")[1], "text/plain; charset=utf-8", "a name that says nothing over a text");
+  assert.deepEqual(read("photo.unheard", [0x89, 0x50, 0x4e, 0x47]), ["base64", "application/octet-stream"], "and over bytes");
+  assert.deepEqual(read("dump.txt", [0x61, 0, 0x62]), ["base64", "text/plain; charset=utf-8"], "a NUL is binary, whatever the name says");
+  assert.equal(read("old.csv", [0x4d, 0xfc, 0x6c, 0x0a])[0], "utf8", "a text in an old encoding stays readable (writing it back is refused)");
+  assert.equal(readArtifact("chat-a", "old.csv").content, "M\ufffdl\n");
 }));

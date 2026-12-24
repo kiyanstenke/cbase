@@ -15,7 +15,7 @@ import { useT } from "@/lib/i18n";
 import { ghost, primary, quietDanger, useFlat } from "@/components/CbKit";
 import { fmtSize } from "@/lib/chat-format";
 import { Format, Live } from "@/components/viewer/lazy";
-import { hasPreview, textKind, viewKind } from "@/lib/viewer/kind";
+import { extensionOf, hasPreview, textKind, viewKind } from "@/lib/viewer/kind";
 import { useViewerWindow } from "@/components/viewer/ViewerWindow";
 import { isMarkdown } from "@/lib/md-preview";
 import { lineEndingOf, norm, withDraft, withLineEnding, type LineEnding } from "@/lib/file-status";
@@ -54,10 +54,8 @@ export const failedReading = (e: unknown): ArtifactReading => ({ error: String((
 // An artifact is unique by chat origin + path — in a folder two chats can carry the same path (both "plan.md"), and the
 // selection must not jump to the wrong file.
 export const artifactKey = (a: { path: string; chatId?: string }) => `${a.chatId ?? ""}:${a.path}`;
-/** Whether the file is read as text: by its MIME type, or by its extension when the viewer draws that kind from text (a `.toml` or `.csv`
- *  the server types as octet-stream). */
-export const artifactIsText = (mime: string, path = "") => mime.startsWith("text/") || /(?:json|yaml|toml|xml|javascript|typescript|x-sh|sql)/.test(mime)
-  || (!!path && textKind(viewKind(path, "")) && viewKind(path, "") !== "code") || /\.(txt|log|ts|tsx|js|py|go|rs|sh|sql|swift|kt|java|rb|c|h|cpp|cs|php|css|scss|xml|ini|conf|env)$/i.test(path);
+/** Whether the file's text is read: every kind the viewer draws from text (lib/viewer/kind.ts), and an SVG, whose source can be edited. */
+export const artifactIsText = (mime: string, path: string) => textKind(viewKind(path, mime)) || extensionOf(path) === "svg";
 
 const svg = (children: React.ReactNode, size = 15) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -346,8 +344,10 @@ export function afterTheSave(file: ChatArtifact, saved: ChatArtifact, text: stri
 const noImage = () => "";
 
 // Is the text read as Markdown (large headings, markers hidden) or as bare source? Markdown and plain text yes, JSON/YAML/code
-// no — there `**` and `#` mean nothing, and a rendering that swallows them would simply be wrong.
-const editsAsMarkdown = (mime: string) => mime.startsWith("text/markdown") || mime.startsWith("text/plain");
+// no — there `**` and `#` mean nothing, and a rendering that swallows them would simply be wrong. Code without a type of its own is
+// served as text/plain too, so plain text is what carries its name — or none (README).
+const editsAsMarkdown = (mime: string, path: string) => mime.startsWith("text/markdown")
+  || (mime.startsWith("text/plain") && ["", "txt", "text"].includes(extensionOf(path)));
 
 export function ArtifactModal({ artifact, content, reading, onReread, downloadUrl, inlineUrl, previewUrl, onClose, slot, onSave, draftId: namedDraft, viewer }: ModalProps) {
   const inline = slot !== undefined;
@@ -373,7 +373,7 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
   useEffect(() => { if (!inline || !slot) return; putInFront(shownKey); return () => putInFront(null); }, [inline, slot, shownKey]);
   const fullRef = useRef(false);
   fullRef.current = win.full;
-  const markdownFile = editsAsMarkdown(artifact.mime) && (isMarkdown(artifact.path) || artifact.mime.startsWith("text/markdown"));
+  const markdownFile = editsAsMarkdown(artifact.mime, artifact.path) && (isMarkdown(artifact.path) || artifact.mime.startsWith("text/markdown"));
   // Every other format the viewer draws (spec "Datei-Viewer" E3): code, tables, trees, HTML, images, audio, video. PDF and office
   // documents keep their own views below; a kind without a view shows the read text or the download notice.
   const kind = viewKind(artifact.path, artifact.mime);
@@ -707,8 +707,8 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
   const liveDoc = markdownFile && (edited || (!!readyText && !editorComes));
   // A format with a rendered view (table, tree, HTML; for an own file also code): "Preview" draws it, "Source" is the editor or the text.
   const formatPreview = formatFile && !mediaFile && mode === "preview";
-  const markdownEditor = edited && editsAsMarkdown(artifact.mime) && !markdownFile && !formatPreview;
-  const textEditor = edited && !editsAsMarkdown(artifact.mime) && !formatPreview;
+  const markdownEditor = edited && editsAsMarkdown(artifact.mime, artifact.path) && !markdownFile && !formatPreview;
+  const textEditor = edited && !editsAsMarkdown(artifact.mime, artifact.path) && !formatPreview;
   const showsFormat = formatFile && !markdownEditor && !textEditor && (mediaFile || edited || (!!readyText && !editorComes));
   const switchable = formatFile && !mediaFile && (hasPreview(kind) || edited);
   const pdf = artifact.mime === "application/pdf";
@@ -724,7 +724,7 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
   );
   const read = (body: ChatArtifactContent) => (
     <div className="min-w-0 text-[13px]">
-      {editsAsMarkdown(artifact.mime) && !markdownFile ? (
+      {editsAsMarkdown(artifact.mime, artifact.path) && !markdownFile ? (
         <Markdown src={body.content} />
       ) : (
         <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-fg">{body.content}</pre>

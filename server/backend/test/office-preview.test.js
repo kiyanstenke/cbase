@@ -22,6 +22,7 @@
 //   office-preview.js `spawn` without `trackGroup` => (4) and (5) red (the child outlives the deadline and the process);
 //   runtime/process-group.js without process.on("exit", …) => (5) red for process.exit; without the signal listeners => (5) red for the signal;
 //   office-preview.js `queue.then(` -> `Promise.resolve().then(` => (6) red; without `fs.promises.rm(work, …)` => (4) red;
+//   office-preview.js without the look at a `.key`'s first bytes => (3) red (a private key goes to the converter);
 //   office-preview.js `if (!officeKind(name)) throw failure(415, …)` removed => (3) red (a text file goes to the converter);
 //   office-preview.js `e?.code === "ENOENT"` -> `false` => (3) red (no converter reads as a failed conversion, 422).
 //
@@ -127,6 +128,8 @@ test("(3) refusals: not office 415, no converter 501, nothing written 422, a pat
       write(path.join(outputLocation(chat.id), "notes.txt"), "text");
       write(path.join(outputLocation(chat.id), "deck.pptx"), "D");
       assert.equal((await preview(base, chat.id, "notes.txt")).status, 415);
+      write(path.join(outputLocation(chat.id), "server.key"), "-----BEGIN placeholder-----\n");
+      assert.equal((await preview(base, chat.id, "server.key")).status, 415, "a key file is no Keynote document");
       const out = await preview(base, chat.id, "../deck.pptx");
       assert.ok([400, 403].includes(out.status), `a path out: ${out.status}`);
       assert.equal(fake.runs().length, 0, "the converter never ran");

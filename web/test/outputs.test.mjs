@@ -88,9 +88,6 @@ test("(a) tree: newest first, folders by youngest file, Internal collapsed at th
   assert.deepEqual(A.filterOutputs(LIST.entries, "screens", null).map((x) => x.path), ["screens/qa31-a.png", "screens/qa43-b.png"]);
   assert.deepEqual(A.outputsWay("agents/a1.output", true), [A.INTERNAL_KEY, "agents/"]);
   assert.deepEqual(A.outputsWay("qa-20-21/x/y.txt", false), ["qa-20-21/", "qa-20-21/x/"]);
-  assert.equal(A.outputMime("screens/a.PNG"), "image/png");
-  assert.equal(A.outputMime("page.html"), "text/html", "HTML is text — it is never executed");
-  assert.equal(A.outputMime("without"), "application/octet-stream");
 });
 
 test("(b) paths: only under a root of the server; file, folder, pattern; relative only with a root in the message", () => {
@@ -202,25 +199,13 @@ test("(e) download: file rows, real folder rows and the Outputs row link a downl
   for (const key of ["Download", "Download as ZIP", "Download all as ZIP"]) assert.match(de, new RegExp(`^  "${key}": "`, "m"), `German for ${key}`);
 });
 
-// Office documents: the web knows exactly the server's list (server chats/office-preview.js OFFICE_EXTENSIONS) and opens them
-// through the PDF preview of the window.
-// COUNTER-TEST: OutputsFolder.tsx `previewUrl={officeDocument(file.name) ? … : undefined}` -> `previewUrl={undefined}` => red;
-//   an extension dropped from OFFICE_EXTENSIONS on either side => red.
-test("(f) office documents: the same list as the server, a deck opens through the preview route", async () => {
-  const server = fs.readFileSync(path.join(repo, "server", "backend", "electron", "server", "chats", "office-preview.js"), "utf8");
-  const list = /OFFICE_EXTENSIONS = Object\.freeze\(\[([^\]]+)\]\)/.exec(server)?.[1];
-  assert.ok(list, "the server list is missing");
-  const serverExt = [...list.matchAll(/"\.([a-z]+)"/g)].map((m) => m[1]);
-  assert.deepEqual([...A.OFFICE_EXTENSIONS].sort(), serverExt.sort(), "web and server know the same office types");
+// Office documents open through the PDF preview of the window; which names are office documents is the table of file kinds
+// (web/test/file-kinds.test.mjs binds server, web and iOS).
+// COUNTER-TEST: OutputsFolder.tsx `previewUrl={officeDocument(file.name) ? … : undefined}` -> `previewUrl={undefined}` => red.
+test("(f) office documents: a deck opens through the preview route", async () => {
   const ios = fs.readFileSync(path.join(repo, "mobile", "CbaseMobile", "Chat", "ChatOutputs.swift"), "utf8");
-  const iosList = /let officeExtensions = \[([^\]]+)\]/.exec(ios)?.[1];
-  assert.ok(iosList, "the iOS list is missing");
-  assert.deepEqual([...iosList.matchAll(/"([a-z]+)"/g)].map((m) => m[1]).sort(), serverExt.sort(), "iOS and server know the same office types");
   assert.match(ios, /kind\.office \? try await model\.outputPreviewPDF\(entry\)/, "iOS opens office documents through the preview route");
   assert.match(ios, /"\/api\/chats\/\\\(chat\.id\)\/outputs\/preview"/, "iOS calls the route the server serves");
-  assert.equal(A.officeDocument("decks/Q4 Review.PPTX"), true);
-  assert.equal(A.officeDocument("report.pdf"), false);
-  assert.equal(A.officeDocument("pptx/readme"), false, "a folder named like a type is no document");
   const folder = withoutComments(read("components", "chat", "OutputsFolder.tsx"));
   assert.match(folder, /previewUrl=\{officeDocument\(file\.name\) \? outputPreviewUrl\(chatId, file\.path\) : undefined\}/);
   const api = read("lib", "api", "outputs.ts");
