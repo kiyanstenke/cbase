@@ -337,10 +337,12 @@ test("Fake: a killed exec caller does not end its process - only stop does", asy
   let caller = null;
   try {
     await inOps(fd, () => docker(["run", "-d", "--name", "p1", "cbase-projectbox:test"]));
-    const script = `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1 << 30);`;
+    const script = `require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => process.exit(3), 120_000);`; // ends by itself if the test dies before the stop
     caller = spawn(fd.bin, ["exec", "-u", "agent", "p1", process.execPath, "-e", script], { stdio: "ignore" });
     const pid = Number(await waitForTruthy(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8")));
     assert.notEqual(pid, caller.pid, "the command runs as its own process, not as the caller");
+    // The fake writes the pid down only AFTER the start: a caller killed in between would leave a process no `stop` knows.
+    await waitForTruthy(() => Object.values(fd.state().container)[0].processes?.includes(pid), "the fake knows the process");
     // Leader of its own group like a process in the container - a signal to the caller's group would not hit it.
     assert.equal(Number(execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim()), pid);
     caller.kill("SIGKILL");
