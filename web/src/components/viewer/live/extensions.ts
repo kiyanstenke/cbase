@@ -13,6 +13,7 @@
 //   A click into such a block puts the caret where the clicked words stand in the source (`placeIn`), and that line stays under the pointer.
 //   Inline (a ViewPlugin, per visible line, not on the caret's line): an image becomes the picture, `$x$` the formula, a link shows its
 //   text only (a click opens it — in an editable file with ⌘/Ctrl), a task marker `[ ]`/`[x]` a checkbox that toggles the text.
+//   Which brackets are a link, an image or a footnote and which are text says lib/md-links.ts, with the definitions of the whole document.
 //
 // Every foreign part goes through the sanitizer or KaTeX (`trust: false`); the editor itself never puts a file's HTML into the page.
 import DOMPurify from "dompurify";
@@ -21,11 +22,13 @@ import { HighlightStyle, syntaxTree } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import { type EditorState, type Extension, Facet, type Range, StateField, type Text } from "@codemirror/state";
-import { renderMarkdown, type AlertTitles } from "@/lib/viewer/markdown";
+import { NOTE_HREF, renderMarkdown, type AlertTitles } from "@/lib/viewer/markdown";
 import { sanitizeHtml } from "@/lib/viewer/sanitize";
 import { resolveReference } from "@/lib/md-preview";
 import { enhance, type EnhanceTexts } from "@/components/viewer/enhance";
 import { LiveDrawn, ReadingMode, blockNew, focusField, hide } from "@/lib/md-editor-state";
+import { type Used, definitionsField, linkOf, noteText, notesIn, referencesOf, targetText, usedIn, usedKey } from "@/lib/md-links";
+export { targetText };
 // The reading view's styles for the drawn blocks (`.md-doc`), and KaTeX's — wherever the live set is loaded.
 import "katex/dist/katex.min.css";
 import "../viewer.css";
@@ -37,6 +40,8 @@ export type LiveContext = {
   imageUrl: (path: string) => string | null;
   /** A link to another file of the same root, or a heading of this one (`#id`); `view` is the editor it was clicked in. */
   onLink: (href: string, view?: EditorView) => void;
+  /** Bring a line (0-based) to the top — a footnote's definition. Default: the editor scrolls itself. */
+  toLine?: (line: number) => void;
   titles: AlertTitles;
   texts: EnhanceTexts;
   /** A link outward (default: a new window; the iOS page hands it to the app — its web view opens no windows). */
@@ -50,9 +55,10 @@ export const LiveCtx = Facet.define<LiveContext, LiveContext | null>({ combine: 
 
 // ── The reading view's pipeline for one block ──────────────────────────────────────────────────────────────────────────────────
 
-/** The block's source as the reading view draws it: rendered, cleaned, images and links resolved against the file. */
-export function blockHtml(src: string, ctx: LiveContext): string {
-  const r = renderMarkdown(src, ctx.titles);
+/** The block's source as the reading view draws it: rendered, cleaned, images and links resolved against the file. `used`: what its
+ *  references resolve to when the definitions stand elsewhere in the document. */
+export function blockHtml(src: string, ctx: LiveContext, used?: Used): string {
+  const r = renderMarkdown(src, ctx.titles, used);
   return sanitizeHtml(DOMPurify, r.html, {
     image: (s) => imageAddress(s, ctx),
     link: (href) => {
@@ -72,9 +78,6 @@ export function imageAddress(src: string, ctx: LiveContext): string | null {
   return v.kind === "file" ? ctx.imageUrl(v.path) : null;
 }
 
-/** The target a link or image names in the source: without the `<…>` around one with blanks, a backslash before punctuation dropped. */
-export const targetText = (source: string): string => source.replace(/^<(.*)>$/, "$1").replace(/\\([!-/:-@[-`{-~])/g, "$1");
-
 type RichKind = "code" | "math" | "alert" | "html" | "image" | "rule";
 const ALERT = /^\s{0,3}>\s*\[!(note|tip|important|warning|caution)\]/i;
 
@@ -93,12 +96,12 @@ export function richKind(name: string, doc: Text, from: number, to: number, only
 }
 
 class RichWidget extends WidgetType {
-  constructor(readonly src: string, readonly kind: RichKind, readonly ctx: LiveContext, readonly writable: boolean) { super(); }
-  eq(o: RichWidget) { return o.src === this.src && o.kind === this.kind && o.ctx === this.ctx && o.writable === this.writable; }
+  constructor(readonly src: string, readonly kind: RichKind, readonly ctx: LiveContext, readonly writable: boolean, readonly used: Used) { super(); }
+  eq(o: RichWidget) { return o.src === this.src && o.kind === this.kind && o.ctx === this.ctx && o.writable === this.writable && usedKey(o.used) === usedKey(this.used); }
   toDOM(view: EditorView) {
     const box = document.createElement("div");
     box.className = `cm-live-block md-doc cm-live-${this.kind}`;
-    box.innerHTML = blockHtml(this.src, this.ctx);
+    box.innerHTML = blockHtml(this.src, this.ctx, this.used);
     let live = true;
     void enhance(box, this.ctx.texts, () => live && box.isConnected).then(() => { if (live) view.requestMeasure(); });
     box.addEventListener("mousedown", (e) => {
@@ -121,7 +124,9 @@ class RichWidget extends WidgetType {
       const a = (e.target as HTMLElement).closest<HTMLAnchorElement>("a[data-md-href]");
       if (!a) return;
       e.preventDefault();
-      this.ctx.onLink(a.dataset.mdHref ?? "", view);
+      const href = a.dataset.mdHref ?? "";
+      if (href.startsWith(NOTE_HREF)) toNote(view, this.ctx, decodeURIComponent(href.slice(NOTE_HREF.length)));
+      else this.ctx.onLink(href, view);
     });
     // `destroy` has no hook here; a block drawn anew replaces this box, and `live` stops the slow work of the old one.
     (box as unknown as { cbStop?: () => void }).cbStop = () => { live = false; };
@@ -234,6 +239,7 @@ export function richDecorations(state: EditorState): DecorationSet {
   // Where a stretch of raw HTML starts → where it ends.
   const joins = (first: number, last: number, tag: string) => tag === "details" // it folds, however long it is
     || doc.lineAt(html[last].to).number - doc.lineAt(html[first].from).number < LONG_BLOCK || html[last].to - html[first].from < doc.length / 2;
+  const refs = referencesOf(state);
   const spans = new Map(htmlSpans(html.map((h) => doc.sliceString(h.from, h.to)), joins).map(([a, b]) => [html[a].from, html[b].to]));
   let drawnTo = -1;
   for (let n = top.firstChild; n; n = n.nextSibling) {
@@ -251,7 +257,9 @@ export function richDecorations(state: EditorState): DecorationSet {
       if (kind === "code" || kind === "math") for (let l = doc.lineAt(from).number; l <= doc.lineAt(to).number; l++) ranges.push(Decoration.line({ class: "cm-live-source" }).range(doc.line(l).from));
       continue;
     }
-    ranges.push(Decoration.replace({ widget: new RichWidget(doc.sliceString(from, to), kind, ctx, editable), block: true }).range(from, to));
+    const src = doc.sliceString(from, to);
+    const used = usedIn(refs, kind === "code" || kind === "math" || kind === "rule" ? "" : src);
+    ranges.push(Decoration.replace({ widget: new RichWidget(src, kind, ctx, editable, used), block: true }).range(from, to));
   }
   return Decoration.set(ranges, true);
 }
@@ -280,8 +288,17 @@ export const richField = StateField.define<RichState>({
     if (caretOnly && at === v.at) return v;
     return { deco: richDecorations(tr.state), at };
   },
-  provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+  provide: (f) => [definitionsField, EditorView.decorations.from(f, (v) => v.deco)],
 });
+
+/** To the definition of a footnote. */
+function toNote(view: EditorView, ctx: LiveContext, label: string) {
+  const at = referencesOf(view.state).note(label);
+  if (at === null) return;
+  const line = view.state.doc.lineAt(at);
+  if (ctx.toLine) ctx.toLine(line.number - 1);
+  else view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 8 }) });
+}
 
 // ── Inline ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -309,6 +326,19 @@ class MathWidget extends WidgetType {
     try { katex.render(this.tex, span, { displayMode: false, throwOnError: false, output: "htmlAndMathml", strict: "ignore", trust: false }); }
     catch { span.textContent = `$${this.tex}$`; }
     return span;
+  }
+  ignoreEvent() { return false; }
+}
+
+class NoteWidget extends WidgetType {
+  constructor(readonly label: string) { super(); }
+  eq(o: NoteWidget) { return o.label === this.label; }
+  toDOM() {
+    const sup = document.createElement("sup");
+    sup.className = "cm-live-link cm-live-note";
+    sup.dataset.liveNote = this.label;
+    sup.textContent = noteText(this.label);
+    return sup;
   }
   ignoreEvent() { return false; }
 }
@@ -361,6 +391,8 @@ function codeSpans(state: EditorState, from: number, to: number): Array<[number,
   return out;
 }
 
+const plainText = Decoration.mark({ class: "cm-live-plain" });
+
 function inlineDecorations(view: EditorView): DecorationSet {
   const state = view.state;
   const ctx = state.facet(LiveCtx);
@@ -369,7 +401,9 @@ function inlineDecorations(view: EditorView): DecorationSet {
   const editable = !state.facet(ReadingMode);
   const sel = state.selection.main;
   const doc = state.doc;
+  const refs = referencesOf(state);
   const ranges: Range<Decoration>[] = [];
+  const plain = new Set<number>(); // where brackets that are no link start
   // Whether the caret stands in one of the lines of [from, to]: then all of it shows its source.
   const onCaretLine = (from: number, to = from) => !reading && sel.from <= doc.lineAt(to).to && sel.to >= doc.lineAt(from).from;
   for (const { from, to } of view.visibleRanges) {
@@ -379,32 +413,30 @@ function inlineDecorations(view: EditorView): DecorationSet {
         const name = n.name;
         if (name === "FencedCode" || name === "CodeBlock" || name === "HTMLBlock" || name === "Table") return false;
         if (name === "Image") {
-          if (onCaretLine(n.from, n.to)) return false;
-          const url = n.node.getChild("URL");
-          const src = url ? targetText(doc.sliceString(url.from, url.to)) : "";
-          const address = src ? imageAddress(src, ctx) : null;
+          const image = linkOf(doc, n.node, refs);
+          if (!image) { ranges.push(plainText.range(n.from, n.to)); return false; }
+          if (onCaretLine(n.from, image.to)) return false;
+          const address = image.href ? imageAddress(image.href, ctx) : null;
           if (!address) return false;
           const text = doc.sliceString(n.from, n.to);
           const alt = /^!\[([^\]]*)\]/.exec(text)?.[1] ?? "";
-          ranges.push(...hide(doc, n.from, n.to, new ImageWidget(address, alt)));
+          ranges.push(...hide(doc, n.from, image.to, new ImageWidget(address, alt)));
           return false;
         }
         if (name === "Link") {
-          const url = n.node.getChild("URL");
-          const href = url ? targetText(doc.sliceString(url.from, url.to)) : "";
+          const link = linkOf(doc, n.node, refs);
+          // Brackets without an address: text, as the reading view shows it (the parser's highlighting colours them like a link).
+          if (!link) { plain.add(n.from); ranges.push(plainText.range(n.from, n.to)); return undefined; }
           // The text carries the target; a click opens it (LiveCtx `onLink` or a new window).
-          ranges.push(Decoration.mark({ class: "cm-live-link", attributes: { "data-live-href": href } }).range(n.from, n.to));
-          if (onCaretLine(n.from, n.to)) return undefined;
-          for (let c = n.node.firstChild; c; c = c.nextSibling) {
-            if (c.name === "LinkMark" || c.name === "URL" || c.name === "LinkTitle" || c.name === "LinkLabel") {
-              // `](…)` as one piece: from the closing bracket to the end of the link.
-              if (c.name === "LinkMark" && doc.sliceString(c.from, c.to) === "]") { ranges.push(...hide(doc, c.from, n.to)); break; }
-              if (c.name === "LinkMark") ranges.push(...hide(doc, c.from, c.to));
-            }
-          }
+          ranges.push(Decoration.mark({ class: "cm-live-link", attributes: { "data-live-href": link.href } }).range(n.from, link.to));
+          if (onCaretLine(n.from, link.to)) return undefined;
+          // The opening bracket, and everything from the closing one on in one piece: `](…)`, `][…]`.
+          ranges.push(...hide(doc, n.from, n.from + 1), ...hide(doc, link.textTo, link.to));
           return undefined;
         }
-        if (name === "Autolink" || (name === "URL" && n.node.parent?.name !== "Link" && n.node.parent?.name !== "Image")) {
+        // `[^x]: …` with a single word behind it is a link definition to the parser; it is a footnote's.
+        if (name === "LinkReference" && /^\[\^[^\s\]]+\]:/.test(doc.sliceString(n.from, Math.min(n.to, n.from + 300)))) { ranges.push(plainText.range(n.from, n.to)); return false; }
+        if (name === "Autolink" || (name === "URL" && ((n.node.parent?.name !== "Link" && n.node.parent?.name !== "Image") || plain.has(n.node.parent.from)))) {
           const href = doc.sliceString(n.from, n.to).replace(/^<|>$/g, "");
           ranges.push(Decoration.mark({ class: "cm-live-link", attributes: { "data-live-href": href } }).range(n.from, n.to));
           return false;
@@ -422,9 +454,17 @@ function inlineDecorations(view: EditorView): DecorationSet {
         return undefined;
       },
     });
-    // Inline formulas, per line (the parser has no node for them).
+    // Inline formulas and footnotes, per line (the parser has no node for them).
     for (let pos = from; pos <= to;) {
       const line = doc.lineAt(pos);
+      const notes = onCaretLine(line.from) ? [] : notesIn(line.text, refs);
+      if (notes.length) {
+        const code = codeSpans(state, line.from, line.to);
+        for (const m of notes) {
+          const a = line.from + m.at, b = a + m.length;
+          if (!code.some(([x, y]) => a < y && b > x)) ranges.push(...hide(doc, a, b, new NoteWidget(m.label)));
+        }
+      }
       if (!onCaretLine(line.from) && line.text.includes("$")) {
         const code = codeSpans(state, line.from, line.to);
         for (const m of inlineMath(line.text)) {
@@ -470,13 +510,14 @@ export function linkOpens(state: EditorState, ctx: LiveContext, pos: number, mod
 // A click on a link: in a read-only file at once; in an editable one with ⌘/Ctrl (a plain click puts the caret, as in Obsidian).
 const linkClicks = EditorView.domEventHandlers({
   mousedown(e, view) {
-    const a = (e.target as HTMLElement | null)?.closest?.("[data-live-href]") as HTMLElement | null;
+    const a = (e.target as HTMLElement | null)?.closest?.("[data-live-href], [data-live-note]") as HTMLElement | null;
     if (!a) return false;
     const ctx = view.state.facet(LiveCtx);
-    const href = a.dataset.liveHref ?? "";
-    if (!ctx || !href) return false;
+    const href = a.dataset.liveHref ?? "", note = a.dataset.liveNote ?? "";
+    if (!ctx || !(href || note)) return false;
     if (!linkOpens(view.state, ctx, view.posAtDOM(a), e.metaKey || e.ctrlKey, view.hasFocus)) return false;
     e.preventDefault();
+    if (note) { toNote(view, ctx, note); return true; }
     const v = resolveReference(ctx.path, href);
     if (v.kind === "extern") (ctx.onExternal ?? ((h: string) => window.open(h, "_blank", "noopener,noreferrer")))(v.href);
     else if (v.kind === "anchor" || v.kind === "file") ctx.onLink(href, view);
@@ -512,6 +553,9 @@ export const liveTheme = EditorView.theme({
   ".cm-live-source": { fontFamily: "var(--font-mono)", fontSize: "0.88em", background: "var(--color-code)" },
   ".cm-live-image": { maxWidth: "100%", borderRadius: "8px", verticalAlign: "middle" },
   ".cm-live-link": { color: "var(--color-accent)", textDecoration: "underline", textUnderlineOffset: "2px", cursor: "pointer" },
+  ".cm-live-note": { textDecoration: "none", fontSize: "0.8em", lineHeight: "1" },
+  // Two classes deep: above the colour the highlighting gives the parser's links and their brackets.
+  ".cm-live-plain.cm-live-plain, .cm-live-plain.cm-live-plain > span:not(.cm-live-link)": { color: "inherit" },
   ".cm-live-task": { margin: "0 0.45em 0 0", verticalAlign: "middle", accentColor: "var(--color-accent)", cursor: "pointer" },
   ".cm-live-done": { textDecoration: "line-through", opacity: "0.6" },
   ".cm-live-rule hr": { border: "none", borderTop: "1px solid var(--color-edge)", margin: "12px 0" },

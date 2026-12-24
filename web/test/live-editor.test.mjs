@@ -64,7 +64,7 @@ const SABOTAGES = {
   "task anywhere": { old: "if (!/^\\[[ xX]\\]$/.test(marker)) return null;", fresh: "", catches: "task" },
   "prices as formulas": { old: "(?![$\\d])/g;", fresh: "(?![$])/g;", catches: "math" },
   "any image through the host": { old: "return v.kind === \"file\" ? ctx.imageUrl(v.path) : null;", fresh: "return ctx.imageUrl(src);", catches: "images" },
-  "angle brackets in the name": { old: "source.replace(/^<(.*)>$/, \"$1\")", fresh: "source", catches: "images" },
+  "angle brackets in the name": { file: "lib/md-links.ts", old: "source.replace(/^<(.*)>$/, \"$1\")", fresh: "source", catches: "images" },
   "foreign schemes load": { old: "if (v.kind === \"extern\" && /^https?:/i.test(v.href)) return v.href;", fresh: "if (v.kind === \"extern\") return v.href;", catches: "images" },
 };
 
@@ -73,17 +73,19 @@ fs.symlinkSync(path.join(webDir, "node_modules"), path.join(tmp, "node_modules")
 const liveDir = path.join(srcDir, "components", "viewer", "live");
 // Styles are the page's business: an empty module here.
 const noCss = { name: "no-css", setup(b) { b.onResolve({ filter: /\.css$/ }, (a) => ({ path: a.path, namespace: "no-css" })); b.onLoad({ filter: /.*/, namespace: "no-css" }, () => ({ contents: "" })); } };
-async function bundle(name, source) {
+async function bundle(name, source, other) {
+  // `other`: [file, content] — a module below src that takes this content instead of its own.
+  const swap = { name: "swap", setup(b) { if (other) b.onLoad({ filter: /\.ts$/ }, (a) => (a.path === path.join(srcDir, other[0]) ? { contents: other[1], loader: "ts" } : undefined)); } };
   const outfile = path.join(tmp, `${name}.mjs`);
   await build({
     stdin: { contents: `${source}\nexport { ReadingMode, focusField, focusSwitch } from "@/lib/md-editor-state";`, resolveDir: liveDir, sourcefile: "extensions.ts", loader: "ts" },
-    bundle: true, format: "esm", platform: "node", packages: "external", alias: { "@": srcDir }, plugins: [noCss], outfile, logLevel: "silent",
+    bundle: true, format: "esm", platform: "node", packages: "external", alias: { "@": srcDir }, plugins: [noCss, swap], outfile, logLevel: "silent",
   });
   return import(pathToFileURL(outfile).href);
 }
 const real = await bundle("real", SOURCE);
-const copies = Object.entries(SABOTAGES).map(([name, s], i) => ({ name, ...s, places: SOURCE.split(s.old).length - 1, i }));
-const sabotaged = await Promise.all(copies.map(async (k) => ({ ...k, mod: await bundle(`sabotage-${k.i}`, SOURCE.replace(k.old, () => k.fresh)) })));
+const copies = Object.entries(SABOTAGES).map(([name, s], i) => ({ name, ...s, places: (s.file ? read("src", s.file) : SOURCE).split(s.old).length - 1, i }));
+const sabotaged = await Promise.all(copies.map(async (k) => ({ ...k, mod: await (k.file ? bundle(`sabotage-${k.i}`, SOURCE, [k.file, read("src", k.file).replace(k.old, () => k.fresh)]) : bundle(`sabotage-${k.i}`, SOURCE.replace(k.old, () => k.fresh))) })));
 
 const DOC = [
   "# Title",                 // 0

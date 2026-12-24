@@ -151,7 +151,7 @@ test("counter-tests: each sabotage is caught", async () => {
   const tried = async (name, check) => { try { await check(); green.push(name); } catch (e) { if (/anchor not exactly once|Build failed/.test(String(e))) throw e; } };
   await tried("over the line break", () => drawn(WHOLE));
   await tried("over the line break, random", () => random(WHOLE));
-  await tried("only the first line opens under the caret", () => drawn({ [LIVE]: [["if (onCaretLine(n.from, n.to)) return undefined;", "if (onCaretLine(n.from)) return undefined;"]] }));
+  await tried("only the first line opens under the caret", () => drawn({ [LIVE]: [["if (onCaretLine(n.from, link.to)) return undefined;", "if (onCaretLine(n.from)) return undefined;"]] }));
   await tried("no boundary", () => boundary(live, { [LAZY]: [["<SourceBoundary of={props.path} text={props.text}>", "<>"], ["</SourceBoundary>", "</>"]] }));
   await tried("never drawn again", () => boundary(live, { [BOUNDARY]: [["p.of === s.of && p.text === s.text ? null", "s.failed ? null"]] }));
   assert.deepEqual(green, [], "these sabotages stayed green");

@@ -64,6 +64,16 @@ function mathInline(state: { src: string; pos: number; posMax: number; push: (t:
   return true;
 }
 
+// `[^x]` whose definition stands outside the piece being drawn (`Known`). One defined inside it stays the footnote plugin's.
+function knownNote(state: { src: string; pos: number; env: { knownNotes?: string[]; footnotes?: { refs?: Record<string, number> } }; push: (t: string, tag: string, n: number) => Token }, silent: boolean): boolean {
+  if (!state.env.knownNotes?.length) return false;
+  const m = /^\[\^([^\s\]]+)\]/.exec(state.src.slice(state.pos, state.pos + 300));
+  if (!m || !state.env.knownNotes.includes(m[1]) || state.env.footnotes?.refs?.[`:${m[1]}`] !== undefined) return false;
+  if (!silent) state.push("known_note", "", 0).content = m[1];
+  state.pos += m[0].length;
+  return true;
+}
+
 function mathBlock(state: { bMarks: number[]; tShift: number[]; eMarks: number[]; src: string; line: number; push: (t: string, tag: string, n: number) => Token; sCount: number[]; blkIndent: number }, startLine: number, endLine: number, silent: boolean): boolean {
   const begin = state.bMarks[startLine] + state.tShift[startLine];
   const first = state.src.slice(begin, state.eMarks[startLine]);
@@ -133,6 +143,7 @@ function build(titles: AlertTitles): MarkdownIt {
   // The icons come from CSS (no inline SVG through the sanitizer), the titles from the caller's language.
   md.use(alerts, { icons: { note: "", tip: "", important: "", warning: "", caution: "" }, titles: { ...titles } });
   md.inline.ruler.after("escape", "math_inline", mathInline as never);
+  md.inline.ruler.before("link", "known_note", knownNote as never);
   md.block.ruler.before("fence", "math_block", mathBlock as never, { alt: ["paragraph", "reference", "blockquote", "list"] });
 
   md.core.ruler.push("cbase_viewer", (state) => {
@@ -168,6 +179,7 @@ function build(titles: AlertTitles): MarkdownIt {
     : foreign(rawInline ? rawInline(tokens, i, o, e, self) : tokens[i].content));
   const line = (t: Token) => { const v = t.attrGet("data-line"); return v === null ? "" : ` data-line="${v}"`; };
   r.math_inline = (tokens, i) => `<span class="md-math" data-tex="${escapeHtml(tokens[i].content)}">${escapeHtml(tokens[i].content)}</span>`;
+  r.known_note = (tokens, i) => `<sup class="footnote-ref"><a href="${escapeHtml(NOTE_HREF + encodeURIComponent(tokens[i].content))}">[${escapeHtml(tokens[i].content)}]</a></sup>`;
   r.math_block_inline = (tokens, i) => `<span class="md-math md-math-display" data-tex="${escapeHtml(tokens[i].content)}">${escapeHtml(tokens[i].content)}</span>`;
   r.math_block = (tokens, i) => `<div class="md-math-block"${line(tokens[i])} data-tex="${escapeHtml(tokens[i].content)}">${escapeHtml(tokens[i].content)}</div>\n`;
   r.fence = (tokens, i) => {
@@ -188,12 +200,25 @@ function build(titles: AlertTitles): MarkdownIt {
 /** One heading of the document: its level (1–6), its text, its id (the `#anchor`) and its source line (0-based). */
 export type OutlineEntry = { level: number; text: string; id: string; line: number };
 
+/** What a PIECE of a document takes from the rest of it (the live editor draws block by block): the addresses of its reference links
+ *  by label, and the labels of its footnotes. A footnote defined elsewhere is drawn as its label and leads to `NOTE_HREF` + label. */
+export type Known = { links: Record<string, string>; notes: string[] };
+export const NOTE_HREF = "#cbase-note:";
+
 /** Source → HTML (to be sanitized before it reaches the DOM) and the outline. `titles`: the alert titles in the reader's language. */
-export function renderMarkdown(source: string, titles: AlertTitles = {}): { html: string; outline: OutlineEntry[] } {
+export function renderMarkdown(source: string, titles: AlertTitles = {}, known?: Known): { html: string; outline: OutlineEntry[] } {
   const key = JSON.stringify(titles);
   let md = instances.get(key);
   if (!md) { md = build(titles); instances.set(key, md); }
-  const env: { outline?: OutlineEntry[] } = {};
+  const env: { outline?: OutlineEntry[]; references?: Record<string, { href: string; title: string }>; knownNotes?: string[] } = {};
+  if (known) {
+    env.references = {};
+    for (const [label, href] of Object.entries(known.links)) {
+      const address = md.normalizeLink(href);
+      if (md.validateLink(address)) env.references[label] = { href: address, title: "" };
+    }
+    env.knownNotes = known.notes;
+  }
   const html = md.render(source, env);
   return { html, outline: env.outline ?? [] };
 }

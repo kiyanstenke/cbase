@@ -145,11 +145,12 @@ export default function LivePane({ text, onChange, path, imageUrl, onFile, linkF
       if (v.kind === "anchor") scrollTo(v.id);
       else if (v.kind === "file") onFileRef.current(v.path, v.row, v.markdown);
     },
+    toLine: scrollToLine,
     titles,
     texts,
     onExternal,
     openOnTap,
-  }), [path, titles, texts, scrollTo, onExternal, openOnTap]);
+  }), [path, titles, texts, scrollTo, scrollToLine, onExternal, openOnTap]);
 
   const size = font ?? prefs.font;
   const extensions = useMemo(() => [

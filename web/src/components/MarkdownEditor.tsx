@@ -30,6 +30,7 @@ import { textSizeMeasurement } from "@/lib/text-size-cm";
 import { CODE_CLASS, codeBlockField } from "@/lib/md-codeblock";
 import { SourceBoundary } from "@/components/viewer/SourceBoundary";
 import { LiveDrawn, ReadingMode, blockNew, focusField, focusObserver, hide } from "@/lib/md-editor-state";
+import { type References, type SyntaxNode, type Used, definitionsField, linkOf, noteText, notesIn, referencesOf, usedIn, usedKey, usedReferences } from "@/lib/md-links";
 export { ReadingMode, blockNew, focusField, focusObserver };
 
 
@@ -146,7 +147,6 @@ export const concealPlugin = ViewPlugin.fromClass(
 // As a StateField, not in the ViewPlugin above: block decorations change the document height
 // and therefore may only come from state; a ViewPlugin must not supply them.
 
-type SyntaxNode = ReturnType<typeof syntaxTree>["topNode"];
 type Alignment = "left" | "center" | "right";
 // `rel`: offset of the cell from the table start. Stored absolutely it would be wrong after any
 // edit further up in the text; the widget is reused through `eq` (same source text).
@@ -195,15 +195,35 @@ function tablesModel(state: EditorState, table: SyntaxNode, from: number): Table
   return { src: doc.sliceString(from, table.to), alignment, header, rows };
 }
 
-const MARKERS = new Set(["EmphasisMark", "CodeMark", "StrikethroughMark", "LinkMark", "URL", "LinkTitle", "LinkLabel"]);
+const MARKERS = new Set(["EmphasisMark", "CodeMark", "StrikethroughMark"]);
 const safeHref = (url: string) => (/^(https?:|mailto:|#|\/)/.test(url) ? url : "");
 
 // Inline formatting of a cell as DOM, from the syntax tree and not from a second set of
-// regexes: the parser is the one source for what is bold, code or a link.
-function inlineDOM(doc: Text, node: SyntaxNode, into: Node) {
-  let pos = node.from;
-  const text = (from: number, to: number) => { if (to > from) into.appendChild(document.createTextNode(doc.sliceString(from, to))); };
+// regexes: the parser is the one source for what is bold or code — and which brackets are a link says lib/md-links.ts, for the
+// parser every pair is one. Footnotes it does not know; they are found in the text.
+const FORMATTED = new Set(["Emphasis", "StrongEmphasis", "Strikethrough", "InlineCode", "Escape", "HardBreak", "Link", "Image", "Autolink", "URL"]);
+const unformatted = (node: SyntaxNode): boolean => {
+  for (let c = node.firstChild; c; c = c.nextSibling) if (FORMATTED.has(c.name) || !unformatted(c)) return false;
+  return true;
+};
+function inlineDOM(doc: Text, node: SyntaxNode, into: Node, refs: References, start = node.from, stop = node.to) {
+  let pos = start;
+  const text = (from: number, to: number) => {
+    if (to <= from) return;
+    const part = doc.sliceString(from, to);
+    let at = 0;
+    for (const n of notesIn(part, refs)) {
+      into.appendChild(document.createTextNode(part.slice(at, n.at)));
+      const sup = document.createElement("sup");
+      sup.textContent = noteText(n.label);
+      into.appendChild(sup);
+      at = n.at + n.length;
+    }
+    into.appendChild(document.createTextNode(part.slice(at)));
+  };
   for (let c = node.firstChild; c; c = c.nextSibling) {
+    if (c.from < start) continue;
+    if (c.from >= stop) break;
     text(pos, c.from);
     pos = c.to;
     if (MARKERS.has(c.name)) continue;
@@ -215,9 +235,12 @@ function inlineDOM(doc: Text, node: SyntaxNode, into: Node) {
       case "InlineCode": el = document.createElement("code"); break;
       case "Escape": text(c.from + 1, c.to); continue;
       case "HardBreak": into.appendChild(document.createElement("br")); continue;
-      case "Link": case "Image": case "Autolink": {
-        const url = c.getChild("URL");
-        const href = url ? safeHref(doc.sliceString(url.from, url.to)) : "";
+      case "Link": case "Image": case "Autolink": case "URL": {
+        const bare = c.name === "Autolink" || c.name === "URL"; // `<…>` or the address itself, which is its own text
+        const link = bare ? null : linkOf(doc, c, refs);
+        if (!bare && !link) break;
+        const address = bare ? doc.sliceString(c.from, c.to).replace(/^<|>$/g, "") : link!.href;
+        const href = safeHref(address);
         if (href) {
           const a = document.createElement("a");
           a.href = href; a.target = "_blank"; a.rel = "noreferrer noopener";
@@ -225,21 +248,25 @@ function inlineDOM(doc: Text, node: SyntaxNode, into: Node) {
         } else {
           el = document.createElement("span");
         }
-        break;
+        if (link) { inlineDOM(doc, c, el, refs, c.firstChild!.to, link.textTo); pos = link.to; } else el.textContent = address;
+        into.appendChild(el);
+        continue;
       }
       default: break;
     }
-    if (el) { inlineDOM(doc, c, el); into.appendChild(el); }
-    else inlineDOM(doc, c, into);
+    if (el) { inlineDOM(doc, c, el, refs); into.appendChild(el); }
+    else if (unformatted(c)) text(c.from, c.to); // in one piece: a footnote reference may span the parser's nodes
+    else inlineDOM(doc, c, into, refs);
   }
-  text(pos, node.to);
+  text(pos, stop);
 }
 
 class TablesWidget extends WidgetType {
-  constructor(readonly model: TablesModel, readonly doc: Text, readonly writable: boolean) { super(); }
-  eq(other: TablesWidget) { return other.model.src === this.model.src && other.writable === this.writable; }
+  constructor(readonly model: TablesModel, readonly doc: Text, readonly writable: boolean, readonly used: Used) { super(); }
+  eq(other: TablesWidget) { return other.model.src === this.model.src && other.writable === this.writable && usedKey(other.used) === usedKey(this.used); }
   toDOM(view: EditorView) {
     const { header, rows, alignment } = this.model;
+    const refs = usedReferences(this.used);
     const columns = Math.max(header.length, 1);
     const wrap = document.createElement("div");
     wrap.className = "cm-table-widget";
@@ -249,7 +276,7 @@ class TablesWidget extends WidgetType {
       el.style.textAlign = alignment[j] ?? "left";
       if (z) {
         el.dataset.rel = String(z.rel);
-        if (z.node) inlineDOM(this.doc, z.node, el);
+        if (z.node) inlineDOM(this.doc, z.node, el, refs);
       }
       return el;
     };
@@ -292,6 +319,7 @@ function tablesDecorations(state: EditorState): DecorationSet {
   const editable = !state.facet(ReadingMode);
   const sel = state.selection.main;
   const doc = state.doc;
+  const refs = referencesOf(state);
   const ranges: Range<Decoration>[] = [];
   syntaxTree(state).iterate({
     enter(node) {
@@ -301,7 +329,8 @@ function tablesDecorations(state: EditorState): DecorationSet {
       const endLine = doc.lineAt(node.to);
       const to = endLine.from === node.to && node.to > from ? doc.lineAt(node.to - 1).to : endLine.to;
       if (!reading && sel.from <= to && sel.to >= from) return false;
-      const widget = new TablesWidget(tablesModel(state, node.node, from), doc, editable);
+      const model = tablesModel(state, node.node, from);
+      const widget = new TablesWidget(model, doc, editable, usedIn(refs, model.src));
       ranges.push(Decoration.replace({ widget, block: true }).range(from, to));
       return false;
     },
@@ -314,7 +343,7 @@ function tablesDecorations(state: EditorState): DecorationSet {
 export const tablesField = StateField.define<DecorationSet>({
   create: tablesDecorations,
   update: (deco, tr) => (blockNew(tr) ? tablesDecorations(tr.state) : deco),
-  provide: (f) => EditorView.decorations.from(f),
+  provide: (f) => [definitionsField, EditorView.decorations.from(f)],
 });
 
 // ── Code blocks ─────────────────────────────────────────────────────────────
