@@ -15,8 +15,8 @@ after a restart). While it runs it counts as work on its project (`../runtime/gi
 `server/backend/test/git-long-action.test.js`, `web/test/git-long-action.test.mjs`.
 
 **An open operation** (`../git-operation.js`): the tree names per repo the merge, rebase, cherry-pick or revert git stopped in the middle of
-(`operation`, null = none, missing = not read), and `POST …/git/operation { repo, action, kind, state, confirm? }` continues, skips or
-aborts it. `kind` and `state` are what the client showed; the route reads the repo anew and refuses with 409 and a `code`:
+(`operation`, null = none, missing = not read), and `POST …/git/operation { repo, action, kind, state, confirm? }` continues, skips,
+aborts or quits it (`quit` only when a branch was checked out in the middle of a rebase, `away`: it forgets the rebase and touches nothing). `kind` and `state` are what the client showed; the route reads the repo anew and refuses with 409 and a `code`:
 `OPERATION_NONE`, `OPERATION_CHANGED`, `OPERATION_CONFLICTS`/`OPERATION_UNSTAGED` (with `files`), `OPERATION_EMPTY`, `OPERATION_ACTION`,
 `OPERATION_BUSY`; `OPERATION_LOSES` is a question (`error` is its text) that is answered by sending its `confirm` along. A branch switch
 in the middle is `OPERATION_OPEN`. `/git/merge-abort` stays for older apps: it aborts whatever is open and does not ask. Guards

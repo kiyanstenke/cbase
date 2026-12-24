@@ -104,6 +104,8 @@ let LocDEGit: [String: String] = [
     "Continue##git": "Fortsetzen",
     "Abort##git": "Abbrechen",
     "Abort {operation}": "{operation} abbrechen",
+    "End rebase": "Rebase beenden",
+    "The branch {branch} was checked out while the rebase was open. Ending the rebase changes no branch and no file.": "Während der Rebase offen war, wurde der Branch {branch} ausgecheckt. Den Rebase zu beenden ändert keinen Branch und keine Datei.",
     "merge##git": "Merge",
     "rebase##git": "Rebase",
     "cherry-pick##git": "Cherry-Pick",

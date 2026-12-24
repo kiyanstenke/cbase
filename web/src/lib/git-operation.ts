@@ -7,7 +7,7 @@
 // the server's question (409 `OPERATION_LOSES`, `lossQuestion`). A field missing or a kind nobody knows here: no operation is shown.
 
 export const GIT_OPERATION_KINDS = ["merge", "rebase", "cherry-pick", "revert"] as const;
-export const GIT_OPERATION_ACTIONS = ["continue", "skip", "abort"] as const;
+export const GIT_OPERATION_ACTIONS = ["continue", "skip", "abort", "quit"] as const;
 export type GitOperationKind = (typeof GIT_OPERATION_KINDS)[number];
 export type GitOperationAction = (typeof GIT_OPERATION_ACTIONS)[number];
 export interface GitOperation {
@@ -24,6 +24,8 @@ export interface GitOperation {
   /** The stopped commit is not committed yet; false at "edit", "break" or after a commit by hand. */
   pending: boolean;
   actions: GitOperationAction[];
+  /** The branch checked out while the rebase was open — then the only action is "quit". */
+  away: string | null;
   /** Files with open conflicts; null = unknown. */
   conflicts: number | null;
 }
@@ -44,12 +46,15 @@ export function normGitOperation(raw: unknown): GitOperation | null {
     commit: hash ? { hash, subject: word(c.subject) ?? "" } : null,
     pending: o.pending === true,
     actions: GIT_OPERATION_ACTIONS.filter((a) => sent.includes(a)),
+    away: word(o.away),
     conflicts: count(o.conflicts),
   };
 }
 
 /** The name of the operation in a sentence — a key of the translation table. */
 export const operationName = (op: GitOperation): string => ({ merge: "merge##git", rebase: "rebase##git", "cherry-pick": "cherry-pick##git", revert: "revert##git" })[op.kind];
+/** The word on the button of an action, and on the button that confirms its question — a key of the translation table. */
+export const actionLabel = (a: GitOperationAction): string => ({ continue: "Continue##git", skip: "Skip", abort: "Abort##git", quit: "End rebase" })[a];
 /** A text of the translation table: the English key and its values. */
 export type Words = { key: string; vars?: Record<string, string | number> };
 
@@ -64,6 +69,7 @@ export function operationProgress(op: GitOperation): Words | null {
 }
 /** What has to happen now. */
 export function operationHint(op: GitOperation): Words {
+  if (op.away) return { key: "The branch {branch} was checked out while the rebase was open. Ending the rebase changes no branch and no file.", vars: { branch: op.away } };
   if (op.conflicts === 1) return { key: "One file has conflicts — resolve and stage it, then continue." };
   if (op.conflicts) return { key: "{n} files have conflicts — resolve and stage them, then continue.", vars: { n: op.conflicts } };
   if (!op.pending) return { key: "Git stopped here — change what you need to, then continue." };

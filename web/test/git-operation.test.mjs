@@ -29,7 +29,7 @@ export * as leaf from "@/lib/git-operation";
 export { DE } from "@/lib/i18n-de";`;
 
 const rebase = (more = {}) => ({ kind: "rebase", state: "s1", step: 2, total: 5, after: 3, branch: "feature", onto: "main", commit: { hash: "abc1234", subject: "Second change" }, pending: true,
-  actions: ["continue", "skip", "abort"], conflicts: 0, ...more });
+  actions: ["continue", "skip", "abort"], away: null, conflicts: 0, ...more });
 const change = (p, kind) => (kind === "conflict" ? { path: p, x: "U", y: "U", code: "U", label: "conflict", kind } : { path: p, x: "M", y: " ", code: "M", label: "modified", kind: "modified" });
 const tree = (operation, changes = []) => ({ repos: [{ name: "app", relPath: "app", branch: "(detached)", detached: true, upstream: null, ahead: 0, behind: 0, changes, counts: { total: changes.length },
   clean: !changes.length, remote: null, lastCommit: null, operation }] });
@@ -62,14 +62,14 @@ const oneList = run(async (_s, b) => {
   assert.ok(server.includes('"OPERATION_LOSES"') && swift.includes('"OPERATION_LOSES"') && read("web/src/lib/git-operation.ts").includes('"OPERATION_LOSES"'), "the code of the question");
   // Every text the computation can give, translated the same way on both sides.
   const keys = new Set();
-  for (const kind of OPERATION_KINDS) for (const conflicts of [0, 1, 2]) for (const pending of [true, false]) for (const step of [2, null]) for (const onto of ["main", null]) {
-    const op = leaf.normGitOperation(rebase({ kind, conflicts, pending, step, onto }));
+  for (const kind of OPERATION_KINDS) for (const conflicts of [0, 1, 2]) for (const pending of [true, false]) for (const step of [2, null]) for (const onto of ["main", null]) for (const away of [null, "main"]) {
+    const op = leaf.normGitOperation(rebase({ kind, conflicts, pending, step, onto, away }));
     for (const w of [leaf.operationTitle(op), leaf.operationProgress(op), leaf.operationHint(op)]) if (w) keys.add(w.key);
     keys.add(leaf.operationName(op));
   }
   assert.ok(keys.size >= 15, `${keys.size} texts`);
   const tables = fs.readdirSync(path.join(repoDir, "mobile/CbaseMobile/Kit")).filter((f) => /^LocDE\w+\.swift$/.test(f)).map((f) => read(`mobile/CbaseMobile/Kit/${f}`)).join("\n");
-  for (const k of [...keys, "Continue##git", "Abort##git", "Abort {operation}"]) {
+  for (const k of [...keys, ...leaf.GIT_OPERATION_ACTIONS.map(leaf.actionLabel), "Abort {operation}"]) {
     assert.ok(DE[k], `no German text on the web: ${k}`);
     assert.ok(tables.includes(`${JSON.stringify(k)}: ${JSON.stringify(DE[k])}`), `no or another German text in the app: ${k}`);
   }
@@ -99,6 +99,14 @@ const sendsWhatIsShown = run(async (s, b) => {
   b.click(s.action("continue"));
   await b.until(() => !s.card(), "done");
   assert.deepEqual(s.sent(), [{ repo: "app", action: "continue", kind: "rebase", state: "s1" }]);
+  // A branch was checked out meanwhile: the head names that one, and the only way out is to end the rebase.
+  s.tree = tree(rebase({ actions: ["quit"], away: "side", branch: "feature", pending: false }));
+  s.tree.repos[0].branch = "side";
+  s.reread();
+  await b.until(() => s.action("quit"), "the way out");
+  assert.ok(!s.action("abort") && !s.action("continue"));
+  assert.match(s.card().textContent, /branch side was checked out/);
+  assert.match(b.doc.querySelector("[data-git-operation-mark]").parentElement.textContent, /side/);
 });
 
 const loses = (confirm, error) => ({ status: 409, json: { code: "OPERATION_LOSES", confirm, loses: {}, error } });
@@ -152,6 +160,7 @@ const SABOTAGES = [
   ["continue does not wait", /waits for the conflict/, hangsOnOperation, { [CARD]: [[" || (a === \"continue\" && !canContinue(op))", ""]] }],
   ["the state is not sent", /deep-equal/, sendsWhatIsShown, { [BAR]: [["state: op.state, confirm }", "confirm }"]] }],
   ["every action has a button", /skip is not offered/, sendsWhatIsShown, { [LEAF]: [["GIT_OPERATION_ACTIONS.filter((a) => sent.includes(a))", "[...GIT_OPERATION_ACTIONS]"]] }],
+  ["the head names the rebased branch", /side/, sendsWhatIsShown, { [BAR]: [["(op && !op.away && op.branch)", "(op && op.branch)"]] }],
   ["no question", /the question/, asksFirst, { [BAR]: [["if (!(await question(q.text", "if (false && !(await question(q.text"]] }],
   ["the yes to the first question holds for all", /deep-equal/, asksFirst, { [BAR]: [["confirm = q.confirm;", "confirm ??= q.confirm;"]] }],
   ["the error goes with the next state", /still there/, errorsStay, { [BAR]: [["<GitOperationCard op={op}", "<GitOperationCard key={op.state} op={op}"]] }],

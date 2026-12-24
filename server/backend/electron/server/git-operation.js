@@ -3,9 +3,9 @@
 // "finished" with a commit left the commits behind it unapplied, and a branch switch then dropped the resolved one from every branch.
 //
 //   readOperation(repo)              → the open operation or null (see "The answer"); throws if it could not be read
-//   runOperation(repo, ask)          `POST …/git/operation` { action, kind, state, confirm? } — continue | skip | abort
-//   abortOperation(repo)             `POST …/git/merge-abort` of the apps that know no operation: aborts whatever is open, without a question
-//                                    (they could not answer one)
+//   runOperation(repo, ask)          `POST …/git/operation` { action, kind, state, confirm? } — continue | skip | abort | quit
+//   abortOperation(repo)             `POST …/git/merge-abort` of the apps that know no operation: aborts whatever is open, unless work would be
+//                                    lost — they cannot answer the question, so it arrives as the reason why nothing was done
 //   refuseWhileOpen(repo)            a branch switch while an operation is open: refused, like `git switch` does (`git checkout` does not —
 //                                    it drops a resolved merge and leaves the commits of a rebase on no branch)
 //   stoppedOr(e, repo)               the end of a failed merge/rebase/cherry-pick: a conflict is a state, no error
@@ -27,6 +27,9 @@
 //   commit    { hash, subject } the stopped commit, or null
 //   pending   the stopped commit is not committed yet (a conflict); false at "edit", "break", a failed "exec", or after a commit by hand
 //   actions   what can be done now — the clients show exactly these
+//   away      rebase only: the branch somebody checked out while the rebase was open (a rebase works on a detached HEAD), otherwise null. The
+//             only way out is then "quit" (`git rebase --quit`): it forgets the rebase and changes neither a branch nor a file. "abort" would
+//             throw the branch back to where the rebase began, "continue" would put its commits onto the branch checked out now.
 //   conflicts the number of files with open conflicts (git.js readRepoInfo, null = unknown)
 //
 // REFUSALS carry `refusal: { status, body }`, body `{ code, error, … }`: OPERATION_NONE, OPERATION_CHANGED, OPERATION_CONFLICTS (`files`),
@@ -37,7 +40,8 @@
 // WHAT WOULD BE LOST. Files: what differs from the tree git left at the stop (AUTO_MERGE, written with every conflict; at an "edit" stop
 // HEAD) — so an untouched conflict asks nothing, a resolved one does, staged or not. Except for a rebase (`reset --hard`), git keeps files
 // that are changed but neither staged nor part of the operation. Commits: of a rebase those without an equal patch on the old branch
-// (`git cherry`: resolved, amended, made by hand) that no other branch carries, of a cherry-pick or revert those this run has made.
+// (`git cherry`: resolved, amended, made by hand) that no other branch carries (the branch being rebased does not count, the abort puts it
+// back), and what came onto that branch since the rebase began; of a cherry-pick or revert those this run has made.
 //
 // NO EDITOR: GIT_EDITOR and GIT_SEQUENCE_EDITOR are ":", which git treats as "keep the message as it is".
 // Guards: server/backend/test/git-operation.test.js (real repos), web/test/git-operation.test.mjs (the web and the app read what is sent here).
@@ -50,9 +54,9 @@ import { T } from "./i18n.js";
 const pexec = promisify(execFile);
 
 export const OPERATION_KINDS = Object.freeze(["merge", "rebase", "cherry-pick", "revert"]);
-export const OPERATION_ACTIONS = Object.freeze(["continue", "skip", "abort"]);
+export const OPERATION_ACTIONS = Object.freeze(["continue", "skip", "abort", "quit"]);
 /** The fields of `operation`, in their order — ONE list, read by the guards of both clients. */
-export const OPERATION_FIELDS = Object.freeze(["kind", "state", "step", "total", "after", "branch", "onto", "commit", "pending", "actions", "conflicts"]);
+export const OPERATION_FIELDS = Object.freeze(["kind", "state", "step", "total", "after", "branch", "onto", "commit", "pending", "actions", "away", "conflicts"]);
 
 // `<name> NUL <content> NUL` per file that is there; nothing without an operation. Runs in the root of the repo.
 export const OPERATION_SCRIPT = [
@@ -64,6 +68,7 @@ export const OPERATION_SCRIPT = [
   "f MERGE_HEAD; r CHERRY_PICK_HEAD; r REVERT_HEAD; r REBASE_HEAD",
   "if [ -d \"$d/rebase-merge\" ]; then for x in head-name onto orig-head msgnum end stopped-sha amend; do f \"rebase-merge/$x\"; done; l rebase-merge/done tail; fi",
   "if [ -f \"$d/rebase-apply/rebasing\" ]; then for x in head-name onto orig-head next last original-commit; do f \"rebase-apply/$x\"; done; l rebase-apply/final-commit head; fi",
+  "if [ -d \"$d/rebase-merge\" ] || [ -f \"$d/rebase-apply/rebasing\" ]; then if [ -d \"$d/reftable\" ]; then git symbolic-ref -q HEAD | sed 's/^/ref: /' | p HEAD; else f HEAD; fi; fi",
   "if [ -f \"$d/sequencer/todo\" ]; then f sequencer/head; f sequencer/abort-safety; l sequencer/todo head",
   "grep -v '^#' \"$d/sequencer/todo\" | grep -c . | p todo-count; cksum < \"$d/sequencer/todo\" | p todo-sum; fi",
   "l MERGE_MSG head",
@@ -88,7 +93,7 @@ export function parseOperation(out) {
   const kind = dir && !byHand ? "rebase" : pick ? "cherry-pick" : byHand;
   if (!kind) return null;
 
-  const op = { kind, state: "", step: null, total: null, after: null, branch: null, onto: null, commit: null, pending: true, actions: [] };
+  const op = { kind, state: "", step: null, total: null, after: null, branch: null, onto: null, commit: null, pending: true, actions: [], away: null };
   const print = [kind];
   const message = oneLine(v.get("MERGE_MSG"));
   if (kind === "rebase") {
@@ -103,7 +108,9 @@ export function parseOperation(out) {
     op.pending = dir === "rebase-apply" || (HASH.test(hash) && !v.has("rebase-merge/amend") && v.has("MERGE_MSG"));
     const subject = dir === "rebase-apply" ? v.get("rebase-apply/final-commit") : /^\S+ (?:-[cC] )?[0-9a-f]{7,64} (?:# )?(.*)$/.exec(oneLine(done))?.[1] ?? message;
     if (HASH.test(hash)) op.commit = { hash: short(hash), subject: oneLine(subject) };
-    print.push(at("orig-head"), at("onto"), op.step, hash);
+    op.away = /^ref: refs\/heads\/(.+)$/.exec(oneLine(v.get("HEAD")))?.[1] ?? null;
+    if (op.away) op.pending = false;
+    print.push(at("orig-head"), at("onto"), op.step, hash, op.away);
   } else {
     const head = kind === "merge" ? merge : kind === "cherry-pick" ? pick : revert;
     op.pending = Boolean(head);
@@ -112,7 +119,7 @@ export function parseOperation(out) {
     print.push(head, v.get("sequencer/head"), v.get("todo-sum"));
   }
   op.state = crypto.createHash("sha256").update(JSON.stringify([...print, op.pending])).digest("hex").slice(0, 20);
-  op.actions = kind !== "merge" && op.pending ? ["continue", "skip", "abort"] : ["continue", "abort"];
+  op.actions = op.away ? ["quit"] : kind !== "merge" && op.pending ? ["continue", "skip", "abort"] : ["continue", "abort"];
   // For the actions only — not part of the answer.
   Object.defineProperty(op, "at", { enumerable: false, value: {
     origHead: v.get(`${dir}/orig-head`), onto: v.get(`${dir}/onto`), start: v.get("sequencer/head"), safety: v.get("sequencer/abort-safety"),
@@ -135,6 +142,9 @@ const LISTED = 12;
 const listed = (rows) => [...rows.slice(0, LISTED).map((r) => `• ${r}`), ...(rows.length > LISTED ? [T`… and ${rows.length - LISTED} more`] : [])].join("\n");
 const commitText = (c) => `${c.hash} ${c.subject}`.trim();
 const none = () => refusal(409, "OPERATION_NONE", T("No merge, rebase, cherry-pick or revert is open in this repository any more — nothing was done."));
+const notNow = (op, action) => (op.away
+  ? refusal(409, "OPERATION_CHANGED", T`The branch "${op.away}" was checked out while the rebase was open. Going on would put its commits there, aborting would throw a branch back — nothing was done. End the rebase (git rebase --quit): that changes no branch and no file.`)
+  : refusal(409, "OPERATION_ACTION", action === "skip" ? T("There is no commit to skip at this step — nothing was done.") : T("This is not possible at the current step — nothing was done.")));
 const emptyStop = (op) => refusal(409, "OPERATION_EMPTY",
   T`Nothing is left of the commit ${op.commit ? commitText(op.commit) : ""} — the current state already contains it. Skip it to go on.`);
 
@@ -147,9 +157,18 @@ const isEmptyStop = async (repo, op) => (op.kind === "cherry-pick" || op.kind ==
 
 const revision = async ({ raw, root }, rev) => (await raw(root, ["rev-parse", "-q", "--verify", rev])).trim();
 
-// What `action` would throw away (see the header) → { files, commits, dropped }.
+const COMMITS = "--format=+ %H %s";
+const commitsOf = (out) => out.split("\n").map((z) => /^\+ ([0-9a-f]+) (.*)$/.exec(z)).filter(Boolean).map((m) => ({ hash: short(m[1]), subject: oneLine(m[2]) }));
+// The abort of a rebase puts its branch back to where the rebase began. What came onto the branch since (it was checked out or moved
+// meanwhile) is named, whether or not another branch has it.
+async function cameSince(repo, op) {
+  const ref = op.branch && await revision(repo, `refs/heads/${op.branch}`);
+  return ref ? commitsOf(await repo.git(repo.root, ["log", COMMITS, ref, "--not", op.at.origHead, "--"], { timeout: GIT_RUN_CAP_MS })) : [];
+}
+
+// What `action` would throw away (see the header) → { files, commits, moved, dropped }.
 async function lost(repo, op, action) {
-  const nothing = { files: [], commits: [], dropped: null };
+  const nothing = { files: [], commits: [], moved: [], dropped: null };
   const { git, root } = repo;
   const head = await revision(repo, "HEAD");
   // HEAD moved since the last pick: `--abort` then takes nothing back, it only forgets the sequence.
@@ -164,7 +183,9 @@ async function lost(repo, op, action) {
   if (action === "abort" && op.kind === "rebase" && op.at.origHead && op.at.onto) {
     commits = (await git(root, ["cherry", "-v", op.at.origHead, "HEAD", op.at.onto])).split("\n").map((z) => /^\+ ([0-9a-f]+) (.*)$/.exec(z)).filter(Boolean);
     if (commits.length) {
-      const onNoBranch = new Set((await git(root, ["rev-list", "HEAD", "--not", "--branches", "--remotes", "--tags"], { timeout: GIT_RUN_CAP_MS })).split("\n"));
+      // Its own branch does not count: the abort throws exactly that one back.
+      const own = op.branch ? [`--exclude=${op.branch}`] : [];
+      const onNoBranch = new Set((await git(root, ["rev-list", "HEAD", "--not", ...own, "--branches", "--remotes", "--tags"], { timeout: GIT_RUN_CAP_MS })).split("\n"));
       commits = commits.filter((m) => onNoBranch.has(m[1]));
     }
   } else if (action === "abort" && op.at.start) {
@@ -172,7 +193,8 @@ async function lost(repo, op, action) {
   }
   // A skipped commit of a rebase is gone from its branch; a cherry-picked or reverted one stays where it is.
   const dropped = action === "skip" && op.kind === "rebase" ? op.commit : null;
-  return { files, commits: commits.map((m) => ({ hash: short(m[1]), subject: oneLine(m[2]) })), dropped };
+  const moved = action === "abort" && op.kind === "rebase" && op.at.origHead ? await cameSince(repo, op) : [];
+  return { files, commits: commits.map((m) => ({ hash: short(m[1]), subject: oneLine(m[2]) })), moved, dropped };
 }
 
 function question(op, action, loses) {
@@ -180,9 +202,10 @@ function question(op, action, loses) {
   if (loses.dropped) parts.push(T`The commit ${commitText(loses.dropped)} is left out of the branch.`);
   if (loses.files.length) parts.push(`${T("These files were resolved or changed since git stopped — that work is lost:")}\n${listed(loses.files)}`);
   if (loses.commits.length) parts.push(`${op.kind === "rebase" ? T("These commits exist only in this rebase and are taken back:") : T("These commits were made by this run and are taken back:")}\n${listed(loses.commits.map(commitText))}`);
+  if (loses.moved.length) parts.push(`${T`The branch "${op.branch}" goes back to where the rebase began — these commits came onto it since:`}\n${listed(loses.moved.map(commitText))}`);
   const confirm = crypto.createHash("sha256").update(JSON.stringify([action, op.state, loses])).digest("hex").slice(0, 20);
   const front = action === "skip" ? T("Skip this commit?") : T`Abort the ${nameOf(op.kind)}?`;
-  return refusal(409, "OPERATION_LOSES", `${front}\n${parts.join("\n")}`, { confirm, action, loses: { ...loses, files: loses.files.slice(0, 200), commits: loses.commits.slice(0, 200) } });
+  return refusal(409, "OPERATION_LOSES", `${front}\n${parts.join("\n")}`, { confirm, action, loses: { ...loses, files: loses.files.slice(0, 200), commits: loses.commits.slice(0, 200), moved: loses.moved.slice(0, 200) } });
 }
 
 // ── The actions ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -208,17 +231,14 @@ export async function stoppedOr(e, repo) {
 }
 
 export function runOperation(repo, { action, kind, state, confirm } = {}) {
-  if (!OPERATION_ACTIONS.includes(action)) throw refusal(400, "OPERATION_ACTION", T("action must be continue, skip or abort"));
+  if (!OPERATION_ACTIONS.includes(action)) throw refusal(400, "OPERATION_ACTION", T("action must be continue, skip, abort or quit"));
   if (!OPERATION_KINDS.includes(kind) || typeof state !== "string" || !state) throw refusal(400, "OPERATION_ACTION", T("kind and state of the open operation are missing"));
   return alone(repo, async () => {
     const op = await readOperation(repo);
     if (!op) throw none();
     if (op.kind !== kind) throw refusal(409, "OPERATION_CHANGED", T`The ${nameOf(kind)} is no longer open; there is a ${nameOf(op.kind)} now — nothing was done.`);
     if (op.state !== state) throw refusal(409, "OPERATION_CHANGED", T`The ${nameOf(kind)} has moved on in the meantime — nothing was done. Look at the current step and try again.`);
-    if (!op.actions.includes(action)) throw refusal(409, "OPERATION_ACTION", T("There is no commit to skip at this step — nothing was done."));
-    // A rebase works on a detached HEAD. If a branch was checked out in between, git would put the remaining commits onto THAT branch.
-    const away = op.kind === "rebase" && action !== "abort" ? (await repo.raw(repo.root, ["symbolic-ref", "--quiet", "--short", "HEAD"])).trim() : "";
-    if (away) throw refusal(409, "OPERATION_CHANGED", T`The branch "${away}" was checked out while the rebase was open — going on would put its commits there. Nothing was done; abort the rebase and start it again.`);
+    if (!op.actions.includes(action)) throw notNow(op, action);
     if (action === "continue") {
       const open = await unmerged(repo);
       if (open.length) throw refusal(409, "OPERATION_CONFLICTS", `${T("These files still have conflicts — resolve and stage them first:")}\n${listed(open)}`, { files: open.slice(0, 200) });
@@ -227,9 +247,9 @@ export function runOperation(repo, { action, kind, state, confirm } = {}) {
         const beside = await names(repo, "--ignore-submodules");
         if (beside.length) throw refusal(409, "OPERATION_UNSTAGED", `${T("These files have changes that are not staged — stage or discard them first:")}\n${listed(beside)}`, { files: beside.slice(0, 200) });
       }
-    } else {
+    } else if (action !== "quit") { // quitting touches no branch and no file
       const loses = await lost(repo, op, action);
-      if (loses.files.length || loses.commits.length || loses.dropped) {
+      if (loses.files.length || loses.commits.length || loses.moved.length || loses.dropped) {
         const q = question(op, action, loses);
         if (confirm !== q.refusal.body.confirm) throw q;
       }
@@ -242,11 +262,18 @@ export function runOperation(repo, { action, kind, state, confirm } = {}) {
 export const abortOperation = (repo) => alone(repo, async () => {
   const op = await readOperation(repo);
   if (!op) throw none();
+  if (!op.actions.includes("abort")) throw notNow(op, "abort");
   await call(repo, op, "abort");
   return { ok: true };
 });
 
 export async function refuseWhileOpen(repo) {
   const op = await readOperation(repo);
-  if (op) throw refusal(409, "OPERATION_OPEN", T`A ${nameOf(op.kind)} is open in this repository — continue or abort it before you switch the branch. Its commits would otherwise be on no branch.`);
+  // Away: HEAD stands on a branch already, a further switch leaves nothing behind.
+  if (!op || op.away) return;
+  const why = {
+    merge: () => T("Git would otherwise forget that this is a merge, and the resolved files would be plain changes."),
+    rebase: () => T("Its commits would otherwise be on no branch."),
+  }[op.kind] ?? (() => T("Git would otherwise forget which commit it was at and what still follows."));
+  throw refusal(409, "OPERATION_OPEN", `${T`A ${nameOf(op.kind)} is open in this repository — continue or abort it before you switch the branch.`} ${why()}`);
 }

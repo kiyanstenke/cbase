@@ -267,12 +267,12 @@ const RAW_DIFF = [
 ];
 
 // What the server says about an open operation, right and wrong; then the bodies of a refusal.
-const OP = { kind: "rebase", state: "s1", step: 2, total: 5, after: 3, branch: "feature", onto: "main", commit: { hash: "abc1234", subject: "Second" }, pending: true, actions: ["continue", "skip", "abort"], conflicts: 2 };
+const OP = { kind: "rebase", state: "s1", step: 2, total: 5, after: 3, branch: "feature", onto: "main", commit: { hash: "abc1234", subject: "Second" }, pending: true, actions: ["continue", "skip", "abort"], away: null, conflicts: 2 };
 const OPERATIONS = [
   OP, null, "rebase", {}, { ...OP, kind: "bisect" }, { ...OP, kind: "" }, { ...OP, state: "" }, { ...OP, state: 5 }, { ...OP, conflicts: 0 }, { ...OP, conflicts: 1 }, { ...OP, conflicts: undefined },
   { ...OP, conflicts: "2", pending: "yes" }, { ...OP, conflicts: 0, pending: false, actions: ["continue", "abort"] }, { ...OP, onto: null }, { ...OP, branch: null }, { ...OP, step: null, total: null },
   { ...OP, step: 1.5 }, { ...OP, step: -1, after: 0 }, { ...OP, step: null, after: "3" }, { ...OP, commit: null }, { ...OP, commit: { subject: "no hash" } }, { ...OP, commit: { hash: "abc" } },
-  { ...OP, actions: ["abort", "explode", 3, "continue"] }, { ...OP, actions: "abort" }, { ...OP, actions: undefined },
+  { ...OP, actions: ["abort", "explode", 3, "continue"] }, { ...OP, actions: ["quit"], away: "main", conflicts: 0, pending: false }, { ...OP, away: 5 }, { ...OP, actions: "abort" }, { ...OP, actions: undefined },
   ...["merge", "cherry-pick", "revert"].flatMap((kind) => [{ ...OP, kind, step: null, total: null, after: null }, { ...OP, kind, step: null, total: null, after: 4 }]),
 ];
 const REFUSALS = [
@@ -372,7 +372,7 @@ async function webRows() {
   INPUT.operations.forEach((x, i) => {
     const op = o.normGitOperation(x);
     emit("OP", String(i), op === null ? "-" : [op.kind, e(op.state), ...[op.step, op.total, op.after, op.conflicts].map((n) => (n === null ? "-" : count(n))), optText(op.branch), optText(op.onto),
-      op.commit ? `${e(op.commit.hash)} ${e(op.commit.subject)}` : "-", flag(op.pending), list(op.actions), o.operationName(op), words(o.operationTitle(op)), words(o.operationProgress(op)),
+      op.commit ? `${e(op.commit.hash)} ${e(op.commit.subject)}` : "-", flag(op.pending), list(op.actions), optText(op.away), o.GIT_OPERATION_ACTIONS.map(o.actionLabel).join(","), o.operationName(op), words(o.operationTitle(op)), words(o.operationProgress(op)),
       words(o.operationHint(op)), flag(o.canContinue(op))].join("|"));
   });
   INPUT.refusals.forEach((x, i) => { const q = o.lossQuestion(x); emit("OL", String(i), q === null ? "-" : `${e(q.title)}|${e(q.text)}|${e(q.confirm)}`); });
@@ -537,7 +537,7 @@ func runOperation_NS_O(_ P: String) {
         guard let op = NS_O.norm(x) else { emitRow(P + "OP", String(i), "-"); continue }
         let numbers = [op.step, op.total, op.after, op.conflicts].map { $0.map(String.init) ?? "-" }
         let head = [op.kind, e(op.state)] + numbers + [optText(op.branch), optText(op.onto), op.commit.map { "\(e($0.hash)) \(e($0.subject))" } ?? "-"]
-        let tail = [flag(op.pending), list(op.actions), op.name, words_NS_O(op.title), words_NS_O(op.progress), words_NS_O(op.hint), flag(op.canContinue)]
+        let tail = [flag(op.pending), list(op.actions), optText(op.away), NS_O.knownActions.map(NS_O.label).joined(separator: ","), op.name, words_NS_O(op.title), words_NS_O(op.progress), words_NS_O(op.hint), flag(op.canContinue)]
         emitRow(P + "OP", String(i), (head + tail).joined(separator: "|"))
     }
     for (i, x) in a(input["refusals"]).enumerated() {

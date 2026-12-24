@@ -4,17 +4,6 @@ extension GitOperation.Words {
     var text: String { L(key, vars) }
 }
 
-extension GitOperation {
-    /// The word on the button of an action.
-    static func label(_ action: String) -> String {
-        switch action {
-        case "continue": return L("Continue##git")
-        case "skip": return L("Skip")
-        default: return L("Abort##git")
-        }
-    }
-}
-
 /// The open merge, rebase, cherry-pick or revert of a repo, above its commit field (twin of components/git-bar/GitOperationCard.tsx):
 /// what it is, where it stands, and the ways out. It hangs on `operation` of the tree, NOT on files in conflict: with the last staged file
 /// the button used to vanish while the rebase was still open. The error comes from the model (`operationErrors`) and stays until the next
@@ -47,11 +36,11 @@ struct GitOperationCard: View {
             HStack(spacing: 8) {
                 ForEach(operation.actions, id: \.self) { action in
                     Button(role: action == "abort" ? .destructive : nil) { Task { await model.operate(repo, action) } } label: {
-                        Text(GitOperation.label(action))
+                        Text(L(GitOperation.label(action)))
                             .cbFont(14, weight: .medium)
                             .foregroundStyle(action == "abort" ? Color.red : CbColor.text)
                             .padding(.horizontal, 12)
-                            .frame(maxWidth: action == "continue" ? .infinity : nil, minHeight: 36)
+                            .frame(maxWidth: action == "continue" || action == "quit" ? .infinity : nil, minHeight: 36)
                             .cbGlassButton(Capsule())
                     }
                     .buttonStyle(.plain)
@@ -87,7 +76,7 @@ struct GitOperationQuestion: ViewModifier {
             presenting: model.operationQuestion
         ) { q in
             Button(L("Cancel"), role: .cancel) {}
-            Button(GitOperation.label(q.action), role: .destructive) { Task { await model.operate(q.repo, q.action, confirm: q.loss.confirm) } }
+            Button(L(GitOperation.label(q.action)), role: .destructive) { Task { await model.operate(q.repo, q.action, confirm: q.loss.confirm) } }
         } message: { q in
             Text(q.loss.text)
         }

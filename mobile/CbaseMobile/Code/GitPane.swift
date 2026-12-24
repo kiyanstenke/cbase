@@ -851,7 +851,7 @@ struct GitRepoState: View {
         let marker = repo.statusError != nil ? "!" : GitBar.hasChanges(repo.situation) ? "*" : ""
         // During a rebase HEAD is detached: the branch it belongs to stands here, not a hash, and that something is open shows here too.
         let operation = repo.openOperation
-        let branch = operation?.branch ?? repo.branch
+        let branch = operation?.away == nil ? operation?.branch ?? repo.branch : repo.branch
         HStack(spacing: 4) {
             Button { actions.branches(repo) } label: {
                 HStack(spacing: 4) {
@@ -933,8 +933,12 @@ struct GitRepoMenu: View {
             .disabled(!GitBar.hasChanges(repo.situation))
             Button { actions.stashes(repo) } label: { Label(L("Stashes …"), systemImage: "tray.full") }
             if let operation = repo.openOperation {
-                Button(role: .destructive) { Task { await m.operate(repo, "abort") } } label: {
-                    Label(L("Abort {operation}", ["operation": L(operation.name)]), systemImage: "xmark.circle")
+                if operation.actions.contains("abort") {
+                    Button(role: .destructive) { Task { await m.operate(repo, "abort") } } label: {
+                        Label(L("Abort {operation}", ["operation": L(operation.name)]), systemImage: "xmark.circle")
+                    }
+                } else if operation.actions.contains("quit") {
+                    Button { Task { await m.operate(repo, "quit") } } label: { Label(L(GitOperation.label("quit")), systemImage: "xmark.circle") }
                 }
             } else if repo.operation == nil && !repo.conflicts.isEmpty {
                 Button(role: .destructive) { Task { await m.mergeAbort(repo) } } label: {

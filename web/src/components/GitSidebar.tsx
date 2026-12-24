@@ -18,7 +18,7 @@ import { instancePath } from "@/lib/code-instance";
 import { isMac } from "@/lib/chat-bar";
 import { GitGraph, GraphExtentChoice, useGraphExtent } from "@/components/git-bar/GitGraph";
 import { GitOperationCard } from "@/components/git-bar/GitOperationCard";
-import { lossQuestion, normGitOperation, operationName, operationProgress, operationTitle, type GitOperationAction } from "@/lib/git-operation";
+import { actionLabel, lossQuestion, normGitOperation, operationName, operationProgress, operationTitle, type GitOperationAction } from "@/lib/git-operation";
 import { KIND_COLOR, KIND_LETTER } from "@/lib/git-files";
 import { diffPath } from "@/lib/git-files";
 import { hunkPatch, parseDiff } from "@/lib/diff-tab";
@@ -259,7 +259,7 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
       if (authAsked.current) return;
     }
   }, [act]);
-  // Continue, skip or abort the open operation AS THIS VIEW SHOWS IT (kind and state go along; the server refuses if it moved on). If work
+  // Continue, skip, abort or quit the open operation AS THIS VIEW SHOWS IT (kind and state go along; the server refuses if it moved on). If work
   // would be lost the server asks first: its question stands here, and only the yes to exactly that question goes back.
   const question = useConfirm();
   const operate = useCallback(async (r: GitRepo, action: GitOperationAction) => {
@@ -271,7 +271,7 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
         // Nothing is open any more: the card goes with the fresh tree, so the reason stands at the top of the bar.
         if ((e as { code?: string }).code === "OPERATION_NONE") { setError(String((e as Error).message)); return; }
         if (!q) throw e;
-        if (!(await question(q.text, { title: q.title, ok: action === "skip" ? t("Skip") : t("Abort##git"), danger: true }))) return;
+        if (!(await question(q.text, { title: q.title, ok: t(actionLabel(action)), danger: true }))) return;
         confirm = q.confirm;
       }
     }
@@ -844,7 +844,7 @@ function BranchLabel({ repo }: { repo: GitRepo }) {
     <button type="button" onClick={(e) => openBranch(repo, e.currentTarget.closest("[data-git-row-anchor]"))} title={title}
       className="flex h-[18px] min-w-0 shrink items-center gap-1 rounded px-1 font-mono text-[11px] text-dim transition-colors hover:bg-edge hover:text-fg" data-git-branch={repo.branch ?? ""}>
       <span className="shrink-0">{local ? <BranchLocalIcon /> : <GitBranchIcon size={12} />}</span>
-      <span className="min-w-0 truncate">{op?.branch || repo.branch || "—"}</span>
+      <span className="min-w-0 truncate">{(op && !op.away && op.branch) || repo.branch || "—"}</span>
       {op && <span className="shrink-0 text-warn" data-git-operation-mark={op.kind}>{t(operationName(op))}</span>}
       {marker && <span className={`-ml-0.5 shrink-0 ${marker === "!" ? "text-warn" : ""}`}>{marker}</span>}
     </button>
@@ -895,7 +895,8 @@ function RepoMenu({ repo, section }: { repo: GitRepo; section?: GitSection }) {
         <MenuSeparator />
         <MenuEntry label={t("Stash changes")} hint={t("Including new files")} disabled={!hasChanges(repo)} onClick={run("stash", { includeUntracked: true })} />
         <MenuEntry label={t("History…")} hint={t("A hundred commits, with cherry-pick")} onClick={() => showHistory(repo)} />
-        {op && <MenuEntry danger label={t("Abort {operation}", { operation: t(operationName(op)) })} onClick={() => { void performAction(() => operate(repo, "abort")); }} />}
+        {op?.actions.includes("abort") && <MenuEntry danger label={t("Abort {operation}", { operation: t(operationName(op)) })} onClick={() => { void performAction(() => operate(repo, "abort")); }} />}
+        {op?.actions.includes("quit") && <MenuEntry label={t(actionLabel("quit"))} onClick={() => { void performAction(() => operate(repo, "quit")); }} />}
         {repo.remote?.webUrl && (
           <>
             <MenuSeparator />

@@ -8,7 +8,7 @@ import Foundation
 /// the server's question (409 `OPERATION_LOSES`, `loss`). A field missing or a kind nobody knows here: no operation is shown.
 struct GitOperation: Hashable, Sendable {
     static let kinds = ["merge", "rebase", "cherry-pick", "revert"]
-    static let knownActions = ["continue", "skip", "abort"]
+    static let knownActions = ["continue", "skip", "abort", "quit"]
 
     struct Commit: Hashable, Sendable { let hash: String; let subject: String }
     /// A text of the translation table: the English key and its values.
@@ -29,6 +29,8 @@ struct GitOperation: Hashable, Sendable {
     /// The stopped commit is not committed yet; false at "edit", "break" or after a commit by hand.
     let pending: Bool
     let actions: [String]
+    /// The branch checked out while the rebase was open — then the only action is "quit".
+    let away: String?
     /// Files with open conflicts; nil = unknown.
     let conflicts: Int?
 
@@ -52,12 +54,23 @@ struct GitOperation: Hashable, Sendable {
             commit: word(c?["hash"]).map { Commit(hash: $0, subject: word(c?["subject"]) ?? "") },
             pending: raw?["pending"] == .bool(true),
             actions: knownActions.filter(sent.contains),
+            away: word(raw?["away"]),
             conflicts: count(raw?["conflicts"])
         )
     }
 
     /// The name of the operation in a sentence — a key of the translation table.
     var name: String { "\(kind)##git" }
+
+    /// The word on the button of an action, and on the button that confirms its question — a key of the translation table.
+    static func label(_ action: String) -> String {
+        switch action {
+        case "continue": return "Continue##git"
+        case "skip": return "Skip"
+        case "quit": return "End rebase"
+        default: return "Abort##git"
+        }
+    }
 
     var title: Words {
         if kind == "rebase", let branch, let onto { return Words(key: "Rebase of {branch} onto {onto}", vars: ["branch": branch, "onto": onto]) }
@@ -78,6 +91,7 @@ struct GitOperation: Hashable, Sendable {
 
     /// What has to happen now.
     var hint: Words {
+        if let away { return Words(key: "The branch {branch} was checked out while the rebase was open. Ending the rebase changes no branch and no file.", vars: ["branch": away]) }
         if conflicts == 1 { return Words(key: "One file has conflicts — resolve and stage it, then continue.") }
         if let conflicts, conflicts > 0 { return Words(key: "{n} files have conflicts — resolve and stage them, then continue.", vars: ["n": String(conflicts)]) }
         if !pending { return Words(key: "Git stopped here — change what you need to, then continue.") }

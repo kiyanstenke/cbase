@@ -10,8 +10,9 @@
 //       asked about first (OPERATION_LOSES), nothing has happened by then; the answer holds only for exactly that loss.
 //   (6) The state decides: another operation, a step further, none — refused, the repo unchanged; two clicks at once are one step.
 //   (7) No editor, with a GIT_EDITOR that would fail; a hook's and a signing program's text arrives.
-//   (8) A branch switch while an operation is open is refused; a rebase whose HEAD went to a branch is not continued there.
+//   (8) A branch switch while an operation is open is refused, with the reason that fits the operation.
 //   (9) The way of the old apps (`merge-abort`) ends any of the four.
+//  (10) A rebase whose HEAD went to a branch: only "quit", which touches no branch; what came onto the rebased branch meanwhile is named.
 // COUNTER-TESTS (each shown red once):
 //   runOperation without the comparison of `state`                       => (6) red (the second skip drops another commit)
 //   `alone` without the lock                                             => (6) red
@@ -20,6 +21,9 @@
 //   WITHOUT_EDITOR empty                                                 => (7) red
 //   refuseWhileOpen empty                                                => (8) red
 //   gitMergeAbort as before (merge --abort, then rebase --abort)         => (9) red
+//   actions without "quit" when away                                     => (10) red (the abort throws the branch back)
+//   cameSince() always []                                                => (10) red · --exclude of the own branch dropped => (10) red
+//   the filter onNoBranch dropped                                        => (10) red
 //   READ_OPERATION missing in the read bundle                            => (1) red in the container and the copy
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/git-operation.test.js
 import assert from "node:assert/strict";
@@ -29,7 +33,7 @@ import path from "node:path";
 import test from "node:test";
 
 import * as git from "../electron/server/git.js";
-import { OPERATION_ACTIONS, OPERATION_FIELDS, OPERATION_KINDS, parseOperation } from "../electron/server/git-operation.js";
+import { OPERATION_FIELDS, OPERATION_KINDS, parseOperation } from "../electron/server/git-operation.js";
 import { openEscalations, setInProjectSeam } from "../electron/server/runtime/inProject.js";
 import { dockerKind, dockerProgram } from "../electron/server/projectbox/docker.js";
 import { waitForTruthy } from "./agent-harness.mjs";
@@ -125,7 +129,7 @@ everywhere("(1) a rebase over several commits: named, refused while conflicts ar
   assert.deepEqual(await git.gitRebase(w.root, "", "main", w.opts), { ok: true, conflicts: true });
   const op = await w.op();
   assert.deepEqual(Object.keys(op), [...OPERATION_FIELDS]);
-  assert.deepEqual({ ...op, state: "" }, { kind: "rebase", state: "", step: 1, total: 3, after: 2, branch: "feat", onto: m.slice(0, 8), commit: { hash: c1.slice(0, 8), subject: "c1" }, pending: true, actions: ["continue", "skip", "abort"], conflicts: 1 });
+  assert.deepEqual({ ...op, state: "" }, { kind: "rebase", state: "", step: 1, total: 3, after: 2, branch: "feat", onto: m.slice(0, 8), commit: { hash: c1.slice(0, 8), subject: "c1" }, pending: true, actions: ["continue", "skip", "abort"], away: null, conflicts: 1 });
   const body = await w.refused(w.ask("continue", op), "OPERATION_CONFLICTS");
   assert.deepEqual(body.files, ["f.txt"]);
   assert.match(body.error, /f\.txt/);
@@ -181,7 +185,7 @@ everywhere("(3) cherry-pick of a range: continue over all of it, abort back to t
   w.g("checkout", "-q", "main");
   const start = () => { assert.throws(() => w.g("cherry-pick", `${c1}~1..${c3}`)); return w.op(); };
   const op = await start();
-  assert.deepEqual({ ...op, state: "" }, { kind: "cherry-pick", state: "", step: null, total: null, after: 2, branch: null, onto: null, commit: { hash: c1.slice(0, 8), subject: "c1" }, pending: true, actions: ["continue", "skip", "abort"], conflicts: 1 });
+  assert.deepEqual({ ...op, state: "" }, { kind: "cherry-pick", state: "", step: null, total: null, after: 2, branch: null, onto: null, commit: { hash: c1.slice(0, 8), subject: "c1" }, pending: true, actions: ["continue", "skip", "abort"], away: null, conflicts: 1 });
   await w.refused(w.ask("continue", op), "OPERATION_CONFLICTS");
   await w.ask("abort", op);
   assert.deepEqual([await w.op(), w.g("rev-parse", "HEAD"), w.g("status", "--porcelain")], [null, m, ""]);
@@ -252,7 +256,7 @@ everywhere("(5) abort and skip ask before resolved work is lost, and only then",
   const op = await start();
   w.put("f.txt", text({ 2: "both" }));
   const q = await w.refused(w.ask("abort", op), "OPERATION_LOSES");
-  assert.deepEqual(q.loses, { files: ["f.txt"], commits: [], dropped: null });
+  assert.deepEqual(q.loses, { files: ["f.txt"], commits: [], moved: [], dropped: null });
   assert.match(q.error, /f\.txt/);
   assert.deepEqual([w.read("f.txt"), (await w.op()).state], [text({ 2: "both" }), op.state]);
   // The answer to another question does not count: by now a second file is changed.
@@ -312,7 +316,7 @@ everywhere("(6) the state of the repo decides: another operation, a step further
   const { c1 } = twoBranches(w);
   const none = { kind: "rebase", state: "x" };
   await w.refused(w.ask("abort", none), "OPERATION_NONE");
-  for (const bad of [{ action: "quit", kind: "rebase", state: "x" }, { action: "abort", kind: "bisect", state: "x" }, { action: "abort", kind: "rebase" }, {}]) {
+  for (const bad of [{ action: "edit-todo", kind: "rebase", state: "x" }, { action: "abort", kind: "bisect", state: "x" }, { action: "abort", kind: "rebase" }, {}]) {
     await assert.rejects(git.gitOperation(w.root, "", bad, w.opts), (e) => e.refusal.status === 400, JSON.stringify(bad));
   }
   // c1 and c2 both conflict with this main.
@@ -389,22 +393,70 @@ everywhere("(7) no editor opens; the text of a hook and of the signing program a
   });
 });
 
-atHome("(8) no branch switch out of an open operation, and no rebase that goes on on another branch", async (w) => {
+atHome("(8) no branch switch out of an open operation", async (w) => {
   const { c3 } = twoBranches(w);
   await git.gitRebase(w.root, "", "main", w.opts);
   await stage(w, "f.txt", text({ 2: "both" }));
   await git.gitCommit(w.root, "", "resolved", w.opts);
   const head = w.g("rev-parse", "HEAD");
-  await w.refused(git.gitCheckout(w.root, "", "main", w.opts), "OPERATION_OPEN");
+  assert.match((await w.refused(git.gitCheckout(w.root, "", "main", w.opts), "OPERATION_OPEN")).error, /keinem Branch/);
   await w.refused(git.gitCheckout(w.root, "", "new", { ...w.opts, create: true }), "OPERATION_OPEN");
   assert.equal(w.g("rev-parse", "HEAD"), head);
-  // By hand in a terminal git lets it happen: going on would write onto main.
-  w.g("checkout", "-q", "main");
-  const main = w.g("rev-parse", "main");
-  await w.refused(w.act("continue"), "OPERATION_CHANGED");
+  const q = await w.refused(w.act("abort"), "OPERATION_LOSES");
+  await w.act("abort", { confirm: q.confirm });
+  assert.deepEqual([w.g("rev-parse", "feat"), await w.op()], [c3, null]);
+  // The reason fits the operation.
+  await git.gitMerge(w.root, "", "main", w.opts);
+  assert.match((await w.refused(git.gitCheckout(w.root, "", "main", w.opts), "OPERATION_OPEN")).error, /vergäße sonst, dass es ein Merge ist/);
   await w.act("abort");
-  assert.deepEqual([w.g("rev-parse", "main"), w.g("rev-parse", "feat"), await w.op()], [main, c3, null]);
+  assert.throws(() => w.g("cherry-pick", "main"));
+  assert.match((await w.refused(git.gitCheckout(w.root, "", "main", w.opts), "OPERATION_OPEN")).error, /bei welchem Commit/);
+  await w.act("abort");
   assert.equal((await git.gitCheckout(w.root, "", "main", w.opts)).ok, true);
+});
+
+everywhere("(10) a branch checked out while the rebase was open: only quit, and nothing that came since is thrown back", async (w) => {
+  const { c3 } = twoBranches(w);
+  await git.gitRebase(w.root, "", "main", w.opts);
+  const op = await w.op();
+  w.g("checkout", "-q", "-f", "feat");
+  const work = w.commit("work of days", { "new.txt": "new\n" });
+  const away = await w.op();
+  assert.deepEqual([away.away, away.actions, away.branch, away.pending], ["feat", ["quit"], "feat", false]);
+  await w.refused(w.ask("abort", op), "OPERATION_CHANGED");
+  for (const action of ["abort", "continue", "skip"]) assert.match((await w.refused(w.ask(action, away), "OPERATION_CHANGED")).error, /--quit/, action);
+  await w.refused(git.gitMergeAbort(w.root, "", w.opts), "OPERATION_CHANGED");
+  assert.equal(w.g("rev-parse", "feat"), work);
+  // The switch is free: HEAD is on a branch already.
+  assert.equal((await git.gitCheckout(w.root, "", "main", w.opts)).ok, true);
+  assert.equal((await w.op()).away, "main");
+  w.put("g.txt", "open work\n");
+  await w.act("quit");
+  assert.deepEqual([await w.op(), w.g("rev-parse", "feat"), w.g("symbolic-ref", "--short", "HEAD"), w.read("g.txt")], [null, work, "main", "open work\n"]);
+  assert.notEqual(work, c3);
+});
+
+atHome("(10) the branch moved while HEAD stayed in the rebase: the abort names what it takes back", async (w) => {
+  const { c3 } = twoBranches(w);
+  await git.gitRebase(w.root, "", "main", w.opts);
+  const later = w.g("commit-tree", "feat^{tree}", "-p", "feat", "-m", "came later");
+  w.g("update-ref", "refs/heads/feat", later);
+  const q = await w.refused(w.act("abort"), "OPERATION_LOSES");
+  assert.deepEqual([q.loses.moved.map((c) => c.subject), q.loses.commits], [["came later"], []]);
+  assert.match(q.error, /came later/);
+  // A commit of the rebase that only its own branch carries is not safe there; on another branch it is.
+  w.g("update-ref", "refs/heads/feat", c3);
+  await stage(w, "f.txt", text({ 2: "both", 9: "nine-other" }));
+  await w.act("continue");
+  const resolved = w.g("rev-parse", "HEAD");
+  const commits = async () => (await w.refused(w.act("abort"), "OPERATION_LOSES")).loses.commits.map((c) => c.subject);
+  assert.deepEqual(await commits(), ["c1"]);
+  w.g("update-ref", "refs/heads/feat", resolved);
+  assert.deepEqual(await commits(), ["c1"]);
+  w.g("update-ref", "refs/heads/feat", c3);
+  w.g("branch", "keep", resolved);
+  await w.act("abort");
+  assert.deepEqual([w.g("rev-parse", "feat"), w.g("rev-parse", "keep")], [c3, resolved]);
 });
 
 everywhere("(9) the old way of the apps ends each of the four, and says so when nothing is open", async (w) => {
@@ -429,7 +481,7 @@ test("the older rebase over patches (`--apply`) and the reftable format are read
     const { c1, c3 } = twoBranches(w);
     assert.throws(() => w.g("rebase", "--apply", "main"));
     const op = await w.op();
-    assert.deepEqual([op.kind, op.step, op.total, op.branch, op.commit, op.actions], ["rebase", 1, 3, "feat", { hash: c1.slice(0, 8), subject: "c1" }, [...OPERATION_ACTIONS]]);
+    assert.deepEqual([op.kind, op.step, op.total, op.branch, op.commit, op.actions], ["rebase", 1, 3, "feat", { hash: c1.slice(0, 8), subject: "c1" }, ["continue", "skip", "abort"]]);
     await stage(w, "f.txt", text({ 2: "both" }));
     await w.refused(w.act("abort"), "OPERATION_LOSES");
     await w.act("continue");
