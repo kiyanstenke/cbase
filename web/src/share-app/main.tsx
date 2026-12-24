@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 import { useEffect, useState } from "react";
 import { Format, Reader } from "@/components/viewer/lazy";
 import { textKind, viewKind } from "@/lib/viewer/kind";
+import { resolveReference } from "@/lib/md-preview";
 import { applyMode, getStoredMode } from "@/lib/theme";
 import { useT } from "@/lib/i18n";
 import { newsAsker, type Shared } from "./news";
@@ -125,6 +126,7 @@ function App() {
   const address = (path: string) => fileAddress(path, shared.version);
   const kind = viewKind(shared.path, shared.text === null ? "" : "text/plain"); // the gateway decided over the content
   const media = !textKind(kind);
+  const at = resolveReference("", location.hash); // a `#…` that is no valid one (`#50%`) names no place, it does not break the page
   const until = shared.expiresAt ? new Date(shared.expiresAt).toLocaleDateString(document.documentElement.lang, { day: "numeric", month: "long", year: "numeric" }) : null;
   return (
     <div className="flex h-dvh flex-col bg-panel text-fg">
@@ -144,7 +146,7 @@ function App() {
         ) : shared.text == null ? (
           <div className="grid flex-1 place-items-center p-6 text-[12.5px] text-dim">{t(shared.tooBig ? "No preview is available for this file type." : "This file holds binary data and cannot be shown as text.")}</div>
         ) : kind === "markdown" ? (
-          <Reader text={shared.text} path={shared.path} imageUrl={address} onFile={() => {}} surfaceRef={place.surface} onDrawn={place.drawn} anchor={decodeURIComponent(location.hash.slice(1)) || null} />
+          <Reader text={shared.text} path={shared.path} imageUrl={address} onFile={() => {}} surfaceRef={place.surface} onDrawn={place.drawn} anchor={at.kind === "anchor" ? at.id : null} />
         ) : (
           <>
             {(kind === "table" || kind === "tree" || kind === "html") && (

@@ -6,6 +6,7 @@
 //   (3) keep-place.ts: the block at the top of the surface keeps its place over a redraw, also when heights come later, until the reader
 //       moves;
 //   (5) unlock.ts: a password refused only because another is being checked is sent again by itself, a few times; the brake's wait is not;
+//   (6) the real page: an address with a `#…` that is no valid one opens like any other;
 //   (4) the seams in main.tsx and the owner's panel, read as text.
 // Counter-tests: each sabotage (one spot changed) is caught.
 //
@@ -17,6 +18,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
+import { bench } from "./fixtures/component-bench.mjs";
 
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (...p) => fs.readFileSync(path.join(web, "src", ...p), "utf8");
@@ -155,6 +157,17 @@ function seams({ main, panel, settings, build }) {
   assert.match(settings, /l\.protected && <ProtectedMark \/>/);
 }
 
+/** The page as the gateway serves it: the file's data in the document, then the program. */
+async function opens(hash, replace = {}) {
+  const b = await bench({ entry: 'export const open = () => import("@/share-app/main");', replace, url: `http://localhost/s/tok${hash}` });
+  try {
+    globalThis.CSS ??= { escape: (x) => x }; // jsdom has none
+    b.doc.body.innerHTML = `<div id="root"></div><script type="application/json" id="cbase-share">${JSON.stringify({ ...A, text: "# Half\n\ncontent" })}</script>`;
+    await b.M.open();
+    await b.until(() => /content/.test(b.doc.getElementById("root").textContent), `the file at ${hash}`);
+  } finally { await b.close(); }
+}
+
 const NEWS = read("share-app", "news.ts"), PLACE = read("share-app", "keep-place.ts"), UNLOCK = read("share-app", "unlock.ts");
 const TEXTS = {
   main: read("share-app", "main.tsx"), panel: read("components", "viewer", "SharePanel.tsx"),
@@ -164,6 +177,10 @@ test("(1) what an answer means", async () => newsMeans(await load(NEWS)));
 test("(2) when the page asks, and about what", async () => askerAsks(await load(NEWS)));
 test("(3) the reading position over a redraw", async () => placeStays(await load(PLACE)));
 test("(5) a password that only had to wait its turn", async () => unlockWaits(await load(UNLOCK)));
+test("(6) a `#…` that is no valid one does not break the page", async () => {
+  for (const hash of ["", "#half", "#50%"]) await opens(hash);
+  await assert.rejects(opens("#50%", { "share-app/main.tsx": [['at.kind === "anchor" ? at.id : null', "decodeURIComponent(location.hash.slice(1)) || null"]] }), /never happened|URI malformed/);
+});
 test("(4) the seams of the page and the owner's panel", () => seams(TEXTS));
 
 test("counter-tests: each sabotage is caught", async () => {
