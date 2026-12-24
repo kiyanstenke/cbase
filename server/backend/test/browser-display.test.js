@@ -13,7 +13,8 @@
 // DISPLAY_SCALE ⇒ (b) "mousemove 15 30" red and (f) the click misses ("the click did not reach the button"); the wheel without the
 // carried fraction ⇒ (b) "small deltas add up" red; keyCombo without meta → ctrl ⇒ (b) "Cmd+C" red; resync without the group of
 // pictures ⇒ (f) "the second viewer's first frame is a key frame — at once" red; resizeWindow without capture.resize ⇒ (f) waits at "a key
-// frame in the new size"; `text` of printable ASCII back to a one-off `type` ⇒ (b) "a" red.
+// frame in the new size"; `text` of printable ASCII without its key lines ⇒ (b) "a" red; the former cut at 4096
+// characters ⇒ (b) "and whole" red.
 //
 // Run:  node --test server/backend/test/browser-display.test.js
 import assert from "node:assert/strict";
@@ -95,7 +96,8 @@ test("(b) input: scaled pointer, X buttons, wheel notches with carried fractions
   assert.equal(keyCombo({ key: "ArrowLeft", alt: true }), "alt+Left");
   assert.equal(keyCombo({ key: "Dead" }), null);
   assert.deepEqual(inputLines({ t: "key", key: "l", meta: true }).lines, ["key --clearmodifiers --delay 0 ctrl+l"]);
-  // Typing: printable ASCII through the open channel (no process per keystroke), in order; anything else stays a one-off `type`.
+  // Typing: printable ASCII through the open channel (no process per keystroke), in order; anything else is no line
+  // (where it goes: browser-text.test.js).
   assert.deepEqual(inputLines({ t: "text", text: "a" }), { lines: ["key --clearmodifiers --delay 0 U0061"] });
   assert.deepEqual(inputLines({ t: "text", text: "Hi !~" }).lines,
     ["U0048", "U0069", "U0020", "U0021", "U007E"].map((k) => `key --clearmodifiers --delay 0 ${k}`));
@@ -103,7 +105,8 @@ test("(b) input: scaled pointer, X buttons, wheel notches with carried fractions
   assert.deepEqual(inputLines({ t: "text", text: "aé" }), { lines: [], text: "aé" }, "one non-ASCII character keeps the whole text together");
   assert.deepEqual(inputLines({ t: "text", text: "tab\there" }), { lines: [], text: "tab\there" }, "control characters are no key line");
   const long = "x".repeat(65);
-  assert.deepEqual(inputLines({ t: "text", text: long }), { lines: [], text: long }, "a paste stays one `type`");
+  assert.deepEqual(inputLines({ t: "text", text: long }), { lines: [], text: long }, "a paste stays one text");
+  assert.equal(inputLines({ t: "text", text: "y".repeat(5000) }).text.length, 5000, "and whole");
   assert.deepEqual(inputLines({ t: "nonsense" }).lines, []);
 });
 
@@ -275,6 +278,9 @@ test("(f) against real Chromium: hello, key frame first, resize, a click and tex
     await waitFor("the field has focus", async () => (await evalTab("document.activeElement && document.activeElement.id")) === "i");
     handles[0].input({ t: "text", text: "hello world" });
     await waitFor("typed text in the field", async () => (await evalTab("document.getElementById('i').value")) === "hello world");
+    handles[0].input({ t: "text", text: " \u00c4\u00df\u20ac" });
+    handles[0].input({ t: "text", text: "!" });
+    await waitFor("characters the X keyboard does not have, in order", async () => (await evalTab("document.getElementById('i').value")) === "hello world \u00c4\u00df\u20ac!");
 
     // A size report: the window and the stream follow.
     const before = one.frames.length;

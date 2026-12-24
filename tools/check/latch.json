@@ -58,6 +58,7 @@
     "browser-last-tab.test.js",
     "browser-unwatched.test.js",
     "browser-display.test.js",
+    "browser-text.test.js",
     "browser-profiles.test.js",
     "builtin-tools.test.js",
     "captures-turn-end.test.js",

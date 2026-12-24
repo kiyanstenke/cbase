@@ -28,6 +28,7 @@ import { T } from "./i18n.js";
 import { withoutForbiddenHeaders, passThroughUpgradeResponse } from "./runtime/response-header.js";
 import { readDescriptor } from "./runtime/real-path.js";
 import { DEVTOOLS_UPGRADE, STREAM_UPGRADE, upgradeWay } from "./runtime/upgrade-way.js";
+import { insertAtFocus } from "./browser-text.js";
 import { DISPLAY_SCALE, clampSize, createCapture, createInput, displayFromText, displayRunner, DISPLAY_RUN, VIEWER_BEHIND_BYTES, wireFrame } from "./browser-display.js";
 import { browserBackgroundMin } from "./browser-background-setting.js";
 import { WebSocketServer } from "ws";
@@ -536,7 +537,7 @@ function startCapture(s) {
       if (n < CAPTURE_ATTEMPTS && s.viewers.size && !s.closed) setTimeout(() => { if (s.viewers.size && !s.closed) startCapture(s); }, 1000 * 2 ** (n - 1)).unref?.();
     },
   });
-  s.input ||= createInput({ display: s.display, instance: s.instance });
+  s.input ||= createInput({ display: s.display, instance: s.instance, insert: (text, press) => insertAtFocus(s.cdp, text, press) });
 }
 function stopCapture(s) {
   s.capture?.close(); s.capture = null;

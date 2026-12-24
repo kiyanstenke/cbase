@@ -18,6 +18,7 @@
 // Pure helpers first (server/backend/test/browser-display.test.js checks them), then the processes (capture, input).
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import { PROBE_KEY } from "./browser-text.js";
 import { inProject } from "./runtime/inProject.js";
 import { closeStdin, writeStdin } from "./providers/kind-stdin.js";
 
@@ -112,7 +113,7 @@ export function wireFrame(au, key, now) {
 // ── Input → xdotool ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // One persistent `xdotool -` per display reads commands line by line (measured: each line runs at once while stdin stays open; one
 // process per event cost a few ms each). A command that fails ends the script — so nothing that can fail (search, window ids) goes
-// through it, and the channel restarts when it ends. Text goes through a one-off `xdotool type` (no quoting in the script).
+// through it, and the channel restarts when it ends. Text that is no key line goes into the page over CDP (createInput).
 // Chrome runs on Linux: the Mac's Cmd (meta) becomes ctrl. Wheel: X knows only notches (buttons 4-7, about WHEEL_NOTCH_PX CSS
 // pixels each in Chrome); fractions are carried over so a trackpad's small deltas add up instead of vanishing.
 export const WHEEL_NOTCH_PX = 53;
@@ -148,15 +149,15 @@ const BUTTON = (b) => ({ 0: 1, 1: 2, 2: 3 })[b | 0] || 1;
 // Typing: every keystroke arrives as `text` (one character). A one-off `xdotool type` per character cost 40-50 ms (in a project
 // container plus about 100 ms of `docker exec`), and each waited for the one before — fast typing queued up into seconds of lag.
 // Printable ASCII is on the X keymap, so it goes through the open channel as `key` lines (about 4 ms each). Everything else (umlauts,
-// accents, €) has no key there: xdotool binds a spare keycode per character, and in quick succession Chrome read the NEXT binding
-// (measured: a-umlaut, e-acute and the euro sign vanished) — that stays with `type`, which waits between characters. `--delay 0`: xdotool's default
-// waits 12 ms after every key.
+// accents, €) has no key there, and xdotool's way out — binding a spare keycode per character — does not work: measured in the image,
+// characters vanish at every delay from 0 to 80 ms and capital umlauts come out as small ones. So that text, and a paste, goes into the
+// page over CDP (browser-text.js) — `text` below.
 const PLAIN_TEXT = /^[\x20-\x7e]+$/;
 const CHANNEL_TEXT_MAX = 64;
 /** The keysym of a printable ASCII character for `xdotool key` ("U0041" — no quoting, no name table). */
 export const charKeysym = (c) => "U" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
 
-/** One client input event → xdotool script lines (and/or text for a one-off `type`). `st` carries the wheel's remainder. */
+/** One client input event → xdotool script lines, or `text` that is none (createInput). `st` carries the wheel's remainder. */
 export function inputLines(e, st = { wx: 0, wy: 0 }) {
   if (!e || typeof e !== "object") return { lines: [] };
   const at = Number.isFinite(Number(e.x)) && Number.isFinite(Number(e.y)) ? `mousemove ${px(e.x)} ${px(e.y)}` : null;
@@ -175,7 +176,7 @@ export function inputLines(e, st = { wx: 0, wy: 0 }) {
     }
     case "key": { const k = keyCombo(e); return { lines: k ? [`key --clearmodifiers --delay 0 ${k}`] : [] }; }
     case "text": {
-      const s = typeof e.text === "string" ? e.text.slice(0, 4096) : "";
+      const s = typeof e.text === "string" ? e.text : ""; // complete: its cap is the message's (browsers.js MESSAGE_MAX)
       if (!s) return { lines: [] };
       if (s.length <= CHANNEL_TEXT_MAX && PLAIN_TEXT.test(s)) return { lines: [...s].map((c) => `key --clearmodifiers --delay 0 ${charKeysym(c)}`) };
       return { lines: [], text: s };
@@ -186,17 +187,28 @@ export function inputLines(e, st = { wx: 0, wy: 0 }) {
 
 // ── Processes ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // Where they run: where the display is — B, or the project container of a relocated project (`instance`, runtime/inProject.js).
-const envWith = (display) => ({ ...process.env, DISPLAY: display });
+const envWith = (display, more = {}) => ({ ...process.env, DISPLAY: display, ...more });
 const run = (instance, cmd, args, opts) => inProject(instance, cmd, args, opts);
 
-/** The input channel of a display: send(event) for every client event; close() (releases held buttons first). ONE order for
- *  everything: script lines go straight into the channel while no text is being typed; once a one-off `type` runs (in a project
- *  container each is a `docker exec`, 100 ms and more), everything after it waits in `queue` until it ended — "foo" then Enter
- *  must not become Enter then "foo". Restarts the xdotool process when it ends. */
-export function createInput({ display, instance = null }) {
+// Text for Chrome's own interface (address bar, find bar), which CDP does not reach: a one-off `xdotool type`, best effort — see "Typing"
+// for what it does to characters beyond ASCII. Over stdin, never as an argument: a process list is readable to everybody, and what is
+// pasted may be a password. Without a UTF-8 locale (the backend runs without LANG) xdotool aborts at the first such character. On ONE line,
+// as Chrome pastes into its address bar: a line break would be typed as Return. A cap, because every character costs a keystroke and all
+// input behind it waits; for the same reason the delay (which only the characters beyond ASCII need) shrinks for a long text.
+export const INTERFACE_TEXT_MAX = 4096;
+const delayFor = (text) => (PLAIN_TEXT.test(text) ? 0 : Math.min(30, Math.floor(5_000 / text.length)));
+const UTF8 = Object.freeze({ LANG: "C.UTF-8", LC_ALL: "C.UTF-8" });
+export const typeArgs = (text) => ["type", "--clearmodifiers", "--delay", String(delayFor(text)), "--file", "-"];
+
+/** The input channel of a display: send(event) for every client event; close() (releases held buttons first). `insert(text, press)`
+ *  puts text into the focused page (browser-text.js insertAtFocus). ONE order for everything: script lines go straight into the channel
+ *  while no text is on its way; until a text has arrived, everything after it waits in `queue` — "foo" then Enter must not become Enter
+ *  then "foo". Restarts the xdotool process when it ends. */
+export function createInput({ display, instance = null, insert }) {
   let proc = null, closed = false, typing = false;
+  let outside = false; // the focus is known to be in Chrome's own interface — until a click or a key may have moved it
   const st = { wx: 0, wy: 0 };
-  const queue = []; // { lines } | { text } waiting behind a running `type`
+  const queue = []; // { lines, moves } | { text } waiting behind a text
   const held = new Set(); // buttons down (a viewer leaving mid-drag must not leave them down on the display)
   const channel = () => {
     if (proc && proc.exitCode === null && !proc.killed) return proc;
@@ -207,24 +219,48 @@ export function createInput({ display, instance = null }) {
   // Through the ONE stdin path (providers/kind-stdin.js): an xdotool that died must not take B down with an EPIPE; the next
   // line starts a new channel.
   const write = (lines) => { writeStdin(channel(), lines.join("\n") + "\n"); };
+  // Everything written so far is on the display: xdotool ends once it has carried out its input. The next line starts a new one.
+  const channelDone = () => new Promise((done) => {
+    const p = proc;
+    proc = null;
+    if (!p || p.exitCode !== null || p.signalCode !== null) return done();
+    p.on("exit", done); p.on("error", done);
+    closeStdin(p);
+  });
+  const typeIntoInterface = (text) => new Promise((done) => {
+    const line = text.slice(0, INTERFACE_TEXT_MAX).replace(/[\x00-\x1f\x7f]+/g, " ");
+    const p = run(instance, "xdotool", typeArgs(line), { env: envWith(display, UTF8), envAlways: Object.keys(UTF8), stdio: ["pipe", "ignore", "ignore"] });
+    p.on("exit", done); p.on("error", done);
+    writeStdin(p, line, { close: true });
+  });
+  const deliver = async (text) => {
+    if (!outside) {
+      const where = await insert(text, () => write([`key --clearmodifiers --delay 0 ${PROBE_KEY}`]));
+      if (where === "page") return;
+      outside = where === "elsewhere";
+    }
+    await channelDone(); // another process must not overtake it
+    await typeIntoInterface(text);
+  };
   const drain = () => {
     while (!typing && queue.length) {
       const item = queue.shift();
+      if (item.moves) outside = false;
       if (item.lines) write(item.lines);
       else {
         typing = true;
-        const p = run(instance, "xdotool", ["type", "--clearmodifiers", "--delay", "0", "--", item.text], { env: envWith(display), stdio: "ignore" });
         const done = () => { typing = false; drain(); };
-        p.on("exit", done); p.on("error", done);
+        deliver(item.text).then(done, done);
       }
     }
+    if (closed && !typing && proc) closeStdin(proc);
   };
   return {
     send(e) {
       if (closed) return;
       if (e?.t === "down") held.add(e.b | 0); else if (e?.t === "up") held.delete(e.b | 0);
       const { lines, text } = inputLines(e, st);
-      if (lines.length) queue.push({ lines });
+      if (lines.length) queue.push({ lines, moves: e.t === "key" || e.t === "down" });
       if (text) queue.push({ text });
       drain();
     },
@@ -232,9 +268,8 @@ export function createInput({ display, instance = null }) {
       if (closed) return;
       for (const b of held) queue.push({ lines: inputLines({ t: "up", b }).lines });
       held.clear();
-      drain();
       closed = true;
-      if (proc) closeStdin(proc);
+      drain(); // a text on its way still arrives, and what waits behind it; then the channel ends
     },
   };
 }
