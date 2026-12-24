@@ -18,6 +18,9 @@ import test from "node:test";
 // `start` puts after-start.json in place, `run` after-run.json (and the name exists again); with run-fails `run` prints that file on stderr and exits with 125.
 // `start` fails with start-fails (its content is docker's text; with start-silences docker does not answer afterwards) and with start-hangs waits for start-gate; "started <name>" in the log is its end. `stop` puts
 // after-stop.json in place.
+// `inspect` itself changes what stands under the name (afterInspections below): right after its n-th answer the fake puts the n-th step
+// in place — a test that did it from outside would have to be faster than the window of the wait. With inspect-holds an `inspect`
+// waits, already in the log, until the test removes the file.
 // `update` succeeds; with the marker update-fails-once it fails ONCE and first puts after-update-error.json in place as the new
 // inspect.json (a deploy replaced the container at that moment).
 import { RIPCORD_MS } from "../../server/backend/test/ripcord.mjs";
@@ -29,9 +32,28 @@ fs.writeFileSync(path.join(tmp, "docker"), `#!/bin/sh
 echo "$@" >> "${state}/calls.log"
 case "$1" in
   inspect)
-    [ -f "${state}/inspect-fails" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
-    [ -f "${state}/gone" ] && { echo "Error: No such object: $2" >&2; exit 1; }
-    cat "${state}/inspect.json" ;;
+    i=0
+    while [ -f "${state}/inspect-holds" ]; do
+      i=$((i + 1)); [ "$i" -ge ${RIPCORD_TICKS} ] && { echo "ripcord inspect" >> "${state}/calls.log"; exit 9; }
+      sleep 0.05
+    done
+    code=0
+    if [ -f "${state}/inspect-fails" ]; then echo "Cannot connect to the Docker daemon" >&2; code=1
+    elif [ -f "${state}/gone" ]; then echo "Error: No such object: $2" >&2; code=1
+    else cat "${state}/inspect.json"; fi
+    step=$(ls "${state}/inspect-next" 2>/dev/null | head -n 1)
+    if [ -n "$step" ]; then
+      step="${state}/inspect-next/$step"
+      case "$(cat "$step")" in
+        stay) ;;
+        gone) : > "${state}/gone" ;;
+        fails) : > "${state}/inspect-fails" ;;
+        holds) : > "${state}/inspect-holds" ;;
+        *) cp "$step" "${state}/inspect.json"; rm -f "${state}/gone" ;;
+      esac
+      rm -f "$step"
+    fi
+    exit $code ;;
   run)
     [ -f "${state}/after-run.json" ] && { cp "${state}/after-run.json" "${state}/inspect.json"; rm -f "${state}/gone"; }
     [ -f "${state}/run-fails" ] && { cat "${state}/run-fails" >&2; exit 125; }
@@ -106,7 +128,8 @@ const calls = () => { try { return fs.readFileSync(path.join(state, "calls.log")
 // Also the markers of destroy's report — `rm-removed` (rm makes inspect say "No such object" afterwards), `inspect-fails` (the
 // daemon does not answer), `volume-rm-fails`, and the remembered removed volumes `vol-gone-*`.
 const reset = () => {
-  for (const f of ["calls.log", "b-stands", "gone", "rm-removed", "inspect-fails", "volume-rm-fails", "update-fails-once", "after-update-error.json", "after-start.json", "after-stop.json", "run-fails", "create-fails", "start-fails", "start-silences", "start-hangs", "start-gate"]) { try { fs.unlinkSync(path.join(state, f)); } catch { /* empty */ } }
+  for (const f of ["calls.log", "b-stands", "gone", "rm-removed", "inspect-fails", "volume-rm-fails", "update-fails-once", "after-update-error.json", "after-start.json", "after-stop.json", "run-fails", "create-fails", "start-fails", "start-silences", "start-hangs", "start-gate", "inspect-holds"]) { try { fs.unlinkSync(path.join(state, f)); } catch { /* empty */ } }
+  fs.rmSync(path.join(state, "inspect-next"), { recursive: true, force: true });
   for (const f of fs.readdirSync(state)) if (f.startsWith("vol-gone-")) fs.rmSync(path.join(state, f), { force: true });
 };
 
@@ -120,11 +143,9 @@ test("a container replaced during the wait is NOT removed but adopted", async ()
   const deadPort = await freePort();
   // First: the old container whose port nobody serves anymore.
   fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("old-id", deadPort));
-  const run = containers.ensureRunning("u1");
   // In the middle of the wait "the deploy" replaces the container: same name, new id, new port.
-  await new Promise((r) => setTimeout(r, 300));
-  fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("new-id", newPort));
-  const { port } = await run;
+  afterInspections(inspectJson("new-id", newPort));
+  const { port } = await containers.ensureRunning("u1");
   assert.equal(port, newPort, "the successor is adopted");
   const c = calls();
   assert.ok(!c.some((l) => l.startsWith("rm ")), `no rm -f, neither old nor new: ${c.join(" | ")}`);
@@ -894,14 +915,17 @@ test("busy is not broken: a running B without an answer gets 503 and stays — r
 // conflict thrown; "slow-id" removed; the command line in the message).
 const stoppedJson = (id) => JSON.stringify([{ Id: id, State: { Running: false, Status: "exited" }, NetworkSettings: { Ports: {} } }]);
 const inspections = () => calls().filter((l) => l.startsWith("inspect ")).length;
-// Waits for an event in the fake's log — or for the end of the request (the red case, instead of hanging). `nextInspection`: from
-// then on the gateway has seen the state written before.
+// What the fake puts in place right after its 1st, 2nd, … answer to `inspect`: "stay" | "gone" | "fails" | "holds" | an inspect.json.
+const afterInspections = (...steps) => {
+  fs.mkdirSync(path.join(state, "inspect-next"), { recursive: true });
+  steps.forEach((s, i) => fs.writeFileSync(path.join(state, "inspect-next", String(i + 1)), s));
+};
+// Waits for an event in the fake's log — or for the end of the request (the red case, instead of hanging).
 async function during(run, seen) {
   let over = false;
   run.then(() => { over = true; });
   while (!over && !seen()) await new Promise((r) => setTimeout(r, 20));
 }
-const nextInspection = (run) => { const n = inspections(); return during(run, () => inspections() > n); };
 const healthServer = async (port = 0) => {
   const srv = http.createServer((req, res) => { res.statusCode = req.url === "/api/health" ? 200 : 404; res.end(); });
   await new Promise((r) => srv.listen(port, "127.0.0.1", r));
@@ -918,19 +942,16 @@ async function withReplaceAfter(ms, fn) {
 test("a deploy swaps the container the gateway has just started — the waiting request goes to the successor, nothing is removed or created", async () => {
   reset();
   const successor = await healthServer();
+  process.env.GW_HEALTH_START_MS = "60000";
   try {
     fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("old-id"));
     fs.writeFileSync(path.join(state, "after-start.json"), inspectJson("old-id", await freePort()));
-    const run = containers.ensureRunning("u-swap").then((r) => r, (e) => e);
-    await during(run, () => calls().some((l) => l.startsWith("start ")));
-    await nextInspection(run);
-    fs.writeFileSync(path.join(state, "gone"), ""); // the deploy: rm -f …
-    await nextInspection(run);
-    fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("new-id", successor.port)); // … and run, same name
-    fs.rmSync(path.join(state, "gone"));
-    assert.deepEqual(await run, { port: successor.port });
+    // Stopped, started, seen running — then the deploy: rm -f and, one look later, run under the same name.
+    afterInspections("stay", "gone", inspectJson("new-id", successor.port));
+    assert.deepEqual(await containers.ensureRunning("u-swap"), { port: successor.port });
+    assert.equal(inspections(), 4, "the steps were not seen one after the other");
     assert.deepEqual(calls().filter((l) => /^(rm|run|exec) /.test(l)), [], "the successor was touched");
-  } finally { await successor.close(); reset(); }
+  } finally { process.env.GW_HEALTH_START_MS = "2500"; await successor.close(); reset(); }
 });
 
 test("a container removed during the wait without a successor is created anew", async () => {
@@ -939,10 +960,8 @@ test("a container removed during the wait without a successor is created anew", 
   try {
     fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("removed-id", await freePort()));
     fs.writeFileSync(path.join(state, "after-run.json"), inspectJson("fresh-id", fresh.port));
-    const run = containers.ensureRunning("u-removed").then((r) => r, (e) => e);
-    await nextInspection(run);
-    fs.writeFileSync(path.join(state, "gone"), "");
-    assert.deepEqual(await run, { port: fresh.port });
+    afterInspections("gone");
+    assert.deepEqual(await containers.ensureRunning("u-removed"), { port: fresh.port });
     assert.deepEqual(calls().filter((l) => /^(rm|exec) /.test(l)), []);
   } finally { await fresh.close(); reset(); }
 });
@@ -1035,11 +1054,12 @@ test("the administration's stop, a teardown and a lock end a request that is sti
     fs.writeFileSync(path.join(state, "inspect.json"), startsItself ? stoppedJson("halt-id") : inspectJson("halt-id", port));
     fs.writeFileSync(path.join(state, "after-start.json"), inspectJson("halt-id", port));
     fs.writeFileSync(path.join(state, "after-stop.json"), stoppedJson("halt-id"));
+    afterInspections("holds"); // the second look waits until the request has been ended: its window cannot run out before
     try {
       const run = containers.ensureRunning(user).then((r) => r, (e) => e);
-      if (startsItself) await during(run, () => calls().some((l) => l.startsWith("started ")));
-      await nextInspection(run);
+      await during(run, () => inspections() >= 2);
       const ended = end(user);
+      fs.rmSync(path.join(state, "inspect-holds"));
       if (name.startsWith("stop")) assert.equal((await containers.ensureRunning(user).then(() => null, (e) => e))?.status, 503, `${name}: a request during the stop`);
       const e = await run;
       assert.deepEqual([e.status, e.busy], [503, undefined], `${name}: ${e.message}`);
@@ -1081,10 +1101,8 @@ test("a container stopped from outside during the wait is started again, not rep
   try {
     fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("outside-id", await freePort()));
     fs.writeFileSync(path.join(state, "after-start.json"), inspectJson("outside-id", back.port));
-    const run = containers.ensureRunning("u-outside").then((r) => r, (e) => e);
-    await nextInspection(run);
-    fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("outside-id"));
-    assert.deepEqual(await run, { port: back.port });
+    afterInspections(stoppedJson("outside-id"));
+    assert.deepEqual(await containers.ensureRunning("u-outside"), { port: back.port });
     assert.deepEqual(changes(), ["start"]);
   } finally { await back.close(); reset(); }
 });
@@ -1104,10 +1122,9 @@ test("a docker that falls silent during the wait does not make the container \"g
   await withReplaceAfter(60_000, async () => {
     reset();
     fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("there-id", await freePort()));
-    const run = containers.ensureRunning("u-silent").then((r) => r, (e) => e);
-    await nextInspection(run);
-    fs.writeFileSync(path.join(state, "inspect-fails"), "");
-    const e = await run;
+    afterInspections("fails");
+    const e = await containers.ensureRunning("u-silent").then((r) => r, (x) => x);
+    assert.ok(inspections() >= 2, "docker was not asked again");
     assert.deepEqual([e.status, e.busy], [503, true], e.message);
     assert.deepEqual(changes(), []);
   });
@@ -1124,11 +1141,9 @@ test("a successor under the same name gets a full window of its own", async () =
     let up = null;
     try {
       fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("before-id", await freePort()));
+      afterInspections(inspectJson("after-id", port));
       const run = containers.ensureRunning("u-window").then((r) => r, (e) => e);
-      await nextInspection(run);
-      fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("after-id", port));
-      const from = inspections();
-      await during(run, () => inspections() >= from + 5);
+      await during(run, () => inspections() >= 7);
       up = await healthServer(port);
       assert.deepEqual(await run, { port });
       assert.deepEqual(changes(), []);
