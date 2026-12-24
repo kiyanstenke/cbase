@@ -208,14 +208,11 @@ struct OutputsEntryPoint: View {
 final class OutputsFeed: ObservableObject {
     @Published private(set) var list: OutputsList?
     @Published private(set) var error = ""
-    /// Counts the answers: the state of a file the list does not carry.
-    @Published private(set) var round = 0
 
     func load(_ model: ChatViewModel) async {
         do {
             list = try await model.loadOutputs()
             error = ""
-            round += 1
         } catch {
             if Task.isCancelled { return }
             self.error = error.localizedDescription
@@ -233,10 +230,11 @@ final class OutputsFeed: ObservableObject {
     func entry(_ path: String) -> OutputEntry? { list?.entries.first { $0.path == path } }
 }
 
-/// The state of an output file: as listed, or, for one the list does not carry (older than it reaches), only of this answer.
+/// The state of an output file: as listed. One the list does not carry (older than it reaches) has none it could tell a change by: it stays
+/// as fetched until its page is opened again.
 private enum OutputState: Equatable {
     case listed(OutputEntry)
-    case unlisted(round: Int)
+    case unlisted
 }
 
 /// The top level (pulling reloads).
@@ -406,7 +404,7 @@ struct OutputFileView: View {
     let path: String
     /// As the list has it now; a file it does not carry (yet) is only its path.
     private var entry: OutputEntry { feed.entry(path) ?? OutputEntry(path: path, size: 0, changed: 0, isInternal: false) }
-    private var state: OutputState { feed.entry(path).map(OutputState.listed) ?? .unlisted(round: feed.round) }
+    private var state: OutputState { feed.entry(path).map(OutputState.listed) ?? .unlisted }
     @State private var image: UIImage?
     @State private var text: String?
     @State private var pdf: PDFDocument?

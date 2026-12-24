@@ -131,7 +131,7 @@ const CHECKS = {
   folderShares: (v) => v.folder.includes("FileDownload(state: currentFile.sha256) { try await model.download(file) }"),
   // An output's state comes from the list as it is now: every page of the outputs follows it while it is open.
   outputShares: (v) => v.output.includes("FileDownload(state: state) { try await model.loadOutputDown(entry) }") && /FileDownload\(state: entries,/.test(v.output)
-    && /private var entry: OutputEntry \{ feed\.entry\(path\) \?\?/.test(v.output) && /private var state: OutputState \{ feed\.entry\(path\)\.map\(OutputState\.listed\) \?\? \.unlisted\(round: feed\.round\) \}/.test(v.output)
+    && /private var entry: OutputEntry \{ feed\.entry\(path\) \?\?/.test(v.output) && /private var state: OutputState \{ feed\.entry\(path\)\.map\(OutputState\.listed\) \?\? \.unlisted \}/.test(v.output)
     && v.output.match(/\.task \{ await feed\.follow\(model\) \}/g)?.length === 2,
   again: (v) => /if !error\.isEmpty \{\n\s*PillButton\(title: L\("Try again"\)[^\n]*action: again\)/.test(v.rule)
     && [v.artifact, v.folder].every((t) => /NoPreview\([^\n]*error: error\) \{\n\s*Task \{ await loadPreview\(\) \}/.test(t)) && /NoPreview\([^\n]*error: error\) \{ Task \{ await load\(kind\) \} \}/.test(v.output),
@@ -152,6 +152,8 @@ test("(4) (5) counter-tests: each sabotage is caught", () => {
     ["artifactShares", "artifact", ["FileDownload(state: artifact.sha256)", "FileDownload(state: fallback.sha256)"]],
     ["folderShares", "folder", ["FileDownload(state: currentFile.sha256)", "FileDownload(state: file.artifact.sha256)"]],
     ["outputShares", "output", ["FileDownload(state: state)", "FileDownload(state: path)"]],
+    // A state that changes with every reading of the list takes "Share" away again.
+    ["outputShares", "output", ["map(OutputState.listed) ?? .unlisted }", "map(OutputState.listed) ?? .unlisted(round: feed.round) }"]],
     ["outputShares", "output", ["        .task { await feed.follow(model) }\n        .task(id: entry)", "        .task(id: entry)"]],
     ["again", "folder", ["Task { await loadPreview() }", ""]],
     ["share", "links", ['L("Share")', 'L("Split")']],

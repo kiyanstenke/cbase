@@ -336,6 +336,33 @@ final class LateAnswersUITests: CbaseUITestBase {
         XCTAssertFalse(app.buttons["file-share"].exists)
     }
 
+    /// A file older than the list reaches, fetched for sharing: "Share" stays, however often the list is read.
+    /// Counter-test: with the number of the reading in `OutputState.unlisted` "Download" is back after the next one (red).
+    func testAnUnlistedOutputStaysReadyForSharing() throws {
+        let server = try requireFixture()
+        let list = "/api/chats/\(Self.fixtureChatId)/outputs"
+        let app = launchApp(server: server)
+        try openArtifacts(app)
+        let entry = app.buttons["outputs-entry-point"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 20))
+        entry.tap()
+        let file = app.buttons["outputs-file-review-31.md"].firstMatch
+        XCTAssertTrue(file.waitForExistence(timeout: 15))
+        file.tap()
+        XCTAssertTrue(app.navigationBars["review-31.md"].waitForExistence(timeout: 15))
+        answer(server, ["path": list, "json": ["roots": ["/srv/cbase/outputs/fixture"], "total": 2500, "clipped": true, "max": 2000,
+            "entries": [["path": "newer.md", "size": 9, "changed": 1_795_900_000_000, "internal": false]]]])
+        let before = fixtureSeen(server, "GET " + list)
+        XCTAssertTrue(waitForFixture(timeout: 30) { self.fixtureSeen(server, "GET " + list) > before }, "The list is not read again")
+        XCTAssertTrue(app.buttons["file-download"].waitForExistence(timeout: 10))
+        app.buttons["file-download"].tap()
+        let share = app.buttons["file-share"]
+        XCTAssertTrue(share.waitForExistence(timeout: 10))
+        let fetched = fixtureSeen(server, "GET " + list)
+        XCTAssertTrue(waitForFixture(timeout: 45) { self.fixtureSeen(server, "GET " + list) >= fetched + 2 }, "The list is not read again: this proves nothing")
+        XCTAssertTrue(share.exists, "The next reading of the list took \"Share\" away")
+    }
+
     // ── The browser ────────────────────────────────────────────────────────
 
     /// Nobody looks at an app in the background: its stream is closed, and back in front it is there again.
