@@ -5,7 +5,8 @@
 
 import { listBrowsers } from "../browsers.js";
 import { NEXT } from "./http.js";
-import { HEARTBEAT, HEARTBEAT_MS } from "./heartbeat.js";
+import { HEARTBEAT_MS } from "./heartbeat.js";
+import { beat, writeStream } from "./stream-write.js";
 
 // ── Run state ────────────────────────────────────────────────────────────────
 // A setter instead of an import, modelled on setStartGate (providers/index.js). Unset, the query THROWS in plain words instead
@@ -31,23 +32,23 @@ function run() {
 const streams = new Map();
 function sse(chatId, obj) {
   const subs = streams.get(chatId);
-  if (subs) { const line = `data: ${JSON.stringify(obj)}\n\n`; for (const r of subs) { try { r.write(line); } catch {} } }
+  if (subs) { const line = `data: ${JSON.stringify(obj)}\n\n`; for (const r of subs) writeStream(r, line); }
 }
-// Heartbeat against intermediaries that cut silent connections. The `try` is mandatory: writing to an already destroyed
-// response throws, and the throw would leave ALL remaining streams of this round without a heartbeat.
-// Line and interval are defined ONCE in `./heartbeat.js` (why a named event: see there).
-setInterval(() => {
-  for (const subs of streams.values()) for (const r of subs) { try { r.write(HEARTBEAT); } catch {} }
-}, HEARTBEAT_MS).unref();
+// Heartbeat against intermediaries that cut silent connections. Line and interval are defined ONCE in `./heartbeat.js` (why a named event: see there).
+// `streamsBeatNow` is the seam for the test: the same round at once, without waiting for the tick.
+export function streamsBeatNow() {
+  for (const subs of streams.values()) for (const r of subs) beat(r);
+  for (const r of globalStreams) beat(r);
+}
+setInterval(streamsBeatNow, HEARTBEAT_MS).unref();
 
 // Global event stream (across workspaces): reports the run status of ALL chats to the sidebar, so the hexagon per chat spins
 // live (run active) or glows (finished, unread answer). Unread is decided on the client (it knows the open chat).
 const globalStreams = new Set();
 function broadcast(obj) {
   const line = `data: ${JSON.stringify(obj)}\n\n`;
-  for (const r of globalStreams) { try { r.write(line); } catch {} }
+  for (const r of globalStreams) writeStream(r, line);
 }
-setInterval(() => { for (const r of globalStreams) { try { r.write(HEARTBEAT); } catch {} } }, HEARTBEAT_MS).unref();
 export async function eventStreamRoute(ctx) {
   const { req, res, url, p, m } = ctx;
 
@@ -59,7 +60,7 @@ export async function eventStreamRoute(ctx) {
         const workflows = run().workflows();
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
         // Initial state: currently running chats, open dynamic workflows and active browsers, so the UI is in sync at once.
-        res.write(`data: ${JSON.stringify({ type: "init", running: running, dynWorkflows: workflows, browsers: listBrowsers() })}\n\n`);
+        writeStream(res, `data: ${JSON.stringify({ type: "init", running: running, dynWorkflows: workflows, browsers: listBrowsers() })}\n\n`);
         globalStreams.add(res);
         req.on("close", () => globalStreams.delete(res));
         return;

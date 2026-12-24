@@ -44,6 +44,7 @@ import { TARGET_MAX, focusedProject } from "../runs/system-prompt.js";
 import { artifactSiblings, artifactSource, folderContextChanged } from "./helpers.js";
 import { autoContinueChatRoutes, messageChatRoutes, runChatRoutes } from "../runs/routes.js";
 import { broadcast, sse, streams } from "../runtime/sse.js";
+import { writeStream } from "../runtime/stream-write.js";
 import { communicationChatRoutes } from "../communication/routes.js";
 import { outerLoopChatRoutes } from "../outerloop/routes.js";
 import { AGENT_HINT, chatSkills, skillMeta, skillOfAgent } from "../toolchain/skill-catalog.js";
@@ -1199,7 +1200,7 @@ export async function fileChatRoutes(ctx) {
             now: Date.now(), runTokens: runTokens.get(id)?.() ?? null,
             goal: chat.goal || "", goalPaused: chat.goalPaused === true,
           };
-          res.write(`data: ${JSON.stringify({ type: "harness", subtype: "connected", lastId: state.lastId, total: state.total, running: running.has(id), compacting: compacting.has(id), waiting: runWaiting.has(id), monitors: bg.monitors || runWaiting.get(id)?.monitors || liveMonitors(id), agents: bg.agents || runWaiting.get(id)?.agents || liveRows(id), tasks: bg.tasks || runWaiting.get(id)?.tasks || [], wakeupAt: bg.wakeupAt || runWaiting.get(id)?.wakeupAt || wakeup?.at || 0, wakeupReason: bg.wakeupReason || runWaiting.get(id)?.wakeupReason || wakeup?.reason || "", wakeupPrompt: bg.wakeupPrompt || runWaiting.get(id)?.wakeupPrompt || wakeup?.prompt?.slice(0, 600) || "", contextTokens: runContext.get(id) ?? chat.contextTokens ?? 0, streamText: runStreamText.get(id) || "", streamTextTruncated: (runStreamText.get(id) || "").length >= RUN_STREAM_MAX, queued: publicPendingInputs(id), ...around })}\n\n`);
+          writeStream(res, `data: ${JSON.stringify({ type: "harness", subtype: "connected", lastId: state.lastId, total: state.total, running: running.has(id), compacting: compacting.has(id), waiting: runWaiting.has(id), monitors: bg.monitors || runWaiting.get(id)?.monitors || liveMonitors(id), agents: bg.agents || runWaiting.get(id)?.agents || liveRows(id), tasks: bg.tasks || runWaiting.get(id)?.tasks || [], wakeupAt: bg.wakeupAt || runWaiting.get(id)?.wakeupAt || wakeup?.at || 0, wakeupReason: bg.wakeupReason || runWaiting.get(id)?.wakeupReason || wakeup?.reason || "", wakeupPrompt: bg.wakeupPrompt || runWaiting.get(id)?.wakeupPrompt || wakeup?.prompt?.slice(0, 600) || "", contextTokens: runContext.get(id) ?? chat.contextTokens ?? 0, streamText: runStreamText.get(id) || "", streamTextTruncated: (runStreamText.get(id) || "").length >= RUN_STREAM_MAX, queued: publicPendingInputs(id), ...around })}\n\n`);
           if (!streams.has(id)) streams.set(id, new Set());
           streams.get(id).add(res);
           req.on("close", () => streams.get(id)?.delete(res));

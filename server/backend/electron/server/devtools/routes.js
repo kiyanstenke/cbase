@@ -28,6 +28,7 @@ import { projectLocked, projectTerminalTag } from "../projectbox/idle.js";
 import { containerName, copyNameOf } from "../projectbox/creation.js";
 import { realPath, inArea } from "../runtime/real-path.js";
 import { NEXT, readBody, readBodyOrEmpty, send } from "../runtime/http.js";
+import { writeStream } from "../runtime/stream-write.js";
 import { userBrowserTarget } from "./user-browser.js";
 import { codeRoute, fileLimit, setupRunningResponse, copyNotReady, liesUnderCodeRoute } from "./code-route.js";
 // Upload stamp, chunks with an operation and the write lock of the setup (see the header of code-route.js).
@@ -50,7 +51,7 @@ export async function devtoolRoutes(ctx) {
           // way of iOS. The header wins — it is the newer state, a query would be fixed in the URL. The gateway passes
           // all headers through and does not buffer.
           const from = req.headers["last-event-id"] ?? url.searchParams.get("from");
-          if (!subscribeTerminal(tid, res, from)) { res.write("event: exit\ndata: {}\n\n"); res.end(); }
+          if (!subscribeTerminal(tid, res, from)) { writeStream(res, "event: exit\ndata: {}\n\n"); res.end(); }
           return;
         }
         if (op === "/input" && m === "POST") { const b = await readBody(req); return send(res, 200, { ok: writeTerminal(tid, String(b.data ?? "")) }); }
@@ -136,7 +137,7 @@ export async function devtoolRoutes(ctx) {
         const did = dm[1], op = dm[2] || "";
         if (op === "/stream" && m === "GET") {
           res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
-          if (!debugSubscribe(did, res)) { res.write("event: terminated\ndata: {}\n\n"); res.end(); }
+          if (!debugSubscribe(did, res)) { writeStream(res, "event: terminated\ndata: {}\n\n"); res.end(); }
           return;
         }
         if (op === "/command" && m === "POST") { const b = await readBody(req); return send(res, 200, debugCommand(did, String(b.cmd || ""))); }

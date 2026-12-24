@@ -9,6 +9,7 @@
 import { T } from "./i18n.js";
 import { inProject } from "./runtime/inProject.js";
 import { instanceIp, urlWithHost } from "./projectbox/address.js";
+import { writeStream } from "./runtime/stream-write.js";
 import crypto from "node:crypto";
 import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -32,7 +33,7 @@ function cdp(sess, method, params) {
   });
 }
 function emit(sess, event, data) {
-  for (const res of sess.subs) { try { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); } catch { /* ignore */ } }
+  for (const res of sess.subs) writeStream(res, `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 function fileFromUrl(sess, url) {
   if (!url || !url.startsWith("file://")) return url || "";

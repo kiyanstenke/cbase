@@ -8,7 +8,8 @@ import path from "node:path";
 import process from "node:process";
 // The ONE start function: with an instance the pty runs as `docker exec -it ... cbase-wrapper ...` in the project container.
 import { inProjectCall, inProjectKill } from "./runtime/inProject.js";
-import { HEARTBEAT, HEARTBEAT_MS } from "./runtime/heartbeat.js";
+import { HEARTBEAT_MS } from "./runtime/heartbeat.js";
+import { beat, writeStream } from "./runtime/stream-write.js";
 import { dataRow, truncateBuffer, catchUpTerminal } from "./terminal-stream.js";
 import { T } from "./i18n.js";
 
@@ -36,8 +37,28 @@ export function setTerminalEndObserver(fn) { endObserver = typeof fn === "functi
 // deadline open, at which an idle stream ended silently). The tick starts with the first subscription, `unref`.
 // `heartbeatNow()` is the seam for the test: the same round at once, without waiting for the tick.
 let heartbeatTick = null;
+
+// A viewer that falls behind (a shell can output far faster than a phone reads) gets no further pieces: they would only pile up here,
+// and the buffer keeps no more than MAX_BUFFER of them anyway. As soon as it has taken what was waiting, it gets the rest from its
+// position like a returning one — with `replaced` when that is no longer in the buffer.
+export const VIEWER_BEHIND = 1024 * 1024;
+const behind = new WeakMap(); // res → the position up to which it was written
+function catchUpViewer(s, res) {
+  const from = behind.get(res);
+  if (from === undefined) return;
+  behind.delete(res);
+  const { d, until, replaced } = catchUpTerminal(s, from);
+  writeStream(res, dataRow(d, until, replaced));
+}
+// `before`: the position before this piece.
+function pieceTo(s, res, row, before) {
+  if (behind.has(res)) return;
+  if (!(res.writableLength > VIEWER_BEHIND)) { writeStream(res, row); return; }
+  behind.set(res, before);
+  res.once("drain", () => { if (s.subs.has(res)) catchUpViewer(s, res); });
+}
 export function heartbeatNow() {
-  for (const s of sessions.values()) for (const res of s.subs) { try { if (!res.destroyed) res.write(HEARTBEAT); } catch { /* viewer is just leaving */ } }
+  for (const s of sessions.values()) for (const res of s.subs) beat(res);
 }
 function saveHeartbeat() {
   if (heartbeatTick) return;
@@ -95,11 +116,11 @@ export function createTerminal({ cwd, cols = 80, rows = 24, shell, command, args
     sess.end += d.length;
     sess.buffer = truncateBuffer(sess.buffer);
     const row = dataRow(d, sess.end);
-    for (const res of sess.subs) { try { res.write(row); } catch { /* ignore */ } }
+    for (const res of sess.subs) pieceTo(sess, res, row, sess.end - d.length);
   });
   proc.onExit(({ exitCode }) => {
     group?.closed();
-    for (const res of sess.subs) { try { res.write(`event: exit\ndata: ${JSON.stringify({ exitCode })}\n\n`); res.end(); } catch { /* ignore */ } }
+    for (const res of sess.subs) { catchUpViewer(sess, res); writeStream(res, `event: exit\ndata: ${JSON.stringify({ exitCode })}\n\n`); try { res.end(); } catch { /* ignore */ } }
     sessions.delete(id);
     if (endObserver) { try { endObserver({ id, tag: sess.tag, identifier: sess.identifier }); } catch (e) { console.error("[terminal] end observer:", e?.message || e); } }
   });
@@ -118,7 +139,7 @@ export function subscribeTerminal(id, res, from = null) {
   saveHeartbeat();
   s.subs.add(res);
   const { d, until, replaced } = catchUpTerminal(s, from);
-  try { res.write(dataRow(d, until, replaced)); } catch { /* ignore */ }
+  writeStream(res, dataRow(d, until, replaced));
   res.on("close", () => s.subs.delete(res));
   return true;
 }
@@ -140,7 +161,7 @@ export function killTerminalsByTag(tag) {
 // at the last real character, and there is only ONE row format.
 function reportFarewell(s, notice) {
   const row = dataRow(`\r\n\x1b[33m${String(notice || "").replace(/[\r\n]+/g, " ")}\x1b[0m\r\n`, s.end);
-  for (const res of s.subs) { try { res.write(row); } catch { /* ignore */ } }
+  for (const res of s.subs) { catchUpViewer(s, res); writeStream(res, row); }
 }
 // Like killTerminalsByTag, but WITH a notice: before the session ends every viewer gets a line of its own in the stream, so
 // whoever sits in front of the shell sees WHY it ends (relocation, recreation).

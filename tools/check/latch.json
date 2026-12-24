@@ -409,6 +409,7 @@
     "system-prompt-proofread.test.js",
     "terminal-folder.test.js",
     "terminal-stream.test.js",
+    "stream-write.test.js",
     "terminal-tag.test.js",
     "timeline-agent.test.js",
     "timeline-link.test.js",
