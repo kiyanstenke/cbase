@@ -65,7 +65,7 @@ import { CODEX_WRITES, buildInput, withoutFenceLeftovers, outerLoopFrame } from 
 import { publicRun } from "./publiclyVisible.js";
 import { upkeepQuietReason } from "../agenda/upkeep.js";
 import { INTENDED_END } from "./intended-end.js";
-import { STAGE_MAX, nextStage } from "./track.js";
+import { STAGE_MAX, nextStage, skipCause, skippedAsTooLong } from "./track.js";
 
 /** The roles that count as "new" and go into the input (communication/chat-status.js CHAT_STATUS_ROLES). */
 export const OUTER_LOOP_ROLES = Object.freeze([...CHAT_STATUS_ROLES.messages]);
@@ -214,7 +214,11 @@ export async function startOuterLoopRun({ agent: agentRaw, chat: chatRaw, trigge
   // 2a. The stage of the track (track.js; only a gapless agent, else 0). A parked run keeps its own. If even the smallest
   // track failed, it is skipped — visible as a row of its own, never silently.
   const stage = runId ? null : nextStage(agent, chat);
-  if (stage !== null && stage > STAGE_MAX) return skipTrack({ agent, chat, trigger, fromId, since, last });
+  if (stage !== null && stage > STAGE_MAX) {
+    const cause = skipCause(agent, chat);
+    if (cause && skippedAsTooLong(agent.id, chat.id)) return { started: false, reason: "too-long" }; // runEnd has said so
+    return skipTrack({ agent, chat, trigger, fromId, since, last, cause });
+  }
   // 3. Set and row — synchronous. Only a run that works on the project gets the location of the chat (cwd of the project,
   // instance): selected cbase or built-in tools, on a project chat also a selected coding server (set.js needsProject).
   let instance = null;
@@ -264,14 +268,14 @@ export async function startOuterLoopRun({ agent: agentRaw, chat: chatRaw, trigge
 // with the reason in the error field (like "no note") and the watermark behind exactly the track a run on this stage would
 // have read (the same computation: buildInput) — the next run reads on behind it, one stage larger. If unread rows still
 // lie above, the follow-up run fetches them at once. No core, no consumption.
-function skipTrack({ agent, chat, trigger, fromId, since, last }) {
+function skipTrack({ agent, chat, trigger, fromId, since, last, cause }) {
   const e = buildInput({ agent, chat, fromId, since, sinceDisplay: last?.endedAt || since, lastNote: null, trigger, stage: STAGE_MAX });
   const untilId = Number(e.untilId) || fromId;
   const l = store.createOuterLoopRun({ id: crypto.randomUUID(), agentId: agent.id, chatId: chat.id, trigger, fromMessageId: fromId, provider: agent.provider, model: agent.model, stage: STAGE_MAX });
   report(l.id);
   const reason = T`Stretch skipped: history lines ${fromId + 1}–${untilId} not evaluated — even the smallest stretch failed (last at the step cap or another error in the run).`;
   console.error(`[outer-loop] ${agent.name} on chat ${chat.id}: ${reason}`);
-  end(l.id, { state: "finished", error: reason, untilMessageId: untilId });
+  end(l.id, { state: "finished", error: reason, untilMessageId: untilId, outsideCause: cause });
   if (e.rest) afterRun.add(paar(agent.id, chat.id));
   afterRunCheck(agent.id, chat.id, "finished");
   return { started: false, reason: "skipped", runId: l.id };
@@ -422,7 +426,9 @@ function runEnd(runId, info) {
   } else if (r.status === "completed") {
     state = end(runId, { state: "finished", error: T("no note"), untilMessageId: k.untilId, ...consumption }) ? "finished" : "";
   } else {
-    const reason = String(r.error || r.status || T("failed")).slice(0, 2000);
+    const stops = info?.outsideCause === "context" && store.outerLoopRun(runId)?.stage === STAGE_MAX && skippedAsTooLong(k.agentId, k.chatId);
+    const reason = (stops ? `${T("Stopped: after a skipped stretch the next smallest one does not fit into the model's window either. Nothing more is skipped — the agent tries again once it is changed: a model with a larger window or a shorter job.")}\n` : "")
+      + String(r.error || r.status || T("failed")).slice(0, 2000);
     state = end(runId, { state: "error", error: reason, outsideCause: info?.outsideCause || "", ...consumption }) ? "error" : "";
   }
   // Only `gapless`: the input was truncated — unread rows lie above the new watermark. A finished run fetches them at once

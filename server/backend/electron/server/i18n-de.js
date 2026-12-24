@@ -925,6 +925,7 @@ export const DE = {
   "Stopped after {} failed tool calls in a row — last: {}: {}": "Nach {0} fehlgeschlagenen Werkzeugaufrufen in Folge gestoppt — zuletzt: {1}: {2}",
   "Stopped: the same tool call failed {} times — {}: {}": "Gestoppt: Derselbe Werkzeugaufruf ist {0}-mal fehlgeschlagen — {1}: {2}",
   "Stopped after {} failed tool calls in a row.": "Nach {0} fehlgeschlagenen Werkzeugaufrufen in Folge gestoppt.",
+  "Stopped: after a skipped stretch the next smallest one does not fit into the model's window either. Nothing more is skipped — the agent tries again once it is changed: a model with a larger window or a shorter job.": "Angehalten: Nach einer übersprungenen Strecke passt auch die nächste kleinste nicht in das Fenster des Modells. Es wird nichts weiter übersprungen — der Agent versucht es wieder, sobald er geändert wird: ein Modell mit größerem Fenster oder ein kürzerer Auftrag.",
   "Stretch skipped: history lines {}–{} not evaluated — even the smallest stretch failed (last at the step cap or another error in the run).": "Strecke übersprungen: Verlaufszeilen {0}–{1} nicht ausgewertet — auch die kleinste Strecke scheiterte (zuletzt am Schrittdeckel oder einem anderen Fehler im Lauf).",
   "Subagent": "Subagent",
   "Subagent \"{}\" could not continue after the usage limit: {}": "Subagent „{0}“ konnte nach dem Nutzungslimit nicht fortsetzen: {1}",

@@ -18,7 +18,8 @@
 //                         `calls`: the run's tool calls in order, compact (outerloop/calls.js) — what it did, readable
 //                         after an `error`; written with the end. `outside_cause` (state `error`): what ended the run
 //                         from outside, `stall` or `provider`, or `context`: its request did not fit into the model's
-//                         window — empty: its own work did (outerloop/track.js).
+//                         window — empty: its own work did (outerloop/track.js). On a `finished` row only `context`: this
+//                         stretch was skipped for that.
 //   outer_loop_notes     the output: one note per finished run, immutable, unbounded.
 //   outer_loop_notes_fts full text ONLY over notes of a summarizer — contentless FTS5, insert trigger with WHEN on
 //                         the agent row; without FTS5 or `contentless_delete` it is logged and the note search is
@@ -225,7 +226,7 @@ function runFrom(r) {
     set: (() => { const v = json(r.item_set, {}); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; })(),
     error: r.error, provider: r.provider, model: r.model, billing: r.billing,
     input: Number(r.input) || 0, output: Number(r.output) || 0, cached: Number(r.cached) || 0,
-    cost: r.cost === null || r.cost === undefined ? null : Number(r.cost), sessionId: r.session_id, stage: Number(r.stage) || 0,
+    cost: r.cost === null || r.cost === undefined ? null : Number(r.cost), sessionId: r.session_id, stage: Number(r.stage) || 0, outsideCause: r.outside_cause || "",
     calls: (() => { const v = json(r.calls, []); return Array.isArray(v) ? v : []; })(),
   };
 }

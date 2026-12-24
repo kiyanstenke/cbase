@@ -14,6 +14,10 @@
 //   (6) Who ended the run decides, over real runs of all three providers that each called a tool before: an end from OUTSIDE (the
 //       stall watchdog, a request the provider did not answer) leaves the stage as it is, an end through the run's own work (step
 //       cap, a crash of the CLI, a track refused as too long) halves the track — the last one also when the very first request failed on it
+//   (7) A model whose window does not even hold the text around the smallest track: ONE track is skipped, then the run that fails
+//       says so and nothing starts any more; a changed agent tries the smallest track again and reads everything that is left
+// Counter-tests to (7): run.js without the return "too-long" => red (a second skip); track.js nextStage without `updatedAt` => red
+// (nothing starts after the change); run.js runEnd without `stops` => red (the row is silent).
 // Counter-test: without `stage` on the row and `nextStage`, (1) to (4) turn red. store outerLoopLastTrackRun with `input > 0` instead of
 // output or calls => (1) red; outerloop/run.js without `atLateConsumption` => (5) red (input 0 in the row).
 // outerLoopLastTrackRun without `outside_cause = ''` => (1) and (6) red; agent-runtime.js stallAbort without `outsideCause` => (6 stall) red;
@@ -324,4 +328,40 @@ test("(6) ended from outside in the middle of the work: the stage stays; through
     await failed("claude", "too long", 1);
     await failed("claude", "own error", 1);
   }, { claude: fakeClaude({ main: ENDING_CLAUDE }), codex: ENDING_CODEX, engine: { round: () => engineRound() } });
+});
+
+// ── (7) ────────────────────────────────────────────────────────────────────────
+test("(7) if the model refuses the next smallest track as too long too, nothing more is skipped until the agent is changed", async () => {
+  await withAgentsServer(async (ctx) => {
+    const proj = await newProject(ctx, "Window");
+    const c = newChat(ctx.ws.id, { projectId: proj.id });
+    const ids = longTrack(c.id);
+    const id = timelineAgentId(ctx.ws.id);
+    store.changeOuterLoopAgent(id, { provider: "openrouter", model: "m1" });
+    store.setOuterLoopActive(id, c.id, true, 0);
+    engineRound = () => ({ status: 400, body: { error: { message: "This endpoint's maximum context length is 32768 tokens. However, you requested about 41210 tokens.", code: 400 } } });
+    const quiet = () => ctx.waitForTruthy(() => outerLoopCoreCount() === 0 && store.outerLoopRunsOpen().length === 0, "runs ended");
+    const start = async () => { const r = await startOuterLoopRun({ agent: id, chat: c.id, trigger: "quiet" }); await quiet(); return r; };
+    const all = () => store.outerLoopRunsOfAgent(id, { limit: 500 }).items.filter((l) => l.chatId === c.id);
+    let r;
+    for (let i = 0; i < 12 && (r = await start()).reason !== "too-long"; i++);
+    assert.equal(r.reason, "too-long");
+    const skips = all().filter((l) => l.state === "finished");
+    assert.equal(skips.length, 1, "one track is given up, not one after the other");
+    const [newest] = all().sort((x, y) => y.startedAt - x.startedAt);
+    assert.deepEqual([newest.state, newest.stage], ["error", STAGE_MAX]);
+    assert.match(newest.error, /^Angehalten: Nach einer übersprungenen Strecke/);
+    const count = all().length;
+    assert.equal((await start()).reason, "too-long");
+    assert.equal(all().length, count, "said once, no row per trigger");
+
+    engineRound = () => ({ text: "Nothing to add." });
+    store.changeOuterLoopAgent(id, { model: "m2", at: newest.startedAt + 1 });
+    assert.equal(nextStage(store.outerLoopAgent(id), c), STAGE_MAX);
+    assert.equal((await startOuterLoopRun({ agent: id, chat: c.id, trigger: "quiet" })).started, true);
+    await ctx.waitForTruthy(() => store.outerLoopLastFinishedRun(id, c.id).untilMessageId === ids.at(-1), "the rest read");
+    await quiet();
+    const read = all().filter((l) => l.state === "finished").sort((x, y) => x.fromMessageId - y.fromMessageId);
+    assert.deepEqual([read[1].fromMessageId, read[1].stage], [skips[0].untilMessageId, STAGE_MAX], "right behind the skipped track");
+  }, { engine: { round: () => engineRound() } });
 });

@@ -17,6 +17,11 @@
 // visible in the run log and in the log. The gap is thereby reported, not silent; without it the agent would be stuck on
 // this chat forever.
 //
+// Skipping only helps where the stretch is the problem. If the model refuses the next smallest one as too long as well, the
+// text around it already is: then nothing more is skipped, the run that failed says so, and no run starts until the agent is
+// changed (another model, a shorter job) — the watermark stands, nothing is lost. A change also gives the smallest stretch
+// another try before the first skip.
+//
 // WHICH `error` COUNTS: one the run brought about itself after it had worked — the step cap, the brake (calls.js), a crash of its
 // CLI. Two kinds say nothing about the track and do not count, so that an outage never halves or skips one: a failure without
 // work (no `output`, no logged call: gate, spawn, provider unreachable), and an end from OUTSIDE in the middle of the work — the
@@ -28,12 +33,20 @@ import * as store from "../store.js";
 
 export const STAGE_MAX = 4;
 
+const tooLong = (run) => run?.state === "error" && run.outsideCause === "context";
+
+/** Why the smallest stretch is skipped now: "context" when the model refused it as too long, else "". */
+export const skipCause = (agent, chat) => (tooLong(store.outerLoopLastTrackRun(agent.id, chat.id)) ? "context" : "");
+/** Was the last thing this pair got done to skip a stretch the model refused as too long? */
+export const skippedAsTooLong = (agentId, chatId) => store.outerLoopLastFinishedRun(agentId, chatId)?.outsideCause === "context";
+
 /** The stage of the next run of this pair. 0 for every non-gapless agent. Can be STAGE_MAX + 1 (= skip). */
 export function nextStage(agent, chat) {
   if (!agent?.gapless) return 0;
   const last = store.outerLoopLastTrackRun(agent.id, chat.id);
   if (!last) return 0;
   const s = Math.max(0, Math.min(STAGE_MAX, Number(last.stage) || 0));
+  if (s === STAGE_MAX && tooLong(last) && store.outerLoopAgent(agent.id)?.updatedAt > last.startedAt) return STAGE_MAX;
   return last.state === "finished" ? Math.max(0, s - 1) : s + 1;
 }
 
