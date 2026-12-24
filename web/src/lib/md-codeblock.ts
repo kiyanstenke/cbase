@@ -27,7 +27,7 @@ export interface CodeBlockModel { src: string; language: string; rows: string[];
 
 /** The classes the theme in MarkdownEditor.tsx hangs on — ONE list for calculation and style. */
 export const CODE_CLASS = {
-  widget: "cm-code-widget", language: "cm-code-language", pre: "cm-code-pre",
+  widget: "cm-code-widget", box: "cm-code-box", language: "cm-code-language", pre: "cm-code-pre",
   row: "cm-code-row", first: "cm-code-row-first", last: "cm-code-row-last",
 } as const;
 
@@ -69,11 +69,14 @@ export class CodeBlockWidget extends WidgetType {
     const { language, rows, rel } = this.model;
     const wrap = document.createElement("div");
     wrap.className = CODE_CLASS.widget;
+    const box = document.createElement("div"); // the visible box; the space around it is the widget's padding
+    box.className = CODE_CLASS.box;
+    wrap.appendChild(box);
     if (language) {
       const header = document.createElement("div");
       header.className = CODE_CLASS.language;
       header.textContent = language;
-      wrap.appendChild(header);
+      box.appendChild(header);
     }
     const pre = document.createElement("pre");
     pre.className = CODE_CLASS.pre;
@@ -87,7 +90,7 @@ export class CodeBlockWidget extends WidgetType {
       code.appendChild(t);
     });
     pre.appendChild(code);
-    wrap.appendChild(pre);
+    box.appendChild(pre);
     if (this.writable) {
       // Click: caret at the clicked place so that the source opens EXACTLY there. The start comes from the widget's current position
       // (`posAtDOM`). A click on the scrollbar hits no text and stays the scrollbar's.

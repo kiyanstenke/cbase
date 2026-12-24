@@ -95,12 +95,19 @@ export function richKind(name: string, doc: Text, from: number, to: number, only
   return null;
 }
 
+/** An image that arrives or fails after it was drawn changes the height of its line or block; the editor is told, for it places line
+ *  numbers, clicks and the caret by the heights it measured. These events do not bubble, so they are caught on the way down. */
+function measured(el: HTMLElement, view: EditorView): void {
+  for (const event of ["load", "error"]) el.addEventListener(event, () => view.requestMeasure(), true);
+}
+
 class RichWidget extends WidgetType {
   constructor(readonly src: string, readonly kind: RichKind, readonly ctx: LiveContext, readonly writable: boolean, readonly used: Used) { super(); }
   eq(o: RichWidget) { return o.src === this.src && o.kind === this.kind && o.ctx === this.ctx && o.writable === this.writable && usedKey(o.used) === usedKey(this.used); }
   toDOM(view: EditorView) {
     const box = document.createElement("div");
     box.className = `cm-live-block md-doc cm-live-${this.kind}`;
+    measured(box, view);
     box.innerHTML = blockHtml(this.src, this.ctx, this.used);
     let live = true;
     void enhance(box, this.ctx.texts, () => live && box.isConnected).then(() => { if (live) view.requestMeasure(); });
@@ -305,8 +312,9 @@ function toNote(view: EditorView, ctx: LiveContext, label: string) {
 class ImageWidget extends WidgetType {
   constructor(readonly url: string, readonly alt: string) { super(); }
   eq(o: ImageWidget) { return o.url === this.url && o.alt === this.alt; }
-  toDOM() {
+  toDOM(view: EditorView) {
     const img = document.createElement("img");
+    measured(img, view);
     img.src = this.url;
     img.alt = this.alt;
     img.className = "cm-live-image";
@@ -546,8 +554,9 @@ export const liveHighlight = HighlightStyle.define([
 ]);
 
 export const liveTheme = EditorView.theme({
+  // The space around a block is padding: CodeMirror measures a block without its margin, everything below would stand beside its place.
   // `normal`: the editor's own `pre-wrap` would turn the drawn HTML's line breaks into empty lines.
-  ".cm-live-block": { margin: "6px 0", padding: "0 !important", fontFamily: "var(--font-sans)", whiteSpace: "normal" },
+  ".cm-live-block": { margin: "0", padding: "6px 0 !important", fontFamily: "var(--font-sans)", whiteSpace: "normal" },
   ".cm-live-block pre": { whiteSpace: "pre" },
   ".cm-live-block > :first-child": { marginTop: "0" },
   ".cm-live-block > :last-child": { marginBottom: "0" },

@@ -212,7 +212,7 @@ const rule = (q, selector) => {
   return i < 0 ? "" : q.slice(i, q.indexOf("},", i));
 };
 const count = (r, prop) => Number(new RegExp(`${prop}: "([\\d.]+)"`).exec(r)?.[1] ?? NaN);
-const W = ".${CODE_CLASS.widget}", PRE = ".${CODE_CLASS.pre}", ROW = ".cm-line.${CODE_CLASS.row}";
+const W = ".${CODE_CLASS.box}", PRE = ".${CODE_CLASS.pre}", ROW = ".cm-line.${CODE_CLASS.row}";
 
 const BINDINGS = {
   mounted(q) {
@@ -250,7 +250,7 @@ const BINDINGS = {
     assert.match(rule(q, W), /borderRadius: "12px"/, "rounded like CodeBlock (rounded-xl)");
     assert.match(rule(q, ROW), /background: "var\(--color-code\)"/, "the source text on the same background");
     for (const k of ["first", "last"]) assert.ok(rule(q, ".cm-line.${CODE_CLASS." + k + "}"), `style of the ${k} line`);
-    assert.doesNotMatch(q, /["'.]cm-code-(widget|pre|language|row)/, "classes only via CODE_CLASS");
+    assert.doesNotMatch(q, /["'.]cm-code-(widget|box|pre|language|row)/, "classes only via CODE_CLASS");
   },
 };
 

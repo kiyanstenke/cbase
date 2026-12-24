@@ -432,7 +432,8 @@ export const editorTheme = EditorView.theme({
   // The text around it wraps anywhere (`lineWrapping`); inherited, a column may shrink to single letters and the table never grows
   // wider than the surface — nothing to scroll. Words stay whole here; where it is narrow (a phone, a side bar) the columns take
   // a readable width and the table scrolls sideways. The widget is its own container: it stands in surfaces of every width.
-  ".cm-table-widget": { margin: "8px 0", overflowX: "auto", overscrollBehaviorX: "contain", overflowWrap: "normal", wordBreak: "normal", containerType: "inline-size" },
+  // Its space above and below is padding (the code block's too): CodeMirror measures a block without its margin.
+  ".cm-table-widget": { margin: "0", padding: "8px 0", overflowX: "auto", overscrollBehaviorX: "contain", overflowWrap: "normal", wordBreak: "normal", containerType: "inline-size" },
   ".cm-table-widget table": { width: "100%", borderCollapse: "collapse", fontSize: "0.95em", lineHeight: "1.5" },
   ".cm-table-widget th": { borderBottom: "1px solid var(--color-edge)", padding: "6px 10px", fontWeight: "600", verticalAlign: "top" },
   ".cm-table-widget td": { borderBottom: "1px solid var(--color-edge)", padding: "6px 10px", verticalAlign: "top" },
@@ -450,8 +451,9 @@ export const editorTheme = EditorView.theme({
   // editor otherwise wraps (`EditorView.lineWrapping`); not here.
   // `contain: inline-size`: the box does not pass its width outward; without it the longest code line made `.cm-content`
   // (flex child, `min-width: auto`) as wide as itself and the WHOLE editor scrolled horizontally.
-  [`.${CODE_CLASS.widget}`]: {
-    margin: "8px 0", overflow: "hidden", borderRadius: "12px", contain: "inline-size",
+  [`.${CODE_CLASS.widget}`]: { margin: "0", padding: "8px 0" },
+  [`.${CODE_CLASS.box}`]: {
+    overflow: "hidden", borderRadius: "12px", contain: "inline-size",
     border: "1px solid var(--color-edge)", background: "var(--color-code)",
   },
   [`.${CODE_CLASS.language}`]: {
