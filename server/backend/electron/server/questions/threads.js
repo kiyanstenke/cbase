@@ -276,7 +276,7 @@ const stoppedByHuman = new Set(); // ask ids stopped through POST …/stop (in m
 function rowsOf(chatId, asks, i) {
   const from = asks[i].createdAt;
   const until = asks[i + 1]?.createdAt ?? Infinity;
-  return store.listMessages(chatId).filter((r) => r.ts >= from && r.ts < until);
+  return store.messagesOf(chatId, ["assistant", ...BREAKS], { since: from, until });
 }
 // The rows that end a stretch of the answer: the question itself and every tool call with its result. What the model wrote after the
 // last of them is the final text; thinking, meta and hint rows in between do not count either way.

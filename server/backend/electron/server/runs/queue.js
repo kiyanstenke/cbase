@@ -282,7 +282,7 @@ function noticeStands(chatId, taskId) {
   const id = `<task-id>${taskId}</task-id>`;
   const mine = (text) => { const t = String(text || ""); return t.startsWith(FINISHED_MARKER) && t.includes(id); };
   return (pendingRunInputs.get(chatId) || []).some((e) => mine(e.display))
-    || store.listMessages(chatId).some((m) => m.role === "user" && mine(m.text));
+    || store.messagesOf(chatId, ["user"]).some((m) => mine(m.text));
 }
 // Discard a queued entry. A SYSTEM NOTICE (a subagent's completion notice) is not the human's input: discarded, the
 // main agent would never get the report — it stays and is delivered.

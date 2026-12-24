@@ -7,6 +7,7 @@ import { StringDecoder } from "node:string_decoder";
 import { buildTranscript as buildEngineMessages } from "../providers/transcript.js";
 import { BUILTIN_AGENT_TYPES } from "../providers/agent-runtime.js";
 import * as store from "../store.js";
+import { lookBackStart } from "./history-boundary.js";
 import { attachmentFile, chatScratch } from "./runtime-location.js";
 import { instanceForProject, instanceIsCopy, instanceNameFromIdentifier } from "./instance.js";
 import { anchorOfTheInstance, areaOfTheInstance, locksOfTheCopy, rootsOfTheInstance } from "./runtime-limit.js";
@@ -996,7 +997,7 @@ function wakeupFor(input, { round = true } = {}) {
 // it in the backend but would otherwise see a path that does not exist.
 function buildEngineTranscript(chatId, { contextWindow = 0 } = {}) {
   // WITH the input rows: the wording that went out, not only what was typed.
-  return buildEngineMessages(store.listMessagesWithInputs(chatId), {
+  return buildEngineMessages(store.listMessagesWithInputs(chatId, lookBackStart(chatId)), {
     contextWindow,
     attachmentPath: (file) => attachmentFile(chatId, file),
   });

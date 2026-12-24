@@ -248,6 +248,7 @@
     "runtime-write.test.js",
     "lfs-access.test.js",
     "limits.test.js",
+    "history-reads.test.js",
     "log-window.test.js",
     "login-directory.test.js",
     "lsp-agents.test.js",

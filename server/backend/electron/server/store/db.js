@@ -133,6 +133,7 @@ export function initStore(dataDir) {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id);
+    CREATE INDEX IF NOT EXISTS idx_messages_chat_role ON messages(chat_id, role);
 
     CREATE TABLE IF NOT EXISTS context_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

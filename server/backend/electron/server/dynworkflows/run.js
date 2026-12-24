@@ -1378,8 +1378,7 @@ function abandon(row, reason) {
 // there yet — for a run given up here, and for one that ended when the server fell before its notice was delivered (`notice_owed`).
 function makeUpNotice(row) {
   const run2 = newRun({ ...row, instanceIdentifier: identifierTheRow(row) });
-  const marked = store.listMessages(row.chatId).some((m) => {
-    if (m.role !== MARKER_ROLE) return false;
+  const marked = store.messagesOf(row.chatId, [MARKER_ROLE]).some((m) => {
     try { const v = JSON.parse(m.text); return v.runId === row.runId && v.phase === "end" && v.status === row.status; } catch { return false; }
   });
   if (!marked) marker(run2, "end", row.status);

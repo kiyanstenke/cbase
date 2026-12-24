@@ -172,8 +172,7 @@ export function readCard(chatId, requestId) {
   if (!REQUEST_PATTERN.test(String(requestId || ""))) return null;
   let card = null;
   let ruling = null;
-  for (const r of store.listMessages(chatId)) {
-    if (r.role !== APPROVAL_ROLE && r.role !== RULING_ROLE) continue;
+  for (const r of store.messagesOf(chatId, [APPROVAL_ROLE, RULING_ROLE])) {
     const z = rowRead(r.text);
     if (z?.requestId !== requestId) continue;
     if (r.role === APPROVAL_ROLE) card = z;
@@ -195,8 +194,7 @@ export function openCard(chatId) {
   if (!step) return null;
   const cards = new Map();
   const decided = new Set();
-  for (const r of store.listMessages(chatId)) {
-    if (r.role !== APPROVAL_ROLE && r.role !== RULING_ROLE) continue;
+  for (const r of store.messagesOf(chatId, [APPROVAL_ROLE, RULING_ROLE])) {
     const z = rowRead(r.text);
     if (!z?.requestId) continue;
     if (r.role === APPROVAL_ROLE) {

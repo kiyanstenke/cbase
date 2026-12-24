@@ -26,6 +26,7 @@ import { compacting, running, targetCheckOn, targetCheckOff } from "./state.js";
 import { defaultModelFor } from "../account/providers.js";
 import { doRun } from "./do-run.js";
 import { openAskOf } from "./ask.js";
+import { historyBoundary } from "./history-boundary.js";
 import { turnWithoutHuman } from "./human-input.js";
 import { ultracodeFollowUp } from "../chats/ultracode.js";
 
@@ -258,6 +259,9 @@ async function goalGateAfterRun(chat, userText, assistantText, depth = 0, { over
   finally { if (holds) targetCheckOff(chat.id); }
 }
 
+const SPOKEN = ["user", "assistant", "tool"];
+const spoken = (x) => SPOKEN.includes(x.role);
+
 // Context boundaries are used by the chat routes and by node commands alike. The mutation therefore belongs here and not
 // in the HTTP handler — a workflow runs on the server and has no client that could intercept `/clear` or `/compact` for it.
 function clearChatContext(chat) {
@@ -265,14 +269,9 @@ function clearChatContext(chat) {
   // Already empty? Then there is nothing to clear. Two `/clear` in a row (two nodes, no turn in between) would otherwise
   // leave two dividers in the history and claim twice an effect that happened once.
   {
-    const rows = store.listMessages(id);
-    let sinceClear = 0;
-    for (let i = rows.length - 1; i >= 0; i--) {
-      if (rows[i].role === "clear") break;
-      if (["user", "assistant", "tool"].includes(rows[i].role)) sinceClear++;
-    }
-    const hasClear = rows.some((r) => r.role === "clear");
-    if (hasClear && !sinceClear && !chat.contextSummary && !chat.claudeSessionId) {
+    const cleared = store.newestMessage(id, ["clear"])?.id ?? 0;
+    const sinceClear = (store.newestMessage(id, SPOKEN)?.id ?? 0) > cleared;
+    if (cleared && !sinceClear && !chat.contextSummary && !chat.claudeSessionId) {
       return { ok: false, note: T("The context was already empty.") };
     }
   }
@@ -319,21 +318,15 @@ function clearChatContext(chat) {
 // reset would summarise with a provider the chat has left. If neither can, the chat stays as it was and the error says so.
 async function compactChatContext(chat, { auto = false, percent = 0, overruled = false, instruction = "", change = null } = {}) {
   const id = chat.id;
-  const rows = store.listMessages(id);
-  let boundary = -1;
-  for (let i = 0; i < rows.length; i++) {
-    if (rows[i].role === "clear") { boundary = i; continue; }
-    if (rows[i].role !== "meta") continue;
-    try { if (JSON.parse(rows[i].text).compacted) boundary = i; } catch { /* another meta row */ }
-  }
-  const section = rows.slice(boundary + 1);
+  const boundary = historyBoundary(id);
+  const section = store.listMessagesSince(id, boundary?.id);
   const msgs = section.filter(spoken);
   // This early return too lies before the finally below that starts the queue — and the work end (do-run.js) has just
   // left it for the automatic compaction. Without the drain here a queued message would lie until the next one happened
   // to come. drainQueue asks every lock itself (turn, compaction, workflow decision, run wait row) — so a driver compacting
   // between two steps does NOT start it next to its next step; the end of its decision does.
   // A switch takes a single, unanswered message along too; so does a compaction where the session holds what was before.
-  if (msgs.length < (change || memoryOnlyInSession(chat, rows[boundary]) ? 1 : 2)) {
+  if (msgs.length < (change || memoryOnlyInSession(chat, boundary) ? 1 : 2)) {
     drainQueue(id);
     return { ok: false, note: T("Not enough history to compact.") };
   }
@@ -345,9 +338,9 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
     // The previous compaction: its summary with the kept round (the chain) and its attachments (files, skills). An older
     // mark has no summary — then the one at the chat not yet brought in. After /clear there is none.
     let previous = { summary: "", keep: "", attachments: null };
-    if (boundary >= 0 && rows[boundary].role === "meta") {
+    if (boundary?.role === "meta") {
       try {
-        const m = JSON.parse(rows[boundary].text);
+        const m = JSON.parse(boundary.text);
         previous = { summary: String(m.summary || "").trim(), keep: String(m.keep || ""), attachments: m.attachments || null };
       } catch { /* see above */ }
       if (!previous.summary) previous.summary = String(chat.contextSummary || "").trim();
@@ -445,19 +438,13 @@ async function switchChatProvider(chat, change) {
   return compacted;
 }
 
-const spoken = (x) => x.role === "user" || x.role === "assistant" || x.role === "tool";
 // After a compaction the first answer moves its summary into the session (do-run.js): from then on only the session has it, even if
 // that answer was no more than a thought before a stop — one row is worth a summary then.
 const memoryOnlyInSession = (chat, boundary) => boundary?.role === "meta" && Boolean(chat?.claudeSessionId) && !chat.contextSummary;
 /** Would a provider change without a summary lose this chat's memory — is there anything since the last boundary to compact? */
 function unsummarized(chatId) {
-  let n = 0;
-  let boundary = null;
-  for (const x of store.listMessages(chatId)) {
-    if (x.role === "clear" || (x.role === "meta" && /"compacted":true/.test(x.text))) { n = 0; boundary = x; }
-    else if (spoken(x)) n += 1;
-  }
-  return n >= (memoryOnlyInSession(store.getChat(chatId), boundary) ? 1 : 2);
+  const boundary = historyBoundary(chatId);
+  return store.countMessages(chatId, SPOKEN, boundary?.id) >= (memoryOnlyInSession(store.getChat(chatId), boundary) ? 1 : 2);
 }
 
 // The window (tokens) of the model that compacts — "provider::model" like runOnce; 0 = unknown.

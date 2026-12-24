@@ -63,8 +63,12 @@ function normalizeAskQuestions(raw) {
 // The workflow state of NOW applies to the whole history (sticky): asked for is the card that is open now. `/clear`
 // closes it (as in the clients and in listOpenAsks).
 function openAskOf(chatId) {
+  const newest = store.newestMessage(chatId, ["ask"]);
+  if (!newest) return null;
+  // What stands before the newest card decides nothing about it.
+  const rows = store.messagesOf(chatId, ["ask", "ask_answer", "clear", "user"], { after: newest.id - 1 });
   const sticky = store.workflowOpen(store.getWorkflowRun(chatId));
-  return cardsHistory(store.listMessages(chatId), { workflowOpen: sticky }).open;
+  return cardsHistory(rows, { workflowOpen: sticky }).open;
 }
 
 // The card that these inputs BYPASS once their user rows are in the history — or null. Asked BEFORE the write, at

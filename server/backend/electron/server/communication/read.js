@@ -264,14 +264,14 @@ export async function chatView(reader, q) {
   const keep = truthy(q.includeTools) ? CHAT_STATUS_ROLES.tools : CHAT_STATUS_ROLES.messages;
   const cap = count(q.maxChars, 1200, 80, 8000);
   const limit = count(q.limit, 40, 1, 200);
-  const all = store.listMessages(target.id).filter((r) => keep.has(r.role));
+  const total = store.countMessages(target.id, [...keep]);
   // Paging: `from` = number of the first line in the filtered sequence (0-based); without `from` the last `limit`.
   const fromRaw = q.from;
-  const fromIdx = fromRaw === undefined || fromRaw === "" ? Math.max(0, all.length - limit) : count(fromRaw, 0, 0, Math.max(0, all.length));
-  const part = all.slice(fromIdx, fromIdx + limit);
+  const fromIdx = fromRaw === undefined || fromRaw === "" ? Math.max(0, total - limit) : count(fromRaw, 0, 0, total);
+  const part = store.messagePart(target.id, [...keep], fromIdx, limit);
   return ok({
     view: "chat", note: NOTE, chat: header,
-    total: all.length, from: fromIdx, until: fromIdx + part.length,
+    total, from: fromIdx, until: fromIdx + part.length,
     lines: part.map((r) => ({ role: r.role, at: r.ts, text: chatStatusRow(r, cap) })),
   });
 }

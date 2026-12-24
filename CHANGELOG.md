@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Fixed
+
+- A very long chat no longer stops the server for a moment at the end of each of its turns: the question card, the notices and the
+  chat status read only the rows they need instead of the whole history.
+
 ## [0.12.0] - 2026-12-24
 
 ### Added

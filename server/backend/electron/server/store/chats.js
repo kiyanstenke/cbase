@@ -330,13 +330,40 @@ function reportRow(chatId, row) {
 // leave it out, and with them every server reader of `listMessages`. It is only read through
 // `listMessagesWithInputs` (runs/system-prompt.js buildEngineTranscript → providers/transcript.js).
 const WITHOUT_INPUT = "role <> 'input'";
+const UPPER_LIMIT_ID = Number.MAX_SAFE_INTEGER;
 const withAppend = (m) => ({ ...m, attachments: m.attachments ? JSON.parse(m.attachments) : null });
 export const listMessages = (chatId) =>
   db.prepare(`SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE chat_id = ? AND ${WITHOUT_INPUT} ORDER BY id ASC`).all(chatId)
     .map(withAppend);
-// The history INCLUDING the `input` rows — only for the look-back of the loop engine (see above).
-const listMessagesWithInputs = (chatId) =>
-  db.prepare("SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE chat_id = ? ORDER BY id ASC").all(chatId)
+// A long chat has tens of thousands of rows and tens of megabytes, and SQLite reads on the event loop of all users: reading all of it
+// stops the server for a third of a second, under load for seconds. So whoever needs only some rows asks for them (index
+// `idx_messages_chat_role`); who may still read everything is listed in test/history-reads.test.js.
+const inRoles = (roles) => `role IN (${roles.map(() => "?").join(",")})`;
+/** The rows of these roles, oldest first — only behind the row `after`, and from `since` (ms) up to before `until`. */
+const messagesOf = (chatId, roles, { after = 0, since = 0, until = UPPER_LIMIT_ID } = {}) =>
+  db.prepare(`SELECT id, role, text, created_at AS ts, attachments FROM messages
+              WHERE chat_id = ? AND ${inRoles(roles)} AND id > ? AND created_at >= ? AND created_at < ? ORDER BY id ASC`)
+    .all(chatId, ...roles, Number(after) || 0, Number(since) || 0, Math.min(until, UPPER_LIMIT_ID)).map(withAppend);
+/** `limit` rows of these roles from the `from`-th on (0-based). */
+const messagePart = (chatId, roles, from, limit) =>
+  db.prepare(`SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE chat_id = ? AND ${inRoles(roles)} ORDER BY id ASC LIMIT ? OFFSET ?`)
+    .all(chatId, ...roles, limit, from).map(withAppend);
+const countMessages = (chatId, roles, after = 0) =>
+  db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE chat_id = ? AND ${inRoles(roles)} AND id > ?`).get(chatId, ...roles, Number(after) || 0).n;
+/** The newest row of these roles (before the row `before`), or null. Asked per role: each is one step in the index. */
+const newestMessage = (chatId, roles, { before = UPPER_LIMIT_ID } = {}) => {
+  const newest = db.prepare("SELECT MAX(id) AS id FROM messages WHERE chat_id = ? AND role = ? AND id < ?");
+  const id = Math.max(0, ...roles.map((role) => newest.get(chatId, role, before)?.id ?? 0));
+  return id ? withAppend(db.prepare("SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE id = ?").get(id)) : null;
+};
+/** When the newest row was written (0 = none), and how many rows there are since `since`. */
+const messagesSince = (chatId, since) => ({
+  last: db.prepare(`SELECT created_at AS ts FROM messages WHERE chat_id = ? AND ${WITHOUT_INPUT} ORDER BY id DESC LIMIT 1`).get(chatId)?.ts ?? 0,
+  rows: db.prepare(`SELECT COUNT(*) AS n FROM messages WHERE chat_id = ? AND created_at >= ? AND ${WITHOUT_INPUT}`).get(chatId, Number(since) || 0).n,
+});
+// The history INCLUDING the `input` rows, behind the row `after` — only for the look-back of the loop engine (see above).
+const listMessagesWithInputs = (chatId, after = 0) =>
+  db.prepare("SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE chat_id = ? AND id > ? ORDER BY id ASC").all(chatId, Number(after) || 0)
     .map(withAppend);
 // Only the rows AFTER `sinceId` — basis of the incremental reload on chat switch.
 export const listMessagesSince = (chatId, sinceId) =>
@@ -347,7 +374,6 @@ export const listMessagesSince = (chatId, sinceId) =>
 // `limit` rows before `before` (returned ascending), a range [ab, before), the last row of a boundary role up to
 // `until`, "are there rows before?" and ONE row untruncated. The same `input` exception as the three readers
 // above — otherwise `total` would not add up.
-const UPPER_LIMIT_ID = Number.MAX_SAFE_INTEGER;
 const listMessagesBefore = (chatId, before, limit) =>
   db.prepare(`SELECT id, role, text, created_at AS ts, attachments FROM messages WHERE chat_id = ? AND id < ? AND ${WITHOUT_INPUT} ORDER BY id DESC LIMIT ?`)
     .all(chatId, Number(before) || UPPER_LIMIT_ID, Math.max(1, Number(limit) || 1))
@@ -757,3 +783,5 @@ export { setRowsObserver };
 export { listMessagesWithInputs, deleteInputs, deleteMessagesAfter, recordCompaction };
 // The window of the history (chats/log-window.js — the rule is there, the queries here).
 export { listMessagesBefore, listMessagesArea, lastLimitUntil, hasMessagesBefore, getMessageRow };
+// Some rows of a history instead of all of them (see messagesOf).
+export { messagesOf, messagePart, countMessages, newestMessage, messagesSince };

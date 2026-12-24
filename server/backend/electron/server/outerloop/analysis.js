@@ -48,12 +48,12 @@ export function analysisHistory(chat, q) {
   const keep = q.includeTools === undefined || truthy(q.includeTools) ? CHAT_STATUS_ROLES.tools : CHAT_STATUS_ROLES.messages;
   const cap = count(q.maxChars, 1200, 80, 8000);
   const limit = count(q.limit, 40, 1, 200);
-  const all = store.listMessages(chat.id).filter((r) => keep.has(r.role));
+  const total = store.countMessages(chat.id, [...keep]);
   // `from` = number of the first row in the filtered sequence (0-based); without `from` the last `limit`.
-  const start = empty(q.from) ? Math.max(0, all.length - limit) : count(q.from, 0, 0, Math.max(0, all.length));
-  const part = all.slice(start, start + limit);
+  const start = empty(q.from) ? Math.max(0, total - limit) : count(q.from, 0, 0, total);
+  const part = store.messagePart(chat.id, [...keep], start, limit);
   return ok({
-    ...header(chat), total: all.length, from: start, until: start + part.length,
+    ...header(chat), total, from: start, until: start + part.length,
     lines: part.map((r) => ({ row: r.id, role: r.role, at: r.ts, text: chatStatusRow(r, cap) })),
   });
 }

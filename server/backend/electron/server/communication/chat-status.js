@@ -46,8 +46,7 @@ function chatStatusRow(r, cap = CHAT_STATUS_ROW_MAX) {
 // on either side, communication/target-chat.js), otherwise the start of the chat. `reader` is the chat that reads.
 export function lastExchange(fromChat, toChatId) {
   let last = 0;
-  for (const r of store.listMessages(fromChat.id)) {
-    if (r.role !== MESSAGE_OUT) continue;
+  for (const r of store.messagesOf(fromChat.id, [MESSAGE_OUT])) {
     const o = sentCard(r.text);
     if (o?.to?.chatId === toChatId && (r.ts || 0) > last) last = r.ts || 0;
   }
@@ -63,11 +62,11 @@ function chatStatusSince(reader, chat, sinceRaw) {
   return last ? { since: last, source: "message" } : { since: chat.createdAt || 0, source: "chat_begin" };
 }
 function chatStatusSituation(chat, since, tz) {
-  const rows = store.listMessages(chat.id);
+  const history = store.messagesSince(chat.id, since);
   const isRunning = running.has(chat.id);
   const run = isRunning ? store.listActiveRuns().find((r) => r.chatId === chat.id) : null;
   const card = openAskOf(chat.id);
-  const last = rows.length ? rows[rows.length - 1].ts : chat.createdAt;
+  const last = history.last || chat.createdAt;
   return {
     chatId: chat.id, title: chatDisplayName(chat), projectId: chat.projectId || null,
     running: isRunning, runSinceS: isRunning ? Math.max(0, Math.round((Date.now() - (run?.startedAt || Date.now())) / 1000)) : null,
@@ -75,7 +74,7 @@ function chatStatusSituation(chat, since, tz) {
     card: card ? { requestId: card.requestId, questions: card.questions.map((q) => q?.question || q?.header || "").filter(Boolean) } : null,
     lastActivity: last ? wallTimeText(last, tz) : null,
     since: wallTimeText(since, tz),
-    rows: rows.filter((r) => (r.ts || 0) >= since).length, rowsTotal: rows.length,
+    rows: history.rows, rowsTotal: store.messageStats(chat.id).total,
     // Archive: ONLY for archived chats — they are read-only. No agent message brings them back (communication/target-chat.js
     // refuses an archived target).
     ...(chat.archivedAt ? { archived: true } : {}),
@@ -96,7 +95,7 @@ function chatStatusHistory(chat, since, filter, { fromId, ofFront = false, max =
   const keep = CHAT_STATUS_ROLES[filter] || CHAT_STATUS_ROLES.messages;
   const withWaterline = fromId !== undefined && fromId !== null;
   const start = Number(fromId) || 0;
-  const raw = store.listMessages(chat.id).filter((r) => (r.ts || 0) >= since && keep.has(r.role) && (!withWaterline || Number(r.id) > start));
+  const raw = store.messagesOf(chat.id, [...keep], { since, after: withWaterline ? start : 0 });
   const until = withWaterline ? { untilId: raw.reduce((m, r) => Math.max(m, Number(r.id) || 0), start) } : {};
   const all = raw.map((r) => ({ role: r.role, at: r.ts, text: chatStatusRow(r) }));
   const weight = (z) => z.text.length + 24;
@@ -128,7 +127,7 @@ function chatStatusHistoryOfFront(chat, since, filter, { fromId, max = CHAT_STAT
   const cap = Math.max(1, Math.min(CHAT_STATUS_RAW_MAX, Number(max) || CHAT_STATUS_RAW_MAX));
   const keep = CHAT_STATUS_ROLES[filter] || CHAT_STATUS_ROLES.messages;
   const start = Number(fromId) || 0;
-  const raw = store.listMessages(chat.id).filter((r) => (r.ts || 0) >= since && keep.has(r.role) && Number(r.id) > start);
+  const raw = store.messagesOf(chat.id, [...keep], { since, after: start });
   const all = raw.map((r) => ({ role: r.role, at: r.ts, row: Number(r.id) || 0, text: chatStatusRow(r) }));
   const weight = (z) => z.text.length + 24;
   const rows = [];

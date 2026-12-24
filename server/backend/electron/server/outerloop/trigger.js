@@ -58,12 +58,7 @@ function start(agent, chat, trigger) {
 // Is the latest row of role `user` a message of an outer loop agent? (Only asked if an agent with "after every run end"
 // is active.)
 function selfWoken(chatId) {
-  const rows = store.listMessages(chatId);
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    if (rows[i].role !== "user") continue;
-    return readMessage(rows[i].text)?.kind === "outer_loop";
-  }
-  return false;
+  return readMessage(store.newestMessage(chatId, ["user"])?.text)?.kind === "outer_loop";
 }
 
 // ── Quiet ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

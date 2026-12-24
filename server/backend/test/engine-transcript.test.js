@@ -316,7 +316,7 @@ test("question rule: ONE version for openAskOf and the engine transcript (runs/q
   const read = (rel) => fs.readFileSync(new URL(rel, server), "utf8");
   assert.match(read("providers/transcript.js"), /import \{[^}]*\bcardsHistory\b[^}]*\} from "\.\.\/runs\/question-history\.js"/);
   assert.match(read("runs/ask.js"), /import \{[^}]*\bcardsHistory\b[^}]*\} from "\.\/question-history\.js"/);
-  assert.match(read("runs/ask.js"), /function openAskOf\(chatId\) \{[^}]*cardsHistory\(store\.listMessages\(chatId\)/);
+  assert.match(read("runs/ask.js"), /function openAskOf\(chatId\) \{[\s\S]{0,600}?return cardsHistory\(rows,/);
   const defined = [];
   const go = (dir) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

@@ -153,7 +153,7 @@ export function summary(text) {
 function shortOf(chatId, resultText = "") {
   let text = String(resultText || "").trim();
   if (!text) {
-    try { text = store.listMessages(chatId).filter((m) => m.role === "assistant").map((m) => m.text).pop() || ""; } catch { /* no text, no teaser */ }
+    try { text = store.newestMessage(chatId, ["assistant"])?.text || ""; } catch { /* no text, no teaser */ }
   }
   return summary(text);
 }
