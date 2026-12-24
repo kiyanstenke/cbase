@@ -3,7 +3,7 @@
 // linked worktree, the project container and a copy (fake docker: the commands really run, IN_CONTAINER says where).
 //   (1) A rebase over several commits: the tree names it (step, branch, commit, files in conflict), "continue" refuses with the files while
 //       conflicts are open, goes on after staging — also after a commit by hand — and ends on the branch with EVERY commit.
-//   (2) What becomes empty: a rebase drops it, a cherry-pick says so (OPERATION_EMPTY) and "skip" goes on.
+//   (2) What becomes empty: a rebase drops it and is asked about it first, a cherry-pick says so (OPERATION_EMPTY) and "skip" goes on.
 //   (3) A cherry-pick of a range, a revert, a merge: continue and abort; HEAD is where it was before, or carries every commit.
 //   (4) A rebase stopped at "edit": no "skip", staged changes go into the commit, unstaged ones are named.
 //   (5) The question: an untouched conflict is aborted at once; a resolved one, a resolved commit of an earlier step, an amended commit is
@@ -20,6 +20,8 @@
 //  (14) A submodule in conflict: untouched it is no resolved file.
 //  (15) Conflict markers left in a file: "Commit" that stages everything, a commit in the middle and "Continue" refuse and name the file; a
 //       file resolved but not staged is committed, and so are a heading of seven "=" and markers one of the sides brings itself.
+//  (16) A conflict in a fixup or squash is a stop like that of a pick (skip is there, untouched it names no file); a merge step of a rebase
+//       with merges carries the subject of the merge.
 // COUNTER-TESTS (each shown red once):
 //   runOperation without the comparison of `state`                       => (6) red (the second skip drops another commit)
 //   `alone` without the lock                                             => (6) red
@@ -38,6 +40,8 @@
 //   the sides of a submodule not asked                                   => (14) red
 //   refuseMarkersInCommit empty · refuseMarkers empty before "continue"  => (15) red
 //   leftoverMarkers without the comparison with the sides                => (15) red
+//   "continue" without the question for a commit nothing is left of      => (2) red
+//   a fixup read like "edit" · the subject of a merge cut like a pick's  => (16) red
 //   READ_OPERATION missing in the read bundle                            => (1) red in the container and the copy
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/git-operation.test.js
 import assert from "node:assert/strict";
@@ -169,11 +173,15 @@ atHome("(1) a step finished with a commit by hand: the rest is still there and i
   assert.deepEqual(w.subjects(), ["base", "m", "by hand", "c2", "c3"]);
 });
 
-atHome("(2) a commit that becomes empty: dropped by the rebase, named by the cherry-pick", async (w) => {
+atHome("(2) a commit that becomes empty: asked about by the rebase, named by the cherry-pick", async (w) => {
   const { c1, c3 } = twoBranches(w);
   await git.gitRebase(w.root, "", "main", w.opts);
   await stage(w, "f.txt", text({ 2: "two-m" }));
-  await w.act("continue");
+  // Resolved to what is there, or the file discarded: going on would leave the commit out without a word.
+  for (const action of ["continue", "skip"]) assert.equal((await w.refused(w.act(action), "OPERATION_LOSES")).loses.dropped.subject, "c1", action);
+  const { confirm, error } = await w.refused(w.act("continue"), "OPERATION_LOSES");
+  assert.match(error, /c1/);
+  await w.act("continue", { confirm });
   assert.equal(await w.op(), null);
   assert.deepEqual(w.subjects(), ["base", "m", "c2", "c3"]);
 
@@ -522,6 +530,41 @@ atHome("(15) lines that only look like markers, or belong to the text", async (w
   assert.deepEqual((await w.refused(git.gitCommit(w.root, "", "all", { ...w.opts, all: true }), "OPERATION_MARKERS")).files, ["f.txt"]);
 });
 
+atHome("(16) a conflict in a fixup or a squash: pending, with skip, and untouched no file is named", async (w) => {
+  w.g("checkout", "-q", "-b", "feat");
+  w.commit("A", { "a.txt": "a\n" }); w.commit("B", { "f.txt": text({ 9: "nine-f" }) }); w.commit("C", { "k.txt": "k\n" });
+  w.g("checkout", "-q", "main"); w.commit("m", { "f.txt": text({ 9: "nine-m" }) }); w.g("checkout", "-q", "feat");
+  for (const word of ["fixup", "squash"]) {
+    await withEnvironment({ GIT_SEQUENCE_EDITOR: `sed -i.bak '2,3s/^pick/${word}/'` }, async () => { assert.throws(() => w.g("rebase", "-q", "-i", "main")); });
+    const op = await w.op();
+    assert.deepEqual([op.pending, op.actions, op.commit.subject, op.conflicts], [true, ["continue", "skip", "abort"], "B", 1], word);
+    await w.ask("abort", op);
+    assert.equal(await w.op(), null);
+  }
+  await withEnvironment({ GIT_SEQUENCE_EDITOR: "sed -i.bak '2,3s/^pick/fixup/'" }, async () => { assert.throws(() => w.g("rebase", "-q", "-i", "main")); });
+  const q = await w.refused(w.act("skip"), "OPERATION_LOSES");
+  assert.deepEqual([q.loses.dropped.subject, q.loses.files], ["B", []]);
+  await w.act("skip", { confirm: q.confirm });
+  assert.deepEqual([await w.op(), w.subjects(), w.read("k.txt"), w.read("f.txt")], [null, ["base", "m", "A"], "k\n", text({ 9: "nine-m" })]);
+});
+
+atHome("(16) a merge step of a rebase with merges: its subject, and resolved to the own side git would leave it out", async (w) => {
+  w.g("checkout", "-q", "-b", "side"); w.commit("s1", { "f.txt": text({ 2: "two-s" }) });
+  w.g("checkout", "-q", "main"); w.g("checkout", "-q", "-b", "feat"); w.commit("a1", { "f.txt": text({ 2: "two-a" }) });
+  assert.throws(() => w.g("merge", "side"));
+  w.commit("merged side # with a sign", { "f.txt": text({ 2: "two-s-a" }) });
+  w.g("checkout", "-q", "main"); w.commit("m", { "g.txt": "m\n" }); w.g("checkout", "-q", "feat");
+  assert.throws(() => w.g("rebase", "--rebase-merges", "main"));
+  assert.equal((await w.op()).commit.subject, "merged side # with a sign");
+  await stage(w, "f.txt", text({ 2: "two-a" }));
+  const { error } = await w.refused(w.act("continue"), "OPERATION_LOSES");
+  assert.match(error, /Merge [0-9a-f]{8} merged side # with a sign fällt/);
+  await stage(w, "f.txt", text({ 2: "two-s-a" }));
+  await w.act("continue");
+  assert.equal(await w.op(), null);
+  assert.equal(w.g("rev-list", "--count", "--merges", "HEAD"), "1");
+});
+
 everywhere("(6) the state of the repo decides: another operation, a step further, none, two clicks at once", async (w) => {
   const { c1 } = twoBranches(w);
   const none = { kind: "rebase", state: "x" };
@@ -692,6 +735,8 @@ test("the older rebase over patches (`--apply`) and the reftable format are read
     assert.throws(() => w.g("rebase", "--apply", "main"));
     const op = await w.op();
     assert.deepEqual([op.kind, op.step, op.total, op.branch, op.commit, op.actions], ["rebase", 1, 3, "feat", { hash: c1.slice(0, 8), subject: "c1" }, ["continue", "skip", "abort"]]);
+    await stage(w, "f.txt", text({ 2: "two-m" }));
+    await w.refused(w.act("continue"), "OPERATION_EMPTY"); // this one cannot leave it out by itself
     await stage(w, "f.txt", text({ 2: "both" }));
     await w.refused(w.act("abort"), "OPERATION_LOSES");
     await w.act("continue");

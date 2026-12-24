@@ -78,6 +78,7 @@ export const OPERATION_SCRIPT = [
   "exit 0",
 ].join("\n");
 
+const MERGE_STEP = /^(merge|m)\b/; // a line of the todo list of a rebase with merges
 const HASH = /^[0-9a-f]{7,64}$/;
 const oneLine = (s) => String(s ?? "").split("\n")[0].trim().slice(0, 300);
 const short = (hash) => String(hash).slice(0, 8);
@@ -92,7 +93,7 @@ export function parseOperation(out) {
   const sequence = v.has("sequencer/todo") ? (/^revert\b/.test(v.get("sequencer/todo")) ? "revert" : "cherry-pick") : null;
   const dir = v.has("rebase-merge/orig-head") ? "rebase-merge" : v.has("rebase-apply/orig-head") ? "rebase-apply" : null;
   const done = v.get("rebase-merge/done") ?? "";
-  const byHand = pick && pick !== v.get("REBASE_HEAD") ? "cherry-pick" : revert ? "revert" : sequence ?? (merge && !/^(merge|m)\b/.test(done) ? "merge" : null);
+  const byHand = pick && pick !== v.get("REBASE_HEAD") ? "cherry-pick" : revert ? "revert" : sequence ?? (merge && !MERGE_STEP.test(done) ? "merge" : null);
   const kind = dir && !byHand ? "rebase" : pick ? "cherry-pick" : byHand;
   if (!kind) return null;
 
@@ -107,9 +108,12 @@ export function parseOperation(out) {
     op.branch = /^refs\/heads\//.test(at("head-name") ?? "") ? oneLine(at("head-name")).slice("refs/heads/".length) : null;
     op.onto = HASH.test(at("onto") ?? "") ? short(at("onto")) : null;
     const hash = at(dir === "rebase-merge" ? "stopped-sha" : "original-commit") ?? "";
-    // `amend`: the commit stands already and may be changed ("edit"); a commit by hand takes MERGE_MSG away.
-    op.pending = dir === "rebase-apply" || (HASH.test(hash) && !v.has("rebase-merge/amend") && v.has("MERGE_MSG"));
-    const subject = dir === "rebase-apply" ? v.get("rebase-apply/final-commit") : /^\S+ (?:-[cC] )?[0-9a-f]{7,64} (?:# )?(.*)$/.exec(oneLine(done))?.[1] ?? message;
+    // `amend`: the commit stands already and may be changed ("edit") — or a fixup or squash is to go into it and has a conflict. A commit by
+    // hand takes MERGE_MSG away.
+    const amends = v.has("rebase-merge/amend") && !/^(fixup|f|squash|s)\b/.test(oneLine(done)) && !pick;
+    op.pending = dir === "rebase-apply" || (HASH.test(hash) && !amends && v.has("MERGE_MSG"));
+    // "pick <hash> # <subject>", "merge -C <hash> <branch> # <subject>"
+    const subject = dir === "rebase-apply" ? v.get("rebase-apply/final-commit") : MERGE_STEP.test(done) ? / # (.*)$/.exec(oneLine(done))?.[1] ?? message : /^\S+ (?:-[cC] )?[0-9a-f]{7,64} (?:# )?(.*)$/.exec(oneLine(done))?.[1] ?? message;
     if (HASH.test(hash)) op.commit = { hash: short(hash), subject: oneLine(subject) };
     op.away = /^ref: refs\/heads\/(.+)$/.exec(oneLine(v.get("HEAD")))?.[1] ?? null;
     if (op.away) op.pending = false;
@@ -126,6 +130,7 @@ export function parseOperation(out) {
   // For the actions only — not part of the answer.
   const stopped = kind === "rebase" ? v.get(`${dir}/${dir === "rebase-merge" ? "stopped-sha" : "original-commit"}`) : kind === "merge" ? merge : kind === "cherry-pick" ? pick : revert && `${revert}^`;
   Object.defineProperty(op, "at", { enumerable: false, value: {
+    mergeStep: MERGE_STEP.test(done), patches: dir === "rebase-apply",
     sides: stopped ? stopped.split("\n") : [],
     origHead: v.get(`${dir}/orig-head`), onto: v.get(`${dir}/onto`), start: v.get("sequencer/head"), safety: v.get("sequencer/abort-safety"),
   } });
@@ -266,11 +271,15 @@ async function lost(repo, op, action) {
   // HEAD moved since the last pick: `--abort` then takes nothing back, it only forgets the sequence.
   if (action === "abort" && op.at.start && op.at.safety !== head) return nothing;
   const ignored = await inTheWay(repo, op, action);
-  if (action === "continue") return { ...nothing, ignored };
   const inIndex = await staged(repo);
+  if (action === "continue") {
+    // Nothing is left of the stopped commit (its file was discarded): a rebase goes on without a word and leaves it out, like a skip — also
+    // a merge resolved to the own side, and with it the commits it was to bring in.
+    const gone = op.kind === "rebase" && op.pending && !inIndex.length;
+    if (gone && op.at.patches) throw emptyStop(op);
+    return { ...nothing, ignored, dropped: gone ? op.commit : null };
+  }
   if (op.kind !== "rebase") await refuseHalfStaged(repo, inIndex);
-  // The stopped commit is empty: skipping drops nothing of it — only a rebase throws away what else was changed.
-  if (action === "skip" && !inIndex.length) return op.kind === "rebase" ? { ...nothing, ignored, files: await names(repo, "--ignore-submodules=dirty", "HEAD") } : { ...nothing, ignored };
   let files = await changedFiles(repo, op);
   if (op.kind !== "rebase") { const touched = new Set(inIndex); files = files.filter((f) => touched.has(f)); }
   let commits = [];
@@ -285,13 +294,14 @@ async function lost(repo, op, action) {
 const losesAnything = (l) => Boolean(l.files.length || l.ignored.length || l.commits.length || l.moved.length || l.dropped);
 function question(op, action, loses) {
   const parts = [];
-  if (loses.dropped) parts.push(T`The commit ${commitText(loses.dropped)} is left out of the branch.`);
+  if (loses.dropped && action === "continue") parts.push(T("Nothing of its changes is staged."));
+  if (loses.dropped) parts.push(op.at.mergeStep ? T`The merge ${commitText(loses.dropped)} is left out of the branch, with the commits it brings in.` : T`The commit ${commitText(loses.dropped)} is left out of the branch.`);
   if (loses.files.length) parts.push(`${T("These files were resolved or changed since git stopped — that work is lost:")}\n${listed(loses.files)}`);
   if (loses.ignored.length) parts.push(`${T("These files are ignored by git and would be overwritten:")}\n${listed(loses.ignored)}`);
   if (loses.commits.length) parts.push(`${op.kind === "rebase" ? T("These commits exist only in this rebase and would be on no branch afterwards:") : T("These commits were made by this run and are taken back:")}\n${listed(loses.commits.map(commitText))}`);
   if (loses.moved.length) parts.push(`${T`The branch "${op.branch}" goes back to where the rebase began — these commits came onto it since:`}\n${listed(loses.moved.map(commitText))}`);
   const confirm = crypto.createHash("sha256").update(JSON.stringify([action, op.state, loses])).digest("hex").slice(0, 20);
-  const front = action === "skip" ? T("Skip this commit?") : action === "quit" ? T("End the rebase?") : action === "continue" ? T`Continue the ${nameOf(op.kind)}?` : T`Abort the ${nameOf(op.kind)}?`;
+  const front = action === "skip" ? T("Skip this commit?") : action === "quit" ? T("End the rebase?") : action === "continue" ? (loses.dropped ? T("Go on without this commit?") : T`Continue the ${nameOf(op.kind)}?`) : T`Abort the ${nameOf(op.kind)}?`;
   return refusal(409, "OPERATION_LOSES", `${front}\n${parts.join("\n")}`, { confirm, action, loses: { ...loses, files: loses.files.slice(0, 200), ignored: loses.ignored.slice(0, 200), commits: loses.commits.slice(0, 200), moved: loses.moved.slice(0, 200) } });
 }
 
