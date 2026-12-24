@@ -144,6 +144,10 @@ function initDynWorkflowRunSchema() {
   db.exec(`CREATE INDEX IF NOT EXISTS dyn_workflow_journal_agent ON dyn_workflow_journal(${AGENT_EXPRESSION}) WHERE kind = 'started'`);
 }
 
+// The columns mapRun reads. The script texts are not among them: up to half a megabyte each, and every list of runs would carry
+// them along — they have queries of their own (dynWorkflowScript, dynChildScript).
+const RUN_COLUMNS = `id, task_id, chat_id, name, meta, script_path, output_path, call_id, status, error, stopped_of, returnValue, agent_count,
+  started_at, ended_at, args, attempts, resume_of, budget_total, budget_consumed, instance_identifier, attempt_from_journal, attempt_from_event, end_ordered`;
 const read = (raw, preset) => { try { return raw == null ? preset : JSON.parse(raw); } catch { return preset; } };
 const mapRun = (r) => (!r ? null : {
   runId: r.id, taskId: r.task_id, chatId: r.chat_id, name: r.name, meta: read(r.meta, {}), scriptPath: r.script_path,
@@ -180,9 +184,8 @@ function endDynRun(runId, { status, error = "", returnValue = null, agentCount =
       status === "interrupted" && ordered === true ? 1 : 0, noticeOwed ? 1 : 0, Date.now(), runId).changes > 0;
 }
 
-const readDynRun = (runId) => mapRun(db.prepare("SELECT * FROM dyn_workflow_runs WHERE id = ?").get(runId));
-/** The script text a run was started with — `null` for a run from before the column. A query of its own: it is long, and no list
- *  of runs needs it. */
+const readDynRun = (runId) => mapRun(db.prepare(`SELECT ${RUN_COLUMNS} FROM dyn_workflow_runs WHERE id = ?`).get(runId));
+/** The script text a run was started with — `null` for a run from before the column. */
 const dynWorkflowScript = (runId) => db.prepare("SELECT script FROM dyn_workflow_runs WHERE id = ?").get(runId)?.script ?? null;
 /** The script a workflow() of this run got at its first call under this reference — `null` before it. */
 function dynChildScript(runId, reference) {
@@ -198,18 +201,18 @@ function keepDynChildScript(runId, reference, child) {
   return child;
 }
 /** A run via run id OR task id, only in this chat. */
-const dynRunInChat = (chatId, id) => mapRun(db.prepare("SELECT * FROM dyn_workflow_runs WHERE chat_id = ? AND (id = ? OR task_id = ?)").get(chatId, id, id));
+const dynRunInChat = (chatId, id) => mapRun(db.prepare(`SELECT ${RUN_COLUMNS} FROM dyn_workflow_runs WHERE chat_id = ? AND (id = ? OR task_id = ?)`).get(chatId, id, id));
 /** The running ones (status "running") — with `chatId` only those of this chat. */
 function dynRunsOpen(chatId = "") {
   const rows = chatId
-    ? db.prepare("SELECT * FROM dyn_workflow_runs WHERE status = 'running' AND chat_id = ? ORDER BY started_at").all(chatId)
-    : db.prepare("SELECT * FROM dyn_workflow_runs WHERE status = 'running' ORDER BY started_at").all();
+    ? db.prepare(`SELECT ${RUN_COLUMNS} FROM dyn_workflow_runs WHERE status = 'running' AND chat_id = ? ORDER BY started_at`).all(chatId)
+    : db.prepare(`SELECT ${RUN_COLUMNS} FROM dyn_workflow_runs WHERE status = 'running' ORDER BY started_at`).all();
   return rows.map(mapRun);
 }
 /** The runs of a chat for the progress tree: the most recent `limit`, newest first, and how many there are in total
  *  — whoever truncates must be able to say so. */
 function dynRunsInChat(chatId, limit) {
-  const runs = db.prepare("SELECT * FROM dyn_workflow_runs WHERE chat_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?").all(chatId, Number(limit) || 0).map(mapRun);
+  const runs = db.prepare(`SELECT ${RUN_COLUMNS} FROM dyn_workflow_runs WHERE chat_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?`).all(chatId, Number(limit) || 0).map(mapRun);
   const total = Number(db.prepare("SELECT COUNT(*) AS n FROM dyn_workflow_runs WHERE chat_id = ?").get(chatId)?.n) || 0;
   return { runs, total };
 }
@@ -220,7 +223,7 @@ function interruptDynRuns(reason) {
     .run(String(reason || ""), Date.now()).changes) || 0;
 }
 /** What the restart continues: the interrupted runs, oldest first. */
-const dynRunsInterrupted = () => db.prepare("SELECT * FROM dyn_workflow_runs WHERE status = 'interrupted' ORDER BY started_at").all().map(mapRun);
+const dynRunsInterrupted = () => db.prepare(`SELECT ${RUN_COLUMNS} FROM dyn_workflow_runs WHERE status = 'interrupted' ORDER BY started_at`).all().map(mapRun);
 /** Pick up an interrupted run again and count the attempt — `true` if THIS call did it. Counting only happens after
  *  an end that was NOT orderly (`end_ordered`, see schema): a deploy costs no attempt, a crash does; the marker
  *  falls in the same statement (the new attempt has no end yet). Likewise the boundary of the new attempt
@@ -237,7 +240,7 @@ const abandonDynRun = (runId, error, { noticeOwed = false } = {}) => db.prepare(
 /** The completion notice of this run's end is delivered (or its chat takes none any more). */
 const dynNoticeSent = (runId) => db.prepare("UPDATE dyn_workflow_runs SET notice_owed = 0 WHERE id = ? AND notice_owed = 1").run(runId).changes > 0;
 /** The ended runs whose completion notice is still owed, oldest first. */
-const dynNoticesOwed = () => db.prepare("SELECT * FROM dyn_workflow_runs WHERE notice_owed = 1 ORDER BY ended_at").all().map(mapRun);
+const dynNoticesOwed = () => db.prepare(`SELECT ${RUN_COLUMNS} FROM dyn_workflow_runs WHERE notice_owed = 1 ORDER BY ended_at`).all().map(mapRun);
 /** The runs of a deleted chat with journal, transcripts, events and the (legacy) ToDo lists of its agents. */
 function deleteDynRuns(chatId) {
   for (const t of ["dyn_workflow_journal", "dyn_workflow_agent_history", "dyn_workflow_events"]) {

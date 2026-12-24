@@ -285,6 +285,26 @@ test("the scripts of workflow() belong to the run too: as they were at their fir
   }
 });
 
+// Counter-test: `SELECT *` in one of the queries => red.
+test("no list of runs reads the script texts", async () => {
+  await withAgentsServer(async (ctx) => {
+    await ultracodeOn(ctx.base, ctx.chat.id);
+    const r = await startAt(ctx, ctx.chat.id, "a", { script: script("short", "return 1;") });
+    await notMoreRunning(r.runId);
+    const seen = [];
+    const { prepare } = rawDb;
+    rawDb.prepare = function (sql) { seen.push(sql); return prepare.call(this, sql); };
+    try {
+      store.readDynRun(r.runId); store.dynRunInChat(ctx.chat.id, r.runId); store.dynRunsOpen(); store.dynRunsOpen(ctx.chat.id);
+      assert.equal(store.dynRunsInChat(ctx.chat.id, 5).runs[0].name, "short"); store.dynRunsInterrupted(); store.dynNoticesOwed();
+    } finally { delete rawDb.prepare; }
+    const lists = seen.filter((q) => /FROM dyn_workflow_runs/.test(q) && !/COUNT/.test(q));
+    assert.equal(lists.length, 7, lists.join("\n"));
+    assert.deepEqual(lists.filter((q) => /\*|\bscript\b|child_scripts/.test(q)), []);
+    await ctx.waitForIdle();
+  }, { claude });
+});
+
 test("attempt cap: a continuation that throws at every start becomes an error row and an attempt — given up after the cap and reported to the chat; the server process lives", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, chat, root } = ctx;
