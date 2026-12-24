@@ -124,7 +124,7 @@ export function codexCopies(threadId, dirs) {
 }
 
 // A file to its target via tmp + rename, timestamps along (the rule "newest wins" compares real work).
-// `link`: a hard link where possible (runtime-write.js) — only for the way back out of a runtime folder that goes afterwards.
+// `link`: on a full disk a hard link (runtime-write.js) — only for the way back out of a runtime folder that goes afterwards.
 function copyFile(from, to, { link = false } = {}) {
   if (copyInRuntimeFolder(from, to, { times: true, link })) return; // one side in the runtime folder (see header)
   fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -139,10 +139,10 @@ function copyFile(from, to, { link = false } = {}) {
 // A folder likewise: first completely next to it, then into its place in one move.
 // If one side lies in the runtime folder (see header): cloned without links, deleted and renamed via pinned folders.
 const removeTree = (p) => { if (!removeInRuntimeFolder(p)) fs.rmSync(p, { recursive: true, force: true }); };
-function copyFolder(from, to, { link = false } = {}) {
+function copyFolder(from, to) {
   const tmp = `${to}.transfer-${process.pid}-${Date.now()}`;
   let k;
-  try { k = cloneWithoutReference(from, tmp, { link }); } catch (e) { try { removeTree(tmp); } catch { /* leftover */ } throw e; }
+  try { k = cloneWithoutReference(from, tmp); } catch (e) { try { removeTree(tmp); } catch { /* leftover */ } throw e; }
   if (k) {
     try {
       if (k.kind !== "folder") throw Object.assign(new Error(`not a folder: ${from}`), { code: "ENOFILE" });
@@ -157,6 +157,20 @@ function copyFolder(from, to, { link = false } = {}) {
     fs.rmSync(to, { recursive: true, force: true });
     fs.renameSync(tmp, to);
   } catch (e) { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* leftover */ } throw e; }
+}
+
+// The time of a copy is only as exact as utimes sets it.
+const missingOrOlder = (q, z) => !z
+  || (!(q.ino === z.ino && q.dev === z.dev) && q.mtimeMs > z.mtimeMs && (q.size !== z.size || q.mtimeMs - z.mtimeMs >= 1));
+// What a folder has that is missing at the target or older there, file by file — nothing there is removed. → whether something came along.
+function bringFolderAlong(from, to, { link }) {
+  let n = 0;
+  const take = (q, z) => missingOrOlder(q, z) && ++n > 0;
+  const filter = (a, b) => fs.lstatSync(a).isDirectory() || take(fs.lstatSync(a), fs.lstatSync(b, { throwIfNoEntry: false }));
+  const k = cloneWithoutReference(from, to, { take, link });
+  if (k && k.error.length) throw Object.assign(new Error(`not copied completely: ${k.error.join("; ")}`), { code: "EINCOMPLETE" });
+  if (!k) fs.cpSync(from, to, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter });
+  return n > 0;
 }
 
 /**
@@ -245,11 +259,13 @@ function sessionIdsIn(home, kind, unreadable) {
  * Fetch EVERY session of one home back into another (deleting a project fetches them from its home into the
  * backend's before the instance row falls — after that nobody searches there any more). Per session id, not per
  * chat: also that of a chat that left the project without a new turn, and those of its subagents. The newest copy
- * wins as in the transfer; if it already lies at the target, everything stays ("present"). Claude: into the slug of the
+ * wins as in the transfer; if it already lies at the target, it stays ("present"). The folder `<sid>/` goes by its own files, not by
+ * the age of the `.jsonl`: what is missing at the target or older there comes along in any case (after a deletion that broke off the
+ * session may have been continued in the project). Claude: into the slug of the
  * copy that already lies at the target (the CLI finds that one there in the slug of its cwd — it is overwritten, no
  * second one next to it), otherwise into the slug of the source (`--resume` finds it in EVERY slug of the same
  * home). Codex: the same relative path (pullCodexRollout). The source stays. Never throws: a failure is in the
- * report as "error". `link`: hard links instead of copies where possible (`from` is removed afterwards and nobody writes there any more).
+ * report as "error". `link`: on a full disk hard links instead of copies (`from` is removed afterwards).
  * @param {{ kind: "claude"|"codex", from: string, target: string, link?: boolean }} o
  * @returns {Array<{ kind: string, sid: string, status: "present"|"copied"|"error", target: string|null, error?: string }>}
  */
@@ -266,12 +282,13 @@ export function fetchSessionsBack({ kind, from, destination, link = false }) {
         continue;
       }
       const atTarget = arrange(claudeCopies(sid, [destDir]), () => 0);
-      const [newest] = arrange([...claudeCopies(sid, [ofDir]), ...atTarget], (k) => (k.dir === destDir ? 1 : 0));
-      if (newest.dir === destDir) { report.push({ kind, sid, status: "present", target: newest.file }); continue; }
+      const there = claudeCopies(sid, [ofDir]);
+      const [newest] = arrange([...there, ...atTarget], (k) => (k.dir === destDir ? 1 : 0));
       const target = path.join(destDir, "projects", atTarget[0]?.slug ?? newest.slug, `${sid}.jsonl`);
-      if (newest.folder) copyFolder(newest.folder, path.join(path.dirname(target), sid), { link });
-      copyFile(newest.file, target, { link });
-      report.push({ kind, sid, status: "copied", target });
+      let came = newest.dir !== destDir;
+      for (const k of there) if (k.folder && bringFolderAlong(k.folder, path.join(path.dirname(target), sid), { link })) came = true;
+      if (newest.dir !== destDir) copyFile(newest.file, target, { link });
+      report.push({ kind, sid, status: came ? "copied" : "present", target });
     } catch (e) {
       report.push({ kind, sid, status: "error", target: null, error: String(e?.message || e) });
     }

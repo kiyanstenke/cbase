@@ -13,13 +13,17 @@
 //       into the runtime folder after the first pass (a file, a session) is kept too.
 //   (6) A full disk does not keep the project from being deleted: hard links, no copy.
 //   (7) Where no link is possible (another volume) copies, with the time of the original — a younger file still wins.
+//   (9) The deletion breaks off after the first pass and the project works on: what lies at the flat place is no second name of its
+//       files, and the second attempt brings along what was written since — also the new files in the folder of a session.
+//   (10) A file somebody still holds open when the folder goes: what is written into it afterwards arrives in the kept one.
 //   (8) What cannot be read below scratch or a browser profile stays behind and is named; the rest is kept, the project goes.
 //
 // COUNTER-TESTS (each red, taken back): keepForTheChats without keepChatFiles ⇒ (1)(3); the runtime folder emptied before the stop ⇒ (2);
 // the error of keepForTheChats swallowed ⇒ (3); undo without effect ⇒ (3); afterRelocation without the former location ⇒ (1);
 // session-transfer.js or runtime-write.js silent about a folder that cannot be read ⇒ (3); removeAll without closeRuntimeFolder ⇒ (5);
 // keepTheRest without catchUp ⇒ (5), without the sessions ⇒ (5); keepFile or the sessions without the link ⇒ (6); without the copy or
-// without its utimes ⇒ (7); STRICT with "scratch" ⇒ (8); playwrightProfiles missing in FIELDS ⇒ (1).
+// without its utimes ⇒ (7); the first pass or the sessions with links without need ⇒ (9), the folder of a session only together with a
+// younger `.jsonl` ⇒ (9); the last pass without links ⇒ (10); STRICT with "scratch" ⇒ (8); playwrightProfiles missing in FIELDS ⇒ (1).
 //
 // Run:  CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/projectbox-keep-chats.test.js
 import assert from "node:assert/strict";
@@ -249,7 +253,8 @@ test("(6) a full disk does not keep a project from being deleted", async () => {
 });
 
 test("(7) without hard links the files are copied with their time, and a younger one still wins", async () => {
-  await withProject(async ({ files, flat, chat, left, at, erase, sid }) => {
+  await withProject(async ({ ctx, fd, files, flat, chat, left, at, erase, sid }) => {
+    const late = dockerWith(ctx, fd, "rm", `printf late > '${path.join(at.outputs, left.id, "late.txt")}'`); // only the last pass sees it
     fs.utimesSync(files.attachment, 2000, 2000);
     const younger = write(path.join(flat.outputs, left.id, "kept.txt"), "younger");
     fs.utimesSync(younger, 3000, 3000);
@@ -257,8 +262,9 @@ test("(7) without hard links the files are copied with their time, and a younger
     const older = write(path.join(flat.outputs, left.id, "newer-here.txt"), "older");
     fs.utimesSync(older, 1000, 1000);
     fs.utimesSync(write(path.join(at.outputs, left.id, "newer-here.txt"), "younger"), 3000, 3000);
-    const r = await failing("EXDEV", [[fs.promises, "link"], [fs, "linkSync"]], () => true, () => erase(true));
+    const r = await failing("EXDEV", [[fs.promises, "link"], [fs, "linkSync"]], () => true, () => erase(true, late));
     assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(read(path.join(flat.outputs, left.id, "late.txt")), "late");
     const copy = path.join(flat.attachments, chat.id, "picture.png");
     assert.deepEqual([read(copy), fs.statSync(copy).mtimeMs], ["picture", 2_000_000]);
     assert.deepEqual([read(younger), read(older)], ["younger", "younger"]);
@@ -281,5 +287,48 @@ test("(8) what cannot be read in the scratch folder stays behind and is named �
     assert.ok(said.includes(closed) && said.includes("in-the-way"), said);
     assert.equal(read(path.join(flat.scratch, chat.id, "note.txt")), "note");
     assert.equal(read(path.join(flat.outputs, chat.id, "workflows", "w1", path.basename(files.script))), "script");
+  });
+});
+
+test("(9) a deletion that breaks off after the first pass: the project works on alone, and the second attempt brings everything along", async () => {
+  await withProject(async ({ fd, files, flat, chat, left, erase, sid, project }) => {
+    fd.errorAt([{ pattern: "^rm " }]);
+    assert.equal((await erase(true)).status, 500);
+    assert.equal(project(), true);
+    const b = claudeCopies(sid, [process.env.CLAUDE_CONFIG_DIR])[0].file;
+    const large = path.join(path.dirname(b), sid, "tool-results", "large.txt");
+    const pairs = [
+      [files.session, b], [files.toolResult, large], [files.output, path.join(flat.outputs, left.id, "report.pptx")],
+      [files.attachment, path.join(flat.attachments, chat.id, "picture.png")], [files.scratch, path.join(flat.scratch, chat.id, "note.txt")],
+    ];
+    for (const [from, to] of pairs) assert.notEqual(fs.statSync(from).ino, fs.statSync(to).ino, `${to} is a second name of the file in the project`);
+
+    // The CLI goes on in the project, past the time of the copy; one new tool result comes without a younger session file.
+    write(path.join(path.dirname(files.toolResult), "second.txt"), "second");
+    const at = fs.statSync(b);
+    fs.appendFileSync(files.session, "{}\n");
+    fs.utimesSync(b, at.atime, new Date(Date.now() + 60_000));
+    fs.appendFileSync(files.output, " continued");
+    fs.utimesSync(files.output, new Date(), new Date(Date.now() + 60_000));
+
+    fd.errorAt([]);
+    const r = await erase(true);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(read(path.join(path.dirname(large), "second.txt")), "second");
+    assert.equal(read(large), "large");
+    assert.equal(read(pairs[2][1]), "report continued");
+  });
+});
+
+test("(10) what is written into a file still open when the folder goes arrives in the kept one", async () => {
+  await withProject(async ({ files, flat, left, at, erase }) => {
+    const log = fs.openSync(files.output, "a");
+    try {
+      const r = await erase(true);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.equal(fs.existsSync(at.root), false);
+      fs.writeSync(log, " and the end");
+    } finally { fs.closeSync(log); }
+    assert.equal(read(path.join(flat.outputs, left.id, "report.pptx")), "report and the end");
   });
 });

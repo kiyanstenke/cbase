@@ -6,14 +6,17 @@
 //
 //   keepChatFiles(projectId) → { chats: [{ chatId, relocated: [{ field, from, destination }] }], leftOut: [path], behind: [text],
 //                                undo(), catchUp() }
-//     HARD LINKS where the volume allows it, otherwise copies: the folder goes afterwards, and nobody writes the files any more. So a
-//     full disk does not keep a project from being deleted — which is when someone wants the space.
+//     COPIES as long as the deletion can still break off: the project then goes on writing its files, and a hard link would be the same
+//     file under two names. Only if the disk is full a link all the same — a full disk must not keep a project from being deleted, that
+//     is when someone wants the space.
 //     ATTACHMENTS AND OUTPUTS complete or not at all: if one file cannot be read or written, it takes back what it created and throws
 //     with the path and the reason — the caller then removes nothing. `undo()` does the same afterwards (another step failed).
 //     SCRATCH AND BROWSER PROFILES as well as possible: whatever a tool put there (the data folder of a database with a foreign owner)
 //     must not make a project undeletable. `behind` names what could not be kept, with the reason.
 //     `catchUp()`: right before the folder goes, the same once more — what has been written since (a browser that was still open) is
-//     younger and comes along. Throws like the first pass, without taking anything back.
+//     younger and comes along. Now nobody opens a file there any more, and the folder goes: HARD LINKS where the volume allows it, also
+//     in place of the copies of the first pass — that is a move, and whoever still holds a file open (a monitor of a chat that left the
+//     project) writes on into the one that was kept. Throws like the first pass, without taking anything back.
 //     Which chats: every chat with a row whose files lie here, whatever project it is in now (a chat that left the project moves its
 //     files only with its next turn). From the flat place that turn takes them on (bringAlongChat). Files of a chat without a row are
 //     leftovers and go with the folder.
@@ -31,6 +34,7 @@ import path from "node:path";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { locationFor } from "./runtime-location.js";
+import { noSpace } from "./runtime-write.js";
 import { SKIP_WHEN_CLONING } from "../browser-profiles.js";
 
 const { promises: fsp, constants } = fs;
@@ -53,7 +57,8 @@ async function keepFile(from, to, { created, last }) {
   if (z && !z.isFile()) throw Object.assign(new Error("not a file at the target"), { code: "EEXIST" });
   if (z && z.ino === q.ino && z.dev === q.dev) return;
   // The time of a copy is only as exact as utimes sets it.
-  if (z && (z.mtimeMs >= q.mtimeMs || (z.size === q.size && q.mtimeMs - z.mtimeMs < 1))) return;
+  const same = z?.size === q.size && Math.abs(q.mtimeMs - z.mtimeMs) < 1;
+  if (z && (same ? !last || !created.has(to) : z.mtimeMs >= q.mtimeMs)) return;
   await fsp.access(from, constants.R_OK); // a link would also succeed for a file nobody can read afterwards
   const tmp = `${to}.keep-${crypto.randomBytes(6).toString("hex")}`;
   const link = () => fsp.link(from, tmp);
@@ -62,12 +67,18 @@ async function keepFile(from, to, { created, last }) {
     await fsp.utimes(tmp, q.atimeMs / 1000, q.mtimeMs / 1000);
   };
   try {
-    // A file already there is not taken back by undo(): as long as that can happen rather a copy, a link would change with the project.
-    const [first, second] = z && !last ? [copy, link] : [link, copy];
-    await first().catch(async (e) => { await fsp.rm(tmp, { force: true }); await second().catch((e2) => { throw second === copy ? e2 : e; }); });
+    if (last) {
+      try { await link(); } catch { if (same) return; await copy(); } // the copy of the first pass is as good
+    } else {
+      await copy().catch(async (e) => {
+        if (!noSpace(e)) throw e;
+        await fsp.rm(tmp, { force: true });
+        await link().catch(() => { throw e; });
+      });
+    }
     await fsp.rename(tmp, to);
   } catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); throw e; }
-  if (!z) created.push(to);
+  if (!z) created.add(to);
 }
 
 // `how.miss(path, error)`: throws (strict) or notes what stays behind.
@@ -76,7 +87,7 @@ async function keepTree(from, to, how) {
     const entries = await fsp.readdir(from, { withFileTypes: true });
     const z = await lstat(to);
     if (z && !z.isDirectory()) throw Object.assign(new Error("not a folder at the target"), { code: "EEXIST" });
-    if (!z) { await fsp.mkdir(to); how.created.push(to); }
+    if (!z) { await fsp.mkdir(to); how.created.add(to); }
     for (const e of entries) {
       if (how.skip?.has(e.name)) continue;
       const a = path.join(from, e.name), b = path.join(to, e.name);
@@ -90,12 +101,12 @@ async function keepTree(from, to, how) {
 export async function keepChatFiles(projectId) {
   const here = locationFor({ projectId, converted: true });
   const flat = locationFor({});
-  const created = [];
+  const created = new Set();
   const leftOut = new Set();
   const behind = new Map(); // path → reason
   const byChat = new Map();
   // Only what this call created, in reverse; a folder something else has been put into since stays.
-  const undo = async () => { for (const p of created.splice(0).reverse()) await fsp.unlink(p).catch(() => fsp.rmdir(p)).catch(() => {}); };
+  const undo = async () => { for (const p of [...created].reverse()) await fsp.unlink(p).catch(() => fsp.rmdir(p)).catch(() => {}); };
   const pass = async (last) => {
     behind.clear();
     for (const [field, chatOf, skip] of FIELDS) {

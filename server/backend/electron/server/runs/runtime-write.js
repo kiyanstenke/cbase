@@ -44,9 +44,10 @@
 //                                        the caller closes). A source outside is opened as before (`copyFileSync`
 //                                        followed it). `onlyIfMissing`: like `existsSync(to)` before (a link with a
 //                                        target counts as there, one without as missing — and falls on rename).
-//                                        `link`: a hard link instead of a copy where that is possible (same volume, the very
-//                                        file that was opened) — ONLY for a source nobody writes any more and that is about
-//                                        to be removed: it needs no space.
+//                                        `link`: if the volume is full, a hard link instead of the copy (same volume, the very
+//                                        file that was opened) — ONLY for a source that is about to be removed. Never without
+//                                        need: if the removal breaks off, both names are one file, and what is written on at the
+//                                        one changes the other.
 //                                        `times`: atime/mtime of the source (milliseconds). The source's mode goes
 //                                        along (as with `copyFileSync`), without setuid/setgid/sticky.
 //   cloneWithoutReference(from, to, { omit, take, link })   a tree (or a file) → { kind, copied, error } | false (no side
@@ -211,6 +212,8 @@ export function createFolderInRuntimeFolder(folder) {
   return true;
 }
 
+/** No space for a copy (a quota counts) — a hard link needs none. */
+export const noSpace = (e) => e?.code === "ENOSPC" || e?.code === "EDQUOT";
 // A hard link `to` to the very file `fd` was opened from. link(2) goes by the name (and follows a link there on some systems): afterwards
 // it is compared, anything else falls again.
 function linkInstead(fd, from, to) {
@@ -267,18 +270,19 @@ export function copyInRuntimeFolder(from, to, { onlyIfMissing = false, times = f
       const tmp = `${name}.copy-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
       const there = link ? lstatOrNull(at(name)) : null;
       if (there?.ino === st.ino && there.dev === st.dev) return "present"; // renaming one name of a file onto another would leave both
-      if (!link || !linkInstead(q.fd, isFd(from) ? from.path : from, at(tmp))) {
-        const z = fs.openSync(at(tmp), O.O_WRONLY | O.O_CREAT | O.O_EXCL | O.O_NOFOLLOW | O.O_NONBLOCK, 0o666);
-        try {
-          copyContent(q.fd, z);
-          fs.fchmodSync(z, st.mode & 0o777);
-          if (times) fs.futimesSync(z, st.atimeMs / 1000, st.mtimeMs / 1000);
-        } catch (e) {
-          fs.closeSync(z);
-          try { fs.unlinkSync(at(tmp)); } catch { /* already gone */ }
-          throw e;
-        }
+      let z = null;
+      try {
+        z = fs.openSync(at(tmp), O.O_WRONLY | O.O_CREAT | O.O_EXCL | O.O_NOFOLLOW | O.O_NONBLOCK, 0o666);
+        copyContent(q.fd, z);
+        fs.fchmodSync(z, st.mode & 0o777);
+        if (times) fs.futimesSync(z, st.atimeMs / 1000, st.mtimeMs / 1000);
         fs.closeSync(z);
+      } catch (e) {
+        if (z !== null) {
+          try { fs.closeSync(z); } catch { /* closing itself failed */ }
+          try { fs.unlinkSync(at(tmp)); } catch { /* already gone */ }
+        }
+        if (!link || !noSpace(e) || !linkInstead(q.fd, isFd(from) ? from.path : from, at(tmp))) throw e;
       }
       try { fs.renameSync(at(tmp), at(name)); } catch (e) { try { fs.unlinkSync(at(tmp)); } catch { /* already gone */ } throw e; }
       return "copied";

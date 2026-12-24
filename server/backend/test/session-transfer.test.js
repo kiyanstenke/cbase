@@ -651,7 +651,7 @@ test("(8) pullSessionsOfTheProject: chat and subagents of a project move in one 
 // ── (9) Back to B when deleting a project ────────────────────────────────────────────────────────────────────────────────
 // fetchSessionsBack: EVERY session of a home (per id, not per chat) — the newest wins; Claude into the slug of the copy that already
 // lies at the target (it is overwritten, no second one next to it), otherwise into that of the source, with `<sid>/`; a newer one at
-// the target stays ("present"); Codex under the same relative path; an empty or missing home is nothing. The path via the routes
+// the target stays ("present"), and yet what its folder `<sid>/` lacks comes along; Codex under the same relative path; an empty or missing home is nothing. The path via the routes
 // (without/with purge, workspace not): see the project-box delete test.
 test("(9) fetchSessionsBack: every session of the project home to B — newest wins, slug of the copy at the target, otherwise the source's", async () => {
   const { fetchSessionsBack } = await import("../electron/server/runs/session-transfer.js");
@@ -668,19 +668,26 @@ test("(9) fetchSessionsBack: every session of the project home to B — newest w
     // s-new-in-b: NEWER in B — stays as it is.
     write(path.join(pc, "s-new-in-b.jsonl"), "project\n", 1000);
     write(path.join(after, ".claude", "projects", "-workspace", "s-new-in-b.jsonl"), "b newer\n", 3000);
+    // Its folder goes file by file: missing and older ones come along, a newer one and one only B has stay.
+    for (const [name, inProject, inB] of [["missing.txt", 2000, 0], ["older.txt", 2000, 1000], ["newer.txt", 1000, 2000], ["only-b.txt", 0, 1000]]) {
+      if (inProject) write(path.join(pc, "s-new-in-b", "tool-results", name), "project", inProject);
+      if (inB) write(path.join(after, ".claude", "projects", "-workspace", "s-new-in-b", "tool-results", name), "b", inB);
+    }
     // Codex: the same relative path.
     const rel = path.join("sessions", "2026", "09", "29", "rollout-2026-09-29T10-00-00-t-back.jsonl");
     write(path.join(from, ".codex", rel), "r\n", 2000);
 
     const claude = fetchSessionsBack({ kind: "claude", from: path.join(from, ".claude"), destination: path.join(after, ".claude") });
-    assert.deepEqual(claude.map((z) => [z.sid, z.status]), [["s-new", "copied"], ["s-new-in-b", "present"], ["s-old-in-b", "copied"]]);
+    assert.deepEqual(claude.map((z) => [z.sid, z.status]), [["s-new", "copied"], ["s-new-in-b", "copied"], ["s-old-in-b", "copied"]]);
     const b = (slug, name) => path.join(after, ".claude", "projects", slug, name);
     assert.equal(fs.readFileSync(b("-inContainer", "s-new.jsonl"), "utf8"), "new\n");
     assert.equal(fs.readFileSync(b("-inContainer", path.join("s-new", "tool-results", "a.txt")), "utf8"), "a", "the folder <sid>/ did not move along");
     assert.equal(fs.readFileSync(b("-workspace", "s-old-in-b.jsonl"), "utf8"), "project\n", "the older copy in B was not replaced");
     assert.equal(fs.existsSync(b("-inContainer", "s-old-in-b.jsonl")), false, "a second copy next to the one in B — the CLI would take the one in its cwd's slug");
     assert.equal(fs.readFileSync(b("-workspace", "s-new-in-b.jsonl"), "utf8"), "b newer\n", "a newer copy in B was overwritten");
+    assert.deepEqual(["missing", "older", "newer", "only-b"].map((n) => fs.readFileSync(b("-workspace", path.join("s-new-in-b", "tool-results", `${n}.txt`)), "utf8")), ["project", "project", "b", "b"]);
     assert.ok(fs.existsSync(path.join(pc, "s-new.jsonl")), "the source stays");
+    assert.deepEqual(fetchSessionsBack({ kind: "claude", from: path.join(from, ".claude"), destination: path.join(after, ".claude") }).map((z) => z.status), ["present", "present", "present"]);
 
     const codex = fetchSessionsBack({ kind: "codex", from: path.join(from, ".codex"), destination: path.join(after, ".codex") });
     assert.deepEqual(codex.map((z) => [z.sid, z.status]), [["t-back", "copied"]]);
