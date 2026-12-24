@@ -8,9 +8,9 @@
 //     phases: stop everything first, then remove) → `network ls` → `network rm <id>` → probe `ps`; no `volume rm`; container and
 //     network gone, volume, runtime folder and project folder present, row gone;
 //   - a container with the project's label that the row does not know (a failed creation) is deleted too;
-//   - purge=1: `volume rm`, runtime folder gone — a root-owned remainder goes through `docker exec -u root … rm -rf`, BEFORE the
-//     `stop` (afterwards the container would not exist); counter-test: if the container does not run, the remainder stays and is
-//     in the report (`runtime: "partial"`);
+//   - purge=1: `volume rm`, runtime folder gone — a root-owned remainder goes through a helper container (`rm -rf` as root) AFTER the
+//     containers of the project are removed, whether they ran or not; if that fails too, the remainder stays and is in the report
+//     (`runtime: "partial"`);
 //   - 409 during `relocation`, `create`, `recreate`, while a procedure works on the instance and during a creation — and then
 //     NOTHING is deleted (project, row, container, for the workspace also the chats);
 //   - a failing `stop`: 500, nothing deleted;
@@ -31,9 +31,8 @@
 //   - deleting a project brings the Claude session (with `<sid>/`) and Codex rollout from the project home to B — without and with
 //     purge (before emptying); deleting a workspace does not (its chats are deleted with it);
 //   - a project of ANOTHER workspace through the workspace sub-route ⇒ 404, nothing deleted (also with purge=1, also without row);
-//   - purge=1 removes the top level of the runtime folder entry by entry through `removeAsRoot` (exec rm in the container) — at
-//     the stop gate all entries are still in B, one exec rm each in the log; if it fails (wrong `rm`) step 6 clears after the
-//     container ended; purge=1 also takes `<data>/copies-backup/<pid>/` (with `ignored.tar` holding the `.env`) and
+//   - purge=1 removes nothing of the runtime folder before every container has stopped — at the stop gate everything is still there and
+//     nothing was asked to remove it (what survives for the chats: projectbox-keep-chats.test.js); purge=1 also takes `<data>/copies-backup/<pid>/` (with `ignored.tar` holding the `.env`) and
 //     `<data>/copies/<pid>` (only after success) — link-safe: a link in place of `copies/<pid>` is deleted itself, its target stays;
 //     without purge and on 409 both stay; they are deleted also without an instance row and via the workspace sub-route;
 //   - step 9b: `<data>/relocations/<pid>/` (with `env-backup/` holding the original `.env` files) goes after success with AND
@@ -45,7 +44,7 @@
 //                                                          docker call, the container keeps running, the row stays)
 //   erase.js: the lock of the states removed                  ⇒ "409" red (the container was deleted in the middle of a relocation)
 //   erase.js: `volume rm` also without purge                  ⇒ "with a row" red (volume gone)
-//   erase.js: step 1 (runtime with root fallback before the stop) removed ⇒ "purge=1" red (root-owned remainder stayed, "partial")
+//   erase.js: the helper for what belongs to root removed ⇒ "purge=1" red (root-owned remainder stayed, "partial")
 //   erase.js: only the id of the row, no `ps --filter label`  ⇒ "with a row" red (the orphaned container stayed, only the probe caught it: 500)
 //   erase.js: the row deleted before the probe                ⇒ "the probe finds" red (row gone, the second attempt did not call docker)
 //   erase.js without the idle lock                            ⇒ "only when idle" red (200, the container was deleted in the middle of a turn)
@@ -54,7 +53,7 @@
 //   a throw in projectLocks does not release the lock         ⇒ the lock test red ("the lock of B stayed"); idleLocks not releasing the held ones ⇒ ("… of A stayed")
 //   no restart of the stopped container                       ⇒ the B-not-stoppable test red ("the container of A does not run any more")
 //   no bringing back of the sessions / only after phase 1     ⇒ the session test red ("with purge=1 the sessions were deleted …")
-//   step 1 with runtimeAsServer before the stop               ⇒ "purge=1 … entry by entry" red (B deleted attachments, outputs, home, scratch while the container ran)
+//   the runtime folder emptied before the stop                ⇒ "purge=1: nothing of the runtime folder goes" red
 //   both calls of copiesLocationsRemove removed               ⇒ "purge=1 … backups" red (the backups stayed)
 //   9b only with purge / without the check of the open journal / not in the branch without a row ⇒ the relocation-folder test red
 //
@@ -89,6 +88,9 @@ import { json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 import { setUiLang } from "../electron/server/i18n.js";
 import { fakeDocker } from "./fake-docker.mjs";
 import { ID, withOps, scenario } from "./projectbox-scenario.mjs";
+
+// A helper container only mounts a source whose path leads through no link (macOS: /var is one).
+process.env.TMPDIR = fs.realpathSync(os.tmpdir());
 
 const hostCalls = (fd) => fd.calls({ daemon: "host" }).map((a) => a.args);
 const DELETE_KINDS = new Set(["ps", "stop", "rm", "network", "volume", "exec"]);
@@ -208,7 +210,7 @@ test("a container that only inherits cbase.project=<pid> from its image is no pr
   });
 });
 
-test("purge=1: volume rm, runtime folder gone — root-owned remainders through the container BEFORE the stop; if it does not run they stay, named", async () => {
+test("purge=1: volume rm, runtime folder gone — root-owned remainders through a helper once the container is gone, also one that did not run; if that fails they stay, named", async () => {
   await withAgentsServer(async (ctx) => {
     const open = [];
     const locked = [];
@@ -234,17 +236,25 @@ test("purge=1: volume rm, runtime folder gone — root-owned remainders through 
       const [b] = r.body.projectContainer;
       assert.deepEqual({ volume: b.volume, runtime: b.runtime, lying: b.leftBehind }, { volume: "removed", runtime: "removed", lying: [] }, JSON.stringify(b));
       const a = since(fd, from);
-      const iExec = a.findIndex((x) => x[0] === "exec" && x[2] === "root");
-      const iStop = a.findIndex((x) => x[0] === "stop");
-      assert.ok(iExec >= 0, `no root fallback through the container: ${JSON.stringify(a)}`);
-      assert.deepEqual(a[iExec].slice(3, 6), [row.containerId, "rm", "-rf"]);
-      assert.ok(iExec < iStop, "the root fallback came after the stop — the container no longer ran then");
+      const iExec = a.findIndex((x) => x[0] === "exec" && x.includes("rm"));
+      assert.ok(iExec >= 0, `no helper for what belongs to root: ${JSON.stringify(a)}`);
+      assert.deepEqual([a[iExec].slice(1, 3), a[iExec].slice(4)], [["-u", "0"], ["rm", "-rf", "--", path.join(s.location.root, "scratch")]], "more than the root-owned entry, or not as root");
+      assert.notEqual(a[iExec][3], row.containerId);
+      assert.ok(iExec > a.findIndex((x) => x[0] === "rm" && x[2] === row.containerId), "removed while the project container still stood");
+      assert.deepEqual(Object.values(fd.state().container), [], "the helper stayed");
       assert.ok(a.some((x) => x[0] === "volume" && x[1] === "rm" && x[2] === volumeName(s.projectId)), "purge=1 without volume rm");
       assert.equal(fd.state().volumes[volumeName(s.projectId)], undefined, "the volume stayed");
       assert.equal(fs.existsSync(s.location.root), false, "the runtime folder stayed");
 
-      // Counter-test: the container does not run (stopped before the delete) — the root-owned remainder stays and is in the report.
-      const t = await withInstance(ctx, open, { programs: { rm: rootRm } });
+      // A container that did not run (stopped before the delete) makes no difference.
+      const u = await withInstance(ctx, open, { programs: { rm: rootRm } });
+      rootOwn(u.s.location);
+      await withOps(u.fd, () => docker(["stop", u.row.containerId]));
+      const r1 = await withOps(u.fd, () => erase(ctx.base, "projects", u.s.projectId, { purge: true }));
+      assert.equal(r1.body.projectContainer[0].runtime, "removed", JSON.stringify(r1.body));
+
+      // The helper fails too — the root-owned remainder stays and is in the report.
+      const t = await withInstance(ctx, open, { programs: { rm: "/usr/bin/false" } });
       const rest = rootOwn(t.s.location);
       await withOps(t.fd, () => docker(["stop", t.row.containerId]));
       const r2 = await withOps(t.fd, () => erase(ctx.base, "projects", t.s.projectId, { purge: true }));
@@ -821,7 +831,7 @@ test("deleting a project brings its sessions to B — without and with purge; de
       assert.ok(fs.existsSync(path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "-project-in-container", x1.sid, "tool-results", "large.txt")), "the folder <sid>/ did not come along");
       assert.ok(fs.existsSync(t1.s.location.home), "without purge=1 the runtime folder was deleted");
 
-      // With purge: step 1 empties the runtime folder — the sessions moved before.
+      // With purge the runtime folder goes — the sessions moved before.
       const t2 = await withInstance(ctx, open);
       const x2 = seedSessions(t2.s.projectId, "two");
       const r2 = await withOps(t2.fd, () => erase(ctx.base, `workspaces/${ctx.ws.id}/projects`, t2.s.projectId, { purge: true }));
@@ -906,45 +916,34 @@ test("copy: container and network are deleted with it; its volume only with purg
 
 // ── Runtime folder and copy folders ────────────────────────────────────────────────────────────────────────────────
 
-// Step 1 (purge=1, the container still runs) deletes NOTHING in B — every entry of the runtime folder goes through the container
-// (`exec -u root <id> rm -rf <entry>`). Here the rm fails in the container: at the `stop` gate everything is still there, and
-// only step 6 (after removing the container) clears in B. COUNTER-TEST: step 1 with runtimeAsServer ⇒ red (at the gate the
-// non-root-owned entries were already gone — B had deleted them while the container ran).
-test("purge=1: step 1 deletes nothing in B while the container runs — every entry through the container; if it fails only step 6 clears", async () => {
+// Until every container has stopped nothing of the runtime folder goes — neither in B nor through the container: a `stop` that fails would
+// otherwise leave a project without its files. COUNTER-TEST: the folder emptied before the stop (in B or by an exec) ⇒ red.
+test("purge=1: nothing of the runtime folder goes before the containers have stopped — neither in B nor through the container", async () => {
   await withAgentsServer(async (ctx) => {
     const open = [];
-    const broken = path.join(ctx.root, "rm-broken");
-    fs.writeFileSync(broken, "#!/bin/sh\necho 'rm: refused' >&2\nexit 1\n", { mode: 0o755 });
     try {
       const s = scenario(ctx, { projectId: crypto.randomUUID() });
-      const fd = await fakeDocker({ images: { "cbase-projectbox:latest": ID }, programs: { ...s.programs, rm: broken }, stopGate: "stop" });
+      const fd = await fakeDocker({ images: { "cbase-projectbox:latest": ID }, programs: s.programs, stopGate: "stop" });
       open.push(fd);
-      const row = await withOps(fd, () => createInstance(s.projectId, s.opts));
-      assert.equal(row.state, "ready");
+      await withOps(fd, () => createInstance(s.projectId, s.opts));
       const root = s.location.root;
       fs.mkdirSync(path.join(root, "scratch", "deep"), { recursive: true });
       fs.writeFileSync(path.join(root, "scratch", "deep", "note.txt"), "x");
       const entries = fs.readdirSync(root).sort();
-      assert.ok(entries.includes("scratch") && entries.length >= 2, JSON.stringify(entries));
       const from = hostCalls(fd).length;
       const erase2 = withOps(fd, () => erase(ctx.base, "projects", s.projectId, { purge: true }));
       let toEnd = false;
       erase2.finally(() => { toEnd = true; }).catch(() => {});
       await waitForTruthy(() => toEnd || fs.existsSync(path.join(fd.dir, "gates", "stop.waiting")), "stop at the gate or delete finished");
       assert.equal(toEnd, false, "the delete ran past the stop gate");
-      // At the gate: the container still runs — B deleted nothing, and every entry went to the container.
-      assert.deepEqual(fs.readdirSync(root).sort(), entries, "B deleted in the runtime folder while the container ran");
+      assert.deepEqual(fs.readdirSync(root).sort(), entries);
       assert.ok(fs.existsSync(path.join(root, "scratch", "deep", "note.txt")));
-      const execs = since(fd, from).filter((a) => a[0] === "exec" && a[2] === "root");
-      assert.deepEqual(execs.map((a) => a.slice(3, 6)), entries.map(() => [row.containerId, "rm", "-rf"]), JSON.stringify(execs));
-      assert.deepEqual(execs.map((a) => a[6]).sort(), entries.map((n) => path.join(root, n)).sort());
+      assert.deepEqual(since(fd, from).filter((a) => a[0] === "exec"), []);
       fd.openGate("stop");
       const r = await erase2;
       assert.equal(r.status, 200, JSON.stringify(r.body));
-      const [b] = r.body.projectContainer;
-      assert.equal(b.runtime, "removed", JSON.stringify(b));
-      assert.ok(b.notices.some((m) => m.includes("ließ sich nicht über den Projekt-Container entfernen")), JSON.stringify(b.notices));
-      assert.equal(fs.existsSync(root), false, "step 6 did not clear the runtime folder");
+      assert.equal(r.body.projectContainer[0].runtime, "removed");
+      assert.equal(fs.existsSync(root), false);
     } finally {
       for (const fd of open) fd.openGate?.("stop");
       cleanUp(open);

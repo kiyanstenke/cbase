@@ -313,6 +313,6 @@ export function cloneWithoutReference(from, to, { omit = () => false, take = alw
     }
     if (e.isFile()) file(open, dst);
     return false;
-  });
+  }, { onError: (abs, e) => result.error.push(`${abs}: ${e?.code || e?.message || e}`) }); // a folder that cannot be read is not empty
   return result;
 }

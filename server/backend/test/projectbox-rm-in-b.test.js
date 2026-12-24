@@ -26,7 +26,8 @@
 //       only shrink, and whoever removes a site removes its entry). Comment lines do not count.
 //   (2) projectRepo.js: every `fs.rmSync` line stands behind `if (!instance)` in the same line (gitFolderRemove).
 //   (3) erase.js: the body of `stopAll` (phase 1, the containers still run) has neither `runtimeAsServer(` nor `fs.rm`/
-//       `rmSync`/`unlink` — step 1 goes entry by entry through `removeAsRoot` (in the container).
+//       `rmSync`/`unlink` nor a removal through the container: until every container has stopped nothing is removed at all. What
+//       belongs to root goes afterwards through a helper with the runtime folder as its only mount (`runtimeGone`).
 //   (4) The state before the repair (git show b387160) is red — projectRepo.js and erase.js each inserted alone.
 //   (5) stacks/objects.js removeCopyWorktrees is NOT a delete wrapper in B: `copy-worktrees/` lies in the runtime folder that the
 //       RUNNING main container mounts rw at the same path — the entry "the copy container is stopped" (kind without-container)
@@ -140,9 +141,9 @@ const ALLOWED = [
   { file: "projectbox/erase.js", contains: "else fs.unlinkSync(location);", count: 1, kind: "without-container",
     reason: "step 9: a link/file at the place of a copy folder falls itself" },
   { file: "projectbox/erase.js", contains: "try { fs.rmSync(p, { recursive: true, force: true }); } catch (e) {", count: 1, kind: "without-container",
-    reason: "runtimeAsServer — only from runtimeLast: step 6 (all containers of the project removed) and operation without the marker" },
+    reason: "runtimeAsServer — only from runtimeGone: step 6 (all containers of the project removed) and operation without the marker" },
   { file: "projectbox/erase.js", contains: "try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* counted below */ }", count: 1, kind: "without-container",
-    reason: "runtimeLast, step 6 or without the marker" },
+    reason: "runtimeGone, step 6 or without the marker" },
   { file: "projectbox/erase.js", contains: "purgeProjectDir(project.path)", count: 1, kind: "without-container",
     reason: "projectDelete AFTER deleteProjectbox: no container of the project stands any more (or there was no row)" },
   { file: "projectbox/relocation/data.js", contains: "fs.rmSync(tmp, { force: true });", count: 1, kind: "b-location",
@@ -241,10 +242,9 @@ function violations(files, table = ALLOWED) {
   });
   const stop = bodyOf(files.get("projectbox/erase.js") || "", "async function stopAll(");
   if (!stop) v.push("projectbox/erase.js: stopAll not found");
-  for (const forbidden of ["runtimeAsServer(", "fs.rm", "rmSync", "unlink"]) {
+  for (const forbidden of ["runtimeAsServer(", "runtimeGone(", "removeAsRoot(", "withHelper(", "fs.rm", "rmSync", "unlink"]) {
     if (stop.includes(forbidden)) v.push(`projectbox/erase.js stopAll (containers still run): "${forbidden}"`);
   }
-  if (stop && !stop.includes("removeAsRoot(")) v.push("projectbox/erase.js stopAll: step 1 does not go through removeAsRoot");
   // (5) removeCopyWorktrees never deletes in B — the main container mounts `copy-worktrees/` rw.
   const wt = bodyOf(files.get("stacks/objects.js") || "", "export async function removeCopyWorktrees(");
   if (!wt) v.push("stacks/objects.js: removeCopyWorktrees not found");
@@ -295,7 +295,8 @@ test("the built-in sabotage: every rule turns red", () => {
     "main path removed": () => including("stacks/objects.js", (t) => t.replace("inMain = await removeAsRoot({ projectId, path: root });", "inMain = false;")),
     "helper with the bind of the parent": () => including("stacks/objects.js", (t) => t.replace("source: runLocation.root, target: runLocation.root }] }", "source: parent, target: parent }] }")),
     "guard removed in projectRepo.js": () => including("projectbox/projectRepo.js", (t) => t.replace("if (!instance) { try { fs.rmSync(target,", "{ try { fs.rmSync(target,")),
-    "runtimeAsServer in stopAll": () => including("projectbox/erase.js", (t) => t.replace("    if (purge && p.runtimeExists) {\n      const not = [];", "    if (purge && p.runtimeExists) {\n      runtimeAsServer(p.location.root, []);\n      const not = [];")),
+    "runtimeAsServer in stopAll": () => including("projectbox/erase.js", (t) => t.replace("  const stopped = [];\n", "  const stopped = [];\n  runtimeAsServer(root, []);\n")),
+    "removal through the container in stopAll": () => including("projectbox/erase.js", (t) => t.replace("  const stopped = [];\n", "  const stopped = [];\n  await removeAsRoot({ projectId, path: root });\n")),
     "entry without a site": () => violations(d, [...ALLOWED, { file: "stacks/remove.js", contains: "fs.rmSync(exists-not", count: 1, kind: "b-location", reason: "x" }]),
     "unknown kind": () => violations(d, ALLOWED.map((e, i) => (i === 0 ? { ...e, kind: "whatever" } : e))),
     "grown site": () => including("stacks/objects.js", (t) => `${t}\nfs.unlinkSync(datei);\n`),

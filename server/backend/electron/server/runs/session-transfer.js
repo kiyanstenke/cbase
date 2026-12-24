@@ -219,9 +219,10 @@ export function removeCopies(old) {
 
 // The session ids of a home, from the file names: Claude `projects/<slug>/<sid>.jsonl`, Codex `sessions/…/rollout-<time>-<id>.jsonl`.
 const ROLLOUT = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(.+)\.jsonl$/;
-function sessionIdsIn(home, kind) {
+// `unreadable(folder, error)`: a folder that is there but cannot be read — its sessions are unknown, not absent.
+function sessionIdsIn(home, kind, unreadable) {
   const ids = new Set();
-  const read = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };
+  const read = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch (e) { if (e?.code !== "ENOENT") unreadable(d, e); return []; } };
   if (kind === "claude") {
     for (const s of read(path.join(home, "projects"))) {
       if (!s.isDirectory()) continue;
@@ -255,7 +256,8 @@ export function fetchSessionsBack({ kind, from, destination }) {
   const ofDir = path.resolve(from);
   const destDir = path.resolve(destination);
   const report = [];
-  for (const sid of sessionIdsIn(ofDir, kind)) {
+  const unreadable = (d, e) => report.push({ kind, sid: "?", status: "error", target: null, error: `${d}: ${e?.code || e?.message || e}` });
+  for (const sid of sessionIdsIn(ofDir, kind, unreadable)) {
     try {
       if (kind === "codex") {
         const turn = pullCodexRollout({ threadId: sid, destination: destDir, sources: [ofDir] });

@@ -563,12 +563,12 @@ export function bringAlongChat(chat, { backgroundAlive = () => false, location =
  * The silent hint after a move: which old absolute paths (attachments, outputs, scratch) now lie elsewhere — the
  * completion notices (`outputFile`) in the history still name the old ones. "" ⇒ nothing to say.
  */
-export function relocationHint(result) {
+export function relocationHint(result, { reason = "This chat has switched projects; its files have moved to the runtime folder of the new project." } = {}) {
   const visible = (result?.relocated || []).filter((u) => u.field === "attachments" || u.field === "outputs" || u.field === "scratch");
   if (!visible.length) return "";
   const rows = visible.map((u) => `- ${u.from} → ${u.destination}`);
   return [
-    "This chat has switched projects; its files have moved to the runtime folder of the new project.",
+    reason,
     "Absolute paths in the history so far (e.g. the output file of a completion notice) that begin with one of the old paths now lie under the new one:",
     ...rows,
   ].join("\n");
@@ -583,7 +583,10 @@ export function afterRelocation(chat, filePath) {
   if (typeof filePath !== "string" || !path.isAbsolute(filePath) || fs.existsSync(filePath)) return filePath;
   const id = idOf(chat);
   const location = locationForChat(chat);
-  for (const o of allLocations()) {
+  // Also the runtime folder of a project that has been deleted meanwhile (runs/keep-chat-files.js): no longer among the locations.
+  const gone = runtimeFolderOf(filePath);
+  const former = gone && VALID_ID.test(path.basename(gone)) ? [projectLocation(path.basename(gone))] : [];
+  for (const o of [...allLocations(), ...former]) {
     if (o.root === location.root) continue;
     for (const field of ["attachments", "outputs"]) {
       const old = path.join(o[field], id);

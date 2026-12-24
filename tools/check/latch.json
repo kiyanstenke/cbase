@@ -334,6 +334,7 @@
     "projectbox-start-up.test.js",
     "projectbox-idle.test.js",
     "projectbox-delete.test.js",
+    "projectbox-keep-chats.test.js",
     "projectbox-names.test.js",
     "projectbox-recreate.test.js",
     "projectbox-network-paths-browser.test.js",

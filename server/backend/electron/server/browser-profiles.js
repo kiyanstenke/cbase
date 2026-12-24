@@ -38,7 +38,7 @@ const CHAT_PREFIX = "chat-";
 
 // Skipped when copying a whole tree (replaceTree): caches are large and worthless, the singleton/DevTools files describe a RUNNING
 // instance and would block a browser using the copy at once.
-const SKIP_WHEN_CLONING = new Set([
+export const SKIP_WHEN_CLONING = new Set([
   "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache",
   "ShaderCache", "GrShaderCache", "GraphiteDawnCache", "component_crx_cache", "extensions_crx_cache",
   "Crashpad", "CrashpadMetrics", "Service Worker", "Safe Browsing", "OptimizationHints",

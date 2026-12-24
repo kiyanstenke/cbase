@@ -86,6 +86,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `runtime-location.js` | The runtime folder per project: where MCP file, attachments, outputs, profiles and worktrees of a chat live. |
 | `runtime-limit.js`, `runtime-write.js` | The limit of a project in a container for readers and writers in the user container: anchors, area, descriptor-checked reading and writing. |
 | `outputs.js`, `outputs-view.js` | The output place of a chat (what agents must still read after their end) and its read-only view for the human. |
+| `keep-chat-files.js` | Deleting a project with its runtime folder: copies what the surviving chats left there (attachments, outputs, scratch, browser profiles) to the flat place — complete or not at all. |
 | `session-location.js`, `session-transfer.js` | Where the CLI sessions live and when they move; the mechanics of the move. |
 | `backend-access.js`, `lfs-environment.js` | A run's access to the backend; the Git/LFS environment of agent starts. |
 | `git-post-work.js` | Removing worktrees of projects in a container — as a job in the project container, as post-work if it is stopped. Never removes a worktree with unsaved changes. |
