@@ -36,6 +36,9 @@ case "$1" in
     [ -f "${state}/after-run.json" ] && { cp "${state}/after-run.json" "${state}/inspect.json"; rm -f "${state}/gone"; }
     [ -f "${state}/run-fails" ] && { cat "${state}/run-fails" >&2; exit 125; }
     echo new-id ;;
+  create)
+    [ -f "${state}/create-fails" ] && { cat "${state}/create-fails" >&2; exit 1; }
+    echo trial-id ;;
   start)
     if [ -f "${state}/start-fails" ]; then
       [ -f "${state}/start-silences" ] && : > "${state}/inspect-fails"
@@ -54,7 +57,8 @@ case "$1" in
   stop)
     [ -f "${state}/after-stop.json" ] && cp "${state}/after-stop.json" "${state}/inspect.json"
     [ -f "${state}/stop-fails" ] && { echo "Error response from daemon: cannot stop" >&2; exit 1; }; : > "${state}/b-stands" ;;
-  rm) rm -f "${state}/b-stands"; [ -f "${state}/rm-removed" ] && : > "${state}/gone"; : ;;
+  rm) case "$2" in cbase-trial-*) exit 0 ;; esac
+    rm -f "${state}/b-stands"; [ -f "${state}/rm-removed" ] && : > "${state}/gone"; : ;;
   volume)
     case "$2" in
       rm) [ -f "${state}/volume-rm-fails" ] && { echo "Error response from daemon: volume is in use" >&2; exit 1; }; : > "${state}/vol-gone-$3" ;;
@@ -102,7 +106,7 @@ const calls = () => { try { return fs.readFileSync(path.join(state, "calls.log")
 // Also the markers of destroy's report — `rm-removed` (rm makes inspect say "No such object" afterwards), `inspect-fails` (the
 // daemon does not answer), `volume-rm-fails`, and the remembered removed volumes `vol-gone-*`.
 const reset = () => {
-  for (const f of ["calls.log", "b-stands", "gone", "rm-removed", "inspect-fails", "volume-rm-fails", "update-fails-once", "after-update-error.json", "after-start.json", "after-stop.json", "run-fails", "start-fails", "start-silences", "start-hangs", "start-gate"]) { try { fs.unlinkSync(path.join(state, f)); } catch { /* empty */ } }
+  for (const f of ["calls.log", "b-stands", "gone", "rm-removed", "inspect-fails", "volume-rm-fails", "update-fails-once", "after-update-error.json", "after-start.json", "after-stop.json", "run-fails", "create-fails", "start-fails", "start-silences", "start-hangs", "start-gate"]) { try { fs.unlinkSync(path.join(state, f)); } catch { /* empty */ } }
   for (const f of fs.readdirSync(state)) if (f.startsWith("vol-gone-")) fs.rmSync(path.join(state, f), { force: true });
 };
 
@@ -1012,7 +1016,8 @@ test("a failing docker: the message for the client is neutral with 502; command 
 // A request that has been waiting since before a stop used to start the container again after its window — or, if it had started it
 // itself, to remove and recreate it. Sabotage: `stillWanted` empty => the three rows red (start or rm behind the stop); `stop`
 // without awaiting the running start => "a `docker start` on its way" red.
-const changes = () => calls().filter((l) => /^(start|stop|rm|run) /.test(l)).map((l) => l.split(" ")[0]);
+// What changed the user's containers; the trial before a replacement (newOneIsPossible) is none of them.
+const changes = () => calls().filter((l) => /^(start|stop|rm|run) /.test(l) && !/ cbase-trial-/.test(l)).map((l) => l.split(" ")[0]);
 
 test("the administration's stop, a teardown and a lock end a request that is still waiting (503) — nothing is started, replaced or created; a later request starts it again", async () => {
   for (const [name, startsItself, end, after] of [
@@ -1135,7 +1140,8 @@ test("a successor under the same name gets a full window of its own", async () =
 // ── a container that never starts again ──────────────────────────────────────────────────────────────────────────────────────
 // Every request ended with 502 "try again in a moment" for good; only `docker rm` on the host helped. Sabotage: startsNever always false
 // => the first row red; without its check of docker's words, its inspect or its span => the rows of the second red; without the check
-// that the old container is gone => the third red (`docker run` over the same volumes).
+// that the old container is gone => the third red (`docker run` over the same volumes); without newOneIsPossible or with one of the texts
+// taken out of HOST_IN_TROUBLE => its row red; a success that does not reset the count, no look at `State.Running` => their tests red.
 const withStartReplace = async (ms, fn) => {
   process.env.GW_START_REPLACE_MS = String(ms);
   try { return await fn(); } finally { delete process.env.GW_START_REPLACE_MS; reset(); }
@@ -1155,8 +1161,12 @@ test("a container the daemon refuses to start three times in a row is replaced �
       for (let i = 0; i < 2; i++) await assert.rejects(containers.ensureRunning("u-dead"), { status: 502, reason: `docker start: ${REFUSED}` });
       assert.deepEqual(changes(), ["start", "start"]);
       assert.deepEqual(await containers.ensureRunning("u-dead"), { port: fresh.port });
-      assert.deepEqual(changes(), ["start", "start", "start", "rm", "run"]);
       const c = calls();
+      // The trial before the old one goes: the same options, never started, removed again.
+      assert.deepEqual(c.filter((l) => /^(start|stop|rm|run|create) /.test(l)).map((l) => l.split(" ").slice(0, 2).join(" ")),
+        ["start cbase-u-u-dead", "start cbase-u-u-dead", "start cbase-u-u-dead", "rm cbase-trial-u-dead", "create --init", "rm cbase-trial-u-dead", "rm dead-id", "run -d"]);
+      const [trial, real] = [c.find((l) => l.startsWith("create ")), c.find((l) => l.startsWith("run "))];
+      assert.equal(trial, real.replace("run -d", "create").replace("--name cbase-u-u-dead ", "--name cbase-trial-u-dead ").replace(/ --label \S+/g, ""));
       assert.ok(c.includes("rm dead-id"), c.join(" | "));
       const run = c.find((l) => l.startsWith("run "));
       for (const v of ["cbase-u-u-dead-home:/home/agent", "cbase-u-u-dead-docker:/var/lib/docker"]) assert.ok(run.includes(v), run);
@@ -1169,6 +1179,11 @@ test("a docker that is busy, a host in trouble, a moment of refusals and another
   const cases = {
     "no connection": { text: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock" },
     deadline: { text: "Error response from daemon: context deadline exceeded" },
+    "runtime service gone": { text: "Error response from daemon: failed to create task for container: failed to register with sysbox-mgr: rpc error: code = Unavailable desc = dial unix /run/sysbox/sysmgr.sock: connect: no such file or directory" },
+    "runtime unknown": { text: "Error response from daemon: unknown or invalid runtime name: sysbox-runc" },
+    "read-only disk": { text: "Error response from daemon: mkdir /var/lib/docker/overlay2/x: read-only file system" },
+    "port taken": { text: "Error response from daemon: driver failed programming external connectivity: Bind for 127.0.0.1:49153 failed: port is already allocated" },
+    "no new one possible": { text: REFUSED, before: () => fs.writeFileSync(path.join(state, "create-fails"), "Error response from daemon: a trouble nobody has listed") },
     "disk full": { text: "Error response from daemon: no space left on device" },
     "a moment": { text: REFUSED, span: 60_000 },
     "docker silent afterwards": { text: REFUSED, before: () => fs.writeFileSync(path.join(state, "start-silences"), "") },
@@ -1179,14 +1194,59 @@ test("a docker that is busy, a host in trouble, a moment of refusals and another
       reset();
       fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("there-id"));
       failStart(text);
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 3; i++) {
         fs.rmSync(path.join(state, "inspect-fails"), { force: true });
         before(i);
         await assert.rejects(containers.ensureRunning(`u-${name.replaceAll(" ", "-")}`), { status: 502 }, name);
       }
-      assert.deepEqual(changes(), ["start", "start", "start", "start"], name);
+      assert.deepEqual(changes(), ["start", "start", "start"], name);
     });
   }
+});
+
+test("refusals count only in a row: after a start that worked they begin anew", async () => {
+  await withStartReplace(0, async () => {
+    reset();
+    const healthy = await healthServer();
+    const refuse = async () => {
+      fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("moody-id"));
+      failStart(REFUSED);
+      for (let i = 0; i < 2; i++) await assert.rejects(containers.ensureRunning("u-moody"), { status: 502 });
+    };
+    try {
+      await refuse();
+      fs.rmSync(path.join(state, "start-fails"));
+      fs.writeFileSync(path.join(state, "after-start.json"), inspectJson("moody-id", healthy.port));
+      assert.deepEqual(await containers.ensureRunning("u-moody"), { port: healthy.port });
+      await refuse();
+      assert.deepEqual(changes(), ["start", "start", "start", "start", "start"]);
+    } finally { await healthy.close(); }
+  });
+});
+
+test("a container that runs when docker is asked again after the refusal is not counted", async () => {
+  await withStartReplace(0, async () => {
+    reset();
+    failStart(REFUSED);
+    // The gateway asks whether the user is still wanted once per round of its wait (after a pause) and once when the wait is over, right
+    // before it asks docker again: at the latter somebody else has started the container.
+    const real = globalThis.setTimeout;
+    let paused = false, attempt = 0;
+    globalThis.setTimeout = (fn, ms, ...a) => real(() => { paused = true; fn(...a); }, ms);
+    containers.setActiveSource(() => {
+      if (!paused && changes().length === attempt) fs.writeFileSync(path.join(state, "inspect.json"), inspectJson("back-id", 1));
+      paused = false;
+      return true;
+    });
+    try {
+      for (attempt = 1; attempt <= 3; attempt++) {
+        fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("back-id"));
+        await assert.rejects(containers.ensureRunning("u-back"), { status: 502 });
+        assert.match(fs.readFileSync(path.join(state, "inspect.json"), "utf8"), /"Running":true/, "the container was never running — the test proves nothing");
+      }
+      assert.deepEqual(changes(), ["start", "start", "start"]);
+    } finally { globalThis.setTimeout = real; containers.setActiveSource(null); }
+  });
 });
 
 test("if the old container is still there after its removal, nothing is created beside it", async () => {

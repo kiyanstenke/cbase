@@ -106,10 +106,13 @@ const GAP_MS = () => 2 * GRACE_MS + 60_000;
 // A container whose `docker start` keeps failing would leave its user without an environment for good. It is replaced — but only when it
 // is the CONTAINER that does not start, not a docker that is busy or a host in trouble. The rule, all of it for the same container id:
 //   - the daemon itself refused the start ("Error response from daemon: …"); no connection, a deadline, a killed call or a host without
-//     disk, memory or file handles (HOST_IN_TROUBLE) says nothing about the container and is not counted;
+//     disk, memory or file handles, without its runtime or with the port taken (HOST_IN_TROUBLE) says nothing about the container and is
+//     not counted;
 //   - asked again afterwards it answers, and the container is there and stopped;
 //   - that START_FAILURES times without a success in between, over at least START_REPLACE_MS (a daemon or a runtime that is just
-//     restarting refuses for a moment, and ten requests of one page load are one moment).
+//     restarting refuses for a moment, and ten requests of one page load are one moment);
+//   - and a new one can be created (newOneIsPossible) — whatever trouble of the host the texts above do not know, it would not help to
+//     remove the old one.
 // It is removed by id and WITHOUT -f (docker refuses if it runs after all), and a new one is created only once the daemon says that the
 // old one is gone: never two containers over one volume. The volumes stay. Knob GW_START_REPLACE_MS (ms, ≥ 0), read at runtime.
 export const START_FAILURES = 3;
@@ -118,7 +121,7 @@ const startReplaceMs = () => {
   const n = Number(process.env.GW_START_REPLACE_MS);
   return process.env.GW_START_REPLACE_MS !== undefined && Number.isFinite(n) && n >= 0 ? n : START_REPLACE_MS;
 };
-const HOST_IN_TROUBLE = /cannot connect|connection refused|deadline exceeded|timed? ?out|no space left|cannot allocate memory|too many open files|resource temporarily unavailable/i;
+const HOST_IN_TROUBLE = /cannot connect|connection refused|deadline exceeded|timed? ?out|no space left|cannot allocate memory|too many open files|resource temporarily unavailable|\.sock\b.*no such file or directory|unknown or invalid runtime|read-only file system|(?:port is|address) already (?:allocated|in use)/i;
 // userId → { id, count, since }
 const startFailures = new Map();
 // How long a STARTED container (docker start, docker run, a successor under the same name) gets until its first answer.
@@ -345,6 +348,57 @@ export function ensureRunning(userId) {
   return p;
 }
 
+// The arguments of `docker run` for this user's container.
+async function creationArgs(userId) {
+  const net = await ensureNetwork(userId);
+  // `--stop-timeout`: the deadline for every `docker stop` without `-t` (host reboot, `docker restart`).
+  const args = ["run", "-d", "--init", "--stop-timeout", String(B_STOP_DEADLINE), "--name", cname(userId),
+    // unless-stopped: Docker restarts the container automatically after a host reboot or container crash (even OOM) — together
+    // with resumeInterruptedWork() in the backend, running work (chats/analyses) survives the restart. Only an explicit
+    // `docker stop`/gateway stop keeps it down then.
+    "--restart", "unless-stopped",
+    "-v", `${vname(userId)}:/home/agent`,
+    // The inner Docker daemon stores NOT in the home volume but in a volume of its own on exactly this path. Both are measured and
+    // both are needed:
+    //  · The home volume is mounted via shiftfs. The kernel refuses every overlay mount on it, and dockerd silently falls back to
+    //    `vfs` — which has no layer sharing, every image lies as a full copy (real: 11.5 GB of images → 76 GB).
+    //  · Sysbox sets up /var/lib/docker, of all paths, overlay-capable. Another ext4 volume is not enough: dockerd picks vfs
+    //    again (tested).
+    // A volume of its own instead of the Sysbox default directory, because the latter hangs on the container — every recreation
+    // (deploy!) would otherwise throw away all of the user's images.
+    "-v", `${dname(userId)}:/var/lib/docker`,
+    "-p", "127.0.0.1:0:7718",
+    "--network", net,
+    "--label", "cbase.gateway=1", "--label", `cbase.user=${userId}`,
+    // B knows its user id. Independent of RUNTIME; the same source as the label above. On a swap the deploy sets it from exactly this label (the deploy tool's remote.mjs
+    // containerSpecFrom).
+    "-e", `CBASE_USER_ID=${userId}`];
+  // This user's limits (gateway.db) — without a row the unit applies. A new container after "unhealthy" or "defective leftover"
+  // thus carries what the administration stored, not what the unit said weeks ago.
+  const values = resourcesSource ? resourcesSource(userId) : null;
+  args.push(...(values ? argsForCreation(values, hostSpecs().threads) : limitsArgs({ mem: MEM, cpus: CPUS, cpuShares: CPU_SHARES })));
+  if (RUNTIME) args.push("--runtime", RUNTIME, "-e", "CBASE_DIND=1");
+  // Host networks B cannot see from inside (LAN, VPN, host bridges) that project networks must avoid — see BLOCK_LIST in
+  // server/backend/electron/server/projectbox/creation.js. A swap keeps it (container env, not image env).
+  if (process.env.CBASE_SUBNET_BLOCK_LIST) args.push("-e", `CBASE_SUBNET_BLOCK_LIST=${process.env.CBASE_SUBNET_BLOCK_LIST}`);
+  args.push(IMAGE);
+  return args;
+}
+
+// Would a new container come into being at all? `docker create` with the same options, under a name of its own and without the labels
+// (nobody finds it as the user's container); it is never started and goes at once. A leftover of an aborted trial goes first.
+async function newOneIsPossible(userId) {
+  const trial = `cbase-trial-${userId}`;
+  const args = (await creationArgs(userId)).slice(2); // without `run -d`
+  args[args.indexOf("--name") + 1] = trial;
+  for (let i; (i = args.indexOf("--label")) >= 0;) args.splice(i, 2);
+  await docker(["rm", trial]).catch(() => {});
+  try { await docker(["create", ...args]); }
+  catch (e) { console.warn(`[gateway] ${cname(userId)} is NOT replaced: no new container could be created (${e.reason})`); return false; }
+  await docker(["rm", trial]).catch((e) => console.warn(`[gateway] ${trial} not removed: ${e.reason}`));
+  return true;
+}
+
 async function bringUp(userId) {
   const name = cname(userId);
   // Whoever stops, removes or locks meanwhile has the last word: a request that has been waiting since before must not undo it by
@@ -372,6 +426,7 @@ async function bringUp(userId) {
     if (!info.State?.Running) {
       if (startError) {
         if (!(await startsNever(userId, name, info.Id, startError))) throw startError;
+        if (!(await newOneIsPossible(userId))) throw startError;
         stillWanted();
         console.warn(`[gateway] ${name} (${short(info.Id)}) has refused to start ${startFailures.get(userId).count} times (${startError.reason}) — is REPLACED (rm, create anew; the volumes stay)`);
         await docker(["rm", info.Id]);
@@ -405,38 +460,7 @@ async function bringUp(userId) {
   }
 
   stillWanted();
-  const net = await ensureNetwork(userId);
-  // `--stop-timeout`: the deadline for every `docker stop` without `-t` (host reboot, `docker restart`).
-  const args = ["run", "-d", "--init", "--stop-timeout", String(B_STOP_DEADLINE), "--name", name,
-    // unless-stopped: Docker restarts the container automatically after a host reboot or container crash (even OOM) — together
-    // with resumeInterruptedWork() in the backend, running work (chats/analyses) survives the restart. Only an explicit
-    // `docker stop`/gateway stop keeps it down then.
-    "--restart", "unless-stopped",
-    "-v", `${vname(userId)}:/home/agent`,
-    // The inner Docker daemon stores NOT in the home volume but in a volume of its own on exactly this path. Both are measured and
-    // both are needed:
-    //  · The home volume is mounted via shiftfs. The kernel refuses every overlay mount on it, and dockerd silently falls back to
-    //    `vfs` — which has no layer sharing, every image lies as a full copy (real: 11.5 GB of images → 76 GB).
-    //  · Sysbox sets up /var/lib/docker, of all paths, overlay-capable. Another ext4 volume is not enough: dockerd picks vfs
-    //    again (tested).
-    // A volume of its own instead of the Sysbox default directory, because the latter hangs on the container — every recreation
-    // (deploy!) would otherwise throw away all of the user's images.
-    "-v", `${dname(userId)}:/var/lib/docker`,
-    "-p", "127.0.0.1:0:7718",
-    "--network", net,
-    "--label", "cbase.gateway=1", "--label", `cbase.user=${userId}`,
-    // B knows its user id. Independent of RUNTIME; the same source as the label above. On a swap the deploy sets it from exactly this label (the deploy tool's remote.mjs
-    // containerSpecFrom).
-    "-e", `CBASE_USER_ID=${userId}`];
-  // This user's limits (gateway.db) — without a row the unit applies. A new container after "unhealthy" or "defective leftover"
-  // thus carries what the administration stored, not what the unit said weeks ago.
-  const values = resourcesSource ? resourcesSource(userId) : null;
-  args.push(...(values ? argsForCreation(values, hostSpecs().threads) : limitsArgs({ mem: MEM, cpus: CPUS, cpuShares: CPU_SHARES })));
-  if (RUNTIME) args.push("--runtime", RUNTIME, "-e", "CBASE_DIND=1");
-  // Host networks B cannot see from inside (LAN, VPN, host bridges) that project networks must avoid — see BLOCK_LIST in
-  // server/backend/electron/server/projectbox/creation.js. A swap keeps it (container env, not image env).
-  if (process.env.CBASE_SUBNET_BLOCK_LIST) args.push("-e", `CBASE_SUBNET_BLOCK_LIST=${process.env.CBASE_SUBNET_BLOCK_LIST}`);
-  args.push(IMAGE);
+  const args = await creationArgs(userId);
   stillWanted();
   console.log(`[gateway] ${name}: creating container (${IMAGE})`);
   try { await docker(args); }
