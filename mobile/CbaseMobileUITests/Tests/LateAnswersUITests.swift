@@ -167,4 +167,18 @@ final class LateAnswersUITests: CbaseUITestBase {
 
     // ── The browser ────────────────────────────────────────────────────────
 
+    /// Nobody looks at an app in the background: its stream is closed, and back in front it is there again.
+    /// Counter-test: without `scenePhase` in `BrowserPane.onScreen` the server goes on counting a viewer (red).
+    func testABrowserInTheBackgroundHasNoViewer() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        let viewers = { self.fixtureJSON(server + "/fixture/browser")?["viewers"] as? Int }
+        normalizeToChatsOverview(app)
+        openCategory(app, "browser")
+        XCTAssertTrue(waitForFixture(timeout: 15) { viewers() == 1 })
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(waitForFixture(timeout: 10) { viewers() == 0 }, "The stream goes on in the background")
+        app.activate()
+        XCTAssertTrue(waitForFixture(timeout: 15) { viewers() == 1 }, "Back in front there is no stream")
+    }
 }

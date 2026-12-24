@@ -33,6 +33,8 @@ final class BrowserSessionModel: ObservableObject {
     @Published var agentClosed = false
 
     let renderer = BrowserVideoRenderer()
+    /// Restarting, said in the drawer beside its button.
+    let told = Told()
 
     private let client: APIClient
     private let apiBase: String
@@ -112,6 +114,8 @@ final class BrowserSessionModel: ObservableObject {
         choice += 1
         starting = false
         error = ""
+        gone = false
+        ensuredForIncident = false
         closeSocket()
         searchTask?.cancel()
         searchTask = nil
@@ -125,7 +129,6 @@ final class BrowserSessionModel: ObservableObject {
         watchingAgent = true
         watchedProfile = browser.profile
         agentClosed = false
-        gone = false
         browserId = browser.id
         forgetPicture()
         connect()
@@ -149,14 +152,16 @@ final class BrowserSessionModel: ObservableObject {
         searchTask = nil
         recoverTask?.cancel()
         recoverTask = nil
+        // The try to get it back ends with the pane: coming back is a new occasion, otherwise a browser gone meanwhile stays "closed".
+        ensuredForIncident = false
     }
 
-    /// The own browser only: the server refuses to end an agent's.
+    /// The own browser only: the server refuses to end an agent's. One that could not be ended goes on running and stays on screen.
     func restart() async {
         guard !browserId.isEmpty, !watchingAgent else { return }
         let mine = choice
-        _ = try? await client.send("/api/browsers/\(browserId)", method: .delete)
-        guard mine == choice else { return }
+        let id = browserId
+        guard await told.send({ _ = try await client.send("/api/browsers/\(id)", method: .delete) }), mine == choice else { return }
         choose()
         browserId = ""
         forgetPicture()
@@ -393,6 +398,10 @@ struct BrowserPane: View {
     let active: Bool
     @State private var keyboard = false
 
+    @Environment(\.scenePhase) private var scenePhase
+    /// Nobody looks at an app in the background either: its stream would go on counting as a viewer.
+    private var onScreen: Bool { active && scenePhase != .background }
+
     var body: some View {
         VStack(spacing: 0) {
             if model.watchingAgent || model.kind == "agent" {
@@ -457,10 +466,10 @@ struct BrowserPane: View {
         }
         .background(CbColor.ground)
         .task {
-            if active { model.show() }
+            if onScreen { model.show() }
         }
-        .onChange(of: active) { _, isActive in
-            if isActive {
+        .onChange(of: onScreen) { _, isOnScreen in
+            if isOnScreen {
                 model.show()
             } else {
                 keyboard = false
@@ -574,6 +583,7 @@ struct BrowserSidebar: View {
                     Divider().padding(.vertical, 6)
                     PillButton(title: L("Restart browser")) { Task { await model.restart() } }
                         .accessibilityIdentifier("browser-restart")
+                    ToldLine(told: model.told)
                 }
             }
             .padding(.horizontal, 14)

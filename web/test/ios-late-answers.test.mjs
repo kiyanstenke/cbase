@@ -1,7 +1,8 @@
 // iOS: answers that come late, and views that are gone by then. The rules are COMPILED out of the app's sources and driven with a
 // client whose answers come when the case says so; what a view has to do with them is held by source.
 //   (1) Code/BrowserPane.swift, the model: a pane left during the start opens no stream; a chosen agent browser stays chosen when the own
-//       one answers after it; a start under way does not block the next choice; an agent's browser is never "started anew"
+//       one answers after it; a start under way does not block the next choice; an agent's browser is never "started anew"; one that is
+//       gone is fetched again when the pane comes back, and a restart shows the spinner, or says why it was refused
 //   (2) Chat/ChatViewModel+DynTree.swift `loadDynTranscript`: an overtaken fetch is no error, a failed repeat leaves the rows
 //   (3) Settings/WorkflowCapSection.swift: every tap counts from the one before, the last one arrives last, a failure goes back
 //   (4) the views and AppState: one browser pane per model, the sign-in poll ends with the page, a failed change stays readable after the
@@ -74,10 +75,13 @@ final class FakeSocket {
     typealias Message = URLSessionWebSocketTask.Message
     var maximumMessageSize = 0
     private(set) var open = false
+    private var waiting: CheckedContinuation<Message, Error>?
     func resume() { open = true }
-    func cancel(with: URLSessionWebSocketTask.CloseCode, reason: Data?) { open = false }
+    func cancel(with: URLSessionWebSocketTask.CloseCode, reason: Data?) { open = false; drop() }
     func send(_ m: Message, completionHandler: @escaping (Error?) -> Void) {}
-    func receive() async throws -> Message { try await Task.sleep(nanoseconds: 60_000_000_000); throw CancellationError() }
+    func receive() async throws -> Message { try await withCheckedThrowingContinuation { waiting = $0 } }
+    /// The line breaks, or the server no longer knows the browser.
+    func drop() { waiting?.resume(throwing: CancellationError()); waiting = nil }
 }
 struct BrowserEnsureResponse { var id: String?; var error: String? }
 struct AgentBrowserInfo { let id: String; var kind = "agent"; var profile: String }
@@ -94,9 +98,10 @@ enum Method { case delete }
     let ensures = Calls<BrowserEnsureResponse>()
     var sockets: [(path: String, query: String, socket: FakeSocket)] = []
     var deleted: [String] = []
+    var refuse = ""
     func post(_ path: String) async throws -> BrowserEnsureResponse { try await ensures.next() }
     func get(_ path: String) async throws -> AgentBrowsersResponse { AgentBrowsersResponse(browsers: []) }
-    func send(_ path: String, method: Method) async throws -> Data { deleted.append(path); return Data() }
+    func send(_ path: String, method: Method) async throws -> Data { if !refuse.isEmpty { throw Refused(text: refuse) }; deleted.append(path); return Data() }
     func webSocket(_ path: String, query: [URLQueryItem]) throws -> FakeSocket {
         let s = FakeSocket()
         sockets.append((path, query.map { "\\($0.name)=\\($0.value ?? "")" }.joined(separator: "&"), s))
@@ -172,6 +177,31 @@ var out: [String: String] = [:]
     m.watch(agent: agent)
     await m.restart()
     out["restartAgent"] = "\(c.deleted.count)|\(m.browserId)"
+
+    // The stream breaks, the pane is left before it is fetched again; back, the browser is gone: fetched again, not "closed" for good.
+    (c, m) = fresh()
+    m.show(); await settle()
+    await c.ensures.answer(own("own"))
+    c.sockets[0].socket.drop(); await settle()
+    m.hide(); m.show(); await settle()
+    c.sockets[1].socket.drop(); await settle()
+    out["backToADeadOne"] = "\(m.gone)"
+    guard !m.gone else { return }
+    while c.ensures.count < 2 { await Task.yield() }
+    await c.ensures.answer(own("new"))
+    out["backToADeadOneThen"] = c.open
+
+    // It breaks again before it was up: closed. Restarting refused: it stays, with the reason. Restarting: no longer "closed".
+    c.sockets[2].socket.drop(); await settle()
+    c.refuse = "busy"
+    await m.restart()
+    out["refused"] = "\(m.gone)|\(m.browserId)|\(m.told.reason)"
+    c.refuse = ""
+    let last = Task { await m.restart() }
+    await settle()
+    out["restarting"] = "\(m.gone)|\(m.starting)|\(m.told.reason)"
+    await c.ensures.answer(own("last"))
+    await last.value
 }
 await run()
 print(String(data: try JSONEncoder().encode(out), encoding: .utf8)!)
@@ -180,9 +210,11 @@ const BROWSER_EXPECTED = {
   started: "own?w=390&h=700|false", left: "|0", back: "own?w=390&h=700|1", backDuring: "1", backDuringThen: "own?w=390&h=700",
   agent: "agent-7|true|agent-7?w=390&h=700", agentLateError: "agent-7|", ownAgain: "2", ownAgainThen: "second|false|false|second?w=390&h=700",
   restart: "/api/browsers/second|third?w=390&h=700", restartAgent: "1|agent-7",
+  backToADeadOne: "false", backToADeadOneThen: "new?w=390&h=700", refused: "true|new|busy", restarting: "false|true|",
 };
 const browserRun = (model) => runSwift({
-  "Shims.swift": SHIMS + BROWSER_SHIMS, "JSONValue.swift": read("Models", "JSONValue.swift"), "BrowserVideoFrame.swift": read("Code", "BrowserVideoFrame.swift"),
+  "Shims.swift": SHIMS + BROWSER_SHIMS, "Told.swift": `import Foundation\nimport Combine\n${cut(read("Kit", "Told.swift"), "@MainActor\nfinal class Told", "\n/// The reason, where")}`,
+  "JSONValue.swift": read("Models", "JSONValue.swift"), "BrowserVideoFrame.swift": read("Code", "BrowserVideoFrame.swift"),
   "Model.swift": `import Foundation\nimport Combine\n${model.replaceAll("URLSessionWebSocketTask", "FakeSocket")}`,
 }, BROWSER_DRIVER);
 
@@ -193,6 +225,9 @@ test("(1) counter-tests: each sabotage is caught", () => caught(MODEL, BROWSER_E
   ["        } catch {\n            guard mine == choice else { return }\n", "        } catch {\n"],
   ["        choice += 1\n        starting = false\n", "        choice += 1\n"],
   ["!browserId.isEmpty, !watchingAgent else", "!browserId.isEmpty else"],
+  ["stays \"closed\".\n        ensuredForIncident = false\n", "stays \"closed\".\n"],
+  ["        error = \"\"\n        gone = false\n", "        error = \"\"\n"],
+  ["guard await told.send({ _ = try await client.send(\"/api/browsers/\\(id)\", method: .delete) }), mine == choice", "_ = try? await client.send(\"/api/browsers/\\(id)\", method: .delete)\n        guard mine == choice"],
 ]));
 
 // ── (2) The transcript of a workflow agent ──
@@ -306,6 +341,7 @@ const CHECKS = {
   noRestartForAgents: (v) => /if !model\.watchingAgent \{\n\s*Divider\(\)[^\n]*\n\s*PillButton\(title: L\("Restart browser"\)\)/.test(v.pane),
   chatWaitsForStart: (v) => /start = Task \{ await loadWorkspaces\(initial: true\) \}/.test(v.state)
     && /func openCodingChat\([^\n]*\n\s*guard await started\(\) else \{ return \}/.test(v.state) && /func openViewLink\((?:(?!openChat)[\s\S])*guard await started\(\) else \{ return false \}/.test(v.state),
+  noStreamInBackground: (v) => /var onScreen: Bool \{ active && scenePhase != \.background \}/.test(v.pane) && /\.onChange\(of: onScreen\)/.test(v.pane),
   pollEndsWithPage: (v) => /\.task\(id: connecting\) \{\n\s*while let id = connecting \{\n\s*do \{ try await Task\.sleep\(nanoseconds: 2_500_000_000\) \} catch \{ return \}/.test(v.provider) && !/onChange\(of: connecting\)/.test(v.provider),
   noSilentSave: (v) => !/try\? await client\.(send|put|patch|delete)/.test(v.provider + v.notify + v.agents),
   reasonSurvivesReload: (v) => /await load\(after: failure\)/.test(v.provider) && /await loadOpenRouter\(after: error\.localizedDescription\)/.test(v.provider)
@@ -324,6 +360,7 @@ test("(4) counter-tests: each sabotage is caught", () => {
     ["noRestartForAgents", "pane", ["if !model.watchingAgent {\n                    Divider", "do {\n                    Divider"]],
     ["chatWaitsForStart", "state", ["        guard await started() else { return }\n", ""]],
     ["chatWaitsForStart", "state", ["        guard await started() else { return false }\n", ""]],
+    ["noStreamInBackground", "pane", ["active && scenePhase != .background", "active"]],
     ["pollEndsWithPage", "provider", [".task(id: connecting) {", ".onChange(of: connecting) {"]],
     ["noSilentSave", "provider", ["await change { _ = try await client.send(\"/api/provider\"", "_ = try? await client.send(\"/api/provider\""]],
     ["reasonSurvivesReload", "notify", ["error = failure", "error = \"\""]],
