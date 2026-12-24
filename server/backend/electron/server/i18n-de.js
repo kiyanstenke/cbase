@@ -2252,6 +2252,7 @@ export const DE = {
   "{}: a list of tool names is expected.": "{0}: eine Liste von Werkzeugnamen erwartet.",
   "{}: a path is not UTF-8 — not taken over": "{0}: ein Pfad ist kein UTF-8 — nicht übernommen",
   "{}: after {} delete passes still {} file(s) shining through — cap hit (estimated, not measured), aborted: {}": "{0}: nach {1} Löschdurchgängen noch {2} durchscheinende Datei(en) — Deckel erreicht (geschätzt, nicht gemessen), abgebrochen: {3}",
+  "{}: begins with a byte order mark, so the places of the language server do not fit — nothing was changed in any file. The server has the exact text now, try again.": "{0}: beginnt mit einer Byte-Order-Marke, deshalb passen die Stellen des Sprachservers nicht — in keiner Datei wurde etwas geändert. Der Server hat jetzt den genauen Text, bitte noch einmal versuchen.",
   "{}: check-ignore in the copy failed (exit {}): {}": "{0}: check-ignore in der Kopie scheiterte (Exit {1}): {2}",
   "{}: check-ignore named a path that was not asked": "{0}: check-ignore nannte einen Pfad, der nicht gefragt war",
   "{}: check-ignore returned {} instead of a number of the input": "{0}: check-ignore lieferte {1} statt einer Nummer der Eingabe",

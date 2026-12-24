@@ -135,23 +135,29 @@ const READ_NOW = "?"; // a Markdown file in a copy that the server read through 
  *   - for a rename (`oldName`) the old name stands at EVERY reported place, whatever the stamp says (a server may not listen). Not for
  *     Markdown: its rename turns a heading into the fragments of links, the texts differ by nature;
  *   - without a name to compare, a file the look does not cover is refused — unknown is not unchanged.
- * One that does not pass: 409, and nothing is written in ANY file. Its present text goes to the server, so the next try computes on it.
+ * Read strictly: a file that is not UTF-8 is 409 with that reason, at the first try. One that begins with a byte order mark: the server does
+ * not count the mark, the text does — a place in its first line does not hold. One that does not pass: 409, and nothing is written in ANY file. Its present text goes to the server, so the next try computes on it.
  * `files`: `[{ lex, edits }]` → Map lex → text (the write compares with it once more, writeEverythingOrNothing).
  */
 export async function checkClosed(s, target, files, { oldName = null } = {}) {
   const texts = new Map();
   const moved = [];
+  const marked = [];
   for (const f of files) {
     let text = null;
-    try { text = await readDiskAgent(target, f.lex); } catch { /* gone or no longer a file */ }
+    try { text = await readDiskAgent(target, f.lex, { strict: true }); } catch (e) {
+      if (e?.code === "ENOTUTF8") throw notText(f.lex);
+      /* gone or no longer a file */
+    }
     // Unreadable: an agent's write (no `base`) fails at the same file with the reason, the editor's edit is refused here.
     if (text === null) { if (target?.base) moved.push(f.lex); continue; }
     const told = toldStamp(s, f.lex);
     const sameStamp = told === undefined ? null : told === READ_NOW || told === (await stampNow(target, f.lex));
     const byName = oldName !== null && s.language !== "markdown";
     const nameStands = !byName || f.edits.every((e) => text.slice(offsetOf(text, e.range.start), offsetOf(text, e.range.end)) === oldName);
-    if (sameStamp === false || !nameStands || (sameStamp === null && !byName)) {
-      moved.push(f.lex);
+    const mark = text.startsWith("\ufeff") && (byName ? !nameStands : f.edits.some((e) => e.range.start.line === 0));
+    if (sameStamp === false || !nameStands || mark || (sameStamp === null && !byName)) {
+      (mark && sameStamp !== false ? marked : moved).push(f.lex);
       const kind = SUFFIXES[path.extname(f.lex).toLowerCase()];
       if (kind?.[0] === s.language && !s.documents.has(uriOfPath(f.lex))) documentReconcile(s, { abs: f.lex, text, languageId: kind[1] });
       continue;
@@ -160,6 +166,9 @@ export async function checkClosed(s, target, files, { oldName = null } = {}) {
   }
   if (moved.length) {
     throw new LspError(409, { error: T`${moved.slice(0, 3).join(", ")}: changed on disk since the language server read it — nothing was changed in any file. Try again.` });
+  }
+  if (marked.length) {
+    throw new LspError(409, { error: T`${marked.slice(0, 3).join(", ")}: begins with a byte order mark, so the places of the language server do not fit — nothing was changed in any file. The server has the exact text now, try again.` });
   }
   return texts;
 }
@@ -190,27 +199,28 @@ function readWithoutBlock(abs, encoding = "utf8") {
   } finally { fs.closeSync(fd); }
 }
 
-/** The text of a file of the instance from disk (agents, `source: "disk"`) — throws with the file system's code. */
-export function readDisk(target, abs) {
+/** The text of a file of the instance from disk (agents, `source: "disk"`) — throws with the file system's code. `strict`: a file that is
+ *  not UTF-8 throws `ENOTUTF8` instead of a text with replacement characters. */
+export function readDisk(target, abs, { strict = false } = {}) {
   if (isCopy(target?.instance)) {
     throw new LspError(409, { error: T("In a copy the language service does not read files from B's disk (that is the main instance) — open the file in the copy's editor.") });
   }
   try {
-    if (target?.area) return readInArea(abs, target.area, "utf8", { maxBytes: READ_MAX });
-    return readWithoutBlock(abs);
-  } catch (e) { throw readError(e); }
+    const bytes = target?.area ? readInArea(abs, target.area, undefined, { maxBytes: READ_MAX }) : readWithoutBlock(abs, null);
+    return strict ? decodeText(bytes, abs) : bytes.toString("utf8");
+  } catch (e) { throw strict && e?.code === "ENOTUTF8" ? e : readError(e); }
 }
 /**
  * The text of a file for an AGENT (no buffer): in a copy through its container (runtime/fileAccess.js read — follows links in
  * the container, opens no folder and no FIFO), otherwise readDisk. Throws like readDisk (readError).
  */
-export async function readDiskAgent(target, abs) {
-  if (!isCopy(target?.instance)) return readDisk(target, abs);
+export async function readDiskAgent(target, abs, { strict = false } = {}) {
+  if (!isCopy(target?.instance)) return readDisk(target, abs, { strict });
   let r;
   try { r = await access.read(target.instance, abs, { maxBytes: READ_MAX }); } catch (e) { throw readError(e); }
   if (r.kind !== "file") throw readError({ code: r.kind ? "ENOFILE" : "ENOENT" });
   if (r.tooBig) throw new LspError(400, { error: T("File too large for the language service") });
-  return r.data.toString("utf8");
+  return strict ? decodeText(r.data, abs) : r.data.toString("utf8");
 }
 
 /** A read error as a response: missing file 404, not a regular file 400, a location outside 403. */

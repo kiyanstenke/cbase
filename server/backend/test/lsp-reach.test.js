@@ -9,9 +9,11 @@
 //   (4) the documents opened for a question are guests: closed afterwards, unless somebody asked for them meanwhile
 //   (5) a file that cannot be written (read-only, a link, out of the area): 409 before the first write, also at the second try
 //   (6) the disk fails between two writes: the answer names what is changed and what is not, and both reach the model (mcp/lib.js)
+//   (7) UTF-16 and Latin-1: the right sentence at the first try; a byte order mark: the rename is right at the first try, without a name
+//       to compare the answer says why
 //   (9) code_action_apply and call_hierarchy of the editor look at the disk first
 // Counter-tests (one sabotage each, whole file run):
-//   askEverywhere without the second question                          => (1) (3) (4) red
+//   askEverywhere without the second question                          => (1) (3) (4) (7) red
 //   bounded-worker.js words: in an area no file can be opened           => (1) red
 //   withNewFiles only asks                                             => (2) (4) (9) red
 //   `item` without withNewFiles; closeDocument without the "created"   => (2) red
@@ -20,6 +22,8 @@
 //   openGuests without release; release without looking at `guests`     => (4) red
 //   without `openable`                                                 => (5) red
 //   ERROR_LIST without changed/unchanged; brokenOff without `unchanged` => (6) red
+//   checkClosed reading loosely; without `mark`                        => (7) red
+//   wordsCore leaving out known files with a byte order mark           => (7) red
 //   code_action_apply without diskLook and diskReconcile               => (9) red
 //   call_hierarchy without lookFor                                     => (2) (9) red
 //
@@ -36,6 +40,7 @@ import { setLspTable } from "../electron/server/lsp/table.js";
 import { endAllSessions, runningSession } from "../electron/server/lsp/sessions.js";
 import { agentAction } from "../electron/server/lsp/agents.js";
 import { lspEditorResponse } from "../electron/server/lsp/routes.js";
+import { checkClosed } from "../electron/server/lsp/limit.js";
 import { NAMES_MAX, setReachCaps } from "../electron/server/lsp/reach.js";
 import { realRoots } from "../electron/server/runtime/real-path.js";
 import { withMcp } from "./server-harness.mjs";
@@ -218,6 +223,31 @@ test("(6) the disk fails between two writes: what is changed and what is not, bo
       assert.ok(r.text.includes(`\nunchanged:\n- ${e.unchanged[0]}\n- ${e.unchanged[1]}`), r.text);
     });
   } finally { server.closeAllConnections(); await new Promise((r) => server.close(r)); }
+});
+
+test("(7) not UTF-8: the right sentence at the first try; a byte order mark does not stand in the way of a rename", async () => {
+  const LATIN = Buffer.from(`// caf\xe9\n${USE}`, "latin1");
+  for (const who of ["agent", "editor"]) {
+    const p = project({ "b.ts": LATIN });
+    await p.settled();
+    const e = who === "agent" ? await refused(p.agent("rename", "a.ts", TO)) : await p.editor("rename", { newName: "fresh" }).then((r) => ({ status: r.status, ...r.body }));
+    assert.equal(e.status, 409);
+    assert.match(e.error, /b\.ts (is not UTF-8|ist nicht UTF-8)/);
+    assert.equal(p.read("a.ts"), A);
+    assert.ok(LATIN.equals(fs.readFileSync(p.at("b.ts"))));
+  }
+  const q = project({ "b.ts": `\ufeff${USE}` });
+  await q.settled();
+  assert.deepEqual(q.names((await q.agent("rename", "a.ts", TO)).changed), ["a.ts", "b.ts"]);
+  assert.equal(q.read("b.ts"), `\ufeff${USE.replaceAll("old", "fresh")}`);
+
+  const m = project({ "b.ts": `\ufeff${USE}` });
+  await m.settled();
+  const insert = (line) => [{ lex: m.at("b.ts"), edits: [{ range: { start: { line, character: 0 }, end: { line, character: 0 } }, newText: "x" }] }];
+  assert.equal((await checkClosed(m.session(), m.target, insert(1))).size, 1, "below the first line the places fit");
+  const e = await refused(checkClosed(m.session(), m.target, insert(0)));
+  assert.match(e.error, /byte order mark|Byte-Order-Marke/);
+  assert.ok(m.open().includes("b.ts"), "the server has the exact text now");
 });
 
 test("(9) code_action_apply and call_hierarchy of the editor look at the disk first", async () => {
