@@ -1004,10 +1004,11 @@ async function exec(args, ctx) {
   if (cwd && !fs.existsSync(cwd)) {
     error(126, `OCI runtime exec failed: exec failed: unable to start container process: chdir to cwd ("${cwd}") set in config.json failed: no such file or directory: unknown`);
   }
-  // The "container" is this machine: PATH and HOME come along — and the gate's GIT_CONFIG_NOSYSTEM (tools/check/targets/check.mjs):
+  // The "container" is this machine: PATH and HOME come along — and the gate's GIT_CONFIG_NOSYSTEM (tools/check/targets/check.mjs)
+  // and a GIT_CONFIG_GLOBAL a test has set (the same for the person's own ~/.gitconfig after `git lfs install`):
   // otherwise a git in the container read the machine's /etc/gitconfig, on a runner with git-lfs installed system-wide that is
   // `filter.lfs.process`, and every checkout went to the tests' fake git-lfs (copy checkouts died with "clean filter 'lfs' failed").
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, ...(process.env.GIT_CONFIG_NOSYSTEM ? { GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM } : {}), ...c.env };
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, ...Object.fromEntries(["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"].filter((k) => process.env[k]).map((k) => [k, process.env[k]])), ...c.env };
   for (const e of o.all("-e", "--env")) {
     const k = e.indexOf("=");
     if (k < 0) { if (process.env[e] !== undefined) env[e] = process.env[e]; } else env[e.slice(0, k)] = e.slice(k + 1);

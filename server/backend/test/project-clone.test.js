@@ -111,6 +111,9 @@ const LFS_ATTR = "*.bin filter=lfs diff=lfs merge=lfs -text\n";
 
 // The real git without the machine's configuration (building the repos, view from outside).
 const EG_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+// Nor does any git of this file read it, the ones in the container included (fake-docker.mjs): after `git lfs install` a checkout would go
+// to `git-lfs filter-process`, which the fake does not speak, and the clone never reached the gate the test waits at.
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 const EG_FRONT = ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", "-c", "protocol.file.allow=always"];
 const eg = (cwd, ...args) => execFileSync(REAL_GIT, ["-C", cwd, ...EG_FRONT, ...args], { encoding: "utf8", env: EG_ENV, stdio: ["ignore", "pipe", "pipe"] }).trim();
 
