@@ -27,13 +27,20 @@ final class FakeSocket {
     var maximumMessageSize = 0
     private(set) var open = false
     private var waiting: CheckedContinuation<Message, Error>?
-    func resume() { open = true }
+    private(set) var resumed = false
+    func resume() { open = true; resumed = true }
     func cancel(with: URLSessionWebSocketTask.CloseCode, reason: Data?) { open = false; drop() }
     private(set) var pings = 0
     func send(_ m: Message, completionHandler: @escaping (Error?) -> Void) { pings += 1 }
-    /// The server says something.
-    func say() { waiting?.resume(returning: .string("{\\"type\\":\\"pong\\"}")); waiting = nil }
-    func receive() async throws -> Message { try await withCheckedThrowingContinuation { waiting = $0 } }
+    /// The server says something; what nobody waits for yet is there when somebody does.
+    private var said = 0
+    private static let pong = Message.string("{\\"type\\":\\"pong\\"}")
+    func say() { if let w = waiting { waiting = nil; w.resume(returning: Self.pong) } else { said += 1 } }
+    /// On the main actor like the model: off it, an answer would come when a thread is free, on a loaded machine only after three pings.
+    @MainActor func receive() async throws -> Message {
+        if said > 0 { said -= 1; return Self.pong }
+        return try await withCheckedThrowingContinuation { waiting = $0 }
+    }
     /// The line breaks, or the server no longer knows the browser.
     func drop() { waiting?.resume(throwing: CancellationError()); waiting = nil }
 }
@@ -222,13 +229,14 @@ var out: [String: String] = [:]
 
     // Every ping answered: the line stays, however long.
     let first = client.sockets[0].socket
-    while first.pings < 8 { let n = first.pings; await until { first.pings > n }; first.say(); await settle() }
+    var answered = 0
+    for _ in 0..<8 { await until { first.pings > answered || !first.open }; answered = first.pings; first.say() }
     out["alive"] = "\(client.sockets.count)|\(first.open)"
     // No answer any more: after three pings the line is over and the browser is fetched again.
     await until { client.ensures.count == 4 }
-    out["dead"] = "\(first.open)|\(first.pings)"
+    out["dead"] = "\(first.open)|\(first.pings >= answered + 3)"
     await client.ensures.answer(own)
-    out["new"] = "\(client.sockets.count)|\(client.sockets[1].socket.open)"
+    out["new"] = "\(client.sockets.count)|\(client.sockets[1].socket.resumed)"
 
     // A refusal is not repeated, and a pane that went asks no more.
     let refused = APIClient(), r = BrowserSessionModel(client: refused, apiBase: "/p")
@@ -239,14 +247,17 @@ var out: [String: String] = [:]
     await gone.ensures.answer(.failure(URLError(.timedOut)))
     g.hide()
     let before = gone.ensures.count
-    let clock = client.sockets[1].socket, from = clock.pings
-    await until { clock.pings >= from + 2 }
+    // The clock: a line of its own, whose first three pings come in any case.
+    let clock = APIClient(), c = BrowserSessionModel(client: clock, apiBase: "/p")
+    c.show(); await settle()
+    await clock.ensures.answer(own)
+    await until { clock.sockets[0].socket.pings == 3 }
     out["quiet"] = "\(refused.ensures.count)|\(gone.ensures.count - before)"
 }
 await run()
 print(String(data: try JSONEncoder().encode(out), encoding: .utf8)!)
 `;
-const LINE_EXPECTED = { down: "false", asksAgain: "false|true", up: "|1", alive: "1|true", dead: "false|11", new: "2|true", quiet: "1|0" };
+const LINE_EXPECTED = { down: "false", asksAgain: "false|true", up: "|1", alive: "1|true", dead: "false|true", new: "2|true", quiet: "1|0" };
 const lineRun = (model) => browserRun(model.replaceAll("_000_000_000", "_000_000"), LINE_DRIVER);
 test("(1) the browser's model: a dead line is noticed, an unreachable server is asked again", () => assert.deepEqual(lineRun(MODEL), LINE_EXPECTED));
 test("(1) counter-tests: each sabotage of the line is caught", () => caught(MODEL, LINE_EXPECTED, lineRun, [

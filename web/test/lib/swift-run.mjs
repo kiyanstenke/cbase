@@ -15,10 +15,17 @@ export const read = (...p) => fs.readFileSync(path.join(ios, ...p), "utf8");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-swift-run-"));
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 let n = 0;
+/** The time limit below ends with the test process: when that one is killed, the child has to go by itself, or a case that never ends spins on. */
+const WITH_ITS_PARENT = `import Foundation
+let parentGone = DispatchSource.makeProcessSource(identifier: getppid(), eventMask: .exit, queue: .global())
+parentGone.setEventHandler { _exit(1) }
+parentGone.resume()
+if getppid() == 1 { _exit(1) }
+`;
 export function runSwift(sources, driver) {
   const dir = path.join(tmp, String(++n));
   fs.mkdirSync(dir);
-  const files = [...Object.entries(sources), ["main.swift", driver]].map(([name, text]) => { const f = path.join(dir, name); fs.writeFileSync(f, text); return f; });
+  const files = [...Object.entries(sources), ["main.swift", WITH_ITS_PARENT + driver]].map(([name, text]) => { const f = path.join(dir, name); fs.writeFileSync(f, text); return f; });
   try { execFileSync("xcrun", ["swiftc", "-Onone", ...files, "-o", path.join(dir, "run")], { stdio: "pipe" }); }
   catch (e) { throw new Error(`does not compile: ${String(e.stderr).split("\n").filter((l) => l.includes("error:")).slice(0, 5).join("\n")}`); }
   return JSON.parse(execFileSync(path.join(dir, "run"), [], { timeout: 60_000, encoding: "utf8" }));
