@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-24
+
 ### Added
 
 - Project files named in an answer, such as `src/app.ts:42`, open at their line (web and iOS).
@@ -953,7 +955,8 @@ iOS app:
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/kiyanstenke/cbase/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/kiyanstenke/cbase/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/kiyanstenke/cbase/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/kiyanstenke/cbase/compare/v0.10.0...v0.11.0
