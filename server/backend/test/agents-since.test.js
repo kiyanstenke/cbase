@@ -7,6 +7,7 @@
 //   - agents.js sends `since` raw for the view chat: "today" is refused, a wall time read in the zone of the server;
 //   - chat-status.js reads a text without a zone (Date.parse) => the last line red;
 //   - lib.js wallTimeEpoch measures the offset once => the day of the clock change is an hour off;
+//   - timeZone.js without the user's zone (or read from another setting), or the workspace's own behind it => red;
 //   - lib.js without the seconds in the pattern (Date.parse of the rest) => "with seconds" red.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -14,7 +15,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { fakeClaude, json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
-import { rememberTimeZone } from "../electron/server/workspaces/timeZone.js";
+import { rememberTimeZone, timeZoneDefault, timeZoneKey } from "../electron/server/workspaces/timeZone.js";
 import { chatStatusSince } from "../electron/server/communication/chat-status.js";
 import * as store from "../electron/server/store.js";
 
@@ -65,6 +66,13 @@ test("since: every view reads it in the zone of the workspace and names the zone
     assert.equal(sLate.rows, 0, JSON.stringify(sLate));
     assert.equal(sToday.error, undefined, JSON.stringify(sToday));
     assert.match(bad.error || "", /not understood/);
+
+    // A workspace that never chose one: the user's zone, as the clients report it at their start.
+    store.setSetting(timeZoneKey(ws.id), "");
+    assert.equal(timeZoneDefault(ws.id), "UTC");
+    await json(`${base}/api/ui-lang`, { method: "PUT", body: JSON.stringify({ lang: "de", zone: "Asia/Kathmandu" }) });
+    const [fresh] = await ask([list("2026-12-24T08:00")]);
+    assert.deepEqual([fresh.timeZone, fresh.since], ["Asia/Kathmandu", "2026-12-24 08:00"]);
 
     // A day on which the clocks change: 05:00 after the change, hours after it.
     rememberTimeZone(ws.id, "America/New_York");
