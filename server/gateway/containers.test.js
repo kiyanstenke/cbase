@@ -16,7 +16,7 @@ import test from "node:test";
 // (server/backend/test/ripcord.mjs): if the waiter never ends because the gateway waits without a cap, it writes "ripcord exec"
 // into the log and ends with 9 — the test turns red (no cap message) instead of hanging.
 // `start` puts after-start.json in place, `run` after-run.json (and the name exists again); with run-fails `run` prints that file on stderr and exits with 125.
-// `start` fails with start-fails and with start-hangs waits for start-gate; "started <name>" in the log is its end. `stop` puts
+// `start` fails with start-fails (its content is docker's text; with start-silences docker does not answer afterwards) and with start-hangs waits for start-gate; "started <name>" in the log is its end. `stop` puts
 // after-stop.json in place.
 // `update` succeeds; with the marker update-fails-once it fails ONCE and first puts after-update-error.json in place as the new
 // inspect.json (a deploy replaced the container at that moment).
@@ -37,7 +37,11 @@ case "$1" in
     [ -f "${state}/run-fails" ] && { cat "${state}/run-fails" >&2; exit 125; }
     echo new-id ;;
   start)
-    [ -f "${state}/start-fails" ] && { echo "Error response from daemon: cannot start" >&2; exit 1; }
+    if [ -f "${state}/start-fails" ]; then
+      [ -f "${state}/start-silences" ] && : > "${state}/inspect-fails"
+      if [ -s "${state}/start-fails" ]; then cat "${state}/start-fails" >&2; else echo "Error response from daemon: cannot start" >&2; fi
+      exit 1
+    fi
     if [ -f "${state}/start-hangs" ]; then
       i=0
       while [ ! -f "${state}/start-gate" ]; do
@@ -98,7 +102,7 @@ const calls = () => { try { return fs.readFileSync(path.join(state, "calls.log")
 // Also the markers of destroy's report — `rm-removed` (rm makes inspect say "No such object" afterwards), `inspect-fails` (the
 // daemon does not answer), `volume-rm-fails`, and the remembered removed volumes `vol-gone-*`.
 const reset = () => {
-  for (const f of ["calls.log", "b-stands", "gone", "rm-removed", "inspect-fails", "volume-rm-fails", "update-fails-once", "after-update-error.json", "after-start.json", "after-stop.json", "run-fails", "start-fails", "start-hangs", "start-gate"]) { try { fs.unlinkSync(path.join(state, f)); } catch { /* empty */ } }
+  for (const f of ["calls.log", "b-stands", "gone", "rm-removed", "inspect-fails", "volume-rm-fails", "update-fails-once", "after-update-error.json", "after-start.json", "after-stop.json", "run-fails", "start-fails", "start-silences", "start-hangs", "start-gate"]) { try { fs.unlinkSync(path.join(state, f)); } catch { /* empty */ } }
   for (const f of fs.readdirSync(state)) if (f.startsWith("vol-gone-")) fs.rmSync(path.join(state, f), { force: true });
 };
 
@@ -1126,4 +1130,71 @@ test("a successor under the same name gets a full window of its own", async () =
     } finally { process.env.GW_HEALTH_START_MS = "2500"; await up?.close(); }
   });
   reset();
+});
+
+// ── a container that never starts again ──────────────────────────────────────────────────────────────────────────────────────
+// Every request ended with 502 "try again in a moment" for good; only `docker rm` on the host helped. Sabotage: startsNever always false
+// => the first row red; without its check of docker's words, its inspect or its span => the rows of the second red; without the check
+// that the old container is gone => the third red (`docker run` over the same volumes).
+const withStartReplace = async (ms, fn) => {
+  process.env.GW_START_REPLACE_MS = String(ms);
+  try { return await fn(); } finally { delete process.env.GW_START_REPLACE_MS; reset(); }
+};
+const failStart = (text) => fs.writeFileSync(path.join(state, "start-fails"), text);
+const REFUSED = "Error response from daemon: failed to create task for container: OCI runtime create failed";
+
+test("a container the daemon refuses to start three times in a row is replaced — removed by id without -f, created over the same volumes", async () => {
+  await withStartReplace(0, async () => {
+    reset();
+    const fresh = await healthServer();
+    try {
+      fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("dead-id"));
+      failStart(REFUSED);
+      fs.writeFileSync(path.join(state, "rm-removed"), "");
+      fs.writeFileSync(path.join(state, "after-run.json"), inspectJson("fresh-id", fresh.port));
+      for (let i = 0; i < 2; i++) await assert.rejects(containers.ensureRunning("u-dead"), { status: 502, reason: `docker start: ${REFUSED}` });
+      assert.deepEqual(changes(), ["start", "start"]);
+      assert.deepEqual(await containers.ensureRunning("u-dead"), { port: fresh.port });
+      assert.deepEqual(changes(), ["start", "start", "start", "rm", "run"]);
+      const c = calls();
+      assert.ok(c.includes("rm dead-id"), c.join(" | "));
+      const run = c.find((l) => l.startsWith("run "));
+      for (const v of ["cbase-u-u-dead-home:/home/agent", "cbase-u-u-dead-docker:/var/lib/docker"]) assert.ok(run.includes(v), run);
+      assert.ok(!c.some((l) => l.startsWith("volume ")), c.join(" | "));
+    } finally { await fresh.close(); }
+  });
+});
+
+test("a docker that is busy, a host in trouble, a moment of refusals and another container in between do not replace anything", async () => {
+  const cases = {
+    "no connection": { text: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock" },
+    deadline: { text: "Error response from daemon: context deadline exceeded" },
+    "disk full": { text: "Error response from daemon: no space left on device" },
+    "a moment": { text: REFUSED, span: 60_000 },
+    "docker silent afterwards": { text: REFUSED, before: () => fs.writeFileSync(path.join(state, "start-silences"), "") },
+    "another container each time": { text: REFUSED, before: (i) => fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson(`id-${i}`)) },
+  };
+  for (const [name, { text, span = 0, before = () => {} }] of Object.entries(cases)) {
+    await withStartReplace(span, async () => {
+      reset();
+      fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("there-id"));
+      failStart(text);
+      for (let i = 0; i < 4; i++) {
+        fs.rmSync(path.join(state, "inspect-fails"), { force: true });
+        before(i);
+        await assert.rejects(containers.ensureRunning(`u-${name.replaceAll(" ", "-")}`), { status: 502 }, name);
+      }
+      assert.deepEqual(changes(), ["start", "start", "start", "start"], name);
+    });
+  }
+});
+
+test("if the old container is still there after its removal, nothing is created beside it", async () => {
+  await withStartReplace(0, async () => {
+    reset();
+    fs.writeFileSync(path.join(state, "inspect.json"), stoppedJson("stays-id"));
+    failStart(REFUSED);
+    for (let i = 0; i < 3; i++) await assert.rejects(containers.ensureRunning("u-stays"), { status: 502 });
+    assert.deepEqual(changes(), ["start", "start", "start", "rm"]);
+  });
 });

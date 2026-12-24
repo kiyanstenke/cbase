@@ -107,6 +107,7 @@ template applies. At every start and every change the gateway atomically writes 
 | `GW_CGROUP_ROOT` | — | cgroup root override for the consumption meter (tests) |
 | `GW_TICK_MS` | `60000` | period of the gateway's minute tick (retry of pending account deletions, schedule wakeup); tests set it short or very long |
 | `GW_PROJECT_STOP_CAP_MS` | derived | cap for the exec that stops project containers before a backend is removed (tests set it small) |
+| `GW_START_REPLACE_MS` | 60 s | a container the daemon refuses to start is replaced (its volumes stay) after three refusals in a row over at least this time |
 | `GW_HEALTH_GRACE_MS` / `GW_HEALTH_START_MS` | 30 s / 90 s | how long a request waits for a running / a just started backend before it gets a 503 (tests set them small) |
 | `GW_PUSH_SILENCE_MS` / `GW_PUSH_GAP_MS` / `GW_PUSH_SHORT_MS` | 90 s / 2 s / 1 s | idle deadline, reason gap and "too short stream" threshold of the event stream |
 | `GW_APNS_TEAM_ID` | — | Apple team ID for native iPhone notifications |

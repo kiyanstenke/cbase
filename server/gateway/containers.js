@@ -103,6 +103,24 @@ const replaceAfterMs = () => {
 // failed checks there was no gap longer than GAP_MS — a gap without a check is unknown, not "sick".
 const unhealthySince = new Map();
 const GAP_MS = () => 2 * GRACE_MS + 60_000;
+// A container whose `docker start` keeps failing would leave its user without an environment for good. It is replaced — but only when it
+// is the CONTAINER that does not start, not a docker that is busy or a host in trouble. The rule, all of it for the same container id:
+//   - the daemon itself refused the start ("Error response from daemon: …"); no connection, a deadline, a killed call or a host without
+//     disk, memory or file handles (HOST_IN_TROUBLE) says nothing about the container and is not counted;
+//   - asked again afterwards it answers, and the container is there and stopped;
+//   - that START_FAILURES times without a success in between, over at least START_REPLACE_MS (a daemon or a runtime that is just
+//     restarting refuses for a moment, and ten requests of one page load are one moment).
+// It is removed by id and WITHOUT -f (docker refuses if it runs after all), and a new one is created only once the daemon says that the
+// old one is gone: never two containers over one volume. The volumes stay. Knob GW_START_REPLACE_MS (ms, ≥ 0), read at runtime.
+export const START_FAILURES = 3;
+export const START_REPLACE_MS = 60_000;
+const startReplaceMs = () => {
+  const n = Number(process.env.GW_START_REPLACE_MS);
+  return process.env.GW_START_REPLACE_MS !== undefined && Number.isFinite(n) && n >= 0 ? n : START_REPLACE_MS;
+};
+const HOST_IN_TROUBLE = /cannot connect|connection refused|deadline exceeded|timed? ?out|no space left|cannot allocate memory|too many open files|resource temporarily unavailable/i;
+// userId → { id, count, since }
+const startFailures = new Map();
 // How long a STARTED container (docker start, docker run, a successor under the same name) gets until its first answer.
 // Read at runtime; only the tests set it.
 const startMs = () => Number(process.env.GW_HEALTH_START_MS || 90_000);
@@ -296,6 +314,16 @@ function bookSilence(userId, id, waitedMs) {
   unhealthySince.set(userId, { id, since, last: now });
   return now - since;
 }
+// Books a failed start (see START_FAILURES) → is it the container, and for long enough?
+async function startsNever(userId, name, id, e) {
+  if (e.killed || !/error response from daemon/i.test(e.stderr) || HOST_IN_TROUBLE.test(e.stderr)) return false;
+  const now = await inspectExactly(name).catch(() => null);
+  if (now?.Id !== id || now.State?.Running) return false;
+  const old = startFailures.get(userId);
+  const entry = old?.id === id ? { ...old, count: old.count + 1 } : { id, count: 1, since: Date.now() };
+  startFailures.set(userId, entry);
+  return entry.count >= START_FAILURES && Date.now() - entry.since >= startReplaceMs();
+}
 const busyError = () => Object.assign(new Error("The backend is busy and not answering — try again in a moment"), { status: 503, busy: true });
 const stoppedError = () => Object.assign(new Error("The environment is being stopped — try again in a moment"), { status: 503 });
 
@@ -338,11 +366,20 @@ async function bringUp(userId) {
     // A failed start gets only the moment in which a deploy may have taken the container away.
     const seen = await followToHealth(name, info, info.State?.Running ? GRACE_MS : startError ? SUCCESSOR_MS : startMs(), stillWanted);
     stillWanted();
-    if (seen.port) { unhealthySince.delete(userId); return { port: seen.port }; }
+    if (seen.port) { unhealthySince.delete(userId); startFailures.delete(userId); return { port: seen.port }; }
     info = seen.info;
     if (!info) break; // removed, and nobody created a successor
     if (!info.State?.Running) {
-      if (startError) throw startError;
+      if (startError) {
+        if (!(await startsNever(userId, name, info.Id, startError))) throw startError;
+        stillWanted();
+        console.warn(`[gateway] ${name} (${short(info.Id)}) has refused to start ${startFailures.get(userId).count} times (${startError.reason}) — is REPLACED (rm, create anew; the volumes stay)`);
+        await docker(["rm", info.Id]);
+        if ((await exists(["inspect", info.Id])) !== false) throw startError;
+        startFailures.delete(userId);
+        unhealthySince.delete(userId);
+        break;
+      }
       if (!started) continue; // stopped while we waited: start it
       console.warn(`[gateway] ${name} (${short(info.Id)}) was started but does not stay up — is REPLACED (rm -f, create anew)`);
     } else if (info.State.Restarting) {
