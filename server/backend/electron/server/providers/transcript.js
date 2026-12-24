@@ -24,6 +24,8 @@ export function transcriptBudgetChars(contextWindow) {
   return Math.max(TRANSCRIPT_MIN_CHARS, Math.floor(win * 0.5 * CHARS_PER_TOKEN));
 }
 
+const isResult = (it) => it.role === "user" && it.blocks.some((b) => b.type === "tool_result");
+
 const SHORTENED_MIN = 200; // characters a shortened text keeps in any case
 const shortenedNote = (n) => `\n… [shortened for lack of space: ${n} characters left out here] …\n`;
 function shortenText(text, cap) {
@@ -105,7 +107,8 @@ export function buildTranscript(rows, { contextWindow = 0, dropTrailingUser = tr
   // The order in the DB IS the order of the run (assistant text → tool → tool_result → …), so sequential appending is
   // enough. Subagent rows (parent set) stay out: their calls belong to the subagent's conversation, which no longer
   // exists — as tool_use in the main thread they would have no matching result.
-  const items = []; // { role, blocks:[], chars }
+  let items = []; // { role, blocks:[], chars }
+  const callsOf = new Map(); // tool_use_id → the entry with its latest call (some providers number their calls anew in every round)
   const pushText = (role, text) => {
     const t = String(text || "").trim();
     if (!t) return;
@@ -172,6 +175,7 @@ export function buildTranscript(rows, { contextWindow = 0, dropTrailingUser = tr
       if (last && last.role === "assistant") { last.blocks.push(block); last.chars += chars; }
       else items.push({ role: "assistant", blocks: [block], chars });
       openToolUses.add(b.id);
+      callsOf.set(b.id, items[items.length - 1]);
       return;
     }
     if (r.role === "tool_result") {
@@ -181,6 +185,7 @@ export function buildTranscript(rows, { contextWindow = 0, dropTrailingUser = tr
       const last = items[items.length - 1];
       const block = { type: "tool_result", tool_use_id: b.id, content: String(b.result ?? ""), is_error: Boolean(b.isError) };
       const chars = block.content.length + 64;
+      (callsOf.get(b.id).results ??= []).push(block);
       if (last && last.role === "user" && last.blocks.every((x) => x.type === "tool_result")) { last.blocks.push(block); last.chars += chars; }
       else items.push({ role: "user", blocks: [block], chars });
       if (waiting && ![...waiting.ids].some((id) => openToolUses.has(id))) handIn();
@@ -224,19 +229,21 @@ export function buildTranscript(rows, { contextWindow = 0, dropTrailingUser = tr
     // anyway, the rest is app bookkeeping).
   }
 
-  // A run aborted in the middle of a tool leaves a tool_use WITHOUT a result. Unpaired, at least Anthropic rejects the
-  // whole request → supply the result.
-  if (openToolUses.size) {
-    const blocks = [...openToolUses].map((id) => ({ type: "tool_result", tool_use_id: id, content: "(The run ended before the result)", is_error: true }));
-    items.push({ role: "user", blocks, chars: blocks.length * 64 });
-  }
-  handIn(); // a card from a round whose result never came — behind the supplied results
+  handIn(); // a card from a round whose result never came
+  // Every entry with calls is followed by ONE entry with exactly their results, whatever stood in between (a message sent into the
+  // round) and however many there are: no result without its call, no call without a result — the providers reject the whole
+  // request otherwise. A run aborted in the middle of a tool leaves a call WITHOUT a result → it is supplied.
+  items = items.filter((it) => !isResult(it)).flatMap((it) => {
+    const missing = it.blocks.filter((b) => b.type === "tool_use" && !it.results?.some((r) => r.tool_use_id === b.id))
+      .map((b) => ({ type: "tool_result", tool_use_id: b.id, content: "(The run ended before the result)", is_error: true }));
+    const blocks = [...(it.results || []), ...missing];
+    return blocks.length ? [it, { role: "user", blocks, chars: blocks.reduce((n, b) => n + b.content.length + 64, 0) }] : [it];
+  });
 
   // ── Pass 2: trim to the budget from the end ──────────────────────────────────
   // The last entry always stays. Alone too long for the budget (many results of one round, a pasted log of a stopped turn), it is
   // shortened to half of it, so that something from before still fits — dropped, the model would get nothing at all.
   const budget = transcriptBudgetChars(contextWindow);
-  const isResult = (it) => it.role === "user" && it.blocks.some((b) => b.type === "tool_result");
   let lastEntry = items.length - 1;
   if (lastEntry > 0 && isResult(items[lastEntry])) lastEntry--; // results only together with their calls
   if (lastEntry >= 0 && items.slice(lastEntry).reduce((n, it) => n + it.chars, 0) > budget) shorten(items.slice(lastEntry), Math.floor(budget / 2));

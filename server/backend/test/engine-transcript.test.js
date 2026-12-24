@@ -184,6 +184,53 @@ test("the last entry stays even if it alone exceeds the budget: shortened, with 
   assert.equal(fits.at(-1).content[0].content.length, 59_000);
 });
 
+// The rule for every history, however it was cut: no result without its call, no call without a result, side by side. Random ones
+// with large texts, parallel calls, stops in the middle of a round, messages sent into a round and call ids that begin anew in
+// every round. Counter-tests: results left where they arrived (without the pairing) => red; `missing` empty => red.
+test("no result without its call, no call without a result — for any history and any budget", () => {
+  const faults = (out) => {
+    const bad = [];
+    const ids = (m, type, key) => (Array.isArray(m?.content) ? m.content.filter((b) => b.type === type).map((b) => b[key]).sort() : []);
+    out.forEach((m, i) => {
+      if (m.role === "assistant" && ids(m, "tool_use", "id").join() !== ids(out[i + 1], "tool_result", "tool_use_id").join()) bad.push(`call at ${i}`);
+      if (ids(m, "tool_result", "tool_use_id").length && !ids(out[i - 1], "tool_use", "id").length) bad.push(`result at ${i}`);
+    });
+    return bad;
+  };
+  // One result is there, one is missing, the calls alone exceed the budget.
+  const stopped = [{ role: "user", text: "go" }, tool("w1", "Write", { content: "x".repeat(62_000) }), tool("b1", "Bash", { command: "npm test" }), result("w1", "ok"), { role: "user", text: "continue" }];
+  const out = buildTranscript(stopped, { contextWindow: 32_000 });
+  assert.deepEqual(faults(out), []);
+  assert.deepEqual(out.at(-1).content.map((b) => b.tool_use_id), ["w1", "b1"]);
+
+  let seed = 7;
+  const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const pick = (list) => list[Math.floor(random() * list.length)];
+  const long = (c) => c.repeat(pick([5, 100, 3000, 30_000, 90_000, 200_000]));
+  for (let k = 0; k < 1500; k++) {
+    const rows = [];
+    const anew = random() < 0.3;
+    let n = 0;
+    const rounds = 1 + Math.floor(random() * 4);
+    for (let r = 0; r < rounds; r++) {
+      rows.push({ role: "user", text: long("u") });
+      if (random() < 0.5) rows.push({ role: "assistant", text: long("t") });
+      const ids = Array.from({ length: Math.floor(random() * 5) }, (_, i) => (anew ? `call_${i}` : `t${n++}`));
+      for (const id of ids) rows.push(tool(id, "Write", { c: long("c") }));
+      if (ids.length && random() < 0.15) rows.push({ role: "ask", text: JSON.stringify({ questions: [{ question: "Q?" }] }) });
+      if (ids.length && random() < 0.15) rows.push({ role: "user", text: "sent into the round" });
+      const stop = random() < 0.4;
+      for (const id of ids) if (!stop || random() < 0.5) rows.push(result(id, long("r")));
+      if (random() < 0.7) rows.push({ role: "assistant", text: long("e") });
+    }
+    rows.push({ role: "user", text: "next" });
+    const contextWindow = pick([32_000, 128_000, 200_000]);
+    const t = buildTranscript(rows, { contextWindow });
+    assert.deepEqual(faults(t), [], `history ${k}: ${rows.map((z) => `${z.role}:${z.text.length}`).join(" ")}`);
+    assert.ok(t.length || rows.every((z) => z.role === "user"), `history ${k}: empty`);
+  }
+});
+
 test("attachments of earlier messages stay findable as a PATH", () => {
   const out = buildTranscript([
     { role: "user", text: "What is in the picture?", attachments: [{ file: "abc.png", mime: "image/png" }] },
