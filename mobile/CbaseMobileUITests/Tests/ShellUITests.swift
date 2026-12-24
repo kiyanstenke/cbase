@@ -283,6 +283,52 @@ final class ShellUITests: CbaseUITestBase {
         )
     }
 
+    /// A notification opens the app: its chat stands open and stays open, although the app restores its last place at the start.
+    /// Counter-test: without `guard await started()` in `AppState.openCodingChat` the overview comes back over the chat (red).
+    func testNotificationOpensItsChatAtAColdStart() throws {
+        let server = try requireFixture()
+        let payload = #"{"workspaceId":"\#(Self.fixtureWorkspaceId)","projectId":"","chatId":"\#(Self.fixtureChatId)"}"#
+        let app = launchApp(server: server, environment: ["CBASE_OPENED_PUSH": payload])
+        let composer = app.descendants(matching: .any)["chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 25), "The notification's chat is not open")
+        // The overview of the workspace is asked for last when the place is restored: after that nothing closes the chat any more.
+        XCTAssertTrue(waitUntil(timeout: 15) { self.fixtureSeen(server, "GET /api/workspaces/\(Self.fixtureWorkspaceId)/overview") > 0 })
+        XCTAssertTrue(waitUntil(timeout: 10) { composer.isHittable }, "The overview covers the notification's chat")
+        XCTAssertFalse(app.buttons["overview-new-chat"].isHittable, "The overview covers the notification's chat")
+        attach(app, "Cold start from a notification")
+    }
+
+    /// Signing out and in again as the same user: the chat list of the same workspace is there again.
+    /// Counter-test: without `scopeToken = ""` in `AppState.detach` the workspace counts as built and the list stays empty (red).
+    func testSigningInAgainShowsTheChatList() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/answer", body: ["method": "POST", "path": "/gw/login", "json": ["user": ["username": "mobile-fixture", "role": "admin"]]])
+        })
+        let chat = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "overview-chat-")).firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 25))
+        selectLocation(app, "profile")
+        let signOut = app.buttons["account-logout"]
+        XCTAssertTrue(signOut.waitForExistence(timeout: 10))
+        XCTAssertTrue(scrollUntilHittable(app, signOut))
+        signOut.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Sign out", "account-logout")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8), "No question before signing out")
+        confirm.tap()
+        let name = app.textFields["login-username"]
+        XCTAssertTrue(name.waitForExistence(timeout: 15), "Signing out does not lead to the login")
+        clearAndType(name, "mobile-fixture")
+        clearAndType(app.secureTextFields["login-password"], "fixture-password")
+        app.buttons["login-submit"].tap()
+        // "Save Password?" belongs to the app's window or to the system, depending on the iOS version.
+        let later = app.buttons["Not Now"]
+        if later.waitForExistence(timeout: 6) { later.tap() } else { dismissSystemPasswordPrompt() }
+        XCTAssertTrue(app.otherElements["top-bar"].waitForExistence(timeout: 20), "The login does not lead into the app")
+        selectLocation(app, "workspaces")
+        codingCategoryFromOverview(app, "chats")
+        XCTAssertTrue(chat.waitForExistence(timeout: 15), "The chat list is empty after signing in again")
+    }
+
     // ── Chat list: search and sorting ─────────────────────────────────────
     func testChatSearchAndSortingFilterTheOverview() throws {
         let server = try requireFixture()

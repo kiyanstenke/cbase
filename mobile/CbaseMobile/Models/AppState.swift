@@ -437,6 +437,9 @@ final class AppState: ObservableObject {
     private var pendingPushPayload: [AnyHashable: Any]?
     /// A file link that came before the session was ready (`openViewLink`), opened in `attach`.
     private var pendingViewLink: URL?
+    /// Restoring the last place after signing in (`attach`). Whatever opens a chat waits for it (`started`): restoring closes the open
+    /// chat, and one opened before it would be gone again.
+    private var start: Task<Void, Never>?
     private var scopeToken = ""
     private var seenNotificationId = UserDefaults.standard.integer(forKey: "cbase.mobile.notif-seen")
 
@@ -496,7 +499,7 @@ final class AppState: ObservableObject {
         self.client = client
         self.account = account
         restorePersisted()
-        Task { await loadWorkspaces(initial: true) }
+        start = Task { await loadWorkspaces(initial: true) }
         startEventStream()
         startNotificationPolling()
         if let pendingPushPayload {
@@ -509,7 +512,16 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Waits until the last place is restored; false if somebody signed out meanwhile.
+    private func started() async -> Bool {
+        let mine = start
+        await mine?.value
+        return client != nil && start == mine
+    }
+
     func detach() {
+        start?.cancel()
+        start = nil
         eventsTask?.cancel()
         eventsTask = nil
         notificationsTask?.cancel()
@@ -1172,6 +1184,7 @@ final class AppState: ObservableObject {
         // A cold start from a link: the session is not ready yet — the link waits like a notification does (`attach`).
         guard let client else { pendingViewLink = url; return false }
         guard let (workspaceId, jump) = ViewLinks.parse(url, server: client.baseURL) else { return false }
+        guard await started() else { return false }
         if !workspaceId.isEmpty, workspaceId != activeWorkspaceId {
             if workspaces.isEmpty { await loadWorkspaces(initial: false) }
             if workspaces.contains(where: { $0.id == workspaceId }) { await enter(workspaceId: workspaceId) }
@@ -1201,6 +1214,7 @@ final class AppState: ObservableObject {
     /// Open a coding chat in its scope: first enter the chat's workspace and project, then the chat. The ONE path for a notification
     /// and for a chat the server creates ("Start service with agent"). An empty `chatId` only opens the scope.
     func openCodingChat(_ chatId: String, workspaceId: String, projectId: String) async {
+        guard await started() else { return }
         if !workspaceId.isEmpty, workspaceId != activeWorkspaceId {
             if workspaces.isEmpty { await loadWorkspaces(initial: false) }
             if workspaces.contains(where: { $0.id == workspaceId }) {

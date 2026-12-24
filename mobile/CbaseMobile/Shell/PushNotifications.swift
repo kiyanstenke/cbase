@@ -79,7 +79,17 @@ enum PushNotifications {
     static let environment = "production"
     #endif
 
-    @MainActor static var pendingPayload: [AnyHashable: Any]?
+    @MainActor static var pendingPayload: [AnyHashable: Any]? = launchPayload
+
+    /// A UI test cannot tap a notification: it starts the app with the payload of one (JSON). Not in a release build.
+    private static var launchPayload: [AnyHashable: Any]? {
+        #if DEBUG
+        guard let raw = ProcessInfo.processInfo.environment["CBASE_OPENED_PUSH"] else { return nil }
+        return try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+        #else
+        return nil
+        #endif
+    }
 
     /// Which chat is currently on screen — set by AppState. The UIKit delegate cannot reach any
     /// EnvironmentObject, hence this one narrow pass-through.
