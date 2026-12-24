@@ -1,8 +1,8 @@
 // The tree of a chat: its topmost chat and every chat an agent started below it, with what each of them reported to its parent.
 // `GET /api/chats/:id/tree` answers the same for every chat of the tree; a chat without a family comes alone. Not in it: the child
 // chats of graph workflows. Only what the client shows is read here.
-// Beside it the two fields of the same subject that travel on every chat object (`report`, `role`, lib/api/events.ts `Chat`).
-// An older server knows none of this: no field, no route (404).
+// Beside it the two fields of the same subject that travel on every chat object (`report`, `role`, lib/api/events.ts `Chat`) and the
+// setting `treeWakeNotice`. An older server knows none of this: no field, no route (404).
 import { api } from "./core.js";
 
 /** What a child reports: `working` to `question` by its agent, `error` and `stopped` by the server. */
@@ -58,3 +58,19 @@ const missing = (e: unknown): boolean => (e as { httpStatus?: unknown } | null)?
 /** The tree of a chat. Empty when the server has no such route (older) or no such chat: there is nothing to show then, and no failure. */
 export const loadChatTree = (chatId: string): Promise<ChatTreeMember[]> =>
   api<unknown>(`/api/chats/${encodeURIComponent(chatId)}/tree`).then(normChatTree, (e) => { if (missing(e)) return []; throw e; });
+
+// ── Notice when chats keep waking each other ────────────────────────────────────────────────────
+// After how many automatic wake-ups in one tree without progress the person is told; 0 = never.
+
+export const TREE_WAKE_NOTICE = { min: 0, max: 500 } as const;
+const NOTICE_ROUTE = "/api/tree-wake-notice";
+function readNotice(r: unknown): number {
+  const n = (r as { treeWakeNotice?: unknown } | null)?.treeWakeNotice;
+  if (typeof n !== "number" || !Number.isInteger(n)) throw new Error(`${NOTICE_ROUTE}: unexpected response`);
+  return n;
+}
+/** `null` = this server does not have the setting. */
+export const loadTreeWakeNotice = (): Promise<number | null> =>
+  api<unknown>(NOTICE_ROUTE).then(readNotice, (e) => { if (missing(e)) return null; throw e; });
+export const setTreeWakeNotice = (treeWakeNotice: number): Promise<number> =>
+  api<unknown>(NOTICE_ROUTE, { method: "PUT", body: JSON.stringify({ treeWakeNotice }) }).then(readNotice);

@@ -1,5 +1,5 @@
 // Child chats on the web: what a chat an agent started has reported, on its row in the chat list, in the section "Child chats" of the
-// right bar (the whole tree, the role of the open chat), on the card of a delivered report. The REAL
+// right bar (the whole tree, the role of the open chat), on the card of a delivered report, and the setting `treeWakeNotice`. The REAL
 // components run in jsdom (fixtures/component-bench.mjs), the bar inside the whole ChatPane (fixtures/chat-bench.mjs); the test answers
 // for the server. Not proven here: how it looks.
 //
@@ -10,6 +10,7 @@
 //             "Show more" opens the chat · no reading after the list, after a run, after a gap · a foreign run read as well
 //   the role  a refusal closes the field · an archived chat offers it · the change not sent
 //   the card  an address in a title taken for the child's · the lines not taken apart · another kind taken apart · a line without an address lost
+//   setting   an invalid number sent · a refused number kept · an older server shows the row
 //
 // Run:  node --test web/test/chat-children.test.mjs
 import { test } from "node:test";
@@ -18,7 +19,7 @@ import { bench, held } from "./fixtures/component-bench.mjs";
 import { cases, down, run } from "./fixtures/chat-bench.mjs";
 
 const FAMILY = "components/chat/chatFamily.ts", PANEL = "components/chat/ChatTreePanel.tsx", WORDS = "lib/chat-report.ts", API = "lib/api/chat-tree.ts",
-  LIST = "components/chat/ChatListPane.tsx", CARD = "components/chat/AgentMessageCard.tsx", MESSAGE = "lib/agents-message.ts";
+  LIST = "components/chat/ChatListPane.tsx", CARD = "components/chat/AgentMessageCard.tsx", MESSAGE = "lib/agents-message.ts", SETTINGS = "components/settings/ChatSettings.tsx";
 
 /** Never a node in an assertion itself: printing one walks the whole page. */
 const none = (node, what) => assert.ok(!node, `there is one: ${what}`);
@@ -269,6 +270,40 @@ const card = on(MESSAGES, async (b, M) => {
   }
 });
 
+const PAGE = 'export { ChatSettings } from "@/components/settings/ChatSettings";';
+const NOTICE = /^\/api\/tree-wake-notice$/;
+const setting = on(PAGE, async (b, M) => {
+  let refuse = false, first = true;
+  b.on("GET", /^\/api\/chat-auto-archive$/, () => ({ enabled: false, days: 30 }));
+  b.on("GET", NOTICE, () => { if (!first) return { treeWakeNotice: 30 }; first = false; return down; });
+  b.on("PUT", NOTICE, (_m, body) => (refuse ? down : body));
+  b.render(b.h(M.ChatSettings));
+  const box = () => b.doc.querySelector("[data-tree-wake-notice] input");
+  await b.until(() => /container is starting/.test(b.doc.body.textContent), "the reason");
+  assert.equal(box().disabled, true, "locked until read");
+  b.click(b.button("Try again"));
+  await b.until(() => box().value === "30" && !box().disabled, "the number");
+  const puts = () => b.calls.filter((c) => c.method === "PUT").map((c) => c.body);
+  const enter = async (v) => { box().focus(); b.type(box(), v); await b.until(() => box().value === v, v); box().blur(); await b.settle(); };
+  for (const v of ["501", "-1", "2.5", ""]) { await enter(v); assert.equal(box().value, "30", `"${v}" is taken back`); }
+  assert.deepEqual(puts(), []);
+  await enter("0");
+  assert.deepEqual(puts(), [{ treeWakeNotice: 0 }], "0 = off is a value");
+  assert.equal(box().value, "0");
+  refuse = true;
+  await enter("12");
+  assert.equal(box().value, "0", "a refused number does not stay");
+  assert.match(b.doc.body.textContent, /container is starting/);
+});
+const settingOlder = on(PAGE, async (b, M) => {
+  b.on("GET", /^\/api\/chat-auto-archive$/, () => ({ enabled: false, days: 30 }));
+  b.render(b.h(M.ChatSettings));
+  await b.until(() => b.calls.some((c) => NOTICE.test(c.path)), "the setting asked for");
+  await b.settle();
+  none(b.doc.querySelector("[data-tree-wake-notice]"), "an older server does not have the row");
+  assert.ok(b.doc.querySelector("[data-chat-auto-archive]"));
+});
+
 cases(test, assert, {
   "a row: the sign of four states, and of nothing else": [sign, { [WORDS]: [['r.state !== "stopped" ?', "true ?"]] }],
   "a row: running wins": [sign, { [WORDS]: [["if (running || !chat.parentChatId)", "if (!chat.parentChatId)"]] }],
@@ -294,4 +329,7 @@ cases(test, assert, {
   "the card: one line per child": [card, { [CARD]: [["const lines = reportLines(message);", "const lines = null;"]] }],
   "the card: only a report is taken apart": [card, { [MESSAGE]: [["if (n.kind !== REPORT_KIND || chatOfAddress(n.address)) return null;", "if (chatOfAddress(n.address)) return null;"]] }],
   "the card: a line without an address is not lost": [card, { [MESSAGE]: [["else if (line.trim()) lines.push({ chatId: null, text: line });", ""]] }],
+  "the setting: only a whole number from 0 to 500": [setting, { [SETTINGS]: [["|| n > TREE_WAKE_NOTICE.max", ""]] }],
+  "the setting: a refused number goes back": [setting, { [SETTINGS]: [["setError)())) show(stored);", "setError)())) void 0;"]] }],
+  "the setting: an older server has no row": [settingOlder, { [SETTINGS]: [["if (loaded && stored === null) return null;", ""]] }],
 });

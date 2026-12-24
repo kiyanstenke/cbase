@@ -1,6 +1,6 @@
 "use client";
 
-// The "Chats" page: archive chats automatically — one setting for all workspaces. Counterpart on iOS: Settings/ChatSettings (the
+// The "Chats" page: archive chats automatically, and the notice when chats keep waking each other — for all workspaces. Counterpart on iOS: Settings/ChatSettings (the
 // same group, the same page — bound in web/test/settings-form.test.mjs).
 //
 // Two values, ONE body: the PUT always carries `on` AND `days` (the route requires both, "a missing field is no statement"). An
@@ -11,13 +11,68 @@
 // the jobs run one after the other. Otherwise every action built its body from the last server answer — typing days and clicking
 // the toggle straight away took the just-typed days back. An error resets to the last confirmed state and shows the error line.
 import { useEffect, useState } from "react";
-import { loadChatAutoArchive, setChatAutoArchive, type ChatAutoArchive } from "@/lib/api";
+import { loadChatAutoArchive, loadTreeWakeNotice, setChatAutoArchive, setTreeWakeNotice, TREE_WAKE_NOTICE, type ChatAutoArchive } from "@/lib/api";
 import { AUTO_ARCHIVE_DAYS, archiveDays, autoArchiveStorage } from "@/lib/archive";
 import { useT } from "@/lib/i18n";
 import { Toggle, field } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
+import { useStored } from "@/components/settings/useStored";
+import { told } from "@/lib/told";
 
 export function ChatSettings() {
+  return (
+    <div>
+      <AutoArchiveGroup />
+      <WakeNoticeGroup />
+    </div>
+  );
+}
+
+// ── Notice when chats keep waking each other ──
+// ONE number, 0 = off. Nothing is stopped by it: the person gets a notification, the agents a sentence. Own route, own state. An older
+// server does not have it (`null`): then there is no row.
+function WakeNoticeGroup() {
+  const t = useT();
+  const [stored, setStored] = useState<number | null>(null);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState("");
+  const show = (n: number | null) => { setStored(n); setDraft(n === null ? "" : String(n)); };
+  const { loaded, failed } = useStored(loadTreeWakeNotice, show);
+
+  async function save(raw: string) {
+    const n = raw.trim() === "" ? NaN : Number(raw);
+    if (!Number.isInteger(n) || n < TREE_WAKE_NOTICE.min || n > TREE_WAKE_NOTICE.max || n === stored) return show(stored);
+    setError("");
+    if (!(await told(async () => show(await setTreeWakeNotice(n)), setError)())) show(stored);
+  }
+
+  if (loaded && stored === null) return null;
+  return (
+    <div data-tree-wake-notice className="mt-5">
+      <Group>
+        <Row
+          title={t("Notice when chats keep waking each other")}
+          hint={t("Automatic wake-ups without progress; 0 turns it off.")}
+          info={t("You get a notification and the agents a reminder to come to an end. Nothing is stopped. The count starts again when you write or a child chat finishes.")}
+        >
+          <input
+            type="number" min={TREE_WAKE_NOTICE.min} max={TREE_WAKE_NOTICE.max} step={1}
+            value={draft} disabled={!loaded}
+            aria-label={t("Notice when chats keep waking each other")}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={(e) => void save(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+            className={`${field} w-[72px] text-right tabular-nums`}
+          />
+        </Row>
+        {failed}
+      </Group>
+      {error && <span className="block px-1 pt-1 text-[12px] text-danger">{error}</span>}
+    </div>
+  );
+}
+
+function AutoArchiveGroup() {
   const t = useT();
   // `null` = not loaded yet: claim neither "off" nor "30 days", which the server may not even be running.
   const [status, setStatus] = useState<ChatAutoArchive | null>(null);
