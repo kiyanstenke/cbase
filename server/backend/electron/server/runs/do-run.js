@@ -452,7 +452,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     const injectSummary = !useResume && chat.contextSummary && chat.contextSummary.trim();
     // Silent hints (runs/hints.js): fenced BEFORE the input, never in `text` (that stays what was typed) and never in
     // the system prompt. Consumed in the finally — that way a resume retry carries them again.
-    const hints = hintPreamble(chat.id);
+    const hints = hintPreamble(chat.id, { cause });
     hintIds = hints.ids;
     // "Resumed" means: the model already has the preambles from the session's beginning (agenda, full ultracode
     // reminder with guide) in its context. For Claude and Codex the CLI's resumed session carries them. The loop engine
@@ -1406,9 +1406,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       const runMeta = { secs: Math.max(1, Math.round((Date.now() - runStart) / 1000)), inTok: ctxIn, outTok: runOut, aborted: true };
       store.addMessage(chat.id, "meta", JSON.stringify(runMeta));
       sse(chat.id, { type: "harness", subtype: "run_aborted", meta: runMeta });
-      // The next turn learns that this one was cut off (hints.js STOPPED_TURN) — not in a chat whose graph workflow goes on by its
-      // own steps, and not in a chat deleted meanwhile.
-      if (STOPPED_TURN[abortedBy] && store.getChat(chat.id) && !store.workflowOpenFor(chat.id)) {
+      // The next turn learns that this one was cut off (hints.js STOPPED_TURN) — not if it was through (its result came, the stop only
+      // ended the process or what it was waiting for), not in a chat whose graph workflow goes on by its own steps (a cancelled one
+      // does not), and not in a chat deleted meanwhile.
+      const through = !turnActive && !resultFailed && res.turnOpen !== true && currentTurn(chat.id) === turnDone;
+      if (STOPPED_TURN[abortedBy] && !through && store.getChat(chat.id) && (abortedBy === "workflow" || !store.workflowOpenFor(chat.id))) {
         depositHint(chat.id, STOPPED_TURN[abortedBy], { source: STOPPED_TURN_SOURCE });
       }
       // A deliberate abort ends the turn — the parked continuation is moot: fireAutoContinueInner pushed the row six

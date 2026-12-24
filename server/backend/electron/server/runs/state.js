@@ -188,10 +188,9 @@ function inputFitsIntoTheRun(chatId, cause) {
 // Abort a chat's running generation. Sets the abort marker (also if the process is still spawning) and ends the
 // process gently (SIGTERM), hard if necessary (SIGKILL).
 // `by` (keys of hints.js STOPPED_TURN) says who cut the turn off: the agent then learns it in its next turn (do-run.js
-// endAborted). Empty for a stop that concerns no next turn (deleting, a workflow's own steps) — and in the wait phase:
-// there the turn is through, the stop only ends what it was waiting for.
+// endAborted). Empty for a stop that concerns no next turn (deleting, a workflow's own steps).
 function stopRun(id, { by = "" } = {}) {
-  abortedRuns.set(id, runWaiting.has(id) ? "" : by);
+  abortedRuns.set(id, by);
   const child = runChildren.get(id);
   if (child) {
     try { child.kill("SIGTERM"); } catch {}

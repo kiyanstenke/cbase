@@ -9,13 +9,15 @@
 //   - `disarm` in runs/hints.js as identity (no fence) => "fence" red (unit and run);
 //   - `hintsConsumed(hintIds)` removed from the finally of doRun => "exactly once" red;
 //   - the deposit in do-run.js endAborted removed => all "stopped turn" tests red; without the question about the open graph
-//     workflow => "workflow" red; stopRun without the question about the wait phase => "wait phase" red;
+//     workflow => "workflow" red; without `through` => "after the result" red; `by` removed in workflows/gates.js => "cancelled" red;
+//     `abortedBy` not read again in stoppedInCheck => "usage limit" red; hintPreamble without `cause` => "scheduled run" red;
 //   - the prefix on `text` instead of on the input => "no human input" red (user row/active_runs).
 //
 // Run (alone): CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_EMBED_OFFLINE=1 \
 //   node --test server/backend/test/silence-hints.test.js
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -23,6 +25,7 @@ import { fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
 import { readJsonl } from "./jsonl.mjs";
 import * as store from "../electron/server/store.js";
 import { STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintFence } from "../electron/server/runs/hints.js";
+import { setCodexLimitsReader } from "../electron/server/providers/connectors/codex-limits.js";
 import { startRun } from "../electron/server/runs/do-run.js";
 import { abortedRuns, pendingRunInputs, runWaiting, running, stopRun } from "../electron/server/runs/state.js";
 
@@ -57,6 +60,19 @@ say({ type: "thread.started", thread_id: threadId });
 say({ type: "turn.started" });
 say({ type: "item.completed", item: { id: "answer-1", type: "agent_message", text: "ok" } });
 say({ type: "turn.completed", usage: { input_tokens: 9, output_tokens: 4 } });
+`;
+
+// Fake Codex that dies at the usage limit.
+const limitCodex = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const say = (o) => console.log(JSON.stringify(o));
+say({ type: "thread.started", thread_id: "codex-thread" });
+say({ type: "turn.started" });
+fs.writeFileSync(path.join(${JSON.stringify(LOCATION)}, "codex-died"), "");
+say({ type: "error", message: "You've hit your usage limit. Try again in 2 hours." });
+say({ type: "turn.failed", error: { message: "You've hit your usage limit. Try again in 2 hours." } });
+process.exitCode = 1;
 `;
 
 // The fakes (child processes) write the logs while the test reads — only completed lines (jsonl.mjs).
@@ -280,22 +296,102 @@ test("a stopped turn of a graph workflow deposits nothing: its steps go on by th
   }, { claude: logClaude });
 });
 
-test("a stopped turn: no words in the wait phase (the turn is through) or without a cause, and none that asks to go on", () => {
+test("a stopped turn of a workflow that is cancelled with it: the next normal turn learns both", async () => {
+  await withAgentsServer(async ({ base, ws, chat, root, gate, waitForTruthy, waitForIdle }) => {
+    await send(base, chat.id, "First typed message");
+    await gate.reached("t1");
+    store.startWorkflowRun({ id: "wf-cancelled-turn", chatId: chat.id, workflowId: "wf", workflowName: "Review", workspaceId: ws.id });
+    await json(`${base}/api/chats/${chat.id}/workflow/cancel`, { method: "POST", body: "{}" });
+    await waitForIdle();
+    await send(base, chat.id, "What stands now?");
+    await waitForTruthy(() => read(root, "prompts.jsonl").length === 2, "turn after the cancelling");
+    await waitForIdle();
+    assert.equal(occurrences(read(root, "prompts.jsonl")[1].text, STOPPED_TURN.workflow), 1);
+  }, { claude: logClaude });
+});
+
+test("a scheduled run never reads that a turn was stopped, but uses it up; a human after a stopped scheduled run reads it", async () => {
+  await withAgentsServer(async ({ base, ws, chat, root, waitForTruthy, waitForIdle }) => {
+    const inputs = () => read(root, "prompts.jsonl");
+    const other = await newChat(base, ws, { provider: "claude", model: chat.model });
+    const scheduled = (c, text) => startRun(store.getChat(c.id), text, { cause: "schedule" });
+    const human = (c, text) => send(base, c.id, text);
+    const cases = [[chat, scheduled, human, 1], [other, human, scheduled, 0]]; // who is stopped, who comes next, how often it reads it
+    for (const [i, [c, first, next, times]] of cases.entries()) {
+      first(c, "First typed"); // holds
+      await waitForTruthy(() => inputs().length === 2 * i + 1, "the turn runs");
+      await stop(base, c.id);
+      await waitForIdle();
+      depositHint(c.id, "Another hint", { source: "test" });
+      next(c, "Next");
+      await waitForTruthy(() => inputs().length === 2 * i + 2, "the next turn");
+      await waitForIdle();
+      const { text } = inputs()[2 * i + 1];
+      assert.equal(occurrences(text, STOPPED_TURN.human), times, text);
+      assert.equal(occurrences(text, "Another hint"), 1, "every other hint goes along");
+      assert.deepEqual(store.openHints(c.id), [], "used up");
+    }
+  }, { claude: logClaude });
+});
+
+// Fake Claude whose turn is through while its process still stands: the result has come, "t2" holds the end. With TASK a background
+// command keeps the run in the wait phase instead.
+const lateClaude = fakeClaude({
+  main: `
+  fs.appendFileSync(path.join(LOCATION, "prompts.jsonl"), JSON.stringify({ text }) + "\\n");
+  if (text.includes("TASK")) {
+    say({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", id: "toolu_sh", input: { command: "sleep 9", run_in_background: true } }] } });
+    say({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "sh-1" }] });
+    say({ type: "system", subtype: "task_started", task_id: "sh-1", tool_use_id: "toolu_sh" });
+  }
+  say({ type: "assistant", message: { id: "main-" + turn, content: [{ type: "text", text: "All done" }] } });
+  if (!text.includes("TASK")) finished();
+  say({ type: "result", result: "All done", session_id: "main-session" });
+  await gate("t2");`,
+});
+test("a stop after the result cuts nothing off — neither before the process has ended nor in the wait phase", async () => {
+  for (const [text, waiting] of [["First typed message", false], ["TASK in the background", true]]) {
+    await withAgentsServer(async ({ base, chat, gate, waitForTruthy, waitForIdle }) => {
+      await send(base, chat.id, text);
+      await gate.reached("t2");
+      await waitForTruthy(() => store.listMessages(chat.id).some((m) => m.role === "assistant" && m.text === "All done"), "the answer stands");
+      if (waiting) await waitForTruthy(() => runWaiting.has(chat.id), "wait phase");
+      assert.equal(running.has(chat.id), true, "the run is still there to be stopped");
+      await stop(base, chat.id);
+      await waitForIdle();
+      assert.deepEqual(store.openHints(chat.id), [], text);
+    }, { claude: lateClaude });
+  }
+});
+
+test("a turn that died at the usage limit and is stopped while the limits are being read: the stop is told", async () => {
+  let entered; const reading = new Promise((r) => { entered = r; });
+  let release; const held = new Promise((r) => { release = r; });
+  let died = () => false;
+  setCodexLimitsReader(async () => { if (died()) { entered(); await held; } throw new Error("not readable"); });
+  try {
+    await withAgentsServer(async ({ base, ws, root, waitForIdle }) => {
+      died = () => fs.existsSync(path.join(root, "codex-died"));
+      const c = await newChat(base, ws, { provider: "codex", model: "gpt-5.2-codex" });
+      await send(base, c.id, "Work");
+      await reading;
+      await stop(base, c.id);
+      release();
+      await waitForIdle();
+      assert.deepEqual(store.openHints(c.id).map((h) => h.text), [STOPPED_TURN.human]);
+    }, { codex: limitCodex });
+  } finally { release(); setCodexLimitsReader(null); }
+});
+
+test("what the agent reads about a stop: who, and none of the wordings asks to go on", () => {
   const id = "stop-unit";
   try {
     stopRun(id, { by: "human" });
     assert.equal(abortedRuns.get(id), "human");
-    runWaiting.set(id, { monitors: [] });
-    stopRun(id, { by: "human" });
-    assert.equal(abortedRuns.get(id), "", "wait phase: stopped, but nothing was cut off");
-    assert.equal(abortedRuns.has(id), true, "the stop itself counts");
-    runWaiting.delete(id);
     stopRun(id);
     assert.equal(abortedRuns.get(id), "", "deleting, a workflow's own stop");
-  } finally {
-    runWaiting.delete(id);
-    abortedRuns.delete(id);
-  }
+    assert.equal(abortedRuns.has(id), true, "the stop itself counts");
+  } finally { abortedRuns.delete(id); }
   for (const by of ["human", "parent"]) assert.match(STOPPED_TURN[by], /Do not take the stopped work up again by yourself/);
   assert.doesNotMatch(Object.values(STOPPED_TURN).join(" "), /\b(continue|resume|finish it|carry on)\b/i);
 });

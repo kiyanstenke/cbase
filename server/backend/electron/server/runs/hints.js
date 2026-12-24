@@ -44,13 +44,16 @@ export function hintFence(hints) {
 }
 
 /**
- * The open hints of a chat as the preamble for the next turn's input.
+ * The open hints of a chat as the preamble for the next turn's input. A scheduled run (`cause` "schedule") does not read that a
+ * turn was stopped — its date applies as always, whatever was stopped before it —, but it uses the hint up: afterwards it is no
+ * longer the last turn that was stopped.
  * @returns {{ preamble: string, ids: number[], compacted: boolean }}  preamble "" ⇒ nothing open
  */
-export function hintPreamble(chatId) {
+export function hintPreamble(chatId, { cause = "" } = {}) {
   let open = [];
   try { open = store.openHints(chatId); } catch { /* the table is missing only before initStore */ }
-  return { preamble: hintFence(open), ids: open.map((h) => h.id), compacted: open.some((h) => h.source === COMPACTION_SOURCE) };
+  const read = cause === "schedule" ? open.filter((h) => h.source !== STOPPED_TURN_SOURCE) : open;
+  return { preamble: hintFence(read), ids: open.map((h) => h.id), compacted: open.some((h) => h.source === COMPACTION_SOURCE) };
 }
 
 // ── Compaction by the provider ─────────────────────────────────────────────────────────────────────────────────────────
@@ -88,14 +91,15 @@ export function earmarkCompaction(chatId) {
 // ── A turn that was stopped ────────────────────────────────────────────────────────────────────────────────────────────
 // In the provider's session a stopped turn simply breaks off: without a word the agent takes the next message for the
 // moment to finish it. `human` = the stop button, `steer` = "send now" (stopped FOR the waiting message, runs/queue.js
-// controlNow), `parent` = the chat that started this child chat. Deposited in do-run.js endAborted. None of them asks to go on
-// with the stopped work.
+// controlNow), `parent` = the chat that started this child chat, `workflow` = the graph workflow this chat was driving was cancelled
+// (workflows/gates.js). Deposited in do-run.js endAborted. None of them asks to go on with the stopped work.
 const CUT_OFF = " Its work may be incomplete: a command or a file change can have been cut off halfway.";
 export const STOPPED_TURN_SOURCE = "turn-stopped";
 export const STOPPED_TURN = Object.freeze({
   human: `The human stopped your last turn before it was finished.${CUT_OFF} Do not take the stopped work up again by yourself — only if the human asks for it.`,
   steer: `The human interrupted your last turn to send you the next message at once.${CUT_OFF} That message comes first and decides what becomes of the interrupted work.`,
   parent: `The chat that started this one stopped your last turn before it was finished.${CUT_OFF} Do not take the stopped work up again by yourself — only if a message asks for it.`,
+  workflow: `The workflow this chat was driving was cancelled, and with it your last turn was stopped before it was finished.${CUT_OFF} Do not take the workflow or the stopped work up again by yourself — only if the human asks for it.`,
 });
 
 /** A turn's input with its preamble — kept apart from the typed text. */

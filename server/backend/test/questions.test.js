@@ -37,6 +37,7 @@ import { TOOLSETS } from "../electron/mcp/toolsets.js";
 import { CATALOG_NAMES } from "../electron/mcp/catalog.js";
 import { questionTools } from "../electron/mcp/tools/questions.js";
 import { HTTP_BODY_MAX, HTTP_METHODS, PREFS_DEFAULT, QUESTION_BUILTINS } from "../electron/server/questions/contract.js";
+import { STOPPED_TURN } from "../electron/server/runs/hints.js";
 import { cbasePorts } from "../electron/server/questions/http.js";
 import { QUESTION_ROLE, questionRunKind } from "../electron/server/questions/run-kind.js";
 import { builtinToolDefs } from "../electron/server/providers/tool-runtime.js";
@@ -145,6 +146,7 @@ test("(3) follow-up 409 while running, stop settles as stopped; prefs per user",
     assert.equal((await ok(`${base}/api/questions/${id}/stop`, { method: "POST" })).ok, true);
     const [turn] = await settled(base, id);
     assert.equal(turn.status, "stopped");
+    assert.deepEqual(store.openHints(id).map((h) => h.text), [STOPPED_TURN.human], "the next question carries that the human stopped the answer");
     assert.equal((await json(`${base}/api/questions/${id}/ask`, { method: "POST", body: JSON.stringify({ text: "", context: [] }) })).status, 400, "an empty question");
     assert.equal((await json(`${base}/api/questions/${id}/ask`, { method: "POST", body: JSON.stringify({ text: "next", context: [] }) })).status, 200);
     const both = await settled(base, id);

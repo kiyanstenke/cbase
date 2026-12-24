@@ -861,7 +861,7 @@ async function cancelWorkflowIntern(chat) {
   }
   if (running.has(chat.id)) {
     workflowIntent.set(chat.id, "cancel");
-    stopRun(chat.id);
+    stopRun(chat.id, { by: "workflow" });
     await waitForRunEnd(chat.id);
     workflowIntent.delete(chat.id);
   }
