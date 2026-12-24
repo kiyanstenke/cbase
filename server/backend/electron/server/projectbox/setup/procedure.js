@@ -911,6 +911,9 @@ function restartState(pid, q, e = null) {
   }
   const v = q.operation ? store.projectUpload(q.operation) : null;
   return v && v.state !== "upload" ? "staged" : "wait-upload";
+  // After `sources` a ZIP source was unpacked: an archive still there is the leftover of a server that ended between `staged` and its
+  // removal (`end` takes it along). In the later steps nobody unpacks — `unpack` would stop every further attempt.
+  if (q.kind === "zip" && AFTER_SOURCES.includes(e?.step)) return "staged";
 }
 
 export function setupAgain(projectId) {

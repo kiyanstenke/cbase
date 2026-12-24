@@ -1476,6 +1476,34 @@ test("(R12) findings 3 and 7 at the server: a Finder ZIP (NFD) is placed in NFC 
 
 // ── (H) The post-start hook “project-archive” ────────────────────────────────────────────────────────────────────
 
+// COUNTER-TEST: procedure.js restartState without the line AFTER_SOURCES for `zip` ⇒ red (“source 1 is not ready (unpack)” for good).
+test("(R13) the server ended between `staged` and the removal of the archive, then placing fails at the source: “Again” places what was unpacked", async () => {
+  await withCreation(async ({ ctx }) => {
+    const data = fs.readFileSync(buildZip(path.join(ctx.root, "zips", "a.zip"), [{ name: "proj/a.txt", text: "from the zip" }]));
+    const proj = await create(ctx, { name: "Archive left", sources: [zipSource(data, [{ from: "proj", to: "proj" }])] });
+    const pid = proj.id;
+    await inSources(pid);
+    write(path.join(proj.path, "proj", "a.txt"), "already here"); // the conflict question holds the setup in `place`
+    const { archiveId: id } = await performUpload(ctx, pid, 1, data);
+    await waitUntil(pid, (x) => x?.waiting === "conflict", "conflict");
+    assert.equal((await requestData(setupRoute(ctx.base, pid, "conflict"), { method: "POST", body: { mode: "abort" } })).status, 202);
+    // What stands there after such an end: row and file of the archive; then an error of the placing at the source.
+    store.createProjectArchive({ archiveId: id, projectId: pid, purpose: "creation", size: data.length });
+    store.changeProjectArchive(id, { state: "unpack" });
+    write(archivePath(pid, id), data);
+    store.changeSource(pid, 1, { archiveId: id, state: "error", code: "CODE_REPO_LOCATION", error: "x" });
+    store.changeSetup(pid, { state: "error", code: "CODE_REPO_LOCATION", error: "x", waiting: "", conflict: null });
+    fs.rmSync(path.join(proj.path, "proj"), { recursive: true });
+    const r = await requestData(setupRoute(ctx.base, pid, "again"), { method: "POST" });
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    assert.equal(r.body.setup.sources[0].state, "staged");
+    await setupFinished(pid);
+    assert.equal(read(path.join(proj.path, "proj", "a.txt")), "from the zip");
+    assert.equal(store.projectArchive(id), null);
+    assert.equal(fs.existsSync(archivePath(pid, id)), false, "the leftover archive went with the end of the setup");
+  });
+});
+
 test("(H) post-start “project-archive”: a source's archive in wait-upload and in error stays; only files without a row and rows without a project fall", async () => {
   await withCreation(async ({ ctx }) => {
     assert.match(fs.readFileSync(path.join(SERVER, "server.js"), "utf8"), /registerHook\("restartGrace", archiveRestartGrace, \{ name: "project-archive" \}\)/, "registered in server.js");
