@@ -283,6 +283,8 @@ export const DE = {
   "The old container “{}” is called “{}” now — its name is taken by another container.": "Der alte Container „{0}“ heißt jetzt „{1}“ — sein Name ist von einem anderen Container belegt.",
   "These commits exist only in this rebase and would be on no branch afterwards:": "Diese Commits gibt es nur in diesem Rebase, danach lägen sie auf keinem Branch mehr:",
   "These files are ignored by git and would be overwritten:": "Diese Dateien ignoriert Git, sie würden überschrieben:",
+  "The project containers cannot be read: {} — nothing removed{}; the project stays": "Die Projekt-Container lassen sich nicht lesen: {0} — nichts entfernt{1}; das Projekt bleibt",
+  "The project of this chat is being deleted — nothing was saved. Try again afterwards.": "Das Projekt dieses Chats wird gerade gelöscht — nichts gespeichert. Versuche es danach noch einmal.",
   "These files are not tracked and stand where git has to write — nothing was done. Move them away first:": "Diese Dateien sind nicht versioniert und liegen dort, wohin Git schreiben muss — es ist nichts passiert. Verschiebe sie zuerst:",
   "These files contain conflict markers (<<<<<<<, >>>>>>>):": "In diesen Dateien stehen Konfliktmarken (<<<<<<<, >>>>>>>):",
   "These files were staged and then changed again, git cannot take that back — nothing was done. Stage them once more, or unstage them to keep them as they are:": "Diese Dateien wurden gestagt und danach noch einmal geändert, das kann Git nicht zurücknehmen — es ist nichts passiert. Stage sie noch einmal, oder nimm sie aus dem Index, damit sie bleiben, wie sie sind:",

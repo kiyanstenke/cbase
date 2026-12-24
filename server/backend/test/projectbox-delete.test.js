@@ -53,6 +53,9 @@
 //   a throw in projectLocks does not release the lock         ⇒ the lock test red ("the lock of B stayed"); idleLocks not releasing the held ones ⇒ ("… of A stayed")
 //   no restart of the stopped container                       ⇒ the B-not-stoppable test red ("the container of A does not run any more")
 //   no bringing back of the sessions / only after phase 1     ⇒ the session test red ("with purge=1 the sessions were deleted …")
+//   stopAll without the way back for a failed `ps`            ⇒ "docker does not answer the question for B" red (A stays stopped)
+//   rowsToError only for the project that failed              ⇒ "the container of A cannot be removed" red (B `ready`, but stopped)
+//   the probe after the runtime folder or the volumes         ⇒ "the probe still finds" red (the data of a standing container gone)
 //   the runtime folder emptied before the stop                ⇒ "purge=1: nothing of the runtime folder goes" red
 //   both calls of copiesLocationsRemove removed               ⇒ "purge=1 … backups" red (the backups stayed)
 //   9b only with purge / without the check of the open journal / not in the branch without a row ⇒ the relocation-folder test red
@@ -828,6 +831,51 @@ test("workspace with A and B, B cannot be stopped — 500, A runs again, no row,
 });
 
 test("deleting a project brings its sessions to B — without and with purge; deleting a workspace does not", async () => {
+// Two projects of a workspace in one fake docker, both containers running, and a docker that answers `script` first.
+async function twoProjects(ctx, open, name, script) {
+  const ws = await newWs(ctx, name);
+  const s1 = scenario(ctx, { projectId: crypto.randomUUID(), workspace: ws });
+  const s2 = scenario(ctx, { projectId: crypto.randomUUID(), workspace: ws });
+  order(s1.projectId, s2.projectId);
+  const fd = await fakeDocker({ images: { "cbase-projectbox:latest": ID }, programs: s1.programs });
+  open.push(fd);
+  const rows = [];
+  for (const s of [s1, s2]) rows.push(await withOps(fd, () => createInstance(s.projectId, s.opts)));
+  const bin = path.join(ctx.root, `docker-${name}`);
+  fs.writeFileSync(bin, `#!/bin/sh\n${script(s1.projectId, s2.projectId, rows)}\nexec '${fd.bin}' "$@"\n`, { mode: 0o755 });
+  return { ws, fd, bin, rows, ids: [s1.projectId, s2.projectId] };
+}
+
+test("workspace with A and B, docker does not answer the question for B — 500, A runs again, nothing removed", async () => {
+  await withAgentsServer(async (ctx) => {
+    const open = [];
+    try {
+      const { ws, fd, bin, rows, ids } = await twoProjects(ctx, open, "two-ps", (a, b) => `case "$*" in ps*${b}*) echo "Cannot connect to the Docker daemon" >&2; exit 1;; esac`);
+      const from = hostCalls(fd).length;
+      const r = await withOps({ bin }, () => erase(ctx.base, "workspaces", ws.id));
+      assert.equal(r.status, 500, JSON.stringify(r.body));
+      assert.match(r.body.error, /lassen sich nicht lesen: .*Cannot connect.* — nichts entfernt, 1 schon gestoppte\(r\) Container wieder gestartet; das Projekt bleibt$/);
+      assert.ok(since(fd, from).some((x) => x[0] === "stop" && x.includes(rows[0].containerId)), "A was never stopped — the test proves nothing");
+      assert.deepEqual(rows.map((z) => fd.state().container[z.containerId]?.status), ["running", "running"]);
+      assert.deepEqual(ids.map((id) => store.projectInstance(id)?.state), ["ready", "ready"]);
+      assert.ok(store.getWorkspace(ws.id));
+    } finally { cleanUp(open); }
+  });
+});
+
+test("workspace with A and B, the container of A cannot be removed — both rows say `error`, both can be started", async () => {
+  await withAgentsServer(async (ctx) => {
+    const open = [];
+    try {
+      const { ws, fd, bin, rows, ids } = await twoProjects(ctx, open, "two-rm", () => `if [ "$1" = rm ]; then echo "Error response from daemon: device or resource busy" >&2; exit 1; fi`);
+      const r = await withOps({ bin }, () => erase(ctx.base, "workspaces", ws.id));
+      assert.equal(r.status, 500, JSON.stringify(r.body));
+      assert.deepEqual(rows.map((z) => fd.state().container[z.containerId]?.status), ["exited", "exited"]);
+      assert.deepEqual(ids.map((id) => store.projectInstance(id)?.state), ["error", "error"], "a stopped container behind a row that says `ready`");
+    } finally { cleanUp(open); }
+  });
+});
+
   await withAgentsServer(async (ctx) => {
     const open = [];
     const b = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-d2-b-"));

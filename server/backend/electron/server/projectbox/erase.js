@@ -22,7 +22,8 @@
 //        that a failed creation made but never wrote into the row; one that inherits the label only from its image is none and
 //        stays, with a notice) — `stop -t 30`; a "No such container" is already done. Any other error aborts: the containers already
 //        stopped that were running start again (`docker start` by id — the same way as after a server restart), 500 "nothing
-//        removed"; rows, networks, volumes, runtime folders, all projects stay as they were;
+//        removed"; rows, networks, volumes, runtime folders, all projects stay as they were. The same if docker does not answer the
+//        question for the containers of a later project;
 //     2. only when deleting ONE project (`sessionsToB`, projectDelete — its chats survive it, unlike with a workspace), now that
 //        nobody writes there any more: every CLI session in the home of the project to B (runs/session-location.js
 //        fetchSessionsOfTheProjectBack; without the row nobody searches there any more), and with purge the chats' files in the
@@ -412,26 +413,35 @@ async function againStart(stopped) {
 // → the containers stopped (for the way back if step 2 fails).
 async function stopAll(plans) {
   const stopped = [];
-  for (const p of plans) {
-    const found = await onlyOwn(ids((await docker(["ps", "-aq", "--no-trunc", "--filter", p.filter])).stdout));
-    const all = found.own;
-    for (const id of found.inherited) p.report.notices.push(T`Container ${short(id)} carries ${LABEL_PROJECT}=${p.pid} only from its image — no project container, stays`);
-    // What RUNS (only its stop is taken back on the way back — one already ended stays ended).
-    const running = ids((await docker(["ps", "-q", "--no-trunc", "--filter", p.filter])).stdout);
-    p.container = withoutDuplicates([...p.rows.map((z) => z.containerId).filter(Boolean), ...all])
-      .map((id) => ({ id, ran: running.some((l) => l.startsWith(id) || id.startsWith(l)) }));
+  let resists = null; // the container whose stop failed
+  try {
+    for (const p of plans) {
+      const found = await onlyOwn(ids((await docker(["ps", "-aq", "--no-trunc", "--filter", p.filter])).stdout));
+      const all = found.own;
+      for (const id of found.inherited) p.report.notices.push(T`Container ${short(id)} carries ${LABEL_PROJECT}=${p.pid} only from its image — no project container, stays`);
+      // What RUNS (only its stop is taken back on the way back — one already ended stays ended).
+      const running = ids((await docker(["ps", "-q", "--no-trunc", "--filter", p.filter])).stdout);
+      p.container = withoutDuplicates([...p.rows.map((z) => z.containerId).filter(Boolean), ...all])
+        .map((id) => ({ id, ran: running.some((l) => l.startsWith(id) || id.startsWith(l)) }));
 
-    for (const c of p.container) {
-      try {
-        await docker(["stop", "-t", String(STOP_DEADLINE_S), c.id], { capMs: STOP_CAP_MS });
-        stopped.push(c);
-      } catch (e) {
-        if (missing(e)) continue;
-        const back = await againStart(stopped);
-        throw new DeleteError(T`Project container ${short(c.id)} of ${p.pid} not stopped: ${e.message} — nothing removed${back}; `
-          + T`row, network and volume stay, the project too`, { projectId: p.pid });
+      for (const c of p.container) {
+        try {
+          await docker(["stop", "-t", String(STOP_DEADLINE_S), c.id], { capMs: STOP_CAP_MS });
+          stopped.push(c);
+        } catch (e) {
+          if (missing(e)) continue;
+          resists = { id: c.id, pid: p.pid };
+          throw e;
+        }
       }
     }
+  } catch (e) {
+    const back = await againStart(stopped);
+    if (resists) {
+      throw new DeleteError(T`Project container ${short(resists.id)} of ${resists.pid} not stopped: ${e.message} — nothing removed${back}; `
+        + T`row, network and volume stay, the project too`, { projectId: resists.pid });
+    }
+    throw new DeleteError(T`The project containers cannot be read: ${e?.message || e} — nothing removed${back}; the project stays`, { projectId: plans[0]?.pid });
   }
   return stopped;
 }
