@@ -1,9 +1,10 @@
-// Finds the changes the web client sends whose failure nobody sees. A write is `api(…)` or `fetch(…)` with a method other than GET (the
+// Finds the changes the web client sends whose failure nobody sees. A write is a call that takes request options (`api`, `fetch`, and every
+// wrapper around them: the parameter is a `RequestInit`) with a method other than GET (the
 // reads are followed the same way for unread-lists-web.mjs, which looks at where their value goes). From
 // there the promise is followed outwards, as it runs: through `await`, `.then`, `Promise.all`, out of the function to every place that
 // calls it (resolved by the TypeScript checker, across files, through props and callbacks) — until somebody reads the failure
 // (`told(…)`, a catch that uses its error or says a sentence), or nobody does: an empty catch, a handler that is not waited for, the
-// unread answer of a `fetch`.
+// unread answer of a `fetch`, a catch that knows only the abort.
 // Not followed: what goes through a value the checker knows only by its type (a context, a ref); such a place counts as heard.
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -32,9 +33,20 @@ export function parsed(web, files = {}) {
 /** The requests `pick(isWrite)` takes, each with every place its promise passes (`passes`: request → nodes), and the silent ends. */
 export function silentRequests({ ts, checker, src, sources }, pick) {
   const picked = (n) => {
-    if (!ts.isCallExpression(n) || !ts.isIdentifier(n.expression) || !/^(api|fetch)$/.test(n.expression.text)) return false;
-    const m = n.arguments[1] && ts.isObjectLiteralExpression(n.arguments[1]) && n.arguments[1].properties.find((p) => p.name?.getText() === "method");
-    return pick(!!m && !/^["'`]GET["'`]$/.test(m.initializer?.getText() ?? ""));
+    if (!ts.isCallExpression(n)) return false;
+    const write = n.arguments.some((a, i) => {
+      const options = literal(a), m = options?.properties.find((p) => p.name?.getText() === "method");
+      if (!m || /^["'`]GET["'`]$/.test(m.initializer?.getText() ?? "")) return false;
+      const parameter = checker.getResolvedSignature(n)?.parameters[i];
+      return !!parameter && /\bRequestInit\b/.test(checker.typeToString(checker.getTypeOfSymbolAtLocation(parameter, n)));
+    });
+    return write ? pick(true) : ts.isIdentifier(n.expression) && /^(api|fetch)$/.test(n.expression.text) && pick(false);
+  };
+  /** The object an argument is: written there, or held in a constant. */
+  const literal = (a) => {
+    if (ts.isObjectLiteralExpression(a)) return a;
+    const d = ts.isIdentifier(a) ? checker.getSymbolAtLocation(a)?.valueDeclaration : undefined;
+    return d && ts.isVariableDeclaration(d) && d.initializer && ts.isObjectLiteralExpression(d.initializer) ? d.initializer : undefined;
   };
   const wrapped = (n) => ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || ts.isSatisfiesExpression(n);
   /** The function a value stands for, or undefined. */
@@ -75,7 +87,11 @@ export function silentRequests({ ts, checker, src, sources }, pick) {
     let yes = false;
     const visit = (n) => {
       if (ts.isCallExpression(n) && /^console\./.test(n.expression.getText())) return;
-      if (ts.isThrowStatement(n) || (ts.isIdentifier(n) && param && n.text === param) || (ts.isCallExpression(n) && /^(t|alert|told)$/.test(n.expression.getText()))) yes = true;
+      // `if (e.name === "AbortError") return;` asks what kind it is and says nothing.
+      if (ts.isIfStatement(n) && /AbortError/.test(n.expression.getText())) { visit(n.thenStatement); if (n.elseStatement) visit(n.elseStatement); return; }
+      if (ts.isThrowStatement(n) || (ts.isIdentifier(n) && param && n.text === param) || (ts.isCallExpression(n) && /^(t|alert|told|say)$/.test(n.expression.getText()))) yes = true;
+      // A switch of its own for the failure: `setFailed(true)`.
+      if (ts.isCallExpression(n) && /^set\w*(fail|err|bad|broken)/i.test(n.expression.getText()) && n.arguments[0]?.kind === ts.SyntaxKind.TrueKeyword) yes = true;
       ts.forEachChild(n, visit);
     };
     visit(body);
@@ -162,7 +178,9 @@ export function silentRequests({ ts, checker, src, sources }, pick) {
     passes.set(w, done = new Set());
     // `fetch` does not fail on a refusal: an answer nobody looks at is a silent one, too.
     let p = w.parent; while (ts.isAwaitExpression(p) || wrapped(p)) p = p.parent;
-    if (w.expression.text === "fetch" && ts.isExpressionStatement(p)) finding(w, "the answer is not read", w);
+    const then = ts.isPropertyAccessExpression(p) && p.name.text === "then" ? p.parent.arguments?.[0] : undefined;
+    const unread = ts.isExpressionStatement(p) || (then && ts.isArrowFunction(then) && !then.parameters.length);
+    if (w.expression.getText() === "fetch" && unread) finding(w, "the answer is not read", w);
     follow(w, w);
   }
   return { requests: writes, passes, where, found: [...found.values()].sort((a, b) => (a.write + a.at < b.write + b.at ? -1 : 1)) };
