@@ -1108,6 +1108,10 @@ function CommitArea({ repo, act, stagedCount }: { repo: GitRepo; act: Act; stage
   const setMsg = (v: string) => { setMsgRaw(v); if (v) DRAFTS.set(ek, v); else DRAFTS.delete(ek); };
   const [busy, setBusy] = useState<CommitKind | "sync" | "">("");
   const [error, setError] = useState("");
+  // A refusal belongs to the stop of the rebase or merge it was given at (files with conflict markers): once that has moved on, it is no
+  // longer true. Nothing else takes an error away — a hook changes files and "commit & push" the commit, and their text is still needed.
+  const stop = operationOf(repo)?.state ?? "";
+  useEffect(() => setError(""), [stop]);
   const field = useRef<HTMLTextAreaElement>(null);
   const smartAll = stagedCount === 0;
   const text = msg.trim();

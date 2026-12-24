@@ -9,6 +9,7 @@
 //       `confirm`; a second question is asked too
 //   (5) the text of a failed hook stays below the buttons, with its line breaks, also when the tree is read again; "nothing is open any
 //       more" stands at the top, because the card goes
+//   (6) why "Commit" was refused stays while the operation stands where it stood, and goes with it
 // Counter-tests (in memory, each red): SABOTAGES.
 //
 // Run:  node --test web/test/git-operation.test.mjs
@@ -49,6 +50,26 @@ const run = (body) => async (replace) => {
     await body(s, b);
   } finally { await b.close(); }
 };
+
+const refusalGoes = run(async (s, b) => {
+  await s.show(tree(rebase(), [change("a.txt", "staged")]));
+  b.on("POST", /^\/api\/projects\/p1\/git\/commit/, () => ({ status: 409, json: { code: "OPERATION_MARKERS", error: "Markers in:\n- a.txt" } }));
+  const field = b.doc.querySelector("textarea");
+  Object.getOwnPropertyDescriptor(b.w.HTMLTextAreaElement.prototype, "value").set.call(field, "try");
+  field.dispatchEvent(new b.w.Event("input", { bubbles: true }));
+  await b.settle();
+  b.click([...b.doc.querySelectorAll("button")].find((x) => x.textContent.trim() === "Commit"));
+  await b.until(() => /Markers in:/.test(s.text()), "the refusal");
+  s.tree = tree(rebase(), [change("a.txt", "staged"), change("b.txt", "staged")]);
+  s.reread();
+  await b.until(() => /b\.txt/.test(s.text()), "the tree read again");
+  assert.match(s.text(), /Markers in:/, "at the same stop it stays");
+  s.tree = tree(null);
+  s.reread();
+  await b.until(() => !s.card(), "the rebase is over");
+  await b.settle();
+  assert.doesNotMatch(s.text(), /Markers in:/, "and goes with the stop");
+});
 
 const oneList = run(async (_s, b) => {
   const { leaf, DE } = b.M;
@@ -166,8 +187,10 @@ test("(2) the card hangs on the operation, not on files in conflict", () => hang
 test("(3) a click sends the operation the view showed", () => sendsWhatIsShown());
 test("(4) before work is lost the question stands, and only its yes goes back", () => asksFirst());
 test("(5) the text of a failure stays, and a reason without a card too", () => errorsStay());
+test("(6) a refused commit is forgotten when the operation has moved on, not before", () => refusalGoes());
 
 const SABOTAGES = [
+  ["a refused commit stays for good", /goes with the stop/, refusalGoes, { [BAR]: [["useEffect(() => setError(\"\"), [stop]);", ""]] }],
   ["a field is dropped", /exactly what is sent/, oneList, { [LEAF]: [["pending: o.pending === true,", ""]] }],
   ["the card hangs on conflicts", /never happened: continue is free/, hangsOnOperation, { [BAR]: [["{op && <GitOperationCard op={op}", "{op && conflicts.length > 0 && <GitOperationCard op={op}"]] }],
   ["not readable is not said", /could not be read/, hangsOnOperation, { [BAR]: [["{repo.operationError && <div", "{false && <div"]] }],
