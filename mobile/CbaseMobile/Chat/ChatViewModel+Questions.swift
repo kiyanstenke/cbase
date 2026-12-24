@@ -117,9 +117,11 @@ extension ChatViewModel {
         }
     }
 
-    /// Submit the selection. The server delivers it as an ordinary user message: if a
+    /// Submit the selection. The card is answered at once, before the call and not inside its task: a second tap before the next drawing
+    /// finds it answered. Only here, the card itself remembers nothing: if the call fails, it is usable again with the choice kept.
+    /// The server delivers it as an ordinary user message: if a
     /// turn is still running it is queued/injected, otherwise it starts a new run.
-    func answerAsk(requestId: String, answers: [AskAnswer]) async {
+    func answerAsk(requestId: String, answers: [AskAnswer]) {
         struct AnswerBody: Encodable {
             let selected: [String]
             let text: String
@@ -128,19 +130,22 @@ extension ChatViewModel {
             let requestId: String
             let answers: [AnswerBody]
         }
+        guard timeline.contains(where: { $0.ask?.requestId == requestId && $0.ask?.answerable == true }) else { return }
         markAskAnswered(requestId: requestId, answers: answers)
-        do {
-            let _: APIMessageResponse = try await client.post(
-                "/api/chats/\(chat.id)/ask-answer",
-                body: Body(requestId: requestId, answers: answers.map { AnswerBody(selected: $0.selected, text: $0.text) })
-            )
-        } catch {
-            // Failed (e.g. the card was no longer open) → make it tappable again.
-            for index in timeline.indices where timeline[index].ask?.requestId == requestId {
-                timeline[index].ask?.answers = nil
-                timeline[index].ask?.answerable = true
+        Task {
+            do {
+                let _: APIMessageResponse = try await client.post(
+                    "/api/chats/\(chat.id)/ask-answer",
+                    body: Body(requestId: requestId, answers: answers.map { AnswerBody(selected: $0.selected, text: $0.text) })
+                )
+            } catch {
+                // Failed (e.g. the card was no longer open) → make it tappable again.
+                for index in timeline.indices where timeline[index].ask?.requestId == requestId {
+                    timeline[index].ask?.answers = nil
+                    timeline[index].ask?.answerable = true
+                }
+                addError(error.localizedDescription)
             }
-            addError(error.localizedDescription)
         }
     }
 

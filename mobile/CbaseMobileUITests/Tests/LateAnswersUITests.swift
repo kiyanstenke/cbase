@@ -205,6 +205,32 @@ final class LateAnswersUITests: CbaseUITestBase {
         manage.tap()
     }
 
+    /// The answer to a question did not get through: the card is usable again, and the second tap arrives.
+    /// Counter-test: with a `sent` of its own in `AskCardView` the options stay locked (red).
+    func testAQuestionCardIsUsableAfterAFailedSend() throws {
+        let server = try requireFixture()
+        let route = "/api/chats/\(Self.fixtureChatId)/ask-answer"
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/ask", body: ["open": true])
+            self.answer(server, ["method": "POST", "path": route, "status": 503, "times": 1, "json": ["error": "The server is starting"]])
+        })
+        try openFirstChat(app)
+        let composer = app.descendants(matching: .any)["chat-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 20))
+        composer.tap()
+        composer.typeText("Discuss the plan")
+        app.buttons["chat-send"].tap()
+        let option = app.buttons.matching(identifier: "ask-option-0-1").firstMatch
+        XCTAssertTrue(option.waitForExistence(timeout: 25), "The question card is missing")
+        XCTAssertTrue(scrollUntilHittable(app, option))
+        option.tap()
+        XCTAssertTrue(waitForFixture(timeout: 10) { self.fixtureSeen(server, "POST " + route) == 1 })
+        XCTAssertTrue(waitUntil(timeout: 10) { option.isEnabled }, "The card stays dead after a failed send")
+        XCTAssertTrue(scrollUntilHittable(app, option))
+        option.tap()
+        XCTAssertTrue(waitForFixture(timeout: 10) { self.fixtureJSON(server + "/fixture/ask")?["requestId"] as? String == "fixture-ask-1" }, "The second try does not arrive")
+    }
+
     /// A service that could not be stopped names the reason, and the list read again right after it and every few seconds leaves it there.
     /// A refused start command stays in its field. Counter-tests: with `error` instead of `told` in `stop` the reason is gone with the next
     /// reading (red); with `dismiss()` before the answer the sheet closes over the refused command (red).

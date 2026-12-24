@@ -1,6 +1,8 @@
 // iOS: small rules COMPILED out of the app's sources and driven with cases (lib/swift-run.mjs).
 //   (1) Models/JSONValue.swift, Models/DecodeHelpers.swift: a number no `Int` can hold does not end the app
 //   (2) Kit/Told.swift: a change that went through takes back only a reason said before it was sent
+//   (4) Chat/ChatViewModel+Questions.swift `answerAsk`: two taps send once, a failed send leaves the card usable; the card itself
+//       remembers nothing
 //   (5) Models/AppState.swift: a draft left while it was being created opens nothing
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
@@ -56,6 +58,43 @@ test("(2) counter-tests: each sabotage is caught", () => caught(TOLD, TOLD_EXPEC
   ["if said == before { say(\"\") }", "say(\"\")"],
   ["            if said == before { say(\"\") }\n", ""],
 ]));
+
+// ── (4) The answer of a question card ──
+const QUESTIONS = read("Chat", "ChatViewModel+Questions.swift");
+const ASK = cut(QUESTIONS, "    func markAskAnswered(", "    /// On a rejection `reason` goes");
+const MODELS = read("Models", "Models.swift");
+const ASK_EXPECTED = { tapped: "1|false|1", failed: "1|true|0|offline", again: "2|false|1" };
+const askRun = (body) => runSwift({ "Shims.swift": SHIMS, "JSONValue.swift": JSONV,
+  "Ask.swift": `import Foundation\n${cut(MODELS, "struct AskOption: Identifiable", "// ── Approval of a tool that carries an approval mark")}`,
+  "Model.swift": `import Foundation
+struct APIMessageResponse {}
+struct Item { var ask: AskCardState? }
+@MainActor final class Client { let calls = Calls<APIMessageResponse>(); func post<B: Encodable>(_ p: String, body: B) async throws -> APIMessageResponse { try await calls.next() } }
+@MainActor final class Model { var timeline: [Item]; let client = Client(), chat = (id: "c", title: ""); var errors: [String] = []; func addError(_ e: String) { errors.append(e) }
+  init(_ a: AskCardState) { timeline = [Item(ask: a)] }
+${body}
+}
+` }, main(`
+    let m = Model(AskCardState(requestId: "r", questions: [], answers: nil, answerable: true))
+    func show() -> String { "\\(m.client.calls.count)|\\(m.timeline[0].ask!.answerable)|\\(m.timeline[0].ask!.answers?.count ?? 0)" }
+    let answer = [AskAnswer(selected: ["Yes"], text: "")]
+    // Two taps before anything is drawn again.
+    m.answerAsk(requestId: "r", answers: answer); m.answerAsk(requestId: "r", answers: answer); await settle()
+    out["tapped"] = show()
+    await m.client.calls.answer(.failure(Refused(text: "offline")))
+    out["failed"] = show() + "|" + m.errors.joined()
+    m.answerAsk(requestId: "r", answers: answer); await settle()
+    out["again"] = show()`));
+test("(4) a question card sends once and is usable again after a failed send", () => {
+  assert.deepEqual(askRun(ASK), ASK_EXPECTED);
+  const card = cut(read("Chat", "ChatCards.swift"), "struct AskCardView: View {", "\n}\n");
+  assert.doesNotMatch(card, /\bsent\b/, "the card itself remembers nothing: what it kept, a failed send could not give back");
+});
+test("(4) counter-tests: each sabotage is caught", () => {
+  const guard = /        guard [^\n]*answerable[^\n]*\n/.exec(ASK)?.[0];
+  assert.ok(guard, "the guard of answerAsk is not where this test looks for it");
+  caught(ASK, ASK_EXPECTED, askRun, [[guard, ""]]);
+});
 
 // ── (5) A draft that was left while it was being created ──
 const STATE = read("Models", "AppState.swift");

@@ -686,7 +686,7 @@ struct MobileChatView: View {
                 loadAttachment: model.attachmentData,
                 // Selection in a question card (cbase_ask).
                 onAnswerAsk: { requestId, answers in
-                    Task { await model.answerAsk(requestId: requestId, answers: answers) }
+                    model.answerAsk(requestId: requestId, answers: answers)
                 },
                 onDecidePermission: { request, allow, reason, remember in
                     Task { await model.decidePermission(request, allow: allow, reason: reason, remember: remember) }

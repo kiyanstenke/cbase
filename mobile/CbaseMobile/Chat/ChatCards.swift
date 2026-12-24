@@ -13,7 +13,6 @@ struct AskCardView: View {
     @State private var picked: [[String]]
     @State private var free: [String]
     @State private var writing: [Bool]
-    @State private var sent = false
 
     init(ask: AskCardState, submit: @escaping ([AskAnswer]) -> Void) {
         self.ask = ask
@@ -29,7 +28,7 @@ struct AskCardView: View {
     @State private var index = 0
 
     private var done: Bool { ask.answers?.isEmpty == false }
-    private var live: Bool { ask.answerable && !done && !sent }
+    private var live: Bool { ask.answerable && !done }
     /// One question, single choice → the tap IS the answer.
     private var instant: Bool { ask.questions.count == 1 && ask.questions[0].multiSelect == false }
     /// In the live state several questions are asked ONE per page (as on the web); answered or
@@ -215,7 +214,6 @@ struct AskCardView: View {
     private func tap(question: AskQuestion, option: AskOption, index: Int) {
         guard live else { return }
         if instant {
-            sent = true
             submit([AskAnswer(header: question.header, question: question.question, selected: [option.label], text: trimmedFree(index))])
             return
         }
@@ -230,15 +228,10 @@ struct AskCardView: View {
 
     private func sendFree(_ index: Int) {
         guard live, instant, !trimmedFree(index).isEmpty else { return }
-        sent = true
         submit(build())
     }
 
-    /// The "Send answer" button: ALL answers in one call (wire format unchanged). NO
-    /// `sent` here: `markAskAnswered` sets `answers` synchronously, the card is thus `done`; if
-    /// the POST fails, the model takes that back (`answers = nil`, `answerable = true`) and the card is
-    /// usable again, the choice stays in @State. A `sent` would survive the error and leave the
-    /// card grey and without a button.
+    /// The "Send answer" button: ALL answers in one call (wire format unchanged).
     private func send() {
         guard live, complete else { return }
         submit(build())
