@@ -135,6 +135,13 @@ async function hooksMeanwhile(replace) {
     b.click(b.button("Save"));
     await b.until(() => stored.length === 2, "saved on the current list");
     assert.deepEqual(stored.map((h) => h.command), ["echo elsewhere", "echo b2"]);
+    // Saved once more without a reload: made on what the first save stored.
+    await b.until(() => /Saved\./.test(b.doc.body.textContent) && !b.button("Save"), "saved");
+    b.type(commands()[0], "echo again");
+    await b.until(() => b.button("Save"), "the button once more");
+    b.click(b.button("Save"));
+    await b.until(() => /changed meanwhile/.test(b.doc.body.textContent) || stored[0].command === "echo again", "the answer");
+    assert.deepEqual(stored.map((h) => h.command), ["echo again", "echo b2"], "nobody else changed it");
   } finally { await b.close(); }
 }
 
@@ -223,6 +230,7 @@ test("counter-tests: each sabotage is caught", async () => {
     ["no base", meanwhile, [["{ rules: next, base: rules }", "{ rules: next }"]]],
     ["the 409's list ignored", meanwhile, [["setRules(conflict.rules);", ";"]]],
     ["hooks without a base", hooksMeanwhile, [["{ hooks: clean, base }", "{ hooks: clean }"]]],
+    ["the next save is made on the list before the last one", hooksMeanwhile, [["      setBase(r.hooks || []);\n", ""]]],
     ["the 409's hooks replace the own changes", hooksMeanwhile, [["withOwnChanges(conflict.hooks, base, hooks)", "conflict.hooks"]]],
     ["one hasKey for all providers", searchKeys, [["placeholder={hasKeys[provider] ?", "placeholder={hasKeys.brave ?"]]],
     ["the typed key follows the choice", searchKeys, [['setProvider(e.target.value); setApiKey("");', "setProvider(e.target.value);"]]],

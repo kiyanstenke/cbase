@@ -42,6 +42,8 @@ async function edit(replace) {
     await save();
     await b.until(() => HALF.test(text()), "what is saved and what is not");
     assert.equal(saved, 0);
+    await save(); // the job has nothing left to change now, and is as stored as before
+    assert.match(text(), HALF, "a second failure of the rest says the same");
     chatDown = false;
     const before = patches().length;
     await save();
@@ -55,6 +57,7 @@ test("counter-tests: each sabotage is caught", async () => {
   const green = [];
   for (const [name, replace] of [
     ["the plain reason for half a save", [["setError(half ?", "setError(false ?"]]],
+    ["stored before, forgotten at the second failure", [["half = stored !== null || Object", "half = Object"]]],
     ["the job is sent again", [["jobChange(stored ?? job,", "jobChange(job,"]]],
     ["half, though nothing is stored", [["let half = false;", "let half = true;"]]],
   ]) {

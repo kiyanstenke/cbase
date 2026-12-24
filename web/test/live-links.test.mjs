@@ -18,7 +18,7 @@ import { bench } from "./fixtures/component-bench.mjs";
 
 const LINKS = "lib/md-links.ts", LIVE = "components/viewer/live/extensions.ts", EDITOR = "components/MarkdownEditor.tsx";
 const ENTRY = `export * from "@/components/viewer/live/extensions"; export { ReadingMode, focusField } from "@/lib/md-editor-state";
-export { definitionsField, referencesOf } from "@/lib/md-links"; export { concealPlugin, tablesField } from "@/components/MarkdownEditor";
+export { definitionsField, referencesOf } from "@/lib/md-links"; export { Live } from "@/components/viewer/lazy"; export { concealPlugin, tablesField } from "@/components/MarkdownEditor";
 export { EditorState } from "@codemirror/state"; export { EditorView } from "@codemirror/view"; export { ensureSyntaxTree } from "@codemirror/language";
 export { markdown, markdownLanguage } from "@codemirror/lang-markdown";`;
 const CTX = { path: "a.md", imageUrl: (p) => `/file/${p}`, onLink() {}, titles: { note: "Note" }, texts: { copy: "", copied: "", diagramFailed: "" } };
@@ -160,6 +160,15 @@ function clicks(b) {
   }
 }
 
+/** The real surface (LivePane), which brings the line up itself. */
+async function pane(b) {
+  const text = "A claim[^a].\n\nMore.\n\n[^a]: The source.";
+  b.render(b.h(b.M.Live, { text, path: "a.md", imageUrl: () => "", onFile() {} })); // read only: no ⌘ needed for a link
+  const sup = await b.until(() => b.doc.querySelector(".cm-line sup"), "the footnote");
+  sup.dispatchEvent(new b.w.MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  assert.equal(b.M.EditorView.findFromDOM(b.doc.querySelector(".cm-editor")).state.selection.main.head, text.indexOf("[^a]: "));
+}
+
 /** Brackets inside a table and a drawn block, whose definition stands elsewhere: their drawing follows it. */
 function follows(b) {
   const view = open(b, "| a |\n| --- |\n| [d] |\n\n> [!NOTE]\n> See [d].\n\n[d]: https://example.org/1");
@@ -185,7 +194,7 @@ function lookups(b) {
   } finally { view.destroy(); }
 }
 
-const CHECKS = { samples, randomly, edits, clicks, follows, lookups };
+const CHECKS = { samples, randomly, edits, clicks, pane, follows, lookups };
 const SABOTAGES = {
   "every bracket a link": ["samples", LINKS, "return href === null ? null : { href,", "return { href: href ?? \"\","],
   "definitions in code count": ["samples", LINKS, "if (NO_DEFINITION.has(n.name)) return null;", "if (NO_DEFINITION.has(n.name)) return d.href;"],
@@ -198,6 +207,7 @@ const SABOTAGES = {
   "an address in brackets is lost": ["randomly", LIVE, " || plain.has(n.node.parent.from)", ""],
   "definitions do not move": ["edits", LINKS, "from: tr.changes.mapPos(d.from, 1)", "from: d.from"],
   "a key stroke reads everything": ["edits", LINKS, "for (const [from, to] of touched) definitionsIn(tr.newDoc, from, to, fresh);", "definitionsIn(tr.newDoc, 0, tr.newDoc.length, fresh); touched.splice(0, 9, [0, tr.newDoc.length]);"],
+  "the surface does not bring the line up": ["pane", "components/viewer/live/LivePane.tsx", "    toLine: scrollToLine,\n", "    toLine: () => {},\n"],
   "a table keeps the old address": ["follows", EDITOR, " && usedKey(other.used) === usedKey(this.used)", ""],
   "a drawn block keeps the old address": ["follows", LIVE, " && usedKey(o.used) === usedKey(this.used)", ""],
   "every bracket walks through all definitions": ["lookups", LINKS, "all.get(name) ?? []", "[...all.values()].flat().filter((x) => nameOf(x.key, x.note) === name)"],
@@ -207,12 +217,13 @@ const SABOTAGES = {
 };
 async function run(check, replace) {
   const b = await bench({ entry: ENTRY, replace });
-  try { CHECKS[check](b); } finally { await b.close(); }
+  try { await CHECKS[check](b); } finally { await b.close(); }
 }
 test("(1) samples: the live view shows what the reading view shows", () => run("samples"));
 test("(2) random documents", () => run("randomly"));
 test("(3) edits", () => run("edits"));
 test("(4) a footnote leads to its definition", () => run("clicks"));
+test("(4) … in the real surface too", () => run("pane"));
 test("(5) a table and a drawn block follow a definition outside them", () => run("follows"));
 test("(6) definitions are found by their label", () => run("lookups"));
 test("counter-tests: each sabotage is caught", async () => {
