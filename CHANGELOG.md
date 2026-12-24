@@ -6,6 +6,71 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Added
+
+- Project files named in an answer, such as `src/app.ts:42`, open at their line.
+
+### Changed
+
+- Removing a project keeps the attachments, outputs, sessions and browser logins of its chats. They used to be deleted with it.
+- "Restart stack" restarts the stacks that run or have crashed, including services behind profiles; stopped ones stay stopped.
+- Web search keeps one key per provider.
+- Agent hooks that were changed elsewhere meanwhile are no longer overwritten (409), and a workflow without a name is refused (400).
+- After a long break a scheduled job catches up with at most one run, the latest one due; the missed ones are one entry with their number.
+
+### Fixed
+
+Projects and containers:
+
+- Removing a project removes nothing until every container has stopped, and can be repeated or taken up again after it broke off. If a
+  file of a chat blocks it, the message says what to do.
+- A user container that docker refuses to start again and again is replaced once a new one can be created; its volumes stay.
+- Re-creating a project container checks its folders before the old one is removed. An instance stays stopped when the server restarts
+  during its stop, and a one-shot container that has finished is no longer reported as failed.
+- Adopting a layout no longer hangs on an unanswered check, finishes when something new lies in its way, and gives containers their fixed
+  names back.
+- Clearing away a copy backs it up again if it ran on after a failed attempt, and works with history written by old versions of git.
+- Project setup: submodules and unpacked archives survive an interruption, large uploads are placed faster, a source can be left out right
+  after an abort, and copying the CLI tools no longer stalls the server.
+
+Scheduled jobs and workflows:
+
+- One-time jobs finish only when nothing is still to come. A job runs exactly once on a day when the clocks change, in every time zone.
+- A failed "Run now" on a paused or finished job is reported at once, and a job is still run when its container did not start at the first
+  attempt.
+- Workflow runs can use their last allowed step, end with a clear reason when their step was edited away, and ring once per step.
+- A GitLab trigger that fails to start is tried again, never starts twice and leaves no empty chat behind.
+- Dynamic workflows go on after a restart with the scripts they were started with, including the workflows they call, and an approval card
+  starts only what it showed. An agent waiting at a usage limit counts once in their token budget.
+
+Agents and models:
+
+- Renaming a symbol reaches every file, also right after the language server started and for files just created, moved or checked out;
+  files that could not be checked are named. A read-only file or one that is not UTF-8 stops it before anything is written.
+- References and call hierarchy include files that were created a moment ago.
+- Agents read times such as "today" in the time zone of the workspace, or in yours where it has none.
+- Subagents and workflow agents are told, like the main agent, never to write secret values into files, commits or logs.
+- Models behind OpenRouter keep the last entry of a very long history, and every tool result together with its call.
+- Web search without a key returns the text of each hit.
+- Outer Loop: the timeline no longer gets stuck on a history that is too long for its model; it says so and goes on once the agent is changed.
+
+Usage, notifications and connections:
+
+- After signing in to another account the usage and limits of the old one are no longer shown or applied.
+- A push notification without an answer from Apple is sent a second time instead of being lost.
+- A connection that stops reading no longer fills the server's memory.
+
+Web client:
+
+- A list or a value that could not be loaded says so, with the reason and "Try again", instead of looking empty. A list already shown stays
+  when a refresh fails.
+- An older answer no longer undoes a new chat title, a fresh artifact or the choice of folder, and switching the workspace no longer shows
+  the chats of the previous one.
+- Line numbers and clicks in the Markdown view stay beside their lines below images, tables and drawn blocks, and links and images in the
+  short form `[text][name]` are drawn there too.
+- The browser pane notices a connection that died silently, says so and reconnects.
+- Editing a scheduled job says which half of the change was saved, and a stored voice the account no longer has is named.
+
 ## [0.13.0] - 2026-12-24
 
 ### Added
@@ -33,7 +98,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
   newest one wins.
 - A change the server refuses says why where it was made, and what was shown before comes back, on the web and in the iOS app: settings,
   services, context, notifications, breakpoints and others used to fail without a word.
-- iOS: signing out always ends the session on the device and says if the server did not confirm it. On the web a sign-out the server
+- iOS: signing out ends the session on the device also when the server does not answer, and says so. On the web a sign-out the server
   refused is no longer shown as done.
 - iOS: the browser tab follows the workspace or project on screen, is released when it is left or the app goes to the background, and
   is found again afterwards.
