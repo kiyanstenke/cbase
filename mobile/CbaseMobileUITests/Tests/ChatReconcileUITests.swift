@@ -451,6 +451,70 @@ final class ChatReconcileUITests: CbaseUITestBase {
         attach(app, "Both texts in the field")
     }
 
+    /// The first message of a new chat fails after its view was left. The chat has no message and stands in no list, so text and reason are
+    /// back where they came from: in "New chat".
+    /// It keeps the drafts (`keepDraft`), they are the subject here; the last send empties this one again.
+    func testFirstMessageThatFailedAfterLeavingIsBackInTheDraft() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, keepDraft: true)
+        func openDraft() {
+            swipeRightAcrossScreen(app)
+            XCTAssertTrue(app.buttons["sidebar-new-chat"].waitForExistence(timeout: 10), "The drawer is missing")
+            app.buttons["sidebar-new-chat"].tap()
+        }
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openDraft()
+        XCTAssertEqual(fixturePost(server + "/fixture/message-held", body: ["on": true])?["on"] as? Bool, true)
+        let composer = app.textViews["chat-composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 15), "The composer is missing")
+        composer.tap()
+        composer.typeText("The very first text")
+        app.buttons["chat-send"].tap()
+        XCTAssertTrue(waitForFixture(timeout: 15) {
+            self.fixtureJSON(server + "/fixture/message-held")?["arrived"] as? String == "The very first text"
+        }, "The message did not arrive")
+        swipeRightAcrossScreen(app)
+        XCTAssertTrue(app.buttons["sidebar-overview"].waitForExistence(timeout: 10), "The drawer is missing")
+        app.buttons["sidebar-overview"].tap()
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 10), "The overview is missing")
+        XCTAssertNotNil(fixturePost(server + "/fixture/message-held", body: ["release": true]))
+        openDraft()
+        XCTAssertTrue(textsWith(app, "The container is restarting.").firstMatch.waitForExistence(timeout: 10), "The reason is not in the draft")
+        XCTAssertTrue(waitUntil(timeout: 8) { composer.value as? String == "The very first text" }, "Not in the field: \(String(describing: composer.value))")
+        attach(app, "Back in the draft")
+        app.buttons["chat-send"].tap()
+        XCTAssertTrue(app.buttons["Stop answering"].waitForExistence(timeout: 15), "The second try did not start a turn")
+        openDraft()
+        XCTAssertTrue(composer.waitForExistence(timeout: 15))
+        XCTAssertNotEqual(composer.value as? String, "The very first text", "The message is there, but its text still waits in the draft")
+    }
+
+    /// Moving a chat: what the server refused is said, and "Workspace" really takes it out of its project (an explicit null).
+    func testMoveThatFailedIsSaidAndWorkspaceTakesItOut() throws {
+        let server = try requireFixture()
+        let app = try openChatWithHistory(server)
+        let project: () -> String? = { self.fixtureJSON(server + "/api/chats/\(Self.fixtureChatId)")?["projectId"] as? String }
+        let before = project()
+        XCTAssertNotNil(before, "The fixture chat is in no project: nothing to take it out of")
+        XCTAssertNotNil(fixturePost(server + "/fixture/patch-fails", body: ["times": 1]))
+        func moveToWorkspace() {
+            let menu = app.buttons["chat-menu"]
+            XCTAssertTrue(waitUntilHittable(menu, timeout: 8), "The chat's ⋯ is missing")
+            menu.tap()
+            for name in ["Move to project", "Workspace"] {
+                let item = menuItem(app, name)
+                XCTAssertTrue(item.waitForExistence(timeout: 6), "'\(name)' is missing in the ⋯")
+                item.tap()
+            }
+        }
+        moveToWorkspace()
+        XCTAssertTrue(textsWith(app, "The container is restarting.").firstMatch.waitForExistence(timeout: 10), "The failure is not visible")
+        XCTAssertEqual(project(), before)
+        attach(app, "Move refused")
+        moveToWorkspace()
+        XCTAssertTrue(waitForFixture(timeout: 10) { project() == nil }, "The chat stayed in its project")
+    }
+
     /// An image attachment with `w`/`h` has its height BEFORE it is loaded — the last row does not grow when the image arrives.
     /// Measured at the row ABOVE: the list is inverted, the newest row stands fixed at the bottom, and when it grows it pushes
     /// everything above it up by exactly its growth. (The tile used to stand at 90 pt until loaded and then took the image height.)

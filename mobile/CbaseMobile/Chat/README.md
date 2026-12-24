@@ -50,7 +50,7 @@ extensions, followed by `SubagentLive`/`SubagentEntry`. Every extension is `impo
 
 | Extension | What |
 |---|---|
-| `+Draft` | composer draft per chat (UserDefaults): `draftKey`, `writeDraft`, `flushDraft`, `dismissDraft` |
+| `+Draft` | composer draft per chat (UserDefaults): `draftKey`, `writeDraft`, `flushDraft`, `dismissDraft`; and where a late answer belongs: `giveBack` and `addErrorAtField` go to the field that is open for the same key, else to its deposit; a chat WITHOUT A MESSAGE keeps the draft's key until `draftSent`, because it stands in no list; `forget` (deleted chats) keeps nothing |
 | `+Provider` | provider, model, context window (`contextDisplay`, `autocompactMarker`), autocompact (`autocompactEffective`, `autocompactCap`, per-run values while a workflow with its own compaction is open) |
 | `+Lifecycle` | `canSend`, `start`/`startListening`/`stopListening` (history and stream TOGETHER), `loadInitial`, `applyTimeline`, `send`, the echo (`echoUserMessage`, `claimEcho`, `dropEcho`) |
 | `+Workflows` | `loadWorkflows` and `loadLimitWait` (only for a server whose `connected` does not carry the two), `loadSkills`, `loadSlashWorkflows`, limit wait row, workflow run actions |
@@ -130,7 +130,7 @@ gate red.
 - **A new chat is a draft**: no entry creates immediately. "Start" in `NewChatSheet`, "New chat" of the drawer and "Start
   chat" on an instance open a draft through `AppState.openDraft(_:)` with the values of `NewChatDraft`;
   `ensureServerChat` → `createChatNow` (`+Server`) creates on the first send with exactly them. Attachments stay local
-  (`pendingUploads`) until then. ONE creation per draft: `ensureServerChat` remembers it as `creationJob`, a second send
+  (`pendingUploads`) until the first message has arrived. ONE creation per draft: `ensureServerChat` remembers it as `creationJob`, a second send
   (and `updateSettings`/`setGoal` via `waitForCreation`) waits for the same job. An EXPLICIT effort choice goes out with
   `effortChoice: true`, like on the web.
 - **Artifacts and folder context are saved BY HAND** (like the web `ArtifactModal`): no writing while typing or on leaving.

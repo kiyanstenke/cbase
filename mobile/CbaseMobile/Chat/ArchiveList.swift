@@ -499,6 +499,7 @@ struct ArchiveList: View {
 
     /// If a just-deleted chat was open, back to the list — otherwise one would stand in a chat that does not exist.
     private func closeDeleted(_ ids: [String]) {
+        ChatViewModel.forget(ids)
         if let open = state.selectedChatId, ids.contains(open) { state.showChatOverview() }
     }
 }

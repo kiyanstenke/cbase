@@ -11,7 +11,10 @@ final class ChatViewModel: ObservableObject {
     @Published var input = "" {
         didSet { if draftReady, input != oldValue { planeDraft() } }
     }
-    @Published var attachments: [Attachment] = []
+    /// Kept like the quotes below, together with the bytes of those that are uploaded only with the message (`pendingUploads`).
+    @Published var attachments: [Attachment] = [] {
+        didSet { if attachments != oldValue { Self.fileDeposit[draftKey] = attachments.isEmpty ? nil : (attachments, pendingUploads) } }
+    }
     /// Quotes from the history ("Reply" on the text marker): a separate list beside the text, as a card and marker in the island
     /// (`Chat/ChatQuotes.swift`), sent as "> …" BEFORE the message (`ChatViewModel+Quotes.swift`). Every tab or
     /// chat switch rebuilds this model — so `quoteDeposit` keeps them per draft key, in the app's MEMORY,
@@ -20,6 +23,7 @@ final class ChatViewModel: ObservableObject {
         didSet { if quotes != oldValue { Self.quoteDeposit[draftKey] = quotes.isEmpty ? nil : quotes } }
     }
     static var quoteDeposit: [String: [String]] = [:] // internal, for extensions
+    static var fileDeposit: [String: ([Attachment], [String: (name: String, data: Data)])] = [:] // internal, for extensions
     /// Preview texts of pasted attachments (`file` → excerpt, see `PastedText`). On pasting
     /// the text is known; in the history the card loads it once.
     @Published var pastedPreviews: [String: String] = [:]
@@ -258,6 +262,12 @@ final class ChatViewModel: ObservableObject {
         }
         input = UserDefaults.standard.string(forKey: draftKey) ?? ""
         quotes = Self.quoteDeposit[draftKey] ?? []
+        if let (files, uploads) = Self.fileDeposit[draftKey] {
+            pendingUploads = uploads
+            attachments = files
+            for file in files { pastedPreviews[file.file] = PastedPreviewCache.byFile[file.file] }
+        }
+        takeField()
         draftReady = true
         // On moving to the background write immediately — the throttle must not lose the text
         // to a swipe up. The observer is removed again in deinit.

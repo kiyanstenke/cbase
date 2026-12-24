@@ -58,16 +58,6 @@ extension ChatViewModel {
         // (`ChatViewModel+Reconcile.swift`).
         logRows = []
         logLoaded = true
-        // The draft moves from the new key to the chat id: whatever still lies there belongs
-        // to this chat from now on, and the next draft in the same folder starts empty.
-        let newKey = draftKey
-        draftKey = Self.draftKey(chatId: created.id)
-        if let rest = UserDefaults.standard.string(forKey: newKey) {
-            UserDefaults.standard.set(rest, forKey: draftKey)
-        }
-        UserDefaults.standard.removeObject(forKey: newKey)
-        // Waiting quotes (in app memory, `quoteDeposit`) move along.
-        if let waiting = Self.quoteDeposit.removeValue(forKey: newKey) { Self.quoteDeposit[draftKey] = waiting }
         onCreated(created)
         onChanged()
         // The view keeps the chat open; the list leads it only from the first message (`afterFirstMessage` in `send`).

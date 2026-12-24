@@ -138,6 +138,17 @@ final class WorkspaceChatsViewModel: ObservableObject {
         }
     }
 
+    /// An action from the list or a menu: what fails is said above the list, instead of a tap without an answer.
+    func told(_ work: () async throws -> Void) async {
+        error = ""
+        do { try await work() } catch { self.error = error.localizedDescription }
+    }
+
+    func togglePin(_ chat: Chat) async throws {
+        struct Body: Encodable { let pinned: Bool }
+        upsert(try await client.patch("/api/chats/\(chat.id)", body: Body(pinned: !chat.pinned)))
+    }
+
     /// Assign a chat to a folder (or take it out with `nil`).
     func moveChat(_ chat: Chat, toFolder folderId: String?) async throws {
         // `encode` instead of the generated version: that uses `encodeIfPresent` and would OMIT the key for nil; the server

@@ -18,7 +18,15 @@ extension ChatViewModel {
     }
 
     func move(to projectId: String?) async throws {
-        struct Body: Encodable { let projectId: String? }
+        // The workspace is an explicit null: the generated version leaves the key out, and the server would change nothing.
+        struct Body: Encodable {
+            let projectId: String?
+            enum CodingKeys: String, CodingKey { case projectId }
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(projectId, forKey: .projectId)
+            }
+        }
         let updated: Chat = try await client.patch("/api/chats/\(chat.id)", body: Body(projectId: projectId))
         chat = updated
         onChanged()

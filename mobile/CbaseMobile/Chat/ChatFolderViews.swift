@@ -295,7 +295,7 @@ private struct ChatFolderDialogs: ViewModifier {
                 Button(L("Create")) {
                     let name = sheet.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !name.isEmpty else { return }
-                    Task { try? await model.createFolder(name: name, projectId: projectId) }
+                    Task { await model.told { _ = try await model.createFolder(name: name, projectId: projectId) } }
                 }
                 Button(L("Cancel"), role: .cancel) {}
             } message: {
@@ -310,7 +310,7 @@ private struct ChatFolderDialogs: ViewModifier {
                 Button(L("Save")) {
                     let name = sheet.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard let folder = sheet.renaming, !name.isEmpty else { return }
-                    Task { try? await model.renameFolder(folder, to: name) }
+                    Task { await model.told { try await model.renameFolder(folder, to: name) } }
                     sheet.renaming = nil
                 }
                 Button(L("Cancel"), role: .cancel) { sheet.renaming = nil }
@@ -324,7 +324,7 @@ private struct ChatFolderDialogs: ViewModifier {
                 titleVisibility: .visible
             ) {
                 Button(L("Delete folder"), role: .destructive) {
-                    if let folder = sheet.deleting { Task { try? await model.deleteFolder(folder) } }
+                    if let folder = sheet.deleting { Task { await model.told { try await model.deleteFolder(folder) } } }
                     sheet.deleting = nil
                     contextFor = nil
                 }

@@ -61,7 +61,7 @@ export async function routesFixture(ctx) {
       }
       return json(res, 200, { ok: true });
     }
-    // `permission { open: [{ requestId, tool }], failures }`: the open tool approvals of the main chat from now on, with the events of
+    // `permission { open: [{ requestId, tool, command? }], failures }`: the open tool approvals of the main chat from now on, with the events of
     // the server for what came and went, and its rows (`approval`, `approval_ruling`) in the history. Together with `stream-silent` that is an approval asked for or decided in a gap. GET: the decisions.
     if (path === "/fixture/permission") {
       if (method === "POST") {
@@ -95,6 +95,11 @@ export async function routesFixture(ctx) {
         }
       }
       return json(res, 200, { on: Boolean(S.heldMessage), arrived: S.heldMessage?.arrived ?? "" });
+    }
+    // `patch-fails { times }`: so many changes to the main chat fail from now on.
+    if (path === "/fixture/patch-fails" && method === "POST") {
+      S.patchFailures = Number(((await body(req)) || {}).times) || 0;
+      return json(res, 200, { times: S.patchFailures });
     }
     // `event { subtype, … }`: one harness event to the open streams of the main chat, as it is.
     if (path === "/fixture/event" && method === "POST") {
@@ -585,6 +590,8 @@ export async function routesFixture(ctx) {
       S.permissions = { open: [], failures: 0, decisions: [] };
       S.heldMessage?.release();
       S.heldMessage = null;
+      S.patchFailures = 0;
+      S.chat.projectId = projectId;
       S.imageAttachment = null;
       // Silent streams, connection counters, flapping and the usage switches.
       for (const r of S.silentStreams) r.end();

@@ -379,6 +379,10 @@ export async function routesChat(ctx) {
       return;
     }
     if (path === `/api/chats/${chatId}` && method === "GET") return json(res, 200, withArchive(S.chat));
+    if (path === `/api/chats/${chatId}` && method === "PATCH" && S.patchFailures > 0) {
+      S.patchFailures -= 1;
+      return json(res, 502, { error: "The container is restarting." });
+    }
     if (path === `/api/chats/${chatId}` && method === "PATCH") {
       const patch = await body(req);
       // Like the real server: only stages or null (default); anything else is a 400.

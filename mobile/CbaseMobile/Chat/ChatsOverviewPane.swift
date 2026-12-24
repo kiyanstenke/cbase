@@ -414,12 +414,12 @@ private struct ChatsOverviewList: View {
                     state.openChat(chat.id)
                 }
                 Button(chat.pinned ? L("Detach") : L("Pin"), systemImage: chat.pinned ? "pin.slash" : "pin") {
-                    Task { await togglePin(chat) }
+                    Task { await model.told { try await model.togglePin(chat) } }
                 }
                 Button(L("Notifications"), systemImage: "bell") { notifyFor = chat }
                 ChatFolderPicker(chat: chat, folders: model.folders) { folderId in
                     Task {
-                        try? await model.moveChat(chat, toFolder: folderId)
+                        await model.told { try await model.moveChat(chat, toFolder: folderId) }
                         if let folderId { state.revealChatFolder(folderId) }
                     }
                 }
@@ -454,13 +454,6 @@ private struct ChatsOverviewList: View {
         newChatFolderId = folder.id
         state.revealChatFolder(folder.id)
         newChatSheet = true
-    }
-
-    private func togglePin(_ chat: Chat) async {
-        struct Body: Encodable { let pinned: Bool }
-        if let updated: Chat = try? await client.patch("/api/chats/\(chat.id)", body: Body(pinned: !chat.pinned)) {
-            model.upsert(updated)
-        }
     }
 
     /// The card is removed only after a 2xx response: a 409 (the chat is running) used to make it disappear
@@ -517,6 +510,7 @@ enum ChatDelete {
             }
             throw error
         }
+        await ChatViewModel.forget([id])
         return .deleted
     }
 
@@ -526,6 +520,7 @@ enum ChatDelete {
     static func settle(_ id: String, below: [String], children: ChildrenChoice?, list: WorkspaceChatsViewModel?, state: AppState) async {
         list?.remove(id)
         if children == .delete { below.forEach { list?.remove($0) } }
+        if children == .delete { ChatViewModel.forget(below) }
         if let open = state.selectedChatId, open == id || (children == .delete && below.contains(open)) { state.showChatOverview() }
         if children != nil { await list?.load() }
     }
@@ -839,7 +834,7 @@ struct ChatsSidebar: View {
             .contextMenu {
                 ChatFolderPicker(chat: chat, folders: model.folders) { folderId in
                     Task {
-                        try? await model.moveChat(chat, toFolder: folderId)
+                        await model.told { try await model.moveChat(chat, toFolder: folderId) }
                         if let folderId { state.revealChatFolder(folderId) }
                     }
                 }

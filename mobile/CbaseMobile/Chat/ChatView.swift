@@ -289,7 +289,7 @@ struct MobileChatView: View {
         // The jump "agent in chat" from outside (`AppState.openChat(_:agent:)`) — on appearing and on arrival.
         .task(id: state.agentJump?.id) { await agentJumpLead() }
         // Write the draft at once, otherwise only the model's 300 ms throttle carries it.
-        .onDisappear { model.flushDraft(); model.stopListening() }
+        .onDisappear { model.flushDraft(); model.leaveField(); model.stopListening() }
         // Run ended → the git state may have changed (the agent writes files). The task list is not
         // reloaded here: the coding agent reads it only.
         .onChange(of: model.busy) {
@@ -536,16 +536,14 @@ struct MobileChatView: View {
         Menu(L("Move to project"), systemImage: "folder") {
             Button(L("Workspace")) {
                 Task {
-                    try? await model.move(to: nil)
-                    await state.chatList?.load()
+                    await move(to: nil)
                 }
             }
             // The live project list (`ChatViewModel.projects(in:)`): a just created project is in it without reopening.
             ForEach(model.projects(in: state)) { project in
                 Button(project.name) {
                     Task {
-                        try? await model.move(to: project.id)
-                        await state.chatList?.load()
+                        await move(to: project.id)
                     }
                 }
             }
@@ -578,6 +576,11 @@ struct MobileChatView: View {
             askDelete()
         }
         .disabled(model.isDraft || model.busy)
+    }
+
+    private func move(to projectId: String?) async {
+        do { try await model.move(to: projectId) } catch { model.addError(error.localizedDescription) }
+        await state.chatList?.load()
     }
 
     /// Deleting asks: a chat with child chats the list knows asks at once whether they go too or move up one level (as the
@@ -687,11 +690,11 @@ struct MobileChatView: View {
                 onDecidePermission: { request, allow, reason, remember in
                     Task { await model.decidePermission(request, allow: allow, reason: reason, remember: remember) }
                 },
-                onDecideApproval: { requestId, allow, reason, input in
-                    Task { await model.decideApproval(requestId: requestId, allow: allow, reason: reason, updatedInput: input) }
-                },
                 onShowPermission: { request in
                     Task { await model.showPermission(request) }
+                },
+                onDecideApproval: { requestId, allow, reason, input in
+                    Task { await model.decideApproval(requestId: requestId, allow: allow, reason: reason, updatedInput: input) }
                 },
                 onMessageAction: { text in
                     messageActionText = text

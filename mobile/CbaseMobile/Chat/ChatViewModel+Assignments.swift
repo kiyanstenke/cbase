@@ -51,7 +51,8 @@ extension ChatViewModel {
 
     func upload(name: String, data: Data) async {
         guard !data.isEmpty else { return }
-        if isDraft {
+        // Until the first message has arrived the attachments are the draft's: they stay here and go up with the message.
+        if isDraft || firstMessagePending {
             let file = "draft-\(UUID().uuidString)"
             pendingUploads[file] = (name, data)
             attachments.append(Attachment(
@@ -71,9 +72,9 @@ extension ChatViewModel {
                 data: data,
                 asArtifact: !PastedText.matches(name: name)
             )
-            attachments.append(attachment)
+            openField.attachments.append(attachment)
         } catch {
-            addError(L("Upload failed: {msg}", ["msg": error.localizedDescription]))
+            addErrorAtField(L("Upload failed: {msg}", ["msg": error.localizedDescription]))
         }
     }
 

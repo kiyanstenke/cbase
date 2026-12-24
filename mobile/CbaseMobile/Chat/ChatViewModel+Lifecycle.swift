@@ -35,6 +35,7 @@ extension ChatViewModel {
     /// next open, because the first `connected` never reconciled. Now EVERY `connected` reconciles against the own state
     /// (`ChatViewModel+Reconcile.swift`); for that it waits for the fetch started here.
     func start() async {
+        takeField()
         guard !isDraft else {
             await loadInitial()
             return
@@ -204,6 +205,7 @@ extension ChatViewModel {
             // leads it (the server shows empty chats in none), and it reloads.
             if firstMessagePending {
                 firstMessagePending = false
+                draftSent()
                 afterFirstMessage?(chat)
             }
             if let serverQueue = response.queue { queued = serverQueue }
@@ -220,14 +222,10 @@ extension ChatViewModel {
             // queue strip show the state. Same rule as on the web (ChatPane.send).
             if response.parked == true { busy = false }
         } catch {
-            // Back into the composer BEFORE whatever has been typed, quoted or attached there since: nothing of either is lost. With
-            // quotes back into their card and the typed text into the field — not the composed one.
-            input = Self.joinedDraft(quoteList.isEmpty ? (display ?? text) : trimmed, input)
-            quotes = quoteList + quotes
-            attachments = selectedAttachments + attachments
             if let echo { dropEcho(echo) }
             if !wasRunning, !streamOpen { busy = false }
-            addError(error.localizedDescription)
+            // With quotes back into their card and the typed text into the field — not the composed one.
+            giveBack(quoteList.isEmpty ? (display ?? text) : trimmed, quotes: quoteList, attachments: selectedAttachments, error: error.localizedDescription)
         }
     }
 

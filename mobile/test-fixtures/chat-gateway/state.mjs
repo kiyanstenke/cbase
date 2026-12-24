@@ -97,6 +97,8 @@ S.queue = [];
 S.permissions = { open: [], failures: 0, decisions: [] };
 // The next message to the main chat waits here and then fails (`/fixture/message-held`).
 S.heldMessage = null;
+// So many changes to the main chat (`PATCH`) fail with 502 (`/fixture/patch-fails`).
+S.patchFailures = 0;
 S.chatCreateCount = 0;
 /// The body of the last PATCH on the main chat — so a test checks the field that was SENT, not only the state afterwards.
 /// `reset-run` clears it.

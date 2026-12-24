@@ -245,11 +245,23 @@ test("iOS: a ruling takes the approval away, the end of a run does not", () => {
 test("iOS: a failed send, decision or removal gives back what it took", () => {
   const branch = (file, from, to) => { const text = read(`mobile/CbaseMobile/Chat/${file}`); const i = text.indexOf(from); assert.ok(i >= 0, from); return text.slice(i, text.indexOf(to, i)); };
   const send = branch("ChatViewModel+Lifecycle.swift", "func send() async", "\n    }\n\n");
-  assert.ok(send.includes("input = Self.joinedDraft(") && send.includes("quotes = quoteList + quotes") && send.includes("attachments = selectedAttachments + attachments"), "a failed send overwrites what was typed since");
+  assert.ok(send.slice(send.lastIndexOf("} catch {")).includes("giveBack("), "a failed send loses its text");
+  const back = branch("ChatViewModel+Draft.swift", "func giveBack(", "\n    }\n\n");
+  assert.ok(back.includes("field.input = Self.joinedDraft(") && back.includes("field.quotes = back + field.quotes") && back.includes("field.attachments = files + field.attachments"), "a failed send overwrites what was typed since");
+  assert.ok(back.includes("let field = openField") && back.includes("Self.deleted.contains(draftKey) { return }"), "it goes into a view nobody sees, or to a chat that is gone");
   const decide = branch("ChatViewModel+Questions.swift", "func decidePermission(", "\n    }\n}");
   assert.ok(decide.includes("defer { decidingRequests.remove(request.requestId) }") && decide.includes("response.ok == false"), "a failed decision loses the card, or one nobody waited for counts");
   const cancel = branch("ChatViewModel+Assignments.swift", "func cancelQueued(", "\n    }\n\n");
   assert.ok(cancel.includes("status == 404") && cancel.includes("queued.insert(item") && cancel.includes("addError("), "a failed removal from the queue is silent");
+});
+
+// A chat without a message stands in no list: until its first message has arrived, everything at its field belongs to the draft it came
+// from (web: chat/chatPlaces.ts, chat-switch.test.mjs (9); the picture: ChatReconcileUITests).
+test("iOS: a chat keeps the draft's key until its first message has arrived", () => {
+  const server = read("mobile/CbaseMobile/Chat/ChatViewModel+Server.swift"), send = read("mobile/CbaseMobile/Chat/ChatViewModel+Lifecycle.swift");
+  assert.ok(!server.includes("draftKey = "), "the creation alone moves the draft to a chat nobody can find");
+  assert.match(send, /if firstMessagePending \{\s+firstMessagePending = false\s+draftSent\(\)/);
+  assert.match(read("mobile/CbaseMobile/Chat/ChatViewModel+Assignments.swift"), /if isDraft \|\| firstMessagePending \{\s+let file = "draft-/, "a file goes up into a chat nobody can find");
 });
 
 // `connected` shortens a long approval (server runs/permissions.js): nobody allows it without a look at all of it (the picture:
