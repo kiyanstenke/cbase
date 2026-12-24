@@ -588,7 +588,7 @@ struct ChatArtifact: Codable, Identifiable, Hashable, Sendable {
         mime.hasPrefix("text/")
             || mime.contains("json")
             || mime.contains("yaml")
-            || mime.contains("xml")
+            || mime.contains("/xml") || mime.contains("+xml") // not the "openxmlformats" of an Office document
             || mime.contains("javascript")
             || mime.contains("typescript")
     }

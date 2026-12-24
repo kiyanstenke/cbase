@@ -51,6 +51,11 @@ test("(1) the app reads the same bytes as text as the server", () => {
   const { texts } = run();
   SAMPLES.forEach((bytes, i) => assert.equal(texts[i], server.textBytes("a.log", bytes)?.toString("utf8") ?? null, JSON.stringify(bytes.toString("latin1"))));
 });
+test("(2) the app loads an artifact as text for the server's text types, and no document", () => {
+  const { kinds } = run();
+  const text = new Set(["markdown", "table", "tree", "html", "code"]);
+  server.FILE_EXTENSIONS.forEach((e, i) => assert.equal(kinds[i], text.has(server.fileKind(`a.${e}`)) || e === "svg", `.${e} ${TYPES[i]}`));
+});
 test("(3) a .key without a document in it is read as text, and bytes say that they are", () => {
   assert.match(OUTPUTS, /catch let refused as APIError where refused\.status == 415 && entry\.name\.lowercased\(\)\.hasSuffix\("\.key"\)/);
   assert.match(OUTPUTS, /else if let read = readableText\(data\) \{ text = read \}\n\s*else \{ error = L\("This file holds binary data/);
