@@ -535,9 +535,13 @@ function transcript(run2, evt) {
 // An agent has ended: its output goes into the turn's pot — at once, so that the next agent() sees it —, the state into
 // the run's row (restart), and into the size calculation the same number as in the tree (consumption.js tokenSum:
 // everything except cache reads). With the loop engine the reported number is a lower bound; it counts anyway.
-function bookAgent(run2, info) {
+// `info.usage` is the sum over the agent's whole life, also from before a restart it was picked up after — `e.inPot` is what of it
+// is in the pot already.
+function bookAgent(run2, e, info) {
   const u = info?.usage || {};
-  run2.pot.book(Number(u.output) || 0);
+  const output = Number(u.output) || 0;
+  run2.pot.book(output - e.inPot);
+  e.inPot = Math.max(e.inPot, output);
   if (run2.pot.total !== null && !run2.silenced) {
     try { store.dynRunBudgetStatus(run2.runId, run2.pot.consumed()); } catch (e) { console.error("[dynworkflow] Budget:", e?.message || e); }
   }
@@ -826,7 +830,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
     // from the continued journal —, what arrived during the start, and the StructuredOutput reference (after a message
     // the newest object counts).
     const e = { n, key, ph, provider: target.provider, agentId: "", approve: null, parked: false, end: false, skipped: false,
-      label: label || `workflow-agent ${n}`, earmarked: journalNew ? [] : messagesFromJournal(old, key), afterStart: [], starting: false, output: null };
+      label: label || `workflow-agent ${n}`, earmarked: journalNew ? [] : messagesFromJournal(old, key), afterStart: [], starting: false, output: null, inPot: 0 };
     run2.entries.set(n, e);
     // Noted for an agent not called yet (message.js): onto its job — or, for one picked up parked, into its continuation.
     const aheadTaken = takeAhead(run2, e);
@@ -844,6 +848,8 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
         let a = null;
         try { a = coreOf(run2, atEnd).pickUpParked(image); } catch (x) { console.error("[dynworkflow] park state not picked up:", x?.message || x); }
         if (a?.status === "parked") {
+          // An orderly server end has booked what it had used (its image then carries no `open`), a crash has not.
+          e.inPot = Math.max(0, (Number(image.usage?.output) || 0) - (Number(image.open?.output) || 0));
           run2.park.parks(e.provider, e.agentId);
           start = { agentId: a.agentId };
           // Also into the journal as "waiting" in the new attempt: the tree reads from the last `launched` on, and
@@ -928,7 +934,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
         if (output) ({ info, followedUp } = await followUp(start.agentId, info, output));
       } finally { run2.stagger.end(n); output?.close(); }
       // rec.usage counts across the continuation (agent-runtime); it is booked ONCE with the state after the follow-up.
-      bookAgent(run2, info);
+      bookAgent(run2, e, info);
       const rep = info?.report || {};
       const aborted = cutOff(run2);
       // A CHANGED worktree stays in place (the core only removes unchanged ones) and is in the journal — from there the

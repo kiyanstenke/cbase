@@ -40,6 +40,7 @@ import { LOCATION, fakeClaude, json, withAgentsServer, waitForTruthy } from "./a
 import { advanceStallClock, wakeParkedNow } from "../electron/server/runs/agents.js";
 import { gateWaitingCount } from "../electron/server/dynworkflows/parking.js";
 import { wakeGateWaitingIfFree } from "../electron/server/dynworkflows/gate-wakeup.js";
+import { fireHooks } from "../electron/server/runs/hooks.js";
 import * as store from "../electron/server/store.js";
 
 const DEADLINE = 3_600_000;
@@ -85,15 +86,18 @@ const SUB = `
     if (further && further.startsWith("sub-") && further.endsWith("-s")) tag = further.slice(4, -2);
     fs.appendFileSync(path.join(LOCATION, "sub-start-" + tag), "x");
     const nr = fs.readFileSync(path.join(LOCATION, "sub-start-" + tag), "utf8").length;
+    // A file out-<tag>: the agent reports output tokens — 100,000 before the limit, 1,000 in its continuation.
+    const usage = fs.existsSync(path.join(LOCATION, "out-" + tag)) ? { usage: { input_tokens: 1, output_tokens: nr === 1 ? 100000 : 1000 } } : {};
     if (job.includes("{LIMIT}") && nr === 1) {
       say({ type: "system", subtype: "init", session_id: "sub-" + tag + "-s" });
+      if (usage.usage) say({ type: "assistant", message: { id: "s0-" + tag, ...usage, content: [{ type: "text", text: "before the limit" }] } });
       const r = new Date(Date.now() + 2 * 3600 * 1000);
       const clock = r.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true }).replace(/[ \\u202f]([AP]M)/i, (u, i) => i.toLowerCase());
       process.stderr.write("You've hit your session limit · resets " + clock + " (Europe/Berlin)\\n");
       setTimeout(() => process.exit(1), 30);
       return;
     }
-    say({ type: "assistant", message: { id: "s1-" + tag + nr, content: [{ type: "text", text: "working " + nr }] } });
+    say({ type: "assistant", message: { id: "s1-" + tag + nr, ...usage, content: [{ type: "text", text: "working " + nr }] } });
     if (job.includes("{HAENGT}")) { await new Promise(() => {}); }
     if (job.includes("{WERKZEUG:") && nr === 1) {
       const w = job.split("{WERKZEUG:")[1].split("}")[0];
@@ -351,6 +355,49 @@ test("restart while continuing: an agent that had already continued after the li
     assert.equal(spawns(root, "a"), 3);
     const [row] = await dbReader(ctx)("SELECT returnValue FROM dyn_workflow_runs WHERE id = ?", r.runId);
     assert.deepEqual(JSON.parse(row.returnValue), { a: "Finding a #3 resumed=true" }, "the session continued instead of starting anew");
+    await ctx.waitForIdle();
+  }, { claude, childProcess: true }));
+});
+
+// Counter-tests: bookAgent books `output` instead of the increase (`- e.inPot` gone) => every case with an orderly end is red
+// (201,000 and 301,000); `inPot` at the pick-up without `- open` => the crash is red (1,000).
+test("budget: an agent parked at the limit is in the pot once, however often the server ends meanwhile — and in the account report too", async () => {
+  const body = "await agent('A {TAG:a} {LIMIT}', { label: 'a' });\nlet next = 'ran';\ntry { await agent('B {TAG:b}'); } catch (e) { next = e.name; }\nreturn { spent: budget.spent(), next };";
+  const begin = async ({ base, chat, root }) => {
+    await ultracodeOn(base, chat.id);
+    fs.writeFileSync(path.join(root, "out-a"), "");
+    await post(`${base}/api/chats/${chat.id}/message`, { text: `+150k WF[p]:${JSON.stringify({ script: script("p", body) })}` });
+    await waitForTruthy(() => fs.existsSync(path.join(root, "wf-p")), "tool result p");
+    return JSON.parse(fs.readFileSync(path.join(root, "wf-p"), "utf8")).runId;
+  };
+  const booked = "SELECT SUM(output) AS n FROM usage_events WHERE kind = 'sub' AND agent_id = (SELECT agent_id FROM usage_events WHERE output > 50000)";
+  for (const ends of [0, 1, 2]) {
+    await withoutAccount(() => withAgentsServer(async (ctx) => {
+      const runId = await begin(ctx);
+      const parked = () => waitForTruthy(() => { const e = store.readDynJournal(runId).at(-1); return e?.kind === "waiting" && e.reason === "limit"; }, "A parked");
+      await parked();
+      for (let i = 0; i < ends; i++) {
+        await ctx.restart({ withBackground: true });
+        await fireHooks("restartGrace", {});
+        await parked();
+      }
+      await waitForTruthy(() => { wakeParkedNow(); return store.readDynRun(runId).status !== "running"; }, "run ended");
+      assert.deepEqual(store.readDynRun(runId).returnValue, { spent: 101_000, next: "ran" }, `${ends} server ends`);
+      assert.equal(spawns(ctx.root, "a"), 2, "picked up, not started anew");
+      await ctx.waitForIdle();
+      assert.equal((await dbReader(ctx)(booked))[0].n, 101_000, `account report, ${ends} server ends`);
+    }, { claude }));
+  }
+  await withoutAccount(() => withAgentsServer(async (ctx) => {
+    const runId = await begin(ctx);
+    const read = dbReader(ctx);
+    const last = async () => (await read("SELECT kind FROM dyn_workflow_journal WHERE run_id = ? ORDER BY seq", runId)).map((z) => z.kind);
+    await waitForTruthy(async () => (await last()).at(-1) === "waiting", "A parked");
+    await ctx.crash();
+    await waitForTruthy(async () => { const k = await last(); return k.filter((x) => x === "launched").length === 2 && k.at(-1) === "waiting"; }, "picked up");
+    ctx.wakeParked();
+    const [row] = await waitForTruthy(async () => { const z = await read("SELECT status, returnValue FROM dyn_workflow_runs WHERE id = ?", runId); return z[0].status !== "running" ? z : null; }, "run ended");
+    assert.deepEqual(JSON.parse(row.returnValue), { spent: 101_000, next: "ran" }, "after a crash");
     await ctx.waitForIdle();
   }, { claude, childProcess: true }));
 });
