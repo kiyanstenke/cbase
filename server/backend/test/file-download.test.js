@@ -10,7 +10,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { startServer } from "../electron/server/server.js";
-import { supplyFile, send, serveDownload, serveRanged } from "../electron/server/runtime/http.js";
+import { attachmentMime, supplyFile, send, serveDownload, serveRanged } from "../electron/server/runtime/http.js";
+import { FILE_EXTENSIONS } from "../electron/server/runtime/file-kinds.js";
 import { outputLocation } from "../electron/server/runs/outputs.js";
 import { zipDirectory } from "../electron/server/zip.js";
 
@@ -609,10 +610,13 @@ test("supplyFile: path or checked descriptor, opened before the head, length fro
     fs.chmodSync(path.join(root, "locked.txt"), 0o000);
     let fall = null;
     const open = [];
+    let shut = null;
     await withServing(async (req, res) => {
       const header = { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "private" };
       if (fall === "path") return supplyFile(res, { path: path.join(root, "free.txt") }, header);
       if (fall === "fd") { const fd = fs.openSync(path.join(root, "free.txt"), "r"); open.push(fd); return supplyFile(res, { fd }, header); }
+      // Checked before anything else can take the number over. Counter-test: `drop();` out of deliver => red.
+      if (fall === "fd-outside") { const fd = fs.openSync(path.join(root, "free.txt"), "r"); supplyFile(res, { fd }, header); try { fs.fstatSync(fd); shut = false; } catch (e) { shut = e.code === "EBADF"; } return; }
       if (fall === "fd-folder") { const fd = fs.openSync(path.join(root, "folder"), "r"); open.push(fd); return supplyFile(res, { fd }, header); }
       if (fall === "folder") return supplyFile(res, { path: path.join(root, "folder") }, header);
       if (fall === "missing") return supplyFile(res, { path: path.join(root, "missing.txt") }, header);
@@ -624,6 +628,8 @@ test("supplyFile: path or checked descriptor, opened before the head, length fro
         const r = await fetch(url);
         assert.deepEqual([r.status, r.headers.get("content-length"), r.headers.get("cache-control"), await r.text()], [200, String(Buffer.byteLength("hallo äöü")), "private", "hallo äöü"], f);
       }
+      fall = "fd-outside";
+      assert.deepEqual([(await fetch(url, { headers: { range: "bytes=99-" } })).status, shut], [416, true], "a range outside the file closes the descriptor, too");
       fall = "folder";
       assert.equal(await onlyStatus(url), 400);
       fall = "fd-folder";
@@ -642,6 +648,15 @@ test("supplyFile: path or checked descriptor, opened before the head, length fro
     try { fs.chmodSync(path.join(root, "locked.txt"), 0o600); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// An attachment of an image type goes to the model as an image: the photo and icon formats
+// the viewer draws but no model reads stay bytes (SVG and BMP have always gone out as images).
+// Counter-test: attachmentMime as the bare `fileType` => red (HEIC, AVIF, TIFF and icons would go out as images).
+test("an attachment in a format no model reads is no image", () => {
+  const images = FILE_EXTENSIONS.filter((e) => attachmentMime(`photo.${e}`).startsWith("image/")).sort();
+  assert.deepEqual(images, ["bmp", "gif", "jpeg", "jpg", "png", "svg", "webp"]);
+  assert.equal(attachmentMime("photo.HEIC"), "application/octet-stream");
 });
 
 // Every route that serves a file answers `Range`: without it Apple's players show nothing and Chrome cannot jump in a sound or a video.

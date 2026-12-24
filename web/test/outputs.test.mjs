@@ -207,7 +207,7 @@ test("(f) office documents: a deck opens through the preview route", async () =>
   assert.match(ios, /kind\.office \? try await model\.outputPreviewPDF\(entry\)/, "iOS opens office documents through the preview route");
   assert.match(ios, /"\/api\/chats\/\\\(chat\.id\)\/outputs\/preview"/, "iOS calls the route the server serves");
   const folder = withoutComments(read("components", "chat", "OutputsFolder.tsx"));
-  assert.match(folder, /previewUrl=\{officeDocument\(file\.name\) \? outputPreviewUrl\(chatId, file\.path\) : undefined\}/);
+  assert.match(folder, /previewUrl=\{officeDocument\(file\.name\) && \(!contentDecides\(file\.path\) \|\| reading === "binary"\) \? outputPreviewUrl\(chatId, file\.path\) : undefined\}/);
   const api = read("lib", "api", "outputs.ts");
   assert.match(api, /\/api\/chats\/\$\{chatId\}\/outputs\/preview\?path=\$\{encodeURIComponent\(path\)\}/, "the route the server serves");
   const modal = withoutComments(read("components", "ArtifactBrowser.tsx"));

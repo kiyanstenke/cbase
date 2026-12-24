@@ -176,7 +176,7 @@ test("UTF-16 is read decoded and not offered for editing; a .key is a Keynote do
   const kind = (name, content) => { writeArtifact("chat-a", name, Buffer.from(content)); const r = readArtifact("chat-a", name); return [r.encoding, r.mime]; };
   assert.deepEqual(kind("id.key", "-----BEGIN placeholder-----\n"), ["utf8", "text/plain; charset=utf-8"], "a private key is text");
   assert.deepEqual(kind("deck.key", "PK\x03\x04\0\0"), ["base64", "application/vnd.apple.keynote"]);
-  assert.deepEqual(kind("der.key", "0\x82\0\x01"), ["base64", "application/octet-stream"], "neither");
+  assert.deepEqual(kind("bytes.key", "0\x82\0\x01"), ["base64", "application/octet-stream"], "neither");
 }));
 
 test("a piece of a text ends at a character's border, and the pieces give the whole", () => withArtifacts(() => {

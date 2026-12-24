@@ -146,7 +146,7 @@ test("counter-tests: each sabotage is caught", async () => {
   for (const [name, check, replace] of [
     ["the error is the content (chat)", unreadable, { [PANE]: [["setArtifactReading(failedReading(e));", '{ setArtifactContent({ ...artifact, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: String(e) }); setArtifactReading("idle"); }']] }],
     ["the error is the content, with a draft", unreadableWithDraft, { [PANE]: [["setArtifactReading(failedReading(e));", '{ setArtifactContent({ ...artifact, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: String(e) }); setArtifactReading("idle"); }']] }],
-    ["the older version is offered after a failed reading", unreadableWithDraft, { [MODAL]: [["const theirs = !failed && ", "const theirs = "]] }],
+    ["the older version is offered after a failed reading", unreadableWithDraft, { [MODAL]: [["const theirs = !failed ? editable : null;", "const theirs = editable;"]] }],
     ["the error is the content (folder)", unreadableInFolder, { [FOLDER]: [["if (isOpen()) setReading(failedReading(e));", 'if (isOpen()) { setOpenContent({ ...file, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: String(e) }); setReading("idle"); }']] }],
     ["an unread list is empty", unreadableInFolder, { [FOLDER]: [["!known.artifacts ? null : ", ""]] }],
     ["the lost text is not offered (chat)", lost, { [UNSAVED]: [["if (!missing.length) return null;", "return null;"]] }],
