@@ -3,6 +3,8 @@
 // A message between agents, as a card on the surface — neither a user bubble nor an agent reply. Two directions:
 //   - inbound: the third kind under the role `user` (lib/agents-message.ts `messageCard`): header "Message from <from>"
 //     (Outer Loop: "Outer loop <from>"), then the text; a reply address `chat:<id>` offers the jump to the sending chat.
+//     A delivered report (`kind="report"`): from one child chat the same card (its text begins with the state as a word); from several
+//     one line per child, each with the jump to its chat. In any other form it is the plain card.
 //   - outgoing: the sender's own row `message_out` (`readMessageOut`): header "Message to <name>", the text, and the jump
 //     to the target chat.
 // The text is foreign text; it is shown here as data. The jump goes through `cbase-open-chat`, the path of the bell and the
@@ -11,7 +13,7 @@ import { Markdown } from "@/components/Markdown";
 import { ic } from "@/components/CbKit";
 import { CARD, CARDS_HEADER } from "@/components/chat/StatusLine";
 import { useT } from "@/lib/i18n";
-import { chatOfAddress, messageHeader, outgoingHeader, type InboundAgentMessage, type OutgoingAgentMessage } from "@/lib/agents-message";
+import { chatOfAddress, messageHeader, outgoingHeader, reportLines, type InboundAgentMessage, type OutgoingAgentMessage } from "@/lib/agents-message";
 
 const MessageIcon = () => ic(<><path d="M4 5h16v11H8l-4 4z" /><path d="M8 9h8" /><path d="M8 12h5" /></>, 14);
 const SentIcon = () => ic(<><path d="M4 12 20 4l-4 16-4-7z" /><path d="m12 13 8-9" /></>, 14);
@@ -47,6 +49,7 @@ export function AgentMessageCard({ message, outgoing }: { message?: InboundAgent
   if (!message) return null;
   const header = messageHeader(message);
   const from = chatOfAddress(message.address);
+  const lines = reportLines(message);
   return (
     <div className={CARD} data-agent-message={message.kind || "agent"}>
       <div className={CARDS_HEADER}>
@@ -56,9 +59,20 @@ export function AgentMessageCard({ message, outgoing }: { message?: InboundAgent
           ? <OpenChat chatId={from} />
           : message.address && <span className="ml-auto min-w-0 truncate" title={t("Sender's reply address")}>{message.address}</span>}
       </div>
-      <div className="text-[13px] text-fg">
-        <Markdown src={message.text} />
-      </div>
+      {lines ? (
+        <ul className="divide-y divide-edge text-[13px] leading-[1.5] text-fg">
+          {lines.map((l, i) => (
+            <li key={i} data-agent-message-line={l.chatId ?? ""} className="flex items-start gap-3 py-2 first:pt-0 last:pb-0">
+              <span className="min-w-0 flex-1 whitespace-pre-line [overflow-wrap:anywhere]">{l.text}</span>
+              {l.chatId && <OpenChat chatId={l.chatId} />}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="text-[13px] text-fg">
+          <Markdown src={message.text} />
+        </div>
+      )}
     </div>
   );
 }

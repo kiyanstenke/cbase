@@ -90,7 +90,9 @@ ingredients (`ChatCatalog`, `ChatIcons`).
   The third kind under that role is the message of another agent (start `<cbase-message`, `lib/agents-message.ts:messageCard`):
   a card, no bubble, closes no question; a reply address `chat:<id>` offers the jump to the sender. The sender's own side is the row
   `message_out` (SSE `message_out`, `lib/agents-message.ts:readMessageOut`): the same card, "Message to <name>", with the jump to the
-  target. Guards: `reducer.test.mjs`, `streams.test.mjs`, `agents-message-binding.test.mjs`.
+  target. A delivered report of child chats has `kind="report"`: one child ⇒ the same card, its text begins with the state as a word; several ⇒
+  no address in the head and one line per child with its own `chat:<id>` (`reportLines`); any other form stays the plain card.
+  Guards: `reducer.test.mjs`, `chat-children.test.mjs`, `streams.test.mjs`, `agents-message-binding.test.mjs`.
 - A dynamic workflow shows in the coding chat in four places: start and end marker in the history (role `workflow_marker`,
   `lib/workflow-marker.ts` → `SeparatorRow`), the approval card without opt-in (`workflow_approval`), the progress tree as a card
   in the "Background Tasks" list of the right bar (`chatDynTree.ts` → `ChatRightSidebar` → `AgentBar` → `DynWorkflowCard`,

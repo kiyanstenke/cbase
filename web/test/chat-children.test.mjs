@@ -1,5 +1,5 @@
 // Child chats on the web: what a chat an agent started has reported, on its row in the chat list, in the section "Child chats" of the
-// right bar (the whole tree, the role of the open chat). The REAL
+// right bar (the whole tree, the role of the open chat), on the card of a delivered report. The REAL
 // components run in jsdom (fixtures/component-bench.mjs), the bar inside the whole ChatPane (fixtures/chat-bench.mjs); the test answers
 // for the server. Not proven here: how it looks.
 //
@@ -9,6 +9,7 @@
 //             the level lost · every chat marked as the open one · the rows gone while the same tree is read · the click opens nothing ·
 //             "Show more" opens the chat · no reading after the list, after a run, after a gap · a foreign run read as well
 //   the role  a refusal closes the field · an archived chat offers it · the change not sent
+//   the card  an address in a title taken for the child's · the lines not taken apart · another kind taken apart · a line without an address lost
 //
 // Run:  node --test web/test/chat-children.test.mjs
 import { test } from "node:test";
@@ -17,7 +18,7 @@ import { bench, held } from "./fixtures/component-bench.mjs";
 import { cases, down, run } from "./fixtures/chat-bench.mjs";
 
 const FAMILY = "components/chat/chatFamily.ts", PANEL = "components/chat/ChatTreePanel.tsx", WORDS = "lib/chat-report.ts", API = "lib/api/chat-tree.ts",
-  LIST = "components/chat/ChatListPane.tsx";
+  LIST = "components/chat/ChatListPane.tsx", CARD = "components/chat/AgentMessageCard.tsx", MESSAGE = "lib/agents-message.ts";
 
 /** Never a node in an assertion itself: printing one walks the whole page. */
 const none = (node, what) => assert.ok(!node, `there is one: ${what}`);
@@ -231,6 +232,43 @@ const tooltip = run(async (_s, b) => {
   assert.equal(text.textContent, "Blocked: The key is missing.");
 });
 
+const MESSAGES = 'export { AgentMessageCard } from "@/components/chat/AgentMessageCard"; export { messageCard } from "@/lib/agents-message";';
+const wrap = (head, body) => `<cbase-message ${head}>\n${body}\n</cbase-message>`;
+const card = on(MESSAGES, async (b, M) => {
+  const opened = [];
+  b.w.addEventListener("cbase-open-chat", (e) => opened.push(e.detail));
+  const show = async (text) => { b.render(b.h(M.AgentMessageCard, { key: Math.random(), message: M.messageCard(text) })); await b.settle(); return b.doc.querySelector("[data-agent-message]"); };
+  const lines = (el) => [...el.querySelectorAll("[data-agent-message-line]")];
+
+  let el = await show(wrap('from="Page" kind="report" address="chat:c-1"', "blocked: The **key** is missing, see (chat:c-9)."));
+  assert.match(el.textContent, /Message from Page.*blocked: The key is missing, see \(chat:c-9\)\./s, "one child: the card as today, the state is the first word");
+  assert.equal(el.querySelector("strong")?.textContent, "key");
+  b.click(el.querySelector("[data-agent-message-open]"));
+  assert.deepEqual(opened.splice(0), ["c-1"]);
+
+  // The form in which the server builds it.
+  el = await show(wrap('from="2 child chats" kind="report" address=""', "Two of your chats are done.\n- &quot;Page of chat:c-9&quot; (chat:c-1) — done: On (chat:c-8) · Branch: page\n- &quot;Mail&quot; (chat:c-2) — blocked: no key\nThat was all."));
+  assert.deepEqual(lines(el).map((l) => [l.dataset.agentMessageLine, l.querySelector("span").textContent]),
+    [["", "Two of your chats are done."], ["c-1", '"Page of chat:c-9" — done: On (chat:c-8) · Branch: page'], ["c-2", '"Mail" — blocked: no key'], ["", "That was all."]]);
+  assert.match(el.textContent, /Message from 2 child chats/);
+  b.click(lines(el)[2].querySelector("button"));
+  assert.deepEqual(opened.splice(0), ["c-2"], "every line leads to its own chat");
+  el = await show(wrap('from="2 child chats" kind="report"', "chat:c-3 done"));
+  assert.deepEqual(lines(el).map((l) => l.dataset.agentMessageLine), ["c-3"], "an address without brackets");
+
+  // Everything else stays the plain card, with its whole text.
+  for (const [what, text, part] of [
+    ["no address anywhere", wrap('from="X" kind="report"', "Something."), "Something."],
+    ["another kind", wrap('from="X" kind="agent"', "Ask chat:c-1 about it."), "Ask chat:c-1 about it."],
+    ["without an end", '<cbase-message from="X" kind="report" address="">\nchat:c-1 done', "chat:c-1 done"],
+  ]) {
+    el = await show(text);
+    assert.ok(el, `${what}: a card`);
+    assert.equal(lines(el).length, 0, what);
+    assert.ok(el.textContent.includes(part), `${what}: ${el.textContent}`);
+  }
+});
+
 cases(test, assert, {
   "a row: the sign of four states, and of nothing else": [sign, { [WORDS]: [['r.state !== "stopped" ?', "true ?"]] }],
   "a row: running wins": [sign, { [WORDS]: [["if (running || !chat.parentChatId)", "if (!chat.parentChatId)"]] }],
@@ -252,4 +290,8 @@ cases(test, assert, {
   "the role: what was typed survives a refusal": [role, { [PANEL]: [["setError)()) { onSaved(text); close(); }", "setError)() || true) { onSaved(text); close(); }"]] }],
   "the role: the change is sent": [role, { [PANEL]: [["patchChat(chatId, { role: text })", "patchChat(chatId, {})"]] }],
   "the role: an archived chat is read-only": [locked, { [PANEL]: [["{!locked && <button", "{<button"]] }],
+  "the card: the address in brackets counts, not one in a title": [card, { [MESSAGE]: [["/\\s*\\(chat:([A-Za-z0-9_-]+)\\)/.exec(line) ??", ""]] }],
+  "the card: one line per child": [card, { [CARD]: [["const lines = reportLines(message);", "const lines = null;"]] }],
+  "the card: only a report is taken apart": [card, { [MESSAGE]: [["if (n.kind !== REPORT_KIND || chatOfAddress(n.address)) return null;", "if (chatOfAddress(n.address)) return null;"]] }],
+  "the card: a line without an address is not lost": [card, { [MESSAGE]: [["else if (line.trim()) lines.push({ chatId: null, text: line });", ""]] }],
 });

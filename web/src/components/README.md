@@ -193,9 +193,9 @@ All are pure leaf modules (no `@/` import; `lib` rule: `API_BASE` relative from 
   `isCompletionNotice`, `readCompletionNotice`, `finishedRow`. Every view that reads history rows asks HERE; iOS counterpart
   `Chat/CompletionNotice.swift`.
 - `agents-message.ts`: the THIRD kind under the role `user`: an agent's message (cause "message", built by `runs/message-marker.js:buildMessage`),
-  `<cbase-message from="…" kind="agent|outer_loop" address="…">…</cbase-message>`; `MESSAGE_MARKER`, `isMessage`, `readMessage`,
+  `<cbase-message from="…" kind="agent|outer_loop|report" address="…">…</cbase-message>`; `MESSAGE_MARKER`, `isMessage`, `readMessage`,
   `messageCard` (even a broken message never becomes a user bubble), `messageHeader`, `messageQueue` (asked FIRST by the completion
-  notice's `queueEntry`), `chatOfAddress` (the jump to a sender `chat:<id>`); the sender's side `message_out` (`MESSAGE_OUT_ROLE`,
+  notice's `queueEntry`), `chatOfAddress` (the jump to a sender `chat:<id>`), `reportLines` (a report of several child chats, line by line); the sender's side `message_out` (`MESSAGE_OUT_ROLE`,
   `readMessageOut`, `outgoingHeader`: JSON `{ to: { chatId, name }, text, at }`, live as SSE `message_out`). Drawn by `chat/AgentMessageCard.tsx`; iOS twin `Chat/InboundAgentMessage.swift`, bound in
   `web/test/agents-message-binding.test.mjs`.
 - `chat-report.ts`: what a child chat reported, as word and tone (`REPORT_WORD`), the report a list row shows (`rowReport`: only a child's,

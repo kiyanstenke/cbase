@@ -7,7 +7,7 @@
 // wrote anything). It is built in ONE place on the server (server/backend/electron/server/runs/message-marker.js,
 // `buildMessage`), in this form:
 //
-//   <cbase-message from="<display name>" kind="agent|outer_loop" address="<chat:<id>|graph:<startId>|…>">
+//   <cbase-message from="<display name>" kind="agent|outer_loop|report" address="<chat:<id>|graph:<startId>|…>">
 //   <text, XML-escaped (&amp; &lt; &gt; &quot;)>
 //   </cbase-message>
 //
@@ -24,11 +24,13 @@
 
 export const MESSAGE_MARKER = "<cbase-message";
 const END = "</cbase-message>";
+/** The kind of a delivered report: what child chats reported to their parent. The text of each begins with its state as a word. */
+export const REPORT_KIND = "report";
 
 export interface InboundAgentMessage {
   /** Display name of the sender (chat title, agent name …) — data, not translated. */
   from: string;
-  /** `agent` | `outer_loop` — an unknown value stays as it came (the card then calls it "Message from …"). */
+  /** `agent` | `outer_loop` | `report` — an unknown value stays as it came (the card then calls it "Message from …"). */
   kind: string;
   /** The sender's reply address (`chat:<id>`, `graph:<startId>`, …). */
   address: string;
@@ -91,6 +93,28 @@ export function chatOfAddress(address: unknown): string | null {
   if (typeof address !== "string" || !address.startsWith("chat:")) return null;
   const id = address.slice("chat:".length);
   return id ? id : null;
+}
+
+/** A line of a report of several children: its chat (`null` = a line without an address) and the text without the address. */
+export interface ReportLine { chatId: string | null; text: string }
+
+/**
+ * The lines of a report that several child chats share: it has no reply address of its own, every child stands in a line with its
+ * `chat:<id>`. `null` for everything else (another kind, one child, no line with an address): that stays the plain card. Nothing of
+ * the text is lost: a line without an address stays as it is, consecutive ones together.
+ */
+export function reportLines(n: InboundAgentMessage): ReportLine[] | null {
+  if (n.kind !== REPORT_KIND || chatOfAddress(n.address)) return null;
+  const lines: ReportLine[] = [];
+  for (const line of n.text.split("\n")) {
+    // `- "<title>" (chat:<id>) — <state>: <text>`: the address in its brackets first, a title or a text may name another one.
+    const at = /\s*\(chat:([A-Za-z0-9_-]+)\)/.exec(line) ?? /\s*\bchat:([A-Za-z0-9_-]+)/.exec(line);
+    const last = lines.at(-1);
+    if (at) lines.push({ chatId: at[1], text: `${line.slice(0, at.index)}${line.slice(at.index + at[0].length)}`.replace(/^\s*[-*]\s+/, "").trim() || at[1] });
+    else if (last && last.chatId === null) last.text += `\n${line}`;
+    else if (line.trim()) lines.push({ chatId: null, text: line });
+  }
+  return lines.some((l) => l.chatId) ? lines : null;
 }
 
 // ── The other direction: the SENDER's card ──────────────────────────────────────────────────────────────────────
