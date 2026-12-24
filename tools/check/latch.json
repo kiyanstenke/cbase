@@ -483,6 +483,7 @@
     "administration.test.js",
     "access.test.js",
     "setup-token.test.js",
+    "schedule-wakeup.test.js",
     "startup-warnings.test.js",
     "build-info.test.js",
     "app-links.test.js",

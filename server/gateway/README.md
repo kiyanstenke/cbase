@@ -7,6 +7,7 @@ The gateway is the only process that listens on the network. It logs users in, s
 | File | What |
 |---|---|
 | `index.js` | the process: routes, login and sessions, administration, container lifecycle, serving `web/out` |
+| `schedule-wakeup.js` | which sleeping containers the tick starts for their next scheduled job; a start that failed is tried again, ever more rarely |
 | `outerShell.js` | what `index.js` reads from every request before it decides, as pure functions |
 | `proxy.js` | the streaming reverse proxy to the user container (no buffering, so SSE and uploads pass through) |
 | `containers.js` | one container and named volumes per user over the docker CLI; `docker inspect` is the source of truth |

@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import * as users from "./users.js";
 import { ensureSetupToken, removeSetupToken, setupTokenMatches } from "./setup-token.js";
 import { startupWarnings } from "./startup-warnings.js";
+import { scheduleWakeup } from "./schedule-wakeup.js";
 import { buildStampReader, infoVersionFields } from "./build-info.js";
 import * as containers from "./containers.js";
 import { fetchFromBackend, fetchJsonFromBackend, proxyRequest, activeStreams, trackStream, passThroughUpgradeResponse, closeStreams, destroyWhenLeft } from "./proxy.js";
@@ -829,8 +830,9 @@ async function upgrade(req, socket, head) {
 // each RUNNING container for its earliest occurrence under containers.SCHEDULED_OCCURRENCE_PATH and remembers it per user; a
 // SLEEPING container it starts two minutes before the remembered occurrence. The idle reaper (below) leaves containers with an
 // occurrence in the next ten minutes alone. (In operation the reaper is off — GW_IDLE_STOP_MIN not set — and a container runs
-// through; the wakeup is the precaution for the day that no longer holds.)
-const WAKEUP_LEAD_TIME_MS = 2 * 60_000;
+// through; the wakeup is the precaution for the day that no longer holds.) Which to start, and what a failed start means for the
+// occurrence: schedule-wakeup.js.
+const wakeUp = scheduleWakeup({ occurrences: users.listScheduleTermine, drop: (userId) => users.setScheduleOccurrence(userId, 0), mayStart: users.isActive, start: ensureBackend });
 const REAPER_GRACE_PERIOD_MS = 10 * 60_000;
 // The containers are asked CONCURRENTLY, each question with total deadline and cap (containers.nextScheduleOccurrence) — asked in
 // sequence and with an idle deadline a trickling backend never triggers, a single tenant would hold the wakeup of all others. And
@@ -848,19 +850,10 @@ setInterval(async () => {
   if (wakeupRunning) return;
   wakeupRunning = true;
   try {
-    const now = Date.now();
     const running = new Set((await containers.listAll()).filter((c) => c.userId && c.state === "running").map((c) => c.userId));
     const termine = await Promise.all([...running].map(async (uid) => [uid, await containers.nextScheduleOccurrence(uid)]));
     for (const [uid, nextAt] of termine) if (nextAt !== null) users.setScheduleOccurrence(uid, nextAt);
-    for (const t of users.listScheduleTermine()) {
-      if (running.has(t.userId) || t.nextAt - now > WAKEUP_LEAD_TIME_MS) continue;
-      if (!users.isActive(t.userId)) continue;
-      console.log(`[gateway] Schedule wakeup: starting the container of ${t.userId} for the scheduled job at ${new Date(t.nextAt).toISOString()}`);
-      ensureBackend(t.userId).catch((e) => console.error("[gateway] Schedule wakeup", t.userId, e?.message || e));
-      // Until the container reports its occurrence itself, "none" applies — otherwise it would wake again every minute if the
-      // start fails and the occurrence stays in the past.
-      users.setScheduleOccurrence(t.userId, 0);
-    }
+    wakeUp(running);
   } catch (e) { console.error("[gateway] Schedule wakeup:", e?.message || e); }
   finally { wakeupRunning = false; }
 }, TICK_MS).unref();
