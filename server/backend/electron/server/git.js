@@ -770,8 +770,8 @@ async function repoAt(projectPath, relPath, opts = {}) {
     raw: (cwd, args, o) => raw(cwd, args, including(o)),
     gitStdin: (cwd, args, input, o) => gitStdin(cwd, args, input, including(o)),
     pushRepo: (r, env) => pushRepo(r, env, g, instance),
-    operation: async (cwd) => {
-      const r = await commandRun(instance, cwd, "sh", ["-c", OPERATION_SCRIPT], { timeout: GIT_RUN_CAP_MS });
+    operation: async (cwd, script = OPERATION_SCRIPT) => {
+      const r = await commandRun(instance, cwd, "sh", ["-c", script], { timeout: GIT_RUN_CAP_MS });
       if (r.code === 0) return r.stdout;
       throw withStatus(new Error(String(r.stderr || "").trim() || `sh: exit ${r.code}`), instance, r);
     },

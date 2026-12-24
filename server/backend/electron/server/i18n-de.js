@@ -275,6 +275,7 @@ export const DE = {
   "Nothing of its changes is staged.": "Von seinen Änderungen ist nichts gestagt.",
   "The branch \"{}\" goes back to where the rebase began — these commits came onto it since:": "Der Branch „{0}“ wird auf den Stand vor dem Rebase zurückgesetzt — diese Commits kamen seither dazu:",
   "The branch \"{}\" was checked out while the rebase was open. Going on would put its commits there, aborting would throw a branch back — nothing was done. End the rebase (git rebase --quit): that changes no branch and no file.": "Während der Rebase offen war, wurde der Branch „{0}“ ausgecheckt. Beim Fortsetzen kämen die Commits dorthin, beim Abbrechen würde ein Branch zurückgesetzt — es ist nichts passiert. Beende den Rebase (git rebase --quit): Das ändert keinen Branch und keine Datei.",
+  "The changes git put aside when the rebase began go to the stash; they do not come back into the files by themselves.": "Die Änderungen, die Git zu Beginn des Rebase beiseitegelegt hat, kommen in den Stash; von selbst kehren sie nicht in die Dateien zurück.",
   "The merge {} is left out of the branch, with the commits it brings in.": "Der Merge {0} fällt aus dem Branch heraus, samt den Commits, die er hereinholt.",
   "These commits exist only in this rebase and would be on no branch afterwards:": "Diese Commits gibt es nur in diesem Rebase, danach lägen sie auf keinem Branch mehr:",
   "These files are ignored by git and would be overwritten:": "Diese Dateien ignoriert Git, sie würden überschrieben:",

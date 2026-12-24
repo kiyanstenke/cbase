@@ -24,6 +24,9 @@
 //  (16) A conflict in a fixup or squash is a stop like that of a pick (skip is there, untouched it names no file); a merge step of a rebase
 //       with merges carries the subject of the merge.
 //  (17) The old way of the apps refuses where the new one asks; a state that cannot be read says why, and nothing acts on it.
+//  (18) Quit names what the rebase has finished and no branch has in the same form (both backends), and the commits of a detached HEAD.
+//  (19) Going on asks about an ignored file only if a step still to come writes it: rebase (both backends), cherry-pick, revert.
+//  (20) Quit says that changes put aside go to the stash; `away` is part of the fingerprint.
 // COUNTER-TESTS (each shown red once):
 //   runOperation without the comparison of `state`                       => (6) red (the second skip drops another commit)
 //   `alone` without the lock                                             => (6) red
@@ -46,6 +49,9 @@
 //   "continue" without the question for a commit nothing is left of      => (2) red
 //   a fixup read like "edit" · the subject of a merge cut like a pick's  => (16) red
 //   abortOperation without lost() · the script silent about an unreadable file · git.js without operationError  => (17) red
+//   without git's list of new commits · without the place HEAD was left from · without the commits from before · old commits not compared  => (18) red
+//   everything the old branch has instead of the steps to come · apply, sequence, revert, merge step each left out · steps that are over · skip without HEAD  => (19) red
+//   aside: false · `away` out of the fingerprint                         => (20) red
 //   READ_OPERATION missing in the read bundle                            => (1) red in the container and the copy
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/git-operation.test.js
 import assert from "node:assert/strict";
@@ -283,7 +289,7 @@ everywhere("(5) abort and skip ask before resolved work is lost, and only then",
   const op = await start();
   w.put("f.txt", text({ 2: "both" }));
   const q = await w.refused(w.ask("abort", op), "OPERATION_LOSES");
-  assert.deepEqual(q.loses, { markers: [], files: ["f.txt"], ignored: [], commits: [], moved: [], dropped: null });
+  assert.deepEqual(q.loses, { markers: [], files: ["f.txt"], ignored: [], commits: [], moved: [], dropped: null, aside: false });
   assert.match(q.error, /f\.txt/);
   assert.deepEqual([w.read("f.txt"), (await w.op()).state], [text({ 2: "both" }), op.state]);
   // The answer to another question does not count: by now a second file is changed.
@@ -394,7 +400,7 @@ atHome("(11) a rebase with merges: the resolved merge and the resolved commit of
   // Quitting deletes the side lines as well.
   w.g("checkout", "-q", "-f", "main");
   const q = await w.refused(w.act("quit"), "OPERATION_LOSES");
-  assert.deepEqual(q.loses.commits.map((c) => c.subject), ["s1"]);
+  assert.deepEqual(q.loses.commits.map((c) => c.subject).sort(), ["merged side", "s1"]);
   await w.act("quit", { confirm: q.confirm });
   assert.equal(await w.op(), null);
 });
@@ -491,6 +497,169 @@ atHome("(15) markers and a loss are one question; a name with a line break; the 
   assert.equal(found.length, 31);
   assert.ok(found.includes("two\nlines.md"));
   assert.equal(calls.filter((a) => a.includes("grep")).length, 2, "the files now, and HEAD");
+});
+
+// feat: c1 (line 2) and c3 (h.txt) conflict with main, c2 (line 9) does not. Stopped at c3, c1 resolved.
+async function stoppedAtTheThird(w, ...how) {
+  const made = twoBranches(w);
+  w.g("checkout", "-q", "main"); w.commit("m2", { "h.txt": "main\n" }); w.g("checkout", "-q", "feat");
+  assert.throws(() => w.g("rebase", ...how, "main"));
+  await stage(w, "f.txt", text({ 2: "both" }));
+  assert.equal((await w.act("continue")).conflicts, true);
+  return made;
+}
+
+everywhere("(18) quit names the finished commits that no branch has, of both rebase backends", async (w) => {
+  for (const how of ["--merge", "--apply"]) {
+    if (how === "--merge") await stoppedAtTheThird(w, how);
+    else {
+      w.g("checkout", "-q", "-f", "feat");
+      assert.throws(() => w.g("rebase", how, "main"));
+      await stage(w, "f.txt", text({ 2: "both" }));
+      await w.act("continue");
+    }
+    w.g("checkout", "-q", "-f", "feat");
+    w.g("reflog", "expire", "--expire=now", "--all"); // git's list of new commits is enough
+    const q = await w.refused(w.act("quit"), "OPERATION_LOSES");
+    assert.deepEqual(q.loses.commits.map((c) => c.subject), ["c1"], `${how}: c2 is on feat in the same form`);
+    await w.act("quit", { confirm: q.confirm });
+    assert.equal(await w.op(), null);
+  }
+}, ["backend", "container"]);
+
+atHome("(18) quit: a commit by hand on the place HEAD was left from, and the rebase of a detached HEAD", async (w) => {
+  await stoppedAtTheThird(w);
+  await stage(w, "h.txt", "both\n");
+  w.g("commit", "-q", "-m", "by hand");
+  w.g("branch", "keep", "HEAD~2"); // c1 as resolved is on a branch
+  w.g("checkout", "-q", "-f", "feat");
+  const q = await w.refused(w.act("quit"), "OPERATION_LOSES");
+  assert.deepEqual(q.loses.commits.map((c) => c.subject), ["by hand"]);
+  await w.act("quit", { confirm: q.confirm });
+  // No branch holds what is rebased here; its new form, the same commit, is not named a second time.
+  w.g("checkout", "-q", "--detach", "main~1"); w.commit("own 1", { "one.txt": "1\n" }); w.commit("own 2", { "h.txt": "own\n" });
+  assert.throws(() => w.g("rebase", "main"));
+  w.g("checkout", "-q", "-f", "main");
+  const d = await w.refused(w.act("quit"), "OPERATION_LOSES");
+  assert.deepEqual(d.loses.commits.map((c) => [c.hash, c.subject]), ["own 2", "own 1"].map((s) => [w.g("log", "--format=%h", "--abbrev=8", "-1", `--grep=^${s}$`, "ORIG_HEAD"), s]));
+});
+
+atHome("(18) quit: a side line whose commits the branch still has asks nothing", async (w) => {
+  w.g("checkout", "-q", "-b", "side"); w.commit("s1", { "s.txt": "s\n" });
+  w.g("checkout", "-q", "main"); w.g("checkout", "-q", "-b", "feat"); w.commit("c1", { "f.txt": text({ 2: "two-f" }) });
+  w.g("merge", "-q", "--no-edit", "side"); w.g("branch", "-q", "-D", "side");
+  w.g("checkout", "-q", "main"); w.commit("m", { "f.txt": text({ 2: "two-m" }) }); w.g("checkout", "-q", "feat");
+  assert.throws(() => w.g("rebase", "--rebase-merges", "main"));
+  assert.match(w.g("for-each-ref", "refs/rewritten"), /side/);
+  w.g("checkout", "-q", "-f", "feat");
+  await w.act("quit");
+  assert.equal(await w.op(), null);
+});
+
+everywhere("(19) going on asks about an ignored file only if a commit still to come writes it", async (w) => {
+  w.commit("tracked", { ".env": "old\n", "f.txt": text(), "a1": "0\n", "a2": "0\n", "a3": "0\n" });
+  w.g("checkout", "-q", "-b", "feat");
+  for (const i of [1, 2]) w.commit(`c${i}`, { [`a${i}`]: "feat\n" });
+  w.commit("c3", { "a3": "feat\n", ".env": "newer\n" }); w.commit("c4", { "k.txt": "k\n" });
+  w.g("checkout", "-q", "main"); w.g("rm", "-q", ".env"); w.commit("m", { ".gitignore": ".env\n", "a1": "main\n", "a2": "main\n", "a3": "main\n" });
+  const resolve = (i) => stage(w, `a${i}`, "both\n");
+  for (const how of ["--merge", "--apply"]) {
+    w.g("checkout", "-q", "-B", "work", "feat~2"); // c1 and c2: .env is not theirs
+    assert.throws(() => w.g("rebase", how, "main"));
+    w.put(".env", "secret\n");
+    await resolve(1);
+    await w.act("continue");
+    const skip = await w.refused(w.act("skip"), "OPERATION_LOSES");
+    assert.deepEqual([skip.loses.dropped.subject, skip.loses.ignored], ["c2", []], how);
+    await resolve(2);
+    await w.act("continue");
+    assert.deepEqual([await w.op(), w.read(".env")], [null, "secret\n"], how);
+    fs.rmSync(path.join(w.root, ".env"));
+    w.g("checkout", "-q", "-B", "work", "feat"); // c3 writes it
+    assert.throws(() => w.g("rebase", how, "main"));
+    w.put(".env", "secret\n");
+    await resolve(1);
+    assert.deepEqual((await w.refused(w.act("continue"), "OPERATION_LOSES")).loses.ignored, [".env"], how);
+    assert.deepEqual((await w.refused(w.act("skip"), "OPERATION_LOSES")).loses.ignored, [".env"], how);
+    const back = await w.refused(w.act("abort"), "OPERATION_LOSES");
+    assert.deepEqual(back.loses.ignored, [".env"], "the abort writes all the old branch has");
+    await w.act("abort", { confirm: back.confirm });
+    // Written by a step that is over (skipped here): nothing comes any more.
+    w.g("checkout", "-q", "-B", "work", "feat~4"); w.commit("c0", { ".env": "newer\n" }); w.commit("then", { "a1": "feat\n" });
+    assert.throws(() => w.g("rebase", how, "main"));
+    await w.act("skip", { confirm: (await w.refused(w.act("skip"), "OPERATION_LOSES")).confirm });
+    assert.equal((await w.op()).commit.subject, "then");
+    w.put(".env", "secret\n");
+    await resolve(1);
+    await w.act("continue");
+    assert.deepEqual([await w.op(), w.read(".env")], [null, "secret\n"], how);
+    fs.rmSync(path.join(w.root, ".env"));
+  }
+}, ["backend", "container"]);
+
+atHome("(19) the rest of a cherry-pick and of a revert, and a rebase with merges", async (w) => {
+  const base = w.g("rev-parse", "HEAD");
+  w.g("checkout", "-q", "-b", "feat"); w.commit("c1", { "f.txt": text({ 2: "two-f" }) }); w.commit("c2", { ".env": "theirs\n" });
+  w.g("checkout", "-q", "main"); w.commit("m", { ".gitignore": ".env\n", "f.txt": text({ 2: "two-m" }) });
+  assert.throws(() => w.g("cherry-pick", "feat~1", "feat"));
+  w.put(".env", "secret\n");
+  await stage(w, "f.txt", text({ 2: "both" }));
+  for (const action of ["continue", "skip"]) assert.deepEqual((await w.refused(w.act(action), "OPERATION_LOSES")).loses.ignored, [".env"], action);
+  fs.rmSync(path.join(w.root, ".env"));
+  await w.act("continue");
+  // Reverting a deletion writes the file, reverting an addition does not.
+  w.g("rm", "-q", ".env"); w.commit("gone", { "g.txt": "gone\n" }); w.commit("later", { "g.txt": "later\n" }); w.commit("latest", { "g.txt": "latest\n" });
+  const added = w.g("log", "--format=%H", "--diff-filter=A", "--", ".env"), gone = w.g("rev-parse", "HEAD~2");
+  for (const [last, ignored] of [[added, []], [gone, [".env"]]]) {
+    assert.throws(() => w.g("revert", "--no-edit", "HEAD~1", last));
+    w.put(".env", "secret\n");
+    await stage(w, "g.txt", "both\n");
+    assert.deepEqual((await w.op()).after, 1);
+    const loses = await w.act("continue").then(() => ({ ignored: [] }), (e) => e.refusal?.body.loses ?? { ignored: [] });
+    assert.deepEqual(loses.ignored, ignored);
+    assert.equal(w.read(".env"), "secret\n");
+    w.g("reset", "-q", "--hard"); w.g("revert", "--quit"); fs.rmSync(path.join(w.root, ".env"));
+  }
+  // Skipping puts back what the stopped commit deleted; git refuses if something untracked stands there.
+  w.g("checkout", "-q", "-B", "onto", base); w.commit("o", { "f.txt": text({ 2: "two-o" }) });
+  w.g("checkout", "-q", "-B", "work", base); w.g("rm", "-q", "g.txt"); w.commit("deletes", { "f.txt": text({ 2: "two-w" }) });
+  assert.throws(() => w.g("rebase", "onto"));
+  w.put("g.txt", "mine\n");
+  assert.deepEqual((await w.refused(w.act("skip"), "OPERATION_IN_THE_WAY")).files, ["g.txt"]);
+  fs.rmSync(path.join(w.root, "g.txt"));
+  await w.act("abort");
+  // Which files a merge step writes is not known: everything the old branch has is asked about.
+  w.g("checkout", "-q", "-B", "side", base); w.commit("s1", { ".env": "side\n" });
+  w.g("checkout", "-q", "-B", "work", base); w.commit("w1", { "f.txt": text({ 2: "two-w" }) }); w.g("merge", "-q", "--no-edit", "side");
+  assert.throws(() => w.g("rebase", "--rebase-merges", "main"));
+  w.put(".env", "secret\n");
+  await stage(w, "f.txt", text({ 2: "again" }));
+  assert.deepEqual((await w.refused(w.act("continue"), "OPERATION_LOSES")).loses.ignored, [".env"]);
+});
+
+atHome("(20) changes put aside: quit says that they go to the stash; which branch is checked out belongs to the stop", async (w) => {
+  twoBranches(w);
+  for (const how of ["--merge", "--apply"]) {
+    w.put("g.txt", "open work\n");
+    assert.throws(() => w.g("rebase", how, "--autostash", "main"));
+    w.g("checkout", "-q", "-f", "feat");
+    const q = await w.refused(w.act("quit"), "OPERATION_LOSES");
+    assert.deepEqual([q.loses.aside, q.loses.commits], [true, []]);
+    assert.match(q.error, /Stash/);
+    await w.act("quit", { confirm: q.confirm });
+    assert.match(w.g("stash", "list"), /autostash/);
+    assert.equal(w.g("show", "stash@{0}:g.txt"), "open work");
+    w.g("stash", "drop", "-q");
+  }
+  // At an "edit" stop nothing else tells the stops apart.
+  await withEnvironment({ GIT_SEQUENCE_EDITOR: "sed -i.bak '1s/^pick/edit/'" }, async () => { w.g("rebase", "-q", "-i", "main~1"); });
+  const seen = [await w.op()];
+  for (const branch of ["feat", "main"]) { w.g("checkout", "-q", branch); seen.push(await w.op()); }
+  assert.deepEqual(seen.map((o) => [o.away, o.pending]), [[null, false], ["feat", false], ["main", false]]);
+  assert.equal(new Set(seen.map((o) => o.state)).size, 3);
+  await w.refused(w.ask("quit", seen[1]), "OPERATION_CHANGED");
+  await w.ask("quit", seen[2]);
+  assert.equal(await w.op(), null);
 });
 
 everywhere("(13) an ignored file one of the sides still tracks is asked about before git overwrites it", async (w) => {

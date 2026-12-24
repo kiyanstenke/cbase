@@ -43,10 +43,12 @@
 // WHAT WOULD BE LOST. The rule: if it is not certain that something exists elsewhere, it is named — a question too many is cheap. These
 // checks belong to the action; the view that reads every six seconds asks none of them. Files: what differs from the tree git left at the
 // stop (AUTO_MERGE, written with every conflict; at an "edit" stop HEAD) — so an untouched conflict asks nothing, a resolved one does,
-// staged or not; and ignored files where git is about to write. Except for a rebase (`reset --hard`), git keeps files that are changed but
-// neither staged nor part of the operation. Commits: of a rebase those the old branch does not have in the same form (resolved, amended,
-// reworded, made by hand, every merge) and no other branch carries (the branch being rebased does not count, the abort puts it back), and
-// what came onto that branch since the rebase began; of a cherry-pick or revert those this run has made.
+// staged or not; and ignored files where git is about to write: for an abort all the old state has, for going on only what the steps still
+// to come change. Except for a rebase (`reset --hard`), git keeps files that are changed but neither staged nor part of the operation.
+// Commits: of a rebase those the old branch does not have in the same form (resolved, amended, reworded, made by hand, every merge) and no
+// other branch carries (the branch being rebased does not count, the abort puts it back), and what came onto that branch since the rebase
+// began; of a cherry-pick or revert those this run has made. Quitting puts nothing back: it names the finished commits no branch has, and
+// says that changes put aside go to the stash.
 //
 // NO EDITOR: GIT_EDITOR and GIT_SEQUENCE_EDITOR are ":", which git treats as "keep the message as it is".
 // Guards: server/backend/test/git-operation.test.js (real repos), web/test/git-operation.test.mjs (the web and the app read what is sent here).
@@ -65,11 +67,14 @@ export const OPERATION_ACTIONS = Object.freeze(["continue", "skip", "abort", "qu
 export const OPERATION_FIELDS = Object.freeze(["kind", "state", "step", "total", "after", "branch", "onto", "commit", "pending", "actions", "away", "conflicts"]);
 
 // `<name> NUL <content> NUL` per file that is there; nothing without an operation. Runs in the root of the repo.
-export const OPERATION_SCRIPT = [
+const SCRIPT_START = [
   "d=.git; if [ -f .git ]; then d=$(sed -n '1s/^gitdir: //p' .git); fi",
   "p() { printf '%s\\000' \"$1\"; tr -d '\\000'; printf '\\000'; }",
-  // A file that is there and cannot be read is not "none" (parseOperation throws).
+  // A file that is there and cannot be read is not "none" (`outputOf` throws).
   "u() { if [ -f \"$d/$1\" ]; then printf '%s' \"$1\" | p unreadable; fi; }",
+];
+export const OPERATION_SCRIPT = [
+  ...SCRIPT_START,
   "f() { if [ -r \"$d/$1\" ]; then head -c 4096 \"$d/$1\" | p \"$1\"; else u \"$1\"; fi; }",
   "l() { if [ -r \"$d/$1\" ]; then \"$2\" -n 1 \"$d/$1\" | head -c 4096 | p \"$1\"; else u \"$1\"; fi; }",
   "r() { if [ -f \"$d/$1\" ]; then f \"$1\"; elif [ -d \"$d/reftable\" ] && v=$(git rev-parse -q --verify \"$1\"); then printf '%s' \"$v\" | p \"$1\"; fi; }",
@@ -83,18 +88,33 @@ export const OPERATION_SCRIPT = [
   "exit 0",
 ].join("\n");
 
+// What only an ACTION asks for: the new commits of a rebase, what is still to come, and whether changes were put aside. The two rebase
+// backends keep this in different files (`rewritten-list`/`git-rebase-todo` — `rewritten`/one numbered patch per commit).
+const KEPT_SCRIPT = [
+  ...SCRIPT_START,
+  "a() { if [ -r \"$d/$1\" ]; then p \"$1\" < \"$d/$1\"; else u \"$1\"; fi; }",
+  "for x in rebase-merge/rewritten-list rebase-merge/git-rebase-todo rebase-merge/autostash rebase-apply/rewritten rebase-apply/autostash sequencer/todo; do a \"$x\"; done",
+  "for x in \"$d\"/rebase-apply/[0-9][0-9][0-9][0-9]*; do if [ -f \"$x\" ]; then echo \"${x##*/} $(sed -n '1s/^From \\([0-9a-f]*\\) .*/\\1/p;1q' \"$x\")\"; fi; done | p patches",
+  "exit 0",
+].join("\n");
+
 const MERGE_STEP = /^(merge|m)\b/; // a line of the todo list of a rebase with merges
 const HASH = /^[0-9a-f]{7,64}$/;
 const oneLine = (s) => String(s ?? "").split("\n")[0].trim().slice(0, 300);
 const short = (hash) => String(hash).slice(0, 8);
 const count = (s) => (/^\d+$/.test(String(s ?? "").trim()) ? Number(s) : null);
 
-/** The output of OPERATION_SCRIPT → the open operation (see the header) or null; throws if a file of the state is not readable. Pure. */
-export function parseOperation(out) {
+function outputOf(out) {
   const parts = String(out ?? "").split("\0");
   const v = new Map();
   for (let i = 0; i + 1 < parts.length; i += 2) v.set(parts[i], parts[i + 1].trim());
   if (v.has("unreadable")) throw new Error(T`${v.get("unreadable")} in the git directory is not readable.`);
+  return v;
+}
+
+/** The output of OPERATION_SCRIPT → the open operation (see the header) or null; throws if a file of the state is not readable. Pure. */
+export function parseOperation(out) {
+  const v = outputOf(out);
   const pick = v.get("CHERRY_PICK_HEAD"), revert = v.get("REVERT_HEAD"), merge = v.get("MERGE_HEAD");
   const sequence = v.has("sequencer/todo") ? (/^revert\b/.test(v.get("sequencer/todo")) ? "revert" : "cherry-pick") : null;
   const dir = v.has("rebase-merge/orig-head") ? "rebase-merge" : v.has("rebase-apply/orig-head") ? "rebase-apply" : null;
@@ -143,13 +163,30 @@ export function parseOperation(out) {
   return op;
 }
 
-/** Where the script runs without an instance: as a plain child in B, in the root of the repo. → its output. */
-export async function operationInB(root) {
-  try { return (await pexec("sh", ["-c", OPERATION_SCRIPT], { cwd: root, timeout: READ_DEADLINE_MS, maxBuffer: 1024 * 1024, windowsHide: true })).stdout; }
+/** Where a script of this file runs without an instance: as a plain child in B, in the root of the repo. → its output. */
+export async function operationInB(root, script = OPERATION_SCRIPT) {
+  try { return (await pexec("sh", ["-c", script], { cwd: root, timeout: READ_DEADLINE_MS, maxBuffer: 8 * 1024 * 1024, windowsHide: true })).stdout; }
   // Its own message would be the whole script.
   catch (e) { throw new Error(String(e?.stderr || "").trim() || `sh: ${e?.killed ? "timeout" : e?.code ?? e?.signal ?? "failed"}`); }
 }
 export const readOperation = async (repo) => parseOperation(await repo.operation(repo.root));
+
+// The commits of a rebase by their new hash; the steps still to come as [verb, hash] ("" = a step without one); the changes put aside.
+const STEP = /^(p|pick|r|reword|e|edit|s|squash|f|fixup|revert)\s+(?:-[cC]\s+)?([0-9a-f]{4,64})\b/;
+const WITHOUT_CHANGE = /^(#|$|(x|exec|b|break|l|label|d|drop|noop|u|update-ref)\b)/;
+async function readKept(repo, op) {
+  const v = outputOf(await repo.operation(repo.root, KEPT_SCRIPT));
+  const lines = (name) => (v.get(name) ?? "").split("\n").filter(Boolean);
+  const steps = (rows) => rows.filter((z) => !WITHOUT_CHANGE.test(z)).map((z) => { const m = STEP.exec(z); return m ? [m[1], m[2]] : [z.split(" ")[0], ""]; });
+  return {
+    rewritten: [...lines("rebase-merge/rewritten-list"), ...lines("rebase-apply/rewritten")].map((z) => z.split(" ")[1]).filter((h) => HASH.test(h)),
+    // The first line of a sequence is the step git stopped at.
+    coming: op.kind !== "rebase" ? steps(lines("sequencer/todo").filter((z) => !z.startsWith("#")).slice(1))
+      : op.at.patches ? lines("patches").map((z) => z.split(" ")).filter(([n]) => Number(n) > op.step).map(([, hash]) => ["pick", HASH.test(hash) ? hash : ""])
+      : steps(lines("rebase-merge/git-rebase-todo")),
+    aside: v.has("rebase-merge/autostash") || v.has("rebase-apply/autostash"),
+  };
+}
 
 // ── Refusals ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const refusal = (status, code, error, rest = {}) => Object.assign(new Error(error), { refusal: { status, body: { code, error, ...rest } } });
@@ -191,25 +228,40 @@ async function cameSince(repo, op) {
 // A merge is always named: how it was resolved does not show in a patch. Whatever cannot be compared is named too.
 const COMPARED = 400;
 const META = ["log", "--no-show-signature", "--no-notes", "--format=tformat:%H%x00%P%x00%an <%ae> %at%x00%B%x00"];
-async function onlyInRebase(repo, op, action) {
+async function onlyInRebase(repo, op, action, kept) {
   const { git, root } = repo;
   const read = async (...range) => {
     const parts = (await git(root, [...META, ...range, "--"], { timeout: GIT_RUN_CAP_MS })).split("\0"), out = [];
     for (let i = 0; i + 3 < parts.length; i += 4) out.push({ hash: parts[i].trim(), merge: parts[i + 1].includes(" "), like: `${parts[i + 2]}\0${parts[i + 3]}` });
     return out;
   };
-  const old = [op.at.onto, op.at.origHead].filter(Boolean);
-  // refs/rewritten: the finished side lines of a rebase with merges, git deletes them at the end of any kind. For an abort its own branch
-  // does not count: it throws exactly that one back.
-  const made = await read("HEAD", "--glob=refs/rewritten/*", "--not", ...old, ...(op.branch && action === "abort" ? [`--exclude=${op.branch}`] : []), "--branches", "--remotes", "--tags");
+  // refs/rewritten: the finished side lines of a rebase with merges, git deletes them at the end of any kind. HEAD alone is not enough: with
+  // another branch checked out in the middle the finished commits hang on nothing but git's list of them, and what was committed by hand on
+  // the place HEAD was left from. Quitting puts no branch back, so the commits from before are held only if a branch still has them (the
+  // rebase of a detached HEAD has none).
+  const tips = [...new Set([...kept.rewritten, ...await leftBehind(repo), ...(action === "quit" && op.at.origHead ? [op.at.origHead] : [])])];
+  const old = [op.at.onto, action === "abort" ? op.at.origHead : null].filter(Boolean);
+  const found = new Map();
+  for (let i = 0; i === 0 || i < tips.length; i += 1000) {
+    // For an abort its own branch does not count: it throws exactly that one back.
+    for (const c of await read("--ignore-missing", "HEAD", "--glob=refs/rewritten/*", ...tips.slice(i, i + 1000), "--not", ...old, ...(op.branch && action === "abort" ? [`--exclude=${op.branch}`] : []), "--branches", "--remotes", "--tags")) found.set(c.hash, c);
+  }
+  const made = [...found.values()];
   if (!made.length) return [];
-  const before = op.at.origHead ? await read(op.at.origHead, "--not", "HEAD").catch(unlessGone([])) : [];
+  // Whether the old commits are held shows above: one that is not is named itself, and its new form need not be named again.
+  const before = op.at.origHead ? await read(op.at.origHead, ...(op.at.onto ? ["--not", op.at.onto] : [])).catch(unlessGone([])) : [];
   const alike = new Map();
-  for (const c of made) if (!c.merge) alike.set(c.hash, before.filter((x) => !x.merge && x.like === c.like).map((x) => x.hash));
+  for (const c of made) if (!c.merge) alike.set(c.hash, before.filter((x) => !x.merge && x.hash !== c.hash && x.like === c.like).map((x) => x.hash));
   const compare = [...new Set([...alike].flatMap(([hash, others]) => (others.length ? [hash, ...others] : [])))];
   const change = compare.length && compare.length <= COMPARED ? await changes(repo, compare).catch(unlessGone(new Map())) : new Map();
   const same = (a, b) => change.has(a) && change.get(a) === change.get(b);
   return made.filter((c) => !alike.get(c.hash)?.some((x) => same(c.hash, x))).map((c) => ({ hash: short(c.hash), subject: oneLine(c.like.slice(c.like.indexOf("\0") + 1)) }));
+}
+// Where HEAD stood each time something else was checked out since the rebase began (the reflog; without its beginning nothing is certain).
+async function leftBehind({ git, root }) {
+  const rows = (await git(root, ["log", "-g", "--no-show-signature", "--format=%gs", "HEAD", "--"], { timeout: GIT_RUN_CAP_MS }).catch(unlessGone(""))).split("\n");
+  const start = rows.findIndex((z) => /\(start\): checkout /.test(z));
+  return rows.slice(0, Math.max(0, start)).map((z) => /^checkout: moving from ([0-9a-f]{40,64}) to /.exec(z)?.[1]).filter(Boolean);
 }
 // hash → its change as text: without the places in the file and the ids of the blobs, which differ on another base.
 async function changes({ git, root }, hashes) {
@@ -245,14 +297,13 @@ async function refuseHalfStaged(repo, inIndex) {
 }
 // Files git does not track in the place of ones it is about to write. It refuses those it would show as untracked, and overwrites ignored ones
 // (a `.env` that one of the sides still tracks) without a word → the ignored ones.
-async function inTheWay(repo, op, action) {
-  if (op.kind !== "rebase" && action === "continue") return [];
-  const target = op.kind === "rebase" ? op.at.origHead : (action === "abort" && op.at.start) || "HEAD";
-  const comes = target ? await names(repo, "--cached", "--diff-filter=D", target) : [];
-  if (!comes.length) return [];
-  // A file can also stand where a folder comes; whole folders stay folded, or `node_modules` beside it would be listed.
-  const folders = [...new Set(comes.flatMap((p) => p.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/"))))];
-  const there = async (...options) => {
+async function inTheWay(repo, op, action, kept) {
+  const target = action === "continue" ? null : action === "skip" ? "HEAD" : op.kind === "rebase" ? op.at.origHead : op.at.start || "HEAD";
+  const back = target ? await names(repo, "--cached", "--diff-filter=D", target) : [];
+  const comes = action === "abort" ? back : [...new Set([...back, ...await writtenByComing(repo, op, kept)])];
+  const there = async (comes, ...options) => {
+    // A file can also stand where a folder comes; whole folders stay folded, or `node_modules` beside it would be listed.
+    const folders = [...new Set(comes.flatMap((p) => p.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/"))))];
     const found = new Set();
     for (const [paths, folded] of [[comes, []], [folders, ["--directory"]]]) {
       for (let i = 0; i < paths.length; i += 400) {
@@ -263,22 +314,39 @@ async function inTheWay(repo, op, action) {
     }
     return [...found];
   };
-  // Going on with a rebase git looks itself, commit by commit.
-  const open = action === "continue" || (op.kind === "rebase" && action === "skip") ? [] : await there();
+  // At the commits still to come git looks itself, one by one.
+  const open = await there(back);
   if (open.length) throw refusal(409, "OPERATION_IN_THE_WAY", `${T("These files are not tracked and stand where git has to write — nothing was done. Move them away first:")}\n${listed(open)}`, { files: open.slice(0, 200) });
-  return there("-i");
+  return there(comes, "-i");
+}
+// The files the steps still to come write: only these can hit an ignored file on the way on.
+async function writtenByComing(repo, op, { coming }) {
+  const paths = new Set();
+  // A merge step or a jump to another line of a rebase with merges: which files change is not known → all the old branch has.
+  if (op.kind === "rebase" && coming.some(([, hash]) => !hash) && op.at.origHead) for (const p of await names(repo, "--cached", "--diff-filter=D", op.at.origHead)) paths.add(p);
+  // A revert writes what its commit changed or deleted, a pick what it changed or added.
+  for (const [reverts, filter] of [[false, "d"], [true, "a"]]) {
+    const hashes = coming.filter(([verb, hash]) => hash && (verb === "revert") === reverts).map(([, hash]) => hash);
+    for (let i = 0; i < hashes.length; i += 1000) {
+      const out = await repo.git(repo.root, ["-c", "log.showRoot=true", "log", "--no-walk=unsorted", "--no-show-signature", "-m", "--first-parent", "--format=", "--name-only", "--no-renames", `--diff-filter=${filter}`, "-z", ...hashes.slice(i, i + 1000), "--"], { timeout: GIT_RUN_CAP_MS });
+      for (const p of out.split("\0")) if (p) paths.add(p);
+    }
+  }
+  return paths;
 }
 
-// What `action` would throw away (see the header) → { files, ignored, commits, moved, dropped }, and `markers`: what "continue" would commit.
+// What `action` would throw away (see the header) → { files, ignored, commits, moved, dropped }, and what is no loss but has to be said:
+// `markers` = conflict markers "continue" would commit, `aside` = "quit" leaves the changes of `--autostash` in the stash.
 async function lost(repo, op, action) {
-  const nothing = { markers: [], files: [], ignored: [], commits: [], moved: [], dropped: null };
-  // Quitting touches no branch and no file; only what a rebase with merges has finished aside goes.
-  if (action === "quit") return { ...nothing, commits: await onlyInRebase(repo, op, action) };
+  const nothing = { markers: [], files: [], ignored: [], commits: [], moved: [], dropped: null, aside: false };
+  const kept = await readKept(repo, op);
+  // Quitting touches no branch and no file; what the rebase has finished stays on no branch, and changes put aside go to the stash.
+  if (action === "quit") return { ...nothing, commits: await onlyInRebase(repo, op, action, kept), aside: kept.aside };
   const { git, root } = repo;
   const head = await revision(repo, "HEAD");
   // HEAD moved since the last pick: `--abort` then takes nothing back, it only forgets the sequence.
   if (action === "abort" && op.at.start && op.at.safety !== head) return nothing;
-  const ignored = await inTheWay(repo, op, action);
+  const ignored = await inTheWay(repo, op, action, kept);
   const inIndex = await staged(repo);
   if (action === "continue") {
     // Nothing is left of the stopped commit (its file was discarded): a rebase goes on without a word and leaves it out, like a skip — also
@@ -291,7 +359,7 @@ async function lost(repo, op, action) {
   let files = await changedFiles(repo, op);
   if (op.kind !== "rebase") { const touched = new Set(inIndex); files = files.filter((f) => touched.has(f)); }
   let commits = [];
-  if (action === "abort" && op.kind === "rebase") commits = await onlyInRebase(repo, op, action);
+  if (action === "abort" && op.kind === "rebase") commits = await onlyInRebase(repo, op, action, kept);
   else if (action === "abort" && op.at.start) commits = commitsOf(await git(root, ["log", COMMITS, `${op.at.start}..HEAD`, "--"], { timeout: GIT_RUN_CAP_MS }));
   // A skipped commit of a rebase is gone from its branch; a cherry-picked or reverted one stays where it is.
   const dropped = action === "skip" && op.kind === "rebase" ? op.commit : null;
@@ -301,7 +369,7 @@ async function lost(repo, op, action) {
 
 const answerTo = (asked) => crypto.createHash("sha256").update(JSON.stringify(asked)).digest("hex").slice(0, 20);
 const aboutMarkers = (files) => `${T("These files contain conflict markers (<<<<<<<, >>>>>>>):")}\n${listed(files)}\n${T("If they are left over from a conflict, take them out first — nothing has been done yet.")}`;
-const losesAnything = (l) => Boolean(l.markers.length || l.files.length || l.ignored.length || l.commits.length || l.moved.length || l.dropped);
+const losesAnything = (l) => Boolean(l.markers.length || l.files.length || l.ignored.length || l.commits.length || l.moved.length || l.dropped || l.aside);
 function question(op, action, loses) {
   const parts = [];
   if (loses.markers.length) parts.push(aboutMarkers(loses.markers));
@@ -311,6 +379,7 @@ function question(op, action, loses) {
   if (loses.ignored.length) parts.push(`${T("These files are ignored by git and would be overwritten:")}\n${listed(loses.ignored)}`);
   if (loses.commits.length) parts.push(`${op.kind === "rebase" ? T("These commits exist only in this rebase and would be on no branch afterwards:") : T("These commits were made by this run and are taken back:")}\n${listed(loses.commits.map(commitText))}`);
   if (loses.moved.length) parts.push(`${T`The branch "${op.branch}" goes back to where the rebase began — these commits came onto it since:`}\n${listed(loses.moved.map(commitText))}`);
+  if (loses.aside) parts.push(T("The changes git put aside when the rebase began go to the stash; they do not come back into the files by themselves."));
   const confirm = answerTo([action, op.state, loses]);
   const front = action === "skip" ? T("Skip this commit?") : action === "quit" ? T("End the rebase?") : action === "continue" ? (loses.markers.length ? T("Continue with conflict markers?") : loses.dropped ? T("Go on without this commit?") : T`Continue the ${nameOf(op.kind)}?`) : T`Abort the ${nameOf(op.kind)}?`;
   return refusal(409, loses.markers.length ? "OPERATION_MARKERS" : "OPERATION_LOSES", `${front}\n${parts.join("\n")}`, { confirm, action, loses: { ...loses, markers: loses.markers.slice(0, 200), files: loses.files.slice(0, 200), ignored: loses.ignored.slice(0, 200), commits: loses.commits.slice(0, 200), moved: loses.moved.slice(0, 200) } });
