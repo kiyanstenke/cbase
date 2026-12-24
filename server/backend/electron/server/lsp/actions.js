@@ -133,11 +133,14 @@ export function folderTouched(folder) {
   }
 }
 
-// The edit for the editor (it writes, B does not): every file the session does not hold is checked first (lsp/limit.js checkClosed).
+// The edit for the editor (it writes, B does not): every file the session does not hold is checked first (lsp/limit.js checkClosed). A file
+// without a buffer carries `sha`, the number of the text its places count in (as `GET …/files/read` gives it): the window loads the file only
+// after this answer, and one that changed in between has another number (web/src/lib/lsp-change.ts).
 async function editForEditor(s, target, edit, { oldName = null } = {}) {
-  const plan = checkEdit(s, target, edit);
-  await checkClosed(s, target, plan.filter((x) => ![x.abs, x.lex].some((p) => s.documents.has(uriOfPath(p)))), { oldName });
-  return { changes: plan.map((x) => ({ file: relativeUnder(target.base, x.lex), edits: x.edits })) };
+  const plan = checkEdit(s, target, edit).map((x) => ({ ...x, doc: [x.abs, x.lex].map((p) => s.documents.get(uriOfPath(p))).find(Boolean) || null }));
+  const closed = await checkClosed(s, target, plan.filter((x) => !x.doc), { oldName });
+  const shaOf = (x) => (x.doc?.source === "buffer" ? null : crypto.createHash("sha256").update(x.doc ? x.doc.text : closed.get(x.lex), "utf8").digest("hex"));
+  return { changes: plan.map((x) => { const sha = shaOf(x); return { file: relativeUnder(target.base, x.lex), edits: x.edits, ...(sha ? { sha } : {}) }; }) };
 }
 
 // ── Shapes ───────────────────────────────────────────────────────────────────────────────────────────────────────────────

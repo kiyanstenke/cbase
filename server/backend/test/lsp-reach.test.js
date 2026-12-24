@@ -11,6 +11,7 @@
 //   (6) the disk fails between two writes: the answer names what is changed and what is not, and both reach the model (mcp/lib.js)
 //   (7) UTF-16 and Latin-1: the right sentence at the first try; a byte order mark: the rename is right at the first try, without a name
 //       to compare the answer says why
+//   (8) `sha` of a file without a buffer in the editor's edit: the number the file route gives
 //   (9) code_action_apply and call_hierarchy of the editor look at the disk first
 // Counter-tests (one sabotage each, whole file run):
 //   askEverywhere without the second question                          => (1) (3) (4) (7) red
@@ -24,6 +25,7 @@
 //   ERROR_LIST without changed/unchanged; brokenOff without `unchanged` => (6) red
 //   checkClosed reading loosely; without `mark`                        => (7) red
 //   wordsCore leaving out known files with a byte order mark           => (7) red
+//   editForEditor without `sha`                                        => (8) (9) red
 //   code_action_apply without diskLook and diskReconcile               => (9) red
 //   call_hierarchy without lookFor                                     => (2) (9) red
 //
@@ -42,6 +44,7 @@ import { agentAction } from "../electron/server/lsp/agents.js";
 import { lspEditorResponse } from "../electron/server/lsp/routes.js";
 import { checkClosed } from "../electron/server/lsp/limit.js";
 import { NAMES_MAX, setReachCaps } from "../electron/server/lsp/reach.js";
+import { contentSha } from "../electron/server/files.js";
 import { realRoots } from "../electron/server/runtime/real-path.js";
 import { withMcp } from "./server-harness.mjs";
 
@@ -250,6 +253,13 @@ test("(7) not UTF-8: the right sentence at the first try; a byte order mark does
   assert.ok(m.open().includes("b.ts"), "the server has the exact text now");
 });
 
+test("(8) the editor's edit names the text its places count in - for a file without a buffer", async () => {
+  const p = project();
+  await p.settled();
+  const { edit } = (await p.editor("rename", { newName: "fresh" })).body;
+  assert.deepEqual(Object.fromEntries(edit.changes.map((c) => [c.file, c.sha])), { "a.ts": undefined, "b.ts": contentSha(USE) });
+});
+
 test("(9) code_action_apply and call_hierarchy of the editor look at the disk first", async () => {
   const p = project({}, ["n.ts"]);
   p.set({ codeActionAt: p.at("b.ts") });
@@ -263,6 +273,7 @@ test("(9) code_action_apply and call_hierarchy of the editor look at the disk fi
   const r = await p.editor("code_action_apply", { id });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(p.session().documents.get(pathToFileURL(p.at("b.ts")).href).text, p.read("b.ts"), "computed on the text from before");
+  assert.equal(r.body.edit.changes[0].sha, contentSha(p.read("b.ts")));
 
   await p.settled();
   p.session().lookNextAt = Infinity;

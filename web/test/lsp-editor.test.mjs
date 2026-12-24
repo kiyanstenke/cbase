@@ -26,6 +26,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -66,8 +67,9 @@ const SABOTAGES = {
     "trigger doubled": { old: "allBuffers().filter((p) => p !== except && ", fresh: "allBuffers().filter((p) => ", catches: "reconcileWith" },
     "other language included": { old: "&& lspLanguageOf(p.path)?.language === language);", fresh: ");", catches: "reconcileWith" },
     "version after the reconcile": { old: "try { await lspQuestion(p, \"sync\", {}); status.set(p, v); }", fresh: "try { await lspQuestion(p, \"sync\", {}); status.set(p, v + 1); }", catches: "reconcileWith" },
-    "version not checked": { old: "if (o.state && (v === undefined ? p.dirty : v !== p.version)) return { kind: \"changed\", file: p.path };", fresh: "", catches: "reconcileWith" },
-    "unseen unsaved counts": { old: "v === undefined ? p.dirty : v !== p.version", fresh: "v === undefined ? false : v !== p.version", catches: "reconcileWith" },
+    "version not checked": { old: "if (o.state && (v === undefined ? p.dirty || (sha && sha !== p.status.base) : v !== p.version)) return { kind: \"changed\", file: p.path };", fresh: "", catches: "reconcileWith" },
+    "unseen unsaved counts": { old: "p.dirty || (sha && sha !== p.status.base)", fresh: "(sha && sha !== p.status.base)", catches: "reconcileWith" },
+    "changed before loading counts": { old: "p.dirty || (sha && sha !== p.status.base)", fresh: "p.dirty", catches: "reconcileWith" },
     "names without the rest": { old: "(r.uncheckedTotal ?? names.length) - 3", fresh: "names.length - 3", catches: "reconcileWith" },
   },
   commands: {
@@ -303,6 +305,7 @@ async function change(A) {
     assert.ok(!P.findBuffer(Z, "a.ts")?.dirty, "a was changed although gone.ts was missing");
   } finally { unsubscribe(); }
 }
+const shaOf = (t) => createHash("sha256").update(t, "utf8").digest("hex");
 async function reconcileWith(A) {
   const L = real.lsp;
   L.forgetLspReconcile();
@@ -311,7 +314,7 @@ async function reconcileWith(A) {
   P.setTransport(async (url) => {
     const file = new URL(url, "http://x").searchParams.get("path");
     if (!(file in onDisk)) throw error({ httpStatus: 400 }, `ENOENT: no such file or directory, stat '/x/${file}'`);
-    return { content: onDisk[file] };
+    return { content: onDisk[file], sha: shaOf(onDisk[file]) };
   });
   const requests = [];
   L.setLspTransport(async (url, o) => { requests.push({ action: url.split("?")[0].split("/").pop(), r: JSON.parse(o.body) }); return {}; });
@@ -340,6 +343,15 @@ async function reconcileWith(A) {
     // Not part of the reconcile: unsaved counts as changed (the server computed with the disk), a freshly loaded clean file does not.
     assert.deepEqual(await A.applyWorkspaceEdit(Z, { changes: [{ file: "c.py", edits: [{ range: r(0, 0, 0, 0), newText: "#" }] }] }, { state }), { kind: "changed", file: "c.py" }, "an unsaved buffer without reconcile applied");
     assert.equal((await A.applyWorkspaceEdit(Z, { changes: [{ file: "f.ts", edits: [{ range: r(0, 0, 0, 0), newText: "#" }] }] }, { state })).kind, "ok", "a freshly loaded clean file counted as changed");
+    // A file without a buffer, loaded only now: `sha` says which text the places count in - an agent wrote between the answer and the loading.
+    Object.assign(onDisk, { "g.ts": "seven", "h.ts": "eight" });
+    const late = { changes: ["g.ts", "h.ts"].map((file) => ({ file, edits: [{ range: r(0, 0, 0, 1), newText: "#" }], sha: shaOf(onDisk[file]) })) };
+    onDisk["h.ts"] = "// new\neight";
+    assert.deepEqual(await A.applyWorkspaceEdit(Z, late, { state }), { kind: "changed", file: "h.ts" }, "places of an older text were applied");
+    assert.ok(!P.findBuffer(Z, "g.ts")?.dirty, "on \"changed\" the other file was changed after all");
+    late.changes[1].sha = shaOf(onDisk["h.ts"]);
+    P.forgetAllBuffers();
+    assert.equal((await A.applyWorkspaceEdit(Z, late, { state })).kind, "ok", "the same text counted as changed");
     // What the rename could not vouch for, for the hint: three names and the number of the others.
     assert.equal(A.uncheckedNames({}), null);
     assert.equal(A.uncheckedNames({ unchecked: ["a", "b"] }), "a, b");

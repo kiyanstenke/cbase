@@ -15,7 +15,8 @@
 // THE VERSIONS: `reconcileWith` returns per reconciled buffer the version the server now knows; the trigger carries its own (that of the
 // request). If an affected buffer stands on another version when applying — typing or `checkBack` within the 1–2 s the server
 // calculates —, the ranges would apply to another text: then NOTHING is changed (`kind: "changed"`, like `formatDocument`). A buffer that
-// was not part of the reconcile counts only if clean (the server then read the disk).
+// was not part of the reconcile counts only if clean (the server then read the disk) and if its text is still the one the places count in
+// (`sha`): such a file is loaded only here, after the answer, and an agent may have written in between.
 //
 // UNDO: the triggering view takes its file over itself (`view`); every other already open file gets its share into the history of its
 // last focused view (`change(…, { history: true })`) — ⌘Z there takes it back.
@@ -40,6 +41,7 @@ export async function applyWorkspaceEdit(
   // ONE entry per file (a server naming the same file twice gets its lists merged).
   const perFile = new Map<string, LspWorkspaceEdit["changes"][number]["edits"]>();
   for (const c of changes) perFile.set(c.file, [...(perFile.get(c.file) ?? []), ...c.edits]);
+  const shas = new Map(changes.map((c) => [c.file, c.sha]));
   const held: { p: Buffer; release: () => void }[] = [];
   try {
     for (const file of perFile.keys()) {
@@ -51,8 +53,8 @@ export async function applyWorkspaceEdit(
     }
     // Changed in the meantime? Then the ranges would apply to another text — nothing is touched.
     for (const { p } of held) {
-      const v = o.state?.get(p);
-      if (o.state && (v === undefined ? p.dirty : v !== p.version)) return { kind: "changed", file: p.path };
+      const v = o.state?.get(p), sha = shas.get(p.path);
+      if (o.state && (v === undefined ? p.dirty || (sha && sha !== p.status.base) : v !== p.version)) return { kind: "changed", file: p.path };
     }
     // Check (throws nothing into the buffers), then apply in one go.
     const areas = new Map<Buffer, Area[]>();
