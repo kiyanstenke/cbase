@@ -14,6 +14,9 @@ final class DebugModel: ObservableObject {
     @Published var error = ""
     /// Steps, breakpoints, stop. `error` belongs to the start.
     let told = Told()
+    /// What the running program stops at: as started, then as taken. The changes go one after the other.
+    private var known: [String: Set<Int>] = [:]
+    private var sending: Task<Void, Never>?
 
     struct Watch: Identifiable, Hashable {
         var id: String { expression }
@@ -51,18 +54,19 @@ final class DebugModel: ObservableObject {
     }
 
     func toggleBreakpoint(file: String, line: Int) {
-        let before = breakpoints[file]
-        var lines = before ?? []
+        var lines = breakpoints[file] ?? []
         if lines.contains(line) { lines.remove(line) } else { lines.insert(line) }
         breakpoints[file] = lines
         guard let sessionId else { return }
         struct Body: Encodable { let file: String; let lines: [Int] }
-        Task {
+        let prior = sending
+        sending = Task {
+            await prior?.value
             let sent = await told.send {
                 _ = try await client.send("/api/debug/\(sessionId)/breakpoints", body: Body(file: file, lines: lines.sorted()))
             }
-            // The program does not know the change; one made meanwhile is not taken back.
-            if !sent, breakpoints[file] == lines { breakpoints[file] = before }
+            // Refused: back to what the program knows, not to what was shown before. A change made meanwhile is not taken back.
+            if sent { known[file] = lines } else if breakpoints[file] == lines { breakpoints[file] = known[file] }
         }
     }
 
@@ -78,7 +82,8 @@ final class DebugModel: ObservableObject {
         status = .starting
         struct Body: Encodable { let file: String; let breakpoints: [BreakpointBody] }
         struct BreakpointBody: Encodable { let file: String; let lines: [Int] }
-        let all = breakpoints.compactMap { entry -> BreakpointBody? in
+        let started = breakpoints
+        let all = started.compactMap { entry -> BreakpointBody? in
             entry.value.isEmpty ? nil : BreakpointBody(file: entry.key, lines: entry.value.sorted())
         }
         do {
@@ -93,6 +98,7 @@ final class DebugModel: ObservableObject {
                 return
             }
             sessionId = response.id
+            known = started
             status = .running
             listen(response.id)
         } catch {

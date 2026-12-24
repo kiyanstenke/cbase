@@ -1,6 +1,8 @@
 // iOS: small rules COMPILED out of the app's sources and driven with cases (lib/swift-run.mjs).
 //   (1) Models/JSONValue.swift, Models/DecodeHelpers.swift: a number no `Int` can hold does not end the app
 //   (2) Kit/Told.swift: a change that went through takes back only a reason said before it was sent
+//   (3) breakpoints of a running program: refused changes go back to what it knows — the SAME cases on Code/DebugPane.swift and on the web's
+//       src/lib/breakpoint-sync.ts
 //   (4) Chat/ChatViewModel+Questions.swift `answerAsk`: two taps send once, a failed send leaves the card usable; the card itself
 //       remembers nothing
 //   (5) Models/AppState.swift: a draft left while it was being created opens nothing
@@ -58,6 +60,77 @@ test("(2) counter-tests: each sabotage is caught", () => caught(TOLD, TOLD_EXPEC
   ["if said == before { say(\"\") }", "say(\"\")"],
   ["            if said == before { say(\"\") }\n", ""],
 ]));
+
+// ── (3) Breakpoints ──
+// What the program knows at the start, the taps, the answers (true = taken) → what the margin shows after each answer, and what was sent.
+const TAPS = [
+  { known: [1], taps: [3, 5], answers: [false, false] }, // both refused: back to [1], not to [1, 3]
+  { known: [1], taps: [3, 5], answers: [true, false] },
+  { known: [1], taps: [3, 5], answers: [false, true] },
+  { known: [], taps: [2], answers: [false] },
+  { known: [1], taps: [1], answers: [false] },
+];
+const TAPS_EXPECTED = ["1,3,5|1,3,5|1", "1,3,5|1,3,5|1,3", "1,3,5|1,3,5|1,3,5", "2|", "|1"];
+const DEBUG = read("Code", "DebugPane.swift");
+const TOGGLE = cut(DEBUG, "    func toggleBreakpoint(", "\n    func launch(");
+const debugRun = (toggle) => {
+  const out = runSwift({ "Shims.swift": SHIMS, "Told.swift": TOLD, "Model.swift": `import Foundation
+@MainActor final class Client { let calls = Calls<Void>(); func send<B: Encodable>(_ path: String, body: B) async throws { try await calls.next() } }
+@MainActor final class Model { let client = Client(), told = Told(); var sessionId: String? = "s"; var breakpoints: [String: Set<Int>] = [:]; var known: [String: Set<Int>] = [:]; var sending: Task<Void, Never>?
+${toggle}
+}
+` }, main(TAPS.map((c, i) => `
+    do {
+        let m = Model(); m.known = ["a": [${c.known}]]; m.breakpoints = m.known
+        func shown() -> String { (m.breakpoints["a"] ?? []).sorted().map(String.init).joined(separator: ",") }
+        ${c.taps.map((l) => `m.toggleBreakpoint(file: "a", line: ${l}); await settle()`).join("\n        ")}
+        var said = [shown()]
+        ${c.answers.map((ok) => `await m.client.calls.answer(${ok ? ".success(())" : '.failure(Refused(text: "no"))'}); said.append(shown())`).join("\n        ")}
+        out["${i}"] = said.joined(separator: "|")
+    }`).join("\n")));
+  return TAPS.map((_, i) => out[i]);
+};
+const SYNC = fs.readFileSync(path.join(web, "src", "lib", "breakpoint-sync.ts"), "utf8");
+const syncRun = async (source) => {
+  const ts = createRequire(path.join(web, "package.json"))("typescript");
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const { BreakpointSync } = await import(`data:text/javascript,${encodeURIComponent(js)}`);
+  const settle = async () => { for (let i = 0; i < 50; i++) await null; };
+  const out = [];
+  for (const c of TAPS) {
+    const sync = new BreakpointSync(), waiting = [];
+    let shown = c.known;
+    sync.started({ a: c.known });
+    // As in CodePane.tsx `toggleBreakpoint`.
+    for (const l of c.taps) {
+      const next = shown.includes(l) ? shown.filter((x) => x !== l) : [...shown, l].sort((a, b) => a - b);
+      shown = next;
+      void sync.change("a", next, () => new Promise((go) => waiting.push(go))).then((known) => { if (known && shown === next) shown = known; });
+      await settle();
+    }
+    const said = [shown.join(",")];
+    for (const ok of c.answers) { waiting.shift()?.(ok); await settle(); said.push(shown.join(",")); }
+    out.push(said.join("|"));
+  }
+  return out;
+};
+test("(3) breakpoints: refused ones go back to what the program knows, on both clients", async () => {
+  assert.deepEqual(debugRun(TOGGLE), TAPS_EXPECTED);
+  assert.deepEqual(await syncRun(SYNC), TAPS_EXPECTED);
+  const pane = fs.readFileSync(path.join(web, "src", "components", "CodePane.tsx"), "utf8");
+  assert.match(pane, /breakpointSync\.current\.started\(breakpoints\);\n[^\n]*setDebugStatus\("running"\)/);
+  assert.match(pane, /breakpointSync\.current\.change\(file, next, told\([^\n]*\n\s*\.then\(\(known\) => \{ if \(known\) setBreakpoints\(\(prev\) => \(prev\[file\] === next \? \{ \.\.\.prev, \[file\]: known \} : prev\)\); \}\);/);
+  assert.match(DEBUG, /sessionId = response\.id\n\s*known = started\n/);
+});
+test("(3) counter-tests: each sabotage is caught", async () => {
+  caught(TOGGLE, TAPS_EXPECTED, debugRun, [
+    ["breakpoints[file] = known[file] }", "breakpoints[file] = lines.symmetricDifference([line]) }"],
+    ["if sent { known[file] = lines } else", "if sent {} else"],
+  ]);
+  for (const edit of [["return this.known[file] ?? [];", "return null;"], ["      this.known[file] = lines;\n", ""]]) {
+    assert.notDeepEqual(await syncRun(replaced(SYNC, edit)), TAPS_EXPECTED, `stayed green: ${edit[1] || edit[0]}`);
+  }
+});
 
 // ── (4) The answer of a question card ──
 const QUESTIONS = read("Chat", "ChatViewModel+Questions.swift");

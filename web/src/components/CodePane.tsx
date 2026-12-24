@@ -11,6 +11,7 @@ import { tabLocation } from "@/lib/tab-foreign";
 import { textSizeMeasurement } from "@/lib/text-size-cm";
 import { tr, useT } from "@/lib/i18n";
 import { told } from "@/lib/told";
+import { BreakpointSync } from "@/lib/breakpoint-sync";
 import { useAutoCollapse } from "@/lib/viewport";
 import { codeTheme, darkSyntax, fontSize } from "@/components/code/codeTheme";
 import { EDITOR_FONT_SIZE } from "@/lib/editor-defaults";
@@ -288,6 +289,7 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
   const lay = useCodeLayout(); // the lower panel; `bottom` is the open tab (or null), `setBottom` shows or closes it
   const { bottom, setBottom } = lay;
   const [breakpoints, setBreakpoints] = useState<Record<string, number[]>>({});
+  const breakpointSync = useRef(new BreakpointSync());
   const [debugId, setDebugId] = useState<string | null>(null);
   const [debugStatus, setDebugStatus] = useState<"starting" | "running" | "paused" | "terminated">("terminated");
   const [paused, setPaused] = useState<DebugPaused | null>(null);
@@ -1215,11 +1217,9 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     const next = cur.includes(line) ? cur.filter((l) => l !== line) : [...cur, line].sort((a, b) => a - b);
     setBreakpoints((prev) => ({ ...prev, [file]: next }));
     const id = debugIdRef.current;
-    // The program does not know a refused one: the margin goes back, unless it was changed again meanwhile.
-    if (id) void told(() => api(`/api/debug/${id}/breakpoints`, { method: "POST", body: JSON.stringify({ file, lines: next }) }), (msg) => {
-      setBreakpoints((prev) => (prev[file] === next ? { ...prev, [file]: cur } : prev));
-      debugFailed(msg);
-    })();
+    // A refused one: the margin goes back to what the program knows, unless it was changed again meanwhile.
+    if (id) void breakpointSync.current.change(file, next, told(() => api(`/api/debug/${id}/breakpoints`, { method: "POST", body: JSON.stringify({ file, lines: next }) }), debugFailed))
+      .then((known) => { if (known) setBreakpoints((prev) => (prev[file] === next ? { ...prev, [file]: known } : prev)); });
   }
   // → false if the server did not take it: the program goes on running, and the pane stays with it.
   const stopDebug = useCallback(async () => {
@@ -1235,6 +1235,7 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     try {
       const r = await calls<{ id: string; available: boolean; error?: string }>(`/debug/launch`, { method: "POST", body: JSON.stringify({ file: file, breakpoints: allBreakpoints() }) });
       if (!r.available) { setDebugOutput([t("Debugger not available: {msg}", { msg: r.error || "" })]); setDebugStatus("terminated"); return; }
+      breakpointSync.current.started(breakpoints);
       debugIdRef.current = r.id; setDebugId(r.id); setDebugStatus("running");
     } catch (e) { setDebugOutput([t("Start failed: {msg}", { msg: (e as Error).message })]); setDebugStatus("terminated"); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
