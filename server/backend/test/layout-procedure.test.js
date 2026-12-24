@@ -599,6 +599,36 @@ test("(F) leaving out refused ⇒ root fallback through docker exec -u root ⇒ 
   });
 });
 
+test("(F2) after the turnaround something arises at the NEW place of a parked folder ⇒ “try again” puts it next to it, names it and finishes", async () => {
+  // COUNTER-TEST: procedure.js place without `aside` ⇒ red (every “try again” ends in “both exist — nothing moved”).
+  await withLayout(async (a) => {
+    const { ctx } = a;
+    const { pid, w } = await inventory(a, { name: "Target taken" });
+    const shielded = path.join(w, "services", "db", "data");
+    const steps = [{ kind: "leaveOut", path: "services/db" }, { kind: "move", from: "stacks/api", to: "api" }];
+    const check2 = await check(ctx, pid, steps);
+    fs.chmodSync(shielded, 0o555);
+    try {
+      await takeOver(ctx, pid, steps, check2);
+      const a1 = await quiet(pid);
+      assert.deepEqual([a1.state, a1.turned, a1.step], ["error", true, "leaveOut"], shortJob(a1));
+      write(path.join(w, "api", "note.md"), "from outside\n");
+      write(path.join(w, "api.new", "older.md"), "was there\n");
+      fs.chmodSync(shielded, 0o755);
+      assert.equal((await inProject(ctx, pid, "/layout/job/again", { method: "POST" })).status, 202);
+      const a2 = await quiet(pid);
+      assert.equal(a2.state, "finished", shortJob(a2));
+      assert.equal(fs.readFileSync(path.join(w, "api.new-2", "note.md"), "utf8"), "from outside\n");
+      assert.deepEqual(fs.readdirSync(path.join(w, "api.new")), ["older.md"]);
+      assert.ok(exists(path.join(w, "api", "compose.yaml")) && !exists(path.join(w, "api", "note.md")), "the parked folder is at its place");
+      assert.ok(a2.report.warnings.some((t) => /„api“ .*„api\.new-2“/.test(t)), JSON.stringify(a2.report.warnings));
+      assert.equal(lockStands(pid), false);
+    } finally {
+      try { fs.chmodSync(shielded, 0o755); } catch { /* already gone */ }
+    }
+  });
+});
+
 // ── further cases ────────────────────────────────────────────────────────────
 
 const holdersOf = async (ctx, pid) => ((await inProject(ctx, pid, "/layout/job")).body.job?.holders || []).map((h) => [h.kind, h.id, h.stoppable]);

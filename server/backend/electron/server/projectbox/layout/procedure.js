@@ -251,6 +251,12 @@ async function movesRun(ctx, turns) {
   }
   return r.turns;
 }
+/** The first free name next to `rel`: `<rel>.new`, `<rel>.new-2`, … */
+async function freeName(ctx, rel) {
+  const names = Array.from({ length: 50 }, (_, i) => `${rel}.new${i ? `-${i + 1}` : ""}`);
+  const taken = new Set((await rebuild(ctx, "exists", { paths: names })).exists);
+  return names.find((n) => !taken.has(n)) ?? null;
+}
 const git = (ctx, cwd, args, { reading = false } = {}) => gitRun(ctx.inst, cwd, [...GIT_HARDENING, ...(reading ? ["--no-optional-locks"] : []), ...args], { withoutDeadline: true, maxBuffer: OUTPUT });
 const repoAbs = (ctx, rel) => (rel === "." || rel === "" ? ctx.root : path.join(ctx.root, rel));
 // The root of the project in both forms (as taken over and real) — the limits of the /proc search (proc-program.js).
@@ -586,7 +592,17 @@ function effects(ctx) {
 
     place: step(async () => {
       const parks = parkPlan(end).sort((x, y) => depth(x.fresh) - depth(y.fresh) || compare(x.fresh, y.fresh));
-      await movesRun(ctx, parks.map((p) => ({ from: p.park, to: p.fresh })));
+      // Something can have arisen at a target since the parking (an error in between leaves the folders parked): it is put next to it and
+      // named in the report — first the report, so that a repetition after a crash still knows it.
+      const there = new Set((await rebuild(ctx, "exists", { paths: parks.flatMap((p) => [p.park, p.fresh]) })).exists);
+      const turns = [];
+      for (const p of parks) {
+        const aside = there.has(p.park) && there.has(p.fresh) ? await freeName(ctx, p.fresh) : null;
+        if (aside) ctx.warn(T`“${p.fresh}” was created anew during the rebuild — it was not overwritten and is now called “${aside}”.`);
+        turns.push({ from: p.park, to: p.fresh, ...(aside ? { aside } : {}) });
+      }
+      ctx.reports();
+      await movesRun(ctx, turns);
       await rebuild(ctx, "empty", { rel: PARK });
     }),
 

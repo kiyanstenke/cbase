@@ -15,9 +15,10 @@
 //                                          caller then runs the same operation as root). `asRoot`: instead of `fs.rmSync`
 //                                          `rm -rf --one-file-system -- <abs>` (GNU; the project container is Debian; BSD `-x`) — after
 //                                          the same check of the path parts, in the same process (without the deadline of `execIn`).
-//   turns     { turns: [{ from, to }] }    in order: source present and target free ⇒ `rename` (missing parent folders of the target are
+//   turns     { turns: [{ from, to, aside? }] }  in order: source present and target free ⇒ `rename` (missing parent folders of the target are
 //                                          created — as root with the owner of the root); source gone and target present ⇒ `already` (a
-//                                          second run); both present ⇒ CONFLICT; neither ⇒ MISSING. EACCES/EPERM ⇒ `refused` and end of
+//                                          second run); both present ⇒ CONFLICT, with a free
+//                                          `aside` the thing at the target moves there first; neither ⇒ MISSING. EACCES/EPERM ⇒ `refused` and end of
 //                                          the list (the caller runs it once more as root — every move already done is then `already`).
 //                                          → `{ turns: [{ from, to, outcome, code? }] }`.
 //   empty     { rel }                      remove an empty folder (`missing` if it does not exist; NOT_EMPTY if something lies in it —
@@ -98,7 +99,8 @@ export function rebuildCore(fs, path, cp, op, o) {
       const qd = q.parent ? lst(q.abs) : null;
       const nd = n.parent ? lst(n.abs) : null;
       if (!qd && nd) { out.push({ from: z.from, to: z.to, outcome: "already" }); continue; }
-      if (qd && nd) throw Object.assign(error("CONFLICT", `“${z.from}” and “${z.to}” both exist — nothing moved`), { turns: out });
+      const b = qd && nd && z.aside ? location(z.aside) : null;
+      if (qd && nd && !(b && b.parent && !lst(b.abs))) throw Object.assign(error("CONFLICT", `“${z.from}” and “${z.to}” both exist — nothing moved`), { turns: out });
       if (!qd) throw Object.assign(error("MISSING", `“${z.from}” is missing (and “${z.to}” too)`), { turns: out });
       try {
         const first = fs.mkdirSync(path.dirname(n.abs), { recursive: true });
@@ -113,6 +115,7 @@ export function rebuildCore(fs, path, cp, op, o) {
         }
         // Once more after creating the parents: a parent part that is a reference now was put there by someone in between.
         location(z.to);
+        if (b) fs.renameSync(n.abs, b.abs);
         fs.renameSync(q.abs, n.abs);
         out.push({ from: z.from, to: z.to, outcome: "moved" });
       } catch (e) {

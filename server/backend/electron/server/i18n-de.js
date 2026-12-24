@@ -928,6 +928,7 @@ export const DE = {
   "Stopped by the user.": "Vom Nutzer gestoppt.",
   "Stopping holders only works while the order waits for quiet.": "Halter stoppen geht nur, solange der Auftrag auf Ruhe wartet.",
   "„mode“ must be one of: {}": "„mode“ muss eines davon sein: {0}",
+  "“{}” was created anew during the rebuild — it was not overwritten and is now called “{}”.": "„{0}“ ist während des Umbaus neu entstanden — es wurde nicht überschrieben und heißt jetzt „{1}“.",
   "„minutes“ must be null or one of: {}": "„minutes“ muss null oder eines davon sein: {0}",
   "The browser stream needs a WebSocket.": "Der Browser-Stream braucht einen WebSocket.",
   "Stopped after {} tool calls: an agenda keeper run needs one read and a few writes — this one kept going.": "Nach {0} Werkzeugaufrufen gestoppt: Ein Lauf des Agenda-Pflegers braucht einmal Lesen und wenige Schreibvorgänge — dieser lief weiter.",
