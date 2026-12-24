@@ -6,6 +6,8 @@
 //   (3) voice, web search and hooks: their fields are locked until read (a key saved on a failed read reset the voice, the address)
 //   (4) hooks: the PUT names its list too; on 409 the hooks saved elsewhere are shown together with the changes made here
 //   (5) web search: whether a key is stored is said per provider, and a key typed for one is not saved for another
+//   (6) usage, at the limit: a switch whose state could not be read is unknown — no switch to press, the reason, "Try again"; it used
+//       to stand on "on" and "off" and could be operated. The two are read independently
 // Counter-tests (in memory, each red): the lock without `!loaded` => (1) · `base` not sent => (2) · the 409's list ignored => (2) · the
 // fieldsets without `disabled` => (3).
 //
@@ -14,12 +16,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { bench, held } from "./fixtures/component-bench.mjs";
 
-const PAGE = "components/settings/AgentHooksSettings.tsx";
-const ENTRY = 'export { AgentHooksSettings } from "@/components/settings/AgentHooksSettings";';
+const PAGE = "components/settings/AgentHooksSettings.tsx", STORED = "components/settings/useStored.tsx";
+const LIMIT = "components/settings/UsageLimit.tsx";
+const ENTRY = 'export { AgentHooksSettings } from "@/components/settings/AgentHooksSettings"; export { UsageLimit } from "@/components/settings/UsageLimit";';
 const refused = { status: 502, json: { error: "backend restarting" } };
 
 async function page(replace) {
-  const b = await bench({ entry: ENTRY, replace: replace ? { [PAGE]: replace } : {} });
+  const b = await bench({ entry: ENTRY, replace: replace ? (Array.isArray(replace) ? { [PAGE]: replace } : replace) : {} });
   b.on("GET", /^\/api\/agent-hooks$/, () => ({ hooks: [], events: ["PreToolUse"] }));
   b.on("GET", /^\/api\/tts\/config$/, () => ({ hasKey: false, voiceId: "own-voice" }));
   b.on("GET", /^\/api\/web-search$/, () => ({ provider: "searxng", baseUrl: "https://searx.example.org", hasKey: false }));
@@ -157,11 +160,37 @@ async function searchKeys(replace) {
   } finally { await b.close(); }
 }
 
+async function unknownSwitches(replace) {
+  const b = await page(replace);
+  try {
+    const switches = () => [...b.doc.querySelectorAll('[role="switch"]')].map((x) => x.getAttribute("aria-checked"));
+    const tryAgain = () => [...b.doc.querySelectorAll("button")].filter((x) => x.textContent.trim() === "Try again");
+    b.on("GET", /^\/api\/auto-continue$/, () => refused);
+    b.on("GET", /^\/api\/credit-gate$/, () => ({})); // an answer that says nothing
+    b.render(b.h(b.M.UsageLimit));
+    await b.until(() => tryAgain().length === 2, "both say that they could not be read");
+    assert.deepEqual(switches(), [], "nothing to press, nothing claimed");
+    assert.equal(b.doc.querySelectorAll("[data-unknown]").length, 2);
+    assert.match(b.doc.body.textContent, /backend restarting/);
+    // Stored: the opposite of both defaults.
+    b.on("GET", /^\/api\/auto-continue$/, () => ({ enabled: false, waiting: [] }));
+    b.on("GET", /^\/api\/credit-gate$/, () => ({ enabled: true, threshold: 97, provider: "claude" }));
+    b.click(tryAgain()[0]);
+    await b.until(() => switches().length === 1, "the first one");
+    assert.deepEqual(switches(), ["false"], "the other one stays unknown");
+    b.click(tryAgain()[0]);
+    await b.until(() => switches().length === 2, "both");
+    assert.deepEqual(switches(), ["false", "true"]);
+    assert.match(b.doc.body.textContent, /97/);
+  } finally { await b.close(); }
+}
+
 test("(1) a rule is not saved before the list was read", () => unread());
 test("(2) a rule added meanwhile is not dropped", () => meanwhile());
 test("(3) voice, web search and hooks are locked until read", () => others());
 test("(4) hooks saved elsewhere are not dropped, nor the changes made here", () => hooksMeanwhile());
 test("(5) a search key belongs to its provider", () => searchKeys());
+test("(6) a switch at the limit that could not be read is unknown", () => unknownSwitches());
 
 test("counter-tests: each sabotage is caught", async () => {
   const green = [];
@@ -173,7 +202,9 @@ test("counter-tests: each sabotage is caught", async () => {
     ["the 409's hooks replace the own changes", hooksMeanwhile, [["withOwnChanges(conflict.hooks, base, hooks)", "conflict.hooks"]]],
     ["one hasKey for all providers", searchKeys, [["placeholder={hasKeys[provider] ?", "placeholder={hasKeys.brave ?"]]],
     ["the typed key follows the choice", searchKeys, [['setProvider(e.target.value); setApiKey("");', "setProvider(e.target.value);"]]],
-    ["a failed read counts as read", others, [['.catch((e) => setError(String((e as Error).message)));', '.catch((e) => { setError(String((e as Error).message)); setLoaded(true); });']]],
+    ["a failed read counts as read", others, { [STORED]: [['.catch((e) => setError(String((e as Error).message)));', '.catch((e) => { setError(String((e as Error).message)); setLoaded(true); });']] }],
+    ["an unread switch stands on its default", unknownSwitches, { [LIMIT]: [["useState<boolean | null>(null);\n  const [waiting", "useState<boolean | null>(true);\n  const [waiting"]] }],
+    ["an answer without a state counts as off", unknownSwitches, { [LIMIT]: [["if (!g) throw new Error(t(\"The response does not state the state of the gate.\"));\n    return g;", "return g ?? { on: false, threshold: 99 };"]] }],
   ]) {
     try { await check(replace); green.push(name); } catch (e) { if (/anchor not exactly once|Build failed/.test(String(e))) throw e; }
   }

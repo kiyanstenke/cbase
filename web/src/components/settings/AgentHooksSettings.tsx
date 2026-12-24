@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { RemoveButton, field, ghost, primary, select } from "@/components/CbKit";
 import { Group } from "@/components/settings/SettingsKit";
+import { useStored } from "@/components/settings/useStored";
 
 // Settings page "Hooks": Claude-Code-style hooks for the own harness (loop engine, i.e. third-party providers such as Nebius). Each
 // hook runs a shell command on an agent event; the command gets the event as JSON on stdin. PreToolUse can block a tool (exit code
@@ -15,27 +16,6 @@ import { Group } from "@/components/settings/SettingsKit";
 // the docs, not on the page.
 
 interface Hook { event: string; matcher: string; command: string; }
-
-/** Reads a block's stored value once. Every PUT of this page REPLACES what is stored with what the fields show, and before loading they
- *  show defaults nobody chose (an empty list, the default voice): until `loaded`, a block's fields and buttons are disabled. A failed
- *  read names the reason and offers another try — it is not an empty value. */
-function useStored<T>(path: string, take: (d: T) => void) {
-  const t = useT();
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState("");
-  const load = () => {
-    setError("");
-    api<T>(path).then((d) => { take(d); setLoaded(true); }).catch((e) => setError(String((e as Error).message)));
-  };
-  useEffect(load, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const failed = !loaded && error ? (
-    <div role="alert" className="flex items-center gap-2 px-3.5 py-2.5 text-[12px] text-danger">
-      <span className="min-w-0 flex-1">{error}</span>
-      <button type="button" onClick={load} className={`${ghost} shrink-0`}>{t("Try again")}</button>
-    </div>
-  ) : null;
-  return { loaded, failed };
-}
 
 const sameHook = (a: Hook, b: Hook) => a.event === b.event && a.matcher === b.matcher && a.command === b.command;
 /** The stored list with the changes made here on the older one (`base`): what this page added or edited stays, what it removed goes. */

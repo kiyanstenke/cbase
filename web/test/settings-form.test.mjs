@@ -50,7 +50,7 @@ const short = (p) => path.relative(repo, p);
 // What is in the folder and is NO page. Everything else is one — so a new page automatically falls under every rule here
 // instead of waiting for a list nobody updates. `UsageKit.tsx` carries only the building blocks that the Usage subpages
 // share — the subpages themselves (`Usage<Subpage>.tsx`) are pages and stand under every rule here.
-const NO_PAGE = new Set(["SettingsKit.tsx", "SettingsModal.tsx", "UsageKit.tsx"]);
+const NO_PAGE = new Set(["SettingsKit.tsx", "SettingsModal.tsx", "UsageKit.tsx", "useStored.tsx"]);
 
 function files() {
   return fs.readdirSync(DIR).filter((n) => n.endsWith(".tsx")).sort();

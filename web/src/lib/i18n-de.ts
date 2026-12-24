@@ -2305,6 +2305,7 @@ export const DE: Record<string, string> = {
   "In the catalogue here: {n} skills · ~{token} tokens per request": "Im Katalog hier: {n} Skills · ~{token} Token je Anfrage",
   "Catalogue not readable": "Katalog nicht lesbar",
   "The response carried no numbers.": "Die Antwort trug keine Zahlen.",
+  "The response does not state the state of the gate.": "Die Antwort nennt den Stand der Sperre nicht.",
   "The server did not say whether this skill is hidden here — reload the page; if it stays like this, the server is older than this interface.": "Der Server hat nicht gesagt, ob dieser Skill hier ausgeblendet ist — Seite neu laden; bleibt es so, ist der Server älter als diese Oberfläche.",
 
   "Background tasks": "Background Tasks",
@@ -4488,6 +4489,7 @@ export const DE: Record<string, string> = {
   "Narrow lines": "Schmale Zeilen",
   "Next match": "Nächster Treffer",
   "Not found: {path}": "Nicht gefunden: {path}",
+  "Not known yet": "Noch nicht bekannt",
   "Note##alert": "Hinweis",
   "Open as tab": "Als Tab öffnen",
   "Previous match": "Vorheriger Treffer",

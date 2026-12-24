@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, loadArchiveChat, type LimitWait } from "@/lib/api";
 import { CREDIT_GATE_PERCENT, isGateWaitRow, loadCreditGate, setCreditGate } from "@/lib/credit";
 import { openCodingChat } from "@/lib/chat-jump";
@@ -8,6 +8,7 @@ import { closeSettings } from "@/lib/settings-jump";
 import { dateLocale, useT } from "@/lib/i18n";
 import { Toggle } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
+import { useStored } from "@/components/settings/useStored";
 
 // Settings → Usage → At the limit: the two toggles for the behavior at the limit and the runs that are waiting right
 // now. The usage overview names the number of waiting runs and leads here.
@@ -34,15 +35,14 @@ export function UsageLimit() {
   // a label without a number would be meaningless.
   const [threshold, setThreshold] = useState(CREDIT_GATE_PERCENT);
 
-  useEffect(() => {
-    api<{ enabled: boolean; waiting: LimitWait[] }>("/api/auto-continue")
-      .then((d) => { setAutoOn(d.enabled); setWaiting(d.waiting || []); })
-      .catch(() => setAutoOn(true));
-    // The gate has its own route. A failure assumes the server default (OFF) — a gate that is not set slows nothing.
-    loadCreditGate(api)
-      .then((g) => { setGateOn(g ? g.on : false); if (g) setThreshold(g.threshold); })
-      .catch(() => setGateOn(false));
-  }, []);
+  // Both work without anyone watching, one of them holds work back: a state that could not be read is unknown, not the default.
+  const auto = useStored<{ enabled: boolean; waiting: LimitWait[] }>("/api/auto-continue", (d) => { setAutoOn(d.enabled); setWaiting(d.waiting || []); });
+  const gate = useStored(async () => {
+    const g = await loadCreditGate(api);
+    if (!g) throw new Error(t("The response does not state the state of the gate."));
+    return g;
+  }, (g) => { setGateOn(g.on); setThreshold(g.threshold); });
+  const unknown = <span className="text-[12.5px] text-dim" title={t("Not known yet")} data-unknown>—</span>;
 
   async function toggleAuto(next: boolean) {
     setAutoOn(next); // optimistic
@@ -129,8 +129,9 @@ export function UsageLimit() {
           title={t("Continue automatically when the limit resets")}
           info={t("Waits for the 5-hour or weekly reset, even across a restart, and gives up after 12 tries. Credits and spend caps are not waited for. Switching this off discards waiting runs, except those held by the switch below.")}
         >
-          <Toggle on={autoOn !== false} onClick={() => toggleAuto(!(autoOn !== false))} disabled={autoOn === null} />
+          {autoOn === null ? unknown : <Toggle on={autoOn} onClick={() => toggleAuto(!autoOn)} />}
         </Row>
+        {auto.failed}
 
         {/* ── Credit gate: from 99% start nothing new ──
             The label says explicitly what it can NOT do. Whether credit is consumed beyond the window is decided by the
@@ -145,8 +146,9 @@ export function UsageLimit() {
             hint={t("Claude only.")}
             info={t("New work waits for the reset; the chat offers a button to let one turn through. Work already running can still spend credits — only your Claude account can stop that.")}
           >
-            <Toggle on={!!gateOn} onClick={() => toggleGate(!gateOn)} disabled={gateOn === null} />
+            {gateOn === null ? unknown : <Toggle on={gateOn} onClick={() => toggleGate(!gateOn)} />}
           </Row>
+          {gate.failed}
         </div>
       </Group>
     </div>
