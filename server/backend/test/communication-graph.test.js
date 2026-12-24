@@ -419,7 +419,8 @@ test("subagent in the child chat: graph:<startId>:<agentId> reaches it from the 
     const w = newWorkflow(ws, "Sub Run", [START, { id: "n1", type: "instruction", title: "Eins", text: "WORK SUBSTART" }, END]);
     const { startId, runId } = await inBackgroundStart({ chat, root }, w, "s");
     await gate.reached("limit-s");
-    const agentId = fs.readFileSync(path.join(root, "sub-id"), "utf8");
+    // The subagent may stand at its gate before the node agent has read the answer that names it.
+    const agentId = await waitForTruthy(() => { try { return fs.readFileSync(path.join(root, "sub-id"), "utf8"); } catch { return null; } }, "id of the subagent");
     const ue = await json(`${base}/api/chats/${chat.id}/communication`);
     const sub = ue.graphRuns.entries[0].subagents.find((a) => a.agentId === agentId);
     assert.equal(sub?.address, `graph:${startId}:${agentId}`, JSON.stringify(ue.graphRuns));

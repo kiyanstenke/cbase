@@ -385,12 +385,14 @@ function end() {
   process.exit(done ? 0 : 3);
 }
 
-// The gate: the fake reports that it stands in front of it and waits until the test opens it.
+// The gate: the fake reports that it stands in front of it and waits until the test opens it. What the server wrote to stdin
+// BEFORE that is read by then: the timer that sees the open gate runs ahead of the poll phase of the same round, so the way on
+// leads over setImmediate, behind it. Without that a body that calls \`anTheLimit()\` next misses a message already delivered.
 function gate(name) {
   const file = path.join(LOCATION, "gates", name);
   try { fs.writeFileSync(file + ".waiting", String(process.pid)); } catch {}
   return new Promise((resolve) => {
-    const t = setInterval(() => { if (fs.existsSync(file)) { clearInterval(t); resolve(); } }, 20);
+    const t = setInterval(() => { if (fs.existsSync(file)) { clearInterval(t); setImmediate(resolve); } }, 20);
   });
 }
 
