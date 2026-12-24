@@ -170,7 +170,7 @@ function pushVerdictForNote(ev) {
   const scheduledAlways = (kind === "question" || kind === "approval") && isScheduledTurn(chat);
   return {
     category: kind,
-    push: scheduledAlways || notifications.pushAllowed(kind, choice, global),
+    push: scheduledAlways || ev?.alwaysPush === true || notifications.pushAllowed(kind, choice, global),
     // On the lock screen the CHAT NAME is on top and the kind below it. The bell's title
     // ("Question: Foo") stays as it is — it reads better in a list there.
     pushTitle: ev?.chatTitle || chat?.title || "",
