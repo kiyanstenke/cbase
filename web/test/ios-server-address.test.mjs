@@ -62,6 +62,6 @@ print(String(decoding: try! JSONSerialization.data(withJSONObject: results), as:
 
 test("connect takes the secured address over before it stores the address and keeps the client", () => {
   const body = SOURCE.slice(SOURCE.indexOf("func connect() async"), SOURCE.indexOf("func refreshGatewayInfo()"));
-  const order = ['getWithAddress("/gw/info")', "ServerAddress.secured(url, answeredAt: answeredAt)", "nextClient = APIClient(baseURL: secured)", "defaults.set(serverAddress", "client = nextClient"].map((s) => body.indexOf(s));
+  const order = ['getWithAddress("/gw/info")', "ServerAddress.secured(url, answeredAt: answeredAt)", "nextClient = client(for: secured)", "defaults.set(serverAddress", "client = nextClient"].map((s) => body.indexOf(s));
   assert.ok(order.every((n, i) => n > (order[i - 1] ?? 0)), `order in connect: ${order}`);
 });

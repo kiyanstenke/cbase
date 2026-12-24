@@ -1483,8 +1483,8 @@ test("Web ↔ iOS (f3): in gateway operation the machine comes only from /gw/hos
   assert.deepEqual(web, { sources: "/gw/host", failure: "last value stays", name: "Server" },
     "both sides take another source than /gw/host in gateway operation — in the user container the resources' `host` is only its own allotment (sysbox virtualises /proc/meminfo)");
 
-  // The premise on iOS: there is ONLY gateway operation. The one APIClient is built by SessionStore.connect, and it is
-  // assigned only behind `guard info.gateway`. If that fell, iOS would need the rule WITHOUT gateway (web: `host` of the
+  // The premise on iOS: there is ONLY gateway operation. The one APIClient is built by SessionStore (`client(for:)`), and connect
+  // assigns it only behind `guard info.gateway`; every later one is built for the address of the one before. If that fell, iOS would need the rule WITHOUT gateway (web: `host` of the
   // resources, "This machine") — and nobody binds that here.
   const SESSION = "mobile/CbaseMobile/Models/SessionStore.swift";
   const app = path.join(repo, "mobile", "CbaseMobile");
@@ -1492,12 +1492,13 @@ test("Web ↔ iOS (f3): in gateway operation the machine comes only from /gw/hos
   const builder = swiftFiles(app).filter((p) => /\bAPIClient\((?!baseURL: baseURL, cookies:)/.test(withoutComments(fs.readFileSync(p, "utf8")))).map((p) => path.relative(repo, p));
   const sess = withoutComments(readRepo(SESSION));
   const connect = inBracket(sess, /\bfunc connect\(\)\s*(?:async\s*)?(?:throws\s*)?\{/, SESSION, "func connect()");
-  const build = connect.match(/\b(?:let|var)\s+(\w+)\s*=\s*APIClient\(/);
+  const build = connect.match(/\b(?:let|var)\s+(\w+)\s*=\s*client\(for: url\)/);
   const watchdog = connect.search(/\bguard\s+\w+\.gateway\s+else\s*\{\s*throw\b/);
-  const sets = [...sess.matchAll(/(?<![.\w])(?:self\.)?client\s*=(?!=)\s*(\w+)/g)].map((m) => m[1]);
+  const sets = [...sess.matchAll(/(?<![.\w])(?<!let )(?:self\.)?client\s*=(?!=)\s*([^\n;]+)/g)].map((m) => m[1]);
+  const sameServer = ["client.map { client(for: $0.baseURL) }", "self.client(for: client.baseURL)"];
   const ops = builder.length === 1 && builder[0] === SESSION && build && watchdog >= 0
     && connect.search(new RegExp(String.raw`\bclient\s*=\s*${build[1]}\b`)) > watchdog
-    && sets.every((w) => w === "nil" || w === build[1])
+    && sets.every((w) => w === "nil" || w === build[1] || sameServer.includes(w))
     ? "always gateway"
     : `not proven (APIClient built in: ${builder.join(", ") || "—"}; guard …gateway ${watchdog >= 0 ? "present" : "missing"}; client = ${sets.join(", ")})`;
   console.log(`  [Web↔iOS machine] iOS operation: ${ops}`);
@@ -1742,9 +1743,11 @@ test("Web ↔ iOS (f6): the machine (/gw/host) waits for no other request — no
 
   // iOS, the return from the background
   const shell = withoutComments(readRepo(SHELL_IOS));
-  const phase = inBracket(shell, /\.onChange\(of:\s*scenePhase\)\s*\{/, SHELL_IOS, ".onChange(of: scenePhase)");
+  const change = inBracket(shell, /\.onChange\(of:\s*scenePhase\)\s*\{/, SHELL_IOS, ".onChange(of: scenePhase)");
+  assert.match(change, /^\s*guard scenePhase == \.active else \{[^}]*\}\s*comeBack\(\)\s*$/, `${SHELL_IOS}: the return no longer leads straight to comeBack()`);
+  const phase = inBracket(shell, /\bprivate func comeBack\(\)\s*\{/, SHELL_IOS, "comeBack()");
   const call = phase.match(/\bservices\?\.(\w+)\(/);
-  assert.ok(call, `${SHELL_IOS}: no call \`services?.…(\` in .onChange(of: scenePhase) — update the anchor`);
+  assert.ok(call, `${SHELL_IOS}: no call \`services?.…(\` in comeBack() — update the anchor`);
   const waitingBack = [...phase.slice(0, call.index).matchAll(/\bawait\b/g)].length;
   const method = inBracket(iosQ, new RegExp(String.raw`\bfunc ${call[1]}\(\)[^{\n]*\{`), RULES_IOS, `func ${call[1]}()`);
   const returning = waitingBack ? `waits: services?.${call[1]}() behind ${waitingBack} await`

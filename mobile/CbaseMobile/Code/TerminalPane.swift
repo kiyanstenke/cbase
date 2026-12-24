@@ -301,10 +301,10 @@ final class TerminalSession: ObservableObject, Identifiable {
                         }
                         if self.take(payload, replace: replaceFirst) { replaceFirst = false }
                     }
-                } catch let error as APIError where (400..<500).contains(error.status) {
+                } catch let error as APIError where (400..<500).contains(error.status) && !error.isUnauthorized {
                     denied = error
                 } catch {
-                    // Connection dropped: reconnect below.
+                    // Connection dropped, or the session ended (it goes on after signing in again): reconnect below.
                 }
                 if let denied {
                     self?.error = denied.localizedDescription

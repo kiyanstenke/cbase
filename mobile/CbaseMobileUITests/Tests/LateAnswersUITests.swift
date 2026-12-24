@@ -167,6 +167,69 @@ final class LateAnswersUITests: CbaseUITestBase {
         attach(app, "An ended session")
     }
 
+    /// The sign-in lies over the app that stood there: the open form is there again with its text, the refusal of a request the ended session
+    /// had sent does not end the next one, and the form can be saved.
+    /// Counter-tests: without `shellStands = true` the form is gone (red); without `era == ended.era` the late refusal leads to the login (red).
+    func testAFormOutlivesAnEndedSession() throws {
+        let (server, app) = try formUnderAnEndedSession()
+        signIn(app)
+        let field = app.descendants(matching: .any)["scheduled-instructions"].firstMatch
+        XCTAssertTrue(waitUntilHittable(field, timeout: 20), "The open form is gone")
+        XCTAssertEqual(field.value as? String, "Test the nightly build", "The text of the form is gone")
+        XCTAssertFalse(app.textFields["login-username"].exists)
+        let polls = fixtureSeen(server, "GET /api/project-services")
+        answer(server, ["release": true])
+        XCTAssertTrue(waitForFixture(timeout: 40) { self.fixtureSeen(server, "GET /api/project-services") >= polls + 2 }, "The app asks nothing any more")
+        XCTAssertFalse(app.textFields["login-username"].exists, "The refusal of an earlier session ended this one")
+        attach(app, "A form after signing in again")
+        app.buttons["scheduled-save"].tap()
+        XCTAssertTrue(waitForFixture(timeout: 10) { (self.fixtureJSON(server + "/fixture/scheduled")?["attachments"] as? [[String: Any]])?.isEmpty == false }, "The form cannot be saved")
+    }
+
+    /// Somebody else signs in where a session ended: nothing of the one before is there.
+    /// Counter-test: without the comparison of the accounts in `SessionStore.begin` the form stands there (red).
+    func testAnotherAccountFindsNothingOfTheOneBefore() throws {
+        let (server, app) = try formUnderAnEndedSession()
+        let other: [String: Any] = ["username": "somebody-else", "role": "user"]
+        answer(server, ["method": "POST", "path": "/gw/login", "json": ["user": other]])
+        signIn(app)
+        XCTAssertTrue(waitUntilHittable(app.buttons["overview-new-chat"], timeout: 25), "The new shell does not come")
+        XCTAssertFalse(app.descendants(matching: .any)["scheduled-instructions"].exists, "The form of the one before is there")
+    }
+
+    private func signIn(_ app: XCUIApplication) {
+        clearAndType(app.textFields["login-username"], "mobile-fixture")
+        clearAndType(app.secureTextFields["login-password"], "fixture-password")
+        app.buttons["login-submit"].tap()
+        // "Save Password?" belongs to the app's window or to the system, depending on the iOS version.
+        let later = app.buttons["Not Now"]
+        if later.waitForExistence(timeout: 4) { later.tap() }
+    }
+
+    /// A new scheduled job with text in it, a request of this session under way that will be refused only at `release`, and the session over.
+    private func formUnderAnEndedSession() throws -> (String, XCUIApplication) {
+        let server = try requireFixture()
+        let over: [String: Any] = ["error": "Not signed in", "gateway": true]
+        let app = launchApp(server: server, preparation: {
+            self.answer(server, ["method": "POST", "path": "/gw/login", "json": ["user": ["username": "mobile-fixture", "role": "admin"]]])
+        })
+        normalizeToChatsOverview(app)
+        openCategory(app, "scheduled")
+        app.buttons["scheduled-new"].tap()
+        let field = app.descendants(matching: .any)["scheduled-instructions"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("Test the nightly build")
+        answer(server, ["path": "/api/workspaces", "hold": true, "times": 1, "status": 401, "json": over])
+        // Every return to the app asks for the workspaces.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(waitForFixture(timeout: 15) { self.held(server) == 1 }, "No request is under way: this proves nothing")
+        answer(server, ["path": "/api/project-services", "status": 401, "times": 1, "json": over])
+        XCTAssertTrue(waitUntilHittable(app.textFields["login-username"], timeout: 45), "The ended session does not lead to the login")
+        return (server, app)
+    }
+
     /// The server writes to this app in its language and with its clock: said at the start and on every return, not only when it is changed.
     /// Counter-test: without `reportLanguage` in `AppShell` nothing is said (red).
     func testTheAppSaysItsLanguageAndZone() throws {

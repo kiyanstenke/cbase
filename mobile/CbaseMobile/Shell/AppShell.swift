@@ -399,18 +399,13 @@ struct AppShell: View {
         // otherwise have stayed at "still loading" until the user changes scope.
         .onChange(of: scenePhase) {
             guard scenePhase == .active else { state.codeDrafts.write(); return }
-            // First the event stream: its "init" carries the current list of running chats. Without this rebuild the UI would show the run
-            // state from before the background and correct it only at some point, visibly.
-            state.restartEventStream()
-            session.reportLanguage()
-            // The service values wait for nothing: the tick restarts at once and aborts a query hanging on a dead socket (they used to sit
-            // behind chat list, workspaces and `/api/usage`).
-            services?.newStart()
-            Task {
-                await state.chatList?.load()
-                await state.loadWorkspaces()
-                await usage?.refresh()
-            }
+            comeBack()
+        }
+        // Signed in again over the standing shell: what failed in between is read again.
+        .onChange(of: session.phase) {
+            guard session.phase == .ready else { return }
+            NotificationCenter.default.post(name: .cbaseSignedInAgain, object: nil)
+            comeBack()
         }
         .sheet(isPresented: $state.showSettings) {
             SettingsView()
@@ -424,6 +419,21 @@ struct AppShell: View {
                 .environmentObject(state)
                 .environmentObject(session)
                 .cbSheet(.whole)
+        }
+    }
+
+    private func comeBack() {
+        // First the event stream: its "init" carries the current list of running chats. Without this rebuild the UI would show the run
+        // state from before the background and correct it only at some point, visibly.
+        state.restartEventStream()
+        session.reportLanguage()
+        // The service values wait for nothing: the tick restarts at once and aborts a query hanging on a dead socket (they used to sit
+        // behind chat list, workspaces and `/api/usage`).
+        services?.newStart()
+        Task {
+            await state.chatList?.load()
+            await state.loadWorkspaces()
+            await usage?.refresh()
         }
     }
 

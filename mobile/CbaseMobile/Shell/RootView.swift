@@ -1,8 +1,15 @@
 import SwiftUI
 import UIKit
 
+extension Notification.Name {
+    /// The session that ended goes on, over the shell that stood (`SessionStore.shellStands`).
+    static let cbaseSignedInAgain = Notification.Name("cbase.signed-in-again")
+}
+
 struct RootView: View {
     @EnvironmentObject private var session: SessionStore
+    @EnvironmentObject private var theme: ThemeStore
+    @State private var cover = SignInCover()
     /// Boot splash as in the desktop client — runs once per cold start over everything,
     /// while `bootstrap()` sets up the connection in the background.
     @State private var showBootSplash = BootSplashView.isEnabled
@@ -12,18 +19,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Group {
-                switch session.phase {
-                case .connecting:
-                    LoadingScreen(title: L("Connecting to cbase…"))
-                case .startingEnvironment:
-                    LoadingScreen(title: L("Starting your server environment…"))
-                case .needsLogin(let setup):
-                    LoginView(setup: setup)
-                case .connectionFailed(let message):
-                    ConnectionView(error: message)
-                case .needsNewerApp:
-                    NeedsNewerAppView()
-                case .ready:
+                if session.phase == .ready || session.shellStands {
                     AppShell()
                         .overlay(alignment: .top) {
                             if showOlderServerNotice {
@@ -36,6 +32,8 @@ struct RootView: View {
                                 .transition(.move(edge: .top).combined(with: .opacity))
                             }
                         }
+                } else {
+                    SessionPage()
                 }
             }
             .animation(.easeInOut(duration: 0.2), value: session.phase)
@@ -49,6 +47,67 @@ struct RootView: View {
             }
         }
         .task { await session.bootstrap() }
+        .onChange(of: session.shellStands && session.phase != .ready, initial: true) { _, covered in
+            if covered {
+                cover.show(SessionPage().environmentObject(session).environmentObject(theme)
+                    .cbAccentRoot().preferredColorScheme(theme.preference.colorScheme).background(WindowLevel()).background(WindowFont()))
+            } else {
+                cover.hide()
+            }
+        }
+    }
+}
+
+/// Every page of the session store that is not the shell.
+private struct SessionPage: View {
+    @EnvironmentObject private var session: SessionStore
+
+    var body: some View {
+        switch session.phase {
+        case .connecting:
+            LoadingScreen(title: L("Connecting to cbase…"))
+        case .startingEnvironment:
+            LoadingScreen(title: L("Starting your server environment…"))
+        case .needsLogin(let setup):
+            LoginView(setup: setup)
+        case .connectionFailed(let message):
+            ConnectionView(error: message)
+        case .needsNewerApp:
+            NeedsNewerAppView()
+        case .ready:
+            Color.clear
+        }
+    }
+}
+
+/// The sign-in over a standing shell (`SessionStore.shellStands`), in a window of its own: a page inside the shell's window would lie below
+/// its open sheets, and taking the shell away would take their unsaved text along.
+@MainActor
+private final class SignInCover {
+    private var window: UIWindow?
+    private weak var below: UIWindow?
+
+    func show(_ page: some View) {
+        guard window == nil, let below = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow),
+              let scene = below.windowScene else { return }
+        below.endEditing(true)
+        // VoiceOver reads only what is seen.
+        below.accessibilityElementsHidden = true
+        self.below = below
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .normal + 1
+        window.rootViewController = UIHostingController(rootView: page)
+        window.makeKeyAndVisible()
+        self.window = window
+    }
+
+    func hide() {
+        guard let window else { return }
+        window.endEditing(true)
+        window.isHidden = true
+        self.window = nil
+        below?.accessibilityElementsHidden = false
+        below?.makeKey()
     }
 }
 

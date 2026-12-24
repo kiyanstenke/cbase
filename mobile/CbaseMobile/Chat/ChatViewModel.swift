@@ -207,7 +207,7 @@ final class ChatViewModel: ObservableObject {
     var reconcileError = "" // internal, for extensions
     /// Return from the background: the stream is reconnected — for the Coding chat and the agent overlay
     /// alike, because both use this model.
-    private var foregroundObserver: (any NSObjectProtocol)?
+    private var returnObservers: [any NSObjectProtocol] = []
     /// An instance switch came mid-turn: fetch the history at the run end so its separator is there (`historyAfterInstanceSwitch`).
     var historyAfterRun = false // internal, for extensions
     var messageOutputBaseline = 0 // internal, for extensions
@@ -290,13 +290,11 @@ final class ChatViewModel: ObservableObject {
         }
         // Back from the background: RECONNECT the stream. `ChatView` alone used to call `reloadChatAndLog()` + `start()` on the switch
         // to `.active` — the reload replaced the open bubble mid-turn, and `start()`
-        // did nothing because the old (often dead) stream still stood.
-        foregroundObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.willEnterForegroundNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reconnect() }
+        // did nothing because the old (often dead) stream still stood. The same after signing in again over the open chat.
+        returnObservers = [UIApplication.willEnterForegroundNotification, .cbaseSignedInAgain].map {
+            NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reconnect() }
+            }
         }
     }
 
@@ -305,7 +303,7 @@ final class ChatViewModel: ObservableObject {
         mentionTask?.cancel()
         logJob?.cancel()
         if let draftObserver { NotificationCenter.default.removeObserver(draftObserver) }
-        if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
+        returnObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     /// Sample points per subagent for the pace: (time, token count). Sliding window, see

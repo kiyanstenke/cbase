@@ -1,5 +1,5 @@
 // The answer of ONE route chosen by the test, for what the fixture otherwise always answers at once and well:
-//   POST /fixture/answer { method?, path, hold: true }                  the request waits until it is let go, then the real route answers
+//   POST /fixture/answer { method?, path, hold: true, status?, json?, times? }  the request waits until it is let go, then the real route answers (or this one)
 //   POST /fixture/answer { method?, path, status?, json, times? }       this answer instead of the route's, `times` times (default: until reset)
 //   POST /fixture/answer { method?, path, cookie: "session=1" }         the route's own answer sets this cookie
 //   POST /fixture/answer { release: true }                              lets everything held go and stops holding
@@ -40,8 +40,9 @@ export async function routesAnswers(ctx) {
     cookies[`${method} ${path}`] = req.headers.cookie || "";
     const rule = rules.find((r) => r.method === method && r.path === path);
     if (!rule) return NEXT;
-    if (rule.hold) { await new Promise((go) => waiting.push(go)); return NEXT; }
     if (rule.cookie) { res.setHeader("Set-Cookie", `${rule.cookie}; Path=/; HttpOnly`); return NEXT; }
     if (--rule.times <= 0) rules = rules.filter((r) => r !== rule);
+    if (rule.hold) await new Promise((go) => waiting.push(go));
+    if (rule.json === undefined) return NEXT;
     return json(res, rule.status, rule.json);
 }

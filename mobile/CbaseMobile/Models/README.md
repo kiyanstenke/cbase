@@ -29,7 +29,7 @@ key), and `nil` means "not delivered", never "empty".
 | `SSERows.swift` | The line separator of BOTH stream readers in `APIClient`: split only at LF, CR, CRLF, like the browser. `AsyncBytes.lines` would also split at U+2028, U+2029 and U+0085, which `JSON.stringify` leaves raw; `web/test/sse-rows-ios.test.mjs` runs it with `xcrun swift` |
 
 The data layer itself lives here too: `APIClient.swift` (the HTTP client; `makeURL` encodes the path ITSELF, never encode before it),
-`JSONValue.swift`, `DecodeHelpers.swift`, `SessionStore.swift` (sign-in, signing out without waiting for the server — cookies gone at once, the farewell carries them itself, `notice` says it if nobody confirmed; the gateway's 401 for an ended session leads to the sign-in the same way —, server address, token, the last `/gw/info` as
+`JSONValue.swift`, `DecodeHelpers.swift`, `SessionStore.swift` (sign-in, signing out without waiting for the server — cookies gone at once, the farewell carries them itself, `notice` says it if nobody confirmed; the gateway's 401 for an ended session leads to the sign-in the same way, but `shellStands`: the app stays under it and comes back for the same account; a refusal counts only for the sign-in its request was sent in, `APIClient.era` —, server address, token, the last `/gw/info` as
 `gatewayInfo` — every read goes through `apply`, which judges the API range and switches to the phase `.needsNewerApp` —, the memory of the older-server notice) and `UsageStore.swift`. A Swift
 module has no imports between its own files; a model that two areas need simply lives in one of them. New models go into the file of
 their topic, never into a new catch-all file; the counterpart on the web is `web/src/lib/api/<topic>.ts`.

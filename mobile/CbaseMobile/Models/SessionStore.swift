@@ -23,6 +23,9 @@ final class SessionStore: ObservableObject {
     /// Why the app is back on the sign-in or connection page, or what the server did not confirm when it went there. Said there, until the
     /// next connection.
     @Published private(set) var notice = ""
+    /// The session ended under an app in use: its shell, with every open sheet and form, stands below the pages of this store (`SignInCover`)
+    /// until the same account is signed in again. Another account or server gets a shell of its own. `user` and `client` stay with it.
+    @Published private(set) var shellStands = false
     /// The last requests of the session before (`leave`), and which departure a late answer belongs to.
     private var goodbyes: Task<Void, Never>?
     private var departure = 0
@@ -50,21 +53,20 @@ final class SessionStore: ObservableObject {
         do {
             var url = try normalizedURL(serverAddress)
             if signedOutOf == url.host() { forgetCookies(of: url) }
-            var nextClient = APIClient(baseURL: url)
+            var nextClient = client(for: url)
             let (info, answeredAt): (GatewayInfo, URL?) = try await nextClient.getWithAddress("/gw/info")
             guard info.gateway else { throw APIError(status: 0, message: L("No cbase gateway is running at this address.")) }
             // A gateway behind TLS redirects a GET to https and refuses every other http request, signing in first of all.
             if let secured = ServerAddress.secured(url, answeredAt: answeredAt) {
                 url = secured
-                nextClient = APIClient(baseURL: secured)
+                nextClient = client(for: secured)
             }
             serverAddress = url.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             defaults.set(serverAddress, forKey: "cbase.mobile.server")
-            nextClient.onSessionEnded = { [weak self, weak nextClient] in
-                Task { @MainActor in if let self, let nextClient { self.sessionEnded(nextClient) } }
-            }
+            if nextClient !== client { shellStands = false }
             client = nextClient
-            user = info.user
+            // Not signed in: the standing shell still belongs to the one it was built for.
+            if info.authenticated || !shellStands { begin(info.user) }
             // Before signing in: a server that no longer speaks this app's level would fail at every later route.
             guard apply(info) else { return }
             if info.authenticated {
@@ -74,11 +76,33 @@ final class SessionStore: ObservableObject {
                 phase = .needsLogin(setup: info.setup)
             }
         } catch {
-            client = nil
-            user = nil
-            gatewayInfo = nil
+            if !shellStands {
+                client = nil
+                user = nil
+                gatewayInfo = nil
+            }
             phase = .connectionFailed(error.localizedDescription)
         }
+    }
+
+    /// The client for a server: the standing shell keeps the one its views hold, everybody else gets a new one.
+    private func client(for url: URL) -> APIClient {
+        if shellStands, let client, client.baseURL == url { return client }
+        let fresh = APIClient(baseURL: url)
+        fresh.onSessionEnded = { [weak self, weak fresh] era in
+            Task { @MainActor in if let self, let fresh { self.sessionEnded(fresh, era: era) } }
+        }
+        return fresh
+    }
+
+    /// A session begins. Whatever was asked before it belongs to another one, and the shell of another account goes.
+    private func begin(_ account: GatewayUser?) {
+        if shellStands, account?.username != user?.username {
+            shellStands = false
+            client = client.map { client(for: $0.baseURL) }
+        }
+        client?.nextEra()
+        user = account
     }
 
     /// Reads `GET /gw/info` again (Settings → About shows the server's build; the server may have been updated since connecting —
@@ -122,13 +146,13 @@ final class SessionStore: ObservableObject {
         struct Credentials: Codable { let username: String; let password: String; let setupToken: String? }
         let token = setup ? setupToken.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         let response: LoginResponse = try await client.post(setup ? "/gw/setup" : "/gw/login", body: Credentials(username: username, password: password, setupToken: token))
-        user = response.user
+        begin(response.user)
         signedOutOf = nil
         departure += 1
         notice = ""
         defaults.set(username, forKey: "cbase.mobile.username")
         // The server may have been updated while the sign-in stood open: judge its range once more before the environment starts.
-        if let info: GatewayInfo = try? await client.get("/gw/info"), !apply(info) { return }
+        if let info: GatewayInfo = try? await self.client?.get("/gw/info"), !apply(info) { return }
         await ensureEnvironment()
     }
 
@@ -139,9 +163,10 @@ final class SessionStore: ObservableObject {
             let _: EnvironmentResponse = try await client.post("/gw/env/ensure")
             dropForeignNotification()
             phase = .ready
+            shellStands = false
             if let pendingPushToken { await registerPushToken(pendingPushToken) }
         } catch let error as APIError where error.isUnauthorized {
-            user = nil
+            if !shellStands { user = nil }
             phase = .needsLogin(setup: false)
         } catch {
             phase = .connectionFailed(error.localizedDescription)
@@ -165,6 +190,8 @@ final class SessionStore: ObservableObject {
             leave(client, signOut: true)
             forgetCookies(of: client.baseURL)
             signedOutOf = client.baseURL.host()
+            // What is still under way speaks of the session that goes.
+            self.client = self.client(for: client.baseURL)
         }
         user = nil
         phase = .needsLogin(setup: false)
@@ -187,12 +214,14 @@ final class SessionStore: ObservableObject {
         }
     }
 
-    /// The session ended on the server while the app was in use (signed out elsewhere, locked, a month of rest): the sign-in page instead of
-    /// an app in which every request fails. `AppState` keeps its place for the same account (`attach`).
-    private func sessionEnded(_ ended: APIClient) {
-        guard client === ended, phase == .ready else { return }
+    /// The session ended on the server while the app was in use (signed out elsewhere, locked, a month of rest): the sign-in page over
+    /// the shell instead of an app in which every request fails. `era`: the session the refused request was sent in; the refusal of an
+    /// earlier one, however late it comes, says nothing about this one.
+    private func sessionEnded(_ ended: APIClient, era: Int) {
+        guard client === ended, era == ended.era, phase == .ready else { return }
+        ended.nextEra()
         forgetCookies(of: ended.baseURL)
-        user = nil
+        shellStands = true
         notice = L("Your session has ended. Please sign in again.")
         phase = .needsLogin(setup: false)
     }
@@ -253,6 +282,7 @@ final class SessionStore: ObservableObject {
 
     func prepareServerChange() {
         if let client { leave(client, signOut: false) }
+        shellStands = false
         client = nil
         user = nil
         gatewayInfo = nil

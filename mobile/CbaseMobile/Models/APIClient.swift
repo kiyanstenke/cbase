@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 enum HTTPMethod: String {
     case get = "GET"
@@ -36,8 +37,13 @@ final class APIClient: @unchecked Sendable {
     private let session: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
-    /// The gateway says that the session is over. THE place that hears it for every request (set by `SessionStore`).
-    var onSessionEnded: (@Sendable () -> Void)?
+    /// The gateway says that the session is over, and which one (`era`). THE place that hears it for every request (set by `SessionStore`).
+    var onSessionEnded: (@Sendable (Int) -> Void)?
+    /// Counts sessions: a request belongs to the one it was sent in, however late its answer comes.
+    private let eras = OSAllocatedUnfairLock(initialState: 0)
+    var era: Int { eras.withLock { $0 } }
+    /// A session began or ended (`SessionStore`).
+    func nextEra() { eras.withLock { $0 += 1 } }
 
     /// `cookies`: these as a header instead of the shared store, and none taken back (`farewell`).
     init(baseURL: URL, cookies: [HTTPCookie]? = nil) {
@@ -75,8 +81,9 @@ final class APIClient: @unchecked Sendable {
 
     /// Like `get`, plus the address the answer came from — after a redirect another one than asked for.
     func getWithAddress<T: Decodable>(_ path: String) async throws -> (value: T, answeredAt: URL?) {
+        let asked = era
         let (data, response) = try await abortAsCancellation { try await self.session.data(for: try self.makeRequest(path, method: .get)) }
-        return (try decoded(data, response), response.url)
+        return (try decoded(data, response, asked: asked), response.url)
     }
 
     /// `timeout` like for `get`, but upward here: an upload of several PDFs is read on the server while being accepted, and the
@@ -118,8 +125,9 @@ final class APIClient: @unchecked Sendable {
         if let timeout { request.timeoutInterval = timeout }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try encoder.encode(body)
+        let asked = era
         let (data, response) = try await abortAsCancellation { try await self.session.data(for: request) }
-        try validate(response: response, data: data)
+        try validate(response: response, data: data, asked: asked)
         return data
     }
 
@@ -164,8 +172,9 @@ final class APIClient: @unchecked Sendable {
 
     func data(_ path: String, query: [URLQueryItem] = []) async throws -> Data {
         let request = try makeRequest(path, method: .get, query: query)
+        let asked = era
         let (data, response) = try await abortAsCancellation { try await self.session.data(for: request) }
-        try validate(response: response, data: data)
+        try validate(response: response, data: data, asked: asked)
         return data
     }
 
@@ -181,12 +190,13 @@ final class APIClient: @unchecked Sendable {
         // The server packs the whole tree before the first bytes flow. 45 s (the session default) would be too tight for large
         // folders.
         request.timeoutInterval = 600
+        let asked = era
         let (tempURL, response) = try await abortAsCancellation { try await self.session.download(for: request) }
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             // The error body is JSON and small — read it for the message, then discard.
             let body = (try? Data(contentsOf: tempURL)) ?? Data()
             try? FileManager.default.removeItem(at: tempURL)
-            try validate(response: response, data: body)
+            try validate(response: response, data: body, asked: asked)
         }
         let name = Self.filename(from: response) ?? fallbackName
         let folder = FileManager.default.temporaryDirectory
@@ -222,8 +232,9 @@ final class APIClient: @unchecked Sendable {
             let task = Task {
                 do {
                     let request = try makeRequest(path, method: .get, query: query)
+                    let asked = era
                     let (bytes, response) = try await session.bytes(for: request)
-                    try validate(response: response, data: Data())
+                    try validate(response: response, data: Data(), asked: asked)
                     // `sseLines`, not `.lines`: that also split at U+2028/U+2029/U+0085 in the JSON (SSERows.swift).
                     for try await line in bytes.sseLines {
                         try Task.checkCancellation()
@@ -249,8 +260,9 @@ final class APIClient: @unchecked Sendable {
             let task = Task {
                 do {
                     let request = try makeRequest(path, method: .get, query: query)
+                    let asked = era
                     let (bytes, response) = try await session.bytes(for: request)
-                    try validate(response: response, data: Data())
+                    try validate(response: response, data: Data(), asked: asked)
                     var event = "message"
                     // `sseLines`, not `.lines` (SSERows.swift) — empty lines now come along and reset `event`.
                     for try await line in bytes.sseLines {
@@ -347,12 +359,13 @@ final class APIClient: @unchecked Sendable {
     }
 
     private func execute<T: Decodable>(_ request: URLRequest) async throws -> T {
+        let asked = era
         let (data, response) = try await abortAsCancellation { try await self.session.data(for: request) }
-        return try decoded(data, response)
+        return try decoded(data, response, asked: asked)
     }
 
-    private func decoded<T: Decodable>(_ data: Data, _ response: URLResponse) throws -> T {
-        try validate(response: response, data: data)
+    private func decoded<T: Decodable>(_ data: Data, _ response: URLResponse, asked: Int) throws -> T {
+        try validate(response: response, data: data, asked: asked)
         do {
             return try decoder.decode(T.self, from: data)
         } catch {
@@ -360,14 +373,14 @@ final class APIClient: @unchecked Sendable {
         }
     }
 
-    private func validate(response: URLResponse, data: Data) throws {
+    private func validate(response: URLResponse, data: Data, asked: Int) throws {
         guard let http = response as? HTTPURLResponse else {
             throw APIError(status: 0, message: L("Invalid server response"))
         }
         guard (200..<300).contains(http.statusCode) else {
             let decoded = try? decoder.decode([String: JSONValue].self, from: data)
             // Only the gateway's own 401 speaks of the session (`gateway: true`); a wrong password or a token somewhere behind it does not.
-            if http.statusCode == 401, decoded?["gateway"]?.boolValue == true { onSessionEnded?() }
+            if http.statusCode == 401, decoded?["gateway"]?.boolValue == true { onSessionEnded?(asked) }
             // Behind the tunnel a long request ends with 524 and an HTML page — without text from the body the status code stands
             // there (never an empty message).
             let fromBody = (decoded?["error"]?.stringValue ?? decoded?["detail"]?.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines)
