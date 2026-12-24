@@ -49,10 +49,7 @@ final class ChildChatsUITests: CbaseUITestBase {
         attach(app, "Child chats: the section")
 
         let more = app.buttons["chat-tree-more-\(notes)"]
-        // At half height the search field floats over the lower rows and takes their taps: the sheet is pulled up first.
-        app.navigationBars["Agenda"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-            forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
-        XCTAssertTrue(waitUntil(timeout: 5) { app.navigationBars["Agenda"].frame.minY < app.frame.height / 4 }, "The sheet did not come up")
+        pullUp(app)
         XCTAssertTrue(roleInSheet(app, more), "\"Show more\" is not reachable")
         more.tap()
         let text = element(app, "chat-tree-report-\(notes)")
@@ -88,6 +85,7 @@ final class ChildChatsUITests: CbaseUITestBase {
         app.buttons["unread-again"].firstMatch.tap()
         XCTAssertTrue(app.buttons["chat-tree-member-\(notes)"].waitForExistence(timeout: 10), "\"Try again\" brought no rows")
 
+        pullUp(app)
         let add = app.buttons["chat-role-edit"]
         XCTAssertTrue(roleInSheet(app, add), "\"Add role\" is missing")
         XCTAssertEqual(add.label, "Add role")
@@ -112,6 +110,12 @@ final class ChildChatsUITests: CbaseUITestBase {
         XCTAssertEqual(stored.label, "You only review.")
         XCTAssertEqual((fixtureJSON(server + "/fixture/state")?["lastChatPatch"] as? [String: Any])?["role"] as? String, "You only review.")
         attach(app, "Role: stored")
+    }
+    /// At half height the search field floats over the lower rows and takes their taps, although they count as hittable.
+    private func pullUp(_ app: XCUIApplication) {
+        app.navigationBars["Agenda"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
+        XCTAssertTrue(waitUntil(timeout: 5) { app.navigationBars["Agenda"].frame.minY < app.frame.height / 4 }, "The sheet did not come up")
     }
     private func tree(role: String) -> [String: Any] {
         let member = { (id: String, title: String, parent: Any, role: String) -> [String: Any] in

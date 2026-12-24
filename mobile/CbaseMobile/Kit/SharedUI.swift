@@ -291,6 +291,8 @@ struct InlineError: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
                 .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
+                // The sign says nothing the text does not: VoiceOver and an identifier meet the text alone, not a "Warning" before it.
+                .accessibilityRepresentation { Text(message) }
         }
     }
 }

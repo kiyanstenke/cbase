@@ -224,8 +224,10 @@ struct ChatRoleSheet: View {
                         .foregroundStyle(tooLong ? Color.red : CbColor.textMuted)
                 }
                 if !error.isEmpty {
-                    Label(L("The role was not saved: {error}", ["error": error]), systemImage: "exclamationmark.circle")
+                    let reason = L("The role was not saved: {error}", ["error": error])
+                    Label(reason, systemImage: "exclamationmark.circle")
                         .foregroundStyle(.red)
+                        .accessibilityRepresentation { Text(reason) } // without the sign, as InlineError
                         .accessibilityIdentifier("chat-role-error")
                 }
             }
