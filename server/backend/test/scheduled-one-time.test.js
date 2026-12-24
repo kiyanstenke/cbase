@@ -11,6 +11,8 @@
 //   (4) The occurrence that waits while another run of the job ends keeps the job active (counter-test: the rule without the open runs => red).
 //   (5) A failed "Run now" on a paused or finished job says so at once and is not repeated (counter-test: jobAfterRun without
 //       `a.status === "active"` => red).
+//   (6) A job nothing more comes for is done after the next start; one with an occurrence still in the queue is not (counter-test:
+//       scheduledAtStart without the last loop => red).
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -20,7 +22,7 @@ import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js";
 import { getMonitorEvents } from "../electron/server/services.js";
 import { endRun, startRun } from "../electron/server/scheduled/run.js";
-import { scheduledTick } from "../electron/server/scheduled/tick.js";
+import { scheduledAtStart, scheduledTick } from "../electron/server/scheduled/tick.js";
 
 const HOUR = 3_600_000;
 const claude = fakeClaude({ main: `
@@ -144,5 +146,21 @@ test("(5) a failed \"Run now\" on a paused or finished job says so and is not re
       const { retryAt, status: after } = store.getScheduledJob(a.id);
       assert.deepEqual([after, retryAt > 0, notices], [status, status === "active", status === "active" ? 0 : 1], status);
     }
+  });
+});
+
+test("(6) the start finishes a job nothing more comes for", async () => {
+  await withJobs(async ({ base, create, gate, waitForIdle }) => {
+    const stuck = await create("Stuck");
+    const planned = await create("Planned");
+    const queued = await create("Queued");
+    await send(base, queued.chatId, "human GATE:e");
+    await gate.reached("e");
+    due(queued.id);
+    store.updateScheduledJob(stuck.id, { nextAt: 0 });
+    scheduledAtStart();
+    assert.deepEqual([stuck, planned, queued].map((a) => state(a.id)[0]), ["done", "active", "active"]);
+    gate.open("e");
+    await waitForIdle();
   });
 });

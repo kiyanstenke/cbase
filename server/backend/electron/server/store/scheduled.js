@@ -217,9 +217,12 @@ const dueScheduledJobs = (now = Date.now()) =>
   db.prepare(`${JOB_SQL} WHERE a.status = 'active' AND ((a.next_at > 0 AND a.next_at <= ?) OR (a.retry_at > 0 AND a.retry_at <= ?)) ORDER BY a.created_at, a.rowid`)
     .all(now, now).map(mapJob);
 
+/** The one-time jobs that are still active, for the cleanup at start (scheduled/tick.js). */
+const activeOneTimeJobs = () => db.prepare(`${JOB_SQL} WHERE a.status = 'active' AND a.cadence = 'oneTime'`).all().map(mapJob);
+
 /** All open runs of all jobs, oldest first — the cleanup at start (scheduled/tick.js). */
 const allOpenScheduledRuns = () =>
   db.prepare("SELECT * FROM scheduled_runs WHERE status = 'open' ORDER BY id").all().map(mapRun);
 
 export { initScheduledSchema, getScheduledJob, jobOfTheChat, listScheduledJobs, createScheduledJob, updateScheduledJob, deleteScheduledJob, deleteOrphanedScheduledJobs, setUpScheduledJob, nextScheduledOccurrence };
-export { getScheduledRun, createScheduledRun, updateScheduledRun, listScheduledRuns, openScheduledRuns, dueScheduledJobs, allOpenScheduledRuns };
+export { getScheduledRun, createScheduledRun, updateScheduledRun, listScheduledRuns, openScheduledRuns, dueScheduledJobs, activeOneTimeJobs, allOpenScheduledRuns };

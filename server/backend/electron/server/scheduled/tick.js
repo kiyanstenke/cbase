@@ -107,6 +107,8 @@ export function scheduledAtStart() {
     if (closeWithWorkflow(l)) continue;
     endRun(l.id, { error: T("Server restarted"), repeatable: false });
   }
+  // A one-time job nothing more comes for, still active: an earlier version, or a server that fell between an end and this rule.
+  for (const a of store.activeOneTimeJobs()) settleOneTimeJob(a.id);
 }
 
 // Does work this run waits for go on after the restart? Its own graph workflow, the chat's graph workflows in the background, its
