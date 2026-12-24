@@ -1,7 +1,7 @@
 import XCTest
 
 /// Chats an agent started below another one: what they reported, on their row in the chat list, in the section "Child chats" of the agenda
-/// sheet and on the cards in the history; the role of the open chat. The rules without the
+/// sheet and on the cards in the history; the role of the open chat; the notice when chats keep waking each other. The rules without the
 /// views (which report shows a sign, the words, when the tree is read): `web/test/chat-children-ios.test.mjs`.
 ///
 /// Counter-tests (shown red, reverted): `openAfterSheet` not set in `ChatView` (the tap closes the sheet and stays in the chat); the
@@ -144,5 +144,36 @@ final class ChildChatsUITests: CbaseUITestBase {
         XCTAssertTrue(waitUntilHittable(line, timeout: 10))
         line.tap()
         XCTAssertTrue(waitUntil(timeout: 20) { app.staticTexts["chat-title"].label == "Architektur-Notizen" }, "The line does not lead to its chat")
+    }
+
+    /// The setting: a number from 0 to 500, a refused one goes back to what the server holds.
+    func testWakeNoticeIsSetAndARefusedNumberGoesBack() throws {
+        let server = try requireFixture()
+        let stored = { self.fixtureJSON(server + "/api/tree-wake-notice")?["treeWakeNotice"] as? Int }
+        let app = launchApp(server: server)
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openSettings(app, page: "Chats")
+        let field = app.textFields["tree-wake-notice"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "The number is missing")
+        XCTAssertEqual(field.value as? String, "30")
+        attach(app, "Settings: chats")
+        let enter = { (text: String) in
+            // At the right edge: the cursor stands behind the last digit.
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3) + text)
+            XCTAssertEqual(field.value as? String, text)
+            XCTAssertEqual(app.toolbars.buttons.matching(NSPredicate(format: "label == 'Done'")).count, 1, "One \"Done\" over the keyboard for the whole page")
+            app.toolbars.buttons["Done"].firstMatch.tap()
+        }
+        enter("501")
+        XCTAssertTrue(element(app, "tree-wake-notice-refused").waitForExistence(timeout: 5), "A number out of range is taken")
+        XCTAssertEqual(stored(), 30)
+        enter("0")
+        XCTAssertTrue(waitUntil(timeout: 10) { stored() == 0 }, "0 = off is a value")
+        XCTAssertFalse(element(app, "tree-wake-notice-refused").exists)
+        answer(server, "PUT", "/api/tree-wake-notice", "The container is restarting", times: 1)
+        enter("12")
+        XCTAssertTrue(waitUntil(timeout: 10) { self.element(app, "tree-wake-notice-refused").exists && field.value as? String == "0" }, "A refused number stays")
+        attach(app, "Settings: refused number")
     }
 }

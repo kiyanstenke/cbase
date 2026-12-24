@@ -8,8 +8,10 @@ const DYNWF_SIZES = ["small", "medium", "large", "unrestricted"];
 // `/fixture/reset-run` resets it via `resetChatAutoArchive`. Default as on the real server: nothing stored means off, 30 days.
 const CHAT_AUTO_ARCHIVE_DEFAULT = { enabled: false, days: 30 };
 let chatAutoArchive = { ...CHAT_AUTO_ARCHIVE_DEFAULT };
+let treeWakeNotice = 30;
 export function resetChatAutoArchive() {
   chatAutoArchive = { ...CHAT_AUTO_ARCHIVE_DEFAULT };
+  treeWakeNotice = 30;
 }
 
 // Account self-deletion, as server/gateway/index.js answers POST /gw/account/delete: the body is EXACTLY the contract's key list
@@ -419,6 +421,17 @@ export async function routesSettings(ctx) {
       if (!Number.isInteger(b.days) || b.days < 1 || b.days > 365) return json(res, 400, { error: "„tage“ must be a whole number from 1 to 365" });
       chatAutoArchive = { enabled: b.enabled, days: b.days };
       return json(res, 200, { ...chatAutoArchive });
+    }
+
+    // ── Notice when chats keep waking each other ──────────────────────────────
+    // As on the real server: a whole number 0–500, 0 = never, anything else 400.
+    if (path === "/api/tree-wake-notice" && (method === "GET" || method === "PUT")) {
+      if (method === "PUT") {
+        const n = ((await body(req)) || {}).treeWakeNotice;
+        if (!Number.isInteger(n) || n < 0 || n > 500) return json(res, 400, { error: "„treeWakeNotice“ must be a whole number from 0 to 500" });
+        treeWakeNotice = n;
+      }
+      return json(res, 200, { ok: true, treeWakeNotice, preset: 30, max: 500 });
     }
 
     // ── Credit gate ───────────────────────────────────────────────────────────

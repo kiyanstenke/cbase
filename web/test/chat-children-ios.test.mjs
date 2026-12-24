@@ -3,7 +3,8 @@
 //       lib/chat-report.ts make of the same JSON; Models/Models.swift `Chat`: an older server and unknown values leave the chat readable
 //   (2) Chat/ChatFamily.swift: which chat is asked for its tree; not read is not "none"; an older server has no section; rows stay when a
 //       later reading fails; several causes at once are one reading
-//   (3) by source: the chat lists show the sign and are read again when the server says so, a tap on a member closes the sheet first, a
+//   (3) Settings/TreeWakeNoticeSection.swift: only 0 to 500 is sent, the last number arrives last, a refused one goes back
+//   (4) by source: the chat lists show the sign and are read again when the server says so, a tap on a member closes the sheet first, a
 //       refused role leaves the form open; every word has its German, the same as on the web
 // Counter-tests: each sabotage (on a copy) is caught by its check. In the app: `ChildChatsUITests`. The cards: agents-message-binding.test.mjs.
 // macOS only (xcrun; latch.json `onlyMacOS`).
@@ -58,7 +59,7 @@ const swiftWords = (models) => runSwift({ ...JSON_FILES, "Models.swift": models 
     out["word"] = show(ReportWords.word(raw: nil))
     out["max"] = "\\(ReportWords.roleMax)"`));
 
-const { outfile, dir } = await bundle('export { normReport, normChatTree, CHAT_ROLE_MAX } from "@/lib/api"; export { rowReport, memberWord, reportWord } from "@/lib/chat-report"; export { DE } from "@/lib/i18n-de";');
+const { outfile, dir } = await bundle('export { normReport, normChatTree, CHAT_ROLE_MAX, TREE_WAKE_NOTICE } from "@/lib/api"; export { rowReport, memberWord, reportWord } from "@/lib/chat-report"; export { DE } from "@/lib/i18n-de";');
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const WEB = createRequire(import.meta.url)(outfile);
 function webWords() {
@@ -167,10 +168,62 @@ test("(2) counter-tests: each sabotage is caught", () => caught(FAMILY, FAMILY_E
   ["                again = false\n", "                again = false\n                defer { again = false }\n"],
 ]));
 
-// ── (3) Wiring ──
+// ── (3) The setting ──
+const NOTICE = read("Settings", "TreeWakeNoticeSection.swift");
+const NOTICE_RULE = cut(NOTICE, "    private func load() async {", "\n}\n");
+const NOTICE_EXPECTED = {
+  unread: "down|nil", read: "30|30", refused: "Please enter a whole number from 0 to 500.|[]", same: "|[]", off: "0|0||[0]", order: "[0, 12, 14]", last: "14|14", back: "14|14|offline", older: "true",
+};
+const noticeRun = (rule) => runSwift({ ...JSON_FILES, "Shims.swift": SHIMS, "Section.swift": `import Foundation
+struct APIError: LocalizedError { let status: Int; var message = ""; var errorDescription: String? { "status \\(status)" } }
+${cut(NOTICE, "struct TreeWakeNoticeDoc", "\nstruct TreeWakeNoticeSection")}
+@MainActor final class Client {
+    let calls = Calls<TreeWakeNoticeDoc>()
+    var sent: [Int] = []
+    func get(_ path: String) async throws -> TreeWakeNoticeDoc { try await calls.next() }
+    func put(_ path: String, body: TreeWakeNoticeDoc) async throws -> TreeWakeNoticeDoc { sent.append(body.treeWakeNotice); return try await calls.next() }
+}
+@MainActor final class Section {
+    let client = Client()
+    var session: (client: Client?, name: String) { (client, "") }
+    var saved: Int?, absent = false, loading = false, unread = "", error = "", text = "", focus = false, round = 0
+    var inFlight: Task<Void, Never>?
+${rule.replaceAll("private func", "func")}
+}
+` }, main(`
+    func doc(_ n: Int) -> Result<TreeWakeNoticeDoc, Error> { .success(TreeWakeNoticeDoc(treeWakeNotice: n)) }
+    let s = Section(), c = s.client
+    func load(_ s: Section, _ r: Result<TreeWakeNoticeDoc, Error>) async { Task { await s.load() }; await settle(); await s.client.calls.answer(r) }
+    func enter(_ t: String) async { s.text = t; s.takeOver(); await settle() }
+    await load(s, .failure(Refused(text: "down"))); out["unread"] = "\\(s.unread)|\\(s.saved.map(String.init) ?? "nil")"
+    await load(s, doc(30)); out["read"] = "\\(s.saved!)|\\(s.text)"
+    for t in ["501", "-1", "2.5", ""] { await enter(t) }
+    out["refused"] = "\\(s.error)|\\(c.sent)"
+    await enter("030"); out["same"] = "\\(s.error)|\\(c.sent)"
+    await enter("0"); await c.calls.answer(doc(0)); out["off"] = "\\(s.saved!)|\\(s.text)|\\(s.error)|\\(c.sent)"
+    await enter("12"); await enter("13"); await enter("14")
+    await c.calls.answer(doc(12))
+    out["order"] = "\\(c.sent)"
+    guard c.sent.count == 3 else { return }
+    await c.calls.answer(doc(14)); out["last"] = "\\(s.saved!)|\\(s.text)"
+    await enter("20"); await c.calls.answer(.failure(Refused(text: "offline"))); out["back"] = "\\(s.saved!)|\\(s.text)|\\(s.error)"
+    let older = Section(); await load(older, .failure(APIError(status: 404))); out["older"] = "\\(older.absent)"`));
+test("(3) the notice: 0 to 500, the last number arrives last, a refused one goes back", () => {
+  assert.deepEqual(noticeRun(NOTICE_RULE), NOTICE_EXPECTED);
+  assert.ok(NOTICE.includes(`static let range = ${WEB.TREE_WAKE_NOTICE.min}...${WEB.TREE_WAKE_NOTICE.max}`), "another range than the web");
+});
+test("(3) counter-tests: each sabotage is caught", () => caught(NOTICE_RULE, NOTICE_EXPECTED, noticeRun, [
+  [", TreeWakeNoticeDoc.range.contains(n)", ""],
+  ["            await prior?.value\n", ""],
+  ["guard my == round, n != saved else { return }", "guard my == round else { return }"],
+  ["if !focus, let saved { text = String(saved) }", ""],
+  ["catch let e as APIError where e.status == 404 {", "catch let e as APIError where e.status == 405 {"],
+]));
+
+// ── (4) Wiring ──
 const TEXT = {
   state: read("Models", "AppState.swift"), row: read("Chat", "WorkspaceViews.swift"), lists: read("Chat", "ChatsOverviewPane.swift"), view: read("Chat", "ChatView.swift"),
-  sheet: read("Chat", "AgendaSheet.swift"), section: read("Chat", "ChatTreeSection.swift"),
+  sheet: read("Chat", "AgendaSheet.swift"), section: read("Chat", "ChatTreeSection.swift"), page: read("Settings", "ChatSettings.swift"), notice: NOTICE,
 };
 const count = (t, part) => t.split(part).length - 1;
 const CHECKS = {
@@ -184,6 +237,7 @@ const CHECKS = {
   bothForms: (t) => (t.sheet.match(/^ +childChats$/gm) ?? []).length === 2,
   archivedRoleIsRead: (t) => t.sheet.includes("locked: model.archived") && /if !locked \{\n\s*Button\(role\.isEmpty \? L\("Add role"\) : L\("Edit"\), action: onRole\)/.test(t.section),
   refusedRoleStays: (t) => /try await save\(text\)\n\s*dismiss\(\)\n\s*\} catch \{\n\s*self\.error = error\.localizedDescription\n\s*\}/.test(t.section) && t.section.includes(".disabled(busy || tooLong)"),
+  oneDone: (t) => count(t.page, "placement: .keyboard") === 1 && !t.notice.includes(".keyboard)") && t.page.includes("TreeWakeNoticeSection()"),
 };
 const SABOTAGES = {
   listFollowsTheServer: ["state", 'type == "chat_meta" || type == "chat_created"', 'type == "chat_created"'],
@@ -194,8 +248,9 @@ const SABOTAGES = {
   bothForms: ["sheet", "                        childChats\n", ""],
   archivedRoleIsRead: ["sheet", "locked: model.archived", "locked: false"],
   refusedRoleStays: ["section", "            self.error = error.localizedDescription\n", "            dismiss()\n"],
+  oneDone: ["notice", "                .task { if saved", "                .toolbar { ToolbarItemGroup(placement: .keyboard) {} }\n                .task { if saved"],
 };
-test("(3) lists, sheet and settings are wired, each check with its sabotage", () => {
+test("(4) lists, sheet and settings are wired, each check with its sabotage", () => {
   for (const [name, check] of Object.entries(CHECKS)) {
     assert.ok(check(TEXT), name);
     const [file, ...edit] = SABOTAGES[name];
@@ -203,14 +258,14 @@ test("(3) lists, sheet and settings are wired, each check with its sabotage", ()
   }
 });
 
-test("(3) every word has its German, the same as on the web", () => {
+test("(4) every word has its German, the same as on the web", () => {
   const kit = fs.readdirSync(path.join(web, "..", "mobile", "CbaseMobile", "Kit")).filter((f) => f.startsWith("LocDE")).map((f) => read("Kit", f)).join("\n");
   const german = new Map([...kit.matchAll(/^\s*"((?:[^"\\]|\\.)*)"\s*:\s*"((?:[^"\\]|\\.)*)"/gm)].map((m) => [m[1], m[2]]));
   const words = [...MODELS.matchAll(/StateWord\(word: "([^"]+)"/g)].map((m) => m[1]);
   assert.ok(words.includes("No report") && new Set(words).size >= 12, `only ${words.length} words found`);
-  const keys = [...TEXT.section.matchAll(/\bL\("([^"]+)"/g)].map((m) => m[1]);
+  const keys = [...TEXT.section.matchAll(/\bL\("([^"]+)"/g), ...NOTICE.matchAll(/\bL\("([^"]+)"/g)].map((m) => m[1]);
   assert.ok(keys.includes("Child chats") && keys.includes("Add role"));
-  const OWN = ["{n} of {max} characters", "Saving…"]; // said by the app only
+  const OWN = ["{n} of {max} characters", "Saving…", "Please enter a whole number from 0 to 500.", "No connection to the server — the setting was not saved."]; // said by the app only
   for (const key of new Set([...words, ...keys])) {
     assert.ok(german.has(key), `without German: ${key}`);
     if (!OWN.includes(key)) assert.equal(german.get(key), WEB.DE[key], `"${key}" is not the web's`);

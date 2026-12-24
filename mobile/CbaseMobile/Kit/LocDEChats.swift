@@ -61,4 +61,9 @@ let LocDEChats: [String: String] = [
     "Add role": "Rolle hinzufügen",
     "For example: You only review, you change no code.": "Zum Beispiel: Du prüfst nur, du änderst keinen Code.",
     "The role was not saved: {error}": "Die Rolle wurde nicht gespeichert: {error}",
+    // Settings → Chats: chats that keep waking each other
+    "Notice when chats keep waking each other": "Hinweis bei gegenseitigem Wecken",
+    "Automatic wake-ups without progress; 0 turns it off.": "Automatische Weckrufe ohne Fortschritt; 0 schaltet aus.",
+    "You get a notification and the agents a reminder to come to an end. Nothing is stopped. The count starts again when you write or a child chat finishes.": "Du bekommst eine Mitteilung, die Agenten die Erinnerung, zum Ende zu kommen. Nichts wird angehalten. Gezählt wird neu, sobald du schreibst oder ein Unter-Chat fertig wird.",
+    "Please enter a whole number from 0 to 500.": "Bitte eine ganze Zahl von 0 bis 500.",
 ]

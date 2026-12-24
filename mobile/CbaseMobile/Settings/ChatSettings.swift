@@ -1,8 +1,8 @@
 import SwiftUI
 
-// Settings → Chats: archive chats automatically. Counterpart on the web: the page `chats` in
-// web/src/components/settings/ — the same route, the same order in the group "Behaviour" after "Browser" (pinned in
-// web/test/settings-form.test.mjs).
+// Settings → Chats: archive chats automatically; the notice when chats keep waking each other is `TreeWakeNoticeSection.swift`.
+// Counterpart on the web: the page `chats` in web/src/components/settings/ — the same routes, the same order in the group "Behaviour"
+// after "Browser" (pinned in web/test/settings-form.test.mjs).
 //
 // The setting is GLOBAL and off by default, preset to 30 days, allowed 1–365. The server's tick archives hourly every chat
 // in which no message arrived for that many days — every role resets the clock. Pinned chats and chats with open work
@@ -48,6 +48,14 @@ struct ChatSettingsView: View {
     var body: some View {
         CbList {
             ChatAutoArchiveSection()
+            TreeWakeNoticeSection()
+        }
+        // Once for both number fields: a toolbar per section would put two "Done" over the keyboard.
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button(L("Done")) { hideKeyboard() }
+            }
         }
         .navigationTitle(L("Chats"))
         .navigationBarTitleDisplayMode(.inline)
@@ -153,12 +161,6 @@ struct ChatAutoArchiveSection: View {
                     .font(.footnote)
                     .foregroundStyle(.red)
                     .accessibilityIdentifier("chats-auto-archive-error")
-            }
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button(L("Done")) { daysFocus = false }
             }
         }
     }
