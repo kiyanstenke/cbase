@@ -72,6 +72,25 @@ test("daily: a time in the gap fires an hour later, a duplicated one at one of t
   assert.ok([T("2026-10-25T00:30:00Z"), T("2026-10-25T01:30:00Z")].includes(duplicate), `25.10. 02:30 exists twice: ${new Date(duplicate).toISOString()}`);
 });
 
+// Counter-test: without firedInTheGap (cron.js) every zone skips the day, and so does Berlin at 02:30.
+test("daily: where clocks go forward at midnight, a time in that gap fires an hour later too — no day is left out", () => {
+  // The day of the switch, at 00:00 -> 01:00.
+  for (const [zone, expected, next] of [
+    ["Africa/Cairo", "2026-04-23T22:30:00Z", "2026-04-24T21:30:00Z"],
+    ["America/Santiago", "2026-09-06T04:30:00Z", "2026-09-07T03:30:00Z"],
+    ["Asia/Beirut", "2026-03-28T22:30:00Z", "2026-03-29T21:30:00Z"],
+  ]) {
+    const a = job("daily", { clockTime: "00:30" }, T("2026-01-01T00:00:00Z"), zone);
+    const switchDay = T(expected);
+    assert.equal(nextOccurrence(a, switchDay - 20 * HOUR), switchDay, `${zone}: 01:30 instead of 00:30`);
+    assert.equal(nextOccurrence(a, switchDay - 31 * 60_000), switchDay, `${zone}: also from the last minute before the gap`);
+    assert.equal(nextOccurrence(a, switchDay), T(next), `${zone}: the day after at 00:30 again`);
+  }
+  // Only the days of the cadence: the gap on a Friday (Cairo, 24.04.2026) is nothing to a job on Mondays.
+  const monday = job("weekly", { clockTime: "00:30", days: [1] }, T("2026-01-01T00:00:00Z"), "Africa/Cairo");
+  assert.equal(nextOccurrence(monday, T("2026-04-22T12:00:00Z")), T("2026-04-26T21:30:00Z"));
+});
+
 test("workdays: Friday evening after the occurrence => Monday, across the fall-back into winter time", () => {
   const a = job("workdays", { clockTime: "22:00" });
   assert.equal(a.cron, "0 22 * * 1-5");

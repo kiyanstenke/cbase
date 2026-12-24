@@ -164,6 +164,21 @@ export function fromWallClock({ y, m, d, H = 0, M = 0 }, tz) {
   return guess;
 }
 /**
+ * Clocks went forward right before `t` (wall time `w`): the hours in between do not exist. If one of THEM was meant, the schedule
+ * fires at the same minute behind the gap — otherwise "30 2 * * *" would be skipped entirely on that day, and "30 0 * * *" where
+ * clocks go forward at midnight. 0 without a gap or without a hit.
+ */
+function firedInTheGap(f, t, w, tz) {
+  const v = wallClock(t - 60_000, tz);
+  const behind = Date.UTC(w.y, w.m - 1, w.d, w.H);
+  for (let x = Date.UTC(v.y, v.m - 1, v.d, v.H + 1); x < behind; x += 3600_000) {
+    const d = new Date(x);
+    const day = { getDate: () => d.getUTCDate(), getDay: () => d.getUTCDay() };
+    if (f.hour.has(d.getUTCHours()) && f.month.has(d.getUTCMonth() + 1) && dayMatches(f, day)) return t + Math.min(...f.minute) * 60_000;
+  }
+  return 0;
+}
+/**
  * Next fire time STRICTLY after `from`, computed in the zone `tz`. Without a zone (or "local") like nextCronAt. 0 for an
  * invalid expression, an unknown zone, or if the expression no longer matches within the next year.
  */
@@ -177,6 +192,8 @@ export function nextCronAtZone(expr, from = Date.now(), tz = "") {
   while (t <= limit && guard++ < 1_000_000) {
     steps++;
     const w = wallClock(t, tz);
+    // Every jump of the search lands at the start of an hour — also behind a gap in the wall time.
+    if (w.M === 0) { const caught = firedInTheGap(f, t, w, tz); if (caught) return caught; }
     if (!f.month.has(w.m) || !dayMatches(f, { getDate: () => w.d, getDay: () => w.dow })) {
       // Next day, 00:00 wall time. Normalized via Date.UTC (month change, year change).
       const n = new Date(Date.UTC(w.y, w.m - 1, w.d + 1));
@@ -186,16 +203,7 @@ export function nextCronAtZone(expr, from = Date.now(), tz = "") {
     }
     if (!f.hour.has(w.H)) {
       const next = fromWallClock({ y: w.y, m: w.m, d: w.d, H: w.H + 1, M: 0 }, tz);
-      const nt = next > t ? next : t + 3600_000;
-      // Daylight-saving jump: the hour in between does not exist. If IT was meant, the schedule fires in the first
-      // moment after — otherwise "30 2 * * *" would be skipped entirely on that day.
-      const w2 = wallClock(nt, tz);
-      if (w2.d === w.d && w2.H > w.H + 1) {
-        for (let h = w.H + 1; h < w2.H; h++) {
-          if (f.hour.has(h)) { const m0 = Math.min(...f.minute); return nt + m0 * 60_000; }
-        }
-      }
-      t = nt;
+      t = next > t ? next : t + 3600_000;
       continue;
     }
     if (!f.minute.has(w.M)) { t += 60_000; continue; }
