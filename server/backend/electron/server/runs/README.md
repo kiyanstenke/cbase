@@ -89,7 +89,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `backend-access.js`, `lfs-environment.js` | A run's access to the backend; the Git/LFS environment of agent starts. |
 | `git-post-work.js` | Removing worktrees of projects in a container — as a job in the project container, as post-work if it is stopped. Never removes a worktree with unsaved changes. |
 | `project-lock.js` | The lock per project seen from runs/: the question, the reasons `project`/`serverEnd`, the check-back. |
-| `server-end.js` | The orderly end of the server process. |
+| `server-end.js` | The orderly end of the server process; waits for late bookings (`holdServerEnd`). |
 | `sandboxing.js`, `saver.js` | The sandboxing of a oneshot; the CPU saver toggle and who carries it. |
 | `booking.js`, `lateBooking.js`, `turn-output.js`, `upstream-display.js` | Booking a main turn's consumption; late booking after a crash; the main run's output per turn; the provider behind a router (display only). |
 | `routes.js` | Routes: `/api/runs/active`, `/api/active-runs`, and under `/api/chats/:id` stop, steer, permissions, ask, fork, monitor, agent*, wakeup, compact, provider-switch, auto-continue, message. The named exception that may import domains. |

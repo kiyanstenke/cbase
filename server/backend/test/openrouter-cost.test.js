@@ -493,16 +493,16 @@ test("engine: a repeated attempt that failed after the head passes its mark on t
 
 // The core of a subagent (providers/agent-runtime.js) with a fake runChat: one move per process from `turns` — `usage` (ends at
 // once) or `hangs` (until the signal, then `atAbort` as the consumption of the killed attempt, as the loop engine delivers it).
-function costCore(turns, reports, { events = null } = {}) {
+function costCore(turns, reports, { events = null, buildSpec = (o) => ({ input: o.input }), ...options } = {}) {
   const z = { processes: 0 };
   const rt = createAgentRuntime({
     chatId: "c-or-core", cwd: process.cwd(), parentProvider: "or",
     resolveRef: () => ({ connector: {}, providerId: "or", model: "m" }),
-    buildSpec: (o) => ({ input: o.input }),
+    buildSpec,
     runChat: ({ onEvent, onSpawn }) => new Promise((resolve) => {
       const turn = turns.shift();
       z.processes++;
-      onSpawn({ kill: () => resolve({ code: 143, sessionId: "s", usage: turn.atAbort }) });
+      onSpawn({ kill: () => resolve({ code: 143, sessionId: "s", usage: turn.atAbort }), controlCbase: () => true });
       onEvent({ type: "system", subtype: "init", session_id: "s" });
       for (const e of (events ? events(z.processes) : [])) onEvent(e);
       if (turn.hangs) return;
@@ -511,6 +511,7 @@ function costCore(turns, reports, { events = null } = {}) {
     }),
     stallClock: adjustableClock({ real: false }),
     onFinish: (rec, info) => reports.push(info),
+    ...options,
   });
   return { rt, z };
 }
@@ -551,6 +552,60 @@ test("core (metered): a continuation books only its increase; a restart loses no
     assert.ok(reports.every((b) => b.billing === "metered"));
   } finally { rt.close(); }
 });
+
+// What the loop engine puts into the stream per round: usage WITHOUT a message id — the output counts, the input does not.
+const engineRound = (output) => [{ type: "stream_event", event: { type: "message_start", message: { usage: { input_tokens: 100 } } } },
+  { type: "stream_event", event: { type: "message_delta", usage: { output_tokens: output } } }];
+
+// COUNTER-TEST: agent-runtime.js settle folding the counter also for a metered agent => red (5 output tokens booked at the end, 45 in the sum).
+test("core (metered): stopped mid-turn, the end books nothing and names the lower bound; the exact sum comes late, once", async () => {
+  const reports = [];
+  const late = [];
+  const { rt } = costCore([{ usage: { input: 300, output: 40, cached: 0, cost: 0.0004 } }, { hangs: true, atAbort: { input: 100, output: 5, cached: 0, cost: 0.0001 } }],
+    reports, { events: (n) => engineRound(n === 1 ? 40 : 5), metered: () => true, atLateConsumption: (rec, info) => late.push(info) });
+  try {
+    const a = await rt.start({ prompt: "Look into it", description: "Reviewer", run_in_background: true });
+    while (reports.length < 1) await nextTick();
+    await rt.send({ agentId: a.agentId, message: "Something else" });
+    while (rt.get(a.agentId).tokens < 45) await nextTick(); // the round of the second turn is in the stream
+    rt.stop(a.agentId);
+    assert.equal(reports.length, 2);
+    assert.deepEqual([reports[1].billing, reports[1].increase.input, reports[1].increase.output], ["metered", 0, 0], "nothing to book yet");
+    assert.deepEqual([reports[1].usage.input, reports[1].usage.output, reports[1].report.tokenKind], [300, 45, "only_output"], "the exact first turn plus what the stream showed");
+    assert.equal(late.length, 0);
+    await reports[1].late;
+    assert.deepEqual(late.map((i) => counts(i.increase)), [{ input: 100, output: 5, cost: 0.0001 }], "exactly the stopped turn");
+    assert.deepEqual(counts(late[0].usage), { input: 400, output: 45, cost: 0.0005 }, "the sum over both turns, nothing twice");
+    assert.equal(rt.get(a.agentId).tokenKind, "full");
+  } finally { rt.close(); }
+});
+
+// COUNTER-TEST: agent-runtime.js drive with `turnFold` behind the finally instead of in it => red (nothing booked).
+for (const [kind, turn, events, expected] of [
+  ["metered", { hangs: true, atAbort: { input: 100, output: 5, cached: 0, cost: 0.0001 } }, () => [], ["metered", 100, 5]],
+  ["subscription", { hangs: true }, () => [{ type: "assistant", message: { id: "m1", usage: { input_tokens: 30, output_tokens: 7 }, content: [{ type: "text", text: "ok" }] } }], ["subscription", 30, 7]],
+]) {
+  test(`core (${kind}): a restart that cannot be built fails the agent, its killed attempt is booked`, async () => {
+    const reports = [];
+    let specs = 0;
+    const { rt, z } = costCore([turn], reports, { events, metered: () => kind === "metered", buildSpec: (o) => {
+      specs += 1;
+      if (specs > 1) throw new Error("no spec");
+      return { input: o.input };
+    } });
+    try {
+      const a = await rt.start({ prompt: "Look into it", description: "Reviewer", run_in_background: true });
+      while (z.processes < 1) await nextTick();
+      // A message delivered into the killed attempt goes into the input of the new one — for that the spec is built anew.
+      rt.control(a.agentId, "Also this");
+      assert.equal(rt.restart(a.agentId).ok, true);
+      while (reports.length < 1) await nextTick();
+      assert.equal(reports[0].report.status, "failed", JSON.stringify(reports[0].report));
+      assert.match(reports[0].report.error, /no spec/);
+      assert.deepEqual([reports[0].billing, reports[0].increase.input, reports[0].increase.output], expected);
+    } finally { rt.close(); }
+  });
+}
 
 test("core (subscription): a continuation books only the increase of the counter", async () => {
   const turns = [{}, {}];

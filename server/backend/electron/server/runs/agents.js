@@ -38,6 +38,7 @@ import { agentOutputs } from "./outputs.js";
 import { forkTooEarly, runningSession } from "./session-wait.js";
 import { removeInRuntimeFolder } from "./runtime-write.js";
 import { readInRuntimeFolder } from "./runtime-limit.js";
+import { holdServerEnd } from "./server-end.js";
 import { depositHint, hintFence, withHints } from "./hints.js";
 import { sessionConfirmed, sessionForStart, sessionTransferHint } from "./session-location.js";
 import { loadAgentHooks } from "../toolchain/profiles.js";
@@ -748,6 +749,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       remember: (image) => { if (!silenced && !depositFrom) store.rememberSubagent(chatId, image); },
       row: (agentId, row) => { if (!silenced && !depositFrom) store.subagentRow(chatId, agentId, row); },
     },
+    metered: (provider) => PROVIDERS[provider]?.caps?.ownsAgentLoop === false, // the billing kind as in providers/index.js runOnce
     // The credit gate before EVERY new process (also continuation and follow-up): for the SUBAGENT's provider, the
     // turn's approval only while it runs. A continuation names the approval of the turn sending it (`free`, see
     // ctl.send) — the agent can live in a core of an earlier turn.
@@ -798,9 +800,10 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
       if (switchAtTurnEnd) return; // the turn end reports ONCE for all (do-run.js finally)
       if (!turnPast) turn.atSwitch?.(rec); else if (!silenced) reportBackground(chatId);
     },
-    // What an agent ended mid-turn reports only AFTER onFinish (agent-runtime.js).
-    atLateConsumption: (rec, info) => bookConsumption(info, rec.agentId), // also when silenced (see `silenced`)
+    // What an agent ended mid-turn reports only AFTER onFinish (agent-runtime.js) — booked also when silenced (see `silenced`).
+    atLateConsumption: (rec, info) => { bookConsumption(info, rec.agentId); if (!silenced) turn.atLateConsumption?.(rec, info); },
     onFinish: (rec, info) => {
+      if (info.late) holdServerEnd(info.late); // its exact sum is still to come: the process waits for the booking
       // Profile and MCP file go with it — BEFORE everything else, so an agent vanishing from the bar leaves no traces.
       // The output file stays (until the chat is deleted); a continuation via cbase_agent_send recreates both through
       // buildSpec.

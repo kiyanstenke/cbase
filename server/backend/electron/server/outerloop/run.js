@@ -24,6 +24,8 @@
 //        at the catalog price), session from the last record (written to the row with the first record that has a session
 //        — an aborted run would otherwise leave its transcript behind). Consumption goes through the core into
 //        usage_events (source outer_loop, `agent_id`). Then the follow-up run.
+//        An agent stopped mid-turn (the brake) may report its exact consumption only after its end: `lateConsumption` puts
+//        it into the ended row (usage_events is booked by the core).
 //     7. If the core parks mid-run (limit of a turn, record `parked`), the row is `parked` — its wakeup belongs to the core.
 //     8. Only a `gapless` agent (the timeline agent): if the input was truncated (`rest`), the watermark sits on the last
 //        row SEEN, and a finished run sets the follow-up marker itself — the track is read on without a trigger until
@@ -31,9 +33,9 @@
 //   Event at every transition: `broadcast({ type: "outer_loop", agentId, chatId, runId, state, run })` (run = publicRun).
 //
 //   Abort: outerLoopCoresSilence({ agentIds } | { chatId }) silences the cores (`silence()` + `close()`: no completion
-//   notice, no consumption, no `atEnd`), takes the wakeups of parked runs and the follow-up markers — the ROWS are written
-//   by the delete path (outerloop/abort.js abortOuterLoop, chats/erase.js deleteOuterLoopChat). A run that returns
-//   afterwards writes nothing (`outerLoopRunApplies`).
+//   notice, no `atEnd`; what was consumed is booked in usage_events, but not in the row), takes the wakeups of parked runs
+//   and the follow-up markers — the ROWS are written by the delete path (outerloop/abort.js abortOuterLoop, chats/erase.js
+//   deleteOuterLoopChat). A run that returns afterwards writes nothing (`outerLoopRunApplies`).
 //   Start: outerLoopRunsAtStart() — `running` of a dead process becomes `aborted`, SYNCHRONOUSLY in the listen callback;
 //   `parked` stays and gets its wakeup anew in the restart grace (wakeParkedOuterLoop). Server end: everything silent,
 //   rows stay.
@@ -315,6 +317,7 @@ async function startCore({ agent, chat, run, instance, atProject, fromId, since,
     ctl = openAgents(context, {
       event: () => {},
       atEnd: (rec, info) => { try { ctl?.takeReports(); } catch { /* empty */ } runEnd(id, info); },
+      atLateConsumption: (rec, info) => lateConsumption(id, info),
     }, {
       own: true,
       outerLoop: { agentId: agent.id, runId: id },
@@ -379,6 +382,25 @@ function parkState(runId, image) {
   }
 }
 
+// The consumption of a run as its row carries it, from a report of the core (`usage`: the sum over all turns).
+function consumptionOf(info, run) {
+  const u = info?.usage || {};
+  const provider = info?.provider || run?.provider || "";
+  const model = info?.model || run?.model || "";
+  const billing = info?.billing === "metered" ? "metered" : "subscription";
+  let cost = null;
+  // Reported cost (OpenRouter, USD — `u.cost`, only if every round carried an amount) takes precedence over the estimate
+  // at the catalog price (prices.js). A subscription has none (null).
+  try { cost = costFor({ model, input: u.input, output: u.output, cached: u.cached, billing, reported: u.cost }); } catch { cost = null; }
+  return { provider, model, billing, input: Number(u.input) || 0, output: Number(u.output) || 0, cached: Number(u.cached) || 0, cost };
+}
+
+// What the agent reports only after its end (step 6) — into the row runEnd has written.
+function lateConsumption(runId, info) {
+  try { if (store.outerLoopRunConsumption(runId, consumptionOf(info, store.outerLoopRun(runId)))) report(runId); }
+  catch (e) { console.error("[outer-loop] late consumption:", e?.message || e); }
+}
+
 // The end of the one agent of a run (step 6).
 function runEnd(runId, info) {
   const k = cores.get(runId);
@@ -388,16 +410,7 @@ function runEnd(runId, info) {
   if (closed || !k) return;
   if (!store.outerLoopRunApplies(runId)) return;
   const r = info?.report || {};
-  const u = info?.usage || {};
-  const run = store.outerLoopRun(runId);
-  const provider = info?.provider || run?.provider || "";
-  const model = info?.model || run?.model || "";
-  const billing = info?.billing === "metered" ? "metered" : "subscription";
-  let cost = null;
-  // Reported cost (OpenRouter, USD — `u.cost`, only if every round carried an amount) takes precedence over the estimate
-  // at the catalog price (prices.js). A subscription has none (null).
-  try { cost = costFor({ model, input: u.input, output: u.output, cached: u.cached, billing, reported: u.cost }); } catch { cost = null; }
-  const consumption = { provider, model, billing, input: Number(u.input) || 0, output: Number(u.output) || 0, cached: Number(u.cached) || 0, cost, sessionId: k.sessionId || "", calls: k.watch.log() };
+  const consumption = { ...consumptionOf(info, store.outerLoopRun(runId)), sessionId: k.sessionId || "", calls: k.watch.log() };
   const raw = String(r.report || "").trim();
   const text = r.status === "completed" && raw !== NO_REPORT ? withoutFenceLeftovers(raw) : "";
   let state;

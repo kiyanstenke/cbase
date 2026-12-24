@@ -12,7 +12,9 @@
 //      server; `close` triggers the server-end subscribers that server.js registered on the server run
 //      (agentsAtServerEnd, dynWorkflowsAtServerEnd, the tickers). That too with a cap (CLOSE_CAP_MS) — only a net
 //      for a path this leaf does not know;
-//   3. `process.exit(0)`.
+//   3. waits for what `close` only set in motion (`holdServerEnd`): an agent of a metered provider ended there reports its exact
+//      sum — tokens and amount — a moment later, and nothing else carries it over the end of the process. Cap LATE_CAP_MS;
+//   4. `process.exit(0)`.
 //   Once per process: a second signal (SIGINT after SIGTERM) gets the same promise.
 //
 // WHY FIRED ONLY HERE. Not in the `close` event: every test that closes a server and every golden scenario would
@@ -26,6 +28,7 @@ import { fireHooks } from "./hooks.js";
 
 export const SERVER_END_CAP_MS = 45_000;
 export const CLOSE_CAP_MS = 5_000;
+export const LATE_CAP_MS = 3_000;
 
 export function serverEndCapMs() {
   const raw = process.env.CBASE_SERVER_END_MS;
@@ -42,6 +45,13 @@ function withCap(p, ms) {
       (e) => { clearTimeout(t); console.error("[server-end] subscriber:", e?.message || e); resolve(true); },
     );
   });
+}
+
+// What the end of the process waits for (header, step 3): promises, forgotten as soon as they are done.
+const held = new Set();
+export function holdServerEnd(work) {
+  const p = Promise.resolve(work).then(() => {}, () => {}).then(() => { held.delete(p); });
+  held.add(p);
 }
 
 let end = null;
@@ -157,6 +167,7 @@ export function endServer(server) {
     closeUpgradeSocket(server);
     const closed = await withCap(new Promise((resolve) => (server ? server.close(() => resolve()) : resolve())), CLOSE_CAP_MS);
     if (!closed) console.error(`[server-end] cap of ${CLOSE_CAP_MS} ms hit — server.close is still waiting for open connections, the process ends anyway`);
+    if (held.size && !(await withCap(Promise.all(held), LATE_CAP_MS))) console.error(`[server-end] cap of ${LATE_CAP_MS} ms hit — ${held.size} agent(s) without their exact consumption, the process ends anyway`);
     process.exit(0);
   })();
   return end;

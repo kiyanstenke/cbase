@@ -179,8 +179,11 @@ contract (`contract.js`), not a byte proof.
   only knows the stall.
 - **Consumption:** the core sums the consumption of EVERY attempt of a turn and keeps two states: `rec.usage` across
   all turns and the open amount since the last booking, which `settle` hands to `onFinish`. An agent that ends
-  MID-turn books exactly once: `settle` folds its counter (`counterFold`), and what the process only reports AFTER
-  settle is booked via `atLateConsumption`.
+  MID-turn books exactly once: on a subscription `settle` folds its counter (`counterFold`), and what the process only
+  reports AFTER settle is booked via `atLateConsumption`. For a provider billed per token (option `metered`, known from
+  the start) `settle` books nothing of the running turn: the exact sum comes whole via `atLateConsumption`, until then
+  the numbers are a lower bound (`only_output`), and `onFinish` carries the promise `late`, for which the orderly end of
+  the server waits (`../runs/server-end.js` `holdServerEnd`). The turn is folded even if it throws (`turnFold`).
 - **Output file** (`writeOutputFile`): if writing fails, the core warns, sets `outputMissing`, appends the sentence
   "Output file not written (<code>): <path>" once to the notes, and report and list name `outputFile: ""` — never a
   path that does not exist.

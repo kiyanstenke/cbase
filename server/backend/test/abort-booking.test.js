@@ -15,6 +15,10 @@
 //      ask for the computed amount later.
 //   5. The same for an OpenRouter subagent.
 //   6. A subagent of a DELETED chat (laid still) books anyway - "no report" is not "no booking".
+//   7. OpenRouter subagent, stopped by the human after a reported round: its exact sum (res.usage) comes after settle and already
+//      contains what the stream showed => ONE metered row, not an additional subscription row with the output tokens.
+//   8. The same, stopped before any round reported something => no row.
+//   9. The same at the orderly end of the server PROCESS (SIGTERM): the process waits for the late booking => ONE metered row.
 //
 // Counter-tests (each shown red once):
 //   - the old state (agent-runtime.js: settle without `if (rec.inTurn && rec.billing !== "metered") counterFold(rec);` AND drive
@@ -25,6 +29,8 @@
 //   - providers/connectors/codex.js close without the branch `else if (sessionId && finalCode !== 0)` (rollout) => (2) red.
 //   - runs/booking.js bookTurnRows with the old condition `if (u && (u.input || u.output))` => (4) red (0 rows instead of 1).
 //   - runs/agents.js bookConsumption without `&& !(Array.isArray(u.generations) && u.generations.length)` => (5) red.
+//   - runs/agents.js without `metered` (the runtime folds the counter in settle again) => (7) red (2 rows instead of 1).
+//   - runs/server-end.js endServer without waiting for `held` => (9) red (0 rows).
 //   - runs/agents.js onFinish with the old `if (still) { live.delete(rec.agentId); return; }` => (6) red (0 instead of 1).
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -247,4 +253,71 @@ test("(6) the chat is deleted while its subagent is mid-turn => the turn is book
     ], "exactly once");
     assert.equal(dbModule.db.prepare("SELECT chat_id FROM usage_events WHERE agent_id = ?").get(agentId).chat_id, chat.id, "on the deleted chat");
   }, { claude: fake });
+});
+
+// ── OpenRouter, stopped mid-turn ───────────────────────────────────────────────────────────────────────────────────────────────
+
+// The first `reported` rounds of the subagent call a tool (with usage chunk), the next one stands until the abort cuts its request.
+function standsAfter(reported) {
+  let n = 0;
+  let reached;
+  const stands = new Promise((r) => { reached = r; });
+  const round = () => {
+    n += 1;
+    if (n <= reported) return { toolCalls: [{ id: `call_glob_${n}`, name: "Glob", arguments: { pattern: "*.nothing" } }] };
+    reached();
+    return new Promise(() => {});
+  };
+  return { engine: { round }, stands };
+}
+const startMetered = async ({ base, chat, root, waitForTruthy }, tag) => {
+  await post(`${base}/api/chats/${chat.id}/message`, { text: job([{ ...START(tag, "Work.", { model: "openrouter::m1" }), saveAs: tag }]) });
+  return waitForTruthy(() => read(root, `id-${tag}`) || null, `agentId ${tag}`);
+};
+const ONE_METERED = [{ provider: "openrouter", billing: "metered", kind: "sub", input: 13, output: 6, cached: 0, gen: "<id>", cost: HARNESS_AMOUNT, origin: "reported" }];
+
+test("(7) OpenRouter subagent, stopped by the human after a reported round => exactly one metered row with the exact sum", async () => {
+  const { engine, stands } = standsAfter(1);
+  await withAgentsServer(async (ctx) => {
+    const { base, chat, waitForQuiet, waitForTruthy } = ctx;
+    withoutHold(chat.id);
+    const agentId = await startMetered(ctx, "m1");
+    await stands;
+    assert.deepEqual(orRows("agent_id = ?", agentId), [], "nothing is booked before the stop");
+    const r = await post(`${base}/api/chats/${chat.id}/agent/stop`, { agentId, from: "human" });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    await waitForTruthy(() => orRows("agent_id = ? AND billing = 'metered'", agentId).length > 0, "the exact sum");
+    await waitForQuiet();
+    assert.deepEqual(orRows("agent_id = ?", agentId).map(withoutId), ONE_METERED, "once, as the provider reported it");
+  }, { claude: fake, engine });
+});
+
+test("(8) OpenRouter subagent, stopped before any round reported usage => no row", async () => {
+  const { engine, stands } = standsAfter(0);
+  await withAgentsServer(async (ctx) => {
+    const { base, chat, waitForQuiet, waitForTruthy } = ctx;
+    withoutHold(chat.id);
+    const agentId = await startMetered(ctx, "m0");
+    await stands;
+    const r = await post(`${base}/api/chats/${chat.id}/agent/stop`, { agentId, from: "human" });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    await waitForTruthy(() => (dbModule.db.prepare("SELECT state FROM subagents WHERE agent_id = ?").get(agentId)?.state === "finished" ? true : null), "end of m0");
+    await waitForQuiet();
+    assert.deepEqual(orRows("agent_id = ?", agentId), []);
+  }, { claude: fake, engine });
+});
+
+test("(9) OpenRouter subagent at the orderly end of the server process => the process waits for its exact sum, one row", async () => {
+  const { engine, stands } = standsAfter(1);
+  await withAgentsServer(async (ctx) => {
+    const { db, signal } = ctx;
+    const agentId = await startMetered(ctx, "e1");
+    await stands;
+    await signal("SIGTERM").ended;
+    const d = db();
+    try {
+      assert.deepEqual(d.prepare("SELECT billing, input, output, cost_usd AS cost FROM usage_events WHERE agent_id = ?").all(agentId).map((z) => ({ ...z })),
+        [{ billing: "metered", input: 13, output: 6, cost: HARNESS_AMOUNT }]);
+    } finally { d.close(); }
+  }, { claude: fake, engine, childProcess: true });
 });

@@ -443,6 +443,14 @@ function outerLoopRunEnd(id, { state, error = "", untilMessageId, provider, mode
     .run(...values, String(id ?? ""), ...STATES_OPEN).changes > 0;
 }
 
+/**
+ * The consumption an ENDED run reported only after its end (stopped mid-turn: outerloop/run.js lateConsumption). The numbers are
+ * the run's whole sum and REPLACE what stood there; an aborted run keeps its row. → bool.
+ */
+const outerLoopRunConsumption = (id, { billing, input, output, cached, cost = null }) => db.prepare(`UPDATE outer_loop_runs
+    SET billing = ?, input = ?, output = ?, cached = ?, cost = ? WHERE id = ? AND state IN ('finished', 'error')`)
+  .run(String(billing ?? ""), Number(input) || 0, Number(output) || 0, Number(cached) || 0, cost === null ? null : Number(cost), String(id ?? "")).changes > 0;
+
 /** Does the run still apply? Row there, open (`running`|`parked`), its agent and its chat exist. */
 const outerLoopRunApplies = (id) => Boolean(db.prepare(`SELECT 1 FROM outer_loop_runs l
     JOIN outer_loop_agents a ON a.id = l.agent_id JOIN chats c ON c.id = l.chat_id
@@ -722,7 +730,7 @@ export {
   outerLoopAgendaKeeper, deleteOuterLoopAgent, setOuterLoopActive, outerLoopActiveRow, outerLoopActiveRowsOfTheChat, outerLoopCall, deleteOuterLoopChat,
   outerLoopChatsWithNew, outerLoopChatSearch, abortOuterLoopRuns, outerLoopRunsAbortIds, outerLoopRunsAbortOf,
   outerLoopRunsParked, outerLoopRunsOpen, outerLoopRunsOfAgent, outerLoopRunningOn, outerLoopRunningCount, outerLoopRun,
-  createOuterLoopRun, outerLoopRunEnd, outerLoopRunApplies, outerLoopRunSession, outerLoopRunSum, outerLoopRunState,
+  createOuterLoopRun, outerLoopRunEnd, outerLoopRunConsumption, outerLoopRunApplies, outerLoopRunSession, outerLoopRunSum, outerLoopRunState,
   outerLoopLastNote, outerLoopLastStarts, outerLoopLastFinishedRun, outerLoopLastRunOn, outerLoopLastTrackRun, dropOuterLoopMcpChoice,
   outerLoopNewRows, outerLoopNotTakenOver, createOuterLoopNote, outerLoopNotes, outerLoopNoteSearch, outerLoopNoteSearchAvailable,
   outerLoopSessionsOf, outerLoopTimelineAgent, outerLoopTimelineAgentId, setOuterLoopTakeover, outerLoopTakenOver, outerLoopSummarizer, summarizerNotesNewest,
