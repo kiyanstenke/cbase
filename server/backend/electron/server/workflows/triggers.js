@@ -7,10 +7,11 @@ import * as wf from "../workflows.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { recordNotice } from "../services.js";
-import { beginWorkflow } from "./driver.js";
+import { beginWorkflow, finishWorkflow } from "./driver.js";
 import { broadcast } from "../runtime/sse.js";
 import { workflowNote } from "./run-state.js";
 import { ultracodeFollowUp } from "../chats/ultracode.js";
+import { deleteChatPermanently } from "../chats/erase.js";
 
 
 // ── Triggers: workflows started by an event from OUTSIDE ─────────────────────
@@ -121,6 +122,20 @@ function pollTriggerNode(flow, node, options = {}) {
   return oneAtATime(`${flow.id}/${node.id}`, () => pollTriggerNodeNow(flow, node, options));
 }
 
+// What the answer of GitLab is read against: the workflow, the settings of the trigger and the lines from before the question. While
+// GitLab answers, the workflow can be deleted, switched off, edited or armed anew — then the answer belongs to a state that no
+// longer exists, and starting from it or writing its lines back would undo what the human just did. Returns the workflow and node
+// as they are NOW, or null; the next poll asks again.
+function stillAsAsked(flow, node, st) {
+  const now = store.getWorkflow(flow.id);
+  const nodeNow = now && wf.triggerNodes(wf.normalizeGraph(now.graph)).find((n) => n.id === node.id);
+  const stNow = store.getTriggerState(flow.id, node.id);
+  if (!nodeNow || !stNow || (flow.active && !now.active)) return null;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const lines = (s) => [s.since, s.sinceKind, s.continueKind];
+  return same(nodeNow.trigger, node.trigger) && same(lines(stNow), lines(st)) ? { flow: now, node: nodeNow } : null;
+}
+
 async function pollTriggerNodeNow(flow, node, { dryRun = false, force = false } = {}) {
   const trigger = node.trigger || wf.normalizeTrigger(null);
   const now = Date.now();
@@ -152,6 +167,8 @@ async function pollTriggerNodeNow(flow, node, { dryRun = false, force = false } 
 
   const { events, errors, hints, positions, further } = await gitlab.pollTrigger(account, trigger,
     (kind) => waterlineFor(st, kind), { further: (kind) => readPointerFor(st, kind) });
+  const current = stillAsAsked(flow, node, st);
+  if (!current) return { events: [], fired: 0, skipped: true, error: T("The workflow was changed while GitLab was answering — nothing was started.") };
   const seen = new Set(st.seen);
   const fresh = events.filter((e) => e.key && !seen.has(e.key));
 
@@ -165,6 +182,8 @@ async function pollTriggerNodeNow(flow, node, { dryRun = false, force = false } 
   let deferred = 0;         // deferred behind a cap (waits for the next tick)
   let cap = "";          // which one: "active" (concurrent runs) or "query" (starts per poll)
   let blocked = 0;          // deferred by a lock (waits for the holder)
+  let thrown = 0;           // the start threw (e.g. a full disk) — tried again at the next tick
+  let thrownWith = "";
   const holdValue = new Map();   // event kind → timestamp of its OLDEST held-back event
   const waitingOn = new Map(); // key → chat of the holder (for the status message)
   const hold = (e) => holdValue.set(e.kind, Math.min(holdValue.get(e.kind) ?? e.at, e.at));
@@ -178,7 +197,14 @@ async function pollTriggerNodeNow(flow, node, { dryRun = false, force = false } 
       for (const rest of fresh.slice(i)) hold(rest);
       break;
     }
-    const r = fireTrigger(flow, node, e);
+    let r;
+    try { r = fireTrigger(current.flow, current.node, e); }
+    catch (err) {
+      thrown++;
+      thrownWith = String(err?.message || err);
+      hold(e);
+      continue;
+    }
     // Lock held → the event stays UNSEEN and comes back at the next tick (or immediately, once the
     // holder is done — the release triggers a tick). Another key may still fire, hence `continue`
     // instead of `break`.
@@ -190,6 +216,8 @@ async function pollTriggerNodeNow(flow, node, { dryRun = false, force = false } 
     }
     if (r.fired) fired++;
     nextSeen.push(e.key);
+    // At once, not only at the end: what has started must not start again because something after it fails.
+    store.updateTriggerState(flow.id, node.id, { seen: nextSeen });
   }
   // The waterline PER KIND: a kind that has been read completely (`positions`) moves up to its newest entry — past
   // already known ones too, otherwise every tick polls the same window again — and loses its read pointer. A kind with
@@ -222,6 +250,7 @@ async function pollTriggerNodeNow(flow, node, { dryRun = false, force = false } 
     const holder = [...waitingOn.values()].find(Boolean);
     notes.push(T`${blocked} event(s) waiting for the lock${holder ? T` — "${holder}" is still running` : ""}.`);
   }
+  if (thrown) notes.push(T`${thrown} event(s) could not be started, next attempt at the next poll: ${thrownWith}`);
   store.updateTriggerState(flow.id, node.id, {
     since: cursorAt, sinceKind, continueKind, seen: nextSeen, lastPollAt: now, lastError: notes.join(" · "),
     ...(fired ? { lastFireAt: now, fires: st.fires + fired } : {}),
@@ -237,7 +266,8 @@ function triggerChatTitle(event) {
 }
 
 // One event → a new chat in the workflow's scope + a run from the trigger node.
-// Returns: { fired } · { blocked, lock } (lock held → event waits) · { fired: false }.
+// Returns: { fired } · { blocked, lock } (lock held → event waits) · { fired: false }. Throws when the start failed and left nothing
+// behind: no chat, no lock, no notice.
 function fireTrigger(flow, node, event) {
   if (!store.getWorkspace(flow.workspaceId)) return { fired: false };
   if (flow.projectId && !store.getProject(flow.projectId)) return { fired: false };
@@ -254,8 +284,21 @@ function fireTrigger(flow, node, event) {
     });
     if (!got.ok) return { fired: false, blocked: true, key: lockKey, lock: got.lock };
   }
+  const chatId = crypto.randomUUID();
+  try {
+    return startTriggered(flow, node, event, { chatId, input, vars, lockKey, runId, now });
+  } catch (e) {
+    // The run already stands: the event HAS its run, and its end says why nothing came of it.
+    if (store.getWorkflowRunById(runId)) { finishWorkflow(chatId, "failed", String(e?.message || e)); return { fired: true, key: lockKey }; }
+    if (lockKey) store.releaseLock(runId);
+    const chat = store.getChat(chatId);
+    if (chat) deleteChatPermanently(chat);
+    throw e;
+  }
+}
+function startTriggered(flow, node, event, { chatId, input, vars, lockKey, runId, now }) {
   const chat = store.createChat(ultracodeFollowUp(null, {
-    id: crypto.randomUUID(), workspaceId: flow.workspaceId, projectId: flow.projectId || null,
+    id: chatId, workspaceId: flow.workspaceId, projectId: flow.projectId || null,
     title: triggerChatTitle(event), profile: "default", createdAt: now, updatedAt: now,
     // Provider/model/permissions/effort from the workflow's run settings — there is no composer
     // here in which the user could choose them before the start.
@@ -263,15 +306,18 @@ function fireTrigger(flow, node, event) {
   }));
   // No auto-title: the event title is already the best there is.
   store.updateChat(chat.id, { titled: 1 });
-  // The chat comes into being without the user's doing — the chat lists of all open windows must
-  // show it immediately, otherwise the run seems to come out of nowhere.
-  broadcast({ type: "chat_created", chatId: chat.id, workspaceId: chat.workspaceId, projectId: chat.projectId || "", title: chat.title });
   const triggerEvent = {
     kind: event.kind, summary: wf.eventSummary(event), url: event.url || "",
     project: event.project || "", author: event.author || "", ref: event.ref || "", at: event.at || now,
     node: node.title || "", source: node.trigger?.source || "gitlab",
   };
   workflowNote(chat.id, { kind: "trigger", source: triggerEvent.source, title: node.title || "", event: triggerEvent });
+  // The triggering event is stored ON THE RUN (not just in the chat history): the run history must
+  // be able to say WHY this run exists, even if the chat is deleted later.
+  beginWorkflow(store.getChat(chat.id), flow, input, { at: node.id, vars, triggerEvent, runId, lockKey });
+  // Told only once the run stands. The chat comes into being without the user's doing — the chat lists of all open windows must
+  // show it immediately, otherwise the run seems to come out of nowhere.
+  broadcast({ type: "chat_created", chatId: chat.id, workspaceId: chat.workspaceId, projectId: chat.projectId || "", title: chat.title });
   // Bell (and the native notification when the app is unfocused): a run nobody started must
   // announce itself — otherwise you only find it by chance in the chat list.
   recordNotice({
@@ -279,9 +325,6 @@ function fireTrigger(flow, node, event) {
     title: T`Workflow "${flow.name}" triggered`,
     body: wf.eventSummary(event),
   });
-  // The triggering event is stored ON THE RUN (not just in the chat history): the run history must
-  // be able to say WHY this run exists, even if the chat is deleted later.
-  beginWorkflow(store.getChat(chat.id), flow, input, { at: node.id, vars, triggerEvent, runId, lockKey });
   return { fired: true, key: lockKey };
 }
 

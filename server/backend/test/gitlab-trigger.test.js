@@ -21,6 +21,7 @@ const wf = await import("../electron/server/workflows.js");
 // is whether a trigger CREATES a chat — a created but still empty one (waiting at the lock, half failed) must count, otherwise "no
 // chat" and "not past the lock" would pass silently.
 const store = await import("../electron/server/store.js");
+const database = await import("../electron/server/store/db.js"); // `db` exists only once the server has started
 const chatList = () => store.listChats(undefined);
 
 async function json(url, init) {
@@ -85,10 +86,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 // after", like GitLab for MRs and issues) and paged (`page`, `per_page`, default 20); the event feed by `created_at`, its
 // day-precise `after` is ignored (a lead-in before the line is the normal case there). `state.error[path] = n` makes the next n
 // requests of that path fail with 502; `state.beforeRequest(call)` runs before every answer (a test changes an entry IN THE MIDDLE
-// of reading with it). Every call is recorded so the test can check the "since" limits and the pages.
+// of reading with it); `state.hold(call)` holds the answer back until its promise is done. Every call is recorded so the test can check the "since" limits and the pages.
 function fakeGitlab() {
-  const state = { mrs: [], issues: [], events: [], error: {}, calls: [], token: "glpat-test", beforeRequest: null };
-  const server = http.createServer((req, res) => {
+  const state = { mrs: [], issues: [], events: [], error: {}, calls: [], token: "glpat-test", beforeRequest: null, hold: null };
+  const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://gitlab.test");
     const call = { path: url.pathname, query: Object.fromEntries(url.searchParams) };
     state.calls.push(call);
@@ -99,6 +100,7 @@ function fakeGitlab() {
     if (req.headers["private-token"] !== state.token) return reply(401, { message: "401 Unauthorized" });
     if (state.error[url.pathname] > 0) { state.error[url.pathname]--; return reply(502, { message: "502 Bad Gateway" }); }
     state.beforeRequest?.(call);
+    await state.hold?.(call);
     const pageValue = (rows, field) => {
       const per = Number(url.searchParams.get("per_page")) || 20;
       const page = Number(url.searchParams.get("page")) || 1;
@@ -447,6 +449,89 @@ test("two polls of the same trigger at once start an event once — the second w
     ]);
     assert.equal(r1.fired + r2.fired, 1, `fired ${r1.fired} + ${r2.fired}`);
     assert.equal(chatList().filter((c) => c.title === "!8 Only MR").length, 1);
+  });
+});
+
+// While GitLab answers, the workflow is switched off, deleted, edited or armed anew: the answer belongs to a state that is gone.
+// Counter-test: without `stillAsAsked` every case is red — the first three start a run, the last one writes the old line back.
+test("the workflow changes while GitLab answers: nothing starts, the new line stays", async () => {
+  process.env.CBASE_TRIGGER_POLL = "0";
+  await withServer(async ({ base, ws, glBase, gl }) => {
+    const acc = await json(`${base}/api/gitlab/accounts`, { method: "POST", body: JSON.stringify({ host: glBase, token: "glpat-test" }) });
+    const url = (flow) => `${base}/api/workspaces/${ws.id}/workflows/${flow.id}`;
+    const put = (flow, body) => json(url(flow), { method: "PUT", body: JSON.stringify(body) });
+    // Polls once; `during` runs while the request for the merge requests is open (the answer waits for it).
+    const poll = async (title, during) => {
+      const flow = await makeFlow(base, ws, acc.id, { lock: { scope: "off" } });
+      await put(flow, { active: true });
+      const stored = store.getWorkflow(flow.id);
+      const [node] = wf.triggerNodes(wf.normalizeGraph(stored.graph));
+      gl.mrs.splice(0, gl.mrs.length, mr(20, title, Date.now() + 2_000));
+      gl.hold = async (call) => { if (!call.path.endsWith("/merge_requests")) return; gl.hold = null; await during(stored); };
+      const r = await pollTriggerNode(stored, node, { force: true });
+      assert.equal(gl.hold, null, "the change came while GitLab was answering");
+      assert.deepEqual([r.fired, chatList().filter((c) => c.title.includes(title)).length], [0, 0], title);
+      return stored;
+    };
+    await poll("Switched off", (f) => put(f, { active: false }));
+    await poll("Deleted", (f) => fetch(url(f), { method: "DELETE" }));
+    await poll("Edited", (f) => put(f, { graph: { ...f.graph, nodes: f.graph.nodes.map((n) => (n.trigger ? { ...n, trigger: { ...n.trigger, events: ["issue_opened"] } } : n)) } }));
+    let armed = 0;
+    const f = await poll("Armed anew", async (flow) => {
+      store.updateTriggerState(flow.id, "t1", { since: 1_000 }); // the state this poll would have written back at the latest
+      await put(flow, { active: false });
+      await put(flow, { active: true });
+      armed = store.getTriggerState(flow.id, "t1").since;
+    });
+    const st = store.getTriggerState(f.id, "t1");
+    assert.deepEqual([st.since, st.sinceKind, st.seen], [armed, {}, []], "the line of the arming stands");
+  });
+});
+
+// Counter-tests: without the catch around fireTrigger the poll throws => red; without saving `seen` per start => "Third" is red (the
+// first two start again); without the clearing in fireTrigger => an empty chat is left behind.
+test("a start that throws loses nothing: what has started does not start again, the failed one comes at the next poll", async () => {
+  process.env.CBASE_TRIGGER_POLL = "0";
+  await withServer(async ({ base, ws, glBase, gl }) => {
+    const acc = await json(`${base}/api/gitlab/accounts`, { method: "POST", body: JSON.stringify({ host: glBase, token: "glpat-test" }) });
+    const flow = await makeFlow(base, ws, acc.id, { lock: { scope: "off" } });
+    await json(`${base}/api/workspaces/${ws.id}/workflows/${flow.id}`, { method: "PUT", body: JSON.stringify({ active: true }) });
+    const at = Date.now() + 2_000;
+    gl.mrs.push(mr(31, "First", at), mr(32, "Second", at + 1_000), mr(33, "Third", at + 2_000));
+    const stored = store.getWorkflow(flow.id);
+    const [node] = wf.triggerNodes(wf.normalizeGraph(stored.graph));
+    const counts = () => ["First", "Second", "Third"].map((t) => chatList().filter((c) => c.title.endsWith(t)).length);
+    // The run row of the second event cannot be written: its chat already stands then.
+    database.db.exec("CREATE TEMP TRIGGER full BEFORE INSERT ON workflow_runs WHEN (SELECT title FROM chats WHERE id = NEW.chat_id) LIKE '%Second' BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END");
+    let r;
+    try { r = await pollTriggerNode(stored, node, { force: true }); } finally { database.db.exec("DROP TRIGGER full"); }
+    assert.equal(r.fired, 2);
+    assert.match(r.error, /disk is full/);
+    assert.deepEqual(counts(), [1, 0, 1], "no empty chat is left of the failed start");
+    r = await pollTriggerNode(stored, node, { force: true });
+    assert.equal(r.fired, 1);
+    assert.deepEqual(counts(), [1, 1, 1]);
+
+    // The poll dies on its way: what had started is remembered. (Quiet first — the cap counts running runs.)
+    await waitForQuiet(base);
+    gl.mrs.push(mr(34, "Fourth", at + 3_000));
+    database.db.exec("CREATE TEMP TRIGGER full BEFORE UPDATE OF since ON workflow_trigger_state BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END");
+    try { await assert.rejects(pollTriggerNode(stored, node, { force: true }), /disk is full/); } finally { database.db.exec("DROP TRIGGER full"); }
+    r = await pollTriggerNode(stored, node, { force: true });
+    assert.equal(r.fired, 0);
+    assert.equal(chatList().filter((c) => c.title.endsWith("Fourth")).length, 1);
+
+    // The run already stands when the start throws: it is the event's run, and its end says why. (Counter-test: without that branch
+    // in fireTrigger the event starts a second time => red.)
+    await waitForQuiet(base);
+    gl.mrs.push(mr(35, "Fifth", at + 4_000));
+    database.db.exec("CREATE TEMP TRIGGER full BEFORE INSERT ON messages WHEN NEW.text LIKE '%\"kind\":\"start\"%' BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END");
+    try { r = await pollTriggerNode(stored, node, { force: true }); } finally { database.db.exec("DROP TRIGGER full"); }
+    assert.equal(r.fired, 1);
+    await pollTriggerNode(stored, node, { force: true });
+    const [fifth, ...more] = chatList().filter((c) => c.title.endsWith("Fifth"));
+    assert.equal(more.length, 0);
+    assert.deepEqual([store.getWorkflowRun(fifth.id).status, store.getWorkflowRun(fifth.id).note], ["failed", "database or disk is full"]);
   });
 });
 

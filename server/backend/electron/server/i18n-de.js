@@ -2138,6 +2138,8 @@ export const DE = {
   "{} editor processes run in the project container — too many to end one by one.": "Im Projekt-Container laufen {0} Prozesse eines Editors — zu viele, um sie einzeln zu beenden.",
   "{} entr(y/ies) not unpacked{} — continuing unpacks again, discarding removes everything": "{0} Eintrag/Einträge nicht entpackt{1} — fortsetzen entpackt neu, verwerfen nimmt alles fort",
   "{} entr(y/ies) not unpacked{} — the rest stays in the staging folder": "{0} Eintrag/Einträge nicht entpackt{1} — der Rest liegt in der Bereitstellung",
+  "{} event(s) could not be started, next attempt at the next poll: {}": "{0} Ereignis(se) konnten nicht gestartet werden, nächster Versuch bei der nächsten Abfrage: {1}",
+  "The workflow was changed while GitLab was answering — nothing was started.": "Der Workflow wurde geändert, während GitLab antwortete — nichts wurde gestartet.",
   "{} event(s) waiting for the lock{}.": "{0} Ereignis(se) warten auf die Sperre{1}.",
   "{} events are waiting (already {} triggered runs active).": "{0} Ereignisse warten (schon {1} ausgelöste Läufe aktiv).",
   "{} events are waiting for the next poll (cap of {} starts per poll).": "{0} Ereignisse warten auf den nächsten Takt (Deckel {1} Starts je Abfrage).",
