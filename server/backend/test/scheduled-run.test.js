@@ -31,6 +31,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
+import { wallClock } from "../electron/server/cron.js";
 import { T } from "../electron/server/i18n.js";
 import * as store from "../electron/server/store.js";
 import { endRun, summary, startRun } from "../electron/server/scheduled/run.js";
@@ -320,8 +321,10 @@ test("tick: due, caught up, missed, retry; paused stays, one-time missed is done
     const { chat, root } = ctx;
     const a = jobAt(chat);
     // Set the job and run ONE tick — without an await in between (the server's timer cannot interleave).
+    // The cadence follows the occurrence, so that no second one is due at any time of day.
     const tick = (fields) => {
-      store.updateScheduledJob(a.id, fields);
+      const w = fields.nextAt ? wallClock(fields.nextAt, a.timeZone) : null;
+      store.updateScheduledJob(a.id, { ...(w ? { cron: `${w.M} ${w.H} * * *` } : {}), ...fields });
       const prior = runs(a).length, n = scheduledTicks();
       scheduledTick();
       assert.equal(scheduledTicks(), n + 1, "the tick ran through completely");
@@ -365,6 +368,50 @@ test("tick: due, caught up, missed, retry; paused stays, one-time missed is done
     x = tick({ status: "active", cadence: "oneTime", oneTimeAt: oneTime, nextAt: oneTime, cron: "" });
     assert.equal(x.run.status, "missed", "one-time: the limit is six hours");
     assert.deepEqual([x.job.status, x.job.nextAt], ["done", 0]);
+  }), { claude });
+});
+
+// The clock is injected and lies in the future, so that the server's own tick sees nothing due. Counter-tests: the oldest instead of
+// the latest due occurrence (`due[0]`) => (a) red; `inTime(retry)` without its limit => (c) red; the repetition before the
+// occurrence => (b) red.
+test("after a break at most one run: the latest due occurrence if it is in time, older ones and an old repetition are missed", async () => {
+  await withAgentsServer(async (ctx) => withOpenGates(ctx, async () => {
+    const { chat, waitForIdle } = ctx;
+    const at = (day, time) => Date.parse(`2031-10-${day}T${time}:00+02:00`);
+    const a = jobAt(chat, { plan: { clockTime: "08:00" } });
+    const tick = async (fields, now) => {
+      store.updateScheduledJob(a.id, { retryAt: 0, ...fields });
+      const prior = runs(a).length;
+      scheduledTick(now);
+      const booked = runs(a).slice(prior).map((l) => [l.cause, l.status === "missed" ? "missed" : "run", l.scheduledAt]);
+      const job = store.getScheduledJob(a.id);
+      await waitForIdle();
+      return { booked, job };
+    };
+    for (let i = 1; i <= 9; i++) ctx.gate.open(`g${i}`);
+
+    // (a) Off for three days, today's occurrence 20 minutes ago.
+    let x = await tick({ nextAt: at("06", "08:00") }, at("09", "08:20"));
+    assert.deepEqual(x.booked, [["tick", "missed", at("06", "08:00")], ["tick", "missed", at("07", "08:00")], ["tick", "missed", at("08", "08:00")], ["caughtUp", "run", at("09", "08:00")]]);
+    assert.equal(x.job.nextAt, at("10", "08:00"));
+
+    // Too late for today's as well: all missed, no run.
+    x = await tick({ nextAt: at("08", "08:00") }, at("09", "20:30"));
+    assert.deepEqual(x.booked, [["tick", "missed", at("08", "08:00")], ["tick", "missed", at("09", "08:00")]]);
+    assert.deepEqual([x.job.nextAt, x.job.lastStatus], [at("10", "08:00"), "missed"]);
+
+    // (b) A repetition and a newer occurrence: only the occurrence runs.
+    x = await tick({ nextAt: at("09", "08:00"), retryAt: at("08", "08:06") }, at("09", "08:01"));
+    assert.deepEqual(x.booked, [["tick", "run", at("09", "08:00")]]);
+    assert.equal(x.job.retryAt, 0);
+
+    // (c) A repetition two days late does not run; the notice of the first error, held back for it, is made up for.
+    const notices = () => getMonitorEvents(0).filter((n) => n.chatId === chat.id && n.kind === "schedule" && n.body === "broke").length;
+    x = await tick({ nextAt: at("10", "08:00"), retryAt: at("07", "08:06"), lastError: "broke" }, at("09", "09:00"));
+    assert.deepEqual(x.booked, [["repetition", "missed", at("07", "08:06")]]);
+    assert.deepEqual([x.job.retryAt, x.job.nextAt, notices()], [0, at("10", "08:00"), 1]);
+    x = await tick({ nextAt: at("10", "08:00"), retryAt: at("09", "08:06") }, at("09", "09:00"));
+    assert.deepEqual(x.booked, [["repetition", "run", at("09", "08:06")]], "in time it runs");
   }), { claude });
 });
 
