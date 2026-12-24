@@ -16,6 +16,7 @@ import { waitForQuiet } from "./quiet.mjs";
 process.env.CBASE_TRIGGER_TICK_MS ??= "150";
 const { startServer } = await import("../electron/server/server.js");
 const { triggerCycles, pollTriggerNode, scheduleTriggerDrain } = await import("../electron/server/workflows/triggers.js");
+const { finishWorkflow } = await import("../electron/server/workflows/driver.js");
 const wf = await import("../electron/server/workflows.js");
 // The chats WITHOUT the filter of the client list (GET /api/chats shows only chats with at least one message). What is measured here
 // is whether a trigger CREATES a chat — a created but still empty one (waiting at the lock, half failed) must count, otherwise "no
@@ -532,6 +533,39 @@ test("a start that throws loses nothing: what has started does not start again, 
     const [fifth, ...more] = chatList().filter((c) => c.title.endsWith("Fifth"));
     assert.equal(more.length, 0);
     assert.deepEqual([store.getWorkflowRun(fifth.id).status, store.getWorkflowRun(fifth.id).note], ["failed", "database or disk is full"]);
+
+    // Not even its end can be written: it is the event's run all the same. (Counter-test: without the inner catch => two chats.)
+    await waitForQuiet(base);
+    gl.mrs.push(mr(36, "Sixth", at + 5_000));
+    database.db.exec("CREATE TEMP TRIGGER full BEFORE INSERT ON messages WHEN NEW.text LIKE '%\"kind\":\"start\"%' BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END; CREATE TEMP TRIGGER full_end BEFORE UPDATE OF status ON workflow_runs BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END");
+    try { r = await pollTriggerNode(stored, node, { force: true }); } finally { database.db.exec("DROP TRIGGER full; DROP TRIGGER full_end"); }
+    assert.deepEqual([r.fired, r.error], [1, ""]);
+    await pollTriggerNode(stored, node, { force: true });
+    const sixth = chatList().filter((c) => c.title.endsWith("Sixth"));
+    assert.equal(sixth.length, 1);
+    finishWorkflow(sixth[0].id, "failed", "");
+  });
+});
+
+// Not even the chat comes into being: with one, the lock falls with it. Counter-test: fireTrigger without releaseLock after the failed
+// start => red (a lock of a run that does not exist stays listed).
+test("a start that fails lets go of the lock", async () => {
+  process.env.CBASE_TRIGGER_POLL = "0";
+  await withServer(async ({ base, ws, glBase, gl }) => {
+    const acc = await json(`${base}/api/gitlab/accounts`, { method: "POST", body: JSON.stringify({ host: glBase, token: "glpat-test" }) });
+    const flow = await makeFlow(base, ws, acc.id);
+    await json(`${base}/api/workspaces/${ws.id}/workflows/${flow.id}`, { method: "PUT", body: JSON.stringify({ active: true }) });
+    gl.mrs.push(mr(41, "Locked", Date.now() + 2_000));
+    const stored = store.getWorkflow(flow.id);
+    const [node] = wf.triggerNodes(wf.normalizeGraph(stored.graph));
+    database.db.exec("CREATE TEMP TRIGGER full BEFORE INSERT ON chats BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END");
+    let r;
+    try { r = await pollTriggerNode(stored, node, { force: true }); } finally { database.db.exec("DROP TRIGGER full"); }
+    assert.equal(r.fired, 0);
+    assert.match(r.error, /disk is full/);
+    assert.deepEqual(store.listLocks(), []);
+    r = await pollTriggerNode(stored, node, { force: true });
+    assert.equal(r.fired, 1);
   });
 });
 

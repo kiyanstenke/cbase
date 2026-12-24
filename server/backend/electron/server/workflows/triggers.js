@@ -288,8 +288,12 @@ function fireTrigger(flow, node, event) {
   try {
     return startTriggered(flow, node, event, { chatId, input, vars, lockKey, runId, now });
   } catch (e) {
-    // The run already stands: the event HAS its run, and its end says why nothing came of it.
-    if (store.getWorkflowRunById(runId)) { finishWorkflow(chatId, "failed", String(e?.message || e)); return { fired: true, key: lockKey }; }
+    // The run already stands: the event HAS its run, and its end says why nothing came of it — also when that end cannot be written.
+    if (store.getWorkflowRunById(runId)) {
+      try { finishWorkflow(chatId, "failed", String(e?.message || e)); }
+      catch (e2) { console.error(`[trigger] ending the failed run ${runId}:`, e2?.message || e2); }
+      return { fired: true, key: lockKey };
+    }
     if (lockKey) store.releaseLock(runId);
     const chat = store.getChat(chatId);
     if (chat) deleteChatPermanently(chat);
