@@ -20,6 +20,28 @@ let agendaTree = false;
 export function resetAgendaTree() {
   agendaTree = false;
 }
+
+// The tree of the main chat: `POST /fixture/family { on: true }` makes the two extra chats its child chats, with the fields and the route
+// of the server (chats/tree.js `withFamily`, `chatTreeView`): the first is done, with a long text and a reference, the second blocked.
+// Without it no chat has the fields and the route is a 404, like an older server. Reset with `resetFamily`.
+let family = false;
+const FAMILY_FIELDS = ["parentChatId", "report", "role", "wakeMode"];
+function setFamily(on) {
+  family = on;
+  for (const c of [S.chat, ...extraChats]) for (const f of FAMILY_FIELDS) delete c[f];
+  if (!on) return;
+  const child = (report) => ({ parentChatId: chatId, wakeMode: "each", role: "", report: { refs: [], at: 1_800_000_000_000, ...report } });
+  Object.assign(S.chat, { parentChatId: null, wakeMode: null, role: "", report: null });
+  Object.assign(extraChats[0], child({ state: "done", refs: ["docs/notes.md"], text: "The notes are complete: every module has its page, the open questions stand at the end of each one, and the pictures were drawn anew from the code. The last sentence says that everything was read again." }));
+  Object.assign(extraChats[1], child({ state: "blocked", text: "The key for the payment provider is missing." }));
+}
+export function resetFamily() {
+  setFamily(false);
+}
+const treeMember = (c, depth) => ({
+  id: c.id, title: c.title, parentChatId: c.parentChatId, depth, state: c.id === chatId && S.running ? "running" : "idle", report: c.report, role: c.role,
+  provider: c.provider, model: c.model, branch: null, archived: S.archive.chats.has(c.id), updatedAt: c.updatedAt,
+});
 const agendaItem = (id, parent, depth, text, status, o = {}) => ({
   id, parent, depth, text, note: "", status, subitems: 0, done: 0, total: 0, project: null, upkeep: null,
   createdAt: 1_790_000_000_000, changedAt: 1_790_000_000_000, doneAt: status === "done" ? 1_790_000_000_000 : null, ...o,
@@ -473,6 +495,13 @@ export async function routesChat(ctx) {
     if (path === "/fixture/agenda" && method === "POST") {
       agendaTree = ((await body(req)) || {}).tree === true;
       return json(res, 200, { tree: agendaTree });
+    }
+    if (path === "/fixture/family" && method === "POST") {
+      setFamily(((await body(req)) || {}).on === true);
+      return json(res, 200, { on: family });
+    }
+    if (family && /^\/api\/chats\/[0-9a-f-]+\/tree$/.test(path) && method === "GET") {
+      return json(res, 200, { rootId: chatId, members: [treeMember(S.chat, 0), ...extraChats.map((c) => treeMember(c, 1))], wakes: 0, noticeAt: 30 });
     }
     // Image attachment of the main chat (`POST /fixture/image`): only after the delay, a PNG in the aspect ratio of `w`/`h`.
     if (path.startsWith(`/api/chats/${chatId}/attachments/`) && method === "GET") {

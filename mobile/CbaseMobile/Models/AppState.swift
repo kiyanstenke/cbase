@@ -1183,6 +1183,10 @@ final class AppState: ObservableObject {
         } else if type == "scheduled" {
             scheduledTick &+= 1
             Task { await chatList?.load() }
+        } else if type == "chat_meta" || type == "chat_created" {
+            // The server changed a chat (a child was started or reported, a role, a workflow's model) or made a new one: the list shows it,
+            // as on the web.
+            Task { await chatList?.load() }
         } else if type == "preview/link" {
             previewTick &+= 1
         } else if type == "chat_title",

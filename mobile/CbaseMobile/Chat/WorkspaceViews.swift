@@ -11,6 +11,8 @@ final class WorkspaceChatsViewModel: ObservableObject {
     @Published var loading = true
     @Published var error = ""
     @Published private(set) var foldersRead = false
+    /// Counts the loads that came: whatever is read along with the list hangs on it (`ChatFamilyReader`).
+    @Published private(set) var loads = 0
 
     let client: APIClient
     let workspaceId: String
@@ -81,6 +83,7 @@ final class WorkspaceChatsViewModel: ObservableObject {
             sortFolders()
             sortChats()
             loaded = true
+            loads += 1
             error = reason
         } catch is CancellationError {
             return
@@ -306,6 +309,11 @@ struct ChatRow: View {
                     // A job chat carries a clock with the next occurrence; paused or done as a word.
                     if let job = chat.job {
                         jobClock(job)
+                    }
+                    // What a child chat reported; while it works the hexagon says that.
+                    if let report = ReportWords.rowReport(parent: chat.parentChatId, report: chat.report, running: running) {
+                        ReportSign(report: report)
+                            .accessibilityIdentifier("chat-report-\(chat.id)")
                     }
                     if let time {
                         Spacer(minLength: 8)

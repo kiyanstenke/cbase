@@ -135,6 +135,14 @@ extension ChatViewModel {
         onChanged()
     }
 
+    /// The role in this chat's instructions ("" = none), only a person changes it (`ChatRoleSheet`).
+    func setRole(_ role: String) async throws {
+        struct Body: Encodable { let role: String }
+        let updated: Chat = try await client.patch("/api/chats/\(chat.id)", body: Body(role: role))
+        chat = updated
+        onChanged()
+    }
+
     /// Trash button of the goal row: like `/goal clear`, but a failure shows in the timeline instead of being swallowed
     /// by a `try?`. Same error line as for the pause.
     func deleteTarget() async {

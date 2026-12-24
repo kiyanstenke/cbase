@@ -49,10 +49,10 @@ struct MobileChatView: View {
     /// How far the keyboard protrudes into the window from below — only for `emptyGreeting`.
     @State private var keyboardHeight: CGFloat = 0
     @State private var tasksTarget: SubagentsRequest?
-    /// "Open" on a background graph workflow (card or tasks row): the id of its child chat — shown only AFTER the sheet
+    /// "Open" on a background graph workflow (card or tasks row) or a row of "Child chats": the id of that chat — shown only AFTER the sheet
     /// closes (`onDismiss`), otherwise the chat switch would replace the view under the still standing sheet.
     @State private var openAfterSheet: String?
-    /// The agenda sheet (header button `chat-agenda`) — read-only, `Chat/AgendaSheet.swift`.
+    /// The agenda sheet (header button `chat-agenda`) — the agenda, read-only, and the child chats, `Chat/AgendaSheet.swift`.
     @State private var agendaSheet = false
     /// The timeline of this chat's project (header button `chat-timeline-button`, Chat/ProjectTimelineSheet.swift) — only with a project.
     @State private var timelineSheet = false
@@ -190,8 +190,8 @@ struct MobileChatView: View {
             ChatSettingsSheet(model: model)
                 .cbSheet(.whole)
         }
-        .sheet(isPresented: $agendaSheet) {
-            AgendaSheet(model: model)
+        .sheet(isPresented: $agendaSheet, onDismiss: openRememberedChat) {
+            AgendaSheet(model: model, onOpenChat: { openAfterSheet = $0 })
                 .cbSheet(.half)
         }
         .sheet(isPresented: $timelineSheet) {

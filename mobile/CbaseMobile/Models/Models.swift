@@ -316,6 +316,11 @@ struct Chat: Codable, Identifiable, Hashable, Sendable {
     /// workflow's background run. The lists and `GET /api/chats/:id` carry it; the chat lists nest a child below its parent
     /// (`Chat/ChatTree.swift`). If the field is missing, it is not a child.
     var parentChatId: String? = nil
+    /// What a child chat last reported to its parent (`Models/ChatTreeModels.swift`), the role in this chat's instructions ("" = none)
+    /// and when its reports wake the parent. An older server sends none of the three; a value this app does not know counts as missing.
+    var report: ChatReport? = nil
+    var role: String = ""
+    var wakeMode: ChatWakeMode? = nil
     /// True only on a graph run's child chat (server `instancePinned`, `GET /api/chats/:id`): it works pinned in the instance where its
     /// run began (409 INSTANCE_PINNED), so the chat header offers no instance choice. An agent's child chat switches like any chat.
     var instancePinned: Bool = false
@@ -409,6 +414,9 @@ struct Chat: Codable, Identifiable, Hashable, Sendable {
         upstreamWindow = (try? c.decodeIfPresent(Int.self, forKey: .upstreamWindow)) ?? 0
         instance = (try? c.decodeIfPresent(String.self, forKey: .instance)) ?? nil
         parentChatId = (try? c.decodeIfPresent(String.self, forKey: .parentChatId)) ?? nil
+        report = (try? c.decodeIfPresent(ChatReport.self, forKey: .report)) ?? nil
+        role = c.str(.role)
+        wakeMode = (try? c.decodeIfPresent(ChatWakeMode.self, forKey: .wakeMode)) ?? nil
         instancePinned = (try? c.decodeIfPresent(Bool.self, forKey: .instancePinned)) ?? false
         archiveReason = c.strOpt(.archiveReason)
         job = (try? c.decodeIfPresent(ChatJob.self, forKey: .job)) ?? nil

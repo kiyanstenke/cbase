@@ -28,8 +28,14 @@ import SwiftUI
 /// EVIDENCE as on the web: an item that timeline events of this chat refer to carries a small symbol with their count on the
 /// right — nothing more. The symbol opens a sheet with time and title per event. Read via GET …/timeline/belege (only with a
 /// project), reloaded on the project's SSE event `timeline` (`AppState.timelineTick`).
+///
+/// Below the agenda the section "Child chats" (`Chat/ChatTreeSection.swift`), only if the chat has a family, whether or not there is an
+/// agenda. A tap on a chat closes the sheet first (`onOpenChat`), then it opens.
 struct AgendaSheet: View {
     @ObservedObject var model: ChatViewModel
+    let onOpenChat: (String) -> Void
+    @StateObject private var family = ChatFamily()
+    @State private var roleSheet = false
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
     /// Item id → evidence (empty without a project or on an error — the agenda stays, just without the symbol).
@@ -82,8 +88,9 @@ struct AgendaSheet: View {
         var error = ""
     }
 
-    init(model: ChatViewModel) {
+    init(model: ChatViewModel, onOpenChat: @escaping (String) -> Void) {
         self.model = model
+        self.onOpenChat = onOpenChat
         _deviations = State(initialValue: model.agendaDeviations())
         _showDone = State(initialValue: model.agendaShowsDone())
     }
@@ -97,20 +104,18 @@ struct AgendaSheet: View {
         let snapshot = model.agendaState
         NavigationStack {
             Group {
-                if !snapshot.loaded {
-                    if snapshot.error.isEmpty {
-                        hint(L("Loading…"), identifier: "chat-agenda-loading")
-                    } else {
-                        hint(L("The agenda could not be loaded: {error}", ["error": snapshot.error]), identifier: "chat-agenda-error")
-                    }
-                } else if !snapshot.keepsAgenda {
-                    hint(L("This chat keeps no agenda — only coding chats have one."), identifier: "chat-agenda-empty")
-                } else if let agenda = snapshot.agenda, !Agenda.empty(agenda) {
+                if let agenda = Self.kept(snapshot) {
                     list(agenda, error: snapshot.error)
+                } else if family.shown {
+                    CbList {
+                        Section { hint(snapshot).padding(.vertical, 12) }
+                        childChats
+                    }
                 } else {
-                    hint(L("No agenda yet. The model creates one as soon as it has a plan."), identifier: "chat-agenda-empty")
+                    hint(snapshot).frame(maxHeight: .infinity)
                 }
             }
+            .background { if let list = state.chatList { ChatFamilyReader(list: list, family: family, chat: model.chat) } }
             .navigationTitle(L("Agenda"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { SheetClose(identifier: "chat-agenda-close") { dismiss() } }
@@ -128,6 +133,14 @@ struct AgendaSheet: View {
         .task(id: proofsKey) { await loadProofs() }
         .sheet(item: $note) { content in noteSheet(content).cbSheet(.half) }
         .sheet(item: $proofsPoint) { p in proofsSheet(p).cbSheet(.half) }
+        .sheet(isPresented: $roleSheet) {
+            ChatRoleSheet(role: family.members.first { $0.id == model.chat.id }?.role ?? "") { role in
+                try await model.setRole(role)
+                family.tookRole(role, of: model.chat.id)
+                Task { await readFamily() }
+            }
+            .cbSheet(.whole)
+        }
     }
 
     private var projectId: String? {
@@ -175,15 +188,45 @@ struct AgendaSheet: View {
         }
     }
 
+    /// The agenda, if there is one to show.
+    private static func kept(_ snapshot: Agenda.Snapshot) -> Agenda? {
+        guard snapshot.loaded, snapshot.keepsAgenda, let agenda = snapshot.agenda, !Agenda.empty(agenda) else { return nil }
+        return agenda
+    }
+
+    /// Why there is none.
+    private func hint(_ snapshot: Agenda.Snapshot) -> some View {
+        if !snapshot.loaded {
+            return snapshot.error.isEmpty
+                ? hint(L("Loading…"), identifier: "chat-agenda-loading")
+                : hint(L("The agenda could not be loaded: {error}", ["error": snapshot.error]), identifier: "chat-agenda-error")
+        }
+        return snapshot.keepsAgenda
+            ? hint(L("No agenda yet. The model creates one as soon as it has a plan."), identifier: "chat-agenda-empty")
+            : hint(L("This chat keeps no agenda — only coding chats have one."), identifier: "chat-agenda-empty")
+    }
+
     private func hint(_ text: String, identifier: String) -> some View {
         Text(text)
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
             .padding(.horizontal, 32)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity)
             .accessibilityIdentifier(identifier)
     }
+
+    @ViewBuilder
+    private var childChats: some View {
+        if family.shown {
+            ChatTreeSection(family: family, chatId: model.chat.id, locked: model.archived, again: readFamily, onOpen: { id in
+                if id != model.chat.id { onOpenChat(id) }
+                dismiss()
+            }, onRole: { roleSheet = true })
+        }
+    }
+
+    private func readFamily() async { await family.read(model.chat.id, family: true, client: model.client) }
 
     private func list(_ agenda: Agenda, error: String) -> some View {
         let shown = showDone ? agenda.steps : Agenda.withoutDone(agenda.steps)
@@ -210,6 +253,7 @@ struct AgendaSheet: View {
                     if agenda.archived > 0 || !archive.isEmpty {
                         archiveSection(count: max(agenda.archived, archive.count))
                     }
+                    childChats
                 }
             }
             .accessibilityIdentifier("chat-agenda-list")

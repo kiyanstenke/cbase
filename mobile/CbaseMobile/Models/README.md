@@ -7,6 +7,7 @@ key), and `nil` means "not delivered", never "empty".
 | File | Content |
 |---|---|
 | `Models.swift` | The chat models: `Project`, `Chat`, `ChatFolder`, attachments, artifacts, the log (`LogEntry`, `LogDelta`), providers (`Provider`, `ProviderModel`), `EffortLevels` (see below), the timeline rows and cards (limit, question, approval, capture, workflow), `QueuedMessage` |
+| `ChatTreeModels.swift` | What child chats report: `ChatReport` (an unknown state = no report), `ChatWakeMode`, the tree's `ChatTreeAnswer`/`ChatTreeMember`, and the words (`ReportWords`, English keys translated where they are shown). Foundation-only twin of `web/src/lib/api/chat-tree.ts` and `web/src/lib/chat-report.ts`, EXECUTED against them by `web/test/chat-children-ios.test.mjs` |
 | `AppState.swift` | The app state: tabs, active workspace, entered project, category, the two drawers (`DrawerFlags`), chat selection and draft, the global event stream. The first list of workspaces restores the last place (`place`), whichever try brings it; whatever is opened from outside waits for that and gives way to anything opened after it (`startOpening`). Categories and kinds are bound to `lib/coding-tabs.ts` by `web/test/coding-tab.test.mjs` |
 | `ContextModels.swift` | Workspace overview, workspace and project context, credentials and variables, MCP servers |
 | `WorkflowModels.swift` | Graph workflows (nodes/edges, runs, triggers) and the library of dynamic workflows (`DynWorkflowSummary`, `DynWorkflowEntry`) |

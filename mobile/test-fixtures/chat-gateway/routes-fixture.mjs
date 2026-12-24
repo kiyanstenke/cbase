@@ -2,7 +2,7 @@
 import { S, json, body, framePng, dynWorkflowsDefault, dynLibrarySeed, APPROVAL_REQUEST_ID, APPROVAL_INPUT, workspace, workspace2, workspaceId2, workspaceId, projectId, fileTree, fileByPath, fixturePng, chatId, chatEvent, clearRun, defaultPagesSkills, extraChats, NOTIFY_KINDS, resetSettings, archiveEmpty, globalEvent, globalStreams, chatStreams, servicesProject2, NEXT, messageSeed } from "./state.mjs";
 import { dynTreeSeed, mainHistory } from "./seeds.mjs";
 import { resetAccountDelete, resetChatAutoArchive, resetServerApi } from "./routes-settings.mjs";
-import { resetAttachmentUploads, resetAgendaTree } from "./routes-chat.mjs";
+import { resetAttachmentUploads, resetAgendaTree, resetFamily } from "./routes-chat.mjs";
 import { resetMcpAirlock } from "./routes-workspace.mjs";
 import { resetScheduled } from "./routes-scheduled.mjs";
 import { resetGitView, resetGitSheet } from "./routes-git.mjs";
@@ -697,6 +697,7 @@ export async function routesFixture(ctx) {
       resetServerApi();
       resetAttachmentUploads();
       resetAgendaTree();
+      resetFamily();
       resetMcpAirlock();
       resetScheduled();
       // The git overview: switch, converted fixture project and the record of fetches.

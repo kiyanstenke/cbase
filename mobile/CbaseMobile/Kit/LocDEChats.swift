@@ -50,4 +50,15 @@ let LocDEChats: [String: String] = [
     "Archive?": "Archivieren?",
     "Its 1 child chat goes to the archive with it.": "Sein Unter-Chat geht mit ins Archiv.",
     "Its {n} child chats go to the archive with it.": "Seine {n} Unter-Chats gehen mit ins Archiv.",
+    // What child chats report (Models/ChatTreeModels.swift `ReportWords`, not literal) and the section "Child chats"
+    "Child chats": "Unter-Chats",
+    "Blocked": "Blockiert",
+    "No report": "Keine Meldung",
+    "Idle": "Ruht",
+    "Archived": "Archiviert",
+    "Show more": "Mehr zeigen",
+    "Role of this chat": "Rolle dieses Chats",
+    "Add role": "Rolle hinzufügen",
+    "For example: You only review, you change no code.": "Zum Beispiel: Du prüfst nur, du änderst keinen Code.",
+    "The role was not saved: {error}": "Die Rolle wurde nicht gespeichert: {error}",
 ]
