@@ -17,6 +17,7 @@
 //   (9) The deletion breaks off after the first pass and the project works on: what lies at the flat place is no second name of its
 //       files, and the second attempt brings along what was written since — also the new files in the folder of a session.
 //   (10) A file somebody still holds open when the folder goes: what is written into it afterwards arrives in the kept one.
+//   (11) Something becomes unreadable between the first pass and the last: 500, folder, volume and row stand, the second attempt goes through.
 //   (12) The refusal names the way out, and the way out works: without the chat its file no longer holds up the deletion.
 //
 // COUNTER-TESTS (each red, taken back): keepForTheChats without keepChatFiles ⇒ (1)(3); the runtime folder emptied before the stop ⇒ (2);
@@ -24,8 +25,8 @@
 // session-transfer.js or runtime-write.js silent about a folder that cannot be read ⇒ (3); removeAll without closeRuntimeFolder ⇒ (5);
 // keepTheRest without catchUp ⇒ (5), without the sessions ⇒ (5); keepFile or the sessions without the link ⇒ (6); without the copy or
 // without its utimes ⇒ (7); the first pass or the sessions with links without need ⇒ (9), the folder of a session only together with a
-// younger `.jsonl` ⇒ (9); the last pass without links ⇒ (10); a
-// refusal without `wayOut` ⇒ (12); STRICT with "scratch" ⇒ (8); playwrightProfiles missing in FIELDS ⇒ (1).
+// younger `.jsonl` ⇒ (9); the last pass without links ⇒ (10); the error of
+// keepTheRest swallowed ⇒ (11); a refusal without `wayOut` ⇒ (12); STRICT with "scratch" ⇒ (8); playwrightProfiles missing in FIELDS ⇒ (1).
 //
 // Run:  CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/projectbox-keep-chats.test.js
 import assert from "node:assert/strict";
@@ -337,6 +338,29 @@ test("(10) what is written into a file still open when the folder goes arrives i
 });
 
 const WAY_OUT = T("Delete the chat or remove the file in the terminal, then delete the project again.");
+
+test("(11) a folder that cannot be read any more in the last pass: 500 and all the data stands, the second attempt keeps it", async () => {
+  await withProject(async ({ ctx, s, fd, files, flat, chat, left, at, erase, inventory, project }) => {
+    const before = inventory();
+    const locked = path.dirname(files.output);
+    const volumes = () => fd.calls().filter((c) => c.args.join(" ").startsWith("volume rm"));
+    let r;
+    try { r = await erase(true, dockerWith(ctx, fd, "rm", `chmod 000 '${locked}'`)); } finally { fs.chmodSync(locked, 0o700); }
+    assert.equal(r.status, 500, JSON.stringify(r.body));
+    assert.ok(r.body.error.includes(locked) && r.body.error.endsWith(WAY_OUT), r.body.error);
+    assert.deepEqual(inventory(), before);
+    assert.deepEqual(volumes(), []);
+    assert.equal(project(), true);
+    assert.equal(store.projectInstancesOf(s.projectId)[0].state, "error");
+
+    const again = await erase(true);
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(fs.existsSync(at.root), false);
+    assert.equal(volumes().length, 1);
+    assert.equal(read(path.join(flat.outputs, left.id, "report.pptx")), "report");
+    assert.equal(read(path.join(flat.outputs, chat.id, "workflows", "w1", "script.js")), "script");
+  });
+});
 
 test("(12) the refusal names the way out: once the chat is deleted, its unreadable file does not hold up the project", async () => {
   await withProject(async ({ ctx, files, chat, at, erase }) => {
