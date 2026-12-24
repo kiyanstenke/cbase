@@ -63,6 +63,8 @@ const PY = execFileSync("/bin/sh", ["-c", "command -v python3"], { encoding: "ut
 const TMP = fs.realpathSync(os.tmpdir());
 const MIB = 1024 * 1024;
 const IDENT = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+// No git here reads the person's ~/.gitconfig: after `git lfs install` it filters while `lfsMain` is still building the repo.
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...args], { cwd, encoding: "utf8" }).trim();
 const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
 

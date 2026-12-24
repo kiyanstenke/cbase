@@ -528,8 +528,10 @@ test("check.mjs takes the machine's git-lfs out of the suites — system config 
   assert.match(fakeDocker, /const env = \{ PATH: process\.env\.PATH, HOME: process\.env\.HOME, \.\.\.Object\.fromEntries\(\["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"\]\.filter\(/,
     "fake-docker.mjs exec no longer hands GIT_CONFIG_NOSYSTEM and GIT_CONFIG_GLOBAL into its container — the switches stop at the container boundary");
   // `git lfs install` writes the same filter into the person's own ~/.gitconfig, which NOSYSTEM does not cover.
-  assert.match(fs.readFileSync(path.join(repo, "server", "backend", "test", "project-clone.test.js"), "utf8"), /^process\.env\.GIT_CONFIG_GLOBAL = "\/dev\/null";$/m,
-    "project-clone reads the person's ~/.gitconfig again — after `git lfs install` its clones hang");
+  for (const file of ["project-clone.test.js", "stacks-return-path-program.test.js"]) {
+    assert.match(fs.readFileSync(path.join(repo, "server", "backend", "test", file), "utf8"), /^process\.env\.GIT_CONFIG_GLOBAL = "\/dev\/null";$/m,
+      `${file} reads the person's ~/.gitconfig again — after \`git lfs install\` its repos go through git-lfs`);
+  }
 });
 
 // The Playwright MCP in the npx cache: every server start prewarms it in the background, in the suites hundreds at once — on a cold
