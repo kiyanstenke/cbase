@@ -228,6 +228,8 @@ class Session {
     this.seq = 0;
     this.actions = new Map(); // id → { raw, at }
     this.disk = null;          // the stamps the server was last told (lsp/disk.js)
+    this.fresh = new Set();    // files that arose since the start (absolute) — the server takes them in late (lsp/reach.js)
+    this.cold = true;          // no question across files answered yet: Python reads the project behind its first answer
     this.fang = null;          // during code_action_apply: the captured `workspace/applyEdit` edits
   }
 }

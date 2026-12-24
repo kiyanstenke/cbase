@@ -24,6 +24,7 @@ import { LspNot, externalTarget, capabilitiesOf, runningSession, runningSessions
 import { LspError, diagnosticsOf, documentReconcile, closeDocument } from "./documents.js";
 import { checkClosed, checkEdit, inside, readExternal, readDisk, readDiskAgent, locationOf, renamedText } from "./limit.js";
 import { reportDisk, watchesDisk } from "./disk.js";
+import { askEverywhere, reachOf, withNewFiles } from "./reach.js";
 import { offsetOf, pathOfUri, positionOf, relativeUnder, uriOfPath, applyEdits, wordAt } from "./text.js";
 import { freshCopy, markdownFreshness, wireMarkdown } from "./markdown.js";
 
@@ -534,15 +535,18 @@ const EDITOR = {
       if (!kind) throw new LspNot("no_language");
       const s = await sessionFor(target, kind.language);
       const raw = unpack(s, body.item.data);
-      return { calls: await calls(s, target, raw, direction) };
+      await lookFor(s, target, body);
+      return { calls: (await withNewFiles(s, String(raw.name ?? ""), () => calls(s, target, raw, direction))).answer };
     }
     const pos = position(body.position);
     const { s, d } = await withDocument(target, body);
     await lookFor(s, target, body);
-    const r = await s.v.request("textDocument/prepareCallHierarchy", { textDocument: td(d), position: pos });
-    const raw = Array.isArray(r) && r.length ? r[0] : null;
-    if (!raw) return { root: null, calls: [] };
-    return { root: callElement(s, target, raw), calls: await calls(s, target, raw, direction) };
+    return (await withNewFiles(s, wordAt(d.text, pos)?.text, async () => {
+      const r = await s.v.request("textDocument/prepareCallHierarchy", { textDocument: td(d), position: pos });
+      const raw = Array.isArray(r) && r.length ? r[0] : null;
+      if (!raw) return { root: null, calls: [] };
+      return { root: callElement(s, target, raw), calls: await calls(s, target, raw, direction) };
+    })).answer;
   },
   async highlights(target, body) {
     const pos = position(body.position);
@@ -597,10 +601,16 @@ const EDITOR = {
     await diskLook(s, target);
     await diskReconcile(s, target);
     const asked = { uri: d.uri, abs: d.abs, text: d.text };
-    let r;
-    try { r = await s.v.request("textDocument/rename", { textDocument: td(d), position: pos, newName: fresh }); }
-    catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; throw new LspError(400, { error: String(e?.message || e) }); }
-    return { edit: r ? await editForEditor(s, target, r, { oldName: renamedText(asked, r, pos) }) : { changes: [] } };
+    const ask = async () => {
+      try { return await s.v.request("textDocument/rename", { textDocument: td(d), position: pos, newName: fresh }); }
+      catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; throw new LspError(400, { error: String(e?.message || e) }); }
+    };
+    // Until the server has seen every file with the old name; `alsoContains`, `unchecked`, `searchIncomplete`: what remains (lsp/reach.js).
+    const r = await askEverywhere(s, ask, (edit) => renamedText(asked, edit, pos) ?? wordAt(asked.text, pos)?.text ?? null);
+    try {
+      if (!r.edit) return { edit: { changes: [] } };
+      return { edit: await editForEditor(s, target, r.edit, { oldName: renamedText(asked, r.edit, pos) }), ...reachOf(r, (abs) => relativeUnder(target.base, abs)) };
+    } finally { r.release(); }
   },
   async code_actions(target, body) {
     const range = areaOf(body.range);
@@ -738,8 +748,13 @@ const lookFor = (s, target, body) => (typeof body?.diskText === "string" ? null 
 async function locationsRequest(target, body, method, extra = {}) {
   const pos = position(body.position);
   const { s, d } = await withDocument(target, body);
-  if (ACROSS_FILES.includes(method)) await lookFor(s, target, body);
-  const r = await s.v.request(method, { textDocument: td(d), position: pos, ...extra });
+  const ask = () => s.v.request(method, { textDocument: td(d), position: pos, ...extra });
+  if (ACROSS_FILES.includes(method)) {
+    await lookFor(s, target, body);
+    const { answer, unchecked } = await withNewFiles(s, wordAt(d.text, pos)?.text, ask);
+    return { locations: locationsOf(s, target, answer), ...reachOf({ unchecked }, (abs) => (target.base ? relativeUnder(target.base, abs) : abs)) };
+  }
+  const r = await ask();
   // NO fallback to the link — like VS Code, the definition of a Markdown file knows only anchors and references; a file link is
   // followed by ⌘-click through `link` (F12 reports "no definition" there).
   return { locations: locationsOf(s, target, r) };

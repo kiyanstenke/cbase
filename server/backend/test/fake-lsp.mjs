@@ -10,8 +10,13 @@
 //   definition    [{ path, range }]  fixed targets (absolute paths) instead of the first occurrence
 //   renameAlongside    [{ path, range, newText? }]  additional changes of a rename (one outside ⇒ OUTSIDE)
 //   closed        ["<absolute path>"]   files of the project the server reads ITSELF: each once, when references or rename need it, and
-//                            then answers from that text (as basedpyright does) until `workspace/didChangeWatchedFiles` names the file
+//                            then answers from that text (as basedpyright does) until `workspace/didChangeWatchedFiles` names the file.
+//                            SLOW like basedpyright 1.40.2 (measured): a file it was not shown yet - at the start all of them, later one
+//                            reported as created - is missing from the answer to the next question and there from the one after it; an
+//                            open document counts at once; a file it knows only as an open document is forgotten when that closes, until
+//                            it is reported as created. A byte order mark is not counted in a text it read itself
 //   deaf          bool       it ignores that notification
+//   codeActionAt  "<absolute path>"   the resolved code action changes the beginning of this file instead of the request's
 //   createRename bool       the rename wants to create a file (`documentChanges` with `create`)
 //   crashAt    "method"  at this request/notification: stderr row, then exit 3
 //   dieAtStart bool         exit 2 at startup
@@ -50,11 +55,15 @@ const log = (o) => { if (LOG) { try { fs.appendFileSync(LOG, `${JSON.stringify({
 
 const docs = new Map(); // uri → { text, version }
 const onDisk = new Map(); // uri → the text of a closed file as it was read (scenario `closed`)
+const taken = new Set(); // uris of `closed` it has taken in; `forgotten`: known only as an open document that closed
+const forgotten = new Set();
 // The occurrences of a word in the other files of the scenario: an open one by its document, a closed one as it was read.
 function inClosed(word, own) {
   return (scenario().closed || []).map(uriOf).filter((u) => u !== own).map((u) => {
     if (docs.has(u)) return { uri: u, ranges: occurrences(docs.get(u).text, word) };
-    if (!onDisk.has(u)) { let t = null; try { t = fs.readFileSync(fileURLToPath(u), "utf8"); } catch { /* missing */ } onDisk.set(u, t); }
+    if (forgotten.has(u)) return { uri: u, ranges: [] };
+    if (!taken.has(u)) { taken.add(u); return { uri: u, ranges: [] }; } // behind this answer
+    if (!onDisk.has(u)) { let t = null; try { t = fs.readFileSync(fileURLToPath(u), "utf8").replace(/^\ufeff/, ""); } catch { /* missing */ } onDisk.set(u, t); }
     return { uri: u, ranges: occurrences(onDisk.get(u) ?? "", word) };
   }).filter((x) => x.ranges.length);
 }
@@ -215,7 +224,7 @@ async function answer(method, p) {
         { title: "Locked", kind: "refactor", disabled: { reason: "not possible here" } },
         ...(scenario().codeActionBeides ? [{ title: "Beides", kind: "quickfix", edit: { changes: { [uri]: [{ range: NULL, newText: "// eins\n" }] } }, command: { title: "two", command: "fake.two", arguments: [uri] } }] : []),
       ];
-    case "codeAction/resolve": return p?.data?.uri ? { ...p, edit: { changes: { [p.data.uri]: [{ range: NULL, newText: "// repaired\n" }] } } } : p;
+    case "codeAction/resolve": if (scenario().codeActionAt) return { ...p, edit: { changes: { [uriOf(scenario().codeActionAt)]: [{ range: NULL, newText: "// repaired\n" }] } } }; return p?.data?.uri ? { ...p, edit: { changes: { [p.data.uri]: [{ range: NULL, newText: "// repaired\n" }] } } } : p;
     case "workspace/executeCommand": {
       if (p?.command === "fake.apply") {
         const r = await request("workspace/applyEdit", { label: "fake", edit: { changes: { [p.arguments[0]]: [{ range: NULL, newText: "// command\n" }] } } });
@@ -233,7 +242,7 @@ async function answer(method, p) {
       throw Object.assign(new Error(`unbekannter Befehl ${p?.command}`), { code: -32602 });
     }
     case "textDocument/prepareCallHierarchy": return w ? [{ name: w.word, kind: 12, uri, range: w.range, selectionRange: w.range, data: { secret: 1 } }] : null;
-    case "callHierarchy/incomingCalls": return [{ from: { name: "caller", kind: 12, uri: p.item.uri, range: NULL, selectionRange: NULL }, fromRanges: [NULL] }];
+    case "callHierarchy/incomingCalls": return [...inClosed(p.item.name, p.item.uri).map((c) => ({ from: { name: "caller", kind: 12, uri: c.uri, range: c.ranges[0], selectionRange: c.ranges[0] }, fromRanges: c.ranges })), { from: { name: "caller", kind: 12, uri: p.item.uri, range: NULL, selectionRange: NULL }, fromRanges: [NULL] }];
     case "callHierarchy/outgoingCalls":
       if (scenario().outgoing) {
         const at = `${fileURLToPath(p.item.uri)}:${p.item.range.start.line}:${p.item.range.start.character}`;
@@ -253,14 +262,17 @@ function noteReceived(method, p) {
     return;
   }
   if (method === "exit") process.exit(0);
-  if (method === "workspace/didChangeWatchedFiles") { if (!scenario().deaf) for (const c of p.changes || []) onDisk.delete(c.uri); return; }
+  if (method === "workspace/didChangeWatchedFiles") {
+    if (!scenario().deaf) for (const c of p.changes || []) { onDisk.delete(c.uri); if (c.type === 1) { taken.delete(c.uri); forgotten.delete(c.uri); } }
+    return;
+  }
   if (method === "textDocument/didOpen") { docs.set(p.textDocument.uri, { text: p.textDocument.text, version: p.textDocument.version }); report(p.textDocument.uri); return; }
   if (method === "textDocument/didChange") {
     const d = docs.get(p.textDocument.uri);
     if (d) { d.text = p.contentChanges.at(-1).text; d.version = p.textDocument.version; report(p.textDocument.uri); }
     return;
   }
-  if (method === "textDocument/didClose") { docs.delete(p.textDocument.uri); return; }
+  if (method === "textDocument/didClose") { const u = p.textDocument.uri; docs.delete(u); if (!taken.has(u)) forgotten.add(u); return; }
 }
 
 function distribute(n) {

@@ -75,6 +75,9 @@ export type LspRange = { start: LspPos; end: LspPos };
 export type LspLocation = { file: string; range: LspRange; external?: { token: string } };
 export type LspTextEdit = { range: LspRange; newText: string };
 export type LspWorkspaceEdit = { changes: { file: string; edits: LspTextEdit[] }[] };
+/** What a rename leaves open (server lsp/reach.js): files that carry the old name too — `alsoContains`: the server has seen them, no place
+ *  of this symbol; `unchecked`: it was not shown them. At most 20 names each, the number above that in `…Total`. */
+export type LspRenameRest = { alsoContains?: string[]; alsoContainsTotal?: number; unchecked?: string[]; uncheckedTotal?: number; searchIncomplete?: true };
 /** 200 with `supported: false`: the file has (currently) no service; `reason` from LSP_REASONS. */
 export type LspNotSupported = { supported: false; reason: LspReason; language?: string; state?: LspState };
 /** The server's trigger characters (from its capabilities; VS Code reads them there, not from a fixed list): suggestions, parameter
@@ -129,7 +132,7 @@ export type LspResponses = {
   outline: { symbols: LspSymbol[] };
   workspace_symbols: { symbols: { name: string; kind: number | string; container?: string; location: LspLocation }[] };
   prepare_rename: { range: LspRange; placeholder: string } | { error: string };
-  rename: { edit: LspWorkspaceEdit };
+  rename: { edit: LspWorkspaceEdit } & LspRenameRest;
   code_actions: { actions: LspCodeAction[] };
   code_action_apply: { edit: LspWorkspaceEdit };
   format: { edits: LspTextEdit[]; formatter: string };

@@ -35,6 +35,8 @@
 //                                            `<repo>/.git/worktrees/<n>` of a repo UNDER `root` — that repo's path relative
 //                                            to `root`, "." for the root itself)
 //   stamps(inst, root, { suffixes, skip })  per file with one of the suffixes "f:<size>:<mtimeMs>" (lsp/disk.js)
+//   words(inst, root, rels, { word, known, openFiles, openBytes, readBytes })  the files among `rels` that carry a name as a whole word,
+//                                            with their text as far as the caps go (see `wordsCore`, lsp/reach.js)
 //   glob / grep / search / names           tree walks in the container (Glob, Grep, the editor's full-text search, @-mentions)
 //                                            — only the result comes back, not the tree
 //   fileWay(inst, abs, { project, runtime })  "copy" | "b": paths in the RUNTIME FOLDER stay in B (it is the same mount for
@@ -621,6 +623,43 @@ function stampsCore(fs, path, root, o) {
   return { files, clipped };
 }
 
+// A name as a whole word (identifiers: letters, digits, `_`, `$`) — not a part of a longer one.
+export function wordPattern(word) {
+  return new RegExp(`(?<![\\p{L}\\p{N}_$])${String(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_$])`, "u");
+}
+// Which of the files `rels` (below `root`, in this order) carry `o.word` as a whole word: `{ open: [{ rel, text }], rest: [rel], clipped }`.
+// `open` with the text, at most `o.openFiles` and `o.openBytes`; `rest` carries the name too but is above that, or is not UTF-8 (its text
+// cannot go to anyone who writes it back). After `o.readBytes` the reading stops: `clipped`. `o.known`: files whose places are known already
+// — they count only if they begin with a byte order mark, which a language server does not count and the text of the file does.
+// `openOne(abs)` → fd replaces the plain opening (a checked area).
+function wordsCore(fs, path, root, rels, o, openOne) {
+  const O = fs.constants, pattern = wordPattern(o.word), bytes = Buffer.from(o.word, "utf8"), known = new Set(o.known);
+  const open = [], rest = [];
+  let read = 0, given = 0;
+  for (const rel of rels) {
+    const abs = path.join(root, ...rel.split("/"));
+    let fd, buf;
+    try { fd = openOne ? openOne(abs) : fs.openSync(abs, O.O_RDONLY | O.O_NONBLOCK | O.O_NOFOLLOW); } catch { continue; } // gone, or for no one to read
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile()) continue;
+      if (read + st.size > o.readBytes) return { open, rest, clipped: true };
+      buf = fs.readFileSync(fd);
+    } catch { continue; } finally { fs.closeSync(fd); }
+    read += buf.length;
+    if (known.has(rel) && !(buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf)) continue;
+    const wide = buf[0] === 0xff && buf[1] === 0xfe; // UTF-16
+    if (!wide && !buf.includes(bytes)) continue;
+    const strict = !wide && isUtf8(buf);
+    const text = buf.toString(wide ? "utf16le" : strict ? "utf8" : "latin1");
+    if (!pattern.test(text)) continue;
+    if (!strict || open.length >= o.openFiles || given + buf.length > o.openBytes) { rest.push(rel); continue; }
+    given += buf.length;
+    open.push({ rel, text });
+  }
+  return { open, rest, clipped: false };
+}
+
 // The dispatch: an operation → its result (throws with `code`). `readStdin()` delivers the bytes of a write.
 function programCore(fs, path, crypto, op, o, paths, readStdin) {
   const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
@@ -768,7 +807,7 @@ function programCore(fs, path, crypto, op, o, paths, readStdin) {
     case "names": return namesCore(fs, path, p, o);
     case "fast": return fastCore(fs, path, p, o);
     case "stamps": return stampsCore(fs, path, p, o);
-    default: throw error("EOP", `Unknown operation ${op}`);
+    case "words": return wordsCore(fs, path, p, JSON.parse(readStdin().toString("utf8")), o);
   }
 }
 
@@ -777,7 +816,7 @@ export const PROGRAM = `"use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-${[globToRegExp, searchGlob, searchPattern, searchArea, searchLines, stackWalk, globCore, grepCore, searchCore, namesCore, fastOpen, fastPattern, fastMatches, fastCore, stampsCore, isUtf8, keepLineEndings, replaceContent, programCore].map((f) => f.toString()).join("\n")}
+${[globToRegExp, searchGlob, searchPattern, searchArea, searchLines, stackWalk, globCore, grepCore, searchCore, namesCore, fastOpen, fastPattern, fastMatches, fastCore, stampsCore, wordPattern, wordsCore, isUtf8, keepLineEndings, replaceContent, programCore].map((f) => f.toString()).join("\n")}
 const [op, options, ...paths] = process.argv.slice(1);
 let response;
 try {
@@ -789,7 +828,7 @@ process.stdout.write(JSON.stringify(response) + "\\n");
 `;
 
 /** The cores for the test in B (against a folder): the same functions that go into the program. */
-export const CORES = Object.freeze({ globCore, grepCore, searchCore, namesCore, fastCore, stampsCore, fastOpen, fastPattern, fastMatches, programCore, stackWalk, searchPattern, searchGlob, searchArea, searchLines });
+export const CORES = Object.freeze({ globCore, grepCore, searchCore, namesCore, fastCore, stampsCore, wordsCore, fastOpen, fastPattern, fastMatches, programCore, stackWalk, searchPattern, searchGlob, searchArea, searchLines });
 
 // ── The call from B ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -941,6 +980,11 @@ export async function fast(inst, root, o, rest = {}) {
 /** The stamps of the files with one of `o.suffixes` below `root`: `{ files: { <rel>: "f:<size>:<mtimeMs>" }, clipped }` — see `stampsCore`. */
 export async function stamps(inst, root, o, rest = {}) {
   return run(inst, "stamps", o, [root], { timeout: DEADLINE_TREE_MS, ...rest });
+}
+
+/** Which of `rels` (posix, below `root`) carry the name `o.word` — see `wordsCore`. */
+export async function words(inst, root, rels, o, rest = {}) {
+  return run(inst, "words", o, [root], { stdin: Buffer.from(JSON.stringify(rels)), timeout: DEADLINE_TREE_MS, ...rest });
 }
 
 // ── Which way? ──────────────────────────────────────────────────────────────────────────────────────────────────────────────

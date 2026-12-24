@@ -68,6 +68,7 @@ const SABOTAGES = {
     "version after the reconcile": { old: "try { await lspQuestion(p, \"sync\", {}); status.set(p, v); }", fresh: "try { await lspQuestion(p, \"sync\", {}); status.set(p, v + 1); }", catches: "reconcileWith" },
     "version not checked": { old: "if (o.state && (v === undefined ? p.dirty : v !== p.version)) return { kind: \"changed\", file: p.path };", fresh: "", catches: "reconcileWith" },
     "unseen unsaved counts": { old: "v === undefined ? p.dirty : v !== p.version", fresh: "v === undefined ? false : v !== p.version", catches: "reconcileWith" },
+    "names without the rest": { old: "(r.uncheckedTotal ?? names.length) - 3", fresh: "names.length - 3", catches: "reconcileWith" },
   },
   commands: {
     "capability ignored": { old: "if (b.needs && !situation.features.has(b.needs)) return false;", fresh: "", catches: "hide" },
@@ -339,6 +340,10 @@ async function reconcileWith(A) {
     // Not part of the reconcile: unsaved counts as changed (the server computed with the disk), a freshly loaded clean file does not.
     assert.deepEqual(await A.applyWorkspaceEdit(Z, { changes: [{ file: "c.py", edits: [{ range: r(0, 0, 0, 0), newText: "#" }] }] }, { state }), { kind: "changed", file: "c.py" }, "an unsaved buffer without reconcile applied");
     assert.equal((await A.applyWorkspaceEdit(Z, { changes: [{ file: "f.ts", edits: [{ range: r(0, 0, 0, 0), newText: "#" }] }] }, { state })).kind, "ok", "a freshly loaded clean file counted as changed");
+    // What the rename could not vouch for, for the hint: three names and the number of the others.
+    assert.equal(A.uncheckedNames({}), null);
+    assert.equal(A.uncheckedNames({ unchecked: ["a", "b"] }), "a, b");
+    assert.equal(A.uncheckedNames({ unchecked: ["a", "b", "c", "d"], uncheckedTotal: 40 }), "a, b, c +37");
   } finally {
     for (const release of lose) release({ dismiss: true });
     L.setLspTransport(null);
@@ -432,6 +437,7 @@ function sources(q) {
     assert.ok(s.includes(`view: overView(view, d, "${kind}"), state });`), `${name}: the state does not go to applyWorkspaceEdit`);
     assert.ok(s.includes(`if (e.kind === "changed") showHint(view, tr("Changed in the meantime — nothing changed."));`), `${name}: "Changed in the meantime" is not said`);
   }
+  assert.ok(withoutComments(q.rename).includes(`else if (e.kind === "ok") { const hint = restHint(r); if (hint) showHint(view, hint); }`), "rename: files the server was not shown are not named");
   assert.ok(q.i18n.includes(`\n  "Changed in the meantime — nothing changed.": `), "\"Changed in the meantime\" without English text");
   const block = /const EXECUTION: Record<string, \(k: EditorContext\) => unknown> = \{([\s\S]*?)\n\};/.exec(q.commands);
   assert.ok(block, "lsp-commands.ts: EXECUTION not found (anchor stale)");
@@ -457,6 +463,7 @@ test("(5) sources: every W2 id has its execution; CodePane without /ts/*, pills 
     "rename without state": { ...Q, rename: Q.rename.replace(`view: overView(view, d, "input.rename"), state });`, `view: overView(view, d, "input.rename") });`) },
     "action without own version": { ...Q, actions: Q.actions.replace("state.set(d.buffer, d.buffer.version);", "") },
     "rename is silent": { ...Q, rename: Q.rename.replace(`if (e.kind === "changed") showHint(view, tr("Changed in the meantime — nothing changed."));`, "") },
+    "rest is silent": { ...Q, rename: Q.rename.replace("if (hint) showHint(view, hint);", "") },
     "hint without English": { ...Q, i18n: Q.i18n.replace(`  "Changed in the meantime — nothing changed.": `, `  "Changed meanwhile": `) },
   };
   for (const [name, q] of Object.entries(SAB)) {

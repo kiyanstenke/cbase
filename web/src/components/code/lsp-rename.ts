@@ -2,11 +2,12 @@
 // `rename { position, newName }` ⇒ the WorkspaceEdit into the BUFFERS (unsaved like VS Code, files without a tab as a background tab with a dot;
 // the own file via the view, ⌘Z undoes it there). Esc or a click beside it cancels. `403 OUTSIDE` (a location would lie outside the instance)
 // ⇒ hint, nothing changed. Before that the view reconciles every open buffer of the same language (lib/lsp-change.ts `reconcileWith`) and notes
-// the versions; if one moved before the answer arrives, nothing is changed.
+// the versions; if one moved before the answer arrives, nothing is changed. Files with the old name that the server could not be shown are named
+// at the caret (`restHint`); those it has seen (a comment, another symbol) are not a miss and stay unmentioned.
 import { StateEffect, StateField, type Extension } from "@codemirror/state";
 import { EditorView, showTooltip, type Tooltip } from "@codemirror/view";
-import { isNotSupported, lspAreaOf, lspErrorCode, lspPosOf, type LspPos } from "@/lib/api";
-import { reconcileWith, applyWorkspaceEdit } from "@/lib/lsp-change";
+import { isNotSupported, lspAreaOf, lspErrorCode, lspPosOf, type LspPos, type LspRenameRest } from "@/lib/api";
+import { reconcileWith, applyWorkspaceEdit, uncheckedNames } from "@/lib/lsp-change";
 import { tr } from "@/lib/i18n";
 import { questions, can, lspFileOf, overView, showHint } from "@/components/code/lsp-core";
 
@@ -60,6 +61,13 @@ function draw(view: EditorView, f: Field) {
   };
 }
 
+/** What the rename could not vouch for, or null. */
+function restHint(r: LspRenameRest): string | null {
+  const files = uncheckedNames(r);
+  if (files) return tr("Renamed — but not checked, these also contain the name: {files}", { files });
+  return r.searchIncomplete ? tr("Renamed — but not every file of the project could be looked through for the name.") : null;
+}
+
 async function renamePath(view: EditorView, f: Field, fresh: string) {
   const d = lspFileOf(view.state);
   if (!d) return;
@@ -70,6 +78,7 @@ async function renamePath(view: EditorView, f: Field, fresh: string) {
     if (isNotSupported(r)) { showHint(view, tr("The language service is not available for this file right now.")); return; }
     const e = await applyWorkspaceEdit(d.buffer.target, r.edit, { editor: d.editor, view: overView(view, d, "input.rename"), state });
     if (e.kind === "changed") showHint(view, tr("Changed in the meantime — nothing changed."));
+    else if (e.kind === "ok") { const hint = restHint(r); if (hint) showHint(view, hint); }
     else if (e.kind === "error") showHint(view, tr("Not renamed ({file}): {msg}", { file: e.file ?? "", msg: e.text }));
   } catch (err) {
     showHint(view, lspErrorCode(err) === "OUTSIDE"

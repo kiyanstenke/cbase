@@ -93,6 +93,8 @@ function changesOf(edit) {
   }
   return byKey;
 }
+/** The files a WorkspaceEdit changes, as the server names them (absolute). */
+export const filesOf = (edit) => [...changesOf(edit)].filter(([, edits]) => edits.length).map(([uri]) => pathOfUri(uri)).filter(Boolean);
 const outside = (error) => new LspError(403, { code: "OUTSIDE", error });
 const textEdit = (e) => ({ range: e.range, newText: String(e.newText ?? "") });
 

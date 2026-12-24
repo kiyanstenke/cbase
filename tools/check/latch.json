@@ -258,6 +258,8 @@
     "lsp-formatter.test.js",
     "lsp-core.test.js",
     "lsp-disk.test.js",
+    "lsp-reach.test.js",
+    "lsp-copy.test.js",
     "codemap.test.js",
     "codemap-longpoll.test.js",
     "codemap-query.test.js",

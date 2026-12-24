@@ -21,7 +21,9 @@
 //     (otherwise B would write back the old text plus edits). The server then computes against the disk that is written to. THE TEXTS
 //     IT COMPUTES ON are held when the question goes out (`textsOf`), not looked up when the answer is written: in between a person
 //     types or saves, another agent asks — the session's document follows them, the edit does not. If a file the edit touches has
-//     another text by then, in the session or on disk, the answer is 409 and nothing is written. The editor gets TEXT_MISSING on its next use
+//     another text by then, in the session or on disk, the answer is 409 and nothing is written. RENAME asks until the server has seen
+//     every file with the old name (lsp/reach.js) and says what remains: `alsoContains` (seen, no place of this symbol), `unchecked`
+//     (not shown to the server), `searchIncomplete`. The editor gets TEXT_MISSING on its next use
 //     and sends its buffer again; a save by the human after that hits the 409 of the file write.
 // Errors: `LspNot` (200 `{ supported: false, reason }`), `LspError` (status + body), server errors as in the editor (lsp/routes.js
 // responseFromError).
@@ -29,8 +31,9 @@ import { T } from "../i18n.js";
 import { AGENT_CHANGE, AGENT_READ } from "./contract.js";
 import { LspError, diagnosticsOf, documentReconcile } from "./documents.js";
 import { checkClosed, checkEdit, readDiskAgent, renamedText, stale, writeForAgent } from "./limit.js";
+import { askEverywhere, reachOf } from "./reach.js";
 import { applyCodeAction, editorAction, formatDocument, withDocument, diskLook, diskReconcile, rawCodeActions, languageOf } from "./actions.js";
-import { isIdentifier, uriOfPath } from "./text.js";
+import { isIdentifier, uriOfPath, wordAt } from "./text.js";
 
 /** At most this many entries per list to an agent (above that `truncated: true`). */
 export const AGENT_CAP = Object.freeze({ diagnostics: 500, locations: 500, completions: 200, symbols: 1000, calls: 200 });
@@ -194,7 +197,7 @@ async function locations(target, body, action) {
   const position = place(body);
   const { text } = await opened(target);
   const r = await editorAction(action, target, { position, diskText: text });
-  return clipped((r.locations || []).map(location), AGENT_CAP.locations, "locations");
+  return { ...clipped((r.locations || []).map(location), AGENT_CAP.locations, "locations"), ...(r.unchecked ? { unchecked: r.unchecked, ...(r.uncheckedTotal ? { uncheckedTotal: r.uncheckedTotal } : {}) } : {}) };
 }
 
 const CHANGE = {
@@ -205,11 +208,17 @@ const CHANGE = {
     const position = place(body);
     const { s, d } = await opened(target, { writing: true });
     const texts = await diskState(s, target);
-    let r;
-    try { r = await s.v.request("textDocument/rename", { textDocument: { uri: d.uri }, position, newName: fresh }); }
-    catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; throw new LspError(400, { error: String(e?.message || e) }); }
-    if (!r) throw new LspError(400, { error: T("No renameable symbol at this position") });
-    return await writeEdit(s, target, r, texts, { oldName: renamedText({ uri: d.uri, abs: d.abs, text: texts.get(d.uri) ?? d.text }, r, position) });
+    const asked = { uri: d.uri, abs: d.abs, text: texts.get(d.uri) ?? d.text };
+    const ask = async () => {
+      try { return await s.v.request("textDocument/rename", { textDocument: { uri: d.uri }, position, newName: fresh }); }
+      catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; throw new LspError(400, { error: String(e?.message || e) }); }
+    };
+    const r = await askEverywhere(s, ask, (edit) => renamedText(asked, edit, position) ?? wordAt(asked.text, position)?.text ?? null);
+    try {
+      if (!r.edit) throw new LspError(400, { error: T("No renameable symbol at this position") });
+      const w = await writeEdit(s, target, r.edit, texts, { oldName: renamedText(asked, r.edit, position) });
+      return w.locked ? w : { ...w, ...reachOf(r) };
+    } finally { r.release(); }
   },
   async format(target) {
     const { s, d, kind } = await opened(target, { writing: true });

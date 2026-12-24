@@ -135,10 +135,10 @@ test("(2) cap with notice, missing position 400, unknown and editor action 400 U
 
 test("(3) rename writes the disk all or nothing — identifier, symbol, OUTSIDE, lock", async () => {
   const pa = file("rename.ts", "const old = 1;\nconst y = old + 1;\n");
-  assert.deepEqual(await agent("rename", pa, { line: 2, column: 12, newName: "fresh" }), { changed: [pa] });
+  assert.deepEqual((await agent("rename", pa, { line: 2, column: 12, newName: "fresh" })).changed, [pa]);
   assert.equal(read(pa), "const fresh = 1;\nconst y = fresh + 1;\n");
   // The server then knows the new state: a second rename computes on it.
-  assert.deepEqual(await agent("rename", pa, { line: 1, column: 8, newName: "third" }), { changed: [pa] });
+  assert.deepEqual((await agent("rename", pa, { line: 1, column: 8, newName: "third" })).changed, [pa]);
   assert.equal(read(pa), "const third = 1;\nconst y = third + 1;\n");
   await assert.rejects(agent("rename", pa, { line: 1, column: 8, newName: "a-b" }), (e) => e.status === 400 && /kein Bezeichner/.test(e.body.error));
   await assert.rejects(agent("rename", pa, { line: 1, column: 8 }), (e) => e.status === 400 && /newName/.test(e.body.error));
@@ -193,7 +193,7 @@ test("(6) an unsaved buffer of the editor: the agent writes against the disk, th
   // The rename also touches buffer.ts (inserted at the start) — what is written is based on the DISK state.
   scenario({ renameAlongside: [{ path: pb, newText: "// " }] });
   try {
-    assert.deepEqual(await agent("rename", pa, { line: 1, column: 8, newName: "fresh" }), { changed: [pa, pb] });
+    assert.deepEqual((await agent("rename", pa, { line: 1, column: 8, newName: "fresh" })).changed, [pa, pb]);
   } finally { scenario(); }
   assert.equal(read(pa), "const fresh = 1;\n");
   assert.equal(read(pb), "// const b = 1;\n", "not the buffer's text");
@@ -215,7 +215,7 @@ test("(7) a disk document the agent has since changed itself — rename computes
   // A rename in b also hits a (line 2 of a, `item`).
   scenario({ renameAlongside: [{ path: pa, range: { start: { line: 1, character: 6 }, end: { line: 1, character: 10 } }, newText: "count" }] });
   try {
-    assert.deepEqual(await agent("rename", pb, { line: 1, column: 7, newName: "c" }), { changed: [pb, pa] });
+    assert.deepEqual((await agent("rename", pb, { line: 1, column: 7, newName: "c" })).changed, [pb, pa]);
   } finally { scenario(); }
   assert.equal(read(pa), "// new\nconst count = 1;\n", "the agent's change stayed, the edit was added");
   assert.equal(read(pb), "const c = 1;\n");

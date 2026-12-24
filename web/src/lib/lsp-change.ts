@@ -21,7 +21,7 @@
 // last focused view (`change(…, { history: true })`) — ⌘Z there takes it back.
 //
 // web/test/lsp-editor.test.mjs runs both with a fake server (counter-proofs built in).
-import { lspQuestion, lspLanguageOf, type LspWorkspaceEdit } from "./api/lsp.js";
+import { lspQuestion, lspLanguageOf, type LspRenameRest, type LspWorkspaceEdit } from "./api/lsp.js";
 import { allBuffers, asAreas, buffer, type Area, type EditorHolder, type Buffer, type BufferTarget } from "./buffer.js";
 
 export type ChangeResult = { kind: "ok"; files: string[] } | { kind: "error"; text: string; file?: string } | { kind: "changed"; file: string };
@@ -67,6 +67,12 @@ export async function applyWorkspaceEdit(
   } finally {
     for (const { release } of held) release();
   }
+}
+
+/** The files a rename could not vouch for (server lsp/reach.js `unchecked`), for a hint: three names and the number of the others. */
+export function uncheckedNames(r: LspRenameRest): string | null {
+  const names = r.unchecked ?? [], more = (r.uncheckedTotal ?? names.length) - 3;
+  return names.length ? names.slice(0, 3).join(", ") + (more > 0 ? ` +${more}` : "") : null;
 }
 
 /** Before a change across several files: reconcile every open, writable buffer of the same target and the same language — clean ones

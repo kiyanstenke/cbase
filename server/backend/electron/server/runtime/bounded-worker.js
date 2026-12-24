@@ -101,7 +101,14 @@ function stamps({ root, o, limited, area }, begins) {
   return { files, clipped };
 }
 
-export const WORK = { search, stamps, rows };
+// Which files carry a name (fileAccess.js wordsCore). With `limited` each file is opened through its checked parent folder.
+function words({ root, rels, o, limited, area }, begins) {
+  begins();
+  const areaW = area ? withLocks(area.roots, area.lock) : null;
+  return CORES.wordsCore(fs, path, root, rels, o, limited ? (abs) => openFileWithoutReference(abs, areaW) : null);
+}
+
+export const WORK = { search, stamps, words, rows };
 parentPort?.on("message", ({ kind, data }) => {
   try { parentPort.postMessage({ result: WORK[kind](data, () => parentPort.postMessage({ begins: true })) }); } catch (e) {
     parentPort.postMessage({ error: { code: e?.code, message: String(e?.message || e) } });

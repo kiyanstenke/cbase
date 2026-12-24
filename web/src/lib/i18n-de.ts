@@ -3570,6 +3570,8 @@ export const DE: Record<string, string> = {
   "⋯ {n} unchanged lines": "⋯ {n} unveränderte Zeilen",
   "{n} unchanged lines": "{n} unveränderte Zeilen",
   "{n} entries of the file list could not be read and are missing here.": "{n} Einträge der Dateiliste waren nicht lesbar und fehlen hier.",
+  "Renamed — but not checked, these also contain the name: {files}": "Umbenannt — aber nicht geprüft, auch diese enthalten den Namen: {files}",
+  "Renamed — but not every file of the project could be looked through for the name.": "Umbenannt — aber nicht jede Datei des Projekts ließ sich nach dem Namen durchsehen.",
   "Renamed: {from} → {to}": "Umbenannt: {from} → {to}",
   "Binary file — no text comparison.": "Binärdatei — kein Textvergleich.",
   "Combined diff (conflict or merge) — shown as text.": "Kombinierter Diff (Konflikt oder Merge) — als Text gezeigt.",

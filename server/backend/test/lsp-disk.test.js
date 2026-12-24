@@ -1,6 +1,7 @@
 // Files that change on disk beside a running language server (lsp/disk.js, lsp/actions.js diskLook, lsp/limit.js checkClosed), against the
 // fake server: with `closed` it reads files of the project itself, once, and then answers from that text until it is told — what
-// basedpyright does. `deaf` ignores the notification.
+// basedpyright does. `deaf` ignores the notification. The fake server takes files in as slowly as the real ones; what cbase does about that
+// (lsp/reach.js) is in lsp-reach.test.js.
 //   (1) references: lines that moved, a file created, a file deleted — each known before the answer; nothing changed, nothing reported
 //   (2) a disk document an agent changed with its own tools: the next references compute on the new text
 //   (3) rename by an agent: told in time it writes the right places; a deaf server gets 409, NO file is written, the next try works
@@ -9,10 +10,10 @@
 //   (6) cbase writes a file itself (PUT /files/write): the server knows without any further request to the language service
 //   (7) the look: node_modules, ignored files and virtual environments stay out, both walks in B and the one for a copy agree; a list cut by
 //       a cap is never read as "deleted"; an unreadable root throws
-//   (8) a folder named `..foo` lies inside
+//   (8) a folder named `..foo` lies inside, the folder above and a file beside it do not
 // Counter-tests (one sabotage each, whole file run): compare() without the note => (1) (3) (4) (6) red; diskLook without diskReconcile => (2)
 // red; writeEdit without checkClosed => (3) red; editForEditor without checkClosed => (4) red; codeRoute without folderTouched => (6) red;
-// the deleted branch without `!now.clipped` => (7) red; relativeUnder with startsWith("..") => (8) red.
+// the deleted branch without `!now.clipped` => (7) red; relativeUnder with startsWith("..") => (8) red; relativeUnder without `rel === ".."` => (8) red.
 //
 // Run (from server/backend/): node --test test/lsp-disk.test.js
 import assert from "node:assert/strict";
@@ -32,6 +33,7 @@ import { lspEditorResponse } from "../electron/server/lsp/routes.js";
 import { codeRoute } from "../electron/server/devtools/code-route.js";
 import { CORES } from "../electron/server/runtime/fileAccess.js";
 import { boundedWork } from "../electron/server/runtime/bounded-work.js";
+import { relativeUnder } from "../electron/server/lsp/text.js";
 import { realRoots } from "../electron/server/runtime/real-path.js";
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-lsp.mjs");
@@ -60,13 +62,17 @@ function project({ deaf = false, more = [] } = {}) {
     agent: (action, file, body = {}) => agentAction(action, { ...target, abs: at(file) }, body),
     editor: (action, body) => lspEditorResponse(action, body, (f) => ({ ...target, base: dir, abs: at(f) })),
     session: () => runningSession(target, "ts"),
+    // Two questions about a word b.ts does not have: the server has read b.ts itself then, and cbase never opened it.
+    async settled() { for (let i = 0; i < 2; i++) await this.agent("references", "a.ts", { line: 1, column: 1 }); },
   };
 }
 const OLD = { line: 1, column: 14 };
 const MOVED = "// a new first line\nimport { old } from './a';\nconsole.log(old);\n";
 const read = (p) => fs.readFileSync(p, "utf8");
 const places = (r) => r.locations.map((l) => `${path.basename(l.file)}:${l.range.start.line}`);
-const told = (dir) => fs.readFileSync(LOG, "utf8").trim().split("\n").map((z) => JSON.parse(z)).filter((x) => x.m === "workspace/didChangeWatchedFiles")
+// What the look reported - without the "created" that follows the closing of a document opened for one question (lsp/documents.js closeDocument).
+const told = (dir) => fs.readFileSync(LOG, "utf8").trim().split("\n").map((z) => JSON.parse(z)).filter((x) => x.m)
+  .filter((x, i, all) => x.m === "workspace/didChangeWatchedFiles" && !(all[i - 1]?.m === "textDocument/didClose" && all[i - 1].p.textDocument.uri === x.p.changes?.[0]?.uri))
   .flatMap((x) => x.p.changes || []).filter((c) => c.uri.startsWith(pathToFileURL(dir).href)).map((c) => `${path.basename(c.uri)}:${c.type}`);
 
 test("(1) references: moved lines, a created and a deleted file are known before the answer; nothing changed, nothing reported", async () => {
@@ -100,7 +106,7 @@ test("(3) rename by an agent: told in time it writes the right places; a deaf se
   assert.equal(read(p.at("b.ts")), MOVED.replaceAll("old", "fresh"));
 
   const q = project({ deaf: true });
-  await q.agent("references", "a.ts", OLD);
+  await q.settled();
   fs.writeFileSync(q.at("b.ts"), MOVED);
   await assert.rejects(q.agent("rename", "a.ts", { ...OLD, newName: "fresh" }), (e) => e.status === 409 && e.body.error.includes(q.at("b.ts")) && !e.body.error.includes(q.at("a.ts")));
   assert.equal(read(q.at("b.ts")), MOVED);
@@ -111,8 +117,8 @@ test("(3) rename by an agent: told in time it writes the right places; a deaf se
 
 test("(4) rename in the editor: a deaf server gets 409 and no edit; the next try carries the right places", async () => {
   const p = project({ deaf: true });
+  await p.settled();
   const ask = (action, more = {}) => p.editor(action, { file: "a.ts", position: { line: 0, character: 13 }, buffer: "w1", version: 1, text: read(p.at("a.ts")), ...more });
-  await ask("references");
   fs.writeFileSync(p.at("b.ts"), MOVED);
   const no = await ask("rename", { newName: "fresh" });
   assert.equal(no.status, 409);
@@ -169,7 +175,7 @@ test("(7) the look: what stays out, all walks agree, a cut list never means dele
   await assert.rejects(boundedWork("stamps", { root: path.join(dir, "missing"), o, limited: false, area: null }, { ms: 60_000 }), (e) => e.code === "ENOENT");
 
   const notes = [];
-  const s = { key: "k", language: "python", instance: null, root: dir, startedAt: 0, v: { alive: true, note: (m, p) => notes.push(p) } };
+  const s = { key: "k", language: "python", instance: null, root: dir, startedAt: 0, fresh: new Set(), v: { alive: true, note: (m, p) => notes.push(p) } };
   const all = new Map([...Object.entries(inCopy.files), ["gone.py", "f:1:1"]]);
   s.disk = { files: new Map(all), clipped: true };
   assert.deepEqual(await reportDisk(s), []);
@@ -190,5 +196,8 @@ test("(8) a folder whose name begins with two dots lies inside", async () => {
   scenario({});
   fs.mkdirSync(p.at("..foo"));
   fs.writeFileSync(p.at("..foo/a.ts"), "export const old = 1;\n");
-  assert.deepEqual(await p.agent("rename", "..foo/a.ts", { ...OLD, newName: "fresh" }), { changed: [p.at("..foo/a.ts")] });
+  assert.deepEqual((await p.agent("rename", "..foo/a.ts", { ...OLD, newName: "fresh" })).changed, [p.at("..foo/a.ts")]);
+  assert.equal(relativeUnder(p.dir, p.at("..foo/a.ts")), "..foo/a.ts");
+  assert.equal(relativeUnder(p.dir, path.dirname(p.dir)), null, "the folder above");
+  assert.equal(relativeUnder(p.dir, path.join(p.dir, "..", "a.ts")), null, "beside it");
 });

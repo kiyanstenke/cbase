@@ -8,6 +8,10 @@
 //       client simply sends everything, and two windows with buffers of the same file take turns without any bookkeeping). If `text`
 //       is missing it throws 409 TEXT_MISSING — the client repeats the same request WITH the text.
 //   closeDocument(s, abs, buffer)   `didClose`, if this buffer holds the document.
+//                                   A file that arose since the start is reported as created once more: basedpyright forgets one it
+//                                   got to know as an open document (measured with 1.40.2: gone from the references for good).
+//   openGuests(s, files)            documents for ONE question (lsp/reach.js) → `release()`, which closes those again that nobody else has
+//                                   reconciled meanwhile; several questions may have the same guest.
 //   cleanExpired(s, now)            every document that has not seen a request for BUFFER_LEASE_MS gets `didClose` — the server
 //                                   reads the disk afterwards (a window that closed without sending `close`).
 //   reopenDocuments(s, list)        the documents of a session that restarted because of the language switch, `didOpen` in the
@@ -23,6 +27,7 @@
 //                                   last report for this state counts, and if none came the answer is empty. If the session ends
 //                                   during the wait (language switch, stop) it throws `EEND` at once — never sit out the deadline,
 //                                   never diagnostics of a dead server.
+import path from "node:path";
 import { T } from "../i18n.js";
 import { DIAGNOSTICS_WAIT_MS, BUFFER_LEASE_MS } from "./contract.js";
 import { uriOfPath } from "./text.js";
@@ -46,7 +51,7 @@ function set(s, d, uri, abs, text, kind) {
     s.v.note("textDocument/didChange", { textDocument: { uri, version: d.version }, contentChanges: [{ text }] });
   }
   if (d.text !== text) d.change = s.seq;
-  Object.assign(d, { text, last: Date.now(), source: kind.source, buffer: kind.buffer ?? null, bufVersion: kind.bufVersion ?? null });
+  Object.assign(d, { text, guests: 0, last: Date.now(), source: kind.source, buffer: kind.buffer ?? null, bufVersion: kind.bufVersion ?? null });
   return d;
 }
 
@@ -55,12 +60,12 @@ export function documentReconcile(s, { abs, buffer, version, text, languageId })
   const d = s.documents.get(uri) || null;
   if (buffer) {
     const matches = d && d.source === "buffer" && d.buffer === buffer && d.bufVersion === version;
-    if (matches && (typeof text !== "string" || text === d.text)) { d.last = Date.now(); return d; }
+    if (matches && (typeof text !== "string" || text === d.text)) { d.guests = 0; d.last = Date.now(); return d; }
     if (typeof text !== "string") throw textMissing();
     return set(s, d, uri, abs, text, { source: "buffer", buffer, bufVersion: version, languageId });
   }
   if (typeof text !== "string") throw new Error("documentReconcile: without a buffer it needs the text from disk");
-  if (d && d.source === "disk" && d.text === text) { d.last = Date.now(); return d; }
+  if (d && d.source === "disk" && d.text === text) { d.guests = 0; d.last = Date.now(); return d; }
   return set(s, d, uri, abs, text, { source: "disk", languageId });
 }
 
@@ -71,7 +76,21 @@ export function closeDocument(s, abs, buffer) {
   s.documents.delete(uri);
   s.diagnostics.delete(uri);
   s.v?.note("textDocument/didClose", { textDocument: { uri } });
+  if (s.fresh?.has(path.resolve(abs))) s.v?.note("workspace/didChangeWatchedFiles", { changes: [{ uri, type: 1 }] });
   return true;
+}
+
+export function openGuests(s, files) {
+  const mine = [];
+  for (const f of files) {
+    const there = s.documents.get(uriOfPath(f.abs));
+    if (there && !there.guests) continue; // somebody holds it
+    const n = there?.guests || 0;
+    const d = documentReconcile(s, f);
+    d.guests = n + 1;
+    mine.push(d);
+  }
+  return () => { for (const d of mine.splice(0)) if (s.documents.get(d.uri) === d && d.guests > 0 && --d.guests === 0) closeDocument(s, d.abs, null); };
 }
 
 export function reopenDocuments(s, list) {

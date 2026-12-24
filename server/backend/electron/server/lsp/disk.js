@@ -9,6 +9,7 @@
 //                     notification. → `[{ abs, type }]` (LSP FileChangeType 1/2/3), or null if the look failed (unknown, never "nothing
 //                     changed" — whoever writes afterwards checks the files themselves, lsp/limit.js checkClosed). Without a baseline (it
 //                     failed) every file touched since the start is reported.
+//                     A created file is remembered in `s.fresh`: the server takes it in late (lsp/reach.js).
 //   toldStamp(s, abs) the stamp the server was last told for a file — undefined if the look does not cover it.
 //
 // THE COST. One walk with `lstat` per file, no content: in B on a thread (runtime/bounded-work.js "stamps"), in a copy in its container
@@ -62,7 +63,11 @@ async function compare(s) {
   if (!s.v?.alive) return [];
   const before = s.disk;
   const out = [];
-  const add = (rel, type) => out.push({ abs: path.join(s.root, ...rel.split("/")), type });
+  const add = (rel, type) => {
+    const abs = path.join(s.root, ...rel.split("/"));
+    out.push({ abs, type });
+    if (type === 3) s.fresh.delete(abs); else if (type === 1 || !before) s.fresh.add(abs);
+  };
   for (const [rel, stamp] of now.files) {
     if (!before) { if (Number(stamp.split(":")[2]) >= s.startedAt - 1000) add(rel, 2); continue; }
     const old = before.files.get(rel);
