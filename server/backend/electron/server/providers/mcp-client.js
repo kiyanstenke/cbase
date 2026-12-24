@@ -13,7 +13,8 @@ import { inProject } from "../runtime/inProject.js";
 // Child stdin only through this helper (see providers/kind-stdin.js): an MCP server that dies while a message goes
 // out would otherwise take the whole server process down with it.
 import { closeStdin, writeStdin } from "./kind-stdin.js";
-// An HTTP MCP server FOR an instance — localhost is its container (runtime/target.js); without an instance plain fetch.
+// The request to an HTTP MCP server, with an instance (localhost is its container) and without: `fetch` would hand a configured header
+// such as "x-api-key" to the target of a redirect.
 import { connectionReason, requestInProject } from "../runtime/target.js";
 import { PRODUCT_VERSION } from "../product-version.js";
 
@@ -43,30 +44,12 @@ async function allPages(question) {
   }
   return tools;
 }
-// Read the body of an HTTP response, at most `max` bytes — above that an error that says it was a cap. Unlike
-// WebFetch (tool-runtime.js bodyUntilCap) nothing is truncated: half a JSON would not be an answer.
+// Read the body of an HTTP response, at most `max` bytes (the request stopped reading at `max + 1`) — above that an error that says it
+// was a cap. Unlike WebFetch (tool-runtime.js bodyUntilCap) nothing is truncated: half a JSON would not be an answer.
 async function bodyWithCap(res, max, name) {
-  const tooBig = () => new Error(`MCP "${name}": response over ${max} bytes — aborted`);
-  if (!res.body || typeof res.body.getReader !== "function") {
-    const text = await res.text(); // with an instance: requestInProject already stopped at max + 1 bytes
-    if (Buffer.byteLength(text) > max) throw tooBig();
-    return text;
-  }
-  const reader = res.body.getReader();
-  const parts = [];
-  let n = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      n += value.byteLength;
-      if (n > max) throw tooBig();
-      parts.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
-    }
-  } finally {
-    try { await reader.cancel(); } catch { /* already closed */ }
-  }
-  return Buffer.concat(parts).toString("utf8");
+  const text = await res.text();
+  if (Buffer.byteLength(text) > max) throw new Error(`MCP "${name}": response over ${max} bytes — aborted`);
+  return text;
 }
 
 // Time limit of ONE tool call. A server may raise it per server (field `timeout` in ms in the MCP config) — the same
@@ -230,7 +213,7 @@ class HttpClient {
       if (this.sessionId) headers["mcp-session-id"] = this.sessionId;
       const init = { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }), signal: ctrl.signal };
       const cap = rowsCap();
-      const res = await (this.instance ? requestInProject(this.url, { ...init, maxBytes: cap + 1 }, this.instance) : fetch(this.url, init))
+      const res = await requestInProject(this.url, { ...init, maxBytes: cap + 1 }, this.instance)
         .catch((e) => { throw ctrl.signal.aborted ? e : new Error(`MCP "${this.name}": ${connectionReason(e)}`); });
       const sid = res.headers.get("mcp-session-id");
       if (sid) this.sessionId = sid;

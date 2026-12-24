@@ -37,23 +37,27 @@
 //                          the watch (no new runtime dependency). Redirects by hand (at most 20, like fetch); EVERY hop goes
 //                          through `networkOptions` again: a redirect to the outside goes outside (not to the IP, and never
 //                          to B), one to localhost into the instance. 303 and 301/302 after POST become GET without a body;
-//                          across an origin change `authorization`, `cookie`, `proxy-authorization` are dropped (like fetch).
-//                          Without the caller's own `accept-encoding`, "gzip, deflate, br" is sent (like fetch);
+//                          across an origin change only the headers of STAYS_ACROSS_ORIGINS go along: a configured one ("x-api-key",
+//                          "wix-account-id", an MCP session) is a secret of the first host, whatever its name — fetch would
+//                          drop `authorization` and `cookie` only. Without the caller's own `accept-encoding`,
+//                          "gzip, deflate, br" is sent (like fetch), without a `user-agent` "cbase" (some hosts, api.github.com
+//                          among them, refuse a request without one);
 //                          `content-encoding` gzip/deflate/br is unpacked — as a list, backwards ("gzip, br"; an unknown one
 //                          ⇒ raw, more than five ⇒ error) —, an empty encoded body is empty, not an error (undici's flush
 //                          levels). `init.maxBytes` caps the body read (unpacked); after that the connection is ended.
 //                          Returns what the callers read of a fetch Response: `ok`, `status`, `url`, `headers.get(name)`,
 //                          `text()`, `arrayBuffer()`.
-//                          Without an instance (`inst` null) a plain `http(s).request` without the watch: the airlock takes it for
-//                          an MCP server B addresses itself, because `fetch` gives up after 300 s without headers.
+//                          Without an instance (`inst` null) a plain `http(s).request` without the watch: for an MCP server B
+//                          addresses itself, because `fetch` gives up after 300 s without headers and keeps configured headers
+//                          across a redirect.
 // connectionReason(e)      what a failed connection says about itself: the message of a `fetch` is only "fetch failed" (the
 //                          reason sits in `cause`), that of a refused "localhost" is empty (one error per address).
 // setNetworkSeam({ lookup, interfaces })
 //                          tests ONLY: replaces the watch's `dns.lookup` / `os.networkInterfaces`; returns the undo.
 //
-// Callers: providers/tool-runtime.js (WebFetch), providers/monitor-runtime.js (WebSocket), providers/mcp-client.js (HTTP MCP)
-// — each ONLY with an instance; without one they make the plain call (`fetch`, `new WebSocket(url, protocols)`) —, and
-// toolchain/airlock-routes.js (HTTP MCP of a run) with and without.
+// Callers: providers/tool-runtime.js (WebFetch), providers/monitor-runtime.js (WebSocket) — each ONLY with an instance; without one they
+// make the plain call (`fetch`, `new WebSocket(url, protocols)`) —, and providers/mcp-client.js (HTTP MCP: loading the tools, the loop
+// engine) and toolchain/airlock-routes.js (HTTP MCP of a run) with and without.
 // Guard: server/backend/test/network-target.test.js (a decoy on 127.0.0.1, the instance on the second loopback address; the
 // watch with a test lookup onto the decoy).
 import dns from "node:dns";
@@ -67,6 +71,7 @@ import zlib from "node:zlib";
 const LOCAL_V4 = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 const MAX_FORWARDINGS = 20;
 const FORWARDING = new Set([301, 302, 303, 307, 308]);
+const STAYS_ACROSS_ORIGINS = new Set(["accept", "accept-encoding", "content-type", "user-agent", "mcp-protocol-version"]);
 const TLS_TOGGLE = ["ca", "cert", "key", "pfx", "passphrase", "rejectUnauthorized", "ciphers", "minVersion", "maxVersion", "secureContext", "ALPNProtocols"];
 
 const withoutBrackets = (h) => {
@@ -335,6 +340,7 @@ export async function requestInProject(url, init = {}, inst) {
   let body = init.body;
   let headers = headersValue(init.headers);
   if (!("accept-encoding" in headers)) headers["accept-encoding"] = "gzip, deflate, br";
+  if (!("user-agent" in headers)) headers["user-agent"] = "cbase";
   for (let jump = 0; ; jump++) {
     if (u.protocol !== "http:" && u.protocol !== "https:") throw new TypeError(`Protocol not supported: ${u.protocol}`);
     const r = await oneJump(u, { method, headers, body, signal, maxBytes }, networkOptions(u, inst), inst);
@@ -347,7 +353,7 @@ export async function requestInProject(url, init = {}, inst) {
         headers = Object.fromEntries(Object.entries(headers).filter(([k]) => !["content-type", "content-length", "content-encoding", "content-language", "content-location"].includes(k)));
       }
       if (next.origin !== u.origin) {
-        headers = Object.fromEntries(Object.entries(headers).filter(([k]) => !["authorization", "cookie", "proxy-authorization"].includes(k)));
+        headers = Object.fromEntries(Object.entries(headers).filter(([k]) => STAYS_ACROSS_ORIGINS.has(k)));
       }
       u = next;
       continue;

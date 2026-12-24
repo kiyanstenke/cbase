@@ -17,12 +17,15 @@
 //       monitor; an IP literal of an interface of B is rejected before connecting. The instance IP itself and foreign hosts pass.
 //   (7) With an instance requestInProject asks for compression and unpacks it; an empty encoded body is empty.
 //   (8) The `timeout` field of an HTTP MCP server applies to tools/call (also WITHOUT an instance).
+//   (12) requestInProject names a user agent if the caller does not. (13) A redirect to another origin takes no configured header along,
+//       whatever its name — also for an HTTP MCP server, with and without an instance (`fetch` keeps an "x-api-key").
 // Every promise is also stated with "127.0.0.1": on macOS the second loopback address is ::1 and "localhost" resolves to ::1 first,
 // so old code would hit the instance with "localhost" by accident. Only "127.0.0.1" reliably hits the decoy without a mapping.
 //
 // COUNTER-TESTS: the three callers (tool-runtime, monitor-runtime, mcp-client) without the instance mapping => (2), (3), (4) red
 // with "DECOY" instead of "INSTANCE"; targetFor mapping every hop to the IP => (2b) red (the instance gets /end); without the
-// instance key in the cache => (2c) red. No clock: every server counts its requests, the tests wait for events.
+// instance key in the cache => (2c) red; no default user agent => (12) red; only `authorization` and `cookie` dropped, or HttpClient back
+// on `fetch` without an instance => (13) red. No clock: every server counts its requests, the tests wait for events.
 import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
@@ -492,4 +495,46 @@ test("(11) the v4-compatible spelling ::hhhh:hhhh is IPv4, local and of B; :: an
   assert.equal(localHost("::5db8:d70e"), false, "93.184.215.14 is not local");
   assert.equal(addressOfB("::5db8:d70e", B), false);
   assert.equal(addressOfB("::2", B), false);
+});
+
+test("(12) a request names a user agent even if the caller does not, with and without an instance", async () => {
+  const s = await paar((who, req, res) => { res.writeHead(req.headers["user-agent"] ? 200 : 403); res.end(`${who} ua=${req.headers["user-agent"] ?? "-"}`); });
+  try {
+    for (const [inst, who] of [[INSTANCE, "INSTANCE"], [null, "DECOY"]]) {
+      const own = await requestInProject(`http://127.0.0.1:${s.port}/`, {}, inst);
+      assert.deepEqual([own.status, await own.text()], [200, `${who} ua=cbase`], "api.github.com refuses a request without one");
+      assert.equal(await (await requestInProject(`http://127.0.0.1:${s.port}/`, { headers: { "User-Agent": "mine/1" } }, inst)).text(), `${who} ua=mine/1`);
+    }
+  } finally { await s.shutdown(); }
+});
+
+test("(13) a redirect to another origin takes no header the caller configured along — for an HTTP MCP server too, with and without an instance", async () => {
+  const seen = [];
+  const mcp = mcpResponse("FOREIGN");
+  const foreign = await paar((who, req, res) => { seen.push(req.headers); if (req.method === "POST") return mcp(req, res); res.end("there"); });
+  const s = await paar((who, req, res) => {
+    if (req.url === "/same") { res.writeHead(307, { location: "/on" }); return res.end(); }
+    if (req.url === "/on") { seen.push(req.headers); return res.end("here"); }
+    res.writeHead(307, { location: `http://127.0.0.1:${foreign.port}/there` });
+    res.end();
+  });
+  const secrets = { Authorization: "Bearer s1", Cookie: "s2", "Proxy-Authorization": "s3", "x-api-key": "s4", "wix-account-id": "s5", "mcp-session-id": "s6" };
+  const stays = { accept: "text/plain", "content-type": "text/plain", "user-agent": "mine/1", "mcp-protocol-version": "2025-06-18" };
+  try {
+    for (const inst of [INSTANCE, null]) {
+      const label = inst ? "with an instance" : "without an instance";
+      seen.length = 0;
+      await requestInProject(`http://127.0.0.1:${s.port}/same`, { headers: { ...secrets, ...stays } }, inst);
+      assert.equal(seen[0]["x-api-key"], "s4", `${label}: within the origin everything stays`);
+      seen.length = 0;
+      assert.equal(await (await requestInProject(`http://127.0.0.1:${s.port}/away`, { headers: { ...secrets, ...stays } }, inst)).text(), "there");
+      assert.deepEqual(Object.values(seen[0]).filter((v) => /s\d$/.test(v)), [], `${label}: a secret reached the other host`);
+      for (const [k, v] of Object.entries(stays)) assert.equal(seen[0][k], v, `${label}: ${k}`);
+      seen.length = 0;
+      const pool = await connectMcpServers({ away: { type: "http", url: `http://127.0.0.1:${s.port}/mcp`, headers: secrets } }, { cwd: os.tmpdir(), instance: inst });
+      try { assert.equal(pool.tools.length, 1, `${label}: ${JSON.stringify(pool.errors)}`); } finally { pool.closeAll(); }
+      assert.ok(seen.length >= 2);
+      assert.deepEqual(seen.flatMap((h) => Object.values(h)).filter((v) => /s[1-5]$/.test(v)), [], `${label}: HTTP MCP: a secret reached the other host`);
+    }
+  } finally { await s.shutdown(); await foreign.shutdown(); }
 });
