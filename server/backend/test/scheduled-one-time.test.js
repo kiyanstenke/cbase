@@ -7,7 +7,10 @@
 //   (2) A dismissed occurrence ends the job (counter-test: scheduledInputDismissed without settleOneTimeJob => red).
 //   (3) A delivery that throws before the run has a row is booked as an error with the usual repetition, with and without a writable
 //       row; the repetition that throws too ends the job (counter-test: tick.js start without occurrenceFailed => red).
+//       A delivery that throws with its run row already closed is booked once (counter-test: startRun throws without `booked` => red).
 //   (4) The occurrence that waits while another run of the job ends keeps the job active (counter-test: the rule without the open runs => red).
+//   (5) A failed "Run now" on a paused or finished job says so at once and is not repeated (counter-test: jobAfterRun without
+//       `a.status === "active"` => red).
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -15,6 +18,7 @@ import test from "node:test";
 import { fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
 import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js";
+import { getMonitorEvents } from "../electron/server/services.js";
 import { endRun, startRun } from "../electron/server/scheduled/run.js";
 import { scheduledTick } from "../electron/server/scheduled/tick.js";
 
@@ -105,6 +109,10 @@ test("(3) a delivery that throws before the run has a row: an error, repeated on
     full(lastRun, () => again(b.id));
     assert.deepEqual(causes(b.id), ["tick:error", "repetition:error"]);
     assert.deepEqual(state(b.id), ["done", 0, 0], "the repetition is not repeated");
+
+    const c = await create("Row closed");
+    full("INSERT ON messages", () => due(c.id));
+    assert.deepEqual(causes(c.id), ["tick:error"]);
   });
 });
 
@@ -122,5 +130,19 @@ test("(4) the end of one run does not finish the job while another of its runs i
     await waitForIdle();
     assert.equal(store.getScheduledRun(second.id).status, "ok");
     assert.equal(state(a.id)[0], "done");
+  });
+});
+
+test("(5) a failed \"Run now\" on a paused or finished job says so and is not repeated", async () => {
+  await withJobs(async ({ create }) => {
+    for (const status of ["active", "paused", "done"]) {
+      const a = await create(`Now ${status}`);
+      store.updateScheduledJob(a.id, { status, ...(status === "done" ? { nextAt: 0 } : {}) });
+      const run = store.createScheduledRun({ jobId: a.id, workspaceId: a.workspaceId, chatId: a.chatId, cause: "hand", startedAt: Date.now() });
+      endRun(run.id, { error: "broke" });
+      const notices = getMonitorEvents(0).filter((n) => n.chatId === a.chatId && n.kind === "schedule").length;
+      const { retryAt, status: after } = store.getScheduledJob(a.id);
+      assert.deepEqual([after, retryAt > 0, notices], [status, status === "active", status === "active" ? 0 : 1], status);
+    }
   });
 });

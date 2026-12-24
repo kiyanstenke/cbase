@@ -184,7 +184,8 @@ export function occurrenceFailed(a, { cause, scheduledAt, error, repeatable = tr
 
 /**
  * Close a run and update the job: `aborted` (stop, steering, dismissed continuation) is not repeated; the FIRST error
- * sets `retry_at` = now + 5 min, unless `repeatable` is false or it already was the repetition; a one-time job becomes
+ * sets `retry_at` = now + 5 min, unless `repeatable` is false, it already was the repetition, or the job is paused or finished ("Run
+ * now": the tick would never come to it, and its notice would wait for nothing); a one-time job becomes
  * `done` as soon as nothing more follows (settleOneTimeJob). A run already closed stays as it is.
  */
 export function endRun(runId, { error = "", resultText = "", aborted = false, repeatable = true } = {}) {
@@ -207,7 +208,7 @@ function jobAfterRun(run, jobId, { status, reason, short = "", repeatable }) {
   const a = store.getScheduledJob(jobId);
   if (!a) return;
   const now = Date.now();
-  const again = status === "error" && repeatable && run.cause !== "repetition";
+  const again = a.status === "active" && status === "error" && repeatable && run.cause !== "repetition";
   store.updateScheduledJob(a.id, {
     retryAt: again ? now + SCHEDULED_REPETITION_MS() : 0, lastStatus: status, lastError: status === "ok" ? "" : reason, updatedAt: now,
   });
