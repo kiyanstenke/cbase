@@ -89,7 +89,7 @@ export function addUsageEvent({
  * A booking together with what makes it final (`alongside`: the agent's stored image loses its open amount) as ONE
  * write — with a crash in between, the restart would book from the image once more, or the amount would be gone.
  */
-export function addUsageEventWith(event, alongside) {
+function addUsageEventWith(event, alongside) {
   return inOneTransaction(() => { const id = addUsageEvent(event); alongside(); return id; });
 }
 
@@ -230,4 +230,5 @@ function initUsageBreakdownSchema() {
 export {
   initUsageCostSchema, initUsageBreakdownSchema, usageGroups, usagePerDay, chatTitle, meteredModels,
   rowsToInquire, rowsToEstimate, setRowsCost, usageRow,
+  addUsageEventWith,
 };

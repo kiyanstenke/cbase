@@ -151,9 +151,9 @@ const errorResponse = (res, e, where) => {
 
 export async function stackCopyProjectRoutes(ctx) {
   const t = ctx.sub.match(/^\/stack-copies(?:\/([^/]+)(\/fetch|\/state)?)?$/);
-  if (!t) return NEXT;
   // Through the fence (`ctx.fence`, from a project container) it is always one of the tools: its answers go to the model, in English.
-  return ctx.fence ? inEnglish(() => stackCopyRoute(ctx, t)) : stackCopyRoute(ctx, t);
+  if (t) return ctx.fence ? inEnglish(() => stackCopyRoute(ctx, t)) : stackCopyRoute(ctx, t);
+  return NEXT;
 }
 
 async function stackCopyRoute({ req, res, url, m, pid, fence }, t) {
