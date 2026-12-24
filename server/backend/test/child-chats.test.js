@@ -95,7 +95,7 @@ test("(1) schema: parent_chat_id is backfilled from the background rows of graph
     const kid = await makeChat(base, ws.id);
     const fore = await makeChat(base, ws.id);
     // Back to the state before the migration: no column, no triggers, no index — then a background and a foreground row.
-    db.exec("DROP TRIGGER IF EXISTS chats_archive_takes_children; DROP TRIGGER IF EXISTS chats_active_restores_parent; DROP TRIGGER IF EXISTS chats_active_restores_parent_new; DROP INDEX IF EXISTS idx_chats_parent; ALTER TABLE chats DROP COLUMN parent_chat_id");
+    db.exec("DROP TRIGGER IF EXISTS chats_archive_takes_children; DROP TRIGGER IF EXISTS chats_active_restores_parent; DROP TRIGGER IF EXISTS chats_active_restores_parent_new; DROP TRIGGER IF EXISTS chat_family_detached; DROP INDEX IF EXISTS idx_chats_parent; ALTER TABLE chats DROP COLUMN parent_chat_id");
     const row = { workflowId: "w", workflowName: "W", shortName: "w", status: "stopped" };
     store.createGraphStart({ id: "gs-back", chatId: orch.id, childChatId: kid.id, background: true, ...row });
     store.createGraphStart({ id: "gs-fore", chatId: fore.id, background: false, ...row });

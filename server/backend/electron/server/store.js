@@ -36,6 +36,7 @@ export * from "./store/agenda-upkeep.js";
 export * from "./store/timeline.js";
 export * from "./store/instructions.js";
 export * from "./store/child-chats.js";
+export * from "./store/chat-family.js";
 export * from "./store/questions.js";
 export * from "./store/notes.js";
 export { slugifyTitle } from "./store/_util.js";
@@ -75,6 +76,7 @@ import { initAgendaUpkeepSchema } from "./store/agenda-upkeep.js";
 import { initTimelineSchema } from "./store/timeline.js";
 import { initInstructionsSchema } from "./store/instructions.js";
 import { initChildChatSchema } from "./store/child-chats.js";
+import { initChatFamilySchema } from "./store/chat-family.js";
 import { initQuestionsSchema } from "./store/questions.js";
 import { initNotesSchema } from "./store/notes.js";
 
@@ -237,6 +239,10 @@ registerSchema("instructions", initInstructionsSchema);
 // (the backfill reads it) and "chat-archive-reason" (the triggers write `archive_reason` and `restored_at`). Without this line EVERY
 // chat creation would fail (no such column in createChat) — no chat could be written any more.
 registerSchema("child-chats", initChildChatSchema);
+// Trees of chats: tables `chat_family`, `chat_reports`, `chat_trees` and the triggers that end a debt with the archive, a detach or the
+// deletion of the chat (store/chat-family.js). AFTER "child-chats" (the triggers name `parent_chat_id`). Without this line every chat
+// list would answer 500 (no such table), and no child chat could report.
+registerSchema("chat-family", initChatFamilySchema);
 // The code map's questions: tables `question_asks` and `question_refs` (store/questions.js), bound to no order (only CREATE TABLE;
 // the threads themselves are chat rows of kind 'question'). Without this line every question route would answer 500 (no such table).
 registerSchema("questions", initQuestionsSchema);

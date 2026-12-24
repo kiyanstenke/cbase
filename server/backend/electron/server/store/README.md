@@ -29,6 +29,7 @@ by the domain folders — here are only rows.
 | Runs and journal of dynamic workflows (`dyn_workflow_runs`, `dyn_workflow_journal`, `dyn_workflow_agent_history`, `dyn_workflow_events`) | `dynworkflow-runs.js` |
 | Starts of graph workflows from the chat (`graph_starts`, child chat `child_chat_id`, queued messages `graph_messages`) | `graph-starts.js` |
 | Child chats: `chats.parent_chat_id` (backfilled from `graph_starts`), the family's archive triggers, descendants, the own worktree of an agent's child (`chat_worktrees`) | `child-chats.js` |
+| Trees of chats: wake mode, role, debt and digest watermark per chat (`chat_family`), the reports (`chat_reports`, append only, the newest 50 per chat), the delivery counters per root (`chat_trees`); triggers end a debt with the archive or a detach and delete the rows with the chat | `chat-family.js` |
 | Ultracode reminder state per chat | `ultracode-reminder.js` |
 | Agenda per Coding chat (`chat_agenda`), log of the agenda keeper (`agenda_upkeep`) | `agenda.js`, `agenda-upkeep.js` |
 | Skill history, trash and deletion requests | `skill-history.js` |
