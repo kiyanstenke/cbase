@@ -146,8 +146,6 @@ final class ScheduledUITests: CbaseUITestBase {
         app.buttons["scheduled-new"].tap()
         let field = app.descendants(matching: .any)["scheduled-instructions"]
         XCTAssertTrue(field.waitForExistence(timeout: 8))
-        field.tap()
-        field.typeText("Test the nightly build")
         XCTAssertFalse(app.buttons["scheduled-instance"].exists, "Without a project there is no copy to choose")
         let project = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Project'")).firstMatch
         XCTAssertTrue(roleInSheet(app, project))
@@ -159,6 +157,10 @@ final class ScheduledUITests: CbaseUITestBase {
         let copy = app.buttons.matching(NSPredicate(format: "label CONTAINS 'till'")).firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 8))
         copy.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { instance.label.contains("till") }, "The choice does not stay: \(instance.label)")
+        // Typed last: an open menu makes the keyboard go, the form slides down with the menu on it, and a tap on where its entry was closes it.
+        field.tap()
+        field.typeText("Test the nightly build")
         attach(app, "Scheduled: a job in a copy")
         let save = app.buttons["scheduled-save"]
         XCTAssertTrue(waitUntilHittable(save, timeout: 8) && getsOperable(save))

@@ -359,6 +359,8 @@ class CbaseUITestBase: XCTestCase {
             // route except `/overview` answers 404, and the failures would have nothing to do with
             // the subject of the test.
             "-cbase.mobile.ws", Self.fixtureWorkspaceId,
+            // Pin the last ACCOUNT, too: after a test with another one, a notification would be dropped as somebody else's.
+            "-cbase.mobile.lastSession", "\(server)|mobile-fixture",
             // The workflow editor opens in landscape on its own. The tests
             // measure the portrait rules (the start command visible in the node sheet without roles)
             // and therefore stay upright — pinned like tab and category.
@@ -1476,9 +1478,12 @@ class CbaseUITestBase: XCTestCase {
 
     /// Scrolls down until the element is reachable. `exists` does not suffice: a
     /// scroll view builds its rows ahead of time, so they exist outside the screen too.
+    /// Hittable alone is not enough: an element half under the bottom edge is, but its middle lies on the home indicator, and a tap there is
+    /// the system's gesture, not the element's.
     func scrollUntilHittable(_ app: XCUIApplication, _ element: XCUIElement, attempts: Int = 6) -> Bool {
+        let reachable = { element.exists && element.isHittable && element.frame.midY < app.frame.maxY - 34 }
         for _ in 0..<attempts {
-            if element.exists, element.isHittable { return true }
+            if reachable() { return true }
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).press(
                 forDuration: 0.02,
                 thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
@@ -1487,7 +1492,7 @@ class CbaseUITestBase: XCTestCase {
             )
             Thread.sleep(forTimeInterval: 0.35)
         }
-        return element.exists && element.isHittable
+        return reachable()
     }
 
     // ── Effort selection ──
