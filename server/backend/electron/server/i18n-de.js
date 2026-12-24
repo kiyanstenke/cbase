@@ -295,6 +295,7 @@ export const DE = {
   "Repos and files no commit there can hold are on the server in {} (docs/deleted-copies.md says how to get them back).": "Repos und Dateien, die dort kein Commit halten kann, liegen auf dem Server in {0} (docs/deleted-copies.md beschreibt den Rückweg).",
   "the tar holds at most {} bytes (cap, estimated, not measured; knob CBASE_COPY_IGNORED_CAP), or the file cannot be read": "das Tar fasst höchstens {0} Bytes (Deckel, geschätzt, nicht gemessen; Regler CBASE_COPY_IGNORED_CAP), oder die Datei ist nicht lesbar",
   "{} in the git directory is not readable.": "{0} im Git-Verzeichnis ist nicht lesbar.",
+  "{}: changed on disk since the language server read it — nothing was changed in any file. Try again.": "{0}: auf der Platte geändert, seit der Sprachserver die Datei gelesen hat — in keiner Datei wurde etwas geändert. Bitte noch einmal versuchen.",
   "{}: not everything can be read ({}): {}": "{0}: nicht alles ist lesbar ({1}): {2}",
   "Capture: {}": "Aufnahme: {0}",
   "Captures and other notices.": "Aufnahmen und sonstige Hinweise.",

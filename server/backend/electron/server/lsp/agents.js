@@ -28,8 +28,8 @@
 import { T } from "../i18n.js";
 import { AGENT_CHANGE, AGENT_READ } from "./contract.js";
 import { LspError, diagnosticsOf, documentReconcile } from "./documents.js";
-import { checkEdit, readDiskAgent, stale, writeForAgent } from "./limit.js";
-import { applyCodeAction, editorAction, formatDocument, withDocument, diskReconcile, rawCodeActions, languageOf } from "./actions.js";
+import { checkClosed, checkEdit, readDiskAgent, renamedText, stale, writeForAgent } from "./limit.js";
+import { applyCodeAction, editorAction, formatDocument, withDocument, diskLook, diskReconcile, rawCodeActions, languageOf } from "./actions.js";
 import { isIdentifier, uriOfPath } from "./text.js";
 
 /** At most this many entries per list to an agent (above that `truncated: true`). */
@@ -76,26 +76,30 @@ const callElement = (x) => (x ? {
 } : null);
 const count = (tree) => tree.reduce((n, x) => n + 1 + count(x.children || []), 0);
 
-// Read the target's file and hand it to the server — the session starts on first use (lsp/sessions.js).
-async function opened(target) {
+// Read the target's file and hand it to the server — the session starts on first use (lsp/sessions.js). The server then learns what changed
+// on disk since it last knew the files: an agent asks right after it wrote elsewhere (`writing`: diskState looks instead).
+async function opened(target, { writing = false } = {}) {
   if (target?.reason) return withDocument(target, {});
   if (!target?.abs) throw missing("file");
   if (!languageOf(target.abs)) return withDocument(target, {});
   const text = await readDiskAgent(target, target.abs);
-  return { text, ...(await withDocument(target, { diskText: text })) };
+  const r = await withDocument(target, { diskText: text });
+  if (!writing) await diskLook(r.s, target);
+  return { text, ...r };
 }
 
 // Every document of the session to the state of the disk, then the texts the server computes on from here (header, WRITING).
 const textsOf = (s) => new Map([...s.documents.values()].map((d) => [d.uri, d.text]));
 async function diskState(s, target) {
+  await diskLook(s, target);
   await diskReconcile(s, target, { buffer: true });
   return textsOf(s);
 }
 
 // Write a server's WorkspaceEdit — all or nothing (lsp/limit.js); afterwards the server knows the new state. `texts`: from diskState,
-// before the question. A document opened only since then counts with the text it was opened with; a file the session does not know
-// counts as the disk has it.
-async function writeEdit(s, target, edit, texts) {
+// before the question. A document opened only since then counts with the text it was opened with; a file the session does not hold
+// is checked against what the server meant (lsp/limit.js checkClosed, `oldName` for a rename) — never written blindly.
+async function writeEdit(s, target, edit, texts, { oldName = null } = {}) {
   const plan = checkEdit(s, target, edit).map((x) => {
     const uri = [x.abs, x.lex].map(uriOfPath).find((u) => texts.has(u) || s.documents.has(u));
     const doc = s.documents.get(uri);
@@ -103,6 +107,8 @@ async function writeEdit(s, target, edit, texts) {
     if (doc && doc.text !== text) throw stale(x.lex);
     return { lex: x.lex, edits: x.edits, ...(typeof text === "string" ? { text } : {}), ...(doc ? { doc } : {}) };
   });
+  const closed = await checkClosed(s, target, plan.filter((p) => typeof p.text !== "string"), { oldName });
+  for (const p of plan) if (closed.has(p.lex)) p.text = closed.get(p.lex);
   const w = await writeForAgent(target, plan.map(({ doc, ...p }) => p));
   if (w.locked) return { changed: [], locked: w.locked };
   for (const p of plan) {
@@ -197,16 +203,16 @@ const CHANGE = {
     if (!fresh) throw missing("newName");
     if (!isIdentifier(fresh)) throw new LspError(400, { error: T`"${fresh}" is not an identifier — the language service only renames to identifiers` });
     const position = place(body);
-    const { s, d } = await opened(target);
+    const { s, d } = await opened(target, { writing: true });
     const texts = await diskState(s, target);
     let r;
     try { r = await s.v.request("textDocument/rename", { textDocument: { uri: d.uri }, position, newName: fresh }); }
     catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; throw new LspError(400, { error: String(e?.message || e) }); }
     if (!r) throw new LspError(400, { error: T("No renameable symbol at this position") });
-    return await writeEdit(s, target, r, texts);
+    return await writeEdit(s, target, r, texts, { oldName: renamedText({ uri: d.uri, abs: d.abs, text: texts.get(d.uri) ?? d.text }, r, position) });
   },
   async format(target) {
-    const { s, d, kind } = await opened(target);
+    const { s, d, kind } = await opened(target, { writing: true });
     const texts = await diskState(s, target);
     const f = await formatDocument(target, s, d, kind, null);
     if (f.supported === false) return f;
@@ -218,7 +224,7 @@ const CHANGE = {
     const index = Number(body.index);
     if (!Number.isInteger(index) || index < 1) throw new LspError(400, { error: T("index missing — the number from code_actions at the same position (from 1)") });
     const range = areaOn(body);
-    const { s, d } = await opened(target);
+    const { s, d } = await opened(target, { writing: true });
     const texts = await diskState(s, target);
     await diagnosticsOf(s, d);
     const raw = await rawCodeActions(s, d, range, body.kinds);

@@ -71,7 +71,37 @@ function rows({ source, flags, content, multiline }, begins) {
   return { hits, ms: performance.now() - start };
 }
 
-export const WORK = { search, rows };
+// The stamps of a language's files (fileAccess.js stampsCore). With `limited` the walk goes from pinned folders like the search above, and
+// each file is asked through its opened descriptor.
+function stamps({ root, o, limited, area }, begins) {
+  begins();
+  if (!limited) return CORES.stampsCore(fs, path, root, o);
+  const areaW = area ? withLocks(area.roots, area.lock) : null;
+  const relOf = (abs) => path.relative(root, abs).split(path.sep).join("/");
+  const readText = (abs) => {
+    let fd;
+    try { fd = openFileWithoutReference(abs, areaW); } catch { return null; }
+    try { return fs.fstatSync(fd).size <= 1024 * 1024 ? fs.readFileSync(fd, "utf8") : null; } catch { return null; } finally { fs.closeSync(fd); }
+  };
+  const scope = searchArea(root, { exclusions: true }, readText, (w, folder, file) => path.join(w, folder, file));
+  const files = {};
+  let seen = 0, n = 0, clipped = false;
+  traverseWithoutReferences(root, areaW, (abs, e, { open }) => {
+    const rel = relOf(abs);
+    if (e.isDirectory()) return !(o.skip.includes(e.name) || scope.folderFrom(rel));
+    if (!e.isFile()) return false;
+    if (++seen > o.maxWalk) { clipped = true; return "hold"; }
+    if (!o.suffixes.includes(path.extname(e.name).slice(1).toLowerCase()) || scope.fileFrom(rel)) return false;
+    if (++n > o.maxFiles) { clipped = true; return "hold"; }
+    let fd;
+    try { fd = open(); } catch { return false; }
+    try { const st = fs.fstatSync(fd); if (st.isFile()) files[rel] = `f:${st.size}:${st.mtimeMs}`; } finally { fs.closeSync(fd); }
+    return false;
+  }, { onError: (at, e) => { if (path.resolve(at) === path.resolve(root)) throw e; } });
+  return { files, clipped };
+}
+
+export const WORK = { search, stamps, rows };
 parentPort?.on("message", ({ kind, data }) => {
   try { parentPort.postMessage({ result: WORK[kind](data, () => parentPort.postMessage({ begins: true })) }); } catch (e) {
     parentPort.postMessage({ error: { code: e?.code, message: String(e?.message || e) } });

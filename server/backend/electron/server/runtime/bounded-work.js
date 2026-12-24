@@ -7,9 +7,10 @@
 //
 //   boundedWork(kind, data, { ms, signal }) → what bounded-worker.js returns for `kind`
 //     "search"  the full-text search of the editor (../files.js searchFiles)
+//     "stamps"  the stamps of a language's files below a root (../lsp/disk.js)
 //     "rows"    the lines of one text a model's expression matches (../providers/tool-runtime.js: Grep, BashOutput filter)
 //   It throws with `code: "DEADLINE"` when `ms` is over and with `code: "ABORTED"` when `signal` fires — at once, also while it still
-//   waits for a thread. `ms` counts from the moment the thread says it begins: for "search" with the walk (reading included), for
+//   waits for a thread. `ms` counts from the moment the thread says it begins: for "search" and "stamps" with the walk (reading included), for
 //   "rows" with the matching — never the start of the thread, the wait for one, or the way of the text into it.
 //
 // THE COST. Starting a thread takes about 20 ms, a message there and back some 10 µs (measured 2026-12-23): ONE idle thread is
@@ -26,7 +27,7 @@ const failure = (code, text) => Object.assign(new Error(text), { code });
 let idle = null; // the kept thread: { worker, task, timer }
 const lanes = new Map(); // kind -> { running, waiting: Set of what lets the next one go }
 /** Counters for tests: threads started, pieces of work begun per kind. */
-export const boundedCounts = { threads: 0, search: 0, rows: 0 };
+export const boundedCounts = { threads: 0, search: 0, stamps: 0, rows: 0 };
 
 function takeThread() {
   if (idle) {

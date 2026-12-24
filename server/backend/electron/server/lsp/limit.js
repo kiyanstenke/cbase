@@ -32,9 +32,11 @@ import { realPath, inArea, readInArea } from "../runtime/real-path.js";
 import { decodeText, encodeText } from "../runtime/text-bytes.js";
 import { replaceTextFile } from "../runtime/text-file.js";
 import * as access from "../runtime/fileAccess.js";
-import { LspError } from "./documents.js";
+import { LspError, documentReconcile } from "./documents.js";
+import { SUFFIXES } from "./contract.js";
 import { rememberExternal } from "./sessions.js";
-import { pathOfUri, relativeUnder, applyEdits } from "./text.js";
+import { toldStamp } from "./disk.js";
+import { pathOfUri, relativeUnder, applyEdits, offsetOf, uriOfPath } from "./text.js";
 
 /** B reads at most this many bytes from a file for a client or an agent. */
 export const READ_MAX = 8 * 1024 * 1024;
@@ -116,9 +118,61 @@ export function checkEdit(s, target, edit) {
   return out.filter((x) => x.edits.length);
 }
 
-/** WorkspaceEdit of the contract: `{ changes: [{ file, edits }] }`, `file` relative to the base. */
-export function editForClient(s, target, edit) {
-  return { changes: checkEdit(s, target, edit).map((x) => ({ file: relativeUnder(target.base, x.lex), edits: x.edits })) };
+// The stamp of a file now, in the form of lsp/disk.js — null if it is gone.
+async function stampNow(target, abs) {
+  if (isCopy(target?.instance)) return (await access.stamp(target.instance, [abs]))[0] ?? null;
+  try { const st = await fs.promises.stat(abs); return `f:${st.size}:${st.mtimeMs}`; } catch { return null; }
+}
+const READ_NOW = "?"; // a Markdown file in a copy that the server read through B since the last look (lsp/markdown.js OPEN)
+
+/**
+ * The files of an edit that the session does NOT hold open: the server computed their places from a text it read itself, some time ago.
+ * Nothing is written on trust — a file counts only if the disk still is what the server meant:
+ *   - its stamp is the one the server was last told (lsp/disk.js toldStamp), if the look at the disk covers the file;
+ *   - for a rename (`oldName`) the old name stands at EVERY reported place, whatever the stamp says (a server may not listen). Not for
+ *     Markdown: its rename turns a heading into the fragments of links, the texts differ by nature;
+ *   - without a name to compare, a file the look does not cover is refused — unknown is not unchanged.
+ * One that does not pass: 409, and nothing is written in ANY file. Its present text goes to the server, so the next try computes on it.
+ * `files`: `[{ lex, edits }]` → Map lex → text (the write compares with it once more, writeEverythingOrNothing).
+ */
+export async function checkClosed(s, target, files, { oldName = null } = {}) {
+  const texts = new Map();
+  const moved = [];
+  for (const f of files) {
+    let text = null;
+    try { text = await readDiskAgent(target, f.lex); } catch { /* gone or no longer a file */ }
+    // Unreadable: an agent's write (no `base`) fails at the same file with the reason, the editor's edit is refused here.
+    if (text === null) { if (target?.base) moved.push(f.lex); continue; }
+    const told = toldStamp(s, f.lex);
+    const sameStamp = told === undefined ? null : told === READ_NOW || told === (await stampNow(target, f.lex));
+    const byName = oldName !== null && s.language !== "markdown";
+    const nameStands = !byName || f.edits.every((e) => text.slice(offsetOf(text, e.range.start), offsetOf(text, e.range.end)) === oldName);
+    if (sameStamp === false || !nameStands || (sameStamp === null && !byName)) {
+      moved.push(f.lex);
+      const kind = SUFFIXES[path.extname(f.lex).toLowerCase()];
+      if (kind?.[0] === s.language && !s.documents.has(uriOfPath(f.lex))) documentReconcile(s, { abs: f.lex, text, languageId: kind[1] });
+      continue;
+    }
+    texts.set(f.lex, text);
+  }
+  if (moved.length) {
+    throw new LspError(409, { error: T`${moved.slice(0, 3).join(", ")}: changed on disk since the language server read it — nothing was changed in any file. Try again.` });
+  }
+  return texts;
+}
+
+/** The name a rename replaces: the text at the edit over the position of the request, otherwise null (`d`: the request's document). */
+export function renamedText(d, edit, position) {
+  const at = offsetOf(d.text, position);
+  for (const [uri, edits] of changesOf(edit)) {
+    if (uri !== d.uri && pathOfUri(uri) !== d.abs) continue;
+    for (const e of edits) {
+      if (!e?.range) continue;
+      const a = offsetOf(d.text, e.range.start), b = offsetOf(d.text, e.range.end);
+      if (a <= at && at <= b && a < b) return d.text.slice(a, b);
+    }
+  }
+  return null;
 }
 
 // Reading through a non-blocking descriptor — a regular file only, with a cap.

@@ -15,7 +15,8 @@ absolute paths, kinds as a word; MCP `cbase_lsp` reading, `cbase_lsp_edit` writi
 | `text.js` | UTF-16 positions ↔ offsets, applying edits, URI ↔ path | everything here |
 | `documents.js` | open documents per session (the editor's buffer with a lease, the state of the disk for agents), didOpen/didChange/didClose, diagnostics push/pull for the version OF the request (if another window reconciles during the wait: the last report for this state, or empty) | `actions.js` |
 | `sessions.js` | start (memory gate, start lock, stopped instance, restart gap 60 s), initialize with capabilities, the server's requests (configuration, capturing applyEdit, dynamic registration with options, …; a language's client side through `setClientPage`), status event `lsp/status`, end; external targets (token 30 min, index per session and path, cap `EXTERNAL_CAP`; editor only); `groupsInB` (the groups of the servers in B — the plan of a relocation excludes them) | `actions.js`, `server.js`, `projectbox/idle.js` (setter) |
-| `limit.js` | what B reads from disk (`readDisk`, `readExternal` — descriptor, never blocking on the path; `readDiskAgent` — in a copy through its container) and where it writes (agents only: `writeForAgent` → `writeEverythingOrNothing` in B or `writeEverythingOrNothingCopy` through the container with a sha256 comparison); `checkEdit`: one location outside ⇒ 403 `OUTSIDE`, nothing applied | `actions.js`, `agents.js` |
+| `limit.js` | what B reads from disk (`readDisk`, `readExternal` — descriptor, never blocking on the path; `readDiskAgent` — in a copy through its container) and where it writes (agents only: `writeForAgent` → `writeEverythingOrNothing` in B or `writeEverythingOrNothingCopy` through the container with a sha256 comparison); `checkEdit`: one location outside ⇒ 403 `OUTSIDE`, nothing applied; `checkClosed`: a file the session does not hold open is only edited if the disk still is what the server meant (a rename: the old name stands at every place), otherwise 409 and nothing in any file | `actions.js`, `agents.js` |
+| `disk.js` | what changed on disk beside a running TypeScript or Python server (created, changed, deleted: `workspace/didChangeWatchedFiles`): a baseline before the start, then a look with every request that answers across files or comes from an agent, and after a write of cbase itself — on a thread, in a copy in its container; node_modules, ignored files and virtual environments stay out, no polling | `sessions.js` (`takeBaseline`), `actions.js` (`diskLook`, `folderTouched`), `limit.js` (`toldStamp`) |
 | `actions.js` | `editorAction(action, target, body)` (B never writes; `sync` = the reconcile only), `indexReading` (the code map's outline + outgoing calls of one file as a guest: never replaces a buffer, closes what it opened — `codemap/extract.js`), `languageOf`, the building blocks for `agents.js` (`withDocument`, `diskReconcile` — before rename/code_action the session's documents against the disk, `rawCodeActions`, `applyCodeAction` — several edits on one file in sequence into ONE change, `formatDocument`); hooks: `setFormatter`, `setInterpreterMachine`, `setStatusAddition` | `routes.js`, `agents.js`, `server.js`, `codemap/` |
 | `agents.js` | `agentAction(action, target, body)`: AGENT_READ and AGENT_CHANGE — read from disk, write all or nothing, caps with `truncated`, `code_action` through the `index` from `code_actions` at the same position | `devtools/routes.js` (`/api/lsp`) |
 | `formatter.js` | the project's formatter: Prettier from `node_modules/.bin` upward, ruff before black from the interpreter's bin/ and the venvs of the file — run IN the instance; `statusAddition` (`formatter`, `interpreter`, `format` in `features` only if there is one) | `server.js` (setter) |
@@ -30,13 +31,15 @@ absolute paths, kinds as a word; MCP `cbase_lsp` reading, `cbase_lsp_edit` writi
 paths). *Area* — the mount-point anchor of an instance where reading and writing happen (`runs/runtime-limit.js`). *External* — a
 location outside the root, readable in the editor only through a token (`read`), never writable.
 
-**Three typical questions.**
+**Four typical questions.**
 1. *Why does no server start?* `sessions.js:situationBefore` (stopped instance ⇒ `stopped`; lock, relocation, setup, layout ⇒
    `starting`/`off` through `setStartLock`, registered in `server.js`), then a missing package (`missing`), then the memory gate
    (`memory`).
 2. *Why 403 OUTSIDE on a rename?* `limit.js:checkEdit` — a location of the WorkspaceEdit (also create/rename/delete) lies outside
    the instance; nothing is applied, not even the part inside.
-3. *Why does it not format with Prettier/ruff?* `formatter.js:formatterCandidates` (where it searches) and `firstExecutable`
+3. *Why 409 "changed on disk since the language server read it"?* `limit.js:checkClosed` — the server computed on an old text of a
+   file it reads itself; the present text went to it, the next try computes on that.
+4. *Why does it not format with Prettier/ruff?* `formatter.js:formatterCandidates` (where it searches) and `firstExecutable`
    (the CONTAINER decides what is executable); registered in `server.js` through `setFormatter`, `setStatusAddition`,
    `setInterpreterMachine` and `sessions.js:setInterpreterSupplier`. A failing formatter is a 400 with its message.
 
@@ -44,7 +47,7 @@ location outside the root, readable in the editor only through a token (`read`),
 `runs/runtime-limit.js`), the start in the container (`runtime/inProject.js`), the editor's writing (it writes through
 `/files/write` — locked like every write path), the MCP tools (`mcp/tools/workspace.js`, a separate process — the action lists
 there are bound by `test/mcp-schema.test.js`), the UI (`web/`). Tests: `test/lsp-core.test.js` (against `test/fake-lsp.mjs`),
-`test/lsp-agents.test.js`, `test/lsp-formatter.test.js`, `test/lsp-markdown.test.js` (client side of the Markdown server, ⌘-click
+`test/lsp-agents.test.js`, `test/lsp-disk.test.js` (files changed beside the server), `test/lsp-formatter.test.js`, `test/lsp-markdown.test.js` (client side of the Markdown server, ⌘-click
 on links, CSS table), `test/lsp-vu.test.js` (`link`, `colors`, language of the messages — `locale`, the German bundles in `l10n/`
 with `provenance.json`), `test/lsp-vv.test.js` (Markdown in a copy, color notations), `test/lsp-vx.test.js` (the language switch
 restarts the sessions at once — `shutdown`/`exit`, documents carried over, `lsp/diagnostic_refresh`),

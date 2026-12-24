@@ -9,6 +9,9 @@
 //   pull          bool       `diagnosticProvider` instead of push
 //   definition    [{ path, range }]  fixed targets (absolute paths) instead of the first occurrence
 //   renameAlongside    [{ path, range, newText? }]  additional changes of a rename (one outside ⇒ OUTSIDE)
+//   closed        ["<absolute path>"]   files of the project the server reads ITSELF: each once, when references or rename need it, and
+//                            then answers from that text (as basedpyright does) until `workspace/didChangeWatchedFiles` names the file
+//   deaf          bool       it ignores that notification
 //   createRename bool       the rename wants to create a file (`documentChanges` with `create`)
 //   crashAt    "method"  at this request/notification: stderr row, then exit 3
 //   dieAtStart bool         exit 2 at startup
@@ -46,6 +49,15 @@ const scenario = () => { if (!SCENARIO) return {}; try { return JSON.parse(fs.re
 const log = (o) => { if (LOG) { try { fs.appendFileSync(LOG, `${JSON.stringify({ pid: process.pid, language: LANGUAGE, ...o })}\n`); } catch { /* ignore */ } } };
 
 const docs = new Map(); // uri → { text, version }
+const onDisk = new Map(); // uri → the text of a closed file as it was read (scenario `closed`)
+// The occurrences of a word in the other files of the scenario: an open one by its document, a closed one as it was read.
+function inClosed(word, own) {
+  return (scenario().closed || []).map(uriOf).filter((u) => u !== own).map((u) => {
+    if (docs.has(u)) return { uri: u, ranges: occurrences(docs.get(u).text, word) };
+    if (!onDisk.has(u)) { let t = null; try { t = fs.readFileSync(fileURLToPath(u), "utf8"); } catch { /* missing */ } onDisk.set(u, t); }
+    return { uri: u, ranges: occurrences(onDisk.get(u) ?? "", word) };
+  }).filter((x) => x.ranges.length);
+}
 let nextId = 1;
 const open = new Map();
 function write(n) { const t = JSON.stringify(n); process.stdout.write(`Content-Length: ${Buffer.byteLength(t)}\r\n\r\n${t}`); }
@@ -174,7 +186,9 @@ async function answer(method, p) {
       const r = w ? occurrences(d.text, w.word)[0] : null;
       return r ? [{ targetUri: uri, targetRange: r, targetSelectionRange: r }] : null;
     }
-    case "textDocument/references": return w ? occurrences(d.text, w.word).map((range) => ({ uri, range })) : [];
+    case "textDocument/references": return w ? [
+      ...occurrences(d.text, w.word).map((range) => ({ uri, range })), ...inClosed(w.word, uri).flatMap((c) => c.ranges.map((range) => ({ uri: c.uri, range }))),
+    ] : [];
     case "textDocument/documentHighlight": return w ? occurrences(d.text, w.word).map((range) => ({ range, kind: 1 })) : [];
     case "textDocument/documentSymbol":
       if ((scenario().symbolError || []).includes(fileURLToPath(uri))) throw Object.assign(new Error("outline failed"), { code: -32603 });
@@ -189,6 +203,7 @@ async function answer(method, p) {
       const edits = occurrences(d.text, w.word).map((range) => ({ range, newText: p.newName }));
       if (db.createRename) return { documentChanges: [{ kind: "create", uri: uriOf("/tmp/fresh.ts") }, { textDocument: { uri, version: d.version }, edits }] };
       const changes = { [uri]: edits };
+      for (const c of inClosed(w.word, uri)) changes[c.uri] = c.ranges.map((range) => ({ range, newText: p.newName }));
       for (const x of db.renameAlongside || []) (changes[uriOf(x.path)] ||= []).push({ range: x.range || NULL, newText: x.newText ?? p.newName });
       return { changes };
     }
@@ -238,6 +253,7 @@ function noteReceived(method, p) {
     return;
   }
   if (method === "exit") process.exit(0);
+  if (method === "workspace/didChangeWatchedFiles") { if (!scenario().deaf) for (const c of p.changes || []) onDisk.delete(c.uri); return; }
   if (method === "textDocument/didOpen") { docs.set(p.textDocument.uri, { text: p.textDocument.text, version: p.textDocument.version }); report(p.textDocument.uri); return; }
   if (method === "textDocument/didChange") {
     const d = docs.get(p.textDocument.uri);

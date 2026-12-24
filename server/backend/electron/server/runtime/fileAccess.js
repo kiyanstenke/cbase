@@ -34,6 +34,7 @@
 //                                            `worktreeOf` (`.git` is a file whose `gitdir:` points into
 //                                            `<repo>/.git/worktrees/<n>` of a repo UNDER `root` — that repo's path relative
 //                                            to `root`, "." for the root itself)
+//   stamps(inst, root, { suffixes, skip })  per file with one of the suffixes "f:<size>:<mtimeMs>" (lsp/disk.js)
 //   glob / grep / search / names           tree walks in the container (Glob, Grep, the editor's full-text search, @-mentions)
 //                                            — only the result comes back, not the tree
 //   fileWay(inst, abs, { project, runtime })  "copy" | "b": paths in the RUNTIME FOLDER stay in B (it is the same mount for
@@ -588,6 +589,38 @@ function fastCore(fs, path, root, o) {
   return { results: r.results, truncated: r.truncated || stopped, ...(aborted ? { aborted: true, searched: o.maxWalk } : {}) };
 }
 
+// The stamps of all files with one of `o.suffixes` (without the dot, lower case) in the search area — what the language service compares to
+// find out which files changed (lsp/disk.js): `{ files: { <rel>: "f:<size>:<mtimeMs>" }, clipped }`. Folders in `o.skip` are never
+// entered; `o.maxWalk` counts every file seen, `o.maxFiles` those returned. An unreadable root throws: it is not an empty project.
+function stampsCore(fs, path, root, o) {
+  const readText = (abs) => {
+    try { const st = fs.lstatSync(abs); if (!st.isFile() || st.size > 1024 * 1024) return null; return fs.readFileSync(abs, "utf8"); } catch { return null; }
+  };
+  const area = searchArea(root, { exclusions: true }, readText, (w, folder, file) => path.join(w, folder, file));
+  const files = {};
+  let seen = 0, n = 0, clipped = false;
+  const walk = (dir, entries) => {
+    for (const e of entries) {
+      if (clipped) return;
+      const abs = path.join(dir, e.name);
+      const rel = path.relative(root, abs).split(path.sep).join("/");
+      if (e.isDirectory()) {
+        if (o.skip.includes(e.name) || area.folderFrom(rel)) continue;
+        let below;
+        try { below = fs.readdirSync(abs, { withFileTypes: true }); } catch { continue; }
+        walk(abs, below);
+      } else if (e.isFile()) {
+        if (++seen > o.maxWalk) { clipped = true; return; }
+        if (!o.suffixes.includes(path.extname(e.name).slice(1).toLowerCase()) || area.fileFrom(rel)) continue;
+        if (++n > o.maxFiles) { clipped = true; return; }
+        try { const st = fs.lstatSync(abs); files[rel] = `f:${st.size}:${st.mtimeMs}`; } catch { /* gone in the meantime */ }
+      }
+    }
+  };
+  walk(root, fs.readdirSync(root, { withFileTypes: true }));
+  return { files, clipped };
+}
+
 // The dispatch: an operation → its result (throws with `code`). `readStdin()` delivers the bytes of a write.
 function programCore(fs, path, crypto, op, o, paths, readStdin) {
   const sha = (buf) => crypto.createHash("sha256").update(buf).digest("hex");
@@ -734,6 +767,7 @@ function programCore(fs, path, crypto, op, o, paths, readStdin) {
     case "search": return searchCore(fs, path, p, o);
     case "names": return namesCore(fs, path, p, o);
     case "fast": return fastCore(fs, path, p, o);
+    case "stamps": return stampsCore(fs, path, p, o);
     default: throw error("EOP", `Unknown operation ${op}`);
   }
 }
@@ -743,7 +777,7 @@ export const PROGRAM = `"use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-${[globToRegExp, searchGlob, searchPattern, searchArea, searchLines, stackWalk, globCore, grepCore, searchCore, namesCore, fastOpen, fastPattern, fastMatches, fastCore, isUtf8, keepLineEndings, replaceContent, programCore].map((f) => f.toString()).join("\n")}
+${[globToRegExp, searchGlob, searchPattern, searchArea, searchLines, stackWalk, globCore, grepCore, searchCore, namesCore, fastOpen, fastPattern, fastMatches, fastCore, stampsCore, isUtf8, keepLineEndings, replaceContent, programCore].map((f) => f.toString()).join("\n")}
 const [op, options, ...paths] = process.argv.slice(1);
 let response;
 try {
@@ -755,7 +789,7 @@ process.stdout.write(JSON.stringify(response) + "\\n");
 `;
 
 /** The cores for the test in B (against a folder): the same functions that go into the program. */
-export const CORES = Object.freeze({ globCore, grepCore, searchCore, namesCore, fastCore, fastOpen, fastPattern, fastMatches, programCore, stackWalk, searchPattern, searchGlob, searchArea, searchLines });
+export const CORES = Object.freeze({ globCore, grepCore, searchCore, namesCore, fastCore, stampsCore, fastOpen, fastPattern, fastMatches, programCore, stackWalk, searchPattern, searchGlob, searchArea, searchLines });
 
 // ── The call from B ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -902,6 +936,11 @@ export async function names(inst, root, o, rest = {}) {
 /** Quick Open (⌘P) in the copy: `{ results, truncated }` — see `fastCore`. */
 export async function fast(inst, root, o, rest = {}) {
   return run(inst, "fast", o, [root], { timeout: DEADLINE_TREE_MS, ...rest });
+}
+
+/** The stamps of the files with one of `o.suffixes` below `root`: `{ files: { <rel>: "f:<size>:<mtimeMs>" }, clipped }` — see `stampsCore`. */
+export async function stamps(inst, root, o, rest = {}) {
+  return run(inst, "stamps", o, [root], { timeout: DEADLINE_TREE_MS, ...rest });
 }
 
 // ── Which way? ──────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -20,11 +20,12 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { T } from "../i18n.js";
 import { EDITOR_ACTIONS, SUFFIXES, LANGUAGES, SUGGESTION_COMMANDS } from "./contract.js";
-import { LspNot, externalTarget, capabilitiesOf, runningSession, runningSessions, setClientPage, sessionFor, restart, statusOf, stopSession } from "./sessions.js";
+import { LspNot, externalTarget, capabilitiesOf, runningSession, runningSessions, sessionsAt, setClientPage, sessionFor, restart, statusOf, stopSession } from "./sessions.js";
 import { LspError, diagnosticsOf, documentReconcile, closeDocument } from "./documents.js";
-import { editForClient, inside, readExternal, readDisk, readDiskAgent, locationOf } from "./limit.js";
+import { checkClosed, checkEdit, inside, readExternal, readDisk, readDiskAgent, locationOf, renamedText } from "./limit.js";
+import { reportDisk, watchesDisk } from "./disk.js";
 import { offsetOf, pathOfUri, positionOf, relativeUnder, uriOfPath, applyEdits, wordAt } from "./text.js";
-import { markdownFreshness, wireMarkdown } from "./markdown.js";
+import { freshCopy, markdownFreshness, wireMarkdown } from "./markdown.js";
 
 // The Markdown server wants parsing and the files from the client (lsp/markdown.js) — registered before a session starts.
 setClientPage("markdown", wireMarkdown);
@@ -69,7 +70,7 @@ export async function withDocument(target, body) {
   // Without a buffer the disk comes first: a missing file (404), a FIFO (400) or a copy (409) starts no language server.
   const disk = body?.buffer ? null : typeof body?.diskText === "string" ? body.diskText : readDisk(target, target.abs);
   const s = await sessionFor(target, kind.language);
-  if (kind.language === "markdown") markdownFreshness(s);
+  if (kind.language === "markdown") markdownFreshness(s); else lookAlongside(s, target);
   const d = body?.buffer
     ? documentReconcile(s, { abs: target.abs, buffer: String(body.buffer), version: body.version ?? null, text: body.text, languageId: kind.languageId })
     : documentReconcile(s, { abs: target.abs, text: disk, languageId: kind.languageId });
@@ -85,10 +86,11 @@ const td = (d) => ({ uri: d.uri });
  * would write back old text plus edits — the change would be silently gone. Reconciling uses `didChange` only where the disk
  * differs; a file that no longer exists is closed. `buffer`: also the documents of an editor buffer (only the agents' write path
  * — it writes to disk); the editor leaves buffers alone, they belong to it. In a copy B reads through its container
- * (lsp/limit.js readDiskAgent).
+ * (lsp/limit.js readDiskAgent). `only`: a Set of paths — the others stay unread.
  */
-export async function diskReconcile(s, target, { buffer = false } = {}) {
+export async function diskReconcile(s, target, { buffer = false, only = null } = {}) {
   for (const d of [...s.documents.values()]) {
+    if (only && !only.has(path.resolve(d.abs))) continue;
     if (d.source !== "disk" && !buffer) continue;
     let text = null;
     try { text = await readDiskAgent(target, d.abs); } catch { text = null; }
@@ -98,6 +100,43 @@ export async function diskReconcile(s, target, { buffer = false } = {}) {
     if (d.source === "disk" && d.text === text) continue;
     documentReconcile(s, { abs: d.abs, text, languageId: d.languageId });
   }
+}
+
+/**
+ * What changed on disk outside the session since it last knew the files goes to the server (lsp/disk.js), and the `disk` documents among
+ * them get their new text. AWAITED before everything that answers across files (rename, code actions, references, implementations, call
+ * hierarchy) and before every request of an agent — agents write files all the time, and theirs come one by one, not per keystroke.
+ */
+export async function diskLook(s, target) {
+  if (s.language === "markdown") {
+    if (target?.instance && String(target.instance.instance || "main") !== "main") await freshCopy(s).catch(() => 0); else markdownFreshness(s);
+  }
+  const begin = Date.now();
+  const changed = await reportDisk(s);
+  s.lookNextAt = Date.now() + Math.max(LOOK_GAP_MS, 20 * (Date.now() - begin));
+  if (changed?.length === 0 && watchesDisk(s.language)) return;
+  await diskReconcile(s, target, { only: changed && watchesDisk(s.language) ? new Set(changed.map((c) => path.resolve(c.abs))) : null });
+}
+const LOOK_GAP_MS = 2_000;
+// The editor's other requests (hover, completions, diagnostics — per keystroke) do not wait: the look runs beside them, at most every
+// LOOK_GAP_MS and at most a twentieth of the time, and the next request has its result.
+function lookAlongside(s, target) {
+  if (!watchesDisk(s.language) || Date.now() < (s.lookNextAt || 0)) return;
+  s.lookNextAt = Infinity; // set again when it is through
+  void diskLook(s, target).catch((e) => { s.lookNextAt = Date.now() + LOOK_GAP_MS; console.warn(`[lsp] ${s.key}: ${e?.message || e}`); });
+}
+/** cbase itself wrote below `folder` (files, uploads, git — devtools/code-route.js): the running servers there learn it at once. */
+export function folderTouched(folder) {
+  for (const s of sessionsAt(folder)) {
+    if (watchesDisk(s.language)) void diskLook(s, { instance: s.instance, area: s.area }).catch((e) => console.warn(`[lsp] ${s.key}: ${e?.message || e}`));
+  }
+}
+
+// The edit for the editor (it writes, B does not): every file the session does not hold is checked first (lsp/limit.js checkClosed).
+async function editForEditor(s, target, edit, { oldName = null } = {}) {
+  const plan = checkEdit(s, target, edit);
+  await checkClosed(s, target, plan.filter((x) => ![x.abs, x.lex].some((p) => s.documents.has(uriOfPath(p)))), { oldName });
+  return { changes: plan.map((x) => ({ file: relativeUnder(target.base, x.lex), edits: x.edits })) };
 }
 
 // ── Shapes ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -499,6 +538,7 @@ const EDITOR = {
     }
     const pos = position(body.position);
     const { s, d } = await withDocument(target, body);
+    await lookFor(s, target, body);
     const r = await s.v.request("textDocument/prepareCallHierarchy", { textDocument: td(d), position: pos });
     const raw = Array.isArray(r) && r.length ? r[0] : null;
     if (!raw) return { root: null, calls: [] };
@@ -521,6 +561,7 @@ const EDITOR = {
     const symbols = [];
     let clipped = false;
     for (const s of sessions) {
+      lookAlongside(s, target);
       let r;
       try { r = await s.v.request("workspace/symbol", { query }); } catch { continue; }
       for (const x of Array.isArray(r) ? r : []) {
@@ -553,11 +594,13 @@ const EDITOR = {
     const fresh = typeof body.newName === "string" ? body.newName.trim() : "";
     if (!fresh) throw missing("newName");
     const { s, d } = await withDocument(target, body);
+    await diskLook(s, target);
     await diskReconcile(s, target);
+    const asked = { uri: d.uri, abs: d.abs, text: d.text };
     let r;
     try { r = await s.v.request("textDocument/rename", { textDocument: td(d), position: pos, newName: fresh }); }
     catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; throw new LspError(400, { error: String(e?.message || e) }); }
-    return { edit: r ? editForClient(s, target, r) : { changes: [] } };
+    return { edit: r ? await editForEditor(s, target, r, { oldName: renamedText(asked, r, pos) }) : { changes: [] } };
   },
   async code_actions(target, body) {
     const range = areaOf(body.range);
@@ -580,9 +623,10 @@ const EDITOR = {
       throw new LspError(409, { code: "STALE_ACTION", error: T("The code action has expired — fetch the list again.") });
     }
     s.actions.delete(id);
+    await diskLook(s, target);
     await diskReconcile(s, target);
     const edit = await applyCodeAction(s, entry.raw);
-    return { edit: editForClient(s, target, edit) };
+    return { edit: await editForEditor(s, target, edit) };
   },
   async format(target, body) {
     const range = body.range ? areaOf(body.range) : null;
@@ -687,9 +731,14 @@ function languageTheButtons(target, body) {
   return kind.language;
 }
 
+// The answers made of places in other files. `diskText`: an agent's request — it has looked already (lsp/agents.js opened).
+const ACROSS_FILES = ["textDocument/references", "textDocument/implementation"];
+const lookFor = (s, target, body) => (typeof body?.diskText === "string" ? null : diskLook(s, target));
+
 async function locationsRequest(target, body, method, extra = {}) {
   const pos = position(body.position);
   const { s, d } = await withDocument(target, body);
+  if (ACROSS_FILES.includes(method)) await lookFor(s, target, body);
   const r = await s.v.request(method, { textDocument: td(d), position: pos, ...extra });
   // NO fallback to the link — like VS Code, the definition of a Markdown file knows only anchors and references; a file link is
   // followed by ⌘-click through `link` (F12 reports "no definition" there).

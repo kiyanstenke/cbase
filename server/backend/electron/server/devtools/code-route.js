@@ -9,6 +9,7 @@ import { Readable } from "node:stream";
 import { gitApply, gitBlame, gitCheckout, gitCherryPick, gitCommit, gitDiff, gitDiscard, gitFetch, gitIgnored, gitLog, gitMerge, gitMergeAbort, gitOperation, gitPull, gitPush, gitRebase, gitShow, gitStage, gitStageBlock, gitStashList, gitStashOp, gitStashPush, gitStashShow, gitSubmoduleStatus, gitSubmoduleUpdate, gitUnstage, gitWorktreeAdd, gitWorktreeList, gitWorktreeRemove, gitTimeAxis, listBranches, readGitTree } from "../git.js";
 import { copyEntry, createEntry, deleteEntry, listDir, quickOpenFiles, readFile as readProjectFile, renameEntry, resolveInside, searchFiles, uploadFiles, writeFile as writeProjectFile } from "../files.js";
 import { abortOf, lspEditorResponse } from "../lsp/routes.js";
+import { folderTouched } from "../lsp/actions.js";
 import { codemapResponse } from "../codemap/index.js";
 import { createTerminal } from "../terminal.js";
 import { terminalFolder } from "./terminal-folder.js";
@@ -373,6 +374,12 @@ export function lspTargetFor(root, opts, file) {
 }
 
 async function codeRoute(root, sub, m, req, res, url, opts = {}) {
+  // cbase writes itself: whatever came of it, the running language servers look at the disk afterwards (lsp/actions.js folderTouched).
+  if (!copyWritePath(m, sub)) return codeRouteStamped(root, sub, m, req, res, url, opts);
+  try { return await codeRouteStamped(root, sub, m, req, res, url, opts); } finally { folderTouched(root); }
+}
+
+async function codeRouteStamped(root, sub, m, req, res, url, opts) {
   // The upload stamp at the START of the request (header "The setup of a new project").
   if (sub === "/upload" && m === "POST" && typeof opts.uploadBegins === "function") {
     const begin = Date.now();

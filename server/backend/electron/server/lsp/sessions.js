@@ -11,7 +11,7 @@
 //      server starting in the middle of a relocation would stall its process search (`process-in-project`);
 //   3. the package: if it is missing ⇒ `missing`;
 //   4. the memory gate (workflows/storage-gate.js): closed ⇒ `memory` with the reason.
-// Then `initialize` (deadline INIT_DEADLINE_MS), `initialized`, `workspace/didChangeConfiguration` ⇒ `ready`.
+// Then the look at the disk (lsp/disk.js takeBaseline), `initialize` (deadline INIT_DEADLINE_MS), `initialized`, `workspace/didChangeConfiguration` ⇒ `ready`.
 //
 // THE END. No idle shutdown. No contribution to `busy`, to the idle gate or to the project lock — a session is not open work. It
 // ends (`endSessions`) at the lock of the project or the instance and when the instance stops (projectbox/idle.js
@@ -33,8 +33,9 @@ import { inProject } from "../runtime/inProject.js";
 import { storageSituation } from "../workflows/storage-gate.js";
 import { Connection } from "./connection.js";
 import { entryFor } from "./table.js";
+import { takeBaseline } from "./disk.js";
 import { receiveDiagnostic, reopenDocuments, carryoverOf, cleanExpired } from "./documents.js";
-import { uriOfPath } from "./text.js";
+import { relativeUnder, uriOfPath } from "./text.js";
 import { DIAGNOSTIC_EVENT, SEMANTICS_EVENT, LANGUAGES, STATUS_EVENT } from "./contract.js";
 
 const INIT_DEADLINE_MS = 60_000;
@@ -226,6 +227,7 @@ class Session {
     this.diagWaiters = new Set();
     this.seq = 0;
     this.actions = new Map(); // id → { raw, at }
+    this.disk = null;          // the stamps the server was last told (lsp/disk.js)
     this.fang = null;          // during code_action_apply: the captured `workspace/applyEdit` edits
   }
 }
@@ -325,6 +327,9 @@ async function start(s, entry) {
   s.error = null;
   s.startedAt = Date.now();
   report(s);
+  // What lies on disk now, before the server reads anything (lsp/disk.js). Ended meanwhile (lock, stop): nothing starts any more.
+  await takeBaseline(s);
+  if (s.intentional) return;
   const [program, ...args] = entry.command;
   const inst = s.instance;
   let kind;
@@ -494,6 +499,12 @@ atUiLangSwitch(() => { void languageSwitched(); });
 export function runningSession(target, language) {
   const s = sessions.get(keyOf(target, language));
   return s && s.state === "ready" ? s : null;
+}
+/** Every ready session whose root lies in `folder` or above it — main and copies (lsp/actions.js folderTouched). */
+export function sessionsAt(folder) {
+  const f = path.resolve(String(folder));
+  const holds = (outer, inner) => outer === inner || relativeUnder(outer, inner) !== null;
+  return [...sessions.values()].filter((s) => s.state === "ready" && (holds(s.root, f) || holds(f, s.root)));
 }
 /** All ready sessions of the same instance (workspace_symbols starts none). */
 export function runningSessions(target) {
