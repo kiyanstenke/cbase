@@ -995,7 +995,7 @@ export async function fileChatRoutes(ctx) {
           // file is "not found"; the path is never served.
           const file = captureFile(id, capFile[1], capFile[2]);
           if (!file) return send(res, 404, { error: "capture file not found" });
-          return serveRanged(req, res, file.path, captureFileType(id, capFile[1], capFile[2]), { fd: file.fd });
+          return serveRanged(res, file.path, captureFileType(id, capFile[1], capFile[2]), { fd: file.fd });
         }
         if (sub === "/attachments" && m === "POST") {
           // Raw upload (body = file content), file name via ?name=…; timestamp prefix against collisions.

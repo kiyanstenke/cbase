@@ -295,6 +295,11 @@ async function lockCheck(mod) {
       assert.equal(r.status, 401, path);
       assert.doesNotMatch(r.body + JSON.stringify([...r.headers]), /report|docs|logo|5000000|u1|Report/, path);
       assert.equal(r.headers.get("cache-control"), "no-store");
+      // A player's question for a part is no way around it: the same refusal, no byte and no size.
+      for (const range of ["bytes=0-", "bytes=2-4", "bytes=-3"]) {
+        const part = await s.call(path, { headers: { range } });
+        assert.deepEqual([part.status, part.body, part.headers.get("content-range"), part.headers.get("accept-ranges")], [401, r.body, null, null], `${path} ${range}`);
+      }
     }
     assert.deepEqual(s.backend.seen, [], "asked the owner's container for a visitor without the password");
     const form = await page(s);

@@ -17,10 +17,10 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { gitActionAnswer, runGitAction } from "./git-long-action.js";
 import { gitAuthCtx, gitErrPayload, wsForCode } from "../workspaces/git-auth.js";
-import { BODY_MAX, dispositionHeader, readBody, readBodyOrEmpty, readRawBody, send, serveDownload } from "../runtime/http.js";
+import { BODY_MAX, downloadHeader, readBody, readBodyOrEmpty, readRawBody, send, serveDownload, supplyBytes } from "../runtime/http.js";
 // The file routes of a COPY go through its container (files-in-copy.js), never through the backend (= main).
 import * as filesCopy from "../files-in-copy.js";
-import { baseFromBody, changedBody, imageMime, readingOrMissing, withSha } from "../files.js";
+import { baseFromBody, changedBody, readingOrMissing, withSha } from "../files.js";
 import { instanceForProject, instanceIsCopy } from "../runs/instance.js";
 import { startLock } from "../runs/project-lock.js";
 import { CONTAINER_PAUSED, CONTAINER_STANDS } from "../runtime/git-run.js";
@@ -571,12 +571,7 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
         const z = await filesCopy.downloadCopy(inst, root, url.searchParams.get("path") || "");
         if (z.dir) return done(400, { error: T("A folder cannot be downloaded as ZIP from a copy — pack it in the copy's terminal or fetch the copy.") });
         handled = true;
-        res.writeHead(200, {
-          "Content-Type": imageMime(z.name) || "application/octet-stream", "Content-Length": z.size,
-          "Content-Disposition": dispositionHeader(z.name, url.searchParams.get("inline") === "1"),
-          "Cache-Control": url.searchParams.get("inline") === "1" ? "private, max-age=0, must-revalidate" : "no-store", "X-Content-Type-Options": "nosniff",
-        });
-        res.end(z.data);
+        supplyBytes(res, z.data, downloadHeader(z.name, url.searchParams.get("inline") === "1"));
         return true;
       }
       if (sub === "/files/write" && m === "PUT") {

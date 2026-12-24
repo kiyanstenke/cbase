@@ -1,14 +1,15 @@
 // Basic HTTP tooling with no domain knowledge: sending responses (send), reading the body (readBody/readBodyOrEmpty/readRawBody,
-// BODY_MAX), downloads and range requests (serveDownload, serveRanged, supplyFile), static files (serveStatic, MIME, safeFileName).
+// BODY_MAX), files whole or in part (supplyFile, supplyBytes, serveRanged, serveDownload), static files (serveStatic, MIME, safeFileName).
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pipeline } from "node:stream";
 import zlib from "node:zlib";
 import { openDownload, downloadTarget, imageMime } from "../files.js";
 import { zipDirectory } from "../zip.js";
-import { T } from "../i18n.js";
 import { extensionOf, fileKind, fileType } from "./file-kinds.js";
+import { T } from "../i18n.js";
 
 
 // ── Serving from a file ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -52,49 +53,69 @@ function serve(source, res) {
   });
 }
 
-// A file as a WHOLE response (200) — the path of every route that serves a file: open BEFORE the headers (`{ path }`) or take
-// a descriptor that was opened checked (`{ fd }` — it is closed on every exit), `Content-Length` from fstat (a length from
-// metadata lies if the file has changed in the meantime), deliver via `pipeline`. `header`: the remaining headers, WITHOUT
-// Content-Length. An error on open is a response (404 missing, 403 no read permission, 400 not a regular file).
+// An opened file into the response, whole (200) or the part the request asks for (206) — the ONE place that answers `Range`, so every
+// route below can be sought in: Safari and AVPlayer load audio and video only in byte ranges (without 206 the player stays black), and
+// Chrome cannot jump in a file that does not offer them. The request is the response's own (`res.req`).
+//   - a range that cannot be met is a 416 with the size; several ranges, another unit or nonsense count as no range (RFC 9110);
+//   - `If-Range` names another state than the file's: the whole file — parts of two versions never become one;
+//   - `header` goes out with a part exactly as with the whole (cache, nosniff, the sandbox of runtime/serving.js).
 // `ETag` names the state of the file (from fstat, not its content): the gateway reads it off the head to tell a visitor's open page of
 // a public file link whether there is something new (server/gateway/public-links.js headOf).
-// Callers: chats/routes.js (folder context, attachment, artifact).
+function deliver(res, { size, etag, open, drop = () => {} }, header) {
+  const head = { ...header, "Accept-Ranges": "bytes", ETag: etag };
+  const part = askedRange(res.req, size, etag);
+  if (part === "outside") {
+    drop();
+    res.writeHead(416, { ...head, "Content-Range": `bytes */${size}` });
+    return res.end();
+  }
+  if (part) res.writeHead(206, { ...head, "Content-Range": `bytes ${part.start}-${part.end}/${size}`, "Content-Length": part.end - part.start + 1 });
+  else res.writeHead(200, { ...head, "Content-Length": size });
+  return open(part || { start: 0, end: size - 1 });
+}
+// → `{ start, end }` (inclusive), "outside" or null (the whole file).
+function askedRange(req, size, etag) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(req?.headers?.range || ""));
+  if (!m || (!m[1] && !m[2])) return null;
+  const only = req.headers["if-range"];
+  if (only !== undefined && only !== etag) return null;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (m[1] && m[2] && Number(m[2]) < start) return null; // backwards: no range at all
+  return start < size && start <= end ? { start, end } : "outside";
+}
+
+// The path of every route that serves a file: open BEFORE the headers (`{ path }`) or take a descriptor that was opened checked
+// (`{ fd }` — it is closed on every exit), `Content-Length` from fstat (a length from metadata lies if the file has changed in the
+// meantime), deliver via `pipeline`. `header`: the remaining headers, WITHOUT Content-Length. An error on open is a response (404
+// missing, 403 no read permission, 400 not a regular file).
+// Callers: chats/routes.js (folder context, attachment, artifact), chats/outputs-routes.js, and below the captures and the files of a
+// workspace or project.
 // Guard: server/backend/test/file-download.test.js.
 function supplyFile(res, source, header = {}) {
   let o;
   try { o = source?.fd != null ? takeDescriptor(source.fd) : openToRead(source?.path); }
   catch (e) { return send(res, e.status || 500, { error: e.message }); }
-  res.writeHead(200, { ...header, ETag: `"${o.st.ino}-${o.st.size}-${o.st.mtimeMs}"`, "Content-Length": o.st.size });
-  return serve(fs.createReadStream(null, { fd: o.fd, start: 0, autoClose: true }), res);
+  const { fd, st } = o;
+  return deliver(res, {
+    size: st.size, etag: `"${st.ino}-${st.size}-${st.mtimeMs}"`, drop: () => close(fd),
+    open: ({ start, end }) => serve(fs.createReadStream(null, { fd, start, ...(end >= start ? { end } : {}), autoClose: true }), res),
+  }, header);
 }
 
-// Serve a file with HTTP Range — videos need it (Safari/AVPlayer always load mp4 in byte ranges; without 206 the player stays
-// black).
+// The same for a file that is only at hand as bytes (read through a copy's container, files-in-copy.js).
+function supplyBytes(res, data, header = {}) {
+  const etag = `"${crypto.createHash("sha256").update(data).digest("base64url")}"`;
+  return deliver(res, { size: data.length, etag, open: ({ start, end }) => res.end(data.subarray(start, end + 1)) }, header);
+}
+
+// A file whose content never changes behind its address (a capture): supplyFile with a long private cache.
+// `private` is mandatory: without it a CDN caches the file PUBLICLY at the edge (cache HIT without a session cookie) — the
+// gateway auth would be bypassed.
 // `fd`: an already opened descriptor (captures.js — opened without a symlink in a project's runtime folder); THIS one is
-// served, never the path, and it is closed on every exit. Without `fd`, serveRanged opens the path itself (before the headers,
-// see above) — both ways then deliver through a descriptor.
-function serveRanged(req, res, filePath, mime, { fd = null } = {}) {
-  let st;
-  try { ({ fd, st } = fd === null ? openToRead(filePath) : takeDescriptor(fd)); }
-  catch (e) { return send(res, e.status || 500, { error: e.message }); }
-  const size = st.size;
-  // `private` is mandatory: without it a CDN caches the file PUBLICLY at the edge (cache HIT without a session cookie) — the
-  // gateway auth would be bypassed. The browser may cache for long: the content behind a capture id is immutable.
-  const headers = { "Content-Type": mime, "Accept-Ranges": "bytes", "Cache-Control": "private, max-age=31536000" };
-  const mm = String(req.headers.range || "").match(/^bytes=(\d*)-(\d*)$/);
-  if (!mm || (!mm[1] && !mm[2])) {
-    res.writeHead(200, { ...headers, "Content-Length": size });
-    return serve(fs.createReadStream(null, { fd, start: 0, autoClose: true }), res);
-  }
-  const start = mm[1] ? Number(mm[1]) : Math.max(0, size - Number(mm[2]));
-  const end = mm[1] && mm[2] ? Math.min(Number(mm[2]), size - 1) : size - 1;
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) {
-    close(fd);
-    res.writeHead(416, { "Content-Range": `bytes */${size}` });
-    return res.end();
-  }
-  res.writeHead(206, { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": end - start + 1 });
-  return serve(fs.createReadStream(null, { fd, start, end, autoClose: true }), res);
+// served, never the path.
+function serveRanged(res, filePath, mime, { fd = null } = {}) {
+  return supplyFile(res, fd === null ? { path: filePath } : { fd }, { "Content-Type": mime, "Cache-Control": "private, max-age=31536000" });
 }
 
 // ── HTTP helpers ──────────────────────────────────────────────────────────────
@@ -215,6 +236,20 @@ function dispositionHeader(name, inline) {
   return `${inline ? "inline" : "attachment"}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 }
 
+/** The headers of a project's file. Typed only as an image or a player's file, everything else as bytes: a project's HTML or SVG never
+ *  gets a type a browser would run. */
+export function downloadHeader(name, inline) {
+  const media = ["audio", "video"].includes(fileKind(name)) ? fileType(name) : "";
+  return {
+    "Content-Type": imageMime(name) || media || "application/octet-stream",
+    "Content-Disposition": dispositionHeader(name, inline),
+    // Inline images may be cached in the renderer, otherwise the preview flickers on every tab switch. But the path alone
+    // is no version key: after saving, an old image would be visible — hence only briefly and with revalidation.
+    "Cache-Control": inline ? "private, max-age=0, must-revalidate" : "no-store",
+    "X-Content-Type-Options": "nosniff",
+  };
+}
+
 // File/folder download from a project or workspace folder. A file goes out raw, a folder as a streamed ZIP (zip.js) — both
 // without an intermediate buffer, so large trees pass too. `inline` delivers the same bytes for display instead of saving; the
 // code viewer's image preview depends on exactly that.
@@ -232,22 +267,7 @@ async function serveDownload(root, rel, res, { inline = false, limit = null } = 
   try { target = downloadTarget(root, rel); }
   catch (e) { return send(res, 400, { error: String(e.message || e) }); }
 
-  if (!target.dir) {
-    const mime = imageMime(target.name) || "application/octet-stream";
-    // Open before the headers (see "Serving from a file" above); the length comes from the opened descriptor.
-    let o;
-    try { o = openToRead(target.abs); } catch (e) { return send(res, e.status || 500, { error: e.message }); }
-    res.writeHead(200, {
-      "Content-Type": mime,
-      "Content-Length": o.st.size,
-      "Content-Disposition": dispositionHeader(target.name, inline),
-      // Inline images may be cached in the renderer, otherwise the preview flickers on every tab switch. But the path alone
-      // is no version key: after saving, an old image would be visible — hence only briefly and with revalidation.
-      "Cache-Control": inline ? "private, max-age=0, must-revalidate" : "no-store",
-      "X-Content-Type-Options": "nosniff",
-    });
-    return serve(fs.createReadStream(null, { fd: o.fd, start: 0, autoClose: true }), res);
-  }
+  if (!target.dir) return supplyFile(res, { path: target.abs }, downloadHeader(target.name, inline));
 
   res.writeHead(200, {
     "Content-Type": "application/zip",
@@ -269,16 +289,7 @@ async function serveDownload(root, rel, res, { inline = false, limit = null } = 
 
 // The same with a limit (see serveDownload): `z` from files.js openDownload.
 async function serveDownloadInArea(z, res, { inline }) {
-  if (z.fd !== null) {
-    res.writeHead(200, {
-      "Content-Type": imageMime(z.name) || "application/octet-stream",
-      "Content-Length": z.st.size,
-      "Content-Disposition": dispositionHeader(z.name, inline),
-      "Cache-Control": inline ? "private, max-age=0, must-revalidate" : "no-store",
-      "X-Content-Type-Options": "nosniff",
-    });
-    return serve(fs.createReadStream(null, { fd: z.fd, autoClose: true }), res);
-  }
+  if (z.fd !== null) return supplyFile(res, { fd: z.fd }, downloadHeader(z.name, inline));
   res.writeHead(200, {
     "Content-Type": "application/zip",
     "Content-Disposition": dispositionHeader(`${z.name}.zip`, false),
@@ -342,4 +353,4 @@ function serveStatic(res, webDir, pathname) {
 // symbol, so no return value of the routes can ever be confused with it.
 export const NEXT = Symbol("route: not responsible");
 
-export { BODY_MAX, attachmentMime, dispositionHeader, supplyFile, readBody, readBodyOrEmpty, readRawBody, safeFileName, send, serveDownload, serveRanged, serveStatic };
+export { BODY_MAX, attachmentMime, dispositionHeader, supplyBytes, supplyFile, readBody, readBodyOrEmpty, readRawBody, safeFileName, send, serveDownload, serveRanged, serveStatic };

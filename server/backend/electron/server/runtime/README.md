@@ -5,7 +5,7 @@ folder); instances come in as objects from the caller, never from the store.
 
 | File | What it does |
 |---|---|
-| `http.js` | Sending a response (`send`, compressed from `COMPRESS_FROM_CHARACTERS` on), reading the body (`readBody` with `BODY_MAX`, `readBodyOrEmpty`, `readRawBody`), download and range request (`serveDownload`, `serveRanged`, `supplyFile`), static files (`serveStatic`, `MIME`, `safeFileName`, `attachmentMime`, `dispositionHeader`), and the dispatcher's sentinel `NEXT`. |
+| `http.js` | Sending a response (`send`, compressed from `COMPRESS_FROM_CHARACTERS` on), reading the body (`readBody` with `BODY_MAX`, `readBodyOrEmpty`, `readRawBody`), files whole or in part (`supplyFile`, `supplyBytes`, `serveRanged`, `serveDownload` — all through one answer to `Range`), static files (`serveStatic`, `MIME`, `safeFileName`, `attachmentMime`, `dispositionHeader`), and the dispatcher's sentinel `NEXT`. |
 | `sse.js` | Event streams per chat (`streams`, `sse`) and global (`broadcast`), the route function `eventStreamRoute` (`GET /api/events`: the global stream for the sidebar, initial state `running` + dynamic workflows + browsers). The run state comes in through the setter `setRunState`. |
 | `heartbeat.js` | `HEARTBEAT` (`event: ping` + `data: {}`, no `id:`) and `HEARTBEAT_MS` (25,000) — ONCE for all event streams: `sse.js`, `../browsers.js` (screencast viewers), `../terminal.js`. |
 | `loop-watch.js` | The event-loop watch: `startLoopWatch({ file, thresholdMs, tickMs })` measures the lateness of its own tick (500 ms) and, from 2 s of blocking on, writes ONE line `{ at, blockedMs, rssMb, heapMb, open }` to a file on the volume (survives the container's replacement by the gateway) and to the log; `open` are the open HTTP requests, newest first (`requestBegin`/`requestEnd` in the dispatcher); `capture` is the main thread's stack DURING the block (see `loop-stack-worker.js`). Only started with the ops marker. |
@@ -137,8 +137,9 @@ response headers of an instance → `response-header.js` · serving foreign file
 - How does an event reach the open chat or the sidebar of all chats? → `sse.js:sse` (per chat) / `sse.js:broadcast` (global).
 - Why does a stop end the run in the project container although a killed `docker exec` ends nothing? → `inProject.js:inProject`
   (the overridden `.kill`: group kill via the wrapper's pgid file, then the docker child).
-- Why does a video/download route answer 206 with `Cache-Control: private`? → `http.js:serveRanged` (Safari loads in byte
-  ranges; without `private` a CDN caches publicly at the edge). With `{ fd }` it serves through an already opened, checked
-  descriptor.
-- How does a route serve a whole file? → `http.js:supplyFile` (open before the headers, `Content-Length` from fstat,
-  `pipeline`) — never `createReadStream(…).pipe(res)`.
+- How does a route serve a file? → `http.js:supplyFile` (open before the headers, `Content-Length` from fstat, `pipeline`; `{ fd }`
+  for an already opened, checked descriptor) — never `createReadStream(…).pipe(res)`. It answers `Range` by itself (206/416, `If-Range`):
+  Apple's players load only in byte ranges, and no browser can jump in a file without them.
+- Why is a capture cached for a year, and `private`? → `http.js:serveRanged` (its content never changes; without `private` a CDN
+  caches publicly at the edge).
+- Which type does a file get, and is it text? → `file-kinds.js` (`fileType`, `readsAsText`).

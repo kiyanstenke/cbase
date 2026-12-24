@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { startServer } from "../electron/server/server.js";
 import { supplyFile, send, serveDownload, serveRanged } from "../electron/server/runtime/http.js";
+import { outputLocation } from "../electron/server/runs/outputs.js";
 import { zipDirectory } from "../electron/server/zip.js";
 
 // A ZIP is NOT checked with the product's own reader — that would be circular. Instead Python's `zipfile` reads it (independent
@@ -381,10 +382,10 @@ test("open failure: serveRanged and serveDownload open BEFORE the head — folde
     fs.writeFileSync(path.join(root, "free.txt"), "hallo äöü");
     let fall = null;
     await withServing(async (req, res) => {
-      if (fall === "ranged-folder") return serveRanged(req, res, path.join(root, "folder"), "video/mp4");
-      if (fall === "ranged-missing") return serveRanged(req, res, path.join(root, "missing.mp4"), "video/mp4");
-      if (fall === "ranged-locked") return serveRanged(req, res, path.join(root, "locked.txt"), "text/plain");
-      if (fall === "ranged-free") return serveRanged(req, res, path.join(root, "free.txt"), "text/plain");
+      if (fall === "ranged-folder") return serveRanged(res, path.join(root, "folder"), "video/mp4");
+      if (fall === "ranged-missing") return serveRanged(res, path.join(root, "missing.mp4"), "video/mp4");
+      if (fall === "ranged-locked") return serveRanged(res, path.join(root, "locked.txt"), "text/plain");
+      if (fall === "ranged-free") return serveRanged(res, path.join(root, "free.txt"), "text/plain");
       if (fall === "download-locked") return serveDownload(root, "locked.txt", res);
       if (fall === "download-free") return serveDownload(root, "free.txt", res);
       return send(res, 404, {});
@@ -450,8 +451,8 @@ test("abort: an aborted download destroys its read stream (and so closes the des
   try {
     await withServing(async (req, res) => {
       to = once(res, "close");
-      if (fall === "ranged" || fall === "area") return serveRanged(req, res, file, "video/mp4");
-      if (fall === "fd") return serveRanged(req, res, file, "video/mp4", { fd: fs.openSync(file, "r") });
+      if (fall === "ranged" || fall === "area") return serveRanged(res, file, "video/mp4");
+      if (fall === "fd") return serveRanged(res, file, "video/mp4", { fd: fs.openSync(file, "r") });
       return serveDownload(root, "large.mp4", res);
     }, async (url) => {
       for (const [f, header] of [["ranged", {}], ["area", { range: "bytes=1000-" }], ["fd", {}], ["download", {}]]) {
@@ -641,6 +642,55 @@ test("supplyFile: path or checked descriptor, opened before the head, length fro
     try { fs.chmodSync(path.join(root, "locked.txt"), 0o600); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// Every route that serves a file answers `Range`: without it Apple's players show nothing and Chrome cannot jump in a sound or a video.
+// The part goes out under the same headers as the whole — above all the sandbox of an HTML or SVG file.
+// COUNTER-TESTS (each red): `const part = null;` in runtime/http.js deliver; `...header` left out of its head (a part without the
+// sandbox); the If-Range line struck from askedRange (parts of two versions); one route writing its own 200 head.
+test("every file route answers a range — with the whole's type, cache and sandbox", async () => {
+  await withServer(async ({ base, wsId, wsPath, projId, projPath }) => {
+    const bytes = "0123456789";
+    const chat = await jsonPost(`${base}/api/chats`, { workspaceId: wsId });
+    const folder = await jsonPost(`${base}/api/chat-folders`, { workspaceId: wsId, name: "Ranges" });
+    const output = outputLocation(chat.id);
+    fs.mkdirSync(output, { recursive: true });
+    const places = {
+      Attachment: async (name) => `${base}/api/chats/${chat.id}/attachments/${encodeURIComponent((await rawPost(`${base}/api/chats/${chat.id}/attachments?name=${name}&artifact=0`, bytes)).file)}`,
+      Artifact: async (name) => { await rawPost(`${base}/api/chats/${chat.id}/artifacts/upload?path=${name}`, bytes); return `${base}/api/chats/${chat.id}/artifacts/download?path=${name}&inline=1`; },
+      "Folder context": async (name) => { await rawPost(`${base}/api/chat-folders/${folder.id}/context/upload?path=${name}`, bytes); return `${base}/api/chat-folders/${folder.id}/context/download?path=${name}&inline=1`; },
+      Output: async (name) => { fs.writeFileSync(path.join(output, name), bytes); return `${base}/api/chats/${chat.id}/outputs/file?path=${name}&inline=1`; },
+      "Project file": async (name) => { fs.writeFileSync(path.join(projPath, name), bytes); return `${base}/api/projects/${projId}/files/download?path=${name}&inline=1`; },
+      "Workspace file": async (name) => { fs.writeFileSync(path.join(wsPath, name), bytes); return `${base}/api/workspaces/${wsId}/files/download?path=${name}&inline=1`; },
+    };
+    const types = { "clip.mp4": "video/mp4", "clip.mov": "video/quicktime", "sound.mp3": "audio/mpeg", "page.html": "text/html; charset=utf-8", "drawing.svg": "image/svg+xml; charset=utf-8" };
+    const ask = async (url, headers = {}) => { const r = await fetch(url, { headers }); return { status: r.status, h: (n) => r.headers.get(n), text: await r.text() }; };
+    for (const [place, make] of Object.entries(places)) {
+      for (const [name, type] of Object.entries(types)) {
+        const url = await make(name), at = `${place}, ${name}`;
+        const whole = await ask(url);
+        assert.deepEqual([whole.status, whole.text, whole.h("content-length"), whole.h("accept-ranges")], [200, bytes, "10", "bytes"], at);
+        for (const [range, text, area] of [["bytes=0-1", "01", "0-1"], ["bytes=7-", "789", "7-9"], ["bytes=-2", "89", "8-9"], ["bytes=8-99", "89", "8-9"]]) {
+          const part = await ask(url, { range });
+          assert.deepEqual([part.status, part.text, part.h("content-range"), part.h("content-length")], [206, text, `bytes ${area}/10`, String(text.length)], `${at}: ${range}`);
+          for (const n of ["content-type", "cache-control", "content-disposition", "content-security-policy", "x-content-type-options", "etag"]) assert.equal(part.h(n), whole.h(n), `${at}: ${n} of a part`);
+        }
+        const outside = await ask(url, { range: "bytes=10-" });
+        assert.deepEqual([outside.status, outside.h("content-range"), outside.text], [416, "bytes */10", ""], at);
+        for (const range of ["bytes=0-1,4-5", "lines=0-1", "bytes=-", "bytes=5-2"]) assert.equal((await ask(url, { range })).status, 200, `${at}: ${range} is no range`);
+        assert.equal((await ask(url, { range: "bytes=0-1", "if-range": whole.h("etag") })).status, 206, at);
+        assert.deepEqual([(await ask(url, { range: "bytes=0-1", "if-range": '"another state"' })).status], [200], `${at}: a part of another state`);
+
+        assert.equal(whole.h("x-content-type-options"), "nosniff", at);
+        const active = /html|svg/.test(name);
+        if (/file$/.test(place)) assert.equal(whole.h("content-type"), active ? "application/octet-stream" : type, `${at}: a project's file is never a document`);
+        else {
+          assert.equal(whole.h("content-type"), type, at);
+          if (active) assert.match(whole.h("content-security-policy") ?? "", /^sandbox;(?!.*allow-)/, `${at}: runs in the app's origin`);
+        }
+      }
+    }
+  });
 });
 
 test("server tree: no read stream without listener hangs on a response any more (`createReadStream(…).pipe(res)`)", () => {
