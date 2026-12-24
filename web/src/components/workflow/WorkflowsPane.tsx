@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type TriggerView, type WorkflowMeta } from "@/lib/api";
 import { WorkflowEditor } from "@/components/workflow/WorkflowEditor";
 import {
@@ -10,6 +10,8 @@ import { OriginSection, OriginMarker } from "@/components/Origin";
 import { useConfirm, usePrompt } from "@/components/Prompts";
 import { useT } from "@/lib/i18n";
 import { told } from "@/lib/told";
+import { Unread } from "@/components/CbKit";
+import { useRead } from "@/lib/useRead";
 
 // Workflow management. Workspace level: CRUD of the workspace workflows. Project level: own project
 // workflows (CRUD) PLUS the workspace workflows as an adoptable list (opt-in) — the same pattern as
@@ -74,8 +76,6 @@ export function WorkflowsPane({ workspaceId, projectId, onEditingChange }: {
   // (in the browser it did, which is why it slipped through the test).
   const ask = usePrompt();
   const question = useConfirm();
-  const [own, setOwn] = useState<WorkflowMeta[]>([]);
-  const [adoptable, setAdoptable] = useState<WorkflowMeta[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   useEffect(() => { onEditingChange?.(!!editing); }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
   const [toggling, setToggling] = useState<string | null>(null);
@@ -83,13 +83,11 @@ export function WorkflowsPane({ workspaceId, projectId, onEditingChange }: {
 
   const base = projectId ? `/api/projects/${projectId}/workflows` : `/api/workspaces/${workspaceId}/workflows`;
 
-  const load = useCallback(async () => {
-    setOwn(await api<WorkflowMeta[]>(base));
-    setAdoptable(projectId
-      ? await api<WorkflowMeta[]>(`/api/projects/${projectId}/workspace-workflows`).catch(() => [])
-      : []);
-  }, [base, projectId]);
-  useEffect(() => { load().catch((e) => setError(String(e))); }, [load]);
+  const ownRead = useRead(base, () => api<WorkflowMeta[]>(base));
+  const fromWorkspace = projectId ? `/api/projects/${projectId}/workspace-workflows` : null;
+  const adoptRead = useRead(fromWorkspace, () => api<WorkflowMeta[]>(fromWorkspace!));
+  const load = () => Promise.all([ownRead.load(), adoptRead.load()]);
+  const own = ownRead.value, adoptable = adoptRead.value;
 
   async function create() {
     const name = await ask(t("Workflow name:"), t("New workflow"));
@@ -139,8 +137,8 @@ export function WorkflowsPane({ workspaceId, projectId, onEditingChange }: {
         id={editing}
         workspaceId={workspaceId}
         projectId={projectId}
-        onClose={() => { setEditing(null); load().catch(console.error); }}
-        onSaved={() => load().catch(console.error)}
+        onClose={() => { setEditing(null); void load(); }}
+        onSaved={() => { void load(); }}
       />
     );
   }
@@ -216,11 +214,11 @@ export function WorkflowsPane({ workspaceId, projectId, onEditingChange }: {
   const explanation = projectId
     ? t("Apply in chats of this project and in workspace chats (other projects never see them). Selectable in a chat as long as no message has been sent.")
     : t("A workflow is a graph of steps the agent works through one at a time. Selectable in a chat as long as no message has been sent. Off by default in projects (adopt them there individually).");
-  const summary = () => {
+  const summary = (own: WorkflowMeta[]) => {
     if (projectId) {
       return [
         t("{n} own", { n: own.length }),
-        t("{n} of {m} from the workspace adopted", { n: adoptable.filter((w) => w.enabled).length, m: adoptable.length }),
+        ...(adoptable ? [t("{n} of {m} from the workspace adopted", { n: adoptable.filter((w) => w.enabled).length, m: adoptable.length })] : []),
       ].join(" · ");
     }
     const parts = [own.length === 1 ? t("1 workflow") : t("{n} workflows", { n: own.length })];
@@ -230,7 +228,7 @@ export function WorkflowsPane({ workspaceId, projectId, onEditingChange }: {
     if (lock) parts.push(t("{n} holding a lock", { n: lock }));
     return parts.join(" · ");
   };
-  const countable = own.length + adoptable.length > 0;
+  const countable = own !== null && own.length + (adoptable?.length ?? 0) > 0;
 
   // The header stays put, the lists scroll below: the tab has a fixed height.
   return (
@@ -238,7 +236,7 @@ export function WorkflowsPane({ workspaceId, projectId, onEditingChange }: {
       <div className={`${COLUMN_WIDTH} shrink-0`}>
         <PagesHeader
           title={projectId ? t("Project workflows") : t("Workflows")}
-          under={countable ? <span className="tabular-nums" title={explanation} data-workflows-summary>{summary()}</span> : explanation}
+          under={countable ? <span className="tabular-nums" title={explanation} data-workflows-summary>{summary(own)}</span> : explanation}
         >
           <button type="button" onClick={create} className={primary}>{projectId ? t("+ Project workflow") : t("+ Workflow")}</button>
         </PagesHeader>
@@ -251,11 +249,11 @@ export function WorkflowsPane({ workspaceId, projectId, onEditingChange }: {
             section of their own. At workspace level the list stands without a section under the header. */}
         {projectId ? (
           <OriginSection kind="project">
-            {own.length === 0
+            {own === null ? <Unread of={ownRead} name="workflows" /> : own.length === 0
               ? <EmptyRow>{t("No project workflows yet.")}</EmptyRow>
               : <div className="flex shrink-0 flex-col gap-0.5">{own.map(row)}</div>}
           </OriginSection>
-        ) : own.length === 0 ? (
+        ) : own === null ? <Unread of={ownRead} name="workflows" /> : own.length === 0 ? (
           <EmptySentence title={t("No workflows yet.")} />
         ) : (
           <div className="flex shrink-0 flex-col gap-0.5" data-workflow-list>{own.map(row)}</div>
@@ -263,7 +261,7 @@ export function WorkflowsPane({ workspaceId, projectId, onEditingChange }: {
 
         {projectId && (
           <OriginSection kind="workspace" hint={t("Off by default in the project — enable specifically for this project here. (Edit at the workspace level.)")}>
-            {adoptable.length === 0 ? (
+            {adoptable === null ? <Unread of={adoptRead} name="workspace-workflows" /> : adoptable.length === 0 ? (
               <EmptyRow>{t("No workspace workflows.")}</EmptyRow>
             ) : (
               <div className="flex shrink-0 flex-col gap-0.5">

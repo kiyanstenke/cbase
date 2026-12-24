@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Chat, type ChatFolder, type Project, type Workspace } from "@/lib/api";
 import { useConfirm, usePrompt } from "@/components/Prompts";
 import { AnimatedSwitch } from "@/components/AnimatedSwitch";
-import { accent, field, menuRow } from "@/components/CbKit";
+import { Unread, accent, field, menuRow } from "@/components/CbKit";
 import { NotifySheet } from "@/components/NotifySheet";
 import { useAutoCollapse } from "@/lib/viewport";
 import { LIST_WIDTH_KEY, LIST_WIDTH_MAX, LIST_WIDTH_MIN, LIST_WIDTH_DEFAULT, clampListWidth } from "@/lib/chat-list-width";
@@ -105,6 +105,7 @@ export type ChatListPaneProps = {
   deleteChat: (chat: Chat) => Promise<void>;
   loadList: () => Promise<Chat[]>; // chats + folders (event stream, focus, open: ChatPane)
   loadFolders: () => Promise<ChatFolder[]>;
+  listsRead: Record<"chats" | "folders", { value: true | null; reason: string }>; // whether each was ever read; without it no "No chats yet."
   setFolderView: React.Dispatch<React.SetStateAction<ChatFolder | null>>; // folder view on the stage
   onChanged: (() => void) | undefined; // counter in the workspace detail (fork, delete folder)
   describeModel: (chat: Chat, t: (key: string, params?: Record<string, string | number>) => string) => ModelRow | null; // tooltip: model and level (useModelChoice)
@@ -121,7 +122,7 @@ export function ChatListPane(props: ChatListPaneProps) {
     chats, setChats, folders, scopedChats, visibleFolders, folderChats, runningChats, workflowChats, unreadChats,
     listSearch, setListSearch, sortOpen, setSortOpen, newChatOpen, setNewChatOpen,
     openFolders, toggleFolder, revealFolder, projectSel, setProjectSel, folderSel, setFolderSel, newChatFolders,
-    open, createChat, createChatInFolder, renameChat, togglePin, moveToProject, deleteChat, loadList, loadFolders, setFolderView, onChanged,
+    open, createChat, createChatInFolder, renameChat, togglePin, moveToProject, deleteChat, loadList, loadFolders, listsRead, setFolderView, onChanged,
     describeModel,
   } = props;
   const ask = usePrompt();
@@ -663,7 +664,8 @@ export function ChatListPane(props: ChatListPaneProps) {
               )}
             </div>
           )}
-          {chats.length === 0 && visibleFolders.length === 0 && <div className="px-2.5 py-2 text-[13px] text-dim">{t("No chats yet.")}</div>}
+          <Unread of={[listsRead.chats, listsRead.folders].map((r) => ({ ...r, again: () => { loadList().catch(console.error); } }))} name="chats" />
+          {listsRead.chats.value && listsRead.folders.value && chats.length === 0 && visibleFolders.length === 0 && <div className="px-2.5 py-2 text-[13px] text-dim">{t("No chats yet.")}</div>}
           {chats.length > 0 && scopedChats.length === 0 && listSearch && (
             <div className="px-2.5 py-2 text-[13px] text-dim">{t("No chat matches “{q}”.", { q: listSearch.trim() })}</div>
           )}
@@ -800,6 +802,7 @@ export function ChatListPane(props: ChatListPaneProps) {
           // "To folder" shows only folders of the SAME scope: the server would not allow anything else anyway, and a menu with
           // unselectable entries explains nothing.
           folders={folders.filter((f) => (f.projectId ?? null) === (menu.chat.projectId ?? null))}
+          foldersRead={listsRead.folders.value !== null}
           onClose={() => setMenu(null)}
           onPin={togglePin}
           onRename={renameChat}

@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { PaletteEntry } from "@/lib/slash";
-import { menuHeader, menuRowGuided } from "@/components/CbKit";
+import { Unread, menuHeader, menuRowGuided, type UnreadRead } from "@/components/CbKit";
 
 /**
  * The slash picker in the composer.
@@ -48,6 +48,7 @@ export function SlashPalette({
   titleWorkflows = "",
   emptyText,
   identifier,
+  reads = [],
 }: {
   entries: PaletteEntry[];
   idx: number;
@@ -60,6 +61,8 @@ export function SlashPalette({
   /** Shown when the search matches nothing — otherwise the picker would vanish on a typo. */
   emptyText: string;
   identifier: string;
+  /** The lists behind the entries: while one was never read there is no empty sentence, and a failure is told below the entries. */
+  reads?: UnreadRead | UnreadRead[];
 }) {
   const selected = entries[Math.min(idx, entries.length - 1)];
 
@@ -112,7 +115,7 @@ export function SlashPalette({
           style={more ? { maskImage: "linear-gradient(to bottom, #000 calc(100% - 2.25rem), transparent 100%)" } : undefined}
           className="max-h-[266px] min-w-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
         >
-          {entries.length === 0 && (
+          {entries.length === 0 && [reads].flat().every((r) => r.value !== null) && (
             <div className="px-2.5 py-3 text-[12px] text-dim">{emptyText}</div>
           )}
           {entries.map((e, i) => {
@@ -156,6 +159,8 @@ export function SlashPalette({
           </div>
         )}
       </div>
+      {/* mousedown as with the rows: the field keeps the focus, otherwise the picker is gone before the click arrives. */}
+      <div onMouseDown={(ev) => ev.preventDefault()}><Unread of={reads} name={`${identifier}-slash`} /></div>
       {/* … and below it while the composer is narrower. */}
       {selected && (
         <div className="border-t border-edge/60 px-3 py-2 [&_.line-clamp-6]:line-clamp-3 @lg/composer:hidden">{description}</div>

@@ -7,7 +7,7 @@ import {
 } from "@/lib/api";
 import {
   Section, FACTS, Fact, Hint, Tile, LIST_ROW, EmptyRow, Menu, MenuEntry, MenuSeparator, COLUMN_WIDTH, SYM, primary, Toggle,
-  PagesHeader, RowsArrow,
+  PagesHeader, RowsArrow, Unread,
 } from "@/components/CbKit";
 import { OriginSection, OriginMarker } from "@/components/Origin";
 import { useConfirm } from "@/components/Prompts";
@@ -236,7 +236,8 @@ export function OuterLoopPane({ workspaceId, projectId, projects }: {
       >
         <button type="button" onClick={projectId ? newProject : newWs} className={primary}>{projectId ? t("+ Project agent") : t("+ Outer-loop agent")}</button>
       </PagesHeader>
-      {err && <div className="pb-5"><Hint tone="danger">{err}</Hint></div>}
+      {inventory && err && <div className="pb-5"><Hint tone="danger">{err}</Hint></div>}
+      <Unread of={{ value: inventory, reason: err, again: () => { setErr(""); void load(); } }} name="outerloop" />
 
       <div className="flex flex-col gap-8">
       {inventory && !projectId && (

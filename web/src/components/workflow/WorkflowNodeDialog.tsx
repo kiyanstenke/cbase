@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { api, type TriggerTestResult, type TriggerView, type WorkflowGraph, type WorkflowNode, type WorkflowTrigger } from "@/lib/api";
 import { WorkflowTriggerSettings } from "@/components/workflow/WorkflowTriggerSettings";
 import { Info, PlaceholderChips } from "@/components/workflow/PlaceholderChips";
@@ -11,6 +11,7 @@ import { Toggle, Segments, quietDangerSm } from "@/components/CbKit";
 import { filterPalette, placeSlash, slashQuery, slashKey, type PaletteEntry } from "@/lib/slash";
 import { NODE_COMMANDS, PLACEHOLDER, capFromInput, capField, effectiveCaps, exitTitle, nodeModes, insertPlaceholder, checkCapContinue, checksEffective, rowsFor, type Cap, type WfRule } from "@/lib/workflow-node-form";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 
 // The settings of ONE step — the content of the sheet the editor renders around it
 // (`<Sheet><WorkflowNodeDialog …/></Sheet>`; the sheet itself stays in the editor because the
@@ -81,6 +82,8 @@ function Row({ label, info, className = "", children }: { label: string; info?: 
   );
 }
 
+const NO_SKILLS: SkillShort[] = [];
+
 export function WorkflowNodeDialog({ node, graph, trigger, typeLabel, cycle, caps, limits, wf, workspaceId, projectId, onChange, onRemove, onClose, triggerStatus, onTestTrigger }: {
   node: WorkflowNode;
   graph: WorkflowGraph;
@@ -106,7 +109,7 @@ export function WorkflowNodeDialog({ node, graph, trigger, typeLabel, cycle, cap
   // highlighted entry and the skills — fetched on OPEN, not on render (see `updateSlash`).
   const [slashQ, setSlashQ] = useState<string | null>(null);
   const [slashIdx, setSlashIdx] = useState(0);
-  const [skills, setSkills] = useState<SkillShort[]>([]);
+  const skillsUrl = `/api/workspaces/${workspaceId}/effective-skills?projectId=${projectId ?? ""}`;
 
   const command = node.command ?? "";
   // WHETHER a row exists for this type is decided by the sheet logic (`rowsFor`, measured in the gate) —
@@ -117,10 +120,8 @@ export function WorkflowNodeDialog({ node, graph, trigger, typeLabel, cycle, cap
 
   // Fetch fresh as soon as the picker opens — as in the composer: a skill that was deleted in the
   // meantime would go to the CLI as "/name", and it would swallow the whole message.
-  const loadSkills = useCallback(async () => {
-    try { setSkills(await api<SkillShort[]>(`/api/workspaces/${workspaceId}/effective-skills?projectId=${projectId ?? ""}`)); }
-    catch { setSkills([]); }
-  }, [workspaceId, projectId]);
+  const skillsRead = useRead(slashQ === null ? null : skillsUrl, () => api<SkillShort[]>(skillsUrl));
+  const skills = skillsRead.value ?? NO_SKILLS;
 
   // The stock: first the two commands, then the skills (order as in the composer — the commands
   // always sit in the same place, the skills differ per workspace).
@@ -137,7 +138,6 @@ export function WorkflowNodeDialog({ node, graph, trigger, typeLabel, cycle, cap
 
   function updateSlash(value: string, caret: number) {
     const q = slashQuery(value, caret);
-    if (q !== null && slashQ === null) loadSkills();
     setSlashQ(q);
     if (q !== null) setSlashIdx(0);
   }
@@ -276,6 +276,7 @@ export function WorkflowNodeDialog({ node, graph, trigger, typeLabel, cycle, cap
                   titleCommands={t("Commands")}
                   titleSkills={t("Skills")}
                   emptyText={t("No command and no skill matches.")}
+                  reads={skillsRead}
                   identifier="workflow-node"
                 />
               )}

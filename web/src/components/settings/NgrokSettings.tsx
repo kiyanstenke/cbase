@@ -1,15 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   loadNgrokAccess, deleteNgrokAccess, setNgrokAccess, revokePreviewLink,
-  type NgrokBody, type NgrokAccess, type PreviewLink,
+  type NgrokBody, type PreviewLink,
 } from "@/lib/api";
-import { Hint, accent, field, ghostSm, quietDangerSm } from "@/components/CbKit";
+import { Hint, accent, field, ghostSm, quietDangerSm, Unread } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
 import { usePreviewLinks } from "@/components/preview/usePreviewLinks";
 import { NGROK_ACCESS_CHANGED, shortAddress, remainingTime, remainingTimeText } from "@/lib/preview-links";
 import { dateLocale, useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 
 // Settings → Integrations, second section "ngrok" (preview links). Every user brings their own credentials and enters
 // them HERE, never through the chat. Like GitLab they only go outward: the response says only WHETHER something is
@@ -31,25 +32,21 @@ const SymbolNgrok = () => (
 
 export function NgrokSettings() {
   const t = useT();
-  const [access, setAccess] = useState<NgrokAccess | null>(null);
+  const read = useRead("ngrok", loadNgrokAccess);
+  const { value: access, change: setAccess, load } = read;
   const [authtoken, setAuthtoken] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [historyOpen, setHistoryOpen] = useState(false);
-  const { status, takeOver } = usePreviewLinks();
-
-  const load = useCallback(async () => {
-    setAccess(await loadNgrokAccess());
-  }, []);
-  useEffect(() => { load().catch((e) => setError(String((e as Error)?.message || e))); }, [load]);
+  const { status, read: linksRead, takeOver } = usePreviewLinks();
 
   // The number of active links lives in the access record (for the 409 sentences); it follows the list below.
   const activeCount = status?.active.length;
   useEffect(() => {
     if (activeCount === undefined) return;
-    setAccess((z) => (z && z.active !== activeCount ? { ...z, active: activeCount } : z));
-  }, [activeCount]);
+    setAccess((z) => (z.active !== activeCount ? { ...z, active: activeCount } : z));
+  }, [activeCount, setAccess]);
 
   async function send(body: NgrokBody, kind: string) {
     setBusy(kind);
@@ -97,7 +94,7 @@ export function NgrokSettings() {
     } finally { setBusy(""); }
   }
 
-  const modeSet = !access ? t("…")
+  const modeSet = !access ? (read.reason ? "" : t("…"))
     : access.mode === "names" ? t("Own name per link, up to {n} at a time", { n: access.limit })
     : access.mode === "dev" ? t("One link at a time, fixed address")
     : t("not connected");
@@ -114,6 +111,7 @@ export function NgrokSettings() {
         title={t("Preview links")}
         hint={t("Share a project's service publicly through your ngrok account.")}
       >
+        <Unread of={read} name="ngrok" className="px-3.5" />
         {access && !access.sdk && (
           <div className="px-3.5 pt-2.5"><Hint tone="warn">{t("ngrok is missing on this server — links can't be created.")}</Hint></div>
         )}
@@ -196,8 +194,9 @@ export function NgrokSettings() {
         {/* The active links — the same list as in the services pill, from the same state (first fetch + SSE). */}
         <Row
           title={t("Active links")}
-          hint={status ? (status.limit > 0 ? t("{n} of {g}", { n: status.active.length, g: status.limit }) : t("{n} active", { n: status.active.length })) : t("…")}
+          hint={status ? (status.limit > 0 ? t("{n} of {g}", { n: status.active.length, g: status.limit }) : t("{n} active", { n: status.active.length })) : linksRead.reason ? undefined : t("…")}
         />
+        <Unread of={linksRead} name="preview-links" className="px-3.5" />
         {status?.active.map((l) => (
           <div key={l.id} className="flex items-center gap-2 px-3.5 py-2" data-ngrok-link={l.id} data-ngrok-link-state={l.state}>
             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${l.state === "online" ? "bg-ok" : l.state === "error" ? "bg-danger" : "border border-edge"}`} />

@@ -1,12 +1,13 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { AutocompactSetting } from "@/components/Autocompact";
 import { Hint, select } from "@/components/CbKit";
 import { ModelChoice } from "@/components/ModelChoice";
 import { Group, Row } from "@/components/settings/SettingsKit";
+import { useStored } from "@/components/settings/useStored";
 import { type EffortCatalog, effortEntries, effortPicker, effortStandardLabel } from "@/lib/effort";
 
 // Settings page "Models": provider + model per internal task (auto title, compact, curator, classification, services scan).
@@ -69,25 +70,18 @@ export function AgentModelSettings() {
   const [effective, setEffective] = useState<Record<string, Effective>>({});
   // The FULL provider catalog (not only the connected ones): levels, default level and `caps.effort` per provider.
   const [providerCatalog, setProviderCatalog] = useState<EffortCatalog>([]);
-  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    Promise.all([
-      api<{ providers: ProviderInfo[] }>("/api/providers"),
-      api<{ agents: Record<string, AgentChoice>; defaults: Record<string, string>; efforts?: Record<string, string>; effective?: Record<string, Effective> }>("/api/agent-models"),
-    ])
-      .then(([pv, agentModels]) => {
-        setProviders((pv.providers || []).filter((p) => p.connected && p.models.length));
-        setProviderCatalog(pv.providers || []);
-        setAgents(agentModels.agents || {});
-        setDefaults(agentModels.defaults || {});
-        setEfforts(agentModels.efforts || {});
-        setEffective(agentModels.effective || {});
-      })
-      .catch((e) => setError(String((e as Error).message)))
-      .finally(() => setLoaded(true)); // otherwise the selects stay disabled for good on a fetch error
-  }, []);
+  // Until both were read the selects are locked: "Auto" would be the claim that nobody chose a model.
+  type AgentModels = { agents: Record<string, AgentChoice>; defaults: Record<string, string>; efforts?: Record<string, string>; effective?: Record<string, Effective> };
+  const { loaded, failed } = useStored(() => Promise.all([api<{ providers: ProviderInfo[] }>("/api/providers"), api<AgentModels>("/api/agent-models")]), ([pv, agentModels]) => {
+    setProviders((pv.providers || []).filter((p) => p.connected && p.models.length));
+    setProviderCatalog(pv.providers || []);
+    setAgents(agentModels.agents || {});
+    setDefaults(agentModels.defaults || {});
+    setEfforts(agentModels.efforts || {});
+    setEffective(agentModels.effective || {});
+  });
 
   const catalog = useMemo(() => new Map(AGENTS.map((a) => [a.key, a])), []);
   // An agent nobody assigned to a group would otherwise be invisible on this page — exactly the harm the catalog guard is built
@@ -209,6 +203,7 @@ export function AgentModelSettings() {
   return (
     <div>
       {error && <div className="mb-4"><Hint tone="danger">{error}</Hint></div>}
+      {failed}
 
       {GROUPS.map((g, i) => (
         <Fragment key={g.title}>

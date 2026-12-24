@@ -758,10 +758,11 @@ test("slash picker: the graph workflows arrive on EVERY opening via the two rout
   assert.ok(start > 0, "updateSlash is in the composer");
   const body = composer.slice(start, composer.indexOf("\n  }\n", start));
   // There is only the coding chat (no `if (withPickers)` guard any more).
-  assert.match(body, /if \(q !== null && slashQ === null\) \{[\s\S]*\n\s*loadGraphList\(\);/, "fetched when the picker OPENS");
-  assert.equal([...composer.matchAll(/loadGraphList\(\)/g)].length, 1, "exactly one call, the one on opening — no second load time (not on chat switch either)");
-  const loader = composer.slice(composer.indexOf("const loadGraphList = useCallback("), composer.indexOf("}, [wsId, focusProjectId]);", composer.indexOf("const loadGraphList = useCallback(")));
-  assert.ok(loader.includes("`/api/chats/${id}/workflows`") && loader.includes("`/api/workspaces/${wsId}/effective-workflows?projectId=${focusProjectId ?? \"\"}`"),
+  assert.match(body, /if \(q !== null && slashQ === null\) void skillRead\.load\(\);/, "the skills are fetched when the picker OPENS");
+  assert.match(composer, /const graphRead = useRead\(slashQ === null \? null : graphUrl, \(\) => api<WorkflowMeta\[\]>\(graphUrl\)\);/, "read by the OPENING (a closed picker names no place), not on chat switch");
+  assert.ok(!/graphRead\.(load|again)\(/.test(composer), "no second load time");
+  const loader = composer.slice(composer.indexOf("const graphUrl = "), composer.indexOf("const graphRead = "));
+  assert.ok(loader.includes("`/api/chats/${activeId}/workflows`") && loader.includes("`/api/workspaces/${wsId}/effective-workflows?projectId=${focusProjectId ?? \"\"}`"),
     "the same two routes as the old button: the chat, otherwise (draft) the effective view of the workspace with the focus project");
   assert.match(composer, /\.\.\.graphEntries\(graphList, t\("This workflow has no description\."\)\),/, "the group is in the stock");
   assert.ok(composer.includes('titleWorkflows={t("Workflows")}'), "the group is called \"Workflows\"");
@@ -1051,13 +1052,13 @@ test("useModelChoice: once, unconditionally, behind `activeChat`; ChatPane takes
   // It reads `activeChat` — so it stands behind it (before it would be a TDZ in the render).
   assert.ok(pane.indexOf("const activeChat = ") > 0 && pane.indexOf("const activeChat = ") < pane.indexOf("= useModelChoice("), "useModelChoice stands behind `activeChat`");
   // What the hook holds does not exist in ChatPane again.
-  for (const marker of ['"/api/providers"', "useState<ProviderMeta", "setGlobalProvider", "setEffortSel", "DEFAULT_MODEL_FALLBACK", "modelLabelFor(", "effortLabel(", "async function pickEffort(", "function providerDefault(", "async function setUltracode(", "setUltracodeSel"]) {
+  for (const marker of ['"/api/providers"', "useRead(\"providers\"", "const globalProvider = ", "setEffortSel", "DEFAULT_MODEL_FALLBACK", "modelLabelFor(", "effortLabel(", "async function pickEffort(", "function providerDefault(", "async function setUltracode(", "setUltracodeSel"]) {
     assert.ok(!pane.includes(marker), `remnant of the model choice in ChatPane: ${marker}`);
     assert.ok(modelChoice.includes(marker), `missing in the hook: ${marker}`);
   }
   // pickModel and the provider switch stay in ChatPane (see ProviderSwitchModal test) — they read the history.
   assert.ok(!withoutComments(modelChoice).includes("function pickModel(") && !withoutComments(modelChoice).includes("doProviderSwitch"), "pickModel/doProviderSwitch are not in the hook");
-  assert.deepEqual(hookCallsIn(modelChoice, "useModelChoice"), ["useState", "useState", "useState", "useState", "useState", "useState", "useState", "useEffect"], "the hook calls seven useState (incl. ultracodeSel) and one useEffect — and nothing else");
+  assert.deepEqual(hookCallsIn(modelChoice, "useModelChoice"), ["useState", "useState", "useState", "useState", "useRead", "useState"], "the hook calls five useState (incl. ultracodeSel) and one useRead — and nothing else");
 });
 
 test("useBackground: ONE hook — ChatPane neither holds nor sets the wait states itself, ONE semantics", () => {

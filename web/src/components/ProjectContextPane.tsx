@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type AdoptableContextCategory, type ContextLinks, type ContextSuggestion, type ProjectCategory, type ProjectContextItem } from "@/lib/api";
 import { dateLocale, useT } from "@/lib/i18n";
 import { told } from "@/lib/told";
+import { useRead } from "@/lib/useRead";
 import { textPx } from "@/lib/appearance";
 import { Markdown } from "@/components/Markdown";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
@@ -12,6 +13,7 @@ import {
   Section, BackButton, Chevron, FACTS, Fact, SELECTED, Hint, Tile, LIST_ROW, Loading, EmptySentence, Menu, MenuEntry, Modal, Overline,
   SYM, Toggle as KitToggle, COLUMN, PagesHeader, Segments, Search, field, ghost, ghostSm, menuRow, popClass, primary, quietDangerSm, select,
 } from "@/components/CbKit";
+import { Unread } from "@/components/CbKit";
 import { CategoryBar, CategorySymbol } from "@/components/CategoryBar";
 import { useConfirm } from "@/components/Prompts";
 import { skippedLines } from "@/lib/context-import";
@@ -83,12 +85,9 @@ export function ProjectContextPane({
 }) {
   const t = useT();
   const question = useConfirm();
-  const [schema, setSchema] = useState<ProjectCategory[]>([]);
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const [items, setItems] = useState<ProjectContextItem[] | null>(null);
-  const [suggestions, setSuggestions] = useState<ContextSuggestion[]>([]);
   const [category, setCategory] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [asked, setAsked] = useState(""); // the search the list answers: follows the field once typing rests
   const [draft, setDraft] = useState<Draft | null>(null);
   const [importMsg, setImportMsg] = useState<{ tone: "ok" | "warn" | "danger"; text: string; skipped?: string[] } | null>(null);
   const [dumpText, setDumpText] = useState("");
@@ -98,53 +97,30 @@ export function ProjectContextPane({
   const [showDeprecated, setShowDeprecated] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   // Adoption of workspace context categories (opt-in, like workspace skills).
-  const [adoptCats, setAdoptCats] = useState<AdoptableContextCategory[]>([]);
+  const base = `/api/projects/${projectId}`;
+  const adopt = useRead(`${base}/context/adopt`, () => api<AdoptableContextCategory[]>(`${base}/context/adopt`));
   const [adoptOpen, setAdoptOpen] = useState(false);
   const [adoptMaxH, setAdoptMaxH] = useState(420); // measured on opening (`slotUnder`)
   const adoptBox = useRef<HTMLDivElement>(null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const heights = useHeightMemory();
 
-  const labelOf = (slug: string) => t(schema.find((c) => c.slug === slug)?.label ?? slug);
-  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const schema = useRead("schema", () => api<ProjectCategory[]>("/api/project-context/schema"));
+  const counts = useRead(`${base}/context/categories`, async () =>
+    Object.fromEntries((await api<{ category: string; n: number }[]>(`${base}/context/categories`)).map((r) => [r.category, r.n])));
+  const suggestions = useRead(`${base}/context-suggestions`, () => api<ContextSuggestion[]>(`${base}/context-suggestions`));
+  const params = new URLSearchParams();
+  if (category) params.set("category", category);
+  // Semantic search instead of substring: the field is a SEARCH, not a string filter, so a query
+  // like "restart gateway" also finds the entry titled "systemctl --user restart".
+  // Generous limit, because a whole list is shown here and not an agent context.
+  if (asked.trim()) { params.set("search", asked.trim()); params.set("limit", "100"); }
+  if (!showDeprecated) params.set("status", "active");
+  const items = useRead(`${base}/context?${params}`, () => api<ProjectContextItem[]>(`${base}/context?${params}`), projectId);
+  const rows = items.value ?? items.old;
 
-  const loadItems = useCallback(
-    async (cat: string | null, q: string, withDeprecated?: boolean) => {
-      const params = new URLSearchParams();
-      if (cat) params.set("category", cat);
-      // Semantic search instead of substring: the field is a SEARCH, not a string filter, so a query
-      // like "restart gateway" also finds the entry titled "systemctl --user restart".
-      // Generous limit, because a whole list is shown here and not an agent context.
-      if (q.trim()) { params.set("search", q.trim()); params.set("limit", "100"); }
-      if (!(withDeprecated ?? showDeprecated)) params.set("status", "active");
-      setItems(await api<ProjectContextItem[]>(`/api/projects/${projectId}/context?${params}`));
-    },
-    [projectId, showDeprecated],
-  );
-
-  const loadCounts = useCallback(async () => {
-    const rows = await api<{ category: string; n: number }[]>(`/api/projects/${projectId}/context/categories`);
-    setCounts(Object.fromEntries(rows.map((r) => [r.category, r.n])));
-  }, [projectId]);
-
-  const loadSuggestions = useCallback(async () => {
-    setSuggestions(await api<ContextSuggestion[]>(`/api/projects/${projectId}/context-suggestions`));
-  }, [projectId]);
-
-  const loadAdopt = useCallback(async () => {
-    setAdoptCats(await api<AdoptableContextCategory[]>(`/api/projects/${projectId}/context/adopt`).catch(() => []));
-  }, [projectId]);
-
-  useEffect(() => {
-    api<ProjectCategory[]>("/api/project-context/schema").then(setSchema).catch(console.error);
-  }, []);
-
-  useEffect(() => {
-    loadCounts().catch(console.error);
-    loadItems(null, "").catch(console.error);
-    loadSuggestions().catch(console.error);
-    loadAdopt().catch(console.error);
-  }, [loadCounts, loadItems, loadSuggestions, loadAdopt]);
+  const labelOf = (slug: string) => t(schema.value?.find((c) => c.slug === slug)?.label ?? slug);
+  const total = counts.value && Object.values(counts.value).reduce((a, b) => a + b, 0);
 
   // Stop the debounce timer on unmount; otherwise it fetches into the void after a quick tab switch.
   useEffect(() => () => clearTimeout(searchTimer.current), []);
@@ -165,27 +141,24 @@ export function ProjectContextPane({
   }, [adoptOpen]);
 
   async function refresh() {
-    await loadCounts();
-    await loadItems(category, search);
-    await loadSuggestions();
+    await Promise.all([counts.load(), items.load(), suggestions.load()]);
   }
 
   // Adopt/remove a workspace category, then reload the adoption list + entries
   // (adopted entries appear read-only in the "All" view).
   async function toggleAdopt(cat: string, on: boolean) {
-    setAdoptCats((prev) => prev.map((c) => (c.category === cat ? { ...c, adopted: on } : c)));
+    adopt.change((prev) => prev.map((c) => (c.category === cat ? { ...c, adopted: on } : c)));
     try {
       await api(`/api/projects/${projectId}/context/adopt`, { method: "POST", body: JSON.stringify({ category: cat, enabled: on }) });
     } catch (e) {
-      await loadAdopt();
+      await adopt.load();
       alert(t("Error: {msg}", { msg: (e as Error).message }));
       return;
     }
-    await loadAdopt();
-    await loadItems(category, search);
+    await Promise.all([adopt.load(), items.load()]);
   }
 
-  const adoptedCount = adoptCats.filter((c) => c.adopted).reduce((a, c) => a + c.n, 0);
+  const adoptedCount = (adopt.value ?? []).filter((c) => c.adopted).reduce((a, c) => a + c.n, 0);
 
   async function applySugg(id: number) {
     try {
@@ -193,31 +166,32 @@ export function ProjectContextPane({
       await refresh();
     } catch (e) {
       alert(t("Error: {msg}", { msg: (e as Error).message }));
-      await loadSuggestions();
+      await suggestions.load();
     }
   }
 
   async function dismissSugg(id: number) {
     await told(() => api(`/api/projects/${projectId}/context-suggestions/${id}/dismiss`, { method: "POST" }), (msg) => alert(t("Error: {msg}", { msg })))();
-    await loadSuggestions();
+    await suggestions.load();
   }
 
   const opLabel = (op: string) => (op === "create" ? t("New") : op === "update" ? t("Update") : t("Delete"));
-  const titleOfTarget = (id: number | null) => (id ? (items ?? []).find((it) => it.id === id)?.title ?? `#${id}` : "");
+  const titleOfTarget = (id: number | null) => (id ? (rows ?? []).find((it) => it.id === id)?.title ?? `#${id}` : "");
 
   function onSearch(v: string) {
     setSearch(v);
     clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => loadItems(category, v).catch(console.error), 250);
+    searchTimer.current = setTimeout(() => setAsked(v), 250);
   }
 
   function pick(cat: string | null) {
     setCategory(cat);
-    loadItems(cat, search).catch(console.error);
+    clearTimeout(searchTimer.current);
+    setAsked(search);
   }
 
   function newEntry() {
-    setDraft({ editing: null, category: schema[0]?.slug ?? "overview", title: "", body: "", summary: "", tags: "", validAsOf: "", pinned: false,
+    setDraft({ editing: null, category: schema.value?.[0]?.slug ?? "overview", title: "", body: "", summary: "", tags: "", validAsOf: "", pinned: false,
       status: "active", owners: "", codePaths: "", related: "", linksOther: {} });
   }
 
@@ -308,9 +282,9 @@ export function ProjectContextPane({
   const changeOver = (next: typeof subTab) => setSubTab(next);
 
   // The line under the title: how many entries in how many categories, how many from the workspace.
-  const categories = Object.values(counts).filter((n) => n > 0).length;
+  const categories = Object.values(counts.value ?? {}).filter((n) => n > 0).length;
   const summary = [
-    total === 1 ? t("1 entry") : t("{n} entries", { n: total }),
+    total === 1 ? t("1 entry") : t("{n} entries", { n: total ?? 0 }),
     categories === 1 ? t("1 category") : t("{n} categories", { n: categories }),
     ...(adoptedCount > 0 ? [t("{n} from the workspace", { n: adoptedCount })] : []),
   ].join(" · ");
@@ -322,7 +296,7 @@ export function ProjectContextPane({
       <PagesHeader
         title={<>{t("Context")} · {projectName}</>}
         top={onBack && <BackButton label={t("Projects")} onClick={onBack} />}
-        under={subTab === "memory" && total + adoptedCount > 0 ? (
+        under={subTab === "memory" && total !== null && total + adoptedCount > 0 ? (
           <span className="tabular-nums" data-context-summary>{summary}</span>
         ) : undefined}
       >
@@ -361,10 +335,10 @@ export function ProjectContextPane({
                     <div className="text-[13px] font-semibold">{t("Adopt workspace context")}</div>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-dim">{t("Choose workspace context categories that should also apply in this project (and its chats). Adopted entries are read-only here — maintenance stays at the workspace level.")}</p>
                   </div>
-                  {adoptCats.length === 0 ? (
+                  {adopt.value === null ? <Unread of={adopt} name="adopt" /> : adopt.value.length === 0 ? (
                     <div className="px-2 py-4 text-center text-[12px] text-dim">{t("No workspace context available.")}</div>
                   ) : (
-                    adoptCats.map((c) => (
+                    adopt.value.map((c) => (
                       // The row in the form of the menu row (CbKit `menuRow`); only the toggle is clicked, hence no pointer hand.
                       <div key={c.category} className={`${menuRow} cursor-default!`}>
                         <div className="min-w-0 flex-1">
@@ -473,7 +447,7 @@ export function ProjectContextPane({
                 <KitToggle
                   on={showDeprecated}
                   title={t("Show deprecated")}
-                  onClick={() => { const on = !showDeprecated; setShowDeprecated(on); loadItems(category, search, on).catch(console.error); }}
+                  onClick={() => setShowDeprecated(!showDeprecated)}
                 />
               </label>
             </div>
@@ -482,24 +456,25 @@ export function ProjectContextPane({
               value={category}
               onChoice={pick}
               entries={[
-                { key: "", label: t("All"), n: total + adoptedCount },
-                ...schema.map((c) => ({ key: c.slug, label: t(c.label), n: counts[c.slug] ?? 0 })),
+                { key: "", label: t("All"), n: total === null || adopt.value === null ? null : total + adoptedCount },
+                ...(schema.value ?? []).map((c) => ({ key: c.slug, label: t(c.label), n: counts.value && (counts.value[c.slug] ?? 0) })),
               ]}
             />
           </div>
 
           {/* Curator suggestions above the list (a `Section` with a light-bulb tile and rounded rows without hairlines).
               The decision is carried by the two buttons on the row. */}
-          {suggestions.length > 0 && (
+          <Unread of={[items, counts, schema, suggestions]} name="context" />
+          {!!suggestions.value?.length && (
             <Section
               symbol={SYM.suggestion(15)}
               title={t("Curator suggestions")}
               under={t("Distilled automatically from your project chats")}
-              right={<span className="tabular-nums">{suggestions.length}</span>}
+              right={<span className="tabular-nums">{suggestions.value.length}</span>}
               className="shrink-0"
             >
               <div className="flex flex-col gap-0.5">
-                {suggestions.map((s) => (
+                {suggestions.value.map((s) => (
                   <div key={s.id} className="flex flex-wrap items-start gap-x-4 gap-y-1.5 rounded-xl px-2.5 py-2.5 transition-colors hover:bg-hover">
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -523,17 +498,17 @@ export function ProjectContextPane({
             </Section>
           )}
 
-          {items === null && <Loading />}
-          {items !== null && items.length === 0 && (
-            <EmptySentence title={search || category ? t("No matching memories") : t("No memories yet")}>
-              {search || category ? t("Adjust the search or the category filter.") : t("Drop knowledge into the dumpster or create the first entry by hand.")}
+          {rows === null && !items.reason && <Loading />}
+          {items.value?.length === 0 && (
+            <EmptySentence title={asked || category ? t("No matching memories") : t("No memories yet")}>
+              {asked || category ? t("Adjust the search or the category filter.") : t("Drop knowledge into the dumpster or create the first entry by hand.")}
             </EmptySentence>
           )}
-          {items !== null && items.length > 0 && (
+          {rows !== null && rows.length > 0 && (
             <div className="cb-scroll min-h-0 flex-1 overflow-y-auto">
               <ContainScope memory={heights}>
                 <div className="flex flex-col gap-0.5" data-context-list>
-                  {items.map((it) => {
+                  {rows.map((it) => {
                     const key = `${it.origin ?? "project"}-${it.id}`;
                     return (
                       <Contained key={key} ck={`ctx:${key}`}>
@@ -557,7 +532,7 @@ export function ProjectContextPane({
       )}
       </TabFade>
 
-      {draft && <ContextDialog draft={draft} schema={schema} onSave={save} onClose={() => setDraft(null)} />}
+      {draft && <ContextDialog draft={draft} schema={schema.value ?? []} onSave={save} onClose={() => setDraft(null)} />}
     </div>
   );
 }

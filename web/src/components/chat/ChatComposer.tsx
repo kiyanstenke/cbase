@@ -14,7 +14,8 @@ import { type EffortCatalog, effortEntries, effortFallback, effortSupported, eff
 import { attUrl, fmtSize } from "@/lib/chat-format";
 import { QuoteAnnotations } from "@/components/chat/ChatQuotes";
 import { ModelSearchList, type ModelGroup } from "@/components/ModelChoice";
-import { Toggle, menuRow } from "@/components/CbKit";
+import { Toggle, Unread, menuRow, type UnreadRead } from "@/components/CbKit";
+import { useRead } from "@/lib/useRead";
 
 // The composer of the Coding chat: it SHOWS and EDITS: text field with glow overlay, slash palette, @ mentions, waiting
 // attachments and the button row with attachment (plus), permission/model/effort pickers and send. What it does NOT do: send,
@@ -69,6 +70,7 @@ export type ChatComposerProps = {
   pickerProviders: { id: string; label: string; models: { id: string; label: string }[] }[]; // only CONNECTED providers; the effort levels come from `effortCatalog`, not from here
   providerDefault: (prov: string) => string;
   pickModel: (providerId: string, id: string) => Promise<unknown>; // the composer does not read the answer; ChatPane returns "applied"/"deferred" (for /model)
+  providersRead: UnreadRead; // the list behind the picker: until it was read the picker offers the built-in models, and a failure is told there
   modelPickerOpen: boolean;
   setModelPickerOpen: React.Dispatch<React.SetStateAction<boolean>>;
   // ── Picker group: permission and effort pickers. ChatPane passes all of them; the defaults say "nothing chosen". ──
@@ -90,6 +92,7 @@ export type ChatComposerProps = {
 // Defaults of the optional props, at module level so their identity is stable across renders.
 const noSetter = () => {}; // setter of the picker group if a caller does not pass it (ChatPane passes all)
 const noPick = async () => {};
+const NO_LIST: never[] = [];
 const noUltracode = async () => {};
 const noCatalog: EffortCatalog = []; // without a catalog the five default levels apply (lib/effort.ts)
 
@@ -97,7 +100,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   const {
     t, hero, activeId, wsId, focusProjectId, input, setInput, files, filesChat, setFiles, quotes, setQuotes, uploading, dragOver,
     busy, stopping, send, stop, addFiles, addPastedText, wfRun, taRef,
-    currentProvider, effectiveModel, currentModelLabel, pickerProviders, providerDefault, pickModel, modelPickerOpen, setModelPickerOpen,
+    currentProvider, effectiveModel, currentModelLabel, pickerProviders, providerDefault, pickModel, providersRead, modelPickerOpen, setModelPickerOpen,
     // Picker group: without a value, "none chosen, none open" applies.
     currentPerm = "", currentPermLabel = "", pickPerm = noPick, permPickerOpen = false, setPermPickerOpen = noSetter,
     currentEffort = "", currentEffortLabel = "", ultracode = false, setUltracode = noUltracode, effortCatalog = noCatalog, pickEffort = noPick, effortPickerOpen = false, setEffortPickerOpen = noSetter,
@@ -118,10 +121,8 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   // not by the client.
   const [slashQ, setSlashQ] = useState<string | null>(null);
   const [slashIdx, setSlashIdx] = useState(0);
-  const [skillList, setSkillList] = useState<{ name: string; description: string; originProject?: string }[]>([]);
   // This chat's graph workflows for the slash picker's workflow group, each entry with the `shortName` the server computes over
   // the effective set; the client never computes it itself.
-  const [graphList, setGraphList] = useState<WorkflowMeta[]>([]);
   // Search and accordion of the model picker live in the shared component (`ModelSearchList`); it is rebuilt on every open, so
   // the search is empty and the chat's provider is open (`startGroup`).
   const pickerContentRef = useRef<HTMLDivElement>(null); // measures the content height for the smooth size animation
@@ -162,26 +163,15 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   // The graph workflows selectable in the chat, for the slash picker's workflow group (scope of the chat or, while it does not
   // exist yet, of the workspace/project). Called on EVERY opening of the palette (`updateSlash`), never on chat switch: otherwise
   // a newly created one would be missing, and a deleted or renamed one would be rejected by the server as an unknown name.
-  const loadGraphList = useCallback(async () => {
-    const id = activeIdRef.current;
-    try {
-      setGraphList(id
-        ? await api<WorkflowMeta[]>(`/api/chats/${id}/workflows`)
-        : await api<WorkflowMeta[]>(`/api/workspaces/${wsId}/effective-workflows?projectId=${focusProjectId ?? ""}`));
-    } catch { setGraphList([]); }
-  }, [wsId, focusProjectId]);
+  const graphUrl = activeId ? `/api/chats/${activeId}/workflows` : `/api/workspaces/${wsId}/effective-workflows?projectId=${focusProjectId ?? ""}`;
+  const graphRead = useRead(slashQ === null ? null : graphUrl, () => api<WorkflowMeta[]>(graphUrl));
+  const graphList = graphRead.value ?? NO_LIST;
   // This chat's skills for the picker. As with the workflows: an existing chat is asked via the chat route, one not yet created
   // via the workspace route with the focus project; the picker is already available in the empty chat, which is only created on
   // send.
-  const loadSkillList = useCallback(async () => {
-    const id = activeIdRef.current;
-    try {
-      setSkillList(id
-        ? await api<{ name: string; description: string; originProject?: string }[]>(`/api/chats/${id}/skills`)
-        : await api<{ name: string; description: string; originProject?: string }[]>(`/api/workspaces/${wsId}/effective-skills?projectId=${focusProjectId ?? ""}`));
-    } catch { setSkillList([]); }
-  }, [wsId, focusProjectId]);
-  useEffect(() => { loadSkillList(); }, [activeId, loadSkillList]);
+  const skillUrl = activeId ? `/api/chats/${activeId}/skills` : `/api/workspaces/${wsId}/effective-skills?projectId=${focusProjectId ?? ""}`;
+  const skillRead = useRead(skillUrl, () => api<{ name: string; description: string; originProject?: string }[]>(skillUrl));
+  const skillList = skillRead.value ?? NO_LIST;
   // @ mention: detect the @token directly before the cursor (up to whitespace).
   function updateMention(value: string, caret: number) {
     const before = value.slice(0, caret);
@@ -272,11 +262,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
   // since been deleted would not just be inaccurate; it would let a fully typed message run into nothing.
   function updateSlash(value: string, caret: number) {
     const q = slashQuery(value, caret);
-    if (q !== null && slashQ === null) {
-      loadSkillList();
-      // Same for the graph workflows.
-      loadGraphList();
-    }
+    if (q !== null && slashQ === null) void skillRead.load(); // the graph workflows are read by the opening itself (`graphRead`)
     setSlashQ(q);
     if (q !== null) setSlashIdx(0);
   }
@@ -372,6 +358,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
           titleSkills={t("Skills")}
           titleWorkflows={t("Workflows")}
           emptyText={t("No command and no skill matches.")}
+          reads={[skillRead, graphRead]}
           identifier="chat"
         />
       )}
@@ -641,6 +628,7 @@ export const ChatComposer = forwardRef<ChatComposerHandle, ChatComposerProps>(fu
               // overflow-hidden on the rounded frame clips the scrollbar at the corners (otherwise square on the right).
               // cb-pop-in-fast: fast fade-in from the trigger corner; height is animated smoothly.
               <div className="cb-pop-in-fast cb-pop absolute bottom-full right-0 z-40 mb-1.5 flex w-[272px] origin-bottom-right flex-col overflow-hidden rounded-2xl">
+                <Unread of={providersRead} name="providers" />
                 <ModelSearchList
                   groups={groups}
                   value={`${currentProvider}::${effectiveModel}`}

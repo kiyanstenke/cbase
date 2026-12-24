@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { api, type McpServer, type ProjectMcpServers } from "@/lib/api";
 import { useT } from "@/lib/i18n";
-import { Segments } from "@/components/CbKit";
+import { useRead } from "@/lib/useRead";
+import { Segments, Unread } from "@/components/CbKit";
 
 // The coding MCP servers of an agent type (server toolchain/agent-mcp.js, computed in runs/agent-set.js codingSet): which servers
 // a subagent of this type gets (even if "Subagents inherit" is off on the server) and, per server, all tools or a selection.
@@ -25,17 +25,10 @@ export function AgentMcpChoiceList({ value, onChange, workspaceId, projectId }: 
   projectId: string | null;
 }) {
   const t = useT();
-  // `null` = not loaded yet (empty is not unknown: only after loading does the list say "no servers").
-  const [server, setServer] = useState<McpServer[] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let cancelled = false;
-    const load = projectId
-      ? api<ProjectMcpServers>(`/api/projects/${projectId}/mcp-servers`).then((r) => [...(r.projectServers || []), ...(r.workspaceServers || [])])
-      : api<McpServer[]>(`/api/workspaces/${workspaceId}/mcp-servers`);
-    load.then((l) => { if (!cancelled) setServer(l); }).catch((e) => { if (!cancelled) { setServer([]); setError(String((e as Error).message)); } });
-    return () => { cancelled = true; };
-  }, [workspaceId, projectId]);
+  const read = useRead(projectId ?? workspaceId, () => (projectId
+    ? api<ProjectMcpServers>(`/api/projects/${projectId}/mcp-servers`).then((r) => [...(r.projectServers || []), ...(r.workspaceServers || [])])
+    : api<McpServer[]>(`/api/workspaces/${workspaceId}/mcp-servers`)));
+  const server = read.value;
 
   const set = (id: string, w: string[] | null | undefined) => {
     const fresh = { ...value };
@@ -45,9 +38,9 @@ export function AgentMcpChoiceList({ value, onChange, workspaceId, projectId }: 
   };
   const orphaned = server ? Object.keys(value).filter((id) => !server.some((s) => s.id === id)) : [];
 
-  if (server === null) return <span className="rounded-xl bg-bg px-3 py-2 text-[12px] text-dim">{t("Loading MCP servers …")}</span>;
+  if (server === null) return read.reason ? <Unread of={read} name="mcp-servers" /> : <span className="rounded-xl bg-bg px-3 py-2 text-[12px] text-dim">{t("Loading MCP servers …")}</span>;
   if (!server.length && !orphaned.length) {
-    return <span className="rounded-xl bg-bg px-3 py-2 text-[12px] text-dim">{error || t("No MCP servers here yet — create them under Coding → MCP.")}</span>;
+    return <span className="rounded-xl bg-bg px-3 py-2 text-[12px] text-dim">{t("No MCP servers here yet — create them under Coding → MCP.")}</span>;
   }
   return (
     <div className="flex flex-col rounded-xl bg-bg p-1" data-agent-mcp>

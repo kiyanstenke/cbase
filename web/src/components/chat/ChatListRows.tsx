@@ -389,6 +389,7 @@ function ChatMenu({
   y,
   projects,
   folders,
+  foldersRead,
   onClose,
   onPin,
   onRename,
@@ -404,6 +405,7 @@ function ChatMenu({
   y: number;
   projects: Project[];
   folders: ChatFolder[];
+  foldersRead: boolean; // an unread list is no empty one
   onClose: () => void;
   onPin: (c: Chat) => void;
   onRename: (c: Chat) => void;
@@ -516,7 +518,7 @@ function ChatMenu({
                   onClick={() => { onMoveToFolder(chat, f.id); onClose(); }}
                 />
               ))}
-              {folders.length === 0 && (
+              {foldersRead && folders.length === 0 && (
                 <div className="px-2.5 py-1.5 text-[12px] text-dim">{t("No folders yet.")}</div>
               )}
             </div>

@@ -11,11 +11,12 @@
 //
 // The effort follow-ups docked here (no "Auto": the preselection is the clamped default level; ultracode: `ultracode`,
 // `effortForCreation`), because ChatPane sits at the line guard.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api, type Chat } from "@/lib/api";
 import { effortFallback, effortLabel, effortChoiceBody, ultracodeBody, type EffortTranslator } from "@/lib/effort";
 import { CLAUDE_MODELS, CODEX_MODELS, DEFAULT_MODEL_FALLBACK, modelLabelFor } from "@/components/chat/ChatCatalog";
 import { patchChat } from "@/components/chat/chatPatch";
+import { useRead } from "@/lib/useRead";
 import type { ProviderMeta } from "@/components/chat/ChatCatalog";
 
 // The model line of a chat row's tooltip (components/chat/ChatTooltip.tsx): "Opus 5.5 · High", "… · Ultracode", for a third
@@ -58,6 +59,8 @@ export type ModelChoiceDeps = {
   loadList: () => Promise<unknown>; // after the PATCH reload the list; it carries the chat's settings
 };
 
+const NO_PROVIDERS: ProviderMeta[] = [];
+
 export function useModelChoice({ activeId, activeChat, activeIdRef, loadList }: ModelChoiceDeps) {
   const [modelSel, setModelSel] = useState(""); // model for the next (not yet created) chat
   const [effortSelected, setEffortSel] = useState(""); // effort for the next (not yet created) chat, as chosen
@@ -65,14 +68,10 @@ export function useModelChoice({ activeId, activeChat, activeIdRef, loadList }: 
   const [effortPickerOpen, setEffortPickerOpen] = useState(false);
   // Active provider (global) + all providers (models/connection status); the model picker shows the models of ALL connected
   // providers, and the choice sets the chat's provider too.
-  const [globalProvider, setGlobalProvider] = useState<string>("claude");
-  const [providers, setProviders] = useState<ProviderMeta[]>([]);
+  const providersRead = useRead("providers", () => api<{ active: string; providers: ProviderMeta[] }>("/api/providers"));
+  const globalProvider = providersRead.value?.active || "claude";
+  const providers = providersRead.value?.providers ?? NO_PROVIDERS;
   const [providerSel, setProviderSel] = useState(""); // provider of the next (not yet created) chat; "" = global default
-  useEffect(() => {
-    api<{ active: string; providers: ProviderMeta[] }>("/api/providers")
-      .then((d) => { setGlobalProvider(d.active || "claude"); setProviders(d.providers || []); })
-      .catch(() => {});
-  }, []);
 
   // Active provider of this context: the open chat carries its own, a new chat the preselection.
   const currentProvider = (activeId ? (activeChat?.provider || globalProvider) : (providerSel || globalProvider)) || "claude";
@@ -160,7 +159,7 @@ export function useModelChoice({ activeId, activeChat, activeIdRef, loadList }: 
 
   return {
     describeModel,
-    providers, providerSel, setProviderSel, modelSel, setModelSel, effortPickerOpen, setEffortPickerOpen,
+    providers, providersRead, providerSel, setProviderSel, modelSel, setModelSel, effortPickerOpen, setEffortPickerOpen,
     currentProvider, allProviders, pickerProviders, providerDefault, currentModel, effectiveModel, currentModelLabel,
     currentEffort, currentEffortLabel, pickEffort, ultracode, setUltracode, effortForCreation,
   };

@@ -60,6 +60,8 @@ import { withQuotes } from "@/lib/quotes";
 
 // Chat UI in the style of the Claude desktop app, scoped to a workspace: the chat list + creation on the left, the chat window on
 // the right. Lives in the "Chats" tab of the workspace detail. onChanged() reports creation/deletion to the detail (counter).
+const LISTS_UNREAD = { chats: { value: null, reason: "" }, folders: { value: null, reason: "" } };
+
 export function ChatPane({
   workspace,
   focusProjectId = null,
@@ -85,6 +87,11 @@ export function ChatPane({
   const focusProject = workspace.projects.find((p) => p.id === focusProjectId) ?? null;
   const [projectSel, setProjectSel] = useState("");
   const [chats, setChatRows] = useState<Chat[]>([]);
+  // Whether the two lists were ever read and why not: an unread list never says "No chats yet."
+  const [listsRead, setListsRead] = useState<Record<"chats" | "folders", { value: true | null; reason: string }>>(LISTS_UNREAD);
+  const listTold = useCallback((list: "chats" | "folders", e?: unknown) => setListsRead((r) => ({
+    ...r, [list]: e === undefined ? { value: true, reason: "" } : { ...r[list], reason: String((e as Error)?.message || e) },
+  })), []);
   // A change to a row on the spot (title, goal, instance …) is also made to the list that is just on its way (`loadList`).
   const [rowChanges] = useState(changesSince<Chat[]>);
   const setChats = useCallback<React.Dispatch<React.SetStateAction<Chat[]>>>((a) => {
@@ -311,10 +318,11 @@ export function ChatPane({
   const [newestFolders] = useState(newest), [newestChats] = useState(newest);
   const loadFolders = useCallback(async () => {
     const applies = newestFolders();
-    const list = await api<ChatFolder[]>(`/api/chat-folders?workspaceId=${encodeURIComponent(wsId)}`);
+    const list = await api<ChatFolder[]>(`/api/chat-folders?workspaceId=${encodeURIComponent(wsId)}`).catch((e) => { listTold("folders", e); throw e; });
+    listTold("folders");
     if (applies()) setFolders(list);
     return list;
-  }, [wsId, newestFolders]);
+  }, [wsId, newestFolders, listTold]);
   // Chats and folders belong together: a half-updated list would briefly show chats outside their folder. An error loading the
   // folders must not drag the chat list down with it.
   const loadList = useCallback(async () => {
@@ -325,10 +333,11 @@ export function ChatPane({
         api<Chat[]>(`/api/chats?workspaceId=${encodeURIComponent(wsId)}`),
         loadFolders().catch(console.error),
       ]);
-    } finally { list = changed(list); }
+    } catch (e) { listTold("chats", e); throw e; } finally { list = changed(list); }
+    listTold("chats");
     if (applies()) setChatRows(list);
     return list;
-  }, [wsId, loadFolders, newestChats, rowChanges]);
+  }, [wsId, loadFolders, newestChats, rowChanges, listTold]);
   // Archive: metadata of the open archived chat, switching, opening by id; also those of the open EMPTY chat, which the list
   // only carries after the first message.
   const { archived, archivedAt, archiveChat, archive, restore, openTarget, holdOpen } = useArchive({ wsId, focusProjectId, activeId, chats, loadList, open, draft, chatAway });
@@ -1498,7 +1507,7 @@ export function ChatPane({
   // Model and effort choice (chat/chatModelChoice.ts): provider lists (all for the levels, connected ones for the model picker),
   // preselection of the next chat, provider default, EFFECTIVE model with its label, level with its label, and `pickEffort`.
   // `pickModel` and the provider switch stay here.
-  const { describeModel, providers, providerSel, setProviderSel, modelSel, setModelSel, effortPickerOpen, setEffortPickerOpen, currentProvider, allProviders, pickerProviders, providerDefault, currentModel, effectiveModel, currentModelLabel, currentEffort, currentEffortLabel, pickEffort, ultracode, setUltracode, effortForCreation } = useModelChoice({ activeId, activeChat, activeIdRef, loadList });
+  const { describeModel, providers, providersRead, providerSel, setProviderSel, modelSel, setModelSel, effortPickerOpen, setEffortPickerOpen, currentProvider, allProviders, pickerProviders, providerDefault, currentModel, effectiveModel, currentModelLabel, currentEffort, currentEffortLabel, pickEffort, ultracode, setUltracode, effortForCreation } = useModelChoice({ activeId, activeChat, activeIdRef, loadList });
   // Instance of the chat (chat/chatInstance.ts): choice in the empty chat next to the project choice, switch in the header via PATCH.
   const { instanceOptions, activeInstance, pickInstance, instanceForCreation, copyCreate, selectInstancePreselection } = useChatInstance({ workspace, projectId: activeChat ? activeChat.projectId : newChatProjectId(), activeChat, setChats, pushInfo });
   // Code tabs in the chat (chat/chatTabs.ts): tab bar, code area, shortcuts; the stage gets the state as ONE prop.
@@ -1670,6 +1679,7 @@ export function ChatPane({
         deleteChat={deleteChat}
         loadList={loadList}
         loadFolders={loadFolders}
+        listsRead={listsRead}
         setFolderView={setFolderView}
         onChanged={onChanged}
         describeModel={describeModel}
@@ -1820,6 +1830,7 @@ export function ChatPane({
           pickerProviders={pickerProviders}
           providerDefault={providerDefault}
           pickModel={picked(pickModel)}
+          providersRead={providersRead}
           modelPickerOpen={modelPickerOpen}
           setModelPickerOpen={setModelPickerOpen}
           currentPerm={currentPerm}

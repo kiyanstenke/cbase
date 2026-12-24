@@ -183,8 +183,9 @@ export function useAgendaArchive(chatId: string, version: number, open: boolean)
 export const SEARCH_DEBOUNCE_MS = 250;
 
 /** The ARCHIVED hits of a query (the server searches both; the active ones the client computes itself). Empty query: none. */
-export function useAgendaArchiveSearch(chatId: string, query: string, count: number, version: number): { hits: AgendaArchiveHit[]; more: boolean; searching: boolean } {
-  const [state, setState] = useState<{ q: string; hits: AgendaArchiveHit[]; more: boolean }>({ q: "", hits: [], more: false });
+export function useAgendaArchiveSearch(chatId: string, query: string, count: number, version: number): { hits: AgendaArchiveHit[]; more: boolean; searching: boolean; read: { value: true | null; reason: string; again: () => void } } {
+  const [state, setState] = useState<{ q: string; hits: AgendaArchiveHit[]; more: boolean; reason?: string }>({ q: "", hits: [], more: false });
+  const [turn, setTurn] = useState(0);
   const q = query.trim();
   useEffect(() => {
     if (!q || count === 0) { setState({ q, hits: [], more: false }); return; }
@@ -192,9 +193,10 @@ export function useAgendaArchiveSearch(chatId: string, query: string, count: num
     const h = setTimeout(() => {
       loadAgendaArchive(chatId, { q, limit: 1 })
         .then((r) => { if (!stale) setState({ q, hits: r.hits.filter((x) => x.archived), more: r.hitsMore }); })
-        .catch(() => { if (!stale) setState({ q, hits: [], more: false }); });
+        .catch((e: unknown) => { if (!stale) setState((s) => (s.q === q && !s.reason ? s : { q, hits: [], more: false, reason: String((e as Error)?.message || e) })); });
     }, SEARCH_DEBOUNCE_MS);
     return () => { stale = true; clearTimeout(h); };
-  }, [chatId, q, count, version]);
-  return { hits: state.q === q ? state.hits : [], more: state.q === q && state.more, searching: Boolean(q) && count > 0 && state.q !== q };
+  }, [chatId, q, count, version, turn]);
+  const reason = state.q === q ? state.reason ?? "" : "";
+  return { read: { value: reason ? null : true, reason, again: () => setTurn((n) => n + 1) }, hits: state.q === q ? state.hits : [], more: state.q === q && state.more, searching: Boolean(q) && count > 0 && state.q !== q };
 }

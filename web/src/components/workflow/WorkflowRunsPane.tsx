@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, subscribeGlobalEvents, type WorkflowRunStep, type WorkflowRunView } from "@/lib/api";
 import { Sheet } from "@/components/workflow/WorkflowEditor";
-import { Hint, Header, Loading, Empty, Menu, MenuEntry, Segments, ghostSm } from "@/components/CbKit";
+import { Hint, Header, Loading, Empty, Menu, MenuEntry, Segments, Unread, ghostSm } from "@/components/CbKit";
 import { useConfirm } from "@/components/Prompts";
 import { useT, dateLocale } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 import { runNoteShown } from "@/lib/workflow-note";
 
 // "Runs": the history of all workflow runs of a workspace (or project) — each run with status,
@@ -76,13 +77,13 @@ const KIND: Record<string, { label: string; color: string }> = {
   end: { label: "End", color: "text-dim" },
 };
 
+const NO_RUNS: WorkflowRunView[] = [];
+
 export function WorkflowRunsPane({ workspaceId, projectId }: { workspaceId: string; projectId: string | null }) {
   const t = useT();
   const question = useConfirm();
-  const [runs, setRuns] = useState<WorkflowRunView[]>([]);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
   const [openId, setOpenId] = useState<string | null>(null);
 
   const query = useMemo(() => {
@@ -94,16 +95,9 @@ export function WorkflowRunsPane({ workspaceId, projectId }: { workspaceId: stri
     return q.toString();
   }, [workspaceId, projectId, status]);
 
-  const load = useCallback(async () => {
-    try {
-      const r = await api<{ runs: WorkflowRunView[] }>(`/api/workflow-runs?${query}`);
-      setRuns(r.runs);
-      setError("");
-    } catch (e) {
-      setError(String((e as Error)?.message || e));
-    } finally { setLoading(false); }
-  }, [query]);
-  useEffect(() => { setLoading(true); load(); }, [load]);
+  const read = useRead(query, async () => (await api<{ runs: WorkflowRunView[] }>(`/api/workflow-runs?${query}`)).runs, `${workspaceId} ${projectId}`);
+  const { load } = read;
+  const runs = read.value ?? read.old ?? NO_RUNS;
 
   // Tick every second while at least one run is open — its total run time counts up.
   const [now, setNow] = useState(() => Date.now());
@@ -145,13 +139,14 @@ export function WorkflowRunsPane({ workspaceId, projectId }: { workspaceId: stri
         hint={t("Every run is kept — with a step timeline, prompts, verdicts and errors. Click a run to inspect it.")}
       >
         <Segments label={t("Status")} items={filterItems} value={status} onChange={setStatus} />
-        <button type="button" onClick={() => load()} className={ghostSm}>{t("Refresh")}</button>
+        <button type="button" onClick={read.again} className={ghostSm}>{t("Refresh")}</button>
       </Header>
       {error && <Hint tone="danger">{error}</Hint>}
 
       <div className="cb-scroll flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {loading && runs.length === 0 && <Loading />}
-        {!loading && runs.length === 0 && (
+        <Unread of={read} name="workflow-runs" />
+        {!read.value && !read.reason && runs.length === 0 && <Loading />}
+        {read.value?.length === 0 && (
           <Empty title={status ? t("No run with this status.") : t("No workflow has run yet.")} />
         )}
         {runs.length > 0 && (

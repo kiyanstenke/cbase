@@ -26,7 +26,7 @@ import { CHATS_DELETED, archiveEventImmediately, archiveGroups, archiveSearch, a
 import { forgetArtifactDrafts } from "@/lib/artifact-draft";
 import { dateLocale, useT } from "@/lib/i18n";
 import { useConfirm } from "@/components/Prompts";
-import { BackButton, Chevron, DotsIcon, Menu, MenuEntry, MenuSeparator, Search } from "@/components/CbKit";
+import { BackButton, Chevron, DotsIcon, Menu, MenuEntry, MenuSeparator, Search, Unread } from "@/components/CbKit";
 
 export function ArchiveView({
   kind, workspaceId, activeId, onOpen, onBack, onChanged, projectId = null, deleteChat,
@@ -178,7 +178,8 @@ export function ArchiveView({
         </div>
       </header>
       <div className="cb-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-        {error && <div className="px-2.5 py-1.5 text-[11.5px] text-danger">{error}</div>}
+        {status === null && <Unread of={{ value: null, reason: error, again: () => { setError(""); void load(); } }} name="archive" />}
+        {status !== null && error && <div className="px-2.5 py-1.5 text-[11.5px] text-danger">{error}</div>}
         {status === null && !error && <div className="px-2.5 py-2 text-[12px] text-dim">{t("Loading…")}</div>}
         {groups.folder.map(({ folder: o, chats }) => {
           const open = !closed.has(o.id);

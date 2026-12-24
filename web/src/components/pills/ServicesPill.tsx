@@ -6,6 +6,8 @@ import { api, type PortFinding, type RunningPorts, type Workspace } from "@/lib/
 import { CopyDelete } from "@/components/projects/InstanceDialogs";
 import { useGateway } from "@/lib/gateway";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
+import { Unread } from "@/components/CbKit";
 import { useEdgeClamp } from "@/lib/viewport";
 import { appsProjectHref, handOverAppsJump, useActiveScope } from "@/lib/active-scope";
 import {
@@ -178,6 +180,8 @@ const triggerTone = (open: boolean, muted: boolean) =>
 // The menu per entry: the same glass surface, right-aligned to its own trigger, clamped at the window edge.
 const MENU = "cb-pop absolute right-0 top-full z-40 mt-2 max-h-[min(80vh,640px)] w-[min(340px,calc(100vw-2rem))] overflow-y-auto rounded-2xl p-2 text-fg";
 
+const NO_FINDINGS: NonNullable<RunningPorts["findings"]> = [];
+
 export function ServicesPill() {
   const t = useT();
   const gateway = useGateway();
@@ -188,6 +192,8 @@ export function ServicesPill() {
   // null = no answer yet. Empty is not unknown: before the first answer the entries render nothing instead of claiming "0 services".
   const [all, setAll] = useState<RawService[] | null>(null);
   const [resources, setResources] = useState<ResourcesRow[] | null>(null);
+  // Why the resources and the projects were never read (the menus say it; the next tick or "Try again" asks anew).
+  const [unread, setUnread] = useState({ resources: "", projects: "" });
   const [host, setHost] = useState<MachineStatus | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   // ONE state for both menus — so they can never both be open.
@@ -242,7 +248,9 @@ export function ServicesPill() {
   // Unregistered services from project folders. They are in NO registry, so they show neither in the services nor in the Apps view —
   // and whoever is told such an address ("running on 127.0.0.1:3102") finds something to click here. Fetched when the ports menu OPENS,
   // not polled: the scan covers thousands of ports, and the question arises exactly when someone opens the list.
-  const [unreg, setUnreg] = useState<PortFinding[]>([]);
+  const unregRead = useRead(portsOpen && available ? "unregistered" : null, async () =>
+    ((await api<RunningPorts>("/api/ports/running")).findings ?? []).filter((b) => b.kind === "unregistered"));
+  const unreg = unregRead.value ?? NO_FINDINGS;
   // Preview links: the state (fetched when the ports menu opens, then SSE) and the ONE unfolded row.
   const { status: preview, takeOver: previewTakeOver } = usePreviewLinks(portsOpen);
   const [shareOpen, setShareOpen] = useState<string | null>(null);
@@ -284,11 +292,12 @@ export function ServicesPill() {
         .then((r) => {
           if (!alive) return;
           setResources(Array.isArray(r) ? r : (r.resources || []));
+          setUnread((u) => ({ ...u, resources: "" }));
           // Without a gateway the backend is the machine itself. With a gateway it sees only its container quota — then what the gateway
           // reports from the host counts (below).
           if (!gateway && !Array.isArray(r)) setHost(r.host ?? null);
         })
-        .catch(() => {});
+        .catch((e) => { if (alive) setUnread((u) => ({ ...u, resources: String((e as Error)?.message || e) })); });
     load();
     const iv = setInterval(load, 15_000);
     return () => { alive = false; clearInterval(iv); };
@@ -320,15 +329,6 @@ export function ServicesPill() {
   }, [ws, open, known]);
 
   useEffect(() => {
-    if (!portsOpen || !bridge()) return;
-    let alive = true;
-    api<RunningPorts>("/api/ports/running")
-      .then((r) => { if (alive) setUnreg((r.findings ?? []).filter((b) => b.kind === "unregistered")); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [portsOpen]);
-
-  useEffect(() => {
     const b = bridge();
     if (!b) return;
     void b.list().then(setForwards).catch(() => {});
@@ -346,7 +346,7 @@ export function ServicesPill() {
     const load = () =>
       api<ProjectWithInstance[]>("/api/projects")
         .then((l) => { if (alive && Array.isArray(l)) { projectsLoaded.current = true; setProjects(l); } })
-        .catch(() => {});
+        .catch((e) => { if (alive) setUnread((u) => ({ ...u, projects: String((e as Error)?.message || e) })); });
     if (!projectsLoaded.current || portsOpen || projectsReloaded.current !== reload) {
       projectsReloaded.current = reload;
       void load();
@@ -706,7 +706,8 @@ export function ServicesPill() {
                 <Heading>{t("Forward ports from")}</Heading>
                 <div role="radiogroup" aria-label={t("Forward ports from")} data-ports-choice-list>
                   {radio({ identifier: null, title: t("None"), ports: [] })}
-                  {rowsChoice === null && <div className="px-2 py-1.5 text-[12px] text-dim">{t("…")}</div>}
+                  {rowsChoice === null && !unread.projects && <div className="px-2 py-1.5 text-[12px] text-dim">{t("…")}</div>}
+                  <Unread of={{ value: projects, reason: unread.projects, again: () => setReload((n) => n + 1) }} name="projects" className="px-2" />
                   {rowsChoice?.length === 0 && <div className="px-2 py-1.5 text-[12px] text-dim">{t("No project with port services in this workspace.")}</div>}
                   {rowsChoice?.map((z) => radio({
                     identifier: z.identifier,
@@ -932,6 +933,7 @@ export function ServicesPill() {
             {pullResult && <div data-instance-result className={`px-2 pt-1 text-[11px] ${pullResult.ok ? "text-dim" : "text-danger"}`}>{pullResult.text}</div>}
             {previewNotice && <div data-preview-notice className="px-2 pt-1 text-[11px] text-danger">{t("Preview link: {text}", { text: previewNotice })}</div>}
 
+            <Unread of={unregRead} name="unregistered" className="px-2" />
             {available && unreg.filter((b) => !fwdMap.has(forwardingKey(space(b.instance), b.port))).length > 0 && (
               <>
                 <div className="mx-2 mt-1 h-px bg-edge" />
@@ -1007,6 +1009,7 @@ export function ServicesPill() {
         </button>
         {perfOpen && (
           <div ref={perfRef} data-status-performance-menu data-overlay className={MENU}>
+            <Unread of={{ value: resources, reason: unread.resources, again: () => setReload((n) => n + 1) }} name="resources" className="px-2" />
             <div className="truncate px-2 pb-1 pt-1 text-[12px] font-semibold" title={scopeName || undefined}>
               {performanceRow}
             </div>

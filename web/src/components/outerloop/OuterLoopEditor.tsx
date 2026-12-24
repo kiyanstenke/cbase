@@ -6,13 +6,14 @@ import {
   type OuterLoopAgent, type OuterLoopTrigger, type OuterLoopInventory, type OuterLoopChatBody,
   type OuterLoopLimits, type OuterLoopBody, type OuterLoopSpan, type Project,
 } from "@/lib/api";
-import { field, ghost, ghostSm, Hint, Modal, primary, Toggle, select } from "@/components/CbKit";
+import { field, ghost, ghostSm, Hint, Modal, primary, Toggle, Unread, select } from "@/components/CbKit";
 import { McpToolChoice, normMcp, ToolCatalogChoice } from "@/components/outerloop/ToolChoice";
 import { OriginMarker } from "@/components/Origin";
 import { ModelChoice } from "@/components/ModelChoice";
 import { useConfirm } from "@/components/Prompts";
 import { type EffortCatalog, effortEntries, effortPicker, effortStandardLabel } from "@/lib/effort";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 import { fixedName, upkeepTallyText, ineffectiveText } from "@/components/outerloop/outerLoopText";
 
 // The editor of an outer-loop agent — ONE sheet for all three origins and the summarizer, by portal on the body (kit `Modal`:
@@ -117,6 +118,8 @@ const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(mi
 const minutesFrom = (raw: string, s: OuterLoopSpan) => clamp(raw.trim() === "" ? Number.NaN : Number(raw), s.min, s.max);
 const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+const NO_PROVIDERS: ProviderMeta[] = [];
+
 export function OuterLoopEditor({ workspaceId, inventory, agent, fresh, projects, onClose, onSaved }: {
   workspaceId: string;
   inventory: OuterLoopInventory;
@@ -138,18 +141,11 @@ export function OuterLoopEditor({ workspaceId, inventory, agent, fresh, projects
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [err, setErr] = useState("");
-  const [providers, setProviders] = useState<ProviderMeta[]>([]);
+  const providersRead = useRead("providers", async () => (await api<{ providers: ProviderMeta[] }>("/api/providers")).providers || []);
+  const providers = providersRead.value ?? NO_PROVIDERS;
   // Takeover per project: the projects where the workspace agent is switched off (saved at once, its own route).
   const [not, setNot] = useState<string[]>(agent?.notTakenOverIn ?? []);
   const [toggles, setToggles] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    api<{ providers: ProviderMeta[] }>("/api/providers")
-      .then((d) => { if (!cancelled) setProviders(d.providers || []); })
-      .catch(() => { /* without a list only "no model" remains — nothing wrong gets saved */ });
-    return () => { cancelled = true; };
-  }, []);
 
   const g = inventory.trigger.limits;
   const dirty = !base || draftKey(draftOf(base), g) !== draftKey(draft, g);
@@ -398,6 +394,7 @@ export function OuterLoopEditor({ workspaceId, inventory, agent, fresh, projects
 
           <div className={pane}>
             <span className={lab}>{t("Model")}</span>
+            <Unread of={providersRead} name="providers" className="px-0" />
             <div className="grid gap-2 @md/detail:grid-cols-2">
               <label className="flex min-w-0 flex-col gap-1">
                 <span className="text-[11.5px] text-dim">{t("Providers")}</span>

@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Modal, ModalTitle, Segments } from "@/components/CbKit";
+import { useCallback, useState } from "react";
+import { Modal, ModalTitle, Segments, Unread } from "@/components/CbKit";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 import { api } from "@/lib/api";
 import { jobNotificationKinds } from "@/lib/scheduled";
 import {
@@ -34,20 +35,11 @@ export function NotifySheet({ chatId, title, choice, job = false, onClose, onSav
   onSaved: (choice: NotifyChoice) => void;
 }) {
   const t = useT();
-  const [kinds, setKinds] = useState<NotifyKind[] | null>(null);
-  const [key, setKey] = useState<string[]>([]);
+  const read = useRead("notify", loadNotify);
+  const kinds: NotifyKind[] = read.value?.kinds ?? [];
+  const key = !read.value ? [] : job ? jobNotificationKinds(read.value.chatKinds, read.value.scheduleKinds) : read.value.chatKinds;
   const [local, setLocal] = useState<NotifyChoice>(choice || {});
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    void (async () => {
-      try {
-        const doc = await loadNotify();
-        setKinds(doc.kinds);
-        setKey(job ? jobNotificationKinds(doc.chatKinds, doc.scheduleKinds) : doc.chatKinds);
-      } catch (e) { setError(String((e as Error).message || e)); }
-    })();
-  }, [job]);
 
   // The WHOLE set is written: "Default" is the absence of an entry, and a partial patch could
   // never take a set value back to default.
@@ -60,7 +52,7 @@ export function NotifySheet({ chatId, title, choice, job = false, onClose, onSav
     } catch (e) { setError(String((e as Error).message || e)); }
   }, [chatId, onSaved]);
 
-  const visible = (kinds || []).filter((a) => key.includes(a.key));
+  const visible = kinds.filter((a) => key.includes(a.key));
   const deviating = Object.keys(local).length > 0;
 
   return (
@@ -70,7 +62,8 @@ export function NotifySheet({ chatId, title, choice, job = false, onClose, onSav
       </ModalTitle>
       {error && <p className="mb-3 text-[12.5px] text-danger">{error}</p>}
       <div className="overflow-hidden rounded-2xl cb-kit-pane">
-        {visible.length === 0 && !error && (
+        <Unread of={read} name="notify" />
+        {!read.value && !read.reason && (
           <p className="px-3 py-3 text-[12.5px] text-dim">{t("Loading…")}</p>
         )}
         {visible.map((a, i) => (

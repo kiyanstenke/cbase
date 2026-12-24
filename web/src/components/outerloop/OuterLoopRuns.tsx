@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { outerLoopRuns, subscribeGlobalEvents, type OuterLoopAgent, type OuterLoopRun, type OuterLoopSum } from "@/lib/api";
-import { ghost, ghostSm, Hint, Loading, Modal, ModalTitle } from "@/components/CbKit";
+import { ghost, ghostSm, Hint, Loading, Modal, ModalTitle, Unread } from "@/components/CbKit";
 import { dateLocale, useT } from "@/lib/i18n";
 import { triggerKindName, costText, runError, runUpkeepText, tokenShort, stateName, stateTone } from "@/components/outerloop/outerLoopText";
 
@@ -76,7 +76,8 @@ export function OuterLoopRuns({ workspaceId, agent, onClose, onOpenChat }: {
       }) : undefined}>
         {t("Runs of {name}", { name: agent.name })}
       </ModalTitle>
-      {err && <Hint tone="danger">{err}</Hint>}
+      {items && err && <Hint tone="danger">{err}</Hint>}
+      <Unread of={{ value: items, reason: err, again: () => { setErr(""); void load(); } }} name="outerloop-runs" />
       {!items && !err && <Loading />}
       {items && (
         <div className="cb-kit-pane overflow-hidden rounded-2xl" data-outerloop-runs={agent.id}>

@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { api, type GitlabAccount } from "@/lib/api";
-import { Hint, accent, field, ghostSm, quietDangerSm } from "@/components/CbKit";
+import { Hint, accent, field, ghostSm, quietDangerSm, Unread } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
 import { useT } from "@/lib/i18n";
 import { told } from "@/lib/told";
+import { useRead } from "@/lib/useRead";
 
 // Settings → Integrations. The page is named as the navigation calls it — the title is carried by the modal's header, the content
 // begins here. GitLab is therefore a SECTION (a `Group`) and not the page: a second service fits below it without anyone having to
@@ -29,7 +30,12 @@ function GitlabMark({ size = 18 }: { size?: number }) {
 // `onAccounts`: the Integrations page (IntegrationsSettings.tsx) shows the state in its list and follows every load here.
 export function GitlabSettings({ onAccounts }: { onAccounts?: (accounts: GitlabAccount[]) => void }) {
   const t = useT();
-  const [accounts, setAccounts] = useState<GitlabAccount[]>([]);
+  const read = useRead("accounts", async () => {
+    const r = await api<{ accounts: GitlabAccount[] }>("/api/gitlab/accounts");
+    onAccounts?.(r.accounts);
+    return r.accounts;
+  });
+  const { value: accounts, load } = read;
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState("");
   const [host, setHost] = useState("https://gitlab.com");
@@ -39,13 +45,6 @@ export function GitlabSettings({ onAccounts }: { onAccounts?: (accounts: GitlabA
   const [tested, setTested] = useState<Record<string, string>>({});
   const [replacing, setReplacing] = useState("");   // account id whose token is being replaced
   const [newToken, setNewToken] = useState("");
-
-  const load = useCallback(async () => {
-    const r = await api<{ accounts: GitlabAccount[] }>("/api/gitlab/accounts");
-    setAccounts(r.accounts);
-    onAccounts?.(r.accounts);
-  }, [onAccounts]);
-  useEffect(() => { load().catch((e) => setError(String(e))); }, [load]);
 
   async function add() {
     setBusy("add");
@@ -98,7 +97,8 @@ export function GitlabSettings({ onAccounts }: { onAccounts?: (accounts: GitlabA
       {error && <div className="mb-3"><Hint tone="danger">{error}</Hint></div>}
 
       <Group title={t("Accounts")} hint={t("For workflow triggers.")}>
-        {accounts.length === 0 && !adding && (
+        <Unread of={read} name="gitlab-accounts" className="px-3.5" />
+        {accounts?.length === 0 && !adding && (
           <div className="px-3.5 py-6 text-center text-[13px] text-dim">
             {t("No GitLab account connected yet.")}
           </div>
@@ -106,7 +106,7 @@ export function GitlabSettings({ onAccounts }: { onAccounts?: (accounts: GitlabA
 
         {/* ONE surface, hairlines between the accounts (house rule) — the hairline separates the wrappers, not the row from its own
             addendum. So both sit in a shared `div`: header as `Row`, token field and status message below. */}
-        {accounts.map((a) => (
+        {accounts?.map((a) => (
           <div key={a.id}>
             <Row
               title={

@@ -4,9 +4,10 @@ import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { instanceTitle, type ProjectWithInstance } from "@/lib/services-status";
 import { Group, Row } from "@/components/settings/SettingsKit";
-import { Segments } from "@/components/CbKit";
+import { Segments, Unread } from "@/components/CbKit";
 import { useT } from "@/lib/i18n";
 import { told } from "@/lib/told";
+import { useRead } from "@/lib/useRead";
 
 // Settings page "Browser": what can be set about the browser tab and the browser section of the chat bar — when an unwatched
 // browser is paused (`GET/PUT /api/browser-background`), and in the cbase client the forwarded ports. What decides itself is not
@@ -31,18 +32,15 @@ export function BrowserSettings() {
   // `null` means "not measured yet", not "no bridge" — empty is not unknown, and on the first render (also the SSR build's) the two
   // are not the same.
   const [inClient, setInClient] = useState<boolean | null>(null);
-  const [forwards, setForwards] = useState<Forward[] | null>(null);
+  const forwardsRead = useRead<Forward[]>(inClient ? "ports" : null, () => portsBridge()!.list());
+  const { value: forwards, change: setForwards } = forwardsRead;
   // The projects (`GET /api/projects`) only to name the instance of a forward: which copy stands behind localhost:3195 was shown by
   // no view. Fetched only once a forward carries an instance; without an answer the raw id stays in the tooltip — never a guessed name.
   const [projects, setProjects] = useState<ProjectWithInstance[] | null>(null);
-  const [background, setBackground] = useState<BackgroundSetting | null>(null);
+  const backgroundRead = useRead("background", () => api<BackgroundSetting>("/api/browser-background"));
+  const { value: background, change: setBackground } = backgroundRead;
   const [backgroundErr, setBackgroundErr] = useState("");
 
-  useEffect(() => {
-    let alive = true;
-    api<BackgroundSetting>("/api/browser-background").then((r) => { if (alive) setBackground(r); }).catch((e) => { if (alive) setBackgroundErr(String((e as Error).message || e)); });
-    return () => { alive = false; };
-  }, []);
   const chooseBackground = (key: string) => {
     if (!background) return;
     const minutes = key === "never" ? null : Number(key);
@@ -52,7 +50,7 @@ export function BrowserSettings() {
     setBackgroundErr("");
     void told(async () => {
       const r = await api<{ ok: boolean; minutes: number | null }>("/api/browser-background", { method: "PUT", body: JSON.stringify({ minutes }) });
-      setBackground((b) => (b ? { ...b, minutes: r.minutes } : b));
+      setBackground((b) => ({ ...b, minutes: r.minutes }));
     }, (msg) => { setBackground(before); setBackgroundErr(msg); })();
   };
 
@@ -60,9 +58,8 @@ export function BrowserSettings() {
     const b = portsBridge();
     setInClient(b !== null);
     if (!b) return;
-    void b.list().then(setForwards).catch(() => {});
     return b.onChanged(setForwards);
-  }, []);
+  }, [setForwards]);
 
   const withInstance = !!forwards?.some((f) => f.instance);
   useEffect(() => {
@@ -94,6 +91,7 @@ export function BrowserSettings() {
             />
           )}
         </Row>
+        <Unread of={backgroundRead} name="browser-background" className="px-3.5" />
 
         {/* `wide`: the list of bound ports needs the full width — at the right of the text it would stand in a column as narrow as the
             text is tall. */}
@@ -102,7 +100,7 @@ export function BrowserSettings() {
           title={t("Automatic port forwarding")}
           info={t("Ports a page needs from the server open on this device by themselves. If a port is taken here, the client asks first.")}
         >
-          {!forwards?.length ? (
+          {forwards === null ? <Unread of={forwardsRead} name="ports" className="px-0" /> : !forwards.length ? (
             <div className="text-[12px] text-dim">{t("No forwarding active yet.")}</div>
           ) : (
             <div className="flex flex-wrap gap-1.5">

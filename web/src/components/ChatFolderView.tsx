@@ -8,13 +8,14 @@
 // change it. ARTIFACTS are output: each belongs to one chat, which also writes it. Separate names keep this
 // difference visible in the UI and in the agent's tool set
 // (cbase_folder_context_read versus cbase_artifacts_write).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { API_BASE, api, type Chat, type ChatFolder } from "@/lib/api";
 import { ArtifactModal, ArtifactTree, FULL_MAX, type ChatArtifact, type ChatArtifactContent, artifactIsText, artifactKey, artifactTree, afterTheSave, failedReading, type ArtifactReading } from "@/components/ArtifactBrowser";
 import { UnsavedArtifacts } from "@/components/UnsavedArtifacts";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 import { filesOf, readableFile, type UploadSource } from "@/lib/drop-files";
-import { ghost } from "@/components/CbKit";
+import { ghost, Unread } from "@/components/CbKit";
 import { useConfirm } from "@/components/Prompts";
 
 const svg = (children: React.ReactNode, size = 15) => (
@@ -37,15 +38,13 @@ interface Props {
 export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenChat, onClose }: Props) {
   const t = useT();
   const question = useConfirm();
-  const [context, setContext] = useState<ChatArtifact[]>([]);
-  const [artifacts, setArtifacts] = useState<ChatArtifact[]>([]);
-  // Which of the two lists was read once: only then "none" is an answer.
-  const [known, setKnown] = useState({ context: false, artifacts: false });
-  const [loading, setLoading] = useState(true);
+  const base = `/api/chat-folders/${folder.id}`;
+  const contextRead = useRead(`${base}/context`, () => api<ChatArtifact[]>(`${base}/context`));
+  const artifactsRead = useRead(`${base}/artifacts`, () => api<ChatArtifact[]>(`${base}/artifacts`));
+  const context = contextRead.value, artifacts = artifactsRead.value;
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState("");
-  const [unread, setUnread] = useState("");
   // Open file: `kind` decides which route is used for reading and writing.
   type Open = { kind: "context" | "artifact"; file: ChatArtifact };
   const [open, setOpen] = useState<Open | null>(null);
@@ -61,25 +60,13 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
   const primedRef = useRef("");
   useEffect(() => () => { aliveRef.current = false; }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [ctx, arts] = await Promise.allSettled([
-        api<ChatArtifact[]>(`/api/chat-folders/${folder.id}/context`),
-        api<ChatArtifact[]>(`/api/chat-folders/${folder.id}/artifacts`),
-      ]);
-      if (!aliveRef.current) return;
-      // A list that could not be read keeps what stood there: an error is not an empty folder.
-      if (ctx.status === "fulfilled") { setContext(ctx.value); setKnown((k) => ({ ...k, context: true })); }
-      if (arts.status === "fulfilled") { setArtifacts(arts.value); setKnown((k) => ({ ...k, artifacts: true })); }
-      const bad = [ctx, arts].find((r) => r.status === "rejected");
-      setUnread(bad ? String((bad.reason as Error)?.message || bad.reason) : "");
-    } finally {
-      if (aliveRef.current) setLoading(false);
-    }
-  }, [folder.id]);
-
-  useEffect(() => { load().catch(console.error); }, [load, reloadToken]);
+  const load = () => Promise.all([contextRead.load(), artifactsRead.load()]);
+  const seen = useRef(reloadToken);
+  useEffect(() => {
+    if (seen.current === reloadToken) return;
+    seen.current = reloadToken;
+    void load();
+  }, [reloadToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const contextUrl = (file: ChatArtifact, inline: boolean) =>
     `${API_BASE}/api/chat-folders/${folder.id}/context/download?path=${encodeURIComponent(file.path)}${inline ? "&inline=1" : ""}`;
@@ -174,7 +161,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
     } finally {
       setUploading(false);
     }
-    await load().catch(console.error);
+    await load();
   }
 
   async function deleteContext(file: ChatArtifact) {
@@ -192,14 +179,14 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
   // with the real directories folded below. On first load of a folder these chat nodes are open ("which chat
   // produced what" is the question one opens a folder view with). Deeper folders stay closed.
   const chatKeys = useMemo(
-    () => artifactTree(artifacts, t).filter((n) => n.kind === "dir" && n.shared).map((n) => n.key),
+    () => artifactTree(artifacts ?? [], t).filter((n) => n.kind === "dir" && n.shared).map((n) => n.key),
     [artifacts, t],
   );
   useEffect(() => {
-    if (!artifacts.length || primedRef.current === folder.id) return;
+    if (!artifacts?.length || primedRef.current === folder.id) return;
     primedRef.current = folder.id;
     setKindDirs(new Set(chatKeys));
-  }, [artifacts.length, chatKeys, folder.id]);
+  }, [artifacts?.length, chatKeys, folder.id]);
   const toggle = (set: (fn: (cur: Set<string>) => Set<string>) => void) => (key: string) =>
     set((cur) => {
       const next = new Set(cur);
@@ -232,10 +219,8 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
           <h1 className="truncate text-[19px] font-medium tracking-tight text-fg">{folder.name}</h1>
           <p className="truncate text-[11.5px] text-dim">
             {chats.length === 1 ? t("1 chat") : t("{n} chats", { n: chats.length })}
-            {" · "}
-            {context.length === 1 ? t("1 context file") : t("{n} context files", { n: context.length })}
-            {" · "}
-            {artifacts.length === 1 ? t("1 artifact") : t("{n} artifacts", { n: artifacts.length })}
+            {context && ` · ${context.length === 1 ? t("1 context file") : t("{n} context files", { n: context.length })}`}
+            {artifacts && ` · ${artifacts.length === 1 ? t("1 artifact") : t("{n} artifacts", { n: artifacts.length })}`}
           </p>
         </div>
         <button
@@ -251,12 +236,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
         <div className="mx-6 mb-2 shrink-0 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-[12px] text-danger">{error}</div>
       )}
 
-      {unread && !loading && (
-        <div role="alert" data-folder-unread className="mx-6 mb-2 flex shrink-0 items-center gap-2 text-[12px] text-danger">
-          <span className="min-w-0 flex-1">{t("Loading failed: {error}", { error: unread })}</span>
-          <button type="button" className={`${ghost} shrink-0`} onClick={() => { void load(); }}>{t("Try again")}</button>
-        </div>
-      )}
+      <Unread of={[contextRead, artifactsRead]} name="folder" className="mx-6 mb-2 shrink-0 px-0" />
 
       <div className="cb-scroll grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto px-6 pb-6 lg:grid-cols-2 lg:overflow-hidden">
         {/* Context: what the user provides. */}
@@ -301,9 +281,9 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
             </label>
           </div>
           <div className="cb-scroll min-h-0 flex-1 overflow-y-auto p-2">
-            {loading ? (
+            {context === null ? !contextRead.reason && (
               <p className="px-3 py-6 text-center text-[12px] text-dim">{t("Loading…")}</p>
-            ) : !known.context ? null : context.length === 0 ? (
+            ) : context.length === 0 ? (
               <p className="px-4 py-8 text-center text-[12px] leading-relaxed text-dim">
                 {t("No context yet. Upload briefings, specifications or sample data — every chat in this folder can then read them.")}
               </p>
@@ -318,7 +298,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
                 locale={locale}
               />
             )}
-            <UnsavedArtifacts owners={[{ id: `folder/${folder.id}` }]} files={known.context ? context : null} onOpen={(file) => openFile("context", file)} />
+            <UnsavedArtifacts owners={[{ id: `folder/${folder.id}` }]} files={context} onOpen={(file) => openFile("context", file)} />
           </div>
         </section>
 
@@ -329,9 +309,9 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
             <p className="truncate text-[11px] text-dim">{t("Results from the chats in this folder — every file is written only in its own chat.")}</p>
           </div>
           <div className="cb-scroll min-h-0 flex-1 overflow-y-auto p-2">
-            {loading ? (
+            {artifacts === null ? !artifactsRead.reason && (
               <p className="px-3 py-6 text-center text-[12px] text-dim">{t("Loading…")}</p>
-            ) : !known.artifacts ? null : artifacts.length === 0 ? (
+            ) : artifacts.length === 0 ? (
               <p className="px-4 py-8 text-center text-[12px] leading-relaxed text-dim">
                 {t("No artifacts in this folder yet.")}
               </p>
@@ -346,7 +326,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
                 locale={locale}
               />
             )}
-            <UnsavedArtifacts owners={chats.map((c) => ({ id: c.id, chatId: c.id, title: c.title }))} files={known.artifacts ? artifacts : null} onOpen={(file) => openFile("artifact", file)} />
+            <UnsavedArtifacts owners={chats.map((c) => ({ id: c.id, chatId: c.id, title: c.title }))} files={artifacts} onOpen={(file) => openFile("artifact", file)} />
           </div>
         </section>
       </div>
@@ -367,7 +347,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
           viewer={{
             imageUrl: (p) => (open.kind === "context" ? contextUrl({ ...open.file, path: p }, true) : artifactUrl({ ...open.file, path: p }, true)),
             open: (p) => {
-              const next = open.kind === "context" ? context.find((x) => x.path === p) : artifacts.find((x) => x.path === p && x.chatId === open.file.chatId);
+              const next = open.kind === "context" ? context?.find((x) => x.path === p) : artifacts?.find((x) => x.path === p && x.chatId === open.file.chatId);
               if (!next) return false;
               void openFile(open.kind, next);
               return true;

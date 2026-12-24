@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   outerLoopInventory, outerLoopChat, outerLoopChatActive, outerLoopChatNotes, deleteOuterLoop, subscribeGlobalEvents,
   type OuterLoopInventory, type OuterLoopChatAgent, type OuterLoopChatState, type OuterLoopNote,
 } from "@/lib/api";
-import { ghostSm, Hint, Loading, Menu, MenuEntry, Modal, Toggle } from "@/components/CbKit";
+import { ghostSm, Hint, Loading, Menu, MenuEntry, Modal, Toggle, Unread } from "@/components/CbKit";
 import { useConfirm } from "@/components/Prompts";
 import { dateLocale, useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 import { OuterLoopEditor } from "@/components/outerloop/OuterLoopEditor";
 import { fixedName, originName, runError, sourceText, ineffectiveText, stateName } from "@/components/outerloop/outerLoopText";
 
@@ -31,42 +32,27 @@ function Marker({ children, tone = "dim" }: { children: React.ReactNode; tone?: 
 export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: string; workspaceId: string; onClose: () => void }) {
   const t = useT();
   const question = useConfirm();
-  const [status, setStatus] = useState<OuterLoopChatState | null>(null);
-  const [notes, setNotes] = useState<OuterLoopNote[] | null>(null);
-  const [additional, setAdditional] = useState(false);
+  const statusRead = useRead<OuterLoopChatState>(chatId, () => outerLoopChat(chatId));
   const [filter, setFilter] = useState("");
+  const notesRead = useRead<{ items: OuterLoopNote[]; additional: boolean }>(`${chatId} ${filter}`, () => outerLoopChatNotes(chatId, { agentId: filter || null, limit: 20 }), chatId);
+  const { value: status, load } = statusRead, loadNotes = notesRead.load;
+  const { items: notes, additional } = notesRead.value ?? notesRead.old ?? { items: null, additional: false };
   const [err, setErr] = useState("");
   const [toggles, setToggles] = useState<string | null>(null);
   // The catalog for the editor comes only when it is needed (most people open the sheet to read).
   const [inventory, setInventory] = useState<OuterLoopInventory | null>(null);
   const [editor, setEditor] = useState<{ agentId: string | null } | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const s = await outerLoopChat(chatId);
-      setStatus(s);
-      setErr("");
-    } catch (e) { setErr((e as Error).message); }
-  }, [chatId]);
-  const loadNotes = useCallback(async (agentId: string) => {
-    try {
-      const n = await outerLoopChatNotes(chatId, { agentId: agentId || null, limit: 20 });
-      setNotes(n.items); setAdditional(n.additional);
-    } catch (e) { setErr((e as Error).message); }
-  }, [chatId]);
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void loadNotes(filter); }, [loadNotes, filter]);
   // A run on this chat changes state ⇒ reload state and notes (the note is created at the end of the run).
   useEffect(() => subscribeGlobalEvents((evt) => {
-    if (evt.type === "outer_loop" && String(evt.chatId ?? "") === chatId) { void load(); void loadNotes(filter); }
-  }), [chatId, filter, load, loadNotes]);
+    if (evt.type === "outer_loop" && String(evt.chatId ?? "") === chatId) { void load(); void loadNotes(); }
+  }), [chatId, load, loadNotes]);
 
   async function more() {
     if (!notes?.length) return;
     try {
       const n = await outerLoopChatNotes(chatId, { agentId: filter || null, limit: 20, before: notes[notes.length - 1].id });
-      setNotes([...notes, ...n.items.filter((x) => !notes.some((y) => y.id === x.id))]);
-      setAdditional(n.additional);
+      notesRead.change((r) => ({ items: [...r.items, ...n.items.filter((x) => !r.items.some((y) => y.id === x.id))], additional: n.additional }));
     } catch (e) { setErr((e as Error).message); }
   }
 
@@ -88,7 +74,7 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
 
   async function erase(a: OuterLoopChatAgent) {
     if (!(await question(t("Delete outer-loop agent “{name}”? Its notes and runs go with it.", { name: a.name }), { ok: t("Delete"), danger: true }))) return;
-    try { await deleteOuterLoop(workspaceId, a.id); await load(); await loadNotes(filter); }
+    try { await deleteOuterLoop(workspaceId, a.id); await load(); await loadNotes(); }
     catch (e) { setErr((e as Error).message); }
   }
 
@@ -118,7 +104,7 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
         agent={editorAgent}
         fresh={editor.agentId === null ? { origin: "chat", chatId } : undefined}
         onClose={() => { setEditor(null); void load(); }}
-        onSaved={() => { outerLoopInventory(workspaceId).then(setInventory).catch(() => {}); }}
+        onSaved={() => { outerLoopInventory(workspaceId).then(setInventory).catch((e) => setErr((e as Error).message)); }}
       />
     );
   }
@@ -138,7 +124,8 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
           </button>
         </div>
         {err && <Hint tone="danger">{err}</Hint>}
-        {!status && !err && <Loading />}
+        {!status && !statusRead.reason && <Loading />}
+        <Unread of={statusRead} name="outer-loop" />
         {status && !status.targetChat && (
           <Hint tone="warn">{status.reason || t("This chat is not a target of the outer loop — it observes regular coding chats.")}</Hint>
         )}
@@ -202,10 +189,11 @@ export function OuterLoopChatSheet({ chatId, workspaceId, onClose }: { chatId: s
               </div>
             )}
           </div>
-          {!notes && !err && <Loading />}
+          {!notes && !notesRead.reason && <Loading />}
+          <Unread of={notesRead} name="outer-loop-notes" className="px-6" />
           {notes && (
             <ol className="min-h-0 flex-1 overflow-y-auto px-6 pb-5" data-outerloop-notes="">
-              {notes.length === 0 && <li className="py-2 text-[12.5px] text-dim">{t("No note on this chat yet.")}</li>}
+              {notesRead.value?.items.length === 0 && <li className="py-2 text-[12.5px] text-dim">{t("No note on this chat yet.")}</li>}
               {notes.map((n) => <NoteRow key={n.id} name={n.agentName || status?.agents.find((a) => a.id === n.agentId)?.name || t("(deleted agent)")} at={n.at} text={n.text} />)}
             </ol>
           )}

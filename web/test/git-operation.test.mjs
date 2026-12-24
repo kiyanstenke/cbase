@@ -44,6 +44,7 @@ const run = (body) => async (replace) => {
       action: (a) => b.doc.querySelector(`[data-git-operation-action="${a}"]`), card: () => b.doc.querySelector("[data-git-operation]"), reread: () => b.w.dispatchEvent(new b.w.Event("focus")), dialog: () => b.doc.querySelector('[role="alertdialog"]') };
     b.on("GET", /^\/api\//, () => ({ status: 404, json: { error: "not found" } }));
     b.on("GET", /^\/api\/projects\/p1\/git(\?|$)/, () => s.tree);
+    b.on("GET", /^\/api\/projects\/p1\/git\/stashes/, () => ({ stashes: [] }));
     b.on("POST", /^\/api\/projects\/p1\/git\/log/, () => ({ commits: [] }));
     b.on("POST", /^\/api\/projects\/p1\/git\/operation/, () => s.answers.shift() ?? { status: 500, json: { error: "one request too many" } });
     s.show = async (t) => { s.tree = t; b.render(b.h(b.M.PromptProvider, null, b.h(b.M.GitSidebar, { apiBase: "/api/projects/p1", projectName: "p" }))); await b.until(() => b.doc.querySelector("[data-git-commit-field]"), "the repo"); };

@@ -19,7 +19,7 @@ import {
   type Chat, type ScheduledJob, type Project, type Workspace,
   SCHEDULED_INSTRUCTIONS_MAX, changeScheduledJob, api, setUpScheduledJob, deleteScheduledJob,
 } from "@/lib/api";
-import { Chevron, Hint, Loading, Modal, ModalTitle, Toggle, field, ghost, primary, quietDanger, select } from "@/components/CbKit";
+import { Chevron, Hint, Loading, Modal, ModalTitle, Toggle, Unread, field, ghost, primary, quietDanger, select } from "@/components/CbKit";
 import { ProviderModel, LevelChoice } from "@/components/ProviderModel";
 import { useConfirm } from "@/components/Prompts";
 import { PERM_MODES, type ProviderMeta } from "@/components/chat/ChatCatalog";
@@ -27,6 +27,7 @@ import { instanceTitle } from "@/components/projects/InstanceDialogs";
 import { chatInstanceOptions, MAIN, type InstanceOption } from "@/lib/instances-tree";
 import { effortDefaultLevel, effortChoiceBody } from "@/lib/effort";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 import {
   DAYS_OF_MONTH, CADENCE_CHOICE, type CadenceForm, type CadenceValue, WEEKDAYS, jobChange, ownTimeZone, formFromJob, foreignZone, levelToSave,
   emptyCadenceForm, planFromForm,
@@ -47,6 +48,8 @@ function fromChat(c: Chat): RunValues {
   };
 }
 
+const NO_PROVIDERS: ProviderMeta[] = [];
+
 export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDeleted }: {
   workspace: Workspace;
   /** The entered project of the page — the preselection of a new job. */
@@ -66,9 +69,9 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
   // The chat's state on opening — "what changed" is computed against it. When creating there is none.
   const [chatState, setChatState] = useState<Chat | null>(null);
   const [expanded, setExpanded] = useState(false);
-  const [providers, setProviders] = useState<ProviderMeta[]>([]);
-  const [active, setActive] = useState("");
-  const [instances, setInstances] = useState<InstanceOption[]>([]);
+  // Without the list "Default" stays: nothing wrong is saved, and the reason stands under "Advanced".
+  const providersRead = useRead("providers", () => api<{ active?: string; providers?: ProviderMeta[] }>("/api/providers"));
+  const providers = providersRead.value?.providers ?? NO_PROVIDERS, active = providersRead.value?.active || "";
   const [error, setError] = useState<string | null>(null);
   // If the chat could not be loaded there are no run values to show: "Advanced" would otherwise show the DEFAULTS (full access,
   // default) as the chat's values, and what was changed there would silently drop on save. Then only instructions and cadence are saved.
@@ -77,13 +80,6 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
   // The job as this dialog stored it when the chat's half of a save failed: the next try sends only what is still missing.
   const [stored, setStored] = useState<ScheduledJob | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    api<{ active?: string; providers?: ProviderMeta[] }>("/api/providers")
-      .then((d) => { if (!cancelled) { setProviders(d.providers || []); setActive(d.active || ""); } })
-      .catch(() => { /* without the list "Default" stays — nothing wrong is saved */ });
-    return () => { cancelled = true; };
-  }, []);
   useEffect(() => {
     if (!job?.chatId) return;
     let cancelled = false;
@@ -95,15 +91,9 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
   // The instances of the chosen project — only when creating and only for a converted project (like a new chat's instance choice,
   // components/chat/chatInstance.ts); without a read list there is no choice and the default stays main.
   const converted = Boolean(values.projectId && workspace.projects.find((p) => p.id === values.projectId)?.instance?.converted);
-  useEffect(() => {
-    setInstances([]);
-    if (!fresh || !values.projectId || !converted) return;
-    let cancelled = false;
-    api<Project[]>("/api/projects")
-      .then((l) => { if (!cancelled && Array.isArray(l)) setInstances(chatInstanceOptions(l.find((p) => p.id === values.projectId)?.instance ?? null)); })
-      .catch(() => { /* without an answer no choice */ });
-    return () => { cancelled = true; };
-  }, [fresh, values.projectId, converted]);
+  const instancesRead = useRead<InstanceOption[]>(fresh && converted ? values.projectId : null, async () =>
+    chatInstanceOptions((await api<Project[]>("/api/projects")).find((p) => p.id === values.projectId)?.instance ?? null));
+  const instances = instancesRead.value ?? [];
 
   const result = useMemo(() => planFromForm(form), [form]);
   const set = <K extends keyof RunValues>(k: K, v: RunValues[K]) => setValues((w) => ({ ...w, [k]: v }));
@@ -278,6 +268,7 @@ export function JobDialog({ workspace, projectId, job, onClose, onSaved, onDelet
                 </label>
               )}
             </div>
+            <Unread of={[instancesRead, providersRead]} name="job-choices" className="px-0" />
             {!fresh && <p className="-mt-1 text-[12px] text-dim">{t("You switch the instance in the chat's header.")}</p>}
             <label className="flex min-w-0 flex-col gap-1">
               <span className={lab}>{t("Permission mode")}</span>

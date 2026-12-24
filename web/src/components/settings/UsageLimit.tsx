@@ -26,7 +26,7 @@ export function UsageLimit() {
   const [error, setError] = useState("");
   // Automatic continuation at the limit (default: on) + the runs currently waiting.
   const [autoOn, setAutoOn] = useState<boolean | null>(null);
-  const [waiting, setWaiting] = useState<LimitWait[]>([]);
+  const [waiting, setWaiting] = useState<LimitWait[] | null>(null);
   // Credit gate (default: OFF — it holds back work, which may only happen on explicit request).
   // OWN route, own state, own loading: the two toggles are two settings with two defaults and two side effects. If one
   // route fails, the other toggle must stay operable.
@@ -44,6 +44,9 @@ export function UsageLimit() {
   }, (g) => { setGateOn(g.on); setThreshold(g.threshold); });
   const unknown = <span className="text-[12.5px] text-dim" title={t("Not known yet")} data-unknown>—</span>;
 
+  // The switch is stored by then: a list that cannot be read stays as it is, with the reason, and turns no switch back.
+  const readWaiting = () => api<{ waiting: LimitWait[] }>("/api/auto-continue").then((d) => setWaiting(d.waiting || []), (e) => setError(String((e as Error).message)));
+
   async function toggleAuto(next: boolean) {
     setAutoOn(next); // optimistic
     try {
@@ -53,7 +56,7 @@ export function UsageLimit() {
       // belong to the toggle below. So reload the list instead of emptying it; an empty box would be a claim about rows
       // that are still there.
       if (!r.enabled) {
-        try { setWaiting((await api<{ waiting: LimitWait[] }>("/api/auto-continue")).waiting || []); } catch { setWaiting([]); }
+        await readWaiting();
       }
     } catch (e) { setAutoOn(!next); setError(String((e as Error).message)); }
   }
@@ -69,7 +72,7 @@ export function UsageLimit() {
       // On switching OFF the server immediately releases the runs parked by the gate. Leaving the old waiting list would
       // be a claim about runs that are long running again.
       if (!state.on) {
-        try { setWaiting((await api<{ waiting: LimitWait[] }>("/api/auto-continue")).waiting || []); } catch {}
+        await readWaiting();
       }
     } catch (e) { setGateOn(!next); setError(String((e as Error).message)); }
   }
@@ -91,7 +94,7 @@ export function UsageLimit() {
 
       {/* The waiting list: STATE ("these runs are stuck right now"), hence above the toggles. Without waiting runs it is
           not there at all — the overview counts them, an empty box would be mere noise here. */}
-      {waiting.length > 0 && (
+      {!!waiting?.length && (
         <div className="cb-kit-pane cb-kit-pane-warn mb-5 rounded-2xl p-4" data-usage-waitlist>
           <p className="text-[13px] font-semibold">{t("Waiting for a reset")}</p>
           <ul className="mt-1.5 space-y-0.5">

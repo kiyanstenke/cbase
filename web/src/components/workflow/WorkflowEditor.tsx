@@ -8,12 +8,13 @@ import { WorkflowSettings, type WfeProvider } from "@/components/workflow/Workfl
 import { ADDABLE, BADGE_CARD, ENTRY, TYPE, WorkflowBadge, icon } from "@/components/workflow/WorkflowBadge";
 import { Info } from "@/components/workflow/PlaceholderChips";
 import { iconBtn } from "@/components/workflow/workflowForm";
-import { BackButton, Hint, Search, pillSm } from "@/components/CbKit";
+import { BackButton, Hint, Search, Unread, pillSm } from "@/components/CbKit";
 import { NODE_H, NODE_W, branchKey, cycleEdges, pathOf, pointAlong, route, routeToPoint, wire, type OutPort, type Pos, type Rect, type Side } from "@/lib/graph-geometry";
 import { effectiveCaps, nodeModes, nodesOnCycle, checksEffective, type WfRule } from "@/lib/workflow-node-form";
 import { afterSaving, savedElsewhere, stepsChanged } from "@/lib/workflow-save";
 import { useConfirm } from "@/components/Prompts";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 
 // Visual flow builder: nodes as DOM, edges as SVG, pan/zoom/drag by hand — no graph library is
 // needed and the look matches the rest of the app.
@@ -129,6 +130,8 @@ const FitIcon = () => icon(<><path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-
 const ChevronRight = () => icon(<><path d="m9 18 6-6-6-6" /></>, 14);
 const BellIcon = ({ size = 12 }: { size?: number }) => icon(<><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></>, size);
 
+const NO_PROVIDERS: WfeProvider[] = [];
+
 export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSaved }: {
   base: string;              // e.g. /api/workspaces/<id>/workflows
   id: string;
@@ -151,9 +154,10 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
   const [run, setRun] = useState<WorkflowRunSettings>(EMPTY_RUN);
   // ALL providers, including unconnected ones — the modal does the `connected` filtering (provider/model
   // among the connected ones, effort levels from the whole list).
-  const [providers, setProviders] = useState<WfeProvider[]>([]);
+  const providersRead = useRead("providers", () => api<{ active?: string; providers: WfeProvider[] }>("/api/providers"));
+  const providers = providersRead.value?.providers ?? NO_PROVIDERS;
   // The globally active provider: "Default (global)" in the run is computed with it, not with "".
-  const [activeProvider, setActiveProvider] = useState("");
+  const activeProvider = providersRead.value?.active || "";
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -204,12 +208,6 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
     api<Workflow>(`${base}/${id}`).then((w) => { if (alive) take(w); }).catch((e) => { if (alive) setError(String(e)); });
     return () => { alive = false; };
   }, [base, id, take]);
-
-  useEffect(() => {
-    api<{ active?: string; providers: WfeProvider[] }>("/api/providers")
-      .then((d) => { setProviders(d.providers || []); setActiveProvider(d.active || ""); })
-      .catch(() => { /* choice stays empty = "as usual" */ });
-  }, []);
 
   const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes]);
 
@@ -1129,6 +1127,7 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
           state and saving stay here. */}
       {metaOpen && (
         <Sheet onClose={() => setMetaOpen(false)} width={760} height={560} label={t("Workflow settings")}>
+          <Unread of={providersRead} name="providers" className="shrink-0 px-5 pt-3" />
           <WorkflowSettings
             name={name}
             description={description}

@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { useRead, type Read } from "@/lib/useRead";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { AnimatedSwitch } from "@/components/AnimatedSwitch";
-import { Modal, Segments, field, ghost, primary } from "@/components/CbKit";
+import { Modal, Segments, Unread, field, ghost, primary } from "@/components/CbKit";
 import { ModelChoice } from "@/components/ModelChoice";
 import { AgentMcpChoiceList, type AgentMcpChoice } from "@/components/AgentMcpChoice";
 
@@ -60,7 +61,7 @@ export function AgentDialog({
   workspaceId: string;
   projectId: string | null;
   /** The skills on offer: the catalog of the place the agent lives in. */
-  skills: SkillChoice[];
+  skills: Read<SkillChoice[]>;
   onSave: (d: AgentDraft) => Promise<void>;
   onClose: () => void;
 }) {
@@ -70,21 +71,18 @@ export function AgentDialog({
   const [err, setErr] = useState("");
   // A stored name the list no longer knows stays visible and can be unchecked; otherwise it would vanish silently on open and
   // starting the subagent would fail with "not found" without anyone seeing the reason in the dialog.
-  const orphaned = d.skills.filter((n) => !skills.some((s) => s.name === n));
+  const orphaned = skills.value ? d.skills.filter((n) => !skills.value!.some((s) => s.name === n)) : [];
   const toggleSkill = (name: string, on: boolean) =>
     setD({ ...d, skills: on ? [...d.skills.filter((x) => x !== name), name] : d.skills.filter((x) => x !== name) });
 
   // Providers that can PROVIDE a subagent: every connected provider with models. cbase_agent starts Claude/Codex (own CLI,
   // runs/agents.js) like third-party providers (loop engine), so do not filter on `ownsAgentLoop`.
-  const [hosts, setHosts] = useState<ProviderInfo[]>([]);
-  useEffect(() => {
-    api<{ providers: ProviderInfo[] }>("/api/providers")
-      .then((r) => setHosts((r.providers || []).filter((p) => p.connected && p.models.length)))
-      .catch(() => setHosts([])); // the provider list is a convenience; without it the tiers stay selectable
-  }, []);
+  const providers = useRead("providers", async () =>
+    ((await api<{ providers: ProviderInfo[] }>("/api/providers")).providers || []).filter((p) => p.connected && p.models.length));
+  const hosts = providers.value ?? [];
   // A stored value that appears in no group (provider removed, model retired) must stay visible anyway; otherwise opening the
   // dialog silently resets the agent.
-  const known = d.model === ""
+  const known = d.model === "" || !providers.value
     || hosts.some((p) => p.models.some((m) => `${p.id}::${m.id}` === d.model));
 
   return (
@@ -167,7 +165,7 @@ export function AgentDialog({
                   onChoice={(model) => setD({ ...d, model })}
                   top={[
                     { value: "", label: t("Inherit from chat") },
-                    ...(!known ? [{ value: d.model, label: d.model, warn: true }] : []),
+                    ...(!known || (d.model && !providers.value) ? [{ value: d.model, label: d.model, warn: !known }] : []),
                   ]}
                   groups={[
                     ...hosts.map((p) => ({ key: p.id, label: p.label, options: p.models.filter((m) => m.id).map((m) => ({ value: `${p.id}::${m.id}`, label: m.label })) })),
@@ -176,6 +174,7 @@ export function AgentDialog({
                   className="w-fit max-w-[320px]"
                   data={{ "data-agent-model": "" }}
                 />
+                <Unread of={providers} name="providers" />
                 <span className="mt-0.5 block text-[11.5px] leading-relaxed text-dim">
                   {t("A provider from the list starts the subagent there — even when the chat runs on another provider (via cbase_agent that works from any chat). Only the Claude CLI's built-in Agent tool cannot; there the subagent inherits the chat model.")}
                 </span>
@@ -185,11 +184,11 @@ export function AgentDialog({
                 <span className="text-[11.5px] leading-relaxed text-dim">
                   {t("Checked skills are placed in full into the subagent's system prompt — it does not need to fetch them with cbase_skill. Each one costs its full length on every start.")}
                 </span>
-                {skills.length === 0 && orphaned.length === 0 ? (
+                {skills.value === null ? <Unread of={skills} name="skills" /> : skills.value.length === 0 && orphaned.length === 0 ? (
                   <span className="rounded-xl bg-bg px-3 py-2 text-[12px] text-dim">{t("No skills here yet — create them under Coding → Skills.")}</span>
                 ) : (
                   <div className="cb-scroll max-h-[220px] overflow-y-auto rounded-xl bg-bg p-1" data-agent-skills>
-                    {skills.map((s) => {
+                    {skills.value.map((s) => {
                       const on = d.skills.includes(s.name);
                       return (
                         <label key={s.name} className={`flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-1.5 transition-colors ${on ? "bg-accent/8" : "hover:bg-hover"}`}>

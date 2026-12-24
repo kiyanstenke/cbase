@@ -26,7 +26,7 @@ const artifacts = run(async (s, b) => {
   await b.settle();
   assert.ok(!NONE.test(s.text()), "on the way: nothing is claimed");
   first.give(down);
-  const notice = () => b.doc.querySelector("[data-artifacts-unread]");
+  const notice = () => b.doc.querySelector('[data-unread="artifacts"]');
   await b.until(notice, "the reason");
   assert.match(notice().textContent, /container is starting/);
   assert.ok(!NONE.test(s.text()), "a failed read is no empty list");
@@ -44,7 +44,7 @@ const cameBack = run(async (s, b) => {
   b.on("GET", /^\/api\/chats\/A\/artifacts$/, () => answer());
   await s.go("A");
   await showArtifacts(b);
-  await b.until(() => b.doc.querySelector("[data-artifacts-unread]"), "the reason");
+  await b.until(() => b.doc.querySelector('[data-unread="artifacts"]'), "the reason");
   await s.go("B");
   await b.until(() => NONE.test(s.text()), "B has none, and says so");
   const again = held();

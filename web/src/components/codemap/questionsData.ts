@@ -8,17 +8,28 @@ import {
   type QuestionChip, type QuestionPatch, type QuestionPrefs, type QuestionThread, type QuestionTurn,
 } from "@/lib/api";
 import { warmDue } from "@/lib/codemap-questions";
+import { useRead } from "@/lib/useRead";
 import type { ProviderMeta } from "@/components/ProviderModel";
 
 /** A provider of `/api/providers` with what the effort choice reads (lib/effort.ts `EffortCatalog`). */
 export type QuestionProvider = ProviderMeta & { defaultModel?: string; defaultEffort?: string; caps?: { effort?: boolean }; models: { id: string; label: string; efforts?: string[] }[] };
 
+const NO_PROVIDERS: QuestionProvider[] = [], NO_THREADS: QuestionThread[] = [];
+
 export function useQuestions(projectId: string | null, instance: string | null, active: boolean) {
-  const [prefs, setPrefsRaw] = useState<QuestionPrefs>(QUESTION_PREFS_DEFAULT);
-  const [providers, setProviders] = useState<QuestionProvider[]>([]);
-  const [globalProvider, setGlobalProvider] = useState("");
+  // Prefs and the model list: once the column is used.
+  const used = useRef(false);
+  if (active) used.current = true;
+  const prefsRead = useRead(used.current ? "prefs" : null, questionsPrefsGet), setPrefsRaw = prefsRead.change;
+  const prefs = prefsRead.value ?? QUESTION_PREFS_DEFAULT;
+  const providersRead = useRead(used.current ? "providers" : null, () => api<{ active?: string; providers?: QuestionProvider[] }>("/api/providers"));
+  const providers = providersRead.value?.providers ?? NO_PROVIDERS, globalProvider = providersRead.value?.active ?? "";
   const [marks, setMarks] = useState<ReadonlyMap<string, number>>(new Map());
-  const [threads, setThreads] = useState<QuestionThread[]>([]);
+  // null = not read: no "0" and no empty sentence then.
+  const [threadsRead, setThreads] = useState<QuestionThread[] | null>(null);
+  const threads = threadsRead ?? NO_THREADS;
+  const [threadsReason, setThreadsReason] = useState("");
+  const listRead = useRef(false);
   const [listQuery, setListQuery] = useState<{ archived: boolean; q: string; fn: string | null }>({ archived: false, q: "", fn: null });
   const [openId, setOpenId] = useState<string | null>(null);
   const [opened, setOpened] = useState<QuestionThread | null>(null);
@@ -37,16 +48,6 @@ export function useQuestions(projectId: string | null, instance: string | null, 
     return () => { off = true; };
   }, [projectId, tick]);
 
-  // Prefs and the model list: once the column is used.
-  const loadedMeta = useRef(false);
-  useEffect(() => {
-    if (!active || loadedMeta.current) return;
-    loadedMeta.current = true;
-    questionsPrefsGet().then(setPrefsRaw).catch(() => { /* the default stays */ });
-    api<{ active?: string; providers?: QuestionProvider[] }>("/api/providers")
-      .then((d) => { setProviders(d.providers ?? []); setGlobalProvider(d.active ?? ""); })
-      .catch(() => { /* the picker shows the stored value */ });
-  }, [active]);
 
   // The thread list for the query (archive, search, function filter).
   useEffect(() => {
@@ -55,8 +56,8 @@ export function useQuestions(projectId: string | null, instance: string | null, 
     // A search waits until the typing pauses: every reload settles the threads and computes digests on the server.
     const timer = setTimeout(() => {
       questionsList(projectId, { archived: listQuery.archived, q: listQuery.q, fn: listQuery.fn ?? undefined })
-        .then((l) => { if (!off) { setThreads(l); setError(null); } })
-        .catch((e) => { if (!off) fail(e); });
+        .then((l) => { if (!off) { listRead.current = true; setThreads(l); setThreadsReason(""); setError(null); } })
+        .catch((e) => { if (off) return; if (listRead.current) fail(e); else setThreadsReason(String((e as Error)?.message || e)); });
     }, listQuery.q ? QUESTION_SEARCH_PAUSE_MS : 0);
     return () => { off = true; clearTimeout(timer); };
   }, [projectId, active, listQuery, tick]);
@@ -145,7 +146,7 @@ export function useQuestions(projectId: string | null, instance: string | null, 
     if (openId) { await patch(openId, { provider: p.provider, model: p.model, effort: p.effort }); return; }
     setPrefsRaw(p);
     try { setPrefsRaw(await questionsPrefsPut(p)); } catch (e) { fail(e); }
-  }, [openId, patch]);
+  }, [openId, patch, setPrefsRaw]);
 
   // FK14: warm the agent on focus, at most once a minute for the same project, instance and model.
   const lastWarm = useRef<{ key: string; at: number } | null>(null);
@@ -159,7 +160,7 @@ export function useQuestions(projectId: string | null, instance: string | null, 
   }, [projectId, openId, instance, prefs]);
 
   return {
-    prefs, providers, globalProvider, marks, threads, listQuery, setListQuery, openId, opened, turns, error, setError,
+    prefs, providers, globalProvider, marks, threads, reads: { choice: [prefsRead, providersRead], threads: { value: threadsRead, reason: threadsReason, again: refresh } }, listQuery, setListQuery, openId, opened, turns, error, setError,
     open, ask, stop, patch, remove, choose, warm,
   };
 }

@@ -61,7 +61,7 @@ const unreadableInFolder = run(async (s, b) => {
   s.put("A:a.json", '"one"');
   s.broken.add("list");
   s.folder();
-  await b.until(() => b.doc.querySelector("[data-folder-unread]") || /No artifacts in this folder/.test(s.text()), "the lists");
+  await b.until(() => b.doc.querySelector('[data-unread="folder"]') || /No artifacts in this folder/.test(s.text()), "the lists");
   assert.doesNotMatch(s.text(), /No artifacts in this folder/);
   s.broken.clear();
   s.broken.add("A:a.json");
@@ -148,7 +148,7 @@ test("counter-tests: each sabotage is caught", async () => {
     ["the error is the content, with a draft", unreadableWithDraft, { [PANE]: [["setArtifactReading(failedReading(e));", '{ setArtifactContent({ ...artifact, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: String(e) }); setArtifactReading("idle"); }']] }],
     ["the older version is offered after a failed reading", unreadableWithDraft, { [MODAL]: [["const theirs = !failed ? editable : null;", "const theirs = editable;"]] }],
     ["the error is the content (folder)", unreadableInFolder, { [FOLDER]: [["if (isOpen()) setReading(failedReading(e));", 'if (isOpen()) { setOpenContent({ ...file, offset: 0, nextOffset: null, truncated: false, encoding: "utf8", content: String(e) }); setReading("idle"); }']] }],
-    ["an unread list is empty", unreadableInFolder, { [FOLDER]: [["!known.artifacts ? null : ", ""]] }],
+    ["an unread list is empty", unreadableInFolder, { [FOLDER]: [["artifacts = artifactsRead.value;", "artifacts = artifactsRead.value ?? [];"]] }],
     ["the lost text is not offered (chat)", lost, { [UNSAVED]: [["if (!missing.length) return null;", "return null;"]] }],
     ["the lost text is not taken up", lost, { [MODAL]: [["failed?.missing && !base && draftId", "!base && false && draftId"]] }],
     ["the lost text comes back with LF", lost, { [MODAL]: [['ending: kept.crlf ? "\\r\\n" : "\\n"', 'ending: "\\n"']] }],

@@ -704,6 +704,7 @@
     "task-list.test.mjs",
     "skills.test.mjs",
     "silent-writes.test.mjs",
+    "unread-panes.test.mjs",
     "slash-switch.test.mjs",
     "slash.test.mjs",
     "jumps.test.mjs",

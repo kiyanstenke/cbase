@@ -1,14 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { api, type Agent, type AgentMeta, type ProjectAgents, type SkillMeta } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { told } from "@/lib/told";
+import { useRead } from "@/lib/useRead";
 import { useConfirm } from "@/components/Prompts";
 import { AgentDialog, type AgentDraft, type SkillChoice } from "@/components/AgentDialog";
 import { OriginSection, OriginMarker } from "@/components/Origin";
 import {
-  FACTS, Fact, Tile, LIST_ROW, EmptyRow, Menu, MenuEntry, COLUMN_WIDTH, SYM, Toggle, PagesHeader, RowsArrow, primary,
+  FACTS, Fact, Tile, LIST_ROW, EmptyRow, Menu, MenuEntry, COLUMN_WIDTH, SYM, Toggle, PagesHeader, RowsArrow, Unread, primary,
 } from "@/components/CbKit";
 
 // Subagent management. Workspace level: CRUD of workspace agents. Project level: the project's own agents (CRUD) PLUS the
@@ -50,48 +51,35 @@ function summary(proj: boolean, own: Agent[], ws: Agent[], t: ReturnType<typeof 
 export function AgentsPane({ workspaceId, projectId }: { workspaceId: string; projectId: string | null }) {
   const t = useT();
   const question = useConfirm();
-  const [wsAgents, setWsAgents] = useState<Agent[]>([]);
-  const [projAgents, setProjAgents] = useState<Agent[]>([]);
-  // `null` = not loaded yet. Empty is not unknown: while the answer is missing, no sentence about the workspace agents shows,
-  // and an empty list only says "none" after loading.
-  const [loaded, setLoaded] = useState(false);
-  const [standard, setStandard] = useState<"on" | "off" | null>(null);
   const [draft, setDraft] = useState<AgentDraft | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
   // The skills an agent can get here: the effective catalog of this place — in a project its own plus the adopted workspace
   // skills, in a workspace all (with origin). Same computation as for a chat's catalog (`effective-skills`), because the
   // start resolves against exactly that.
-  const [skills, setSkills] = useState<SkillChoice[]>([]);
+  const skillsUrl = `/api/workspaces/${workspaceId}/effective-skills${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`;
+  const skills = useRead<SkillChoice[]>(skillsUrl, async () =>
+    (await api<(SkillMeta & { originProject?: string })[]>(skillsUrl)).map((s) => ({ name: s.name, description: s.description, originProject: s.originProject || "" })));
 
   const wsBase = `/api/workspaces/${workspaceId}/agents`;
   const projBase = projectId ? `/api/projects/${projectId}/agents` : null;
 
-  const load = useCallback(async () => {
-    if (projectId) {
-      const r = await api<ProjectAgents>(`/api/projects/${projectId}/agents`);
-      setProjAgents(r.projectAgents || []);
-      setWsAgents(r.workspaceAgents || []);
- // An older server does not send the field — the old sentence (opt-in) applies.
-      setStandard(r.wsAgentsDefault === "on" ? "on" : "off");
-    } else {
-      setWsAgents(await api<AgentMeta[]>(wsBase) as Agent[]);
-      setProjAgents([]);
-      setStandard(null);
-    }
-    setLoaded(true);
-    try {
-      const q = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
-      const list = await api<(SkillMeta & { originProject?: string })[]>(`/api/workspaces/${workspaceId}/effective-skills${q}`);
-      setSkills(list.map((s) => ({ name: s.name, description: s.description, originProject: s.originProject || "" })));
-    } catch { setSkills([]); } // the list is a convenience — the dialog then shows "no skills"
-  }, [workspaceId, projectId]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setLoaded(false); load().catch(console.error); }, [load]);
+  type Agents = { ws: Agent[]; proj: Agent[]; standard: "on" | "off" | null };
+  const read = useRead<Agents>(projBase ?? wsBase, async () => {
+    if (!projBase) return { ws: await api<AgentMeta[]>(wsBase) as Agent[], proj: [], standard: null };
+    const r = await api<ProjectAgents>(projBase);
+    // An older server does not send `wsAgentsDefault` — the old sentence (opt-in) applies.
+    return { proj: r.projectAgents || [], ws: r.workspaceAgents || [], standard: r.wsAgentsDefault === "on" ? "on" : "off" };
+  });
+  const load = () => Promise.all([read.load(), skills.load()]);
+  // Empty is not unknown: while the answer is missing, no sentence about the workspace agents shows, and only a list that was read says "none".
+  const loaded = read.value !== null;
+  const { ws: wsAgents, proj: projAgents, standard } = read.value ?? { ws: [], proj: [], standard: null };
 
-  async function editAgent(scope: "ws" | "proj", id: string) {
+  const editAgent = told(async (scope: "ws" | "proj", id: string) => {
     const base = scope === "proj" ? projBase! : wsBase;
     const ag = await api<Agent>(`${base}/${id}`);
     setDraft({ editing: id, scope, name: ag.name, description: ag.description, tools: ag.tools, model: ag.model, body: ag.body, skills: skillList(ag.skills), mcp: ag.mcp || {} });
-  }
+  }, (msg) => alert(t("Error: {msg}", { msg })));
   async function saveAgent(d: AgentDraft) {
     const base = d.scope === "proj" ? projBase! : wsBase;
  // Always send `mcp`: the dialog shows the whole choice, so it is the declaration (empty = no server).
@@ -178,10 +166,11 @@ export function AgentsPane({ workspaceId, projectId }: { workspaceId: string; pr
             <button type="button" onClick={() => setDraft(newDraft("proj"))} className={primary}>{t("+ Project subagent")}</button>
           </PagesHeader>
 
+          <Unread of={read} name="agents" />
           <div className="flex flex-col gap-8">
           {/* Own first: this project's agents. */}
           <OriginSection kind="project" hint={t("Only in this project's chats and in workspace chats — other projects don't see them.")}>
-            {(loaded || projAgents.length > 0) && (
+            {loaded && (
               <div className="flex shrink-0 flex-col gap-0.5">
                 {projAgents.length === 0
                   ? <EmptyRow create={() => setDraft(newDraft("proj"))}>{t("No project subagents yet.")}</EmptyRow>
@@ -192,7 +181,7 @@ export function AgentsPane({ workspaceId, projectId }: { workspaceId: string; pr
 
           {/* Inherited below: the workspace agents with their switch for this project — one step quieter. */}
           <OriginSection kind="workspace" hint={wsHint}>
-            {(loaded || wsAgents.length > 0) && <div className="flex shrink-0 flex-col gap-0.5">
+            {loaded && <div className="flex shrink-0 flex-col gap-0.5">
               {wsAgents.length === 0 && <EmptyRow>{t("No workspace subagents.")}</EmptyRow>}
               {wsAgents.map((a) => (
                 <div key={a.id} className={`${LIST_ROW} items-center hover:bg-hover`}>
@@ -222,7 +211,8 @@ export function AgentsPane({ workspaceId, projectId }: { workspaceId: string; pr
           <PagesHeader title={t("Subagents")} under={under}>
             <button type="button" onClick={() => setDraft(newDraft("ws"))} className={primary}>{t("+ Subagent")}</button>
           </PagesHeader>
-          {(loaded || wsAgents.length > 0) && (
+          <Unread of={read} name="agents" />
+          {loaded && (
             <div className="flex shrink-0 flex-col gap-0.5" data-agents-list>
               {wsAgents.length === 0
                 ? <EmptyRow create={() => setDraft(newDraft("ws"))}>{t("No subagents yet.")}</EmptyRow>

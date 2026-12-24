@@ -35,7 +35,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Markdown } from "@/components/Markdown";
-import { Chevron, Hint, useFlat } from "@/components/CbKit";
+import { Chevron, Hint, Unread, useFlat } from "@/components/CbKit";
 import { agendaProgress, agendaEmpty, upkeepExplanation, sinceText, visibleRows, doneLeaves, revealPoint, searchSteps, AGENDA_STAGES, type AgendaRow } from "@/lib/agenda";
 import { proofsPerItem, loadTimelineProofs, subscribeGlobalEvents, loadAgendaPoint, type AgendaStep, type AgendaArchiveEntry, type AgendaArchiveHit, type TimelineEvent } from "@/lib/api";
 import { dateLocale } from "@/lib/i18n";
@@ -533,7 +533,8 @@ export function AgendaPanel({ t, chatId, projectId = null }: { t: T; chatId: str
           <ul data-agenda-hits className="mt-2">
             {activeHits.map((h) => <HitRow key={h.point.id} id={h.point.id} text={h.point.text} status={h.point.status} path={h.path} archived={false} t={t} onPick={() => pickActive(h.point.id)} />)}
             {archivedHits.hits.map((h) => <HitRow key={`a:${h.id}`} id={h.id} text={h.text} status={h.status} path={h.path} archived t={t} onPick={() => pickArchived(h)} />)}
-            {activeHits.length === 0 && archivedHits.hits.length === 0 && !archivedHits.searching && (
+            {archivedHits.read.reason && <li><Unread of={archivedHits.read} name="agenda-archive-hits" /></li>}
+            {activeHits.length === 0 && archivedHits.hits.length === 0 && !archivedHits.searching && !archivedHits.read.reason && (
               <li className="py-2 text-center text-[12px] text-dim">{t("No matches")}</li>
             )}
           </ul>

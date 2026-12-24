@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, loadNgrokAccess, type GitlabAccount, type NgrokAccess } from "@/lib/api";
+import { useEffect, useState, type ReactNode } from "react";
+import { api, loadNgrokAccess, type GitlabAccount } from "@/lib/api";
 import { AnimatedSwitch } from "@/components/AnimatedSwitch";
 import { GitlabSettings } from "@/components/settings/GitlabSettings";
 import { NgrokSettings } from "@/components/settings/NgrokSettings";
 import { NGROK_ACCESS_CHANGED } from "@/lib/preview-links";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 
 // Settings → Integrations (the services you can connect cbase to, each with its original logo as SVG). On the left the services with
 // logo and state, on the right the chosen one — each service its own component (`GitlabSettings`, `NgrokSettings`), the page holds
@@ -14,7 +15,7 @@ import { useT } from "@/lib/i18n";
 //
 // The page loads the list's state itself, because the service not chosen is not mounted. After that it follows the services: GitLab
 // reports its accounts after every load (`onAccounts`), ngrok through the window event that `NgrokSettings` throws after every save.
-// `null` means "not loaded yet" — never "not connected".
+// `null` means "not read" — never "not connected"; a failed read says so in the list, choosing the service names the reason.
 //
 // Below 600 px stage width (phone width, narrow window) the list becomes a horizontal bar above the service.
 
@@ -59,24 +60,24 @@ export function IntegrationsSettings({ start }: { start?: string }) {
   // If a jump comes from outside while the page is already open, it follows.
   useEffect(() => { if (isService(start)) setChoice(start); }, [start]);
 
-  const [accounts, setAccounts] = useState<GitlabAccount[] | null>(null);
-  const [access, setAccess] = useState<NgrokAccess | null>(null);
-  const loadNgrok = useCallback(() => { loadNgrokAccess().then(setAccess).catch(() => {}); }, []);
+  const gitlab = useRead("gitlab", async () => (await api<{ accounts: GitlabAccount[] }>("/api/gitlab/accounts")).accounts);
+  const ngrok = useRead("ngrok", loadNgrokAccess);
+  const accounts = gitlab.value, access = ngrok.value;
+  const loadNgrok = ngrok.load;
   useEffect(() => {
-    api<{ accounts: GitlabAccount[] }>("/api/gitlab/accounts").then((r) => setAccounts(r.accounts)).catch(() => {});
-    loadNgrok();
     window.addEventListener(NGROK_ACCESS_CHANGED, loadNgrok);
     return () => window.removeEventListener(NGROK_ACCESS_CHANGED, loadNgrok);
   }, [loadNgrok]);
+  const open = (read: { reason: string }): Situation => (read.reason ? { text: t("could not be loaded"), tone: "error" } : { text: t("…"), tone: "open" });
 
   const situation = (k: ServiceKey): Situation => {
     if (k === "gitlab") {
-      if (!accounts) return { text: t("…"), tone: "open" };
+      if (!accounts) return open(gitlab);
       if (accounts.some((a) => a.status)) return { text: t("Error on an account"), tone: "error" };
       if (accounts.length === 0) return { text: t("not connected"), tone: "off" };
       return { text: accounts.length === 1 ? t("1 account connected") : t("{n} accounts connected", { n: accounts.length }), tone: "ok" };
     }
-    if (!access) return { text: t("…"), tone: "open" };
+    if (!access) return open(ngrok);
     if (access.error) return { text: t("Access error"), tone: "error" };
     if (!access.authtoken) return { text: t("not connected"), tone: "off" };
     return { text: access.mode === "names" ? t("own name per link") : t("dev address only"), tone: "ok" };
@@ -96,7 +97,7 @@ export function IntegrationsSettings({ start }: { start?: string }) {
           return (
             <button
               key={d.key}
-              onClick={() => setChoice(d.key)}
+              onClick={() => { setChoice(d.key); if (d.key === "ngrok" && !access) void loadNgrok(); }}
               aria-current={on ? "page" : undefined}
               data-integration={d.key}
               className={`flex shrink-0 items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors @[600px]/kit:w-full ${
@@ -118,7 +119,7 @@ export function IntegrationsSettings({ start }: { start?: string }) {
 
       <div className="min-w-0 flex-1">
         <AnimatedSwitch token={choice}>
-          {active.key === "gitlab" ? <GitlabSettings onAccounts={setAccounts} /> : <NgrokSettings />}
+          {active.key === "gitlab" ? <GitlabSettings onAccounts={gitlab.change} /> : <NgrokSettings />}
         </AnimatedSwitch>
       </div>
     </div>

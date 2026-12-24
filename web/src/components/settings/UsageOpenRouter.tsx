@@ -7,6 +7,8 @@ import {
   type ModelPrices, type UsageWindow, type UsageModel, type UsageConsumption, type UsageHistory, type OpenRouterCredit,
 } from "@/lib/api";
 import { dateLocale, useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
+import { Unread } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
 import {
   ChatList, WindowBar, BackgroundList, ModelList, TokenSurface, HistoryProgressBar, sumKnown, usd, beforeText,
@@ -44,29 +46,18 @@ export function UsageOpenRouter() {
   const t = useT();
   const loc = dateLocale();
   const [window, setWindow] = useState<UsageWindow>("30d");
-  const [data, setData] = useState<UsageConsumption | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [credit, setCredit] = useState<OpenRouterCredit | null | "error">(null);
-  const [prices, setPrices] = useState<Record<string, ModelPrices> | null>(null);
-  const [history, setHistory] = useState<UsageHistory | null>(null);
+  const pricesRead = useRead<Record<string, ModelPrices>>("prices", loadOpenRouterPrices);
+  const historyRead = useRead<UsageHistory>("history", () => loadHistory(OPENROUTER_ID, 30));
+  const prices = pricesRead.value, history = historyRead.value;
+  // While another window is on its way the old one stays, dimmed.
+  const read = useRead<UsageConsumption>(window, () => loadConsumption(OPENROUTER_ID, window), "consumption");
+  const data = read.value ?? read.old, loading = !read.value && !read.reason;
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    loadConsumption(OPENROUTER_ID, window)
-      .then((v) => { if (!cancelled) { setData(v); setError(""); } })
-      .catch((e) => { if (!cancelled) { setData(null); setError(String((e as Error).message)); } })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [window]);
-
-  useEffect(() => {
-    let cancelled = false;
     loadOpenRouterCredit().then((g) => { if (!cancelled) setCredit(g); }).catch(() => { if (!cancelled) setCredit("error"); });
-    loadOpenRouterPrices().then((p) => { if (!cancelled) setPrices(p); }).catch(() => { if (!cancelled) setPrices({}); });
-    loadHistory(OPENROUTER_ID, 30).then((v) => { if (!cancelled) setHistory(v); }).catch(() => { if (!cancelled) setHistory(null); });
     const clock = setInterval(() => setNow(Date.now()), 30_000);
     return () => { cancelled = true; clearInterval(clock); };
   }, []);
@@ -77,7 +68,7 @@ export function UsageOpenRouter() {
   const originSet = origin
     ? ORIGIN_TALLY_FIELDS.filter((h) => (origin[h] ?? 0) > 0).map((h) => `${origin[h]} ${t(ORIGIN_LABEL[h])}`).join(" · ")
     : "";
-  const empty = !loading && !error && (!s || !(sumKnown(s.input, s.output, s.cacheRead, s.cacheWrite, s.cacheUnsplit) ?? 0));
+  const empty = !!read.value && (!s || !(sumKnown(s.input, s.output, s.cacheRead, s.cacheWrite, s.cacheUnsplit) ?? 0));
 
   return (
     <div>
@@ -103,7 +94,7 @@ export function UsageOpenRouter() {
       <div className="mt-5">
         <WindowBar window={OPENROUTER_WINDOW} value={window} onChoice={setWindow} />
       </div>
-      {error && <div className="mt-2 text-[12.5px] text-danger">{error}</div>}
+      <Unread of={[read, pricesRead, historyRead]} name="usage" className="mt-2 px-0" />
 
       {loading && !data ? (
         <div className="mt-4 text-[12.5px] text-dim">{t("Loading…")}</div>

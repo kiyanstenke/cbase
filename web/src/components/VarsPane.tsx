@@ -1,17 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type WorkspaceVar } from "@/lib/api";
 import { useConfirm } from "@/components/Prompts";
 import { AnimatedSwitch } from "@/components/AnimatedSwitch";
 import { OriginSection, OriginMarker } from "@/components/Origin";
-import { Toggle } from "@/components/CbKit";
+import { Toggle, Unread } from "@/components/CbKit";
 import {
   SELECTED, Hint, Tile, LIST_ROW, EmptySentence, EmptyRow, Menu, MenuEntry, Modal, ModalTitle, COLUMN, SYM, PagesHeader, Segments,
   field, ghost, primary,
 } from "@/components/CbKit";
 import { useT } from "@/lib/i18n";
 import { told } from "@/lib/told";
+import { useRead } from "@/lib/useRead";
 
 // Credentials & variables: secrets (masked), variables, links and FREE TEXT. Serves workspace (/api/workspaces/:id) or
 // project credentials (/api/projects/:id), depending on `basePath`.
@@ -40,8 +41,10 @@ export function VarsPane({
 }) {
   const t = useT();
   const question = useConfirm();
-  const [vars, setVars] = useState<WorkspaceVar[]>([]);
-  const [wsVars, setWsVars] = useState<WorkspaceVar[]>([]); // project mode: adoptable workspace credentials
+  const ownRead = useRead(`${basePath}/vars`, () => api<WorkspaceVar[]>(`${basePath}/vars`));
+  // Project mode: the adoptable workspace credentials.
+  const wsRead = useRead(scope === "project" ? `${basePath}/workspace-vars` : null, () => api<WorkspaceVar[]>(`${basePath}/workspace-vars`));
+  const vars = ownRead.value, wsVars = wsRead.value;
   const [filter, setFilter] = useState<"all" | "secret" | "variable" | "link" | "freeText">("all");
   const [revealed, setRevealed] = useState<Set<number>>(new Set());
   const [copied, setCopied] = useState<number | null>(null);
@@ -56,28 +59,20 @@ export function VarsPane({
   } | null>(null);
   const [error, setError] = useState("");
 
-  const load = useCallback(async () => {
-    setVars(await api<WorkspaceVar[]>(`${basePath}/vars`));
-    if (scope === "project") {
-      setWsVars(await api<WorkspaceVar[]>(`${basePath}/workspace-vars`).catch(() => []));
-    }
-  }, [basePath, scope]);
+  const load = () => Promise.all([ownRead.load(), wsRead.load()]);
 
-  useEffect(() => {
-    setRevealed(new Set());
-    load().catch(console.error);
-  }, [load]);
+  useEffect(() => { setRevealed(new Set()); }, [basePath, scope]);
 
   // The error line above belongs to the dialog.
   const failed = (msg: string) => alert(t("Error: {msg}", { msg }));
   async function toggleAdopt(v: WorkspaceVar) {
-    const show = (enabled: boolean) => setWsVars((prev) => prev.map((x) => (x.id === v.id ? { ...x, enabled } : x)));
+    const show = (enabled: boolean) => wsRead.change((prev) => prev.map((x) => (x.id === v.id ? { ...x, enabled } : x)));
     show(!v.enabled);
     if (await told(() => api(`${basePath}/workspace-vars/${v.id}/enabled`, { method: "PATCH", body: JSON.stringify({ enabled: !v.enabled }) }), (msg) => { show(!!v.enabled); failed(msg); })()) onChanged?.();
   }
 
-  const shown = filter === "all" ? vars : vars.filter((v) => v.kind === filter);
-  const count = (k: WorkspaceVar["kind"]) => vars.filter((v) => v.kind === k).length;
+  const shown = (vars ?? []).filter((v) => filter === "all" || v.kind === filter);
+  const count = (k: WorkspaceVar["kind"]) => vars && vars.filter((v) => v.kind === k).length;
 
   async function save() {
     if (!draft) return;
@@ -142,10 +137,10 @@ export function VarsPane({
     ? t("Values for this project: tokens, URLs, config values (other projects don't see them; workspace chats do). A chat in project focus sees these plus every workspace credential that is not hidden below.")
     : t("Workspace-wide values for the agent and you: tokens, URLs, config values.");
   const explanationText = `${locationSet} ${t("Via")} cbase_vars_list ${t("the agent always sees")} ${t("what")} ${t("exists — it only gets values via")} cbase_vars_get ${t("when the MCP switch is on.")}`;
-  const summary = scope === "project"
+  const summary = !vars ? "" : scope === "project"
     ? [
         t("{n} own", { n: vars.length }),
-        t("{n} of {m} from the workspace available", { n: wsVars.filter((v) => v.enabled).length, m: wsVars.length }),
+        ...(wsVars ? [t("{n} of {m} from the workspace available", { n: wsVars.filter((v) => v.enabled).length, m: wsVars.length })] : []),
       ].join(" · ")
     : [
         vars.length === 1 ? t("1 entry") : t("{n} entries", { n: vars.length }),
@@ -154,13 +149,14 @@ export function VarsPane({
 
   // The own entries (workspace level or the project's): rounded rows without hairlines, the kind tile in front.
   // Empty: on the workspace level the empty-page sentence, in the project section a quiet row.
-  const emptyText = vars.length === 0 ? t("No entries yet.") : t("Nothing in this filter.");
-  const own = shown.length === 0 ? (
+  const none = vars?.length === 0;
+  const emptyText = none ? t("No entries yet.") : t("Nothing in this filter.");
+  const own = vars === null ? <Unread of={ownRead} name="vars" /> : shown.length === 0 ? (
     scope === "project" ? (
-      <EmptyRow>{emptyText}{vars.length === 0 ? ` ${t("Create the first one — a GitLab token, for example.")}` : ""}</EmptyRow>
+      <EmptyRow>{emptyText}{none ? ` ${t("Create the first one — a GitLab token, for example.")}` : ""}</EmptyRow>
     ) : (
       <EmptySentence title={emptyText}>
-        {vars.length === 0 ? t("Create the first one — a GitLab token, for example.") : undefined}
+        {none ? t("Create the first one — a GitLab token, for example.") : undefined}
       </EmptySentence>
     )
   ) : (
@@ -268,7 +264,7 @@ export function VarsPane({
     <div className={`${COLUMN} flex min-h-0 flex-col pb-8`}>
       <PagesHeader
         title={scope === "project" ? t("Project credentials") : t("Credentials & variables")}
-        under={vars.length + wsVars.length > 0 ? (
+        under={vars && vars.length + (wsVars?.length ?? 0) > 0 ? (
           <span className="tabular-nums" title={explanationText} data-vars-summary>{summary}</span>
         ) : (
           <>
@@ -281,7 +277,7 @@ export function VarsPane({
       >
         <Segments
           items={[
-            { key: "all", label: t("All"), n: vars.length },
+            { key: "all", label: t("All"), n: vars?.length },
             { key: "secret", label: "Secrets", n: count("secret") },
             { key: "variable", label: t("Variables"), n: count("variable") },
             { key: "link", label: "Links", n: count("link") },
@@ -312,7 +308,7 @@ export function VarsPane({
           hint={t("Available everywhere by default — including a newly created workspace entry. Hide entries for this project here. In project focus the agent sees the available ones in addition to its own (on key collision the project wins).")}
         >
           <div className="flex shrink-0 flex-col gap-0.5">
-          {wsVars.length === 0 ? (
+          {wsVars === null ? <Unread of={wsRead} name="workspace-vars" /> : wsVars.length === 0 ? (
             <EmptyRow>{t("No workspace credentials available.")}</EmptyRow>
           ) : (
             wsVars.map((v) => (

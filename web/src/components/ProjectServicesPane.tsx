@@ -8,9 +8,10 @@ import { AgentStartDialog } from "@/components/AgentStartDialog";
 import { ServiceTransitionIndicator } from "@/components/ServiceTransitionIndicator";
 import { useT } from "@/lib/i18n";
 import { told } from "@/lib/told";
+import { useRead } from "@/lib/useRead";
 import { readActiveScope } from "@/lib/active-scope";
 import { openCodingChat } from "@/lib/chat-jump";
-import { BackButton, Hint, Menu, MenuEntry, ghost, ghostSm, quietDangerSm } from "@/components/CbKit";
+import { BackButton, Unread, Hint, Menu, MenuEntry, ghost, ghostSm, quietDangerSm } from "@/components/CbKit";
 import { useConfirm } from "@/components/Prompts";
 import { FACTS, Fact, Tile, LIST_ROW, S } from "@/components/projects/ProjectForm";
 
@@ -101,13 +102,11 @@ export function ProjectServicesPane({
 }) {
   const t = useT();
   const question = useConfirm();
-  const [services, setServices] = useState<Service[] | null>(null);
-  const [scan, setScan] = useState<ScanState | null>(null);
   // The start/stop request itself finishes quickly. The transition therefore stays active separately until status polling
   // confirms the target state, or `transitionStep` (lib/service-transition.ts) says it will not come any more: a simple
   // start whose command did not keep running, and every transition after its deadline. "Starting" must not end on `running` alone.
   const [transitions, setTransitions] = useState<Record<number, ServiceTransition>>({});
-  // The same state for reading in `load` (a snapshot is evaluated, and only an unchanged entry is removed).
+  // The same state for reading in `read` (a snapshot is evaluated, and only an unchanged entry is removed).
   const transitionsRef = useRef(transitions);
   transitionsRef.current = transitions;
   const [logsFor, setLogsFor] = useState<number | null>(null);
@@ -117,13 +116,11 @@ export function ProjectServicesPane({
   const [editCmdFor, setEditCmdFor] = useState<number | null>(null); // inline edit of the start command
   const [cmdDraft, setCmdDraft] = useState("");
 
-  const load = useCallback(async () => {
+  const read = useRead(projectId, async () => {
     const queried = Date.now();
     const d = await api<{ scan: ScanState | null; services: Service[] }>(
       `/api/projects/${projectId}/services`,
     );
-    setScan(d.scan);
-    setServices(d.services);
     // `now` (after the response): when the state arrived; from the first dead one the grace period counts (`deadSince`).
     const now = Date.now();
     const ends = new Map<number, ServiceTransition>();
@@ -141,7 +138,7 @@ export function ProjectServicesPane({
       ends.set(Number(id), u);
       if (end === "ended" && service) ended.push(service.name);
     }
-    if (!ends.size && !carriedForward.size) return;
+    if (!ends.size && !carriedForward.size) return d;
     setTransitions((current) => {
       let changed = false;
       const next = { ...current };
@@ -159,22 +156,21 @@ export function ProjectServicesPane({
     });
     // The start command did not keep running; the row is back at "stopped" and "Logs" shows the reason.
     if (ended.length) setActionError(ended.map((name) => t("“{name}” did not keep running after the start — the service log has the reason.", { name })).join(" · "));
-  }, [projectId, t]);
+    return d;
+  });
+  const { load } = read;
+  const services = read.value?.services ?? null, scan = read.value?.scan ?? null;
 
   useEffect(() => {
     setTransitions({});
   }, [projectId]);
-
-  useEffect(() => {
-    load().catch(console.error);
-  }, [load]);
 
   // Refresh the run state regularly; nearly live during start/stop, so the transition
   // indicator ends exactly when the service has really switched.
   const hasTransition = Object.keys(transitions).length > 0;
   useEffect(() => {
     const interval = hasTransition ? 800 : scan?.status === "running" ? 3000 : 5000;
-    const t = setInterval(() => load().catch(console.error), interval);
+    const t = setInterval(() => { void load(); }, interval);
     return () => clearInterval(t);
   }, [hasTransition, scan?.status, load]);
 
@@ -328,6 +324,7 @@ export function ProjectServicesPane({
         </Hint>
       )}
 
+      <Unread of={read} name="services" />
       {services !== null && list.length === 0 && (
         <p className="shrink-0 py-10 text-[13px] leading-relaxed text-dim">
           {scan?.status === "running"

@@ -8,6 +8,8 @@ import {
 import { creditAmount, creditReasonSentence, normCredit, type Credit } from "@/lib/credit";
 import { claudeEmptySentence, codexEmptySentence, statusValue, type State as State } from "@/lib/usage-status";
 import { dateLocale, useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
+import { Unread } from "@/components/CbKit";
 import { ProgressBar, Group, Row } from "@/components/settings/SettingsKit";
 import {
   ChatList, WindowBar, WindowRow, EquivalentSurface, BackgroundList, ModelList, TokenSurface, HistoryProgressBar,
@@ -32,33 +34,22 @@ export function UsageSubscription({ provider }: { provider: SubscriptionProvider
   const loc = dateLocale();
   const [window, setWindow] = useState<UsageWindow>("session");
   const [known, setKnown] = useState<Partial<Record<UsageWindow, boolean>>>({});
-  const [data, setData] = useState<UsageConsumption | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [history, setHistory] = useState<UsageHistory | null>(null);
+  const historyRead = useRead<UsageHistory>(`${provider} history`, () => loadHistory(provider, 30));
+  const history = historyRead.value;
+  // While another window is on its way the old one stays, dimmed.
+  const read = useRead<UsageConsumption>(`${provider} ${window}`, async () => {
+    const v = await loadConsumption(provider, window);
+    setKnown((old) => ({ ...old, [window]: v.windowKnown }));
+    return v;
+  }, provider);
+  const data = read.value ?? read.old, loading = !read.value && !read.reason;
   const [limits, setLimits] = useState<State<ClaudeLimits>>(null);
   const [codex, setCodex] = useState<State<CodexState>>(null);
   const [credit, setCredit] = useState<Credit | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
-  // The chosen window: its own effect, the rest of the page loads only once per provider.
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    loadConsumption(provider, window)
-      .then((v) => {
-        if (cancelled) return;
-        setData(v); setError("");
-        setKnown((old) => ({ ...old, [window]: v.windowKnown }));
-      })
-      .catch((e) => { if (!cancelled) { setData(null); setError(String((e as Error).message)); } })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [provider, window]);
-
-  useEffect(() => {
-    let cancelled = false;
-    loadHistory(provider, 30).then((v) => { if (!cancelled) setHistory(v); }).catch(() => { if (!cancelled) setHistory(null); });
     setLimits(null);
     setCodex(null);
     if (provider === "claude") {
@@ -73,7 +64,7 @@ export function UsageSubscription({ provider }: { provider: SubscriptionProvider
   }, [provider]);
 
   const s = data?.sums ?? null;
-  const empty = !loading && !error && (!s || !(sumKnown(s.input, s.output, s.cacheRead, s.cacheWrite, s.cacheUnsplit) ?? 0));
+  const empty = !!read.value && (!s || !(sumKnown(s.input, s.output, s.cacheRead, s.cacheWrite, s.cacheUnsplit) ?? 0));
   const since = data && data.window === window ? sinceText(window, data.from, data.windowKnown, loc, t) : null;
   const lim = statusValue(limits);
   const limitWindow = provider === "claude" ? claudeWindow(lim, t) : codexWindow(statusValue(codex), t);
@@ -96,7 +87,7 @@ export function UsageSubscription({ provider }: { provider: SubscriptionProvider
         <WindowBar window={SUBSCRIPTION_WINDOW} value={window} onChoice={setWindow} known={known} />
         {since && <span className="text-[12px] text-dim" data-usage-since>{since}</span>}
       </div>
-      {error && <div className="mt-2 text-[12.5px] text-danger">{error}</div>}
+      <Unread of={[read, historyRead]} name="usage" className="mt-2 px-0" />
 
       {loading && !data ? (
         <div className="mt-4 text-[12.5px] text-dim">{t("Loading…")}</div>

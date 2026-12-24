@@ -9,7 +9,7 @@
 //     mark "Code changed since" FK3, "Take into the chat" FK2) and the field with its context chips (FK7).
 // Quiet on purpose: hierarchy by weight, brightness and spacing; the accent only on the send button and the references.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { menuRow, popSurface } from "@/components/CbKit";
+import { Unread, menuRow, popSurface } from "@/components/CbKit";
 import { ModelChoice } from "@/components/ModelChoice";
 import { Markdown, MarkdownReferenceContext, type MarkdownReferences } from "@/components/Markdown";
 import type { QuestionChip, QuestionThread } from "@/lib/api";
@@ -171,7 +171,7 @@ function Head({ t, q, instance }: { t: T; q: QuestionsState; instance: string | 
   const levels = q.providers.length && effortPicker(cur.provider, cur.model, catalog, q.globalProvider || "claude") ? effortEntries(cur.provider, cur.model, catalog, cur.effort, null, t, q.globalProvider || "claude") : [];
   const name = instanceName(q.opened ? q.opened.instance : instance);
   return (
-    <div className="flex shrink-0 items-center gap-1 border-b border-edge/60 px-2.5 py-1.5" data-codemap-questions-head>
+    <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-edge/60 px-2.5 py-1.5" data-codemap-questions-head>
       <ModelChoice label={t("Model")} value={cur.model} groups={groups} top={[{ value: "", label: t("Provider's default") }]} onChoice={(m, g) => void q.choose({ provider: g?.key ?? cur.provider, model: m, effort: cur.effort })}
         base="inline-flex min-w-0 max-w-44 items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] text-dim outline-none hover:bg-hover hover:text-fg" data={{ "data-codemap-questions-model": cur.model }} />
       {levels.length > 0 && (
@@ -181,6 +181,7 @@ function Head({ t, q, instance }: { t: T; q: QuestionsState; instance: string | 
         </select>
       )}
       <span className="ml-auto min-w-0 truncate text-[11px] text-dim" title={t("The thread reads this instance")} data-codemap-questions-instance>{name ?? t("Main")}</span>
+      <Unread of={q.reads.choice} name="question-choice" className="w-full px-0" />
     </div>
   );
 }
@@ -195,7 +196,7 @@ function ThreadList({ t, q, lang }: { t: T; q: QuestionsState; lang: string }) {
       <div className="flex shrink-0 items-center gap-1 px-2.5 py-1">
         <button type="button" className="flex items-center gap-1 rounded px-1 text-[11.5px] font-medium text-dim hover:text-fg" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
           <span className={`inline-block transition-transform ${open ? "rotate-90" : ""}`} aria-hidden>›</span>
-          {lq.archived ? t("Archive") : t("Threads")}<span className="tabular-nums">{q.threads.length}</span>
+          {lq.archived ? t("Archive") : t("Threads")}<span className="tabular-nums">{q.reads.threads.value && q.threads.length}</span>
         </button>
         {lq.fn && (
           <span className="inline-flex min-w-0 items-center gap-0.5 rounded-md bg-hover pl-1.5 text-[11px] text-fg" data-codemap-threads-filter>
@@ -209,7 +210,8 @@ function ThreadList({ t, q, lang }: { t: T; q: QuestionsState; lang: string }) {
       </div>
       {open && (
         <div className="min-h-0 overflow-y-auto px-1.5 pb-1.5">
-          {q.threads.length === 0 && <div className="px-2 py-1.5 text-[11.5px] text-dim">{lq.archived ? t("Nothing archived.") : lq.q || lq.fn ? t("No matches") : t("No questions yet.")}</div>}
+          <Unread of={q.reads.threads} name="questions" className="px-2" />
+          {q.reads.threads.value?.length === 0 && <div className="px-2 py-1.5 text-[11.5px] text-dim">{lq.archived ? t("Nothing archived.") : lq.q || lq.fn ? t("No matches") : t("No questions yet.")}</div>}
           {q.threads.map((th) => (
             <div key={th.id} className={`group flex items-center gap-1 rounded-md px-1.5 py-1 ${q.openId === th.id ? "bg-hover" : "hover:bg-hover/60"}`} data-codemap-thread={th.id}>
               {renaming?.id === th.id ? (

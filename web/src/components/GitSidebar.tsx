@@ -8,9 +8,10 @@ import {
 } from "@/lib/api";
 import type { DiffSource } from "@/lib/chat-tabs";
 import { useConfirm, usePrompt } from "@/components/Prompts";
-import { DotsIcon, SELECTED, Menu, MenuEntry, MenuSeparator, Modal, ghostSm, menuHeader, menuRow, useFlat } from "@/components/CbKit";
+import { DotsIcon, SELECTED, Menu, MenuEntry, MenuSeparator, Modal, Unread, ghostSm, menuHeader, menuRow, useFlat } from "@/components/CbKit";
 import { type GitAccess, GitAccessForm } from "@/components/projects/GitAccessForm";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 import { useAutoCollapse } from "@/lib/viewport";
 import { useGitState } from "@/lib/git-state";
 import { chatPath } from "@/lib/chat-instance";
@@ -982,29 +983,24 @@ function RepoBody({ repo, indented, onDiff }: {
   const unstaged = unstagedOf(repo);
   const conflicts = conflictsOf(repo);
   const rel = repo.relPath;
-  const [stashes, setStashes] = useState<GitStashList | null>(null);
   const [stashOpen, setStashOpen] = useState(false);
-  const [worktrees, setWorktrees] = useState<{ path: string; branch: string; head: string }[] | null>(null);
   const [wtOpen, setWtOpen] = useState(false);
-  const [submodules, setSubmodules] = useState<{ path: string; sha: string; state: string; describe: string }[] | null>(null);
   const [smOpen, setSmOpen] = useState(false);
   const ask = usePrompt();
 
   // Stashes are always loaded (the counter shows on the collapsed section too), the other sections only on opening. The history is shown
   // by the "Graph" section.
-  const loadStashes = useCallback(() => {
-    api<GitStashList>(path(`/git/stashes?repo=${encodeURIComponent(rel)}`)).then(setStashes).catch(() => setStashes({ stashes: [] }));
-  }, [path, rel]);
-  useEffect(() => { loadStashes(); }, [loadStashes, repo.lastCommit?.hash, repo.counts?.total]);
+  const here = path(`?repo=${encodeURIComponent(rel)}`);
+  const stashesRead = useRead(here, () => api<GitStashList>(path(`/git/stashes?repo=${encodeURIComponent(rel)}`)));
+  const { value: stashes, load: loadStashes } = stashesRead;
+  const changed = `${repo.lastCommit?.hash} ${repo.counts?.total}`;
+  const read = useRef(changed);
+  useEffect(() => { if (read.current !== changed) { read.current = changed; void loadStashes(); } }, [loadStashes, changed]);
   const stashCount = stashes?.stashes.length ?? 0;
-  const loadWorktrees = useCallback(() => {
-    api<{ worktrees: { path: string; branch: string; head: string }[] }>(path(`/git/worktrees?repo=${encodeURIComponent(rel)}`)).then((r) => setWorktrees(r.worktrees)).catch(() => setWorktrees([]));
-  }, [path, rel]);
-  const loadSubmodules = useCallback(() => {
-    api<{ submodules: { path: string; sha: string; state: string; describe: string }[] }>(path(`/git/submodules?repo=${encodeURIComponent(rel)}`)).then((r) => setSubmodules(r.submodules)).catch(() => setSubmodules([]));
-  }, [path, rel]);
-  useEffect(() => { if (wtOpen && !worktrees) loadWorktrees(); }, [wtOpen, worktrees, loadWorktrees]);
-  useEffect(() => { if (smOpen && !submodules) loadSubmodules(); }, [smOpen, submodules, loadSubmodules]);
+  const worktreesRead = useRead(wtOpen ? here : null, async () => (await api<{ worktrees: { path: string; branch: string; head: string }[] }>(path(`/git/worktrees?repo=${encodeURIComponent(rel)}`))).worktrees);
+  const { value: worktrees, load: loadWorktrees } = worktreesRead;
+  const submodulesRead = useRead(smOpen ? here : null, async () => (await api<{ submodules: { path: string; sha: string; state: string; describe: string }[] }>(path(`/git/submodules?repo=${encodeURIComponent(rel)}`))).submodules);
+  const { value: submodules, load: loadSubmodules } = submodulesRead;
 
   const allClean = staged.length === 0 && unstaged.length === 0 && conflicts.length === 0;
 
@@ -1053,6 +1049,7 @@ function RepoBody({ repo, indented, onDiff }: {
       {/* Stash, worktrees, submodules: the same row form as the groups, closed and quiet by default (VS Code does not have them here; they
       should not stand as loud as the changes). "Stashes" only if there are any; creating one is in the repo's "..." ("Stash changes"). */}
       <div className="mt-1 flex flex-col border-t border-edge pt-1">
+        <Unread of={stashesRead} name="stashes" />
         {stashCount > 0 && <Group title="Stashes" silent count={stashCount} open={stashOpen} onToggle={() => setStashOpen((v) => !v)} actions={<IconAct title={t("Stash current changes (incl. new files)")} onRun={async () => { await act("stash", { repo: rel, includeUntracked: true }); loadStashes(); }}><PlusIcon /></IconAct>}>
           {stashes?.stashes.map((s) => (
             <div key={s.ref} className="group flex h-[22px] items-center gap-1.5 rounded-md pl-[22px] pr-1 transition-colors hover:bg-hover">
@@ -1072,7 +1069,8 @@ function RepoBody({ repo, indented, onDiff }: {
           const b = await ask(t("Branch (empty = new branch from HEAD):"), "");
           try { await api(path("/git/worktree"), { method: "POST", body: JSON.stringify({ repo: rel, path: p.trim(), branch: b?.trim() || undefined, newBranch: b?.trim() ? undefined : `wt-${Date.now()}` }) }); loadWorktrees(); } catch (e) { alert(t("Error: {msg}", { msg: (e as Error).message })); }
         }}><PlusIcon /></IconAct>}>
-          {!worktrees && <BlankLine>{t("Loading…##inline")}</BlankLine>}
+          <Unread of={worktreesRead} name="worktrees" />
+          {!worktrees && !worktreesRead.reason && <BlankLine>{t("Loading…##inline")}</BlankLine>}
           {worktrees?.map((w) => (
             <div key={w.path} className="group flex h-[22px] items-center gap-1.5 rounded-md pl-[22px] pr-1 transition-colors hover:bg-hover">
               <span className="min-w-0 flex-1 truncate text-[12px]" title={w.path}><span className="font-mono text-[11px] text-accent">{w.branch}</span> <span className="text-[11px] text-dim">{w.path.split("/").pop()}</span></span>
@@ -1084,7 +1082,8 @@ function RepoBody({ repo, indented, onDiff }: {
         </Group>
 
         <Group title={t("Submodules")} silent open={smOpen} onToggle={() => setSmOpen((v) => !v)} actions={<IconAct title={t("Update submodules (init --recursive)")} onRun={async () => { await api(path("/git/submodule/update"), { method: "POST", body: JSON.stringify({ repo: rel }) }); loadSubmodules(); }}><RefreshIcon /></IconAct>}>
-          {!submodules && <BlankLine>{t("Loading…##inline")}</BlankLine>}
+          <Unread of={submodulesRead} name="submodules" />
+          {!submodules && !submodulesRead.reason && <BlankLine>{t("Loading…##inline")}</BlankLine>}
           {submodules && submodules.length === 0 && <BlankLine>{t("No submodules.")}</BlankLine>}
           {submodules?.map((s) => (
             <div key={s.path} className="flex h-[22px] items-center gap-1.5 rounded-md pl-[22px] pr-1" title={s.describe}>
@@ -1348,7 +1347,8 @@ function BranchSwitcher({ repo, path, act, anchor, onClose }: { repo: GitRepo; p
   const flat = useFlat();
   const sheet = useRef<HTMLDivElement>(null);
   const [situation, setSituation] = useState<React.CSSProperties | null>(null);
-  const [branches, setBranches] = useState<GitBranches | null>(null);
+  const read = useRead(`${path("")} ${repo.relPath}`, () => api<GitBranches>(path(`/git/branches?repo=${encodeURIComponent(repo.relPath)}`)));
+  const branches = read.value;
   const [filter, setFilter] = useState("");
   const [newName, setNewName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1386,9 +1386,6 @@ function BranchSwitcher({ repo, path, act, anchor, onClose }: { repo: GitRepo; p
       window.removeEventListener("resize", onClose);
     };
   }, [anchor, onClose]);
-  useEffect(() => {
-    api<GitBranches>(path(`/git/branches?repo=${encodeURIComponent(repo.relPath)}`)).then(setBranches).catch((e) => setError(String((e as Error).message)));
-  }, [path, repo.relPath]);
 
   async function run(fn: () => Promise<void>) { setBusy(true); setError(""); try { await fn(); onClose(); } catch (e) { setError(String((e as Error).message)); } finally { setBusy(false); } }
   const checkout = (branch: string, create = false) => run(() => act("checkout", { repo: repo.relPath, branch, create }));
@@ -1404,7 +1401,8 @@ function BranchSwitcher({ repo, path, act, anchor, onClose }: { repo: GitRepo; p
       className={`cb-pop cb-pop-in-fast cb-kit fixed z-50 origin-top rounded-xl p-1.5 text-fg${flat}`}>
       <input value={filter} onChange={(e) => setFilter(e.target.value)} autoFocus placeholder={t("Filter branches…")} className="mb-0.5 w-full rounded-lg bg-bg px-2.5 py-1.5 text-[12px] outline-none placeholder:text-dim focus:ring-1 focus:ring-accent/50" />
       <div className="cb-scroll max-h-[220px] overflow-y-auto">
-        {!branches && !error && <div className="px-2.5 py-1.5 text-[11px] text-dim">{t("Loading…##inline")}</div>}
+        <Unread of={read} name="branches" />
+        {!branches && !read.reason && <div className="px-2.5 py-1.5 text-[11px] text-dim">{t("Loading…##inline")}</div>}
         {/* The rows in the form of the menu row (CbKit `menuRow`): rounded, indented, 2 px gap. The local row is a div with buttons inside;
         only these are clicked, hence no pointer hand at the row's edge. */}
         {locals.length > 0 && <div className={menuHeader}>{t("Local")}</div>}
@@ -1513,9 +1511,8 @@ function SplitHunk({ hunk }: { hunk: string }) {
 // ── History-Modal ────────────────────────────────────────────────────────────
 function HistoryModal({ repo, path, act, onClose, onShow }: { repo: GitRepo; path: Path; act: Act; onClose: () => void; onShow: (hash: string, subject: string) => void }) {
   const t = useT();
-  const [log, setLog] = useState<GitLog | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => { api<GitLog>(path("/git/log"), { method: "POST", body: JSON.stringify({ repo: repo.relPath, limit: 100 }) }).then(setLog).catch((e) => setError(String((e as Error).message))); }, [path, repo.relPath]);
+  const read = useRead(`${path("/git/log")} ${repo.relPath}`, () => api<GitLog>(path("/git/log"), { method: "POST", body: JSON.stringify({ repo: repo.relPath, limit: 100 }) }));
+  const log = read.value;
   return (
     <Modal onClose={onClose} width={760} z="z-[60]" className="p-0" label={t("History")}>
       <div className="flex h-[80vh] max-h-full min-h-0 flex-col overflow-hidden">
@@ -1525,8 +1522,8 @@ function HistoryModal({ repo, path, act, onClose, onShow }: { repo: GitRepo; pat
           <button onClick={onClose} title={t("Close")} aria-label={t("Close")} className="grid h-7 w-7 place-items-center rounded-lg text-dim transition-colors hover:bg-hover hover:text-fg"><CloseIcon /></button>
         </header>
         <div className="cb-scroll min-h-0 flex-1 overflow-auto">
-          {error && <div className="p-4 text-[13px] text-danger">{error}</div>}
-          {!log && !error && <div className="p-4 text-[13px] text-dim">{t("Loading…##inline")}</div>}
+          <Unread of={read} name="git-log" className="p-4" />
+          {!log && !read.reason && <div className="p-4 text-[13px] text-dim">{t("Loading…##inline")}</div>}
           {log?.commits.map((c) => (
             <div key={c.hash} className="group flex w-full items-center gap-3 border-b border-edge px-4 py-2 transition-colors last:border-b-0 hover:bg-hover">
               <button onClick={() => onShow(c.hash, c.subject)} className="flex min-w-0 flex-1 items-center gap-3 text-left">

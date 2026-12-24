@@ -394,11 +394,9 @@ test("Workflows: ONE tab with two kinds; legacy \"dynworkflows\", segment bar in
   assert.doesNotMatch(page, /<DynWorkflowsPane\b/, `${short(SOURCE_WEB)} renders the library itself again; it is the kind "Dynamic" in WorkflowsTab (two places).`);
   assert.match(page, /setWfKind\(savedWorkflowKind\(savedKind, savedTab\)\)/, `${short(SOURCE_WEB)}: the kind after reload does not ask savedWorkflowKind.`);
   assert.match(page, /<WorkflowsTab[\s\S]*?kind=\{wfKind\}[\s\S]*?onKindChange=\{setWfKind\}/, `${short(SOURCE_WEB)}: WorkflowsTab does not get the kind.`);
-  // Before the first await of open(): otherwise the store effect would write the old workspace's kind under the new id.
-  const open = cut(SOURCE_WEB, /\n {2}async function open\(id: string\) \{\n([\s\S]*?)\n {2}\}\n/, "async function open(id: string)");
-  const iKind = open.indexOf("setWfKind(");
-  const iAwait = open.indexOf("await ");
-  assert.ok(iKind >= 0 && iAwait >= 0 && iKind < iAwait, "open(): setWfKind is not before the first await");
+  // Without an await in open(): otherwise the store effect would write the old workspace's kind under the new id.
+  const open = cut(SOURCE_WEB, /\n {2}function open\(id: string\) \{\n([\s\S]*?)\n {2}\}\n/, "function open(id: string)");
+  assert.ok(open.includes("setWfKind(") && !/\bawait\b|\.then\(/.test(open), "open(): setWfKind is not set together with the workspace");
   assert.match(open, /try \{ savedKind = localStorage\.getItem\(`cbase-wf-kind:\$\{id\}`\); \} catch \{\}/, "open(): the kind is not read in try/catch");
   assert.match(page, /try \{ localStorage\.setItem\(`cbase-wf-kind:\$\{activeId\}`, wfKind\); \} catch \{\}/, "The kind is not remembered per workspace in try/catch");
 

@@ -607,6 +607,26 @@ export function Loading() {
   return <div className="p-6 text-center text-[13px] text-dim">{t("Loading…")}</div>;
 }
 
+/** In place of a list or a value that was never read (`useRead`, lib/useRead.ts): nothing while the answer is on its way, after a failure
+ *  the reason and another try – never the empty sentence, never a 0. Several reads of one area share one message. */
+export function Unread({ of, name, className = "" }: {
+  of: UnreadRead | UnreadRead[];
+  /** `data-unread`: which list, for the test rigs. */
+  name?: string;
+  className?: string;
+}) {
+  const t = useT();
+  const failed = [of].flat().filter((r) => r.value === null && r.reason);
+  if (!failed.length) return null;
+  return (
+    <div role="alert" data-unread={name ?? ""} className={`flex flex-wrap items-center gap-2 px-2.5 py-2 text-[12.5px] leading-normal text-danger ${className}`}>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{t("Could not be loaded: {error}", { error: failed[0].reason })}</span>
+      <button type="button" onClick={() => failed.forEach((r) => r.again())} className={`${ghostSm} shrink-0`}>{t("Try again")}</button>
+    </div>
+  );
+}
+export type UnreadRead = { value: unknown; reason: string; again: () => void };
+
 /** Empty state: dashed card, 32 px padding, centered pencil text. */
 export function Empty({ title, children }: { title?: string; children?: React.ReactNode }) {
   return (

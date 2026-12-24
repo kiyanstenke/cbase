@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { api, type McpCatalogEntry, type McpServer, type McpTransport, type ProjectMcpServers } from "@/lib/api";
 import { McpIcon } from "@/components/McpIcon";
 import { OriginSection, OriginMarker } from "@/components/Origin";
-import { Toggle } from "@/components/CbKit";
+import { Toggle, Unread } from "@/components/CbKit";
 import {
   Section, FACTS, Fact, Hint, Tile, LIST_ROW, EmptyRow, Menu, MenuEntry, Modal, ModalTitle, Point, COLUMN, SYM, PagesHeader,
   Segments, field, ghost, ghostSm, primary,
@@ -13,6 +13,7 @@ import { useConfirm } from "@/components/Prompts";
 import { McpToolsSheet } from "@/components/McpTools";
 import { useT } from "@/lib/i18n";
 import { told } from "@/lib/told";
+import { useRead } from "@/lib/useRead";
 import { counter } from "@/lib/mcp-tools";
 
 // MCP servers. Workspace level: own servers (CRUD) + catalog. Project level: the project's OWN servers
@@ -109,9 +110,15 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
   const question = useConfirm();
   // `servers` = the servers in the current scope (workspace servers OR, in a project, the project's own
   // servers). `wsAdopt` = in a project: the workspace servers with their adoption status.
-  const [servers, setServers] = useState<McpServer[]>([]);
-  const [wsAdopt, setWsAdopt] = useState<McpServer[]>([]);
-  const [catalog, setCatalog] = useState<McpCatalogEntry[]>([]);
+  const read = useRead<{ servers: McpServer[]; wsAdopt: McpServer[] }>(`${workspaceId} ${projectId}`, async () => {
+    if (!projectId) return { servers: await api<McpServer[]>(`/api/workspaces/${workspaceId}/mcp-servers`), wsAdopt: [] };
+    const r = await api<ProjectMcpServers>(`/api/projects/${projectId}/mcp-servers`);
+    return { servers: r.projectServers || [], wsAdopt: r.workspaceServers || [] };
+  });
+  const { load } = read;
+  const { servers, wsAdopt } = read.value ?? { servers: [], wsAdopt: [] };
+  const catalogRead = useRead("catalog", () => api<McpCatalogEntry[]>("/api/mcp-catalog"));
+  const catalog = catalogRead.value ?? [];
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -119,33 +126,9 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
 
   const isProj = !!projectId;
 
-  const load = useCallback(async () => {
-    if (projectId) {
-      const [r, c] = await Promise.all([
-        api<ProjectMcpServers>(`/api/projects/${projectId}/mcp-servers`),
-        api<McpCatalogEntry[]>(`/api/mcp-catalog`).catch(() => [] as McpCatalogEntry[]),
-      ]);
-      setServers(r.projectServers || []);
-      setWsAdopt(r.workspaceServers || []);
-      setCatalog(c);
-      return;
-    }
-    const [s, c] = await Promise.all([
-      api<McpServer[]>(`/api/workspaces/${workspaceId}/mcp-servers`),
-      api<McpCatalogEntry[]>(`/api/mcp-catalog`).catch(() => [] as McpCatalogEntry[]),
-    ]);
-    setServers(s);
-    setWsAdopt([]);
-    setCatalog(c);
-  }, [workspaceId, projectId]);
-
-  useEffect(() => {
-    load().catch((e) => setError(String((e as Error).message)));
-  }, [load]);
-
   // Enable/disable an own server (workspace-wide or, in a project, active for this project).
   async function toggleServer(s: McpServer) {
-    const show = (enabled: boolean) => setServers((prev) => prev.map((x) => (x.id === s.id ? { ...x, enabled } : x)));
+    const show = (enabled: boolean) => read.change((r) => ({ ...r, servers: r.servers.map((x) => (x.id === s.id ? { ...x, enabled } : x)) }));
     show(!s.enabled); setError("");
     if (await told(() => api(`/api/mcp-servers/${s.id}`, { method: "PATCH", body: JSON.stringify({ enabled: !s.enabled }) }), (msg) => { show(s.enabled); setError(msg); })()) onChanged?.();
   }
@@ -153,7 +136,7 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
   // Hide/unhide a workspace server in the project (opt-out).
   async function toggleAdopt(s: McpServer) {
     if (!projectId) return;
-    const show = (enabled: boolean) => setWsAdopt((prev) => prev.map((x) => (x.id === s.id ? { ...x, enabled } : x)));
+    const show = (enabled: boolean) => read.change((r) => ({ ...r, wsAdopt: r.wsAdopt.map((x) => (x.id === s.id ? { ...x, enabled } : x)) }));
     show(!s.enabled); setError("");
     if (await told(() => api(`/api/projects/${projectId}/mcp-servers/${s.id}/enabled`, { method: "PATCH", body: JSON.stringify({ enabled: !s.enabled }) }), (msg) => { show(s.enabled); setError(msg); })()) onChanged?.();
   }
@@ -162,7 +145,7 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
     if (!(await question(t("Remove MCP server \"{name}\"?", { name: s.name }), { ok: t("Remove"), danger: true }))) return;
     setError("");
     if (!(await told(() => api(`/api/mcp-servers/${s.id}`, { method: "DELETE" }), setError)())) return;
-    load().catch(() => {});
+    void load();
     onChanged?.();
   }
 
@@ -208,7 +191,8 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
   // The servers in the current scope (workspace servers or own project servers); in a project under the origin section.
   const own = (
     <div className={LIST}>
-      {servers.length === 0 && (
+      <Unread of={read} name="mcp-servers" />
+      {read.value && servers.length === 0 && (
         <EmptyRow>
           {isProj ? t("No project servers yet. Add one or pick from the catalog below.") : t("No MCP servers yet. Add one or pick from the catalog below.")}
         </EmptyRow>
@@ -254,7 +238,7 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
         <McpToolsSheet
           server={toolsOf.server}
           onlyRead={toolsOf.onlyRead}
-          onClose={() => { setToolsOf(null); load().catch(() => {}); }}
+          onClose={() => { setToolsOf(null); void load(); }}
           onChanged={() => onChanged?.()}
         />
       )}
@@ -342,7 +326,8 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
 
       {/* Catalog: rounded rows without hairlines (two columns from @3xl/kit), a click creates the draft. An entry that
           was already added is locked and does not light up on hover (no `group`/`hover:` and no pointer events). */}
-      {catalog.length > 0 && (
+      <Unread of={catalogRead} name="mcp-catalog" />
+      {read.value && catalog.length > 0 && (
         <Section symbol={SYM.catalog(15)} title={t("Catalog — 1 click to add")} data={{ "data-mcp-group": "catalog" }}>
           <div className="grid shrink-0 gap-0.5 @3xl/kit:grid-cols-2 @3xl/kit:gap-x-4">
             {catalog.map((c) => {
@@ -375,7 +360,7 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
       {isProj && (
         <OriginSection kind="workspace" hint={t("Applies in every project — can be hidden here for this project. (Create/edit at the workspace level.)")}>
           <div className={LIST}>
-          {wsAdopt.length === 0 ? (
+          {!read.value ? null : wsAdopt.length === 0 ? (
             <EmptyRow>{t("No workspace MCP servers available.")}</EmptyRow>
           ) : (
             wsAdopt.map((s) => (

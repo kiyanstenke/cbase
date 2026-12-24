@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Category, type Chat, type ContextItem, type Overview, type Workspace } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { api, type Category, type ContextItem, type Overview, type Workspace } from "@/lib/api";
 import { AgentsTab } from "@/components/outerloop/AgentsTab";
 import { OriginNames } from "@/components/Origin";
 import { WorkflowsTab } from "@/components/workflow/WorkflowsTab";
@@ -19,6 +19,7 @@ import { VarsPane } from "@/components/VarsPane";
 import { SkillsPane } from "@/components/SkillsPane";
 import { useT, dateLocale } from "@/lib/i18n";
 import { told } from "@/lib/told";
+import { useRead } from "@/lib/useRead";
 import { useEdgeClamp } from "@/lib/viewport";
 import { textPx } from "@/lib/appearance";
 import { useGateway } from "@/lib/gateway";
@@ -33,6 +34,7 @@ import {
   Chevron, FACTS, Fact, SELECTED, Hint, Tile, LIST_ROW, EmptySentence, Menu, MenuEntry, MenuSeparator,
   Overline, RemoveButton, COLUMN, SYM, PagesHeader, Segments, Search, field, ghost, menuHeader, menuKeys, menuRow, popClassHeader, primary, select,
   type Tab,
+  Unread,
 } from "@/components/CbKit";
 
 // Order, type and whitelist of the workspace tabs live in ONE place (lib/coding-tabs.ts). The "workflows" tab carries two kinds (graph ·
@@ -49,19 +51,36 @@ import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { beginReading, reportWorkspaces } from "@/lib/buffer-coordinates";
 import { DumpsterSendIcon, DumpsterSpinner } from "@/components/ContextKit";
 
+const NO_WORKSPACES: Workspace[] = [];
+
 export default function WorkspacesPage() {
   const t = useT();
   // Gateway mode (server operation): paths are the server's business, so show them nowhere.
   const gw = useGateway();
-  const [list, setList] = useState<Workspace[]>([]);
+  const listRead = useRead("workspaces", async () => {
+    const seq = beginReading(); // the number BEFORE the request: an older answer arriving after a younger one does not count
+    const listItems = await api<Workspace[]>("/api/workspaces");
+    reportWorkspaces(listItems, seq); // the editors' coordinates (lib/buffer-coordinates.ts): which file belongs to which project
+    return listItems;
+  });
+  const list = listRead.value ?? NO_WORKSPACES, load = listRead.load;
   // "The list is settled" is a statement of its own: `list.length === 0` means "not there yet" before the first fetch, not "there
   // is none". The rail needs the difference (see the comment on `WorkspaceRail.loaded`).
-  const [loaded, setLoaded] = useState(false);
+  const loaded = listRead.value !== null;
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [overview, setOverview] = useState<Overview | null>(null);
+  // While another workspace is on its way the old overview stays (`old`), so the open chat is not torn down in between.
+  const overviewRead = useRead<Overview>(activeId && `/api/workspaces/${activeId}/overview`, () => api(`/api/workspaces/${activeId}/overview`), "overview");
+  const overview = overviewRead.value ?? overviewRead.old;
   const [ctxCategory, setCtxCategory] = useState<string | null>(null);
   const [ctxSearch, setCtxSearch] = useState("");
-  const [ctxItems, setCtxItems] = useState<ContextItem[]>([]);
+  const [ctxAsked, setCtxAsked] = useState(""); // the search the list answers: follows the field once typing rests
+  const ctxParams = new URLSearchParams();
+  if (ctxCategory) ctxParams.set("category", ctxCategory);
+  // As with project knowledge: meaning search, not substring filter (retrieval.js).
+  if (ctxAsked.trim()) { ctxParams.set("search", ctxAsked.trim()); ctxParams.set("limit", "100"); }
+  const ctxUrl = `/api/workspaces/${activeId}/context?${ctxParams}`;
+  const contextRead = useRead(activeId && ctxUrl, () => api<ContextItem[]>(ctxUrl), activeId ?? "");
+  const ctxItems = contextRead.value ?? contextRead.old;
   const [dumpText, setDumpText] = useState("");
   const [dumpSource, setDumpSource] = useState("");
   const [dumpStatus, setDumpStatus] = useState<{ cls: string; text: string }>({ cls: "", text: "" });
@@ -72,7 +91,6 @@ export default function WorkspacesPage() {
   const [wsCtxSub, setWsCtxSub] = useState<"dumpster" | "memory">("memory"); // Sub-tab of the workspace context (as in the project)
   // The memory entry expanded in place (workspace level).
   const [ctxOpen, setCtxOpen] = useState<number | null>(null);
-  const [chats, setChats] = useState<Chat[]>([]);
   const [tab, setTab] = useState<CodingTab>("chats");
   // The code tab is mounted on first open and stays: unsaved tabs and a held copy survive the tab change. Only on first open, so a page
   // that never shows it loads neither list nor tree.
@@ -132,20 +150,8 @@ export default function WorkspacesPage() {
     tab === "scheduled";
 
   const activeWs = list.find((w) => w.id === activeId);
-  const reloadChats = useCallback(async () => {
-    if (activeId) setChats(await api<Chat[]>(`/api/chats?workspaceId=${encodeURIComponent(activeId)}`));
-  }, [activeId]);
-
-  const load = useCallback(async () => {
-    const seq = beginReading(); // the number BEFORE the request: an older answer arriving after a younger one does not count
-    const listItems = await api<Workspace[]>("/api/workspaces");
-    setList(listItems);
-    reportWorkspaces(listItems, seq); // the editors' coordinates (lib/buffer-coordinates.ts): which file belongs to which project
-    setLoaded(true);
-  }, []);
 
   useEffect(() => {
-    load().catch(console.error);
     // ?ws=… opens the workspace directly; otherwise restore the last open workspace (tab/project view per workspace is restored by
     // open() itself).
     const params = new URLSearchParams(window.location.search);
@@ -178,12 +184,11 @@ export default function WorkspacesPage() {
       window.history.replaceState({}, "", u.toString());
     }
     if (target) {
-      open(target)
-        .then(() => { if (wantedChat) setTab("chats"); })
-        .catch(console.error);
+      open(target);
+      if (wantedChat) setTab("chats");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load]);
+  }, []);
 
   // Remember state for restoration (localStorage survives an app restart): last workspace globally, tab + open project view per
   // workspace. Workspace AND entered project go to the header's active scope in ONE step: `rememberWorkspace` forgets the project when
@@ -299,35 +304,13 @@ export default function WorkspacesPage() {
     }
   }, [tab, openProject, activeId]);
 
-  // Keep chat counters fresh: on tab/workspace change and on window focus; chats can also appear/disappear from outside (HTTP API, MCP).
-  useEffect(() => {
-    reloadChats().catch(console.error);
-  }, [tab, reloadChats]);
-  useEffect(() => {
-    const onFocus = () => reloadChats().catch(console.error);
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [reloadChats]);
-
-  const loadOverview = useCallback(async (id: string) => {
-    setOverview(await api<Overview>(`/api/workspaces/${id}/overview`));
-  }, []);
-
-  const loadContext = useCallback(
-    async (id: string, category: string | null, q: string) => {
-      const params = new URLSearchParams();
-      if (category) params.set("category", category);
-      // As with project knowledge: meaning search, not substring filter (retrieval.js).
-      if (q.trim()) { params.set("search", q.trim()); params.set("limit", "100"); }
-      setCtxItems(await api<ContextItem[]>(`/api/workspaces/${id}/context?${params}`));
-    },
-    [],
-  );
-
-  async function open(id: string) {
+  /** Opens a workspace; its overview and its context follow `activeId`. The one already open is read again. */
+  function open(id: string) {
+    if (id === activeId) void refreshDetail();
     setActiveId(id);
     setCtxCategory(null);
     setCtxSearch("");
+    setCtxAsked("");
     setCtxOpen(null);
     // Restore the last active tab + open/entered project view of THIS workspace.
     let savedProject: OpenProject | null = null;
@@ -356,7 +339,7 @@ export default function WorkspacesPage() {
     const wish = tabWish.current;
     tabWish.current = null;
     setTab(wish ? (tabOnLevel(wish, !!savedEntered) ?? "chats") : savedTabOf(savedTab, !!savedEntered));
-    // In the same step as the tab (before the first await): otherwise the effect above would write the kind of the OLD workspace under
+    // In the same step as the tab: otherwise the effect above would write the kind of the OLD workspace under
     // the new id. An old tab "dynworkflows" leads to "workflows" + "dynamic" (lib/coding-tabs.ts).
     let savedKind: string | null = null;
     try { savedKind = localStorage.getItem(`cbase-wf-kind:${id}`); } catch {}
@@ -364,29 +347,22 @@ export default function WorkspacesPage() {
     let savedAgentsKind: string | null = null;
     try { savedAgentsKind = localStorage.getItem(`cbase-agents-kind:${id}`); } catch {}
     setAgentsKind(savedAgentKind(savedAgentsKind));
-    await loadOverview(id);
-    await loadContext(id, null, "");
-    setChats(await api<Chat[]>(`/api/chats?workspaceId=${encodeURIComponent(id)}`));
   }
 
   async function refreshDetail() {
-    if (!activeId) return;
-    await loadOverview(activeId);
-    await loadContext(activeId, ctxCategory, ctxSearch);
-    setChats(await api<Chat[]>(`/api/chats?workspaceId=${encodeURIComponent(activeId)}`));
+    await Promise.all([overviewRead.load(), contextRead.load()]);
   }
 
   function onSearchInput(v: string) {
     setCtxSearch(v);
     clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => {
-      if (activeId) loadContext(activeId, ctxCategory, v).catch(console.error);
-    }, 250);
+    searchTimer.current = setTimeout(() => setCtxAsked(v), 250);
   }
 
   function pickCategory(cat: string | null) {
     setCtxCategory(cat);
-    if (activeId) loadContext(activeId, cat, ctxSearch).catch(console.error);
+    clearTimeout(searchTimer.current);
+    setCtxAsked(ctxSearch);
   }
 
   // ── Workspace actions ──
@@ -564,12 +540,15 @@ export default function WorkspacesPage() {
       list={list}
       loaded={loaded}
       activeId={activeId}
-      onPick={(id) => { open(id).catch(console.error); }}
+      onPick={open}
       onNew={() => setWorkspaceDialog(true)}
       showPath={!gw}
       storageKey="cbase-coding-rail"
     >
-      {!o && (
+      <Unread of={listRead} name="workspaces" className="mx-4 mt-3 shrink-0" />
+      {/* The overview of a workspace that is in the list: why it is not there. An address with an unknown workspace is no failure to tell. */}
+      {!o && activeWs && <Unread of={overviewRead} name="overview" className="m-auto max-w-[520px]" />}
+      {!o && loaded && !activeWs && (
         <div className="m-auto max-w-[420px] p-8 text-center">
           <div className="text-[14px] font-semibold">{t("No workspace yet")}</div>
           <p className="mt-1 text-[12.5px] text-dim">{t("Create a workspace or select one on the left.")}</p>
@@ -679,7 +658,6 @@ export default function WorkspacesPage() {
                   key={enteredProject?.id ?? "__ws__"}
                   workspace={activeWs}
                   focusProjectId={enteredProject?.id ?? null}
-                  onChanged={reloadChats}
                 />
               </div>
             )}
@@ -974,8 +952,9 @@ export default function WorkspacesPage() {
                     ]}
                   />
                 </div>
-                {ctxItems.length === 0 ? (
-                  <EmptySentence title={ctxSearch || ctxCategory ? t("No matching entries") : t("No context yet")}>
+                <Unread of={contextRead} name="context" />
+                {ctxItems === null ? null : ctxItems.length === 0 ? contextRead.value && (
+                  <EmptySentence title={ctxAsked || ctxCategory ? t("No matching entries") : t("No context yet")}>
                     {t("Switch to the dumpster and drop in text or files — the AI files them automatically.")}
                   </EmptySentence>
                 ) : (
@@ -984,7 +963,7 @@ export default function WorkspacesPage() {
                      the colour of the state (dimmed outdated), source · date · tags as facts; expanded, the head carries the accent
                      hint, the text stands indented in the tub of the kit fields. */
                   <div className="cb-scroll min-h-0 flex-1 overflow-y-auto">
-                    <AnimatedSwitch token={`${ctxCategory ?? "all"}:${ctxSearch}`} className="flex flex-col gap-0.5">
+                    <AnimatedSwitch token={`${ctxCategory ?? "all"}:${ctxAsked}`} className="flex flex-col gap-0.5">
                     {ctxItems.map((it) => {
                       const isOpen = ctxOpen === it.id;
                       const stale = it.status === "deprecated" || it.status === "superseded";

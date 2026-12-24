@@ -6,7 +6,7 @@ import { api, subscribeGlobalEvents, type BrowserInfo, type Project } from "@/li
 import { useConfirm } from "@/components/Prompts";
 import { CardsSplit } from "@/components/chat/CardsSplit";
 import { AnimatedSwitch } from "@/components/AnimatedSwitch";
-import { Chevron, field, Hint, Menu, MenuEntry } from "@/components/CbKit";
+import { Chevron, field, Hint, Menu, MenuEntry, Unread } from "@/components/CbKit";
 import { type Block } from "@/components/AssistantBlocks";
 import { AgentBar } from "@/components/AgentBar";
 import { type Agent, type BackgroundItem } from "@/lib/agents";
@@ -905,12 +905,9 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
               >
                 {/* Outputs visible: the chat's output location as the first folder; always there, read-only. */}
                 <OutputsFolder chatId={activeId} />
-                {artifactsUnread ? (
-                  <div role="alert" data-artifacts-unread className="flex flex-wrap items-center gap-2 px-3 py-3 text-[12px] leading-normal text-danger">
-                    <span className="min-w-0 flex-1">{t("The artifacts could not be loaded: {error}", { error: artifactsUnread })}</span>
-                    <button type="button" onClick={() => { loadArtifacts(activeId).catch(console.error); }} className="shrink-0 rounded-md px-2 py-1 font-medium text-fg transition-colors hover:bg-hover">{t("Try again")}</button>
-                  </div>
-                ) : artifactsUnread === "" ? null : artifacts.length === 0 ? (
+                {artifactsUnread !== null ? (
+                  <Unread of={{ value: null, reason: artifactsUnread, again: () => { loadArtifacts(activeId).catch(console.error); } }} name="artifacts" className="py-3" />
+                ) : artifacts.length === 0 ? (
                   <p className="px-3 py-7 text-center text-[12px] leading-relaxed text-dim">{t("No artifacts yet. Skills can store specifications, tickets, and other durable files here — or you upload files yourself.")}</p>
                 ) : (
                   <ArtifactTree

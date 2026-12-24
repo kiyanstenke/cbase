@@ -13,7 +13,7 @@ import {
 import { useConfirm } from "@/components/Prompts";
 import {
   FACTS, Fact, Hint, Tile, LIST_ROW, EmptySentence, EmptyRow, Menu, MenuEntry, MenuSeparator, RemoveButton, COLUMN, SYM, Toggle,
-  PagesHeader, primary,
+  PagesHeader, Unread, primary,
 } from "@/components/CbKit";
 import { hiddenText, tokenShort, covered } from "@/lib/skills";
 import { SKILLS_BEGINNING, skillsProcedure, type CatalogStatus, type SkillsProcedure, type SkillsState } from "@/lib/skills-procedure";
@@ -69,6 +69,8 @@ export function SkillsPane({ workspaceId, projectId = null }: { workspaceId: str
       ].join(" · ");
   const something = list.length + (wsSkills?.length ?? 0) > 0;
 
+  // Never read: the reason stands in place of the list, with another try (after that a failure is a line above it).
+  const unread = own === null && state.error ? <Unread of={{ value: null, reason: state.error, again: () => { procedure.load().catch(() => {}); } }} name="skills" /> : null;
   const ownRows = own === null ? null : list.length === 0 ? (
     inProject
       ? <EmptyRow>{t("No project skills yet.")}</EmptyRow>
@@ -103,7 +105,7 @@ export function SkillsPane({ workspaceId, projectId = null }: { workspaceId: str
         </button>
       </PagesHeader>
 
-      <SkillError error={state.error} onClose={() => procedure.setError(null)} />
+      {unread ?? <SkillError error={state.error} onClose={() => procedure.setError(null)} />}
 
       <div className="flex flex-col gap-8">
         {inProject ? <OriginSection kind="project">{ownRows}</OriginSection> : ownRows}

@@ -10,7 +10,7 @@ import { useT, dateLocale } from "@/lib/i18n";
 import { defaultLevelEntries } from "@/lib/effort";
 import { AnthropicMark, OpenAIMark, OpenRouterMark } from "@/components/ProviderMarks";
 import { ModelChoice, type ModelGroup, type ModelOption } from "@/components/ModelChoice";
-import { field, ghostSm, primary, quietDangerSm, Toggle, select as selectCls } from "@/components/CbKit";
+import { field, ghostSm, primary, quietDangerSm, Toggle, Unread, select as selectCls } from "@/components/CbKit";
 import { Group, Ring, Row, type Tone } from "@/components/settings/SettingsKit";
 import { usd } from "@/components/settings/UsageKit";
 import type { RingWindow } from "@/components/TopNav";
@@ -154,7 +154,6 @@ export function ProviderSettings() {
   const loc = dateLocale();
   const [data, setData] = useState<ProvidersResp | null>(null);
   const [account, setAccount] = useState<AccountStatus | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [switching, setSwitching] = useState<string | null>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
@@ -177,7 +176,6 @@ export function ProviderSettings() {
       setData(d); setAccount(a); setAccess(z); setError("");
       return d;
     } catch (e) { setError(String((e as Error).message)); return null; }
-    finally { setLoading(false); }
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -300,7 +298,7 @@ export function ProviderSettings() {
 
   return (
     <div>
-      {loading && !data && <p className="text-[12.5px] text-dim">{t("Loading providers…")}</p>}
+      {!error && !data && <p className="text-[12.5px] text-dim">{t("Loading providers…")}</p>}
 
       {/* Grid instead of list: one card per provider, all states comparable side by side. */}
       <div className="grid grid-cols-1 gap-3 @2xl/kit:grid-cols-2">
@@ -349,7 +347,8 @@ export function ProviderSettings() {
         </Group>
       )}
 
-      {error && !connecting && <p className="mt-3 text-[12.5px] text-danger">{error}</p>}
+      <Unread of={{ value: data, reason: error, again: () => { setError(""); void load(); } }} name="providers" className="px-0" />
+      {data && error && !connecting && <p className="mt-3 text-[12.5px] text-danger">{error}</p>}
     </div>
   );
 }

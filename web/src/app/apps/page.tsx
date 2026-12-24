@@ -8,9 +8,10 @@ import { ServiceTransitionIndicator } from "@/components/ServiceTransitionIndica
 import { CopyDelete } from "@/components/projects/InstanceDialogs";
 import {
   Hint, Header, Empty, Menu, MenuEntry, Modal, ModalTitle, Overline, Placeholder, RemoveButton,
-  SplitBackButton, SplitPane, field, ghost, primary, quietDangerSm,
+  SplitBackButton, SplitPane, Unread, field, ghost, primary, quietDangerSm,
 } from "@/components/CbKit";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 import { WORK, fallbackOutdated, stateWord } from "@/lib/instance-state";
 import { APPS_PROJECT_EVENT } from "@/lib/active-scope";
 import { withResponse, transitionStep, type ServiceTransition } from "@/lib/service-transition";
@@ -294,14 +295,9 @@ function EditCommandDialog({
   const [description, setDescription] = useState(initialDescription);
   // The replaced versions. Without them a save is final: whoever bends a stored command for an interim state cannot name the original
   // state afterwards; exactly such a command of a registered service was lost once.
-  const [history, setHistory] = useState<{ startCommand: string; replacedAt: number }[]>([]);
-  useEffect(() => {
-    let alive = true;
-    api<{ history: { startCommand: string; replacedAt: number }[] }>(`/api/project-services/${serviceId}/command-history`)
-      .then((r) => { if (alive) setHistory(r.history ?? []); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [serviceId]);
+  const historyUrl = `/api/project-services/${serviceId}/command-history`;
+  const historyRead = useRead(historyUrl, async () => (await api<{ history: { startCommand: string; replacedAt: number }[] }>(historyUrl)).history ?? []);
+  const history = historyRead.value ?? [];
   return (
     <Modal onClose={onClose} width={560} label={t("Edit service")} z="z-[60]">
       <ModalTitle hint={<>{t("Service")} <span className="font-medium text-fg">{serviceName}</span> — {t("manual changes survive re-scans. Leave empty to let the next scan derive the command again.")}</>}>
@@ -332,6 +328,7 @@ function EditCommandDialog({
         spellCheck={false}
         className={`${field} w-full resize-y leading-relaxed`}
       />
+      <Unread of={historyRead} name="command-history" className="mt-3 px-0" />
       {history.length > 0 && (
         // The tub (bg) in the glass sheet: recessed, not a second card.
         <div className="mt-4 rounded-xl bg-bg px-2.5 pb-1.5 pt-2.5">
@@ -382,11 +379,18 @@ function RunMarker({ running, total }: { running: number | null; total: number }
   );
 }
 
+const NO_SERVICES: ProjectService[] = [], NO_WORKSPACES: Workspace[] = [];
+const reasonOf = (r: PromiseSettledResult<unknown>) => (r.status === "rejected" ? String((r.reason as Error)?.message || r.reason) : "");
+
 export default function AppsPage() {
   const t = useT();
-  const [services, setServices] = useState<ProjectService[]>([]);
+  const [servicesRead, setServices] = useState<ProjectService[] | null>(null); // null = no answer yet, like the projects
+  const services = servicesRead ?? NO_SERVICES;
   const [conflicts, setConflicts] = useState<PortConflicts>({});
-  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspacesRead, setWorkspaces] = useState<Workspace[] | null>(null);
+  const workspaces = workspacesRead ?? NO_WORKSPACES;
+  // Why the last try to read each of the three failed; said (`<Unread>`) only while the list was never read.
+  const [reasons, setReasons] = useState({ services: "", projects: "", workspaces: "" });
   // The projects with instance and copies (`GET /api/projects`). null = no answer yet; until then the projects that have services
   // (from the services) stand there without stacks.
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -524,8 +528,8 @@ export default function AppsPage() {
     if (k.status === "fulfilled") setConflicts(k.value);
     if (pr.status === "fulfilled" && Array.isArray(pr.value)) setProjects(pr.value);
     else setProjectsFailure(true);
-    if (ps.status === "rejected") throw ps.reason;
-    applyServices(ps.value, queried);
+    setReasons((r) => ({ ...r, services: reasonOf(ps), projects: reasonOf(pr) }));
+    if (ps.status === "fulfilled") applyServices(ps.value, queried);
   }, [applyServices]);
 
   // The load asks `docker stats` per container: less often than the service state, and without folder size (`disk=0`).
@@ -536,14 +540,13 @@ export default function AppsPage() {
   }, []);
 
   const load = useCallback(async () => {
-    const [w, rest] = await Promise.allSettled([api<Workspace[]>("/api/workspaces"), refreshServices()]);
+    const [w] = await Promise.allSettled([api<Workspace[]>("/api/workspaces"), refreshServices()]);
     if (w.status === "fulfilled") setWorkspaces(w.value);
-    const error = [w, rest].find((r) => r.status === "rejected");
-    if (error) throw (error as PromiseRejectedResult).reason;
+    setReasons((r) => ({ ...r, workspaces: reasonOf(w) }));
   }, [refreshServices]);
 
   useEffect(() => {
-    load().catch(console.error);
+    void load();
     refreshResources().catch(console.error);
   }, [load, refreshResources]);
 
@@ -552,7 +555,7 @@ export default function AppsPage() {
   const hasSvcTransition = Object.keys(svcTransitions).length > 0;
   useEffect(() => {
     const t = setInterval(() => {
-      refreshServices().catch(() => {});
+      void refreshServices();
     }, hasSvcTransition ? 800 : 6000);
     return () => clearInterval(t);
   }, [hasSvcTransition, refreshServices]);
@@ -1112,7 +1115,7 @@ export default function AppsPage() {
   // The figures as a half sentence under the title.
   const metrics = (
     <span className="tabular-nums">
-      {rows.length === 1 ? t("1 project") : t("{n} projects", { n: rows.length })}
+      {projects && (rows.length === 1 ? t("1 project") : t("{n} projects", { n: rows.length }))}
       {projects && (
         <>
           {" · "}
@@ -1171,13 +1174,19 @@ export default function AppsPage() {
           </div>
         )}
 
+        <Unread
+          of={[{ value: projects, reason: reasons.projects }, { value: servicesRead, reason: reasons.services }, { value: workspacesRead, reason: reasons.workspaces }]
+            .map((r) => ({ ...r, again: () => { void load(); } }))}
+          name="apps"
+          className="shrink-0"
+        />
         {/* Left the projects per workspace with their stacks, right the selected project: the same split view as the one used by inbox and
             raw data of the manager. */}
         <SplitPane
           shared={rows.length > 0}
           list={
             rows.length === 0 ? (
-              <Empty>{t("No projects yet.")}</Empty>
+              projects && <Empty>{t("No projects yet.")}</Empty>
             ) : (
               <div className="flex flex-col gap-3.5">
                 {groups.map((g) => (
@@ -1234,7 +1243,7 @@ export default function AppsPage() {
                               </span>
                             )}
                             {serviceList.length === 0 && visible.length === 0 && (
-                              <span className="text-[11.5px] text-dim">{t("No services.")}</span>
+                              <span className="text-[11.5px] text-dim">{servicesRead && t("No services.")}</span>
                             )}
                           </button>
                         );
@@ -1272,7 +1281,7 @@ export default function AppsPage() {
                       {ws && <>{ws} · </>}
                       {label && <>{label.name} · </>}
                       {serviceList.length === 0
-                        ? t("No services.")
+                        ? servicesRead && t("No services.")
                         : known.length === 0
                           ? t("{n} services", { n: serviceList.length })
                           : t("{running} of {total} services running", { running: runCount, total: serviceList.length })}
@@ -1289,7 +1298,7 @@ export default function AppsPage() {
                     </div>
                   </div>
                 )}
-                {sorted.length === 0 ? (
+                {sorted.length === 0 ? servicesRead && (
                   <Empty>{t("No services registered. A service scan in the project adds them.")}</Empty>
                 ) : (
                   <div className="cb-kit-pane shrink-0 overflow-hidden rounded-2xl">

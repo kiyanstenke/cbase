@@ -6,10 +6,11 @@ import {
   setSkillSettings, skillWriteError, skillsEvent, subscribeGlobalEvents,
   type SkillRequest, type SkillMeta, type SkillWriteError, type SkillStatusImage, type SkillHistoryEntry, type SkillsEvent,
 } from "@/lib/api";
-import { FACTS, Fact, Hint, Tile, LIST_ROW, EmptyRow, SYM, Toggle, ghostSm, pillSm } from "@/components/CbKit";
+import { FACTS, Fact, Hint, Tile, LIST_ROW, EmptyRow, SYM, Toggle, Unread, ghostSm, pillSm } from "@/components/CbKit";
 import { fieldChanges, shortText, type SkillField } from "@/lib/skill-change";
 import { sinceText } from "@/lib/agenda";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 
 // History, delete requests and switches of skills — the main agents of the coding chats write skills themselves. The
 // building blocks here stand in two places:
@@ -219,16 +220,11 @@ function HistoryRow({ e, onBack, button: buttonEl }: { e: SkillHistoryEntry; onB
 /** The "History" tab in the edit dialog: all entries of this skill, newest first — ONE surface, rows separated by hairlines. */
 export function SkillHistorySection({ workspaceId, skillId, onBack }: { workspaceId: string; skillId: string; onBack: () => void }) {
   const t = useT();
-  const [list, setList] = useState<SkillHistoryEntry[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => {
-    loadSkillHistory(workspaceId, { skillId, limit: 50 }).then((l) => { setList(l); setError(null); }, (e) => setError((e as Error).message));
-  }, [workspaceId, skillId]);
-  useEffect(load, [load]);
+  const read = useRead(`${workspaceId} ${skillId}`, () => loadSkillHistory(workspaceId, { skillId, limit: 50 }));
+  const { value: list, load } = read;
   useSkillsEvent(workspaceId, (e) => { if (!e.skillId || e.skillId === skillId) load(); });
 
-  if (error) return <Hint tone="danger">{error}</Hint>;
-  if (list === null) return null;
+  if (list === null) return <Unread of={read} name="skill-history" />;
   if (list.length === 0) return <EmptyRow>{t("No changes in the history yet.")}</EmptyRow>;
   return (
     <div className="flex min-w-0 flex-col divide-y divide-edge rounded-2xl bg-bg px-3" data-skill-history={skillId}>
@@ -244,14 +240,11 @@ export function SkillHistorySection({ workspaceId, skillId, onBack }: { workspac
 export function DeletedSkills({ workspaceId, projectId, onRestored }: { workspaceId: string; projectId: string | null; onRestored: () => void }) {
   const t = useT();
   const when = useWhen();
-  const [list, setList] = useState<SkillHistoryEntry[] | null>(null);
+  const read = useRead(`${workspaceId} ${projectId}`, async () => (await loadDeletedSkills(workspaceId)).filter((e) => (e.projectId ?? null) === projectId));
+  const { value: list, load } = read;
   const [error, setError] = useState<{ id: string; f: SkillWriteError } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const load = useCallback(() => {
-    loadDeletedSkills(workspaceId).then((l) => setList(l.filter((e) => (e.projectId ?? null) === projectId)), () => setList(null));
-  }, [workspaceId, projectId]);
-  useEffect(load, [load]);
-  useSkillsEvent(workspaceId, load);
+  useSkillsEvent(workspaceId, () => { void load(); });
 
   async function restore(e: SkillHistoryEntry) {
     setBusy(e.id);
@@ -261,12 +254,13 @@ export function DeletedSkills({ workspaceId, projectId, onRestored }: { workspac
     finally { setBusy(null); }
   }
 
-  if (!list || list.length === 0) return null;
+  if (list?.length === 0 || (!list && !read.reason)) return null;
   return (
     <section className="flex min-w-0 flex-col gap-1.5" data-skills-deleted>
       <h4 className="px-2.5 text-[12px] font-semibold uppercase tracking-wider text-dim">{t("Recently deleted")}</h4>
+      <Unread of={read} name="skills-deleted" />
       <div className="flex shrink-0 flex-col gap-0.5">
-        {list.map((e) => (
+        {list?.map((e) => (
           <div key={e.id} className="flex min-w-0 flex-col gap-1">
             <div className={`${LIST_ROW} items-center hover:bg-hover`} data-skill-deleted={e.prior?.name ?? e.skillId}>
               <Tile color="text-dim">{SYM.skill(16)}</Tile>

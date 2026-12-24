@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, type GitlabAccount, type GitlabEventKind, type GitlabTarget, type TriggerTestResult, type TriggerView, type WorkflowTrigger } from "@/lib/api";
-import { Hint, Overline, Segments, ghostSm, primary } from "@/components/CbKit";
+import { Hint, Overline, Segments, Unread, ghostSm, primary } from "@/components/CbKit";
 import { Info, PlaceholderChips } from "@/components/workflow/PlaceholderChips";
 import { fieldFull, fieldDense, marker } from "@/components/workflow/workflowForm";
 import { useT } from "@/lib/i18n";
+import { useRead } from "@/lib/useRead";
 
 // Settings of a GitLab trigger node (content of the node modal in the workflow editor):
 // account → scope → events → filter. The account can be connected right here so that you do not
@@ -72,28 +73,24 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
   onTest: () => Promise<TriggerTestResult>;
 }) {
   const t = useT();
-  const [accounts, setAccounts] = useState<GitlabAccount[]>([]);
+  const accountsRead = useRead("accounts", async () => (await api<{ accounts: GitlabAccount[] }>("/api/gitlab/accounts")).accounts);
+  const accounts = accountsRead.value;
   const [connecting, setConnecting] = useState(false);
   const [host, setHost] = useState("https://gitlab.com");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
-  const [targets, setTargets] = useState<GitlabTarget[]>([]);
+  const [asked, setAsked] = useState("");
   const [picking, setPicking] = useState(false);
   const [test, setTest] = useState<TriggerTestResult | null>(null);
   const [testing, setTesting] = useState(false);
 
-  const loadAccounts = useCallback(async () => {
-    const r = await api<{ accounts: GitlabAccount[] }>("/api/gitlab/accounts");
-    setAccounts(r.accounts);
-    // Exactly one account and none chosen yet → that is the one meant.
-    if (r.accounts.length === 1 && !trigger.accountId) onChange({ accountId: r.accounts[0].id });
-    return r.accounts;
-  }, [trigger.accountId]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { loadAccounts().catch((e) => setError(String(e))); }, [loadAccounts]);
+  // Exactly one account and none chosen yet → that is the one meant.
+  const only = accounts?.length === 1 && !trigger.accountId ? accounts[0].id : "";
+  useEffect(() => { if (only) onChange({ accountId: only }); }, [only]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const account = accounts.find((a) => a.id === trigger.accountId) ?? null;
+  const account = accounts?.find((a) => a.id === trigger.accountId) ?? null;
   const needsTarget = trigger.scope === "project" || trigger.scope === "group";
   const targetLabel = trigger.scope === "project" ? trigger.projectPath : trigger.scope === "group" ? trigger.groupPath : "";
 
@@ -106,7 +103,7 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
       });
       setToken("");
       setConnecting(false);
-      await loadAccounts();
+      await accountsRead.load();
       onChange({ accountId: acc.id });
     } catch (e) {
       setError(String((e as Error)?.message || e));
@@ -114,24 +111,9 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
   }
 
   // Search the account's projects/groups (server-side so that the token stays on the server).
-  const loadTargets = useCallback(async (q: string) => {
-    if (!trigger.accountId) return;
-    setBusy(true);
-    setError("");
-    try {
-      const kind = trigger.scope === "group" ? "groups" : "projects";
-      const r = await api<{ items: GitlabTarget[] }>(`/api/gitlab/accounts/${trigger.accountId}/${kind}?search=${encodeURIComponent(q)}`);
-      setTargets(r.items);
-    } catch (e) {
-      setError(String((e as Error)?.message || e));
-    } finally { setBusy(false); }
-  }, [trigger.accountId, trigger.scope]);
-
-  useEffect(() => {
-    if (!picking) return;
-    loadTargets(search).catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [picking, trigger.scope]);
+  const targetsUrl = `/api/gitlab/accounts/${trigger.accountId}/${trigger.scope === "group" ? "groups" : "projects"}?search=${encodeURIComponent(asked)}`;
+  const targets = useRead(picking && trigger.accountId ? targetsUrl : null, async () => (await api<{ items: GitlabTarget[] }>(targetsUrl)).items);
+  const searchNow = () => { if (search === asked) targets.again(); else setAsked(search); };
 
   function toggleEvent(kind: GitlabEventKind, on: boolean) {
     const next = on ? [...new Set([...trigger.events, kind])] : trigger.events.filter((e) => e !== kind);
@@ -148,13 +130,14 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
         <div className="flex items-center gap-2">
           <span className="text-dim"><GitlabMark /></span>
           <span className="text-[12.5px] font-semibold">{t("GitLab account")}</span>
-          {accounts.length > 0 && (
+          {!!accounts?.length && (
             <button type="button" onClick={() => setConnecting((v) => !v)} className={`ml-auto ${ghostSm}`}>
               {connecting ? t("Cancel") : t("Connect another")}
             </button>
           )}
         </div>
-        {accounts.length > 0 && (
+        <Unread of={accountsRead} name="gitlab-accounts" />
+        {!!accounts?.length && (
           <select
             value={trigger.accountId}
             onChange={(e) => onChange({ accountId: e.target.value })}
@@ -167,7 +150,7 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
           </select>
         )}
         {account?.status && <div className="mt-2"><Hint tone="danger">{account.status}</Hint></div>}
-        {(connecting || accounts.length === 0) && (
+        {(connecting || accounts?.length === 0) && (
           <div className="mt-2 flex flex-col gap-2">
             <label className={marker}>{t("Host")}</label>
             <input value={host} onChange={(e) => setHost(e.target.value)} placeholder="https://gitlab.com" className={fieldFull} />
@@ -206,7 +189,6 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
           onChange={(value) => {
             onChange({ scope: value as WorkflowTrigger["scope"] });
             setPicking(value !== "all");
-            setTargets([]);
           }}
         />
         {needsTarget && (
@@ -215,7 +197,7 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
               <span className="min-w-0 flex-1 truncate text-[12.5px]">
                 {targetLabel || <span className="text-dim">{trigger.scope === "project" ? t("No project chosen yet") : t("No group chosen yet")}</span>}
               </span>
-              <button type="button" onClick={() => { setPicking((v) => !v); if (!picking) loadTargets(search).catch(() => {}); }} disabled={!trigger.accountId} className={`${ghostSm} disabled:opacity-40`}>
+              <button type="button" onClick={() => { setPicking((v) => !v); setAsked(search); }} disabled={!trigger.accountId} className={`${ghostSm} disabled:opacity-40`}>
                 {picking ? t("Close") : targetLabel ? t("Choose another") : t("Choose")}
               </button>
             </div>
@@ -227,15 +209,16 @@ export function WorkflowTriggerSettings({ trigger, status, onChange, onTest }: {
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") loadTargets(search).catch(() => {}); }}
+                    onKeyDown={(e) => { if (e.key === "Enter") searchNow(); }}
                     placeholder={trigger.scope === "project" ? t("Search project…") : t("Search group…")}
                     className="min-w-0 flex-1 rounded-lg bg-panel px-2.5 py-1 text-[12.5px] leading-5 outline-none placeholder:text-dim focus:ring-1 focus:ring-accent/50"
                   />
-                  <button type="button" onClick={() => loadTargets(search).catch(() => {})} disabled={busy} className={ghostSm}>{t("Search")}</button>
+                  <button type="button" onClick={searchNow} className={ghostSm}>{t("Search")}</button>
                 </div>
                 <div className="cb-scroll max-h-[168px] divide-y divide-edge/60 overflow-y-auto border-t border-edge/60">
-                  {targets.length === 0 && <div className="px-3 py-3 text-[12px] text-dim">{busy ? t("Searching…") : t("No matches.")}</div>}
-                  {targets.map((it) => (
+                  <Unread of={targets} name="gitlab-targets" />
+                  {!targets.reason && !targets.value?.length && <div className="px-3 py-3 text-[12px] text-dim">{targets.value ? t("No matches.") : t("Searching…")}</div>}
+                  {targets.value?.map((it) => (
                     <button
                       key={it.id}
                       type="button"

@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, API_BASE } from "@/lib/api";
 import { told } from "@/lib/told";
+import { useRead } from "@/lib/useRead";
+import { Unread } from "@/components/CbKit";
 import { useT, tr, dateLocale } from "@/lib/i18n";
 import { useEdgeClamp } from "@/lib/viewport";
 
@@ -27,7 +29,14 @@ const SEEN_KEY = "cbase-notif-seen"; // highest event id already seen (localStor
 // marks everything as read.
 export function NotificationBell() {
   const t = useT();
-  const [events, setEvents] = useState<ServiceEvent[]>([]);
+  const read = useRead("events", async () => {
+    const r = await fetch(`${API_BASE}/api/services/events?since=0`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d: { events: ServiceEvent[] } = await r.json();
+    return (d.events ?? []).slice().reverse(); // newest first
+  });
+  const { value, change: setEvents, load } = read;
+  const events = value ?? [];
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   // In narrow windows the trigger sits far left after the header wraps; without this
@@ -42,19 +51,7 @@ export function NotificationBell() {
     setSeenId(v);
   }, []);
 
-  const load = useCallback(async () => {
-    try {
-      const r = await fetch(`${API_BASE}/api/services/events?since=0`);
-      if (!r.ok) return;
-      const d: { events: ServiceEvent[] } = await r.json();
-      setEvents((d.events ?? []).slice().reverse()); // newest first
-    } catch {
-      /* monitor possibly briefly unreachable */
-    }
-  }, []);
-
   useEffect(() => {
-    load();
     const t = setInterval(load, 15000);
     const onVisible = () => document.visibilityState === "visible" && load();
     document.addEventListener("visibilitychange", onVisible);
@@ -111,7 +108,8 @@ export function NotificationBell() {
             </div>
             {error && <div role="status" className="border-b border-edge px-4 py-2 text-[12px] text-danger">{error}</div>}
             <div className="max-h-[60vh] overflow-y-auto">
-              {events.length === 0 ? (
+              <Unread of={read} name="notifications" className="px-4" />
+              {value?.length === 0 ? (
                 <div className="px-4 py-10 text-center text-[13px] text-dim">
                   {t("No notifications.")}
                   <div className="mt-1 text-[11px]">{t("Service outages and recoveries appear here.")}</div>

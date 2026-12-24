@@ -280,7 +280,7 @@ test("Other selections: caps.effort off => no picker anywhere; \"Default (global
   assert.match(SOURCES.providerModel, /effortEntries\(provider, model, catalog, effort, effortStandardLabel\(provider, model, catalog, t, active\), t, active\)/, "LevelChoice: \"Default (global)\" = global provider");
   assert.match(SOURCES.workflow, /effortPicker\(run\.provider, run\.model, providers, activeProvider\) && \(/, "workflow run: no selection without levels");
   assert.match(SOURCES.workflow, /effortEntries\(run\.provider, run\.model, providers, run\.effort, effortStandardLabel\(run\.provider, run\.model, providers, t, activeProvider, true\), t, activeProvider\)/, "workflow run: \"Default (global)\" = global provider, label \"As the chat\"");
-  assert.match(SOURCES.workflowEditor, /setActiveProvider\(d\.active \|\| ""\)/, "the editor fills it from /api/providers");
+  assert.match(SOURCES.workflowEditor, /const activeProvider = providersRead\.value\?\.active \|\| "";/, "the editor fills it from /api/providers");
   assert.match(SOURCES.workflowEditor, /activeProvider=\{activeProvider\}/, "... and hands it to the modal");
 
   // `caps` arrives: every web shape through which the catalog goes on its way to a selection carries the field (a whitelist swallowed
@@ -474,9 +474,9 @@ test("The LEVELS come from the unfiltered provider list, the MODELS from the con
   // five default levels permanently - "Max" also for gpt-5.5 (HTTP 400). In the workflow the editor LOADS (unfiltered) and the modal
   // filters - the load check therefore applies to the editor, the filter check to the modal.
   for (const [location, loading, filters] of [["WorkflowEditor/-Settings", SOURCES.workflowEditor, SOURCES.workflow]]) {
-    assert.ok(!/setProviders\(\(?d\.providers[^\n]*\.filter\(\(p\) => p\.connected\)\)/.test(loading),
+    assert.ok(!/const providers = [^\n]*\.filter\(\(p\) => p\.connected\)/.test(loading),
       `${location} no longer filters on LOADING - otherwise the level selection also knows only connected ones`);
-    assert.ok(/setProviders\(/.test(loading), `${location}: the load spot can no longer be found - adjust the anchor`);
+    assert.ok(/const providers = providersRead\.value\?\.providers \?\? /.test(loading), `${location}: the load spot can no longer be found - adjust the anchor`);
     assert.ok(/\.filter\(\(p\) => p\.connected\)/.test(filters), `${location} still filters - only at the right place`);
   }
 

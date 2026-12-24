@@ -43,6 +43,10 @@ the tab strip because Electron computes regions in DOM order; if it does not fit
 - A change from a click goes through `told(work, say)` (`lib/told.ts`): what the server refuses is said where it was offered (the
   place's error line, otherwise a message), and what was shown before the answer goes back. `web/test/silent-writes.test.mjs` finds one
   whose failure nobody hears. Keys and size of a terminal: one line in the pane (`terminal-input.tsx`), not a message per key.
+- A list or a value from the server goes through `useRead(place, read)` (`lib/useRead.ts`) and `<Unread of={read} />` (`CbKit.tsx`): `null`
+  is "not read", never "nothing there". Nothing is claimed while the answer is on its way, a failure says its reason with "Try again",
+  and what was read once outlives a later failure. `web/test/unread-panes.test.mjs` mounts
+  some pages.
 - `Origin.tsx`: `OriginMarker` and `OriginSection` (a whole kit `Section` with a tinted tile): project versus workspace
   entries in Agents, MCP, Credentials and Workflows; names via the `OriginNames` context of the Coding page.
 - `CategoryBar.tsx` (the context categories; also exports `CategorySymbol` for the tile of each context row), `TopNav.tsx`,
