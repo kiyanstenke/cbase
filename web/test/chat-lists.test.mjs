@@ -11,7 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CACHE, PANE, cases, down, held, run } from "./fixtures/chat-bench.mjs";
 
-const NEWEST = "lib/newest.ts";
+const NEWEST = "lib/newest.ts", LISTS = "components/chat/chatLists.ts";
 const NONE = /No artifacts yet/;
 const file = { path: "plan.md", name: "plan.md", mime: "text/markdown", size: 5, createdAt: 1, modifiedAt: 1, sha256: "s1", chatId: "A", chatTitle: "Chat A", own: true };
 const showArtifacts = async (b) => { const open = await b.until(() => b.button("Artifacts"), "the bar"); if (open.getAttribute("aria-pressed") !== "true") b.click(open); };
@@ -135,7 +135,7 @@ cases(test, assert, {
   "(2) the newer question's answer counts for the chats": [overtaken, { [NEWEST]: [["if (own < shown) return false;", ""]] }],
   "(2) … also when only the older one arrives": [overtaken, { [NEWEST]: [["own < shown", "own < asked"]] }],
   "(2) … and for a chat's artifacts": [artifactsOvertaken, { [PANE]: [["if (!applies()) return list;", ""]] }],
-  "(3) a title that arrives while the list is on its way stays": [changedMeanwhile, { [PANE]: [["finally { list = changed(list); }", "finally { changed(list); }"]] }],
+  "(3) a title that arrives while the list is on its way stays": [changedMeanwhile, { [LISTS]: [["finally { list = changed(list); }", "finally { changed(list); }"]] }],
   "(3) … and is made once, not to every later list": [changedMeanwhile, { [NEWEST]: [["open.delete(changes); return", "return"], ["      const changes: ((value: T) => T)[] = [];\n", "      const changes: ((value: T) => T)[] = [...open].flat();\n"]] }],
-  "(2) … and for the folders": [foldersOvertaken, { [PANE]: [["if (applies()) setFolders(list);", "applies(); setFolders(list);"]] }],
+  "(2) … and for the folders": [foldersOvertaken, { [LISTS]: [["if (applies()) put(wsId, (l) => ({ ...l, folders", "applies(); put(wsId, (l) => ({ ...l, folders"]] }],
 });

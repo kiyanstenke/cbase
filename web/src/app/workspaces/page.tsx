@@ -306,6 +306,7 @@ export default function WorkspacesPage() {
 
   /** Opens a workspace; its overview and its context follow `activeId`. The one already open is read again. */
   function open(id: string) {
+    clearTimeout(searchTimer.current); // a word typed just now belonged to the search that is cleared here
     if (id === activeId) void refreshDetail();
     setActiveId(id);
     setCtxCategory(null);

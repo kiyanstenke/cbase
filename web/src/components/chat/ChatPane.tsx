@@ -14,7 +14,7 @@ import { ARTIFACTS, openViewTab } from "@/lib/chat-tabs";
 import { AT_PARAMETER, VIEW_PARAMETER, viewFromAddress, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { type AskAnswer } from "@/components/AskCard";
 import { draftKeyNew, readDraft, deleteDraft, useDraft } from "@/lib/draft";
-import { changesSince, newest } from "@/lib/newest";
+import { newest } from "@/lib/newest";
 import { useT } from "@/lib/i18n";
 import { useAutoCollapse } from "@/lib/viewport";
 import { isSection } from "@/lib/chat-bar";
@@ -42,6 +42,7 @@ import { useDynTree } from "@/components/chat/chatDynTree";
 import { useGraphRuns } from "@/components/chat/chatGraphRuns";
 import { agendaEvent } from "@/components/chat/chatAgenda";
 import { useArchive } from "@/components/chat/chatArchive";
+import { useChatLists } from "@/components/chat/chatLists";
 import { useChatInstance } from "@/components/chat/chatInstance";
 import { chatDeleted, rememberCreationFromDraft, useChatTabs } from "@/components/chat/chatTabs";
 import { useAgentJump } from "@/components/chat/chatAgentJump";
@@ -60,8 +61,6 @@ import { withQuotes } from "@/lib/quotes";
 
 // Chat UI in the style of the Claude desktop app, scoped to a workspace: the chat list + creation on the left, the chat window on
 // the right. Lives in the "Chats" tab of the workspace detail. onChanged() reports creation/deletion to the detail (counter).
-const LISTS_UNREAD = { chats: { value: null, reason: "" }, folders: { value: null, reason: "" } };
-
 export function ChatPane({
   workspace,
   focusProjectId = null,
@@ -86,19 +85,7 @@ export function ChatPane({
   const chatKey = `cbase-chat:${wsId}:${focusProjectId ?? "ws"}`;
   const focusProject = workspace.projects.find((p) => p.id === focusProjectId) ?? null;
   const [projectSel, setProjectSel] = useState("");
-  const [chats, setChatRows] = useState<Chat[]>([]);
-  // Whether the two lists were ever read and why not: an unread list never says "No chats yet."
-  const [listsRead, setListsRead] = useState<Record<"chats" | "folders", { value: true | null; reason: string }>>(LISTS_UNREAD);
-  const listTold = useCallback((list: "chats" | "folders", e?: unknown) => setListsRead((r) => ({
-    ...r, [list]: e === undefined ? { value: true, reason: "" } : { ...r[list], reason: String((e as Error)?.message || e) },
-  })), []);
-  // A change to a row on the spot (title, goal, instance …) is also made to the list that is just on its way (`loadList`).
-  const [rowChanges] = useState(changesSince<Chat[]>);
-  const setChats = useCallback<React.Dispatch<React.SetStateAction<Chat[]>>>((a) => {
-    const change = typeof a === "function" ? a : () => a;
-    rowChanges.made(change);
-    setChatRows(change);
-  }, [rowChanges]);
+  const { chats, setChats, folders, listsRead, loadFolders, loadList } = useChatLists(wsId);
   // Sidebar hexagon: running chats (spins) and chats with a finished, unread reply (glows).
   const [runningChats, setRunningChats] = useState<Set<string>>(() => new Set());
   // Chats with an open dynamic workflow (runs outside the turn, `runningChats` does not know it); the list's hexagon spins then
@@ -168,14 +155,13 @@ export function ChatPane({
   // the stage, `send` and the global closer touch them.
   const composerRef = useRef<ChatComposerHandle>(null);
   const [sortOpen, setSortOpen] = useState(false);
-  // Chat folders of the list with their expanded state (remembered per workspace: a folder left open is open again next visit).
-  const [folders, setFolders] = useState<ChatFolder[]>([]);
   // The open FOLDER VIEW (context files + artifacts of all chats in the folder). It lays itself over the chat surface instead of
   // replacing it: the open chat stays with its event stream.
   const [folderView, setFolderView] = useState<ChatFolder | null>(null);
   // Counter as a nudge to reload the folder view (event "folder_context_changed").
   const [folderContextTick, setFolderContextTick] = useState(0);
   const [folderSel, setFolderSel] = useState(""); // folder for the next (not yet created) chat
+  // Which folders of the list are open: remembered per workspace, a folder left open is open again next visit.
   const openFoldersKey = `cbase-open-folders:${wsId}`;
   const [openFolders, setOpenFolders] = useState<Set<string>>(() => new Set());
   useEffect(() => {
@@ -314,30 +300,6 @@ export function ChatPane({
     return byFolder;
   }, [scopedChats, visibleFolders]);
 
-  // Focus, event stream and every change ask anew; an older answer that arrives last would bring back the old names (lib/newest.ts).
-  const [newestFolders] = useState(newest), [newestChats] = useState(newest);
-  const loadFolders = useCallback(async () => {
-    const applies = newestFolders();
-    const list = await api<ChatFolder[]>(`/api/chat-folders?workspaceId=${encodeURIComponent(wsId)}`).catch((e) => { listTold("folders", e); throw e; });
-    listTold("folders");
-    if (applies()) setFolders(list);
-    return list;
-  }, [wsId, newestFolders, listTold]);
-  // Chats and folders belong together: a half-updated list would briefly show chats outside their folder. An error loading the
-  // folders must not drag the chat list down with it.
-  const loadList = useCallback(async () => {
-    const applies = newestChats(), changed = rowChanges.asked();
-    let list: Chat[] = [];
-    try {
-      [list] = await Promise.all([
-        api<Chat[]>(`/api/chats?workspaceId=${encodeURIComponent(wsId)}`),
-        loadFolders().catch(console.error),
-      ]);
-    } catch (e) { listTold("chats", e); throw e; } finally { list = changed(list); }
-    listTold("chats");
-    if (applies()) setChatRows(list);
-    return list;
-  }, [wsId, loadFolders, newestChats, rowChanges, listTold]);
   // Archive: metadata of the open archived chat, switching, opening by id; also those of the open EMPTY chat, which the list
   // only carries after the first message.
   const { archived, archivedAt, archiveChat, archive, restore, openTarget, holdOpen } = useArchive({ wsId, focusProjectId, activeId, chats, loadList, open, draft, chatAway });
@@ -485,8 +447,10 @@ export function ChatPane({
     setGoal("");
     setProjectSel("");
     chatCacheRef.current.clear(); // do not carry the old workspace's histories along
+    let left = false;
     loadList()
       .then(async (list) => {
+        if (left) return; // the answer for a workspace that was left opens none of its chats in this one
         // A chat addressed from outside: ?chat=… wins over the last open one. This lets the runs overview in the header also jump
         // into a chat of ANOTHER workspace (it reloads the page with ?ws=&chat= for that). The parameter is removed from the address
         // afterwards, otherwise every ⌘R jumps there again. Both paths via `openTarget`: an ARCHIVED chat opens too, read-only,
@@ -509,6 +473,7 @@ export function ChatPane({
         if (saved) await openTarget(saved, list.filter((x) => !focusProjectId || x.projectId === focusProjectId));
       })
       .catch(console.error);
+    return () => { left = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadList]);
 

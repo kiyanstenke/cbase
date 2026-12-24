@@ -282,11 +282,11 @@ test("ChatListPane: the list lives only in ChatListPane.tsx — no identifier, n
   for (const way of ["listProfiles(", "profileSel", "setProfileSel", "profile: "]) {
     assert.ok(!pane.includes(way) && !list.includes(way), `persona remnant: ${way}`);
   }
-  // What STAYS in ChatPane: the list and its loaders (event stream, focus, open), the filtered sets (the folder view on the stage
+  // What STAYS in ChatPane: the list and its loaders (event stream, focus, open; kept per workspace in chatLists.ts), the filtered sets (the folder view on the stage
   // reads folderChats — and with it the search), create with the preselection, the header actions and the two pop flags the
   // global closer reads. `createChat(from?: "sheet")` — without argument the plain entry (row, "+": without folder), with "sheet"
   // the choice of the sheet "New chat in …" (web/test/chat-draft.test.mjs).
-  for (const stays of ["const loadList = useCallback(async () => {", "const loadFolders = useCallback(async () => {",
+  for (const stays of ["const { chats, setChats, folders, listsRead, loadFolders, loadList } = useChatLists(wsId);",
     "const scopedChats = useMemo(() => {", "const folderChats = useMemo(() => {",
     "const [listSearch, setListSearch] = useState(\"\");", "async function createChat(from?: \"sheet\") {", "async function createChatInFolder(folder: ChatFolder) {",
     "async function renameChat(chat: Chat) {", "async function togglePin(chat: Chat) {", "async function deleteChat(chat: Chat) {",

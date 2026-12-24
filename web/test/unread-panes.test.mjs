@@ -3,7 +3,7 @@
 //   (1) `useRead` (lib/useRead.ts): another place drops the old value at once, `within` keeps it aside until the new answer; an older
 //       answer never replaces a newer one, but an older failure or a newer one takes nothing from it; a change on the spot is made to the
 //       answer on its way as well, a whole value outdates it; a try by hand tells its failure in any case
-//   (2) the panes: credentials of a project, the bell, the chat list, the rail and the page of the
+//   (2) the panes: credentials of a project, the bell, the chat list (also of the next workspace), the rail and the page of the
 //       workspaces, the apps page, the servers of a project (one deleted, then another switched), the runs refreshed by hand
 //   (3) the slash picker over an unread skill list
 // The guard over all reads of the client: unread-lists.test.mjs. Counter-tests: each sabotage (in memory) is caught by its check.
@@ -16,7 +16,7 @@ import { bench, held } from "./fixtures/component-bench.mjs";
 
 const READ = "lib/useRead.ts", KIT = "components/CbKit.tsx", VARS = "components/VarsPane.tsx", BELL = "components/NotificationBell.tsx",
   PANE = "components/chat/ChatPane.tsx", LIST = "components/chat/ChatListPane.tsx", PAGE = "app/workspaces/page.tsx", RAIL = "components/WorkspaceRail.tsx",
-  APPS = "app/apps/page.tsx", SLASH = "components/SlashPalette.tsx", FOLDER = "components/ChatFolderView.tsx";
+  APPS = "app/apps/page.tsx", SLASH = "components/SlashPalette.tsx", LISTS = "components/chat/chatLists.ts", FOLDER = "components/ChatFolderView.tsx";
 
 const PROBE = `
 import { useRead } from "@/lib/useRead";
@@ -169,6 +169,37 @@ const chats = (replace) => {
       assert.ok(!s.unread("chats"), "and a refresh that failed stays silent");
     });
 };
+// Two workspaces in one mounted pane (the page's `key` is the project alone).
+const nextWorkspace = (replace) => {
+  const lists = { w1: () => [row("A")], w2: () => down };
+  return page(replace, `${PROMPT}export { ChatPane } from "@/components/chat/ChatPane";`, inPrompts("ChatPane", { workspace: WS }),
+    [[/^\/api\/chats\?workspaceId=(w\d)/, (m) => lists[m[1]]()], [/^\/api\/chat-folders/, () => []], [/^\/api\/chats\/A$/, () => row("A")]], async (b, s) => {
+      const show = (id) => b.render(inPrompts("ChatPane", { workspace: { ...WS, id } })(b));
+      await b.until(() => /Chat A/.test(s.text()), "the chats of the first one");
+      show("w2");
+      await b.until(() => s.unread("chats"), "the second one could not be read");
+      assert.doesNotMatch(s.text(), /Chat A|No chats yet/, "neither the rows of the first one nor an empty list");
+      lists.w2 = () => [{ ...row("B"), workspaceId: "w2" }];
+      s.again("chats");
+      await b.until(() => /Chat B/.test(s.text()) && !s.unread("chats"), "the list after another try");
+      // Back to the first one, whose list is slow, and on again before it came - or failed.
+      b.w.localStorage.setItem("cbase-chat:w1:ws", "A");
+      for (const late of [[row("A")], down]) {
+        const slow = held();
+        lists.w1 = () => slow.promise;
+        show("w1");
+        await b.until(() => !/Chat B/.test(s.text()), "nothing of the second one");
+        show("w2");
+        await b.until(() => /Chat B/.test(s.text()), "the second one again");
+        const asked = b.calls.length;
+        slow.give(late);
+        await b.settle();
+        assert.match(s.text(), /Chat B/);
+        assert.doesNotMatch(s.text(), /Chat A/);
+        assert.deepEqual(b.calls.slice(asked).filter((c) => /\/chats\/A/.test(c.path)).map((c) => c.path), [], "a chat of the first one was opened in the second");
+      }
+    });
+};
 const servers = (replace) => {
   const server = (id) => ({ id, name: `server-${id}`, transport: "http", url: "https://example.com", enabled: true, scope: "project", args: [], env: {} });
   let list = () => ({ projectServers: [server("a"), server("b")], workspaceServers: [] });
@@ -249,6 +280,30 @@ const workspaces = (replace) => {
     });
 };
 
+// Typed in the search of one workspace, then the other one opened at once: its field is empty, so is its search.
+const search = (replace) => page(replace, `${PROMPT}export { default as Page } from "@/app/workspaces/page";`, inPrompts("Page"),
+  [[/^\/api\/workspaces$/, () => [WS, { ...WS, id: "w2", path: "/w2" }]], [/^\/api\/workspaces\/(w\d)\/overview$/, (m) => ({ ...WS, id: m[1], exists: true, hasClaudeMd: false, agents: [], categories: [], contextCount: 0, varsCount: 0 })],
+    [/^\/api\/workspaces\/w\d\/context\?/, () => []]], async (b) => {
+    const rail = (at) => b.until(() => b.doc.querySelector(`nav button[title="${at}"]`), at);
+    b.w.localStorage.setItem("cbase-tab:w1", "context");
+    b.w.localStorage.setItem("cbase-tab:w2", "context");
+    b.click(await rail("/w"));
+    const field = await b.until(() => b.doc.querySelector('input[type="search"], input[placeholder*="earch"]'), "the search");
+    // The clock of the page: what was set for later is let go by the test.
+    const later = [], real = globalThis.setTimeout, clear = globalThis.clearTimeout;
+    globalThis.setTimeout = (f, ms, ...a) => { if (ms !== 250) return real(f, ms, ...a); later.push(f); return { mine: later.length - 1 }; };
+    globalThis.clearTimeout = (x) => { if (x && typeof x === "object" && "mine" in x) later[x.mine] = null; else clear(x); };
+    try {
+      b.type(field, "word");
+      assert.equal(later.length, 1);
+      b.click(await rail("/w2"));
+      await b.until(() => b.calls.some((c) => c.path.startsWith("/api/workspaces/w2/context")), "the entries of the other one");
+      later[0]?.();
+      await b.settle();
+    } finally { globalThis.setTimeout = real; globalThis.clearTimeout = clear; }
+    assert.deepEqual(b.calls.filter((c) => /w2\/context\?.*search/.test(c.path)).map((c) => c.path), []);
+  });
+
 const apps = (replace) => {
   let projects = () => down;
   return page(replace, `${PROMPT}export { default as Page } from "@/app/apps/page";`, inPrompts("Page"),
@@ -276,10 +331,14 @@ cases(test, assert, {
   "(2) credentials: the reason can be answered with another try": [vars, { [KIT]: [["failed.forEach((r) => r.again())", "undefined"]] }],
   "(2) the bell": [bell, { [BELL]: [["value?.length === 0 ?", "events.length === 0 ?"]] }],
   "(2) the chat list says why it is not there": [chats, { [LIST]: [["{listsRead.chats.value && listsRead.folders.value && chats", "{chats"]] }],
-  "(2) the chat list keeps what was read": [chats, { [PANE]: [["{ ...r[list], reason: String(", "{ value: null, reason: String("]] }],
+  "(2) the chat list keeps what was read": [chats, { [LISTS]: [["{ ...l.read[list], reason: String(", "{ value: null, reason: String("]] }],
+  "(2) the chat list of the next workspace": [nextWorkspace, { [LISTS]: [["const lists = held.wsId === wsId ? held : nothing;", "const lists = held;"], ["change(l.wsId === ws ? l : unread(ws))", "change(l)"]] }],
+  "(2) the late list of a workspace that was left": [nextWorkspace, { [LISTS]: [["if (here.current === ws) setHeld(", "setHeld("]] }],
+  "(2) the late list of a workspace that was left opens no chat": [nextWorkspace, { [PANE]: [["if (left) return;", ""]] }],
   "(2) one server deleted, another one switched": [servers, { [READ]: [["if (make) n.changes.made(make); else n.told", "n.told"]] }],
   "(2) the runs refreshed by hand": [runs, { [KIT]: [["r.reason && (r.value === null || r.byHand)", "r.reason && r.value === null"]] }],
   "(2) an upload whose list could not be read again": [folder, { [FOLDER]: [["Promise.all([contextRead.again(), artifactsRead.again()])", "Promise.all([contextRead.load(), artifactsRead.load()])"]] }],
+  "(2) a word typed just before the workspace changes": [search, { [PAGE]: [["clearTimeout(searchTimer.current); // a word", "// a word"]] }],
   "(2) the rail and the page of the workspaces": [workspaces, { [RAIL]: [["{loaded && list.length === 0", "{list.length === 0"]] }],
   "(2) the page without the list": [workspaces, { [PAGE]: [["{!o && loaded && !activeWs && (", "{!o && !activeWs && ("]] }],
   "(2) the apps page": [apps, { [APPS]: [['projects && <Empty>{t("No projects yet.")}</Empty>', '<Empty>{t("No projects yet.")}</Empty>']] }],
