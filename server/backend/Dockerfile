@@ -29,9 +29,11 @@ ENV DEBIAN_FRONTEND=noninteractive
 # docker.io brings dockerd and tini (/usr/bin/tini, a dependency) — both images carry the same list.
 # xvfb/openbox/xdotool: every streamed browser runs headful on a virtual display of its own (browser-display.js) — Xvfb is the
 # display, openbox the window manager (without one a window can neither be minimized nor focused), xdotool injects the input.
+# poppler-utils: `pdftoppm` renders the pages when an agent reads a PDF by page (Claude Code, Read with `pages`) — in base, because the
+# agents of a project run in its project container.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git ca-certificates curl procps openssh-client \
-      python3 make g++ ripgrep nano less ffmpeg \
+      python3 make g++ ripgrep nano less ffmpeg poppler-utils \
       docker.io iptables util-linux \
       chromium fonts-liberation fonts-noto-color-emoji \
       fonts-inter fonts-noto-core fonts-dejavu-core fontconfig \

@@ -107,6 +107,7 @@ function checkDockerfile(text) {
   const apt = all.filter((a) => a.op === "RUN" && /\bapt-get install\b/.test(a.arg) && /\sdocker\.io(?:\s|$)/.test(a.arg));
   assert.equal(apt.length, 1, `exactly one apt row with docker.io, found: ${apt.length}`);
   assert.equal(apt[0].stage, "base", "the apt row with docker.io is not in base");
+  assert.match(apt[0].arg, /\spoppler-utils(\s|$)/, "poppler-utils is not in base — agents in B and in the project container cannot read a PDF by page");
   const iApt = base.instructions.indexOf(base.instructions.find((a) => a.row === apt[0].row));
   const iUser = base.instructions.findIndex((a) => a.op === "RUN" && /\buseradd -m -u 1001 -s \/bin\/bash agent && usermod -aG docker agent\b/.test(a.arg));
   assert.ok(iUser > iApt, "agent (uid 1001, docker group) does not stand after the apt row in base");
