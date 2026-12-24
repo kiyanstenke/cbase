@@ -8,6 +8,7 @@
 // Transport: stdio (newline-delimited JSON, like electron/mcp/cbase-mcp.js) fully supported; http/sse (Streamable
 // HTTP) as best effort (own MCP servers; cbase/playwright are stdio). With an instance an HTTP server on localhost
 // connects to its container (runtime/target.js requestInProject).
+import { StringDecoder } from "node:string_decoder";
 // The ONE start function: a stdio server starts in the project container of the instance, without one locally.
 import { inProject } from "../runtime/inProject.js";
 // Child stdin only through this helper (see providers/kind-stdin.js): an MCP server that dies while a message goes
@@ -50,6 +51,38 @@ async function bodyWithCap(res, max, name) {
   const text = await res.text();
   if (Buffer.byteLength(text) > max) throw new Error(`MCP "${name}": response over ${max} bytes — aborted`);
   return text;
+}
+
+// SSE body ⇒ JSON-RPC messages (per event the data: lines, joined with "\n").
+export function sseMessages(text) {
+  const out = [];
+  for (const block of String(text).split(/\r?\n\r?\n/)) {
+    const data = block.split(/\r?\n/).filter((z) => z.startsWith("data:")).map((z) => z.slice(5).replace(/^ /, ""));
+    if (!data.length) continue;
+    try { const j = JSON.parse(data.join("\n")); out.push(...(Array.isArray(j) ? j : [j])); } catch { /* not JSON — skip */ }
+  }
+  return out;
+}
+
+/**
+ * For `requestInProject({ enough })`: true as soon as an event stream has carried the answer to the request `id`. A server may leave the
+ * stream open after it; waiting for its end lost the answer at the deadline.
+ */
+export function untilAnswer(id) {
+  const decoder = new StringDecoder("utf8");
+  let parts = [];
+  let seam = "";
+  return (chunk, headers) => {
+    if (id === undefined || !String(headers["content-type"] || "").includes("text/event-stream")) return false;
+    const text = decoder.write(chunk);
+    parts.push(text);
+    seam = seam.slice(-3) + text;
+    if (!/\n\r?\n/.test(seam)) return false; // no event ended here
+    const all = parts.join("");
+    const end = Math.max(all.lastIndexOf("\n\n"), all.lastIndexOf("\n\r\n"));
+    parts = [all.slice(end)];
+    return sseMessages(all.slice(0, end)).some((m) => m?.id === id && !m.method);
+  };
 }
 
 // Time limit of ONE tool call. A server may raise it per server (field `timeout` in ms in the MCP config) — the same
@@ -213,7 +246,7 @@ class HttpClient {
       if (this.sessionId) headers["mcp-session-id"] = this.sessionId;
       const init = { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }), signal: ctrl.signal };
       const cap = rowsCap();
-      const res = await requestInProject(this.url, { ...init, maxBytes: cap + 1 }, this.instance)
+      const res = await requestInProject(this.url, { ...init, maxBytes: cap + 1, enough: untilAnswer(id) }, this.instance)
         .catch((e) => { throw ctrl.signal.aborted ? e : new Error(`MCP "${this.name}": ${connectionReason(e)}`); });
       const sid = res.headers.get("mcp-session-id");
       if (sid) this.sessionId = sid;

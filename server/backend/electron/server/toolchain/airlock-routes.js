@@ -25,6 +25,7 @@
 import * as store from "../store.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
 import { connectionReason, requestInProject } from "../runtime/target.js";
+import { sseMessages, untilAnswer } from "../providers/mcp-client.js";
 import { requestPermission } from "../runs/permissions.js";
 import { agentAsOwner } from "../runs/agents.js";
 import { instanceFromIdentifier } from "../runs/instance.js";
@@ -151,17 +152,6 @@ async function body(res, max) {
   return bytes.toString("utf8");
 }
 
-// SSE body ⇒ JSON-RPC messages (per event the data: lines, joined with "\n").
-export function sseMessages(text) {
-  const out = [];
-  for (const block of String(text).split(/\r?\n\r?\n/)) {
-    const data = block.split(/\r?\n/).filter((z) => z.startsWith("data:")).map((z) => z.slice(5).replace(/^ /, ""));
-    if (!data.length) continue;
-    try { const j = JSON.parse(data.join("\n")); out.push(...(Array.isArray(j) ? j : [j])); } catch { /* not JSON — skip */ }
-  }
-  return out;
-}
-
 // One POST with one JSON-RPC message to the real http server (Streamable HTTP), with its headers — from the namespace of the run's
 // instance, otherwise from B (requestInProject without an instance is a plain http.request: `fetch` would give up after 300 s
 // without headers). ⇒ the response with its body read, whatever its status.
@@ -177,7 +167,7 @@ async function post(server, entry, message, session, signal) {
   }
   let res;
   try {
-    res = await requestInProject(def.url, { method: "POST", headers, body: JSON.stringify(message), signal, maxBytes: BODY_MAX + 1 }, inst);
+    res = await requestInProject(def.url, { method: "POST", headers, body: JSON.stringify(message), signal, maxBytes: BODY_MAX + 1, enough: untilAnswer(message.id) }, inst);
   } catch (e) {
     throw signal?.aborted ? signal.reason : new Error(`MCP "${server.name}": ${connectionReason(e)}`);
   }

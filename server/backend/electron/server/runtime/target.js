@@ -45,6 +45,7 @@
 //                          `content-encoding` gzip/deflate/br is unpacked — as a list, backwards ("gzip, br"; an unknown one
 //                          ⇒ raw, more than five ⇒ error) —, an empty encoded body is empty, not an error (undici's flush
 //                          levels). `init.maxBytes` caps the body read (unpacked); after that the connection is ended.
+//                          `init.enough(chunk, headers)` → true ends it earlier: what was read up to there is the body.
 //                          Returns what the callers read of a fetch Response: `ok`, `status`, `url`, `headers.get(name)`,
 //                          `text()`, `arrayBuffer()`.
 //                          Without an instance (`inst` null) a plain `http(s).request` without the watch: for an MCP server B
@@ -272,7 +273,7 @@ function unpacker(encoding) {
 
 // ONE hop: the response with the body read (unpacked, capped). `network` from networkOptions (null without an instance: the
 // global agent without the watch, see the header); `inst` selects the watch's agent pool.
-function oneJump(u, { method, headers, body, signal, maxBytes }, network, inst) {
+function oneJump(u, { method, headers, body, signal, maxBytes, enough }, network, inst) {
   return new Promise((resolve, reject) => {
     const module = u.protocol === "https:" ? https : http;
     const opts = {
@@ -309,7 +310,7 @@ function oneJump(u, { method, headers, body, signal, maxBytes }, network, inst) 
         if (finished) return;
         parts.push(d);
         length += d.length;
-        if (length >= maxBytes) { complete(); res.destroy(); }
+        if (length >= maxBytes || enough?.(d, res.headers)) { complete(); res.destroy(); }
       });
       stream.on("end", complete);
       stream.on("error", (e) => end(reject, e));
@@ -333,7 +334,7 @@ export function connectionReason(e) {
 }
 
 export async function requestInProject(url, init = {}, inst) {
-  const { signal, redirect = "follow" } = init;
+  const { signal, redirect = "follow", enough } = init;
   const maxBytes = Number(init.maxBytes) > 0 ? Number(init.maxBytes) : Infinity;
   let u = new URL(String(url));
   let method = String(init.method || "GET").toUpperCase();
@@ -343,7 +344,7 @@ export async function requestInProject(url, init = {}, inst) {
   if (!("user-agent" in headers)) headers["user-agent"] = "cbase";
   for (let jump = 0; ; jump++) {
     if (u.protocol !== "http:" && u.protocol !== "https:") throw new TypeError(`Protocol not supported: ${u.protocol}`);
-    const r = await oneJump(u, { method, headers, body, signal, maxBytes }, networkOptions(u, inst), inst);
+    const r = await oneJump(u, { method, headers, body, signal, maxBytes, enough }, networkOptions(u, inst), inst);
     if (r.location && redirect === "follow") {
       if (jump >= MAX_FORWARDINGS) throw new Error(`too many redirects (${MAX_FORWARDINGS})`);
       const next = new URL(r.location, u);

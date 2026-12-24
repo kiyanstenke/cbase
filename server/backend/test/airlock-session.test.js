@@ -8,14 +8,22 @@
 //       keeps answering 404 reach the model as an error, and the server saw the call once (twice for the last one).
 //   (3) A server that does not answer ends at the airlock's own deadline with a sentence that names it — not with "fetch failed"
 //       after 300 s. The request goes over http.request (`fetch` has that limit), shown at the source.
+//       The list of the tools has the same deadline.
 //   (4) A server that is gone: the error names the reason (ECONNREFUSED), in a run and when loading its tools.
+//   (5) An abort by the user reaches the server: the open request to it is closed, and the CLI gets no answer.
+//   (6) An answer that was under way while another call renewed the session does not bring the old session back.
+//   (7) A server that answers as an event stream and leaves the stream open: the answer counts as soon as it has arrived, in a run and
+//       when loading the tools; what comes before it in the stream reaches the CLI.
 //
 // COUNTER-TESTS (each shown red, then restored):
 //   airlock-routes.js: the condition `r.res.status === 404` false => (1) red; `>= 400` instead of 404 => (2) red;
 //     without `link.session &&` => (2) red; the verdict asked again before the repeat => (1) red;
 //     without the clock => (3) red (the test ends at its own time limit); `fetch(def.url` instead of requestInProject => (3) red;
 //   mcp/airlock.js: `initialize` not sent => (1) red;
-//   target.js: connectionReason returning e.message => (4) red.
+//   target.js: connectionReason returning e.message => (4) red;
+//   airlock-routes.js: `signal` only from `late` (without the stream's) => (5) red; rpcList with the stream's signal alone => (3) red;
+//   mcp/airlock.js: without `r.session !== sent` => (6) red;
+//   mcp-client.js: `untilAnswer` never true => (7) red (at the deadline of the call); the beginning of the next event dropped => (7) red.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -40,7 +48,7 @@ async function forgetfulServer() {
       const session = req.headers["mcp-session-id"] || "";
       state.requests.push({ method: m.method, name: m.params?.name || "", session, params: m.params });
       const reply = (result, headers = {}) => { res.writeHead(200, { "Content-Type": "application/json", ...headers }); res.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result })); };
-      if (state.answer && m.method === "tools/call") return state.answer(m, req, res);
+      if (state.answer && (m.method === "tools/call" || state.answerAll)) return state.answer(m, req, res);
       if (m.method === "initialize") {
         const id = `sess-${++state.seq}`;
         state.sessions.add(id);
@@ -82,7 +90,8 @@ function wrapper(entry, cwd) {
   return {
     extra,
     ask: (method, params) => new Promise((r) => { const id = ++seq; wait.set(id, r); write({ id, method, params }); }),
-    tell: (method) => write({ method }),
+    tell: (method, params) => write({ method, params }),
+    lastId: () => seq,
     shutdown: async () => { try { child.stdin.end(); } catch { /* closed */ } await end; },
   };
 }
@@ -181,6 +190,22 @@ test("(3) a server that does not answer ends at the airlock's own deadline with 
     try { r = await w.ask("tools/call", { name: "read", arguments: {} }); } finally { delete process.env.CBASE_AIRLOCK_CALL_DEADLINE_MS; }
     assert.match(r.error.message, /MCP "net": no answer within \d+ s — given up/);
     assert.equal(srv.calls("read").length, 1, "a late call is not repeated");
+    // The list of the tools, against a call that starts later with a longer deadline: without one of its own the call would end first.
+    srv.state.answerAll = true;
+    const ended = [];
+    const under = async (ms, method, params) => {
+      process.env.CBASE_AIRLOCK_CALL_DEADLINE_MS = String(ms);
+      const sent = new Promise((arrived) => { srv.state.answer = arrived; });
+      const p = w.ask(method, params).then((x) => { ended.push(method); return x; });
+      await sent;
+      delete process.env.CBASE_AIRLOCK_CALL_DEADLINE_MS;
+      return { p };
+    };
+    const list = await under(200, "tools/list", {});
+    const call = await under(5_000, "tools/call", { name: "read", arguments: {} });
+    await Promise.race([list.p, call.p]);
+    assert.deepEqual(ended, ["tools/list"]);
+    assert.match((await list.p).error.message, /MCP "net": no answer within \d+ s — given up/);
   });
   const source = fs.readFileSync(new URL("../electron/server/toolchain/airlock-routes.js", import.meta.url), "utf8");
   const post = /async function post\([\s\S]*?\n}\n/.exec(source);
@@ -202,4 +227,78 @@ test("(4) a server that is gone: the error names the reason, in a run and when l
   const refused = Object.assign(new AggregateError([new Error("connect ECONNREFUSED ::1:9"), new Error("connect ECONNREFUSED 127.0.0.1:9")], ""), { code: "ECONNREFUSED" });
   assert.match(connectionReason(refused), /::1:9; connect ECONNREFUSED 127\.0\.0\.1:9/, "a refused localhost has an empty message of its own");
   assert.equal(connectionReason(new TypeError("fetch failed", { cause: Object.assign(new Error("other side closed"), { code: "ECONNRESET" }) })), "fetch failed (other side closed) [ECONNRESET]");
+});
+
+test("(5) an abort by the user closes the open request to the server, and the CLI gets no answer", { timeout: 60_000 }, async () => {
+  await withWrapper(async ({ srv, w }) => {
+    const answered = [];
+    const closed = [];
+    const hold = (name) => new Promise((arrived) => {
+      srv.state.answer = (_m, _req, res) => arrived({ closed: new Promise((r) => res.once("close", () => { closed.push(name); r(); })), res });
+      w.ask("tools/call", { name: "read", arguments: {} }).then(() => answered.push(name));
+    });
+    // Two open calls, the later one with the longer deadline is aborted: by the deadlines alone the earlier one would end first.
+    process.env.CBASE_AIRLOCK_CALL_DEADLINE_MS = "20000";
+    let earlier;
+    try { earlier = await hold("earlier"); } finally { delete process.env.CBASE_AIRLOCK_CALL_DEADLINE_MS; }
+    const later = await hold("later");
+    w.tell("notifications/cancelled", { requestId: w.lastId() });
+    await Promise.race([earlier.closed, later.closed]);
+    assert.deepEqual(closed, ["later"], "the abort did not reach the server");
+    earlier.res.writeHead(500);
+    earlier.res.end();
+    srv.state.answer = null;
+    assert.match(text(await w.ask("tools/call", { name: "read", arguments: {} })), /^read in sess-/, "the wrapper goes on");
+    assert.equal(answered.includes("later"), false);
+  });
+});
+
+test("(6) an answer under way during a renewal does not bring the old session back", { timeout: 60_000 }, async () => {
+  await withWrapper(async ({ srv, w }) => {
+    let release;
+    const held = new Promise((arrived) => {
+      srv.state.answer = (m, req, res) => {
+        release = () => { res.writeHead(200, { "Content-Type": "application/json", "mcp-session-id": req.headers["mcp-session-id"] }); res.end(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "late" }] } })); };
+        arrived();
+      };
+    });
+    const late = w.ask("tools/call", { name: "read", arguments: {} });
+    await held;
+    srv.state.answer = null;
+    srv.forget();
+    const renewed = text(await w.ask("tools/call", { name: "read", arguments: {} }));
+    release();
+    assert.equal(text(await late), "late");
+    srv.state.requests.length = 0;
+    assert.equal(text(await w.ask("tools/call", { name: "read", arguments: {} })), renewed);
+    assert.deepEqual(srv.state.requests.map((r) => r.method), ["tools/call"], "the old session came back and was renewed once more");
+  });
+});
+
+test("(7) an answer in an event stream that stays open arrives, in a run and when loading the tools", { timeout: 60_000 }, async () => {
+  await withWrapper(async ({ srv, w, base, server }) => {
+    const streams = [];
+    srv.state.answerAll = true;
+    srv.state.answer = (m, _req, res) => {
+      const event = (o) => `event: message\r\ndata: ${JSON.stringify({ jsonrpc: "2.0", ...o })}\r\n\r\n`;
+      const result = m.method === "tools/list" ? { tools: [{ name: "read", inputSchema: { type: "object" } }] }
+        : m.method === "tools/call" ? { content: [{ type: "text", text: "Déjà vu\n\nfrom the stream" }] } : { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "s", version: "1" } };
+      const bytes = Buffer.from(event({ method: "notifications/progress", params: { progress: 1 } }) + event({ id: m.id, result }));
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      streams.push(new Promise((r) => res.once("close", r)));
+      // In pieces, cut inside the last event, a letter of two bytes and the blank line at its end; the stream is never ended.
+      const cut = [bytes.length - 40, Math.max(bytes.indexOf(0xc3) + 1, bytes.length - 30), bytes.length - 1].sort((a, b) => a - b);
+      let from = 0;
+      const next = () => { const to = cut.shift() ?? bytes.length; res.write(bytes.subarray(from, to), () => { from = to; if (to < bytes.length) setImmediate(next); }); };
+      next();
+    };
+    process.env.CBASE_AIRLOCK_CALL_DEADLINE_MS = "10000"; // what a stream read to its end would run into
+    let r;
+    try { r = await w.ask("tools/call", { name: "read", arguments: {} }); } finally { delete process.env.CBASE_AIRLOCK_CALL_DEADLINE_MS; }
+    assert.equal(text(r), "Déjà vu\n\nfrom the stream");
+    assert.deepEqual(w.extra.map((m) => m.method), ["notifications/progress"], "what stood before the answer");
+    const loaded = await json(`${base}/api/mcp-servers/${server.id}/tools`, { method: "POST" });
+    assert.ok(JSON.stringify(loaded).includes("read"), JSON.stringify(loaded));
+    await Promise.all(streams); // every stream was let go
+  });
 });
