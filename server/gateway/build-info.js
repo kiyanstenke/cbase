@@ -10,7 +10,7 @@
 //    no client by its level: an app below `oldest` reads /gw/info and says itself that it needs an update.
 import fs from "node:fs";
 
-export const API_LEVEL = Object.freeze({ level: 1, oldest: 1 });
+export const API_LEVEL = Object.freeze({ level: 2, oldest: 1 });
 
 const SEMVER = /^\d+\.\d+\.\d+$/;
 const text = (v) => (typeof v === "string" && v ? v : null);

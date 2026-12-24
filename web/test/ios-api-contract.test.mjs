@@ -2,13 +2,13 @@
 // - the header every request carries, `X-Cbase-Client: ios/<CFBundleShortVersionString> (<CFBundleVersion>); api=<n>`, and the
 //   `User-Agent: CbaseMobile/<CFBundleShortVersionString>` (VERSIONING.md, "5. The client header");
 // - the three outcomes of a server range `{ level, oldest }` against the app's level: blocking (`needsNewerApp`), soft notice
-//   (`olderServer`), nothing (`compatible` — also for a server that sends no `api`, i.e. level 1);
+//   (`olderServer` — also for a server that sends no `api`, i.e. level 1), nothing (`compatible`);
 // - by path: `APIClient.makeRequest` (the one place every request is built) sets both headers from `ApiContract`, and the old
 //   fixed `CbaseMobile/1.0` is gone; `GatewayInfo` decodes the new `/gw/info` fields as optionals (an old server lacks them);
 // - the app's level equals the server's `API_LEVEL.level` (the backend module `api-level.js`); a missing module is red, not a
-//   skip.
+//   skip; the fixture servers name the same range.
 //
-// Counter-tests: `if serverOldest > appLevel` → `>=` turns "server level 1 / oldest 1" red; dropping the `X-Cbase-Client` line in
+// Counter-tests: `if serverOldest > appLevel` → `>=` turns "server level 2 / oldest 2" red; dropping the `X-Cbase-Client` line in
 // makeRequest turns the path binding red; `api=\(appLevel)` → `api=\(level + 1)` turns the header case red.
 //
 // macOS only (latch.json `onlyMacOS`). Run:  node --test web/test/ios-api-contract.test.mjs
@@ -31,15 +31,18 @@ const SERVER_LEVEL = path.join(repo, "server", "backend", "electron", "server", 
 /** The header grammar of the contract. */
 const HEADER = /^ios\/([^\s()]+) \((\d+)\); api=(\d+)$/;
 
-// [server level, server oldest, expected outcome] against the app's level 1. `null` = field not sent.
+// [server level, server oldest, expected outcome] against the app's level 2. `null` = field not sent.
 const RANGES = [
-  [null, null, "compatible"], // a server from before the contract: level 1
-  [1, 1, "compatible"],
-  [2, 1, "compatible"], // newer server that still accepts level 1
-  [2, 2, "needsNewerApp"],
-  [3, 2, "needsNewerApp"],
+  [null, null, "olderServer"], // a server from before the contract: level 1
+  [1, 1, "olderServer"],
+  [2, 1, "compatible"], // today's server
+  [2, 2, "compatible"],
+  [3, 1, "compatible"], // newer server that still accepts this level
+  [3, 2, "compatible"],
+  [3, 3, "needsNewerApp"],
+  [4, 3, "needsNewerApp"],
   [0, 0, "olderServer"],
-  [null, 2, "needsNewerApp"], // half range: level follows oldest
+  [null, 3, "needsNewerApp"], // half range: level follows oldest
   [0, null, "olderServer"], // half range: oldest follows level (never above it)
 ];
 
@@ -93,8 +96,8 @@ print(String(decoding: json, as: UTF8.self))
 
 test("X-Cbase-Client and User-Agent follow the contract", () => {
   const { header, userAgent, level } = swiftRun();
-  assert.equal(level, 1, "the app speaks API level 1 (frozen by release 0.2.0)");
-  assert.equal(header, "ios/0.3.0 (131); api=1");
+  assert.equal(level, 2, "the app speaks API level 2");
+  assert.equal(header, "ios/0.3.0 (131); api=2");
   const m = HEADER.exec(header);
   assert.ok(m, `header outside the grammar: ${header}`);
   assert.equal(Number(m[3]), level, "api= must name the app's own level");
@@ -152,4 +155,14 @@ test("The app's level is the server's API_LEVEL.level", async () => {
   assert.ok(fs.existsSync(SERVER_LEVEL), `${path.relative(repo, SERVER_LEVEL)} is missing — the app's level has nothing to be held against`);
   const { API_LEVEL } = await import(SERVER_LEVEL);
   assert.equal(swiftRun().level, API_LEVEL.level, "raise ApiContract.level together with the server's level");
+});
+
+test("The fixture servers of the UI tests and the store screenshots speak the server's level (otherwise every picture shows the older-server notice)", async () => {
+  const { API_LEVEL } = await import(SERVER_LEVEL);
+  const range = `api: { level: ${API_LEVEL.level}, oldest: ${API_LEVEL.oldest} }`;
+  for (const [file, anchor] of [["routes-settings.mjs", "  current: {"], ["showcase.mjs", "gateway: true, "]]) {
+    const row = fs.readFileSync(path.join(repo, "mobile", "test-fixtures", "chat-gateway", file), "utf8").split("\n").find((l) => l.includes(anchor));
+    assert.ok(row, `${file}: the row with ${JSON.stringify(anchor)} is gone`);
+    assert.ok(row.includes(range), `${file}: ${row.trim()} — expected ${range}`);
+  }
 });

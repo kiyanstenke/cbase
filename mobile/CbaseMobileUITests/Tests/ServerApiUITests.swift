@@ -1,7 +1,7 @@
 // UI tests for the API contract between app and server (Models/ApiContract.swift, Shell/ServerCompatibility.swift): the About
 // rows in Settings, the header the app names itself with, and the app's answer to servers of other API levels — the fixture's
 // `/gw/info` variants (`POST /fixture/server-api`, routes-settings.mjs): "current", "old" (no version fields), "newer"
-// (`oldest: 2`) and "older" (`level: 0`).
+// (`oldest: 3`) and "older" (`level: 1`).
 import XCTest
 
 final class ServerApiUITests: CbaseUITestBase {
@@ -15,22 +15,22 @@ final class ServerApiUITests: CbaseUITestBase {
 
         let (version, build) = try openAboutRows(app)
         let serverRow = aboutRow(app, "settings-about-server")
-        XCTAssertTrue(serverRow.label.contains("0.2.0+3.gabc1234 · API 1"), "Server row: \(serverRow.label)")
+        XCTAssertTrue(serverRow.label.contains("0.2.0+3.gabc1234 · API 2"), "Server row: \(serverRow.label)")
         attach(app, "Settings: About with version and server")
 
         // The fixture records the header of the app's LAST request (the test runner's /fixture/ calls do not count).
         let client = try XCTUnwrap(fixtureJSON(server + "/fixture/client"), "GET /fixture/client did not answer")
         let header = try XCTUnwrap(client["client"] as? String, "The app's last request (\(client["path"] ?? "?")) carried no X-Cbase-Client")
-        XCTAssertEqual(header, "ios/\(version) (\(build)); api=1", "X-Cbase-Client outside the contract")
+        XCTAssertEqual(header, "ios/\(version) (\(build)); api=2", "X-Cbase-Client outside the contract")
         XCTAssertEqual(client["userAgent"] as? String, "CbaseMobile/\(version)", "User-Agent outside the contract")
     }
 
-    /// A server from before the version contract: no notice, no blocking, and the server row says "unknown".
+    /// A server from before the version contract: the soft notice of a level-1 server, no blocking, and the server row says "unknown".
     func testOldServerWithoutApiFieldsIsLevelOne() throws {
         let server = try requireFixture()
         let app = launchApp(server: server, preparation: { self.serverVariant(server, "old") })
         XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25), "An old server must open the app as before")
-        XCTAssertFalse(app.otherElements["older-server-notice"].waitForExistence(timeout: 3), "An old server counts as level 1 — no notice")
+        XCTAssertTrue(app.otherElements["older-server-notice"].waitForExistence(timeout: 10), "An old server counts as level 1 — the notice of an older server")
         XCTAssertFalse(app.otherElements["needs-newer-app"].exists)
 
         _ = try openAboutRows(app)

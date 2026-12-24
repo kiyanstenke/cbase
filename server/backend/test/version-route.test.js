@@ -28,8 +28,8 @@ function tmpDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "cbase-version-"));
 }
 
-test("API level: level 1, oldest 1, frozen", () => {
-  assert.deepEqual({ ...API_LEVEL }, { level: 1, oldest: 1 });
+test("API level: level 2, oldest 1, frozen", () => {
+  assert.deepEqual({ ...API_LEVEL }, { level: 2, oldest: 1 });
   assert.ok(Object.isFrozen(API_LEVEL), "a module that hands out a mutable object lets one route change the level for all");
 });
 
@@ -38,9 +38,9 @@ test("readVersionInfo: the version of package.json and the API level; null for a
   try {
     const packageFile = path.join(dir, "package.json");
     fs.writeFileSync(packageFile, JSON.stringify({ version: "9.8.7" }));
-    assert.deepEqual(readVersionInfo({ packageFile }), { version: "9.8.7", api: { level: 1, oldest: 1 } });
+    assert.deepEqual(readVersionInfo({ packageFile }), { version: "9.8.7", api: { level: 2, oldest: 1 } });
     fs.writeFileSync(packageFile, "{broken");
-    assert.deepEqual(readVersionInfo({ packageFile }), { version: null, api: { level: 1, oldest: 1 } });
+    assert.deepEqual(readVersionInfo({ packageFile }), { version: null, api: { level: 2, oldest: 1 } });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

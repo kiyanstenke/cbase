@@ -5,8 +5,9 @@ import Foundation
 // The server names a range `{ level, oldest }`: `level` is the newest API level it speaks, `oldest` the oldest it still
 // accepts. The app speaks exactly ONE level, `ApiContract.level`. Three outcomes:
 // - `oldest > level`: the server no longer speaks this app's level → a blocking screen that sends the user to the App Store.
-// - `level < ApiContract.level`: the server is older than the app → a soft, dismissible notice; the app keeps working.
-// - anything else, and a server that sends no `api` at all (before the contract existed, i.e. level 1): nothing to say.
+// - `level < ApiContract.level`: the server is older than the app → a soft, dismissible notice; the app keeps working. A server that
+//   sends no `api` at all is from before the contract, i.e. level 1.
+// - anything else: nothing to say.
 //
 // Every request names the app (`X-Cbase-Client`, `User-Agent`), built in `APIClient.makeRequest` from the two properties at
 // the bottom. A request without the header counts as level 1 on the server.
@@ -16,13 +17,13 @@ import Foundation
 enum ApiContract {
     /// The one API level this build speaks. Raise it only together with the server's `API_LEVEL.level` (the backend module
     /// `api-level.js`) and VERSIONING.md.
-    static let level = 1
+    static let level = 2
 
     /// The App Store page of the app — the way out of the blocking screen.
     static let storeAddress = "https://apps.apple.com/app/id6838276587"
 
     enum Compatibility: Equatable, Sendable {
-        /// The server speaks this app's level (or names no range: an old server, level 1).
+        /// The server speaks this app's level.
         case compatible
         /// The server no longer accepts this app's level (`oldest` above it).
         case needsNewerApp

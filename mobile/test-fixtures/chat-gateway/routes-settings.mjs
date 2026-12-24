@@ -25,9 +25,9 @@ export function resetAccountDelete() {
 
 // The server's version and API range in `GET /gw/info` (VERSIONING.md "API level"; the app's side is
 // mobile/CbaseMobile/Models/ApiContract.swift). `POST /fixture/server-api { variant }` picks the server the app meets:
-// "current" (the default: a build record and `api: { level: 1, oldest: 1 }`), "old" (a server from before the contract —
-// none of the version fields), "newer" (`oldest: 2` — it no longer accepts the app's level 1 → blocking screen) and "older"
-// (`level: 0` — older than the app → soft notice). The app reads /gw/info at LAUNCH (and again when Settings opens), so a
+// "current" (the default: a build record and `api: { level: 2, oldest: 1 }`), "old" (a server from before the contract —
+// none of the version fields, i.e. level 1 → soft notice), "newer" (`oldest: 3` — it no longer accepts the app's level 2 → blocking
+// screen) and "older" (`level: 1` — older than the app → soft notice). The app reads /gw/info at LAUNCH (and again when Settings opens), so a
 // test sets the variant in the `preparation` of `launchApp` — or later, to meet a server updated while the app runs; `/fixture/reset-run` returns to "current". An optional `build` replaces the variant's build id —
 // the app remembers a dismissed older-server notice per server AND build, so a test that proves the memory gives each run a
 // build of its own (otherwise a dismissal from an earlier run would make the proof pass without the app remembering anything).
@@ -35,10 +35,10 @@ export function resetAccountDelete() {
 // /fixture/ — the test runner's — do not count): `GET /fixture/client`.
 const SERVER_API_BUILD = { build: "0.2.0+3.gabc1234", commit: "abc1234def5678901234567890abcdef12345678", release: "20261123-1795000000000" };
 const SERVER_API_VARIANTS = {
-  current: { version: "0.2.0", ...SERVER_API_BUILD, api: { level: 1, oldest: 1 }, gatewayVersion: "0.2.0" },
+  current: { version: "0.2.0", ...SERVER_API_BUILD, api: { level: 2, oldest: 1 }, gatewayVersion: "0.2.0" },
   old: { version: "0.1.0" },
-  newer: { version: "0.9.0", ...SERVER_API_BUILD, build: "0.9.0", api: { level: 2, oldest: 2 }, gatewayVersion: "0.9.0" },
-  older: { version: "0.1.5", ...SERVER_API_BUILD, build: "0.1.5", api: { level: 0, oldest: 0 }, gatewayVersion: "0.1.5" },
+  newer: { version: "0.9.0", ...SERVER_API_BUILD, build: "0.9.0", api: { level: 3, oldest: 3 }, gatewayVersion: "0.9.0" },
+  older: { version: "0.1.5", ...SERVER_API_BUILD, build: "0.1.5", api: { level: 1, oldest: 1 }, gatewayVersion: "0.1.5" },
 };
 let serverApiVariant = "current";
 let serverApiBuild = null;

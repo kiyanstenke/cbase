@@ -5,7 +5,7 @@ import SwiftUI
 //   this (phase `.needsNewerApp`), with the way to the App Store and the way to another server.
 // - `OlderServerNotice`: the server is older than the app. A banner at the top of the shell, dismissible, once per server and
 //   server build (`SessionStore.olderServerNoticeDue`/`dismissOlderServerNotice`).
-// A server without an `api` field counts as level 1 and gets neither.
+// A server without an `api` field counts as level 1.
 
 struct NeedsNewerAppView: View {
     @EnvironmentObject private var session: SessionStore

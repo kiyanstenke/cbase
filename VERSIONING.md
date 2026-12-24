@@ -58,6 +58,8 @@ The HTTP API carries its own compatibility number, the **API level**, in one pla
 - Removing or renaming a route or field, or making a field required, raises `level`.
 - Switching an old level off raises `oldest` (section 7 says when that is allowed).
 - Level 1 is exactly what the iOS app 0.2.0 uses; it is frozen.
+- Level 2 requires `enabled` where a project hides or adopts something of its workspace (agents, MCP servers, credentials, skills,
+  workflows, knowledge).
 
 The backend reports it at `GET /api/version` (`version`, `api`), the gateway at `GET /gw/info` (`version`, `build`, `commit`,
 `release`, `api`, `gatewayVersion`). The backend knows no build id (see section 2); the build id of a rollout comes from the
