@@ -33,21 +33,10 @@ struct GitOperationCard: View {
                 .foregroundStyle(CbColor.textSecondary)
             }
             Text(operation.hint.text).cbFont(12.5).foregroundStyle(CbColor.textMuted).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
-                ForEach(operation.actions, id: \.self) { action in
-                    Button(role: action == "abort" ? .destructive : nil) { Task { await model.operate(repo, action) } } label: {
-                        Text(L(GitOperation.label(action)))
-                            .cbFont(14, weight: .medium)
-                            .foregroundStyle(action == "abort" ? Color.red : CbColor.text)
-                            .padding(.horizontal, 12)
-                            .frame(maxWidth: action == "continue" || action == "quit" ? .infinity : nil, minHeight: 36)
-                            .cbGlassButton(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(model.busy || (action == "continue" && !operation.canContinue))
-                    .opacity(action == "continue" && !operation.canContinue ? 0.45 : 1)
-                    .accessibilityIdentifier("git-operation-\(action)")
-                }
+            // A word is never broken: with large type or long words the buttons stand below each other.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                VStack(spacing: 8) { buttons }
             }
             if let error = model.operationErrors[repo.id] {
                 Text(error)
@@ -62,6 +51,25 @@ struct GitOperationCard: View {
         .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(CbGlass.inside) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("git-operation")
+    }
+
+    private var buttons: some View {
+        ForEach(operation.actions, id: \.self) { action in
+            Button(role: action == "abort" ? .destructive : nil) { Task { await model.operate(repo, action) } } label: {
+                Text(L(GitOperation.label(action)))
+                    .cbFont(14, weight: .medium)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(action == "abort" ? Color.red : CbColor.text)
+                    .padding(.horizontal, 11)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .cbGlassButton(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(model.busy || (action == "continue" && !operation.canContinue))
+            .opacity(action == "continue" && !operation.canContinue ? 0.45 : 1)
+            .accessibilityIdentifier("git-operation-\(action)")
+        }
     }
 }
 

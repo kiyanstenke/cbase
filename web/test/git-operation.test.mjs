@@ -124,9 +124,12 @@ const oneList = run(async (_s, b) => {
   }
   assert.ok(keys.size >= 15, `${keys.size} texts`);
   const tables = fs.readdirSync(path.join(repoDir, "mobile/CbaseMobile/Kit")).filter((f) => /^LocDE\w+\.swift$/.test(f)).map((f) => read(`mobile/CbaseMobile/Kit/${f}`)).join("\n");
-  for (const k of [...keys, ...leaf.GIT_OPERATION_ACTIONS.map(leaf.actionLabel), ...["commit", "continue"].map((a) => leaf.yesLabel(a, { markers: true })), "Abort {operation}", "Whether a merge, rebase, cherry-pick or revert is open could not be read: {reason}"]) {
+  for (const k of [...keys, ...leaf.GIT_OPERATION_ACTIONS.map(leaf.actionLabel), ...["commit", "continue", "abort"].map((a) => leaf.yesLabel(a, { markers: true })), "Abort {operation}", "Whether a merge, rebase, cherry-pick or revert is open could not be read: {reason}"]) {
     assert.ok(DE[k], `no German text on the web: ${k}`);
     assert.ok(tables.includes(`${JSON.stringify(k)}: ${JSON.stringify(DE[k])}`), `no or another German text in the app: ${k}`);
+  }
+  for (const a of ["commit", ...leaf.GIT_OPERATION_ACTIONS]) for (const markers of [true, false]) {
+    assert.notEqual(DE[leaf.yesLabel(a, { markers })], DE.Cancel, `the yes to "${a}" reads like the button that only closes the question`);
   }
 });
 
@@ -192,7 +195,7 @@ const asksFirst = run(async (s, b) => {
   b.click(await b.until(() => !s.action("abort").disabled && s.action("abort"), "free again"));
   for (const names of [/a\.txt$/, /b\.txt$/]) {
     await b.until(() => names.test(s.dialog()?.querySelector("p")?.textContent ?? ""), `the question ${names}`);
-    b.click([...s.dialog().querySelectorAll("button")].find((x) => x.textContent === "Abort"));
+    b.click([...s.dialog().querySelectorAll("button")].find((x) => x.textContent === "Discard work"));
   }
   await b.until(() => !s.card(), "aborted");
   assert.deepEqual(s.sent().slice(1).map((x) => x.confirm), [undefined, "c2", "c3"]);
@@ -231,6 +234,7 @@ const SABOTAGES = [
   ["a no counts as committed", /the message stays/, markersAreAsked, { [BAR]: [["danger: true }))) return false;", "danger: true }))) return true;"]] }],
   ["the button says the plain word", /no button/, markersAreAsked, { [LEAF]: [['action === "commit" ? "Commit anyway"', 'action === "commit" ? "Skip"']] }],
   ["a refused commit stays for good", /goes with the stop/, refusalGoes, { [BAR]: [["useEffect(() => setError(\"\"), [stop]);", ""]] }],
+  ["the yes to an abort is called like the button beside it", /reads like the button/, oneList, { [LEAF]: [[' : action === "abort" ? "Discard work"', ""]] }],
   ["a field is dropped", /exactly what is sent/, oneList, { [LEAF]: [["pending: o.pending === true,", ""]] }],
   ["the card hangs on conflicts", /never happened: continue is free/, hangsOnOperation, { [BAR]: [["{op && <GitOperationCard op={op}", "{op && conflicts.length > 0 && <GitOperationCard op={op}"]] }],
   ["not readable is not said", /could not be read/, hangsOnOperation, { [BAR]: [["{repo.operationError && <div", "{false && <div"]] }],

@@ -21,8 +21,10 @@ struct GitOperation: Hashable, Sendable {
         let markers: Bool
 
         /// The word on the button that says yes — a key of the translation table. "commit" is no action of an operation, but asks too.
+        /// Never "Abort": in German that is the word on the button beside it that only closes the question.
         func yes(_ action: String) -> String {
             if action == "commit" { return "Commit anyway" }
+            if action == "abort" { return "Discard work" }
             return action == "continue" && markers ? "Continue anyway" : GitOperation.label(action)
         }
     }

@@ -91,6 +91,7 @@ export function lossQuestion(e: unknown): OperationQuestion | null {
   const [title, ...rest] = all.split("\n");
   return { title, text: rest.join("\n"), confirm, markers };
 }
-/** The word on the button that says yes to a question — a key of the translation table. "commit" is no action of an operation, but asks too. */
+/** The word on the button that says yes to a question — a key of the translation table. "commit" is no action of an operation, but asks too.
+ *  Never "Abort": in German that is the word on the button beside it that only closes the question. */
 export const yesLabel = (action: GitOperationAction | "commit", q: Pick<OperationQuestion, "markers">): string =>
-  (action === "commit" ? "Commit anyway" : action === "continue" && q.markers ? "Continue anyway" : actionLabel(action));
+  (action === "commit" ? "Commit anyway" : action === "abort" ? "Discard work" : action === "continue" && q.markers ? "Continue anyway" : actionLabel(action));
