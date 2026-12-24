@@ -225,6 +225,8 @@ extension ChatViewModel {
             }
             Task { await refreshChatOnly() }
             Task { await loadOutputPaths() }
+            // The files it names may just have been written.
+            if let answer = timeline.last(where: { $0.role == .assistant }) { lookForFiles(in: answer, again: true) }
         case "run_error":
             runStartedAt = nil
             streamingText = false

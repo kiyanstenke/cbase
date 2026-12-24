@@ -60,14 +60,14 @@ struct ChatMarkdownSecondaryKey: EnvironmentKey {
     static let defaultValue = false
 }
 
-/// The output location of the message being drawn (Chat/OutputPaths.swift): its paths in the text are links. `nil` where the
-/// message names none — the stage decides per row.
+/// The output location and the project files of the message being drawn (Chat/AnswerPaths.swift): their paths in the text are links.
+/// `nil` where the message names none — the stage decides per row.
 struct ChatOutputPathsKey: EnvironmentKey {
-    static let defaultValue: OutputPaths? = nil
+    static let defaultValue: ChatPaths? = nil
 }
 
 extension EnvironmentValues {
-    var chatOutputPaths: OutputPaths? {
+    var chatOutputPaths: ChatPaths? {
         get { self[ChatOutputPathsKey.self] }
         set { self[ChatOutputPathsKey.self] = newValue }
     }
@@ -120,7 +120,7 @@ enum ChatInlineText {
         scaling: ChatInlineScaling,
         color: UIColor,
         typeface: ChatTypeface = .standard,
-        paths: OutputPaths? = nil
+        paths: ChatPaths? = nil
     ) -> NSAttributedString {
         #if DEBUG
         if PerfProbe.isOn {
@@ -140,7 +140,7 @@ enum ChatInlineText {
         _ scaling: ChatInlineScaling,
         _ color: UIColor,
         _ typeface: ChatTypeface,
-        _ paths: OutputPaths?
+        _ paths: ChatPaths?
     ) -> NSAttributedString {
         func scaled(_ font: UIFont) -> UIFont { scaling.scale(font) }
         func italicized(_ font: UIFont) -> UIFont {

@@ -32,6 +32,10 @@ final class ChatViewModel: ObservableObject {
     @Published var outputPaths: OutputPaths?
     /// A tapped path — the artifacts sheet opens at it.
     @Published var outputJump: OutputJump?
+    /// The project files named in answers that are there (Chat/AnswerPaths.swift): links as well.
+    @Published var answerPaths: AnswerPaths?
+    @Published var fileJump: FileJump?
+    lazy var answerFiles = AnswerFiles(client: client) { [weak self] in if self?.answerPaths != $0 { self?.answerPaths = $0 } }
     @Published var artifactUploading = false
     @Published var queued: [QueuedMessage] = []
     @Published var controlRunning = false // "Steer" in flight — the button blocks a second abort

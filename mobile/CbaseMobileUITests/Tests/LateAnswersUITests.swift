@@ -403,6 +403,36 @@ final class LateAnswersUITests: CbaseUITestBase {
         XCTAssertTrue(share.exists, "The next reading of the list took \"Share\" away")
     }
 
+    /// `src/receipt.ts:150` in an answer opens the file at that line; a file that is not there stays text.
+    /// Counter-test: without `lookForFiles` in the stage nothing is a link (red).
+    func testAFileNamedInAnAnswerOpensAtItsLine() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        try openFirstChat(app)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-composer"].waitForExistence(timeout: 25))
+        for text in ["src/receipt.ts:150", "src/gone.ts:3"] {
+            _ = fixturePost(server + "/fixture/row", body: ["role": "user", "text": "Where is it?"])
+            _ = fixturePost(server + "/fixture/row", body: ["role": "assistant", "text": text])
+        }
+        let tree = "GET /api/projects/\(Self.fixtureProjectId)/files/tree"
+        let link = app.staticTexts["src/receipt.ts:150"].firstMatch, gone = app.staticTexts["src/gone.ts:3"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitForFixture(timeout: 10) { self.fixtureSeen(server, tree) == 1 }, "Nobody asks whether the files are there")
+        attach(app, "Files in an answer")
+        // A paragraph is one element; its text begins at the left.
+        let line = app.staticTexts["answer-file-line"]
+        gone.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 40, dy: 0)).tap()
+        XCTAssertFalse(app.buttons["answer-file-close"].waitForExistence(timeout: 2), "A file that is not there is a link")
+        link.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 40, dy: 0)).tap()
+        XCTAssertTrue(waitUntilHittable(line, timeout: 10), "The file is no link, or its line is not in sight")
+        XCTAssertEqual(line.label, "const line150 = 150;")
+        XCTAssertTrue(app.staticTexts["src/receipt.ts"].exists || app.navigationBars["receipt.ts"].exists)
+        attach(app, "A file at its line")
+        app.buttons["answer-file-close"].tap()
+        XCTAssertTrue(waitUntilHittable(link, timeout: 8))
+        XCTAssertEqual(fixtureSeen(server, tree), 1, "One folder, one question")
+    }
+
     // ── The browser ────────────────────────────────────────────────────────
 
     /// Nobody looks at an app in the background: its stream is closed, and back in front it is there again.

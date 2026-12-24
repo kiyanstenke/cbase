@@ -401,8 +401,8 @@ struct MarkdownParser {
 extension Text {
     /// Inline markup (bold, italic, code, links, strikethrough) via Foundation. `inlineOnlyPreservingWhitespace`, because the full
     /// block parser drops the paragraph boundaries and so "read." + "The" stick together.
-    /// `paths`: the paths into the chat's output location in it become links (Chat/OutputPaths.swift).
-    init(markdown source: String, paths: OutputPaths? = nil) {
+    /// `paths`: the paths into the chat's output location and to project files in it become links (Chat/AnswerPaths.swift).
+    init(markdown source: String, paths: ChatPaths? = nil) {
         // `Text` cannot draw images — show them as a link with a caption.
         let prepared = source.replacingOccurrences(
             of: "!\\[([^\\]]*)\\]\\(",

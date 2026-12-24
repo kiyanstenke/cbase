@@ -272,11 +272,11 @@ export async function routesFixture(ctx) {
 
     // ── Code tab: file tree, read, download (file/image/folder ZIP) ──
     // Only as much as the UI needs: a text file, an image, a folder.
-    if (path === `/api/workspaces/${workspaceId}/files/tree` && method === "GET") {
+    if ([`/api/workspaces/${workspaceId}/files/tree`, `/api/projects/${projectId}/files/tree`].includes(path) && method === "GET") {
       const at = url.searchParams.get("path") || "";
       return json(res, 200, { path: at, entries: fileTree(at) });
     }
-    if (path === `/api/workspaces/${workspaceId}/files/read` && method === "GET") {
+    if ([`/api/workspaces/${workspaceId}/files/read`, `/api/projects/${projectId}/files/read`].includes(path) && method === "GET") {
       const at = url.searchParams.get("path") || "";
       const entry = fileByPath(at);
       if (!entry || entry.type === "dir") return json(res, 400, { error: "Not found" });

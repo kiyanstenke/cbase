@@ -252,6 +252,8 @@ const fixtureFiles = [
   { path: "logo.png", name: "logo.png", type: "file", image: true },
   { path: "src", name: "src", type: "dir" },
   { path: "src/till.ts", name: "till.ts", type: "file", content: "export const price = 42;\n" },
+  // Long enough that a line in the middle is out of sight.
+  { path: "src/receipt.ts", name: "receipt.ts", type: "file", content: Array.from({ length: 300 }, (_, i) => `const line${i + 1} = ${i + 1};`).join("\n") + "\n" },
 ];
 S.lastDownload = null;
 S.lastUpload = null;

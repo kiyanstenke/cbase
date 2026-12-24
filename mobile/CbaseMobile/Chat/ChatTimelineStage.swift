@@ -340,8 +340,8 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
         /// counts every row that carries a changed agent as a change (as with `liveId`); otherwise the mark would carry
         /// "running" until the cell happens to be recycled.
         private(set) var agentStates: [String: String] = [:]
-        /// The chat's output location as `apply` last read it — not in the row value either: it is loaded beside the history.
-        private var outputPaths: OutputPaths?
+        /// The chat's output location and project files as `apply` last read them — not in the row value either: loaded beside the history.
+        private var outputPaths: ChatPaths?
         /// An animated ride to the chat end is still running. Its target was computed at the start — it has to be corrected at
         /// the end (see `scrollToLatest`).
         private var pendingLatest = false
@@ -544,11 +544,10 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
             return item.blocks.contains { blockIds.contains($0.id) }
         }
 
-        /// The output location for this row: only for an answer that names it (Chat/OutputPaths.swift).
-        private static func outputPaths(_ all: OutputPaths?, for row: ChatTimelineRowKind?) -> OutputPaths? {
-            guard let all, case .item(let item)? = row, item.role == .assistant,
-                  item.blocks.contains(where: { $0.kind == .text && all.named(in: $0.text) }) else { return nil }
-            return all
+        /// What this row can link: only an answer that names the output location or a project file (Chat/AnswerPaths.swift).
+        private static func outputPaths(_ all: ChatPaths?, for row: ChatTimelineRowKind?) -> ChatPaths? {
+            guard let all, case .item(let item)? = row, item.role == .assistant else { return nil }
+            return all.narrowed(to: item.answerText)
         }
 
         /// SwiftUI content of a row. The environment is set here PER CELL: UIHostingConfiguration inherits nothing from the
@@ -557,6 +556,7 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
         @ViewBuilder
         private func rowView(_ row: ChatTimelineRowKind) -> some View {
             let parent = self.parent
+            if case .item(let item) = row { let _ = parent?.model.lookForFiles(in: item) }
             Group {
                 switch row {
                 case .permission(let request):
@@ -628,6 +628,10 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
             // Paths into the output location: links in the text, answered here — the sheet hangs at the chat root.
             .environment(\.chatOutputPaths, Self.outputPaths(outputPaths, for: row))
             .environment(\.openURL, OpenURLAction { url in
+                if let file = AnswerPaths.file(of: url) {
+                    parent?.model.fileJump = FileJump(path: file.path, row: file.row)
+                    return .handled
+                }
                 guard let path = OutputPaths.path(of: url) else { return .systemAction }
                 parent?.model.outputJump = OutputJump(path: path)
                 return .handled
@@ -653,7 +657,7 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
             let states = parent?.model.agentStates ?? [:]
             let stateSwitch = Set(states.keys).union(agentStates.keys)
                 .filter { states[$0] != agentStates[$0] }
-            let paths = parent?.model.outputPaths
+            let paths = parent.map { ChatPaths(outputs: $0.model.outputPaths, files: $0.model.answerPaths) }
             let pathsBefore = outputPaths
             guard rows != lastRows || !liveSwitch.isEmpty || !stateSwitch.isEmpty || paths != pathsBefore else { return }
             liveId = live
