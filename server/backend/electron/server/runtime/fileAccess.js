@@ -37,6 +37,7 @@
 //   stamps(inst, root, { suffixes, skip })  per file with one of the suffixes "f:<size>:<mtimeMs>" (lsp/disk.js)
 //   words(inst, root, rels, { word, known, openFiles, openBytes, readBytes })  the files among `rels` that carry a name as a whole word,
 //                                            with their text as far as the caps go (see `wordsCore`, lsp/reach.js)
+//   writable(inst, paths)                  per path null, or the code with which opening it for writing fails — nothing is written
 //   glob / grep / search / names           tree walks in the container (Glob, Grep, the editor's full-text search, @-mentions)
 //                                            — only the result comes back, not the tree
 //   fileWay(inst, abs, { project, runtime })  "copy" | "b": paths in the RUNTIME FOLDER stay in B (it is the same mount for
@@ -808,6 +809,15 @@ function programCore(fs, path, crypto, op, o, paths, readStdin) {
     case "fast": return fastCore(fs, path, p, o);
     case "stamps": return stampsCore(fs, path, p, o);
     case "words": return wordsCore(fs, path, p, JSON.parse(readStdin().toString("utf8")), o);
+    case "writable": { // opened as `write` with `expect` opens them, and closed again
+      return { codes: paths.map((q) => {
+        try {
+          const fd = fs.openSync(q, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
+          try { return fs.fstatSync(fd).isFile() ? null : "ENOFILE"; } finally { fs.closeSync(fd); }
+        } catch (e) { return e.code || "EERROR"; }
+      }) };
+    }
+    default: throw error("EOP", `Unknown operation ${op}`);
   }
 }
 
@@ -985,6 +995,11 @@ export async function stamps(inst, root, o, rest = {}) {
 /** Which of `rels` (posix, below `root`) carry the name `o.word` — see `wordsCore`. */
 export async function words(inst, root, rels, o, rest = {}) {
   return run(inst, "words", o, [root], { stdin: Buffer.from(JSON.stringify(rels)), timeout: DEADLINE_TREE_MS, ...rest });
+}
+
+/** Per path null if it can be opened for writing, otherwise the error's code. */
+export async function writable(inst, paths, rest = {}) {
+  return paths.length ? (await run(inst, "writable", {}, paths, rest)).codes : [];
 }
 
 // ── Which way? ──────────────────────────────────────────────────────────────────────────────────────────────────────────────

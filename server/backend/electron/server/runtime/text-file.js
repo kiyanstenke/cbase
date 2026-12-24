@@ -9,6 +9,7 @@
 //                                        may answer the bytes to write instead of `data`. → the bytes written.
 //                                        A missing file: with `create` it arises (with its folders, `judge` is asked nothing about it),
 //                                        otherwise ENOENT. `link: false`: the last part must not be a symlink.
+//   openable(abs, area, { link })        opens a file the way replaceTextFile does and closes it again; throws its error, writes nothing
 //   onlyOverText(name)                   the judge of a writer that knows no earlier state: what is there must be UTF-8
 // Guard: server/backend/test/text-files.test.js.
 import fs from "node:fs";
@@ -36,12 +37,15 @@ export function editTextFile(abs, area, fn) {
   return through(fd, abs, (old) => encodeText(fn(decodeText(old, abs)), abs));
 }
 
+function openToReplace(abs, area, link) {
+  if (!area) return fs.openSync(abs, READ_WRITE | (link ? 0 : O.O_NOFOLLOW));
+  return link ? openInArea(abs, area, READ_WRITE) : openFileWithoutReference(abs, area, { flags: READ_WRITE });
+}
+export function openable(abs, area, { link = true } = {}) { fs.closeSync(openToReplace(abs, area, link)); }
+
 export function replaceTextFile(abs, area, data, judge, { create = false, link = true } = {}) {
   let fd;
-  try {
-    if (!area) fd = fs.openSync(abs, READ_WRITE | (link ? 0 : O.O_NOFOLLOW));
-    else fd = link ? openInArea(abs, area, READ_WRITE) : openFileWithoutReference(abs, area, { flags: READ_WRITE });
-  } catch (e) {
+  try { fd = openToReplace(abs, area, link); } catch (e) {
     if (e?.code !== "ENOENT" || !create) throw e;
     if (area) return writeInArea(abs, data, area, { judge });
     fs.mkdirSync(path.dirname(abs), { recursive: true });

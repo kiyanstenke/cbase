@@ -61,11 +61,12 @@ async function api(method, path, body) {
 // The text of an error to the model: `error` plus whatever the response carries as a list — `problems` (OKF validation of
 // cbase_context_create/_update and cbase_workspace_context_update: WHAT is invalid) and `formHints` — and the fields of the 409
 // of cbase_skill_write (toolchain/skill-change.js): `references` (the agent definitions that name the skill), `existing` (the skill
-// that already carries the name — its id leads to change) and `current` (the current version on a conflict). Without them the model
+// that already carries the name — its id leads to change) and `current` (the current version on a conflict); `changed`/`unchanged`: the
+// files of a cbase_lsp_edit that broke off between two writes (lsp/limit.js). Without them the model
 // read only the sentence and had to read again to find the id. A caller that wants to pass a rejection on 1:1 catches the error and
 // uses `status` and `response`; everyone else sees only the text.
-// Guards: context-form.test.js ("problems reach the model"), skills-write.test.js ("the fields of the errors reach the model").
-const ERROR_LIST = ["problems", "formHints", "references"];
+// Guards: lsp-reach.test.js ("changed and unchanged reach the model"), context-form.test.js ("problems reach the model"), skills-write.test.js ("the fields of the errors reach the model").
+const ERROR_LIST = ["problems", "formHints", "references", "changed", "unchanged"];
 const ERROR_OBJECTS = ["existing", "current"];
 function errorText(data, status) {
   if (!data || typeof data !== "object") return `HTTP ${status}`;

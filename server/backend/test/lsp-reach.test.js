@@ -7,6 +7,8 @@
 //   (3) what carries the name and is no place of the symbol: `alsoContains`; above the cap or not UTF-8: `unchecked`; not everything
 //       looked at: `searchIncomplete`; at most 20 names, then the number; for the editor relative paths
 //   (4) the documents opened for a question are guests: closed afterwards, unless somebody asked for them meanwhile
+//   (5) a file that cannot be written (read-only, a link, out of the area): 409 before the first write, also at the second try
+//   (6) the disk fails between two writes: the answer names what is changed and what is not, and both reach the model (mcp/lib.js)
 //   (9) code_action_apply and call_hierarchy of the editor look at the disk first
 // Counter-tests (one sabotage each, whole file run):
 //   askEverywhere without the second question                          => (1) (3) (4) red
@@ -16,12 +18,15 @@
 //   carrying without marking the files of a cold start                 => (2) red
 //   `rest`, `searchIncomplete` or the held documents left out          => (3) red
 //   openGuests without release; release without looking at `guests`     => (4) red
+//   without `openable`                                                 => (5) red
+//   ERROR_LIST without changed/unchanged; brokenOff without `unchanged` => (6) red
 //   code_action_apply without diskLook and diskReconcile               => (9) red
 //   call_hierarchy without lookFor                                     => (2) (9) red
 //
 // Run (from server/backend/): node --test test/lsp-reach.test.js
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -33,6 +38,7 @@ import { agentAction } from "../electron/server/lsp/agents.js";
 import { lspEditorResponse } from "../electron/server/lsp/routes.js";
 import { NAMES_MAX, setReachCaps } from "../electron/server/lsp/reach.js";
 import { realRoots } from "../electron/server/runtime/real-path.js";
+import { withMcp } from "./server-harness.mjs";
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-lsp.mjs");
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cbase-lsp-reach-")));
@@ -64,6 +70,7 @@ function project(files = {}, list = [], more = {}) {
   };
 }
 const filesIn = (p, r) => [...new Set(p.names(r.locations.map((l) => l.file)))];
+const refused = async (promise) => { try { await promise; } catch (e) { return { status: e.status, ...e.body }; } return assert.fail("it went through"); };
 
 test("(1) a rename reaches every file: as the first question, for a file created just now, moved, in a moved folder; agent and editor", async () => {
   for (const [name, change, expected] of [
@@ -164,6 +171,53 @@ test("(4) documents opened for one question are closed again, unless somebody as
   const both = await Promise.all([p.agent("references", "a.ts", OLD), p.agent("references", "a.ts", OLD), p.editor("rename", { newName: "fresh" })]);
   assert.deepEqual(filesIn(p, both[0]), filesIn(p, both[1]));
   assert.deepEqual(p.open(), ["a.ts", "c.ts"]);
+});
+
+test("(5) a file that cannot be written: 409 before the first write, also at the second try", async () => {
+  const readOnly = project();
+  fs.chmodSync(readOnly.at("b.ts"), 0o444);
+  const link = project({ "real/c.txt": USE }, ["in.ts"]);
+  fs.symlinkSync("real/c.txt", link.at("in.ts"));
+  const inArea = project({ "real/c.txt": USE }, ["in.ts"]);
+  fs.symlinkSync("real/c.txt", inArea.at("in.ts"));
+  inArea.target.area = realRoots([inArea.dir], [inArea.dir]);
+  for (const [p, file, code] of [[readOnly, "b.ts", "EACCES"], [link, "in.ts", "ELOOP"], [inArea, "in.ts", "EOUTSIDE"]]) {
+    p.set();
+    await p.settled();
+    for (const nth of ["first", "second"]) {
+      const e = await refused(p.agent("rename", "a.ts", TO));
+      assert.equal(e.status, 409, e.error);
+      assert.ok(e.error.includes(p.at(file)) && e.error.includes(code), `${nth}: ${e.error}`);
+      assert.equal(e.changed, undefined);
+      assert.equal(p.read("a.ts"), A, `${nth} try: a.ts was written`);
+    }
+  }
+});
+
+test("(6) the disk fails between two writes: what is changed and what is not, both reach the model", async () => {
+  const p = project({ "c.ts": USE });
+  await p.settled();
+  const write = fs.writeSync;
+  let n = 0, e;
+  // The second file: neither its new text nor the way back is refused twice - the old bytes stand again.
+  fs.writeSync = (...a) => { if (++n === 2) throw Object.assign(new Error("no space left"), { code: "ENOSPC" }); return write(...a); };
+  try { e = await refused(p.agent("rename", "a.ts", TO)); } finally { fs.writeSync = write; }
+  assert.equal(e.status, 409);
+  assert.match(e.error, /ENOSPC/);
+  assert.equal(e.changed.length, 1);
+  assert.deepEqual(p.names([...e.changed, ...e.unchanged]), ["a.ts", "b.ts", "c.ts"]);
+  for (const f of ["a.ts", "b.ts", "c.ts"]) assert.equal(/\bfresh\b/.test(p.read(f)), e.changed.includes(p.at(f)), f);
+
+  const server = http.createServer((_req, res) => { res.writeHead(409, { "Content-Type": "application/json" }); res.end(JSON.stringify(e)); });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    await withMcp({ CBASE_BASE_URL: `http://127.0.0.1:${server.address().port}` }, async ({ call }) => {
+      const r = await call("cbase_lsp_edit", { file: p.at("a.ts"), action: "rename", ...TO });
+      assert.equal(r.isError, true);
+      assert.ok(r.text.includes(`\nchanged:\n- ${e.changed[0]}`), r.text);
+      assert.ok(r.text.includes(`\nunchanged:\n- ${e.unchanged[0]}\n- ${e.unchanged[1]}`), r.text);
+    });
+  } finally { server.closeAllConnections(); await new Promise((r) => server.close(r)); }
 });
 
 test("(9) code_action_apply and call_hierarchy of the editor look at the disk first", async () => {
