@@ -1409,6 +1409,11 @@ class CbaseUITestBase: XCTestCase {
         return result
     }
 
+    /// How often the app asked for a route ("GET /api/workspaces") since the last `reset-run` (test-fixtures/chat-gateway/answers.mjs).
+    func fixtureSeen(_ server: String, _ route: String) -> Int {
+        (fixtureJSON(server + "/fixture/answer")?["seen"] as? [String: Any])?[route] as? Int ?? 0
+    }
+
     /// Like `fixtureJSON`, only with a JSON body — for the fixture's control endpoints.
     func fixturePost(_ url: String, body: [String: Any]) -> [String: Any]? {
         guard let target = URL(string: url),

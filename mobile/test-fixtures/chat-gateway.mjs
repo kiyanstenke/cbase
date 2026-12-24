@@ -9,6 +9,7 @@ import { routesRun } from "./chat-gateway/routes-run.mjs";
 import { routesGit } from "./chat-gateway/routes-git.mjs";
 import { routesDevtools } from "./chat-gateway/routes-devtools.mjs";
 import { routesChat } from "./chat-gateway/routes-chat.mjs";
+import { routesAnswers } from "./chat-gateway/answers.mjs";
 import { routesShowcase, applyShowcase } from "./chat-gateway/showcase.mjs";
 import { upgradeBrowserStream, closeBrowserStreams } from "./chat-gateway/browser-stream.mjs";
 import { NEXT, json, clearRun, chatStreams, globalStreams } from "./chat-gateway/state.mjs";
@@ -22,6 +23,7 @@ const host = process.env.CBASE_FIXTURE_HOST || "127.0.0.1";
 // routes-git, and the two /api/chats/<id> catch-alls in routes-chat stay the LAST checks.
 const ROUTERS = [
   routesShowcase, // only with CBASE_FIXTURE_SHOWCASE=1 (App Store screenshots); otherwise it answers nothing
+  routesAnswers, // answers a test chose for one route (hold, fail); otherwise it only counts
   routesSettings,
   routesUsage,
   routesScheduled, // before routes-chat: the job chats live under /api/chats/<id>

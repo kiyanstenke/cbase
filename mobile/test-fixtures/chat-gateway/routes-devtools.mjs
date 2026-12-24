@@ -139,7 +139,7 @@ export async function routesDevtools(ctx) {
       return json(res, 200, { id: browserId });
     }
     if (path === "/fixture/browser" && method === "GET") {
-      return json(res, 200, { viewport: browserState.viewport, inputs: browserState.inputs });
+      return json(res, 200, { viewport: browserState.viewport, inputs: browserState.inputs, viewers: browserState.viewers.size });
     }
     if (path === "/fixture/browser" && method === "DELETE") {
       browserState.inputs = [];

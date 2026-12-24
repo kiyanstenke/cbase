@@ -130,6 +130,8 @@ export function upgradeBrowserStream(req, socket) {
     clearInterval(beat);
     browserState.viewers.delete(socket);
   };
+  // An app that was killed only sends FIN: without an answer the socket would stay half open and count as a viewer.
+  socket.on("end", () => socket.end());
   socket.on("close", close);
   socket.on("error", close);
   return true;

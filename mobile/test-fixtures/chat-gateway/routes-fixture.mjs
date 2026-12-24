@@ -6,6 +6,7 @@ import { resetAttachmentUploads, resetAgendaTree } from "./routes-chat.mjs";
 import { resetMcpAirlock } from "./routes-workspace.mjs";
 import { resetScheduled } from "./routes-scheduled.mjs";
 import { resetGitView, resetGitSheet } from "./routes-git.mjs";
+import { resetAnswers } from "./answers.mjs";
 
 export async function routesFixture(ctx) {
   const { req, res, url, path, method } = ctx;
@@ -580,6 +581,7 @@ export async function routesFixture(ctx) {
       });
     }
     if (path === "/fixture/reset-run" && method === "POST") {
+      resetAnswers();
       clearRun();
       S.queue.length = 0;
       // Reconciliation on open: stored addenda, gap, stream run and counters belong to the test that set them.
