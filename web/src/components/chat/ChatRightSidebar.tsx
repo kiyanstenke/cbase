@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, subscribeGlobalEvents, type BrowserInfo, type Project } from "@/lib/api";
+import { api, subscribeGlobalEvents, type BrowserInfo, type Chat, type Project } from "@/lib/api";
 import { useConfirm } from "@/components/Prompts";
 import { CardsSplit } from "@/components/chat/CardsSplit";
 import { AnimatedSwitch } from "@/components/AnimatedSwitch";
@@ -40,6 +40,8 @@ import type { RightSidebarTab } from "@/lib/chat-bar";
 import type { TabView } from "@/components/chat/chatTabs";
 import { svg } from "@/components/chat/ChatIcons";
 import { AgendaPanel } from "@/components/chat/AgendaPanel";
+import { ChatTreePanel } from "@/components/chat/ChatTreePanel";
+import { showsFamily, useChatFamily } from "@/components/chat/chatFamily";
 import { Timeline } from "@/components/timeline/Timeline";
 import { TIMELINE_SYMBOL } from "@/components/timeline/TimelineForm";
 import { showProjectTimeline } from "@/lib/project-jump";
@@ -109,6 +111,7 @@ import { artifactNameFromTitle } from "@/components/chat/ChatCatalog";
 export type ChatRightSidebarProps = {
   t: (key: string, params?: Record<string, string | number>) => string;
   activeId: string | null;
+  chats: Chat[]; // the workspace's chat list; whenever it changed, the tree of the open chat is read again (chat/chatFamily.ts)
   chatInstance: string | null; // binding of the open chat (`chats.instance`, null = main); the git choice's signature carries it (lib/bar-instance.ts)
   wsId: string; // workspace: terminal and browser without a project
   focusProjectId: string | null; // entered project: git section and own browser; without a chat AND without focus the rail is 0 px wide
@@ -191,7 +194,7 @@ const CARDS_EDGE = 2;
 
 export function ChatRightSidebar(props: ChatRightSidebarProps) {
   const {
-    t, activeId, chatInstance, wsId, focusProjectId, focusProject, activeProject, animReady,
+    t, activeId, chats, chatInstance, wsId, focusProjectId, focusProject, activeProject, animReady,
     rightSidebarOpen, rightSidebarTab, setRightSidebarTab, setRightSidebarOpen, openRightSidebar,
     artifacts, artifactsUnread, artifactSelected, selectArtifact, loadArtifacts, addError,
     agents, dynTree, agentSelected, setAgentSelected, workflowChoice, taskSequence, graphRuns, stopGraphStart, respondGraph, waitTasks, waitMonitors, archived,
@@ -219,6 +222,9 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     agents, dynTree, graphRuns, taskSequence, commands: waitTasks, monitors: waitMonitors,
     wakeup: waitWakeupAt, wakeupReason: waitWakeup.reason,
   });
+
+  // The open chat and the chats around it (section "Child chats"); the rail asks it whether there is a button.
+  const family = useChatFamily(activeId, chats);
 
   // Git scope: the entered project, else the chat's project. ONE poller (lib/git-state.ts) for the icon's badge AND the git
   // panel; two `git status` every six seconds would be double the load.
@@ -655,6 +661,8 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
     },
     // The agenda without a badge: it counts no cause, it is a state (Coding tabs without numbers).
     agenda: { label: t("Agenda"), icon: AgendaIcon, badge: 0 },
+    // The tree of the open chat, without a badge for the same reason.
+    children: { label: t("Child chats"), icon: ChildrenIcon, badge: 0 },
     // The project's timeline, without a badge (a state, no cause).
     timeline: { label: t("Timeline"), icon: TIMELINE_SYMBOL(18), badge: 0 },
     artifacts: { label: t("Artifacts"), icon: ArtifactIcon, badge: artifacts.length },
@@ -753,6 +761,15 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
               {activeId
                 ? <AgendaPanel key={`agenda:${activeId}`} t={t} chatId={activeId} projectId={activeProject?.id ?? null} />
                 : <EmptyHint>{t("Open a chat to see its agenda.")}</EmptyHint>}
+            </>
+          ) : rightSidebarTab === "children" ? (
+            // The tree of the open chat: every chat an agent started in it, with its state and last report. In a chat without one the
+            // rail has no button; a remembered section shows the sentence.
+            <>
+              <Header title={t("Child chats")} />
+              {activeId
+                ? <ChatTreePanel key={`children:${activeId}`} t={t} chatId={activeId} tree={family} archived={archived} />
+                : <EmptyHint>{t("Open a chat to see its child chats.")}</EmptyHint>}
             </>
           ) : rightSidebarTab === "timeline" ? (
             // The project's timeline of this chat, compact (components/timeline/Timeline.tsx); "Show all" opens the "Timeline" tab of the
@@ -937,6 +954,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
         {BAR_SECTIONS.map((key) => {
           // The timeline belongs to a project (E2): without a project of the chat there is no button.
           if (key === "timeline" && !gitProjectId) return null;
+          if (key === "children" && !showsFamily(family)) return null;
           const a = sections[key];
           const active = rightSidebarOpen && rightSidebarTab === key;
           const tip = barTooltip(a.label, key, mac);
@@ -1199,6 +1217,8 @@ const INSTANCE_CHOICE_CLASS = "flex h-6 min-w-0 max-w-[200px] shrink items-cente
 const GitIcon = svg(<><circle cx="6" cy="5" r="2" /><circle cx="18" cy="5" r="2" /><circle cx="12" cy="19" r="2" /><path d="M6 7v3a3 3 0 0 0 3 3h3" /><path d="M18 7v3a3 3 0 0 1-3 3h-3v4" /></>, 18);
 // Agenda: a clipboard with two lines and a tick (the same symbol as `list.bullet.clipboard` on iOS).
 const AgendaIcon = svg(<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4.5V3h6v1.5" /><path d="M8.5 10.5l1.5 1.5 2.5-2.5" /><path d="M14.5 11h1.5" /><path d="M8.5 16h7.5" /></>, 18);
+// Child chats: one node, two below it, as the chat list nests them.
+const ChildrenIcon = svg(<><rect x="3.5" y="3.5" width="9" height="5" rx="1.5" /><rect x="11.5" y="10.5" width="9" height="5" rx="1.5" /><rect x="11.5" y="17.5" width="9" height="3" rx="1.5" /><path d="M7 8.5V19h4.5" /><path d="M7 13h4.5" /></>, 18);
 const ArtifactIcon = svg(<><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /><path d="M8 13h8" /><path d="M8 17h8" /></>, 18);
 // Background Tasks: three stacked layers (work that lies BEHIND the chat), the top one with a filled dot saying "something runs
 // here". The same symbol as `square.stack.3d.up` on the iOS button.

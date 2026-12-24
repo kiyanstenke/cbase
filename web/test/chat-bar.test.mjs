@@ -69,7 +69,7 @@ catch (e) { console.warn("[test] temp directory stayed behind:", String(e?.messa
 // The contract values the probes and the bar build against — here as numbers, so that a silent change in chat-bar.ts (say 300 instead of
 // 360) does not turn three probes red at once without anyone knowing the reason. The agenda section (right after git) is bound in
 // web/test/agenda.test.mjs (f).
-const CONTRACT = { sections: ["gitlab", "agenda", "timeline", "artifacts", "agents", "terminal", "browser"], min: 280, stage: 320, preset: 360, rail: 40, key: "cbase-chat-bar-width" };
+const CONTRACT = { sections: ["gitlab", "agenda", "children", "timeline", "artifacts", "agents", "terminal", "browser"], min: 280, stage: 320, preset: 360, rail: 40, key: "cbase-chat-bar-width" };
 console.log(`  [bar] sections ${BAR_SECTIONS.join(" · ")} · width from ${BAR_WIDTH_MIN}, stage keeps ${STAGE_MIN} (default ${BAR_WIDTH_DEFAULT}) · rail ${BAR_RAIL} px · shortcuts ${Object.keys(SHORTCUT).join("/")}`);
 
 // A key press in the form the bar hands to `shortcutSection` (the five fields of a KeyboardEvent that count). Everything not named is

@@ -1,0 +1,255 @@
+// Child chats on the web: what a chat an agent started has reported, on its row in the chat list, in the section "Child chats" of the
+// right bar (the whole tree, the role of the open chat). The REAL
+// components run in jsdom (fixtures/component-bench.mjs), the bar inside the whole ChatPane (fixtures/chat-bench.mjs); the test answers
+// for the server. Not proven here: how it looks.
+//
+// Counter-tests: every case runs once more with the sabotage that stands beside it (in memory) and has to fail at a check:
+//   the row   a state without a sign gets one · the sign stays while the chat works · the tooltip without the report
+//   the bar   a button for one chat · an older server read as a failure · a failure without a button · "not read" shown as "none" ·
+//             the level lost · every chat marked as the open one · the rows gone while the same tree is read · the click opens nothing ·
+//             "Show more" opens the chat · no reading after the list, after a run, after a gap · a foreign run read as well
+//   the role  a refusal closes the field · an archived chat offers it · the change not sent
+//
+// Run:  node --test web/test/chat-children.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { bench, held } from "./fixtures/component-bench.mjs";
+import { cases, down, run } from "./fixtures/chat-bench.mjs";
+
+const FAMILY = "components/chat/chatFamily.ts", PANEL = "components/chat/ChatTreePanel.tsx", WORDS = "lib/chat-report.ts", API = "lib/api/chat-tree.ts",
+  LIST = "components/chat/ChatListPane.tsx";
+
+/** Never a node in an assertion itself: printing one walks the whole page. */
+const none = (node, what) => assert.ok(!node, `there is one: ${what}`);
+const report = (state, text = "", more = {}) => ({ state, text, refs: [], at: 5, ...more });
+const member = (id, parentChatId = null, more = {}) => ({ id, title: `Chat ${id}`, parentChatId, depth: 0, state: "idle", report: null, role: "", provider: "claude", model: "m", branch: null, archived: false, updatedAt: 1, ...more });
+const tree = (...members) => ({ rootId: members[0].id, members, wakes: 0, noticeAt: 30 });
+const TREE = () => tree(member("A", null, { state: "running" }), member("B", "A", { report: report("done", "Page is built.") }), member("C", "B", { state: "waiting_for_human" }),
+  member("D", "C", { report: report("blocked", "No key.") }), member("E", "A", { state: "parked" }),
+  member("F", "A", { archived: true, report: report("done") }), member("G", "A"), member("H", "A", { state: "running", report: report("done", "Before.") }));
+const chat = (id, more = {}) => ({ id, workspaceId: "w1", projectId: null, folderId: null, title: `Chat ${id}`, model: "claude-opus-5-6", permissionMode: "default", effort: "medium", provider: "claude",
+  contextTokens: 0, goal: "", contextSummary: "", claudeSessionId: null, pinned: false, createdAt: 1, updatedAt: 1, ...more });
+
+// ── The bar, inside the whole ChatPane ──────────────────────────────────────────────────────────
+const TREE_OF = /^\/api\/chats\/(\w+)\/tree$/;
+const button = (b) => b.doc.querySelector('[data-bar-section="children"]');
+const rows = (b) => [...b.doc.querySelectorAll("[data-tree-member]")];
+const reads = (b) => b.calls.filter((c) => c.method === "GET" && TREE_OF.test(c.path)).length;
+const global = (b, evt) => b.stream("/api/events").emit(evt);
+/** Chat A open, its tree answered by `answer(id)`, the section open. */
+const inBar = (answer, check) => run(async (s, b) => {
+  b.on("GET", TREE_OF, (m) => answer(m[1]));
+  await s.go("B");
+  await s.go("A");
+  await b.until(() => button(b), "the button of the section");
+  b.click(button(b));
+  await check(s, b);
+});
+
+const alone = run(async (s, b) => {
+  b.on("GET", TREE_OF, (m) => tree(member(m[1])));
+  await s.go("B");
+  await b.until(() => reads(b) > 0, "the tree asked for");
+  await b.settle();
+  none(button(b), "a chat without a family has no section");
+});
+const older = run(async (s, b) => {
+  b.on("GET", TREE_OF, () => ({ status: 404, json: { error: "not found" } }));
+  await s.go("B");
+  await b.until(() => reads(b) > 0, "the tree asked for");
+  await b.settle();
+  none(button(b), "an older server has no tree, and that is no failure");
+});
+let broken = true;
+const failure = async (replace) => {
+  broken = true;
+  await inBar(() => (broken ? down : TREE()), async (_s, b) => {
+    const told = await b.until(() => b.doc.querySelector('[data-unread="chat-tree"]'), "the reason");
+    assert.match(told.textContent, /container is starting/);
+    assert.doesNotMatch(b.doc.body.textContent, /has no child chats/, "not read is not none");
+    broken = false;
+    b.click([...told.querySelectorAll("button")].find((x) => x.textContent === "Try again"));
+    await b.until(() => rows(b).length === 8, "the rows after another try");
+    none(b.doc.querySelector('[data-unread="chat-tree"]'), "nothing expected here");
+  })(replace);
+};
+const loading = async (replace) => {
+  const late = held();
+  await inBar((id) => (id === "A" ? TREE() : late.promise), async (s, b) => {
+    await b.until(() => rows(b).length === 8, "the rows of A");
+    b.on("GET", TREE_OF, () => late.promise);
+    b.on("GET", /^\/api\/chats\?/, () => [chat("A"), chat("B"), chat("Z")]);
+    global(b, { type: "chat_created", chatId: "Z" });
+    await b.until(() => b.doc.querySelector('[data-tooltip-row="Z"]'), "a chat outside the tree");
+    b.click(b.doc.querySelector('[data-tooltip-row="Z"]'));
+    await b.until(() => s.stream("Z"), "the stream of Z");
+    await b.settle();
+    assert.equal(rows(b).length, 0, "the rows of another tree are gone");
+    assert.doesNotMatch(b.doc.body.textContent, /has no child chats/, "nothing is claimed while the answer is on its way");
+    assert.match(b.doc.querySelector("[data-bar-panel]").textContent, /Loading/);
+    late.give(tree(member("Z")));
+    await b.until(() => /has no child chats/.test(b.doc.body.textContent), "the sentence once it is known");
+  })(replace);
+};
+const shown = inBar(TREE, async (_s, b) => {
+  await b.until(() => rows(b).length === 8, "the rows");
+  assert.deepEqual(rows(b).map((r) => [r.dataset.treeMember, r.style.marginLeft, r.querySelector("[data-tree-state]").textContent]),
+    [["A", "", "Running"], ["B", "14px", "Done"], ["C", "28px", "Waiting for you"], ["D", "28px", "Blocked"], ["E", "14px", "At the limit"],
+     ["F", "14px", "Archived"], ["G", "14px", "Idle"], ["H", "14px", "Running"]], "what it does now comes before what it reported");
+  assert.deepEqual(rows(b).filter((r) => r.querySelector('[aria-current="true"]')).map((r) => r.dataset.treeMember), ["A"], "the open chat is marked");
+  assert.equal(rows(b)[1].querySelector("[data-tree-report]").textContent, "Page is built.");
+  none(b.button("Child chats").querySelector("[data-bar-badge]"), "no number on the button");
+});
+const opens = async (replace) => {
+  let late = null;
+  await inBar(() => late?.promise ?? TREE(), async (s, b) => {
+    await b.until(() => rows(b).length === 8, "the rows");
+    late = held();
+    b.click(rows(b)[1].querySelector("button"));
+    await b.until(() => s.stream("B"), "the stream of B");
+    await b.settle();
+    assert.deepEqual(rows(b).filter((r) => r.querySelector('[aria-current="true"]')).map((r) => r.dataset.treeMember), ["B"], "the same rows in every chat of the tree, at once");
+    late.give(TREE());
+  })(replace);
+};
+const long = async (replace) => {
+  const text = "A long report. ".repeat(130);
+  await inBar(() => tree(member("A"), member("B", "A", { report: report("done", text, { refs: ["docs/a.md"] }) }), member("C", "A", { report: report("done", "Short.") })), async (s, b) => {
+    b.click(button(b)); // closed and opened again: measured with a layout (jsdom has none)
+    const height = (n) => ({ configurable: true, get() { return this.textContent.length > 100 ? n : 10; } });
+    Object.defineProperty(b.w.HTMLElement.prototype, "scrollHeight", height(400));
+    Object.defineProperty(b.w.HTMLElement.prototype, "clientHeight", height(34));
+    await b.until(() => rows(b).length === 3, "the rows");
+    const [, one, two] = rows(b);
+    assert.match(one.querySelector("[data-tree-report]").className, /line-clamp-2/);
+    none(two.querySelector("[data-tree-more]"), "nothing hidden, no button");
+    const before = s.stream("A");
+    b.click(await b.until(() => one.querySelector("[data-tree-more]"), "Show more"));
+    await b.until(() => !/line-clamp/.test(one.querySelector("[data-tree-report]").className), "the whole text");
+    assert.equal(one.querySelector("[data-tree-report]").textContent, text);
+    assert.equal(one.querySelector("[data-tree-refs]").textContent, "docs/a.md");
+    await b.settle();
+    assert.ok(s.stream("A") === before, "the chat did not change");
+    assert.ok(!!rows(b)[0].querySelector('[aria-current="true"]'));
+  })(replace);
+};
+/** What makes the section read again. The bundled readings (300 ms) are held back and let go by hand: each has one cause then. */
+const again = (happens, more = true) => async (replace) => {
+  const bundled = [], real = globalThis.setTimeout;
+  globalThis.setTimeout = (f, ms, ...a) => (ms === 300 ? bundled.push(f) : real(f, ms, ...a));
+  try {
+    await inBar(TREE, async (_s, b) => {
+      await b.until(() => rows(b).length === 8, "the rows");
+      global(b, { type: "init", running: [] });
+      await b.settle();
+      bundled.length = 0;
+      const before = reads(b);
+      happens(b);
+      if (more) {
+        await b.until(() => bundled.length > 0, "a reading on its way");
+        bundled.at(-1)();
+        await b.until(() => reads(b) > before, "the tree read again");
+      } else {
+        await b.settle();
+        assert.equal(bundled.length, 0, "nothing to read");
+      }
+    })(replace);
+  } finally { globalThis.setTimeout = real; }
+};
+const list = again((b) => { b.on("GET", /^\/api\/chats\?/, () => [chat("A"), chat("B")]); global(b, { type: "chat_meta", chatId: "B" }); });
+const runs = again((b) => global(b, { type: "run", chatId: "C", running: true }));
+const gap = again((b) => global(b, { type: "init", running: [] }));
+const foreign = again((b) => global(b, { type: "run", chatId: "nobody", running: true }), false);
+
+// ── The role ────────────────────────────────────────────────────────────────────────────────────
+const role = async (replace) => {
+  let own = "", refuse = true;
+  await inBar(() => tree(member("A", null, { role: own }), member("B", "A")), async (_s, b) => {
+    b.on("PATCH", /^\/api\/chats\/A$/, (_m, body) => { if (refuse) return down; own = body.role; return chat("A", { role: own }); });
+    b.click(await b.until(() => b.button("Add role"), "Add role"));
+    const box = await b.until(() => b.doc.querySelector("[data-chat-role] textarea"), "the field");
+    assert.equal(box.maxLength, 2000);
+    b.type(box, " You only review. ");
+    b.click(b.button("Save"));
+    await b.until(() => /The role was not saved: container is starting/.test(b.doc.querySelector("[data-chat-role]").textContent), "the reason");
+    assert.equal(b.doc.querySelector("[data-chat-role] textarea").value, " You only review. ", "what was typed stays");
+    refuse = false;
+    b.click(b.button("Save"));
+    await b.until(() => b.doc.querySelector("[data-chat-role-text]")?.textContent === "You only review.", "the role as stored");
+    assert.deepEqual(b.calls.filter((c) => c.method === "PATCH").at(-1).body, { role: "You only review." });
+    await b.settle();
+    b.click(b.button("Edit"));
+    b.type(await b.until(() => b.doc.querySelector("[data-chat-role] textarea"), "the field"), "");
+    b.click(b.button("Save"));
+    await b.until(() => b.button("Add role"), "no role any more");
+    assert.equal(own, "");
+  })(replace);
+};
+
+// ── Single components ───────────────────────────────────────────────────────────────────────────
+const on = (entry, check) => async (replace) => { const b = await bench({ entry, replace }); try { await check(b, b.M); } finally { await b.close(); } };
+const ARCHIVED = 'export { ChatTreePanel } from "@/components/chat/ChatTreePanel";';
+const locked = on(ARCHIVED, async (b, M) => {
+  const panel = (own) => b.render(b.h(M.ChatTreePanel, { t: (k) => k, chatId: "A", archived: true, tree: { value: [member("A", null, { role: own }), member("B", "A")], reason: "", byHand: false } }));
+  panel("You only review.");
+  await b.until(() => b.doc.querySelector("[data-chat-role-text]"), "the role");
+  none(b.button("Edit"), "an archived chat is read-only");
+  panel("");
+  await b.until(() => !b.doc.querySelector("[data-chat-role]"), "nothing to add");
+});
+
+const ROW = 'export { ChatRow } from "@/components/chat/ChatListRows";';
+const sign = on(ROW, async (b, M) => {
+  const row = async (more, props = {}) => {
+    b.render(b.h(M.ChatRow, { key: Math.random(), chat: chat("B", { parentChatId: "A", ...more }), active: false, running: false, unread: false, onOpen() {}, onMenu() {}, tooltip: {}, ...props }));
+    await b.settle();
+    return b.doc.querySelector("[data-row-report]");
+  };
+  for (const [state, word] of [["done", "Done"], ["blocked", "Blocked"], ["question", "Question"], ["error", "Error"]]) {
+    const el = await row({ report: report(state, "Because.") });
+    assert.equal(el?.dataset.rowReport, state);
+    assert.equal(el.getAttribute("role"), "img");
+    assert.equal(el.getAttribute("aria-label"), `${word}: Because.`);
+    assert.equal(el.textContent, "", "a sign, no words and no number");
+    assert.ok(b.doc.querySelector("span.block").compareDocumentPosition(el) & 4, "after the title: it starts where it always does");
+  }
+  assert.ok((await row({ report: report("done", "x".repeat(2000)) })).getAttribute("aria-label").length < 220, "a long text does not become a long name");
+  for (const state of ["working", "stopped", "a state of tomorrow"]) none(await row({ report: report(state, "x") }), state);
+  none(await row({ report: report("done") }, { running: true }), "running wins");
+  assert.ok(b.doc.querySelector("[data-row-running]"));
+  none(await row({}), "an older server sends no report");
+  none(await row({ report: null }), "nothing expected here");
+  none(await row({ report: report("done"), parentChatId: null }), "only on a child");
+});
+const tooltip = run(async (_s, b) => {
+  b.on("GET", /^\/api\/chats\?/, () => [chat("A"), chat("B", { parentChatId: "A", report: report("blocked", "The key is missing.") })]);
+  await b.until(() => b.stream("/api/events"), "the event stream");
+  global(b, { type: "chat_meta", chatId: "B" });
+  const row = await b.until(() => b.doc.querySelector("[data-row-report]")?.closest("[data-tooltip-row]"), "the sign");
+  row.dispatchEvent(new b.w.MouseEvent("pointerover", { bubbles: true }));
+  const text = await b.until(() => b.doc.querySelector("[data-tooltip-report]"), "the report in the tooltip of the row");
+  assert.equal(text.textContent, "Blocked: The key is missing.");
+});
+
+cases(test, assert, {
+  "a row: the sign of four states, and of nothing else": [sign, { [WORDS]: [['r.state !== "stopped" ?', "true ?"]] }],
+  "a row: running wins": [sign, { [WORDS]: [["if (running || !chat.parentChatId)", "if (!chat.parentChatId)"]] }],
+  "a row: the text in its tooltip": [tooltip, { [LIST]: [["report: rowReport(c, chatWorking(id, runningChats, workflowChats)),", ""]] }],
+  "the bar: one chat alone has no section": [alone, { [FAMILY]: [["tree.value.length > 1", "tree.value.length > 0"]] }],
+  "the bar: an older server has no section": [older, { [API]: [["if (missing(e)) return [];", ""]] }],
+  "the bar: a failure has its button and its reason": [failure, { [FAMILY]: [['tree.reason !== ""', "false"]] }],
+  "the bar: not read is not none (failure)": [failure, { [PANEL]: [["const members = tree.value;", "const members = tree.value ?? [];"]] }],
+  "the bar: not read is not none (on its way)": [loading, { [PANEL]: [["const members = tree.value;", "const members = tree.value ?? [];"]] }],
+  "the bar: order, level, words, the open chat": [shown, { [PANEL]: [["depth={depth} here={chat.id === chatId}", "depth={0} here={chat.id === chatId}"]] }],
+  "the bar: only the open chat is marked": [shown, { [PANEL]: [["here={chat.id === chatId}", "here"]] }],
+  "the bar: a click opens the chat": [opens, { [PANEL]: [['new CustomEvent("cbase-open-chat", { detail: member.id })', 'new CustomEvent("x")']] }],
+  "the bar: the rows stand while the same tree is read": [opens, { [FAMILY]: [["read.value ?? (read.old?.some((m) => m.id === chatId) ? read.old : null)", "read.value"]] }],
+  "the bar: a long text whole, without opening the chat": [long, { [PANEL]: [["onClick={(e) => { e.stopPropagation(); setOpen(!open); }}", "onClick={() => setOpen(!open)}"]] }],
+  "the bar: read again with the list": [list, { [FAMILY]: [["    listed.current = chats;\n    reload.nudge();", "    listed.current = chats;"]] }],
+  "the bar: read again when a member runs": [runs, { [FAMILY]: [['evt.type === "run" && members.length > 1', "false"]] }],
+  "the bar: read again after a gap": [gap, { [FAMILY]: [["? !replayed :", "? false :"]] }],
+  "the bar: a foreign run reads nothing": [foreign, { [FAMILY]: [[" && members.some((m) => m.id === evt.chatId)", ""]] }],
+  "the role: what was typed survives a refusal": [role, { [PANEL]: [["setError)()) { onSaved(text); close(); }", "setError)() || true) { onSaved(text); close(); }"]] }],
+  "the role: the change is sent": [role, { [PANEL]: [["patchChat(chatId, { role: text })", "patchChat(chatId, {})"]] }],
+  "the role: an archived chat is read-only": [locked, { [PANEL]: [["{!locked && <button", "{<button"]] }],
+});

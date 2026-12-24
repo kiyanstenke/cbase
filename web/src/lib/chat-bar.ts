@@ -1,5 +1,5 @@
 // The pure parts of the right chat bar (activity bar in VS Code style): the sections in their order (agenda right after git, then the
-// project's timeline, whose button only appears for a chat with a project), the width clamp of the draggable panel, the mapping of a
+// child chats, whose button only appears in a tree of more than one chat, and the project's timeline, only for a chat with a project), the width clamp of the draggable panel, the mapping of a
 // key press to a section, and the text of a counter badge. No DOM and no React, so `web/test/chat-bar.test.mjs` can check it without a
 // browser; the bar itself (ChatRightSidebar.tsx) recomputes none of it, it calls in here.
 //
@@ -7,7 +7,7 @@
 // reads the saved tab if it is listed here) and the test benches; a tab added only in the JSX chain would silently fall back to
 // “gitlab” on the next load.
 
-export const BAR_SECTIONS = ["gitlab", "agenda", "timeline", "artifacts", "agents", "terminal", "browser"] as const;
+export const BAR_SECTIONS = ["gitlab", "agenda", "children", "timeline", "artifacts", "agents", "terminal", "browser"] as const;
 export type RightSidebarTab = (typeof BAR_SECTIONS)[number];
 
 export const isSection = (v: unknown): v is RightSidebarTab =>

@@ -21,6 +21,7 @@ import { patchChat } from "@/components/chat/chatPatch";
 import { told } from "@/lib/told";
 import type { ModelRow } from "@/components/chat/chatModelChoice";
 import { copyText, lastActivity, stateSet } from "@/lib/chat-tooltip";
+import { rowReport } from "@/lib/chat-report";
 import { chatCopyLocation } from "@/lib/chat-location";
 import { normChatJob } from "@/lib/api";
 import { jobClock } from "@/lib/scheduled";
@@ -372,6 +373,7 @@ export function ChatListPane(props: ChatListPaneProps) {
       // The copy the chat works IN (`chats.instance`), not the one it created (lib/chat-location.ts).
       location: [project, copyText(chatCopyLocation(c), t)].filter(Boolean).join(" · ") || null,
       state: stateSet({ live, unread: unreadChats.has(id), runs, now, t }),
+      report: rowReport(c, chatWorking(id, runningChats, workflowChats)),
       // A resting goal says so, like the goal line in the base ("Goal paused").
       target: !newer.goal ? null : newer.goalPaused ? t("Goal (paused): {text}", { text: newer.goal }) : t("Goal: {text}", { text: newer.goal }),
       schedule: clock && job ? t(clock.key, clock.withWhen ? { when: relative(job.nextAt, now, t) } : undefined) : null,

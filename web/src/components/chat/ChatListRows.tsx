@@ -8,6 +8,8 @@ import { BubblePlusIcon, CheckIcon, ChevronRightIcon, FolderIcon, FolderOpenIcon
 import { ArchiveEntry } from "@/components/ArchiveEntry";
 import { MenuSeparator, menuHeader, menuSymbol, menuRow, menuRowDanger } from "@/components/CbKit";
 import type { TooltipHandles, TooltipButtonHandles } from "@/components/chat/ChatTooltip";
+import { ReportSign } from "@/components/chat/ReportSign";
+import { rowReport } from "@/lib/chat-report";
 import { CHAT_TREE_INDENT, chatTree, type ChatTreeRow } from "@/lib/chat-tree";
 
 /** The clock on the row of a job chat: the same icon as the "Scheduled" tab (app/workspaces/page.tsx `TabIcon`). */
@@ -93,6 +95,7 @@ function ChatRow({
 }) {
   const t = useT();
   const job = normChatJob(chat.job);
+  const report = rowReport(chat, running);
   // Hover marquee: if the title overflows, it slides left on hover (speed ~ length) and eases back on leave. At rest it
   // keeps the ellipsis (…).
   const clipRef = useRef<HTMLSpanElement>(null);
@@ -186,6 +189,8 @@ function ChatRow({
           {chat.title}
         </span>
       </span>
+      {/* What a child chat reported, on the right like the other marks: the title starts where it always does. */}
+      {report && <ReportSign report={report} t={t} className="group-hover:opacity-0" />}
       {/* Pinned → pin, on the right; on hover it yields to the ⋯. */}
       {chat.pinned && (
         <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-dim transition-opacity group-hover:opacity-0">

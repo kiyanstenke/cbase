@@ -36,6 +36,9 @@ import { ProviderMark } from "@/components/ProviderMarks";
 import { FolderIcon } from "@/components/chat/ChatIcons";
 import type { ModelRow } from "@/components/chat/chatModelChoice";
 import type { StateSet } from "@/lib/chat-tooltip";
+import { ReportIcon } from "@/components/chat/ReportSign";
+import { REPORT_WORD, type SignReport } from "@/lib/chat-report";
+import { useT } from "@/lib/i18n";
 
 const LAG_MS = 450;
 const LINGER_MS = 150;
@@ -214,6 +217,8 @@ export type TooltipContent = {
   agent?: string | null;
   schedule?: string | null;
   state?: StateSet | null;
+  /** What a child chat reported (the sign on its row): word and text. */
+  report?: SignReport | null;
   target?: string | null;
   ticking?: boolean;
 };
@@ -230,6 +235,7 @@ export function ChatTooltipCard<F>({ storage, content, loadFresh, remeasureAt }:
   remeasureAt?: unknown;
 }) {
   const flat = useFlat();
+  const t = useT();
   const card = useRef<HTMLDivElement>(null);
   const [situation, setSituation] = useState<{ left: number; top: number } | null>(null);
   const [, setTick] = useState(0);
@@ -325,6 +331,12 @@ export function ChatTooltipCard<F>({ storage, content, loadFresh, remeasureAt }:
           <div className={row}>
             <span className={symbol}><StatusPoint point={data.state.point} pulse={data.state.pulse} /></span>
             <span className={`line-clamp-2 min-w-0 flex-1 break-words ${data.state.tone === "text-accent" ? "text-fg/85" : data.state.tone}`}>{data.state.text}</span>
+          </div>
+        )}
+        {data.report && (
+          <div className={row}>
+            <span className={`${symbol} ${REPORT_WORD[data.report.state].tone}`}><ReportIcon state={data.report.state} /></span>
+            <span data-tooltip-report className="line-clamp-6 min-w-0 flex-1 break-words">{t(REPORT_WORD[data.report.state].word)}{data.report.text && `: ${data.report.text}`}</span>
           </div>
         )}
         {data.target && (

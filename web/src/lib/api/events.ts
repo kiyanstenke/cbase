@@ -1,4 +1,5 @@
 import { API_BASE, api } from "./core.js";
+import type { ChatReport, ChatWakeMode } from "./chat-tree.js";
 import type { ChatJob } from "./scheduled.js";
 
 // ── Global event stream (/api/events) ────────────────────────────────────────
@@ -349,6 +350,13 @@ export interface Chat {
   /** The parent chat: the chat whose agent created this one, or the orchestrator of a graph workflow's background run; `null` on a
    *  top-level chat. The lists and `GET /api/chats/:id` carry it; the list nests children below their parent (lib/chat-tree.ts). */
   parentChatId?: string | null;
+  /** What a child chat last reported to its parent, `null` = nothing yet. Raw; read via `normReport` (lib/api/chat-tree.ts). This and the
+   *  next two are absent on an older server. */
+  report?: ChatReport | null;
+  /** The role in this chat's instructions, "" = none. Changed via PATCH /api/chats/:id { role }. */
+  role?: string;
+  /** When this child's reports wake its parent; `null` = no child. */
+  wakeMode?: ChatWakeMode | null;
   /** True only on a graph run's child chat (`GET /api/chats/:id`): it works fixed in its run's instance, the chat header offers no
    *  instance choice. An agent's child chat switches like any chat. */
   instancePinned?: boolean;

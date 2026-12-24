@@ -1822,6 +1822,7 @@ export function ChatPane({
       <ChatRightSidebar
         t={t}
         activeId={activeId}
+        chats={chats}
         chatInstance={chatInstance}
         wsId={wsId}
         focusProjectId={focusProjectId}

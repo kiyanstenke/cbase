@@ -7,7 +7,7 @@ neighbour. The chat family lives in `chat/`; the shared chat set (below) stays a
 
 | Folder | What | README |
 |---|---|---|
-| `chat/` | the Coding chat: `ChatPane` (root), `ChatListPane` (chat list), `ChatStage` (drop target, header with banners, hero or history, approval cards, selection menu, footer), `ChatComposer` (input field), `ChatRightSidebar` (right rail), the streaming reducer `chatBubbles.ts`, hooks (`chatStream`, `chatCache`, `chatAround`, `chatAttachments`, `chatPlaces`, `chatArchive`, `chatBackground`, `chatBackgroundTasks`, `chatModelChoice`, `chatDynTree`, `chatGraphRuns`, `chatAgenda`), `RunDisplay`, `StatusLine` | there |
+| `chat/` | the Coding chat: `ChatPane` (root), `ChatListPane` (chat list), `ChatStage` (drop target, header with banners, hero or history, approval cards, selection menu, footer), `ChatComposer` (input field), `ChatRightSidebar` (right rail), the streaming reducer `chatBubbles.ts`, hooks (`chatStream`, `chatCache`, `chatAround`, `chatAttachments`, `chatPlaces`, `chatArchive`, `chatBackground`, `chatBackgroundTasks`, `chatModelChoice`, `chatDynTree`, `chatGraphRuns`, `chatAgenda`, `chatFamily`), `RunDisplay`, `StatusLine` | there |
 | `scheduled/` | the Coding tab "Scheduled": jobs (`ScheduledTab`, `ScheduledList`, `ScheduledDetail` with the job's chat as `chat/ChatPane` in `onlyChat` mode, `JobDialog`) | there |
 | `settings/` | `SettingsModal` and its pages | there |
 | `pills/` | the header pills (active runs, services, agent browsers, VS Code); only `TopNav.tsx` renders them, on every page | there |
@@ -198,6 +198,8 @@ All are pure leaf modules (no `@/` import; `lib` rule: `API_BASE` relative from 
   notice's `queueEntry`), `chatOfAddress` (the jump to a sender `chat:<id>`); the sender's side `message_out` (`MESSAGE_OUT_ROLE`,
   `readMessageOut`, `outgoingHeader`: JSON `{ to: { chatId, name }, text, at }`, live as SSE `message_out`). Drawn by `chat/AgentMessageCard.tsx`; iOS twin `Chat/InboundAgentMessage.swift`, bound in
   `web/test/agents-message-binding.test.mjs`.
+- `chat-report.ts`: what a child chat reported, as word and tone (`REPORT_WORD`), the report a list row shows (`rowReport`: only a child's,
+  never while it runs, none for `working` and `stopped`), a tree member's state in one word (`memberWord`).
 - `hint.ts`: the hint row (message role `hint`, a stored value) as ONE switch for all history views: `hintSeparator(text)` (empty text ⇒ `null`) and the type
   `SeparatorKind` (`"completionNotice" | "hint" | "workflow-start" | "workflow-end"`); drawn by `chat/SeparatorRow.tsx`; guard `web/test/hint-row.test.mjs`.
 - `workflow-marker.ts`: start and end marker of a dynamic workflow as ONE switch (`MARKER_ROLE` = `workflow_marker`, its own message

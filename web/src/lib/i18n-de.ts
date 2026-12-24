@@ -4611,4 +4611,13 @@ export const DE: Record<string, string> = {
   "Estimate at API list prices.": "Schätzung nach API-Listenpreisen.",
   "Without: {list}": "Ohne: {list}",
   "Test notification": "Test-Mitteilung",
+  "Child chats": "Unter-Chats",
+  "Blocked": "Blockiert",
+  "Idle": "Ruht",
+  "This chat has no child chats.": "Dieser Chat hat keine Unter-Chats.",
+  "Open a chat to see its child chats.": "Öffne einen Chat, um seine Unter-Chats zu sehen.",
+  "Role of this chat": "Rolle dieses Chats",
+  "Add role": "Rolle hinzufügen",
+  "For example: You only review, you change no code.": "Zum Beispiel: Du prüfst nur, du änderst keinen Code.",
+  "The role was not saved: {error}": "Die Rolle wurde nicht gespeichert: {error}",
 };
