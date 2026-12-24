@@ -25,6 +25,8 @@
 //         own-tmp     the own temp folder (mkdtemp in os.tmpdir()) in the runtime-folder case, otherwise the old path;
 //         anchor-kind    direct children of the runtime root: recursive `mkdirSync` does not follow a link AT THIS place
 //                       (measured, Node 22/24: dangling ENOENT, otherwise nothing created);
+//         without-container  the deletion of the project: only after its last container is gone, nobody can put a link there any
+//                       more (when that is, is held by projectbox-rm-in-b.test.js);
 //         individual       not recursive, ONE name that does not exist in B (random id): a link there fails by itself.
 //       Red: a line without guard and without entry, a kind outside the list, an entry without reason, a count that is off (the
 //       table may only shrink), a `behind` missing in the body, an `over` that is called where no guard stands before it.
@@ -108,7 +110,7 @@ const PATTERN = [
   /["']node:fs\/promises["']/,
   new RegExp(`import\\s*\\{[^}]*\\b(?:${WRITE}|promises)\\b[^}]*\\}\\s*from\\s*["']node:fs["']`),
 ];
-const KINDS = new Set(["g2-branch", "without-instance", "b-location", "own-tmp", "anchor-kind", "individual"]);
+const KINDS = new Set(["g2-branch", "without-instance", "b-location", "own-tmp", "anchor-kind", "individual", "without-container"]);
 const WITH_BEHIND = new Set(["g2-branch", "without-instance"]);
 
 // The named sites (header, (2c)). `rows`: ONE hit line per entry that contains the wording (listed twice = two lines); `fn`: the
@@ -149,6 +151,13 @@ const ALLOWED = [
   // descriptor, read-only; likewise the trace of the used version in `.vscode-server/data/Machine` — `readTrace`, also read-only).
   // B never writes into the project folder — the script in the container does that (it also creates a missing `bin` there). B
   // writes only at two places no container mounts (head of the module).
+  { file: "projectbox/erase.js", fn: "removeLocationInB", kind: "b-location",
+    rows: ["if (st.isDirectory()) fs.rmSync(location", "else fs.unlinkSync(location);"],
+    reason: "the folders of the copies and of the relocation — never mounted, and only after the last container" },
+  { file: "projectbox/erase.js", fn: "runtimeAsServer", kind: "without-container",
+    rows: ["fs.rmSync(p, { recursive: true, force: true });"], reason: "the entries of the runtime folder, only from runtimeGone" },
+  { file: "projectbox/erase.js", fn: "runtimeGone", kind: "without-container",
+    rows: ["fs.rmSync(root, { recursive: true, force: true });"], reason: "the runtime folder itself, step 6 of the deletion or operation without the marker" },
   { file: "projectbox/vscode-upfront.js", fn: "removeInB", kind: "b-location",
     rows: ["try { fs.rmSync(p, { recursive: true, force: true }); return true; } catch (e) {"],
     reason: "the ONE delete site of the module (projectbox-rm-in-b.test.js): only cache and helper folder — the cache `<data>/vscode-server-upfront/` — data folder of B, listed in the setup module `neverMounted` (no container mounts it); `~/.vscode-remote-containers/bin` of B (the Dev Containers helper) — listed in `neverMounted`" },
@@ -234,10 +243,10 @@ const ALLOWED = [
   { file: "runs/monitors.js", fn: "openLog", kind: "g2-branch", behind: "const fd = openForAppendInRuntimeFolder(file);",
     rows: ["return fd ?? fs.openSync(file, \"a\");"],
     reason: "the log file of a monitor in the output place without a runtime folder (old path); in the runtime folder the sheet opens the descriptor without a link" },
-  { file: "runs/session-transfer.js", fn: "copyFile", kind: "g2-branch", behind: "if (copyInRuntimeFolder(from, to, { times: true })) return;",
+  { file: "runs/session-transfer.js", fn: "copyFile", kind: "g2-branch", behind: "if (copyInRuntimeFolder(from, to, { times: true, link })) return;",
     rows: ["fs.mkdirSync(path.dirname(to), { recursive: true });", "fs.copyFileSync(from, tmp);", "fs.utimesSync(tmp, st.atime, st.mtime);", "fs.renameSync(tmp, to);", "try { fs.rmSync(tmp, { force: true }); }"],
     reason: "session between two CLI homes in B (old path)" },
-  { file: "runs/session-transfer.js", fn: "copyFolder", kind: "g2-branch", behind: "try { k = cloneWithoutReference(from, tmp); }",
+  { file: "runs/session-transfer.js", fn: "copyFolder", kind: "g2-branch", behind: "try { k = cloneWithoutReference(from, tmp, { link }); }",
     rows: ["fs.cpSync(from, tmp, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true });", "fs.rmSync(to, { recursive: true, force: true });", "fs.renameSync(tmp, to);", "try { fs.rmSync(tmp, { recursive: true, force: true }); }"],
     reason: "ditto (old path); `if (k) { … return; }` before it" },
   { file: "toolchain/mcp-config.js", fn: "writeWorkspaceMcpJson", kind: "b-location",

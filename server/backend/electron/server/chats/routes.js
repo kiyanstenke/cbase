@@ -1014,6 +1014,7 @@ export async function fileChatRoutes(ctx) {
               fs.writeFileSync(path.join(dir, file), buf);
             }
           } catch (e) {
+            if (e?.code === "ERASING") return send(res, 409, { error: e.message });
             if (e?.code !== "EOUTSIDE" && e?.code !== "ENOFILE") throw e;
             return send(res, 409, { error: T`The attachment folder leads outside the runtime folder — nothing saved (${e.message})` });
           }

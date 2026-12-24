@@ -84,9 +84,9 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `only-readable.js`, `manager-lock.js` | Chats that only stay readable. |
 | `instance.js`, `instance-switch.js`, `wait-phase-yield.js` | The instance of a run and of a turn; the ONE way to change a chat's instance; giving up the wait phase when the chat stands elsewhere. |
 | `runtime-location.js` | The runtime folder per project: where MCP file, attachments, outputs, profiles and worktrees of a chat live. |
-| `runtime-limit.js`, `runtime-write.js` | The limit of a project in a container for readers and writers in the user container: anchors, area, descriptor-checked reading and writing. |
+| `runtime-limit.js`, `runtime-write.js` | The limit of a project in a container for readers and writers in the user container: anchors, area, descriptor-checked reading and writing. While a project is being deleted its folder is closed for writers (`closeRuntimeFolder`, 409). |
 | `outputs.js`, `outputs-view.js` | The output place of a chat (what agents must still read after their end) and its read-only view for the human. |
-| `keep-chat-files.js` | Deleting a project with its runtime folder: copies what the surviving chats left there (attachments, outputs, scratch, browser profiles) to the flat place — complete or not at all. |
+| `keep-chat-files.js` | Deleting a project with its runtime folder: puts what the surviving chats left there to the flat place, by hard link where that works — attachments and outputs complete or not at all, scratch and browser profiles as well as possible (what stays behind is named). |
 | `session-location.js`, `session-transfer.js` | Where the CLI sessions live and when they move; the mechanics of the move. |
 | `backend-access.js`, `lfs-environment.js` | A run's access to the backend; the Git/LFS environment of agent starts. |
 | `git-post-work.js` | Removing worktrees of projects in a container — as a job in the project container, as post-work if it is stopped. Never removes a worktree with unsaved changes. |

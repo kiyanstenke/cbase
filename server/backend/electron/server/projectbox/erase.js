@@ -27,20 +27,24 @@
 //     2. only when deleting ONE project (`sessionsToB`, projectDelete — its chats survive it, unlike with a workspace), now that
 //        nobody writes there any more: every CLI session in the home of the project to B (runs/session-location.js
 //        fetchSessionsOfTheProjectBack; without the row nobody searches there any more), and with purge the chats' files in the
-//        runtime folder to the flat place (runs/keep-chat-files.js: attachments, outputs, scratch, browser profiles). With purge this
-//        is complete or not at all: if one thing cannot be copied, the containers start again and the answer is 500 with the reason.
+//        runtime folder to the flat place (runs/keep-chat-files.js: attachments, outputs, scratch, browser profiles). With purge
+//        sessions, attachments and outputs are complete or not at all: if one thing cannot be kept, the containers start again and
+//        the answer is 500 with the reason; what stays behind of scratch and profiles is a notice.
 //        Without purge the runtime folder stays, a session that could not be fetched is a notice;
+//     FROM THE FIRST STOP TO THE END the server itself writes nothing into the runtime folders either (runs/runtime-write.js
+//     closeRuntimeFolder: an upload gets 409): what was answered with success is kept.
 //     PHASE 2, final — per project:
 //     3. `rm -f` by id;
 //     4. every network with the label of the project: `network rm` by id (a failure is a notice: the network only occupies its /24);
-//     5. only with purge: `volume rm`;
-//     6. only with purge: the runtime folder — in B, and only here: while a container runs, B would delete recursively over path names
+//     5. as a check: a container with the label that is still there now is an error (500) — before anything of its data goes;
+//     6. only with purge: once more what has come into the runtime folder since step 2 (keepTheRest; if that fails 500, and none of
+//        the data is gone), then the runtime folder — in B, and only here: while a container runs, B would delete recursively over path names
 //        (`fs.rmSync` is a JS rimraf in Node 22) in a tree the container writes at the same time, and a subfolder swapped for a link
 //        mid-delete would make B delete its target in B (DB, login, other projects). What belongs to root goes through a helper
 //        container (helper.js, kind `clearAway`, `rm -rf` as root with the runtime folder as its only mount); what remains goes into
 //        the report;
-//     7. as a check: a container with the label that is still there now is an error (500);
-//     If 3 or 7 fails, ALL rows stay (also those of the projects already removed — the message names them), so a second attempt does
+//     7. only with purge: `volume rm`;
+//     If 3, 5 or 6 fails, ALL rows stay (also those of the projects already removed — the message names them), so a second attempt does
 //     not take the ordinary path (no row, no docker call) and lets the rest run. A row in `ready` goes to `error` with the reason:
 //     its container is stopped or gone (rowsToError);
 //     PHASE 3 — 8. the rows of ALL projects, only when every check has passed: from here on every switch of the projects takes the
@@ -49,7 +53,7 @@
 //        new repos, `ignored.tar` with `.env` and keys; they survive the clearing away and go only "with the project and purge=1")
 //        and `<data>/copies/<pid>`. The places come through the connector `setCopiesLocations` (server.js → stacks/location.js
 //        projectCopiesLocation; projectbox/ never imports stacks/). Link-proof: a link in their place goes as a link (lstat, then
-//        unlink), its target stays; deleted only when no container of the project stands any more (phase 2, check 7) and no copy
+//        unlink), its target stays; deleted only when no container of the project stands any more (phase 2, check 5) and no copy
 //        lives (copy step). What remains goes into the report (`leftBehind`, notice); without a row (`{ fields: {} }`) onto stderr —
 //        the answer stays word for word. A 409/500 leaves both standing.
 //     9b. WITH AND WITHOUT purge, only after success: `<data>/relocations/<pid>/` (journal.js relocationFolderOf) for EVERY project
@@ -99,6 +103,7 @@ import { DIRS } from "../app-state.js";
 import { locationFor, relocationHint } from "../runs/runtime-location.js";
 import { fetchSessionsOfTheProjectBack } from "../runs/session-location.js";
 import { keepChatFiles } from "../runs/keep-chat-files.js";
+import { closeRuntimeFolder } from "../runs/runtime-write.js";
 import { depositHint } from "../runs/hints.js";
 import { purgeProjectDir } from "../workspaces/git-auth.js";
 import { LABEL_PROJECT, STOP_DEADLINE_S, copyInstance, volumeName } from "./creation.js";
@@ -376,7 +381,7 @@ function plan(pid, { purge, ops }) {
 // Step 2 (header): what the surviving chats need from the runtime folder. Throws with the reason if something could not be kept — only with
 // purge, otherwise the folder stays. `p.kept`: the chats' files (undo until the point of no return, afterwards the hints).
 async function keepForTheChats(p, { purge }) {
-  const turns = fetchSessionsOfTheProjectBack(p.pid);
+  const turns = fetchSessionsOfTheProjectBack(p.pid, { link: purge });
   const lost = turns.filter((x) => x.status === "error");
   p.report.sessionsToB = turns.filter((z) => z.status === "copied").length;
   const sentence = (z) => T`Session ${z.sid} (${z.kind}) not fetched to B: ${z.error}`;
@@ -384,8 +389,19 @@ async function keepForTheChats(p, { purge }) {
   if (lost.length) throw new Error(lost.slice(0, 3).map(sentence).join("; "));
   if (!p.runtimeExists) return;
   p.kept = await keepChatFiles(p.pid);
-  p.report.chatsKept = p.kept.chats.length;
-  if (p.kept.leftOut.length) p.report.notices.push(T`Not kept, because they are links or no regular files: ${p.kept.leftOut.slice(0, 5).join(", ")}${p.kept.leftOut.length > 5 ? T` and ${p.kept.leftOut.length - 5} more` : ""}`);
+}
+
+// Right before the runtime folder goes: what has been written there since step 2 comes along, then the report says what was kept.
+async function keepTheRest(p) {
+  if (!p.kept) return;
+  await p.kept.catchUp();
+  const lost = fetchSessionsOfTheProjectBack(p.pid, { link: true }).filter((x) => x.status === "error");
+  if (lost.length) throw new Error(lost.map((x) => `${x.sid}: ${x.error}`).slice(0, 3).join("; "));
+  const { chats, leftOut, behind } = p.kept;
+  const some = (list) => `${list.slice(0, 5).join(", ")}${list.length > 5 ? T` and ${list.length - 5} more` : ""}`;
+  p.report.chatsKept = chats.length;
+  if (leftOut.length) p.report.notices.push(T`Not kept, because they are links or no regular files: ${some(leftOut)}`);
+  if (behind.length) p.report.notices.push(T`Not kept from the scratch folders and browser profiles: ${some(behind)}`);
 }
 const notKept = (pid, e, back) => new DeleteError(T`The files of the chats of ${pid} could not be kept: ${e?.message || e} — nothing removed${back}; the project stays`, { projectId: pid });
 
@@ -471,7 +487,21 @@ async function removeStopped(p, { purge, removed }) {
     }
   }
 
-  // 5. The volumes — only explicitly. Those of ALL instances: that of the main by its name (the report's `volume` means it), every
+  // 5. The check: no container of the project is there any more — also one the first `ps` did not name. BEFORE anything of its data goes
+  //    and before the rows: if a row fell first, a second attempt would take the ordinary path (no row, no docker call), and the
+  //    remaining container would run forever.
+  const rest = (await onlyOwn(ids((await docker(["ps", "-aq", "--no-trunc", "--filter", p.filter])).stdout))).own;
+  if (rest.length) throw new DeleteError(T`After the deletion, containers of ${p.pid} are still there: ${rest.map(short).join(", ")} — ${alreadyRemoved()}`, { projectId: p.pid, removed: reports() });
+
+  // 6. The runtime folder — first what has come into it since step 2 (if that fails, nothing of the data is gone yet).
+  if (purge && p.runtimeExists) {
+    try { await keepTheRest(p); } catch (e) {
+      throw new DeleteError(T`The files of the chats of ${p.pid} could not be kept: ${e?.message || e} — ${alreadyRemoved()}`, { projectId: p.pid, removed: reports() });
+    }
+    await runtimeGone(p.pid, p.location.root, p.report, { helper: true });
+  }
+
+  // 7. The volumes — only explicitly. Those of ALL instances: that of the main by its name (the report's `volume` means it), every
   //    further one (copies, `cbase-k-<pid>-<name>-docker`) by the label of the project; a further one that stays goes into the notices.
   if (purge) {
     let additional = [];
@@ -486,14 +516,6 @@ async function removeStopped(p, { purge, removed }) {
       }
     }
   }
-
-  // 6. The runtime folder.
-  if (purge && p.runtimeExists) await runtimeGone(p.pid, p.location.root, p.report, { helper: true });
-
-  // 7. The check: no container of the project is there any more. BEFORE the rows — if a row fell first, a second attempt would take
-  //    the ordinary path (no row, no docker call), and the remaining container would run forever.
-  const rest = (await onlyOwn(ids((await docker(["ps", "-aq", "--no-trunc", "--filter", p.filter])).stdout))).own;
-  if (rest.length) throw new DeleteError(T`After the deletion, containers of ${p.pid} are still there: ${rest.map(short).join(", ")} — ${alreadyRemoved()}`, { projectId: p.pid, removed: reports() });
 }
 
 // Phase 2 broke off: every container of these projects is stopped or gone, but the rows still say `ready` — a start would answer "is not
@@ -506,12 +528,24 @@ function rowsToError(plans, e) {
   }
 }
 
-async function removeAll(pids, { purge, sessionsToB }) {
+// From the first stop to the end nobody writes into the runtime folders any more (runs/runtime-write.js closeRuntimeFolder: 409) — a file
+// answered with success is one that is kept. After a deletion that took the folders along they stay closed.
+async function removeAll(pids, o) {
+  const open = pids.map((pid) => closeRuntimeFolder(pid));
+  let gone = false;
+  try {
+    const reports = await removeEach(pids, o);
+    gone = o.purge;
+    return reports;
+  } finally { if (!gone) for (const f of open) f(); }
+}
+
+async function removeEach(pids, { purge, sessionsToB }) {
   const ops = projectboxOps();
   const plans = pids.map((pid) => plan(pid, { purge, ops }));
   if (!ops) {
     for (const p of plans) {
-      if (sessionsToB) { try { await keepForTheChats(p, { purge }); } catch (e) { throw notKept(p.pid, e, ""); } }
+      if (sessionsToB) { try { await keepForTheChats(p, { purge }); await keepTheRest(p); } catch (e) { throw notKept(p.pid, e, ""); } }
       p.report.notices.push(T("no server operation — no docker call (without an inner Docker no project container runs)"));
       store.deleteProjectInstance(p.pid);
       if (purge && p.runtimeExists) await runtimeGone(p.pid, p.location.root, p.report, { helper: false });

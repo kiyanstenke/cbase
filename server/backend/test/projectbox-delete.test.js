@@ -439,9 +439,10 @@ test("the probe still finds a container: 500, the row STAYS — and the second a
       const bin = path.join(ctx.root, "docker-tough-rm");
       fs.writeFileSync(bin, `#!/bin/sh\nif [ "$1" = rm ] && [ "$3" = '${row.containerId}' ]; then echo "$3"; exit 0; fi\nexec '${fd.bin}' "$@"\n`);
       fs.chmodSync(bin, 0o755);
-      const r = await withOps({ bin }, () => erase(ctx.base, "projects", s.projectId));
+      const r = await withOps({ bin }, () => erase(ctx.base, "projects", s.projectId, { purge: true }));
       assert.equal(r.status, 500, JSON.stringify(r.body));
       assert.match(r.body.error, /stehen noch Container .* die Zeile bleibt/);
+      assert.ok(fs.existsSync(s.location.home) && fd.state().volumes[volumeName(s.projectId)], "a container is still there, and its data was deleted");
       assert.ok(store.projectInstance(s.projectId), "the row was deleted before the probe — a second attempt would take the path without docker");
       assert.ok(store.getProject(s.projectId));
       const from = hostCalls(fd).length;
@@ -830,7 +831,6 @@ test("workspace with A and B, B cannot be stopped — 500, A runs again, no row,
   });
 });
 
-test("deleting a project brings its sessions to B — without and with purge; deleting a workspace does not", async () => {
 // Two projects of a workspace in one fake docker, both containers running, and a docker that answers `script` first.
 async function twoProjects(ctx, open, name, script) {
   const ws = await newWs(ctx, name);
@@ -876,6 +876,7 @@ test("workspace with A and B, the container of A cannot be removed — both rows
   });
 });
 
+test("deleting a project brings its sessions to B — without and with purge; deleting a workspace does not", async () => {
   await withAgentsServer(async (ctx) => {
     const open = [];
     const b = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-d2-b-"));

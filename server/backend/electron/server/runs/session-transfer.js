@@ -124,8 +124,9 @@ export function codexCopies(threadId, dirs) {
 }
 
 // A file to its target via tmp + rename, timestamps along (the rule "newest wins" compares real work).
-function copyFile(from, to) {
-  if (copyInRuntimeFolder(from, to, { times: true })) return; // one side in the runtime folder (see header)
+// `link`: a hard link where possible (runtime-write.js) — only for the way back out of a runtime folder that goes afterwards.
+function copyFile(from, to, { link = false } = {}) {
+  if (copyInRuntimeFolder(from, to, { times: true, link })) return; // one side in the runtime folder (see header)
   fs.mkdirSync(path.dirname(to), { recursive: true });
   const tmp = `${to}.transfer-${process.pid}-${Date.now()}`;
   try {
@@ -138,10 +139,10 @@ function copyFile(from, to) {
 // A folder likewise: first completely next to it, then into its place in one move.
 // If one side lies in the runtime folder (see header): cloned without links, deleted and renamed via pinned folders.
 const removeTree = (p) => { if (!removeInRuntimeFolder(p)) fs.rmSync(p, { recursive: true, force: true }); };
-function copyFolder(from, to) {
+function copyFolder(from, to, { link = false } = {}) {
   const tmp = `${to}.transfer-${process.pid}-${Date.now()}`;
   let k;
-  try { k = cloneWithoutReference(from, tmp); } catch (e) { try { removeTree(tmp); } catch { /* leftover */ } throw e; }
+  try { k = cloneWithoutReference(from, tmp, { link }); } catch (e) { try { removeTree(tmp); } catch { /* leftover */ } throw e; }
   if (k) {
     try {
       if (k.kind !== "folder") throw Object.assign(new Error(`not a folder: ${from}`), { code: "ENOFILE" });
@@ -193,7 +194,7 @@ export function pullClaudeSession({ sid, destination, cwd, sources = [] }) {
  * @param {{ threadId: string, target: string, sources: string[] }} o  `target` = the run's CODEX_HOME.
  * @returns {{ kind: "codex", sid: string, status: "present"|"copied"|"missing", target: string|null, source: string|null, old: string[] }}
  */
-export function pullCodexRollout({ threadId, destination, sources = [] }) {
+export function pullCodexRollout({ threadId, destination, sources = [], link = false }) {
   const empty = { kind: "codex", sid: String(threadId || ""), status: "missing", target: null, source: null, old: [] };
   if (!validSession(threadId) || !destination) return empty;
   const targetDir = path.resolve(destination);
@@ -204,7 +205,7 @@ export function pullCodexRollout({ threadId, destination, sources = [] }) {
   const old = rest.map((k) => k.file);
   if (newest.dir === targetDir) return { ...empty, status: "present", target: newest.file, source: newest.file, old };
   const target = path.join(targetDir, newest.rel);
-  copyFile(newest.file, target);
+  copyFile(newest.file, target, { link });
   return { ...empty, status: "copied", target, source: newest.file, old: [newest.file, ...old.filter((d) => d !== target)] };
 }
 
@@ -248,11 +249,11 @@ function sessionIdsIn(home, kind, unreadable) {
  * copy that already lies at the target (the CLI finds that one there in the slug of its cwd — it is overwritten, no
  * second one next to it), otherwise into the slug of the source (`--resume` finds it in EVERY slug of the same
  * home). Codex: the same relative path (pullCodexRollout). The source stays. Never throws: a failure is in the
- * report as "error".
- * @param {{ kind: "claude"|"codex", from: string, target: string }} o
+ * report as "error". `link`: hard links instead of copies where possible (`from` is removed afterwards and nobody writes there any more).
+ * @param {{ kind: "claude"|"codex", from: string, target: string, link?: boolean }} o
  * @returns {Array<{ kind: string, sid: string, status: "present"|"copied"|"error", target: string|null, error?: string }>}
  */
-export function fetchSessionsBack({ kind, from, destination }) {
+export function fetchSessionsBack({ kind, from, destination, link = false }) {
   const ofDir = path.resolve(from);
   const destDir = path.resolve(destination);
   const report = [];
@@ -260,7 +261,7 @@ export function fetchSessionsBack({ kind, from, destination }) {
   for (const sid of sessionIdsIn(ofDir, kind, unreadable)) {
     try {
       if (kind === "codex") {
-        const turn = pullCodexRollout({ threadId: sid, destination: destDir, sources: [ofDir] });
+        const turn = pullCodexRollout({ threadId: sid, destination: destDir, sources: [ofDir], link });
         report.push({ kind, sid, status: turn.status, target: turn.target });
         continue;
       }
@@ -268,8 +269,8 @@ export function fetchSessionsBack({ kind, from, destination }) {
       const [newest] = arrange([...claudeCopies(sid, [ofDir]), ...atTarget], (k) => (k.dir === destDir ? 1 : 0));
       if (newest.dir === destDir) { report.push({ kind, sid, status: "present", target: newest.file }); continue; }
       const target = path.join(destDir, "projects", atTarget[0]?.slug ?? newest.slug, `${sid}.jsonl`);
-      if (newest.folder) copyFolder(newest.folder, path.join(path.dirname(target), sid));
-      copyFile(newest.file, target);
+      if (newest.folder) copyFolder(newest.folder, path.join(path.dirname(target), sid), { link });
+      copyFile(newest.file, target, { link });
       report.push({ kind, sid, status: "copied", target });
     } catch (e) {
       report.push({ kind, sid, status: "error", target: null, error: String(e?.message || e) });

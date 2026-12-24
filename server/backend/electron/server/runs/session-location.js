@@ -137,12 +137,12 @@ export function pullSessionsOfTheProject(projectId, { cwdFor }) {
  * their next turn would begin without memory and without a hint line. Per session id, not per chat
  * (runs/session-transfer.js fetchSessionsBack): this also brings along the chats that left the project without a new turn,
  * and their subagents. The copies in the project stay (they fall with the runtime folder or stay with it).
- * Never throws. Nothing without the project's CLI home.
+ * Never throws. Nothing without the project's CLI home. `link`: the runtime folder goes afterwards (fetchSessionsBack).
  * @returns {Array<{ kind: string, sid: string, status: string, target: string|null, error?: string }>}
  */
-export function fetchSessionsOfTheProjectBack(projectId) {
+export function fetchSessionsOfTheProjectBack(projectId, { link = false } = {}) {
   return [
-    ...fetchSessionsBack({ kind: "claude", from: projectClaudeDir(projectId), destination: bClaudeDir() }),
-    ...fetchSessionsBack({ kind: "codex", from: projectCodexDir(projectId), destination: bCodexDir() }),
+    ...fetchSessionsBack({ kind: "claude", from: projectClaudeDir(projectId), destination: bClaudeDir(), link }),
+    ...fetchSessionsBack({ kind: "codex", from: projectCodexDir(projectId), destination: bCodexDir(), link }),
   ];
 }

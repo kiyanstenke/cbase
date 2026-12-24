@@ -30,7 +30,11 @@
 //                                        on, services.js gets it as `logAnchor`).
 //   writeInRuntimeFolder(p, data, { mode })   create or replace → true; false outside.
 //   createFolderInRuntimeFolder(folder)  mkdir -p in the area → true; false outside.
-//   copyInRuntimeFolder(from, to, { onlyIfMissing, times })   → "copied" | "present" (already there) | false (no side in
+//   closeRuntimeFolder(projectId)      while the project is being deleted: every function below that would create or change
+//                                        something in its folder throws `ERASING` (`status` 409) — what is answered with success has
+//                                        to be kept, and the folder goes. Returns the opener; after a deletion that took the folder
+//                                        along nobody calls it (a late writer must not create the folder again). Removing works.
+//   copyInRuntimeFolder(from, to, { onlyIfMissing, times, link })   → "copied" | "present" (already there) | false (no side in
 //                                        a runtime folder). If the TARGET lies in one, the above applies; if only the
 //                                        SOURCE lies in one (back into the flat store, browser-profiles.js
 //                                        saveChatLogins), the target is created in B via the path as before (temp +
@@ -40,9 +44,12 @@
 //                                        the caller closes). A source outside is opened as before (`copyFileSync`
 //                                        followed it). `onlyIfMissing`: like `existsSync(to)` before (a link with a
 //                                        target counts as there, one without as missing — and falls on rename).
+//                                        `link`: a hard link instead of a copy where that is possible (same volume, the very
+//                                        file that was opened) — ONLY for a source nobody writes any more and that is about
+//                                        to be removed: it needs no space.
 //                                        `times`: atime/mtime of the source (milliseconds). The source's mode goes
 //                                        along (as with `copyFileSync`), without setuid/setgid/sticky.
-//   cloneWithoutReference(from, to, { omit, take })   a tree (or a file) → { kind, copied, error } | false (no side
+//   cloneWithoutReference(from, to, { omit, take, link })   a tree (or a file) → { kind, copied, error } | false (no side
 //                                        in a runtime folder). The walk never leaves `from`
 //                                        (traverseWithoutReferences): links, FIFOs and devices stay behind — a link
 //                                        from the runtime folder that landed in B would meet writers without a check
@@ -87,6 +94,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DIRS } from "../app-state.js";
+import { T } from "../i18n.js";
 import {
   renameInArea, traverseWithoutReferences, realRoots, removeInArea, inFolderInArea, createFolderInArea,
   readDescriptor, openFileWithoutReference, tooBig,
@@ -116,6 +124,20 @@ export function runtimeFolderOf(filePath) {
 function areaOf(filePath) {
   const anchor = runtimeFolderOf(filePath);
   return anchor ? realRoots([anchor], [anchor]) : null;
+}
+
+const closed = new Set(); // project ids, see header closeRuntimeFolder
+/** Close the runtime folder of a project for the writers below (see header) → the opener. */
+export function closeRuntimeFolder(projectId) {
+  const id = String(projectId);
+  closed.add(id);
+  return () => closed.delete(id);
+}
+/** `areaOf` for a writer. */
+function areaToWrite(filePath) {
+  const anchor = runtimeFolderOf(filePath);
+  if (anchor && closed.has(path.basename(anchor))) throw Object.assign(new Error(T("The project of this chat is being deleted — nothing was saved. Try again afterwards.")), { code: "ERASING", status: 409 });
+  return areaOf(filePath);
 }
 
 /** The real roots of the runtime folder `filePath` lies in (for a walk of one's own without links) — `null` outside. */
@@ -159,7 +181,7 @@ function writeEverything(fd, buf) {
  * lies in no runtime folder (then nothing happened, the caller writes as before). `mode`: the mode after the write.
  */
 export function writeInRuntimeFolder(filePath, data, { mode = null } = {}) {
-  const w = areaOf(filePath);
+  const w = areaToWrite(filePath);
   if (!w) return false;
   const fd = openFileWithoutReference(filePath, w, { flags: O.O_WRONLY, create: true });
   try {
@@ -176,17 +198,27 @@ export function writeInRuntimeFolder(filePath, data, { mode = null } = {}) {
  * folder.
  */
 export function openForAppendInRuntimeFolder(filePath) {
-  const w = areaOf(filePath);
+  const w = areaToWrite(filePath);
   if (!w) return null;
   return openFileWithoutReference(filePath, w, { flags: O.O_WRONLY | O.O_APPEND, create: true });
 }
 
 /** mkdir -p in the runtime folder (existing parts by their real location in the area, new ones O_NOFOLLOW) → true; `false` outside. */
 export function createFolderInRuntimeFolder(folder) {
-  const w = areaOf(folder);
+  const w = areaToWrite(folder);
   if (!w) return false;
   createFolderInArea(folder, w);
   return true;
+}
+
+// A hard link `to` to the very file `fd` was opened from. link(2) goes by the name (and follows a link there on some systems): afterwards
+// it is compared, anything else falls again.
+function linkInstead(fd, from, to) {
+  try { fs.linkSync(from, to); } catch { return false; }
+  const a = fs.fstatSync(fd), b = fs.lstatSync(to);
+  if (b.isFile() && a.ino === b.ino && a.dev === b.dev) return true;
+  fs.unlinkSync(to);
+  return false;
 }
 
 // The source of a copy: `{ fd }` (already open), in a runtime folder without links (the container could swap it for
@@ -222,8 +254,8 @@ function copyContent(q, z) {
  * `false` if no side lies in one (then nothing happened). `at(name)` is the name in the target folder: in the
  * runtime folder via the opened, checked folder, in B via the path (no container mounts anything there).
  */
-export function copyInRuntimeFolder(from, to, { onlyIfMissing = false, times = false } = {}) {
-  const w = areaOf(to);
+export function copyInRuntimeFolder(from, to, { onlyIfMissing = false, times = false, link = false } = {}) {
+  const w = areaToWrite(to);
   if (!w && !isFd(from) && !areaOf(from)) return false;
   const target = path.resolve(String(to));
   const name = path.basename(target);
@@ -233,17 +265,21 @@ export function copyInRuntimeFolder(from, to, { onlyIfMissing = false, times = f
     try {
       const st = fs.fstatSync(q.fd);
       const tmp = `${name}.copy-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
-      const z = fs.openSync(at(tmp), O.O_WRONLY | O.O_CREAT | O.O_EXCL | O.O_NOFOLLOW | O.O_NONBLOCK, 0o666);
-      try {
-        copyContent(q.fd, z);
-        fs.fchmodSync(z, st.mode & 0o777);
-        if (times) fs.futimesSync(z, st.atimeMs / 1000, st.mtimeMs / 1000);
-      } catch (e) {
+      const there = link ? lstatOrNull(at(name)) : null;
+      if (there?.ino === st.ino && there.dev === st.dev) return "present"; // renaming one name of a file onto another would leave both
+      if (!link || !linkInstead(q.fd, isFd(from) ? from.path : from, at(tmp))) {
+        const z = fs.openSync(at(tmp), O.O_WRONLY | O.O_CREAT | O.O_EXCL | O.O_NOFOLLOW | O.O_NONBLOCK, 0o666);
+        try {
+          copyContent(q.fd, z);
+          fs.fchmodSync(z, st.mode & 0o777);
+          if (times) fs.futimesSync(z, st.atimeMs / 1000, st.mtimeMs / 1000);
+        } catch (e) {
+          fs.closeSync(z);
+          try { fs.unlinkSync(at(tmp)); } catch { /* already gone */ }
+          throw e;
+        }
         fs.closeSync(z);
-        try { fs.unlinkSync(at(tmp)); } catch { /* already gone */ }
-        throw e;
       }
-      fs.closeSync(z);
       try { fs.renameSync(at(tmp), at(name)); } catch (e) { try { fs.unlinkSync(at(tmp)); } catch { /* already gone */ } throw e; }
       return "copied";
     } finally { if (q.own) fs.closeSync(q.fd); }
@@ -265,7 +301,7 @@ export function removeInRuntimeFolder(filePath) {
 /** Rename if one side lies in the runtime folder (see header) → true; `false` if none does. */
 export function renameInRuntimeFolder(from, to) {
   const wv = areaOf(from);
-  const wn = areaOf(to);
+  const wn = areaToWrite(to);
   if (!wv && !wn) return false;
   renameInArea(from, to, wv, wn);
   return true;
@@ -275,14 +311,14 @@ const lstatOrNull = (p) => fs.lstatSync(p, { throwIfNoEntry: false }) ?? null;
 const always = () => true;
 
 /** Copy a tree (or a file) without links if one side lies in the runtime folder (see header). */
-export function cloneWithoutReference(from, to, { omit = () => false, take = always } = {}) {
+export function cloneWithoutReference(from, to, { omit = () => false, take = always, link = false } = {}) {
   const wv = areaOf(from);
   if (!wv && !areaOf(to)) return false;
   const a = path.resolve(String(from));
   const b = path.resolve(String(to));
   const result = { kind: null, copied: 0, error: [] };
   const folder = (o) => { if (!createFolderInRuntimeFolder(o)) fs.mkdirSync(o, { recursive: true }); };
-  const file = (open, dst) => {
+  const file = (open, src, dst) => {
     let fd = null;
     try {
       fd = open();
@@ -290,7 +326,7 @@ export function cloneWithoutReference(from, to, { omit = () => false, take = alw
       if (!q.isFile()) return;
       const z = lstatOrNull(dst);
       if (z?.isDirectory() || !take(q, z)) return;
-      copyInRuntimeFolder({ fd }, dst, { times: true });
+      copyInRuntimeFolder({ fd, path: src }, dst, { times: true, link });
       result.copied++;
     } catch (e) { result.error.push(`${dst}: ${e?.code || e?.message || e}`); } finally { if (fd !== null) fs.closeSync(fd); }
   };
@@ -299,7 +335,7 @@ export function cloneWithoutReference(from, to, { omit = () => false, take = alw
   const kind = inFolderInArea(path.dirname(a), wv, ({ at }) => fs.lstatSync(at(name)));
   if (kind.isFile()) {
     result.kind = "file";
-    file(() => inFolderInArea(path.dirname(a), wv, ({ at }) => fs.openSync(at(name), O.O_RDONLY | O.O_NOFOLLOW | O.O_NONBLOCK)), b);
+    file(() => inFolderInArea(path.dirname(a), wv, ({ at }) => fs.openSync(at(name), O.O_RDONLY | O.O_NOFOLLOW | O.O_NONBLOCK)), a, b);
     return result;
   }
   if (!kind.isDirectory()) return result;
@@ -311,7 +347,7 @@ export function cloneWithoutReference(from, to, { omit = () => false, take = alw
     if (e.isDirectory()) {
       try { folder(dst); return true; } catch (err) { result.error.push(`${dst}: ${err?.code || err?.message || err}`); return false; }
     }
-    if (e.isFile()) file(open, dst);
+    if (e.isFile()) file(open, abs, dst);
     return false;
   }, { onError: (abs, e) => result.error.push(`${abs}: ${e?.code || e?.message || e}`) }); // a folder that cannot be read is not empty
   return result;
