@@ -6,6 +6,30 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Changed
+
+- A paste into the streamed browser may have up to 1,000,000 characters. The web and iOS apps say when a text is too long or was cut.
+
+### Removed
+
+- The DevTools path of the streamed browser (`/api/browsers/<id>/devtools`) is closed. No client has used it since 0.8.0.
+
+### Fixed
+
+- Umlauts, accents and other characters beyond ASCII arrive in the pages of the streamed browser, typed or pasted, and so do long texts and
+  texts of several lines. In the browser's own address bar single ones may still be lost.
+- Pasting into a page of the streamed browser is a real paste: terminals and editors in a page get the text once, with its line breaks.
+- Text typed while a page is busy, or right after another viewer has left, arrives whole and in order.
+- A malformed answer of one user's container, or a malformed request, could end the gateway for every user.
+
+### Security
+
+- The gateway no longer passes the session cookie into the user's container.
+- The gateway decides what an answer from a user's container may do: it passes on only the headers the clients need, follows no redirect,
+  shows no document with scripts on its own address, and connects an upgrade only after a complete, valid handshake.
+- Chrome's own password manager and form autofill are off in the streamed browser, and what they had saved no longer travels between chats.
+- Text pasted into the streamed browser no longer appears in the list of processes.
+
 ## [0.15.0] - 2026-12-24
 
 ### Added
