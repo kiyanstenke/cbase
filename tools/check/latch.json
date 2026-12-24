@@ -642,6 +642,8 @@
     "settings-loaded.test.mjs",
     "workflow-save.test.mjs",
     "editor-drafts-ios.test.mjs",
+    "ios-late-answers.test.mjs",
+    "ios-carried-through.test.mjs",
     "files-beside.test.mjs",
     "live-editor.test.mjs",
     "web-dependencies.test.mjs",
@@ -815,6 +817,8 @@
     "files": [
       "web/test/cap-binding.test.mjs",
       "web/test/editor-drafts-ios.test.mjs",
+      "web/test/ios-carried-through.test.mjs",
+      "web/test/ios-late-answers.test.mjs",
       "web/test/geometry-binding.test.mjs",
       "web/test/effort-ios.test.mjs",
       "web/test/history-binding.test.mjs",
