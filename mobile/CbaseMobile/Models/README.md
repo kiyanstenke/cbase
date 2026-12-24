@@ -7,7 +7,7 @@ key), and `nil` means "not delivered", never "empty".
 | File | Content |
 |---|---|
 | `Models.swift` | The chat models: `Project`, `Chat`, `ChatFolder`, attachments, artifacts, the log (`LogEntry`, `LogDelta`), providers (`Provider`, `ProviderModel`), `EffortLevels` (see below), the timeline rows and cards (limit, question, approval, capture, workflow), `QueuedMessage` |
-| `AppState.swift` | The app state: tabs, active workspace, entered project, category, the two drawers (`DrawerFlags`), chat selection and draft, the global event stream. Categories and kinds are bound to `lib/coding-tabs.ts` by `web/test/coding-tab.test.mjs` |
+| `AppState.swift` | The app state: tabs, active workspace, entered project, category, the two drawers (`DrawerFlags`), chat selection and draft, the global event stream. The first list of workspaces restores the last place (`place`), whichever try brings it; whatever is opened from outside waits for that and gives way to anything opened after it (`startOpening`). Categories and kinds are bound to `lib/coding-tabs.ts` by `web/test/coding-tab.test.mjs` |
 | `ContextModels.swift` | Workspace overview, workspace and project context, credentials and variables, MCP servers |
 | `WorkflowModels.swift` | Graph workflows (nodes/edges, runs, triggers) and the library of dynamic workflows (`DynWorkflowSummary`, `DynWorkflowEntry`) |
 | `ServiceModels.swift` | Project services, resources of running services, preview links (`PreviewMode`, `PreviewLink`, `NgrokAccess`; the bodies encode `nil` EXPLICITLY as `null`; bound to `server/backend/electron/server/preview/contract.js` in `web/test/preview-binding.test.mjs`) |
@@ -29,7 +29,7 @@ key), and `nil` means "not delivered", never "empty".
 | `SSERows.swift` | The line separator of BOTH stream readers in `APIClient`: split only at LF, CR, CRLF, like the browser. `AsyncBytes.lines` would also split at U+2028, U+2029 and U+0085, which `JSON.stringify` leaves raw; `web/test/sse-rows-ios.test.mjs` runs it with `xcrun swift` |
 
 The data layer itself lives here too: `APIClient.swift` (the HTTP client; `makeURL` encodes the path ITSELF, never encode before it),
-`JSONValue.swift`, `DecodeHelpers.swift`, `SessionStore.swift` (sign-in, server address, token, the last `/gw/info` as
+`JSONValue.swift`, `DecodeHelpers.swift`, `SessionStore.swift` (sign-in, signing out also without the server — cookies gone, `unconfirmed` says it —, server address, token, the last `/gw/info` as
 `gatewayInfo` — every read goes through `apply`, which judges the API range and switches to the phase `.needsNewerApp` —, the memory of the older-server notice) and `UsageStore.swift`. A Swift
 module has no imports between its own files; a model that two areas need simply lives in one of them. New models go into the file of
 their topic, never into a new catch-all file; the counterpart on the web is `web/src/lib/api/<topic>.ts`.

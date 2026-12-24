@@ -69,7 +69,52 @@ final class LateAnswersUITests: CbaseUITestBase {
         XCTAssertEqual(fixtureSeen(server, "GET /api/workspaces/\(Self.fixtureWorkspaceId2)/overview"), 0, "The older one's workspace was entered")
     }
 
+    /// A notification belongs to the account that got it: tapped while signed out, it does not lead the next account anywhere.
+    /// Counter-test: without `dropForeignNotification` the chat opens for the other account too (red).
+    func testANotificationOfAnotherAccountIsDropped() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, environment: fixturePush, launchArguments: ["-cbase.mobile.lastSession", "\(server)|somebody-else"])
+        let list = app.buttons["overview-new-chat"]
+        XCTAssertTrue(list.waitForExistence(timeout: 25))
+        XCTAssertTrue(waitForFixture(timeout: 15) { self.fixtureSeen(server, "GET /api/workspaces/\(Self.fixtureWorkspaceId)/overview") > 0 })
+        XCTAssertTrue(waitUntil(timeout: 5) { list.isHittable })
+        XCTAssertEqual(fixtureSeen(server, "GET /api/chats/\(Self.fixtureChatId)"), 0, "The other account's chat was opened")
+    }
+
     // ── Signing out ────────────────────────────────────────────────────────
+
+    /// The server refuses the sign-out: the app is signed out all the same, without the session's cookie, and says that the server did not
+    /// confirm.
+    /// Counter-tests: without `forgetCookies` the next request still carries the session (red); without `unconfirmed` nothing is said (red).
+    func testSigningOutWithoutTheServerSaysSo() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, preparation: {
+            self.answer(server, ["path": "/gw/info", "cookie": "fixture-session=1"])
+            self.answer(server, ["method": "POST", "path": "/gw/logout", "status": 503, "json": ["error": "The server is starting"]])
+            self.answer(server, ["method": "POST", "path": "/gw/login", "status": 401, "json": ["error": "Wrong password"]])
+        })
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        selectLocation(app, "profile")
+        let signOut = app.buttons["account-logout"]
+        XCTAssertTrue(signOut.waitForExistence(timeout: 10))
+        XCTAssertTrue(scrollUntilHittable(app, signOut))
+        signOut.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Sign out", "account-logout")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        confirm.tap()
+        let name = app.textFields["login-username"]
+        XCTAssertTrue(name.waitForExistence(timeout: 15), "Signing out does not lead to the login")
+        let notice = app.descendants(matching: .any)["session-unconfirmed"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5), "Nothing says that the server did not confirm")
+        XCTAssertTrue(notice.label.contains("The server is starting"), notice.label)
+        attach(app, "Signed out without the server")
+        XCTAssertEqual(cookie(server, "POST /gw/logout"), "fixture-session=1", "The session never had the cookie: this proves nothing")
+        clearAndType(name, "mobile-fixture")
+        clearAndType(app.secureTextFields["login-password"], "fixture-password")
+        app.buttons["login-submit"].tap()
+        XCTAssertTrue(waitForFixture(timeout: 10) { self.fixtureSeen(server, "POST /gw/login") == 1 })
+        XCTAssertEqual(cookie(server, "POST /gw/login"), "", "The old session's cookie is still there")
+    }
 
     // ── Refused changes ────────────────────────────────────────────────────
 

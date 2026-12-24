@@ -151,6 +151,22 @@ struct HexagonMark: View {
     }
 }
 
+/// What the server did not confirm at the end of the last session (`SessionStore.unconfirmed`), on the page the app went to.
+private struct UnconfirmedNotice: View {
+    @EnvironmentObject private var session: SessionStore
+
+    var body: some View {
+        if !session.unconfirmed.isEmpty {
+            Section {
+                Label(session.unconfirmed, systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("session-unconfirmed")
+            }
+        }
+    }
+}
+
 struct ConnectionView: View {
     @EnvironmentObject private var session: SessionStore
     let error: String?
@@ -159,6 +175,7 @@ struct ConnectionView: View {
     var body: some View {
         NavigationStack {
             CbForm {
+                UnconfirmedNotice()
                 Section {
                     TextField("https://server.example", text: $address)
                         .textInputAutocapitalization(.never)
@@ -228,6 +245,8 @@ struct LoginView: View {
                         }
                     }
                 }
+
+                UnconfirmedNotice()
 
                 Section(setup ? L("Create admin account") : L("Sign in with your account")) {
                     TextField(L("Username"), text: $username)

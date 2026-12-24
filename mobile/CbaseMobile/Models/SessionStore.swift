@@ -20,6 +20,10 @@ final class SessionStore: ObservableObject {
     /// The last `GET /gw/info` of the connected server (version, build, API range); `nil` before the first answer.
     @Published private(set) var gatewayInfo: GatewayInfo?
 
+    /// What the server did not confirm when this device was signed out or left it. The app is on the sign-in or connection page then, and
+    /// says it there, until the next connection.
+    @Published private(set) var unconfirmed = ""
+
     private let defaults = UserDefaults.standard
     private var pendingPushToken: String?
 
@@ -38,6 +42,7 @@ final class SessionStore: ObservableObject {
 
     func connect() async {
         phase = .connecting
+        unconfirmed = ""
         do {
             var url = try normalizedURL(serverAddress)
             var nextClient = APIClient(baseURL: url)
@@ -109,6 +114,7 @@ final class SessionStore: ObservableObject {
         let token = setup ? setupToken.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         let response: LoginResponse = try await client.post(setup ? "/gw/setup" : "/gw/login", body: Credentials(username: username, password: password, setupToken: token))
         user = response.user
+        unconfirmed = ""
         defaults.set(username, forKey: "cbase.mobile.username")
         // The server may have been updated while the sign-in stood open: judge its range once more before the environment starts.
         if let info: GatewayInfo = try? await client.get("/gw/info"), !apply(info) { return }
@@ -120,6 +126,7 @@ final class SessionStore: ObservableObject {
         phase = .startingEnvironment
         do {
             let _: EnvironmentResponse = try await client.post("/gw/env/ensure")
+            dropForeignNotification()
             phase = .ready
             if let pendingPushToken { await registerPushToken(pendingPushToken) }
         } catch let error as APIError where error.isUnauthorized {
@@ -130,17 +137,56 @@ final class SessionStore: ObservableObject {
         }
     }
 
+    /// A notification tapped while signed out waits for the session (`PushNotifications.pendingPayload`). It belongs to the account that
+    /// was signed in here last: with another one, or on another server, it is dropped. Its chat would not be found there.
+    private func dropForeignNotification() {
+        let key = "cbase.mobile.lastSession"
+        let now = "\(serverAddress)|\(user?.username ?? "")"
+        if let last = defaults.string(forKey: key), last != now { PushNotifications.pendingPayload = nil }
+        defaults.set(now, forKey: key)
+    }
+
+    /// Signed out here in any case: without an answer of the server its session goes with the cookies, and the sign-in page says that the
+    /// server did not confirm (its session may still be valid elsewhere, this device still registered for notifications).
     func logout() async {
         if let client {
-            _ = try? await client.send(
-                "/gw/push/devices/current",
-                method: .delete,
-                body: PushDeviceRemoval(installationId: PushNotifications.installationID)
-            )
-            let _: OKResponse? = try? await client.post("/gw/logout")
+            let device = await unheard { try await self.removePushDevice(client) }
+            // A server that did not answer at all is not waited for a second time.
+            let session = device is URLError ? device
+                : await unheard { let _: OKResponse = try await client.post("/gw/logout", timeout: Self.goodbye) }
+            forgetCookies(of: client.baseURL)
+            unconfirmed = session.map { L("You are signed out on this device, but the server did not confirm it: {msg}", ["msg": $0.localizedDescription]) }
+                ?? device.map(Self.deviceStays) ?? ""
         }
         user = nil
         phase = .needsLogin(setup: false)
+    }
+
+    /// How long leaving waits for the server.
+    private static let goodbye: TimeInterval = 10
+
+    private static func deviceStays(_ reason: Error) -> String {
+        L("This device may go on receiving this account's notifications, the server did not confirm: {msg}", ["msg": reason.localizedDescription])
+    }
+
+    private func removePushDevice(_ client: APIClient) async throws {
+        _ = try await client.send(
+            "/gw/push/devices/current",
+            method: .delete,
+            body: PushDeviceRemoval(installationId: PushNotifications.installationID),
+            timeout: Self.goodbye
+        )
+    }
+
+    /// Why a request at the end of a session failed, nil if it went through. 401 is no failure: the session is over already.
+    private func unheard(_ request: () async throws -> Void) async -> Error? {
+        do { try await request() } catch let error as APIError where error.isUnauthorized { return nil } catch { return error }
+        return nil
+    }
+
+    private func forgetCookies(of server: URL) {
+        let jar = HTTPCookieStorage.shared
+        for cookie in jar.cookies(for: server) ?? [] { jar.deleteCookie(cookie) }
     }
 
     /// Deletes the OWN account (POST /gw/account/delete, App Store guideline 5.1.1(v)). Like `logout`, the push device goes first —
@@ -149,11 +195,8 @@ final class SessionStore: ObservableObject {
     /// gateway already reports no user.
     func deleteAccount(password: String) async throws {
         guard let client else { throw APIError(status: 0, message: L("Not connected to a server yet.")) }
-        _ = try? await client.send(
-            "/gw/push/devices/current",
-            method: .delete,
-            body: PushDeviceRemoval(installationId: PushNotifications.installationID)
-        )
+        // Unheard on purpose: the deletion right after it takes the server's row of this device along.
+        try? await removePushDevice(client)
         do {
             try await client.deleteOwnAccount(password: password)
         } catch {
@@ -169,16 +212,14 @@ final class SessionStore: ObservableObject {
     func prepareServerChange() {
         if let client {
             Task {
-                _ = try? await client.send(
-                    "/gw/push/devices/current",
-                    method: .delete,
-                    body: PushDeviceRemoval(installationId: PushNotifications.installationID)
-                )
+                guard let reason = await unheard({ try await self.removePushDevice(client) }), self.client == nil else { return }
+                unconfirmed = Self.deviceStays(reason)
             }
         }
         client = nil
         user = nil
         gatewayInfo = nil
+        unconfirmed = ""
         phase = .connectionFailed("")
     }
 
