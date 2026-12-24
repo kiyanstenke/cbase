@@ -6,6 +6,7 @@
 //   (2) random documents (seeded)
 //   (3) after edits the drawing is that of a document opened anew, and an edit reads only the lines it touched
 //   (4) a click on a footnote goes to its definition
+//   (5) a table and a drawn block are drawn anew when a definition outside them changes; (6) many brackets, many definitions
 // A definition stays visible in the live view, where it is edited; the reading view leaves it out, so its lines do not count here. A
 // footnote shows its label (the definition beside it carries the same), the reading view a number: both compare as "[note]".
 // Counter-tests (in memory, each red): see SABOTAGES.
@@ -17,12 +18,17 @@ import { bench } from "./fixtures/component-bench.mjs";
 
 const LINKS = "lib/md-links.ts", LIVE = "components/viewer/live/extensions.ts", EDITOR = "components/MarkdownEditor.tsx";
 const ENTRY = `export * from "@/components/viewer/live/extensions"; export { ReadingMode, focusField } from "@/lib/md-editor-state";
-export { definitionsField } from "@/lib/md-links"; export { concealPlugin, tablesField } from "@/components/MarkdownEditor";
+export { definitionsField, referencesOf } from "@/lib/md-links"; export { concealPlugin, tablesField } from "@/components/MarkdownEditor";
 export { EditorState } from "@codemirror/state"; export { EditorView } from "@codemirror/view"; export { ensureSyntaxTree } from "@codemirror/language";
 export { markdown, markdownLanguage } from "@codemirror/lang-markdown";`;
 const CTX = { path: "a.md", imageUrl: (p) => `/file/${p}`, onLink() {}, titles: { note: "Note" }, texts: { copy: "", copied: "", diagramFailed: "" } };
 
 const squeeze = (s) => s.replace(/\s+/g, " ").trim();
+/** One link over a line break: at the end of one line of the editor and at the start of the next. */
+function goesOn(x, a) {
+  const l = x.closest(".cm-line"), m = a.closest(".cm-line");
+  return !!l && !!m && l.nextElementSibling === m && l.textContent.trimEnd().endsWith(x.textContent) && m.textContent.startsWith(a.textContent);
+}
 /** Text and links of a drawing, in order. */
 function shows(root) {
   const links = [], images = [];
@@ -31,7 +37,7 @@ function shows(root) {
     const href = decodeURI(a.dataset.liveHref ?? a.dataset.mdHref ?? a.getAttribute("href"));
     const last = links[links.length - 1];
     // One link may be several pieces (code inside it): the pieces follow each other.
-    if (last && last.href === href && last.el.nextSibling === a) { last.text += a.textContent; last.el = a; } else links.push({ text: a.textContent, href, el: a });
+    if (last && last.href === href && (last.el.nextSibling === a || goesOn(last.el, a))) { last.text += (last.el.nextSibling === a ? "" : " ") + a.textContent; last.el = a; } else links.push({ text: a.textContent, href, el: a });
   }
   for (const i of root.querySelectorAll("img")) images.push(`${i.alt}→${i.getAttribute("src")}`);
   return { text: squeeze(root.textContent), links: links.map((l) => `${squeeze(l.text)}→${l.href}`), images };
@@ -96,8 +102,10 @@ function randomly(b, rounds = 250) {
   const random = () => { seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
   const pick = (list) => list[Math.floor(random() * list.length)];
   const pieces = ["word", "a[0]", "[TODO]", "[d]", "[E]", "[d][]", "[text][d]", "[text][e]", "[text][none]", "[in](one.md)", "[in](https://example.org/i)", "![i][p]", "![i][none]", "![i](img/b.png)",
-    "note[^a]", "[^a][^b]", "[^c]", "`[d]`", "`[^a]`", "**[d]**", "*[TODO]*", "\\[d\\]", "[[d]]", "https://example.org/z", "[x https://example.org/z y]", "(see [1])", "[ ]", "[]"];
-  const defs = ["[d]: https://example.org/d", "[e]: other.md", "[p]: img/a.png", "[^a]: The source.", "[^b]: word"];
+    "note[^a]", "[^a][^b]", "[^c]", "`[d]`", "`[^a]`", "**[d]**", "*[TODO]*", "\\[d\\]", "[[d]]", "https://example.org/z", "[x https://example.org/z y]", "(see [1])", "[ ]", "[]",
+    // Over a line break.
+    "[in](one.md\n\"t\")", "[text][long\nlabel]", "![i][long\nlabel]", "[long\nlabel]", "![i\nj](img/b.png)"];
+  const defs = ["[d]: https://example.org/d", "[e]: other.md", "[p]: img/a.png", "[^a]: The source.", "[^b]: word", "[long label]: long.md"];
   const blocks = [() => `${pick(["", "", "# ", "- ", "> "])}${Array.from({ length: 1 + Math.floor(random() * 6) }, () => pick(pieces)).join(" ").replace(/^\[ \]/, "[x")}`,
     () => pick(defs), () => pick(defs), () => `\`\`\`\n${pick(defs)}\n\`\`\``, () => `> [!NOTE]\n> ${pick(pieces)} and ${pick(pieces)}`];
   for (let i = 0; i < rounds; i++) same(b, `Start.\n\n${Array.from({ length: 2 + Math.floor(random() * 7) }, () => pick(blocks)()).join("\n\n")}\n\nEnd.`, DEFS);
@@ -152,7 +160,32 @@ function clicks(b) {
   }
 }
 
-const CHECKS = { samples, randomly, edits, clicks };
+/** Brackets inside a table and a drawn block, whose definition stands elsewhere: their drawing follows it. */
+function follows(b) {
+  const view = open(b, "| a |\n| --- |\n| [d] |\n\n> [!NOTE]\n> See [d].\n\n[d]: https://example.org/1");
+  const targets = () => live(view).links.filter((l) => l.startsWith("d→"));
+  try {
+    assert.deepEqual(targets(), ["d→https://example.org/1", "d→https://example.org/1"]);
+    const at = view.state.doc.toString().indexOf("org/1") + 4;
+    view.dispatch({ changes: { from: at, to: at + 1, insert: "2" } });
+    assert.deepEqual(targets(), ["d→https://example.org/2", "d→https://example.org/2"], "the table and the block name the new address");
+  } finally { view.destroy(); }
+}
+
+/** A bracket finds its definition by its label: many of them do not each walk through all definitions. */
+function lookups(b) {
+  const n = 400, view = open(b, Array.from({ length: n }, (_, i) => `[l${i}]: f${i}.md`).join("\n"));
+  try {
+    let reads = 0;
+    for (const d of view.state.field(b.M.definitionsField)) { const key = d.key; Object.defineProperty(d, "key", { get() { reads++; return key; } }); }
+    view.dispatch({ selection: { anchor: 1 } });
+    const refs = b.M.referencesOf(view.state);
+    for (let i = 0; i < n; i++) { assert.equal(refs.href(`L${i}`), `f${i}.md`); assert.equal(refs.href(`none${i}`), null); }
+    assert.ok(reads <= 4 * n, `${reads} reads for ${n} definitions`);
+  } finally { view.destroy(); }
+}
+
+const CHECKS = { samples, randomly, edits, clicks, follows, lookups };
 const SABOTAGES = {
   "every bracket a link": ["samples", LINKS, "return href === null ? null : { href,", "return { href: href ?? \"\","],
   "definitions in code count": ["samples", LINKS, "if (NO_DEFINITION.has(n.name)) return null;", "if (NO_DEFINITION.has(n.name)) return d.href;"],
@@ -165,6 +198,9 @@ const SABOTAGES = {
   "an address in brackets is lost": ["randomly", LIVE, " || plain.has(n.node.parent.from)", ""],
   "definitions do not move": ["edits", LINKS, "from: tr.changes.mapPos(d.from, 1)", "from: d.from"],
   "a key stroke reads everything": ["edits", LINKS, "for (const [from, to] of touched) definitionsIn(tr.newDoc, from, to, fresh);", "definitionsIn(tr.newDoc, 0, tr.newDoc.length, fresh); touched.splice(0, 9, [0, tr.newDoc.length]);"],
+  "a table keeps the old address": ["follows", EDITOR, " && usedKey(other.used) === usedKey(this.used)", ""],
+  "a drawn block keeps the old address": ["follows", LIVE, " && usedKey(o.used) === usedKey(this.used)", ""],
+  "every bracket walks through all definitions": ["lookups", LINKS, "all.get(name) ?? []", "[...all.values()].flat().filter((x) => nameOf(x.key, x.note) === name)"],
   "a footnote leads nowhere": ["clicks", LIVE, "if (note) { toNote(view, ctx, note); return true; }", ""],
 };
 async function run(check, replace) {
@@ -175,6 +211,8 @@ test("(1) samples: the live view shows what the reading view shows", () => run("
 test("(2) random documents", () => run("randomly"));
 test("(3) edits", () => run("edits"));
 test("(4) a footnote leads to its definition", () => run("clicks"));
+test("(5) a table and a drawn block follow a definition outside them", () => run("follows"));
+test("(6) definitions are found by their label", () => run("lookups"));
 test("counter-tests: each sabotage is caught", async () => {
   const green = [];
   for (const [name, [check, file, old, fresh]] of Object.entries(SABOTAGES)) {

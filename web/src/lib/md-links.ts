@@ -81,11 +81,28 @@ export type References = {
   /** Where the footnote with this label is written, or null. */
   note: (label: string) => number | null;
 };
+// A document's definitions by label, once per state of the field: a table asks for every bracket in it with every key stroke.
+const byLabel = new WeakMap<readonly Definition[], Map<string, Definition[]>>();
+const nameOf = (key: string, note: boolean) => (note ? `^${key}` : `:${key}`);
+function sorted(all: readonly Definition[]): Map<string, Definition[]> {
+  let map = byLabel.get(all);
+  if (!map) {
+    map = new Map();
+    for (const d of all) { const n = nameOf(d.key, d.note), same = map.get(n); if (same) same.push(d); else map.set(n, [d]); }
+    byLabel.set(all, map);
+  }
+  return map;
+}
 export function referencesOf(state: EditorState): References {
-  const all = state.field(definitionsField, false) ?? [];
+  const all = sorted(state.field(definitionsField, false) ?? []);
+  const found = new Map<string, { href: string; from: number } | null>();
   const find = (key: string, note: boolean) => {
-    for (const d of all) if (d.note === note && d.key === key) { const href = valid(state, d); if (href !== null) return { href, from: d.from }; }
-    return null;
+    const name = nameOf(key, note), before = found.get(name);
+    if (before !== undefined) return before;
+    let hit: { href: string; from: number } | null = null;
+    for (const d of all.get(name) ?? []) { const href = valid(state, d); if (href !== null) { hit = { href, from: d.from }; break; } }
+    found.set(name, hit);
+    return hit;
   };
   return { href: (label) => find(labelKey(label), false)?.href ?? null, note: (label) => find(label, true)?.from ?? null };
 }
