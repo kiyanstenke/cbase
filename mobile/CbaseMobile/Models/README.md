@@ -13,6 +13,7 @@ key), and `nil` means "not delivered", never "empty".
 | `ServiceModels.swift` | Project services, resources of running services, preview links (`PreviewMode`, `PreviewLink`, `NgrokAccess`; the bodies encode `nil` EXPLICITLY as `null`; bound to `server/backend/electron/server/preview/contract.js` in `web/test/preview-binding.test.mjs`) |
 | `CodeModels.swift` | Files/code, debugger, language-service diagnostics |
 | `GitModels.swift` | Git, including the small overview (`GitRepo.branchesRunning`/`counter`) |
+| `GitOperation.swift` | An open merge, rebase, cherry-pick or revert (`GitRepo.operation`): allowlist and words, twin of `web/src/lib/git-operation.ts`, bound in `web/test/git-bar-ios-binding.test.mjs` |
 | `GitViewModels.swift` | The large Git overview: `GitViewContract` (the lists of `server/backend/electron/server/gitView/contract.js`, verbatim; bound in `web/test/git-view-binding.test.mjs`), `GitViewRow`, `GitViewResponse` (`mainBranchSupplied` tells "none detected" from "not delivered"), `GitViewDetail` |
 | `TimelineModels.swift` | The project timeline (events, kinds with word and SF Symbol ONCE, `ProjectTimelineModel`); reloaded on the SSE event `timeline`. Not to be confused with `ChatTimelineStage`/`TimelineItem` (a chat's history) |
 | `AccountModels.swift` | Providers, account, settings (`ProviderInfo.defaultEffort`, `ProviderInfoResponse.effortCatalog`) |

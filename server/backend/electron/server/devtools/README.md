@@ -1,8 +1,8 @@
 # `devtools/` — developer tools (code, git, terminal, debugger, LSP)
 
 **What lives here:** `code-route.js` — `codeRoute(root, sub, m, req, res, url, opts)`, the code view of a root directory: git
-tree and actions (`/git/*`: commit, stage, diff, pull, push, stash, merge, rebase, blame, log, worktrees, submodules, accesses
-`/git/creds`), files (`/files/*`: tree, read, download, write, create, rename, copy, search, find, `/upload`), debugger
+tree and actions (`/git/*`: commit, stage, diff, pull, push, stash, merge, rebase, `operation` (below), blame, log, worktrees,
+submodules, accesses `/git/creds`), files (`/files/*`: tree, read, download, write, create, rename, copy, search, find, `/upload`), debugger
 (`/debug/launch`), terminal (`/terminal`) and the editor's language service (`/lsp/*`, the core lives in `../lsp/`). It stays a
 function with a `true|false` return ("handled here"), not a route function, and is the ONLY implementation of these branches —
 workspace AND project level run through it. `opts.notFound` carries the wording for a missing root (`/files/tree`,
@@ -13,6 +13,14 @@ found" — a parameter, not a common denominator.
 `{ code: "GIT_RUNNING", id }`, and `GET …/git/action?id=` delivers the action's own answer afterwards (410 `GIT_ACTION_UNKNOWN`
 after a restart). While it runs it counts as work on its project (`../runtime/git-work.js`). Web (`lib/api/core.ts`) and app (`Code/GitPane.swift`) wait on it instead of showing a failure. Guards
 `server/backend/test/git-long-action.test.js`, `web/test/git-long-action.test.mjs`.
+
+**An open operation** (`../git-operation.js`): the tree names per repo the merge, rebase, cherry-pick or revert git stopped in the middle of
+(`operation`, null = none, missing = not read), and `POST …/git/operation { repo, action, kind, state, confirm? }` continues, skips or
+aborts it. `kind` and `state` are what the client showed; the route reads the repo anew and refuses with 409 and a `code`:
+`OPERATION_NONE`, `OPERATION_CHANGED`, `OPERATION_CONFLICTS`/`OPERATION_UNSTAGED` (with `files`), `OPERATION_EMPTY`, `OPERATION_ACTION`,
+`OPERATION_BUSY`; `OPERATION_LOSES` is a question (`error` is its text) that is answered by sending its `confirm` along. A branch switch
+in the middle is `OPERATION_OPEN`. `/git/merge-abort` stays for older apps: it aborts whatever is open and does not ask. Guards
+`server/backend/test/git-operation.test.js`, `web/test/git-operation.test.mjs`.
 
 **`browser-names.js`:** `describeProfile(dirName)` — name and workspace of an agent browser for the scanner in `../browsers.js`
 (`startAgentScan`, wired in `server.js`): "chat-<chatId>" is named like the chat, "chat-<chatId>-agent-<agentId>" like the

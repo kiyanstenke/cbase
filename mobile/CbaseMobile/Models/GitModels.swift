@@ -92,6 +92,10 @@ struct GitRepo: Codable, Identifiable, Hashable, Sendable {
     /// `nil` = the server does not send the field (older server): the "Branches" section is then missing.
     var branchesRunning: [GitViewRow]?
     var counter: [String: Int]?
+    /// The merge, rebase, cherry-pick or revert git stopped in the middle of, as sent: `.null` = none is open, `nil` = the field is missing
+    /// (older server, or not readable). Read via `openOperation`.
+    var operation: JSONValue?
+    var openOperation: GitOperation? { GitOperation.norm(operation) }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -110,6 +114,8 @@ struct GitRepo: Codable, Identifiable, Hashable, Sendable {
         remote = (try? c.decodeIfPresent(GitRemote.self, forKey: .remote)) ?? nil
         branchesRunning = (try? c.decodeIfPresent([GitViewRow].self, forKey: .branchesRunning)) ?? nil
         counter = (try? c.decodeIfPresent([String: Int].self, forKey: .counter)) ?? nil
+        // `decode`, not `decodeIfPresent`: null is a statement here ("none"), a missing field is not.
+        operation = try? c.decode(JSONValue.self, forKey: .operation)
     }
 }
 

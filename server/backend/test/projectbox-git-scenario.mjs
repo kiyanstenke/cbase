@@ -30,6 +30,9 @@
 //    place, prompt and access unchanged, 227 entries before and after. Guard of that promise: git-read-paths.test.js;
 //  - before every pull, push, fetch and submodule update one `config --name-only --get-regexp`: has the user set up the transport
 //    (runtime/git-silence.js)? Ten calls inserted, none changed or removed.
+//  - step `abort`: nothing is open there, and the abort asks for the state first (git-operation.js, a script without a git call) instead of
+//    trying `merge --abort` and `rebase --abort` one after the other: two calls removed, none changed. What the actions on an open
+//    operation call is held by git-operation.test.js.
 //
 // RE-RECORD (deliberately, with the current tree's git.js only):
 //   node server/backend/test/projectbox-git-scenario.mjs <path-to-git.js> > server/backend/test/fixtures/projectbox-git/argv-without-instance.json

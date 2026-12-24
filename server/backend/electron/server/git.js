@@ -34,6 +34,7 @@ import { realRoots, openFileWithoutReference } from "./runtime/real-path.js";
 import {
   CONTENT_MAX, WITHOUT_REPO_PROGRAMS, blockError, blockInIndex, indexChanged, needsFilter, normalizedToLf, parseAttribute, set, stageAttributeArgs, stageBlockBody, withoutPoint,
 } from "./git-stage-block.js";
+import { OPERATION_SCRIPT, abortOperation, operationInB, parseOperation, refuseWhileOpen, runOperation, stoppedOr } from "./git-operation.js";
 import { T } from "./i18n.js";
 export { CONTENT_MAX, WITHOUT_REPO_PROGRAMS, blockInIndex, indexChecksum, needsFilter, normalizedToLf, parseAttribute, stageAttributeArgs, stageBlockBody } from "./git-stage-block.js";
 
@@ -121,7 +122,7 @@ async function git(cwd, args, opts = {}) {
   const inst = opts.instance || null;
   if (!inst) return gitRun(null, cwd, args, { fallback: () => gitInB(cwd, args, opts) });
   // `withoutDeadline` (submodules, LFS content) only with an instance; without one every call stays the plain one.
-  const r = await gitRun(inst, cwd, args, { timeout: opts.timeout, env: opts.env, maxBuffer: opts.maxBuffer || GIT_OUTPUT, ...(opts.withoutDeadline ? { withoutDeadline: true } : {}) });
+  const r = await gitRun(inst, cwd, args, { timeout: opts.timeout, env: opts.env, maxBuffer: opts.maxBuffer || GIT_OUTPUT, ...(opts.withoutDeadline ? { withoutDeadline: true } : {}), ...(opts.envAlways ? { envAlways: opts.envAlways } : {}) });
   if (r.code === 0) return r.stdout;
   const text = String(r.stderr || "").trim() || "git command failed";
   const err = new Error(r.cap === "deadline" ? endedText(args, opts.timeout, text) : text);
@@ -414,6 +415,8 @@ export const READ_COMMANDS = Object.freeze({
   last: Object.freeze(["log", "-1", `--pretty=format:%h${US}%s${US}%an${US}%ct`]),
   remote: Object.freeze(["remote", "get-url", "origin"]),
 });
+// What `readRepoInfo` asks besides them: the open merge, rebase, cherry-pick or revert (git-operation.js) — a script, no git command.
+const READ_OPERATION = Object.freeze(["operation"]);
 
 /** `git status --porcelain=v1 -z` → `[{ x, y, path }]` (pure, exported for the guard). Every entry is "XY <path>",
  *  NUL-separated, without quoting; a rename or copy (R/C on either side) carries its OLD path as a separate field behind it —
@@ -438,7 +441,7 @@ export function parseStatusZ(out) {
 // server/backend/test/projectbox-git.test.js "(W2)".
 // `run(args)`: where the answer of a read command comes from — by default the plain way (`git` in B), the status there with
 // the cap STATUS_OUTPUT.
-async function readRepoInfo(root, run = (args) => git(root, [...args], args === READ_COMMANDS.status ? { maxBuffer: STATUS_OUTPUT } : {})) {
+async function readRepoInfo(root, run = (args) => (args === READ_OPERATION ? operationInB(root) : git(root, [...args], args === READ_COMMANDS.status ? { maxBuffer: STATUS_OUTPUT } : {}))) {
   const info = { root };
 
   // Branch (or short SHA on a detached HEAD)
@@ -462,6 +465,7 @@ async function readRepoInfo(root, run = (args) => git(root, [...args], args === 
 
   // Work-tree status — "clean" only once the status is READ (see header).
   info.changes = []; info.counts = null; info.clean = false; info.truncated = false;
+  let conflicts = null;
   try {
     const out = await run(READ_COMMANDS.status);
     const lines = parseStatusZ(out); // a rename is ONE entry (its target path)
@@ -474,6 +478,7 @@ async function readRepoInfo(root, run = (args) => git(root, [...args], args === 
     info.counts = { staged, unstaged, untracked, total: lines.length };
     info.clean = lines.length === 0;
     info.truncated = lines.length > info.changes.length;
+    conflicts = lines.filter(({ x, y }) => UNMERGED.has(`${x}${y}`)).length;
   } catch (e) {
     // Status not readable: unknown, not "clean". A stopped container is no status error of a repo — it does not get this far
     // in the bundle (readBundle throws earlier, readGitTree names the instance under `projects`).
@@ -482,6 +487,9 @@ async function readRepoInfo(root, run = (args) => git(root, [...args], args === 
       ? T`Status not read: the output of git status exceeds the cap of ${STATUS_OUTPUT / 1048576} MiB (estimated, not measured).`
       : T`Status not readable: ${String(e?.message || e).split("\n")[0].slice(0, 300)}`;
   }
+
+  // The operation git stopped in the middle of; null = none, no field = not readable (never "none").
+  try { const op = parseOperation(await run(READ_OPERATION)); info.operation = op && { ...op, conflicts }; } catch { /* unknown */ }
 
   // Last commit
   try {
@@ -553,6 +561,7 @@ export const BUNDLE_SCRIPT = [
   "m=$1; shift; i=0",
   "for r in \"$@\"; do",
   ...BUNDLE_NAMES.map((n, j) => `  (cd "$r" && exec git ${readingArgs(READ_COMMANDS[n]).map(shWord).join(" ")}) 2>/dev/null; printf '\\n%s %s %s %s\\n' "$m" "$i" ${j} "$?"`),
+  `  (cd "$r" || exit 1\n${OPERATION_SCRIPT}) 2>/dev/null; printf '\\n%s %s %s %s\\n' "$m" "$i" ${BUNDLE_NAMES.length} "$?"`,
   "  i=$((i+1))",
   "done",
 ].join("\n");
@@ -583,8 +592,8 @@ async function readBundle(inst, roots) {
   let fromIdx = 0;
   for (const t of r.stdout.matchAll(re)) {
     const target = values[Number(t[1])];
-    const name = BUNDLE_NAMES[Number(t[2])];
-    if (target && name) target.set(READ_COMMANDS[name], { code: Number(t[3]), stdout: r.stdout.slice(fromIdx, t.index) });
+    const command = Number(t[2]) === BUNDLE_NAMES.length ? READ_OPERATION : READ_COMMANDS[BUNDLE_NAMES[Number(t[2])]];
+    if (target && command) target.set(command, { code: Number(t[3]), stdout: r.stdout.slice(fromIdx, t.index) });
     fromIdx = t.index + t[0].length;
   }
   const out = new Map();
@@ -752,7 +761,7 @@ async function repoAt(projectPath, relPath, opts = {}) {
   const root = await resolveRepoRoot(projectPath, relPath, opts);
   const instance = instanceFrom(opts, root);
   const access = (auth) => (instance ? accessAsEnvironment(accessList(auth)) : authEnv(auth));
-  if (!instance) return { root, instance, access, git, raw, gitStdin, pushRepo };
+  if (!instance) return { root, instance, access, git, raw, gitStdin, pushRepo, operation: operationInB };
   const including = (o) => ({ ...(o || {}), instance });
   const g = (cwd, args, o) => git(cwd, args, including(o));
   return {
@@ -760,6 +769,11 @@ async function repoAt(projectPath, relPath, opts = {}) {
     raw: (cwd, args, o) => raw(cwd, args, including(o)),
     gitStdin: (cwd, args, input, o) => gitStdin(cwd, args, input, including(o)),
     pushRepo: (r, env) => pushRepo(r, env, g, instance),
+    operation: async (cwd) => {
+      const r = await commandRun(instance, cwd, "sh", ["-c", OPERATION_SCRIPT], { timeout: GIT_RUN_CAP_MS });
+      if (r.code === 0) return r.stdout;
+      throw withStatus(new Error(String(r.stderr || "").trim() || `sh: exit ${r.code}`), instance, r);
+    },
   };
 }
 
@@ -1077,35 +1091,33 @@ export async function gitStashShow(projectPath, relPath, ref, opts = {}) {
   return { ref, diff: await raw(root, [...STASH_PREFIXES, "stash", "show", "-p", String(ref), ...WITHOUT_PROGRAM_STASH]) };
 }
 
-// ── Merge / Rebase (conflict-tolerant: conflicts are no error but a state) ──
-const hasConflicts = (statusPorcelain) => /^(UU|AA|DD|AU|UA|DU|UD) /m.test(statusPorcelain);
-// Did git stop at a conflict, or did the action fail? An ended one did neither. The status may take its time: cut off, it would read as
-// "no conflicts".
-async function conflictsOr(e, root, raw) {
-  if (!e?.cap && hasConflicts(await raw(root, ["status", "--porcelain"], { timeout: GIT_RUN_CAP_MS }))) return { ok: true, conflicts: true };
-  throw e;
-}
+// ── Merge / Rebase / Cherry-pick (conflict-tolerant: conflicts are no error but a state) ──
+// How a stopped one is continued, skipped or aborted, and what is refused with which reason: git-operation.js.
 export async function gitMerge(projectPath, relPath, branch, opts = {}) {
-  const { root, git, raw } = await repoAt(projectPath, relPath, opts);
+  const repo = await repoAt(projectPath, relPath, opts);
   const b = String(branch || "").trim();
   if (!b) throw new Error(T("Branch missing"));
   noOption(b, T("branch##invalid value")); // `--strategy=…`, `-X…`
-  try { await git(root, ["merge", "--no-edit", b]); return { ok: true }; }
-  catch (e) { return conflictsOr(e, root, raw); }
+  try { await repo.git(repo.root, ["merge", "--no-edit", b]); return { ok: true }; }
+  catch (e) { return stoppedOr(e, repo); }
 }
 export async function gitRebase(projectPath, relPath, branch, opts = {}) {
-  const { root, git, raw } = await repoAt(projectPath, relPath, opts);
+  const repo = await repoAt(projectPath, relPath, opts);
   const b = String(branch || "").trim();
   if (!b) throw new Error(T("Branch missing"));
   noOption(b, T("branch##invalid value")); // `--exec=<command>` ran a command
-  try { await git(root, ["rebase", b]); return { ok: true }; }
-  catch (e) { return conflictsOr(e, root, raw); }
+  try { await repo.git(repo.root, ["rebase", b]); return { ok: true }; }
+  catch (e) { return stoppedOr(e, repo); }
 }
-export async function gitMergeAbort(projectPath, relPath, opts = {}) {
-  const { root, git } = await repoAt(projectPath, relPath, opts);
-  await git(root, ["merge", "--abort"]).catch(ifRefused(() => git(root, ["rebase", "--abort"])));
-  return { ok: true };
+export async function gitCherryPick(projectPath, relPath, hash, opts = {}) {
+  const repo = await repoAt(projectPath, relPath, opts);
+  const h = String(hash || "");
+  if (!/^[0-9a-f]{5,40}$/i.test(h)) throw new Error(T("Invalid commit hash"));
+  try { await repo.git(repo.root, ["cherry-pick", h]); return { ok: true }; }
+  catch (e) { return stoppedOr(e, repo); }
 }
+export async function gitOperation(projectPath, relPath, ask, opts = {}) { return runOperation(await repoAt(projectPath, relPath, opts), ask); }
+export async function gitMergeAbort(projectPath, relPath, opts = {}) { return abortOperation(await repoAt(projectPath, relPath, opts)); }
 
 // ── Blame (per line: commit, author, time, summary) ──────────────────────────
 export async function gitBlame(projectPath, relPath, file, opts = {}) {
@@ -1750,15 +1762,6 @@ async function commitInfo(git, root, full, parent) {
   return { hash: full, parent, ...info, ...(counts ?? { files: null, plus: null, minus: null, binary: null }), countsClipped };
 }
 
-// Cherry-pick (conflict-tolerant).
-export async function gitCherryPick(projectPath, relPath, hash, opts = {}) {
-  const { root, git, raw } = await repoAt(projectPath, relPath, opts);
-  const h = String(hash || "");
-  if (!/^[0-9a-f]{5,40}$/i.test(h)) throw new Error(T("Invalid commit hash"));
-  try { await git(root, ["cherry-pick", h]); return { ok: true }; }
-  catch (e) { return conflictsOr(e, root, raw); }
-}
-
 // ── Worktrees ─────────────────────────────────────────────────────────────────
 export async function gitWorktreeList(projectPath, relPath, opts = {}) {
   const { root, raw } = await repoAt(projectPath, relPath, opts);
@@ -1850,10 +1853,12 @@ export async function gitPush(projectPath, relPath, auth, opts = {}) {
 
 // Switch branch (or create a new one with create=true).
 export async function gitCheckout(projectPath, relPath, branch, opts = {}) {
-  const { root, git } = await repoAt(projectPath, relPath, opts);
+  const repo = await repoAt(projectPath, relPath, opts);
+  const { root, git } = repo;
   const b = String(branch || "").trim();
   if (!b) throw new Error(T("Branch name missing"));
   noOption(b, T("branch##invalid value")); // `--orphan=…`, `-f` (discards changes)
+  await refuseWhileOpen(repo);
   await git(root, opts.create ? ["checkout", "-b", b] : ["checkout", b]);
   return { ok: true };
 }

@@ -6,8 +6,8 @@
 //     Wired via code-route.js setGitOverview (set in server.js — code-route.js stays domain-free). `root` = the root of the
 //     code view, `g` = its git options (gitOptions: `instance` on the project level, `instanceFor(path)` on the workspace
 //     level), `projectId` only on the project level, `workspaceId` on both; `freshRepo` = the `relPath` of a git action
-//     that just ran and moves refs (commit, checkout, pull, fetch, push, merge, rebase, cherry-pick, merge-abort) — its
-//     reading starts anew. stage, unstage, discard, apply and stash move no branch and ask without it (`notBackedUp`
+//     that just ran and moves refs (commit, checkout, pull, fetch, push, merge, rebase, cherry-pick, operation, merge-abort)
+//     — its reading starts anew. stage, unstage, discard, apply and stash move no branch and ask without it (`notBackedUp`
 //     comes fresh from the tree anyway).
 //
 // WHAT AND WHERE: per repo the instance the route has chosen anyway (`?chat=`, `?instance=`; without a project container

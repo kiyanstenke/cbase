@@ -231,8 +231,8 @@
   },
   {
    "file": "^server/backend/test/fixtures/code-scopes/responses\\.json$",
-   "pattern": "GIT_ACTION_UNKNOWN",
-   "reason": "recorded answer of a route in the UI language of the test run"
+   "pattern": "GIT_ACTION_UNKNOWN|OPERATION_NONE",
+   "reason": "recorded answers of routes in the UI language of the test run"
   },
   {
    "file": "^mobile/test-fixtures/chat-gateway/(state|seeds|routes-run|routes-chat|routes-scheduled)\\.mjs$",

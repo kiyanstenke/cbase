@@ -45,7 +45,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
     },
     "01 GET /git/branches?repo=": {
       "status": 200,
@@ -93,7 +93,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[],\"counts\":{\"staged\":0,\"unstaged\":0,\"untracked\":0,\"total\":0},\"clean\":true,\"truncated\":false,\"lastCommit\":{\"hash\":\"45a6f66\",\"subject\":\"Zweiter\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[],\"counts\":{\"staged\":0,\"unstaged\":0,\"untracked\":0,\"total\":0},\"clean\":true,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"45a6f66\",\"subject\":\"Zweiter\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
     },
     "07 POST /git/stage": {
       "status": 200,
@@ -101,7 +101,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\"M\",\"y\":\" \",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":1,\"unstaged\":0,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\"M\",\"y\":\" \",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":1,\"unstaged\":0,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
     },
     "08 POST /git/unstage": {
       "status": 200,
@@ -109,7 +109,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
     },
     "09 POST /git/discard": {
       "status": 200,
@@ -117,7 +117,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":0,\"untracked\":1,\"total\":1},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":0,\"untracked\":1,\"total\":1},\"clean\":false,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
     },
     "10 POST /git/diff": {
       "status": 200,
@@ -141,7 +141,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
     },
     "13 POST /git/apply": {
       "status": 200,
@@ -149,7 +149,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\"M\",\"y\":\" \",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":1,\"unstaged\":0,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\"M\",\"y\":\" \",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":1,\"unstaged\":0,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
     },
     "14 GET /git/stashes?repo=": {
       "status": 200,
@@ -165,7 +165,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[],\"counts\":{\"staged\":0,\"unstaged\":0,\"untracked\":0,\"total\":0},\"clean\":true,\"truncated\":false,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[],\"counts\":{\"staged\":0,\"unstaged\":0,\"untracked\":0,\"total\":0},\"clean\":true,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
     },
     "16 POST /git/stash/op": {
       "status": 200,
@@ -173,7 +173,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\" \",\"y\":\"M\",\"path\":\"code/help.ts\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":2,\"untracked\":1,\"total\":3},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\" \",\"y\":\"M\",\"path\":\"code/help.ts\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":2,\"untracked\":1,\"total\":3},\"clean\":false,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
     },
     "17 POST /git/stash/show": {
       "status": 200,
@@ -189,7 +189,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"1520107\",\"subject\":\"Extra\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}],\"conflicts\":false}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"1520107\",\"subject\":\"Extra\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}],\"conflicts\":false}"
     },
     "19 POST /git/rebase": {
       "status": 400,
@@ -200,12 +200,12 @@
       "body": "{\"error\":\"error: cannot rebase: You have unstaged changes.\\nerror: Please commit or stash them.\"}"
     },
     "20 POST /git/merge-abort": {
-      "status": 400,
+      "status": 409,
       "type": "application/json; charset=utf-8",
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"error\":\"fatal: no rebase in progress\"}"
+      "body": "{\"code\":\"OPERATION_NONE\",\"error\":\"In diesem Repository ist kein Merge, Rebase, Cherry-Pick oder Revert mehr offen â es ist nichts passiert.\"}"
     },
     "21 POST /git/blame": {
       "status": 200,
@@ -237,7 +237,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"1520107\",\"subject\":\"Extra\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}],\"conflicts\":false}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"1520107\",\"subject\":\"Extra\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}],\"conflicts\":false}"
     },
     "25 GET /git/worktrees?repo=": {
       "status": 200,
@@ -293,7 +293,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"fresh\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"fresh\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\" \",\"y\":\"M\",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":0,\"unstaged\":1,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
     },
     "32 GET /files/tree": {
       "status": 200,
@@ -437,7 +437,7 @@
       "attachment": "",
       "cache": "",
       "nosniff": "",
-      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\"M\",\"y\":\" \",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":1,\"unstaged\":0,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
+      "body": "{\"repos\":[{\"name\":\"spiegel\",\"relPath\":\"\",\"root\":\"<ROOT>\",\"branch\":\"main\",\"detached\":false,\"upstream\":null,\"ahead\":0,\"behind\":0,\"changes\":[{\"x\":\"M\",\"y\":\" \",\"path\":\"README.md\",\"code\":\"M\",\"label\":\"modified\",\"kind\":\"modified\"},{\"x\":\"?\",\"y\":\"?\",\"path\":\"notiz.txt\",\"code\":\"?\",\"label\":\"new (untracked)\",\"kind\":\"untracked\"}],\"counts\":{\"staged\":1,\"unstaged\":0,\"untracked\":1,\"total\":2},\"clean\":false,\"truncated\":false,\"operation\":null,\"lastCommit\":{\"hash\":\"fdbb5f5\",\"subject\":\"Saat\",\"author\":\"Testerin\",\"relative\":\"<RELATIVE de>\"},\"remote\":null}]}"
     },
     "50 GET /git/action?id=none": {
       "status": 410,
@@ -446,6 +446,14 @@
       "cache": "",
       "nosniff": "",
       "body": "{\"code\":\"GIT_ACTION_UNKNOWN\",\"error\":\"Der Server kennt diese Git-Aktion nicht mehr (er wurde dazwischen neu gestartet). Sieh in die Git-Ansicht: Sie zeigt, was jetzt da ist.\"}"
+    },
+    "51 POST /git/operation": {
+      "status": 409,
+      "type": "application/json; charset=utf-8",
+      "attachment": "",
+      "cache": "",
+      "nosniff": "",
+      "body": "{\"code\":\"OPERATION_NONE\",\"error\":\"In diesem Repository ist kein Merge, Rebase, Cherry-Pick oder Revert mehr offen â es ist nichts passiert.\"}"
     }
   },
   "upload": {

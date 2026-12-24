@@ -9,7 +9,7 @@
 //   git.js `git` with `opts.timeout || 6000`                    => (2) red
 //   gitDeadline counting "stash" as reading                     => (1)(2) red
 //   gitUnstage with `.catch(() => …)` for every error           => (3) red
-//   conflictsOr without the question for `cap`                  => (3) red
+//   stoppedOr (git-operation.js) without the question for `cap`  => (3) red
 //   gitInB without `deadline`                                   => (4) red
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/git-write-deadline.test.js
 import assert from "node:assert/strict";
@@ -94,6 +94,11 @@ test("(2) every writing action runs under the long deadline — commit, stage, s
       ["merge", () => git.gitMerge(root, "", "side", opts), 1],
       ["rebase", () => git.gitRebase(root, "", "side", opts), 1],
       ["cherry-pick", () => { g("checkout", "-q", "side"); put("b.txt", "b\n"); g("add", "-A"); g("commit", "-q", "-m", "b"); const h = g("rev-parse", "HEAD").trim(); g("checkout", "-q", "main"); return git.gitCherryPick(root, "", h, opts); }, 1],
+      ["abort of an open operation", () => {
+        g("checkout", "-q", "-b", "other"); put("a.txt", "o\n"); g("commit", "-qam", "o"); g("checkout", "-q", "main"); put("a.txt", "m\n"); g("commit", "-qam", "m");
+        assert.throws(() => g("merge", "other"));
+        return git.gitMergeAbort(root, "", opts);
+      }, 1],
       ["worktree add", () => git.gitWorktreeAdd(root, "", "../wt", "side", opts), 1],
       ["worktree remove", () => git.gitWorktreeRemove(root, "", "../wt", opts), 1],
     ];

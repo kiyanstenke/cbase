@@ -30,6 +30,9 @@ export interface GitRepo {
   // `git status` failed (unreadable index, output cap): the reason, translated by the server. Then `clean` is false and `counts`
   // null: unknown, never "clean".
   statusError?: string;
+  // The merge, rebase, cherry-pick or revert git stopped in the middle of; null = none, missing = not read. RAW as sent; read only via
+  // `normGitOperation` (lib/git-operation.ts).
+  operation?: unknown;
   truncated?: boolean;
   lastCommit?: { hash: string; subject: string; author: string; relative: string };
   remote?: GitRemote | null;

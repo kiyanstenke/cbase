@@ -17,6 +17,8 @@ import { chatPath } from "@/lib/chat-instance";
 import { instancePath } from "@/lib/code-instance";
 import { isMac } from "@/lib/chat-bar";
 import { GitGraph, GraphExtentChoice, useGraphExtent } from "@/components/git-bar/GitGraph";
+import { GitOperationCard } from "@/components/git-bar/GitOperationCard";
+import { lossQuestion, normGitOperation, operationName, operationProgress, operationTitle, type GitOperationAction } from "@/lib/git-operation";
 import { KIND_COLOR, KIND_LETTER } from "@/lib/git-files";
 import { diffPath } from "@/lib/git-files";
 import { hunkPatch, parseDiff } from "@/lib/diff-tab";
@@ -96,6 +98,7 @@ const canPush = (r: GitRepo) => (r.ahead ?? 0) > 0 || (!!r.remote && !r.upstream
 const stagedOf = (r: GitRepo) => (r.changes ?? []).filter((c) => c.x !== " " && c.x !== "?" && c.kind !== "conflict");
 const unstagedOf = (r: GitRepo) => (r.changes ?? []).filter((c) => c.y !== " " && c.kind !== "conflict");
 const conflictsOf = (r: GitRepo) => (r.changes ?? []).filter((c) => c.kind === "conflict");
+const operationOf = (r: GitRepo) => normGitOperation(r.operation);
 const base = (p: string) => p.split("/").filter(Boolean).pop() || p;
 const dir = (p: string) => { const i = p.lastIndexOf("/"); return i > 0 ? p.slice(0, i) : ""; };
 
@@ -124,6 +127,7 @@ type GitContext = {
   act: Act;
   performAction: (fn: () => Promise<unknown>) => Promise<void>;
   synchronize: (r: GitRepo) => Promise<void>;
+  operate: (r: GitRepo, action: GitOperationAction) => Promise<void>;
   refresh: () => Promise<void>;
   openBranch: (r: GitRepo, anchor: Element | null) => void;
   showHistory: (r: GitRepo) => void;
@@ -255,6 +259,23 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
       if (authAsked.current) return;
     }
   }, [act]);
+  // Continue, skip or abort the open operation AS THIS VIEW SHOWS IT (kind and state go along; the server refuses if it moved on). If work
+  // would be lost the server asks first: its question stands here, and only the yes to exactly that question goes back.
+  const question = useConfirm();
+  const operate = useCallback(async (r: GitRepo, action: GitOperationAction) => {
+    const op = operationOf(r);
+    if (!op) return;
+    for (let confirm: string | undefined; ;) {
+      try { await act("operation", { repo: r.relPath, action, kind: op.kind, state: op.state, confirm }); return; } catch (e) {
+        const q = lossQuestion(e);
+        // Nothing is open any more: the card goes with the fresh tree, so the reason stands at the top of the bar.
+        if ((e as { code?: string }).code === "OPERATION_NONE") { setError(String((e as Error).message)); return; }
+        if (!q) throw e;
+        if (!(await question(q.text, { title: q.title, ok: action === "skip" ? t("Skip") : t("Abort##git"), danger: true }))) return;
+        confirm = q.confirm;
+      }
+    }
+  }, [act, question, t]);
   const refreshNow = useCallback(async () => { await refresh(); }, [refresh]);
   const openBranch = useCallback((r: GitRepo, anchor: Element | null) => {
     if (!anchor) return;
@@ -265,8 +286,8 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
   const showHistory = useCallback((r: GitRepo) => setModal({ kind: "history", repo: r }), []);
   const draft = useCallback((r: GitRepo) => `${path("")}\u0000${repoKey(r)}`, [path]);
   const context = useMemo<GitContext>(
-    () => ({ path, act, performAction, synchronize, refresh: refreshNow, openBranch, showHistory, draft, control }),
-    [path, act, performAction, synchronize, refreshNow, openBranch, showHistory, draft, control],
+    () => ({ path, act, performAction, synchronize, operate, refresh: refreshNow, openBranch, showHistory, draft, control }),
+    [path, act, performAction, synchronize, operate, refreshNow, openBranch, showHistory, draft, control],
   );
 
   const openFileDiff = useCallback((repoRel: string, file: string, staged: boolean) => {
@@ -344,7 +365,8 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
   const choice = tidySelection(selection, keys);
   const shown = shownRepos(repos, repoKey, choice);
   const sole = repos[0];
-  const isOpen = (r: GitRepo) => repoOpen[repoKey(r)] ?? defaultOpen.current.get(repoKey(r)) ?? hasSomethingToDo(r);
+  // An open operation expands its repo even if it was clean at first sight (a stop at "edit" changes no file).
+  const isOpen = (r: GitRepo) => repoOpen[repoKey(r)] ?? (operationOf(r) !== null || (defaultOpen.current.get(repoKey(r)) ?? hasSomethingToDo(r)));
   const countShown = shown.reduce((n, r) => n + (r.counts?.total ?? 0), 0);
   const branchRepo = branchChoice ? repos.find((r) => repoKey(r) === branchChoice.key) ?? null : null;
 
@@ -808,7 +830,11 @@ function BranchLabel({ repo }: { repo: GitRepo }) {
   // Without upstream a symbol of its own (the branch is local only); a detached HEAD is no branch and does not get it.
   const local = !repo.upstream && !repo.detached && Boolean(repo.branch);
   const marker = repo.statusError ? "!" : hasChanges(repo) ? "*" : "";
+  // During a rebase HEAD is detached: the branch it belongs to stands here, not a hash, and that something is open shows in the head too.
+  const op = operationOf(repo);
+  const progress = op && operationProgress(op);
   const title = [
+    op ? [operationTitle(op), ...(progress ? [progress] : [])].map((w) => t(w.key, w.vars)).join(" · ") : null,
     repo.detached ? t("Detached HEAD") : repo.branch,
     repo.upstream ? `→ ${repo.upstream}` : local ? t("Local only (no upstream)") : null,
     repo.statusError || null,
@@ -818,7 +844,8 @@ function BranchLabel({ repo }: { repo: GitRepo }) {
     <button type="button" onClick={(e) => openBranch(repo, e.currentTarget.closest("[data-git-row-anchor]"))} title={title}
       className="flex h-[18px] min-w-0 shrink items-center gap-1 rounded px-1 font-mono text-[11px] text-dim transition-colors hover:bg-edge hover:text-fg" data-git-branch={repo.branch ?? ""}>
       <span className="shrink-0">{local ? <BranchLocalIcon /> : <GitBranchIcon size={12} />}</span>
-      <span className="min-w-0 truncate">{repo.branch || "—"}</span>
+      <span className="min-w-0 truncate">{op?.branch || repo.branch || "—"}</span>
+      {op && <span className="shrink-0 text-warn" data-git-operation-mark={op.kind}>{t(operationName(op))}</span>}
       {marker && <span className={`-ml-0.5 shrink-0 ${marker === "!" ? "text-warn" : ""}`}>{marker}</span>}
     </button>
   );
@@ -849,7 +876,8 @@ function SyncButton({ repo }: { repo: GitRepo }) {
 const MENU_BUTTON = "grid h-5 w-5 shrink-0 place-items-center rounded text-dim opacity-0 transition-opacity hover:bg-edge hover:text-fg focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:bg-edge aria-expanded:text-fg aria-expanded:opacity-100";
 function RepoMenu({ repo, section }: { repo: GitRepo; section?: GitSection }) {
   const t = useT();
-  const { act, performAction, openBranch, showHistory } = useGit();
+  const { act, performAction, operate, openBranch, showHistory } = useGit();
+  const op = operationOf(repo);
   const here = useRef<HTMLSpanElement>(null);
   const rel = repo.relPath;
   const run = (endpoint: string, body: Record<string, unknown> = {}) => () => { void performAction(() => act(endpoint, { repo: rel, ...body })); };
@@ -867,7 +895,7 @@ function RepoMenu({ repo, section }: { repo: GitRepo; section?: GitSection }) {
         <MenuSeparator />
         <MenuEntry label={t("Stash changes")} hint={t("Including new files")} disabled={!hasChanges(repo)} onClick={run("stash", { includeUntracked: true })} />
         <MenuEntry label={t("History…")} hint={t("A hundred commits, with cherry-pick")} onClick={() => showHistory(repo)} />
-        {conflictsOf(repo).length > 0 && <MenuEntry danger label={t("Abort merge")} onClick={run("merge-abort")} />}
+        {op && <MenuEntry danger label={t("Abort {operation}", { operation: t(operationName(op)) })} onClick={() => { void performAction(() => operate(repo, "abort")); }} />}
         {repo.remote?.webUrl && (
           <>
             <MenuSeparator />
@@ -940,7 +968,8 @@ function RepoBody({ repo, indented, onDiff }: {
   repo: GitRepo; indented: boolean; onDiff: ShowDiff;
 }) {
   const t = useT();
-  const { path, act } = useGit();
+  const { path, act, operate } = useGit();
+  const op = operationOf(repo);
   const staged = stagedOf(repo);
   const unstaged = unstagedOf(repo);
   const conflicts = conflictsOf(repo);
@@ -977,14 +1006,14 @@ function RepoBody({ repo, indented, onDiff }: {
     <div className={`flex flex-col gap-0.5 ${indented
       ? "ml-[7px] border-l border-edge pb-2 pl-2 pt-0.5 transition-colors group-focus-within/repo:border-dim/50 group-hover/repo:border-dim/50"
       : "pb-1 pl-1 pt-1"}`}>
+      {op && <GitOperationCard op={op} run={(action) => operate(repo, action)} />}
       <CommitArea repo={repo} act={act} stagedCount={staged.length} />
 
-      {/* Conflicts are a group like the others (VS Code: "Merge Changes"), not a red field: the files carry their "!", and below them
-      ONE button to abort. */}
+      {/* Conflicts are a group like the others (VS Code: "Merge Changes"), not a red field: the files carry their "!". The way out of the
+      merge or rebase they belong to is the card above — a conflict of `stash pop` has none. */}
       {conflicts.length > 0 && (
         <Group title="Merge Changes" count={conflicts.length} actions={<IconAct title={t("Mark all as resolved (stage)")} onRun={() => act("stage", { repo: rel, files: conflicts.map((c) => c.path) })}><CheckIcon /></IconAct>}>
           {conflicts.map((c) => <FileRow key={"c:" + c.path} change={c} onOpen={(fixed) => onDiff({ kind: "change", repo: rel, file: c.path, staged: false }, { fixed })} actions={<IconAct title={t("Mark as resolved (stage)")} onRun={() => act("stage", { repo: rel, files: [c.path] })}><CheckIcon /></IconAct>} />)}
-          <ActionButton title={t("Abort merge/rebase")} onRun={() => act("merge-abort", { repo: rel })} className="mt-0.5 w-full justify-center text-danger hover:bg-danger/10">{t("Abort merge")}</ActionButton>
         </Group>
       )}
 
@@ -1503,12 +1532,6 @@ function HistoryModal({ repo, path, act, onClose, onShow }: { repo: GitRepo; pat
 }
 
 // ── Action buttons ────────────────────────────────────────────────────────────
-// Button with a word (24 px, pill): "Abort merge" under the conflicts; an error message moves into the tooltip.
-function ActionButton({ title, onRun, disabled, className = "", children }: { title: string; onRun: () => Promise<void>; disabled?: boolean; className?: string; children: React.ReactNode }) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  return <button title={err || title} disabled={busy || disabled} onClick={async () => { setBusy(true); setErr(""); try { await onRun(); } catch (e) { setErr(String((e as Error).message)); } finally { setBusy(false); } }} className={`flex h-6 items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors hover:opacity-90 disabled:opacity-50 ${err ? "ring-1 ring-danger" : ""} ${className}`}>{busy ? "…" : children}</button>;
-}
 // Access modal: appears when a git network operation fails for missing auth. Saves username + token for the WORKSPACE
 // (backend: workspace_git_creds) and repeats the failed action directly; errors stay visible in the modal.
 function GitAuthModal({ path, ask, onClose, onSuccess }: {

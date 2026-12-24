@@ -4,6 +4,7 @@
 //   web/src/lib/git-bar.ts      ↔ mobile/CbaseMobile/Code/GitBarComputation.swift     (primary button, synchronise, selection, graph
 //   web/src/lib/git-files.ts    ↔        (same file)                                   repo, remembered choice, collapsed sections;
 //   web/src/lib/api/git.ts      ↔        (same file)                                   files of a commit; the allowlists of the graph answers)
+//   web/src/lib/git-operation.ts ↔ mobile/CbaseMobile/Models/GitOperation.swift       (an open merge, rebase, cherry-pick or revert)
 //
 // Model web/test/geometry-binding.test.mjs: really run BOTH sides — the TS leaves compiled with tsc and imported, the Swift files
 // with `xcrun swift` as one program (plus Models/JSONValue.swift, nothing else from the app) — over the SAME cases, which go to
@@ -40,11 +41,16 @@ const lib = path.join(webDir, "src", "lib");
 const app = path.join(repo, "mobile", "CbaseMobile");
 const SWIFT_GRAPH = path.join(app, "Code", "GitGraphComputation.swift");
 const SWIFT_BAR = path.join(app, "Code", "GitBarComputation.swift");
+const SWIFT_OPERATION = path.join(app, "Models", "GitOperation.swift");
 const SWIFT_JSON = path.join(app, "Models", "JSONValue.swift");
 const tsc = path.join(webDir, "node_modules", "typescript", "bin", "tsc");
 
 // ── The sabotages: [namespace, name, anchor, replacement] — every anchor occurs exactly once in its file ─────────────────────────────
 const SABOTAGES = [
+  ["operation", "an unknown kind is shown", "kinds.contains(kind), ", ""],
+  ["operation", "the order and the unknown actions as sent", "knownActions.filter(sent.contains)", "sent"],
+  ["operation", "continue with open conflicts", " && (conflicts ?? 0) == 0", ""],
+  ["operation", "any refusal is a question", "word(body?[\"code\"]) == \"OPERATION_LOSES\", ", ""],
   ["graph", "FNV-Factor", "h = h &* 0x01000193", "h = h &* 0x01000197"],
   ["graph", "merge always into a new lane", "if let present = outgoing.firstIndex(where: { $0.id == p }) {", "if let present = Optional<Int>.none {"],
   ["graph", "accent forgotten at a merge", "if c.head || accentIncluded {", "if c.head {"],
@@ -260,7 +266,22 @@ const RAW_DIFF = [
   [{ path: "a.ts", diff: "", clipped: "yes" }, "a.ts"],
 ];
 
+// What the server says about an open operation, right and wrong; then the bodies of a refusal.
+const OP = { kind: "rebase", state: "s1", step: 2, total: 5, after: 3, branch: "feature", onto: "main", commit: { hash: "abc1234", subject: "Second" }, pending: true, actions: ["continue", "skip", "abort"], conflicts: 2 };
+const OPERATIONS = [
+  OP, null, "rebase", {}, { ...OP, kind: "bisect" }, { ...OP, kind: "" }, { ...OP, state: "" }, { ...OP, state: 5 }, { ...OP, conflicts: 0 }, { ...OP, conflicts: 1 }, { ...OP, conflicts: undefined },
+  { ...OP, conflicts: "2", pending: "yes" }, { ...OP, conflicts: 0, pending: false, actions: ["continue", "abort"] }, { ...OP, onto: null }, { ...OP, branch: null }, { ...OP, step: null, total: null },
+  { ...OP, step: 1.5 }, { ...OP, step: -1, after: 0 }, { ...OP, step: null, after: "3" }, { ...OP, commit: null }, { ...OP, commit: { subject: "no hash" } }, { ...OP, commit: { hash: "abc" } },
+  { ...OP, actions: ["abort", "explode", 3, "continue"] }, { ...OP, actions: "abort" }, { ...OP, actions: undefined },
+  ...["merge", "cherry-pick", "revert"].flatMap((kind) => [{ ...OP, kind, step: null, total: null, after: null }, { ...OP, kind, step: null, total: null, after: 4 }]),
+];
+const REFUSALS = [
+  null, {}, { code: "OPERATION_LOSES", confirm: "c1", error: "Abort the rebase?\nLost:\n- a.txt\n" }, { code: "OPERATION_LOSES", confirm: "c1", error: "One line" }, { code: "OPERATION_LOSES", error: "no confirm" },
+  { code: "OPERATION_LOSES", confirm: "c1" }, { code: "OPERATION_LOSES", confirm: "", error: "x" }, { code: "OPERATION_CHANGED", confirm: "c1", error: "changed" }, { confirm: "c1", error: "without code" },
+];
+
 const INPUT = {
+  operations: OPERATIONS, refusals: REFUSALS,
   graphs: GRAPHS, colors: COLORS, geometry: GEOMETRY, maxPx: MAX_PX, more: MORE, statuses: STATUSES, extents: EXTENTS,
   states: STATES, select: SELECT, shown: SHOWN, graphRepos: GRAPH_REPOS, choices: CHOICES, collapsed: COLLAPSED, toggle: TOGGLE,
   status: STATUS, paths: filePaths(), rawLog: RAW_LOG, rawFiles: RAW_FILES, rawDiff: RAW_DIFF,
@@ -281,7 +302,7 @@ async function webRows() {
   const tmp = fs.mkdtempSync(path.join(webDir, "node_modules", ".gitleiste-binding-"));
   cleanUp.push(tmp);
   execFileSync(process.execPath, [
-    tsc, path.join(lib, "git-graph.ts"), path.join(lib, "git-bar.ts"), path.join(lib, "git-files.ts"), path.join(lib, "api", "git.ts"),
+    tsc, path.join(lib, "git-graph.ts"), path.join(lib, "git-bar.ts"), path.join(lib, "git-files.ts"), path.join(lib, "git-operation.ts"), path.join(lib, "api", "git.ts"),
     "--module", "esnext", "--target", "es2022", "--moduleResolution", "bundler", "--skipLibCheck", "--outDir", tmp,
   ], { cwd: webDir, stdio: "pipe" });
   fs.writeFileSync(path.join(tmp, "package.json"), '{"type":"module"}');
@@ -289,6 +310,7 @@ async function webRows() {
   const l = await import(pathToFileURL(path.join(tmp, "git-bar.js")).href);
   const d = await import(pathToFileURL(path.join(tmp, "git-files.js")).href);
   const a = await import(pathToFileURL(path.join(tmp, "api", "git.js")).href);
+  const o = await import(pathToFileURL(path.join(tmp, "git-operation.js")).href);
   const z = [];
   const emit = (...t) => z.push(t.join("\t"));
   emit("K", "LANE_COLORS", g.LANE_COLORS); emit("K", "LANE_PX", g.LANE_PX); emit("K", "LANE_MIN_PX", g.LANE_MIN_PX);
@@ -346,6 +368,14 @@ async function webRows() {
     const w = a.normGitCommitFileDiff(x, p);
     emit("NF", String(i), w === null ? "-" : `${e(w.hash)}|${e(w.path)}|${e(w.diff)}|${optBool(w.clipped)}`);
   });
+  const words = (w) => (w ? `${e(w.key)}{${Object.entries(w.vars ?? {}).map(([k, v]) => `${k}=${e(v)}`).sort().join(",")}}` : "-");
+  INPUT.operations.forEach((x, i) => {
+    const op = o.normGitOperation(x);
+    emit("OP", String(i), op === null ? "-" : [op.kind, e(op.state), ...[op.step, op.total, op.after, op.conflicts].map((n) => (n === null ? "-" : count(n))), optText(op.branch), optText(op.onto),
+      op.commit ? `${e(op.commit.hash)} ${e(op.commit.subject)}` : "-", flag(op.pending), list(op.actions), o.operationName(op), words(o.operationTitle(op)), words(o.operationProgress(op)),
+      words(o.operationHint(op)), flag(o.canContinue(op))].join("|"));
+  });
+  INPUT.refusals.forEach((x, i) => { const q = o.lossQuestion(x); emit("OL", String(i), q === null ? "-" : `${e(q.title)}|${e(q.text)}|${e(q.confirm)}`); });
   return { rows: z, bar: l };
 }
 
@@ -497,6 +527,25 @@ func runBar_NS_L(_ P: String) {
 }
 `;
 
+const DRIVER_OPERATION = String.raw`
+func words_NS_O(_ w: NS_O.Words?) -> String {
+    guard let w else { return "-" }
+    return "\(e(w.key)){\(w.vars.map { "\($0.key)=\(e($0.value))" }.sorted().joined(separator: ","))}"
+}
+func runOperation_NS_O(_ P: String) {
+    for (i, x) in a(input["operations"]).enumerated() {
+        guard let op = NS_O.norm(x) else { emitRow(P + "OP", String(i), "-"); continue }
+        let numbers = [op.step, op.total, op.after, op.conflicts].map { $0.map(String.init) ?? "-" }
+        let head = [op.kind, e(op.state)] + numbers + [optText(op.branch), optText(op.onto), op.commit.map { "\(e($0.hash)) \(e($0.subject))" } ?? "-"]
+        let tail = [flag(op.pending), list(op.actions), op.name, words_NS_O(op.title), words_NS_O(op.progress), words_NS_O(op.hint), flag(op.canContinue)]
+        emitRow(P + "OP", String(i), (head + tail).joined(separator: "|"))
+    }
+    for (i, x) in a(input["refusals"]).enumerated() {
+        emitRow(P + "OL", String(i), NS_O.loss(x).map { "\(e($0.title))|\(e($0.text))|\(e($0.confirm))" } ?? "-")
+    }
+}
+`;
+
 const cleanUp = [];
 after(() => { for (const d of cleanUp) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* cleanup says nothing about the product */ } } });
 
@@ -512,17 +561,19 @@ function swiftRows() {
   fs.writeFileSync(inputPath, JSON.stringify(INPUT));
   const graph = fs.readFileSync(SWIFT_GRAPH, "utf8");
   const bar = fs.readFileSync(SWIFT_BAR, "utf8");
-  const parts = [fs.readFileSync(SWIFT_JSON, "utf8").replace(/^import Foundation$/m, ""), graph.replace(/^import Foundation$/m, ""), bar.replace(/^import Foundation$/m, "")];
-  const main = [DRIVER_HEADER.replace("INPUT_PATH", inputPath), DRIVER_GRAPH.replaceAll("NS_G", "GitGraph"), DRIVER_BAR.replaceAll("NS_L", "GitBar")];
-  const calls = ['runGraph_GitGraph("")', 'runBar_GitBar("")'];
+  const operation = fs.readFileSync(SWIFT_OPERATION, "utf8");
+  // Per area: the source, its file, the namespace in it and the main program with its placeholder.
+  const AREAS = { graph: [graph, "GitGraphComputation.swift", "GitGraph", DRIVER_GRAPH, "NS_G", "runGraph"], bar: [bar, "GitBarComputation.swift", "GitBar", DRIVER_BAR, "NS_L", "runBar"], operation: [operation, "GitOperation.swift", "GitOperation", DRIVER_OPERATION, "NS_O", "runOperation"] };
+  const parts = [fs.readFileSync(SWIFT_JSON, "utf8").replace(/^import Foundation$/m, ""), graph.replace(/^import Foundation$/m, ""), bar.replace(/^import Foundation$/m, ""), operation.replace(/^import Foundation$/m, "")];
+  const main = [DRIVER_HEADER.replace("INPUT_PATH", inputPath), DRIVER_GRAPH.replaceAll("NS_G", "GitGraph"), DRIVER_BAR.replaceAll("NS_L", "GitBar"), DRIVER_OPERATION.replaceAll("NS_O", "GitOperation")];
+  const calls = ['runGraph_GitGraph("")', 'runBar_GitBar("")', 'runOperation_GitOperation("")'];
   SABOTAGES.forEach(([ns, name, anchor, replacement], k) => {
-    const source = ns === "graph" ? graph : bar;
-    once(source, anchor, ns === "graph" ? "GitGraphComputation.swift" : "GitBarComputation.swift");
-    const copyNs = ns === "graph" ? `GitGraph_S${k}` : `GitBar_S${k}`;
-    const copy = source.replace(anchor, replacement).replace(/^import Foundation$/m, "").replace(ns === "graph" ? /\bGitGraph\b/g : /\bGitBar\b/g, copyNs);
+    const [source, sourceFile, own, driver, placeholder, start] = AREAS[ns];
+    once(source, anchor, sourceFile);
+    const copyNs = `${own}_S${k}`;
+    const copy = source.replace(anchor, replacement).replace(/^import Foundation$/m, "").replace(new RegExp(`\\b${own}\\b`, "g"), copyNs);
     parts.push(`// sabotage ${k}: ${name}\n${copy}`);
-    if (ns === "graph") { main.push(DRIVER_GRAPH.replaceAll("NS_G", copyNs)); calls.push(`runGraph_${copyNs}("S${k}:")`); }
-    else { main.push(DRIVER_BAR.replaceAll("NS_L", copyNs)); calls.push(`runBar_${copyNs}("S${k}:")`); }
+    main.push(driver.replaceAll(placeholder, copyNs)); calls.push(`${start}_${copyNs}("S${k}:")`);
   });
   const file = path.join(tmp, "binding.swift");
   fs.writeFileSync(file, ["import Foundation", ...parts, ...main, ...calls].join("\n"));
@@ -566,11 +617,11 @@ test("binding: lanes, colours, badges, geometry and \"Load more\" compute in Swi
   assert.deepEqual(deviations.slice(0, 12), [], `Swift ≠ git-graph.ts (${deviations.length} Abweichungen):\n  ${deviations.slice(0, 12).join("\n  ")}`);
 });
 
-test("binding: primary button, synchronise, selection, graph repo, remembered choice, sections, files and allowlists like on the web", async () => {
+test("binding: primary button, synchronise, selection, graph repo, remembered choice, sections, files, open operations and allowlists like on the web", async () => {
   const { web, swift } = await measure();
   const w = asCard(web.rows);
   const real = asCard(swift.filter((z) => !/^S\d+:/.test(z)));
-  const kinds = ["R", "W", "Z", "Q", "V", "A", "Y", "C", "X", "NG", "ND", "NF"];
+  const kinds = ["R", "W", "Z", "Q", "V", "A", "Y", "C", "X", "NG", "ND", "NF", "OP", "OL"];
   const deviations = [];
   let n = 0;
   for (const [k, v] of w) {
@@ -580,7 +631,7 @@ test("binding: primary button, synchronise, selection, graph repo, remembered ch
     if (real.get(k) !== v) deviations.push(`${k}\n    Web:   ${v}\n    Swift: ${real.get(k)}`);
   }
   console.log(`# git bar: ${STATES.length} repo states, ${INPUT.paths.length} paths, ${RAW_LOG.length + RAW_FILES.length + RAW_DIFF.length} raw answers — ${n} comparisons`);
-  assert.deepEqual(deviations.slice(0, 12), [], `Swift ≠ git-bar.ts/git-files.ts/api/git.ts (${deviations.length} Abweichungen):\n  ${deviations.slice(0, 12).join("\n  ")}`);
+  assert.deepEqual(deviations.slice(0, 12), [], `Swift ≠ git-bar.ts/git-files.ts/git-operation.ts/api/git.ts (${deviations.length} Abweichungen):\n  ${deviations.slice(0, 12).join("\n  ")}`);
   // The stored state of the sections: what Swift writes, the web reads back as the same state (one key, two readers).
   const toText = (o) => web.bar.GIT_SECTIONS.filter((id) => o[id] === true).join(",");
   for (const [k, v] of asCard(swift)) {
@@ -597,7 +648,7 @@ test("sabotage (built in): every deviation in a copy of the Swift files shows on
   SABOTAGES.forEach(([, name], k) => {
     const prefix = `S${k}:`;
     const copy = asCard(swift.filter((z) => z.startsWith(prefix)).map((z) => z.slice(prefix.length)));
-    assert.ok(copy.size > 20, `sabotage ${k} (${name}) printed nothing`);
+    assert.ok(copy.size >= INPUT.operations.length, `sabotage ${k} (${name}) printed nothing`);
     let different = 0;
     for (const [key, v] of copy) if (w.has(key) && w.get(key) !== v) different++;
     if (different === 0) silent.push(`${k}: ${name}`);
@@ -615,6 +666,9 @@ test("execution side: the git sheet calls the bound computations instead of keep
   for (const [location, text, calls] of [
     ["GitModel", model, ["GitBar.normGitGraphLog(", "GitBar.normGitCommitFiles(", "GitBar.normGitCommitFileDiff(", "GitBar.readCollapsed(", "GitBar.writeCollapsed(", "GitBar.readGraphChoice(", "GitGraph.readExtent(", "GitBar.graphRepo(", "GitBar.shownRepos(", "GitBar.selectRepo(", "GitBar.tidySelection(", "GitBar.syncSteps("]],
     ["GitPane", pane, ["GitBar.primaryButton(", "GitBar.hasSomethingToDo("]],
+    ["GitModel (open operation)", model, ["GitOperation.loss(", ".openOperation"]],
+    ["GitRepo", code("Models/GitModels.swift"), ["GitOperation.norm(operation)", "decode(JSONValue.self, forKey: .operation"]],
+    ["GitOperationCard", code("Code/GitOperationCard.swift"), ["operation.canContinue", "operation.title.text", "operation.hint.text", "ForEach(operation.actions"]],
     ["GitGraphSection", graph, ["GitGraph.computeLanes(", "GitGraph.continuousLanes(", "GitGraph.badges(", "GitGraph.laneGeometry(", "GitGraph.graphMaxPx(", "GitGraph.loadMore(", "GitGraph.graphState(", "GitBar.commitStatusDisplay(", "GitBar.fileKind(", "GitBar.partsPath(", "GitBar.diffPath("]],
   ]) for (const r of calls) if (!text.includes(r)) missing.push(`${location} does not call ${r}…)`);
   assert.deepEqual(missing, [], "the git sheet computes past the bound twins");

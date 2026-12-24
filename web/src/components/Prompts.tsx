@@ -157,7 +157,7 @@ export function PromptProvider({ children }: { children: React.ReactNode }) {
             onClick={(e) => e.stopPropagation()}
           >
             {question.title && <div className="mb-1.5 text-[15px] font-semibold tracking-tight">{question.title}</div>}
-            <p className="text-[13px] leading-relaxed text-fg">{question.text}</p>
+            <p className="cb-scroll max-h-[50vh] overflow-y-auto whitespace-pre-line break-words text-[13px] leading-relaxed text-fg">{question.text}</p>
             {question.checkMark && (
               <label className="mt-3 flex cursor-pointer items-center gap-2 text-[13px] text-dim" data-question-check-mark>
                 <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />

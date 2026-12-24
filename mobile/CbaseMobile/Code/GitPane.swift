@@ -72,6 +72,12 @@ final class GitModel: ObservableObject {
         case unknown
     }
 
+    /// Why "Continue", "Skip" or "Abort" did not go through, per repo — apart from `error`, which every poll clears.
+    @Published private(set) var operationErrors: [String: String] = [:]
+    /// Work would be lost: the server's question, waiting for the answer (Code/GitOperationCard.swift).
+    @Published var operationQuestion: OperationQuestion?
+    struct OperationQuestion { let repo: GitRepo; let action: String; let loss: GitOperation.Loss }
+
     enum CommitKind { case commit, push, all, amend }
 
     struct GitDiffPreview: Identifiable {
@@ -158,7 +164,8 @@ final class GitModel: ObservableObject {
     }
 
     /// Expanded under "Changes"? The user's choice, otherwise the default from first sight (`hasSomethingToDo`).
-    func isOpen(_ r: GitRepo) -> Bool { repoOpen[r.id] ?? defaultOpen[r.id] ?? GitBar.hasSomethingToDo(r.situation) }
+    /// An open operation expands its repo even if it was clean at first sight (a stop at "edit" changes no file).
+    func isOpen(_ r: GitRepo) -> Bool { repoOpen[r.id] ?? (r.openOperation != nil || (defaultOpen[r.id] ?? GitBar.hasSomethingToDo(r.situation))) }
 
     /// After a taken-over layout (event `project/layout`, `kind: "finished"`): chosen repos move along, a deleted one empties the
     /// choice. Only on THIS project's route in main (a copy does not exist while a job is running).
@@ -328,6 +335,34 @@ final class GitModel: ObservableObject {
     func pull(_ r: GitRepo) async { await run("pull", body: RepoBody(repo: r.relPath)) }
     func push(_ r: GitRepo) async { await run("push", body: RepoBody(repo: r.relPath)) }
     func fetch(_ r: GitRepo) async { await run("fetch", body: RepoBody(repo: r.relPath)) }
+    /// Continue, skip or abort the open operation AS `r` SHOWS IT (kind and state go along; the server refuses if it moved on).
+    /// `confirm` = the yes to the question that stood in `operationQuestion`; if the state changed since, the server asks anew.
+    func operate(_ r: GitRepo, _ action: String, confirm: String? = nil) async {
+        struct Body: Encodable { let repo: String; let action: String; let kind: String; let state: String; let confirm: String? }
+        guard let op = r.openOperation else { return }
+        busy = true
+        defer { busy = false }
+        operationErrors[r.id] = nil
+        do {
+            takeOver(try await answer("operation", body: Body(repo: r.relPath, action: action, kind: op.kind, state: op.state, confirm: confirm)))
+            error = ""
+        } catch is CancellationError {
+            return
+        } catch {
+            let refused = error as? APIError
+            if let loss = GitOperation.loss(refused?.body.map(JSONValue.object)) {
+                operationQuestion = OperationQuestion(repo: r, action: action, loss: loss)
+                return
+            }
+            onError?(error)
+            // The card must show the state the refusal speaks of. If nothing is open any more it goes, and the reason stands at the top.
+            await load(quiet: true)
+            if repos.first(where: { $0.id == r.id })?.openOperation == nil { self.error = error.localizedDescription; return }
+            operationErrors[r.id] = error.localizedDescription
+            repoOpen[r.id] = true
+        }
+    }
+    /// Only for a server that does not send `operation` yet.
     func mergeAbort(_ r: GitRepo) async { await run("merge-abort", body: RepoBody(repo: r.relPath)) }
 
     func checkout(_ r: GitRepo, branch: String, create: Bool) async {
@@ -588,6 +623,7 @@ struct GitPane: View {
         .onChange(of: scenePhase) {
             if scenePhase == .active { Task { await model.load(quiet: true) } }
         }
+        .modifier(GitOperationQuestion(model: model))
         .sheet(item: $model.diff) { preview in
             GitDiffSheet(preview: preview).cbSheet(.whole)
         }
@@ -813,15 +849,19 @@ struct GitRepoState: View {
     var body: some View {
         let local = (repo.upstream ?? "").isEmpty && !repo.detached && !repo.branch.isEmpty
         let marker = repo.statusError != nil ? "!" : GitBar.hasChanges(repo.situation) ? "*" : ""
+        // During a rebase HEAD is detached: the branch it belongs to stands here, not a hash, and that something is open shows here too.
+        let operation = repo.openOperation
+        let branch = operation?.branch ?? repo.branch
         HStack(spacing: 4) {
             Button { actions.branches(repo) } label: {
                 HStack(spacing: 4) {
                     Image(systemName: local ? "laptopcomputer" : "arrow.triangle.branch")
                         .font(.symbol(11))
-                    Text(repo.branch.isEmpty ? "—" : repo.branch)
+                    Text(branch.isEmpty ? "—" : branch)
                         .cbFont(12, design: .monospaced)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    if let operation { Text(L(operation.name)).cbFont(11).foregroundStyle(.orange).fixedSize() }
                     if !marker.isEmpty {
                         Text(verbatim: marker)
                             .cbFont(12, weight: .bold, design: .monospaced)
@@ -833,7 +873,7 @@ struct GitRepoState: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(repo.detached ? L("Detached HEAD") : L("Branch {name}", ["name": repo.branch]))
+            .accessibilityLabel(operation?.title.text ?? (repo.detached ? L("Detached HEAD") : L("Branch {name}", ["name": repo.branch])))
             .accessibilityHint(L("Switch or create a branch"))
             .accessibilityIdentifier("git-branch-\(repo.id)")
             if !GitBar.syncSteps(repo.situation).isEmpty {
@@ -892,7 +932,11 @@ struct GitRepoMenu: View {
             }
             .disabled(!GitBar.hasChanges(repo.situation))
             Button { actions.stashes(repo) } label: { Label(L("Stashes …"), systemImage: "tray.full") }
-            if !repo.conflicts.isEmpty {
+            if let operation = repo.openOperation {
+                Button(role: .destructive) { Task { await m.operate(repo, "abort") } } label: {
+                    Label(L("Abort {operation}", ["operation": L(operation.name)]), systemImage: "xmark.circle")
+                }
+            } else if repo.operation == nil && !repo.conflicts.isEmpty {
                 Button(role: .destructive) { Task { await m.mergeAbort(repo) } } label: {
                     Label(L("Abort merge"), systemImage: "xmark.circle")
                 }
@@ -985,6 +1029,10 @@ struct GitRepoBody: View {
         let conflicts = repo.conflicts
         let clean = staged.isEmpty && unstaged.isEmpty && conflicts.isEmpty
         VStack(alignment: .leading, spacing: 2) {
+            if let operation = repo.openOperation {
+                GitOperationCard(model: m, repo: repo, operation: operation)
+                    .padding(.bottom, 6)
+            }
             GitCommitField(model: m, repo: repo, sole: m.repos.count == 1)
                 .padding(.bottom, 6)
 
@@ -1001,12 +1049,15 @@ struct GitRepoBody: View {
                         }
                     }
                 }
-                Button(role: .destructive) { Task { await m.mergeAbort(repo) } } label: {
-                    Text(L("Abort merge")).cbFont(14, weight: .medium).frame(maxWidth: .infinity, minHeight: 36)
+                // Otherwise the way out is the card above — a conflict of `stash pop` has none.
+                if repo.operation == nil {
+                    Button(role: .destructive) { Task { await m.mergeAbort(repo) } } label: {
+                        Text(L("Abort merge")).cbFont(14, weight: .medium).frame(maxWidth: .infinity, minHeight: 36)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("git-merge-abort")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.red)
-                .accessibilityIdentifier("git-merge-abort")
             }
 
             if !staged.isEmpty {

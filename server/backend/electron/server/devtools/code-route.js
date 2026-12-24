@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { gitApply, gitBlame, gitCheckout, gitCherryPick, gitCommit, gitDiff, gitDiscard, gitFetch, gitIgnored, gitLog, gitMerge, gitMergeAbort, gitPull, gitPush, gitRebase, gitShow, gitStage, gitStageBlock, gitStashList, gitStashOp, gitStashPush, gitStashShow, gitSubmoduleStatus, gitSubmoduleUpdate, gitUnstage, gitWorktreeAdd, gitWorktreeList, gitWorktreeRemove, gitTimeAxis, listBranches, readGitTree } from "../git.js";
+import { gitApply, gitBlame, gitCheckout, gitCherryPick, gitCommit, gitDiff, gitDiscard, gitFetch, gitIgnored, gitLog, gitMerge, gitMergeAbort, gitOperation, gitPull, gitPush, gitRebase, gitShow, gitStage, gitStageBlock, gitStashList, gitStashOp, gitStashPush, gitStashShow, gitSubmoduleStatus, gitSubmoduleUpdate, gitUnstage, gitWorktreeAdd, gitWorktreeList, gitWorktreeRemove, gitTimeAxis, listBranches, readGitTree } from "../git.js";
 import { copyEntry, createEntry, deleteEntry, listDir, quickOpenFiles, readFile as readProjectFile, renameEntry, resolveInside, searchFiles, uploadFiles, writeFile as writeProjectFile } from "../files.js";
 import { abortOf, lspEditorResponse } from "../lsp/routes.js";
 import { codemapResponse } from "../codemap/index.js";
@@ -408,6 +408,8 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
   const failed = (e, otherwise) => {
     // The write lock of the setup, asked in the situation of the action (see below) — the same response as before the body.
     if (e?.situation?.setupLock) return done(409, setupRunningResponse(e.situation.setupLock));
+    // An operation git stopped in the middle of: why nothing was done, or what would be lost (../git-operation.js).
+    if (e?.refusal) return done(e.refusal.status, e.refusal.body);
     const nb = notReady(e); return nb ? done(409, nb) : done(400, otherwise ?? { error: String(e.message || e) });
   };
   // The response under a lock (terminal, debugger) — `what` is "a terminal" or "a debugger".
@@ -522,6 +524,9 @@ async function codeRouteInBody(root, sub, m, req, res, url, opts, stamp = null, 
   if (sub === "/git/stash/show" && m === "POST") { const b = await readBody(req); try { return done(200, await gitStashShow(root, b.repo || "", b.ref, g)); } catch (e) { return failed(e); } }
   if (sub === "/git/merge" && m === "POST") { const b = await readBody(req); try { const r = await gitMerge(root, b.repo || "", b.branch, g); const t = await tree(b.repo); return done(200, { ...t, conflicts: !!r.conflicts }); } catch (e) { return failed(e); } }
   if (sub === "/git/rebase" && m === "POST") { const b = await readBody(req); try { const r = await gitRebase(root, b.repo || "", b.branch, g); const t = await tree(b.repo); return done(200, { ...t, conflicts: !!r.conflicts }); } catch (e) { return failed(e); } }
+  // Continue, skip or abort the open merge, rebase, cherry-pick or revert: { action, kind, state, confirm? } — kind and state are those of
+  // `operation` in the tree the user saw; the server decides on what is open NOW. `/git/merge-abort`: apps that do not know `operation`.
+  if (sub === "/git/operation" && m === "POST") { const b = await readBody(req); try { const r = await gitOperation(root, b.repo || "", b, g); const t = await tree(b.repo); return done(200, { ...t, conflicts: !!r.conflicts }); } catch (e) { return failed(e); } }
   if (sub === "/git/merge-abort" && m === "POST") { const b = await readBody(req); try { await gitMergeAbort(root, b.repo || "", g); return done(200, await tree(b.repo)); } catch (e) { return failed(e); } }
   if (sub === "/git/blame" && m === "POST") { const b = await readBody(req); try { return done(200, await gitBlame(root, b.repo || "", b.file, g)); } catch (e) { return failed(e); } }
   // `graph` (git bar): the graph including parents, refs and `clipped` (git.js); an unknown value is a 400. Without the

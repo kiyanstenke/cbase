@@ -92,6 +92,7 @@ import test from "node:test";
 
 import * as store from "../electron/server/store.js";
 import * as gitModule from "../electron/server/git.js";
+import { OPERATION_SCRIPT } from "../electron/server/git-operation.js";
 import { BUNDLE_SCRIPT, gitCheckout, gitCommit, gitDiscard, gitStage, readGitTree } from "../electron/server/git.js";
 import { commandRun, gitHelper, gitRun, accessAsEnvironment } from "../electron/server/runtime/git-run.js";
 import { WRAPPER_PATH, openEscalations, setInProjectSeam } from "../electron/server/runtime/inProject.js";
@@ -248,7 +249,10 @@ test("(B) with an instance: the same git commands in the project container as ag
     // Discarding the untracked file is ONE `rm` in the container (no rmSync in B).
     const rmExecs = allExecs.filter((e) => command(e)[0] === "rm");
     assert.deepEqual(rmExecs.map(command), [["rm", "-rf", "--", path.join(o.location, "proj", "app", "u.txt")]]);
-    const execs = allExecs.filter((e) => command(e)[0] !== "rm");
+    // A branch switch and an abort first ask for an open operation (git-operation.js): one script each, no git call.
+    const asks = allExecs.filter((e) => command(e)[2] === OPERATION_SCRIPT);
+    assert.equal(asks.length, ANCHOR.filter((e) => e.argv?.[0] === "checkout" && !e.argv.includes("--")).length + 1, "one question per branch switch, one for the abort");
+    const execs = allExecs.filter((e) => command(e)[0] !== "rm" && !asks.includes(e));
     assert.equal(execs.length, calls.length - 6, `${execs.length} exec for ${calls.length} git calls (one per call, the bundle one for seven)`);
     for (const e of allExecs) {
       assert.equal(e.args[1], "-i");

@@ -1000,26 +1000,6 @@
   ]
  },
  {
-  "where": "B",
-  "cwd": "<T>/proj/app",
-  "prompt": "0",
-  "access": "",
-  "argv": [
-   "merge",
-   "--abort"
-  ]
- },
- {
-  "where": "B",
-  "cwd": "<T>/proj/app",
-  "prompt": "0",
-  "access": "",
-  "argv": [
-   "rebase",
-   "--abort"
-  ]
- },
- {
   "step": "ERROR abort"
  },
  {
