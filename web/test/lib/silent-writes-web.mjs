@@ -1,4 +1,5 @@
-// Finds the changes the web client sends whose failure nobody sees. A write is `api(…)` or `fetch(…)` with a method other than GET. From
+// Finds the changes the web client sends whose failure nobody sees. A write is `api(…)` or `fetch(…)` with a method other than GET (the
+// reads are followed the same way for unread-lists-web.mjs, which looks at where their value goes). From
 // there the promise is followed outwards, as it runs: through `await`, `.then`, `Promise.all`, out of the function to every place that
 // calls it (resolved by the TypeScript checker, across files, through props and callbacks) — until somebody reads the failure
 // (`told(…)`, a catch that uses its error or says a sentence), or nobody does: an empty catch, a handler that is not waited for, the
@@ -9,6 +10,12 @@ import path from "node:path";
 
 /** `files`: replaced or added texts (absolute path → text) for the counter-tests. → [{ at: "file:function", line, why, write }] */
 export function silentWrites(web, files = {}) {
+  const { requests, found } = silentRequests(parsed(web, files), (write) => write);
+  return { writes: requests.length, found };
+}
+
+/** The web client through the TypeScript checker. `src`: the prefix of its own files. */
+export function parsed(web, files = {}) {
   const ts = createRequire(path.join(web, "package.json"))("typescript");
   const cfg = ts.getParsedCommandLineOfConfigFile(path.join(web, "tsconfig.json"), { noEmit: true, incremental: false }, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} });
   const host = ts.createCompilerHost(cfg.options, true);
@@ -19,12 +26,15 @@ export function silentWrites(web, files = {}) {
   host.getSourceFile = (f, ...rest) => (files[f] === undefined ? getSourceFile(f, ...rest) : ts.createSourceFile(f, files[f], rest[0], true));
   const src = path.join(web, "src") + path.sep;
   const program = ts.createProgram([...new Set([...cfg.fileNames, ...Object.keys(files)])], cfg.options, host), checker = program.getTypeChecker();
-  const sources = program.getSourceFiles().filter((f) => path.resolve(f.fileName).startsWith(src));
+  return { ts, checker, src, sources: program.getSourceFiles().filter((f) => path.resolve(f.fileName).startsWith(src)) };
+}
 
-  const isWrite = (n) => {
+/** The requests `pick(isWrite)` takes, each with every place its promise passes (`passes`: request → nodes), and the silent ends. */
+export function silentRequests({ ts, checker, src, sources }, pick) {
+  const picked = (n) => {
     if (!ts.isCallExpression(n) || !ts.isIdentifier(n.expression) || !/^(api|fetch)$/.test(n.expression.text)) return false;
     const m = n.arguments[1] && ts.isObjectLiteralExpression(n.arguments[1]) && n.arguments[1].properties.find((p) => p.name?.getText() === "method");
-    return !!m && !/^["'`]GET["'`]$/.test(m.initializer?.getText() ?? "");
+    return pick(!!m && !/^["'`]GET["'`]$/.test(m.initializer?.getText() ?? ""));
   };
   const wrapped = (n) => ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || ts.isSatisfiesExpression(n);
   /** The function a value stands for, or undefined. */
@@ -39,7 +49,7 @@ export function silentWrites(web, files = {}) {
   const add = (fn, node) => { if (fn && src && fn.getSourceFile().fileName.startsWith(src)) (uses.get(fn) ?? uses.set(fn, []).get(fn)).push(node); };
   const writes = [];
   const collect = (n) => {
-    if (isWrite(n)) writes.push(n);
+    if (picked(n)) writes.push(n);
     if (ts.isCallExpression(n)) add(calledFunction(n), n);
     const value = ts.isIdentifier(n) || ts.isPropertyAccessExpression(n);
     if (value && n.parent && (ts.isJsxExpression(n.parent) || (ts.isCallExpression(n.parent) && n.parent.arguments.includes(n)))) add(functionOf(n), n);
@@ -147,12 +157,13 @@ export function silentWrites(web, files = {}) {
       c = p;
     }
   }
+  const passes = new Map();
   for (const w of writes) {
-    done = new Set();
+    passes.set(w, done = new Set());
     // `fetch` does not fail on a refusal: an answer nobody looks at is a silent one, too.
     let p = w.parent; while (ts.isAwaitExpression(p) || wrapped(p)) p = p.parent;
     if (w.expression.text === "fetch" && ts.isExpressionStatement(p)) finding(w, "the answer is not read", w);
     follow(w, w);
   }
-  return { writes: writes.length, found: [...found.values()].sort((a, b) => (a.write + a.at < b.write + b.at ? -1 : 1)) };
+  return { requests: writes, passes, where, found: [...found.values()].sort((a, b) => (a.write + a.at < b.write + b.at ? -1 : 1)) };
 }
