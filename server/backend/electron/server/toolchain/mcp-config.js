@@ -284,6 +284,8 @@ const MCP_CATALOG = [
   // ── Remote connectors (Streamable HTTP) ────────────────────────────────
   // Only services that take a fixed token in a header: cbase has no OAuth sign-in and does not speak the old SSE transport, so a
   // service that offers nothing else (Asana, Canva, Square, Vercel …) cannot be connected and does not stand here.
+  // Every address was asked without a token on the day the guard names (test/mcp-remote-catalog.test.js CHECKED): a new or changed one
+  // goes in there only after it answered 401.
   { key: "github-remote", label: "GitHub", description: "Official GitHub remote server: repos, issues, PRs, Actions.",
     transport: "http", command: "", args: [], env: {}, url: "https://api.githubcopilot.com/mcp",
     needs: "Enter a GitHub personal access token as the header Authorization: Bearer <token>." },
@@ -306,7 +308,7 @@ const MCP_CATALOG = [
     transport: "http", command: "", args: [], env: {}, url: "https://mcp.intercom.com/mcp",
     needs: "Enter an access token of the service as the header Authorization: Bearer <token>." },
   { key: "paypal", label: "PayPal", description: "PayPal: invoices, payments, transactions.",
-    transport: "http", command: "", args: [], env: {}, url: "https://mcp.paypal.com/http",
+    transport: "http", command: "", args: [], env: {}, url: "https://mcp.paypal.com/mcp",
     needs: "Enter an access token as the header Authorization: Bearer <token>. PayPal tokens expire after a few hours." },
   { key: "cloudflare", label: "Cloudflare", description: "Cloudflare Workers, bindings and configuration.",
     transport: "http", command: "", args: [], env: {}, url: "https://mcp.cloudflare.com/mcp",
