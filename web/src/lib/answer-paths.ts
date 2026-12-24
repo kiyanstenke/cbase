@@ -13,7 +13,10 @@ export type Bases = { root: string; cwd: string };
 // A name's characters, plus a whole `[id]` or `(group)` (route folders); a bracket around the mention does not belong to it.
 const CHARACTER = "[\\p{L}\\p{N}_@+~$.-]";
 const NAME = `(?:${CHARACTER}|\\[${CHARACTER}+\\]|\\(${CHARACTER}+\\))+`;
-const MENTION = new RegExp(`(?<![\\p{L}\\p{N}_@+~$./:%#?=&-])(/?${NAME}(?:/${NAME})*):(\\d{1,7})(?:[:-]\\d{1,7})?(?![\\p{L}\\p{N}_/:-]|\\.\\d)`, "gu");
+// Looked for in two steps, a run of names and then the line behind it: as one expression, a long run without a line would be read again from
+// every bracket in it.
+const PATH = new RegExp(`(?<![\\p{L}\\p{N}_@+~$./:%#?=&-])/?${NAME}(?:/${NAME})*`, "gu");
+const LINE = /:(\d{1,7})(?:[:-]\d{1,7})?(?![\p{L}\p{N}_/:-]|\.\d)/uy;
 const HAS_LINE = /:\d/;
 const LINK = /\]\(([^()\s]+)\)/g;
 const FENCED = /^ {0,3}(```|~~~)[\s\S]*?(?:^ {0,3}\1|$(?![\s\S]))/gm;
@@ -28,11 +31,13 @@ export function mentionsIn(text: string): { text: string; file?: FileMention }[]
   if (!HAS_LINE.test(text)) return null;
   const parts: { text: string; file?: FileMention }[] = [];
   let until = 0;
-  for (const m of text.matchAll(MENTION)) {
-    if (!/[/.]/.test(m[1]) || !/\p{L}/u.test(m[1])) continue; // `localhost:3000`, `10.0.0.1:80`, `12:30`
+  for (const m of text.matchAll(PATH)) {
+    LINE.lastIndex = m.index + m[0].length;
+    const line = LINE.exec(text);
+    if (!line || !/[/.]/.test(m[0]) || !/\p{L}/u.test(m[0])) continue; // `localhost:3000`, `10.0.0.1:80`, `12:30`
     if (m.index > until) parts.push({ text: text.slice(until, m.index) });
-    parts.push({ text: m[0], file: { path: m[1], row: rowOf(m[2]) } });
-    until = m.index + m[0].length;
+    until = m.index + m[0].length + line[0].length;
+    parts.push({ text: text.slice(m.index, until), file: { path: m[0], row: rowOf(line[1]) } });
   }
   if (!until) return null;
   if (until < text.length) parts.push({ text: text.slice(until) });

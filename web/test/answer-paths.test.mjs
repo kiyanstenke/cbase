@@ -39,6 +39,10 @@ const leaf = async (replace) => {
     assert.deepEqual(candidates("p/src/app.ts", bases), ["p/src/app.ts", "src/app.ts"], "or from the workspace");
     for (const outside of ["/etc/hosts", "/w/other/a.ts", "../a.ts", "/w/p"]) assert.deepEqual(candidates(outside, bases), [], outside);
     assert.deepEqual(filesNamed("`a.ts:1` and [b](/w/p/b.ts)\n```\nat c.ts:3\n```\nd.ts:4\n~~~\ne.ts:5", bases), ["b.ts", "a.ts", "d.ts"], "code blocks do not count, an open one neither");
+    // A long run of brackets without a line is read once, not again from each of them: a millisecond, against several seconds.
+    const began = performance.now();
+    assert.equal(named(`${"[a]".repeat(35_000)} x.ts:1`).length, 1);
+    assert.ok(performance.now() - began < 1_000, "brackets in a row");
     assert.equal(filesNamed(Array.from({ length: 500 }, (_, i) => `f${i}.ts:1`).join(" "), bases).length, 200);
 
   } finally { await b.close(); }
@@ -116,10 +120,11 @@ test("(1) what an answer's text means", () => leaf());
 test("counter-tests (1)", async () => {
   const green = [];
   for (const [name, old, fresh] of [
-    ["a host with its port counts", "if (!/[/.]/.test(m[1]) || !/\\p{L}/u.test(m[1])) continue;", ""],
+    ["a host with its port counts", "if (!line || !/[/.]/.test(m[0]) || !/\\p{L}/u.test(m[0])) continue;", "if (!line) continue;"],
     ["an address of cbase counts as a file", ' || OWN_ADDRESS.test(m[1])', ""],
     ["code blocks are read", 'message.replace(FENCED, "\\n")', "message"],
     ["only the root counts", "[`${root}/${path}`, path]", "[`${root}/${path}`]"],
+    ["a run is read again from every bracket", "(?:/${NAME})*`, \"gu\");", "(?:/${NAME})*(?=:\\\\d)`, \"gu\");"],
     ["no end to the files of one message", "f && out.size < max", "f"],
   ]) {
     try { await leaf({ [LEAF]: [[old, fresh]] }); green.push(name); } catch (e) { if (/anchor not exactly once|Build failed/.test(String(e))) throw e; }
