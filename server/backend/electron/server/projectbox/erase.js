@@ -40,7 +40,8 @@
 //        the report;
 //     7. as a check: a container with the label that is still there now is an error (500);
 //     If 3 or 7 fails, ALL rows stay (also those of the projects already removed — the message names them), so a second attempt does
-//     not take the ordinary path (no row, no docker call) and lets the rest run;
+//     not take the ordinary path (no row, no docker call) and lets the rest run. A row in `ready` goes to `error` with the reason:
+//     its container is stopped or gone (rowsToError);
 //     PHASE 3 — 8. the rows of ALL projects, only when every check has passed: from here on every switch of the projects takes the
 //        ordinary path again;
 //     9. only with purge, only after success: the folders of the copies of the project — `<data>/copies-backup/<pid>/` (bundles of
@@ -105,7 +106,7 @@ import { projectboxOps } from "./ops.js";
 import { DockerError, docker } from "./docker.js";
 import { ownKey } from "./own-labels.js";
 import { occupancyOfProject, occupancySentence, withProjectOccupancy } from "./instance.js";
-import { procedureAlive } from "./instances.js";
+import { procedureAlive, setInstanceState } from "./instances.js";
 import { relocationFolderOf } from "./journal.js";
 import { projectLocks } from "./idle.js";
 import { bringAlongNames } from "./names.js";
@@ -485,6 +486,16 @@ async function removeStopped(p, { purge, removed }) {
   if (rest.length) throw new DeleteError(T`After the deletion, containers of ${p.pid} are still there: ${rest.map(short).join(", ")} — ${alreadyRemoved()}`, { projectId: p.pid, removed: reports() });
 }
 
+// Phase 2 broke off: every container of these projects is stopped or gone, but the rows still say `ready` — a start would answer "is not
+// stopped (ready)". `error` with the reason says what is; from there a start works and so does a second deletion.
+function rowsToError(plans, e) {
+  for (const p of plans) for (const z of store.projectInstancesOf(p.pid)) {
+    try {
+      if (z.state === "ready") setInstanceState(p.pid, z.instance, "error", { error: e?.message || String(e) });
+    } catch (x) { console.error(`[projectbox] deletion ${z.identifier}: state not set: ${x?.message || x}`); }
+  }
+}
+
 async function removeAll(pids, { purge, sessionsToB }) {
   const ops = projectboxOps();
   const plans = pids.map((pid) => plan(pid, { purge, ops }));
@@ -509,7 +520,7 @@ async function removeAll(pids, { purge, sessionsToB }) {
   }
   const removed = [];
   for (const p of plans) {
-    await removeStopped(p, { purge, removed });
+    try { await removeStopped(p, { purge, removed }); } catch (e) { rowsToError(plans, e); throw e; }
     removed.push(p);
   }
   // 8. The rows — only now, for all.

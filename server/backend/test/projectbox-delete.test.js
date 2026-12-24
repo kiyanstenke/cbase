@@ -73,6 +73,7 @@ import { volumeName } from "../electron/server/projectbox/creation.js";
 import { docker } from "../electron/server/projectbox/docker.js";
 import { createInstance, withProjectOccupancy } from "../electron/server/projectbox/instance.js";
 import { setInstanceState, withProcedure } from "../electron/server/projectbox/instances.js";
+import { instanceStart } from "../electron/server/projectbox/instance-stop.js";
 import { relocationFolderOf, createRelocationLocation, relocationTime } from "../electron/server/projectbox/journal.js";
 import { projectLocked, projectLock } from "../electron/server/projectbox/idle.js";
 import { deleteProjectbox, setCopyDeleteStep } from "../electron/server/projectbox/erase.js";
@@ -394,6 +395,34 @@ test("a failing stop: 500, nothing deleted", async () => {
       assert.ok(store.projectInstance(s.projectId));
       assert.equal(Object.values(fd.state().container).length, 1);
       assert.equal(Object.values(fd.state().networks).length, 1);
+    } finally { cleanUp(open); }
+  });
+});
+
+// COUNTER-TEST: erase.js removeAll without rowsToError ⇒ red (`ready` over a stopped container; the start answers 409).
+test("a failing rm: 500, the row says `error` with the reason and can be started — and deleting again clears it", async () => {
+  await withAgentsServer(async (ctx) => {
+    const open = [];
+    try {
+      const { s, fd, row } = await withInstance(ctx, open);
+      const bin = path.join(ctx.root, "docker-without-rm");
+      fs.writeFileSync(bin, `#!/bin/sh\nif [ "$1" = rm ]; then echo "Error response from daemon: device or resource busy" >&2; exit 1; fi\nexec '${fd.bin}' "$@"\n`);
+      fs.chmodSync(bin, 0o755);
+      const r = await withOps({ bin }, () => erase(ctx.base, "projects", s.projectId));
+      assert.equal(r.status, 500, JSON.stringify(r.body));
+      const z = store.projectInstance(s.projectId);
+      assert.deepEqual([z.state, z.error], ["error", r.body.error]);
+      assert.match(z.error, /gestoppt, aber nicht entfernt: .*resource busy/);
+      assert.equal(fd.state().container[row.containerId]?.status ?? Object.values(fd.state().container)[0].status, "exited");
+      store.changeProjectInstance(s.projectId, "main", { convertedAt: Date.now() });
+      await withOps(fd, async () => {
+        const start = instanceStart(s.projectId, "main"); // from `ready` it would throw INSTANCE_NOT_STOPPED
+        assert.equal(start.kind, "start");
+        await start.promise;
+      });
+      const again = await withOps(fd, () => erase(ctx.base, "projects", s.projectId));
+      assert.equal(again.status, 200, JSON.stringify(again.body));
+      assert.equal(store.projectInstance(s.projectId), null);
     } finally { cleanUp(open); }
   });
 });
