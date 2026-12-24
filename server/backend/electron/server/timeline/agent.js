@@ -32,8 +32,8 @@ export const AGENT_FIELDS = Object.freeze({
 export const isTimelineAgent = (agent) => agent?.timeline === true;
 
 // The fields of the OTHER actions (`revision`: the own object of the tool's `revise`). Weaker models fill them along; what they
-// sent for this action is complete without them. They are dropped and NAMED in the answer (`ignored`) — rejecting them made such
-// a model repeat the same call until the step cap. A field no action knows (a typo) is still rejected.
+// sent for this action is complete without them. They are dropped and NAMED in the answer (`ignored`), in a rejection too —
+// rejecting them made such a model repeat the same call until the step cap. A field no action knows (a typo) is still rejected.
 const FOREIGN = new Set([...Object.values(AGENT_FIELDS).flat(), "revision"].filter((k) => !MARKERS.includes(k)));
 
 const marker = (v) => (typeof v === "string" ? v.trim() : "");
@@ -78,8 +78,13 @@ export async function timelineAgentAction(proj, body, { now = Date.now(), isTime
   const takes = AGENT_FIELDS[body.action].filter((k) => !MARKERS.includes(k)).join(", ");
   if (unknown.length) return no(400, "BODY", T`Unknown fields for ${body.action}: ${unknown.join(", ")} — nothing written. ${body.action} takes only: ${takes}.`).error;
   if (ignored.length) body = Object.fromEntries(Object.entries(body).filter(([k]) => !ignored.includes(k)));
-  const done = (status, id) => ({ status, body: { ok: true, event: timelineEvent(proj.id, id), ...(ignored.length ? { ignored } : {}) } });
-  const runId = m.run.id;
+  const r = await carryOut(proj, body, { runId: m.run.id, now, isTimeline, checkCommit });
+  return ignored.length ? { status: r.status, body: { ...r.body, ignored } } : r;
+}
+
+// The action itself, on a checked body with only its own fields.
+async function carryOut(proj, body, { runId, now, isTimeline, checkCommit }) {
+  const done = (status, id) => ({ status, body: { ok: true, event: timelineEvent(proj.id, id) } });
 
   if (body.action === "enter") {
     const p = await checkEnter(proj, body, checkCommit ? { checkCommit } : {});

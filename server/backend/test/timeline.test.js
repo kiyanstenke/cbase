@@ -215,6 +215,9 @@ test("(3) Agent path: marker 403, switch 409, checks 400/409, anchor on a real r
     r = await tun({ ...base, title: "d", citation: { kind: "tool", row: zD }, revision: { title: "x" }, collectionId: a.id, parts: [b.id], eventId: "tl_x", justification: "because" });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.deepEqual([...r.body.ignored].sort(), ["collectionId", "eventId", "justification", "parts", "revision"]);
+    // A rejection names them too: the model corrects the call from this answer, and it holds the call for complete.
+    const rejected = await tun({ ...base, kind: "feature", title: "e", citation: { kind: "tool", row: zD }, eventId: "tl_x" });
+    assert.deepEqual([rejected.status, rejected.body.ok, rejected.body.code, rejected.body.ignored], [400, false, "KIND", ["eventId"]], JSON.stringify(rejected.body));
     const d = r.body.event;
     assert.equal(d.title, "d");
     assert.deepEqual([(await tun({ action: "collect", collectionId: d.id, parts: [b.id] })).body.code], ["ALREADY_COLLECTED"]);
