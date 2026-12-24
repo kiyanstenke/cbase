@@ -13,15 +13,17 @@
 // say the same because it is the same text. Guard: server/backend/test/detach-rule.test.js.
 //
 // The detection is deliberately modest (word level, no shell grammar). Judged are only the parts a shell runs (mcp/here-docs.js): the
-// text of a here-document is data, unless a shell takes it (`bash <<EOF`), and in one with an unquoted delimiter every `$(…)` and
-// backtick is run all the same. Detected there, outside quotes and comments:
+// text of a here-document is data, unless a shell takes it (`bash <<EOF`) or the rest of the command may run what it was written to,
+// and in one with an unquoted delimiter every `$(…)` and backtick is run all the same. Detected there, outside quotes and comments:
 //   run_in_background: true · nohup · setsid · disown · daemonize · start-stop-daemon · `screen` with -d/-dm… · `tmux new|new-session`
 //   with -d · a single `&` as a control character (end or before the next command) — unless the same part contains `wait` (then
 //   the shell itself waits for its children, and that is allowed).
 // Not refused: `&&`, `&>`, `&>>`, `>&`, `2>&1`, `|&`, `<&`, a `&` in quotes, `\&`.
-// Known gaps (honestly): a detach inside a script the command calls (`./start.sh`), in `bash -c "…"`/`sh -c '…'` (the inner text is
-// a string), via `eval`, in a program of another language in a here-document, via `systemd-run`, `at`, `(cmd &)` with `wait`
-// elsewhere, or a program that daemonizes itself (`docker run -d`, `pm2 start`). The prompt catches those.
+// Known gaps (honestly): a detach inside a script the command calls (`./start.sh`), in a `$(…)` between double quotes, in
+// `bash -c "…"`/`sh -c '…'` (the inner text is a string), via `eval`, via `systemd-run`, `at`, `(cmd &)` with `wait` elsewhere, or a
+// program that daemonizes itself (`docker run -d`, `pm2 start`); of a here-document: a text that another program than a shell starts
+// (a Python program, a Makefile, the scripts of a package.json, `crontab -`), and a script without the ending `sh` that was
+// executable before and stands behind another command (`caffeinate ./run`). The prompt catches those.
 //
 // A leaf (it imports only the leaf here-docs.js): the hook process, the MCP server and the server read it.
 import { runParts } from "./here-docs.js";
@@ -94,7 +96,10 @@ export function detachReason(input, { monitor = true } = {}) {
   const e = input && typeof input === "object" ? input : {};
   const text = monitor ? DETACH_REFUSAL : DETACH_REFUSAL_WITHOUT_MONITOR;
   if (e.run_in_background === true || e.run_in_background === "true") return { form: "run_in_background", text };
-  for (const part of runParts(typeof e.command === "string" ? e.command : "")) {
+  const command = typeof e.command === "string" ? e.command : "";
+  let parts;
+  try { parts = runParts(command); } catch { parts = [command]; } // unread: the whole command, as strictly as one without a here-document
+  for (const part of parts) {
     const form = detachedForm(part);
     if (form) return { form, text };
   }

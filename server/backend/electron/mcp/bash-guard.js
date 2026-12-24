@@ -4,7 +4,7 @@
 // main agent, subagent, workflow agent alike. Reads the hook input from stdin (`{ hook_event_name, tool_name, tool_input }`) and
 // answers with `permissionDecision: "deny"` plus the reason: the CLI hands the reason to the model as a tool result, the turn goes
 // on (measured on 2.1.296). Allowed ⇒ no output, exit 0. A broken input does NOT refuse (exit 0): the guard must not block an
-// ordinary command just because it stumbles itself.
+// ordinary command just because it stumbles itself. A command it did read but cannot judge (an exception in the rule) IS refused.
 //
 // Runs in the CLI's process — in a project container there, with the same path as the MCP server (mcp/cbase-mcp.js).
 //
@@ -14,7 +14,7 @@
 // `system/hook_progress` (measured on 2.1.296). Afterwards exit 0 without output: the command starts. A refused command never waits.
 // `--no-monitor`: a run without cbase_monitor (subagent, workflow agent, outer loop) — the refusal names the way it has.
 // Without an argument the hook is exactly the plain one.
-import { detachReason } from "./detach-rule.js";
+import { DETACH_REFUSAL, DETACH_REFUSAL_WITHOUT_MONITOR, detachReason } from "./detach-rule.js";
 import { endText, waitForCpu, waitText } from "./cpu-saver.js";
 
 const CPU_WAIT = process.argv.includes("--cpu-wait");
@@ -27,7 +27,8 @@ process.stdin.on("end", () => {
   let e = null;
   try { e = JSON.parse(raw); } catch { process.exit(0); }
   if (!e || e.tool_name !== "Bash") process.exit(0);
-  const reason = detachReason(e.tool_input, { monitor: MONITOR });
+  let reason;
+  try { reason = detachReason(e.tool_input, { monitor: MONITOR }); } catch { reason = { text: MONITOR ? DETACH_REFUSAL : DETACH_REFUSAL_WITHOUT_MONITOR }; }
   if (!reason) {
     if (!CPU_WAIT) process.exit(0);
     waitForCpu({ atBegin: (state) => process.stderr.write(waitText(state) + "\n") })

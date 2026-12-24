@@ -12,7 +12,8 @@
 // command, `$(…)` and backticks behind an unquoted delimiter.
 //
 // COUNTER-TESTS: detach-rule.js with `[command]` instead of `runParts(command)` turns (5) "data" red; here-docs.js `isRun` with
-// `return false` turns (5) "run" red, without `substitutionsIn` (5) "substitution" red; removing `if (before === ">" …) return false` in detach-rule.js turns "2>&1 allowed" red; removing the line
+// `return false` turns (5) "run" red, with `return true` (5) "data"; without `substitutionsIn` (5) "substitution" red; here-docs.js
+// without the caps turns (6) red, bash-guard.js without its catch as well; removing `if (before === ">" …) return false` in detach-rule.js turns "2>&1 allowed" red; removing the line
 // `args.push("--settings", bashGuardSettings())` in connectors/claude.js turns (3) red; `permissionDecision: "deny"` →
 // "allow" in bash-guard.js turns (2) red; removing `${DETACH_RULE}` in system-prompt.js turns (4) red.
 import assert from "node:assert/strict";
@@ -23,6 +24,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { DETACH_REFUSAL, DETACH_RULE, detachReason, withoutQuotes } from "../electron/mcp/detach-rule.js";
+import { runParts } from "../electron/mcp/here-docs.js";
 import { MONITOR_RULE } from "../electron/mcp/monitor-rule.js";
 import { bashGuardSettings, buildClaudeChatArgs } from "../electron/server/providers/connectors/claude.js";
 
@@ -83,6 +85,7 @@ test("(1) detection: every detaching form refused with the refusal text, no fals
 });
 
 const doc = (head, body, { end = "EOF", tail = "" } = {}) => `${head}\n${body}\n${end}${tail}`;
+const SCRIPT = (tail) => doc("cat > x.sh <<'EOF'", "./server &", { tail: `\n${tail}` });
 const DATA = [
   ["a file", doc("cat > notes.md <<'EOF'", "a & b\nnohup and setsid are forbidden, don't")],
   ["an unquoted delimiter without a command in it", doc("cat > notes.md <<EOF", "salt & pepper cost \\$(nohup x) and $((6 & 3))")],
@@ -92,6 +95,16 @@ const DATA = [
   ["a tab-indented end", doc("cat <<-'EOF' > f", "\ta & b", { end: "\tEOF" })],
   ["two on one line", "cat <<'A' <<\"B\"\na & b\nA\nc & d\nB\necho done"],
   ["a file, while a shell runs another one", doc("cat > notes.md <<'EOF'", "a & b", { tail: "\nbash build.sh" })],
+  ["a file, while a shell runs another one with its own options", doc("cat > docs/notes.md <<'EOF'", "a & b", { tail: "\ngit add docs/notes.md && FORCE=1 bash -e ./scripts/build.sh --all 2>&1 | tail -5" })],
+  ["a file in a group, a shell beside it", doc("(cd sub && cat > notes.md <<'EOF'", "a & b", { tail: "\nbash build.sh)" })],
+  ["a file named by a variable, a shell beside it", doc("OUT=notes.md\ncat > \"$OUT\" <<'EOF'", "a & b", { tail: "\nbash build.sh; cat \"$OUT\"" })],
+  ["a commit message, a shell with a variable beside it", doc("git commit -F - <<'EOF'", "a & b", { tail: "\nbash \"$BUILD\"; ssh host \"cd $DIR && git pull\"" })],
+  ["a commit message in a substitution, a shell with a variable beside it", doc("git commit -m \"$(cat <<'EOF'", "a & b", { tail: "\n)\" && sh \"$BUILD\"" })],
+  ["a pull request text", doc("gh pr create --title x --body \"$(cat <<'EOF'", "a & b", { tail: "\n)\"; bash build.sh" })],
+  ["a file, then npm test and a search for a shell", doc("cat > notes.md <<'EOF'", "a & b", { tail: "\nnpm test; ps aux | grep ssh" })],
+  ["a program in another language, then run", doc("cat > x.py <<'EOF'", "print(a & b)", { tail: "\npython3 x.py; bash build.sh" })],
+  ["the same by its first line", doc("cat > x <<'EOF'", "#!/usr/bin/env python3\nprint(a & b)", { tail: "\nchmod +x x && ./x" })],
+  ["a script that is only written", SCRIPT("chmod +x x.sh; git add x.sh; mv x.sh bin/")],
   ["a delimiter inside the text", doc("cat <<'EOF'", "use cat <<X & then\n EOF")],
 ];
 const RUN = [
@@ -110,12 +123,40 @@ const RUN = [
   ["a script run by a shell", doc("cat > /tmp/x.sh <<'EOF'", "./server &", { tail: "\nbash /tmp/x.sh" }), "&"],
   ["a script run by its path", doc("tee x.sh <<'EOF' >/dev/null", "./server &", { tail: "\nchmod +x x.sh && ./x.sh" }), "&"],
   ["a sourced file", doc("cat > env.sh <<'EOF'", "./server &", { tail: "\n. ./env.sh" }), "&"],
+  ["a file moved, then run", SCRIPT("mv x.sh y.sh; bash y.sh"), "&"],
+  ["a file copied by cat, then run", SCRIPT("cat x.sh > y; sh y"), "&"],
+  ["a file piped into a shell", SCRIPT("cat x.sh | bash"), "&"],
+  ["a file as the input of a shell", SCRIPT("bash < x.sh"), "&"],
+  ["a file read by a substitution of a shell", SCRIPT("bash -c \"$(cat x.sh)\""), "&"],
+  ["a file behind an assignment", SCRIPT("PORT=3000 ./x.sh"), "&"],
+  ["a file without an ending behind an assignment", doc("cat > run <<'EOF'", "./server &", { tail: "\nPORT=3000 ./run" }), "&"],
+  ["a file as the condition of an if", SCRIPT("if ./x.sh; then echo ok; fi"), "&"],
+  ["a file behind a redirection", SCRIPT(">log 2>&1 ./x.sh"), "&"],
+  ["a file behind any other command", SCRIPT("caffeinate ./x.sh"), "&"],
+  ["a file started by find", SCRIPT("find . -name x.sh -exec {} \\;"), "&"],
+  ["a file without an ending, made executable", doc("cat > run <<'EOF'", "./server &", { tail: "\nchmod +x run; timeout 5 ./run" }), "&"],
+  ["a pattern run by a shell", SCRIPT("for f in *.sh; do bash \"$f\"; done"), "&"],
+  ["a list piped into a shell", SCRIPT("ls | xargs -n1 bash"), "&"],
+  ["a file named by a variable", doc("F=x.sh\ncat > \"$F\" <<'EOF'", "./server &", { tail: "\nbash \"${F}\"" }), "&"],
+  ["a file named by a variable, run by its name", doc("F=x.sh\ncat > \"$F\" <<'EOF'", "./server &", { tail: "\nbash x.sh" }), "&"],
+  ["a variable, then bash -c", doc("S=$(cat <<'EOF'", "./server &", { tail: "\n)\nbash -c \"$S\"" }), "&"],
+  ["a variable run as a command", doc("S=$(cat <<'EOF'", "./server &", { tail: "\n)\n$S" }), "&"],
+  ["read, then eval", doc("read -r -d '' S <<'EOF'", "./server &", { tail: "\neval \"$S\"" }), "&"],
+  ["a group with a shell in it", doc("(cd x && bash) <<'EOF'", "./server &"), "&"],
+  ["a pipe into a group with a shell in it", doc("cat <<'EOF' | (cd x; bash)", "./server &"), "&"],
+  ["the shell in a variable", doc("\"$BASH\" <<'EOF'", "./server &"), "&"],
+  ["the shell in a variable with a default", doc("${SHELL:-/bin/bash} <<'EOF'", "./server &"), "&"],
+  ["a function with a shell in it", doc("run() { bash -s; }\nrun <<'EOF'", "./server &"), "&"],
+  ["a channel of its own that a shell reads", doc("exec 3<<'EOF'", "./server &", { tail: "\nbash <&3" }), "&"],
   ["a here-document in one that is run", "bash <<'A'\ncat <<'B'\na & b\nB\n./server &\nA", "&"],
 ];
 const AROUND = [
   ["$(…) behind an unquoted delimiter", doc("cat <<EOF", "log: $(nohup ./x)"), "nohup"],
   ["the same inside double quotes", doc("git commit -m \"$(cat <<EOF", "log: $(./server & echo $!)", { tail: "\n)\"" }), "&"],
   ["a backtick behind an unquoted delimiter", doc("cat <<EOF", "run `setsid ./x` first"), "setsid"],
+  ["$(…) in arithmetic", doc("cat <<EOF", "$(( $(./server & echo 1) + 1 ))"), "&"],
+  ["$(…) between quotes, expanded before the shell takes the text", doc("bash <<EOF", "echo '$(./server &)'"), "&"],
+  ["a group behind $( is no arithmetic", doc("cat <<EOF", "$((./server &) | (cat))"), "&"],
   ["the command behind the text", doc("cat <<'EOF' > f", "don't", { tail: "\n./server &" }), "&"],
   ["the command in front of it", doc("./server & cat <<'EOF'", "wait for it"), "&"],
   ["no closing line", "cat <<'EOF'\n./server &", "&"],
@@ -128,6 +169,21 @@ test("(5) here-documents: data refuses nothing, what a shell runs of it is judge
   for (const [what, command] of DATA) assert.equal(detachReason({ command }), null, `data wrongly refused: ${what}`);
   for (const [what, command, form] of RUN) assert.equal(detachReason({ command })?.form, form, `run by a shell, not refused: ${what}`);
   for (const [what, command, form] of AROUND) assert.equal(detachReason({ command })?.form, form, `substitution or surroundings, not refused: ${what}`);
+});
+
+test("(6) above the caps, and on any exception, the whole command is judged — quickly, and never let through", () => {
+  const many = "cat <<'EOF' > f\na\nEOF\n".repeat(4000);
+  const cases = { "many here-documents": many, "many without an end": "cat <<EOF\n".repeat(10_000), "deep groups": `cat <<EOF\nEOF\n${"(".repeat(20_000)}`,
+    "deep substitutions": `cat <<EOF\n${"$(".repeat(20_000)}\nEOF`, "deep arithmetic": `cat <<EOF\n${"$((".repeat(20_000)}\nEOF` };
+  for (const [what, command] of Object.entries(cases)) {
+    assert.deepEqual(runParts(command), [command], `${what}: unread`);
+    assert.equal(detachReason({ command: `${command}\n./server &` })?.form, "&", what);
+  }
+  // An input whose reading throws: the hook refuses instead of ending with an error, which the CLI would take for a yes.
+  const r = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent("String.prototype.trim = () => { throw new Error('broken'); };")}`, WATCH],
+    { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "ls" } }), encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision, "deny");
 });
 
 const watch = (input, raw = null) => spawnSync(process.execPath, [WATCH], { input: raw ?? JSON.stringify(input), encoding: "utf8" });
