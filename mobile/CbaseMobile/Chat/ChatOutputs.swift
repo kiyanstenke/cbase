@@ -46,6 +46,16 @@ private func outputKind(_ name: String) -> OutputKind {
     return (image, FileViewer.live(name), FileViewer.draws(name) || ext == "svg", ext == "pdf", officeExtensions.contains(ext))
 }
 
+/// The text of a file, or nil: UTF-16 by its byte order mark, otherwise a NUL byte means no text, whatever the name says (the rule of
+/// server runtime/file-kinds.js `textBytes`).
+private func readableText(_ data: Data) -> String? {
+    if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+        guard let text = String(data: data, encoding: .utf16), !text.contains("\0") else { return nil }
+        return text
+    }
+    return data.contains(0) ? nil : String(decoding: data, as: UTF8.self)
+}
+
 /// A PDF document, scrolled and zoomed by PDFKit itself.
 private struct PDFDocumentView: UIViewRepresentable {
     let document: PDFDocument
@@ -456,17 +466,21 @@ struct OutputFileView: View {
                 let data = kind.office ? try await model.outputPreviewPDF(entry) : try await model.outputData(entry)
                 pdf = PDFDocument(data: data)
                 if pdf == nil { error = L("The document could not be converted.") }
+                return
+            } catch let refused as APIError where refused.status == 415 && entry.name.lowercased().hasSuffix(".key") && entry.size <= previewMax {
+                // The server looked into it: no Keynote document but a private key — read as text below.
             } catch {
                 if Task.isCancelled { return }
                 self.error = error.localizedDescription
+                return
             }
-            return
         }
-        guard kind.image || (kind.text && entry.size <= previewMax) else { return }
+        guard kind.image || kind.office || (kind.text && entry.size <= previewMax) else { return }
         do {
             let data = try await model.outputData(entry)
             if kind.image { image = UIImage(data: data) }
-            else if !data.contains(0) { text = String(decoding: data, as: UTF8.self) } // a NUL byte: no text, whatever the name says
+            else if let read = readableText(data) { text = read }
+            else { error = L("This file holds binary data and cannot be shown as text.") }
         } catch {
             if Task.isCancelled { return }
             self.error = error.localizedDescription

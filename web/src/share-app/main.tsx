@@ -123,7 +123,7 @@ function App() {
     );
   }
   const address = (path: string) => fileAddress(path, shared.version);
-  const kind = viewKind(shared.path);
+  const kind = viewKind(shared.path, shared.text === null ? "" : "text/plain"); // the gateway decided over the content
   const media = !textKind(kind);
   const until = shared.expiresAt ? new Date(shared.expiresAt).toLocaleDateString(document.documentElement.lang, { day: "numeric", month: "long", year: "numeric" }) : null;
   return (
@@ -142,7 +142,7 @@ function App() {
             ? <div className="grid flex-1 place-items-center p-6 text-[12.5px] text-dim">{t("No preview is available for this file type.")}</div>
             : <Format kind={kind} path={shared.path} name={shared.name} text={null} url={address(shared.path)} />
         ) : shared.text == null ? (
-          <div className="grid flex-1 place-items-center p-6 text-[12.5px] text-dim">{t("No preview is available for this file type.")}</div>
+          <div className="grid flex-1 place-items-center p-6 text-[12.5px] text-dim">{t(shared.tooBig ? "No preview is available for this file type." : "This file holds binary data and cannot be shown as text.")}</div>
         ) : kind === "markdown" ? (
           <Reader text={shared.text} path={shared.path} imageUrl={address} onFile={() => {}} surfaceRef={place.surface} onDrawn={place.drawn} anchor={decodeURIComponent(location.hash.slice(1)) || null} />
         ) : (

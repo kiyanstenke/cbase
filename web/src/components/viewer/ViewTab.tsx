@@ -7,7 +7,7 @@
 // tree or an HTML page with a switch between the rendered view and the source.
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { hasPreview, textKind, viewKind } from "@/lib/viewer/kind";
+import { contentDecides, hasPreview, textKind, viewKind } from "@/lib/viewer/kind";
 import { siblingSource, sourceName, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { openViewTab, takeViewAnchor } from "@/lib/chat-tabs";
 import { Format, Live } from "@/components/viewer/lazy";
@@ -27,7 +27,7 @@ export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
   const [binary, setBinary] = useState(false);
   const [full, setFull] = useState(false);
   const [anchor] = useState(() => takeViewAnchor(tabKey));
-  const kind = viewKind(source.path);
+  const kind = viewKind(source.path, contentDecides(source.path) ? "text/plain" : ""); // read first, `binary` when it is none
   const media = !textKind(kind);
   const [rendered, setRendered] = useState(true);
 
@@ -53,7 +53,7 @@ export function ViewTab({ source, tabKey, nudge, workspaceId, chatId }: {
       return (
         <div className="grid min-h-0 flex-1 place-items-center p-6 text-center text-[12.5px] text-dim">
           <div>
-            <p>{t("No preview is available for this file type.")}</p>
+            <p>{t(binary ? "This file holds binary data and cannot be shown as text." : "No preview is available for this file type.")}</p>
             <a href={fileUrl(source, source.path, false)} download={sourceName(source)} className="mt-1 inline-block font-medium text-accent hover:underline">{t("Download")}</a>
           </div>
         </div>

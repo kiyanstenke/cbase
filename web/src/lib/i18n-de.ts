@@ -991,6 +991,7 @@ export const DE: Record<string, string> = {
   "Hide their version": "Andere Fassung ausblenden",
   "No artifact open": "Kein Artefakt geöffnet",
   "No preview is available for this file type.": "Für diesen Dateityp gibt es keine Vorschau.",
+  "This file holds binary data and cannot be shown as text.": "Diese Datei enthält Binärdaten und lässt sich nicht als Text zeigen.",
   "You can download the file.": "Du kannst die Datei herunterladen.",
   "Close (Esc)": "Schließen (Esc)",
   "Forging": "Schmiedet",

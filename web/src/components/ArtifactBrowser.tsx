@@ -44,11 +44,13 @@ export interface ChatArtifactContent extends ChatArtifact {
   truncated: boolean;
   encoding: "utf8" | "base64";
   content: string;
+  /** A text in another encoding than UTF-8: shown, not edited (the server would refuse to write over it). */
+  readOnly?: boolean;
 }
 
 /** Reading the open file, beside its content: a failed reading is a state of its own and NEVER the content — the error's text would be
- *  editable, and a save would write it over the file. `missing`: there is no such file. */
-export type ArtifactReading = "idle" | "loading" | { error: string; missing: boolean };
+ *  editable, and a save would write it over the file. `missing`: there is no such file. "binary": it was read and is no text. */
+export type ArtifactReading = "idle" | "loading" | "binary" | { error: string; missing: boolean };
 export const failedReading = (e: unknown): ArtifactReading => ({ error: String((e as Error)?.message || e), missing: (e as { httpStatus?: number })?.httpStatus === 404 });
 
 // An artifact is unique by chat origin + path — in a folder two chats can carry the same path (both "plan.md"), and the
@@ -386,7 +388,8 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
   const [missing, setMissing] = useState("");
   // There is NO switch between reading and editing: the text stands as it reads and can be touched. It is editable only when
   // the FULL content is present — a truncated copy (>1 MiB) would shrink the file to the preview on save.
-  const canEdit = !!onSave && content?.encoding === "utf8" && !content.truncated && !loading;
+  const editable = content?.encoding === "utf8" && !content.truncated && !content.readOnly ? content : null;
+  const canEdit = !!onSave && !!editable && !loading;
   const [draft, setDraft] = useState("");
   const fileKey = artifactKey(artifact);
   // State the draft is based on. It decides "changed?" AND goes to the server as expectedSha256 — not the file's current state,
@@ -491,7 +494,7 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
       if (m && kept) { setBase({ key: fileKey, sha: kept.sha, text: m.saved, ending: kept.crlf ? "\r\n" : "\n" }); setDraft(m.editor); }
       return;
     }
-    if (content.encoding !== "utf8" || content.truncated) { if (!dirtyRef.current) setBase(null); return; }
+    if (!editable) { if (!dirtyRef.current) setBase(null); return; }
     if (awaiting) {
       if (content.sha256 !== awaiting) return;
       setAwaiting("");
@@ -525,7 +528,7 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
   // The choice after a change elsewhere: take the other version, or keep this text ON it — the next save then names the version just
   // seen, so a still newer one is asked about again.
   // While its newest version could not be read there is nothing to take: the own text only goes for one that is there.
-  const theirs = !failed && content?.encoding === "utf8" && !content.truncated ? content : null;
+  const theirs = !failed ? editable : null;
   const takeTheirs = (take: boolean) => {
     if (!theirs) return;
     const text = norm(theirs.content);
@@ -885,7 +888,7 @@ export function ArtifactModal({ artifact, content, reading, onReread, downloadUr
           ) : failed ? null : (
             <div className="grid h-full place-items-center px-5 text-center text-[12.5px] text-dim">
               <div>
-                <p>{t("No preview is available for this file type.")}</p>
+                <p>{t(reading === "binary" || content ? "This file holds binary data and cannot be shown as text." : "No preview is available for this file type.")}</p>
                 <p className="mt-1">{t("You can download the file.")}</p>
               </div>
             </div>

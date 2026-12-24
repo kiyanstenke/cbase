@@ -84,16 +84,24 @@ export function backendRoutes(s, path) {
 
 // ── What a file may show next to it ──
 // The kinds the page draws from the file's ADDRESS (or not at all): their text is never read. Everything else is text or not by its
-// CONTENT. A copy of the non-text kinds of the table server/backend/electron/server/runtime/file-kinds.js — the gateway is rolled out on
-// its own and imports nothing of the backend; web/test/file-kinds.test.mjs binds the two.
+// CONTENT, a `.key` too (a Keynote document or a private key). A copy of the non-text kinds of the table
+// server/backend/electron/server/runtime/file-kinds.js — the gateway is rolled out on its own and imports nothing of the backend;
+// web/test/file-kinds.test.mjs binds the two.
 export const DRAWN_FROM_ADDRESS = new Set(("png jpg jpeg gif webp avif bmp ico svg mp3 wav ogg oga m4a aac flac opus weba mp4 m4v webm mov ogv pdf "
-  + "docx doc pptx ppt pps ppsx key xlsx xls odt odp ods rtf "
+  + "docx doc pptx ppt pps ppsx xlsx xls odt odp ods rtf "
   + "zip gz tgz bz2 xz 7z rar tar jar war apk ipa dmg iso exe dll so dylib bin o a class wasm pyc sqlite sqlite3 db "
   + "woff woff2 ttf otf eot psd ai sketch fig heic heif apng tif tiff mkv avi wmv mpg mpeg epub numbers pages").split(" "));
 const MARKDOWN_EXT = new Set(["md", "markdown", "mdown", "mkd", "mdx"]);
 const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp", "ico"]);
 const ext = (p) => { const n = p.split("/").pop() ?? ""; const i = n.lastIndexOf("."); return i > 0 ? n.slice(i + 1).toLowerCase() : n.toLowerCase(); };
 export const maybeText = (p) => !DRAWN_FROM_ADDRESS.has(ext(p));
+/** An output's bytes as text, or null: UTF-16 by its byte order mark, otherwise no NUL byte (runtime/file-kinds.js `textBytes`). */
+function outputText(bytes) {
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "";
+  if (!utf16) return bytes.includes(0) ? null : bytes.toString("utf8");
+  const text = new TextDecoder(utf16).decode(bytes);
+  return text.includes("\0") ? null : text;
+}
 export const isImagePath = (p) => IMAGE_EXT.has(ext(p));
 
 /** A reference of `file` resolved to a path from the source root, as the web does (web/src/lib/md-preview.ts `resolveReference`). */
@@ -299,7 +307,7 @@ export function publicLinks(deps) {
   const portOf = (row) => deps.backend(row.user_id).then((b) => b.port, () => null);
 
   /** The current text of the shared file (null for a file that is not text), read from the owner's container. The backend decides over an
-   *  artifact's content; an output comes raw, and a NUL byte in it is no text. */
+   *  artifact's content; an output comes raw, and the same rule is applied here (`outputText`). */
   async function currentText(port, source) {
     if (!maybeText(source.path)) return { text: null, truncated: false };
     const routes = backendRoutes(source, source.path);
@@ -312,7 +320,7 @@ export function publicLinks(deps) {
     const r = await deps.fetchRaw(port, routes.raw, { deadlineMs: 15_000, capBytes: TEXT_LIMIT });
     if (r.error === "too-big") return { text: null, truncated: true, tooBig: true };
     if (r.error || r.status !== 200) return { error: r.status === 404 ? 404 : 502 };
-    return { text: r.body.includes(0) ? null : r.body.toString("utf8"), truncated: false };
+    return { text: outputText(r.body), truncated: false };
   }
 
   /** Whether the link is what it was before a wait (a container may take a while to start): neither ended nor given another password. */

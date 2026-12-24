@@ -14,7 +14,7 @@
 // The extensions and types are a copy of the server's ONE table (server/backend/electron/server/runtime/file-kinds.js);
 // web/test/file-kinds.test.mjs binds both, the gateway's copy and the app's. What a name does not say is decided by the content: the
 // server types an artifact with an unknown name over its text as text/plain, and a loaded text with a NUL byte has no preview
-// (components/viewer/viewer-file.ts `loadText`).
+// (components/viewer/viewer-file.ts `loadText`): the view then says that the file holds binary data.
 
 export type ViewKind = "markdown" | "code" | "table" | "tree" | "html" | "image" | "audio" | "video" | "pdf" | "office" | "none";
 
@@ -43,10 +43,14 @@ export function extensionOf(path: string): string {
   return dot < 0 ? "" : name.slice(dot + 1);
 }
 
+/** `.key` is a Keynote document or a private key: only the content says which (the server's `contentType`). Without a type it counts as the
+ *  document; whoever has only the path reads the file as text first. */
+export const contentDecides = (path: string): boolean => extensionOf(path) === "key";
+
 export function viewKind(path: string, mime = ""): ViewKind {
   const ext = extensionOf(path);
-  if (EXT[ext]) return EXT[ext];
   const m = mime.toLowerCase().split(";")[0].trim();
+  if (EXT[ext] && !(contentDecides(path) && m && m !== TYPE[ext])) return EXT[ext];
   if (!m) return "code";
   if (m === "text/markdown") return "markdown";
   if (m === "text/csv" || m === "text/tab-separated-values") return "table";

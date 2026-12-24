@@ -3,7 +3,7 @@
 // file one client shows and the next calls "no preview" — or draws as garbage. (The app's text kinds are bound to kind.ts by
 // web/test/viewer-ios.test.mjs.)
 //   (1) web: the same extensions, kinds and types as the server;
-//   (2) gateway: DRAWN_FROM_ADDRESS is exactly the server's kinds that are not text;
+//   (2) gateway: DRAWN_FROM_ADDRESS is exactly the server's kinds that are not text, but for `.key`, where only the content says which;
 //   (3) iOS: the office list of Chat/ChatOutputs.swift;
 //   (4) an output is shown by that table: an office document in the window, everything the tab can draw in the tab;
 //   (5) a public page: every image the page's own renderer asks for is one the gateway serves (`shownImages`), over the same samples —
@@ -59,7 +59,7 @@ function sameTable(source, m) {
 }
 function sameAddressKinds(set) {
   const text = new Set(["markdown", "table", "tree", "html", "code"]);
-  assert.deepEqual([...set].sort(), server.FILE_EXTENSIONS.filter((e) => !text.has(server.fileKind(named(e)))).sort(), "the kinds the gateway never reads as text");
+  assert.deepEqual([...set].sort(), server.FILE_EXTENSIONS.filter((e) => !text.has(server.fileKind(named(e))) && !kinds.contentDecides(named(e))).sort(), "the kinds the gateway never reads as text");
 }
 function sameOffice(swift) {
   const list = /let officeExtensions = \[([^\]]+)\]/.exec(swift)?.[1];
@@ -100,7 +100,7 @@ test("(4) an output opens where its kind is drawn", async () => {
 });
 
 // Counter-tests: viewer-file.ts without `all.includes(0)` => red (the bytes drawn as text); editsAsMarkdown by the type alone => red
-// (Python in the Markdown editor).
+// (Python in the Markdown editor); viewKind without `contentDecides` => red (a private key is not read).
 test("(4b) the content decides in the viewer too, and code served as plain text is not read as Markdown", async () => {
   const outfile = path.join(tmp, "viewer-file.mjs");
   await build({ entryPoints: [path.join(web, "src", "components", "viewer", "viewer-file.ts")], bundle: true, format: "esm", platform: "node", alias: { "@": path.join(web, "src") }, outfile, logLevel: "silent" });
@@ -120,6 +120,9 @@ test("(4b) the content decides in the viewer too, and code served as plain text 
   for (const p of ["a.py", "a.toml", "a.tsv", "a.sh", "a.log", "a.diff", "a.jsonl", "LICENSE", "a.unheard", "a.svg"]) assert.equal(m.artifactIsText(type(p), p), true, `${p} is read`);
   for (const p of ["a.png", "a.mp4", "a.zip", "a.docx"]) assert.equal(m.artifactIsText(type(p), p), false, p);
   assert.equal(m.artifactIsText(type("a.unheard", Buffer.from([0, 1])), "a.unheard"), false, "unknown bytes");
+  assert.equal(m.artifactIsText(type("id.key"), "id.key"), true, "a private key");
+  assert.equal(m.artifactIsText(type("deck.key", Buffer.from("PK\x03\x04\0")), "deck.key"), false, "a Keynote document");
+  assert.equal(kinds.viewKind("deck.key"), "office", "by the name alone");
   for (const p of ["a.md", "a.txt", "README"]) assert.equal(m.editsAsMarkdown(type(p), p), true, p);
   for (const p of ["a.py", "a.toml", "a.log", "a.sh", "a.json", "a.unheard"]) assert.equal(m.editsAsMarkdown(type(p), p), false, p);
 });

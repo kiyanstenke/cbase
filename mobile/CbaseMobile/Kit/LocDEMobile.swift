@@ -95,6 +95,7 @@ let LocDEMobile: [String: String] = [
     "Artifacts exist only once the chat does — send a message first.": "Artefakte gibt es erst, wenn der Chat existiert — schick zuerst eine Nachricht.",
     "Preview truncated after 1 MiB. Download the file for the full content.": "Vorschau nach 1 MiB gekürzt. Lade die Datei für den vollständigen Inhalt herunter.",
     "No preview": "Keine Vorschau",
+    "This file holds binary data and cannot be shown as text.": "Diese Datei enthält Binärdaten und lässt sich nicht als Text zeigen.",
     "Converting for the preview…": "Wird für die Vorschau umgewandelt…",
     "The document could not be converted.": "Das Dokument ließ sich nicht umwandeln.",
     "This file can be downloaded and shared.": "Diese Datei kann heruntergeladen und geteilt werden.",

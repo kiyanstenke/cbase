@@ -146,6 +146,8 @@ function seams({ main, panel, settings, build }) {
   assert.match(main, /name="username" autoComplete="username" value=\{`link-/, "and keeps links apart");
   // From an opaque origin the browser ignores the link's `download`: the answer has to be an attachment, or the file replaces the page.
   assert.match(main, /href=\{`\$\{address\(shared\.path\)\}&download=1`\} download=/);
+  assert.match(main, /viewKind\(shared\.path, shared\.text === null \? "" : "text\/plain"\)/, "a private key named .key is text, once the gateway sent it as text");
+  assert.match(main, /t\(shared\.tooBig \? "No preview is available for this file type\." : "This file holds binary data/, "a text that is none says why");
   assert.match(build, /connect-src 'self'; frame-src about: data:;/, "the page's own policy lets it ask");
   assert.match(panel, /createPublicLink\(source, expires, password \|\| null\)/, "the password goes with the new link");
   assert.match(panel, /setPublicLinkPassword\(link\.id, next\)/);

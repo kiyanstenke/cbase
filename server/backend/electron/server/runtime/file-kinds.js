@@ -9,10 +9,14 @@
 //   fileKind(name)            the kind, "" for a name the table does not know (its content decides)
 //   fileType(name)            the type for the header, application/octet-stream when the name says nothing
 //   contentType(name, bytes)  the same with the content at hand: an unknown name over a text is text/plain
-//   readsAsText(name, bytes)  whether the content goes out as text (utf8) or as bytes (base64). The CONTENT decides, never the name
-//                             alone: a NUL byte is binary whatever the name says; without one a text is valid UTF-8 — or carries the
-//                             name of a text and is only in an old encoding, which a reader still wants to see (writing over it is
-//                             refused by text-bytes.js).
+//   textBytes(name, bytes)    the content as a reader sees it, in UTF-8 — or null: it goes out as bytes (base64). The CONTENT decides,
+//                             never the name alone. UTF-16 is known by its byte order mark and comes converted; any other NUL byte is
+//                             binary whatever the name says; without one a text is valid UTF-8 — or carries the name of a text and is
+//                             only in an old encoding, which a reader still wants to see. What is not UTF-8 is read only (writing over
+//                             it is refused by text-bytes.js).
+//
+// `.key` is a Keynote document or a private key: a document is a ZIP, anything else counts as a name that says nothing. By the name alone
+// (`fileKind`, `fileType`) it is the document.
 //
 // Whether a type may run as a document is NOT decided here: serving.js locks every type outside its allowlist into the sandbox.
 import path from "node:path";
@@ -78,8 +82,18 @@ export function fileType(name) {
   return TEXT_KINDS.has(fileKind(name)) || type === "image/svg+xml" ? `${type}; charset=utf-8` : type;
 }
 
-export const contentType = (name, bytes) => (fileKind(name) === "" && isText(bytes) ? `${PLAIN}; charset=utf-8` : fileType(name));
+export function contentType(name, bytes) {
+  const document = extensionOf(name) !== "key" || bytes.subarray(0, 4).equals(ZIP);
+  if (document && fileKind(name) !== "") return fileType(name);
+  return textBytes(name, bytes) ? `${PLAIN}; charset=utf-8` : OCTET;
+}
+const ZIP = Buffer.from("PK\x03\x04");
 
-export const readsAsText = (name, bytes) => !bytes.includes(0) && (TEXT_KINDS.has(fileKind(name)) || isUtf8(bytes));
-
-const isText = (bytes) => !bytes.includes(0) && isUtf8(bytes);
+export function textBytes(name, bytes) {
+  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "";
+  if (utf16) {
+    const text = new TextDecoder(utf16).decode(bytes);
+    return text.includes("\0") ? null : Buffer.from(text);
+  }
+  return !bytes.includes(0) && (TEXT_KINDS.has(fileKind(name)) || isUtf8(bytes)) ? bytes : null;
+}

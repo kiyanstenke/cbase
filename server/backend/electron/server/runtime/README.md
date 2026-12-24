@@ -142,4 +142,4 @@ response headers of an instance → `response-header.js` · serving foreign file
   Apple's players load only in byte ranges, and no browser can jump in a file without them.
 - Why is a capture cached for a year, and `private`? → `http.js:serveRanged` (its content never changes; without `private` a CDN
   caches publicly at the edge).
-- Which type does a file get, and is it text? → `file-kinds.js` (`fileType`, `readsAsText`).
+- Which type does a file get, and is it text? → `file-kinds.js` (`fileType`, `textBytes`).

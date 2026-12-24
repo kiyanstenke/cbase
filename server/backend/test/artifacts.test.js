@@ -134,7 +134,7 @@ test("mixed line endings: an editor keeps the untouched lines, everyone else wri
   assert.equal(bytes("m.md"), sent);
 }));
 
-// Counter-tests: readsAsText by the name alone (runtime/file-kinds.js) => red at .py/LICENSE and at the binary .txt; the piece cut at the
+// Counter-tests: textBytes by the name alone (runtime/file-kinds.js) => red at .py/LICENSE and at the binary .txt; the piece cut at the
 // byte limit instead of a character's border (artifacts.js characterEnd) => red at the pieces, without its
 // bound of four bytes => red at the old encoding; MAX_READ_BYTES back to 1 MiB => red.
 test("the content decides between text and bytes, the name only the type", () => withArtifacts(() => {
@@ -147,6 +147,36 @@ test("the content decides between text and bytes, the name only the type", () =>
   assert.deepEqual(read("dump.txt", [0x61, 0, 0x62]), ["base64", "text/plain; charset=utf-8"], "a NUL is binary, whatever the name says");
   assert.equal(read("old.csv", [0x4d, 0xfc, 0x6c, 0x0a])[0], "utf8", "a text in an old encoding stays readable (writing it back is refused)");
   assert.equal(readArtifact("chat-a", "old.csv").content, "M\ufffdl\n");
+}));
+
+// Counter-tests: file-kinds.js textBytes without the byte order marks => red; contentType by the name alone => red at .key; artifacts.js
+// without `readOnly` => red.
+test("UTF-16 is read decoded and not offered for editing; a .key is a Keynote document only as a ZIP", () => withArtifacts(() => {
+  const text = "line one \u00e4\nline two \u20ac\n";
+  const le = Buffer.from(`\ufeff${text}`, "utf16le"), be = Buffer.from(le).swap16();
+  for (const [name, bytes] of [["le.log", le], ["be.log", be], ["le.unheard", le]]) {
+    writeArtifact("chat-a", name, bytes);
+    const r = readArtifact("chat-a", name);
+    assert.deepEqual([r.encoding, r.content, r.truncated, r.readOnly], ["utf8", text, false, true], name);
+    assert.match(r.mime, /^text\/plain/, name);
+    let all = "", offset = 0;
+    while (offset !== null) { const p = readArtifact("chat-a", name, { offset, maxBytes: 5 }); all += p.content; offset = p.nextOffset; }
+    assert.equal(all, text, `${name} in pieces`);
+    assert.throws(() => writeArtifact("chat-a", name, "new", { expectedSha256: r.sha256 }), /UTF-8/, "a text over it is refused, as before");
+  }
+  writeArtifact("chat-a", "own.log", text);
+  assert.equal("readOnly" in readArtifact("chat-a", "own.log"), false);
+  writeArtifact("chat-a", "latin.log", Buffer.from([0x4d, 0xfc]));
+  assert.equal(readArtifact("chat-a", "latin.log").readOnly, true);
+  for (const bytes of [Buffer.from([0xff, 0xfe, 0, 0, 0x41, 0, 0, 0]), Buffer.from("a\0b")]) {
+    writeArtifact("chat-a", "bytes.log", bytes, { overwrite: true });
+    assert.deepEqual([readArtifact("chat-a", "bytes.log").encoding, "readOnly" in readArtifact("chat-a", "bytes.log")], ["base64", false]);
+  }
+
+  const kind = (name, content) => { writeArtifact("chat-a", name, Buffer.from(content)); const r = readArtifact("chat-a", name); return [r.encoding, r.mime]; };
+  assert.deepEqual(kind("id.key", "-----BEGIN placeholder-----\n"), ["utf8", "text/plain; charset=utf-8"], "a private key is text");
+  assert.deepEqual(kind("deck.key", "PK\x03\x04\0\0"), ["base64", "application/vnd.apple.keynote"]);
+  assert.deepEqual(kind("der.key", "0\x82\0\x01"), ["base64", "application/octet-stream"], "neither");
 }));
 
 test("a piece of a text ends at a character's border, and the pieces give the whole", () => withArtifacts(() => {

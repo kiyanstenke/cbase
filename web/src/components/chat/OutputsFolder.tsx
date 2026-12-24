@@ -15,7 +15,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArtifactModal, FULL_MAX, artifactIsText, failedReading, type ArtifactReading, type ChatArtifact, type ChatArtifactContent } from "@/components/ArtifactBrowser";
 import { isBinary, loadText } from "@/components/viewer/viewer-file";
 import { openViewTab } from "@/lib/chat-tabs";
-import { fileType, officeDocument } from "@/lib/viewer/kind";
+import { contentDecides, fileType, officeDocument } from "@/lib/viewer/kind";
 import { viewLink, type ViewSource } from "@/lib/viewer/source";
 import { outputFolderUrl, outputPreviewUrl, outputUrl } from "@/lib/api";
 import { type OutputEntry, type OutputsNode, INTERNAL_KEY, outputsTree, outputsWay, filterOutputs } from "@/lib/outputs";
@@ -247,17 +247,17 @@ export function OutputsWindow({ chatId, workspaceId, onJump }: { chatId: string 
     setContent(null);
     setReading("idle");
     if (!file || !chatId) return;
-    const text = artifactIsText(file.mime, file.path);
-    if (!text || file.size > FULL_MAX) return;
+    const text = artifactIsText(file.mime, file.path) || contentDecides(file.path);
+    if (!text || (file.size > FULL_MAX && !contentDecides(file.path))) return;
     const ac = new AbortController();
     setReading("loading");
     loadText({ type: "output", chatId, path: file.path }, full ? FULL_MAX : PREVIEW_MAX, ac.signal)
       .then((r) => {
         if (ac.signal.aborted) return;
-        setContent({ ...file, offset: 0, nextOffset: null, truncated: r.truncated, encoding: "utf8", content: r.text });
+        setContent({ ...file, ...(contentDecides(file.path) ? { mime: "text/plain" } : {}), offset: 0, nextOffset: null, truncated: r.truncated, encoding: "utf8", content: r.text });
         setReading("idle");
       })
-      .catch((e) => { if (!ac.signal.aborted) setReading(isBinary(e) ? "idle" : failedReading(e)); });
+      .catch((e) => { if (!ac.signal.aborted) setReading(isBinary(e) ? "binary" : failedReading(e)); });
     return () => ac.abort();
   }, [file, chatId, full, attempt]);
 
@@ -266,13 +266,13 @@ export function OutputsWindow({ chatId, workspaceId, onJump }: { chatId: string 
   const known = new Set(state.list?.entries.map((e) => e.path) ?? []);
   return (
     <ArtifactModal
-      artifact={file}
+      artifact={content ? { ...file, mime: content.mime } : file}
       content={content}
       reading={reading}
       onReread={() => setAttempt((n) => n + 1)}
       downloadUrl={outputUrl(chatId, file.path)}
       inlineUrl={outputUrl(chatId, file.path, true)}
-      previewUrl={officeDocument(file.name) ? outputPreviewUrl(chatId, file.path) : undefined}
+      previewUrl={officeDocument(file.name) && (!contentDecides(file.path) || reading === "binary") ? outputPreviewUrl(chatId, file.path) : undefined}
       onClose={() => openOutputFile(chatId, null)}
       viewer={{
         imageUrl: (p) => outputUrl(chatId, p, true),

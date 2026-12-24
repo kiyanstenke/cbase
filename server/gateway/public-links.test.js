@@ -312,13 +312,21 @@ test("(7) a visitor who leaves takes the way to the backend down; one who left d
 });
 
 // Counter-tests: a list of text extensions instead of the content (currentText `if (!["md"].includes(ext(source.path)))`) => red at the first
-// name; without the NUL check on an output => red at x.epub2; without `maybeText` => red (the video is read as text).
+// name; without the NUL check on an output => red at x.epub2; "key" back in DRAWN_FROM_ADDRESS => red; `outputText` without the byte order
+// marks => red; without `maybeText` => red (the video is read as text).
 test("(14) what is text is decided by the content — of an artifact and of an output; media are not read for it", async () => {
-  const names = { "a.py": "print(1)\n", "b.ipynb": "{}", "c.patch": "+x\n", "d.tf": "x = 1\n", LICENSE: "MIT\n", "e.jsonl": "{}\n", "f.unheard": "words\n", "x.epub2": "PK\0\u0001", "g.csv": "a,b\n" };
+  const names = { "a.py": "print(1)\n", "b.ipynb": "{}", "c.patch": "+x\n", "d.tf": "x = 1\n", LICENSE: "MIT\n", "e.jsonl": "{}\n", "f.unheard": "words\n", "x.epub2": "PK\0\u0001", "g.csv": "a,b\n", "id.key": "-----BEGIN placeholder-----\n", "deck.key": "PK\u0003\u0004\0" };
   for (const type of ["artifact", "output"]) {
     for (const [path, content] of Object.entries(names)) {
       const s = await slice({ files: { [path]: content }, rows: [row({ source: JSON.stringify({ type, chatId: "c1", path }) })] });
       try { assert.equal(JSON.parse((await s.call(`/gw/public/${TOKEN}`)).body).text, content.includes("\0") ? null : content, `${type} ${path}`); } finally { s.close(); }
+    }
+    if (type === "output") {
+      const le = Buffer.from("\ufeffwords \u00e4", "utf16le"), be = Buffer.from(le).swap16();
+      for (const bytes of [le, be, Buffer.from([0xff, 0xfe, 0, 0, 0x41, 0, 0, 0])]) {
+        const s = await slice({ files: { "a.log": bytes }, rows: [row({ source: JSON.stringify({ type, chatId: "c1", path: "a.log" }) })] });
+        try { assert.equal(JSON.parse((await s.call(`/gw/public/${TOKEN}`)).body).text, bytes.length > 8 ? "words \u00e4" : null, "UTF-16 by its byte order mark"); } finally { s.close(); }
+      }
     }
     const s = await slice({ files: { "clip.mp4": "moving" }, rows: [row({ source: JSON.stringify({ type, chatId: "c1", path: "clip.mp4" }) })] });
     try {

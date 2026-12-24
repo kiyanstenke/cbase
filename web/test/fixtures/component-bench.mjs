@@ -1,6 +1,6 @@
 // A bench for REAL components: bundled with esbuild, mounted in jsdom with React, `fetch` answered by the test.
 //   const b = await bench({ entry: 'export { X } from "@/components/X";' });
-//   b.on("GET", /^\/api\/x$/, () => ({ ok: 1 }));      // handler(match, body) → the JSON, or { status, json }, or a promise of it
+//   b.on("GET", /^\/api\/x$/, () => ({ ok: 1 }));      // handler(match, body) → the JSON, or { status, json }, or a Response, or a promise of it
 //   b.render(b.h(b.M.X, { … }));
 //   await b.until(() => b.doc.querySelector("…"), "what is waited for");
 //   await b.close();
@@ -81,6 +81,7 @@ export async function bench({ entry, replace, stub, url = "http://localhost/" })
       const hit = m === method && re.exec(at);
       if (!hit) continue;
       let r = await answer(hit, body);
+      if (r instanceof Response) return r; // a file's bytes
       if (!r || typeof r !== "object" || !("status" in r && "json" in r)) r = { status: 200, json: r };
       const text = JSON.stringify(r.json ?? null);
       return { ok: r.status < 400, status: r.status, statusText: "", headers: { get: () => "application/json" }, json: async () => JSON.parse(text), text: async () => text };

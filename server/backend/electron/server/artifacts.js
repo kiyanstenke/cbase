@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { T } from "./i18n.js";
-import { contentType, readsAsText } from "./runtime/file-kinds.js";
+import { contentType, textBytes } from "./runtime/file-kinds.js";
 import { isUtf8, keepLineEndings as withOldLineEndings } from "./runtime/text-bytes.js";
 
 export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
@@ -188,19 +188,22 @@ function readIn(base, artifactPath, { offset = 0, maxBytes = DEFAULT_READ_BYTES 
   const { relative, target } = resolveIn(base, artifactPath);
   if (!fs.existsSync(target) || !fs.statSync(target).isFile()) throw new ArtifactError(T("Artifact not found"), 404);
   const all = fs.readFileSync(target);
-  const start = Math.min(all.length, Math.max(0, Number(offset) || 0));
   const limit = Math.min(MAX_READ_BYTES, Math.max(1, Number(maxBytes) || DEFAULT_READ_BYTES));
   const meta = artifactMeta(relative, target, all);
-  // Decided over the WHOLE file: a piece may end in the middle of a character.
-  const text = readsAsText(relative, all);
-  const slice = all.subarray(start, text ? characterEnd(all, start, start + limit) : Math.min(all.length, start + limit));
+  // Decided over the WHOLE file: a piece may end in the middle of a character. The offsets count in what is returned (UTF-16 comes as UTF-8).
+  const text = textBytes(relative, all);
+  const body = text ?? all;
+  const start = Math.min(body.length, Math.max(0, Number(offset) || 0));
+  const slice = body.subarray(start, text ? characterEnd(body, start, start + limit) : Math.min(body.length, start + limit));
   return {
     ...meta,
     offset: start,
-    nextOffset: start + slice.length < all.length ? start + slice.length : null,
-    truncated: start + slice.length < all.length,
+    nextOffset: start + slice.length < body.length ? start + slice.length : null,
+    truncated: start + slice.length < body.length,
     encoding: text ? "utf8" : "base64",
     content: slice.toString(text ? "utf8" : "base64"),
+    // A text in another encoding can be shown, not written back (`writeIn` refuses it): an editor does not offer it.
+    ...(text && !isUtf8(all) ? { readOnly: true } : {}),
   };
 }
 
