@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-24
+
 ### Changed
 
 - Breaking: removing a service that still runs is refused (409 `SERVICE_RUNNING`, or `SERVICE_UNKNOWN` when that cannot be determined)
@@ -780,7 +782,8 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 - VS Code Remote Tunnels start only after the user accepted the VS Code Server licence in the UI; cbase never accepts the licence
   on the user's behalf.
 
-[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/kiyanstenke/cbase/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/kiyanstenke/cbase/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/kiyanstenke/cbase/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/kiyanstenke/cbase/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/kiyanstenke/cbase/compare/v0.8.0...v0.8.1
