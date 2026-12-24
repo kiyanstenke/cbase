@@ -22,7 +22,8 @@ Data: `../store/questions.js` (`question_asks`, `question_refs`). MCP: the set `
 **Terms.** *Context chip* — a function, a file/folder or a flow the human pointed at; it goes into the turn as a silent hint
 (`runs/hints.js`, source `code-map-context`), never as the visible question. *Reference* — a function of the chips or of the
 answer's citations, stored with the digest of its lines at answer time. *Stale* — a reference's current digest differs or the
-function is gone; an index without functions judges nothing.
+function is gone; an index without functions judges nothing, and neither is a function judged whose file is another text than the
+index saw (the index pauses while an agent works): its reference is recorded without a digest, which follows once the index caught up.
 
 **Three typical questions.**
 1. *Why can the question agent not write?* Four sides: MCP set `question` (nothing that writes), builtins Read/Grep/Glob, the

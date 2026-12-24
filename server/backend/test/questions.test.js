@@ -21,11 +21,13 @@
 //   questions/run-kind.js push: true                                          => (2) red (the question run pushes)
 //   questions/threads.js startTurn: chips into the prompt instead of a hint   => (2) red (the user row carries the chips)
 //   questions/references.js functionDigests: digest of the whole file text    => (5) red (a change elsewhere makes it stale)
+//   questions/references.js functionDigests: without the comparison of the text's sha with the index's => (5) red (a lagging index makes it stale)
 //   questions/http.js: port check removed                                     => (6) red (an unregistered port is answered)
 //   questions/run-kind.js permissionMode always bypassPermissions              => (1) red (Codex leaves its read-only sandbox)
 // No timers: every wait is for an event or a state (waitFor, waitForQuiet).
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import test from "node:test";
@@ -189,7 +191,9 @@ test("(4) patch and delete: title, pin, archive; delete only from the archive", 
 
 test("(5) references: chip functions with their digest, marks, fn filter, stale only when the function's lines change; citations", async () => {
   const text = (body) => ["// head", "import x from 'y';", "export function handle(req) {", `  return ${body};`, "}", "function load() {}", ""].join("\n");
-  let current = { sha: "v1", text: text("1") };
+  const version = (t) => ({ sha: createHash("sha256").update(t).digest("hex"), text: t });
+  let current = version(text("1"));
+  let onDisk = null; // another text than the index saw
   const files = () => ({
     "src/app.js": {
       sha: current.sha, language: "javascript",
@@ -199,7 +203,7 @@ test("(5) references: chip functions with their digest, marks, fn filter, stale 
       ],
     },
   });
-  setReferenceSeams({ files, read: async () => current.text });
+  setReferenceSeams({ files, read: async () => onDisk ?? current.text });
   try {
     await withServer(async ({ base, wsPath, projPath }) => {
       const ws = await makeWorkspace(base, "Q", wsPath);
@@ -212,10 +216,21 @@ test("(5) references: chip functions with their digest, marks, fn filter, stale 
       assert.deepEqual((await ok(`${base}/api/projects/${proj.id}/questions/marks`)).counts, { "src/app.js#handle": 1 });
       assert.equal((await ok(`${base}/api/projects/${proj.id}/questions?fn=${encodeURIComponent("src/app.js#handle")}`)).threads.length, 1);
       assert.equal((await ok(`${base}/api/projects/${proj.id}/questions?fn=${encodeURIComponent("src/app.js#load")}`)).threads.length, 0);
-      current = { sha: "v2", text: text("1").replace("// head", "// another head") };
+      current = version(text("1").replace("// head", "// another head"));
       assert.equal((await view()).stale, false, "a change outside the function is no change of the answer's basis");
-      current = { sha: "v3", text: text("2") };
+      // The index lags behind (it pauses while an agent works): the ranges name other lines of the text on disk.
+      onDisk = `// one more line\n${current.text}`;
+      assert.equal((await view()).stale, false, "a line above the function, not indexed yet: not known is not changed");
+      const late = (await create(base, proj.id, { text: "why again", context: [FN_CHIP], instance: null })).body.thread.id;
+      await settled(base, late);
+      const digest = () => store.questionRefs(late).map((r) => r.digest);
+      assert.deepEqual(digest(), [null], "answered while the index lagged: recorded without a digest, not with one of other lines");
+      onDisk = null;
+      assert.equal((await view()).stale, false, "and nothing wrong was remembered for the indexed text");
+      assert.deepEqual(digest(), store.questionRefs(id).map((r) => r.digest), "the digest follows once the index knows the text");
+      current = version(text("2"));
       assert.equal((await view()).stale, true, "the function's lines changed");
+      assert.equal((await ok(`${base}/api/projects/${proj.id}/questions`)).threads.find((x) => x.id === late).stale, true);
     });
   } finally { setReferenceSeams(null); }
   const fns = [

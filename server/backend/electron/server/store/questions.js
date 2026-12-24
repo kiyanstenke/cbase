@@ -74,6 +74,11 @@ function setQuestionRefs(chatId, askId, refs) {
   for (const r of refs) put.run(String(chatId), askId, String(r.fn), String(r.file || ""), r.digest ?? null);
 }
 
+/** Give the references of a function that were recorded without a digest theirs (a recorded one stays). */
+function fillQuestionDigest(chatId, fn, digest) {
+  db.prepare("UPDATE question_refs SET digest = ? WHERE chat_id = ? AND fn = ? AND digest IS NULL").run(String(digest), String(chatId), String(fn));
+}
+
 /** The references of a chat: `[{ askId, fn, file, digest }]` in insertion order. */
 const questionRefs = (chatId) => db.prepare("SELECT ask_id, fn, file, digest FROM question_refs WHERE chat_id = ? ORDER BY id").all(String(chatId))
   .map((r) => ({ askId: r.ask_id, fn: r.fn, file: r.file, digest: r.digest ?? null }));
@@ -114,6 +119,6 @@ function deleteQuestionRows(chatId) {
 }
 
 export {
-  QUESTION_STATUS, initQuestionsSchema, addQuestionAsk, questionAsks, openQuestionAsk, endQuestionAsk, setQuestionRefs, questionRefs,
+  QUESTION_STATUS, initQuestionsSchema, addQuestionAsk, questionAsks, openQuestionAsk, endQuestionAsk, setQuestionRefs, fillQuestionDigest, questionRefs,
   questionChatIds, questionMarks, openQuestionChatIds, deleteQuestionRows,
 };

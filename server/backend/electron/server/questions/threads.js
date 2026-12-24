@@ -86,7 +86,12 @@ export async function threadView(chat) {
   if (refs.length) {
     const target = questionTarget(chat);
     const indexed = indexFunctions(target).length > 0;
-    if (indexed) stale = staleOf(refs, await functionDigests(target, fns), { indexed });
+    if (indexed) {
+      const now = await functionDigests(target, fns);
+      stale = staleOf(refs, now, { indexed });
+      // A reference recorded while the index lagged behind: its digest follows with the first one that is known.
+      for (const fn of new Set(refs.filter((r) => r.digest === null && now.get(r.fn)).map((r) => r.fn))) store.fillQuestionDigest(chat.id, fn, now.get(fn));
+    }
   }
   return {
     id: chat.id, title: chat.title, pinned: Boolean(chat.pinned), archived: Boolean(chat.archivedAt),
@@ -299,13 +304,14 @@ export async function settleThread(chat) {
   if (status === "done") await recordReferences(chat, ask, answer);
 }
 
-/** The references of one answered question: chip functions + cited functions, each with its digest now (references.js). */
+/** The references of one answered question: chip functions + cited functions, each with its digest now (references.js) — null while the
+ *  index is behind the file; threadView fills it in. */
 export async function recordReferences(chat, ask, answer) {
   const target = questionTarget(chat);
   const functions = indexFunctions(target);
   if (!functions.length) return;
   const known = new Map(functions.map((fn) => [fn.id, fn]));
   const ids = [...new Set([...chipFunctionIds(ask.context), ...citedFunctions(answer, functions)])].filter((id) => known.has(id));
-  const digests = await functionDigests(target, ids);
-  store.setQuestionRefs(chat.id, ask.id, ids.filter((id) => digests.get(id)).map((id) => ({ fn: id, file: known.get(id).file, digest: digests.get(id) })));
+  const digests = await functionDigests(target, ids, { fresh: true });
+  store.setQuestionRefs(chat.id, ask.id, ids.filter((id) => digests.get(id) !== null).map((id) => ({ fn: id, file: known.get(id).file, digest: digests.get(id) ?? null })));
 }

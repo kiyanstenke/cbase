@@ -3,7 +3,8 @@
 //
 // THE INDEX is the code map's (codemap/index.js codemapFiles): per file its sha256 and its functions with their ranges (0-based
 // lines, `start`/`end`). The digest of a function is the sha256 of its lines start..end of the file text that index saw; it is
-// memoised per (file, file sha), so a list request reads a file only after it changed. A function that is no longer in the
+// memoised per (file, file sha), so a list request reads a file only after it changed. While the file on disk is another text than
+// the index saw, its digests are UNKNOWN: nothing is judged, nothing memoised. A function that is no longer in the
 // index is GONE (stale); an index without a single function (never built, another instance) judges nothing (not stale).
 //
 // THE CITATIONS of an answer (contract "References"): `path/to/file.ext:LINE` (1-based, repo-relative like the map) → the
@@ -40,8 +41,11 @@ export function indexFunctions(target) {
   return out;
 }
 
-/** Digests of the given function ids: Map(id → digest | null) — null = not in the index (gone). */
-export async function functionDigests(target, ids) {
+/** Digests of the given function ids: Map(id → digest | null | undefined) — null = not in the index (gone), undefined = not known now:
+ *  the index has not read the file's present text yet (it pauses while an agent works in the instance), so its ranges name other
+ *  lines — or the file cannot be read. `fresh`: compare with the disk even where the indexed text is memoised — for recording what an
+ *  answer just read; a list judges by the index alone. */
+export async function functionDigests(target, ids, { fresh = false } = {}) {
   const files = target ? seams.files(target) || {} : {};
   const wanted = new Set(ids);
   const out = new Map([...wanted].map((id) => [id, null]));
@@ -55,10 +59,13 @@ export async function functionDigests(target, ids) {
     const e = files[rel];
     if (!e?.sha || !Array.isArray(e.functions)) continue;
     const key = `${target.root}\0${rel}\0${e.sha}`;
-    let digests = memo.get(key);
+    let digests = fresh ? null : memo.get(key);
     if (!digests) {
       const text = await seams.read(target, rel);
-      if (text === null || text === undefined) continue;
+      if (text === null || text === undefined || sha256(String(text)) !== e.sha) {
+        for (const id of list) if (e.functions.some((fn) => fn.id === id)) out.set(id, undefined);
+        continue;
+      }
       const rows = String(text).split("\n");
       digests = new Map(e.functions.map((fn) => [fn.id, sha256(rows.slice(fn.start?.line ?? 0, (fn.end?.line ?? 0) + 1).join("\n"))]));
       if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
@@ -103,8 +110,12 @@ export function citedFunctions(answer, functions) {
   return [...out];
 }
 
-/** Is any reference stale? `refs` = `[{ fn, digest }]`; `current` = functionDigests of their ids. An empty index judges nothing. */
+/** Is any reference stale? `refs` = `[{ fn, digest }]` (digest null: not known when the answer came); `current` = functionDigests of
+ *  their ids. An empty index judges nothing, and nothing is judged about a function whose lines are not known now. */
 export function staleOf(refs, current, { indexed = true } = {}) {
   if (!indexed) return false;
-  return refs.some((r) => !current.has(r.fn) || current.get(r.fn) === null || (r.digest !== null && current.get(r.fn) !== r.digest));
+  return refs.some((r) => {
+    const now = current.has(r.fn) ? current.get(r.fn) : null;
+    return now === null || (now !== undefined && r.digest !== null && now !== r.digest);
+  });
 }
