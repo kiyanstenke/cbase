@@ -14,7 +14,7 @@ import { wallTimeText } from "../cron.js";
 import { broadcast } from "../runtime/sse.js";
 import { pendingRunInputs } from "../runs/state.js";
 import { graphNoticeOwed } from "../workflows/graph-background.js";
-import { closeWithWorkflow, endRun, startRun, waitForWork, waitingInTheQueue, workflowGoesOn } from "./run.js";
+import { closeWithWorkflow, endRun, occurrenceFailed, settleOneTimeJob, startRun, waitForWork, waitingInTheQueue, workflowGoesOn } from "./run.js";
 import { nextOccurrence, periodMs } from "./cadence.js";
 
 // The knobs: tick 30 s, catch-up threshold 5 min.
@@ -30,9 +30,19 @@ function missed(a, occurrence, now) {
   const text = T`Missed ${wallTimeText(occurrence, a.timeZone)} — the machine was not reachable`;
   const run = store.createScheduledRun({ jobId: a.id, workspaceId: a.workspaceId, chatId: a.chatId || "", cause: "tick", scheduledAt: occurrence, startedAt: now, status: "missed", error: text });
   store.updateScheduledRun(run.id, { endedAt: now });
-  store.updateScheduledJob(a.id, { lastStatus: "missed", updatedAt: now, ...(a.cadence === "oneTime" ? { status: "done", nextAt: 0 } : {}) });
+  store.updateScheduledJob(a.id, { lastStatus: "missed", updatedAt: now });
+  settleOneTimeJob(a.id);
   broadcast({ type: "scheduled", workspaceId: a.workspaceId, jobId: a.id, runId: run.id, chatId: a.chatId || null, status: "missed" });
   console.log(`[scheduled] ${a.id}: occurrence ${new Date(occurrence).toISOString()} missed (${Math.round((now - occurrence) / 60_000)} min)`);
+}
+
+/** Deliver what is due. The job has already moved on, so a throw is booked here (unless startRun did) — otherwise the occurrence is gone. */
+function start(a, cause, scheduledAt) {
+  try { startRun(a, cause, { scheduledAt }); }
+  catch (e) {
+    if (!e?.booked) occurrenceFailed(a, { cause, scheduledAt, error: String(e?.message || e), repeatable: !e?.status });
+    throw e;
+  }
 }
 
 /** The tick: every due job once. An error with one job does not hold up the others. */
@@ -44,7 +54,7 @@ export function scheduledTick() {
       // try the same attempt every half minute.
       if (a.retryAt > 0 && a.retryAt <= now) {
         store.updateScheduledJob(a.id, { retryAt: 0, updatedAt: now });
-        startRun({ ...a, retryAt: 0 }, "repetition", { scheduledAt: a.retryAt });
+        start({ ...a, retryAt: 0 }, "repetition", a.retryAt);
         continue;
       }
       const occurrence = a.nextAt;
@@ -56,7 +66,7 @@ export function scheduledTick() {
       const next = nextOccurrence(a, now);
       store.updateScheduledJob(a.id, { nextAt: next, updatedAt: now });
       if (lateness > limit) { missed(a, occurrence, now); continue; }
-      startRun({ ...a, nextAt: next }, lateness > CATCH_UP_THRESHOLD_MS() ? "caughtUp" : "tick", { scheduledAt: occurrence });
+      start({ ...a, nextAt: next }, lateness > CATCH_UP_THRESHOLD_MS() ? "caughtUp" : "tick", occurrence);
     } catch (e) {
       console.error("[scheduled] tick", a.id, String(e?.message || e).slice(0, 300));
     }

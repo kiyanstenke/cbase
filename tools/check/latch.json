@@ -164,6 +164,7 @@
     "scheduled-workflow.test.js",
     "scheduled-run-end.test.js",
     "scheduled-run.test.js",
+    "scheduled-one-time.test.js",
     "scheduled-cadence.test.js",
     "scheduled-wakeup-seam.test.js",
     "scheduled.test.js",

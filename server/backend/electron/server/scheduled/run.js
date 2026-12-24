@@ -109,23 +109,23 @@ export function startRun(job, cause = "tick", { scheduledAt = 0 } = {}) {
   store.updateScheduledJob(job.id, { lastRunAt: now, retryAt: 0, updatedAt: now });
   const run = store.createScheduledRun({ ...base, queuedAt: now });
 
-  // 3. The announcement: `/workflow:` in the instructions works as in a typed message. A refusal ends as an error with
-  // its wording; only 409 `open` is repeated — only that can heal within five minutes.
-  const g = graphSlash(chat, { text: job.instructions || "" });
-  if (g && g.status) {
-    endRun(run.id, { error: String(g.body?.error || g.status), repeatable: g.status === 409 && g.body?.reason === "open" });
-    return { run: store.getScheduledRun(run.id) };
-  }
-
-  // 4. Deliver. `human` is the occurrence message plus the instructions: what the human wrote for this occurrence.
-  const display = occurrenceText(job, chat.title || "", cause, when);
-  const prompt = g ? announcementText(g.hits, display) : display;
   let r;
   try {
+    // 3. The announcement: `/workflow:` in the instructions works as in a typed message. A refusal ends as an error with
+    // its wording; only 409 `open` is repeated — only that can heal within five minutes.
+    const g = graphSlash(chat, { text: job.instructions || "" });
+    if (g && g.status) {
+      endRun(run.id, { error: String(g.body?.error || g.status), repeatable: g.status === 409 && g.body?.reason === "open" });
+      return { run: store.getScheduledRun(run.id) };
+    }
+
+    // 4. Deliver. `human` is the occurrence message plus the instructions: what the human wrote for this occurrence.
+    const display = occurrenceText(job, chat.title || "", cause, when);
+    const prompt = g ? announcementText(g.hits, display) : display;
     r = deliverUserPrompt(chat, { prompt, display, cause: "schedule", human: `${display}\n\n${job.instructions || ""}`.trim(), scheduledRun: run.id, ...(g ?{ announcement: g.announcement } : {}) });
   } catch (e) {
     endRun(run.id, { error: String(e?.message || e) });
-    throw e;
+    throw Object.assign(e instanceof Error ? e : new Error(String(e)), { booked: true });
   }
   if (!r?.ok) endRun(run.id, { error: String(r?.error || T("Delivery refused")) });
   else if (r.entryId) store.updateScheduledRun(run.id, { entryId: r.entryId });
@@ -159,9 +159,33 @@ function shortOf(chatId, resultText = "") {
 }
 
 /**
+ * THE rule when a one-time job is finished: active, and nothing is still to come — no occurrence (a new time given meanwhile, or
+ * the planned one that "Run now" came before), no repetition, no open run. Asked after everything that can be the last thing to
+ * happen to it: the end of a run, a dismissed, a missed and an undeliverable occurrence.
+ */
+export function settleOneTimeJob(jobId) {
+  const a = store.getScheduledJob(jobId);
+  if (a?.cadence !== "oneTime" || a.status !== "active" || a.nextAt > 0 || a.retryAt > 0 || store.openScheduledRuns(a.id).length) return;
+  store.updateScheduledJob(a.id, { status: "done" });
+}
+
+/**
+ * An occurrence whose delivery threw before it had a run (startRun, called by the tick, which has already moved the job on): booked
+ * as an error with the usual repetition. A refusal with a status (chat missing or of the wrong kind) does not heal by waiting. If
+ * even the row cannot be written, the job alone carries the error and the repetition.
+ */
+export function occurrenceFailed(a, { cause, scheduledAt, error, repeatable = true }) {
+  let run = { id: null, chatId: a.chatId, cause };
+  try { run = store.createScheduledRun({ jobId: a.id, workspaceId: a.workspaceId, chatId: a.chatId || "", cause, scheduledAt, queuedAt: Date.now() }); }
+  catch (e) { console.error("[scheduled] booking a failed occurrence:", e?.message || e); }
+  if (run.id) endRun(run.id, { error, repeatable });
+  else jobAfterRun(run, a.id, { status: "error", reason: String(error).slice(0, 300), repeatable });
+}
+
+/**
  * Close a run and update the job: `aborted` (stop, steering, dismissed continuation) is not repeated; the FIRST error
  * sets `retry_at` = now + 5 min, unless `repeatable` is false or it already was the repetition; a one-time job becomes
- * `done` as soon as nothing more follows. A run already closed stays as it is.
+ * `done` as soon as nothing more follows (settleOneTimeJob). A run already closed stays as it is.
  */
 export function endRun(runId, { error = "", resultText = "", aborted = false, repeatable = true } = {}) {
   const run = store.getScheduledRun(runId);
@@ -174,19 +198,23 @@ export function endRun(runId, { error = "", resultText = "", aborted = false, re
     endedAt: now, status, error: reason, short,
     question: Boolean(openAskOf(run.chatId)), ...(run.startedAt ? {} : { startedAt: run.queuedAt || now }),
   });
-  const a = store.getScheduledJob(run.jobId);
-  if (a) {
-    const again = status === "error" && repeatable && run.cause !== "repetition";
-    const finished = !again && a.cadence === "oneTime" && a.status === "active";
-    store.updateScheduledJob(a.id, {
-      retryAt: again ? now + SCHEDULED_REPETITION_MS() : 0, lastStatus: status, lastError: status === "ok" ? "" : reason, updatedAt: now,
-      ...(finished ? { status: "done", nextAt: 0 } : {}),
-    });
-    report(a, run, status);
-    // The notice — its error does not cost the run end.
-    try { runEndNotification(a, run, { status, reason, short, again }); } catch (e) { console.error("[scheduled] notification:", e?.message || e); }
-  }
+  jobAfterRun(run, run.jobId, { status, reason, short, repeatable });
   return store.getScheduledRun(run.id);
+}
+
+// What the end of a run changes on its job: repetition, last state, finished or not — and the notice.
+function jobAfterRun(run, jobId, { status, reason, short = "", repeatable }) {
+  const a = store.getScheduledJob(jobId);
+  if (!a) return;
+  const now = Date.now();
+  const again = status === "error" && repeatable && run.cause !== "repetition";
+  store.updateScheduledJob(a.id, {
+    retryAt: again ? now + SCHEDULED_REPETITION_MS() : 0, lastStatus: status, lastError: status === "ok" ? "" : reason, updatedAt: now,
+  });
+  settleOneTimeJob(a.id);
+  report(a, run, status);
+  // The notice — its error does not cost the run end.
+  try { runEndNotification(a, run, { status, reason, short, again }); } catch (e) { console.error("[scheduled] notification:", e?.message || e); }
 }
 
 // Runs whose occurrence turn ended while its work goes on, per chat as `[{ id, startId, background }]`. Two kinds of work:
@@ -411,7 +439,7 @@ export function scheduledChatClosed({ chatId }) {
 }
 
 // inputDismissed/"scheduled": the human dismissed the queued occurrence — its run becomes `dismissed` (no error, no
-// repetition, the job stays as it was). It is found in the same two ways as in waitingInTheQueue: by the id it
+// repetition; a one-time job without anything else to come is done). It is found in the same two ways as in waitingInTheQueue: by the id it
 // remembered, or by the marker `scheduledRun` of the entry a gate created ANEW (whose id the run does not know).
 export function scheduledInputDismissed({ chatId, entry }) {
   try {
@@ -419,6 +447,7 @@ export function scheduledInputDismissed({ chatId, entry }) {
     const run = a ? store.openScheduledRuns(a.id).find((l) => (l.entryId && l.entryId === entry.id) || (entry.scheduledRun && entry.scheduledRun === l.id)) : null;
     if (!run) return;
     store.updateScheduledRun(run.id, { status: "dismissed", endedAt: Date.now() });
+    settleOneTimeJob(a.id);
     report(a, run, "dismissed");
   } catch (e) { console.error("[scheduled] entry dismissed:", e?.message || e); }
 }

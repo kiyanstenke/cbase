@@ -283,9 +283,10 @@ test("in a job chat cbase_chat_set_project and cbase_switch_instance change noth
   });
 });
 
-test("endRun closes only an open run, and a one-time job is done", async () => {
+test("endRun closes only an open run, and a one-time job is done once its time has come", async () => {
   await withAgentsServer(async ({ chat }) => {
     const a = jobAt(chat, { cadence: "oneTime", plan: { at: Date.now() + 3600_000 } });
+    store.updateScheduledJob(a.id, { nextAt: 0 }); // the tick took the occurrence
     const l = store.createScheduledRun({ jobId: a.id, workspaceId: a.workspaceId, chatId: chat.id, cause: "tick" });
     assert.equal(endRun(l.id, { resultText: "Done." }).status, "ok");
     assert.equal(endRun(l.id, { error: "later" }), null, "a closed run stays as it is");
