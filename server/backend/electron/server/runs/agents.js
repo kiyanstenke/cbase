@@ -56,6 +56,7 @@ import { T } from "../i18n.js";
 import { boundResult, boundToolInput, buildEngineTranscript, focusedProject, projectFocus, projectMemory, resolveCwd, toolDetail, worktreeOfAgent, worktreeSection } from "./system-prompt.js";
 import { offeringOfTheEntry } from "../../mcp/offering.js";
 import { detachRuleWithoutMonitor } from "../../mcp/detach-rule.js";
+import { SECRETS_RULE_AGENT } from "../../mcp/credentials-set.js";
 import { projectRepos } from "../git.js";
 import { sse } from "../runtime/sse.js";
 import { createCallBlocks } from "./call-blocks.js";
@@ -362,8 +363,9 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     // loop engine says it in the description of its Bash (providers/tool-runtime.js).
     const hasShell = !ol && ownsAgentLoop && (set.builtin === null || set.builtin.includes("Bash"));
     const shellRule = hasShell ? `\n\n${detachRuleWithoutMonitor({ service: offered.has("cbase_service_start") })}` : "";
+    const secretsRule = ol ? "" : `\n\n${SECRETS_RULE_AGENT}`; // an outer-loop run is sandboxed and has rules of its own
     // `structure.frame` REPLACES the frame: with a schema the object is the return value, not the last text (dynworkflows/frame.js).
-    const withFrame = `${sysPrompt}${structure?.frame ?? frame ?? subagentFrame({ depth, delegated })}${knowledge}${shellRule}${mainSentence}`;
+    const withFrame = `${sysPrompt}${structure?.frame ?? frame ?? subagentFrame({ depth, delegated })}${knowledge}${shellRule}${secretsRule}${mainSentence}`;
     // Project focus and project memory — THE SAME computation as in the main run (system-prompt.js
     // projectFocus/projectMemory), for every provider; without them a subagent would not know which project it works in
     // and what its CLAUDE.md/AGENTS.md prescribe. Without the main run's base block.

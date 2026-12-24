@@ -18,3 +18,8 @@ export const CREDENTIALS_WITHOUT_PROJECT = "those of the workspace plus those of
 
 /** The whole sentence — base block and descriptions of cbase_vars_list/_get. */
 export const CREDENTIALS_AREA = `In project focus that is ${CREDENTIALS_IN_PROJECT}; without project focus ${CREDENTIALS_WITHOUT_PROJECT}. The field origin names the source of each entry.`;
+
+/** The rule about secret values: ONE sentence for the system prompt, cbase_vars_get and every subagent and workflow agent. */
+export const SECRETS_RULE = "NEVER write secret values into files, commits, logs or context entries — only use them directly.";
+/** Behind the frame of an agent (runs/agents.js): it reads secrets not only through cbase_vars_get, and its report is stored and read by others. */
+export const SECRETS_RULE_AGENT = `Secrets (tokens, passwords, keys — from your task, an entry or a file such as .env): ${SECRETS_RULE} Do not repeat them in your report either.`;

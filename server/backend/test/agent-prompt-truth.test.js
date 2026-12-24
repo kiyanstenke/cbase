@@ -25,6 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { SECRETS_RULE, SECRETS_RULE_AGENT } from "../electron/mcp/credentials-set.js";
 import { DETACH_REFUSAL, DETACH_REFUSAL_WITHOUT_MONITOR, DETACH_RULE, detachRuleWithoutMonitor } from "../electron/mcp/detach-rule.js";
 import { offeringNames, runOffers } from "../electron/mcp/offering.js";
 import { WORKFLOW_AGENT_FRAME, workflowAgentFrame } from "../electron/server/dynworkflows/frame.js";
@@ -230,6 +231,9 @@ test("(4) the rule against background shells: every agent with a shell reads it,
     assert.ok(seen("shell").prompt.includes(detachRuleWithoutMonitor({ service: false })), "without cbase_service_start in its list");
     for (const tag of ["full", "shell"]) assert.equal(refusal(tag), DETACH_REFUSAL_WITHOUT_MONITOR);
     assert.doesNotMatch(seen("reader").prompt, /run_in_background/, "no shell, no rule");
+    // Secret values: the main agent's sentence, and every agent's, whatever tools it has (it reads them from its task or a file too).
+    assert.ok(seen("main").prompt.includes(SECRETS_RULE));
+    for (const tag of ["full", "shell", "reader"]) assert.ok(seen(tag).prompt.includes(SECRETS_RULE_AGENT), `${tag}: the rule about secrets`);
     for (const tag of ["full", "shell", "reader"]) assert.doesNotMatch(seen(tag).prompt, /cbase_monitor/, `${tag} has no monitor`);
   }, { claude: fakeClaude({ main: MAIN, sub: SUB }) });
   // The loop engine: the description of its Bash, and its refusal.

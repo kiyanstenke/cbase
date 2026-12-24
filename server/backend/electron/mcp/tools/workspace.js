@@ -3,7 +3,7 @@
 // is part of the prompt prefix (cache), guard: server/backend/test/mcp-catalog.test.js.
 
 import { PROJECT_ID_FIELD, api, enc, int, listOrText, needWorkspace, obj, pidFor, qs, scopeWorkspace, str, varsBase } from "../lib.js";
-import { CREDENTIALS_AREA } from "../credentials-set.js";
+import { CREDENTIALS_AREA, SECRETS_RULE } from "../credentials-set.js";
 
 // The actions of the agents' language service: the second copy of `AGENT_READ`/`AGENT_CHANGE` from server/lsp/contract.js (this
 // process never imports the server tree, import-direction.test.js (j)); bound via tools/list in test/mcp-schema.test.js.
@@ -24,7 +24,7 @@ const workspaceTools = [
   },
   {
     name: "cbase_vars_get",
-    description: `Get the value of an entry (credential/variable/link/free text) by key, only for entries with access=true (otherwise an error). With kind=freeText a multi-line block arrives, as the user entered it: read it and take what you need (it follows no fixed schema). The scope is that of cbase_vars_list: ${CREDENTIALS_AREA} NEVER write secret values into files, commits, logs or context entries; use them only directly in commands/requests.`,
+    description: `Get the value of an entry (credential/variable/link/free text) by key, only for entries with access=true (otherwise an error). With kind=freeText a multi-line block arrives, as the user entered it: read it and take what you need (it follows no fixed schema). The scope is that of cbase_vars_list: ${CREDENTIALS_AREA} ${SECRETS_RULE}`,
     inputSchema: obj({ key: str("key from cbase_vars_list") }, ["key"]),
     handler: async (a) => api("GET", `${await varsBase()}/vars/by-key/${enc(a.key)}?mcp=1`),
   },
