@@ -1048,6 +1048,17 @@ class CbaseUITestBase: XCTestCase {
         return false
     }
 
+    /// Refuse "Save Password?", which belongs to the app's window or to the system, depending on the iOS version. It slides in: a tap before
+    /// it has come to rest goes nowhere, and the dialog keeps every later touch from the app.
+    func declinePasswordSaving(_ app: XCUIApplication) {
+        let later = app.buttons["Not Now"]
+        guard later.waitForExistence(timeout: 6) else { return dismissSystemPasswordPrompt() }
+        var place = CGRect.null
+        XCTAssertTrue(waitUntil(timeout: 6) { defer { place = later.frame }; return later.isHittable && later.frame == place }, "The password dialog does not come to rest")
+        later.tap()
+        XCTAssertTrue(waitUntilGone(later, timeout: 6), "The password dialog stays")
+    }
+
     /// After signing in iOS offers "Save Password?" — the system dialog lies
     /// above the app and must go before the walkthrough continues.
     func dismissSystemPasswordPrompt() {

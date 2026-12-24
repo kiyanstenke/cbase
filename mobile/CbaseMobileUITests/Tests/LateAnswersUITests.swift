@@ -201,9 +201,7 @@ final class LateAnswersUITests: CbaseUITestBase {
         clearAndType(app.textFields["login-username"], "mobile-fixture")
         clearAndType(app.secureTextFields["login-password"], "fixture-password")
         app.buttons["login-submit"].tap()
-        // "Save Password?" belongs to the app's window or to the system, depending on the iOS version.
-        let later = app.buttons["Not Now"]
-        if later.waitForExistence(timeout: 4) { later.tap() }
+        declinePasswordSaving(app)
     }
 
     /// A new scheduled job with text in it, a request of this session under way that will be refused only at `release`, and the session over.

@@ -326,9 +326,7 @@ final class ShellUITests: CbaseUITestBase {
         clearAndType(name, "mobile-fixture")
         clearAndType(app.secureTextFields["login-password"], "fixture-password")
         app.buttons["login-submit"].tap()
-        // "Save Password?" belongs to the app's window or to the system, depending on the iOS version.
-        let later = app.buttons["Not Now"]
-        if later.waitForExistence(timeout: 6) { later.tap() } else { dismissSystemPasswordPrompt() }
+        declinePasswordSaving(app)
         XCTAssertTrue(app.otherElements["top-bar"].waitForExistence(timeout: 20), "The login does not lead into the app")
         selectLocation(app, "workspaces")
         codingCategoryFromOverview(app, "chats")
