@@ -44,7 +44,7 @@ test("a copy: the look, the files with a name and the write all go through its c
 
     // (2)
     const edit = { changes: { [uriOfPath(at("a.ts"))]: [{ range: { start: { line: 0, character: 0 }, end: { line: 0, character: 3 } }, newText: "fresh" }] } };
-    const reach = async () => { const r = await askEverywhere(s, async () => edit, () => "old"); r.release(); return { also: r.also.map((f) => path.basename(f)).sort(), unchecked: r.unchecked.length, incomplete: r.incomplete }; };
+    const reach = async () => { const r = await askEverywhere(s, async () => edit, () => "old", { uri: uriOfPath(at("a.ts")), abs: at("a.ts"), text: "old; old;\n", position: { line: 0, character: 0 } }); r.release(); return { also: r.also.map((f) => path.basename(f)).sort(), unchecked: r.unchecked.length, incomplete: r.incomplete }; };
     const r = await reach();
     assert.ok(r.also.includes("copy.ts") && !r.also.includes("b.ts") && !r.also.includes("a.ts"), r.also.join(" "));
     assert.deepEqual([r.unchecked, r.incomplete], [0, false]);

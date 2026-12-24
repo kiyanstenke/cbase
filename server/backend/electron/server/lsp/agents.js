@@ -213,7 +213,7 @@ const CHANGE = {
       try { return await s.v.request("textDocument/rename", { textDocument: { uri: d.uri }, position, newName: fresh }); }
       catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; throw new LspError(400, { error: String(e?.message || e) }); }
     };
-    const r = await askEverywhere(s, ask, (edit) => renamedText(asked, edit, position) ?? wordAt(asked.text, position)?.text ?? null);
+    const r = await askEverywhere(s, ask, (edit) => renamedText(asked, edit, position) ?? wordAt(asked.text, position)?.text ?? null, { ...asked, position });
     try {
       if (!r.edit) throw new LspError(400, { error: T("No renameable symbol at this position") });
       const w = await writeEdit(s, target, r.edit, texts, { oldName: renamedText(asked, r.edit, position) });

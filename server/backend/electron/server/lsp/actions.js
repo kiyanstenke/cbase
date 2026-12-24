@@ -539,7 +539,7 @@ const EDITOR = {
       const s = await sessionFor(target, kind.language);
       const raw = unpack(s, body.item.data);
       await lookFor(s, target, body);
-      return { calls: (await withNewFiles(s, String(raw.name ?? ""), () => calls(s, target, raw, direction))).answer };
+      return { calls: (await withNewFiles(s, String(raw.name ?? ""), () => calls(s, target, raw, direction), { uri: raw.uri, abs: pathOfUri(raw.uri), text: "", position: null })).answer };
     }
     const pos = position(body.position);
     const { s, d } = await withDocument(target, body);
@@ -549,7 +549,7 @@ const EDITOR = {
       const raw = Array.isArray(r) && r.length ? r[0] : null;
       if (!raw) return { root: null, calls: [] };
       return { root: callElement(s, target, raw), calls: await calls(s, target, raw, direction) };
-    })).answer;
+    }, { uri: d.uri, abs: d.abs, text: d.text, position: pos })).answer;
   },
   async highlights(target, body) {
     const pos = position(body.position);
@@ -608,8 +608,8 @@ const EDITOR = {
       try { return await s.v.request("textDocument/rename", { textDocument: td(d), position: pos, newName: fresh }); }
       catch (e) { if (e?.code === "EDEADLINE" || e?.code === "EEND") throw e; throw new LspError(400, { error: String(e?.message || e) }); }
     };
-    // Until the server has seen every file with the old name; `alsoContains`, `unchecked`, `searchIncomplete`: what remains (lsp/reach.js).
-    const r = await askEverywhere(s, ask, (edit) => renamedText(asked, edit, pos) ?? wordAt(asked.text, pos)?.text ?? null);
+    // Until the server knows every file with the old name; `alsoContains`, `unchecked`, `searchIncomplete`: what remains (lsp/reach.js).
+    const r = await askEverywhere(s, ask, (edit) => renamedText(asked, edit, pos) ?? wordAt(asked.text, pos)?.text ?? null, { ...asked, position: pos });
     try {
       if (!r.edit) return { edit: { changes: [] } };
       return { edit: await editForEditor(s, target, r.edit, { oldName: renamedText(asked, r.edit, pos) }), ...reachOf(r, (abs) => relativeUnder(target.base, abs)) };
@@ -754,7 +754,7 @@ async function locationsRequest(target, body, method, extra = {}) {
   const ask = () => s.v.request(method, { textDocument: td(d), position: pos, ...extra });
   if (ACROSS_FILES.includes(method)) {
     await lookFor(s, target, body);
-    const { answer, unchecked } = await withNewFiles(s, wordAt(d.text, pos)?.text, ask);
+    const { answer, unchecked } = await withNewFiles(s, wordAt(d.text, pos)?.text, ask, { uri: d.uri, abs: d.abs, text: d.text, position: pos });
     return { locations: locationsOf(s, target, answer), ...reachOf({ unchecked }, (abs) => (target.base ? relativeUnder(target.base, abs) : abs)) };
   }
   const r = await ask();

@@ -15,6 +15,16 @@
 //                            reported as created - is missing from the answer to the next question and there from the one after it; an
 //                            open document counts at once; a file it knows only as an open document is forgotten when that closes, until
 //                            it is reported as created. A byte order mark is not counted in a text it read itself
+//                            Python: they are missing until the server has LISTED the project and says so (`Found <n> source files`), as
+//                            basedpyright does after its start and after a file was reported as created - here right behind the answer to
+//                            the empty workspace/symbol question that follows the report
+//   listing       "held"     not after the start, only when the test sends the notification `fake/list`
+//                 "never"    not at all
+//                 "stale"    in addition a line of an earlier listing arrives as soon as a file is reported as created
+//   excluded      ["<absolute path>"]   Python: files of `closed` it never lists (its configuration leaves them out)
+//   projectFiles  ["<absolute path>"]   TypeScript: tsserver answers (`typescript.tsserverRequest`): the files of the asked file's project,
+//                            known at once; those of `closed` beside them only while they are open documents
+//   quick, full   {…}, […]   its answers to `quickinfo` (default: an exported constant) and `definition-full` (default: not local)
 //   deaf          bool       it ignores that notification
 //   codeActionAt  "<absolute path>"   the resolved code action changes the beginning of this file instead of the request's
 //   createRename bool       the rename wants to create a file (`documentChanges` with `create`)
@@ -61,11 +71,25 @@ const forgotten = new Set();
 function inClosed(word, own) {
   return (scenario().closed || []).map(uriOf).filter((u) => u !== own).map((u) => {
     if (docs.has(u)) return { uri: u, ranges: occurrences(docs.get(u).text, word) };
-    if (forgotten.has(u)) return { uri: u, ranges: [] };
-    if (!taken.has(u)) { taken.add(u); return { uri: u, ranges: [] }; } // behind this answer
+    if (scenario().projectFiles) { if (!scenario().projectFiles.map(uriOf).includes(u)) return { uri: u, ranges: [] }; taken.add(u); }
+    if (forgotten.has(u) && !scenario().projectFiles) return { uri: u, ranges: [] };
+    if (!taken.has(u)) { if (LANGUAGE !== "python") taken.add(u); return { uri: u, ranges: [] }; } // behind this answer
     if (!onDisk.has(u)) { let t = null; try { t = fs.readFileSync(fileURLToPath(u), "utf8").replace(/^\ufeff/, ""); } catch { /* missing */ } onDisk.set(u, t); }
     return { uri: u, ranges: occurrences(onDisk.get(u) ?? "", word) };
   }).filter((x) => x.ranges.length);
+}
+// Python's listing of the project, and the line about it.
+let root = null, toList = false;
+const foundLine = () => {
+  const excluded = scenario().excluded || [];
+  const n = fs.readdirSync(root, { recursive: true }).map((f) => `${root}/${f}`).filter((f) => f.endsWith(".py") && !/\/\./.test(f) && !excluded.includes(f)).length;
+  note("window/logMessage", { type: 3, message: `Found ${n} source files` });
+};
+function list() {
+  toList = false;
+  if (LANGUAGE !== "python" || scenario().listing === "never") return;
+  for (const f of scenario().closed || []) if (!(scenario().excluded || []).includes(f) && !/\/\./.test(f)) { taken.add(uriOf(f)); forgotten.delete(uriOf(f)); }
+  foundLine();
 }
 let nextId = 1;
 const open = new Map();
@@ -126,7 +150,7 @@ function capabilities() {
     definitionProvider: true, typeDefinitionProvider: true, implementationProvider: true, referencesProvider: true, documentHighlightProvider: true,
     documentSymbolProvider: true, workspaceSymbolProvider: true, renameProvider: { prepareProvider: true },
     codeActionProvider: { codeActionKinds: ["quickfix", "refactor", "source"], resolveProvider: true }, documentFormattingProvider: true,
-    callHierarchyProvider: true, executeCommandProvider: { commands: ["fake.apply", "fake.two", ...(LANGUAGE === "ts" ? ["_typescript.goToSourceDefinition"] : [])] },
+    callHierarchyProvider: true, executeCommandProvider: { commands: ["fake.apply", "fake.two", ...(LANGUAGE === "ts" ? ["_typescript.goToSourceDefinition"] : []), ...(scenario().projectFiles ? ["typescript.tsserverRequest"] : [])] },
     ...(scenario().pull ? { diagnosticProvider: { interFileDependencies: false, workspaceDiagnostics: false } } : {}),
   };
   for (const k of scenario().without || []) delete caps[k];
@@ -138,7 +162,7 @@ async function answer(method, p) {
   const uri = p?.textDocument?.uri;
   const w = d && p?.position ? wordAt(d.text, p.position) : null;
   switch (method) {
-    case "initialize": return { capabilities: capabilities(), serverInfo: { name: "fake-lsp", version: "1.0.0" } };
+    case "initialize": root = p?.rootUri ? fileURLToPath(p.rootUri) : null; return { capabilities: capabilities(), serverInfo: { name: "fake-lsp", version: "1.0.0" } };
     case "shutdown": return null;
     case "textDocument/completion": {
       const kind = scenario().suggestions;
@@ -238,6 +262,12 @@ async function answer(method, p) {
         log({ response: "workspace/applyEdit", result: r });
         return null;
       }
+      if (p?.command === "typescript.tsserverRequest" && scenario().projectFiles) {
+        const [command] = p.arguments, s = scenario();
+        if (command === "projectInfo") return { success: true, body: { configFileName: "tsconfig.json", fileNames: s.projectFiles.filter((f) => fs.existsSync(f)) } };
+        if (command === "quickinfo") return { success: true, body: s.quick ?? { kind: "const", kindModifiers: "export" } };
+        if (command === "definition-full") return { success: true, body: s.full ?? [{ kind: "const", isLocal: false }] };
+      }
       if (p?.command === "_typescript.goToSourceDefinition") return [{ uri: p.arguments[0], range: NULL }];
       throw Object.assign(new Error(`unbekannter Befehl ${p?.command}`), { code: -32602 });
     }
@@ -258,12 +288,14 @@ async function answer(method, p) {
 
 function noteReceived(method, p) {
   if (method === "initialized") {
-    request("workspace/configuration", { items: [{ section: "basedpyright.analysis" }, { section: "python" }, {}] }).then((r) => { log({ response: "workspace/configuration", result: r }); configured(); });
+    request("workspace/configuration", { items: [{ section: "basedpyright.analysis" }, { section: "python" }, {}] }).then((r) => { log({ response: "workspace/configuration", result: r }); configured(); if (scenario().listing !== "held") list(); });
     return;
   }
   if (method === "exit") process.exit(0);
+  if (method === "fake/list") { list(); return; }
   if (method === "workspace/didChangeWatchedFiles") {
-    if (!scenario().deaf) for (const c of p.changes || []) { onDisk.delete(c.uri); if (c.type === 1) { taken.delete(c.uri); forgotten.delete(c.uri); } }
+    if (!scenario().deaf) for (const c of p.changes || []) { onDisk.delete(c.uri); if (c.type === 1) { taken.delete(c.uri); forgotten.delete(c.uri); toList = LANGUAGE === "python"; } }
+    if (toList && scenario().listing === "stale") foundLine();
     return;
   }
   if (method === "textDocument/didOpen") { docs.set(p.textDocument.uri, { text: p.textDocument.text, version: p.textDocument.version }); report(p.textDocument.uri); return; }
@@ -272,7 +304,7 @@ function noteReceived(method, p) {
     if (d) { d.text = p.contentChanges.at(-1).text; d.version = p.textDocument.version; report(p.textDocument.uri); }
     return;
   }
-  if (method === "textDocument/didClose") { const u = p.textDocument.uri; docs.delete(u); if (!taken.has(u)) forgotten.add(u); return; }
+  if (method === "textDocument/didClose") { const u = p.textDocument.uri; docs.delete(u); if (!taken.has(u)) forgotten.add(u); ready.then(() => note("textDocument/publishDiagnostics", { uri: u, diagnostics: [] })); return; }
 }
 
 function distribute(n) {
@@ -282,7 +314,7 @@ function distribute(n) {
   if (scenario().crashAt === n.method) { process.stderr.write(`crash at ${n.method}\n`); process.exit(3); }
   if (n.id === undefined) { noteReceived(n.method, n.params); return; }
   (n.method === "initialize" || n.method === "shutdown" ? Promise.resolve() : ready).then(() => answer(n.method, n.params)).then(
-    (result) => write({ jsonrpc: "2.0", id: n.id, result: result ?? null }),
+    (result) => { write({ jsonrpc: "2.0", id: n.id, result: result ?? null }); if (toList && n.method === "workspace/symbol" && !n.params?.query) list(); },
     (e) => write({ jsonrpc: "2.0", id: n.id, error: { code: Number.isInteger(e?.code) ? e.code : -32603, message: String(e?.message || e) } }),
   );
 }

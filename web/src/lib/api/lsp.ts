@@ -76,8 +76,8 @@ export type LspLocation = { file: string; range: LspRange; external?: { token: s
 export type LspTextEdit = { range: LspRange; newText: string };
 /** `sha`: of a file without a buffer, the sha256 of the text the places count in (as `GET …/files/read` gives it). */
 export type LspWorkspaceEdit = { changes: { file: string; edits: LspTextEdit[]; sha?: string }[] };
-/** What a rename leaves open (server lsp/reach.js): files that carry the old name too — `alsoContains`: the server has seen them, no place
- *  of this symbol; `unchecked`: it was not shown them. At most 20 names each, the number above that in `…Total`. */
+/** What a rename leaves open (server lsp/reach.js): files that carry the old name too — `alsoContains`: the server knows them, no place
+ *  of this symbol; `unchecked`: it cannot know them. At most 20 names each, the number above that in `…Total`. */
 export type LspRenameRest = { alsoContains?: string[]; alsoContainsTotal?: number; unchecked?: string[]; uncheckedTotal?: number; searchIncomplete?: true };
 /** 200 with `supported: false`: the file has (currently) no service; `reason` from LSP_REASONS. */
 export type LspNotSupported = { supported: false; reason: LspReason; language?: string; state?: LspState };

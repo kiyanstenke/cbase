@@ -33,7 +33,7 @@ import { inProject } from "../runtime/inProject.js";
 import { storageSituation } from "../workflows/storage-gate.js";
 import { Connection } from "./connection.js";
 import { entryFor } from "./table.js";
-import { takeBaseline } from "./disk.js";
+import { scanNoted, takeBaseline } from "./disk.js";
 import { receiveDiagnostic, reopenDocuments, carryoverOf, cleanExpired } from "./documents.js";
 import { relativeUnder, uriOfPath } from "./text.js";
 import { DIAGNOSTIC_EVENT, SEMANTICS_EVENT, LANGUAGES, STATUS_EVENT } from "./contract.js";
@@ -229,7 +229,10 @@ class Session {
     this.actions = new Map(); // id → { raw, at }
     this.disk = null;          // the stamps the server was last told (lsp/disk.js)
     this.fresh = new Set();    // files that arose since the start (absolute) — the server takes them in late (lsp/reach.js)
-    this.cold = true;          // no question across files answered yet: Python reads the project behind its first answer
+    this.cold = true;          // nothing says yet that the server has read the project (lsp/reach.js)
+    // Python's listings of the project (lsp/disk.js scanned): the notification it is to follow, the last one the server has taken in, the
+    // last one listed; how many files it found; `late`: waited for in vain, not again until the next one.
+    this.scan = { told: 1, heard: 1, done: 0, found: null, late: false, waiting: new Set() };
     this.fang = null;          // during code_action_apply: the captured `workspace/applyEdit` edits
   }
 }
@@ -277,6 +280,7 @@ function wire(s, v, entry) {
     return { applied: false, failureReason: "cbase applies a language server's edits only through the editor" };
   });
   v.atNote("textDocument/publishDiagnostics", (p) => receiveDiagnostic(s, p));
+  if (s.language === "python") v.atNote("window/logMessage", (p) => scanNoted(s, p?.message));
   clientPages.get(s.language)?.(s, v);
 }
 
@@ -305,7 +309,7 @@ function fail(s, e) {
 }
 
 function atEnd(s, end2) {
-  for (const w of [...s.diagWaiters]) w();
+  for (const w of [...s.diagWaiters, ...s.scan.waiting]) w();
   s.documents.clear();
   if (s.intentional) return;
   s.state = "error";

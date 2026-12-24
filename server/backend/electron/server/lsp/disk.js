@@ -10,6 +10,12 @@
 //                     changed" — whoever writes afterwards checks the files themselves, lsp/limit.js checkClosed). Without a baseline (it
 //                     failed) every file touched since the start is reported.
 //                     A created file is remembered in `s.fresh`: the server takes it in late (lsp/reach.js).
+//   tell(s, changes)  the notification itself (`[{ abs, type }]`), also for a document that closed (lsp/documents.js).
+//   scanned(s)        Python: has the server listed the project's files since it was last told of a new one? basedpyright lists them after its
+//                     start and again after every "created", within some 100 ms, and logs `Found <n> source files`; from then on its answers
+//                     are complete (measured with 1.40.2, 5,000 files: 0.9 s and 0.3 s). Waits for that at most SCAN_WAIT_MS → true, or
+//                     false: it did not say so. The line of an EARLIER listing does not count: an empty question sent behind each
+//                     notification is answered before the listing that follows it, so only a line after that answer is meant.
 //   toldStamp(s, abs) the stamp the server was last told for a file — undefined if the look does not cover it.
 //
 // THE COST. One walk with `lstat` per file, no content: in B on a thread (runtime/bounded-work.js "stamps"), in a copy in its container
@@ -33,9 +39,10 @@ export const SKIP = Object.freeze([".venv", "venv", "__pycache__", ".tox", ".myp
 export const FILES_CAP = 20_000;
 export const WALK_CAP = 200_000;
 const SCAN_DEADLINE_MS = 10_000;
-let caps = { maxFiles: FILES_CAP, maxWalk: WALK_CAP };
+export const SCAN_WAIT_MS = 10_000;
+let caps = { maxFiles: FILES_CAP, maxWalk: WALK_CAP }, scanWait = SCAN_WAIT_MS;
 /** Test seam: other caps (`null` = the ones above). */
-export function setLookCaps(o) { caps = { maxFiles: FILES_CAP, maxWalk: WALK_CAP, ...(o || {}) }; }
+export function setLookCaps(o) { const { scanWaitMs = SCAN_WAIT_MS, ...rest } = o || {}; caps = { maxFiles: FILES_CAP, maxWalk: WALK_CAP, ...rest }; scanWait = scanWaitMs; }
 
 const isCopy = (inst) => Boolean(inst) && String(inst.instance || "main") !== "main";
 const suffixesOf = (language) => Object.entries(SUFFIXES).filter(([, [l]]) => l === language).map(([e]) => e.slice(1));
@@ -57,6 +64,39 @@ export async function takeBaseline(s) {
   try { s.disk = await look(s); } catch (e) { s.disk = null; console.warn(`[lsp] ${s.key}: the files could not be looked at before the start (${e?.message || e})`); }
 }
 
+export function tell(s, changes) {
+  if (!s.v?.alive) return;
+  s.v.note("workspace/didChangeWatchedFiles", { changes: changes.map((c) => ({ uri: uriOfPath(c.abs), type: c.type })) });
+  if (s.language !== "python" || !changes.some((c) => c.type === 1)) return;
+  const n = ++s.scan.told;
+  const heard = () => { s.scan.heard = n; };
+  s.v.request("workspace/symbol", { query: "" }).then(heard, heard);
+}
+
+const scanPending = (s) => s.language === "python" && s.scan.done !== s.scan.told;
+
+/** A line of the server's log (sessions.js wire). */
+export function scanNoted(s, message) {
+  const m = /^(?:Found (\d+) source files?|No source files found)/.exec(String(message ?? ""));
+  if (!m || s.scan.heard !== s.scan.told) return;
+  Object.assign(s.scan, { done: s.scan.told, found: Number(m[1] ?? 0), late: false });
+  s.cold = false;
+  s.fresh.clear();
+  for (const go of [...s.scan.waiting]) go();
+}
+
+export async function scanned(s) {
+  if (scanPending(s) && !s.scan.late && s.v?.alive) {
+    await new Promise((resolve) => {
+      const go = () => { if (scanPending(s) && s.v?.alive) return; end(); };
+      const end = () => { clearTimeout(timer); s.scan.waiting.delete(go); resolve(); };
+      const timer = setTimeout(() => { s.scan.late = true; end(); }, scanWait);
+      s.scan.waiting.add(go);
+    });
+  }
+  return !scanPending(s);
+}
+
 async function compare(s) {
   let now;
   try { now = await look(s); } catch (e) { console.warn(`[lsp] ${s.key}: changed files unknown (${e?.message || e})`); return null; }
@@ -75,7 +115,7 @@ async function compare(s) {
   }
   if (before && !before.clipped && !now.clipped) for (const rel of before.files.keys()) if (!now.files.has(rel)) add(rel, 3);
   s.disk = now;
-  if (out.length) s.v.note("workspace/didChangeWatchedFiles", { changes: out.map((c) => ({ uri: uriOfPath(c.abs), type: c.type })) });
+  if (out.length) tell(s, out);
   return out;
 }
 

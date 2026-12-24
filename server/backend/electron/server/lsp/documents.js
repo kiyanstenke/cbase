@@ -9,7 +9,8 @@
 //       is missing it throws 409 TEXT_MISSING — the client repeats the same request WITH the text.
 //   closeDocument(s, abs, buffer)   `didClose`, if this buffer holds the document.
 //                                   A file that arose since the start is reported as created once more: basedpyright forgets one it
-//                                   got to know as an open document (measured with 1.40.2: gone from the references for good).
+//                                   got to know as an open document (measured with 1.40.2: gone from the references until it lists
+//                                   the files again, lsp/disk.js `tell`).
 //   openGuests(s, files)            documents for ONE question (lsp/reach.js) → `release()`, which closes those again that nobody else has
 //                                   reconciled meanwhile; several questions may have the same guest.
 //   cleanExpired(s, now)            every document that has not seen a request for BUFFER_LEASE_MS gets `didClose` — the server
@@ -17,7 +18,8 @@
 //   reopenDocuments(s, list)        the documents of a session that restarted because of the language switch, `didOpen` in the
 //                                   new one — with source, buffer and buffer version as before (the window's next request matches
 //                                   without text) and the old `last` (the lease keeps running, it does not start over).
-//   receiveDiagnostic(s, params)    `textDocument/publishDiagnostics` (push) into the store per file, with the state.
+//   receiveDiagnostic(s, params)    `textDocument/publishDiagnostics` (push) into the store per file, with the state. One for a file that is
+//                                   no longer open is dropped: nobody asks for it, and nobody would ever take it out again.
 //   diagnosticsOf(s, d)             the diagnostics for the document's state AT THE CALL (version pinned): pull
 //                                   (`textDocument/diagnostic`) if the server offers it, otherwise wait until a report for EXACTLY
 //                                   this state arrived — at most DIAGNOSTICS_WAIT_MS, then the last known ones (never a hang).
@@ -30,6 +32,7 @@
 import path from "node:path";
 import { T } from "../i18n.js";
 import { DIAGNOSTICS_WAIT_MS, BUFFER_LEASE_MS } from "./contract.js";
+import { tell } from "./disk.js";
 import { uriOfPath } from "./text.js";
 
 const LINGER_MS = 150;
@@ -76,7 +79,7 @@ export function closeDocument(s, abs, buffer) {
   s.documents.delete(uri);
   s.diagnostics.delete(uri);
   s.v?.note("textDocument/didClose", { textDocument: { uri } });
-  if (s.fresh?.has(path.resolve(abs))) s.v?.note("workspace/didChangeWatchedFiles", { changes: [{ uri, type: 1 }] });
+  if (s.fresh?.has(path.resolve(abs))) tell(s, [{ abs, type: 1 }]);
   return true;
 }
 
@@ -114,7 +117,7 @@ export function cleanExpired(s, now = Date.now(), lease = BUFFER_LEASE_MS) {
 }
 
 export function receiveDiagnostic(s, p) {
-  if (!p || typeof p.uri !== "string") return;
+  if (!p || typeof p.uri !== "string" || !s.documents.has(p.uri)) return;
   s.diagnostics.set(p.uri, { items: Array.isArray(p.diagnostics) ? p.diagnostics : [], seq: s.seq, version: Number.isInteger(p.version) ? p.version : null, at: Date.now() });
   for (const w of [...s.diagWaiters]) w();
 }

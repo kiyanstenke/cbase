@@ -628,23 +628,23 @@ function stampsCore(fs, path, root, o) {
 export function wordPattern(word) {
   return new RegExp(`(?<![\\p{L}\\p{N}_$])${String(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_$])`, "u");
 }
-// Which of the files `rels` (below `root`, in this order) carry `o.word` as a whole word: `{ open: [{ rel, text }], rest: [rel], clipped }`.
-// `open` with the text, at most `o.openFiles` and `o.openBytes`; `rest` carries the name too but is above that, or is not UTF-8 (its text
-// cannot go to anyone who writes it back). After `o.readBytes` the reading stops: `clipped`. `o.known`: files whose places are known already
+// Which of the files `rels` (below `root`, in this order) carry `o.word` as a whole word: `{ open: [{ rel, text }], seen: [rel], rest: [rel], clipped }`.
+// `open` with the text, only of the first `o.asked` paths, at most `o.openFiles` and `o.openBytes`; `seen` are those behind them; `rest` carries
+// the name too but is above the caps, or is not UTF-8 (its text cannot go to anyone who writes it back). After `o.readBytes` the reading stops: `clipped`. `o.known`: files whose places are known already
 // — they count only if they begin with a byte order mark, which a language server does not count and the text of the file does.
 // `openOne(abs)` → fd replaces the plain opening (a checked area).
 function wordsCore(fs, path, root, rels, o, openOne) {
   const O = fs.constants, pattern = wordPattern(o.word), bytes = Buffer.from(o.word, "utf8"), known = new Set(o.known);
-  const open = [], rest = [];
+  const open = [], seen = [], rest = [];
   let read = 0, given = 0;
-  for (const rel of rels) {
+  for (const [i, rel] of rels.entries()) {
     const abs = path.join(root, ...rel.split("/"));
     let fd, buf;
     try { fd = openOne ? openOne(abs) : fs.openSync(abs, O.O_RDONLY | O.O_NONBLOCK | O.O_NOFOLLOW); } catch { continue; } // gone, or for no one to read
     try {
       const st = fs.fstatSync(fd);
       if (!st.isFile()) continue;
-      if (read + st.size > o.readBytes) return { open, rest, clipped: true };
+      if (read + st.size > o.readBytes) return { open, seen, rest, clipped: true };
       buf = fs.readFileSync(fd);
     } catch { continue; } finally { fs.closeSync(fd); }
     read += buf.length;
@@ -654,11 +654,12 @@ function wordsCore(fs, path, root, rels, o, openOne) {
     const strict = !wide && isUtf8(buf);
     const text = buf.toString(wide ? "utf16le" : strict ? "utf8" : "latin1");
     if (!pattern.test(text)) continue;
+    if (strict && i >= o.asked && !known.has(rel)) { seen.push(rel); continue; }
     if (!strict || open.length >= o.openFiles || given + buf.length > o.openBytes) { rest.push(rel); continue; }
     given += buf.length;
     open.push({ rel, text });
   }
-  return { open, rest, clipped: false };
+  return { open, seen, rest, clipped: false };
 }
 
 // The dispatch: an operation → its result (throws with `code`). `readStdin()` delivers the bytes of a write.
