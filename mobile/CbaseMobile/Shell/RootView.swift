@@ -151,17 +151,17 @@ struct HexagonMark: View {
     }
 }
 
-/// What the server did not confirm at the end of the last session (`SessionStore.unconfirmed`), on the page the app went to.
-private struct UnconfirmedNotice: View {
+/// How the last session ended (`SessionStore.notice`), on the page the app went to.
+private struct SessionNotice: View {
     @EnvironmentObject private var session: SessionStore
 
     var body: some View {
-        if !session.unconfirmed.isEmpty {
+        if !session.notice.isEmpty {
             Section {
-                Label(session.unconfirmed, systemImage: "exclamationmark.triangle")
+                Label(session.notice, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
                     .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("session-unconfirmed")
+                    .accessibilityIdentifier("session-notice")
             }
         }
     }
@@ -175,7 +175,7 @@ struct ConnectionView: View {
     var body: some View {
         NavigationStack {
             CbForm {
-                UnconfirmedNotice()
+                SessionNotice()
                 Section {
                     TextField("https://server.example", text: $address)
                         .textInputAutocapitalization(.never)
@@ -246,7 +246,7 @@ struct LoginView: View {
                     }
                 }
 
-                UnconfirmedNotice()
+                SessionNotice()
 
                 Section(setup ? L("Create admin account") : L("Sign in with your account")) {
                     TextField(L("Username"), text: $username)

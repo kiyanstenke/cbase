@@ -1488,7 +1488,8 @@ test("Web ↔ iOS (f3): in gateway operation the machine comes only from /gw/hos
   // resources, "This machine") — and nobody binds that here.
   const SESSION = "mobile/CbaseMobile/Models/SessionStore.swift";
   const app = path.join(repo, "mobile", "CbaseMobile");
-  const builder = swiftFiles(app).filter((p) => /\bAPIClient\(/.test(withoutComments(fs.readFileSync(p, "utf8")))).map((p) => path.relative(repo, p));
+  // A client that copies its own address (`farewell`) speaks to the same gateway.
+  const builder = swiftFiles(app).filter((p) => /\bAPIClient\((?!baseURL: baseURL, cookies:)/.test(withoutComments(fs.readFileSync(p, "utf8")))).map((p) => path.relative(repo, p));
   const sess = withoutComments(readRepo(SESSION));
   const connect = inBracket(sess, /\bfunc connect\(\)\s*(?:async\s*)?(?:throws\s*)?\{/, SESSION, "func connect()");
   const build = connect.match(/\b(?:let|var)\s+(\w+)\s*=\s*APIClient\(/);

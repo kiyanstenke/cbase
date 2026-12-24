@@ -36,12 +36,16 @@ final class APIClient: @unchecked Sendable {
     private let session: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
+    /// The gateway says that the session is over. THE place that hears it for every request (set by `SessionStore`).
+    var onSessionEnded: (@Sendable () -> Void)?
 
-    init(baseURL: URL) {
+    /// `cookies`: these as a header instead of the shared store, and none taken back (`farewell`).
+    init(baseURL: URL, cookies: [HTTPCookie]? = nil) {
         self.baseURL = baseURL
         let configuration = URLSessionConfiguration.default
-        configuration.httpCookieStorage = .shared
-        configuration.httpShouldSetCookies = true
+        configuration.httpCookieStorage = cookies == nil ? .shared : nil
+        configuration.httpShouldSetCookies = cookies == nil
+        if let cookies { configuration.httpAdditionalHeaders = HTTPCookie.requestHeaderFields(with: cookies) }
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 45
         configuration.timeoutIntervalForResource = 24 * 60 * 60
@@ -55,6 +59,12 @@ final class APIClient: @unchecked Sendable {
         session = URLSession(configuration: configuration)
         decoder = JSONDecoder()
         encoder = JSONEncoder()
+    }
+
+    /// For the requests that end this session: they carry its cookies as they are now, so the shared store can be emptied at once, and a
+    /// late answer does not touch the cookies of the next session.
+    func farewell() -> APIClient {
+        APIClient(baseURL: baseURL, cookies: HTTPCookieStorage.shared.cookies(for: baseURL) ?? [])
     }
 
     /// `timeout` overrides the session default (45 s) for single calls. Lists a view hangs on should fail fast and show a retry
@@ -356,6 +366,8 @@ final class APIClient: @unchecked Sendable {
         }
         guard (200..<300).contains(http.statusCode) else {
             let decoded = try? decoder.decode([String: JSONValue].self, from: data)
+            // Only the gateway's own 401 speaks of the session (`gateway: true`); a wrong password or a token somewhere behind it does not.
+            if http.statusCode == 401, decoded?["gateway"]?.boolValue == true { onSessionEnded?() }
             // Behind the tunnel a long request ends with 524 and an HTML page — without text from the body the status code stands
             // there (never an empty message).
             let fromBody = (decoded?["error"]?.stringValue ?? decoded?["detail"]?.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -20,9 +20,12 @@ final class SessionStore: ObservableObject {
     /// The last `GET /gw/info` of the connected server (version, build, API range); `nil` before the first answer.
     @Published private(set) var gatewayInfo: GatewayInfo?
 
-    /// What the server did not confirm when this device was signed out or left it. The app is on the sign-in or connection page then, and
-    /// says it there, until the next connection.
-    @Published private(set) var unconfirmed = ""
+    /// Why the app is back on the sign-in or connection page, or what the server did not confirm when it went there. Said there, until the
+    /// next connection.
+    @Published private(set) var notice = ""
+    /// The last requests of the session before (`leave`), and which departure a late answer belongs to.
+    private var goodbyes: Task<Void, Never>?
+    private var departure = 0
 
     private let defaults = UserDefaults.standard
     private var pendingPushToken: String?
@@ -42,9 +45,11 @@ final class SessionStore: ObservableObject {
 
     func connect() async {
         phase = .connecting
-        unconfirmed = ""
+        departure += 1
+        notice = ""
         do {
             var url = try normalizedURL(serverAddress)
+            if signedOutOf == url.host() { forgetCookies(of: url) }
             var nextClient = APIClient(baseURL: url)
             let (info, answeredAt): (GatewayInfo, URL?) = try await nextClient.getWithAddress("/gw/info")
             guard info.gateway else { throw APIError(status: 0, message: L("No cbase gateway is running at this address.")) }
@@ -55,11 +60,15 @@ final class SessionStore: ObservableObject {
             }
             serverAddress = url.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             defaults.set(serverAddress, forKey: "cbase.mobile.server")
+            nextClient.onSessionEnded = { [weak self, weak nextClient] in
+                Task { @MainActor in if let self, let nextClient { self.sessionEnded(nextClient) } }
+            }
             client = nextClient
             user = info.user
             // Before signing in: a server that no longer speaks this app's level would fail at every later route.
             guard apply(info) else { return }
             if info.authenticated {
+                signedOutOf = nil
                 await ensureEnvironment()
             } else {
                 phase = .needsLogin(setup: info.setup)
@@ -114,7 +123,9 @@ final class SessionStore: ObservableObject {
         let token = setup ? setupToken.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         let response: LoginResponse = try await client.post(setup ? "/gw/setup" : "/gw/login", body: Credentials(username: username, password: password, setupToken: token))
         user = response.user
-        unconfirmed = ""
+        signedOutOf = nil
+        departure += 1
+        notice = ""
         defaults.set(username, forKey: "cbase.mobile.username")
         // The server may have been updated while the sign-in stood open: judge its range once more before the environment starts.
         if let info: GatewayInfo = try? await client.get("/gw/info"), !apply(info) { return }
@@ -146,19 +157,43 @@ final class SessionStore: ObservableObject {
         defaults.set(now, forKey: key)
     }
 
-    /// Signed out here in any case: without an answer of the server its session goes with the cookies, and the sign-in page says that the
-    /// server did not confirm (its session may still be valid elsewhere, this device still registered for notifications).
-    func logout() async {
+    /// Signed out here at once and in any case: the cookies go before the server is asked, so an app closed meanwhile starts signed out, too.
+    /// If the server does not confirm, the sign-in page says so later (its session may still be valid elsewhere, this device still registered
+    /// for notifications).
+    func logout() {
         if let client {
-            let device = await unheard { try await self.removePushDevice(client) }
-            // A server that did not answer at all is not waited for a second time.
-            let session = device is URLError ? device
-                : await unheard { let _: OKResponse = try await client.post("/gw/logout", timeout: Self.goodbye) }
+            leave(client, signOut: true)
             forgetCookies(of: client.baseURL)
-            unconfirmed = session.map { L("You are signed out on this device, but the server did not confirm it: {msg}", ["msg": $0.localizedDescription]) }
-                ?? device.map(Self.deviceStays) ?? ""
+            signedOutOf = client.baseURL.host()
         }
         user = nil
+        phase = .needsLogin(setup: false)
+    }
+
+    /// Tells the server that this device goes. Nobody waits for it; what it did not confirm is said unless the next session has begun.
+    private func leave(_ client: APIClient, signOut: Bool) {
+        let last = client.farewell()
+        departure += 1
+        let mine = departure
+        notice = ""
+        goodbyes = Task {
+            let device = await unheard { try await self.removePushDevice(last) }
+            // A server that did not answer at all is not waited for a second time.
+            let session = !signOut ? nil : device is URLError ? device
+                : await unheard { let _: OKResponse = try await last.post("/gw/logout", timeout: Self.goodbye) }
+            guard mine == departure else { return }
+            notice = session.map { L("You are signed out on this device, but the server did not confirm it: {msg}", ["msg": $0.localizedDescription]) }
+                ?? device.map(Self.deviceStays) ?? ""
+        }
+    }
+
+    /// The session ended on the server while the app was in use (signed out elsewhere, locked, a month of rest): the sign-in page instead of
+    /// an app in which every request fails. `AppState` keeps its place for the same account (`attach`).
+    private func sessionEnded(_ ended: APIClient) {
+        guard client === ended, phase == .ready else { return }
+        forgetCookies(of: ended.baseURL)
+        user = nil
+        notice = L("Your session has ended. Please sign in again.")
         phase = .needsLogin(setup: false)
     }
 
@@ -182,6 +217,13 @@ final class SessionStore: ObservableObject {
     private func unheard(_ request: () async throws -> Void) async -> Error? {
         do { try await request() } catch let error as APIError where error.isUnauthorized { return nil } catch { return error }
         return nil
+    }
+
+    /// The system writes its cookie store to disk some seconds later: an app closed right after signing out would find the session there
+    /// again. This mark (the host) is there at once, and the next `connect` deletes once more.
+    private var signedOutOf: String? {
+        get { defaults.string(forKey: "cbase.mobile.signedOutOf") }
+        set { defaults.set(newValue, forKey: "cbase.mobile.signedOutOf") }
     }
 
     private func forgetCookies(of server: URL) {
@@ -210,16 +252,10 @@ final class SessionStore: ObservableObject {
     }
 
     func prepareServerChange() {
-        if let client {
-            Task {
-                guard let reason = await unheard({ try await self.removePushDevice(client) }), self.client == nil else { return }
-                unconfirmed = Self.deviceStays(reason)
-            }
-        }
+        if let client { leave(client, signOut: false) }
         client = nil
         user = nil
         gatewayInfo = nil
-        unconfirmed = ""
         phase = .connectionFailed("")
     }
 
@@ -234,6 +270,8 @@ final class SessionStore: ObservableObject {
     }
 
     private func registerPushToken(_ token: String) async {
+        // The farewell of the session before removes this device: a late one would remove the new registration.
+        await goodbyes?.value
         guard let client, phase == .ready else { return }
         let body = PushDeviceRegistration(
             installationId: PushNotifications.installationID,

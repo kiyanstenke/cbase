@@ -150,7 +150,7 @@ struct SettingsView: View {
             .confirmationDialog(L("Sign out of cbase?"), isPresented: $showLogout, titleVisibility: .visible) {
                 Button(L("Sign out"), role: .destructive) {
                     state.detach()
-                    Task { await session.logout() }
+                    session.logout()
                 }
                 Button(L("Cancel"), role: .cancel) {}
             }

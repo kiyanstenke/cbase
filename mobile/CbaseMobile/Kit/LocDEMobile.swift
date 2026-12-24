@@ -950,4 +950,5 @@ let LocDEMobile: [String: String] = [
     "Reading options": "Leseoptionen",
     "Source##mode": "Quelle",
     "Summarizes a chat for any reader.": "Fasst einen Chat für andere Leser zusammen.",
+    "Your session has ended. Please sign in again.": "Deine Sitzung ist beendet. Bitte melde dich neu an.",
 ]

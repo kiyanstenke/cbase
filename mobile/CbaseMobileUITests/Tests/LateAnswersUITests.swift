@@ -85,7 +85,7 @@ final class LateAnswersUITests: CbaseUITestBase {
 
     /// The server refuses the sign-out: the app is signed out all the same, without the session's cookie, and says that the server did not
     /// confirm.
-    /// Counter-tests: without `forgetCookies` the next request still carries the session (red); without `unconfirmed` nothing is said (red).
+    /// Counter-tests: without `forgetCookies` the next request still carries the session (red); without `notice` nothing is said (red).
     func testSigningOutWithoutTheServerSaysSo() throws {
         let server = try requireFixture()
         let app = launchApp(server: server, preparation: {
@@ -93,18 +93,10 @@ final class LateAnswersUITests: CbaseUITestBase {
             self.answer(server, ["method": "POST", "path": "/gw/logout", "status": 503, "json": ["error": "The server is starting"]])
             self.answer(server, ["method": "POST", "path": "/gw/login", "status": 401, "json": ["error": "Wrong password"]])
         })
-        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
-        selectLocation(app, "profile")
-        let signOut = app.buttons["account-logout"]
-        XCTAssertTrue(signOut.waitForExistence(timeout: 10))
-        XCTAssertTrue(scrollUntilHittable(app, signOut))
-        signOut.tap()
-        let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Sign out", "account-logout")).firstMatch
-        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
-        confirm.tap()
+        signOut(app)
         let name = app.textFields["login-username"]
         XCTAssertTrue(name.waitForExistence(timeout: 15), "Signing out does not lead to the login")
-        let notice = app.descendants(matching: .any)["session-unconfirmed"].firstMatch
+        let notice = app.descendants(matching: .any)["session-notice"].firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 5), "Nothing says that the server did not confirm")
         XCTAssertTrue(notice.label.contains("The server is starting"), notice.label)
         attach(app, "Signed out without the server")
@@ -116,6 +108,18 @@ final class LateAnswersUITests: CbaseUITestBase {
         XCTAssertEqual(cookie(server, "POST /gw/login"), "", "The old session's cookie is still there")
     }
 
+    private func signOut(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        selectLocation(app, "profile")
+        let signOut = app.buttons["account-logout"]
+        XCTAssertTrue(signOut.waitForExistence(timeout: 10))
+        XCTAssertTrue(scrollUntilHittable(app, signOut))
+        signOut.tap()
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Sign out", "account-logout")).firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 8))
+        confirm.tap()
+    }
+
     /// The app's cookie store on disk once it holds the session; the system writes it some seconds after a change. (Simulator: the
     /// containers of the apps lie side by side.)
     private func sessionIsOnDisk() -> Bool {
@@ -123,6 +127,44 @@ final class LateAnswersUITests: CbaseUITestBase {
         return ((try? FileManager.default.contentsOfDirectory(at: apps, includingPropertiesForKeys: nil)) ?? []).contains {
             (try? Data(contentsOf: $0.appendingPathComponent("Library/Cookies/dev.cbase.mobile.binarycookies")))?.range(of: Data("fixture-session".utf8)) != nil
         }
+    }
+
+    /// The server says nothing at all: the login stands there while the farewell is still under way, and an app closed during that wait is
+    /// signed out at its next start. Counter-tests: with the cookies forgotten only after the farewell, or without `signedOutOf` (the system writes
+    /// its cookie store to disk later), the next start still carries the session (red).
+    func testSigningOutDoesNotWaitForASilentServer() throws {
+        let server = try requireFixture()
+        let farewell = "DELETE /gw/push/devices/current"
+        let app = launchApp(server: server, preparation: {
+            self.answer(server, ["path": "/gw/info", "cookie": "fixture-session=1; Max-Age=86400"])
+            self.answer(server, ["method": "DELETE", "path": "/gw/push/devices/current", "hold": true])
+        })
+        XCTAssertTrue(waitForFixture(timeout: 60) { self.sessionIsOnDisk() }, "No session survives a start: this proves nothing")
+        signOut(app)
+        XCTAssertTrue(app.textFields["login-username"].waitForExistence(timeout: 5), "The login waits for the server")
+        XCTAssertEqual(held(server), 1, "The farewell is not under way: this proves nothing")
+        XCTAssertEqual(cookie(server, farewell), "fixture-session=1", "The farewell does not say whose session it is")
+        app.terminate()
+        // The fixture knows no login wall, so what counts is what the next start sends.
+        _ = launchApp(server: server)
+        XCTAssertTrue(waitForFixture(timeout: 20) { self.fixtureSeen(server, "GET /gw/info") > 0 })
+        XCTAssertEqual(cookie(server, "GET /gw/info"), "", "The next start still carries the session")
+    }
+
+    /// The session has ended on the server (another device, a new password): the login with that sentence, not an app full of error lines.
+    /// Counter-test: without `onSessionEnded` in `APIClient.validate` the app stays where it is (red).
+    func testAnEndedSessionLeadsToTheLogin() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openSettings(app, page: "Hooks")
+        // The next request of all: the services' own poll, every few seconds.
+        answer(server, ["path": "/api/project-services", "status": 401, "json": ["error": "Not signed in", "gateway": true]])
+        let notice = app.descendants(matching: .any)["session-notice"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 45), "Nothing says that the session has ended")
+        XCTAssertTrue(notice.label.contains("Your session has ended"), notice.label)
+        XCTAssertTrue(waitUntilHittable(app.textFields["login-username"], timeout: 10), "The login is not usable")
+        attach(app, "An ended session")
     }
 
     // ── Refused changes ────────────────────────────────────────────────────
