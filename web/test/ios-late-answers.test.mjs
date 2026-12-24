@@ -373,7 +373,7 @@ const CHECKS = {
   listUntilItCame: (v) => /while !placeRestored \{\n[^\n]*Task\.sleep[^\n]*\n\s*await loadWorkspaces\(\)/.test(v.state) && /if scopeToken\.isEmpty, let last = known \?\? list\.first \{\n\s*place\(/.test(v.state),
   lateOverview: (v) => /let fresh: WorkspaceOverview = [^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*guard id == activeWorkspaceId else \{ return \}/.test(v.state),
   noStreamInBackground: (v) => /var onScreen: Bool \{ active && scenePhase != \.background \}/.test(v.pane) && /\.onChange\(of: onScreen\)/.test(v.pane),
-  pollEndsWithPage: (v) => /\.task\(id: connecting\) \{\n\s*while let id = connecting \{\n\s*do \{ try await Task\.sleep\(nanoseconds: 2_500_000_000\) \} catch \{ return \}/.test(v.provider) && !/onChange\(of: connecting\)/.test(v.provider),
+  pollEndsWithPage: (v) => /\.task\(id: connecting\) \{\n(?:(?!while|\n {8}\})[\s\S])*login\.start\([^\n]*\n\s*defer \{ login\.end\(\) \}\n\s*while let id = connecting \{\n\s*do \{ try await Task\.sleep\(nanoseconds: 2_500_000_000\) \} catch \{ return \}/.test(v.provider) && !/onChange\(of: connecting\)/.test(v.provider),
   noSilentSave: (v) => !/try\? await client\.(send|put|patch|delete)/.test(v.provider + v.notify + v.agents),
   reasonSurvivesReload: (v) => /await load\(after: failure\)/.test(v.provider) && /await loadOpenRouter\(after: error\.localizedDescription\)/.test(v.provider)
     && /catch \{ await load\(after: error\.localizedDescription\) \}/.test(v.notify) && /await load\(after: error\.localizedDescription\)/.test(v.agents)
@@ -395,6 +395,7 @@ test("(4) counter-tests: each sabotage is caught", () => {
     ["lateOverview", "state", ["            guard id == activeWorkspaceId else { return }\n            overview = fresh", "            overview = fresh"]],
     ["noStreamInBackground", "pane", ["active && scenePhase != .background", "active"]],
     ["pollEndsWithPage", "provider", [".task(id: connecting) {", ".onChange(of: connecting) {"]],
+    ["pollEndsWithPage", "provider", ["            defer { login.end() }\n", ""]],
     ["noSilentSave", "provider", ["await change { _ = try await client.send(\"/api/provider\"", "_ = try? await client.send(\"/api/provider\""]],
     ["reasonSurvivesReload", "notify", ["error = failure", "error = \"\""]],
     ["reasonSurvivesReload", "agents", ["await load(after: error.localizedDescription)", "await load()"]],

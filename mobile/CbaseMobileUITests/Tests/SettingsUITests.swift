@@ -1605,4 +1605,41 @@ final class SettingsUITests: CbaseUITestBase {
         XCTAssertEqual(accountDeleteBodies(server).count, 1)
         attach(app, "Delete account: wrong password")
     }
+    /// The console of a sign-in stands in a row of a list; scrolled out of sight, the sign-in goes on. With the page it ends.
+    /// Counter-test: with the terminal held by the row (`.onDisappear` in `AuthLoginConsoleView`) scrolling ends it (red).
+    func testASignInOutlivesScrollingItsConsoleAway() throws {
+        let server = try requireFixture()
+        let provider = { (id: String, connected: Bool) -> [String: Any] in ["id": id, "label": id, "connected": connected, "models": []] }
+        let terminal = "50000000-0000-4000-8000-000000000001"
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/providers", "json": ["active": "codex", "providers": [provider("claude", false), provider("codex", true)]]])
+            _ = self.fixturePost(server + "/fixture/answer", body: ["method": "POST", "path": "/api/account/connect", "json": ["id": terminal, "available": true]])
+        })
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openSettings(app, page: "Providers")
+        let connect = app.buttons["provider-connect-claude"]
+        XCTAssertTrue(roleInSheet(app, connect))
+        connect.tap()
+        let console = app.descendants(matching: .any)["auth-console"].firstMatch
+        XCTAssertTrue(console.waitForExistence(timeout: 15), "The console does not come")
+        let ended = { self.fixtureSeen(server, "DELETE /api/terminal/\(terminal)") }
+        // Upright the whole list fits around the console; across it does not.
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        // Beside the cards: over the console a swipe scrolls the console.
+        let drag = { (from: Double, to: Double) in
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: from))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: to)))
+        }
+        for _ in 0..<8 where console.exists { drag(0.8, 0.3) }
+        attach(app, "The console scrolled away")
+        XCTAssertFalse(console.exists, "The console cannot be scrolled out of the list: this proves nothing")
+        for _ in 0..<8 where !console.exists { drag(0.35, 0.8) }
+        XCTAssertTrue(console.waitForExistence(timeout: 5), "The sign-in is gone")
+        XCTAssertEqual(ended(), 0, "Scrolling ended the sign-in")
+        XCTAssertEqual(fixtureSeen(server, "POST /api/account/connect"), 1, "The sign-in began anew")
+        app.navigationBars["Providers"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(waitForFixture(timeout: 10) { ended() == 1 }, "The page is closed and the sign-in goes on")
+    }
+
 }

@@ -31,6 +31,6 @@ Trap: the input row of the permanent approvals (`HooksApprovalsSection`) scrolls
 Not here: the appearance stores (`Kit/Theme.swift:ThemeStore`), the language tables (`Kit/LocDE*.swift`) and the per-chat settings (`Chat/ChatSheets.swift:ChatSettingsSheet`).
 
 **The three most common questions:**
-- Where is a provider signed in? → `ProviderSettings.swift:AuthLoginConsoleView`, the PTY bridge for `claude auth login` / `codex login`, the same as on the desktop.
+- Where is a provider signed in? → `ProviderSettings.swift:AuthLoginConsoleView`, the PTY bridge for `claude auth login` / `codex login`, the same as on the desktop. The terminal belongs to the page (`LoginConsole`), not to the row it is drawn in: a list lets go of a row out of sight.
 - Where are the two limit toggles written? → `AutoContinueSection.swift:toggle(_:)` (`PUT /api/auto-continue`) and `gateToggle(_:)` (`PUT /api/credit-gate`): two routes, two defaults; both require the field `enabled` (400 without).
 - Where is the language switched? → `LanguageSettings.swift:LanguageSettingsView.apply(_:)`: `Loc.persist`, `PUT /api/ui-lang`, then `.cbaseLanguageChanged` to all views.

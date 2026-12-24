@@ -6,6 +6,7 @@
 //   (4) Chat/ChatViewModel+Questions.swift `answerAsk`: two taps send once, a failed send leaves the card usable; the card itself
 //       remembers nothing
 //   (5) Models/AppState.swift: a draft left while it was being created opens nothing
+//   (6) Settings/ProviderSettings.swift `LoginConsole`: a sign-in ends with its page, also one the server was still starting
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
 // Run:  node --test web/test/ios-models.test.mjs
@@ -203,4 +204,42 @@ test("(5) counter-tests: each sabotage is caught", () => {
   caught(DRAFT, DRAFT_EXPECTED, draftRun, [["guard draft == chatDraftIdentifier else { return }", ""], ["        chatDraftIdentifier = UUID()\n", ""]]);
   assert.deepEqual(leaves(replaced(STATE, ["        enteredProject = nil\n        selectedChatId = nil\n        leaveDraft()\n", "        enteredProject = nil\n        selectedChatId = nil\n"])), ["    func leaveProject()"]);
 });
+
+// ── (6) The terminal of a sign-in ──
+const PROVIDER = read("Settings", "ProviderSettings.swift");
+const LOGIN = cut(PROVIDER, "@MainActor\nfinal class LoginConsole", "\n/// Login console for");
+const LOGIN_EXPECTED = { running: "t1|t1", ended: "-|t1", late: "-|t1,t2", next: "t4|t1,t2,t3|", refused: "-|not allowed" };
+const loginRun = (model) => runSwift({ "Shims.swift": SHIMS, "Model.swift": `import Foundation
+import Combine
+struct TerminalSessionResponse { var id: String; var available = true; var error: String? }
+@MainActor final class APIClient { let calls = Calls<TerminalSessionResponse>(); var killed: [String] = []; func post(_ p: String) async throws -> TerminalSessionResponse { try await calls.next() } }
+@MainActor final class TerminalSession { let termId: String; let client: APIClient; init(id: String, title: String, termId: String, client: APIClient, apiBase: String) { self.termId = termId; self.client = client }
+  func start() async {}; func kill() async throws { client.killed.append(termId) } }
+${model}
+` }, main(`
+    let c = APIClient(), m = LoginConsole()
+    func show() -> String { m.terminal?.termId ?? "-" }
+    func answer(_ id: String, at i: Int = 0) async { await c.calls.answer(.success(TerminalSessionResponse(id: id)), at: i) }
+    m.start("/x", client: c); await settle(); await answer("t1")
+    out["running"] = show() + "|" + show()
+    m.end(); await settle(); out["ended"] = show() + "|" + c.killed.joined(separator: ",")
+    // Ended while the server was still starting it: ended there, too.
+    m.start("/x", client: c); await settle(); m.end(); await answer("t2")
+    out["late"] = show() + "|" + c.killed.joined(separator: ",")
+    // Another one meanwhile: the older answer does not take its place.
+    m.start("/x", client: c); await settle(); m.start("/y", client: c); await settle()
+    await answer("t4", at: 1); await answer("t3")
+    out["next"] = show() + "|" + c.killed.joined(separator: ",") + "|" + m.error
+    m.end(); m.start("/x", client: c); await settle()
+    await c.calls.answer(.success(TerminalSessionResponse(id: "", available: false, error: "not allowed")))
+    out["refused"] = show() + "|" + m.error`));
+test("(6) a sign-in ends with its page, and the row it is drawn in does not decide about it", () => {
+  assert.deepEqual(loginRun(LOGIN), LOGIN_EXPECTED);
+  assert.doesNotMatch(PROVIDER.slice(PROVIDER.indexOf("struct AuthLoginConsoleView")), /onDisappear/);
+});
+test("(6) counter-tests: each sabotage is caught", () => caught(LOGIN, LOGIN_EXPECTED, loginRun, [
+  ["                guard mine == round else { return leave(created) }\n", ""],
+  ["guard mine == round else { return leave(created) }", "guard mine == round else { return }"],
+  ["        if let terminal { leave(terminal) }\n", ""],
+]));
 

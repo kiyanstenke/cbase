@@ -20,6 +20,7 @@ struct ProviderSettingsView: View {
     @State private var error = ""
     @State private var switching: String?
     @State private var connecting: String?
+    @StateObject private var login = LoginConsole()
     @State private var busy: String?
     @State private var claudeUsage: ClaudeUsage?
     @State private var codexUsage: CodexUsage?
@@ -74,13 +75,7 @@ struct ProviderSettingsView: View {
                         }
                     }
                     if connecting == provider.id {
-                        AuthLoginConsoleView(
-                            connectPath: provider.id == "claude" ? "/api/account/connect" : "/api/account/codex/connect",
-                            title: provider.id == "claude" ? L("Claude sign-in") : L("Codex sign-in")
-                        ) {
-                            connecting = nil
-                            Task { await load() }
-                        }
+                        AuthLoginConsoleView(login: login, title: provider.id == "claude" ? L("Claude sign-in") : L("Codex sign-in"))
                         PillButton(title: L("Cancel")) { connecting = nil }
                     }
                     capsRow(provider)
@@ -100,6 +95,9 @@ struct ProviderSettingsView: View {
         // While logging in, check regularly whether the connection is up. The task ends with the sign-in, with "Cancel" and with the
         // page: every round starts a process on the server.
         .task(id: connecting) {
+            guard let provider = connecting, let client = session.client else { return }
+            login.start(provider == "claude" ? "/api/account/connect" : "/api/account/codex/connect", client: client)
+            defer { login.end() }
             while let id = connecting {
                 do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
                 await load()
@@ -490,16 +488,53 @@ struct ProviderSettingsView: View {
     }
 }
 
+/// The terminal of a running sign-in. It belongs to the page, not to its row: a list lets go of a row that is scrolled out of sight, and
+/// the sign-in would end with it.
+@MainActor
+final class LoginConsole: ObservableObject {
+    @Published private(set) var terminal: TerminalSession?
+    @Published private(set) var error = ""
+    private var round = 0
+
+    func start(_ path: String, client: APIClient) {
+        end()
+        let mine = round
+        // Not cancelled by `end`: what the server starts meanwhile has to be ended, too.
+        Task {
+            do {
+                let response: TerminalSessionResponse = try await client.post(path)
+                guard response.available else {
+                    if mine == round { error = response.error ?? L("Login not available") }
+                    return
+                }
+                let created = TerminalSession(id: UUID().uuidString, title: "", termId: response.id, client: client, apiBase: "")
+                guard mine == round else { return leave(created) }
+                terminal = created
+                await created.start()
+            } catch {
+                if mine == round { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    func end() {
+        round += 1
+        error = ""
+        if let terminal { leave(terminal) }
+        terminal = nil
+    }
+
+    /// Unheard on purpose: the sign-in is over, or the page that could say it is leaving.
+    private func leave(_ terminal: TerminalSession) { Task { try? await terminal.kill() } }
+}
+
 /// Login console for `claude auth login` / `codex login`, the same PTY bridge as on the desktop.
 struct AuthLoginConsoleView: View {
-    @EnvironmentObject private var session: SessionStore
-    let connectPath: String
+    @ObservedObject var login: LoginConsole
     let title: String
-    let onExit: () -> Void
 
-    @State private var terminal: TerminalSession?
+    private var terminal: TerminalSession? { login.terminal }
     @State private var input = ""
-    @State private var error = ""
     @State private var scrollPosition = ScrollPosition(edge: .bottom)
 
     var body: some View {
@@ -514,8 +549,8 @@ struct AuthLoginConsoleView: View {
                 }
                 .font(.caption)
             }
-            if !error.isEmpty {
-                Text(error).font(.caption).foregroundStyle(.red)
+            if !login.error.isEmpty {
+                Text(login.error).font(.caption).foregroundStyle(.red)
             }
             if let terminal {
                 AuthConsoleOutput(session: terminal, scrollPosition: $scrollPosition)
@@ -530,41 +565,16 @@ struct AuthLoginConsoleView: View {
                     Button(L("Send")) { submit() }
                         .font(.caption)
                 }
-            } else {
+            } else if login.error.isEmpty {
                 CbLoading(compact: true)
             }
         }
-        .task { await connect() }
-        // Unheard on purpose: the place that could say it is just leaving.
-        .onDisappear { if let terminal { Task { try? await terminal.kill() } } }
     }
 
     private func submit() {
         let text = input
         input = ""
         terminal?.send(text + "\r")
-    }
-
-    private func connect() async {
-        guard let client = session.client, terminal == nil else { return }
-        do {
-            let response: TerminalSessionResponse = try await client.post(connectPath)
-            guard response.available else {
-                error = response.error ?? L("Login not available")
-                return
-            }
-            let created = TerminalSession(
-                id: UUID().uuidString,
-                title: title,
-                termId: response.id,
-                client: client,
-                apiBase: ""
-            )
-            terminal = created
-            await created.start()
-        } catch {
-            self.error = error.localizedDescription
-        }
     }
 }
 
