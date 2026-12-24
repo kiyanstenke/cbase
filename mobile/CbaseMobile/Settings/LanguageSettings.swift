@@ -44,12 +44,9 @@ struct LanguageSettingsView: View {
     private func apply(_ lang: AppLang) async {
         guard lang != Loc.lang, current == Loc.lang else { return }
         current = lang
-        if let client = session.client {
-            struct Body: Encodable { let lang: String }
-            guard await told.send({ _ = try await client.send("/api/ui-lang", method: .put, body: Body(lang: lang.rawValue), timeout: 10) }) else {
-                current = Loc.lang
-                return
-            }
+        guard await told.send({ try await session.report(language: lang) }) else {
+            current = Loc.lang
+            return
         }
         Loc.persist(lang)
         // The app root carries `.id(Loc.lang)` — this signal rebuilds the UI.

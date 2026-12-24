@@ -269,6 +269,20 @@ final class SessionStore: ObservableObject {
         Task { await registerPushToken(token) }
     }
 
+    /// The server writes notifications and messages in this language, and clock times in this zone.
+    func report(language: AppLang) async throws {
+        guard let client else { return }
+        struct Body: Encodable { let lang: String; let zone: String }
+        _ = try await client.send("/api/ui-lang", method: .put, body: Body(lang: language.rawValue, zone: TimeZone.current.identifier), timeout: 10)
+    }
+
+    /// At every start and return to the front, as the web does at its start: otherwise the server keeps speaking the language of whichever
+    /// client chose one last.
+    func reportLanguage() {
+        // Unheard on purpose: nobody chose anything, the next start sends it again.
+        Task { try? await report(language: Loc.lang) }
+    }
+
     private func registerPushToken(_ token: String) async {
         // The farewell of the session before removes this device: a late one would remove the new registration.
         await goodbyes?.value

@@ -358,6 +358,7 @@ struct AppShell: View {
         .task {
             guard let client = session.client else { return }
             state.attach(client: client, account: session.user?.username ?? "")
+            session.reportLanguage()
             if usage == nil {
                 let store = UsageStore(client: client)
                 usage = store
@@ -401,6 +402,7 @@ struct AppShell: View {
             // First the event stream: its "init" carries the current list of running chats. Without this rebuild the UI would show the run
             // state from before the background and correct it only at some point, visibly.
             state.restartEventStream()
+            session.reportLanguage()
             // The service values wait for nothing: the tick restarts at once and aborts a query hanging on a dead socket (they used to sit
             // behind chat list, workspaces and `/api/usage`).
             services?.newStart()

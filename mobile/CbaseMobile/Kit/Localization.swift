@@ -2,8 +2,8 @@ import Foundation
 
 // Language choice like in the desktop client: the English UI string IS the dictionary key, `LocDE` supplies the German
 // translation (context suffix `##ctx` tells equal English texts apart). A missing entry stays English.
-// The choice is stored locally (UserDefaults) and also reported to the backend (PUT /api/ui-lang), so that server messages speak
-// the same language.
+// The choice is stored locally (UserDefaults) and also reported to the backend (`SessionStore.report`, at every start, return to the
+// front and change), so that server messages speak the same language.
 
 enum AppLang: String, CaseIterable, Sendable {
     case de

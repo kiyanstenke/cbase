@@ -167,6 +167,20 @@ final class LateAnswersUITests: CbaseUITestBase {
         attach(app, "An ended session")
     }
 
+    /// The server writes to this app in its language and with its clock: said at the start and on every return, not only when it is changed.
+    /// Counter-test: without `reportLanguage` in `AppShell` nothing is said (red).
+    func testTheAppSaysItsLanguageAndZone() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, launchArguments: ["-cbase.mobile.lang", "de"])
+        let said = { self.fixtureSettings(server)?["uiLang"] as? [String: Any] }
+        XCTAssertTrue(waitForFixture(timeout: 25) { said()?["lang"] as? String == "de" }, "The start says nothing")
+        XCTAssertEqual(said()?["zone"] as? String, TimeZone.current.identifier)
+        let reports = said()?["reports"] as? Int ?? 0
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(waitForFixture(timeout: 15) { said()?["reports"] as? Int ?? 0 > reports }, "The return says nothing")
+    }
+
     // ── Refused changes ────────────────────────────────────────────────────
 
     /// The change is made far down in a long list: its reason stands above the list, in sight.

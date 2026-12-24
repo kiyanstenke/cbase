@@ -1100,6 +1100,8 @@ const HOOK_EVENTS = [
   "PreCompact", "SubagentStop", "Stop", "Notification",
 ];
 S.agentHooks = [];
+// What the app last reported about itself: { lang, zone }.
+S.uiLang = null;
 
 /// All new settings back to the seed. Call at the test START, not via `defer` — the suite runs with `continueAfterFailure = false`, a
 /// failure skips every `defer`.
@@ -1131,6 +1133,7 @@ function resetSettings() {
   S.agentModels = {};
   S.agentModelsPut = {};
   S.agentHooks = [];
+  S.uiLang = null;
   // Auto-compact belongs here although it is older than the rest of this function: without these four lines
   // `testAutocompactSettingAndPerChatOverride` was green only against a FRESHLY started fixture. Its first step claims "default off"; a
   // second run in the same process inherited the 60 % of its predecessor and failed with "("60") is not equal to ("0")" — a failure
