@@ -29,7 +29,8 @@ import { PROJECT_REPO_SECTION, PROJECT_REPO_KEY, isProjectRepo } from "../git.js
 import { formatModelRef, mcpOfTheType, parseModelRef, withParent } from "./contract.js";
 import { buildTranscript } from "./transcript.js";
 import { createUsageTally } from "../usage-tally.js";
-import { subscriptionPlus, tokenSum, tokenParts, tokenIncrease, consumptionPlus } from "./connectors/consumption.js";
+import { tokenSum, consumptionPlus } from "./connectors/consumption.js";
+import { counterFold, partsNow, takeOpen, tokenKind, turnFold, usageNow, withParts } from "./agent-consumption.js";
 import { createStallWatchdog, realClock } from "./stall-watchdog.js";
 import { AGENT_DEPTH_MAX, remainingDepth } from "../../mcp/visibility.js";
 import { EFFORT_LEVELS, effortSavable } from "../workflows.js";
@@ -376,25 +377,6 @@ export function createAgentRuntime({
     if (!deposit?.row) return;
     try { deposit.row(rec.agentId, row); } catch (e) { console.error("[agent] store (history):", e?.message || e); }
   }
-
-  // Consumption NOW. drive() fills `rec.usage` only AFTER `await runChat`; the tally observes every event
-  // (makeForward) and is the only value that grows live. After the end rec.usage applies (completion providers: the
-  // connector's exact sums) — while the exact sum of the last turn is missing, plus what the stream showed of it.
-  const sumMissing = (rec) => rec.settled && rec.inTurn === true && rec.billing === "metered";
-  const usageNow = (rec) => (sumMissing(rec) ? consumptionPlus(rec.usage, tokenIncrease(rec.counterStatus, rec.tally.totals())) : rec.settled ? rec.usage : rec.tally.totals());
-  // Is this number COMPLETE? Measured, not guessed from the provider name: the tally books an input side only if the
-  // event carries a message.id (usage-tally.js addInput) or a whole turn arrives as `consumption` (Codex). The loop
-  // engine reports its consumption as message_start WITHOUT an id — there the input stays uncounted and the sum is a
-  // LOWER BOUND. A completion provider delivers exact sums at the end (billing "metered").
-  const tokenKind = (rec) => {
-    const u = usageNow(rec);
-    return !sumMissing(rec) && ((u.input || 0) + (u.cached || 0) > 0 || (rec.settled && rec.billing === "metered")) ? "full" : "only_output";
-  };
-  // The parts NOW (consumption.js tokenParts): the number shown is their sum without cache reads (tokenSum); the tree
-  // of a dynamic workflow breaks all four down on hover. Only in publicRec — the report the model reads carries the
-  // sum alone. Sent along only if something is counted.
-  const partsNow = (rec) => tokenParts(usageNow(rec), rec.settled ? rec.billing : "");
-  const withParts = (t) => (tokenSum(t) + t.cacheRead > 0 ? { tokenParts: t } : {});
 
   const publicRec = (rec) => {
     const parts = partsNow(rec);
@@ -1011,7 +993,7 @@ export function createAgentRuntime({
       rec.restart = "";
       rec.inTurn = false;
       rec.watchdog.end();
-      turnFold(rec, attempts); // also if the turn threw (a restart that could not be built): its attempts are paid
+      turnGone(rec, attempts); // also if the turn threw (a restart that could not be built): its attempts are paid
     }
     rec.sessionId = res?.sessionId || rec.sessionId;
     // The same boundary as in makeForward: the connector stores `resultText` from the result event even if that was
@@ -1065,36 +1047,15 @@ export function createAgentRuntime({
     rec.completion = true;
   }
 
-  // Subscription: the counter counts over the core's life — only its increase since the last fold is added. Folded at the turn
-  // end (turnFold) and in settle when it ends MID-turn.
-  function counterFold(rec) {
-    const t = rec.tally.totals();
-    const fresh = tokenIncrease(rec.counterStatus, t);
-    rec.counterStatus = t;
-    rec.usage = subscriptionPlus(rec.usage, fresh);
-    rec.open = subscriptionPlus(rec.open, fresh);
-    rec.billing = "subscription";
-  }
-
-  // The consumption of a turn whose process is gone: exact sums of a completion provider (`attempts`), else the event stream
-  // (tally). `rec.usage`: over ALL turns; `rec.open`: since the last booking (a resumption would otherwise book the whole sum
-  // again). Costs (USD) are all or nothing (`consumptionPlus`); a turn without a complete report makes only ITS booking unknown.
-  function turnFold(rec, attempts) {
-    if (attempts && (attempts.input || attempts.output || attempts.costMissing)) {
-      rec.usage = consumptionPlus(rec.usage, attempts);
-      rec.open = consumptionPlus(rec.open, attempts);
-      rec.billing = "metered";
-      rec.counterStatus = rec.tally.totals(); // contained in the exact sum
-    } else if (rec.billing !== "metered") counterFold(rec);
-    if (rec.settled) bookLate(rec); // ended before its process; one resumed since is no longer settled: next booking
-  }
-
-  function bookLate(rec) { // see option atLateConsumption; afterwards `open` begins at zero
-    const z = rec.open;
-    rec.open = null;
-    if (!z || (!z.input && !z.output && !z.cached && !z.costMissing)) return;
-    const info = { usage: { ...rec.usage }, increase: { input: 0, output: 0, cached: 0, ...z }, billing: rec.billing, provider: rec.provider, model: rec.model };
-    try { atLateConsumption(publicRec(rec), info); } catch { /* the booking must not topple anything */ }
+  // A turn whose process is gone: fold it (agent-consumption.js). Ended before its process ⇒ book the rest late; one
+  // resumed since is no longer settled — its next booking carries it.
+  function turnGone(rec, attempts) {
+    turnFold(rec, attempts);
+    if (!rec.settled) return;
+    const increase = takeOpen(rec);
+    if (!increase.input && !increase.output && !increase.cached && !increase.costMissing) return;
+    try { atLateConsumption(publicRec(rec), { usage: { ...rec.usage }, increase, billing: rec.billing, provider: rec.provider, model: rec.model }); }
+    catch { /* the booking must not topple anything */ }
   }
 
   function settle(rec, status, note = "") {
@@ -1132,14 +1093,12 @@ export function createAgentRuntime({
     const waiters = rec.waiters.splice(0);
     const rep = report(rec);
     for (const w of waiters) w(rep);
-    // What came since the last booking (see drive) — and nothing more from here: the next booking begins at zero.
-    const increase = { input: 0, output: 0, cached: 0, ...(rec.open || {}) };
-    rec.open = null;
+    const increase = takeOpen(rec); // what came since the last booking
     try {
       onFinish(publicRec(rec), {
         // `usage`: the sum over all turns (budget, outer loop); `increase`: what is to be BOOKED (runs/agents.js); `late`
         // (a promise): the exact sum of a metered agent is still to come through atLateConsumption.
-        usage: usageNow(rec), increase, ...(sumMissing(rec) ? { late: rec.done } : {}), billing: rec.billing, provider: rec.provider, model: rec.model,
+        usage: usageNow(rec), increase, ...(rec.inTurn && rec.billing === "metered" ? { late: rec.done } : {}), billing: rec.billing, provider: rec.provider, model: rec.model,
         delivered: waiters.length > 0, report: rep,
         // Supplied later without delivery (see above): `{ text, kind: "report"|"message", report?, reason? }`.
         undelivered,
