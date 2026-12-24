@@ -16,7 +16,7 @@ import { AUTO_CONTINUE_SETTING, CREDIT_GATE_SETTING, autoContinueEnabled, credit
 import { HOOKS_MAX, HOOK_EVENTS, cleanAgentHooks, loadAgentHooks } from "../toolchain/profiles.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
 import { TTS_DEFAULT_BASE, TTS_DEFAULT_MODEL, TTS_DEFAULT_VOICE, loadTtsConfig, plainForSpeech, ttsCachePath } from "./tts.js";
-import { WEB_SEARCH_PROVIDERS, loadPermissionRules, loadWebSearchConfig, savePermissionRules } from "../runs/permissions.js";
+import { WEB_SEARCH_PROVIDERS, loadPermissionRules, loadWebSearch, savePermissionRules, saveWebSearch } from "../runs/permissions.js";
 
 import { autoContinueView, cancelAutoContinue, fireAutoContinue } from "../runs/auto-continue.js";
 import { playwrightHeadless } from "../toolchain/playwright.js";
@@ -280,23 +280,28 @@ export async function settingsRoutes(ctx) {
         return send(res, 200, { ok: true, rules: savePermissionRules(b.rules.map((r) => String(r || ""))) });
       }
 
-      // ── Web search of the own harness (WebSearch tool). Like other secrets the key is
-      //    NEVER returned — only THAT one is stored. ──
-      if (p === "/api/web-search" && m === "GET") {
-        const c = loadWebSearchConfig();
-        return send(res, 200, { provider: c.provider, baseUrl: c.baseUrl, hasKey: Boolean(c.apiKey), providers: WEB_SEARCH_PROVIDERS });
-      }
+      // ── Web search of the own harness (WebSearch tool). Every provider has its own key (runs/permissions.js). Like other
+      //    secrets a key is NEVER returned — only THAT one is stored: `hasKeys` per provider, `hasKey` for the chosen one
+      //    (clients that know a single key). ──
+      const webSearchAnswer = ({ provider, baseUrl, keys }) => ({
+        provider, baseUrl, hasKey: Boolean(keys[provider]), hasKeys: Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, Boolean(v)])),
+      });
+      if (p === "/api/web-search" && m === "GET") return send(res, 200, { ...webSearchAnswer(loadWebSearch()), providers: WEB_SEARCH_PROVIDERS });
       if (p === "/api/web-search" && m === "PUT") {
         const b = await readBody(req);
         // A missing or unknown provider is no choice: read as DuckDuckGo it would replace the configured one with a 200.
         if (!WEB_SEARCH_PROVIDERS.includes(b.provider)) return send(res, 400, { error: T`“provider” must be one of ${WEB_SEARCH_PROVIDERS.join(", ")}` });
-        const cur = loadWebSearchConfig();
+        const cur = loadWebSearch();
         const { provider } = b;
-        // An empty apiKey means "keep" (the UI never shows it); an explicit null deletes it.
-        const apiKey = b.apiKey === null ? "" : (typeof b.apiKey === "string" && b.apiKey ? b.apiKey : cur.apiKey);
-        const next = { provider, apiKey, baseUrl: String(b.baseUrl ?? cur.baseUrl ?? "") };
-        store.setSetting("web_search", JSON.stringify(next));
-        return send(res, 200, { ok: true, provider: next.provider, baseUrl: next.baseUrl, hasKey: Boolean(next.apiKey) });
+        const next = { provider, baseUrl: String(b.baseUrl ?? cur.baseUrl), keys: { ...cur.keys } };
+        // `apiKey` belongs to the provider named here. Empty means "keep" (the UI never shows it); an explicit null deletes it.
+        // A provider without a key (DuckDuckGo, SearxNG) takes none.
+        if (provider in next.keys) {
+          if (b.apiKey === null) next.keys[provider] = "";
+          else if (typeof b.apiKey === "string" && b.apiKey) next.keys[provider] = b.apiKey;
+        }
+        saveWebSearch(next);
+        return send(res, 200, { ok: true, ...webSearchAnswer(next) });
       }
 
       // ── Read aloud (text-to-speech) ─────────────────────────────────────

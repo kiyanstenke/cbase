@@ -229,6 +229,7 @@
     "communication-description.test.js",
     "communication-graph.test.js",
     "communication-chat.test.js",
+    "web-search-keys.test.js",
     "workflow-gate-human-only.test.js",
     "workflow-gate-arrivals.test.js",
     "workflow-verdict-material.test.js",

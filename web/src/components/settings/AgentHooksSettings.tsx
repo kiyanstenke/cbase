@@ -219,21 +219,21 @@ function WebSearchSettings() {
   const [provider, setProvider] = useState("duckduckgo");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
-  const [hasKey, setHasKey] = useState(false);
+  const [hasKeys, setHasKeys] = useState<Record<string, boolean>>({}); // every provider has its own key
   const [providers, setProviders] = useState<string[]>(["duckduckgo", "brave", "tavily", "searxng"]);
   const [status, setStatus] = useState("");
   const [saved, setSaved] = useState({ provider: "duckduckgo", baseUrl: "" });
 
-  const { loaded, failed } = useStored<{ provider: string; baseUrl: string; hasKey: boolean; providers: string[] }>("/api/web-search", (d) => {
-    setProvider(d.provider); setBaseUrl(d.baseUrl || ""); setHasKey(d.hasKey); setSaved({ provider: d.provider, baseUrl: d.baseUrl || "" });
+  const { loaded, failed } = useStored<{ provider: string; baseUrl: string; hasKeys: Record<string, boolean>; providers: string[] }>("/api/web-search", (d) => {
+    setProvider(d.provider); setBaseUrl(d.baseUrl || ""); setHasKeys(d.hasKeys || {}); setSaved({ provider: d.provider, baseUrl: d.baseUrl || "" });
     if (d.providers?.length) setProviders(d.providers);
   });
 
   async function save() {
     setStatus(t("Saving…"));
     try {
-      const r = await api<{ hasKey: boolean }>("/api/web-search", { method: "PUT", body: JSON.stringify({ provider, baseUrl, apiKey: apiKey || undefined }) });
-      setHasKey(r.hasKey); setApiKey(""); setSaved({ provider, baseUrl });
+      const r = await api<{ hasKeys: Record<string, boolean> }>("/api/web-search", { method: "PUT", body: JSON.stringify({ provider, baseUrl, apiKey: apiKey || undefined }) });
+      setHasKeys(r.hasKeys || {}); setApiKey(""); setSaved({ provider, baseUrl });
       setStatus(t("Saved."));
     } catch (e) { setStatus(String((e as Error).message)); }
   }
@@ -250,7 +250,7 @@ function WebSearchSettings() {
     >
       {failed}
       <fieldset disabled={!loaded} className="flex min-w-0 flex-col gap-2 px-3.5 py-2.5 disabled:opacity-50">
-        <select value={provider} onChange={(e) => setProvider(e.target.value)} aria-label={t("Web search")} className={`${select} w-fit`}>
+        <select value={provider} onChange={(e) => { setProvider(e.target.value); setApiKey(""); }} aria-label={t("Web search")} className={`${select} w-fit`}>
           {providers.map((p) => <option key={p} value={p}>{t(LABEL[p] || p)}</option>)}
         </select>
         {provider === "searxng" && (
@@ -259,7 +259,7 @@ function WebSearchSettings() {
         {provider !== "duckduckgo" && provider !== "searxng" && (
           <input
             type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off"
-            placeholder={hasKey ? `•••••••• (${t("leave empty to keep")})` : t("API key")}
+            placeholder={hasKeys[provider] ? `•••••••• (${t("leave empty to keep")})` : t("API key")}
             className={`${field} w-full`}
           />
         )}

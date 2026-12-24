@@ -38,12 +38,24 @@ function rememberPermissionRule(rule) {
 // Web search of our own harness. Without configuration it stays with keyless DuckDuckGo scraping — that works but
 // breaks as soon as its HTML changes.
 const WEB_SEARCH_PROVIDERS = ["duckduckgo", "brave", "tavily", "searxng"];
+// The providers with a key, each with ITS OWN (`keys`): a key goes to the provider it was entered for and to no other.
+const WEB_SEARCH_KEYED = ["brave", "tavily"];
+// `web_search` = { provider, baseUrl, keys: { brave, tavily } }. Before, one `apiKey` stood there for whichever provider was
+// chosen, so after a switch it belonged to the other one. Whose it is shows in the key: Tavily's begin with "tvly-".
+function loadWebSearch() {
+  let c = {};
+  try { c = JSON.parse(store.getSetting("web_search", "{}")) || {}; } catch { /* unreadable: the defaults */ }
+  const keys = Object.fromEntries(WEB_SEARCH_KEYED.map((p) => [p, String(c.keys?.[p] || "")]));
+  if (!c.keys && c.apiKey) keys[String(c.apiKey).startsWith("tvly-") ? "tavily" : "brave"] = String(c.apiKey);
+  return { provider: WEB_SEARCH_PROVIDERS.includes(c.provider) ? c.provider : "duckduckgo", baseUrl: String(c.baseUrl || ""), keys };
+}
+function saveWebSearch({ provider, baseUrl, keys }) {
+  store.setSetting("web_search", JSON.stringify({ provider, baseUrl, keys }));
+}
+// For a run: the chosen provider with its key — the other one's does not travel along.
 function loadWebSearchConfig() {
-  try {
-    const c = JSON.parse(store.getSetting("web_search", "{}"));
-    const provider = WEB_SEARCH_PROVIDERS.includes(c?.provider) ? c.provider : "duckduckgo";
-    return { provider, apiKey: String(c?.apiKey || ""), baseUrl: String(c?.baseUrl || "") };
-  } catch { return { provider: "duckduckgo", apiKey: "", baseUrl: "" }; }
+  const { provider, baseUrl, keys } = loadWebSearch();
+  return { provider, apiKey: keys[provider] || "", baseUrl };
 }
 
 
@@ -137,4 +149,4 @@ function requestPermission(chatId, { toolName, input, toolUseId, agent = null, a
   });
 }
 
-export { WEB_SEARCH_PROVIDERS, clearChatPermissions, loadPermissionRules, loadWebSearchConfig, openRequest, openRequests, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission, savePermissionRules, toolsearchThreshold };
+export { WEB_SEARCH_PROVIDERS, clearChatPermissions, loadPermissionRules, loadWebSearch, loadWebSearchConfig, saveWebSearch, openRequest, openRequests, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission, savePermissionRules, toolsearchThreshold };

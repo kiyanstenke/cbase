@@ -5,6 +5,7 @@
 //   (2) the PUT names the list it was made on (`base`); on 409 the current list is shown and the typed rule stays in the field
 //   (3) voice, web search and hooks: their fields are locked until read (a key saved on a failed read reset the voice, the address)
 //   (4) hooks: the PUT names its list too; on 409 the hooks saved elsewhere are shown together with the changes made here
+//   (5) web search: whether a key is stored is said per provider, and a key typed for one is not saved for another
 // Counter-tests (in memory, each red): the lock without `!loaded` => (1) · `base` not sent => (2) · the 409's list ignored => (2) · the
 // fieldsets without `disabled` => (3).
 //
@@ -133,10 +134,34 @@ async function hooksMeanwhile(replace) {
   } finally { await b.close(); }
 }
 
+async function searchKeys(replace) {
+  const b = await page(replace);
+  try {
+    b.on("GET", /^\/api\/permission-rules$/, () => ({ rules: [] }));
+    b.on("GET", /^\/api\/web-search$/, () => ({ provider: "brave", baseUrl: "", hasKey: true, hasKeys: { brave: true, tavily: false }, providers: ["duckduckgo", "brave", "tavily", "searxng"] }));
+    b.on("PUT", /^\/api\/web-search$/, (_m, body) => ({ ok: true, provider: body.provider, baseUrl: "", hasKey: true, hasKeys: { brave: true, tavily: Boolean(body.apiKey) } }));
+    b.render(b.h(b.M.AgentHooksSettings));
+    const select = await b.until(() => { const s = b.doc.querySelector('select[aria-label="Web search"]'); return s?.value === "brave" && s; }, "the stored provider");
+    const key = () => select.closest("fieldset").querySelector('input[type="password"]');
+    const choose = (value) => { select.value = value; select.dispatchEvent(new b.doc.defaultView.Event("change", { bubbles: true })); };
+    assert.match(key().placeholder, /leave empty to keep/);
+    b.type(key(), "placeholder-for-brave");
+    choose("tavily");
+    await b.until(() => select.value === "tavily", "the other provider");
+    await b.settle();
+    assert.equal(key().placeholder, "API key", "no key of this provider is stored");
+    assert.equal(key().value, "", "what was typed for the other one is gone");
+    b.click(b.button("Save"));
+    await b.until(() => puts(b, "/api/web-search").length, "the PUT");
+    assert.deepEqual(puts(b, "/api/web-search")[0].body, { provider: "tavily", baseUrl: "" });
+  } finally { await b.close(); }
+}
+
 test("(1) a rule is not saved before the list was read", () => unread());
 test("(2) a rule added meanwhile is not dropped", () => meanwhile());
 test("(3) voice, web search and hooks are locked until read", () => others());
 test("(4) hooks saved elsewhere are not dropped, nor the changes made here", () => hooksMeanwhile());
+test("(5) a search key belongs to its provider", () => searchKeys());
 
 test("counter-tests: each sabotage is caught", async () => {
   const green = [];
@@ -146,6 +171,8 @@ test("counter-tests: each sabotage is caught", async () => {
     ["the 409's list ignored", meanwhile, [["setRules(conflict.rules);", ";"]]],
     ["hooks without a base", hooksMeanwhile, [["{ hooks: clean, base }", "{ hooks: clean }"]]],
     ["the 409's hooks replace the own changes", hooksMeanwhile, [["withOwnChanges(conflict.hooks, base, hooks)", "conflict.hooks"]]],
+    ["one hasKey for all providers", searchKeys, [["placeholder={hasKeys[provider] ?", "placeholder={hasKeys.brave ?"]]],
+    ["the typed key follows the choice", searchKeys, [['setProvider(e.target.value); setApiKey("");', "setProvider(e.target.value);"]]],
     ["a failed read counts as read", others, [['.catch((e) => setError(String((e as Error).message)));', '.catch((e) => { setError(String((e as Error).message)); setLoaded(true); });']]],
   ]) {
     try { await check(replace); green.push(name); } catch (e) { if (/anchor not exactly once|Build failed/.test(String(e))) throw e; }
