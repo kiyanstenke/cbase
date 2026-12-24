@@ -19,7 +19,7 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { effortSavable } from "../workflows.js";
 import { NEXT, readBody, send } from "../runtime/http.js";
-import { claudeAuth, fetchUsageLimits } from "./usage.js";
+import { claudeAuth, fetchUsageLimits, forgetUsage } from "./usage.js";
 import * as usage from "./usage-report.js";
 import { defaultModelFor } from "./providers.js";
 import { OPENROUTER_ID, OPENROUTER_PUT_REQUIRED } from "./usage-contract.js";
@@ -167,6 +167,7 @@ export async function accountRoutes(ctx) {
       }
       if (p === "/api/account/logout" && m === "POST") {
         const { err, stdout, stderr } = await claudeAuth(["auth", "logout"]);
+        if (!err) forgetUsage();
         return send(res, 200, { ok: !err, output: `${stdout}${stderr}`.trim() });
       }
       // ── Provider (Claude ⇄ OpenAI Codex) ─────────────────────────────────────

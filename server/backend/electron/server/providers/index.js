@@ -19,6 +19,7 @@ import { runChatViaEngine } from "./engine.js";
 // catalog it can read, and the way back from the connector to here would be an import cycle.
 import { buildClaudeChatArgs, claudeModels, claudeBin, claudeEfforts, cleanClaudeEnv, runChatClaude, runOnceClaude } from "./connectors/claude.js";
 import { reportConsumption } from "./connectors/consumption.js";
+import { setCodexAccountMemory } from "./connectors/codex-account.js";
 import { cleanCodexEnv, codexModels, codexAuthStatus, codexBin, codexEfforts, codexRateLimitSnapshot, codexUsage, resolveCodexModel, runChatCodex, runOnceCodex, setCodexVisibility } from "./connectors/codex.js";
 import { runningModel } from "./retired.js";
 import { makeOpenRouterConnector } from "./connectors/openrouter.js";
@@ -642,3 +643,8 @@ export function providerAuthStatus(id) {
 // Re-exports that account/routes.js, runs/limit-gate.js and aux claude.js expect.
 export { buildClaudeChatArgs, cleanClaudeEnv, codexRateLimitSnapshot, codexUsage };
 export { codexLiveCached, codexLiveLimits } from "./connectors/codex-limits.js";
+// Since when the signed-in Codex account is the one it is (connectors/codex-account.js) has to survive a restart.
+setCodexAccountMemory({
+  read: () => JSON.parse(store.getSetting("codex_account_v1", "") || "null"),
+  write: (state) => store.setSetting("codex_account_v1", JSON.stringify(state)),
+});

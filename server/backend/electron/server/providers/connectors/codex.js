@@ -20,6 +20,7 @@ import { reportConsumption } from "./consumption.js";
 // The prefix of a run (defaults + tool names), only if the thread does not carry it (see the header there).
 import { codexInput } from "./codex-prefix.js";
 import { healOwnCodexLogin } from "./codex-login.js";
+import { codexAccountNow } from "./codex-account.js";
 import { successorOf } from "../retired.js";
 import { codexCatalogModels } from "../native-catalog.js";
 // The ONE start function: without an instance exactly `spawn`, with an instance in the project container (runtime/inProject.js).
@@ -720,7 +721,9 @@ export function codexUsage(codexHome = "", { projectHomes = true } = {}) {
   try {
     const roots = codexSessionRoots(codexHome).filter((r) => (projectHomes || !r.project) && fs.existsSync(r.base));
     if (!roots.length) return { connected: false };
-    const files = rolloutFiles(roots, () => true);
+    // A rollout written before the last change of account shows the limits of the account that was signed in then.
+    const { since } = codexAccountNow();
+    const files = rolloutFiles(roots, () => true).filter((f) => f.m >= since);
     if (!files.length) return { connected: false };
     files.sort((a, b) => b.m - a.m);
     const norm = codexWindowOf;
@@ -801,9 +804,10 @@ export function codexRateLimitSnapshot({ threadId = "", codexHome = "" } = {}) {
     // From a project home only the rollout of the own thread (see rolloutText); from the backend all. The filter
     // already applies at listing: otherwise the own rollout would drop out of the newest ROLLOUTS_PER_HOME.
     const own = (name) => Boolean(threadId) && name.includes(threadId);
+    const { since } = codexAccountNow(); // the newest of ALL only from the account signed in now (as in codexUsage)
     const files = rolloutFiles(codexSessionRoots(codexHome), () => true, own)
       .map((f) => ({ ...f, mine: threadId ? f.name.includes(threadId) : false }))
-      .filter((f) => !f.project || f.mine);
+      .filter((f) => f.mine || (!f.project && f.m >= since));
     if (!files.length) return null;
     // own thread first, then by modification time
     files.sort((a, b) => (b.mine - a.mine) || (b.m - a.m));

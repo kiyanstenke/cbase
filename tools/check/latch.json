@@ -280,6 +280,7 @@
     "network-target.test.js",
     "notify.test.js",
     "only-three-provider.test.js",
+    "usage-account.test.js",
     "usage-routes.test.js",
     "okf-context.test.js",
     "oneshot-sandboxing.test.js",

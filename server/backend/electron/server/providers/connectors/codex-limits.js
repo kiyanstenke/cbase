@@ -18,9 +18,11 @@
 //
 // The answer is cached for LIVE_TTL_MS (the clients poll about every 45 s, each read starts a process); a failed read
 // (no CLI, not logged in, a CLI without the method) waits LIVE_ERROR_MS before the next try, and the callers fall back
-// to the rollouts (codex.js codexUsage).
+// to the rollouts (codex.js codexUsage). Answer and pause belong to the account that was signed in when they arose
+// (codex-account.js): after a sign-out or with another account neither counts.
 import { spawn } from "node:child_process";
 import { cleanCodexEnv, codexBin, codexWindowOf, reachedKind } from "./codex.js";
+import { codexAccountNow } from "./codex-account.js";
 import { closeStdin, writeStdin } from "../kind-stdin.js";
 
 export const LIVE_TTL_MS = 60_000;
@@ -140,9 +142,9 @@ export function usageFromLive(snapshot) {
 }
 
 // ── Cache ───────────────────────────────────────────────────────────────────────────────────────────────────────────
-let cache = null; // { at, snapshot, usage }
-let failedUntil = 0;
-let pending = null;
+let cache = null; // { at, snapshot, usage, account }
+let failed = { until: 0, account: "" };
+let pending = null; // { account, answer }
 let warned = false;
 let reader = () => readCodexRateLimits();
 
@@ -153,33 +155,39 @@ let reader = () => readCodexRateLimits();
  */
 export async function codexLiveLimits({ force = false } = {}) {
   const now = Date.now();
-  if (!force && cache && now - cache.at < LIVE_TTL_MS) return cache;
-  if (!force && failedUntil > now) return null;
-  if (pending) return pending;
-  pending = (async () => {
+  const account = codexAccountNow(now).mark;
+  if (!force && cache?.account === account && now - cache.at < LIVE_TTL_MS) return cache;
+  if (!force && failed.account === account && failed.until > now) return null;
+  if (pending?.account === account) return pending.answer;
+  const own = { account, answer: null };
+  own.answer = (async () => {
     try {
       const snapshot = liveSnapshot(await reader());
       if (!snapshot) throw new Error("account/rateLimits/read: answer without limits");
-      cache = { at: Date.now(), snapshot, usage: usageFromLive(snapshot) };
-      failedUntil = 0;
-      return cache;
+      const state = { at: Date.now(), snapshot, usage: usageFromLive(snapshot), account };
+      // The account changed while the question ran: the answer is nobody's anymore.
+      if (codexAccountNow().mark !== account) return null;
+      cache = state;
+      failed = { until: 0, account };
+      return state;
     } catch (e) {
-      failedUntil = Date.now() + LIVE_ERROR_MS;
+      failed = { until: Date.now() + LIVE_ERROR_MS, account };
       if (!warned) { warned = true; console.warn(`[codex] limits not readable live, using the rollouts: ${e?.message || e}`); }
       return null;
-    } finally { pending = null; }
+    } finally { if (pending === own) pending = null; }
   })();
-  return pending;
+  pending = own;
+  return own.answer;
 }
 
-/** The last live state without waiting (any age, or null) — for the synchronous readers. */
-export const codexLiveCached = () => cache;
+/** The last live state of the account signed in now, without waiting (any age, or null) — for the synchronous readers. */
+export const codexLiveCached = () => (cache && cache.account === codexAccountNow().mark ? cache : null);
 
 /** Test seam: replace the reader (null = the real one) and forget the cache. */
 export function setCodexLimitsReader(fn) {
   reader = fn || (() => readCodexRateLimits());
   cache = null;
-  failedUntil = 0;
+  failed = { until: 0, account: "" };
   pending = null;
   warned = false;
 }
