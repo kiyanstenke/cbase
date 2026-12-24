@@ -1199,7 +1199,7 @@ export const DE = {
   "The repo \"{}\" has no commit ({}): {}": "Das Repo „{0}“ hat keinen Commit ({1}): {2}",
   "The repository “{}” borrows objects from “{}” (alternates) — that location changes.": "Das Repo „{0}“ leiht Objekte aus „{1}“ (alternates) — dieser Ort ändert sich.",
   "The request behind the approval card cannot be stored (the output folder leads outside the runtime folder) — no card, nothing started.": "Der Auftrag der Freigabe-Karte ist nicht abzulegen (der Ausgabe-Ort führt aus dem Laufzeitordner hinaus) — keine Karte, nichts gestartet.",
-  "The request behind this card is gone — nothing started.": "Der Auftrag hinter dieser Karte ist nicht mehr da — nichts gestartet.",
+  "The request behind this card is gone or was changed after the card was shown — nothing started.": "Der Auftrag hinter dieser Karte ist nicht mehr da oder wurde nach dem Anzeigen der Karte geändert — nichts gestartet.",
   "The request has lapsed — the skill changed before the decision.": "Der Antrag ist verfallen — der Skill hat sich vor der Entscheidung geändert.",
   "The reset is too far out ({}) — not waiting for it.": "Der Reset liegt zu weit in der Zukunft ({0}) — kein automatisches Fortsetzen.",
   "The reset is too far out — the subagent does not wait.": "Der Reset liegt zu weit in der Zukunft — der Subagent wartet nicht.",

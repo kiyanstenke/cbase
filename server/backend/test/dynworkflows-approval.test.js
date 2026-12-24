@@ -7,6 +7,7 @@
 //   - the recogniser reads the RAW history (the last user row) instead of the reading of the completion-notice detection
 //     => "channel, schedule, event, completion notice" starts a run;
 //   - removing the keyword-in-turn check in run.js (only the mode counts) turns "keyword" and "bundle" red;
+//   - readJob without the comparison of the digest => "changed after the card" red (the other script runs);
 //   - removing the decide-once check (`k.ruling`) in decideApproval makes "accept" start a second run on the second click.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -17,6 +18,7 @@ import { fakeClaude, json, withAgentsServer, waitForTruthy } from "./agent-harne
 import { readJsonl } from "./jsonl.mjs";
 import { FINISHED_MARKER, isCompletionNotice } from "../electron/server/runs/completionNotice.js";
 import { deliverUserPrompt } from "../electron/server/runs/queue.js";
+import { workflowScripts } from "../electron/server/runs/outputs.js";
 import { carriesKeyword } from "../electron/server/dynworkflows/approval.js";
 import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js";
@@ -152,6 +154,25 @@ test("channel, schedule, event, completion notice with the word never open: the 
     assert.equal(runCount(), 0, "no run");
     assert.deepEqual(rows(chat.id, "workflow_approval").map((k) => k.name), ["from-channel", "from-schedule", "from-event", "from-agent"]);
     for (const tag of ["k", "z", "e", "f"]) assert.equal(fs.existsSync(path.join(root, `sub-start-${tag}`)), false, `no agent (${tag})`);
+  }, { claude });
+});
+
+test("card: a request changed after the card was shown does not start — what runs is what the card stands for", async () => {
+  await withAgentsServer(async ({ base, chat, root, waitForIdle }) => {
+    await send(base, chat.id, wf("e", { script: script("edited", "return await agent('x {TAG:e}');") }));
+    const { requestId } = await result(root, "e");
+    await waitForIdle();
+    const file = path.join(workflowScripts(chat.id), "approvals", `${requestId}.json`);
+    const original = fs.readFileSync(file, "utf8");
+    fs.writeFileSync(file, original.replace("{TAG:e}", "{TAG:other}"));
+    const changed = await decide(base, chat.id, { requestId, decision: "accept" });
+    assert.equal(changed.status, 410, JSON.stringify(changed.body));
+    assert.match(changed.body.error, /geändert/);
+    assert.equal(runCount(), 0);
+    fs.writeFileSync(file, original);
+    assert.equal((await decide(base, chat.id, { requestId, decision: "accept" })).status, 200, "the card is still open for the request it shows");
+    await waitForIdle();
+    assert.equal(fs.existsSync(path.join(root, "sub-start-other")), false);
   }, { claude });
 });
 

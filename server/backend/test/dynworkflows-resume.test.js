@@ -42,6 +42,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
 
 import { fakeClaude, json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 import { readJsonl } from "./jsonl.mjs";
@@ -214,6 +215,38 @@ test("restart: every agent keeps its number when the call order shifts — the t
 // The server runs here as its OWN process (`childProcess: true`) and crashes (`crash()`: SIGKILL, then a new process on the same
 // data folder, immediate restart) — so without the safety net the server process really dies of the unhandled rejection, as
 // in operation, and the test turns red instead of node:test swallowing the rejection.
+// Counter-tests: resumeValue reads the file => "edited" and "half-written" red; without the fallback to the file => "before the
+// column" red; startDynWorkflow reads the old run's file => the tool's resume is red.
+test("the script belongs to the run from its start: a file changed meanwhile is not what the restart continues", async () => {
+  const running = script("own", "await agent('x {TAG:one}');\nawait agent('x {TAG:two}{GATE:two}');\nreturn 'ORIGINAL';");
+  const edited = script("own", "await agent('x {TAG:one}');\nawait agent('x {TAG:added}');\nreturn 'EDITED';");
+  for (const [name, content, stored] of [["edited", edited, true], ["half-written", running.slice(0, 120), true], ["before the column", edited, false]]) {
+    await withAgentsServer(async (ctx) => {
+      const { base, chat, root, gate, waitForIdle } = ctx;
+      await ultracodeOn(base, chat.id);
+      const r = await startAt(ctx, chat.id, "a", { script: running });
+      assert.equal(r.status, "started", JSON.stringify(r));
+      await gate.reached("two-1");
+      fs.writeFileSync(r.scriptPath, content);
+      if (!stored) rawDb.prepare("UPDATE dyn_workflow_runs SET script = NULL WHERE id = ?").run(r.runId);
+      await ctx.restart({ withBackground: true });
+      await fireHooks("restartGrace", {});
+      gate.open("two-2");
+      const end = await notMoreRunning(r.runId);
+      assert.deepEqual([end.status, end.returnValue], ["finished", stored ? "ORIGINAL" : "EDITED"], `${name}: ${end.error}`);
+      assert.equal(spawns(root, "added"), stored ? 0 : 1, name);
+      await waitForIdle();
+      if (name !== "edited") return;
+      // Through the tool: without a script the old run's — the one it ran. The changed file runs when it is named.
+      const again = await startAt(ctx, chat.id, "b", { resumeFromRunId: r.runId });
+      assert.equal((await notMoreRunning(again.runId)).returnValue, "ORIGINAL");
+      const named = await startAt(ctx, chat.id, "c", { resumeFromRunId: r.runId, scriptPath: r.scriptPath });
+      assert.equal((await notMoreRunning(named.runId)).returnValue, "EDITED");
+      await waitForIdle();
+    }, { claude });
+  }
+});
+
 test("attempt cap: a continuation that throws at every start becomes an error row and an attempt — given up after the cap and reported to the chat; the server process lives", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, chat, root } = ctx;
@@ -223,7 +256,9 @@ test("attempt cap: a continuation that throws at every start becomes an error ro
     // First the turn that started the workflow must end — otherwise the first crash hits it in the middle of finishing, the
     // restart continues it from active_runs, and `busy` is afterwards true for a foreign reason.
     await waitForTruthy(async () => ((await json(`${base}/api/runs/active`)).runs | 0) === 0, "turn ended");
-    // The continuation throws: the script is gone (it reads it from its file).
+    // The continuation throws: a run from before the stored script text (it reads the file), and the file is gone.
+    const writer = new DatabaseSync(path.join(ctx.dataRoot, "data", "automater.db"));
+    try { writer.exec("PRAGMA busy_timeout = 60000"); writer.prepare("UPDATE dyn_workflow_runs SET script = NULL WHERE id = ?").run(r.runId); } finally { writer.close(); }
     fs.rmSync(r.scriptPath);
     // The reading connection only for ONE look: kept open across the crashes it would stand next to every new server
     // process, and a reader's lock has hit that process's writer before (dynworkflows-limits.test.js). ctx.db() itself waits

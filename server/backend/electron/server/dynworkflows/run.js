@@ -299,7 +299,9 @@ export function startDynWorkflow(chat, b = {}, { readAloud = null } = {}) {
   const nameChoice = typeof b.name === "string" ? b.name.trim() : "";
   // After a project switch of the chat a stored script path lies at the new runtime folder — `afterRelocation`
   // translates an old one that no longer exists (runs/runtime-location.js).
-  const pathDetail = typeof b.scriptPath === "string" && b.scriptPath.trim() ? b.scriptPath.trim() : (before && withoutText && !nameChoice ? before.scriptPath : "");
+  // "The old run's script" is the text it ran, not what its file says by now; only a run from before the stored text reads the file.
+  const priorScript = before && withoutText && !nameChoice ? store.dynWorkflowScript(before.runId) : null;
+  const pathDetail = typeof b.scriptPath === "string" && b.scriptPath.trim() ? b.scriptPath.trim() : (before && withoutText && !nameChoice && priorScript === null ? before.scriptPath : "");
   const filePath = pathDetail ? afterRelocation(chat, pathDetail) : "";
   if (filePath) {
     if (!path.isAbsolute(filePath)) return errorText(400, "script", T`scriptPath must be an absolute path: "${filePath}".`);
@@ -314,7 +316,8 @@ export function startDynWorkflow(chat, b = {}, { readAloud = null } = {}) {
     } else try { script = readInRuntimeFolder(filePath, { instance: instanceOfTheChat(chat), encoding: "utf8" }); } catch (e) {
       return errorText(400, "script", T`The script file "${filePath}" is not readable: ${e.code || e.message}.`);
     }
-  } else if (typeof b.script === "string" && b.script.trim()) script = b.script;
+  } else if (priorScript !== null) script = priorScript;
+  else if (typeof b.script === "string" && b.script.trim()) script = b.script;
   else if (nameChoice) {
     const { entry, available } = savedWorkflow(chat, nameChoice);
     if (!entry) {
@@ -387,7 +390,7 @@ function startChecked(chat, { script, meta, args, callId, before = null, budget 
   const name = String(meta?.name || "workflow");
   const old = before ? store.readDynJournal(before.runId) : [];
   const pot = potFor({ total: budget?.total ?? null, turnId: budget?.turnId || "" });
-  store.createDynRun({ runId, taskId, chatId: chat.id, name, meta, scriptPath, outputPath, callId, args, resumeOf: before?.runId || "", budgetTotal: pot.total, instanceIdentifier });
+  store.createDynRun({ runId, taskId, chatId: chat.id, name, meta, scriptPath, outputPath, callId, args, resumeOf: before?.runId || "", budgetTotal: pot.total, instanceIdentifier, script });
   if (pot.total !== null) store.dynRunBudgetStatus(runId, pot.consumed());
   // An interrupted predecessor is thereby superseded — otherwise the next restart would resume it a second time.
   if (before?.status === "interrupted") store.abandonDynRun(before.runId, `resumed as ${runId}`);
@@ -1195,7 +1198,7 @@ export function decideApproval(chatId, b = {}, { beforeRuling = null } = {}) {
   if (k.ruling) {
     return { status: 409, body: { reason: "decided", decision: k.ruling.decision, error: T("This card has already been decided.") } };
   }
-  const job = readJob(chatId, requestId);
+  const job = readJob(chatId, requestId, k.card.digest);
   if (word === "rejected") {
     // `beforeRuling` (dynworkflows/routes.js): a graph step that holds at this card runs again BEFORE the notice
     // starts a turn — otherwise the turn would end at a waiting run, and nobody would judge it.
@@ -1206,7 +1209,7 @@ export function decideApproval(chatId, b = {}, { beforeRuling = null } = {}) {
     return { status: 200, body: { ok: true, ...ruling } };
   }
   // Accepting: the same checks as a start — if the card gets stuck on them, it stays open.
-  if (typeof job?.script !== "string") return errorText(410, "job", T("The request behind this card is gone — nothing started."));
+  if (typeof job?.script !== "string") return errorText(410, "job", T("The request behind this card is gone or was changed after the card was shown — nothing started."));
   let meta;
   try { ({ meta } = checkScript(job.script)); } catch (e) {
     if (e instanceof MetaError || e instanceof ScriptError) return errorText(400, "script", e.message);
@@ -1343,7 +1346,7 @@ export function dynWorkflowsAtServerEnd() {
 // ── Resume after the restart ────────────────────────────────────────────────────────────────────────────────────
 // The NORMAL case, not the exception: no deploy waits for running workflows. The restart hook (runs/resume.js,
 // registered in server.js) picks every interrupted run up again: THE SAME run (run id, task id, journal), the script
-// from its file with its `args`, the chain against its own journal — finished, unchanged agents come from the cache
+// text it was started with (on its row; its file may have been changed for a next start) and its `args`, the chain against its own journal — finished, unchanged agents come from the cache
 // (no spawn), interrupted and merely started ones run anew. The continuation only starts agents through the run's
 // core, NO turn: the chat stays free (the hook fires synchronously BEFORE the filter of chat runs — a turn started
 // here would count as running there), the result arrives as a completion notice as always.
@@ -1426,7 +1429,7 @@ function resumeValue(row) {
   const run2 = newRun({ ...row, resumed: true, pot: potFor({ total: row.budgetTotal, prior: row.budgetConsumed }), instanceIdentifier: identifierTheRow(row) });
   active.set(row.runId, run2);
   run2.end = (async () => {
-    const script = await fs.promises.readFile(row.scriptPath, "utf8");
+    const script = store.dynWorkflowScript(row.runId) ?? await fs.promises.readFile(row.scriptPath, "utf8");
     const old = store.readDynJournal(row.runId);
     await run(run2, script, row.args, { old, journalNew: false });
   })().catch((e) => resumptionFailed(run2, e));

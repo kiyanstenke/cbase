@@ -70,7 +70,7 @@ from `store/dynworkflow-runs.js`, never through this folder).
   instance (`runs/runtime-limit.js:readInTheInstance`).
 - **Tables**: `store/dynworkflows.js` — `dyn_workflows`, `project_dyn_workflow_enabled`;
   `store/dynworkflow-runs.js` — `dyn_workflow_runs` (status running · finished · failed · stopped · interrupted,
-  `stopped_of`, `args`, `attempts`, `resume_of`, `budget_total`/`budget_consumed`, `attempt_from_journal`/
+  `stopped_of`, `args`, `script` — the text the run was started with, the only one a restart continues —, `attempts`, `resume_of`, `budget_total`/`budget_consumed`, `attempt_from_journal`/
   `attempt_from_event` — the boundary of the running attempt, set by `pickUpDynRun` — and `end_ordered` — the latest
   interruption was an ordered server end and does not count as an attempt), `dyn_workflow_journal` (with `phase`),
   `dyn_workflow_agent_history` (transcript per agent), `dyn_workflow_events` (phase/log/failures/warning),
@@ -182,7 +182,7 @@ from `store/dynworkflow-runs.js`, never through this folder).
   break the prefix.
 - **Restart (the normal case)**: a deploy does not wait. At the server end every run becomes "interrupted" (end
   marker), after a crash at the next start (`dynWorkflowsAtStart`, without a marker). The restart hook resumes THE SAME
-  run (run id, task id, journal, script file, `args`, budget base); finished agents from the cache, interrupted ones
+  run (run id, task id, journal, script text of its start, `args`, budget base); finished agents from the cache, interrupted ones
   anew, those parked at the limit are picked up parked, those that had continued after it take up their session (not with a schema — the reference belongs to the old server
   run). A pick-up counts `attempts` only after an end that was NOT ordered (crash, throwing continuation); an ordered
   server end does not count and does not give up — otherwise every deploy would cost an attempt. After a crash at the

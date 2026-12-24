@@ -122,6 +122,7 @@ const jobFile = (chatId, requestId) => path.join(workflowScripts(chatId), "appro
 // Read and removed with a fallback to the old location (runs/outputs.js workflowFileToRead): after a project switch
 // the file only moves along at the start of the next turn — a ruling before that would not find it (410).
 const jobFileExisting = (chatId, requestId) => workflowFileToRead(chatId, path.join("approvals", `${requestId}.json`));
+const digestOf = (content) => crypto.createHash("sha256").update(content).digest("hex");
 const rowRead = (text) => { try { return JSON.parse(text); } catch { return null; } };
 
 /**
@@ -154,6 +155,8 @@ export function createCard(chatId, { script, meta, args, callId, resumeOf = "", 
     description: String(meta?.description || ""),
     phases: (Array.isArray(meta?.phases) ? meta.phases : []).map((p) => ({ title: String(p.title), ...(p.detail ? { detail: String(p.detail) } : {}) })),
     at: Date.now(),
+    // The card shows a request that lies in a file the agent can write: the ruling starts exactly this one (readJob).
+    digest: digestOf(content),
   };
   // The graph step it is created in (like `run.graph` in run.js): a step only holds at ITS card (openCard). A card
   // from a human message, an earlier or cancelled run, or a fork carries no marker or a foreign one.
@@ -209,15 +212,17 @@ export function openCard(chatId) {
   return null;
 }
 
-/** The job behind a card (script, args, call block, request) — `null` when the file is missing. Inside the runtime
+/** The job behind a card (script, args, call block, request) — `null` when the file is missing or no longer the one the card was
+ *  created for (`digest` on the card; a card from before it has none and takes the file as it is). Inside the runtime
  *  folder through the descriptor (runs/runtime-write.js readFromRuntimeFolder): a symlink `approvals/<id>.json →
  *  <foreign JSON>` (say, the job of a card in another chat) would otherwise be started as this job, and a FIFO would
  *  stall the server at the ruling — both now count as "missing". */
-export function readJob(chatId, requestId) {
+export function readJob(chatId, requestId, digest = "") {
   try {
     const file = jobFileExisting(chatId, requestId);
     const text = readFromRuntimeFolder(file, "utf8");
-    return JSON.parse(text === null ? fs.readFileSync(file, "utf8") : text);
+    const content = text === null ? fs.readFileSync(file, "utf8") : text;
+    return digest && digestOf(content) !== digest ? null : JSON.parse(content);
   } catch { return null; }
 }
 

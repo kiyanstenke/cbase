@@ -127,6 +127,9 @@ function initDynWorkflowRunSchema() {
   // delivered — a server that falls in between makes up for it at the next start (dynworkflows/run.js). 0 for every row from
   // before the column, a stopped, an interrupted and a silently abandoned run.
   if (!runColumns.includes("notice_owed")) db.exec("ALTER TABLE dyn_workflow_runs ADD COLUMN notice_owed INTEGER NOT NULL DEFAULT 0");
+  // The text of the script, fixed at the start: the file at `script_path` is the agent's to change for its next start, a run that
+  // still works goes on with THIS text after a restart (dynWorkflowScript). NULL = a run from before the column.
+  if (!runColumns.includes("script")) db.exec("ALTER TABLE dyn_workflow_runs ADD COLUMN script TEXT");
   // Git overview: the workflow agents for agent ids (dynWorkflowAgentsWithIds) are asked by the tick of the clients
   // for EVERY branch `cbase/agent-*` without a `subagents` row — without an index a full scan with json_extract over
   // the whole journal. ONE index instead of a memo: a memo would have to expire on every `started` write and at the
@@ -149,12 +152,12 @@ const mapRun = (r) => (!r ? null : {
   endOrdered: Number(r.end_ordered) === 1,
 });
 
-function createDynRun({ runId, taskId, chatId, name, meta, scriptPath, outputPath, callId = "", args, resumeOf = "", budgetTotal = null, instanceIdentifier = null }) {
-  db.prepare(`INSERT INTO dyn_workflow_runs (id, task_id, chat_id, name, meta, script_path, output_path, call_id, status, started_at, args, resume_of, budget_total, instance_identifier)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?)`)
+function createDynRun({ runId, taskId, chatId, name, meta, scriptPath, outputPath, callId = "", args, resumeOf = "", budgetTotal = null, instanceIdentifier = null, script = null }) {
+  db.prepare(`INSERT INTO dyn_workflow_runs (id, task_id, chat_id, name, meta, script_path, output_path, call_id, status, started_at, args, resume_of, budget_total, instance_identifier, script)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)`)
     .run(runId, taskId, chatId, String(name || ""), JSON.stringify(meta || {}), scriptPath, outputPath, String(callId || ""), Date.now(),
       args === undefined ? null : JSON.stringify(args), String(resumeOf || ""), Number.isSafeInteger(budgetTotal) && budgetTotal > 0 ? budgetTotal : null,
-      typeof instanceIdentifier === "string" && instanceIdentifier ? instanceIdentifier : null);
+      typeof instanceIdentifier === "string" && instanceIdentifier ? instanceIdentifier : null, typeof script === "string" ? script : null);
   return readDynRun(runId);
 }
 
@@ -175,6 +178,9 @@ function endDynRun(runId, { status, error = "", returnValue = null, agentCount =
 }
 
 const readDynRun = (runId) => mapRun(db.prepare("SELECT * FROM dyn_workflow_runs WHERE id = ?").get(runId));
+/** The script text a run was started with — `null` for a run from before the column. A query of its own: it is long, and no list
+ *  of runs needs it. */
+const dynWorkflowScript = (runId) => db.prepare("SELECT script FROM dyn_workflow_runs WHERE id = ?").get(runId)?.script ?? null;
 /** A run via run id OR task id, only in this chat. */
 const dynRunInChat = (chatId, id) => mapRun(db.prepare("SELECT * FROM dyn_workflow_runs WHERE chat_id = ? AND (id = ? OR task_id = ?)").get(chatId, id, id));
 /** The running ones (status "running") — with `chatId` only those of this chat. */
@@ -304,7 +310,7 @@ const readDynEvents = (runId) => db.prepare("SELECT * FROM dyn_workflow_events W
   .map((r) => ({ kind: r.kind, text: r.text, phase: r.phase ?? null, at: r.at }));
 
 export {
-  initDynWorkflowRunSchema, createDynRun, dynRunBudgetStatus, endDynRun, readDynRun, dynRunInChat, dynRunsOpen, dynRunsInChat, interruptDynRuns,
+  initDynWorkflowRunSchema, createDynRun, dynWorkflowScript, dynRunBudgetStatus, endDynRun, readDynRun, dynRunInChat, dynRunsOpen, dynRunsInChat, interruptDynRuns,
   dynRunsInterrupted, pickUpDynRun, abandonDynRun, dynNoticeSent, dynNoticesOwed, deleteDynRuns, writeDynJournal, dynJournalBooked, readDynJournal, dynWorkflowAgentsWithIds, dynWorkflowAgentsPlan, writeDynAgentRow, markDynAgentMessage, readDynAgentHistory, writeDynEvent,
   readDynEvents,
 };
