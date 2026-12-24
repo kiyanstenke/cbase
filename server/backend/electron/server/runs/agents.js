@@ -53,7 +53,7 @@ import { loadPermissionRules, loadWebSearchConfig, rememberPermissionRule, reque
 import { agentCardsIntoTheBackground, clearAgentPermissions } from "./approvals.js";
 import { managerLocked } from "./manager-lock.js";
 import { T } from "../i18n.js";
-import { boundResult, boundToolInput, buildEngineTranscript, focusedProject, projectFocus, projectMemory, resolveCwd, toolDetail, worktreeAsCwd, worktreeSection } from "./system-prompt.js";
+import { boundResult, boundToolInput, buildEngineTranscript, focusedProject, projectFocus, projectMemory, resolveCwd, toolDetail, worktreeOfAgent, worktreeSection } from "./system-prompt.js";
 import { offeringOfTheEntry } from "../../mcp/offering.js";
 import { detachRuleWithoutMonitor } from "../../mcp/detach-rule.js";
 import { projectRepos } from "../git.js";
@@ -381,7 +381,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     const agentProject = agentInstance?.projectId ?? projectFromIdentifier(agentIdentifier);
     const projectChat = agentProject && String(agentProject) !== String(chat.projectId ?? "") ? { ...chat, projectId: agentProject } : chat;
     //   - Its working folder is a worktree of its own (`worktree`, isolation) or the chat's: focus, path rule and memory follow it.
-    const place = worktree ? { dir: worktree.dir, repos: [{ root: worktree.repo, target: worktree.dir }] } : worktreeAsCwd(chat, agentCwd);
+    const place = worktreeOfAgent(chat, { own: worktree, cwd: agentCwd });
     const projectParts = ol ? [] : [
       projectFocus(projectChat, { instance: agentInstance, tools: offered, worktree: place?.dir || "" }),
       worktreeSection(chat, { project: focusedProject(projectChat), agent: true, own: worktree }),

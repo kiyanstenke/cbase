@@ -9,9 +9,12 @@
 //       subagent that shares the worktree.
 //   (4) The rule against background shells: an agent below the chat has no cbase_monitor — neither rule nor refusal sends it there.
 //   (5) The base block names only tools of the run's offering, and what the app can do today.
+//   (7) A worktree branched off the worktree of the chat: each memory file once. (8) A project below the root of its repo: its memory
+//       in the version of the worktree; an import the worktree lacks (ignored by git) comes from the main folder.
 //   (6) The frame of a workflow agent with a schema does not call the last text its return value.
 //
-// COUNTER-TESTS: agent-runtime.js without `worktree` in the spec request => (1) red; projectFocusPrompt without `worktree` => (1)
+// COUNTER-TESTS: worktreeOfAgent without `behind` => (7) red; projectMemoryPrompt without the counterparts of the main folders, or
+// takeImport without `origins` => (8) red; agent-runtime.js without `worktree` in the spec request => (1) red; projectFocusPrompt without `worktree` => (1)
 // and (3) red; projectMemory without `twins` => (1) and (3) red (the rule stands twice); runs/agents.js without `shellRule` or
 // claude.js without `monitor` in bashGuardSettings => (4) red; the sentence about child chats without `agenda` => (5) red;
 // workflowAgentFrame with TEXT_RESULT in front of a given result => (6) red.
@@ -155,6 +158,48 @@ test("(3) a chat that works in a worktree: its main run and its subagent name it
     assert.match(seen("kid").prompt, /The chat that started you merges it/);
     assert.doesNotMatch(seen("shared").prompt, /The chat that started you|git switch -c/);
     assert.match(seen("shared").prompt, /You share this worktree with the chat and its other agents: stay on its branch\./);
+  }, { claude: fakeClaude({ main: MAIN, sub: SUB }) });
+});
+
+test("(7) the memory in a worktree of a worktree: a child chat's subagent with one of its own reads each file once", async () => {
+  await withAgentsServer(async (ctx) => {
+    const { project, dir } = await projectWithRepo(ctx);
+    const parent = await projectChat(ctx, project);
+    const calls = JSON.stringify([{ tag: "iso", isolation: "worktree" }]);
+    const kid = await json(`${ctx.base}/api/chats/${parent.id}/child-chats`, { method: "POST", body: JSON.stringify({ task: `NAME=kid; CALLS:${calls}`, title: "Kid", worktree: true }) });
+    await ctx.waitForTruthy(() => fs.existsSync(path.join(ctx.root, "result-iso.txt")), "the child's subagent reported");
+    await ctx.waitForIdle();
+    const { prompt } = seenBy(ctx.root)("iso");
+    const memory = prompt.slice(prompt.indexOf("# Project memory"));
+    assert.equal(count(memory, "TILL-RULE"), 1, memory);
+    assert.equal(count(memory, "LOCAL-RULE"), 1, "what git ignores comes from the main folder");
+    for (const other of [dir, store.chatWorktree(kid.chat.id).dir]) assert.ok(!memory.includes(`${other}/`), `no path into ${other}:\n${memory}`);
+  }, { claude: fakeClaude({ main: MAIN, sub: SUB }) });
+});
+
+test("(8) a project below the root of its repo: its memory in the version of the worktree, imports of ignored files from the main folder", async () => {
+  await withAgentsServer(async (ctx) => {
+    const repo = path.join(ctx.root, "workspace"), dir = path.join(repo, "app");
+    const project = await json(`${ctx.base}/api/workspaces/${ctx.ws.id}/projects`, { method: "POST", body: JSON.stringify({ name: "App", path: dir }) });
+    fs.mkdirSync(path.join(repo, "docs"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(repo, ".gitignore"), "local.md\n");
+    fs.writeFileSync(path.join(repo, "CLAUDE.md"), "SHOP-RULE @docs/local.md\n");
+    fs.writeFileSync(path.join(repo, "docs", "local.md"), "SHOP-LOCAL\n");
+    fs.writeFileSync(path.join(dir, "CLAUDE.md"), "APP-RULE @docs/local.md @docs/shared.md\n");
+    fs.writeFileSync(path.join(dir, "docs", "local.md"), "APP-LOCAL\n");
+    fs.writeFileSync(path.join(dir, "docs", "shared.md"), "APP-SHARED\n");
+    git(repo, "init", "-q");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "start");
+    fs.appendFileSync(path.join(dir, "CLAUDE.md"), "NOT-COMMITTED\n");
+    const chat = await projectChat(ctx, project);
+    await turn(ctx, chat.id, "main", [{ tag: "own", isolation: "worktree" }]);
+    const { prompt } = seenBy(ctx.root)("own");
+    const memory = prompt.slice(prompt.indexOf("# Project memory"));
+    for (const part of ["SHOP-RULE", "SHOP-LOCAL", "APP-RULE", "APP-LOCAL", "APP-SHARED"]) assert.equal(count(memory, part), 1, `${part} once:\n${memory}`);
+    assert.ok(!memory.includes("NOT-COMMITTED"), "the version of the worktree, not the one lying in the main folder");
+    assert.doesNotMatch(memory, /Instructions for parts of the tree/, "in full, not as a line in the list");
   }, { claude: fakeClaude({ main: MAIN, sub: SUB }) });
 });
 

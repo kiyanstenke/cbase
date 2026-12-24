@@ -251,28 +251,33 @@ function nestedInB(root, known, opts, budget = { dirs: WALK_DIRS_MAX }) {
   return out;
 }
 
-// The counterpart in the worktree of a file in the main folder of its repo — null if the file does not lie in one. Compared by the
-// real folder too: git names the repo by its real path, the project may be registered under a link. Only lstat/readlink.
+// The two folders a file of a repo has for a run in a Git worktree. `twin(file)`: the counterpart in the worktree of a file in a main
+// folder, `origins(file)`: the counterparts in the main folders of a file in the worktree — null/[] if the file does not lie in one.
+// Compared by the real folder too: git names the repo by its real path, the project may be registered under a link. Only
+// lstat/readlink.
 function twinsLookup(twins) {
   const real = (d) => { try { return fs.realpathSync(d); } catch { return d; } };
   const pairs = (twins || []).filter((t) => t?.root && t?.target).map((t) => ({ roots: [path.resolve(t.root), real(t.root)], target: path.resolve(t.target) }));
-  if (!pairs.length) return () => null;
-  return (file) => {
-    if (pairs.some((t) => under(file, t.target))) return null;
+  const inTarget = (file) => pairs.filter((t) => under(file, t.target));
+  const twin = (file) => {
+    if (!pairs.length || inTarget(file).length) return null;
     for (const f of [file, path.join(real(path.dirname(file)), path.basename(file))]) {
       for (const t of pairs) for (const root of t.roots) if (under(f, root)) return path.join(t.target, path.relative(root, f));
     }
     return null;
   };
+  return { twin, origins: (file) => inTarget(file).map((t) => path.join(t.roots[0], path.relative(t.target, file))), roots: pairs.flatMap((t) => t.roots) };
 }
 // `twins`: a run in a Git worktree sees each file of the repo twice — in the worktree (`target`) and in the main folder (`root`),
-// which is the project folder. The version of the worktree counts; from the main folder comes only what the worktree does not
-// have (a file git ignores). So the main folder is read behind the worktree.
+// which is or holds the project folder. The version of the worktree counts, so each main folder is read behind its counterpart in
+// the worktree and adds only what is missing there: a file git ignores or does not know yet — and one the branch deleted: telling
+// them apart would take a git call per turn, in a relocated project inside its container.
 function projectMemoryPrompt(dirs, { copy = null, lock = null, limit = null, found = null, want = null, twins = [] } = {}) {
-  const twin = twinsLookup(twins);
+  const { twin, origins, roots: mainRoots } = twinsLookup(twins);
   const given = [...new Set(dirs.filter(Boolean).map((d) => path.resolve(d)))];
   const isMain = (d) => Boolean(twin(path.join(d, "x")));
-  const folders = twins.length ? [...given.filter((d) => !isMain(d)), ...given.filter(isMain)] : given;
+  const main = given.filter(isMain);
+  const folders = main.length ? [...new Set([...given.filter((d) => !isMain(d)), ...main.map((d) => twin(d) ?? d), ...main])] : given;
   const taken = new Set(); // files that exist (by their path in the folder of the run)
   const seen = new Set();
   const parts = [];
@@ -282,7 +287,7 @@ function projectMemoryPrompt(dirs, { copy = null, lock = null, limit = null, fou
   // noted and counts as missing in THIS round; the caller fetches it in the container and computes again.
   // `bound` (imports, rules): the RESOLVED place must lie in a folder of the run too — a link out of it is missing.
   let realFolders = null;
-  const inRun = (real) => (realFolders ??= folders.map((d) => { try { return fs.realpathSync(d); } catch { return d; } })).some((d) => under(real, d));
+  const inRun = (real) => (realFolders ??= [...folders, ...mainRoots].map((d) => { try { return fs.realpathSync(d); } catch { return d; } })).some((d) => under(real, d));
   const readMemory = (file, bound = false) => {
     if (taken.has(twin(file))) return null;
     let text = "";
@@ -334,6 +339,15 @@ function projectMemoryPrompt(dirs, { copy = null, lock = null, limit = null, fou
     budget -= t.length;
     parts.push(`## ${heading}\n${t}`);
   };
+  // The file an import or a rule names. What a worktree lacks (ignored by git) comes from the main folder.
+  const takeImport = (ref, file, hop) => {
+    const target = path.resolve(path.dirname(file), ref);
+    if (!folders.some((d) => under(target, d))) return; // only into the folders of the run
+    for (const place of [target, ...origins(target)]) {
+      take(place, `${shown(place)} (imported by ${shown(file)})`, hop);
+      if (taken.has(place)) return;
+    }
+  };
   // A memory file with its imports behind it (depth first, each file once).
   const take = (file, heading, hop = 0) => {
     if (budget <= 0) return;
@@ -342,11 +356,7 @@ function projectMemoryPrompt(dirs, { copy = null, lock = null, limit = null, fou
     const text = r.text.trim();
     if (text) add(heading, text, r.truncated);
     if (hop >= IMPORT_HOPS) return;
-    for (const ref of importsOf(text)) {
-      const target = path.resolve(path.dirname(file), ref);
-      if (!folders.some((d) => under(target, d))) continue; // only into the folders of the run
-      take(target, `${shown(target)} (imported by ${shown(file)})`, hop + 1);
-    }
+    for (const ref of importsOf(text)) takeImport(ref, file, hop + 1);
   };
   // `found` also keeps B's own listings (a copy computes in rounds: B does not walk again in each one).
   const listing = (kind, folder, inB) => {
@@ -367,10 +377,7 @@ function projectMemoryPrompt(dirs, { copy = null, lock = null, limit = null, fou
       if (paths.length) { index.push(`- \`${file}\` — for files matching ${paths.map((g) => `\`${g}\``).join(", ")} (relative to \`${dir}\`)`); continue; }
       const text = body.trim();
       if (text) add(shown(file), text, r.truncated);
-      for (const ref of importsOf(text)) {
-        const target = path.resolve(path.dirname(file), ref);
-        if (folders.some((d) => under(target, d))) take(target, `${shown(target)} (imported by ${shown(file)})`, 1);
-      }
+      for (const ref of importsOf(text)) takeImport(ref, file, 1);
     }
   }
   // Memory files in subfolders — below the deepest folders of the run (a folder that is an ancestor of another one is
@@ -531,6 +538,14 @@ function worktreeAsCwd(chat, cwd) {
   if (wt?.background && cwd === wt.path) return { dir: wt.path, repos: wt.info.repos || [] };
   const own = store.chatWorktree(chat.id);
   return own && cwd === own.dir ? { dir: own.dir, repos: own.repos || [] } : null;
+}
+/** The same for an agent below the chat: its own worktree (`{ dir, repo }`, isolation:"worktree") before the chat's. If the chat works
+ * in a worktree itself, the agent's was branched off THAT one — its counterpart is also the main folder behind it. */
+function worktreeOfAgent(chat, { own = null, cwd = null } = {}) {
+  if (!own) return worktreeAsCwd(chat, cwd);
+  const real = (d) => { try { return fs.realpathSync(d); } catch { return path.resolve(d); } };
+  const behind = (worktreeAsCwd(chat, resolveCwd(chat))?.repos || []).filter((r) => r.target && real(r.target) === real(own.repo));
+  return { dir: own.dir, repos: [own.repo, ...behind.map((r) => r.root)].map((root) => ({ root, target: own.dir })) };
 }
 
 // The worktree of a graph workflow this chat is driving — only while the run is open and the folder exists; otherwise
@@ -987,4 +1002,4 @@ function buildEngineTranscript(chatId, { contextWindow = 0 } = {}) {
   });
 }
 
-export { SET_PORTS_IN_PROJECT, TARGET_MAX, reportErrorText, boundResult, boundToolInput, buildEngineTranscript, buildSystemPrompt, focusedProject, folderContextPrompt, memoryFolder, scheduledPrompt, goalPrompt, copyOfTheTurn, pathInside, projectFocusPrompt, projectMemoryPrompt, projectMemoryPromptIn, projectFocus, projectMemory, projectInContainer, resolveCwd, setScheduledCadenceText, subagentChoicePrompt, toolDetail, wakeupFor, activeGraphWorktree, worktreeAsCwd, worktreePrompt, worktreeSection };
+export { SET_PORTS_IN_PROJECT, TARGET_MAX, reportErrorText, boundResult, boundToolInput, buildEngineTranscript, buildSystemPrompt, focusedProject, folderContextPrompt, memoryFolder, scheduledPrompt, goalPrompt, copyOfTheTurn, pathInside, projectFocusPrompt, projectMemoryPrompt, projectMemoryPromptIn, projectFocus, projectMemory, projectInContainer, resolveCwd, setScheduledCadenceText, subagentChoicePrompt, toolDetail, wakeupFor, activeGraphWorktree, worktreeAsCwd, worktreeOfAgent, worktreePrompt, worktreeSection };
