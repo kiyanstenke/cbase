@@ -16,7 +16,18 @@ import { selectMainBranch } from "../gitView/mainBranch.js";
 
 const HUNK = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-/** `git diff -U0` output → { [path]: { new } | { hunks } } (paths as git prints them after `+++ b/` / `--- a/` — the call fixes
+const ESCAPES = { n: 10, t: 9, r: 13, a: 7, b: 8, f: 12, v: 11, '"': 34, "\\": 92 };
+/** The path of a `---`/`+++` line. git ends a name with a blank in it by a tab, and puts one with a quote, a backslash or a control
+ *  character (a real tab too) in quotation marks with C escapes, bytes in octal. */
+function pathOf(field) {
+  const s = field.replace(/\t$/, "");
+  if (!/^".*"$/.test(s)) return s;
+  const parts = s.slice(1, -1).match(/\\[0-7]{3}|\\.|[^\\]+/g) || [];
+  return Buffer.concat(parts.map((p) => (p[0] !== "\\" ? Buffer.from(p)
+    : Buffer.from([/^\\[0-7]{3}$/.test(p) ? parseInt(p.slice(1), 8) & 0xff : ESCAPES[p[1]] ?? p.charCodeAt(1)])))).toString("utf8");
+}
+
+/** `git diff -U0` output → { [path]: { new } | { hunks } } (the paths after `+++ b/` / `--- a/` — the call fixes
  *  the prefixes with --src-prefix/--dst-prefix). The `---`/`+++` header lines count ONLY between `diff --git` and the first `@@`
  *  of that file; after it a line is hunk content (`--- x` can be a removed line `-- x`). Pure. */
 export function parseDiff(out) {
@@ -26,9 +37,9 @@ export function parseDiff(out) {
   let header = false;
   for (const line of String(out ?? "").split("\n")) {
     if (line.startsWith("diff --git ")) { current = null; from = null; header = true; continue; }
-    if (header && line.startsWith("--- ")) { from = line.slice(4); continue; }
+    if (header && line.startsWith("--- ")) { from = pathOf(line.slice(4)); continue; }
     if (header && line.startsWith("+++ ")) {
-      const to = line.slice(4);
+      const to = pathOf(line.slice(4));
       if (to === "/dev/null") { current = null; continue; } // deleted: nothing to mark
       const rel = to.replace(/^b\//, "");
       current = from === "/dev/null" ? (files[rel] = { new: true }) : (files[rel] ||= { hunks: [] });

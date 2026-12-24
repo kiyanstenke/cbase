@@ -633,6 +633,25 @@ test("(9) parseDiff and markOf", () => {
   assert.equal(markOf(fn(0, 1), undefined), undefined);
 });
 
+test("(9b) parseDiff: names git marks or quotes — a blank, a quote, a backslash, a tab, an accent — out of a real diff", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-diff-names-"));
+  const git = (...a) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { encoding: "utf8" });
+  const names = ["plain.ts", "my file.ts", 'a "b".ts', "back\\slash.ts", "tab\there.ts", "caf\u00e9 \u{1f600}.ts", "sub dir/x.ts"];
+  try {
+    git("init", "-q");
+    fs.mkdirSync(path.join(dir, "sub dir"));
+    for (const n of names) fs.writeFileSync(path.join(dir, n), "one\ntwo\n");
+    git("add", "-A");
+    git("commit", "-qm", "x");
+    for (const n of names) fs.writeFileSync(path.join(dir, n), "one\n2\n");
+    for (const quotePath of ["false", "true"]) {
+      const files = parseDiff(git("-c", `core.quotePath=${quotePath}`, "diff", "-U0", "--no-color", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "--relative", "HEAD", "--"));
+      assert.deepEqual(Object.keys(files).sort(), [...names].sort(), `core.quotePath=${quotePath}`);
+      for (const n of names) assert.deepEqual(files[n], { hunks: [{ start: 2, count: 1, oldCount: 1 }] }, n);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("(10) ids: no line in the id, `~2` for a duplicate in source order — stable across an inserted line", () => {
   const sym = (name, line, kind = 12) => ({ name, kind, range: { start: { line, character: 0 }, end: { line: line + 1, character: 1 } }, selectionRange: { start: { line, character: 9 }, end: { line, character: 9 + name.length } } });
   const text = "x\n".repeat(20);
