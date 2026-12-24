@@ -631,6 +631,59 @@ test("(F2) after the turnaround something arises at the NEW place of a parked fo
   });
 });
 
+test("(F3) what arises above and below the targets goes aside once and is named where it lies; the report stands before the moves, and the post-work is mapped with the stamp of this layout", async () => {
+  // COUNTER-TESTS: procedure.js place with `aside` also below a folder that goes aside ⇒ red (a name that does not exist); without
+  // `blocked` ⇒ red ("is not a folder" at every “try again”); without the report before the moves ⇒ red (no sentence after the crash);
+  // bringAlongPostWork without the creation time of the job ⇒ red (the row stays as it was).
+  await withLayout(async (a) => {
+    const { ctx } = a;
+    const { pid, w } = await inventory(a, { name: "Around the targets" });
+    const shielded = path.join(w, "services", "db", "data");
+    for (const d of ["closed", "grp"]) write(path.join(w, d, "keep.txt"), "x\n");
+    const steps = [
+      { kind: "leaveOut", path: "services/db" },
+      { kind: "move", from: "tools", to: "x" },
+      { kind: "move", from: "stacks/api", to: "x/sub" },
+      { kind: "move", from: "apps/core", to: "grp/core" },
+      { kind: "move", from: "stacks/web", to: "closed/web" },
+    ];
+    const check2 = await check(ctx, pid, steps);
+    const file = postWorkFile(pid);
+    fs.chmodSync(shielded, 0o555);
+    try {
+      await takeOver(ctx, pid, steps, check2);
+      const a1 = await quiet(pid);
+      assert.deepEqual([a1.state, a1.turned, a1.step], ["error", true, "leaveOut"], shortJob(a1));
+      write(path.join(w, "x", "sub", "note.md"), "below\n");
+      fs.rmSync(path.join(w, "grp"), { recursive: true });
+      write(path.join(w, "grp"), "a file\n");
+      write(file, `${JSON.stringify({ v: 1, id: "p", worktrees: [{ dir: "/r/wt", repo: path.join(w, "apps", "core") }] })}\n`);
+      fs.chmodSync(shielded, 0o755);
+
+      // The last move fails: what was already put aside is no longer found by the next pass — the report has to know it.
+      fs.chmodSync(path.join(w, "closed"), 0o555);
+      const again = async () => { assert.equal((await inProject(ctx, pid, "/layout/job/again", { method: "POST" })).status, 202); return quiet(pid); };
+      const a2 = await again();
+      assert.deepEqual([a2.state, a2.step], ["error", "place"], shortJob(a2));
+      fs.chmodSync(path.join(w, "closed"), 0o755);
+      const a3 = await again();
+      assert.equal(a3.state, "finished", shortJob(a3));
+
+      assert.equal(fs.readFileSync(path.join(w, "x.new", "sub", "note.md"), "utf8"), "below\n");
+      assert.equal(fs.readFileSync(path.join(w, "grp.new"), "utf8"), "a file\n");
+      for (const p of ["x/run.sh", "x/sub/compose.yaml", "grp/core/.git", "closed/web/compose.yaml"]) assert.ok(exists(path.join(w, p)), p);
+      const names = a3.report.warnings.flatMap((t) => /„([^“]+)“ .*„([^“]+\.new[^“]*)“/.exec(t)?.slice(1).join(" > ") ?? []);
+      assert.deepEqual(names.sort(), ["grp > grp.new", "x > x.new"], JSON.stringify(a3.report.warnings));
+      const [row] = fs.readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+      assert.deepEqual([row.worktrees[0].repo, row.layout], [path.join(w, "grp", "core"), a3.createdAt]);
+      assert.equal(lockStands(pid), false);
+    } finally {
+      for (const p of [shielded, path.join(w, "closed")]) try { fs.chmodSync(p, 0o755); } catch { /* already gone */ }
+      fs.rmSync(file, { force: true });
+    }
+  });
+});
+
 // ── further cases ────────────────────────────────────────────────────────────
 
 const holdersOf = async (ctx, pid) => ((await inProject(ctx, pid, "/layout/job")).body.job?.holders || []).map((h) => [h.kind, h.id, h.stoppable]);

@@ -43,7 +43,8 @@
 //                    first) to `.cbase-layout/<n>` — the root hides `.cbase-*`, the computation forbids the name
 //   11 leaveOut      the left-out paths at their place of now; refused ⇒ as root (../cleanUp.js removeAsRoot); worktrees
 //                    of a left-out repo in the runtime folder likewise
-//   12 place         the parked paths to their target (shallowest first), the parking spot falls (empty)
+//   12 place         the parked paths to their target (shallowest first), the parking spot falls (empty); what has arisen at a target or
+//                    in place of its parent folder since goes aside first (`<name>.new`, in the report)
 //   13 code-repos    the newly marked code repos (../setup/code-repos.js createCodeRepo); the report after each one, a
 //                    repo with our empty commit from an earlier pass counts too
 //   14 project-repo  with the marker: `info/exclude` and the index of the project repo (no commit)
@@ -596,8 +597,17 @@ function effects(ctx) {
       // named in the report — first the report, so that a repetition after a crash still knows it.
       const there = new Set((await rebuild(ctx, "exists", { paths: parks.flatMap((p) => [p.park, p.fresh]) })).exists);
       const turns = [];
+      // Also a file (or a link) where a parent folder of a target belongs: without it every "Try again" would fail the same way.
+      for (const rel of (await rebuild(ctx, "blocked", { paths: parks.map((p) => p.fresh) })).blocked) {
+        const to = await freeName(ctx, rel);
+        if (!to) continue;
+        ctx.warn(T`“${rel}” was created anew during the rebuild — it was not overwritten and is now called “${to}”.`);
+        turns.push({ from: rel, to });
+      }
       for (const p of parks) {
-        const aside = there.has(p.park) && there.has(p.fresh) ? await freeName(ctx, p.fresh) : null;
+        // What lies below a folder that goes aside goes with it: no name of its own.
+        const withParent = turns.some((t) => t.aside && under(p.fresh, t.to));
+        const aside = there.has(p.park) && there.has(p.fresh) && !withParent ? await freeName(ctx, p.fresh) : null;
         if (aside) ctx.warn(T`“${p.fresh}” was created anew during the rebuild — it was not overwritten and is now called “${aside}”.`);
         turns.push({ from: p.park, to: p.fresh, ...(aside ? { aside } : {}) });
       }

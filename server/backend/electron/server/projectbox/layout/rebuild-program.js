@@ -24,6 +24,8 @@
 //   empty     { rel }                      remove an empty folder (`missing` if it does not exist; NOT_EMPTY if something lies in it —
 //                                          then a move did not run).
 //   exists    { paths: [rel] }             which ones exist (lstat) → `{ exists: [rel] }`.
+//   blocked   { paths: [rel] }             what stands in the way of a parent folder: per path its first part before the last that exists and is no
+//                                          folder (a file, a reference) → `{ blocked: [rel] }`, each once.
 //   alternates { repos: [{ gitDir, before?, text?, replace: [{ old, fresh }], remove: [abs] }] }
 //                                          `objects/info/alternates` of the git folder `gitDir` (program.js `borrowers`): a line that
 //                                          (resolved relative to the objects folder) lies under `remove` drops; one under `old` becomes
@@ -146,6 +148,20 @@ export function rebuildCore(fs, path, cp, op, o) {
       if (x.parent && lst(x.abs)) existing.push(rel);
     }
     return { exists: existing };
+  }
+
+  if (op === "blocked") {
+    const out = new Set();
+    for (const rel of Array.isArray(o.paths) ? o.paths : []) {
+      const parts = String(rel).split("/");
+      for (let i = 1; i < parts.length; i++) {
+        const l = lst(path.join(root, ...parts.slice(0, i)));
+        if (l?.isDirectory()) continue;
+        if (l) out.add(parts.slice(0, i).join("/"));
+        break;
+      }
+    }
+    return { blocked: [...out] };
   }
 
   if (op === "alternates") {
