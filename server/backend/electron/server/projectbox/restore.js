@@ -88,7 +88,9 @@
 //   parts ⇒ `service_started`; also the JSON form `{"db":{"condition":"service_healthy"}}`. An unknown condition counts
 //   as `service_started`, with a notice.
 // targetReached(inspect, target)  PURE: stand `yes` · `no` · `failed` (with reason) for the targets `running` ·
-//   `healthy` · `finished`.
+//   `healthy` · `finished`. A container that has ended with 0 and that no restart rule brings back was a one-shot — also
+//   without a dependent that asks for its end: `yes`, so that it is not started anew at every restore. `started: false`
+//   (its `start` never got through): `failed`, its exit is that of an earlier run.
 // desiredAfterRestore(oldDesired, inspect[], { time, notArrived })  PURE: the new snapshot — the state of now; a
 //   container that should run and failed (`notArrived`: ids AND names of the findings — a desired container the stages
 //   found by its NAME has a new id) stays `running` and carries `failed: true`. A one-shot container that ended with 0 as
@@ -358,7 +360,9 @@ export function startStages(container) {
   return { stages, notices };
 }
 
-export function targetReached(inspect, target) {
+const WITHOUT_RETURN = new Set(["", "no", "on-failure"]);
+
+export function targetReached(inspect, target, { started = true } = {}) {
   const st = inspect?.State || {};
   const status = String(st.Status || "");
   const exit = Number.isInteger(st.ExitCode) ? st.ExitCode : null;
@@ -367,6 +371,7 @@ export function targetReached(inspect, target) {
     if (ended) return exit === 0 ? { outcome: "yes" } : { outcome: "failed", reason: `ended with exit ${exit ?? "?"}` };
     return { outcome: "no" };
   }
+  if (ended && started && exit === 0 && WITHOUT_RETURN.has(inspect.HostConfig?.RestartPolicy?.Name)) return { outcome: "yes" };
   if (ended) return { outcome: "failed", reason: `ended (exit ${exit ?? "?"})` };
   if (target === "healthy") {
     const h = String(st.Health?.Status || "");
@@ -522,7 +527,7 @@ async function runStages(inst, set, container, desired, findings) {
           const untouched = st.Status !== "running" && st.Status !== "restarting" && String(st.StartedAt || "") === String(viewAfter.get(c.id)?.State?.StartedAt || "");
           if (untouched && (attempts.get(c.id) || 0) < RESTART_GRACE_ATTEMPTS) { startAfterwards.push(c.id); continue; }
           const target = c.finishedRequired ? "finished" : s.State?.Health ? "healthy" : "running";
-          const r = targetReached(s, target);
+          const r = targetReached(s, target, { started: !untouched });
           if (r.outcome === "yes") open.delete(c.id);
           else if (r.outcome === "failed") { open.delete(c.id); findings.push({ id: c.id, name: nameOf(c), reason: r.reason }); }
         }

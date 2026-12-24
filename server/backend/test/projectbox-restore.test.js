@@ -199,6 +199,12 @@ test("(3) targetReached: running · healthy · finished per state", () => {
     [s("exited", 0), "finished", "yes"], [s("exited", 2), "finished", "failed"], [s("running"), "finished", "no"], [s("dead", 137), "finished", "failed"],
   ];
   for (const [insp, target, state] of table) assert.equal(targetReached(insp, target).outcome, state, `${JSON.stringify(insp)} ${target}`);
+  // Ended with 0: a one-shot if no rule brings it back and it ran in this restore.
+  const rule = (Name, exit = 0) => ({ ...s("exited", exit), HostConfig: { RestartPolicy: { Name } } });
+  for (const [insp, opts, state] of [[rule("no"), {}, "yes"], [rule(""), {}, "yes"], [rule("on-failure"), {}, "yes"], [rule("no", 1), {}, "failed"],
+    [rule("always"), {}, "failed"], [rule("unless-stopped"), {}, "failed"], [rule("no"), { started: false }, "failed"]]) {
+    assert.equal(targetReached(insp, "running", opts).outcome, state, `${JSON.stringify(insp)} ${JSON.stringify(opts)}`);
+  }
   assert.match(targetReached(s("running", 0, "unhealthy"), "healthy").reason, /unhealthy/);
   assert.match(targetReached(s("exited", 2), "finished").reason, /exit 2/);
 });
@@ -410,6 +416,35 @@ test("(4c) restart: if the `start` of a stage breaks off after the first contain
         const calls = fd.calls({ daemon: name }).filter((a) => a.args[0] === "start").map((a) => a.args.slice(1).map((id) => byId[id] || id));
         assert.equal(calls[0].length, 3, "first ONE start over the whole stage");
         assert.deepEqual(calls.slice(1).flat().sort(), ["a-redis-1", "a-weaviate-1"], "then one by one, what the abort left lying");
+      });
+    } finally {
+      cleanUpRows();
+      fd.cleanUp();
+    }
+  });
+});
+
+test("(4d) a one-shot container that ran at the server end and ends with 0 before the first look: no finding, and the next restore does not start it again", async () => {
+  await withAgentsServer(async (ctx) => {
+    const s = scenario(ctx);
+    const fd = await fakeDocker({ programs: s.programs });
+    try {
+      const { name, idOf } = projectWithStack(ctx, fd, s, [{ name: "a-seed-1", service: "seed", ends: 0 }]);
+      fd.openGate("finished-a-seed-1"); // it ends at once after its start
+      const starts = () => fd.calls({ daemon: name }).filter((a) => a.args[0] === "start" && a.args.includes(idOf["a-seed-1"])).length;
+      await inOps(fd, s, async () => {
+        const row = await restoreInstance(s.projectId);
+        assert.deepEqual([row.state, row.error, starts()], ["ready", "", 1]);
+        assert.deepEqual(row.desired.container.map((c) => [c.name, c.state, Boolean(c.failed)]), [["a-seed-1", "exited", false]]);
+        await restoreInstance(s.projectId);
+        assert.equal(starts(), 1, "started again");
+        // If its `start` does not get through, the 0 is that of the earlier run: a finding, it is still wanted.
+        const { desired } = store.projectInstance(s.projectId);
+        store.changeProjectInstance(s.projectId, "main", { desired: { ...desired, container: desired.container.map((c) => ({ ...c, state: "running" })) } });
+        fd.errorAt([{ daemon: name, pattern: "^start " }]);
+        const refused = await restoreInstance(s.projectId);
+        assert.match(refused.error, /a-seed-1 \(ended \(exit 0\)\)/);
+        assert.deepEqual(refused.desired.container.map((c) => [c.state, Boolean(c.failed)]), [["running", true]]);
       });
     } finally {
       cleanUpRows();
