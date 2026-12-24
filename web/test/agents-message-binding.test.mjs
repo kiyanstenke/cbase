@@ -15,12 +15,17 @@
 // registered in `latch.json` under `onlyMacOS`). Model: completion-notice-binding.test.mjs.
 //
 // The SENDER's side (`message_out`, JSON row, `readMessageOut` / `OutgoingAgentMessage.read`) and the jump of the inbound card
-// (`chatOfAddress` / `senderChatId`) are bound the same way (cases OUT and ADDRESSES).
+// (`chatOfAddress` / `senderChatId`) are bound the same way (cases OUT and ADDRESSES), and so are the lines of a report that several child
+// chats share (`reportLines`, cases LINES, and SENT: what the server's `messageOf` really builds; server <-> web alone, with the words:
+// chat-report-binding.test.mjs).
 //
 // Counter-tests (shown red, reverted): in InboundAgentMessage.swift the body via `String.hasSuffix("\n")` instead
 // of UTF-16 makes the case "\r\n at the end" deviate; in lib/agents-message.ts `&amp;` defused first turns
 // "&amp;lt; stays &lt;" red; in lib/completionNotice.ts the message switch in `queueEntry` removed makes the queue
 // web differ from iOS; in chatBubbles.ts the branch in `buildBubbles` removed turns the reducer test red.
+//
+// Reports of child chats, run again with every run (test "SABOTAGE"): `state` read on every kind · the address in brackets not first ·
+// Unicode's word border and space instead of JavaScript's · a line without an address lost · a title's bullet kept · another kind taken apart.
 //
 // Run:  node --test web/test/agents-message-binding.test.mjs
 import { after, test } from "node:test";
@@ -30,6 +35,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { messageOf, SILENT } from "../../server/backend/electron/server/chats/report-message.js";
+import { WAKING } from "../../server/backend/electron/server/chats/report-states.js";
+import { getUiLang, setUiLang } from "../../server/backend/electron/server/i18n.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const webDir = path.resolve(here, "..");
@@ -49,8 +57,8 @@ const tmpDir = () => (tmp ??= fs.mkdtempSync(path.join(os.tmpdir(), "cbase-messa
 // A leaf module (runs/message-marker.js), importable without the data layer.
 const server = fs.existsSync(SERVER) ? await import(pathToFileURL(SERVER).href) : null;
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const buildCopy = ({ from, kind, address, text }) =>
-  `<cbase-message from="${esc(from)}" kind="${esc(kind)}" address="${esc(address)}">\n${esc(text)}\n</cbase-message>`;
+const buildCopy = ({ from, kind, address, state, text }) =>
+  `<cbase-message from="${esc(from)}" kind="${esc(kind)}" address="${esc(address)}"${state ? ` state="${esc(state)}"` : ""}>\n${esc(text)}\n</cbase-message>`;
 const build = server ? server.buildMessage : buildCopy;
 
 // ── The cases ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -67,15 +75,9 @@ const INPUTS = [
   { title: "without sender", n: { from: "", kind: "agent", address: "", text: "anonymous" } },
   { title: "umlauts and emoji", n: { from: "Grüße-Chat", kind: "agent", address: "chat:ü", text: "Grüße 👋 — „Zitat“" } },
   { title: "Markdown", n: { from: "A", kind: "agent", address: "chat:1", text: "# Title\n\n- one\n- two\n\n```js\nif (a < b && c > d) {}\n```" } },
+  { title: "a report of one child chat", n: { from: "Page", kind: "report", address: "chat:c1", state: "blocked", text: "No key: \"x\" & <y>." } },
+  { title: "a report of several child chats", n: { from: "2 child chats", kind: "report", address: "", text: '- "A" (chat:a) — done: x\n- "B" (chat:b) — error: y' } },
 ];
-// A report of a child chat carries one value more, `state`. It must not disturb the reading of the others; the server reads it, and a
-// side that does not know it yet reads the four others as ever (`plain`).
-const REPORTS = [
-  { title: "report of one child chat", n: { from: "Child", kind: "report", address: "chat:c1", state: "blocked", text: "No access to the registry." } },
-  { title: "report of several child chats", n: { from: "2 child chats", kind: "report", address: "", text: '- "A" (chat:a) — done: x\n- "B" (chat:b) — error: y' } },
-];
-if (server) INPUTS.push(...REPORTS);
-const plain = (m) => { if (!m) return m; const { state: _state, ...rest } = m; return rest; };
 const BUILT = INPUTS.map((e) => ({ title: `built: ${e.title}`, text: build(e.n), read: e.n }));
 
 // (2) By hand: edge cases with the expectation written out (`read`: result of readMessage; `card`: what the card
@@ -94,6 +96,10 @@ const HAND = [
   { title: "hand: missing values are empty", text: `${M}>\nx\n</cbase-message>`, read: n("", "", "", "x") },
   { title: "hand: capital letters in the name", text: `${M} Von="X">\nx\n</cbase-message>`, read: n("", "", "", "x") },
   { title: "hand: unknown kind stays", text: `${M} from="A" kind="system">\nx\n</cbase-message>`, read: n("A", "system", "", "x") },
+  { title: "hand: a report with an unknown state", text: `${M} kind="report" state="a &quot;b&quot;" from="A" state="done">\nx\n</cbase-message>`, read: { ...n("A", "report", "", "x"), state: "a \"b\"" } },
+  // Only a report has a state for the clients; the server, which writes it, reads what stands there.
+  { title: "hand: another kind has no state", text: `${M} from="A" kind="agent" state="done">\nx\n</cbase-message>`, read: n("A", "agent", "", "x"), server: { ...n("A", "agent", "", "x"), state: "done" } },
+  { title: "hand: a report with an empty state has none", text: `${M} from="A" kind="report" state="">\nx\n</cbase-message>`, read: n("A", "report", "", "x") },
   { title: "hand: &amp;lt; stays &lt;", text: `${M} from="&amp;quot;">\n&amp;lt;b&amp;gt; &quot;q&quot;\n</cbase-message>`, read: n("&quot;", "", "", "&lt;b&gt; \"q\"") },
   { title: "hand: the LAST end counts", text: `${M} from="A">\na</cbase-message>b\n</cbase-message>`, read: n("A", "", "", "a</cbase-message>b") },
   { title: "hand: trailer after the end", text: `${M} from="A">\nx\n</cbase-message>\nPostscript`, read: n("A", "", "", "x") },
@@ -138,6 +144,38 @@ const ADDRESSES = [
   [" chat:abc", null], ["chat:a b", "a b"], ["chat:chat:x", "chat:x"],
 ];
 
+// (5) The lines of a report that several child chats share: `[kind, address, text, lines]`; `null` = the plain card.
+const line = (chatId, before, state, text) => ({ chatId, before, state, text });
+const LINES = [
+  ["the server's form", "report", "", '- "Page" (chat:c-1) — done: Built. · References: a.md\n- "Mail" (chat:c-2) — blocked: no key',
+    [line("c-1", '"Page" — ', "done", ": Built. · References: a.md"), line("c-2", '"Mail" — ', "blocked", ": no key")]],
+  ["another address in a title and in a text", "report", "", '- "Page of chat:c-9" (chat:c-1) — done: On (chat:c-8)', [line("c-1", '"Page of chat:c-9" — ', "done", ": On (chat:c-8)")]],
+  ["an unknown word, and none", "report", "", '- "A" (chat:a) — silent: x\n- "B" (chat:b) — No report: y', [line("a", '"A" — ', "silent", ": x"), line("b", '"B"', "", " — No report: y")]],
+  ["lines without an address", "report", "", 'First.\n\nSecond.\n* A chat:a done \n\nLast.\n', [line(null, "", "", "First.\n\nSecond."), line("a", "A", "", " done"), line(null, "", "", "Last.\n")]],
+  ["an address alone", "report", "", "chat:a", [line("a", "", "", "a")]],
+  ["an address inside a word is none, after a letter outside ASCII it is one", "report", "", "xchat:a\n_chat:b\n\u00fcchat:c", [line(null, "", "", "xchat:a\n_chat:b"), line("c", "\u00fc", "", "")]],
+  ["JavaScript's spaces", "report", "", "-\u00a0\u2003T\ufeff\u000b(chat:a)\u3000—\u2028done: x\u0085\ufeff", [line("a", "T\u3000—\u2028", "done", ": x\u0085")]],
+  ["line ends with \\r", "report", "", "A (chat:a) — done: x\r\nB (chat:b) — done: y\r", [line("a", "A — ", "done", ": x"), line("b", "B — ", "done", ": y")]],
+  ["no address anywhere", "report", "", "Something.\nMore.", null],
+  ["one child", "report", "chat:c-1", "- A (chat:a) — done: x", null],
+  ["another kind", "agent", "", "- A (chat:a) — done: x", null],
+  ["empty", "report", "", "", null],
+];
+
+// (6) Reports as the server builds them (chats/report-message.js), in both languages: one child in every state, several, and one child in
+// several lines. `parts`: what the lines must lead to.
+const part = (chatId, state, more = {}) => ({ chatId, title: `Chat ${chatId}`, state, text: `Text of ${chatId}: x\nsecond — y`, refs: ["a/b.ts"], branch: "b", dir: "/w", ...more });
+const STATES = [...WAKING, SILENT];
+const several = [...STATES.map((s, i) => part(`c${i}`, s, { title: `A "title" (chat:zz)\nwith a break` })), part("c0", "done"), part("c0", SILENT)];
+const SENT = ["en", "de"].flatMap((lang) => {
+  const before = getUiLang();
+  setUiLang(lang);
+  try {
+    return [...STATES.map((s) => ({ title: `${s} (${lang})`, state: s === SILENT ? undefined : s, address: "chat:c", parts: null, text: messageOf([part("c", "question"), part("c", s)]) })),
+      { title: `several (${lang})`, state: undefined, address: "", parts: several, text: messageOf(several) }];
+  } finally { setUiLang(before); }
+});
+
 // ── Web ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 let webMod = null;
 async function loadWeb() {
@@ -158,15 +196,20 @@ const QUEUE = CASES.flatMap((f) => [true, false, null].map((systemNotice) => ({ 
 
 // ── iOS ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 let iosResult = null;
-function runIos() {
-  if (iosResult) return iosResult;
+/** `edit`: a sabotage of InboundAgentMessage.swift, on the copy. */
+function runIos(edit = null) {
+  if (iosResult && !edit) return iosResult;
   const sources = [SOURCE_SWIFT, SOURCE_FINISHED_SWIFT].map((d) => fs.readFileSync(d, "utf8"));
   for (const [i, q] of sources.entries()) {
     assert.deepEqual(q.split("\n").filter((z) => /^import /.test(z)), ["import Foundation"],
       `${path.basename([SOURCE_SWIFT, SOURCE_FINISHED_SWIFT][i])} imports only Foundation; otherwise it no longer runs alone here`);
   }
+  if (edit) {
+    assert.equal(sources[0].split(edit[0]).length, 2, `the spot of a sabotage is not exactly once in InboundAgentMessage.swift: ${edit[0]}`);
+    sources[0] = sources[0].replace(edit[0], () => edit[1]);
+  }
   const input = path.join(tmpDir(), "cases.json");
-  fs.writeFileSync(input, JSON.stringify({ texts: CASES.map((f) => f.text), queue: QUEUE, outs: OUT.map((f) => f.text), addresses: ADDRESSES.map(([a]) => a) }));
+  fs.writeFileSync(input, JSON.stringify({ texts: [...CASES, ...SENT].map((f) => f.text), queue: QUEUE, outs: OUT.map((f) => f.text), addresses: ADDRESSES.map(([a]) => a), lines: LINES.map(([, kind, address, text]) => ({ kind, address, text })) }));
   const file = path.join(tmpDir(), "message.swift");
   fs.writeFileSync(file, `${sources[0]}
 ${sources[1].replace(/^import Foundation\n/m, "")}
@@ -180,7 +223,12 @@ func L(_ key: String, _ params: [String: CustomStringConvertible]) -> String {
 }
 func asJson(_ n: InboundAgentMessage?) -> Any {
     guard let n else { return NSNull() }
-    return ["from": n.from, "kind": n.kind, "address": n.address, "text": n.text]
+    var o = ["from": n.from, "kind": n.kind, "address": n.address, "text": n.text]
+    if let state = n.state { o["state"] = state }
+    return o
+}
+func asJson(_ lines: [InboundAgentMessage.ReportLine]?) -> Any {
+    lines.map { $0.map { ["chatId": $0.chatId as Any? ?? NSNull(), "before": $0.before, "state": $0.state, "text": $0.text] } } as Any? ?? NSNull()
 }
 let data = try! Data(contentsOf: URL(fileURLWithPath: ${JSON.stringify(input)}))
 let root = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
@@ -188,7 +236,7 @@ var cases: [Any] = []
 for text in root["texts"] as! [String] {
     let card = InboundAgentMessage.card(text)
     cases.append(["isMessage": InboundAgentMessage.isMessage(text), "read": asJson(InboundAgentMessage.read(text)), "card": asJson(card),
-                   "header": card.map { $0.header as Any } ?? NSNull()])
+                   "header": card.map { $0.header as Any } ?? NSNull(), "lines": asJson(card?.reportLines)])
 }
 var queue: [Any] = []
 for q in root["queue"] as! [[String: Any]] {
@@ -205,7 +253,11 @@ var addresses: [Any] = []
 for a in root["addresses"] as! [String] {
     addresses.append(InboundAgentMessage(from: "", kind: "", address: a, text: "").senderChatId as Any? ?? NSNull())
 }
-let outData = try! JSONSerialization.data(withJSONObject: ["cases": cases, "queue": queue, "outs": outs, "addresses": addresses])
+var lines: [Any] = []
+for c in root["lines"] as! [[String: String]] {
+    lines.append(asJson(InboundAgentMessage(from: "", kind: c["kind"]!, address: c["address"]!, text: c["text"]!).reportLines))
+}
+let outData = try! JSONSerialization.data(withJSONObject: ["cases": cases, "queue": queue, "outs": outs, "addresses": addresses, "lines": lines])
 print(String(data: outData, encoding: .utf8)!)
 `);
   let output;
@@ -214,8 +266,9 @@ print(String(data: outData, encoding: .utf8)!)
   } catch (e) {
     assert.fail(`the Swift sources could not be run (xcrun swift): ${e.stderr || e.message}`);
   }
-  iosResult = JSON.parse(output.trim().split("\n").pop());
-  return iosResult;
+  const result = JSON.parse(output.trim().split("\n").pop());
+  if (!edit) iosResult = result;
+  return result;
 }
 
 // ── The checks ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -225,7 +278,7 @@ test("server <-> web <-> iOS: kind, sender, type, address and text; case by case
     : "server rule: runs/message-marker.js is still missing; building and reading use the copy of this file (buildCopy)");
   const web = await loadWeb();
   const ios = runIos();
-  assert.equal(ios.cases.length, CASES.length);
+  assert.equal(ios.cases.length, CASES.length + SENT.length);
   assert.equal(web.MESSAGE_MARKER, "<cbase-message");
   if (server) assert.equal(server.MESSAGE_MARKER, web.MESSAGE_MARKER, "server and web recognize the kind by different beginnings");
   CASES.forEach((f, i) => {
@@ -233,8 +286,8 @@ test("server <-> web <-> iOS: kind, sender, type, address and text; case by case
     assert.deepEqual(w.read, f.read, `${f.title}: web reads wrongly`);
     assert.deepEqual(w.card, f.card, `${f.title}: web shows a wrong card`);
     assert.equal(w.isMessage, f.card !== null, `${f.title}: web recognizes the kind wrongly`);
-    assert.deepEqual({ isMessage: ios.cases[i].isMessage, read: ios.cases[i].read, card: ios.cases[i].card }, { ...w, read: plain(w.read), card: plain(w.card) }, `${f.title}: iOS deviates from the web`);
-    if (server) assert.deepEqual(server.readMessage(f.text), f.read, `${f.title}: the server reads differently from web and iOS`);
+    assert.deepEqual({ isMessage: ios.cases[i].isMessage, read: ios.cases[i].read, card: ios.cases[i].card }, w, `${f.title}: iOS deviates from the web`);
+    if (server) assert.deepEqual(server.readMessage(f.text), f.server ?? f.read, `${f.title}: the server reads differently from web and iOS`);
   });
 });
 
@@ -265,6 +318,43 @@ test("header of the card and queue: web and iOS alike, written out for every kin
     assert.equal(e.systemNotice && t(e.label, e.labelParams), "Message from Chat B", `systemNotice=${systemNotice}`);
   }
   assert.equal(web.queueEntry({ text: "And another question" }).systemNotice, false, "an input stays an input");
+});
+
+test("the lines of a shared report: web and iOS take it apart the same way, and nothing of the text is lost", async () => {
+  const web = await loadWeb();
+  const ios = runIos();
+  LINES.forEach(([title, kind, address, text, lines], i) => {
+    assert.deepEqual(web.reportLines({ from: "", kind, address, text }), lines, `${title}: web`);
+    assert.deepEqual(ios.lines[i], lines, `${title}: iOS`);
+  });
+});
+
+test("the reports the server really builds: iOS and web read the same, every line leads to its child with the raw state", async () => {
+  const web = await loadWeb();
+  const ios = runIos();
+  SENT.forEach((s, i) => {
+    const { read, lines } = ios.cases[CASES.length + i];
+    assert.deepEqual(read, web.readMessage(s.text), `${s.title}: iOS reads differently from the web`);
+    assert.deepEqual([read.kind, read.address, read.state], ["report", s.address, s.state], s.title);
+    assert.deepEqual(lines, web.reportLines(read), `${s.title}: other lines than on the web`);
+    assert.deepEqual(lines && lines.map((l) => [l.chatId, l.state]), s.parts && s.parts.map((p) => [p.chatId, p.state]), s.title);
+  });
+});
+
+test("SABOTAGE: a changed rule for reports in InboundAgentMessage.swift is seen", () => {
+  const right = runIos();
+  for (const [name, ...edit] of [
+    ["state on every kind", "kind == reportKind && !state.isEmpty ? state : nil", "!state.isEmpty ? state : nil"],
+    ["the address in brackets not first", 'addressPatterns.lazy.compactMap', "addressPatterns.reversed().lazy.compactMap"],
+    ["another word border", "(?<![A-Za-z0-9_])", "\\\\b"],
+    ["another space", "[\\\\t\\\\n\\\\x{0B}\\\\f\\\\r\\\\x{20}\\\\x{A0}\\\\x{1680}\\\\x{2000}-\\\\x{200A}\\\\x{2028}\\\\x{2029}\\\\x{202F}\\\\x{205F}\\\\x{3000}\\\\x{FEFF}]", "\\\\s"],
+    ["a line without an address lost", "lines.append(ReportLine(text: line))", "_ = line"],
+    ["the bullet kept", "without(Self.leading, without(Self.bullet, ", "without(Self.leading, ("],
+    ["another kind taken apart", "guard kind == Self.reportKind, senderChatId == nil", "guard senderChatId == nil"],
+  ]) {
+    const wrong = runIos(edit);
+    assert.notDeepEqual([wrong.cases, wrong.lines], [right.cases, right.lines], `stayed green: ${name}`);
+  }
 });
 
 // The sender's card (`message_out`) and the jump of the inbound card: web and iOS read the same row the same way, and the
@@ -361,7 +451,11 @@ test("the web row and the iOS timeline ask the switch, in the history AND in the
   assert.match(card, /const from = chatOfAddress\(message\.address\)/);
   const iosCard = chat("AgentMessageCard.swift");
   assert.match(iosCard, /return message\?\.senderChatId/);
-  assert.match(iosCard, /await state\.openOtherChat\(target\)/);
+  assert.match(iosCard, /await state\.openOtherChat\(chatId\)/);
+  assert.match(iosCard, /if let target \{\n\s*open\(target, /);
+  // A report of child chats: the state of one in the header, the lines of several, each with its own jump.
+  assert.match(iosCard, /if let word = ReportWords\.word\(raw: message\?\.state\) \{\n\s*Text\(L\(word\.word\)\)/);
+  assert.match(iosCard, /if let lines = message\?\.reportLines \{[^]*?if let id = line\.chatId \{ open\(id, [^]*?\} else \{\n\s*content\n/);
 });
 
 test("every header is translated, in the web and on iOS", async () => {

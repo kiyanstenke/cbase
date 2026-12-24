@@ -3,7 +3,9 @@ import SwiftUI
 /// A message between agents as a card in the timeline — neither a user bubble nor an agent reply, hence a full-width surface.
 /// Two directions:
 ///   - inbound (role `.message`): heading "Message from <from>" (outer loop: "Outer Loop <from>"), below it the text; a reply
-///     address `chat:<id>` offers the jump to the sending chat.
+///     address `chat:<id>` offers the jump to the sending chat. A delivered report (`kind="report"`): from one child chat the same card
+///     with its state as a word in the header; from several one line per child with its state and the jump to its chat. In any other
+///     form it is the plain card, an unknown state stays as it came.
 ///   - outgoing (role `.messageOut`): this chat's agent wrote to another chat — "Message to <name>", the text and the jump to
 ///     the target chat.
 /// The readings live in `InboundAgentMessage.swift` (without SwiftUI, so the binding can run them alone); web counterpart:
@@ -32,16 +34,16 @@ struct AgentMessageCardView: View {
                     .foregroundStyle(CbColor.text)
                     .lineLimit(1)
                     .accessibilityIdentifier(outgoing != nil ? "chat-agent-message-out" : "chat-agent-message")
+                if let word = ReportWords.word(raw: message?.state) {
+                    Text(L(word.word))
+                        .chatFont(.fixed(12.5))
+                        .foregroundStyle(word.color)
+                        .fixedSize()
+                        .accessibilityIdentifier("chat-agent-message-state")
+                }
                 Spacer(minLength: 4)
                 if let target {
-                    Button {
-                        Task { await state.openOtherChat(target) }
-                    } label: {
-                        Text(L("Open chat"))
-                            .chatFont(.fixed(11.5), weight: .medium)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityIdentifier(outgoing != nil ? "chat-agent-message-out-open" : "chat-agent-message-open")
+                    open(target, identifier: outgoing != nil ? "chat-agent-message-out-open" : "chat-agent-message-open")
                 } else if let address = message?.address, !address.isEmpty {
                     Text(address)
                         .chatFont(.fixed(11))
@@ -50,16 +52,52 @@ struct AgentMessageCardView: View {
                         .truncationMode(.middle)
                 }
             }
-            // TWO specs with the same size, and that is mandatory — the same pairing as for the info row in the timeline
-            // (`ChatComponents.swift`, where the full rationale is): the first picks the card's font, the second reaches the
-            // paragraph drawn as UIKit text.
-            MarkdownView(source: text)
-                .chatFont(.subheadline)
-                .environment(\.chatMarkdownBaseSize, 15)
+            if let lines = message?.reportLines {
+                ForEach(Array(lines.enumerated()), id: \.offset) { i, line in
+                    if i > 0 { Divider() }
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(words(line))
+                            .chatFont(.subheadline)
+                            .foregroundStyle(CbColor.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let id = line.chatId { open(id, identifier: "chat-agent-message-line-\(id)") }
+                    }
+                }
+            } else {
+                content
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(CbColor.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    /// A line of a report with its state word in the language of the app; a word it does not know stays as it came.
+    private func words(_ line: InboundAgentMessage.ReportLine) -> AttributedString {
+        let known = ReportWords.word(raw: line.state)
+        var state = AttributedString(known.map { L($0.word) } ?? line.state)
+        state.foregroundColor = known?.color
+        return AttributedString(line.before) + state + AttributedString(line.text)
+    }
+
+    private func open(_ chatId: String, identifier: String) -> some View {
+        Button {
+            Task { await state.openOtherChat(chatId) }
+        } label: {
+            Text(L("Open chat"))
+                .chatFont(.fixed(11.5), weight: .medium)
+        }
+        .buttonStyle(.borderless)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private var content: some View {
+        // TWO specs with the same size, and that is mandatory — the same pairing as for the info row in the timeline
+        // (`ChatComponents.swift`, where the full rationale is): the first picks the card's font, the second reaches the
+        // paragraph drawn as UIKit text.
+        MarkdownView(source: text)
+            .chatFont(.subheadline)
+            .environment(\.chatMarkdownBaseSize, 15)
     }
 }
 

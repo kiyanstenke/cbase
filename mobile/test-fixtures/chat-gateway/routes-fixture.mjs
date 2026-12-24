@@ -17,8 +17,9 @@ export async function routesFixture(ctx) {
       // Agent messages between the main chat and "Zahlungs-Bug im Checkout" (state.mjs `messageRows`). `text` sets the SENDER's
       // card: where the card's content itself is under test — it renders Markdown in a font it chose explicitly, a different
       // render path than an ordinary reply. That card is the LAST row, at the very bottom of the reversed history, so in view.
+      // `reports: true` seeds two delivered reports of child chats instead.
       const request = await body(req);
-      S.messageSeed = request.off === true ? null : messageSeed(request.text);
+      S.messageSeed = request.off === true ? null : messageSeed(request.text, request.reports);
       return json(res, 200, { seeded: S.messageSeed !== null });
     }
     if (path === "/fixture/approval" && method === "POST") {

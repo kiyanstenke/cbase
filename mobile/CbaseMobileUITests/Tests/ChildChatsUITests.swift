@@ -1,7 +1,7 @@
 import XCTest
 
 /// Chats an agent started below another one: what they reported, on their row in the chat list, in the section "Child chats" of the agenda
-/// sheet; the role of the open chat. The rules without the
+/// sheet and on the cards in the history; the role of the open chat. The rules without the
 /// views (which report shows a sign, the words, when the tree is read): `web/test/chat-children-ios.test.mjs`.
 ///
 /// Counter-tests (shown red, reverted): `openAfterSheet` not set in `ChatView` (the tap closes the sheet and stays in the chat); the
@@ -13,6 +13,9 @@ final class ChildChatsUITests: CbaseUITestBase {
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
     private func answer(_ server: String, _ method: String, _ path: String, _ words: String, times: Int) {
         XCTAssertNotNil(fixturePost(server + "/fixture/answer", body: ["method": method, "path": path, "status": 503, "json": ["error": words], "times": times]))
+    }
+    private func seen(_ server: String, _ request: String) -> Int {
+        (fixtureJSON(server + "/fixture/answer")?["seen"] as? [String: Any])?[request] as? Int ?? 0
     }
     private func openAgenda(_ app: XCUIApplication) {
         XCTAssertTrue(app.buttons["chat-agenda"].waitForExistence(timeout: 20), "The header button \"Agenda\" is missing")
@@ -117,5 +120,29 @@ final class ChildChatsUITests: CbaseUITestBase {
         return ["rootId": Self.fixtureChatId, "members": [
             member(Self.fixtureChatId, "Queue-Test", NSNull(), role), member(notes, "Architektur-Notizen", Self.fixtureChatId, ""),
         ]]
+    }
+
+    /// The two forms of a delivered report; and a chat without a family is not even asked for its tree.
+    func testReportCardsAndAChatWithoutAFamily() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, preparation: {
+            XCTAssertNotNil(self.fixturePost(server + "/fixture/message-out", body: ["reports": true]))
+        })
+        defer { _ = fixturePost(server + "/fixture/message-out", body: ["off": true]) }
+        try openFirstChat(app)
+        let line = app.buttons["chat-agent-message-line-\(notes)"].firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 25), "The report of several child chats is not taken apart")
+        XCTAssertEqual(element(app, "chat-agent-message-state").label, "Blocked")
+        XCTAssertTrue(app.staticTexts["\"Architektur-Notizen\" — Done: The notes are complete. · References: docs/notes.md"].exists, "The line of a child lost its text or its state")
+        XCTAssertTrue(app.staticTexts["\"Zahlungs-Bug im Checkout\" — No report: No report: it has stopped working. It gave no final answer."].exists, "A child that stopped without a report is not named so")
+        attach(app, "Report cards")
+        openAgenda(app)
+        XCTAssertTrue(element(app, "chat-agenda-empty").waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Child chats"].exists, "A chat without a family has the section")
+        XCTAssertEqual(seen(server, "GET /api/chats/\(Self.fixtureChatId)/tree"), 0, "Asked for the tree of a chat without a family")
+        app.buttons["chat-agenda-close"].tap()
+        XCTAssertTrue(waitUntilHittable(line, timeout: 10))
+        line.tap()
+        XCTAssertTrue(waitUntil(timeout: 20) { app.staticTexts["chat-title"].label == "Architektur-Notizen" }, "The line does not lead to its chat")
     }
 }

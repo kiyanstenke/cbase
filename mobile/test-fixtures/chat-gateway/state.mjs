@@ -1191,12 +1191,18 @@ function approvalRows(id) {
 const messagePartnerId = "20000000-0000-4000-8000-000000000003";
 const messagePartnerName = "Zahlungs-Bug im Checkout";
 const MESSAGE_OUT_TEXT = "Zahlungsfluss geprüft: zwei Stellen offen, Plan liegt bei.";
-S.messageSeed = null; // null = off, otherwise { text } of the sender's card
-function messageSeed(text) {
-  return { text: typeof text === "string" && text ? text : MESSAGE_OUT_TEXT };
+S.messageSeed = null; // null = off, otherwise { text } of the sender's card, or { reports: true }: what child chats reported
+function messageSeed(text, reports) {
+  return { text: typeof text === "string" && text ? text : MESSAGE_OUT_TEXT, reports: reports === true };
 }
+// The two forms of a delivered report as the server builds them (chats/report-message.js `messageOf`): one child, and several.
+const REPORT_ROWS = [
+  `<cbase-message from="${messagePartnerName}" kind="report" address="chat:${messagePartnerId}" state="blocked">\nThe **key** for the payment provider is missing.\n</cbase-message>`,
+  `<cbase-message from="2 child chats" kind="report" address="">\n- &quot;Architektur-Notizen&quot; (chat:20000000-0000-4000-8000-000000000002) — done: The notes are complete. · References: docs/notes.md\n- &quot;${messagePartnerName}&quot; (chat:${messagePartnerId}) — silent: No report: it has stopped working. It gave no final answer.\n</cbase-message>`,
+];
 function messageRows() {
   if (!S.messageSeed) return [];
+  if (S.messageSeed.reports) return REPORT_ROWS.map((text, i) => ({ role: "user", ts: 1_800_000_300_000 + i, attachments: [], text }));
   return [
     {
       role: "user", ts: 1_800_000_300_000, attachments: [],
