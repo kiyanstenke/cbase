@@ -4,7 +4,8 @@
 //       question, no notification is created.
 //   (2) Files into the dumpster: POST .../context/ingest creates a coding chat (kind normal, bypassPermissions, titled) in the
 //       chosen project or in the workspace and returns the job; the job names the target. A foreign project is 400.
-//   (3) "Start service with agent": a coding chat in the project, the job as first message, the turn runs at once.
+//   (3) "Start service with agent": a coding chat in the project, the job as first message, the turn runs at once; the job names
+//       cbase_service_start and no command the rule against detached shells refuses.
 //   (4) /api/agent-chats and /api/context/route are gone (404); cbase_context_route is in no catalog.
 //   (5) An old chat of a fallen kind (context, ingest, service, workflow) is in no list and starts no turn (409).
 //
@@ -17,6 +18,7 @@ import test from "node:test";
 
 import { fakeClaude, json, withAgentsServer, projectWithoutInstance, waitForTruthy } from "./agent-harness.mjs";
 import * as store from "../electron/server/store.js";
+import { detachReason } from "../electron/mcp/detach-rule.js";
 import { CATALOG_NAMES } from "../electron/mcp/catalog.js";
 
 // Project routing (routeDumpToProject) says "unsure", as in the golden fake; every other oneshot (classify) answers with a
@@ -82,6 +84,9 @@ test("(1)-(5) the app-agent jobs are coding chats; an unclear dump falls into th
     assert.equal(first.role, "user");
     assert.match(first.text, /Start the service "web" of the project "Till"/);
     assert.match(first.text, /npm ci first/);
+    // The job sends the agent the way cbase allows: a shell that detaches is refused at the call (mcp/detach-rule.js).
+    assert.match(first.text, new RegExp(`cbase_service_start \\(service id ${service.id}\\)`));
+    for (const [, command] of first.text.matchAll(/`([^`]+)`/g)) assert.equal(detachReason({ command }), null, command);
     assert.ok(store.listChats(ws.id).some((c) => c.id === c3.id), "is in the coding list");
     await waitForTruthy(() => store.listMessages(c3.id).some((m) => m.role === "assistant"), "reply of the service chat");
 

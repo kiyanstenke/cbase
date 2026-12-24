@@ -49,9 +49,9 @@ function serviceJob(proj, service, instructions = "") {
     "Procedure:",
     "1. First check whether the port is already taken (cbase_ports_running) — if the service is already running, report that and do NOT start it twice.",
     "2. Prepare the necessary prerequisites (install dependencies, activate venv/environment, .env) if required.",
-    "3. Start the service DETACHED in the background so that it keeps running after your answer: `(nohup <start command> > <log file> 2>&1 &)`. Do NOT use run_in_background of the Bash tool. Docker services run detached anyway (`docker compose up -d <service>`).",
-    "4. Wait briefly and verify the start (port is listening or the container is running in `docker ps`).",
-    "5. Answer briefly: started yes/no, port, log file path, on failure the relevant log line. Nothing destructive, only this one service.",
+    `3. Start it with cbase_service_start (service id ${service.id}) — never from the shell. It runs the stored start command: if that is missing or wrong, store the right one first with cbase_service_update. A Docker service may also be started with \`docker compose up -d <service>\`.`,
+    "4. Verify the start: the port listens (cbase_ports_running) or the container runs (`docker ps`); cbase_service_log shows its output.",
+    "5. Answer briefly: started yes/no, port, on failure the relevant log line. Nothing destructive, only this one service.",
   ].filter((l) => l !== null).join("\n");
 }
 
