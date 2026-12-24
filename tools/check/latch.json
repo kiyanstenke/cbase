@@ -681,6 +681,7 @@
     "skill-change.test.mjs",
     "task-list.test.mjs",
     "skills.test.mjs",
+    "silent-writes.test.mjs",
     "slash-switch.test.mjs",
     "slash.test.mjs",
     "jumps.test.mjs",
