@@ -142,11 +142,12 @@ test("(3) counter-tests: each sabotage is caught", async () => {
 const QUESTIONS = read("Chat", "ChatViewModel+Questions.swift");
 const ASK = cut(QUESTIONS, "    func markAskAnswered(", "    /// On a rejection `reason` goes");
 const MODELS = read("Models", "Models.swift");
-const ASK_EXPECTED = { tapped: "1|false|1", failed: "1|true|0|offline", again: "2|false|1" };
+const ASK_EXPECTED = { tapped: "1|false|1", failed: "1|true|0|offline", again: "2|false|1", arrived: "2|false|1", closed: "1|false|1" };
 const askRun = (body) => runSwift({ "Shims.swift": SHIMS, "JSONValue.swift": JSONV,
   "Ask.swift": `import Foundation\n${cut(MODELS, "struct AskOption: Identifiable", "// ── Approval of a tool that carries an approval mark")}`,
   "Model.swift": `import Foundation
 struct APIMessageResponse {}
+struct APIError: Error { let status: Int }
 struct Item { var ask: AskCardState? }
 @MainActor final class Client { let calls = Calls<APIMessageResponse>(); func post<B: Encodable>(_ p: String, body: B) async throws -> APIMessageResponse { try await calls.next() } }
 @MainActor final class Model { var timeline: [Item]; let client = Client(), chat = (id: "c", title: ""); var errors: [String] = []; func addError(_ e: String) { errors.append(e) }
@@ -154,7 +155,7 @@ struct Item { var ask: AskCardState? }
 ${body}
 }
 ` }, main(`
-    let m = Model(AskCardState(requestId: "r", questions: [], answers: nil, answerable: true))
+    var m = Model(AskCardState(requestId: "r", questions: [], answers: nil, answerable: true))
     func show() -> String { "\\(m.client.calls.count)|\\(m.timeline[0].ask!.answerable)|\\(m.timeline[0].ask!.answers?.count ?? 0)" }
     let answer = [AskAnswer(selected: ["Yes"], text: "")]
     // Two taps before anything is drawn again.
@@ -163,7 +164,16 @@ ${body}
     await m.client.calls.answer(.failure(Refused(text: "offline")))
     out["failed"] = show() + "|" + m.errors.joined()
     m.answerAsk(requestId: "r", answers: answer); await settle()
-    out["again"] = show()`));
+    out["again"] = show()
+    // The answer arrived, only the answer to the sending is lost.
+    m.markAskAnswered(requestId: "r", answers: answer, resolved: true)
+    await m.client.calls.answer(.failure(Refused(text: "bad gateway")))
+    out["arrived"] = show()
+    // The question is no longer open.
+    m = Model(AskCardState(requestId: "r", questions: [], answers: nil, answerable: true))
+    m.answerAsk(requestId: "r", answers: answer); await settle()
+    await m.client.calls.answer(.failure(APIError(status: 409)))
+    out["closed"] = show()`));
 test("(4) a question card sends once and is usable again after a failed send", () => {
   assert.deepEqual(askRun(ASK), ASK_EXPECTED);
   const card = cut(read("Chat", "ChatCards.swift"), "struct AskCardView: View {", "\n}\n");
@@ -172,7 +182,10 @@ test("(4) a question card sends once and is usable again after a failed send", (
 test("(4) counter-tests: each sabotage is caught", () => {
   const guard = /        guard [^\n]*answerable[^\n]*\n/.exec(ASK)?.[0];
   assert.ok(guard, "the guard of answerAsk is not where this test looks for it");
-  caught(ASK, ASK_EXPECTED, askRun, [[guard, ""]]);
+  caught(ASK, ASK_EXPECTED, askRun, [[guard, ""], [" && timeline[index].ask?.resolved != true", ""], ["if (error as? APIError)?.status != 409 {", "if true {"]]);
+  // Both ways the server says it: at once, and in the history read again meanwhile.
+  assert.match(read("Chat", "ChatViewModel+Stream.swift"), /case "ask_resolved":[\s\S]{0,300}markAskAnswered\([^\n]*, resolved: true\)/);
+  assert.match(read("Chat", "ChatViewModel+Timeline.swift"), /case "ask_answer":[\s\S]{0,500}ask\?\.resolved = true/);
 });
 
 // ── (5) A draft that was left while it was being created ──

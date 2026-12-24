@@ -103,22 +103,26 @@ extension ChatViewModel {
                 )
             )
         } catch {
-            for i in timeline.indices where timeline[i].approval?.requestId == requestId {
+            // Another ruling than the one put there above is the server's: it stays.
+            for i in timeline.indices where timeline[i].approval?.requestId == requestId && timeline[i].approval?.ruling == optimistic {
                 timeline[i].approval = prior
             }
             addError(error.localizedDescription)
         }
     }
 
-    func markAskAnswered(requestId: String, answers: [AskAnswer]) { // internal, for extensions
+    /// `resolved`: the server says so.
+    func markAskAnswered(requestId: String, answers: [AskAnswer], resolved: Bool = false) { // internal, for extensions
         for index in timeline.indices where timeline[index].ask?.requestId == requestId {
+            if resolved { timeline[index].ask?.resolved = true }
             timeline[index].ask?.answers = answers
             timeline[index].ask?.answerable = false
         }
     }
 
     /// Submit the selection. The card is answered at once, before the call and not inside its task: a second tap before the next drawing
-    /// finds it answered. Only here, the card itself remembers nothing: if the call fails, it is usable again with the choice kept.
+    /// finds it answered. Only here, the card itself remembers nothing: if the call fails, it is usable again with the choice kept, unless
+    /// the server has the answer all the same (`ask_resolved` came, or 409: the question is no longer open).
     /// The server delivers it as an ordinary user message: if a
     /// turn is still running it is queued/injected, otherwise it starts a new run.
     func answerAsk(requestId: String, answers: [AskAnswer]) {
@@ -139,10 +143,11 @@ extension ChatViewModel {
                     body: Body(requestId: requestId, answers: answers.map { AnswerBody(selected: $0.selected, text: $0.text) })
                 )
             } catch {
-                // Failed (e.g. the card was no longer open) → make it tappable again.
-                for index in timeline.indices where timeline[index].ask?.requestId == requestId {
-                    timeline[index].ask?.answers = nil
-                    timeline[index].ask?.answerable = true
+                if (error as? APIError)?.status != 409 {
+                    for index in timeline.indices where timeline[index].ask?.requestId == requestId && timeline[index].ask?.resolved != true {
+                        timeline[index].ask?.answers = nil
+                        timeline[index].ask?.answerable = true
+                    }
                 }
                 addError(error.localizedDescription)
             }

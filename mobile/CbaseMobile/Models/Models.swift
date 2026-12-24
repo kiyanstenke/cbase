@@ -1071,6 +1071,8 @@ struct AskCardState: Hashable, Sendable {
     /// Still tappable: unanswered AND no user message came afterwards (the same rule as on the server; otherwise skipped cards
     /// would stay clickable forever).
     var answerable: Bool
+    /// The server has an answer: no failed send of ours opens the card again.
+    var resolved = false
 }
 
 // ── Approval of a tool that carries an approval mark ─────────────────────────────

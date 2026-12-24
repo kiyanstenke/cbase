@@ -310,7 +310,7 @@ extension ChatViewModel {
         case "ask_resolved":
             // Also answered at the desktop — update the card here too.
             guard let requestId = event["requestId"]?.stringValue else { return }
-            markAskAnswered(requestId: requestId, answers: (event["answers"]?.arrayValue ?? []).map(AskAnswer.init(json:)))
+            markAskAnswered(requestId: requestId, answers: (event["answers"]?.arrayValue ?? []).map(AskAnswer.init(json:)), resolved: true)
         case "capture_message":
             // Capture of an agent (shown at the turn end) → card in the history.
             pushCapture(CaptureState(json: event))

@@ -91,6 +91,7 @@ extension ChatViewModel {
                       let index = askIndexByRequest[requestId] else { continue }
                 result[index].ask?.answers = (object["answers"]?.arrayValue ?? []).map(AskAnswer.init(json:))
                 result[index].ask?.answerable = false
+                result[index].ask?.resolved = true
             case "capture":
                 // Capture card: screenshot/video of an agent, shown at the turn end.
                 guard let object = parseJSON(entry.text) else { continue }
