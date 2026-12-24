@@ -7,7 +7,12 @@
 // (measured against the real CLI); (4) execution and description side agree: the same sentence is in the
 // system prompt and the engine's Bash description, and no prompt sentence recommends nohup/run_in_background any more.
 //
-// COUNTER-TESTS: removing `if (before === ">" …) return false` in detach-rule.js turns "2>&1 allowed" red; removing the line
+// (5) a here-document (mcp/here-docs.js): its text is data and refuses nothing, but everything a shell runs of it is judged as
+// strictly as the command itself — `bash <<EOF`, a pipe into a shell, `eval`, `sh -c "$(cat <<EOF …)"`, a file run by the same
+// command, `$(…)` and backticks behind an unquoted delimiter.
+//
+// COUNTER-TESTS: detach-rule.js with `[command]` instead of `runParts(command)` turns (5) "data" red; here-docs.js `isRun` with
+// `return false` turns (5) "run" red, without `substitutionsIn` (5) "substitution" red; removing `if (before === ">" …) return false` in detach-rule.js turns "2>&1 allowed" red; removing the line
 // `args.push("--settings", bashGuardSettings())` in connectors/claude.js turns (3) red; `permissionDecision: "deny"` →
 // "allow" in bash-guard.js turns (2) red; removing `${DETACH_RULE}` in system-prompt.js turns (4) red.
 import assert from "node:assert/strict";
@@ -75,6 +80,54 @@ test("(1) detection: every detaching form refused with the refusal text, no fals
   assert.equal(withoutQuotes(`a 'x & y' "b \\" &" c`), `a '_____' "______" c`);
   assert.match(DETACH_REFUSAL, /cbase_monitor/);
   assert.match(DETACH_REFUSAL, /report: "end"/);
+});
+
+const doc = (head, body, { end = "EOF", tail = "" } = {}) => `${head}\n${body}\n${end}${tail}`;
+const DATA = [
+  ["a file", doc("cat > notes.md <<'EOF'", "a & b\nnohup and setsid are forbidden, don't")],
+  ["an unquoted delimiter without a command in it", doc("cat > notes.md <<EOF", "salt & pepper cost \\$(nohup x) and $((6 & 3))")],
+  ["a commit message", doc("git commit -m \"$(cat <<'EOF'", "Say \"a & b\", don't use nohup", { tail: "\n)\"" })],
+  ["a commit message from stdin, then a push", doc("git add x && git commit -F - <<'EOF'", "search & replace", { tail: "\ngit push" })],
+  ["a Python program", doc("python3 - <<'PY'", "if a & b:\n    print('x')", { end: "PY" })],
+  ["a tab-indented end", doc("cat <<-'EOF' > f", "\ta & b", { end: "\tEOF" })],
+  ["two on one line", "cat <<'A' <<\"B\"\na & b\nA\nc & d\nB\necho done"],
+  ["a file, while a shell runs another one", doc("cat > notes.md <<'EOF'", "a & b", { tail: "\nbash build.sh" })],
+  ["a delimiter inside the text", doc("cat <<'EOF'", "use cat <<X & then\n EOF")],
+];
+const RUN = [
+  ["bash", doc("bash <<EOF", "nohup ./x"), "nohup"],
+  ["bash, quoted delimiter", doc("bash -s <<'EOF'", "./server &"), "&"],
+  ["a shell by its path, behind sudo", doc("sudo /bin/sh <<'EOF'", "./server &"), "&"],
+  ["a shell in a container", doc("docker exec -i c sh <<'EOF'", "./server &"), "&"],
+  ["ssh", doc("ssh host <<'EOF'", "setsid ./x"), "setsid"],
+  ["a pipe into a shell", doc("cat <<'EOF' | bash", "./server &"), "&"],
+  ["a group piped into a shell", doc("(cat <<'EOF'", "./server &", { tail: "\n) | sh" }), "&"],
+  ["a block piped into a shell", doc("{ cat <<'EOF'", "./server &", { tail: "\n} | sh" }), "&"],
+  ["a loop that evaluates its lines", doc("while read -r c; do eval \"$c\"; done <<'EOF'", "./server &"), "&"],
+  ["eval of a substitution", doc("eval \"$(cat <<'EOF'", "./server &", { tail: "\n)\"" }), "&"],
+  ["sh -c of a substitution", doc("sh -c \"$(cat <<'EOF'", "nohup ./x", { tail: "\n)\"" }), "nohup"],
+  ["a process substitution", doc("bash <(cat <<'EOF'", "./server &", { tail: "\n)" }), "&"],
+  ["a script run by a shell", doc("cat > /tmp/x.sh <<'EOF'", "./server &", { tail: "\nbash /tmp/x.sh" }), "&"],
+  ["a script run by its path", doc("tee x.sh <<'EOF' >/dev/null", "./server &", { tail: "\nchmod +x x.sh && ./x.sh" }), "&"],
+  ["a sourced file", doc("cat > env.sh <<'EOF'", "./server &", { tail: "\n. ./env.sh" }), "&"],
+  ["a here-document in one that is run", "bash <<'A'\ncat <<'B'\na & b\nB\n./server &\nA", "&"],
+];
+const AROUND = [
+  ["$(…) behind an unquoted delimiter", doc("cat <<EOF", "log: $(nohup ./x)"), "nohup"],
+  ["the same inside double quotes", doc("git commit -m \"$(cat <<EOF", "log: $(./server & echo $!)", { tail: "\n)\"" }), "&"],
+  ["a backtick behind an unquoted delimiter", doc("cat <<EOF", "run `setsid ./x` first"), "setsid"],
+  ["the command behind the text", doc("cat <<'EOF' > f", "don't", { tail: "\n./server &" }), "&"],
+  ["the command in front of it", doc("./server & cat <<'EOF'", "wait for it"), "&"],
+  ["no closing line", "cat <<'EOF'\n./server &", "&"],
+  ["a shift is no here-document", "echo $((1 << 2))\n./server &\n2", "&"],
+  ["a here-string is none either", "cat <<< x\n./server &\nx", "&"],
+  ["sh -c in the background", "sh -c './server' &", "&"],
+];
+
+test("(5) here-documents: data refuses nothing, what a shell runs of it is judged like the command", () => {
+  for (const [what, command] of DATA) assert.equal(detachReason({ command }), null, `data wrongly refused: ${what}`);
+  for (const [what, command, form] of RUN) assert.equal(detachReason({ command })?.form, form, `run by a shell, not refused: ${what}`);
+  for (const [what, command, form] of AROUND) assert.equal(detachReason({ command })?.form, form, `substitution or surroundings, not refused: ${what}`);
 });
 
 const watch = (input, raw = null) => spawnSync(process.execPath, [WATCH], { input: raw ?? JSON.stringify(input), encoding: "utf8" });

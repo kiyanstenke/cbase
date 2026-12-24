@@ -12,16 +12,19 @@
 // The same sentences stand in the system prompt (runs/system-prompt.js via mcp/monitor-rule.js) — execution and description side
 // say the same because it is the same text. Guard: server/backend/test/detach-rule.test.js.
 //
-// The detection is deliberately modest (word level, no shell grammar). Detected, outside quotes and comments:
+// The detection is deliberately modest (word level, no shell grammar). Judged are only the parts a shell runs (mcp/here-docs.js): the
+// text of a here-document is data, unless a shell takes it (`bash <<EOF`), and in one with an unquoted delimiter every `$(…)` and
+// backtick is run all the same. Detected there, outside quotes and comments:
 //   run_in_background: true · nohup · setsid · disown · daemonize · start-stop-daemon · `screen` with -d/-dm… · `tmux new|new-session`
-//   with -d · a single `&` as a control character (end or before the next command) — unless the command contains `wait` (then
+//   with -d · a single `&` as a control character (end or before the next command) — unless the same part contains `wait` (then
 //   the shell itself waits for its children, and that is allowed).
 // Not refused: `&&`, `&>`, `&>>`, `>&`, `2>&1`, `|&`, `<&`, a `&` in quotes, `\&`.
 // Known gaps (honestly): a detach inside a script the command calls (`./start.sh`), in `bash -c "…"`/`sh -c '…'` (the inner text is
-// a string), via `eval`, in a here-doc, via `systemd-run`, `at`, `(cmd &)` with `wait` elsewhere, or a program that daemonizes
-// itself (`docker run -d`, `pm2 start`). The prompt catches those.
+// a string), via `eval`, in a program of another language in a here-document, via `systemd-run`, `at`, `(cmd &)` with `wait`
+// elsewhere, or a program that daemonizes itself (`docker run -d`, `pm2 start`). The prompt catches those.
 //
-// A leaf without imports: the hook process, the MCP server and the server read it.
+// A leaf (it imports only the leaf here-docs.js): the hook process, the MCP server and the server read it.
+import { runParts } from "./here-docs.js";
 
 /** The refusal — short, with the way out. */
 export const DETACH_REFUSAL = "Refused: In cbase, background shells (run_in_background, nohup, setsid, disown, a trailing &, screen/tmux -d) die with the end of your answer, or keep running invisibly — nobody tells you when they end. Start the command as cbase_monitor instead, with report: \"end\" (reports once with the exit code when it is done) or report: \"rows\" (every matching line wakes you). Run short commands normally in the foreground.";
@@ -82,27 +85,35 @@ function individualAnd(s, i) {
 export function detachReason(input) {
   const e = input && typeof input === "object" ? input : {};
   if (e.run_in_background === true || e.run_in_background === "true") return { form: "run_in_background", text: DETACH_REFUSAL };
-  const raw = typeof e.command === "string" ? e.command : "";
-  if (!raw.trim()) return null;
-  const s = withoutQuotes(raw);
+  for (const part of runParts(typeof e.command === "string" ? e.command : "")) {
+    const form = detachedForm(part);
+    if (form) return { form, text: DETACH_REFUSAL };
+  }
+  return null;
+}
+
+/** The detaching form in one part of a command that a shell runs — "" if there is none. */
+function detachedForm(part) {
+  if (!part.trim()) return "";
+  const s = withoutQuotes(part);
   const words = s.split(/[\s;|&()<>`]+/).filter(Boolean);
   for (const w of words) {
     const name = w.split("/").pop();
-    if (WORDS.has(name)) return { form: name, text: DETACH_REFUSAL };
+    if (WORDS.has(name)) return name;
   }
   // screen -d / -dm / -dmS …: a flag that begins with -d (letters only), anywhere after `screen`.
   for (let i = 0; i < words.length; i++) {
     const name = words[i].split("/").pop();
-    if (name === "screen" && words.slice(i + 1).some((w) => /^-[A-Za-z]*d[A-Za-z]*$/.test(w) && w.startsWith("-d"))) return { form: "screen -d", text: DETACH_REFUSAL };
+    if (name === "screen" && words.slice(i + 1).some((w) => /^-[A-Za-z]*d[A-Za-z]*$/.test(w) && w.startsWith("-d"))) return "screen -d";
     if (name === "tmux") {
       const rest = words.slice(i + 1);
       const k = rest.findIndex((w) => w === "new" || w === "new-session" || w === "new-window");
-      if (k >= 0 && rest.slice(k + 1).some((w) => /^-[A-Za-z]*d[A-Za-z]*$/.test(w))) return { form: "tmux -d", text: DETACH_REFUSAL };
+      if (k >= 0 && rest.slice(k + 1).some((w) => /^-[A-Za-z]*d[A-Za-z]*$/.test(w))) return "tmux -d";
     }
   }
   const waiting = words.includes("wait");
   if (!waiting) {
-    for (let i = 0; i < s.length; i++) if (individualAnd(s, i)) return { form: "&", text: DETACH_REFUSAL };
+    for (let i = 0; i < s.length; i++) if (individualAnd(s, i)) return "&";
   }
-  return null;
+  return "";
 }

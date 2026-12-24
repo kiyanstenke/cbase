@@ -15,7 +15,7 @@ talks to the local API on `127.0.0.1:7718`.
 | `first-set.js` | The ONE sentence boundary: `firstSentence(text)` and `catalogRow`. The first sentence of every description IS its short description; the loop engine shows it in the catalog of deferred tools (`server/providers/engine.js`), the length guard `server/backend/test/mcp-description-length.test.js` holds it to 20–160 characters and every description within the budget (1,500, named exceptions in `server/backend/test/fixtures/mcp-description-exceptions.json`). A leaf without imports, linear |
 | `visibility.js` | Visibility by depth, a leaf without environment and imports, read by server, CLI block list and loop engine: `AGENT_DEPTH_MAX` = 3, the table `VIEW_BY_DEPTH` (`alwaysLocked` for EVERY subagent; `onlyAtTheLimit` for the `cbase_agent*` family), `lockedForDepth`, the lists for workflow agents, the outer loop, instances and the fence |
 | `credentials-set.js` | The ONE sentence about the scope of the credentials (base block and `cbase_vars_*`) |
-| `airlock.js`, `agenda-title-rule.js`, `bash-guard.js`, `cpu-saver.js`, `detach-rule.js`, `monitor-rule.js`, `wakeup-rule.js` | Text blocks and rules read by the server (airlock cards, the rules in the system prompt) |
+| `airlock.js`, `agenda-title-rule.js`, `bash-guard.js`, `cpu-saver.js`, `detach-rule.js`, `here-docs.js`, `monitor-rule.js`, `wakeup-rule.js` | Text blocks and rules read by the server (airlock cards, the rules in the system prompt) |
 
 **What does NOT live here:** who starts the server and with which environment (`server/toolchain/mcp-config.js:writeMcpConfig`);
 the routes the tools call (`server/<folder>/routes.js`).
