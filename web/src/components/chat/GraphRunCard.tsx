@@ -340,7 +340,7 @@ function GraphResponse({ run, form, onResponse }: {
           <textarea value={text} rows={2} disabled={locked} placeholder={t(form.placeholder)} data-graph-text
             onChange={(e) => setText(e.target.value)}
             // Enter sends (like in the composer), Shift+Enter breaks the line.
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (sendable) send(freeInput); } }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (sendable) send(freeInput); } }}
             className="min-w-0 flex-1 resize-none rounded-lg bg-bg px-2 py-1 text-[12px] leading-snug text-fg outline-none placeholder:text-dim focus:ring-1 focus:ring-accent/50 disabled:opacity-60" />
           <button type="button" disabled={locked || !sendable} onClick={() => send(freeInput)} data-graph-send className={SEND_CLASS}>
             {sends ? <SpinnerIcon size={11} /> : t("Send")}

@@ -535,6 +535,7 @@
     "codemap-notes.test.mjs",
     "codemap-longpoll.test.mjs",
     "git-long-action.test.mjs",
+    "composing.test.mjs",
     "coding-tab.test.mjs",
     "composer-form.test.mjs",
     "composer-contract.test.mjs",

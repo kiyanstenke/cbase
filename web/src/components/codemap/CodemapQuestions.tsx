@@ -317,7 +317,7 @@ export function QuestionsColumn({ t, q, instance, chips, onRemoveChip, onAddFlow
         <form className="flex items-end gap-1.5 rounded-xl bg-bg px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-accent/40" onSubmit={(e) => { e.preventDefault(); void send(); }}>
           <textarea ref={inputRef} value={draft} rows={1} onChange={(e) => setDraft(e.target.value)} spellCheck={false}
             onFocus={() => { setFocused(true); q.warm(); }} onBlur={() => setFocused(false)}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); } }}
             placeholder={q.opened ? t("Ask a follow-up…") : t("Ask about the code…")} aria-label={t("Ask about the code…")}
             className="max-h-32 min-h-[22px] min-w-0 flex-1 resize-none bg-transparent text-[12.5px] leading-snug text-fg outline-none [field-sizing:content] placeholder:text-dim" data-codemap-question-input />
           {running

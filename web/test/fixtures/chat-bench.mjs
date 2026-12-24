@@ -3,7 +3,9 @@
 // the same stream it is a re-entry after a gap.
 import { bench, held } from "./component-bench.mjs";
 
-const ENTRY = `export { PromptProvider } from "@/components/Prompts";
+// The guard for input methods comes first, as in the layout: it stands on the window when this module loads.
+const ENTRY = `export { ComposingGuard } from "@/components/ComposingGuard";
+export { PromptProvider } from "@/components/Prompts";
 export { ChatPane } from "@/components/chat/ChatPane";`;
 export const PANE = "components/chat/ChatPane.tsx", AROUND = "components/chat/chatAround.ts", CACHE = "components/chat/chatCache.ts",
   BUBBLES = "components/chat/chatBubbles.ts", FILES = "components/chat/chatAttachments.ts", PLACES = "components/chat/chatPlaces.ts", PATCH = "components/chat/chatPatch.ts";
