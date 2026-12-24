@@ -119,6 +119,8 @@ export function ChatPane({
   const draft = useDraft(openKey, input, setInput);
   flushRef.current = draft.flush;
   const [artifacts, setArtifacts] = useState<ChatArtifact[]>([]);
+  // The open chat's list has not been read: "" on the way, otherwise the reason it failed. Not the same as an empty one (null).
+  const [artifactsUnread, setArtifactsUnread] = useState<string | null>(null);
   const [rightSidebarTab, setRightSidebarTabState] = useState<RightSidebarTab>(() => {
     // Allowlist: whatever is missing from BAR_SECTIONS (lib/chat-bar.ts) silently falls back to "gitlab"; a new section belongs
     // THERE in the list, not here.
@@ -252,7 +254,7 @@ export function ChatPane({
   // ── History cache per chat ──────────────────────────────────────────────────
   // History cache (chatCache.ts; the hook sits at THIS place: the hook position of the ref and two useCallbacks). What the
   // reconcile functions read goes in as a GETTER (`loadArtifacts` is declared further down, an object would hit the TDZ).
-  const { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, inOrder, shownUpTo, loadChat, unreadOf, loadOlder, windowOf } = useHistoryCache(() => ({ activeIdRef, setBubbles, setCtxTokens, setGoal, openSeqRef, busyRef, setArtifacts, setChatLoading, loadArtifacts, targetStatusRef, streamRef }));
+  const { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, inOrder, shownUpTo, loadChat, unreadOf, loadOlder, windowOf } = useHistoryCache(() => ({ activeIdRef, setBubbles, setCtxTokens, setGoal, openSeqRef, busyRef, setChatLoading, loadArtifacts, targetStatusRef, streamRef }));
   // Open approvals, workflow strip and wait at the limit (chat/chatAround.ts): one place takes them from the stream.
   const { permReqs, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission, showRequest } = useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp: openChatStream });
   // Waiting attachments, kept per chat (chat/chatAttachments.ts).
@@ -324,12 +326,17 @@ export function ChatPane({
   // Refetch a chat's artifact list. Runs from three directions: "artifact_changed" from the event stream, re-entry after a
   // stream gap, and end of run. It therefore ALSO updates the chat cache (otherwise switching away and back would show the state
   // from before the write) and refreshes the open preview when the displayed file was overwritten.
-  const loadArtifacts = useCallback(async (chatId: string) => {
-    const list = await api<ChatArtifact[]>(`/api/chats/${chatId}/artifacts`);
+  const loadArtifacts = useCallback(async (chatId: string, request?: Promise<ChatArtifact[]>) => {
+    let list: ChatArtifact[];
+    try { list = await (request ?? api<ChatArtifact[]>(`/api/chats/${chatId}/artifacts`)); }
+    catch (e) { // a list read before stays; one never read says so
+      if (activeIdRef.current === chatId && !chatCacheRef.current.get(chatId)?.artifacts) setArtifactsUnread(String((e as Error)?.message || e));
+      throw e;
+    }
     const cached = chatCacheRef.current.get(chatId);
     if (cached) cached.artifacts = list;
     if (activeIdRef.current !== chatId) return list;
-    setArtifacts(list);
+    setArtifacts(list); setArtifactsUnread(null);
     const open = artifactSelectedRef.current;
     const still = open ? list.find((a) => artifactKey(a) === artifactKey(open)) ?? null : null;
     if (open && !still) { // deleted: unsaved text stays in its window, which says so
@@ -907,7 +914,7 @@ export function ChatPane({
       setActiveId(id);
       setInput(readDraft(keyOf(id)));
       setBubbles(cached.bubbles);
-      setArtifacts(cached.artifacts);
+      setArtifacts(cached.artifacts ?? []); setArtifactsUnread(cached.artifacts ? null : "");
       setCtxTokens(cached.chat?.contextTokens ?? 0);
       setGoal(cached.chat?.goal ?? "", cached.chat?.goalPaused);
       setChatLoading(false); // a still-running load belongs to the previous target
@@ -930,7 +937,7 @@ export function ChatPane({
     setActiveId(id);
     setInput(readDraft(keyOf(id)));
     setBubbles([]);
-    setArtifacts([]);
+    setArtifacts([]); setArtifactsUnread("");
     setCtxTokens(0);
     setGoal("");
     // The stream FIRST: it used to wait for /log AND /artifacts, and whatever happened in between never arrived. The gap between
@@ -1005,7 +1012,7 @@ export function ChatPane({
     setActiveId(null);
     setFirstInFlight(false);
     setInput(readDraft(draftKeyNew(wsId, focusProjectId)));
-    setBubbles([]); setArtifacts([]); setCtxTokens(0); setGoal(""); setChatLoading(false); setFolderView(null);
+    setBubbles([]); setArtifacts([]); setArtifactsUnread(null); setCtxTokens(0); setGoal(""); setChatLoading(false); setFolderView(null);
     setBusy(false); setCompacting(false); setStreamingText(false); setStopping(false); leaveAround(); setQueued([]);
     setArtifactSelected(null); setArtifactContent(null);
     startPendingRef.current = false; joinedMidRunRef.current = false; stopClock(); takeTokens();
@@ -1827,6 +1834,7 @@ export function ChatPane({
         setRightSidebarOpen={setRightSidebarOpen}
         openRightSidebar={openRightSidebar}
         artifacts={artifacts}
+        artifactsUnread={artifactsUnread}
         artifactSelected={artifactSelected}
         selectArtifact={selectArtifact}
         loadArtifacts={loadArtifacts}

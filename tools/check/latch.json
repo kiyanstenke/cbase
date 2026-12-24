@@ -526,6 +526,7 @@
     "chat-open.test.mjs",
     "chat-gap.test.mjs",
     "chat-switch.test.mjs",
+    "chat-lists.test.mjs",
     "chat-location.test.mjs",
     "chat-rail.test.mjs",
     "chat-scrollbar.test.mjs",

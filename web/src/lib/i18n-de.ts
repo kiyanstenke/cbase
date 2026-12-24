@@ -2802,6 +2802,7 @@ export const DE: Record<string, string> = {
   "The archive contains encrypted entries and is not accepted: {names}": "Das Archiv enthält verschlüsselte Einträge und wird nicht angenommen: {names}",
   "The archive contains names that cannot be read and is not accepted: {names}": "Das Archiv enthält Namen, die nicht lesbar sind, und wird nicht angenommen: {names}",
   "The archive contains unsafe paths and is not accepted: {names}": "Das Archiv enthält unsichere Pfade und wird nicht angenommen: {names}",
+  "The artifacts could not be loaded: {error}": "Die Artefakte konnten nicht geladen werden: {error}",
   "Multi-part archives are not supported.": "Mehrteilige Archive werden nicht unterstützt.",
   "This is not a ZIP file.": "Das ist keine ZIP-Datei.",
   "The ZIP archive is damaged.": "Das ZIP-Archiv ist beschädigt.",

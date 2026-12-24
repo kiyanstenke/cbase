@@ -39,9 +39,8 @@ export type HistoryCacheDeps = {
   setGoal: (target: string, paused?: boolean) => void; // goal with pause: the chat row brings both
   openSeqRef: { readonly current: number }; // read only: the running open() sequence; only the youngest switch may apply
   busyRef: { readonly current: boolean }; // read only: a running turn's stream leads the context state
-  setArtifacts: React.Dispatch<React.SetStateAction<ChatArtifact[]>>;
   setChatLoading: React.Dispatch<React.SetStateAction<boolean>>;
-  loadArtifacts: (chatId: string) => Promise<unknown>; // refreshes list AND cache (stands in ChatPane behind the hook)
+  loadArtifacts: (chatId: string, request?: Promise<ChatArtifact[]>) => Promise<unknown>; // refreshes list AND cache (stands in ChatPane behind the hook)
   // read only, at the end instead of after first access: counts every `setGoal`; if anyone set the goal since the request left
   // (pause, trash, /goal, `harness/goal`), its goal is stale
   targetStatusRef: { readonly current: number };
@@ -52,8 +51,8 @@ export type HistoryCacheDeps = {
 // entry (ChatPane `takeOverTarget` carries it along) is newer than the answer's. Without an entry the answer counts.
 const withTargetOf = (chat: Chat, old: Chat | null | undefined): Chat => (old ? { ...chat, goal: old.goal, goalPaused: old.goalPaused } : chat);
 
-/** An entry of the cache: window rows, their state (`lastId`), the server's total, whether rows lie before, bubbles, chat, artifacts. */
-type CacheEntry = { rows: LogEntry[]; lastId: number; total: number; older: boolean; bubbles: Bubble[]; chat: Chat | null; artifacts: ChatArtifact[] };
+/** An entry of the cache: window rows, their state (`lastId`), the server's total, whether rows lie before, bubbles, chat, artifacts (null = not read yet). */
+type CacheEntry = { rows: LogEntry[]; lastId: number; total: number; older: boolean; bubbles: Bubble[]; chat: Chat | null; artifacts: ChatArtifact[] | null };
 /** What a caller files: without `total` the number of rows counts (a new chat, a full history), without `older` nothing lies before. */
 type CacheInput = Omit<CacheEntry, "lastId" | "total" | "older"> & { total?: number; older?: boolean };
 
@@ -149,7 +148,7 @@ export function useHistoryCache(deps: () => HistoryCacheDeps) {
     markUnread(null);
     const bs = buildBubbles(log.rows);
     const targetChanged = targetStatusRef.current !== targetBefore;
-    putChatCache(id, { rows: log.rows, total: log.total, older: log.older, bubbles: bs, chat: chat && targetChanged ? withTargetOf(chat, chatCacheRef.current.get(id)?.chat) : chat, artifacts: chatCacheRef.current.get(id)?.artifacts ?? [] });
+    putChatCache(id, { rows: log.rows, total: log.total, older: log.older, bubbles: bs, chat: chat && targetChanged ? withTargetOf(chat, chatCacheRef.current.get(id)?.chat) : chat, artifacts: chatCacheRef.current.get(id)?.artifacts ?? null });
     show(id, bs, log.lastId);
     if (chat) { setCtxTokens(chat.contextTokens ?? 0); if (!targetChanged) setGoal(chat.goal ?? "", chat.goalPaused); }
   }
@@ -226,19 +225,16 @@ export function useHistoryCache(deps: () => HistoryCacheDeps) {
   const markUnread = (u: { id: string; error: string } | null) => { unreadRef.current = u; setUnread(u); };
   const loadingRef = useRef<{ id: string; done: Promise<void> } | null>(null);
   async function loadChat(id: string) {
-    const { openSeqRef, activeIdRef, setArtifacts } = deps();
+    const { openSeqRef, activeIdRef, loadArtifacts } = deps();
     const seq = openSeqRef.current;
     const applies = () => openSeqRef.current === seq && activeIdRef.current === id; // otherwise a newer switch took over, the display is its
-    const artifactsRequest = api<ChatArtifact[]>(`/api/chats/${id}/artifacts`).catch(() => [] as ChatArtifact[]);
+    const artifactsRequest = api<ChatArtifact[]>(`/api/chats/${id}/artifacts`); // on the way with the history, taken over after it
+    artifactsRequest.catch(() => {});
     const done = loadRows(id, applies);
     const loading = { id, done: done.then(() => {}, () => {}) }; // a "connected" waits for it (`rowsOf`)
     loadingRef.current = loading;
     const loaded = await done.finally(() => { if (loadingRef.current === loading) loadingRef.current = null; });
-    const artifacts = await artifactsRequest;
-    if (!loaded || !applies()) return;
-    const e = chatCacheRef.current.get(id);
-    if (e) e.artifacts = artifacts;
-    setArtifacts(artifacts);
+    if (loaded && applies()) await loadArtifacts(id, artifactsRequest).catch(console.error);
   }
   async function loadRows(id: string, applies: () => boolean): Promise<boolean> {
     const { targetStatusRef, setCtxTokens, setGoal, setChatLoading } = deps();
@@ -253,7 +249,7 @@ export function useHistoryCache(deps: () => HistoryCacheDeps) {
     setChatLoading(false);
     if ("error" in log) { markUnread({ id, error: log.error }); return false; }
     const bs = buildBubbles(log.rows);
-    putChatCache(id, { ...log, bubbles: bs, chat, artifacts: [] });
+    putChatCache(id, { ...log, bubbles: bs, chat, artifacts: null });
     show(id, bs, log.lastId);
     setCtxTokens(chat?.contextTokens ?? 0);
     if (targetStatusRef.current === targetBefore) setGoal(chat?.goal ?? "", chat?.goalPaused);

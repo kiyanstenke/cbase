@@ -56,7 +56,7 @@ function chat(id, useHistoryCache, { reduceChatEvent, streamAfterEvent, addError
   r.render = () => { for (const u of r.queue.splice(0)) r.state = typeof u === "function" ? u(r.state) : u; return r.state; };
   r.refs = { activeIdRef: { current: id }, openSeqRef: { current: 1 }, busyRef: { current: false }, targetStatusRef: { current: 0 }, streamRef: { current: { open: false, gotText: false } } };
   const none = () => {};
-  r.hook = useHistoryCache(() => ({ ...r.refs, setBubbles, setCtxTokens: none, setGoal: none, setArtifacts: none, setChatLoading: none, loadArtifacts: async () => {} }));
+  r.hook = useHistoryCache(() => ({ ...r.refs, setBubbles, setCtxTokens: none, setGoal: none, setChatLoading: none, loadArtifacts: async () => {} }));
   r.event = (evt) => r.hook.inOrder(evt, () => {
     const ctx = { stream: r.refs.streamRef.current, now: 1000, activeId: id, joined: false, runStart: null, inTok: 0, outTok: 0,
       t: (k) => k, resultToText: (c) => String(c ?? ""), lastId: r.hook.shownUpTo(id) };

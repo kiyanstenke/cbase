@@ -214,7 +214,7 @@ test("ChatRightSidebar: the bar lives only in ChatRightSidebar.tsx — no identi
   // window gate (useAutoCollapse reads the raw setter).
   assert.ok(pane.includes("<ArtifactModal") && !sidebar.includes("<ArtifactModal"), "the ArtifactModal is in ChatPane, not in the bar");
   assert.ok(pane.includes("useAutoCollapse(1250, rightSidebarOpen, setRightSidebarOpenState)"), "the open state stays in ChatPane with its window gate");
-  assert.ok(pane.includes("const loadArtifacts = useCallback(async (chatId: string) => {"), "loadArtifacts stays in ChatPane (event stream, chat switch)");
+  assert.ok(pane.includes("const loadArtifacts = useCallback(async (chatId: string, request?: Promise<ChatArtifact[]>) => {"), "loadArtifacts stays in ChatPane (event stream, chat switch)");
   assert.ok(!sidebar.includes("import") || !/from "@\/components\/chat\/ChatPane"/.test(sidebar), "the bar imports nothing from ChatPane");
 });
 
@@ -830,7 +830,7 @@ test("useHistoryCache: once, unconditionally, at the place of the cache ref; the
   // `{ total, lastId, older, rows }` (lib/api/log-window.ts).
   assert.ok(pane.includes("const loaded = loadChat(id);") && pane.includes("revalidateChat(id, seq).catch(console.error);"), "open() calls loadChat and revalidateChat from the hook");
   const load = cache.slice(cache.indexOf("async function loadChat("), cache.indexOf("const unreadOf ="));
-  assert.ok(load.includes("putChatCache(id, { ...log, bubbles: bs, chat, artifacts: [] });") && load.includes("show(id, bs, log.lastId);") && load.includes("loadingRef.current = loading;"), "loadChat shows the loaded history, and a \"connected\" waits for it");
+  assert.ok(load.includes("putChatCache(id, { ...log, bubbles: bs, chat, artifacts: null });") && load.includes("show(id, bs, log.lastId);") && load.includes("loadingRef.current = loading;"), "loadChat shows the loaded history, and a \"connected\" waits for it");
   // After creation no reconciliation — its GET overwrote the goal of a `/goal X` in the fresh chat.
   assert.ok(pane.includes("if (!afterCreation) revalidateChat(id, seq).catch(console.error);"), "open() does not reconcile a just-created chat");
   const hookCalls = [...withoutComments(cache).matchAll(/\b(use[A-Z]\w*)[<(]/g)].map((x) => x[1]).filter((h) => h !== "useHistoryCache");
@@ -849,7 +849,7 @@ test("useHistoryCache: once, unconditionally, at the place of the cache ref; the
     "async function revalidateChat(id: string, seq: number) {": "openSeqRef, activeIdRef, busyRef, setCtxTokens, setGoal, loadArtifacts, targetStatusRef",
     "function show(id: string, bs: Bubble[], lastId: number) {": "setBubbles, streamRef",
     "function inOrder(evt: { type?: unknown; subtype?: unknown } & StateOf, apply: () => void) {": "activeIdRef, openSeqRef",
-    "async function loadChat(id: string) {": "openSeqRef, activeIdRef, setArtifacts",
+    "async function loadChat(id: string) {": "openSeqRef, activeIdRef, loadArtifacts",
     "async function loadRows(id: string, applies: () => boolean): Promise<boolean> {": "targetStatusRef, setCtxTokens, setGoal, setChatLoading",
     "function loadOlder(until?: number): Promise<void> {": "activeIdRef, setBubbles",
     "function resolveTruncation(id: string, row: number): Promise<void> {": "setBubbles, activeIdRef",

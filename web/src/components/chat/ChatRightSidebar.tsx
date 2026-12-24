@@ -121,6 +121,7 @@ export type ChatRightSidebarProps = {
   setRightSidebarOpen: (open: boolean) => void;
   openRightSidebar: (tab?: RightSidebarTab) => void;
   artifacts: ChatArtifact[];
+  artifactsUnread: string | null; // the list has not been read: "" on the way, else why it failed — never shown as "none"
   artifactSelected: ChatArtifact | null; // the file open in the modal; here only the mark in the tree
   selectArtifact: (artifact: ChatArtifact) => void | Promise<void>; // a click on a file opens the modal (ChatPane)
   loadArtifacts: (chatId: string) => Promise<ChatArtifact[]>; // refresh the list after upload (and the cache)
@@ -192,7 +193,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
   const {
     t, activeId, chatInstance, wsId, focusProjectId, focusProject, activeProject, animReady,
     rightSidebarOpen, rightSidebarTab, setRightSidebarTab, setRightSidebarOpen, openRightSidebar,
-    artifacts, artifactSelected, selectArtifact, loadArtifacts, addError,
+    artifacts, artifactsUnread, artifactSelected, selectArtifact, loadArtifacts, addError,
     agents, dynTree, agentSelected, setAgentSelected, workflowChoice, taskSequence, graphRuns, stopGraphStart, respondGraph, waitTasks, waitMonitors, archived,
     waitWakeupAt, waitWakeup, tabView,
   } = props;
@@ -803,7 +804,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
             <section className="flex min-h-0 flex-1 flex-col">
               {/* The sidebar is ONLY the file system. A file opens as a modal in the middle of the screen (ArtifactModal). */}
               <Header title={artifacts.some((a) => a.own === false) ? t("Files of this chat and its folder") : t("Persistent files in this chat")}>
-                <span className="rounded-full bg-hover px-2 py-0.5 text-[10px] tabular-nums text-dim">{artifacts.length}</span>
+                {artifactsUnread === null && <span className="rounded-full bg-hover px-2 py-0.5 text-[10px] tabular-nums text-dim">{artifacts.length}</span>}
                 {/* Paste text: an artifact from typed/pasted text, the title becomes the file name. In the archive paste and upload
                     are missing; the chat is read-only. */}
                 {!archived && <>
@@ -904,7 +905,12 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
               >
                 {/* Outputs visible: the chat's output location as the first folder; always there, read-only. */}
                 <OutputsFolder chatId={activeId} />
-                {artifacts.length === 0 ? (
+                {artifactsUnread ? (
+                  <div role="alert" data-artifacts-unread className="flex flex-wrap items-center gap-2 px-3 py-3 text-[12px] leading-normal text-danger">
+                    <span className="min-w-0 flex-1">{t("The artifacts could not be loaded: {error}", { error: artifactsUnread })}</span>
+                    <button type="button" onClick={() => { loadArtifacts(activeId).catch(console.error); }} className="shrink-0 rounded-md px-2 py-1 font-medium text-fg transition-colors hover:bg-hover">{t("Try again")}</button>
+                  </div>
+                ) : artifactsUnread === "" ? null : artifacts.length === 0 ? (
                   <p className="px-3 py-7 text-center text-[12px] leading-relaxed text-dim">{t("No artifacts yet. Skills can store specifications, tickets, and other durable files here — or you upload files yourself.")}</p>
                 ) : (
                   <ArtifactTree
