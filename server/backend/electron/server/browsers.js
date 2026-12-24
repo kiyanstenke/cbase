@@ -102,6 +102,7 @@ class Cdp {
         this.pending.delete(msg.id);
         msg.error ? reject(new Error(msg.error.message || "CDP error")) : resolve(msg.result);
       } else if (msg.method) {
+        if (msg.method === "Target.detachedFromTarget") this.sessionEnded(msg.params?.sessionId);
         for (const h of this.eventHandlers) { try { h(msg); } catch { /* isolate handler errors */ } }
       }
     };
@@ -115,10 +116,14 @@ class Cdp {
       this.ws.onerror = () => reject(new Error("CDP connection failed"));
     });
   }
+  // Chromium does not answer what a session still had open when it ended.
+  sessionEnded(sessionId) {
+    for (const [id, p] of this.pending) if (p.sessionId && p.sessionId === sessionId) { this.pending.delete(id); p.reject(new Error("Session ended")); }
+  }
   send(method, params = {}, sessionId) {
     return new Promise((resolve, reject) => {
       const id = ++this.seq;
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { resolve, reject, sessionId });
       try { this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })); }
       catch (e) { this.pending.delete(id); reject(e); }
     });
@@ -306,7 +311,10 @@ const dialogDeadlineMs = () => Number(process.env.CBASE_BROWSER_DIALOG_DEADLINE_
 function wireTargets(s) {
   s.cdp.onEvent((msg) => {
     const { method, params } = msg;
+    // A tab that comes, goes or loads a page may take the focus: `moved` (browser-display.js createInput).
+    if (method === "Page.frameNavigated") s.input?.moved();
     if (method === "Target.targetCreated" && isPageTarget(params.targetInfo)) {
+      s.input?.moved();
       const fresh = !s.tabs.has(params.targetInfo.targetId);
       registerTab(s, params.targetInfo);
       const reg = s.tabs.get(params.targetInfo.targetId);
@@ -323,6 +331,7 @@ function wireTargets(s) {
     } else if (method === "Target.targetDestroyed") {
       const t = s.tabs.get(params.targetId);
       if (t) {
+        s.input?.moved();
         for (const r of t.recorders) { try { r.onGone?.(); } catch {} }
         s.tabs.delete(params.targetId);
         s.tabOrder = s.tabOrder.filter((x) => x !== params.targetId);
@@ -537,11 +546,15 @@ function startCapture(s) {
       if (n < CAPTURE_ATTEMPTS && s.viewers.size && !s.closed) setTimeout(() => { if (s.viewers.size && !s.closed) startCapture(s); }, 1000 * 2 ** (n - 1)).unref?.();
     },
   });
-  s.input ||= createInput({ display: s.display, instance: s.instance, insert: (text, press) => insertAtFocus(s.cdp, text, press) });
+  // ONE for the browser's life: what a viewer who left has typed and what the next one types stay in one order.
+  s.input ||= createInput({
+    display: s.display, instance: s.instance, insert: (what, keyboard) => insertAtFocus(s.cdp, what, keyboard),
+    onCut: (max) => broadcast(s, "textCut", { max }),
+  });
 }
 function stopCapture(s) {
   s.capture?.close(); s.capture = null;
-  s.input?.close(); s.input = null;
+  s.input?.rest();
 }
 // The window follows the viewer's box (the last one to report wins); the capture region follows the window. Every tab of the browser
 // lies in that one window.
@@ -627,6 +640,7 @@ function destroySession(s, _reason) {
   for (const v of s.viewers) { emit(v.conn, "gone", {}); v.conn.close(); }
   s.viewers.clear();
   stopCapture(s);
+  s.input?.close();
   for (const t of s.tabs.values()) for (const r of t.recorders) { try { r.onGone?.(); } catch {} }
   if (s.kind === "user" && s.proc && _reason !== "cdp-closed") endGentle(s);
   else {
@@ -1421,13 +1435,19 @@ function upgradeDeny(socket, verdict) {
 
 // ── The WebSocket of a viewer (browser-display.js: the wire) ──
 // Frames binary, events and inputs as text, ONE socket. Inputs go to the display in arrival order (the xdotool channel keeps it).
-// A message is one small JSON object; anything larger than MESSAGE_MAX is dropped unread (a pasted text arrives as one `text`).
-const streamServer = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 256 * 1024 });
+// A message is one small JSON object; anything larger than MESSAGE_MAX is dropped — except a text: a paste arrives as ONE `text` (the
+// page gets it as one), up to TEXT_MAX characters. The clients know that number (web lib/browser-display.ts, iOS
+// BrowserDisplayView.swift) and tell the user instead of sending more. In JSON a character takes at most six bytes.
 export const MESSAGE_MAX = 64 * 1024;
+export const TEXT_MAX = 1_000_000;
+const streamServer = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 6 * TEXT_MAX + 1024 });
 export function readViewerMessage(raw) {
-  const text = String(raw);
-  if (text.length > MESSAGE_MAX) return null;
-  try { const o = JSON.parse(text); return o && typeof o === "object" && typeof o.t === "string" ? o : null; } catch { return null; }
+  const json = String(raw);
+  try {
+    const o = JSON.parse(json);
+    if (!o || typeof o !== "object" || typeof o.t !== "string") return null;
+    return json.length <= MESSAGE_MAX || (o.t === "text" && typeof o.text === "string" && o.text.length <= TEXT_MAX) ? o : null;
+  } catch { return null; }
 }
 const connOfWs = (ws) => ({
   send: (text) => { if (ws.readyState === 1) ws.send(text); },

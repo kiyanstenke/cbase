@@ -103,9 +103,10 @@ test("(b) input: scaled pointer, X buttons, wheel notches with carried fractions
     ["U0048", "U0069", "U0020", "U0021", "U007E"].map((k) => `key --clearmodifiers --delay 0 ${k}`));
   assert.deepEqual(inputLines({ t: "text", text: "\u00e4" }), { lines: [], text: "\u00e4" });
   assert.deepEqual(inputLines({ t: "text", text: "aé" }), { lines: [], text: "aé" }, "one non-ASCII character keeps the whole text together");
-  assert.deepEqual(inputLines({ t: "text", text: "tab\there" }), { lines: [], text: "tab\there" }, "control characters are no key line");
+  assert.deepEqual(inputLines({ t: "text", text: "tab\there" }), { lines: [], text: "tab\there", paste: true }, "nobody types a tab as text: a paste of a client that does not say so");
+  assert.deepEqual(inputLines({ t: "text", text: "ls", paste: true }), { lines: [], text: "ls", paste: true }, "a paste is one, however short");
   const long = "x".repeat(65);
-  assert.deepEqual(inputLines({ t: "text", text: long }), { lines: [], text: long }, "a paste stays one text");
+  assert.deepEqual(inputLines({ t: "text", text: long }), { lines: [], text: long, paste: true }, "a paste stays one text");
   assert.equal(inputLines({ t: "text", text: "y".repeat(5000) }).text.length, 5000, "and whole");
   assert.deepEqual(inputLines({ t: "nonsense" }).lines, []);
 });
@@ -180,7 +181,7 @@ test("(e) a viewer message: one small JSON object with a type", () => {
   assert.equal(readViewerMessage("[1]"), null);
   assert.equal(readViewerMessage('{"x":1}'), null);
   assert.equal(readViewerMessage("{"), null);
-  assert.equal(readViewerMessage(JSON.stringify({ t: "text", text: "x".repeat(MESSAGE_MAX) })), null);
+  assert.equal(readViewerMessage(JSON.stringify({ t: "key", key: "x".repeat(MESSAGE_MAX) })), null); // a text: browser-text.test.js
 });
 
 // A viewer's socket (browsers.js connOfWs) that records what it gets.

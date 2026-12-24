@@ -151,7 +151,8 @@ const BUTTON = (b) => ({ 0: 1, 1: 2, 2: 3 })[b | 0] || 1;
 // Printable ASCII is on the X keymap, so it goes through the open channel as `key` lines (about 4 ms each). Everything else (umlauts,
 // accents, €) has no key there, and xdotool's way out — binding a spare keycode per character — does not work: measured in the image,
 // characters vanish at every delay from 0 to 80 ms and capital umlauts come out as small ones. So that text, and a paste, goes into the
-// page over CDP (browser-text.js) — `text` below.
+// page over CDP (browser-text.js) — `text` below. A paste says so (`paste`); an older iOS app does not, but no typed
+// text is that long or has a line break or tab in it.
 const PLAIN_TEXT = /^[\x20-\x7e]+$/;
 const CHANNEL_TEXT_MAX = 64;
 /** The keysym of a printable ASCII character for `xdotool key` ("U0041" — no quoting, no name table). */
@@ -176,9 +177,10 @@ export function inputLines(e, st = { wx: 0, wy: 0 }) {
     }
     case "key": { const k = keyCombo(e); return { lines: k ? [`key --clearmodifiers --delay 0 ${k}`] : [] }; }
     case "text": {
-      const s = typeof e.text === "string" ? e.text : ""; // complete: its cap is the message's (browsers.js MESSAGE_MAX)
+      const s = typeof e.text === "string" ? e.text : ""; // complete: its cap is the message's (browsers.js TEXT_MAX)
       if (!s) return { lines: [] };
-      if (s.length <= CHANNEL_TEXT_MAX && PLAIN_TEXT.test(s)) return { lines: [...s].map((c) => `key --clearmodifiers --delay 0 ${charKeysym(c)}`) };
+      if (e.paste === true || s.length > CHANNEL_TEXT_MAX || /[\r\n\t]/.test(s)) return { lines: [], text: s, paste: true };
+      if (PLAIN_TEXT.test(s)) return { lines: [...s].map((c) => `key --clearmodifiers --delay 0 ${charKeysym(c)}`) };
       return { lines: [], text: s };
     }
     default: return { lines: [] };
@@ -190,25 +192,31 @@ export function inputLines(e, st = { wx: 0, wy: 0 }) {
 const envWith = (display, more = {}) => ({ ...process.env, DISPLAY: display, ...more });
 const run = (instance, cmd, args, opts) => inProject(instance, cmd, args, opts);
 
-// Text for Chrome's own interface (address bar, find bar), which CDP does not reach: a one-off `xdotool type`, best effort — see "Typing"
-// for what it does to characters beyond ASCII. Over stdin, never as an argument: a process list is readable to everybody, and what is
-// pasted may be a password. Without a UTF-8 locale (the backend runs without LANG) xdotool aborts at the first such character. On ONE line,
-// as Chrome pastes into its address bar: a line break would be typed as Return. A cap, because every character costs a keystroke and all
-// input behind it waits; for the same reason the delay (which only the characters beyond ASCII need) shrinks for a long text.
-export const INTERFACE_TEXT_MAX = 4096;
+// Text as keystrokes: for Chrome's own interface (address bar, find bar), which CDP does not reach, and for a page that takes only keys.
+// A one-off `xdotool type`, best effort — see "Typing" for what it does to characters beyond ASCII. Over stdin, never as an argument: a
+// process list is readable to everybody, and what is pasted may be a password. Without a UTF-8 locale (the backend runs without LANG)
+// xdotool aborts at the first such character. A cap, because every character costs a keystroke and all input behind it waits; for the
+// same reason the delay (which only the characters beyond ASCII need) shrinks for a long text.
+export const KEYS_TEXT_MAX = 4096;
 const delayFor = (text) => (PLAIN_TEXT.test(text) ? 0 : Math.min(30, Math.floor(5_000 / text.length)));
 const UTF8 = Object.freeze({ LANG: "C.UTF-8", LC_ALL: "C.UTF-8" });
 export const typeArgs = (text) => ["type", "--clearmodifiers", "--delay", String(delayFor(text)), "--file", "-"];
 
-/** The input channel of a display: send(event) for every client event; close() (releases held buttons first). `insert(text, press)`
- *  puts text into the focused page (browser-text.js insertAtFocus). ONE order for everything: script lines go straight into the channel
- *  while no text is on its way; until a text has arrived, everything after it waits in `queue` — "foo" then Enter must not become Enter
- *  then "foo". Restarts the xdotool process when it ends. */
-export function createInput({ display, instance = null, insert }) {
-  let proc = null, closed = false, typing = false;
-  let outside = false; // the focus is known to be in Chrome's own interface — until a click or a key may have moved it
+// How long "the focus is in Chrome's own interface" is believed without asking again (each question costs half a second there). A click
+// or a key may move the focus, and so may a page (`moved`); what moves it without a sign is caught by the time.
+export const OUTSIDE_MS = 2_000;
+
+/** The input channel of a display, ONE for all its viewers and for as long as the browser lives: send(event) for every client event;
+ *  rest() when the last viewer leaves (releases held buttons, ends the channel once everything has arrived; the next event starts a new
+ *  one); moved() when a tab came, went or changed its address; close() with the browser. `insert({ text, paste }, { press, settled })`
+ *  puts text into the focused page (browser-text.js insertAtFocus); `onCut(max)`: only so many characters of a text could be typed.
+ *  ONE order for everything: script lines go straight into the channel while no text is on its way; until a text has arrived,
+ *  everything after it waits in `queue` — "foo" then Enter must not become Enter then "foo". Restarts the xdotool process when it ends. */
+export function createInput({ display, instance = null, insert, onCut = () => {}, outsideMs = OUTSIDE_MS }) {
+  let proc = null, closed = false, resting = false, busy = false;
+  let outsideUntil = 0, moves = 0; // the focus is known to be in Chrome's own interface until then; counts what may have moved it
   const st = { wx: 0, wy: 0 };
-  const queue = []; // { lines, moves } | { text } waiting behind a text
+  const queue = []; // { lines, moves } | { text, paste } waiting behind a text
   const held = new Set(); // buttons down (a viewer leaving mid-drag must not leave them down on the display)
   const channel = () => {
     if (proc && proc.exitCode === null && !proc.killed) return proc;
@@ -227,49 +235,65 @@ export function createInput({ display, instance = null, insert }) {
     p.on("exit", done); p.on("error", done);
     closeStdin(p);
   });
-  const typeIntoInterface = (text) => new Promise((done) => {
-    const line = text.slice(0, INTERFACE_TEXT_MAX).replace(/[\x00-\x1f\x7f]+/g, " ");
-    const p = run(instance, "xdotool", typeArgs(line), { env: envWith(display, UTF8), envAlways: Object.keys(UTF8), stdio: ["pipe", "ignore", "ignore"] });
+  const moved = () => { outsideUntil = 0; moves++; };
+  // In Chrome's own interface on ONE line, as Chrome pastes into its address bar: a line break would be typed as Return. In a page it is
+  // one — a console that reads keys gets its lines.
+  const typeKeys = (text, oneLine) => new Promise((done) => {
+    const whole = oneLine ? text.replace(/[\x00-\x1f\x7f]+/g, " ") : text.replace(/\r\n?/g, "\n");
+    const part = whole.slice(0, KEYS_TEXT_MAX);
+    if (part.length < whole.length) onCut(KEYS_TEXT_MAX);
+    const p = run(instance, "xdotool", typeArgs(part), { env: envWith(display, UTF8), envAlways: Object.keys(UTF8), stdio: ["pipe", "ignore", "ignore"] });
     p.on("exit", done); p.on("error", done);
-    writeStdin(p, line, { close: true });
+    writeStdin(p, part, { close: true });
   });
-  const deliver = async (text) => {
-    if (!outside) {
-      const where = await insert(text, () => write([`key --clearmodifiers --delay 0 ${PROBE_KEY}`]));
+  const deliver = async ({ text, paste }) => {
+    let where = "elsewhere";
+    if (Date.now() >= outsideUntil) {
+      const before = moves;
+      where = await insert({ text, paste: !!paste }, { press: () => write([`key --clearmodifiers --delay 0 ${PROBE_KEY}`]), settled: channelDone });
       if (where === "page") return;
-      outside = where === "elsewhere";
+      outsideUntil = where === "elsewhere" && before === moves ? Date.now() + outsideMs : 0;
     }
     await channelDone(); // another process must not overtake it
-    await typeIntoInterface(text);
+    await typeKeys(text, where === "elsewhere");
+  };
+  // `work` has the display to itself; what comes meanwhile waits.
+  const alone = (work) => {
+    busy = true;
+    const done = () => { busy = false; drain(); };
+    work.then(done, done);
   };
   const drain = () => {
-    while (!typing && queue.length) {
+    while (!busy && queue.length) {
       const item = queue.shift();
-      if (item.moves) outside = false;
+      if (item.moves) moved();
       if (item.lines) write(item.lines);
-      else {
-        typing = true;
-        const done = () => { typing = false; drain(); };
-        deliver(item.text).then(done, done);
-      }
+      else alone(deliver(item));
     }
-    if (closed && !typing && proc) closeStdin(proc);
+    if (resting && !busy && proc) alone(channelDone()); // a viewer who comes now waits behind what the last one has typed
+  };
+  const rest = () => {
+    for (const b of held) queue.push({ lines: inputLines({ t: "up", b }).lines });
+    held.clear();
+    resting = true;
+    drain(); // a text on its way still arrives, and what waits behind it; then the channel ends
   };
   return {
     send(e) {
       if (closed) return;
+      resting = false;
       if (e?.t === "down") held.add(e.b | 0); else if (e?.t === "up") held.delete(e.b | 0);
-      const { lines, text } = inputLines(e, st);
+      const { lines, text, paste } = inputLines(e, st);
       if (lines.length) queue.push({ lines, moves: e.t === "key" || e.t === "down" });
-      if (text) queue.push({ text });
+      if (text) queue.push({ text, paste });
       drain();
     },
+    rest,
+    moved,
     close() {
       if (closed) return;
-      for (const b of held) queue.push({ lines: inputLines({ t: "up", b }).lines });
-      held.clear();
+      rest();
       closed = true;
-      drain(); // a text on its way still arrives, and what waits behind it; then the channel ends
     },
   };
 }
