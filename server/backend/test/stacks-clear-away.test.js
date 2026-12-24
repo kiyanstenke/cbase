@@ -62,6 +62,9 @@
 //   (15f) wasAliveAgain criterion 2 alone: step 5 failed at `docker stop` (the container ran on, no new start), the instance row
 //        stands `ready` afterwards ⇒ the clearing fetches once more, the commit stands in the main.
 //
+//   (15g) the last criterion alone: step 5 failed at `docker stop`, the rows stay as the clearing left them, the container runs on and
+//        something past cbase commits in it ⇒ the clearing fetches once more, the commit stands in the main.
+//
 // COUNTER-PROOFS (each shown red by a short sabotage):
 //   fetch.js WIP without `add -u` (path list only from the layer)                        ⇒ (1) red (only-top.txt in the backup)
 //   clearAway.js removing before fetching                                                ⇒ (1) red (copy/k1/main missing)
@@ -91,6 +94,7 @@
 //   restore.js earmarkRestore / restoreRestartGrace without the check or the mark        ⇒ (15c) red
 //   clearAway.js stepNull with the branch "from error" off                               ⇒ (15e) red
 //   clearAway.js wasAliveAgain without criterion 2                                       ⇒ (15f) red (the commit is missing in the main)
+//   clearAway.js wasAliveAgain without the running container                             ⇒ (15g) red (the commit is missing in the main)
 //   clearAway.js copyRunning without copyNewCreate (the old throw)                       ⇒ (15d) red (`error` instead of `removed`)
 //   clearAway.js copyNewCreate with state "recreate"                                     ⇒ (15d) red (the instance row left clearAway)
 //
@@ -1026,5 +1030,24 @@ test("(15f) wasAliveAgain, criterion 2 alone: if step 5 failed before it stopped
     commitInMain(b, c, "after-the-revival.txt");
     assert.equal(two.report.revived, "Instanz-Zeile „ready“");
     nothingLeftOver(b, "(15f)");
+  });
+});
+
+test("(15g) wasAliveAgain, the running container alone: step 5 failed at `docker stop`, no row changed, something past cbase commits in the copy — the next clearing fetches and backs up once more, the commit stands in the main", async () => {
+  await withCopy(situationDefault, async ({ b }) => {
+    const pid = b.s.projectId;
+    const k = await buildCopy(b);
+    try {
+      b.fd.errorAt([{ daemon: "host", pattern: "^stop -t 30 " }]);
+      assert.equal((await clearAwayCopy(k.id, { reason: "test", ...b.opts })).state, "error");
+    } finally { b.fd.errorAt([]); }
+    assert.equal(copyContainer(b)?.status, "running", "precondition: the container of the copy ran on");
+    assert.ok(["error", "clearAway"].includes(store.projectInstance(pid, copyInstance("k1")).state), "precondition: the instance row shows no revival");
+    const c = commitInCopy(b, "past-cbase.txt");
+    const two = await clearAwayCopy(k.id, { reason: "test", ...b.opts });
+    assert.equal(two.state, "removed", JSON.stringify(two.report).slice(0, 1500));
+    commitInMain(b, c, "past-cbase.txt");
+    assert.match(two.report.revived, /^Container [0-9a-f]{12} lief nach dem Sichern noch$/);
+    nothingLeftOver(b, "(15g)");
   });
 });

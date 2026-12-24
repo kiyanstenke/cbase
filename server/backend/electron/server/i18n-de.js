@@ -287,6 +287,7 @@ export const DE = {
   "This is not possible at the current step — nothing was done.": "Das geht am jetzigen Schritt nicht — es ist nichts passiert.",
   "What belongs to root in {} could not be removed through a helper container: {}": "Was in {0} root gehört, ließ sich nicht über einen Hilfscontainer entfernen: {1}",
   "action must be continue, skip, abort or quit": "action muss continue, skip, abort oder quit sein",
+  "container {} still running after the backup": "Container {0} lief nach dem Sichern noch",
   "everything in the copy that an earlier attempt did not back up": "alles in der Kopie, was kein früherer Versuch gesichert hat",
   "layer: the copy wrote into the .git of {}, without a bundle": "schicht: in das .git von {0} schrieb die Kopie, ohne Bündel",
   "Not discarded in \"{}\": {}.": "Nicht verworfen in „{0}“: {1}.",

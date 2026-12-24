@@ -622,7 +622,9 @@ function stepNull(copy, pid, instance) {
 //   - its instance row carries the marker REVIVED (the start of B set a revived row to `error` this way), or
 //   - it stands neither `error` nor `clearAway` (ready, start, recreate … — revived now), or
 //   - its container was started AFTER step 4 was done (journal step of the layer done; `State.StartedAt` — even if it fell
-//     back to `error` afterwards). A restart that brings the container up by itself is a harmless false alarm.
+//     back to `error` afterwards). A restart that brings the container up by itself is a harmless false alarm; or
+//   - its container still runs: step 5 failed before or at its `docker stop`. Nothing of cbase works in it, but whatever reaches the
+//     copy past cbase (VS Code, a shell inside) can have written since the post-check.
 // Then the clear-away begins at step 0 again (lock and idle — a turn can run in a revived copy) and fetches, backs up and
 // checks once more — idempotent through the same date; changed open work lands on a fallback ref (`onlyNew`). If its
 // container cannot be read (unlike “missing”): “Backup pending” (COPY_STANDS) — nothing removed.
@@ -641,7 +643,8 @@ async function wasAliveAgain(copy, pid, instance) {
     throw pending(T`Copy ${pid}/${instance}: whether it ran again after the backup cannot be read (inspect: ${text(e)}) — step 5 waits`, "COPY_STANDS");
   }
   const start = Date.parse(String(c?.State?.StartedAt || ""));
-  return Number.isFinite(start) && start > backedUpAt ? T`container ${String(c.Id).slice(0, 12)} started after the backup` : null;
+  if (Number.isFinite(start) && start > backedUpAt) return T`container ${String(c.Id).slice(0, 12)} started after the backup`;
+  return c?.State?.Running ? T`container ${String(c.Id).slice(0, 12)} still running after the backup` : null;
 }
 
 // Set the phase if the row can carry it: in `clearAway` always, from `error` only with an instance row (otherwise `error`
