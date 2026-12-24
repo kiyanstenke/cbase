@@ -275,6 +275,12 @@ export function commandsPast(container) {
   p.abort = () => detach();
   return p;
 }
+// The commands of ONE signal that still run in the container after their promise was fulfilled (an abort ends the docker CLI at once).
+const stillRunning = new WeakMap(); // AbortSignal → Set<Promise>
+/** Fulfilled as soon as every command started with this signal has also ended in the container (see "Until its end" above). */
+export async function commandsOver(signal) {
+  for (let s = stillRunning.get(signal); s?.size;) await Promise.all(s);
+}
 function commandBegins(container) {
   if (!container) return;
   runningIn.set(container, runningCommandsIn(container) + 1);
@@ -368,7 +374,13 @@ export function commandRun(inst, cwd, cmd, args, { timeout, stdin, env: envRaw, 
       if (inContainer) {
         // Until the group in the container is provably gone (see runningCommandsIn above).
         const quiet = kind.inProject?.afterQuiet?.();
-        if (quiet) quiet.then(() => commandEnds(location), () => commandEnds(location));
+        if (quiet) {
+          const over = quiet.then(() => {}, () => {}).then(() => {
+            commandEnds(location);
+            if (signal) stillRunning.get(signal)?.delete(over);
+          });
+          if (signal) stillRunning.set(signal, (stillRunning.get(signal) || new Set()).add(over));
+        }
         else commandEnds(location);
       }
       let stderr = Buffer.concat(err).toString("utf8");

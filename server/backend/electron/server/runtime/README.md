@@ -80,7 +80,8 @@ other commands; it refuses without an instance.
 - `containerStands(r)` / `CONTAINER_STANDS` is the ONE pattern for "the project container is down"; "is paused" is a SEPARATE
   word (`containerPaused(r)`): frozen means wait, not wake.
 - `runningCommandsIn(container)`, `commandsPast(container)`, `waitingForCommands(container)`: which commands are running IN the
-  container — the freeze of a copy waits for them before `pause`.
+  container — the freeze of a copy waits for them before `pause`. `commandsOver(signal)`: the same for the commands started with one
+  abort signal (an abort ends the docker CLI at once, the command in the container only afterwards).
 - `hostFromAddress`, `networkHosts`, `lfsFetch`: hosts and LFS for cloning.
 - Guards: `server/backend/test/projectbox-git.test.js`, `git-run-deadline.test.js`, `projectbox-git-worktree.test.js`,
   `git-read-paths.test.js`.

@@ -88,7 +88,7 @@ import { setInstanceState } from "../instances.js";
 import { runInstance } from "../run-instance.js";
 import { workspaceGetsDeleted } from "../idle.js";
 import { projectInstanceField } from "../names.js";
-import { setupAgain, resumeSetup, conflictResponse, reportSetup, abortSource, startSetup } from "./procedure.js";
+import { setupAgain, sourceStepOver, resumeSetup, conflictResponse, reportSetup, abortSource, startSetup } from "./procedure.js";
 import { removeArchive, archiveSize, writeArchiveChunk } from "./archive.js";
 import { stagedBytes } from "./provisioner.js";
 import { startArchiveUnpack, archiveForRetroactive, checkArchive, uploadAbort, beginUpload, uploadFinished, dismissUpload } from "./upload.js";
@@ -476,6 +476,7 @@ export async function setupProjectRoutes(ctx) {
     const end = leaveOutBegins(pid, seq);
     let dropped = false;
     try {
+      await sourceStepOver(pid, seq); // right after an abort the clone or the unpacking still ends
       try { await access.erase(runInstance(pid), stagingAbs(proj.path, seq), { withoutDeadline: true }); }
       catch (x) { if (x?.code !== "ENOENT") return send(res, 500, { code: "STAGING", error: T`Staging folder not removed: ${x?.message || x}` }); }
       const z = store.changeSource(pid, seq, { state: "leftOut", error: "", code: "", process: "", ...(q.kind === "zip" ? { archiveId: "" } : {}) },

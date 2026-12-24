@@ -76,7 +76,7 @@ import { BOOT_ID } from "../../app-state.js";
 import { T } from "../../i18n.js";
 import * as store from "../../store.js";
 import * as access from "../../runtime/fileAccess.js";
-import { commandRun } from "../../runtime/git-run.js";
+import { commandRun, commandsOver } from "../../runtime/git-run.js";
 import { broadcast } from "../../runtime/sse.js";
 import { serverEnds } from "../../runs/server-end.js";
 import { repoLocationVisible } from "../../git.js";
@@ -154,6 +154,25 @@ const runs = new Map(); // projectId → { rerun, again, controller, source } �
 
 /** Is a procedure running for this project in THIS process right now? */
 export const setupProcedureAlive = (projectId) => runs.has(String(projectId));
+
+// The step at ONE source: its controller (abortSource) and its end — an abort sets the row at once, the program in the container ends
+// later, and "Continue without this source" must not delete the staging under it.
+function beginSourceStep(run, seq) {
+  run.controller = new AbortController();
+  run.source = seq;
+  run.stepOver = new Promise((resolve) => { run.endStep = resolve; });
+  return run.controller;
+}
+function endSourceStep(run) {
+  run.controller = null;
+  run.source = null;
+  run.endStep();
+}
+/** Fulfilled as soon as no step works at this source any more (at once if none does). */
+export function sourceStepOver(projectId, seq) {
+  const run = runs.get(String(projectId));
+  return run && run.source === seq ? run.stepOver : Promise.resolve();
+}
 
 function nudge(pid, { again = false } = {}) {
   const found = runs.get(pid);
@@ -413,9 +432,7 @@ async function unpackSource(pid, q, run) {
   // The server state of the source: the own boot id before anything happens (a source of an earlier process is taken over).
   if (!store.changeSource(pid, q.seq, { process: BOOT_ID }, { when: { state: "unpack" } })) return true;
   report(pid, q.seq);
-  const controller = new AbortController();
-  run.controller = controller;
-  run.source = q.seq;
+  const controller = beginSourceStep(run, q.seq);
   let r;
   try {
     r = await withProjectOccupancy(pid, "setup", async () => {
@@ -462,6 +479,7 @@ async function unpackSource(pid, q, run) {
     if (serverEnds()) return false; // stays with this boot id: INTERRUPTED after the restart, resumed after atReady
     if (controller.signal.aborted || e?.code === "ABORTED") {
       // abortSource has already set the source to `aborted`; staging and archive stay.
+      await commandsOver(controller.signal); // until then the program still writes into the staging
       console.log(`[setup] ${pid}: unpacking of source ${q.seq} aborted`);
       wakeProject(pid);
       return true;
@@ -476,8 +494,7 @@ async function unpackSource(pid, q, run) {
     wakeProject(pid);
     return true;
   } finally {
-    run.controller = null;
-    run.source = null;
+    endSourceStep(run);
   }
   const finishedCompleted = store.changeSource(pid, q.seq, { state: "staged", error: "", code: "", process: "" }, { when: { state: "unpack" } });
   if (finishedCompleted) {
@@ -510,9 +527,7 @@ async function cloneSource(pid, q, run) {
   // the row would otherwise say "waiting for storage" while the clone runs).
   if (store.setupOf(pid)?.waiting === "storage") store.changeSetup(pid, { waiting: "" }, { when: { step: "sources", state: "setUp" } });
   report(pid, q.seq);
-  const controller = new AbortController();
-  run.controller = controller;
-  run.source = q.seq;
+  const controller = beginSourceStep(run, q.seq);
   let last = q.state;
   let finishedCompleted = false;
   try {
@@ -549,6 +564,7 @@ async function cloneSource(pid, q, run) {
     if (serverEnds()) return false; // stays with this boot id: INTERRUPTED after the restart, resumed after atReady
     if (controller.signal.aborted || e?.code === "ABORTED") {
       // abortSource has already set the source to `aborted`; the staging stays.
+      await commandsOver(controller.signal); // until then the program still writes into the staging
       console.log(`[setup] ${pid}: clone of source ${q.seq} aborted`);
       wakeProject(pid);
       return true;
@@ -563,8 +579,7 @@ async function cloneSource(pid, q, run) {
     wakeProject(pid);
     return true;
   } finally {
-    run.controller = null;
-    run.source = null;
+    endSourceStep(run);
   }
   if (finishedCompleted) console.log(`[setup] ${pid}: source ${q.seq} cloned (with submodules and LFS files)`);
   // If the source did not run to `staged` (an abort or leave-out between two steps), its state is already there.
@@ -896,6 +911,9 @@ function restartState(pid, q, e = null) {
     if (q.cloneFetched) return "submodule";
     return "clone";
   }
+  // After `sources` a ZIP source was unpacked: an archive still there is the leftover of a server that ended between `staged` and its
+  // removal (`end` takes it along). In the later steps nobody unpacks — `unpack` would stop every further attempt.
+  if (q.kind === "zip" && AFTER_SOURCES.includes(e?.step)) return "staged";
   if (q.kind === "zip") {
     const a = q.archiveId ? store.projectArchive(q.archiveId) : null;
     if (a && a.projectId === pid && (a.state === "unpack" || a.state === "error")) {
@@ -911,9 +929,6 @@ function restartState(pid, q, e = null) {
   }
   const v = q.operation ? store.projectUpload(q.operation) : null;
   return v && v.state !== "upload" ? "staged" : "wait-upload";
-  // After `sources` a ZIP source was unpacked: an archive still there is the leftover of a server that ended between `staged` and its
-  // removal (`end` takes it along). In the later steps nobody unpacks — `unpack` would stop every further attempt.
-  if (q.kind === "zip" && AFTER_SOURCES.includes(e?.step)) return "staged";
 }
 
 export function setupAgain(projectId) {

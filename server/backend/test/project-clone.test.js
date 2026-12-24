@@ -80,6 +80,9 @@ import { resumeSetup, setSetupHint, setSetupSaveGate } from "../electron/server/
 import { checkCloneDetail, setCloneLogs, setSubmoduleCap } from "../electron/server/projectbox/setup/clone.js";
 import { GIT_HARDENING } from "../electron/server/projectbox/projectRepo.js";
 import { locationFor } from "../electron/server/runs/runtime-location.js";
+import { leaveOutRunning } from "../electron/server/projectbox/setup/status.js";
+import { runInstance } from "../electron/server/projectbox/run-instance.js";
+import { commandRun } from "../electron/server/runtime/git-run.js";
 import { createGraphWorktree } from "../electron/server/workflows/worktree.js";
 import { wakeStorageQueue } from "../electron/server/workflows/storage-queue.js";
 import {
@@ -659,6 +662,53 @@ test("(K5) abort in the middle of submodule init: aborted, the clone stays; \"ag
     assert.ok(!states.includes("clone"));
     assert.equal(g.including("clone").length, 1, "\"again\" after the abort cloned anew");
     assert.equal(read(path.join(proj.path, "r", "lib", "sub.txt")), "Sub\n");
+  });
+});
+
+// COUNTER-TESTS: routes.js leaveOut without sourceStepOver ⇒ red; procedure.js without commandsOver at the abort ⇒ red (the docker CLI
+// ends at once, the git in the container does not).
+test("(K5b) abort in the middle of the clone and at once \"continue without this source\": the staging is only deleted once the git in the container has ended", async () => {
+  await withClone(async ({ ctx, fd }) => {
+    accesses(ctx);
+    const bin = path.join(ctx.root, "fake-bin");
+    const at = (name) => path.join(ctx.root, `slow-${name}`);
+    fs.renameSync(path.join(bin, "git"), path.join(bin, "git-before"));
+    // A clone that has written something, takes the TERM and only ends once `go` is there: it notes whether its folder still stands and
+    // writes once more, as a checkout does.
+    fs.writeFileSync(path.join(bin, "git"), `#!${process.execPath}
+const fs = require("node:fs"), path = require("node:path"), { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+if (!args.includes("clone")) { const r = spawnSync(${JSON.stringify(path.join(bin, "git-before"))}, args, { stdio: "inherit" }); process.exit(r.status ?? 1); }
+const dir = path.resolve(args.at(-1));
+fs.mkdirSync(dir, { recursive: true });
+process.on("SIGTERM", () => fs.writeFileSync(${JSON.stringify(at("term"))}, ""));
+fs.writeFileSync(${JSON.stringify(at("begun"))}, "");
+setInterval(() => {
+  if (!fs.existsSync(${JSON.stringify(at("go"))})) return;
+  fs.writeFileSync(${JSON.stringify(at("end"))}, String(fs.existsSync(dir)));
+  fs.mkdirSync(path.join(dir, "late"), { recursive: true });
+  process.exit(128);
+}, 5);
+`, { mode: 0o755 });
+    const proj = await create(ctx, cloneBody());
+    const pid = proj.id;
+    await waitForTruthy(() => fs.existsSync(at("begun")), "the clone runs");
+    assert.equal((await request(setupRoute(ctx.base, pid, "sources/1/abort"), { method: "POST" })).status, 202);
+    await waitForTruthy(() => fs.existsSync(at("term")), "the TERM arrived");
+    const mark = fd.calls().length;
+    let answered = false;
+    const way = request(setupRoute(ctx.base, pid, "sources/1/leaveOut"), { method: "POST" }).finally(() => { answered = true; });
+    await waitForTruthy(() => leaveOutRunning(pid, 1), "leaveOut runs");
+    // Two whole calls into the same container: a deletion that did not wait would have been sent before them.
+    for (let i = 0; i < 2; i++) await commandRun(runInstance(pid), "/", "true", []);
+    assert.equal(answered, false);
+    assert.deepEqual(fd.calls().slice(mark).filter((x) => x.args[0] === "exec" && x.args.some((a) => String(a).includes(".cbase-source"))), [], "the staging was touched under the running git");
+    fs.writeFileSync(at("go"), "");
+    const r = await way;
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    assert.equal(read(at("end")), "true", "the folder was deleted under the running git");
+    await finished(pid);
+    assert.equal(fs.existsSync(staging(proj, 1)), false, "a rest of the clone stayed");
   });
 });
 
