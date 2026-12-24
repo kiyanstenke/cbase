@@ -650,6 +650,7 @@
     "files-beside.test.mjs",
     "live-click.test.mjs",
     "live-editor.test.mjs",
+    "live-wrapped.test.mjs",
     "web-dependencies.test.mjs",
     "menu-row.test.mjs",
     "minimap-font.test.mjs",

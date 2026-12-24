@@ -28,7 +28,8 @@ import { tags as t } from "@lezer/highlight";
 import { textPx } from "@/lib/appearance";
 import { textSizeMeasurement } from "@/lib/text-size-cm";
 import { CODE_CLASS, codeBlockField } from "@/lib/md-codeblock";
-import { LiveDrawn, ReadingMode, blockNew, focusField, focusObserver } from "@/lib/md-editor-state";
+import { SourceBoundary } from "@/components/viewer/SourceBoundary";
+import { LiveDrawn, ReadingMode, blockNew, focusField, focusObserver, hide } from "@/lib/md-editor-state";
 export { ReadingMode, blockNew, focusField, focusObserver };
 
 
@@ -91,9 +92,9 @@ function buildDecorations(view: EditorView): DecorationSet {
           const ch = doc.sliceString(node.from, node.to);
           // A task's box stands in for the bullet (like the reading view): "- " goes, the box comes from the live set.
           const task = view.state.facet(LiveDrawn) && node.node.nextSibling?.name === "Task" ? node.node.nextSibling.getChild("TaskMarker") : null;
-          if (task) ranges.push(Decoration.replace({}).range(node.from, task.from));
+          if (task) ranges.push(...hide(doc, node.from, task.from));
           else if (ch === "-" || ch === "*" || ch === "+") {
-            ranges.push(Decoration.replace({ widget: new BulletWidget() }).range(node.from, node.to));
+            ranges.push(...hide(doc, node.from, node.to, new BulletWidget()));
           }
           return;
         }
@@ -107,7 +108,7 @@ function buildDecorations(view: EditorView): DecorationSet {
         if (name === "HeaderMark" || name === "QuoteMark") {
           while (end < line.to && doc.sliceString(end, end + 1) === " ") end++; // "# "/"> " including the space
         }
-        ranges.push(Decoration.replace({}).range(node.from, end));
+        ranges.push(...hide(doc, node.from, end));
       },
     });
   }
@@ -567,30 +568,32 @@ export function MarkdownEditor({
   );
 
   return (
-    <CodeMirror
-      className={className}
-      value={value}
-      onChange={onChange}
-      editable={!reading}
-      readOnly={reading}
-      theme="none"
-      extensions={extensions}
-      height={height}
-      minHeight={height ? undefined : minHeight}
-      maxHeight={height ? undefined : maxHeight}
-      basicSetup={{
-        // Added as an explicit extension so the gutter stays reliably visible
-        // even read-only and without editor focus.
-        lineNumbers: false,
-        foldGutter: false,
-        highlightActiveLine: false,
-        highlightActiveLineGutter: false,
-        highlightSelectionMatches: false,
-        autocompletion: false,
-        bracketMatching: false,
-        closeBrackets: false,
-        searchKeymap: false,
-      }}
-    />
+    <SourceBoundary of="" text={value}>
+      <CodeMirror
+        className={className}
+        value={value}
+        onChange={onChange}
+        editable={!reading}
+        readOnly={reading}
+        theme="none"
+        extensions={extensions}
+        height={height}
+        minHeight={height ? undefined : minHeight}
+        maxHeight={height ? undefined : maxHeight}
+        basicSetup={{
+          // Added as an explicit extension so the gutter stays reliably visible
+          // even read-only and without editor focus.
+          lineNumbers: false,
+          foldGutter: false,
+          highlightActiveLine: false,
+          highlightActiveLineGutter: false,
+          highlightSelectionMatches: false,
+          autocompletion: false,
+          bracketMatching: false,
+          closeBrackets: false,
+          searchKeymap: false,
+        }}
+      />
+    </SourceBoundary>
   );
 }

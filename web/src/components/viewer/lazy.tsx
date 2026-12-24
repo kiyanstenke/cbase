@@ -4,6 +4,7 @@
 // web/test/viewer.test.mjs).
 import { lazy, Suspense } from "react";
 import { useT } from "@/lib/i18n";
+import { SourceBoundary } from "@/components/viewer/SourceBoundary";
 import type { ReaderProps } from "@/components/viewer/ReaderPane";
 import type { FormatProps } from "@/components/viewer/FormatView";
 import type { LiveProps } from "@/components/viewer/live/LivePane";
@@ -29,13 +30,16 @@ export function Format(props: FormatProps) {
     </Suspense>
   );
 }
-/** A Markdown file in one surface — drawn and edited in place (ops spec 2026-12-21 "Live-Editor"), the same way: loaded when it opens. */
+/** A Markdown file in one surface — drawn and edited in place (ops spec 2026-12-21 "Live-Editor"), the same way: loaded when it opens. What cannot be
+ *  drawn stands there as its source (SourceBoundary.tsx). */
 export function Live(props: LiveProps) {
   const t = useT();
   return (
-    <Suspense fallback={<div className="grid h-full place-items-center text-[12px] text-dim">{t("Loading…")}</div>}>
-      <LiveEditor {...props} />
-    </Suspense>
+    <SourceBoundary of={props.path} text={props.text}>
+      <Suspense fallback={<div className="grid h-full place-items-center text-[12px] text-dim">{t("Loading…")}</div>}>
+        <LiveEditor {...props} />
+      </Suspense>
+    </SourceBoundary>
   );
 }
 export type { ReaderProps, FormatProps, LiveProps };

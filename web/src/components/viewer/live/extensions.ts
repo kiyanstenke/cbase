@@ -25,7 +25,7 @@ import { renderMarkdown, type AlertTitles } from "@/lib/viewer/markdown";
 import { sanitizeHtml } from "@/lib/viewer/sanitize";
 import { resolveReference } from "@/lib/md-preview";
 import { enhance, type EnhanceTexts } from "@/components/viewer/enhance";
-import { LiveDrawn, ReadingMode, blockNew, focusField } from "@/lib/md-editor-state";
+import { LiveDrawn, ReadingMode, blockNew, focusField, hide } from "@/lib/md-editor-state";
 // The reading view's styles for the drawn blocks (`.md-doc`), and KaTeX's — wherever the live set is loaded.
 import "katex/dist/katex.min.css";
 import "../viewer.css";
@@ -370,11 +370,8 @@ function inlineDecorations(view: EditorView): DecorationSet {
   const sel = state.selection.main;
   const doc = state.doc;
   const ranges: Range<Decoration>[] = [];
-  const onCaretLine = (pos: number) => {
-    if (reading) return false;
-    const line = doc.lineAt(pos);
-    return sel.from <= line.to && sel.to >= line.from;
-  };
+  // Whether the caret stands in one of the lines of [from, to]: then all of it shows its source.
+  const onCaretLine = (from: number, to = from) => !reading && sel.from <= doc.lineAt(to).to && sel.to >= doc.lineAt(from).from;
   for (const { from, to } of view.visibleRanges) {
     syntaxTree(state).iterate({
       from, to,
@@ -382,14 +379,14 @@ function inlineDecorations(view: EditorView): DecorationSet {
         const name = n.name;
         if (name === "FencedCode" || name === "CodeBlock" || name === "HTMLBlock" || name === "Table") return false;
         if (name === "Image") {
-          if (onCaretLine(n.from)) return false;
+          if (onCaretLine(n.from, n.to)) return false;
           const url = n.node.getChild("URL");
           const src = url ? targetText(doc.sliceString(url.from, url.to)) : "";
           const address = src ? imageAddress(src, ctx) : null;
           if (!address) return false;
           const text = doc.sliceString(n.from, n.to);
           const alt = /^!\[([^\]]*)\]/.exec(text)?.[1] ?? "";
-          ranges.push(Decoration.replace({ widget: new ImageWidget(address, alt) }).range(n.from, n.to));
+          ranges.push(...hide(doc, n.from, n.to, new ImageWidget(address, alt)));
           return false;
         }
         if (name === "Link") {
@@ -397,12 +394,12 @@ function inlineDecorations(view: EditorView): DecorationSet {
           const href = url ? targetText(doc.sliceString(url.from, url.to)) : "";
           // The text carries the target; a click opens it (LiveCtx `onLink` or a new window).
           ranges.push(Decoration.mark({ class: "cm-live-link", attributes: { "data-live-href": href } }).range(n.from, n.to));
-          if (onCaretLine(n.from)) return undefined;
+          if (onCaretLine(n.from, n.to)) return undefined;
           for (let c = n.node.firstChild; c; c = c.nextSibling) {
             if (c.name === "LinkMark" || c.name === "URL" || c.name === "LinkTitle" || c.name === "LinkLabel") {
               // `](…)` as one piece: from the closing bracket to the end of the link.
-              if (c.name === "LinkMark" && doc.sliceString(c.from, c.to) === "]") { ranges.push(Decoration.replace({}).range(c.from, n.to)); break; }
-              if (c.name === "LinkMark") ranges.push(Decoration.replace({}).range(c.from, c.to));
+              if (c.name === "LinkMark" && doc.sliceString(c.from, c.to) === "]") { ranges.push(...hide(doc, c.from, n.to)); break; }
+              if (c.name === "LinkMark") ranges.push(...hide(doc, c.from, c.to));
             }
           }
           return undefined;
@@ -415,7 +412,7 @@ function inlineDecorations(view: EditorView): DecorationSet {
         if (name === "TaskMarker") {
           if (onCaretLine(n.from)) return false;
           const checked = /x/i.test(doc.sliceString(n.from, n.to));
-          ranges.push(Decoration.replace({ widget: new TaskWidget(checked, editable) }).range(n.from, n.to));
+          ranges.push(...hide(doc, n.from, n.to, new TaskWidget(checked, editable)));
           if (checked) {
             const line = doc.lineAt(n.from);
             if (n.to < line.to) ranges.push(Decoration.mark({ class: "cm-live-done" }).range(n.to, line.to));
@@ -436,7 +433,7 @@ function inlineDecorations(view: EditorView): DecorationSet {
           if (code.some(([x, y]) => a < y && b > x)) continue;
           // A `$$…$$` paragraph is drawn as a block (richField).
           if (line.text.trim().startsWith("$$")) continue;
-          ranges.push(Decoration.replace({ widget: new MathWidget(m.tex) }).range(a, b));
+          ranges.push(...hide(doc, a, b, new MathWidget(m.tex)));
         }
       }
       pos = line.to + 1;

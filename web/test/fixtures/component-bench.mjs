@@ -58,7 +58,7 @@ export async function bench({ entry, replace, stub, url = "http://localhost/" })
   for (const k of ["document", "navigator", "localStorage", "sessionStorage", "Element", "Node", "NodeFilter", "Text", "Range", "Event", "CustomEvent",
     "MouseEvent", "KeyboardEvent", "InputEvent", "FocusEvent", "StorageEvent", "DOMParser", "MutationObserver", "DocumentFragment", "SVGElement", "ShadowRoot", "history", "location",
     ...Object.getOwnPropertyNames(w).filter((n) => /^HTML\w*Element$/.test(n))]) if (w[k] !== undefined) set(k, w[k]);
-  set("window", w); set("self", w);
+  set("window", w); set("self", w); set("Window", w.Window);
   set("getComputedStyle", w.getComputedStyle.bind(w));
   class Observer { observe() {} unobserve() {} disconnect() {} }
   set("ResizeObserver", Observer); w.ResizeObserver = Observer;

@@ -31,6 +31,7 @@ import { useResolvedTheme } from "@/lib/theme";
 import type { Buffer } from "@/lib/buffer";
 import * as R from "@/lib/editor-raster";
 import { domOrder, shortcutOf, maximizedGroup, rasterOf, splittable, dropZone, pullSeparator, type Group, type GroupsStatus, type Direction, type Before, type Zone } from "@/lib/editor-groups";
+import { SourceBoundary } from "@/components/viewer/SourceBoundary";
 import { fileTab } from "@/lib/editor-inputs";
 import { isMac } from "@/lib/chat-bar";
 import { BufferEditor } from "@/components/code/BufferEditor";
@@ -346,7 +347,7 @@ export function GroupsButtons({ t, onShare, menu }: { t: T; onShare: (bottom: bo
   );
 }
 
-/** The editor of a group: the extensions of ITS file (`build`), otherwise BufferEditor unchanged. */
+/** The editor of a group: the extensions of ITS file (`build`), otherwise BufferEditor unchanged; a file it cannot draw shows its source. */
 export function GroupsEditor({ build, path, file, ...rest }: Omit<React.ComponentProps<typeof BufferEditor>, "extensions"> & {
   build: (path: string | null, p: Buffer | null) => Extension;
   path: string | null;
@@ -354,5 +355,5 @@ export function GroupsEditor({ build, path, file, ...rest }: Omit<React.Componen
   file: Buffer | null;
 }) {
   const extensions = useMemo(() => build(path, file), [build, path, file]);
-  return <BufferEditor {...rest} extensions={extensions} />;
+  return <SourceBoundary of={path ?? ""} text={file?.text ?? ""} hidden={rest.hidden || !file}><BufferEditor {...rest} extensions={extensions} /></SourceBoundary>;
 }

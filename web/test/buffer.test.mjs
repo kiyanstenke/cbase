@@ -592,7 +592,7 @@ const SOURCE_CHECKS = {
     // BufferEditor with the extensions of ITS file.
     assert.equal((c.match(/<GroupsEditor\b/g) ?? []).length, 1, "CodePane does not show the text exactly once via the BufferEditor (per group)");
     assert.equal((c.match(/<BufferEditor\b/g) ?? []).length, 0, "CodePane shows the text past the groups");
-    assert.ok(withoutComments(q.groups).includes("return <BufferEditor {...rest} extensions={extensions} />;"), "the editor of a group is not the BufferEditor");
+    assert.ok(withoutComments(q.groups).includes("<BufferEditor {...rest} extensions={extensions} />"), "the editor of a group is not the BufferEditor");
     assert.ok(c.includes("const { bufferOf, tick: bufferTick, change } = useBufferTabs(coord, tabs.map((x) => x.path), { dismiss });"), "the tabs do not hold their buffers");
     // A tab is a file, a preview or a diff — the dot comes from the buffer it shows (lib/editor-inputs.ts `bufferFile`: the file or the
     // unstaged change; a preview carries none).
@@ -665,7 +665,7 @@ const SOURCE_SABOTAGES = {
   "resting without echo": { file: "editor", old: "apply: (b) => take(echoSpec(b)) };", fresh: "apply: () => {} };", catches: "editor" },
   "resting without history": { file: "editor", old: "e.release = () => { connected(); unregister(); };", fresh: "e.release = () => { connected(); }; unregister();", catches: "editor" },
   "CodePane with value again": { file: "codePane", old: "<GroupsEditor", fresh: "<CodeMirror value={pa?.text} /><GroupsEditor", catches: "codePane" },
-  "group past the buffer": { file: "groups", old: "return <BufferEditor {...rest} extensions={extensions} />;", fresh: "return null;", catches: "codePane" },
+  "group past the buffer": { file: "groups", old: "<BufferEditor {...rest} extensions={extensions} />", fresh: "{null}", catches: "codePane" },
   "dot on the tab without buffer": { file: "codePane", old: "return d !== null && Boolean(bufferOfRef.current(d)?.dirty); }, []);", fresh: "return d !== null && false; }, []);", catches: "codePane" },
   "save-all missing": { file: "codePane", old: "void allSave(); }", fresh: "}", catches: "codePane" },
   "background tab in front": { file: "codePane", old: "{ fixed: true, background: true }", fresh: "{ fixed: true }", catches: "codePane" },

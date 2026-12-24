@@ -2,8 +2,8 @@
 // drawn blocks must be made again. Its own leaf, so the live rendering (components/viewer/live/extensions.ts), which the editor loads
 // on demand, reads the same state without importing the editor back.
 import { syntaxTree } from "@codemirror/language";
-import { EditorView } from "@codemirror/view";
-import { Facet, StateEffect, StateField, type Transaction } from "@codemirror/state";
+import { Decoration, EditorView, type WidgetType } from "@codemirror/view";
+import { Facet, type Range, StateEffect, StateField, type Text, type Transaction } from "@codemirror/state";
 
 // Reading mode (read-only, all markers always hidden), passed to the editor as a facet.
 export const ReadingMode = Facet.define<boolean, boolean>({
@@ -25,6 +25,19 @@ export const focusField = StateField.define<boolean>({
   },
 });
 export const focusObserver = EditorView.focusChangeEffect.of((_state, focus) => focusSwitch.of(focus));
+
+/** Hides [from, to), with `widget` in its place — the one way a view plugin replaces text. A link or an image may go on in the next line,
+ *  and CodeMirror takes no replacement over a line break from a plugin: it throws while drawing, and React drops the whole page. So
+ *  every line's part is replaced on its own; the line break stays. */
+export function hide(doc: Text, from: number, to: number, widget?: WidgetType): Range<Decoration>[] {
+  const out: Range<Decoration>[] = [];
+  for (let pos = from; pos < to;) {
+    const end = Math.min(to, doc.lineAt(pos).to);
+    if (end > pos) out.push(Decoration.replace(widget && !out.length ? { widget } : {}).range(pos, end));
+    pos = end + 1;
+  }
+  return out;
+}
 
 // The tree grows even WITHOUT a change: the parser works time-sliced in the background and
 // delivers its tables (and code blocks) later in a transaction of its own.
