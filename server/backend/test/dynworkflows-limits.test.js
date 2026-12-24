@@ -273,9 +273,9 @@ test("restart: the park state survives a hard restart — the parked agent is ta
     assert.equal(spawns(root, "a"), 1);
 
     await ctx.crash(); // SIGKILL, new server process with immediate restart
-    // The restart took the run up and called agent() again (second "launched") — in the same step it took up the parked
-    // agent (no await in between, run.js).
-    await waitForTruthy(async () => (await journal()).filter((e) => e.kind === "launched").length === 2, "restart has resumed");
+    // The restart took the run up and called agent() again (second "launched") and took up the parked agent. The server does that
+    // without an await in between (run.js), but as two commits: this process can read the journal between them.
+    await waitForTruthy(async () => { const k = (await journal()).map((e) => e.kind); return k.filter((x) => x === "launched").length === 2 && k.at(-1) !== "launched"; }, "restart has resumed");
     assert.equal((await run()).attempts, 1, "the attempt is counted on the run");
     assert.equal((await run()).status, "running", "the run stands parked instead of running to the end");
     assert.equal(spawns(root, "a"), 1, "the parked agent does not start after the restart before the reset");
