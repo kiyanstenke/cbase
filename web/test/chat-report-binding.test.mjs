@@ -2,7 +2,8 @@
 // the web READS it (lib/agents-message.ts, lib/chat-report.ts, bundled). And both know the same states.
 //
 // Counter-tests (shown red, reverted): in report-message.js the dash before the state replaced by "-"; the state of one child left out;
-// a title with an address left as it is; in report-states.js a state more; in chat-report.ts the word for `silent` taken away.
+// a title with an address left as it is; in report-states.js a state more; in chat-report.ts the word for `silent` taken away;
+// in report-message.js the sentence "No report." left out for one child, or put into the lines of several.
 //
 // Run:  node --test web/test/chat-report-binding.test.mjs
 import { after, test } from "node:test";
@@ -11,7 +12,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { messageOf, SILENT } from "../../server/backend/electron/server/chats/report-message.js";
 import { AGENT_STATES, WAKING } from "../../server/backend/electron/server/chats/report-states.js";
-import { getUiLang, setUiLang } from "../../server/backend/electron/server/i18n.js";
+import { T, getUiLang, setUiLang } from "../../server/backend/electron/server/i18n.js";
 import { bundle } from "./fixtures/component-bench.mjs";
 
 const { outfile, dir } = await bundle(`export { readMessage, reportLines, chatOfAddress } from "@/lib/agents-message"; export { reportWord, rowReport } from "@/lib/chat-report";
@@ -38,7 +39,8 @@ for (const lang of ["en", "de"]) {
       assert.equal(web.chatOfAddress(m.address), "c1");
       assert.equal(m.state, state === SILENT ? undefined : state);
       assert.equal(web.reportLines(m), null);
-      assert.ok(m.text.startsWith("Text of c1."), m.text);
+      // Nothing shows a state for a silent child here: its text says that there is no report.
+      assert.ok(m.text.startsWith(state === SILENT ? `${T("No report.")} Text of c1.` : "Text of c1."), m.text);
     }
   }));
 
@@ -53,6 +55,7 @@ for (const lang of ["en", "de"]) {
       assert.equal(l.state, SENT[i]);
       assert.ok(l.text.includes("First: x second — y"), l.text);
       assert.ok(l.before.trimEnd().endsWith("—"), l.before);
+      assert.ok(!l.text.includes(T("No report.")), "the word in front says it already");
     });
     assert.deepEqual(lines.map((l) => l.chatId), parts.map((p) => p.chatId));
   }));

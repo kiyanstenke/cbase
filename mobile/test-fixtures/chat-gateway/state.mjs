@@ -1198,7 +1198,7 @@ function messageSeed(text, reports) {
 // The two forms of a delivered report as the server builds them (chats/report-message.js `messageOf`): one child, and several.
 const REPORT_ROWS = [
   `<cbase-message from="${messagePartnerName}" kind="report" address="chat:${messagePartnerId}" state="blocked">\nThe **key** for the payment provider is missing.\n</cbase-message>`,
-  `<cbase-message from="2 child chats" kind="report" address="">\n- &quot;Architektur-Notizen&quot; (chat:20000000-0000-4000-8000-000000000002) — done: The notes are complete. · References: docs/notes.md\n- &quot;${messagePartnerName}&quot; (chat:${messagePartnerId}) — silent: No report: it has stopped working. It gave no final answer.\n</cbase-message>`,
+  `<cbase-message from="2 child chats" kind="report" address="">\n- &quot;Architektur-Notizen&quot; (chat:20000000-0000-4000-8000-000000000002) — done: The notes are complete. · References: docs/notes.md\n- &quot;${messagePartnerName}&quot; (chat:${messagePartnerId}) — silent: It has stopped working. It gave no final answer.\n</cbase-message>`,
 ];
 function messageRows() {
   if (!S.messageSeed) return [];

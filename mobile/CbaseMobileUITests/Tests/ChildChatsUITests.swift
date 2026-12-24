@@ -134,7 +134,7 @@ final class ChildChatsUITests: CbaseUITestBase {
         XCTAssertTrue(line.waitForExistence(timeout: 25), "The report of several child chats is not taken apart")
         XCTAssertEqual(element(app, "chat-agent-message-state").label, "Blocked")
         XCTAssertTrue(app.staticTexts["\"Architektur-Notizen\" — Done: The notes are complete. · References: docs/notes.md"].exists, "The line of a child lost its text or its state")
-        XCTAssertTrue(app.staticTexts["\"Zahlungs-Bug im Checkout\" — No report: No report: it has stopped working. It gave no final answer."].exists, "A child that stopped without a report is not named so")
+        XCTAssertTrue(app.staticTexts["\"Zahlungs-Bug im Checkout\" — No report: It has stopped working. It gave no final answer."].exists, "A child that stopped without a report is not named so")
         attach(app, "Report cards")
         openAgenda(app)
         XCTAssertTrue(element(app, "chat-agenda-empty").waitForExistence(timeout: 10))
