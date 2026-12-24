@@ -1051,11 +1051,25 @@ export async function autoContinueChatRoutes(ctx) {
         }
   return NEXT;
 }
+// `<chat>:<sendId>` → the answer to a message that was accepted. A client whose connection broke before the answer sends the same text with
+// the same id again; without this the agent would get it twice. In memory only: after a restart of this server a repeat counts as new.
+const accepted = new Map();
+const ACCEPTED_MAX = 500;
 export async function messageChatRoutes(ctx) {
   const { req, res, url, p, m, id, sub, chat } = ctx;
 
         if (sub === "/message" && m === "POST") {
           const b = await readBody(req); const text = (b.text || "").trim();
+          // Sent once more because only the answer was lost (`sendId`): the message is there already.
+          const again = accepted.get(`${id}:${b.sendId}`);
+          if (again) return send(res, 202, { ...again, ...(again.queue ? { queue: publicPendingInputs(id) } : {}), repeated: true, running: running.has(id) });
+          const accept = (answer) => {
+            if (typeof b.sendId === "string" && b.sendId && answer.ok) {
+              accepted.set(`${id}:${b.sendId}`, answer);
+              if (accepted.size > ACCEPTED_MAX) accepted.delete(accepted.keys().next().value);
+            }
+            return send(res, 202, answer);
+          };
           // Attachments: only files of this chat uploaded before via /attachments (referenced by basename). Searched
           // with a fallback (runs/runtime-location.js attachmentFolderToRead): after a project switch an attachment
           // still lies at the OLD location until the move at the beginning of the next turn — without the fallback it
@@ -1155,13 +1169,13 @@ export async function messageChatRoutes(ctx) {
             // A message from another chat that waited at the gate is in the queue and follows the workflow (runs/queue.js).
             answerWorkflow(chat, response)
               .catch((e) => console.error("[workflow] answer failed:", e?.message || e));
-            return send(res, 202, { ok: true, workflow: true });
+            return accept({ ok: true, workflow: true });
           }
           // During a turn deliverUserPrompt accepts on the server side (queue, or inject at once in the waiting
           // phase); otherwise it starts a new run.
           // Cause explicitly "user": the human typed (human input reads only the statement).
           // The announcement travels with the input — queued during a turn or directly into the new run.
-          return send(res, 202, deliverUserPrompt(chat, { prompt, display: displayText, attachments, cause: "user", ...(graph ? { announcement: graph.announcement } : {}) }));
+          return accept(deliverUserPrompt(chat, { prompt, display: displayText, attachments, cause: "user", ...(graph ? { announcement: graph.announcement } : {}) }));
         }
         const qm = sub.match(/^\/message\/queue\/([0-9a-f-]+)$/);
         if (qm && m === "DELETE") {

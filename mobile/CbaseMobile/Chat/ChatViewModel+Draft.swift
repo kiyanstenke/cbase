@@ -58,6 +58,8 @@ extension ChatViewModel {
     private struct Field { weak var model: ChatViewModel? }
     private static var fields: [String: Field] = [:]
     private static var errorDeposit: [String: [String]] = [:]
+    /// What failed on its way, with the id it was sent with (`send`).
+    static var failedSends: [String: String] = [:] // internal, for extensions
     /// Keys of deleted chats: nothing is kept for them any more, also not what is still on its way.
     private static var deleted: Set<String> = []
 

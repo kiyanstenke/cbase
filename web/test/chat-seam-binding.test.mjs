@@ -246,6 +246,7 @@ test("iOS: a failed send, decision or removal gives back what it took", () => {
   const branch = (file, from, to) => { const text = read(`mobile/CbaseMobile/Chat/${file}`); const i = text.indexOf(from); assert.ok(i >= 0, from); return text.slice(i, text.indexOf(to, i)); };
   const send = branch("ChatViewModel+Lifecycle.swift", "func send() async", "\n    }\n\n");
   assert.ok(send.slice(send.lastIndexOf("} catch {")).includes("giveBack("), "a failed send loses its text");
+  assert.ok(send.includes("failedSends.removeValue(forKey: sent) ?? UUID()") && send.includes("Self.failedSends[sent] = sendId") && send.includes("response.repeated == true"), "a message whose answer was lost goes out as a second one");
   const back = branch("ChatViewModel+Draft.swift", "func giveBack(", "\n    }\n\n");
   assert.ok(back.includes("field.input = Self.joinedDraft(") && back.includes("field.quotes = back + field.quotes") && back.includes("field.attachments = files + field.attachments"), "a failed send overwrites what was typed since");
   assert.ok(back.includes("let field = openField") && back.includes("Self.deleted.contains(draftKey) { return }"), "it goes into a view nobody sees, or to a chat that is gone");

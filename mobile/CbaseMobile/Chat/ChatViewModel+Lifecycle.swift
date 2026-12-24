@@ -184,6 +184,9 @@ extension ChatViewModel {
         let echo = !wasRunning
             ? echoUserMessage(text: display ?? text, attachments: selectedAttachments)
             : nil
+        // Sent again after a failure, the same message keeps its id: if only the answer was lost, the server does not take it twice.
+        let sent = "\(draftKey)\n\(text)\n\(display ?? "")\n\(selectedAttachments.map(\.file).joined(separator: "\n"))"
+        let sendId = Self.failedSends.removeValue(forKey: sent) ?? UUID().uuidString
         do {
             try await ensureServerChat()
             let resolvedAttachments = try await resolvePendingUploads(selectedAttachments)
@@ -191,12 +194,13 @@ extension ChatViewModel {
                 let text: String
                 let display: String?
                 let attachments: [Attachment]
+                let sendId: String
             }
             // A rejection by the server (e.g. "/workflow:x" unknown, foreign or a workflow already open — 4xx
             // with `{ error, reason }`) runs through the `catch` below: error row, text and attachments back into the field.
             let response: APIMessageResponse = try await client.post(
                 "/api/chats/\(chat.id)/message",
-                body: Body(text: text, display: display, attachments: resolvedAttachments)
+                body: Body(text: text, display: display, attachments: resolvedAttachments, sendId: sendId)
             )
             for attachment in selectedAttachments {
                 pendingUploads.removeValue(forKey: attachment.file)
@@ -221,7 +225,13 @@ extension ChatViewModel {
             // reply bubble (`streamOpen`) does not exist without a process. The limit strip and the
             // queue strip show the state. Same rule as on the web (ChatPane.send).
             if response.parked == true { busy = false }
+            // It had arrived the first time: its row is or comes in the history, and its turn may be over.
+            if response.repeated == true {
+                if let echo { dropEcho(echo) }
+                busy = response.running == true
+            }
         } catch {
+            Self.failedSends[sent] = sendId
             if let echo { dropEcho(echo) }
             if !wasRunning, !streamOpen { busy = false }
             // With quotes back into their card and the typed text into the field — not the composed one.

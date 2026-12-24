@@ -140,7 +140,7 @@ export function applyToText(text: string, areas: readonly Area[]): string {
   for (const b of areas) { out += text.slice(pos, b.from) + b.insert; pos = b.to; }
   return out + text.slice(pos);
 }
-const randomId = (): string => {
+export const randomId = (): string => {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   return c?.randomUUID ? c.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 };

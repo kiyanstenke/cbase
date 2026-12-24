@@ -17,10 +17,12 @@
 //
 //   N5  A long input of an open approval comes shortened in `approvals`, with `inputTruncated` = length of the whole;
 //       GET .../permission-request/:requestId has all of it, and what runs is the whole.
+//   N6  A message sent again with the same `sendId` (only its answer was lost) is answered, not taken a second time.
 //
 // Counter-tests (ONE per guard):
 //   (N5) `INPUT_MAX = 4e9` in runs/permissions.js => red (3 MB in one event).
-//   (N4) drop `...around` from the "connected" in chats/routes.js => "N1–N5 ..." red (`approvals` undefined).
+//   (N6) `if (again && 0)` in runs/routes.js => red (`repeated` undefined).
+//   (N4) drop `...around` from the "connected" in chats/routes.js => "N1–N6 ..." red (`approvals` undefined).
 //   (N1) drop `lastId: state.lastId, total: state.total, ` from the "connected" in chats/routes.js => "N1 ..." red
 //        (`undefined` instead of 0 or the counter-check number).
 //   (N2) comment out the `store.setRowsObserver(...)` line in server.js => "N2 ..." hangs waiting for the event -
@@ -171,7 +173,7 @@ test("N3 imageDimensionsFromFile: only image extensions, only regular files - a 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("N1–N5 on the real server: connected carries the state, a hint row reaches the open stream, attachments carry dimensions", async () => {
+test("N1–N6 on the real server: connected carries the state, a hint row reaches the open stream, attachments carry dimensions", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-stream-reconcile-"));
   const bin = path.join(root, "fake-claude");
   const previousBin = process.env.CLAUDE_BIN;
@@ -280,6 +282,21 @@ if (!args.includes("stream-json")) {
     for (const a of approvals) await json(`${base}/api/chats/${chat.id}/permission-decision`, { method: "POST", body: JSON.stringify({ requestId: a.requestId, behavior: "allow" }) });
     assert.deepEqual((await Promise.all(open)).map((d) => d.updatedInput ?? input), open.map(() => input), "what runs is the whole input");
     assert.equal((await fetch(one)).status, 404, "decided: no longer open");
+
+    // ── N6: only the answer was lost: the same `sendId` is the same message, a refused one is not remembered ──
+    const post = async (body) => { const r = await fetch(`${base}/api/chats/${chat.id}/message`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); return { status: r.status, ...await r.json() }; };
+    const said = async () => (await json(`${base}/api/chats/${chat.id}/log`)).filter((r) => r.role === "user" && r.text === "once").length;
+    assert.equal((await post({ text: "", sendId: "s1" })).status, 400);
+    const first = await post({ text: "once", sendId: "s1" });
+    assert.ok(first.ok && !first.repeated, "a refusal does not use the id up");
+    await waitForQuiet(base);
+    const repeat = await post({ text: "once", sendId: "s1" });
+    assert.deepEqual([repeat.status, repeat.ok, repeat.repeated, repeat.running], [202, true, true, false], "the first answer, and that nothing runs");
+    await waitForQuiet(base);
+    assert.equal(await said(), 1);
+    await post({ text: "once", sendId: "s2" });
+    await waitForQuiet(base);
+    assert.equal(await said(), 2, "the same words sent again on purpose");
 
     // ── N3: the upload carries w/h, the message too (the server re-describes the meta); text without ──
     const up = async (name, body) => (await fetch(`${base}/api/chats/${chat.id}/attachments?name=${encodeURIComponent(name)}&artifact=0`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body })).json();

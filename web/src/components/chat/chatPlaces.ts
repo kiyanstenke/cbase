@@ -8,6 +8,7 @@
 // server in ITS folder, so they stay with the chat (chatAttachments.ts), and the draft shows them.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Chat } from "@/lib/api";
+import { randomId } from "@/lib/buffer";
 import { deleteDraft, draftKey, moveDraft, readDraft, writeDraft } from "@/lib/draft";
 
 /** Where something was started: the chat open then (`null` = the draft; `ensureChat` enters the chat it creates), the key of its text,
@@ -70,6 +71,15 @@ export function usePlaces({ activeId, activeIdRef, chats, heroKey, setInput, add
   }
   const setQuotes: React.Dispatch<React.SetStateAction<string[]>> = (u) => setQuotesOf(activeIdRef.current, u);
 
+  // A send that failed may have arrived (only the answer was lost). The same message sent again from the same place keeps its id, and the
+  // server then answers without taking it a second time (runs/routes.js `accepted`).
+  const failedSends = useRef(new Map<string, string>());
+  function sendIdFor(where: Place, message: string) {
+    const key = `${at(where)}\n${message}`, id = failedSends.current.get(key) ?? randomId();
+    failedSends.current.delete(key);
+    return { id, failed: () => { failedSends.current.set(key, id); } };
+  }
+
   /** `ensureChat` has created a chat, or took the waiting one up again: until its first message it belongs to the draft `key`. */
   const created = (chat: Chat, key: string) => { unsent.current.set(chat.id, { chat, key, sending: false }); };
   /** The chat this draft has already created, unless a first message is on its way into it. */
@@ -107,6 +117,6 @@ export function usePlaces({ activeId, activeIdRef, chats, heroKey, setInput, add
     openKey: keyOf(activeId), quotes: quotesOf[keyOf(activeId)] ?? NONE, setQuotes, setQuotesOf,
     /** The chat whose attachments wait at the field: the open one, or the one the draft has created. */
     filesChat: activeId ?? waitingFor(heroKey)?.id ?? null,
-    keyOf, place, changeText, addErrorTo, showKeptErrors, created, waitingFor, sending, arrived, forget, flushRef,
+    keyOf, place, changeText, addErrorTo, showKeptErrors, created, waitingFor, sending, arrived, forget, flushRef, sendIdFor,
   };
 }

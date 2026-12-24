@@ -11,6 +11,7 @@
 //   (9) a chat without a message stands in no list: its text, quotes, files and errors belong to the draft it came from, and the next
 //       message of that draft goes into the same chat, where its files lie
 //   (10) quotes stay with their chat; for a deleted chat nothing is kept
+//   (12) a message sent again after a failure keeps its id, so the server can tell a lost answer from a second message
 //   (11) a change to a chat that failed is said: a picker's in its history, the list's as a message, a goal comes back
 // Counter-tests: each sabotage (in memory) is caught by its check. Never hand a DOM element to `assert.equal`: its diff walks the page.
 //
@@ -256,6 +257,24 @@ const firstFile = run(async (s, b) => {
   assert.deepEqual(s.waiting(), []);
 });
 
+// ── (12) only the answer was lost ──
+const answerLost = run(async (s, b) => {
+  let n = 0;
+  b.on("POST", /^\/api\/chats\/A\/message$/, () => (n++ ? { ok: true, repeated: true, running: false } : down));
+  await s.go("A");
+  await s.send("only once");
+  await b.until(() => s.field().value === "only once", "back in the field");
+  await s.send("only once");
+  await b.until(() => n === 2 && s.field().value === "", "sent again");
+  await b.settle();
+  const [first, again] = s.posts(/A\/message/).map((c) => c.body.sendId);
+  assert.ok(first && first === again, `the same message, the same id: ${first} ${again}`);
+  assert.ok(!b.doc.querySelector('form button[title="Stop generation"]'), "its turn is over: nothing runs");
+  await s.send("only once");
+  await b.until(() => n === 3, "the third");
+  assert.notEqual(s.posts(/A\/message/)[2].body.sendId, again, "the same words on purpose are a new message");
+});
+
 // ── (10) quotes, a deleted chat ──
 const quoteFrom = async (s, b) => {
   const text = [...b.doc.querySelectorAll("[data-contain] *")].find((e) => !e.children.length && /question in/.test(e.textContent));
@@ -368,6 +387,8 @@ cases(test, assert, {
   "(9) a first message that failed goes back to the draft, and from there into the same chat": [firstMessage, { [PLACES]: [["unsent.current.set(chat.id, { chat, key, sending: false });", "void key;"]] }],
   "(9) … also if the draft was left while the chat was being created": [leftWhileCreating, { [PLACES]: [["(where.id ? keyOf(where.id) : where.key)", "draftKey(where.id ?? \"\")"]] }],
   "(9) … and a file attached before the first message": [firstFile, { [PLACES]: [["filesChat: activeId ?? waitingFor(heroKey)?.id ?? null,", "filesChat: activeId,"]] }],
+  "(12) a message whose answer was lost is sent again with the same id": [answerLost, { [PLACES]: [["failedSends.current.get(key) ?? randomId()", "randomId()"]] }],
+  "(12) … and does not leave the chat \"running\"": [answerLost, { [PANE]: [["(r?.parked || (r?.repeated && !r.running))", "r?.parked"]] }],
   "(10) quotes stay with their chat": [quotes, { [PLACES]: [["quotes: quotesOf[keyOf(activeId)] ?? NONE,", "quotes: Object.values(quotesOf)[0] ?? NONE,"]] }],
   "(10) deleting a chat clears what was left in it": [drafts, { [PLACES]: [["    deleteDraft(key);\n", ""]] }],
   "(10) … the open one's field too": [drafts, { [PANE]: [["draft.erase(); // via the handle", "// via the handle"]] }],

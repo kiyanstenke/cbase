@@ -113,7 +113,7 @@ export function ChatPane({
   // from it until its first message (chatPlaces.ts). open() saves and loads explicitly because it knows before switching which chat
   // is being left.
   const activeIdRef = useRef<string | null>(null);
-  const { openKey, quotes, setQuotes, setQuotesOf, filesChat, keyOf, place, changeText, addErrorTo, showKeptErrors, created, waitingFor, sending, arrived, forget, flushRef } =
+  const { openKey, quotes, setQuotes, setQuotesOf, filesChat, keyOf, place, changeText, addErrorTo, showKeptErrors, created, waitingFor, sending, arrived, sendIdFor, forget, flushRef } =
     usePlaces({ activeId, activeIdRef, chats, heroKey: draftKeyNew(wsId, focusProjectId), setInput, addError });
   const draft = useDraft(openKey, input, setInput);
   flushRef.current = draft.flush;
@@ -1095,6 +1095,7 @@ export function ChatPane({
       // The first message of an empty chat: the field moves down NOW, not only when it appears in the history.
       if (!from.id || !bubbles.length) setFirstInFlight(true);
     }
+    const sent = sendIdFor(from, JSON.stringify([text, display, attachments]));
     try {
       const chatId = await ensureChat(from);
       sending(chatId, true);
@@ -1104,14 +1105,15 @@ export function ChatPane({
       // `/workflow:<shortName>` goes this way too: an ordinary message that the server reads (mention, announcement, start after
       // the turn); a refusal (unknown name, a workflow already open) is a 4xx and lands in the `catch` below: error row, text and
       // attachments back into the field.
-      const r = await api<{ queued?: boolean; parked?: boolean }>(`/api/chats/${chatId}/message`, {
+      const r = await api<{ queued?: boolean; parked?: boolean; repeated?: boolean; running?: boolean }>(`/api/chats/${chatId}/message`, {
         method: "POST",
-        body: JSON.stringify({ text, ...(display ? { display } : {}), attachments }),
+        body: JSON.stringify({ text, ...(display ? { display } : {}), attachments, sendId: sent.id }),
       });
       arrived(chatId, draft.flush);
       // `parked`: the chat waits at the limit, the message is queued BEHIND the continuation; nobody is working on it, so `busy`
       // would be a lie. The state is shown by the limit strip and the queue.
-      if (r?.parked && from.here()) { startPendingRef.current = false; setBusy(false); }
+      // `repeated`: it had arrived the first time, and its turn may be over by now.
+      if ((r?.parked || (r?.repeated && !r.running)) && from.here()) { startPendingRef.current = false; setBusy(false); }
       // A just-created chat appears in the list after its first message: it reloads now, not only at the end of the run.
       if (!chatsRef.current.some((c) => c.id === chatId)) loadList().catch(console.error);
       // If the deadline passed instead of the stream arriving: pull the history from the DB once. The row IS there; only the live
@@ -1120,6 +1122,7 @@ export function ChatPane({
     } catch (e) {
       // Back to where it was sent from (a chat without a message: to its draft), BEFORE whatever has been typed there since: nothing
       // of either is lost.
+      sent.failed();
       if (from.id) sending(from.id, false);
       const back = quoteList.length ? trimmedInput : (display || text);
       changeText(from, (cur) => (cur.trim() && back ? `${back}\n\n${cur}` : cur || back));
@@ -1731,10 +1734,10 @@ export function ChatPane({
         control={control}
         dismissQueued={dismissQueued}
         decidePermission={decidePermission}
+        showRequest={showRequest}
         answerAsk={answerAsk}
         renameChat={renameChat}
         togglePin={togglePin}
-        showRequest={showRequest}
         deleteChat={deleteChat}
         activeChat={activeChat}
         pickHeroProject={pickHeroProject}

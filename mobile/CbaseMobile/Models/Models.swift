@@ -1404,6 +1404,9 @@ struct APIMessageResponse: Codable, Sendable {
     /// The chat waits at the usage limit or credit gate (run wait row, no process): the message is queued BEHIND the parked
     /// continuation, and no turn is running. Missing on older servers.
     let parked: Bool?
+    /// The message had arrived the first time, only its answer was lost (`sendId`); `running`: whether a turn runs now.
+    var repeated: Bool?
+    var running: Bool?
 }
 
 struct CompactResponse: Codable, Sendable {
