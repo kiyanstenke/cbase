@@ -1303,10 +1303,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         if (resultFailed) {
           const errors = Array.isArray(evt.errors) ? evt.errors.map((x) => (typeof x === "string" ? x.trim() : "")).filter(Boolean).join("\n") : "";
           const t = String(evt.error?.message || evt.error || errors || evt.result || "").trim();
-          turnEvent(chat.id, "fails", { text: t || String(evt.subtype || "error") });
+          const limit = Boolean(t) && limits.detectLimitHit({ events: [t] }).hit;
+          turnEvent(chat.id, "fails", { text: t || String(evt.subtype || "error"), limit });
           if (t) {
             limitEvidence.push(t.slice(0, 2000));
-            if (limits.detectLimitHit({ events: [t] }).hit) limitStrikes();
+            if (limit) limitStrikes();
           }
         }
         // The switch wording can stand here too (and not only as answer text) — both are checked, thanks to

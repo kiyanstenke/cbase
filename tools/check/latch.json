@@ -76,6 +76,7 @@
     "child-chats.test.js",
     "chat-tree.test.js",
     "chat-tree-reports.test.js",
+    "chat-tree-rests.test.js",
     "chat-tree-restart.test.js",
     "questions.test.js",
     "code-notes.test.js",

@@ -35,7 +35,7 @@ import { chatCreation } from "./creation.js";
 import { WINDOW_PARAM, truncateRows, logWindow, willWindow } from "./log-window.js";
 import { chatTreeView, withFamilies, withFamily } from "./tree.js";
 import { treeWakeNotice } from "./tree-notice.js";
-import { settleSoon } from "./child-reports.js";
+import { leavesFamily, settleSoon } from "./child-reports.js";
 import { chatRoleSet, roleSavable } from "./child-chats.js";
 import { JOB_NOTIFICATIONS, chatJobField } from "../scheduled/chat-field.js";
 import { NEXT, attachmentMime, dispositionHeader, supplyFile, readBody, readRawBody, safeFileName, send, serveRanged } from "../runtime/http.js";
@@ -734,6 +734,7 @@ export async function coreChatRoutes(ctx) {
           if ((folderMoved || projectMoved) && chat.parentChatId && !isChildChat(chat)) fields.parentChatId = null;
           // Metadata edits (title/profile/project/pin) do NOT bump updatedAt — the "recent" sort stays on the last real
           // message/activity.
+          if (fields.parentChatId === null) leavesFamily(chat);
           let updated = store.updateChat(id, ultracodeFollowUp(chat, fields));
           // A moved chat takes its agent-started descendants into the new folder (they would otherwise hang under a parent
           // the folder view does not show). Only those of the same project scope — the folder rule above applies to them too;
@@ -818,6 +819,7 @@ export async function coreChatRoutes(ctx) {
           // function — the second caller is the permanent deletion of an archived folder.
           // With `children=delete` the family goes through the same closing path in ONE call (it first, then its descendants).
           const falling = family().map((k) => store.getChat(k)).filter(Boolean);
+          leavesFamily(chat);
           if (falling.length > 1) closeChats(falling);
           else deleteChatPermanently(chat);
           return send(res, 200, { ok: true, deleted: falling.map((c) => c.id) });

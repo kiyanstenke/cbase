@@ -18,6 +18,8 @@
 //
 // Counter-tests (sabotage ⇒ which test turned red):
 //   child-reports.js settleParent: the `counted.every(rests)` condition dropped                       => (1), (8)
+//   child-reports.js settleSoon: the parents in the order of the query                                 => (8)
+//   child-reports.js deliver: an amended message without its sentence                                  => (10)
 //   child-reports.js settleParent: owes of the silent ones not cleared                                 => (1) never comes to rest
 //   child-reports.js settleParent: heardByMessage not asked                                            => (2)
 //   child-reports.js reportFromChild: closeTurn at once instead of at the turn's end                   => (3)
@@ -52,6 +54,7 @@ import test from "node:test";
 
 import * as store from "../electron/server/store.js";
 import { settleSoon } from "../electron/server/chats/child-reports.js";
+import { setTreeWakeNotice } from "../electron/server/chats/tree-notice.js";
 import { pendingRunInputs, running } from "../electron/server/runs/state.js";
 import { T } from "../electron/server/i18n.js";
 import { plan, withTree } from "./chat-tree-harness.mjs";
@@ -75,7 +78,7 @@ test("(1) a turn end alone is not reported; when all rest, the net wakes the par
     const lines = message.text.split("\n");
     assert.equal(lines.length, 2, message.text);
     for (const [i, c, answer] of [[0, a, "ANSWER-A"], [1, b, "ANSWER-B"]]) {
-      assert.ok(lines[i].includes(`(chat:${c.id}) — silent: `) && lines[i].includes(answer) && lines[i].includes(T("No report: it has stopped working.")), lines[i]);
+      assert.ok(lines[i].includes(`(chat:${c.id}) — silent: `) && lines[i].includes(answer) && lines[i].includes(T("It has stopped working.")), lines[i]);
     }
     assert.deepEqual([owes(a.id), owes(b.id)], [false, false], "after the net nobody owes");
     await settled();
@@ -245,6 +248,8 @@ test("(8) the net waits for a working grandchild", async () => {
     assert.deepEqual((await reports(a.id)).map((m) => m.address), [`chat:${g.id}`], "the grandchild reports to Anna");
     const top = await reports(chat.id);
     assert.deepEqual(top.map((m) => m.address), [`chat:${a.id}`], "then Anna rests, and the net wakes the parent once");
+    assert.match(top[0].text, /noted/, "with what she said to the grandchild's result");
+    assert.doesNotMatch(top[0].text, /ANSWER-A/, "not with her answer from before: she was about to be woken");
   });
 });
 
@@ -273,12 +278,13 @@ test("(9) a person's message makes nobody owe; the parent's does, and only a rep
     assert.equal(got.length, 2, "one wake for both");
     assert.equal(got[1].state, undefined, "its newest word is silence: no state on the message");
     assert.ok(got[1].text.endsWith(T`Reported before (${"done"}): ${"TWO"}`), got[1].text);
-    assert.ok(got[1].text.includes(T("No report: it has stopped working.")), `the second question got no report, and the net says so: ${got[1].text}`);
+    assert.ok(got[1].text.includes(T("It has stopped working.")), `the second question got no report, and the net says so: ${got[1].text}`);
   });
 });
 
 test("(10) two reports while the parent is busy are one message, read after its turn", async () => {
   await withTree(async ({ chat, kid, write, reports, gate, waitForTruthy, waitForQuiet, turns }) => {
+    setTreeWakeNotice(1); // every delivery carries the sentence against endless back and forth
     await write(chat.id, [["gate", "parent"], ["say", "p"]]);
     await gate.reached("parent");
     const a = await kid(chat.id, "Anna", [["report", "done", "RESULT-A"], ["say", "a"]]);
@@ -296,6 +302,7 @@ test("(10) two reports while the parent is busy are one message, read after its 
     const read = turns().filter((t) => t.text.includes("RESULT-A") && !t.text.includes("PLAN="));
     assert.equal(read.length, 1, "read in one turn, and the digest does not repeat it");
     assert.equal(read[0].text.split("RESULT-A").length, 2);
+    assert.equal(read[0].text.split("[cbase — 1 ").length, 2, "adding to a message keeps what stood behind it");
   });
 });
 

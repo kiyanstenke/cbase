@@ -32,7 +32,7 @@ const childChatTools = [
       + "'start': `task` is the child's first message and it runs at once — write it completely, the child does not see your history unless `fork: true`. It works in your project and instance, with your provider, model and effort unless you name others. "
       + "`worktree: true` = an own git worktree and branch: use it when children change code in parallel; you merge the branch only if your task needs that. "
       + "A child reports by itself, the end of its turn alone is not reported. Its report arrives here as a message — do not poll. `wake` decides when: each (default) = done, blocked, a question or an error at once; "
-      + "all = the results of all children started with 'all' together, once none is missing, the rest at once; never = only in front of your next turn. If your children stop without a report, you hear it once (not for never). "
+      + "all = the results of all children started with 'all' together, once none is missing, the rest at once; never = only in front of your next turn. If your children come to rest without a report, you hear it once (not for never, not after a stop by the human). "
       + "Follow-up messages: cbase_agent_send to \"chat:<id>\". 'list': your children with state, last report and whether a result is still due (`owes`). 'stop': stop the run of child `chatId`. "
       + "'report' (only in a chat another chat started): `state`, `text`, `refs` go to that chat when your turn ends; the last report of a turn counts. "
       + "Use a subagent (cbase_agent) for a bounded side task, a child chat for a separate line of work the human may open, read and continue.",

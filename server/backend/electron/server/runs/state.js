@@ -17,6 +17,9 @@ const running = new Set();
 // history that is discarded, and the fresh prompt would never see the summary. So a message from this phase is
 // queued and started afterwards as a run of its own (see deliverUserPrompt and the finally in compactChatContext).
 const compacting = new Set();
+// Chats whose next turn has left the queue and has not begun yet (auto-continue.js startFollowUpRun starts it in a microtask of its
+// own): neither the queue nor `running` shows it, and whoever asks in between whether the chat still has something to do must see it.
+const followUpStarts = new Set();
 // Running Claude processes per chat (for aborting) + chats whose run was aborted on purpose.
 const runChildren = new Map(); // chatId -> ChildProcess
 const abortedRuns = new Map(); // chatId -> who stopped its turn (stopRun `by`; marks a deliberate abort)
@@ -209,4 +212,4 @@ async function waitForRunEnd(chatId, ms = 8000) {
   while (running.has(chatId) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
 }
 
-export { CAUSES, NATIVE_WAKEUP_MAX_S, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, causeFromRunKind, compacting, inputFitsIntoTheRun, runCause, pendingRunInputs, persistRunInputs, runBackground, runChildren, runContext, runTokens, loadRunInputs, runMonitorControllers, runStreamText, runWaiting, runWaitPhaseYield, running, stopRun, waitForRunEnd, workflowDecides, workflowDecidesOn, workflowDecidesOff, targetCheck, targetCheckOn, targetCheckOff };
+export { CAUSES, NATIVE_WAKEUP_MAX_S, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, causeFromRunKind, compacting, followUpStarts, inputFitsIntoTheRun, runCause, pendingRunInputs, persistRunInputs, runBackground, runChildren, runContext, runTokens, loadRunInputs, runMonitorControllers, runStreamText, runWaiting, runWaitPhaseYield, running, stopRun, waitForRunEnd, workflowDecides, workflowDecidesOn, workflowDecidesOff, targetCheck, targetCheckOn, targetCheckOff };

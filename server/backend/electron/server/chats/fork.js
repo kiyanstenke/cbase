@@ -60,6 +60,8 @@ export function forkChat(chat, { child = null } = {}) {
     throw e;
   }
   if (child) return store.getChat(forked.id);
+  // Its role is part of what this chat is (a child gets its own at the start).
+  store.setChatRole(forked.id, store.familyOf(id).role);
   // A fork begins in main — even if the original works in a copy (it does not inherit `chats.instance`); the
   // silent hint says so (its files and git states are main's, not the copy's): where the original works, where
   // the fork works, and how it switches (cbase_switch_instance; the human via the instance choice in the chat).

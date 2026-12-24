@@ -28,7 +28,7 @@ import { startLock } from "./project-lock.js";
 import { doRun } from "./do-run.js";
 import { openAskOf } from "./ask.js";
 import { historyBoundary } from "./history-boundary.js";
-import { turnWithoutHuman } from "./human-input.js";
+import { turnEvent, turnWithoutHuman } from "./human-input.js";
 import { ultracodeFollowUp } from "../chats/ultracode.js";
 
 
@@ -431,6 +431,7 @@ async function compactChatContext(chat, { auto = false, percent = 0, overruled =
     // asks the run wait row, a running turn and the waiting workflow. Caught: a throw here would replace the result of
     // the compaction in the finally, and the driver would read a successful start command as failed.
     try { drainQueue(id); } catch (e) { console.error("[compact] queue after the compaction:", id, e?.message || e); }
+    turnEvent(id, "compacted"); // no hook fires here, and the chat may have come to rest with it
   }
 }
 

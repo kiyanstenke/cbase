@@ -49,8 +49,9 @@
   `state` (done · blocked · question · error; left out for a silent child) as attributes. Several: neither, one line each,
   `- "<title>" (chat:<id>) — <state>: <text>`, where a silent child's word is `silent`; the clients read that form, never translate it. A child that OWES a result and rests
   without one is caught by the net, once (`settleParent`). Every event that can change the answer calls `settleSoon()`; a new
-  one must do so too, otherwise only the sweep in `server.js` finds it. Guards `chat-tree-reports.test.js`,
-  `chat-tree-restart.test.js`.
+  one must do so too, otherwise only the sweep in `server.js` finds it. A new kind of open work belongs into `chatRests`: what it
+  does not know there, the net takes for silence. Parents are settled from the bottom of the tree up. Guards
+  `chat-tree-reports.test.js`, `chat-tree-rests.test.js`, `chat-tree-restart.test.js`.
 - **The tree of a chat** (`tree.js`): root, members and their state (`GET /api/chats/:id/tree`), the fields `report`, `role`,
   `wakeMode` on every chat object (`withFamily`), and what a run gets of it through `../runs/tree.js`: the FIXED part in the
   system prompt (`familyPrompt`: how a child reports, the role), the changes since the chat's last turn in front of the input

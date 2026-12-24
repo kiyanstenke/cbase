@@ -21,17 +21,21 @@ import { providerForChat } from "../providers/index.js";
 import { isAgentChild } from "./genus.js";
 import { WAKING } from "./report-states.js";
 
-/** The topmost chat above `chatId` (itself without a parent). */
-export function treeRoot(chatId) {
-  let id = String(chatId);
+/** The chats above `chatId`, its parent first. */
+function above(chatId) {
+  const ids = [];
   const been = new Set(); // no loop can arise; a broken row must still not hang the server
-  for (let c = store.getChat(id); isAgentChild(c) && !been.has(c.id); c = store.getChat(id)) {
+  for (let c = store.getChat(chatId); isAgentChild(c) && !been.has(c.id); c = store.getChat(c.parentChatId)) {
     been.add(c.id);
     if (!store.getChat(c.parentChatId)) break;
-    id = c.parentChatId;
+    ids.push(c.parentChatId);
   }
-  return id;
+  return ids;
 }
+/** The topmost chat above `chatId` (itself without a parent). */
+export const treeRoot = (chatId) => above(chatId).at(-1) ?? String(chatId);
+/** How many chats stand above it. */
+export const treeDepth = (chatId) => above(chatId).length;
 
 /** `[{ chat, depth }]`: the root first, children directly below their parent, oldest first. */
 export function treeMembers(chatId) {
@@ -157,8 +161,9 @@ export function memberStarted(parentId, childId) {
 export function treeDigest(chat, toolset = "") {
   if (toolset || !chat || chat.kind !== "normal" || chat.specialRole) return null;
   const members = treeMembers(chat.id);
-  if (members.length < 2) return null;
   const before = store.familyOf(chat.id);
+  // Alone — unless it has not heard yet that the others are gone.
+  if (members.length < 2 && !Object.keys(before.seenMembers || {}).length) return null;
   const reports = store.lastReports(members.filter((m) => m.chat.id !== chat.id).map((m) => m.chat.id));
   const mark = { reportId: Math.max(before.seenReportId, newestId(reports)), members: snapshotOf(members, chat.id) };
   if (!before.seenMembers) { store.setSeen(chat.id, mark); return null; }

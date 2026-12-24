@@ -11,6 +11,8 @@ export const SILENT = "silent";
 
 /** An earlier report of the same child below a newer word of it. The state stays the raw word everywhere: agents and clients read it. */
 export const before = (r) => T`Reported before (${r.state}): ${r.text}`;
+/** Where no state word stands in front, the text of a silent child says itself that there is no report. */
+const unreported = (r) => `${T("No report.")} ${r.text}`;
 
 const oneLine = (s) => String(s).replace(/\s+/g, " ").trim();
 /** A title in a line: what looks like an address in it is none — the first one of a line leads to the child. */
@@ -30,7 +32,7 @@ export function messageOf(parts) {
   if (ids.size === 1) {
     const [newest, ...older] = [...parts].reverse();
     return buildMessage({ from: newest.title, kind: "report", address: `chat:${newest.chatId}`, state: newest.state === SILENT ? "" : newest.state,
-      text: [[newest.text, ...details(newest)].join("\n"), ...older.map((p) => [before(p), ...details({ ...p, branch: "" })].join("\n"))].join("\n\n") });
+      text: [[newest.state === SILENT ? unreported(newest) : newest.text, ...details(newest)].join("\n"), ...older.map((p) => [p.state === SILENT ? unreported(p) : before(p), ...details({ ...p, branch: "" })].join("\n"))].join("\n\n") });
   }
   return buildMessage({ from: T`${ids.size} child chats`, kind: "report", address: "",
     text: parts.map((p) => `- "${titleOf(p.title)}" (chat:${p.chatId}) — ${[`${p.state}: ${oneLine(p.text)}`, ...details(p)].join(" · ")}`).join("\n") });

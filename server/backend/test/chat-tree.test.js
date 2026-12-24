@@ -36,6 +36,9 @@
 //   child-chats.js reportChildChat: roleRefusal dropped                                            => (7)
 //   mcp/tools/childchats.js: "never" missing in the schema                                         => (8)
 //   tree.js treeDigest: the baseline written for a chat alone                                      => (9)
+//   tree.js treeDigest: nothing for a chat alone, whatever it has seen                             => (3)
+//   fork.js: the role not taken along                                                              => (2)
+//   chat-family.js trigger chat_family_gone: chat_reports not cleared                              => (7)
 process.env.CBASE_SWEEP_MS = String(24 * 3_600_000);
 
 import assert from "node:assert/strict";
@@ -115,6 +118,10 @@ test("(2) the role stands in every turn's instructions; only a person changes it
     assert.match(system(turns().at(-1)), /ROLE-TWO/);
     assert.doesNotMatch(system(turns().at(-1)), /ROLE-ONE/);
     assert.equal((await patch({ role: "" })).body.role, "", "taken away");
+    // A person's fork is the same chat once more, role included; it has no parent.
+    assert.equal((await patch({ role: "ROLE-FORK" })).status, 200);
+    const fork = (await call("POST", `/api/chats/${a.id}/fork`, {})).body;
+    assert.deepEqual([store.familyOf(fork.id).role, store.getChat(fork.id).parentChatId, store.familyOf(fork.id).owes], ["ROLE-FORK", null, false], JSON.stringify(fork).slice(0, 200));
     // A chat without a parent can have one as well — and it is no child for it.
     assert.equal((await call("PATCH", `/api/chats/${chat.id}`, { role: "LEAD" })).body.role, "LEAD");
     await write(chat.id, [["say", "c"]]);
@@ -148,6 +155,21 @@ test("(3) the digest: news once, nothing that was delivered, nothing without new
     assert.equal(blockOf(await parentTurn()), `- archived: "Bert" (chat:${b.id})`);
     assert.equal((await call("DELETE", `/api/chats/${b.id}`)).status, 200);
     assert.equal(blockOf(await parentTurn()), '- deleted: "Bert"');
+
+    // The last other one gone — deleted, or moved elsewhere: that is still told, once.
+    for (const [way, line] of [["delete", '- deleted: "Last"'], ["move", '- left the tree: "Last"']]) {
+      for (const id of store.childChatIds(chat.id)) assert.equal((await call("DELETE", `/api/chats/${id}`)).status, 200);
+      await parentTurn();
+      const last = await kid(chat.id, "Last", [["say", "x"]], { wake: "never" });
+      await waitForQuiet();
+      if (way === "delete") assert.equal((await call("DELETE", `/api/chats/${last.id}`)).status, 200);
+      else {
+        const folder = (await call("POST", "/api/chat-folders", { workspaceId: chat.workspaceId, name: "Elsewhere" })).body;
+        assert.equal((await call("PATCH", `/api/chats/${last.id}`, { folderId: folder.id })).status, 200);
+      }
+      assert.equal(blockOf(await parentTurn()), line);
+      assert.equal(blockOf(await parentTurn()), null, "once");
+    }
 
     // The limits, and a text that tries to close the fence.
     const now = Date.now();
@@ -301,6 +323,11 @@ test("(7) report: only the main agent of a child chat, with a state, a text and 
     assert.equal(store.lastReport(a.id), null, "nothing refused was kept");
     assert.equal((await report(a.id, { text: "x".repeat(REPORT_TEXT_MAX), refs: Array(REPORT_REFS_MAX).fill("a") })).status, 200);
     await waitForQuiet();
+    // Deleted, a chat leaves nothing in the three tables.
+    const left = () => ["chat_family", "chat_reports"].map((t) => db.prepare(`SELECT count(*) AS n FROM ${t} WHERE chat_id = ?`).get(a.id).n);
+    assert.deepEqual(left(), [1, 1]);
+    assert.equal((await call("DELETE", `/api/chats/${a.id}`)).status, 200);
+    assert.deepEqual(left(), [0, 0]);
   });
 });
 

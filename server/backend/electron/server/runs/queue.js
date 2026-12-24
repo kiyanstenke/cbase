@@ -534,7 +534,7 @@ async function controlNow(chat) {
       // the foreign row: the task the chat was waiting for would be gone without a word. cancelAutoContinue also
       // closes a hanging schedule run and workflow; it does NOT start the next entry (`controlActive`), the collective
       // run starts that itself.
-      cancelAutoContinue(id, { note: T(
+      cancelAutoContinue(id, { by: "steer", note: T(
         "Steered — the parked continuation was discarded; the queued messages run now.") });
     }
     // One user row per message: the separation is what one wants to see in the history. Only the prompt to the model

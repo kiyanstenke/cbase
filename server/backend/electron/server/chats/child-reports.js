@@ -10,10 +10,14 @@
 //   once; `never` — nothing goes, the parent reads it in its digest (./tree.js). working and stopped never wake.
 //   OWES: the parent waits for a result. Set at the start and by every message of the DIRECT parent; what a person writes in the child
 //   sets nothing. Settled by done/blocked/question/error, a stop, the archive, leaving the family (the last two in the database) — and
-//   by the net. A report from before the parent's newest message settles nothing, nor does one while such a message still waits.
+//   by the net. A report from before the parent's newest message settles nothing, nor does one — or a stop — while such a message still
+//   waits. No end of the work: steering (the next turn goes on with it) and a usage limit (its turn goes on after the reset).
 //   THE NET: all children (each/all) rest with everything below them, and one still owes ⇒ the parent is woken ONCE, with what was
 //   held back and the last answer of the silent ones; after that they owe nothing. A silent child whose last word was a MESSAGE to the
 //   parent has been heard: it owes nothing, and nobody is woken a second time.
+//   RESTING (chatRests): nothing goes on by itself. Who waits for a person rests — a question or an approval card, a workflow at its gate.
+//   LEAVING for good (a person moves or deletes the child): what the parent had not got yet goes to it first (leavesFamily). An archived
+//   parent gets nothing; brought back it reads in its digest what waited.
 //   A parent that is working on a turn itself gets nothing in its middle, at any provider: reports wait in its queue and become ONE
 //   message, read when that turn is over. Whether "all" are done or have fallen silent is not even asked before — it may be about to
 //   start the next child or to answer one.
@@ -24,22 +28,25 @@
 //   answer: the end of a run, a stop, the archive, deletion, a detach, the end of background work. Coalesced on a microtask, so it sees
 //   the state behind the event (queue started, chat out of `running`). The server's sweep calls it too: for what ends without an event
 //   (a goal check, a wakeup taken back). Without an open debt or report it is one query.
+//   Parents are settled from the bottom of the tree up: a report may set the chat above to work again.
 //   A report the parent has not read yet (it stands in its queue) is added to, not joined by a second message.
 
 import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { broadcast } from "../runtime/sse.js";
-import { amendReport, deliverUserPrompt, startableEntries } from "../runs/queue.js";
+import { amendReport, controlActive, deliverUserPrompt, startableEntries } from "../runs/queue.js";
 import { readMessage } from "../runs/message-marker.js";
-import { pendingRunInputs, runWaiting, running, targetCheck, workflowDecides } from "../runs/state.js";
+import { compacting, followUpStarts, pendingRunInputs, runWaiting, running, targetCheck, workflowDecides } from "../runs/state.js";
 import { endingWork } from "../runs/background.js";
 import { wakeupOf } from "../runs/wakeup.js";
 import { openAskOf } from "../runs/ask.js";
+import { pendingPermissions } from "../runs/permissions.js";
 import { messageFrame } from "../workflows/graph-message.js";
 import { MESSAGE_OUT, sentCard } from "../communication/sent-card.js";
 import { isAgentChild } from "./genus.js";
 import { SILENT, before, messageOf } from "./report-message.js";
 import { AGENT_STATES, WAKING } from "./report-states.js";
+import { treeDepth } from "./tree.js";
 import { nextWake, wakesHuman, wakesProgress } from "./tree-notice.js";
 
 export const REPORT_TEXT_MAX = 2000;
@@ -74,7 +81,7 @@ export function reportFromChild(chat, b) {
 }
 
 // ── The end of a turn ───────────────────────────────────────────────────────────────────────────────────────────────────
-const failed = new Map(); // chatId → the error its turn's result carried
+const failed = new Map(); // chatId → `{ text, limit }`: the error its turn's result carried; `limit` = the turn stands at a usage limit
 const resting = new Set(); // chats whose turn is through while their process still waits
 
 const fromParent = (chat, display) => { const m = readMessage(display); return m?.kind === "agent" && m.address === `chat:${chat.parentChatId}`; };
@@ -84,7 +91,7 @@ const parentWaits = (chat, inputs) => (pendingRunInputs.get(chat.id) || []).some
 /** The turn of `chatId` is over: its last report counts. `stopped`: ended by a person, the parent or a cancelled workflow. */
 function closeTurn(chatId, { error = "", stopped = false, inputs = [] } = {}) {
   const through = resting.delete(chatId);
-  const problem = error || failed.get(chatId) || "";
+  const problem = error || failed.get(chatId)?.text || "";
   failed.delete(chatId);
   const chat = store.getChat(chatId);
   if (!chat) return;
@@ -95,9 +102,10 @@ function closeTurn(chatId, { error = "", stopped = false, inputs = [] } = {}) {
   if (stopped) {
     // The stop of a process whose turn had come to its end (a command in the background) says nothing about the work.
     if (through && !last && !family.owes) return;
+    const waits = parentWaits(chat, inputs); // a newer message of the parent follows the stop: its result is still due
     store.addReport(chatId, { state: "stopped", text: last ? last.text : T("Stopped before a report."), refs: last?.refs || [] });
     store.closeTurnReports(chatId);
-    store.clearOwes(chatId);
+    if (!waits) store.clearOwes(chatId);
     listChanged(chatId);
     return;
   }
@@ -114,13 +122,17 @@ function closeTurn(chatId, { error = "", stopped = false, inputs = [] } = {}) {
 }
 
 /** Observer of the turns inside a run (runs/human-input.js setTurnStepObserver). */
-export function turnEvents({ chatId, event, inputs = [], follows = false, text = "" }) {
-  if (event === "fails") { if (text) failed.set(chatId, text); else failed.delete(chatId); return; }
+export function turnEvents({ chatId, event, inputs = [], follows = false, text = "", limit = false }) {
+  if (event === "fails") { if (text) failed.set(chatId, { text, limit }); else failed.delete(chatId); return; }
   if (event === "works") { resting.delete(chatId); return; }
-  if (event === "rests") { closeTurn(chatId); resting.add(chatId); settleSoon(); return; }
+  if (event === "compacted") { settleSoon(); return; }
+  // A turn at a usage limit is not over, although its process may stay open for a command in the background: it goes on after the
+  // reset. Whether it does is known at the end of the run (runOver).
+  const atLimit = failed.get(chatId)?.limit === true;
+  if (event === "rests") { if (atLimit) return; closeTurn(chatId); resting.add(chatId); settleSoon(); return; }
   if (event !== "begins") return;
   // The turn before it ended in the same run: no hook fired between the two.
-  if (follows) { closeTurn(chatId, { inputs }); settleSoon(); }
+  if (follows && !atLimit) { closeTurn(chatId, { inputs }); settleSoon(); }
   else { failed.delete(chatId); resting.delete(chatId); }
   if (inputs.some((e) => e.cause === "user")) wakesHuman(chatId);
 }
@@ -140,9 +152,9 @@ export function runEnded({ chat, abandoned = false } = {}) {
   settleSoon();
 }
 
-/** Hook "afterLimitCancel": the parked turn will not go on — cancelled by a person, or given up by the server. */
-export function parkedOver({ chat, row, kind = "cancel", reason = "" } = {}) {
-  if (chat?.id && row?.kind === "run") closeTurn(chat.id, kind === "cancel" ? { stopped: true } : { error: reason || T("The turn stopped at a usage limit and does not continue.") });
+/** Hook "afterLimitCancel": the parked turn will not go on — cancelled by a person, given up by the server, or steered (as in runOver). */
+export function parkedOver({ chat, row, kind = "cancel", reason = "", by = "" } = {}) {
+  if (chat?.id && row?.kind === "run") closeTurn(chat.id, by === "steer" ? {} : kind === "cancel" ? { stopped: true } : { error: reason || T("The turn stopped at a usage limit and does not continue.") });
   settleSoon();
 }
 
@@ -151,16 +163,39 @@ export function parkedOver({ chat, row, kind = "cancel", reason = "" } = {}) {
 export function messageSent(fromId, target) {
   if (isAgentChild(target) && target.parentChatId === fromId) store.setOwes(target.id);
 }
-/** The parent stopped a child that was not running: it waits for nothing any more. */
+/** The parent stopped a child that was not running: it waits for nothing any more — except for an answer to a message still to be read. */
 export function parentStopped(childId) {
-  store.clearOwes(childId);
+  const child = store.getChat(childId);
+  if (child && !parentWaits(child, [])) store.clearOwes(childId);
   settleSoon();
 }
+/**
+ * A child is about to leave its family for good (a move by a person, its deletion): what waits for its siblings, or for the end of its
+ * running turn, goes to the parent now — afterwards nothing leads there any more.
+ */
+export function leavesFamily(child) {
+  if (!isAgentChild(child)) return;
+  const said = store.openTurnReports(child.id).at(-1);
+  const report = said && WAKING.has(said.state) && store.familyOf(child.id).wakeMode !== "never" ? said : store.dueReport(child.id);
+  const parent = report ? store.getChat(child.parentChatId) : null;
+  if (parent && !parent.archivedAt && deliver(parent, [reportPart(child, report)])) store.reportsDelivered([report.id]);
+}
 
+const cardsOf = (id) => [...pendingPermissions.values()].filter((p) => p.chatId === id);
+/** Does it stand at an approval card? One of an agent in the background holds only that agent. */
+const standsAtCard = (id) => cardsOf(id).some((p) => !p.agent?.background);
+/** Background work that goes on by itself: not an agent at an approval card, not a graph workflow that waits for a person. */
+function workGoesOn(id) {
+  const held = new Set(cardsOf(id).map((p) => p.agent?.id));
+  return endingWork(id).some((z) => (z.kind === "agent" ? !held.has(z.agentId) : z.kind === "graphWorkflow" && z.childChatId ? !chatRests(z.childChatId) : true));
+}
 /** Does this chat do nothing more by itself? Waiting for a person counts as resting. */
 function chatRests(id) {
-  if (running.has(id) || targetCheck.get(id) || workflowDecides.has(id)) return false;
-  if (startableEntries(id, pendingRunInputs.get(id) || []).length || endingWork(id).length || wakeupOf(id)) return false;
+  if (standsAtCard(id)) return true;
+  // Its next turn is on its way: taken out of the queue, or held by a steering that waits for the end of the old one.
+  if (followUpStarts.has(id) || controlActive.has(id)) return false;
+  if (running.has(id) || compacting.has(id) || targetCheck.get(id) || workflowDecides.has(id)) return false;
+  if (startableEntries(id, pendingRunInputs.get(id) || []).length || workGoesOn(id) || wakeupOf(id)) return false;
   if (store.getWorkflowRun(id)?.status === "running") return false;
   const waits = store.getPendingResume(id)?.kind;
   if (waits === "run" || waits === "judge") return false;
@@ -207,6 +242,9 @@ export function settleSoon() {
     asked = false;
     let parents = [];
     try { parents = store.parentsToSettle(); } catch (e) { console.error("[child-reports]", e?.message || e); }
+    // From the bottom up: a report that wakes a child is delivered before the chat above asks whether that child has come to rest.
+    const depth = new Map(parents.map((id) => [id, treeDepth(id)]));
+    parents.sort((a, b) => depth.get(b) - depth.get(a));
     for (const id of parents) {
       try { settleParent(id); } catch (e) { console.error(`[child-reports] ${id}: not settled:`, e?.message || e); }
     }
@@ -249,7 +287,7 @@ function silentPart(chat) {
   const answerId = newest(["assistant"]);
   const answer = answerId > newest(["user"]) ? String(store.getMessageRow(chat.id, answerId)?.text || "").trim() : "";
   const text = [
-    openAskOf(chat.id) ? T("No report: it waits for an answer from the person.") : T("No report: it has stopped working."),
+    openAskOf(chat.id) || standsAtCard(chat.id) ? T("It waits for an answer from the person.") : T("It has stopped working."),
     answer ? `${T("Its last answer")}: ${answer.length > LAST_ANSWER_MAX ? `${answer.slice(0, LAST_ANSWER_MAX)} ${T("[… cut — read the rest with cbase_agents_list, view 'chat']")}` : answer}` : T("It gave no final answer."),
   ].join("\n");
   return { chatId: chat.id, title: (chat.title || "Chat").trim(), state: SILENT, text, refs: [], ...place(chat) };

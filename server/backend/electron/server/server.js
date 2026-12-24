@@ -684,7 +684,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     // notification; the decision ends the wait.
     registerHook("beforePermission", graphApprovalRequestHook, { name: "graph-workflow" });
     registerHook("afterPermission", approvalRulingHook, { name: "approval-ruling" });
-    registerHook("beforePermission", scheduledApprovalRequest, { name: "scheduled-approval" });       // coding card in a scheduled turn → note
+    // Coding card in a scheduled turn → note. A chat that stands at a card waits for a person: a parent may wait for it in vain.
+    registerHook("beforePermission", (e) => { settleSoon(); return scheduledApprovalRequest(e); }, { name: "scheduled-approval" });
     registerHook("afterPermission", scheduledApprovalRuling, { name: "scheduled-approval" });      // its note is done
     registerHook("afterPermission", graphApprovalRulingHook, { name: "graph-workflow" });
     // Restart-grace order — the first hooks are deliberately first:

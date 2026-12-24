@@ -123,8 +123,9 @@
 //   turnEnd             fires in the place of "end" while background work of the chat is still open (see header). The
 //                       same payload
 //   afterLimitCancel    a chat's wait row is discarded (auto-continue.js cancelAutoContinue: user, toggle, attempt
-//                       cap, situation), the chat is not running. payload { chat, row, note, kind, reason } — `kind`
-//                       (who discards: "cancel" the human, otherwise the machine) and `reason` (the wording)
+//                       cap, situation), the chat is not running. payload { chat, row, note, kind, reason, by } — `kind`
+//                       (who discards: "cancel" the human, otherwise the machine), `reason` (the wording) and `by`
+//                       ("steer": discarded FOR the messages that run now, as in stopRun)
 //   inputDismissed      the human discarded a queued entry — ONLY runs/queue.js cancelRunInput.
 //                       payload { chatId, entry }
 //   afterCompactResume  a parked compaction was caught up and not limited again (auto-continue.js

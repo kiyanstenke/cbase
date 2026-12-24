@@ -14,7 +14,7 @@ import { recordNotice } from "../services.js";
 import { autoContinueEnabled, autoContinueFiring, autoContinueSweepMs, autoContinueTimers, clearAutoContinueTimer, clockText, gateFreeByMeasurement, gateFreeForAllByMeasurement, creditGateOn, limitGroupText, limitWindowsFor, parkOrQueue, lockingWindow, waitTimeFor, rowMayWrite } from "./limit-gate.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { compactChatContext, goalGateAfterRun, targetResumptionDropped } from "./post-run.js";
-import { CAUSES, abortedRuns, compacting, pendingRunInputs, persistRunInputs, running, workflowDecides } from "./state.js";
+import { CAUSES, abortedRuns, compacting, followUpStarts, pendingRunInputs, persistRunInputs, running, workflowDecides } from "./state.js";
 import { startRun } from "./do-run.js";
 import { fireHooks, turnout } from "./hooks.js";
 import { emitPendingInputs, controlActive, takeNextRunInput } from "./queue.js";
@@ -128,11 +128,14 @@ function scheduleAutoContinue(row, { now = Date.now() } = {}) {
 // without a responder the own turn starts.
 function startFollowUpRun(chatId, next) {
   if (!next) return false;
+  followUpStarts.add(chatId);
   queueMicrotask(() => {
-    const current = store.getChat(chatId);
-    if (!current) return;
-    if (turnout("followUpRun", { chat: current, next }) !== undefined) return;
-    startRun(current, next.prompt, { attachments: next.attachments, cause: next.cause || "user", inputs: next.inputs || [] });
+    try {
+      const current = store.getChat(chatId);
+      if (!current) return;
+      if (turnout("followUpRun", { chat: current, next }) !== undefined) return;
+      startRun(current, next.prompt, { attachments: next.attachments, cause: next.cause || "user", inputs: next.inputs || [] });
+    } finally { followUpStarts.delete(chatId); }
   });
   return true;
 }
@@ -236,7 +239,7 @@ function clearAwayOnlyReadable(chatId) {
 //   · The QUEUE gets a runner: what was queued behind the row has nobody left to start it without it.
 // If the chat is running, its run end belongs to the running doRun (finally: schedule row with the real error text,
 // workflow, queue) — then only the row is cleared here.
-function cancelAutoContinue(chatId, { note = "", kind = "cancel", reason = "" } = {}) {
+function cancelAutoContinue(chatId, { note = "", kind = "cancel", reason = "", by = "" } = {}) {
   clearAutoContinueTimer(chatId);
   const row = store.getPendingResume(chatId);
   if (!row) return false;
@@ -248,7 +251,7 @@ function cancelAutoContinue(chatId, { note = "", kind = "cancel", reason = "" } 
   // Hook "afterLimitCancel", subscribers in this order: the scheduled end (scheduled/run.js — only a run of a job)
   // and the workflow end (workflows/driver.js — only if the row carried a workflow and it is still running); both
   // check that themselves. Synchronous.
-  fireHooks("afterLimitCancel", { chat, row, note, kind, reason: reason || note });
+  fireHooks("afterLimitCancel", { chat, row, note, kind, reason: reason || note, by });
   // During a compaction or "steering" the respective path starts itself (see there).
   if (!compacting.has(chatId) && !controlActive.has(chatId)) startFollowUpRun(chatId, takeNextRunInput(chatId));
   return true;
