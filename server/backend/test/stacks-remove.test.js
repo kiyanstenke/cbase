@@ -671,7 +671,7 @@ test("(8) server.js: hooks, setters, waker and the place in the restart-grace ti
     "setQueueWakeup(() => { storageQueueSoon(); copiesRemoveWake(); });",
     // right after in the same observer the layout job — the copies stay second.
     "end: (a) => { try { recreateTurnObserver.end(a); } finally { try { copiesRemoveTurnEnd(a); } finally { layoutAfterChat(a?.chatId); } } },",
-    "cleanUpRecreate(); copiesRemoveCleanUp();",
+    "atClose(() => stopTunnel(null), cleanUpRecreate, copiesRemoveCleanUp,",
   ]) assert.ok(server.includes(row), `server.js: ${row}`);
   const block = server.slice(server.indexOf("const restartGrace = setTimeout("), server.indexOf("}, restartGraceMs());"));
   const a = block.indexOf("copiesRestartGrace();");

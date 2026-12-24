@@ -235,7 +235,7 @@ export function outerLoopAtStart() {
   return outerLoopRunsAtStart();
 }
 
-/** `server.once("close")`: timers, tick state, cores closed silently; the rows stay (`running` ⇒ aborted at the next start). */
+/** At the server's `close`: timers, tick state, cores closed silently; the rows stay (`running` ⇒ aborted at the next start). */
 export function outerLoopAtServerEnd() {
   closed = true;
   for (const k of [...clocks.keys()]) clockFrom(k);

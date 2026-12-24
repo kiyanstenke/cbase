@@ -33,6 +33,7 @@ import { accountRoutes, codexRoutes } from "./account/routes.js";
 import { activeRunsGateRoute, activeRunsRoute } from "./runs/routes.js";
 import { autocompactNotifyRoutes, settingsRoutes } from "./settings/routes.js";
 import { broadcast, eventStreamRoute, setRunState, sse } from "./runtime/sse.js";
+import { cleanersAtClose } from "./runtime/at-close.js";
 import { chatCreateRoute, chatFolderRoutes, chatListRoute, chatRoutes } from "./chats/routes.js";
 import { devtoolRoutes, vscodeTunnelRoutes } from "./devtools/routes.js";
 import { describeProfile } from "./devtools/browser-names.js";
@@ -1003,8 +1004,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     } catch (e) { console.warn(`[vscode] git.path not set: ${e?.message || e}`); }
   }
   // Also the marks of the recreate — they belong to the server run (in tests many servers run in one process; a new start re-checks
-  // in the restart grace). In the SAME listener: an eleventh "close" listener triggered the MaxListenersExceededWarning at every
-  // start (Node warns from the eleventh). Likewise the observer of the project containers (stream, restart, tick) and the
+  // in the restart grace). Everything that belongs to the server run goes through `atClose`, never through a "close" listener of its
+  // own (runtime/at-close.js). Likewise the observer of the project containers (stream, restart, tick) and the
   // OpenRouter catalog tick — they belong to the server run like the ticks.
   // The event-loop watch: only in operation (ops marker) — the file lives on the volume (`<data>/logs/eventLoop.jsonl`) and
   // survives the gateway's replacement of the container. Not in the test bench: dozens of servers run under load in one process
@@ -1012,7 +1013,9 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   const watchStop = projectboxOps() ? startLoopWatch({ file: path.join(DIRS.data, "logs", "eventLoop.jsonl") }) : null;
   // The own browsers belong to the server run too (in tests many servers run in one process) — "serverEnd" has already closed them
   // in operation; here the close without endServer (test bench, measuring bench).
-  server.on("close", () => { stopTunnel(null); cleanUpRecreate(); copiesRemoveCleanUp(); stopResumption("server closed"); stopVscodeUpfront(); stopCatalog(); watchStop?.(); void closeAllUserBrowsers(); });
+  const atClose = cleanersAtClose(server);
+  atClose(() => stopTunnel(null), cleanUpRecreate, copiesRemoveCleanUp, () => stopResumption("server closed"), stopVscodeUpfront, stopCatalog,
+    () => watchStop?.(), () => { void closeAllUserBrowsers(); });
 
   // Listen only after the provider migration (it waits at most 10 s for the catalog and never throws).
   // Before it, synchronously, the late booking after a crash (runs/lateBooking.js): what interrupted main turns and running
@@ -1058,7 +1061,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
         restartGraces += 1;
       }, restartGraceMs());
       restartGrace.unref?.();
-      server.once("close", () => clearTimeout(restartGrace));
+      atClose(() => clearTimeout(restartGrace));
       // Waiting continuations at the usage limit: timers alone do not suffice over hours/days (suspend, time jumps) — hence
       // additionally a quiet tick. It belongs to the SERVER RUN like the three ticks below: `unref` alone lets it keep running
       // after server.close, and in a test file with fourteen server lives fourteen sweepers swept over the wait rows of the last
@@ -1073,40 +1076,35 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
         wakeParkedIfFree().catch((e) => console.error("[limit] early wake-up (parked agents):", e?.message || e));
       }, autoContinueSweepMs());
       sweeper.unref?.();
-      server.once("close", () => clearInterval(sweeper));
+      atClose(() => clearInterval(sweeper));
       // The tick of the graph wait queue — like the sweeper on the server run. It catches locks that free without a run ending
       // (deleted holder chat, orphaned lock); the usual path is the wake-up above. Also the tick of the shared arbiter (graph
       // starts and copies) — for the storage gate the MAIN path.
       const graphTick = setInterval(() => { try { wakeStorageQueue(); } catch (e) { console.error("[storage-queue] tick:", e?.message || e); } }, graphTickMs());
       graphTick.unref?.();
-      server.once("close", () => clearInterval(graphTick));
+      atClose(() => clearInterval(graphTick));
       // The wakeups of parked subagents also belong to the server run: at the end all open agent cores are closed, their agents
       // stopped, every wakeup gone.
-      server.once("close", () => { try { agentsAtServerEnd(); } catch (e) { console.error("[agent] server end:", e?.message || e); } });
-      // Likewise the clocks of the wakeups (runs/wakeup.js) — the stock stays, the next run sets them anew. ONE acceptor for both
-      // (the number of close acceptors is at the edge of the MaxListeners warning).
-      server.once("close", () => {
-        try { monitorsAtServerEnd(); } catch (e) { console.error("[monitor] server end:", e?.message || e); }
-        try { wakeupAtServerEnd(); } catch (e) { console.error("[wakeup] server end:", e?.message || e); }
-      });
+      atClose(agentsAtServerEnd);
+      // Likewise the clocks of the wakeups (runs/wakeup.js) — the stock stays, the next run sets them anew.
+      atClose(monitorsAtServerEnd, wakeupAtServerEnd);
       // The dynamic workflows also belong to the server run: what an earlier run left as "running" is interrupted (the
       // "restartGrace" hook continues it — until then `busy` would not stand); at the end all runs are interrupted, their agents
       // ended, no sandbox timer remains.
       try { const n = dynWorkflowsAtStart(); if (n) console.log(`[dynworkflow] ${n} run(s) from the last server run interrupted`); } catch (e) { console.error("[dynworkflow] start:", e?.message || e); }
-      server.once("close", () => { try { dynWorkflowsAtServerEnd(); } catch (e) { console.error("[dynworkflow] server end:", e?.message || e); } });
+      atClose(dynWorkflowsAtServerEnd);
       // The outer loop: a run an earlier process left as `running` has no core any more — SYNCHRONOUSLY `aborted` (until the
       // restart grace `busy` would stand on it); `parked` stays, the restart grace sets the wakeup. At the end everything goes
       // silent (cores, clocks, wakeups); the rows stay. The tick (interval, times of day, safety net for parked ones) belongs to
       // the server run like the ticks below.
       try { const n = outerLoopAtStart(); if (n) console.log(`[outer-loop] ${n} run(s) from the last server run aborted`); } catch (e) { console.error("[outer-loop] start:", e?.message || e); }
-      server.once("close", () => { try { outerLoopAtServerEnd(); } catch (e) { console.error("[outer-loop] server end:", e?.message || e); } });
+      atClose(outerLoopAtServerEnd);
       const outerLoopTimer = setInterval(() => { try { outerLoopTick(); } catch (e) { console.error("[outer-loop] tick:", e?.message || e); } }, OUTER_LOOP_TICK_MS());
       outerLoopTimer.unref?.();
-      server.once("close", () => clearInterval(outerLoopTimer));
+      atClose(() => clearInterval(outerLoopTimer));
       // The tick of the OpenRouter amounts: ask for missing amounts (generation id) or estimate at the catalog price — every 10
       // min, on the server run like the ticks here (account/openrouter-inquiry.js).
-      const amountTickFrom = startAmountTick();
-      server.once("close", () => amountTickFrom());
+      atClose(startAmountTick());
       // The auto-archive tick — the same kind, on the SERVER RUN: a timer of an ended server would otherwise archive chats of the
       // next in a test. Hourly (CBASE_AUTO_ARCHIVE_MS); switched off (default) a pass does nothing. Once immediately only after a
       // PUT that switches it on — not at start, the first tick comes after an interval. The pass is asynchronous (in small
@@ -1115,17 +1113,17 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
         autoArchiveCycle().catch((e) => console.error("[auto-archive] tick:", e?.message || e));
       }, autoArchiveTickMs());
       autoArchiveTimer.unref?.();
-      // ONE "close" listener for it and the tick of the scheduled jobs (below): an eleventh listener triggered the
-      // MaxListenersExceededWarning at every start (see the shared listener before `server.listen`). A running pass of the
-      // auto-archive stops at the next portion — it would otherwise keep writing after the server end.
+      // A running pass of the auto-archive stops at the next portion — it would otherwise keep writing after the server end.
+      atClose(() => clearInterval(autoArchiveTimer), haltAutoArchive);
       // The scheduled jobs: at start clean up runs an earlier server run left as "running" (parked counts as running), then the
-      // tick. The "close" listener is the auto-archive's.
+      // tick.
       try { graphWaitsAtStart(); } catch (e) { console.error("[graph-background] open waits:", e?.message || e); }
       try { scheduledAtStart(); } catch (e) { console.error("[scheduled] cleanup:", e?.message || e); }
       const scheduledTimer = setInterval(() => {
         try { scheduledTick(); } catch (e) { console.error("[scheduled] tick:", e?.message || e); }
       }, SCHEDULED_CHECK_MS());
       scheduledTimer.unref?.();
+      atClose(() => clearInterval(scheduledTimer));
       // The agenda's sweep (agenda/auto-archive.js): finished top-level points go to the archive after a week — once shortly after
       // the start (a legacy agenda is cleaned up right away), then hourly; on the server run like the ticks above.
       const agendaSweep = () => { try { const n = sweepAgendaArchive(); if (n) console.log(`[agenda] ${n} finished subtree(s) archived`); } catch (e) { console.error("[agenda] sweep:", e?.message || e); } };
@@ -1133,7 +1131,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
       agendaSweepFirst.unref?.();
       const agendaSweepTimer = setInterval(agendaSweep, agendaSweepTickMs());
       agendaSweepTimer.unref?.();
-      server.once("close", () => { clearInterval(autoArchiveTimer); haltAutoArchive(); clearInterval(scheduledTimer); clearTimeout(agendaSweepFirst); clearInterval(agendaSweepTimer); });
+      atClose(() => clearTimeout(agendaSweepFirst), () => clearInterval(agendaSweepTimer));
     });
   }));
 }
