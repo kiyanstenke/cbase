@@ -557,9 +557,10 @@ const outerLoopLastFinishedRun = (agentId, chatId) =>
     ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(String(agentId ?? ""), String(chatId ?? "")));
 
 // The last run of this pair that says something about its track (outerloop/track.js): `finished`, or `error` after
-// the core has worked (`input` > 0 — a start that failed at the gate, spawn or provider says nothing about the track).
+// the core has worked — it wrote something (`output` > 0) or called a tool (`calls`). Not `input`: a run stopped mid-turn may
+// know its input only later or never, and a start that failed at the gate, spawn or provider says nothing about the track.
 const outerLoopLastTrackRun = (agentId, chatId) =>
-  runFrom(db.prepare(`SELECT * FROM outer_loop_runs WHERE agent_id = ? AND chat_id = ? AND (state = 'finished' OR (state = 'error' AND input > 0))
+  runFrom(db.prepare(`SELECT * FROM outer_loop_runs WHERE agent_id = ? AND chat_id = ? AND (state = 'finished' OR (state = 'error' AND (output > 0 OR calls <> '[]')))
     ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(String(agentId ?? ""), String(chatId ?? "")));
 
 const outerLoopRunningOn = (agentId, chatId) =>

@@ -1,15 +1,18 @@
 // The track of a gap-free agent (outerloop/track.js). Failure mode: the timeline agent of a main chat failed on its track
 // (step cap of the loop engine), the watermark stood still and every next run read the same track — about 1.3 M tokens per
 // attempt, without end.
-//   (1) The rule from the rows: none => 0, `error` with work => +1, `finished` => -1, `error` without work (input 0) does not
-//       count, an agent that is not gap-free always reads in full; `capOnStage` halves per stage, never below 1
+//   (1) The rule from the rows: none => 0, `error` with work => +1, `finished` => -1, `error` without work (no output, no
+//       logged call) does not count, an agent that is not gap-free always reads in full; `capOnStage` halves per stage, never below 1
 //   (2) The input on stage s is shorter, starts at the same place and carries at least one line — also on STAGE_MAX
 //   (3) Over the real run: after a failed run on stage 1 the next one starts on stage 2 and reads exactly the track of stage 2;
 //       the follow-up runs grow back stage by stage (2, 1, 0, ...) and read the whole track
 //   (4) If STAGE_MAX failed too, the smallest track is skipped — visibly (a `finished` row with a reason, the watermark right
 //       behind that track), then it continues on stage STAGE_MAX - 1; counter-check: a failure without work on STAGE_MAX
 //       skips nothing
-// Counter-test: without `stage` on the row and `nextStage`, (1) to (4) turn red.
+//   (5) A real stop by the brake on a metered provider: the run is stopped mid-turn, its exact consumption comes only after its end —
+//       the failure counts for the track all the same, the late sum stands in the row, and usage_events carries it once
+// Counter-test: without `stage` on the row and `nextStage`, (1) to (4) turn red. store outerLoopLastTrackRun with `input > 0` instead of
+// output or calls => (1) red; outerloop/run.js without `atLateConsumption` => (5) red (input 0 in the row).
 //
 // Run (alone): CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_SWEEP_MS=2000 CBASE_AGENT_STALL_MS=3600000
 // CBASE_MAIN_AGENT_WAIT_MS=3600000 CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/outerloop-track.test.js
@@ -24,6 +27,8 @@ import * as store from "../electron/server/store.js";
 import { timelineAgentId } from "../electron/server/outerloop/seed.js";
 import { FRAME_IDENTIFIER_LINE, buildInput } from "../electron/server/outerloop/input.js";
 import { STAGE_MAX, capOnStage, nextStage } from "../electron/server/outerloop/track.js";
+import { TIMELINE_SAME_FAIL } from "../electron/server/outerloop/calls.js";
+import { db } from "../electron/server/store/db.js"; // a live binding — read only after the server has started
 import { outerLoopCoreCount, startOuterLoopRun } from "../electron/server/outerloop/run.js";
 import { fakeClaude, withAgentsServer } from "./agent-harness.mjs";
 
@@ -55,10 +60,10 @@ function longTrack(chatId, n = 40, t0 = 10_000) {
 }
 const seenIn = (text) => [...text.matchAll(/ · row (\d+)\] /g)].map((m) => Number(m[1]));
 // A finished run row without a process: as run.js writes it at the end.
-function row(agentId, chatId, { state, stage, input = 0, until = 0, from: start = 0 }) {
+function row(agentId, chatId, { state, stage, input = 0, output = 0, calls = [], until = 0, from: start = 0 }) {
   const id = crypto.randomUUID();
   store.createOuterLoopRun({ id, agentId, chatId, trigger: "quiet", fromMessageId: start, stage });
-  assert.ok(store.outerLoopRunEnd(id, { state, input, ...(state === "finished" ? { untilMessageId: until } : {}), error: state === "error" ? "Step cap of the loop engine reached" : "" }));
+  assert.ok(store.outerLoopRunEnd(id, { state, input, output, calls, ...(state === "finished" ? { untilMessageId: until } : {}), error: state === "error" ? "Step cap of the loop engine reached" : "" }));
   return store.outerLoopRun(id);
 }
 function effective(ws, chat) {
@@ -74,23 +79,25 @@ test("(1) the rule from the rows: error with work +1, finished -1, error without
     const c = newChat(ctx.ws.id, { projectId: proj.id });
     const tla = store.outerLoopTimelineAgent(ctx.ws.id);
     assert.equal(nextStage(tla, c), 0, "without a run: full track");
-    row(tla.id, c.id, { state: "error", stage: 0, input: 900_000 });
+    row(tla.id, c.id, { state: "error", stage: 0, input: 900_000, output: 700 });
     assert.equal(nextStage(tla, c), 1, "failed after work: half track");
     row(tla.id, c.id, { state: "error", stage: 1, input: 0 });
     assert.equal(nextStage(tla, c), 1, "a failure without work (gate, spawn, provider) says nothing about the track");
+    row(tla.id, c.id, { state: "error", stage: 1, input: 900 });
+    assert.equal(nextStage(tla, c), 1, "an answer that never came (input only) likewise");
     row(tla.id, c.id, { state: "aborted", stage: 3 });
     assert.equal(nextStage(tla, c), 1, "an aborted run likewise");
-    row(tla.id, c.id, { state: "error", stage: 1, input: 5 });
-    assert.equal(nextStage(tla, c), 2);
+    row(tla.id, c.id, { state: "error", stage: 1, calls: [{ tool: "cbase_timeline_write", ok: false, error: "400 KIND" }] });
+    assert.equal(nextStage(tla, c), 2, "a logged call is work, even without a known consumption");
     row(tla.id, c.id, { state: "finished", stage: 2, until: 1 });
     assert.equal(nextStage(tla, c), 1, "after a finished one a stage larger — not straight back to full");
     row(tla.id, c.id, { state: "finished", stage: 0, until: 1 });
     assert.equal(nextStage(tla, c), 0, "never below 0");
-    row(tla.id, c.id, { state: "error", stage: STAGE_MAX, input: 5 });
+    row(tla.id, c.id, { state: "error", stage: STAGE_MAX, output: 5 });
     assert.equal(nextStage(tla, c), STAGE_MAX + 1, "beyond STAGE_MAX means skip");
     // Only the gap-free agent has a track — the summarizer always reads in full, even after a failure.
     const summarizer = store.outerLoopSummarizer(ctx.ws.id);
-    row(summarizer.id, c.id, { state: "error", stage: 0, input: 5 });
+    row(summarizer.id, c.id, { state: "error", stage: 0, output: 5 });
     assert.equal(nextStage(summarizer, c), 0);
     assert.deepEqual([0, 1, 2, 3, 4, 9].map((s) => capOnStage(12_000, s)), [12_000, 6_000, 3_000, 1_500, 750, 750], "halved per stage, capped at STAGE_MAX");
     assert.equal(capOnStage(1, STAGE_MAX), 1, "never below 1");
@@ -130,7 +137,7 @@ test("(3) over the real run: after a failure on stage 1 the next one reads the t
     const c = newChat(ctx.ws.id, { projectId: proj.id });
     const ids = longTrack(c.id);
     const a = effective(ctx.ws, c);
-    row(a.id, c.id, { state: "error", stage: 1, input: 1_300_000 });
+    row(a.id, c.id, { state: "error", stage: 1, input: 1_300_000, output: 900 });
     // What each stage would read from a watermark — the expectation, computed like the run.
     const expected = [];
     for (let start = 0, s = 2; start < ids.at(-1);) {
@@ -164,12 +171,12 @@ test("(4) if STAGE_MAX failed too, the smallest track is skipped visibly — a f
     const a = effective(ctx.ws, c);
     const small = buildInput({ agent: a, chat: store.getChat(c.id), fromId: 0, since: 0, trigger: "quiet", stage: STAGE_MAX });
 
-    // Counter-check first: the last failure on STAGE_MAX had NO work (input 0) — before it one with work on STAGE_MAX - 1.
-    row(a.id, c.id, { state: "error", stage: STAGE_MAX - 1, input: 5 });
+    // Counter-check first: the last failure on STAGE_MAX had NO work — before it one with work on STAGE_MAX - 1.
+    row(a.id, c.id, { state: "error", stage: STAGE_MAX - 1, output: 5 });
     row(a.id, c.id, { state: "error", stage: STAGE_MAX, input: 0 });
     assert.equal(nextStage(a, c), STAGE_MAX, "the stage is computed from the one with work — no skipping");
 
-    row(a.id, c.id, { state: "error", stage: STAGE_MAX, input: 5 });
+    row(a.id, c.id, { state: "error", stage: STAGE_MAX, output: 5 });
     const r = await startOuterLoopRun({ agent: a, chat: store.getChat(c.id), trigger: "quiet" });
     assert.equal(r.reason, "skipped", JSON.stringify(r));
     const jump = store.outerLoopRun(r.runId);
@@ -189,4 +196,35 @@ test("(4) if STAGE_MAX failed too, the smallest track is skipped visibly — a f
     t.diagnostic(`skipped 1–${small.untilId}; then
 ${afterwards.map((l) => `s${l.stage}`).join(" ")}`);
   }, { claude: fakeClaude({ main: OL_BODY }) });
+});
+
+// ── (5) ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// The agent on OpenRouter sends the same rejected call again and again, through the real tool.
+let rounds = 0;
+const REPEATS = { round: () => ({ toolCalls: [{ id: `call_tl_${++rounds}`, name: "mcp__cbase__cbase_timeline_write", arguments: { action: "enter", kind: "feature", title: "Checkout" } }] }) };
+test("(5) stopped by the brake on a metered provider: the failure counts for the track, the late sum stands in the row and is booked once", async (t) => {
+  await withAgentsServer(async (ctx) => {
+    const proj = await newProject(ctx, "Brake");
+    const c = newChat(ctx.ws.id, { projectId: proj.id });
+    longTrack(c.id, 4);
+    const id = timelineAgentId(ctx.ws.id);
+    store.changeOuterLoopAgent(id, { provider: "openrouter", model: "m1" });
+    store.setOuterLoopActive(id, c.id, true, 0);
+    const a = store.outerLoopAgent(id);
+    const r = await startOuterLoopRun({ agent: a, chat: store.getChat(c.id), trigger: "quiet" });
+    assert.equal(r.started, true, JSON.stringify(r));
+    await ctx.waitForTruthy(() => store.outerLoopRun(r.runId)?.state !== "running", "run ended");
+    assert.equal(nextStage(a, c), 1, "half the track next time, from the moment the run has ended");
+    await ctx.waitForTruthy(() => db.prepare("SELECT 1 FROM usage_events WHERE agent_id = ?").get(a.id), "the sum booked");
+    await ctx.waitForQuiet();
+    const run = store.outerLoopRun(r.runId);
+    t.diagnostic(`${run.error} · ${run.calls.length} calls, ${run.input}/${run.output}`);
+    assert.equal(run.state, "error");
+    assert.equal(run.calls.length, TIMELINE_SAME_FAIL);
+    // Every round reports 13 input and 6 output tokens and its amount (agent-harness.mjs harnessUsage).
+    const sum = { billing: "metered", input: 13 * TIMELINE_SAME_FAIL, output: 6 * TIMELINE_SAME_FAIL };
+    assert.deepEqual({ billing: run.billing, input: run.input, output: run.output }, sum);
+    assert.ok(Math.abs(run.cost - 0.00042 * TIMELINE_SAME_FAIL) < 1e-9, `the reported amount: ${run.cost}`);
+    assert.deepEqual(db.prepare("SELECT billing, input, output FROM usage_events WHERE agent_id = ?").all(a.id).map((z) => ({ ...z })), [sum], "booked once");
+  }, { engine: REPEATS });
 });

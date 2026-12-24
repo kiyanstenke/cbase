@@ -15,8 +15,8 @@
 // If even the smallest track fails (stage STAGE_MAX), the next stage is STAGE_MAX + 1: then this smallest track is
 // SKIPPED — a row `finished` with the reason in the error field (like "no note") and the watermark behind the track,
 // visible in the run log and in the log. The gap is thereby reported, not silent; without it the agent would be stuck on
-// this chat forever. A failure without work (`input` 0: gate, spawn, provider unreachable) does not count — it says
-// nothing about the track, and a provider outage must not skip a track.
+// this chat forever. A failure without work (no `output`, no logged call: gate, spawn, provider unreachable) does not
+// count — it says nothing about the track, and a provider outage must not skip a track.
 import * as store from "../store.js";
 
 export const STAGE_MAX = 4;
