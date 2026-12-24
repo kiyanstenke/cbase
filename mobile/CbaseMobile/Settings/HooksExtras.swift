@@ -533,6 +533,10 @@ struct HooksReadAloudSection: View {
                     .accessibilityIdentifier("tts-voice")
             } else {
                 Picker(L("Voice"), selection: $voice) {
+                    // A voice the account no longer has keeps an entry of its own: another one in its place would look like the stored one.
+                    ForEach(missingVoices, id: \.self) { id in
+                        Text(L("{voice} (no longer available)", ["voice": id])).tag(id)
+                    }
                     ForEach(voices) { entry in
                         Text(entry.name).tag(entry.id)
                     }
@@ -617,6 +621,10 @@ struct HooksReadAloudSection: View {
         }
     }
 
+    private var missingVoices: [String] {
+        (savedVoice == voice ? [voice] : [savedVoice, voice]).filter { id in !id.isEmpty && !voices.contains { $0.id == id } }
+    }
+
     private func voicesLoad() async {
         // Read-only — the stock is not touched by it. The button stands only when a key IS stored, and only a successful
         // load knows that.
@@ -625,11 +633,6 @@ struct HooksReadAloudSection: View {
         do {
             let doc: TtsVoicesDoc = try await client.get("/api/tts/voices")
             voices = doc.voices
-            // An id missing from the account list shows in the picker as an empty selection and would write an empty string on
-            // the next save — so fall back to the first voice instead of silently triggering the server's default.
-            if !voices.contains(where: { $0.id == voice }), let first = voices.first {
-                voice = first.id
-            }
             status = ""                   // the list reports success itself
         } catch {
             // A 409 ("No ElevenLabs key stored") is the right message here and needs no special handling.
