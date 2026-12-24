@@ -199,7 +199,7 @@ export async function routesScheduled(ctx) {
     const title = (b.name || instructions.split("\n").map((z) => z.trim()).find(Boolean) || "Scheduled task").slice(0, 120);
     const a = createOne({
       title, instructions, cadence: b.cadence, plan: r.plan, projectId: b.projectId || null, age: 0,
-      chat: { provider: b.provider || S.chat.provider, model: b.model || S.chat.model, effort: b.effort || S.chat.effort, permissionMode: b.permissionMode },
+      chat: { provider: b.provider || S.chat.provider, model: b.model || S.chat.model, effort: b.effort || S.chat.effort, permissionMode: b.permissionMode, instance: b.projectId && b.instance ? b.instance : null },
     });
     if (typeof b.timeZone === "string") a.timeZone = b.timeZone;
     return json(res, 201, { job: publicJob(a), chat: { ...G.chats.at(-1), archivedAt: null } });

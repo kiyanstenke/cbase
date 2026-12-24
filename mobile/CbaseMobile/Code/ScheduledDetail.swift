@@ -298,6 +298,10 @@ struct JobDialog: View {
     @State private var outcome: (cadence: ScheduledCadence, plan: ScheduledPlan)?
 
     private var fresh: Bool { job == nil }
+    /// From the live project list: a copy that is gone is no choice any more.
+    private var instances: [InstancesTree.Option] {
+        InstancesTree.chatInstanceOptions(state.activeWorkspace?.projects.first { $0.id == draft.projectId }?.instance?.treeField)
+    }
     private var selectedProvider: Provider? { providers.first { $0.id == draft.provider } }
     private var instructionsEmpty: Bool { instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var valid: Bool {
@@ -368,6 +372,8 @@ struct JobDialog: View {
                 }
             }
             .task { await prefill() }
+            .onChange(of: draft.projectId) { draft.instance = nil }
+            .onChange(of: instances.map(\.name)) { _, live in draft.instance = ChatInstanceRules.draftChoice(draft.instance, live: live) }
             .onChange(of: draft.provider) {
                 if !(selectedProvider?.models.contains(where: { $0.id == draft.model }) ?? false) {
                     draft.model = selectedProvider?.defaultModel ?? selectedProvider?.models.first?.id ?? ""
@@ -415,6 +421,13 @@ struct JobDialog: View {
                     Text(L("Workspace")).tag("")
                     ForEach(state.activeWorkspace?.projects ?? []) { Text($0.name).tag($0.id) }
                 }
+            }
+            // As in a new chat: main or a ready copy of a converted project.
+            if instances.count > 1 {
+                Picker(L("Instance"), selection: Binding(get: { draft.instance ?? InstancesTree.main }, set: { draft.instance = ChatInstanceRules.binding($0) })) {
+                    ForEach(ChatInstanceRules.entries(instances, selected: draft.instance)) { Text(verbatim: ChatInstanceChoice.title($0)).tag($0.name) }
+                }
+                .accessibilityIdentifier("scheduled-instance")
             }
             Picker(L("Permissions"), selection: $draft.permissionMode) {
                 Text(L("Full access")).tag("bypassPermissions")
@@ -489,7 +502,7 @@ struct JobDialog: View {
                 result = try await client.createScheduled(workspaceId: workspaceId, ScheduledCreation(
                     instructions: text, cadence: cadence.rawValue, plan: plan,
                     timeZone: TimeZone.current.identifier,
-                    projectId: draft.projectId.isEmpty ? nil : draft.projectId,
+                    projectId: draft.projectId.isEmpty ? nil : draft.projectId, instance: draft.instance,
                     provider: draft.provider, model: draft.model, effort: draft.effort.isEmpty ? nil : draft.effort,
                     ultracode: draft.ultracode ? true : nil,
                     permissionMode: draft.permissionMode

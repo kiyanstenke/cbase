@@ -126,4 +126,77 @@ final class ScheduledUITests: CbaseUITestBase {
         XCTAssertTrue(app.staticTexts["Test the nightly build"].waitForExistence(timeout: 8), "The new job is missing from the list")
         attach(app, "Scheduled: new job")
     }
+
+    /// In a project with copies a new job can work in one of them, like a new chat; without a choice it works in main.
+    /// Counter-test: without `instance` in `ScheduledCreation` the server is told nothing (red).
+    func testANewJobCanWorkInACopy() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, preparation: {
+            // The fixture's workspace, its project converted and with a ready copy.
+            let row: [String: Any] = ["id": Self.fixtureProjectId, "name": "Fixture project", "path": "/tmp/mobile-fixture/shop", "createdAt": 1, "instance": [
+                "identifier": "\(Self.fixtureProjectId)/main", "converted": true, "state": "ready",
+                "copies": [["identifier": "\(Self.fixtureProjectId)/copy-till", "state": "ready", "copyState": "ready"]],
+            ]]
+            _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/workspaces", "json": [[
+                "id": Self.fixtureWorkspaceId, "name": "Fixture", "path": "/tmp/mobile-fixture", "createdAt": 1, "projects": [row]]]])
+        })
+        normalizeToChatsOverview(app)
+        openCategory(app, "scheduled")
+        XCTAssertTrue(app.staticTexts["scheduled-empty"].waitForExistence(timeout: 12))
+        app.buttons["scheduled-new"].tap()
+        let field = app.descendants(matching: .any)["scheduled-instructions"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("Test the nightly build")
+        XCTAssertFalse(app.buttons["scheduled-instance"].exists, "Without a project there is no copy to choose")
+        let project = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Project'")).firstMatch
+        XCTAssertTrue(roleInSheet(app, project))
+        project.tap()
+        app.buttons["Fixture project"].firstMatch.tap()
+        let instance = app.buttons["scheduled-instance"]
+        XCTAssertTrue(roleInSheet(app, instance), "The copies are not offered")
+        instance.tap()
+        let copy = app.buttons.matching(NSPredicate(format: "label CONTAINS 'till'")).firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        copy.tap()
+        attach(app, "Scheduled: a job in a copy")
+        let save = app.buttons["scheduled-save"]
+        XCTAssertTrue(waitUntilHittable(save, timeout: 8) && getsOperable(save))
+        save.tap()
+        let sent = { (self.fixtureScheduled(server)["attachments"] as? [[String: Any]])?.last }
+        XCTAssertTrue(waitForFixture(timeout: 8) { sent() != nil }, "The creation did not reach the server")
+        XCTAssertEqual(sent()?["instance"] as? String, "copy-till")
+        XCTAssertEqual(sent()?["projectId"] as? String, Self.fixtureProjectId)
+    }
+
+    /// A one-time job whose time has passed: changing its instructions leaves the time alone (the server refuses a past one).
+    func testEditingAPastOneTimeJobKeepsItsTime() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server) {
+            self.seedScheduled(server)
+            guard var job = (self.fixtureJSON(server + "/api/workspaces/\(Self.fixtureWorkspaceId)/scheduled")?["items"] as? [[String: Any]])?.first(where: { $0["id"] as? String == Self.scheduledId }) else { return XCTFail("No job") }
+            job["cadence"] = "oneTime"
+            job["plan"] = ["at": 1_700_000_000_000]
+            _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/workspaces/\(Self.fixtureWorkspaceId)/scheduled", "json": ["items": [job], "now": 1_800_000_000_000]])
+            _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/workspaces/\(Self.fixtureWorkspaceId)/scheduled/\(Self.scheduledId)", "json": job])
+        }
+        normalizeToChatsOverview(app)
+        openCategory(app, "scheduled")
+        let row = app.buttons["scheduled-row-\(Self.scheduledId)"]
+        XCTAssertTrue(waitUntilHittable(row, timeout: 12))
+        row.tap()
+        let edit = app.buttons["scheduled-edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 8), app.debugDescription)
+        edit.tap()
+        let field = app.descendants(matching: .any)["scheduled-instructions"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["scheduled-moment"].firstMatch.waitForExistence(timeout: 8))
+        attach(app, "Scheduled: a past one-time job")
+        field.tap()
+        field.typeText(" and more")
+        app.buttons["scheduled-save"].tap()
+        XCTAssertTrue(waitForFixture(timeout: 8) { !((self.fixtureScheduled(server)["patches"] as? [Any]) ?? []).isEmpty }, "The change did not reach the server")
+        let patch = (fixtureScheduled(server)["patches"] as? [[String: Any]])?.last ?? [:]
+        XCTAssertNil(patch["plan"], "The time was sent along although nobody touched it: \(patch)")
+    }
 }
