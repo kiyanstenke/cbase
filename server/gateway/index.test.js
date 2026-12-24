@@ -20,6 +20,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { RIPCORD_MS } from "../../server/backend/test/ripcord.mjs";
 import { freePort, prepareSetup } from "./gateway-harness.mjs";
 // As a namespace: a missing export (addressKey, checkSlots, users.loginProbation) turns the single test red, not the whole file.
 import * as outerShell from "./outerShell.js";
@@ -549,4 +550,19 @@ test("POST /gw/watches/<user>/deliver is no route any more: the session branch a
   } finally {
     await gw.end();
   }
+});
+
+// ── trials left behind ──
+// Before a container that does not start is replaced, a trial container is created and removed again (containers.js newOneIsPossible). If
+// the gateway ends in between, it stays and holds the user's volumes.
+// Counter-proof: index.js without removeTrialLeftovers => red (the line never comes).
+test("the start removes the trial containers an earlier run left behind — by name, without -f, and nothing else", async () => {
+  const gw = await prepareSetup();
+  try {
+    fs.writeFileSync(path.join(gw.state, "trials"), "cbase-trial-u1\ncbase-trial-u2\nother-cbase-trial-u3\n");
+    await gw.start();
+    const brake = new Promise((r) => { setTimeout(r, RIPCORD_MS, false).unref(); }); // only acts in the hang case
+    assert.ok(await Promise.race([gw.waitForLog(/Trial containers left behind removed: cbase-trial-u1, cbase-trial-u2$/m), brake]), gw.log());
+    assert.deepEqual(gw.calls().filter((l) => /^(rm|stop|volume rm) ?/.test(l)), ["rm cbase-trial-u1", "rm cbase-trial-u2"]);
+  } finally { await gw.end(); }
 });

@@ -153,7 +153,10 @@ case "$1" in
   stop)
     if [ -f "$S/hangs-stop" ]; then rm -f "$S/hangs-stop"; gate_wait stop; fi
     for a in "$@"; do LAST="$a"; done; : > "$S/stopped-$LAST" ;;
-  ps) case "$*" in *--no-trunc*) [ -f "$S/ps-ids" ] && cat "$S/ps-ids" ;; esac ;;
+  ps) case "$*" in
+      *--no-trunc*) [ -f "$S/ps-ids" ] && cat "$S/ps-ids" ;;
+      *name=^cbase-trial-*status=created*) [ -f "$S/trials" ] && cat "$S/trials" ;;
+    esac ;;
   info) case "$*" in *CgroupDriver*) echo "systemd 2" ;; esac ;;
   exec) [ -f "$S/hangs-exec" ] && gate_wait exec ;;
   rm) [ -f "$S/rm-fails" ] && exit 1; : > "$S/gone-$3" ;;

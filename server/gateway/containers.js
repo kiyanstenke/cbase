@@ -62,6 +62,9 @@ const RUNTIME = process.env.GW_RUNTIME || "";
 const cname = (userId) => PREFIX + userId;
 const vname = (userId) => PREFIX + userId + "-home";
 const nname = (userId) => PREFIX + userId + "-net";
+// The trial before a replacement (newOneIsPossible).
+const TRIAL_PREFIX = "cbase-trial-";
+const tname = (userId) => TRIAL_PREFIX + userId;
 // Own volume for the INNER Docker's data — separate from the home volume because it MUST sit on /var/lib/docker (reason at the
 // mount site in ensureRunning).
 const dname = (userId) => PREFIX + userId + "-docker";
@@ -388,7 +391,7 @@ async function creationArgs(userId) {
 // Would a new container come into being at all? `docker create` with the same options, under a name of its own and without the labels
 // (nobody finds it as the user's container); it is never started and goes at once. A leftover of an aborted trial goes first.
 async function newOneIsPossible(userId) {
-  const trial = `cbase-trial-${userId}`;
+  const trial = tname(userId);
   const args = (await creationArgs(userId)).slice(2); // without `run -d`
   args[args.indexOf("--name") + 1] = trial;
   for (let i; (i = args.indexOf("--label")) >= 0;) args.splice(i, 2);
@@ -397,6 +400,17 @@ async function newOneIsPossible(userId) {
   catch (e) { console.warn(`[gateway] ${cname(userId)} is NOT replaced: no new container could be created (${e.reason})`); return false; }
   await docker(["rm", trial]).catch((e) => console.warn(`[gateway] ${trial} not removed: ${e.reason}`));
   return true;
+}
+
+/** At the start of the gateway: the trials it left behind when it ended between `create` and `rm`. Such a container holds the user's
+ *  volumes. Only ones that never ran, and without -f. Returns the names removed. */
+export async function removeTrialLeftovers() {
+  const out = await docker(["ps", "-a", "--filter", `name=^${TRIAL_PREFIX}`, "--filter", "status=created", "--format", "{{.Names}}"]).catch(() => "");
+  const removed = [];
+  for (const name of out.split("\n").map((l) => l.trim()).filter((n) => n.startsWith(TRIAL_PREFIX))) {
+    try { await docker(["rm", name]); removed.push(name); } catch (e) { console.warn(`[gateway] ${name} not removed: ${e.reason}`); }
+  }
+  return removed;
 }
 
 async function bringUp(userId) {
@@ -641,6 +655,7 @@ export function destroy(userId, { purge = false } = {}) {
     await stopProjectContainer(cname(userId)); // before stopping B and the `rm -f`
     await docker(["stop", "-t", String(B_STOP_DEADLINE), cname(userId)]).catch(() => {});
     await docker(["rm", "-f", cname(userId)]).catch(() => {});
+    await docker(["rm", tname(userId)]).catch(() => {}); // a trial left behind would hold both volumes
     await docker(["network", "rm", nname(userId)]).catch(() => {});
     const report = { containerAway: (await exists(["inspect", cname(userId)])) === false, volumesGone: null };
     if (purge) report.volumesGone = await removeVolumes(userId);

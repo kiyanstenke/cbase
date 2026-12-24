@@ -910,6 +910,9 @@ server.listen(PORT, HOST, () => {
     catch (e) { console.error("[gateway] Limits alignment:", e?.message || e); }
     console.log(`[gateway] Resources: ${fresh.length} users taken over from the existing state, ${aligned} containers aligned to the stored value, desired state in ${path.join(DATA_DIR, "resources-desired.json")}`);
   }).catch((e) => console.error("[gateway] Resources initial fill:", e?.message || e));
+  containers.removeTrialLeftovers().then((names) => {
+    if (names.length) console.log(`[gateway] Trial containers left behind removed: ${names.join(", ")}`);
+  });
   // After a gateway restart user containers keep running thanks to unless-stopped. Re-subscribe to their event streams at once, not
   // at the next app call.
   containers.listAll().then(async (list) => {

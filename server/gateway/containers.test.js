@@ -79,11 +79,12 @@ case "$1" in
   stop)
     [ -f "${state}/after-stop.json" ] && cp "${state}/after-stop.json" "${state}/inspect.json"
     [ -f "${state}/stop-fails" ] && { echo "Error response from daemon: cannot stop" >&2; exit 1; }; : > "${state}/b-stands" ;;
-  rm) case "$2" in cbase-trial-*) exit 0 ;; esac
+  rm) case "$2" in cbase-trial-*) rm -f "${state}/left-$2"; exit 0 ;; esac
     rm -f "${state}/b-stands"; [ -f "${state}/rm-removed" ] && : > "${state}/gone"; : ;;
   volume)
     case "$2" in
-      rm) [ -f "${state}/volume-rm-fails" ] && { echo "Error response from daemon: volume is in use" >&2; exit 1; }; : > "${state}/vol-gone-$3" ;;
+      rm) for f in "${state}"/left-cbase-trial-*; do [ -f "$f" ] && { echo "Error response from daemon: volume is in use" >&2; exit 1; }; done
+        [ -f "${state}/volume-rm-fails" ] && { echo "Error response from daemon: volume is in use" >&2; exit 1; }; : > "${state}/vol-gone-$3" ;;
       inspect) [ -f "${state}/vol-gone-$3" ] && { echo "Error response from daemon: get $3: no such volume" >&2; exit 1; }; : ;;
     esac ;;
   exec)
@@ -639,7 +640,7 @@ test("destroy awaits a `docker start` of the same user that is already on its wa
   assert.equal((await start).status, 503);
   await teardown;
   const c = calls().filter((l) => /^(started|exec|stop|rm|run) /.test(l)).map((l) => l.split(" ").slice(0, 2).join(" "));
-  assert.deepEqual(c, ["started cbase-u-u-m26b", "exec -u", "exec -u", "stop -t", "rm -f"], "the teardown overtook the start, or the start went on");
+  assert.deepEqual(c, ["started cbase-u-u-m26b", "exec -u", "exec -u", "stop -t", "rm -f", "rm cbase-trial-u-m26b"], "the teardown overtook the start, or the start went on");
   assert.ok(calls().includes("rm -f cbase-u-u-m26b"));
   reset();
 });
@@ -656,6 +657,21 @@ test("destroy reports what is REALLY missing — container and, with purge, both
   assert.deepEqual(await containers.destroy("u-ber-3"), { containerAway: false, volumesGone: null });
   reset(); marker("rm-removed"); marker("inspect-fails"); // the daemon does not answer: unknown, not "gone"
   assert.deepEqual(await containers.destroy("u-ber-4"), { containerAway: false, volumesGone: null });
+  reset();
+});
+
+// The gateway can end between `create` and `rm` of the trial before a replacement: what stays behind holds both volumes, and the user
+// could never be deleted with data. Sabotage: destroy without `rm` of the trial => red (volumesGone: false).
+test("destroy removes a trial container that was left behind, before the volumes", async () => {
+  reset();
+  fs.writeFileSync(path.join(state, "inspect.json"), "[]");
+  fs.writeFileSync(path.join(state, "rm-removed"), "");
+  const left = path.join(state, "left-cbase-trial-u-trial");
+  fs.writeFileSync(left, "");
+  try {
+    assert.deepEqual(await containers.destroy("u-trial", { purge: true }), { containerAway: true, volumesGone: true }, calls().join(" | "));
+    assert.equal(fs.existsSync(left), false);
+  } finally { fs.rmSync(left, { force: true }); }
   reset();
 });
 
