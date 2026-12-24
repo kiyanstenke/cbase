@@ -427,8 +427,8 @@ test("Workflows: ONE tab with two kinds; legacy \"dynworkflows\", segment bar in
   // the new workspace lands under the id of the old one.
   assert.match(appState, /@Published var workflowKind: WorkflowKind = \.graph \{\n\s*didSet \{\n\s*if let id = activeWorkspaceId \{ defaults\.set\(workflowKind\.rawValue, forKey: "cbase\.mobile\.wfart:\\\(id\)"\) \}/,
     `${short(SOURCE_IOS)}: the kind is not remembered per workspace`);
-  assert.match(appState, /func enter\(workspaceId: String, restore: Bool = false\) async \{\n\s*let changed = workspaceId != activeWorkspaceId\n\s*activeWorkspaceId = workspaceId\n[\s\S]*?defaults\.string\(forKey: "cbase\.mobile\.wfart:\\\(workspaceId\)"\)\.flatMap\(WorkflowKind\.init\(rawValue:\)\)\n\s*workflowKind = savedKind \?\? \.graph/,
-    `${short(SOURCE_IOS)}: enter does not read the remembered kind (or before activeWorkspaceId)`);
+  assert.match(appState, /private func place\(workspaceId: String, restore: Bool = false\) \{\n\s*let changed = workspaceId != activeWorkspaceId\n\s*activeWorkspaceId = workspaceId\n[\s\S]*?defaults\.string\(forKey: "cbase\.mobile\.wfart:\\\(workspaceId\)"\)\.flatMap\(WorkflowKind\.init\(rawValue:\)\)\n\s*workflowKind = savedKind \?\? \.graph/,
+    `${short(SOURCE_IOS)}: place does not read the remembered kind (or before activeWorkspaceId)`);
   assert.match(appState, /raw == WorkspaceCategory\.legacyDynworkflows \{\n[^\n]*\n\s*category = \.workflows\n\s*workflowKind = \.dynamic/,
     `${short(SOURCE_IOS)}: a stored "dynworkflows" does not lead to .workflows + .dynamic`);
   const bar = read(SOURCE_IOS_KIND);

@@ -440,9 +440,17 @@ final class AppState: ObservableObject {
     private var pendingPushPayload: [AnyHashable: Any]?
     /// A file link that came before the session was ready (`openViewLink`), opened in `attach`.
     private var pendingViewLink: URL?
-    /// Restoring the last place after signing in (`attach`). Whatever opens a chat waits for it (`started`): restoring closes the open
-    /// chat, and one opened before it would be gone again.
+    /// Reading the workspaces after signing in (`attach`), again and again until the server gave the list once.
     private var start: Task<Void, Never>?
+    /// The last place is restored, or there is none: the FIRST list of workspaces was there. Whatever opens a chat from outside waits
+    /// for it (`started`): restoring closes the open chat, and one opened before it would be gone again.
+    private var placeRestored = false
+    private var waitingForPlace: [CheckedContinuation<Bool, Never>] = []
+    /// Counts everything that leads somewhere: a notification, a link, the user's own choice. Whatever still waits for an answer of the
+    /// server checks its number afterwards; an older one opens nothing any more.
+    private var opening = 0
+    /// Counts the sign-outs: a list of workspaces asked for before one belongs to the account that went.
+    private var signedOut = 0
     private var scopeToken = ""
     private var seenNotificationId = UserDefaults.standard.integer(forKey: "cbase.mobile.notif-seen")
 
@@ -502,7 +510,16 @@ final class AppState: ObservableObject {
         self.client = client
         self.account = account
         restorePersisted()
-        start = Task { await loadWorkspaces(initial: true) }
+        start = Task {
+            await loadWorkspaces(initial: true)
+            // The server may still be starting: without the list there is no place and no chat to open.
+            var pause: UInt64 = 1_000_000_000
+            while !placeRestored {
+                do { try await Task.sleep(nanoseconds: pause) } catch { return }
+                await loadWorkspaces()
+                pause = min(pause * 2, 15_000_000_000)
+            }
+        }
         startEventStream()
         startNotificationPolling()
         if let pendingPushPayload {
@@ -515,16 +532,32 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Waits until the last place is restored; false if somebody signed out meanwhile.
-    private func started() async -> Bool {
-        let mine = start
-        await mine?.value
-        return client != nil && start == mine
+    /// Something is opened from outside: waits until the last place is restored. Nil if somebody signed out or something newer was opened
+    /// meanwhile, otherwise the number of this opening, to be checked after every further wait.
+    private func startOpening() async -> Int? {
+        opening += 1
+        let mine = opening
+        if !placeRestored {
+            guard client != nil, await withCheckedContinuation({ waitingForPlace.append($0) }) else { return nil }
+        }
+        return mine == opening ? mine : nil
+    }
+
+    private func placeIsRestored(_ restored: Bool) {
+        placeRestored = restored
+        let waiting = waitingForPlace
+        waitingForPlace = []
+        for one in waiting { one.resume(returning: restored) }
     }
 
     func detach() {
         start?.cancel()
         start = nil
+        placeIsRestored(false)
+        opening += 1
+        signedOut += 1
+        // It was meant for the account that goes.
+        pendingPushPayload = nil
         eventsTask?.cancel()
         eventsTask = nil
         notificationsTask?.cancel()
@@ -681,18 +714,23 @@ final class AppState: ObservableObject {
     func loadWorkspaces(initial: Bool = false) async {
         guard let client else { return }
         if initial { loadingWorkspaces = true }
+        let session = signedOut
         do {
             let list: [Workspace] = try await client.get("/api/workspaces")
+            guard session == signedOut else { return }
             workspaces = list
             workspaceError = ""
-            if let id = activeWorkspaceId, list.contains(where: { $0.id == id }) {
-                if initial { await enter(workspaceId: id, restore: true) }
-            } else if let first = list.first, initial {
-                await enter(workspaceId: first.id, restore: true)
-            } else if !list.contains(where: { $0.id == activeWorkspaceId }) {
+            let known = list.first(where: { $0.id == activeWorkspaceId })
+            // No scope is built yet: this is the first list with a workspace, whichever try brought it.
+            if scopeToken.isEmpty, let last = known ?? list.first {
+                place(workspaceId: last.id, restore: true)
+                Task { await reloadOverview() }
+            } else if known == nil {
                 activeWorkspaceId = nil
                 overview = nil
             }
+            // Not after the overview: what waits needs the place, not its numbers.
+            if !placeRestored { placeIsRestored(true) }
         } catch let apiError as APIError where apiError.isUnauthorized {
             workspaceError = apiError.message
         } catch {
@@ -701,8 +739,15 @@ final class AppState: ObservableObject {
         loadingWorkspaces = false
     }
 
-    /// Enter a workspace: restore category/project from the last visit.
-    func enter(workspaceId: String, restore: Bool = false) async {
+    /// The user enters a workspace.
+    func enter(workspaceId: String) async {
+        opening += 1
+        place(workspaceId: workspaceId)
+        await reloadOverview()
+    }
+
+    /// Into a workspace; `restore`: category and project from the last visit. The overview of the workspace is the caller's.
+    private func place(workspaceId: String, restore: Bool = false) {
         let changed = workspaceId != activeWorkspaceId
         activeWorkspaceId = workspaceId
         if changed || restore {
@@ -732,10 +777,10 @@ final class AppState: ObservableObject {
         }
         rebuildScopeModels()
         persistScope()
-        await reloadOverview()
     }
 
     func enterProject(_ project: Project) {
+        opening += 1
         enteredProject = EnteredProject(id: project.id, name: project.name)
         category = .chats
         selectedChatId = nil
@@ -802,6 +847,7 @@ final class AppState: ObservableObject {
 
     func leaveProject() {
         guard enteredProject != nil else { return }
+        opening += 1
         enteredProject = nil
         selectedChatId = nil
         showingChatOverview = true
@@ -860,7 +906,10 @@ final class AppState: ObservableObject {
             return
         }
         do {
-            overview = try await client.get("/api/workspaces/\(id)/overview")
+            let fresh: WorkspaceOverview = try await client.get("/api/workspaces/\(id)/overview")
+            // Another workspace was entered meanwhile: its overview is not overwritten by a late answer.
+            guard id == activeWorkspaceId else { return }
+            overview = fresh
         } catch {
             // The overview is display only; errors must not block navigation.
         }
@@ -933,6 +982,7 @@ final class AppState: ObservableObject {
 
     // ── Chat selection ──
     func openChat(_ id: String) {
+        opening += 1
         selectedChatId = id
         showingChatOverview = false
         showingCodingOverview = false
@@ -973,6 +1023,7 @@ final class AppState: ObservableObject {
     /// Open the draft of a new chat: the ONE path for the drawer, the "New chat" sheet, the folder menu and "Start chat" on an
     /// instance. No `POST`: the chat is created on first send with exactly these values (`ChatViewModel.ensureServerChat`).
     func openDraft(_ preset: NewChatDraft) {
+        opening += 1
         if preset != draftDefault || createdDraft != nil { chatDraftIdentifier = UUID() }
         chatDraft = preset
         createdDraft = nil
@@ -1017,7 +1068,7 @@ final class AppState: ObservableObject {
                     "/api/services/events",
                     query: [URLQueryItem(name: "since", value: "0")]
                 ) {
-                    await self?.applyNotifications(response.events)
+                    self?.applyNotifications(response.events)
                 }
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
             }
@@ -1046,7 +1097,7 @@ final class AppState: ObservableObject {
             while !Task.isCancelled {
                 do {
                     for try await event in client.stream("/api/events") {
-                        await self?.handleGlobalEvent(event)
+                        self?.handleGlobalEvent(event)
                     }
                     retry = 500_000_000
                 } catch is CancellationError {
@@ -1061,6 +1112,14 @@ final class AppState: ObservableObject {
 
     private func handleGlobalEvent(_ event: JSONValue) {
         let type = event["type"]?.stringValue ?? ""
+        #if DEBUG
+        // A UI test cannot tap a notification while the app runs: the fixture hands over its payload as an event. Not in a release build.
+        if type == "fixture/opened-push" {
+            let payload = (event["payload"]?.objectValue ?? [:]).compactMapValues(\.stringValue)
+            Task { await openPushPayload(payload) }
+            return
+        }
+        #endif
         if type == "init" {
             runningChats = Set(event["running"]?.arrayValue?.compactMap(\.stringValue) ?? [])
             // An older backend sends no `dynWorkflows`: "none known"; the events after it are still correct.
@@ -1187,11 +1246,7 @@ final class AppState: ObservableObject {
         // A cold start from a link: the session is not ready yet — the link waits like a notification does (`attach`).
         guard let client else { pendingViewLink = url; return false }
         guard let (workspaceId, jump) = ViewLinks.parse(url, server: client.baseURL) else { return false }
-        guard await started() else { return false }
-        if !workspaceId.isEmpty, workspaceId != activeWorkspaceId {
-            if workspaces.isEmpty { await loadWorkspaces(initial: false) }
-            if workspaces.contains(where: { $0.id == workspaceId }) { await enter(workspaceId: workspaceId) }
-        }
+        guard let mine = await startOpening(), await reach(workspaceId: workspaceId, for: mine) else { return false }
         showNotifications = false
         tab = .workspaces
         viewJump = jump
@@ -1214,21 +1269,33 @@ final class AppState: ObservableObject {
         await openCodingChat(chatId, workspaceId: workspaceId, projectId: projectId)
     }
 
+    /// Into the workspace of what is being opened. One that is not in the list may be newer than it, so the list is read once more; still
+    /// unknown, the place stays. False if something newer was opened meanwhile.
+    private func reach(workspaceId: String, for mine: Int) async -> Bool {
+        guard !workspaceId.isEmpty, workspaceId != activeWorkspaceId else { return true }
+        let listed = { self.workspaces.contains(where: { $0.id == workspaceId }) }
+        if !listed() {
+            await loadWorkspaces()
+            guard mine == opening else { return false }
+        }
+        if listed() {
+            place(workspaceId: workspaceId)
+            Task { await reloadOverview() }
+        }
+        return true
+    }
+
     /// Open a coding chat in its scope: first enter the chat's workspace and project, then the chat. The ONE path for a notification
     /// and for a chat the server creates ("Start service with agent"). An empty `chatId` only opens the scope.
     func openCodingChat(_ chatId: String, workspaceId: String, projectId: String) async {
-        guard await started() else { return }
-        if !workspaceId.isEmpty, workspaceId != activeWorkspaceId {
-            if workspaces.isEmpty { await loadWorkspaces(initial: false) }
-            if workspaces.contains(where: { $0.id == workspaceId }) {
-                await enter(workspaceId: workspaceId)
-            }
-        }
+        guard let mine = await startOpening(), await reach(workspaceId: workspaceId, for: mine) else { return }
         if !projectId.isEmpty, enteredProject?.id != projectId {
-            if overview == nil { await reloadOverview() }
-            if let project = overview?.projects.first(where: { $0.id == projectId }) {
-                enterProject(project)
+            let listed = { self.activeWorkspace?.projects.first(where: { $0.id == projectId }) }
+            if listed() == nil {
+                await loadWorkspaces()
+                guard mine == opening else { return }
             }
+            if let project = listed() { enterProject(project) }
         } else if projectId.isEmpty, enteredProject != nil {
             // A workspace chat lies outside the currently open project. Without this switch the chat would be selected but not found in the
             // project chat list.

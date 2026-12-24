@@ -283,17 +283,23 @@ final class ShellUITests: CbaseUITestBase {
         )
     }
 
-    /// A notification opens the app: its chat stands open and stays open, although the app restores its last place at the start.
-    /// Counter-test: without `guard await started()` in `AppState.openCodingChat` the overview comes back over the chat (red).
+    /// A notification opens the app: its chat stands open and stays open, although the app restores its last place at the start. The
+    /// list of workspaces is held until the notification is through, so the place is restored after it in every run.
+    /// Counter-test: without the wait for the place in `AppState.startOpening` the overview comes back over the chat (red).
     func testNotificationOpensItsChatAtAColdStart() throws {
         let server = try requireFixture()
         let payload = #"{"workspaceId":"\#(Self.fixtureWorkspaceId)","projectId":"","chatId":"\#(Self.fixtureChatId)"}"#
-        let app = launchApp(server: server, environment: ["CBASE_OPENED_PUSH": payload])
+        let app = launchApp(server: server, environment: ["CBASE_OPENED_PUSH": payload], preparation: {
+            _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/workspaces", "hold": true])
+        })
+        // The list is asked for before the notification is handled, in the same turn: held means the tap is through.
+        XCTAssertTrue(waitForFixture(timeout: 25) { (self.fixtureJSON(server + "/fixture/answer")?["held"] as? Int ?? 0) > 0 })
+        _ = fixturePost(server + "/fixture/answer", body: ["release": true])
         let composer = app.descendants(matching: .any)["chat-composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 25), "The notification's chat is not open")
         // The overview of the workspace is asked for last when the place is restored: after that nothing closes the chat any more.
         XCTAssertTrue(waitUntil(timeout: 15) { self.fixtureSeen(server, "GET /api/workspaces/\(Self.fixtureWorkspaceId)/overview") > 0 })
-        XCTAssertTrue(waitUntil(timeout: 10) { composer.isHittable }, "The overview covers the notification's chat")
+        XCTAssertTrue(waitUntil(timeout: 10) { composer.isHittable && app.staticTexts["Queue-Test"].firstMatch.isHittable }, "Not the notification's chat is open")
         XCTAssertFalse(app.buttons["overview-new-chat"].isHittable, "The overview covers the notification's chat")
         attach(app, "Cold start from a notification")
     }

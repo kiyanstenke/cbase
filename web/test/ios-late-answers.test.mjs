@@ -6,7 +6,7 @@
 //   (2) Chat/ChatViewModel+DynTree.swift `loadDynTranscript`: an overtaken fetch is no error, a failed repeat leaves the rows
 //   (3) Settings/WorkflowCapSection.swift: every tap counts from the one before, the last one arrives last, a failure goes back
 //   (4) the views and AppState: one browser pane per model, the sign-in poll ends with the page, a failed change stays readable after the
-//       reload, whatever opens a chat waits for the start
+//       reload, whatever opens a chat waits for the place of the last visit and gives way to what is opened after it, no stream in the background
 // Counter-tests: each sabotage (on a copy) is caught by its check. The same in the app: `testBrowserFollowsTheScope`,
 // `testDynamicWorkflowsCapCountsEveryTap`, `testRefusedChangesSayWhy`, `testNotificationOpensItsChatAtAColdStart`.
 // macOS only (xcrun; latch.json `onlyMacOS`).
@@ -339,8 +339,12 @@ const CHECKS = {
   oldModelLetsGo: (v) => /var browserModel: BrowserSessionModel\? \{\n\s*didSet \{ if oldValue !== browserModel \{ oldValue\?\.hide\(\) \} \}/.test(v.state),
   paneGoneNoStream: (v) => /\.onDisappear \{ model\.hide\(\) \}/.test(v.pane),
   noRestartForAgents: (v) => /if !model\.watchingAgent \{\n\s*Divider\(\)[^\n]*\n\s*PillButton\(title: L\("Restart browser"\)\)/.test(v.pane),
-  chatWaitsForStart: (v) => /start = Task \{ await loadWorkspaces\(initial: true\) \}/.test(v.state)
-    && /func openCodingChat\([^\n]*\n\s*guard await started\(\) else \{ return \}/.test(v.state) && /func openViewLink\((?:(?!openChat)[\s\S])*guard await started\(\) else \{ return false \}/.test(v.state),
+  chatWaitsForPlace: (v) => /func openCodingChat\([^\n]*\n\s*guard let mine = await startOpening\(\), await reach\([^\n]*for: mine\) else \{ return \}/.test(v.state)
+    && /func openViewLink\((?:(?!openChat)[\s\S])*guard let mine = await startOpening\(\), await reach\([^\n]*for: mine\) else \{ return false \}/.test(v.state)
+    && /if !placeRestored \{\n\s*guard client != nil, await withCheckedContinuation/.test(v.state),
+  // The server may still be starting: the list is asked for until it came once, and the FIRST one restores the place.
+  listUntilItCame: (v) => /while !placeRestored \{\n[^\n]*Task\.sleep[^\n]*\n\s*await loadWorkspaces\(\)/.test(v.state) && /if scopeToken\.isEmpty, let last = known \?\? list\.first \{\n\s*place\(/.test(v.state),
+  lateOverview: (v) => /let fresh: WorkspaceOverview = [^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*guard id == activeWorkspaceId else \{ return \}/.test(v.state),
   noStreamInBackground: (v) => /var onScreen: Bool \{ active && scenePhase != \.background \}/.test(v.pane) && /\.onChange\(of: onScreen\)/.test(v.pane),
   pollEndsWithPage: (v) => /\.task\(id: connecting\) \{\n\s*while let id = connecting \{\n\s*do \{ try await Task\.sleep\(nanoseconds: 2_500_000_000\) \} catch \{ return \}/.test(v.provider) && !/onChange\(of: connecting\)/.test(v.provider),
   noSilentSave: (v) => !/try\? await client\.(send|put|patch|delete)/.test(v.provider + v.notify + v.agents),
@@ -358,8 +362,10 @@ test("(4) counter-tests: each sabotage is caught", () => {
     ["oldModelLetsGo", "state", ["oldValue?.hide()", ""]],
     ["paneGoneNoStream", "pane", [".onDisappear { model.hide() }", ""]],
     ["noRestartForAgents", "pane", ["if !model.watchingAgent {\n                    Divider", "do {\n                    Divider"]],
-    ["chatWaitsForStart", "state", ["        guard await started() else { return }\n", ""]],
-    ["chatWaitsForStart", "state", ["        guard await started() else { return false }\n", ""]],
+    ["chatWaitsForPlace", "state", ["        guard let mine = await startOpening(), await reach(workspaceId: workspaceId, for: mine) else { return }\n", ""]],
+    ["chatWaitsForPlace", "state", ["        guard let mine = await startOpening(), await reach(workspaceId: workspaceId, for: mine) else { return false }\n", ""]],
+    ["listUntilItCame", "state", ["            while !placeRestored {", "            if !placeRestored {"]],
+    ["lateOverview", "state", ["            guard id == activeWorkspaceId else { return }\n            overview = fresh", "            overview = fresh"]],
     ["noStreamInBackground", "pane", ["active && scenePhase != .background", "active"]],
     ["pollEndsWithPage", "provider", [".task(id: connecting) {", ".onChange(of: connecting) {"]],
     ["noSilentSave", "provider", ["await change { _ = try await client.send(\"/api/provider\"", "_ = try? await client.send(\"/api/provider\""]],

@@ -102,6 +102,12 @@ export async function routesFixture(ctx) {
       S.patchFailures = Number(((await body(req)) || {}).times) || 0;
       return json(res, 200, { times: S.patchFailures });
     }
+    // `global-event { type, … }`: one event of the global stream (`/api/events`), as it is. `type: "fixture/opened-push"` with the
+    // `payload` of a notification stands for a tap on it while the app runs (Models/AppState.swift, debug builds only).
+    if (path === "/fixture/global-event" && method === "POST") {
+      globalEvent((await body(req)) || {});
+      return json(res, 200, { ok: true });
+    }
     // `event { subtype, … }`: one harness event to the open streams of the main chat, as it is.
     if (path === "/fixture/event" && method === "POST") {
       chatEvent({ type: "harness", ...((await body(req)) || {}) });

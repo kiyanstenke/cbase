@@ -160,10 +160,16 @@ private struct ChatHost: View {
     let workspace: Workspace
 
     var body: some View {
-        if let id = state.selectedChatId, id != state.createdDraft?.id, let model = state.chatList {
-            // Own view per chat identifier: it holds the loading state of the resolution.
-            SelectedChatHost(model: model, client: client, workspace: workspace, chatId: id)
-                .id(id)
+        if let id = state.selectedChatId, id != state.createdDraft?.id {
+            if let model = state.chatList {
+                // Own view per chat identifier: it holds the loading state of the resolution.
+                SelectedChatHost(model: model, client: client, workspace: workspace, chatId: id)
+                    .id(id)
+            } else {
+                // A chat is chosen and its list not built yet: never the empty draft in its place.
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         } else {
             // The draft: the values of the entry point (`state.draftDefault`) go out with the first send. After creation THIS view stays
             // (the list lists the chat only from its first message): `selectedChatId` then points at it, and `createdDraft` holds this

@@ -700,7 +700,7 @@ struct WorkspacePickerPage: View {
                 VStack(spacing: 9) {
                     if state.loadingWorkspaces && state.workspaces.isEmpty {
                         ListLoadingSkeleton()
-                    } else if state.workspaces.isEmpty {
+                    } else if state.workspaces.isEmpty && state.workspaceError.isEmpty {
                         EmptyPaneState(
                             title: L("No workspaces yet"),
                             message: L("Create a workspace — it will also appear in the desktop client."),

@@ -20,6 +20,55 @@ final class LateAnswersUITests: CbaseUITestBase {
 
     // ── Opening a chat from outside ────────────────────────────────────────
 
+    /// The server is still starting when the app does: the list of workspaces fails once, then the notified chat opens, and without a
+    /// notification the chats are listed.
+    /// Counter-tests: without the loop in `AppState.attach` neither comes (red); without the restoring in `loadWorkspaces` for a later try
+    /// an empty new chat stands there instead of the notified one (red).
+    func testAFailedStartIsCaughtUp() throws {
+        let server = try requireFixture()
+        let failOnce = { self.answer(server, ["path": "/api/workspaces", "status": 503, "times": 1, "json": ["error": "The server is starting"]]) }
+        let app = launchApp(server: server, environment: fixturePush, preparation: failOnce)
+        XCTAssertTrue(waitUntil(timeout: 30) { self.chatIsOpen(app) }, "The notified chat is not open")
+        app.terminate()
+
+        let again = launchApp(server: server, preparation: failOnce)
+        let chat = again.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "overview-chat-")).firstMatch
+        XCTAssertTrue(chat.waitForExistence(timeout: 30), "The chats are not listed")
+    }
+
+    /// Only the place is needed to open a chat, not the numbers of the workspace: with its overview still under way the chat stands open.
+    /// Counter-test: with `await reloadOverview()` in `AppState.loadWorkspaces` the chat waits for it (red).
+    func testANotificationDoesNotWaitForTheOverview() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, environment: fixturePush, preparation: {
+            self.answer(server, ["path": "/api/workspaces/\(Self.fixtureWorkspaceId)/overview", "hold": true])
+        })
+        XCTAssertTrue(waitUntil(timeout: 25) { self.chatIsOpen(app) }, "The chat waits for the overview")
+        XCTAssertGreaterThan(held(server), 0, "The overview is not under way: this proves nothing")
+        answer(server, ["release": true])
+    }
+
+    /// Two notifications, the answer the first one waits for comes last: the chat of the second one stays open.
+    /// Counter-test: without the numbers of `AppState.startOpening` the first one takes over, "Chat not found" (red).
+    func testTheNewerNotificationWins() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        XCTAssertTrue(waitForFixture(timeout: 15) { self.fixtureSeen(server, "GET /api/events") > 0 })
+        // A workspace the app does not know yet: it reads the list again, and that answer is held.
+        _ = fixturePost(server + "/fixture/second-workspace", body: ["on": true])
+        answer(server, ["path": "/api/workspaces", "hold": true])
+        let tap = { (payload: [String: String]) in _ = self.fixturePost(server + "/fixture/global-event", body: ["type": "fixture/opened-push", "payload": payload]) }
+        tap(push(Self.fixtureWorkspaceId2, "20000000-0000-4000-8000-0000000000aa"))
+        XCTAssertTrue(waitForFixture(timeout: 10) { self.held(server) > 0 }, "The first notification does not wait for anything")
+        tap(push(Self.fixtureWorkspaceId, Self.fixtureChatId))
+        XCTAssertTrue(waitUntil(timeout: 15) { self.chatIsOpen(app) }, "The second notification does not open its chat")
+        answer(server, ["release": true])
+        XCTAssertFalse(app.staticTexts["Chat not found"].waitForExistence(timeout: 5), "The older notification took over")
+        XCTAssertTrue(chatIsOpen(app))
+        XCTAssertEqual(fixtureSeen(server, "GET /api/workspaces/\(Self.fixtureWorkspaceId2)/overview"), 0, "The older one's workspace was entered")
+    }
+
     // ── Signing out ────────────────────────────────────────────────────────
 
     // ── Refused changes ────────────────────────────────────────────────────
