@@ -82,8 +82,9 @@
 //   waited at the barrier then would reach that git only after the thaw.
 // THE QUIET: `kind.inProject.afterQuiet()` → promise, fulfilled as soon as the docker child is gone, no kill is waiting for the
 //   pgid file and no escalation is pending — the group is then provably empty, got KILL, or there never was a kill (then the
-//   command ended by itself). runtime/git-run.js counts a command until then: after a kill, the end of the docker CLI says
-//   nothing about the command in the container.
+//   command ended by itself), or docker did not answer the kill (`CBASE_IN_PROJECT_KILL_CALL_MS`, a cap that reports itself).
+//   runtime/git-run.js counts a command until then: after a kill, the end of the docker CLI says nothing about the command in the
+//   container.
 //
 // Test seam: `CBASE_WRAPPER` replaces the wrapper's path in the container (the fake docker maps the image path to
 // server/backend/cbase-wrapper anyway, server/backend/test/fake-docker.mjs).
@@ -167,6 +168,10 @@ export function bOwnInOps(env = process.env) {
 // Cap of the caught-up group kill, read on every kill — tests change it.
 export const IN_PROJECT_KILL_MS = 10_000;
 const killCapMs = () => Number(process.env.CBASE_IN_PROJECT_KILL_MS) || IN_PROJECT_KILL_MS;
+// How long the docker call of ONE group kill (or look-back) may take once it is out (`CBASE_IN_PROJECT_KILL_CALL_MS`). A daemon that does
+// not answer gives no verdict on the group; without the cap everything that waits for its quiet (THE QUIET) would wait for good.
+export const IN_PROJECT_KILL_CALL_MS = 30_000;
+const killCallMs = () => Number(process.env.CBASE_IN_PROJECT_KILL_CALL_MS) || IN_PROJECT_KILL_CALL_MS;
 const KILL_TICK_MS = 50;
 // Deadline of the escalation TERM → KILL (see the header, "THE ESCALATION") — the same as stopRun (runs/state.js), read on
 // every TERM.
@@ -317,14 +322,25 @@ function killControl(call) {
       return false;
     }
     if (name !== "0" && catchUp) sent += 1;
-    if (k.barrier && !k.barrier.started) k.barrier.go?.then((allowed) => { if (allowed) go?.(); });
-    else go?.();
+    let cap = null;
+    const out = () => {
+      go?.();
+      cap = setTimeout(() => {
+        console.warn(`[inProject] group kill ${name} to ${call.container}: docker has not answered for ${killCallMs()} ms — no verdict on group ${p}`);
+        try { k.kill("SIGKILL"); } catch { /* already gone */ }
+        end(null);
+      }, killCallMs());
+      cap.unref?.();
+    };
+    if (k.barrier && !k.barrier.started) k.barrier.go?.then((allowed) => { if (allowed) out(); });
+    else out();
     let err = "";
     k.stderr?.on("data", (d) => { if (err.length < 4096) err += d; });
     let once = false;
     const end = (code) => {
       if (once) return;
       once = true;
+      clearTimeout(cap);
       if (code !== 0 && code !== null && IS_PAUSED.test(err)) {
         if (catchUp && n.frozen?.(call.container)) { start(p, name, { finished, go, catchUp: false }); return; }
         console.warn(`[inProject] group kill ${name} to ${call.container}: project container paused — no verdict on group ${p}`);

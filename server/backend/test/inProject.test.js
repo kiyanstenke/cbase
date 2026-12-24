@@ -18,6 +18,8 @@
 //       its image (store/subagents.js); the core passes it on and takes it from the image when picking one up.
 //   (5) Monitor and terminal (pty) the same way: stop or close ends the group in the container.
 //   (5b) A terminal in the project container carries a locale that the image knows (C.UTF-8, never en_US.UTF-8).
+//   (3c) A docker that does not answer the group kill: the call is ended after its cap, and the quiet comes (counter-test: without the
+//        cap the test does not end).
 //   (3b) ESCALATION: a group that ignores TERM gets KILL after the grace period (`CBASE_IN_PROJECT_ESCALATION_MS`) — independent of
 //       the end of the docker child, which dies at TERM at once (stopRun's own KILL after 3 s comes only while runChildren holds the
 //       child, so never). A KILL after the end of the docker child still reaches the group (the pgid is in memory), and the pgid file
@@ -65,7 +67,7 @@
 // turns red at once instead of hanging silently.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -414,6 +416,30 @@ test("escalation: a group that ignores TERM gets KILL after the grace period —
     assert.ok(signals.indexOf("-KILL") > signals.indexOf("-0"), "KILL only after the follow-up look");
     await waitForTruthy(() => !alive(-pgid) && !alive(durationPid), "stubborn group in the container ended");
     assert.ok(!fs.existsSync(s.kind.inProject.pgidFile), "the pgid file is gone as soon as the group got KILL");
+  });
+});
+
+test("a docker that does not answer the group kill does not hold the quiet for good", async () => {
+  await unit(async ({ location, inst }) => {
+    const silent = [];
+    const seam = unitSeam(path.join(location, "processes"));
+    setInProjectSeam({ ...seam, kind: (argv, opts) => {
+      if (!argv.includes("kill")) return dockerKind(argv, opts);
+      const k = spawn("/bin/sh", ["-c", "exec sleep 100000"], opts);
+      silent.push(once(k, "close"));
+      return k;
+    } });
+    await withEnvironment({ CBASE_IN_PROJECT_KILL_CALL_MS: "50" }, async () => {
+      const s = stubbornStart(inst, location);
+      await stubbornReady(s);
+      s.kind.kill("SIGTERM");
+      await s.finished;
+      let quiet = false;
+      s.kind.inProject.afterQuiet().then(() => { quiet = true; });
+      await waitForTruthy(() => quiet, "the quiet"); // (the deadlines alone do not keep the process alive)
+      assert.equal(silent.length, 2, "TERM and the look-back");
+      for (const [, signal] of await Promise.all(silent)) assert.equal(signal, "SIGKILL");
+    });
   });
 });
 
