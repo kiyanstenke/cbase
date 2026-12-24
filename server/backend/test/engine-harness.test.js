@@ -7,6 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { DETACH_REFUSAL_WITHOUT_MONITOR, detachRuleWithoutMonitor } from "../electron/mcp/detach-rule.js";
+import { runOffers } from "../electron/mcp/offering.js";
 import { ENGINE_NOT_PROVIDED, dateLine, todayIso, namesTool, runChatViaEngine } from "../electron/server/providers/engine.js";
 import { buildTranscript } from "../electron/server/providers/transcript.js";
 import { boundResult, boundToolInput } from "../electron/server/runs/system-prompt.js";
@@ -845,6 +847,26 @@ test("background Bash and nohup are rejected, with the way to the monitor — an
     assert.match(r3.content, /FRONT-OK/);
     assert.equal(events.some((e) => e.type === "system" && e.subtype === "task_started"), false, "no background task");
     assert.match(res.resultText, /further/);
+  } finally { rm(root); }
+});
+
+// COUNTER-TESTS: engine.js toolCtx with `monitor: true` => the refusal red; `builtinToolDefs()` without arguments => the description red.
+test("a run whose cbase server offers no monitor (a subagent) reads nothing of it: neither in the description of Bash nor in the refusal", async () => {
+  const root = tmpRoot();
+  const server = path.join(root, "many.mjs");
+  fs.writeFileSync(server, MANY_SERVER_SRC);
+  try {
+    const conn = connector({ turns: [
+      () => ({ toolCalls: [{ id: "c1", name: "Bash", input: { command: "nohup sleep 1 &" } }], stop: "tool_calls" }),
+      () => ({ text: "further" }),
+    ] });
+    const cbase = { command: process.execPath, args: [server], env: { CBASE_AGENT_DEPTH: "1" } };
+    assert.equal(runOffers({ mcpServers: { cbase } }, "cbase_monitor"), false, "the entry of a subagent");
+    assert.equal(runOffers({ mcpServers: { cbase } }, "cbase_service_start"), true);
+    const { events } = await runEngine(conn, { cwd: root, mcpServers: { cbase } });
+    assert.equal(toolResults(events)[0].content.includes(DETACH_REFUSAL_WITHOUT_MONITOR), true, toolResults(events)[0].content);
+    const bash = conn.seen[0].tools.find((t) => t.name === "Bash");
+    assert.ok(bash.description.endsWith(detachRuleWithoutMonitor({ service: true })), bash.description);
   } finally { rm(root); }
 });
 

@@ -171,6 +171,7 @@ test("background: two worktree runs under the project lock run at the same time,
       assert.ok(step.sp.includes("# Own worktree"), `${part}: the rule is in the prompt`);
       assert.ok(step.sp.includes(`its own Git worktree: ${z.worktreePath} (branch cbase/graph-${z.id.slice(0, 8)}`), step.sp);
       assert.ok(step.sp.includes("Your working folder is this worktree."), `${part}: background sentence`);
+      assert.ok(step.sp.includes(`You do not work in this folder but in a Git worktree: ${z.worktreePath}.`), `${part}: the project focus names no other place`);
       assert.ok(step.sp.includes(`The project folder ${projPath} is the main folder of other runs — read only.`), `${part}: main folder read only`);
       assert.ok(!step.sp.includes("Change files ONLY there."));
     }

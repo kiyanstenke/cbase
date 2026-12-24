@@ -146,7 +146,7 @@ const RUN = [
   ["a pipe into a group with a shell in it", doc("cat <<'EOF' | (cd x; bash)", "./server &"), "&"],
   ["the shell in a variable", doc("\"$BASH\" <<'EOF'", "./server &"), "&"],
   ["the shell in a variable with a default", doc("${SHELL:-/bin/bash} <<'EOF'", "./server &"), "&"],
-  ["a function with a shell in it", doc("run() { bash -s; }\nrun <<'EOF'", "./server &"), "&"],
+  ["a function with a shell in it", doc("run() {\n  bash\n}\nrun <<'EOF'", "./server &"), "&"],
   ["a channel of its own that a shell reads", doc("exec 3<<'EOF'", "./server &", { tail: "\nbash <&3" }), "&"],
   ["a here-document in one that is run", "bash <<'A'\ncat <<'B'\na & b\nB\n./server &\nA", "&"],
 ];
