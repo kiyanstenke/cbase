@@ -1705,7 +1705,6 @@ export const DE = {
   "builtin: list of tool names": "builtin: Liste von Werkzeugnamen",
   "en-US##locale": "de-DE",
   "enabled (true | false) is missing": "enabled (true | false) fehlt",
-  "enabled (true/false) is missing": "enabled (true/false) fehlt",
   "exit {}": "Exit {0}",
   "expected hooks array": "hooks-Array erwartet",
   "expected rules array": "rules-Array erwartet",

@@ -176,8 +176,8 @@ export async function dynWorkflowProjectRoutes(ctx) {
       const pde = sub.match(/^\/workspace-dyn-workflows\/([^/]+)\/enabled$/);
       if (pde && m === "PATCH") {
         const b = await readBody(req);
-        // A missing field is not a statement: the neighbouring routes read `!!b.enabled` — a body without the field
-        // would silently switch OFF there. Here it is required and a boolean.
+        // A missing field is not a statement: `enabled` is required and a boolean, as in the neighbouring switch routes
+        // (projects/routes.js withoutSwitch).
         if (typeof b.enabled !== "boolean") return send(res, 400, { error: T("Field \"enabled\" is missing or not a boolean.") });
         let name;
         try { name = decodeURIComponent(pde[1]); } catch { return send(res, 400, { error: "bad name" }); }

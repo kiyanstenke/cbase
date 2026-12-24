@@ -77,6 +77,14 @@ function relocationInProgress(projectId, instance = MAIN) {
   return store.projectInstancesOf(projectId).some((i) => i.state === "relocation");
 }
 
+// The body of a switch route (…/enabled, context/adopt) without its field, or with "true" as text: 400, answered here → `true`. A
+// missing field is no statement: read as "off" it hid a credential or dropped an adoption.
+function withoutSwitch(res, b) {
+  if (typeof b?.enabled === "boolean") return false;
+  send(res, 400, { error: T("enabled (true | false) is missing") });
+  return true;
+}
+
 // The `hint` of the auto anchor from the SITUATION gitStandsSituation (devtools/code-route.js) returned — the text must not
 // contradict `containerStands` (a PAUSED container and a missing or failing wakeup do not wake anything):
 //   reason "stopped"   the wakeup ran: "it is being woken".
@@ -371,13 +379,12 @@ export async function itemProjectRoutes(ctx) {
           const now = Date.now();
           return send(res, 201, store.createAgent({ id: crypto.randomUUID(), workspaceId: proj.workspaceId, projectId: pid, name, description: b.description || "", toolList: list.value ?? null, model: b.model || "", body: b.body || "", skills: agentSkillsField(b.skills), mcp: mcp.value ?? {}, createdAt: now, updatedAt: now }));
         }
-        // Switch a workspace agent on/off in the project. `enabled` is required and a boolean — a missing field is no
-        // statement: in a project that adopts the workspace agents, `!!undefined` would silently switch the agent OFF. And
+        // Switch a workspace agent on/off in the project. `enabled` is required (withoutSwitch), and
         // only a workspace agent of THIS workspace is switchable (like the workspace credentials).
         const ae = sub.match(/^\/agents\/([0-9a-f-]+)\/enabled$/);
         if (ae && m === "PATCH") {
           const b = await readBody(req);
-          if (typeof b?.enabled !== "boolean") return send(res, 400, { error: T("enabled (true/false) is missing") });
+          if (withoutSwitch(res, b)) return;
           if (!store.listWorkspaceAgents(proj.workspaceId).some((a) => a.id === ae[1])) return send(res, 404, { error: "workspace agent not found" });
           store.setAgentEnabled(pid, ae[1], b.enabled);
           return send(res, 200, { ok: true });
@@ -434,14 +441,13 @@ export async function itemProjectRoutes(ctx) {
           return send(res, 201, store.createMcpServer({ id: crypto.randomUUID(), workspaceId: proj.workspaceId, projectId: pid, ...norm, headers: header.headers, createdAt: now, updatedAt: now }));
         }
         // Hide a workspace MCP server in the project (`{enabled:false}`) or show it again (`{enabled:true}`) — only workspace
-        // servers, no project servers. The field is required and a boolean: under `!!b.enabled` a body without the field (or
-        // with "true" as text) would silently hide it.
+        // servers, no project servers. `enabled` is required (withoutSwitch).
         const me = sub.match(/^\/mcp-servers\/([0-9a-f-]+)\/enabled$/);
         if (me && m === "PATCH") {
           const b = await readBody(req);
           const srv = store.getMcpServer(me[1]);
           if (!srv || srv.workspaceId !== proj.workspaceId || srv.projectId) return send(res, 404, { error: "mcp server not found" });
-          if (typeof b.enabled !== "boolean") return send(res, 400, { error: T("enabled (true | false) is missing") });
+          if (withoutSwitch(res, b)) return;
           store.setMcpServerAvailable(pid, me[1], b.enabled);
           return send(res, 200, { ok: true });
         }
@@ -483,8 +489,9 @@ export async function itemProjectRoutes(ctx) {
         const wve = sub.match(/^\/workspace-vars\/(\d+)\/enabled$/);
         if (wve && m === "PATCH") {
           const b = await readBody(req);
+          if (withoutSwitch(res, b)) return;
           if (!store.listVars(proj.workspaceId).some((x) => x.id === Number(wve[1]))) return send(res, 404, { error: "workspace var not found" });
-          store.setWorkspaceVarAvailable(pid, Number(wve[1]), !!b.enabled);
+          store.setWorkspaceVarAvailable(pid, Number(wve[1]), b.enabled);
           return send(res, 200, { ok: true });
         }
         if (sub === "/vars" && m === "POST") {
@@ -547,12 +554,11 @@ export async function itemProjectRoutes(ctx) {
         if (sub === "/workspace-skills" && m === "GET") {
           return send(res, 200, withChanges(proj.workspaceId, store.wsSkillsInProject(pid, proj.workspaceId).map(({ enabled, ...s }) => ({ ...skillMeta(s), enabled }))));
         }
-        // Hide/show by skill ID. A name no longer matches a skill here and ends in the 404. A body without a boolean is no
-        // statement (400).
+        // Hide/show by skill ID. A name no longer matches a skill here and ends in the 404.
         const pske = sub.match(/^\/workspace-skills\/([^/]+)\/enabled$/);
         if (pske && m === "PATCH") {
           const b = await readBody(req);
-          if (typeof b.enabled !== "boolean") return send(res, 400, { error: T("enabled (true | false) is missing") });
+          if (withoutSwitch(res, b)) return;
           const skillId = pske[1]; // a UUID — compared raw (a broken %-escape would otherwise be a throw instead of the 404)
           if (!store.wsSkillsInProject(pid, proj.workspaceId).some((s) => s.id === skillId)) return send(res, 404, { error: "workspace skill not found" });
           store.setSkillExcluded(pid, skillId, !b.enabled);
@@ -576,7 +582,8 @@ export async function itemProjectRoutes(ctx) {
         const pwfe = sub.match(/^\/workspace-workflows\/([^/]+)\/enabled$/);
         if (pwfe && m === "PATCH") {
           const b = await readBody(req);
-          store.setWorkflowEnabled(pid, decodeURIComponent(pwfe[1]), !!b.enabled);
+          if (withoutSwitch(res, b)) return;
+          store.setWorkflowEnabled(pid, decodeURIComponent(pwfe[1]), b.enabled);
           return send(res, 200, { ok: true });
         }
         const pwfm = sub.match(/^\/workflows\/([0-9a-f-]+)$/);
@@ -833,7 +840,8 @@ export async function contextProjectRoutes(ctx) {
           const b = await readBody(req);
           const category = String(b.category || "").trim();
           if (!category) return send(res, 400, { error: T("category required") });
-          store.setContextCategoryAdopted(pid, category, !!b.enabled);
+          if (withoutSwitch(res, b)) return;
+          store.setContextCategoryAdopted(pid, category, b.enabled);
           return send(res, 200, { ok: true });
         }
         if (sub === "/context" && m === "POST") {
@@ -915,7 +923,7 @@ export async function contextProjectRoutes(ctx) {
         }
         if (sub === "/context/categories" && m === "GET") return send(res, 200, store.projectContextCategories(pid));
         // Lookup by the stable slug (link traversal) — its own path so slugs can never collide with literal routes like
-        // /context/dump.
+        // /context/dump. An own entry wins over an adopted one of the same slug.
         const cxs = sub.match(/^\/context\/by-slug\/([a-z0-9-]+)$/);
         if (cxs && m === "GET") {
           const it = store.getProjectContext(pid, cxs[1]);
