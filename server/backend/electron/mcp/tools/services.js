@@ -5,7 +5,7 @@
 import process from "node:process";
 import { MONITOR_LIFETIME, MONITOR_RULE } from "../monitor-rule.js";
 import { WAKEUP_LIFETIME } from "../wakeup-rule.js";
-import { api, assertInScope, assertServiceInScope, enc, int, obj, qs, scopeWorkspace, serviceInScope, str } from "../lib.js";
+import { api, assertInScope, assertServiceInScope, enc, int, obj, qs, refusalAs, scopeWorkspace, serviceInScope, str } from "../lib.js";
 
 // The instance of the chat: if this MCP server runs for a run in a project container, its environment carries that container's
 // identifier "<projectId>/<instance>" (`CBASE_INSTANCE`, toolchain/mcp-config.js writeMcpConfig) — port list and port choice then ask
@@ -51,8 +51,16 @@ export function portsInterpretation(r) {
 
 // The two versions of the description of cbase_ports_list: same head, different world of conflicts.
 const PORTS_LIST_HEADER = "This is the only port source — there is no separate registry. THE FIRST TOOL when you want to start a service of a project: if the app is listed here, it is already registered and is started with cbase_service_start (id) via its stored start command — NOT as a second process on another port next to it.";
-export const PORTS_LIST_IN_B = `All ports CLAIMED by projects (project_services with a port, each with service id, project, name, startCommand). ${PORTS_LIST_HEADER} A port CONFLICT exists as soon as more than one project in this network claims the same port; a project in its own container (entry with \`hint\`) listens in its own network namespace and is in no conflict. Entries of foreign workspaces appear only as {port, external:true} (for the conflict check), without project details.`;
-export const PORTS_LIST_IN_PROJECT = `The ports CLAIMED by THIS project (project_services with a port, each with service id, name, startCommand and \`hint\`). ${PORTS_LIST_HEADER} The project runs in its own container with its own network namespace: ports of other projects do not appear here, and the same port of another project is no conflict.`;
+export const PORTS_LIST_IN_B = `All registered services of the projects with the port each CLAIMS (with service id, project, name, startCommand; without a port: port null, at the end). ${PORTS_LIST_HEADER} A port CONFLICT exists as soon as more than one project in this network claims the same port; a project in its own container (entry with \`hint\`) listens in its own network namespace and is in no conflict. Entries of foreign workspaces appear only as {port, external:true} (for the conflict check), without project details.`;
+export const PORTS_LIST_IN_PROJECT = `The registered services of THIS project with the port each CLAIMS (with service id, name, startCommand, \`hint\`; without a port: port null, at the end). ${PORTS_LIST_HEADER} The project runs in its own container with its own network namespace: ports of other projects do not appear here, and the same port of another project is no conflict.`;
+
+// The refusals of a start that another tool resolves, by the `code` of the route (projects/routes.js): there the sentence is for the
+// button of a human, in their language and without a tool.
+const START_REFUSED = (svc) => ({
+  SERVICE_RUNNING: `"${svc.name}" is already running — read its output with cbase_service_log (id ${svc.id}); to start it anew, stop it first with cbase_service_stop.`,
+  PORT_OCCUPIED: `Port ${svc.port} of "${svc.name}" is already in use by something else — cbase_ports_running says by what. End that, or move the service to a free port (cbase_ports_free) with cbase_service_update (port, startCommand).`,
+  NO_START_COMMAND: `"${svc.name}" has no start command stored — store it with cbase_service_update (id ${svc.id}, startCommand), then start it again.`,
+});
 
 const serviceTools = [
   {
@@ -63,12 +71,16 @@ const serviceTools = [
     description: () => (chatInstance() ? PORTS_LIST_IN_PROJECT : PORTS_LIST_IN_B),
     inputSchema: obj({}),
     handler: async () => {
-      const ports = await api("GET", "/api/ports");
+      const [ports, services] = await Promise.all([api("GET", "/api/ports"), api("GET", "/api/project-services")]);
       const ws = await scopeWorkspace();
-      if (!ws) return ports;
+      // A service without a port claims none and is missing in /api/ports, but it is started, stopped and changed by its id like any
+      // other (serviceInScope finds it) — and this list is the only place a run gets the id from.
+      const withoutPort = services.filter((s) => s.port == null && (!ws || s.workspaceId === ws))
+        .map((s) => ({ port: null, id: s.id, name: s.name, kind: s.kind, tech: s.tech, container: s.container, startCommand: s.startCommand, projectId: s.projectId, projectName: s.projectName, workspaceId: s.workspaceId }));
+      if (!ws) return [...ports, ...withoutPort];
       // Foreign workspaces: the port stays visible (conflict check!), the project identity does not. The hint of a converted
       // project (the server sets it: its port belongs to it, no conflict) travels there too — it names nobody.
-      return ports.map((s) => (s.workspaceId === ws ? s : { port: s.port, external: true, ...(s.hint ? { hint: s.hint } : {}) }));
+      return [...ports.map((s) => (s.workspaceId === ws ? s : { port: s.port, external: true, ...(s.hint ? { hint: s.hint } : {}) })), ...withoutPort];
     },
   },
   {
@@ -144,7 +156,7 @@ const serviceTools = [
     inputSchema: obj({ id: int("service id from cbase_ports_list") }, ["id"]),
     handler: async (a) => {
       const svc = await serviceInScope(a.id);
-      return api("POST", `/api/projects/${enc(svc.projectId)}/services/${enc(svc.id)}/start${qs({ instance: serviceInstance(svc) })}`, { mode: "simple" });
+      return refusalAs(START_REFUSED(svc), () => api("POST", `/api/projects/${enc(svc.projectId)}/services/${enc(svc.id)}/start${qs({ instance: serviceInstance(svc) })}`, { mode: "simple" }));
     },
   },
   {

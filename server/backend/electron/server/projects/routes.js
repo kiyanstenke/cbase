@@ -677,10 +677,10 @@ export async function serviceProjectRoutes(ctx) {
           // Already running? Check container-aware (Compose-internal services have no host port).
           try {
             if ((await serviceStatus(pid, service.id, { ...service, instance })).running) {
-              return send(res, 409, { error: T`"${service.name}" is already running.` });
+              return send(res, 409, { code: "SERVICE_RUNNING", error: T`"${service.name}" is already running.` });
             }
             if (service.port != null && (await portOccupied(pid, service.port, { instance }))) {
-              return send(res, 409, { error: T`Port ${service.port} is already in use — something else is probably running there.` });
+              return send(res, 409, { code: "PORT_OCCUPIED", error: T`Port ${service.port} is already in use — something else is probably running there.` });
             }
           } catch (e) { return serviceError(res, e); }
           // For BOTH paths: if the existing entry holds a live group (the service listens elsewhere or is still booting —
@@ -701,7 +701,7 @@ export async function serviceProjectRoutes(ctx) {
             return send(res, 202, { mode, chatId });
           }
           if (!service.startCommand) {
-            return send(res, 400, { error: T("No start command stored — use the agent start.") });
+            return send(res, 400, { code: "NO_START_COMMAND", error: T("No start command stored — use the agent start.") });
           }
           // If the existing entry holds a live group, startSimple does not overwrite it but throws — 409 like "already running".
           let run;
@@ -847,7 +847,7 @@ export async function contextProjectRoutes(ctx) {
         if (sub === "/context" && m === "POST") {
           const b = await readBody(req);
           const category = String(b.category || "").trim();
-          if (!PROJECT_CATEGORY_SLUGS.has(category)) return send(res, 400, { error: `category must be a known slug (see /api/project-context/schema)` });
+          if (!PROJECT_CATEGORY_SLUGS.has(category)) return send(res, 400, { error: `category must be a known slug (cbase_context_categories lists them)` });
           const title = String(b.title || "").trim();
           const body = String(b.body ?? "");
           const summary = String(b.summary || "").trim();
@@ -990,7 +990,7 @@ export async function contextProjectRoutes(ctx) {
             const existing = store.getProjectContext(pid, cid);
             if (!existing) return send(res, 404, { error: "not found" });
             const b = await readBody(req);
-            if (b.category != null && !PROJECT_CATEGORY_SLUGS.has(String(b.category))) return send(res, 400, { error: "category must be a known slug" });
+            if (b.category != null && !PROJECT_CATEGORY_SLUGS.has(String(b.category))) return send(res, 400, { error: "category must be a known slug (cbase_context_categories lists them)" });
             const problems = validateOkf(b, { slugs: store.projectContextSlugs(pid), projPath: fs.existsSync(proj.path) ? proj.path : null, selfSlug: existing.slug });
             if (problems.length) return send(res, 400, { error: T("OKF validation failed — nothing changed."), problems });
             // The FORM (context-form.js): only the fields this call writes, in the effective category; rejected only with

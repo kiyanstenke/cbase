@@ -132,7 +132,7 @@ const agendaTools = [
       description: str("Goal, plan, context as Markdown (at most 8,000 characters) — REPLACES the whole description; \"\" clears it. Send only if it changes"),
       steps: {
         type: "array",
-        description: "Operations on the items, applied in this order (at most 500 items in the agenda, the archive does not count). fresh: text (required), note?, status? (default open), under?, after?, project? — the new id (s1, s2, …) is in the answer. change: id, plus text, note, status and/or project. move: id, under?, after? — the whole subtree moves along. erase: id — takes the whole subtree with it, the answer names the ids. arrange: under?, ids = EVERY child of this parent (without under: every top-level item) exactly once, in the new order. archive: id — a finished subtree leaves the tree. restore: id — an archived one comes back to its old place.",
+        description: "Operations on the items, applied in this order (at most 500 items in the agenda, the archive does not count). fresh: text (required), note?, status? (default open), under?, after?, project?, ref? — the new id (s1, s2, …) is in the answer; a later operation of this call names the item by its ref. change: id, plus text, note, status and/or project. move: id, under?, after? — the whole subtree moves along. erase: id — takes the whole subtree with it, the answer names the ids. arrange: under?, ids = EVERY child of this parent (without under: every top-level item) exactly once, in the new order. archive: id — a finished subtree leaves the tree. restore: id — an archived one comes back to its old place.",
         items: {
           type: "object",
           additionalProperties: false,
@@ -147,6 +147,7 @@ const agendaTools = [
             after: str("fresh, move: id of the sibling the item goes behind, or \"beginning\"; without it at the end of its siblings"),
             project: str("fresh, change: a project of this workspace (id or name) — only on top-level items; \"\" removes it"),
             ids: { type: "array", items: { type: "string" }, description: "arrange: all children of the parent item in the new order" },
+            ref: str("fresh: a name of your own (e.g. \"a\") under which later operations of THIS call find the new item — in id, under, after, ids"),
           },
         },
       },
@@ -170,7 +171,7 @@ const agendaTools = [
       description: str("Goal and plan as Markdown (at most 8,000 characters) — only while the agenda has none (otherwise 400 NOT_EMPTY)"),
       steps: {
         type: "array",
-        description: "Operations, applied in this order. fresh: text (required), note?, status?, under?, after?, project? — as in cbase_agenda_write; the new id is in the answer. status: id, status — only on an item without sub-items that was already there when reading, and only forward (open → in_work → done, also open → done). Deleting, moving, arranging and changing the text or note of existing items do not exist here.",
+        description: "Operations, applied in this order. fresh: text (required), note?, status?, under?, after?, project?, ref? — as in cbase_agenda_write; the new id is in the answer. status: id, status — only on an item without sub-items that was already there when reading, and only forward (open → in_work → done, also open → done). Deleting, moving, arranging and changing the text or note of existing items do not exist here.",
         items: {
           type: "object",
           additionalProperties: false,
@@ -184,6 +185,7 @@ const agendaTools = [
             under: str("fresh: id of a parent item that already has sub-items — a leaf never becomes a parent here (400 NO_SHEET); without it the top level (with after: the level of after)"),
             after: str("fresh: id of the sibling the item goes behind, or \"beginning\"; without it at the end of its siblings"),
             project: str("fresh: a project of this workspace (id or name) — only on top-level items"),
+            ref: str("fresh: a name of your own (e.g. \"a\") under which later operations of THIS call find the new item — in under, after"),
           },
         },
       },

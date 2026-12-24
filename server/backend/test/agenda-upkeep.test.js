@@ -68,6 +68,7 @@ import test from "node:test";
 import * as store from "../electron/server/store.js";
 import { db as rawDb } from "../electron/server/store/db.js";
 import { changeAgenda } from "../electron/server/agenda/change.js";
+import { applyOps, upkeepInput } from "../electron/server/agenda/operations.js";
 import { UPKEEP_HINT_CAP, maintainAgenda, upkeepHintText, upkeepQuietReason } from "../electron/server/agenda/upkeep.js";
 import { pendingRunInputs, running } from "../electron/server/runs/state.js";
 import { setGraphSource, setBackgroundSource } from "../electron/server/runs/background.js";
@@ -416,6 +417,13 @@ test("(4) hint text: names every change, cuts texts, caps and says so", () => {
   const t2 = upkeepHintText(many, { steps: [] });
   assert.ok(t2.includes("… und 3 weitere"), t2);
   assert.ok(!t2.includes(`P${UPKEEP_HINT_CAP.changes}”`) && !t2.includes(`„P${UPKEEP_HINT_CAP.changes}“`), "above the cap not one by one");
+});
+
+// Counter-test (shown red): `ref` missing in UPKEEP_FIELDS.fresh => NOT_ALLOWED.
+test("(4) ref: the keeper builds a new item with its steps in one call too", () => {
+  const old = { version: 3, nextSeq: 1, steps: [] };
+  const input = { steps: [{ op: "fresh", text: "Issue", ref: "issue" }, { op: "fresh", text: "Test", under: "issue", status: "done" }] };
+  assert.deepEqual(applyOps(old, upkeepInput(old, input, { base: 3 }), 1).steps.map((s) => [s.id, s.parent]), [["s1", null], ["s2", "s1"]]);
 });
 
 // ── (5) The tool on the real MCP server (cbase_agenda must output the version - the keeper otherwise has no valid value for `base`) ──

@@ -9,7 +9,7 @@
 //   title?        string — replaces the title ("" clears it); line breaks become spaces
 //   description?  string — replaces the description ENTIRELY ("" clears it); Markdown, lines stay
 //   steps?        list of operations, applied in order (the items are a flat list in PREORDER, store/agenda.js):
-//                   { op: "fresh", text, note?, status?, under?, after?, project? }
+//                   { op: "fresh", text, note?, status?, under?, after?, project?, ref? }
 //                   { op: "change", id, text?, note?, status?, project? }       at least one of the four
 //                   { op: "move", id, under?, after? }                          the whole subtree moves along
 //                   { op: "erase", id }                                         the whole subtree goes along
@@ -21,6 +21,8 @@
 //   child of `under`; WITHOUT `under`, `after` sets the level (the item goes behind `after`, on its level) — so an
 //   "after: s7" keeps its meaning from when the agenda was flat, and a model that sends `under` as null moves nothing to the
 //   top by accident.
+// `ref` on `fresh` names the new item within THIS call: a later operation uses it wherever it takes an id (id, under, after, ids),
+// so a topic and its steps go in one call. It is never stored; it must not look like an id ("s7") or be "beginning".
 // `null` on a field means "not given" (models like to send unused fields as null); if all three fields are missing, that is
 // NOT a statement but an error (a missing field is no statement).
 //
@@ -158,9 +160,12 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
 
   if (given(input.steps)) {
     if (!Array.isArray(input.steps)) throw new AgendaError("steps must be a list of operations — nothing written.");
-    input.steps.forEach((op, i) => {
+    const refs = new Map(); // ref of a `fresh` of this call → the id it got
+    const idOf = (x) => refs.get(x) ?? x;
+    input.steps.forEach((step, i) => {
       const where = `steps[${i}]`;
-      if (!op || typeof op !== "object" || Array.isArray(op)) throw new AgendaError(`${where} must be an object with op — nothing written.`);
+      if (!step || typeof step !== "object" || Array.isArray(step)) throw new AgendaError(`${where} must be an object with op — nothing written.`);
+      const op = { ...step, id: idOf(step.id), under: idOf(step.under), after: idOf(step.after), ids: Array.isArray(step.ids) ? step.ids.map(idOf) : step.ids };
       const kind = op.op;
       const error = (text) => new AgendaError(`${where} (${kind}): ${text}; nothing written.`);
       const find = (id, field = "id") => {
@@ -222,6 +227,12 @@ export function applyOps(old, input, now, { projects = null, archiveEntryOf = nu
         };
         nextSeq += 1;
         points.splice(place(whereTo), 0, s);
+        if (idGiven(op.ref)) {
+          const ref = string(op.ref, `${where} (fresh): ref`);
+          if (/^s\d+$/.test(ref) || ref === "beginning") throw error(`ref “${ref}” reads like an id — choose a name of your own, e.g. "a"`);
+          if (refs.has(ref)) throw error(`ref “${ref}” is already the name of ${refs.get(ref)} in this call`);
+          refs.set(ref, s.id);
+        }
       } else if (kind === "change") {
         const k = find(op.id);
         if (!given(op.text) && !given(op.note) && !given(op.status) && !given(op.project)) {
@@ -366,7 +377,7 @@ export const AGENDA_UPKEEP_CODES = Object.freeze({
 });
 /** The keeper's operations (tool cbase_agenda_maintain) — `status` is mapped to `change { id, status }`. */
 export const AGENDA_UPKEEP_OPERATIONS = Object.freeze(["fresh", "status"]);
-const UPKEEP_FIELDS = Object.freeze({ fresh: ["op", "text", "note", "status", "under", "after", "project"], status: ["op", "id", "status"] });
+const UPKEEP_FIELDS = Object.freeze({ fresh: ["op", "text", "note", "status", "under", "after", "project", "ref"], status: ["op", "id", "status"] });
 const stage = (st) => AGENDA_STATUS.indexOf(st);
 
 /**

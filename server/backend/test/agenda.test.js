@@ -198,6 +198,26 @@ test("(1) cap: every cap says it is one, and names its number and the sent one",
   assert.equal(separated.steps[0].text, "x y");
 });
 
+// Counter-tests (each shown red): idOf without the map (the raw name stays) => red; without the check of the name's form => red.
+test("(1) ref: a later operation of the same call finds a new item by the name it was given", () => {
+  const r = applyOps(EMPTY, { steps: [
+    { op: "fresh", text: "Issue", ref: "issue" },
+    { op: "fresh", text: "Test", under: "issue", ref: "test" },
+    { op: "fresh", text: "Fix", under: "issue", after: "beginning", ref: "fix" },
+    { op: "fresh", text: "Docs", after: "fix" },
+    { op: "change", id: "test", status: "done" },
+    { op: "arrange", under: "issue", ids: ["test", "fix", "s4"] },
+  ] }, T0);
+  assert.deepEqual(r.steps.map((s) => [s.id, s.parent, s.text, s.status]), [
+    ["s1", null, "Issue", "open"], ["s2", "s1", "Test", "done"], ["s3", "s1", "Fix", "open"], ["s4", "s1", "Docs", "open"]]);
+  assert.ok(r.steps.every((s) => !("ref" in s)), "the name is not stored");
+  const twice = (ref) => () => applyOps(EMPTY, { steps: [{ op: "fresh", text: "A", ref: "a" }, { op: "fresh", text: "B", ref }] }, T0);
+  raises(twice("a"), /steps\[1\] \(fresh\): ref “a” is already the name of s1 in this call/);
+  raises(twice("s1"), /ref “s1” reads like an id/);
+  raises(twice("beginning"), /ref “beginning” reads like an id/);
+  raises(() => applyOps(EMPTY, { steps: [{ op: "fresh", text: "B", under: "a" }, { op: "fresh", text: "A", ref: "a" }] }, T0), /unknown id “a”/);
+});
+
 // ── (2) Block and sentence ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 const CODING = Object.freeze({ id: "c-1", kind: "normal", specialRole: "" });
@@ -373,7 +393,7 @@ test("(3) binding MCP <-> server: status, operations and caps stand in the schem
   assert.match(props.steps.items.properties.text.description, /at most 80 characters/);
   assert.match(props.steps.items.properties.note.description, /at most 2,000 characters/);
   assert.match(write.description, /at most 80 characters/);
-  assert.deepEqual(Object.keys(props.steps.items.properties).sort(), ["after", "id", "ids", "note", "op", "project", "status", "text", "under"]);
+  assert.deepEqual(Object.keys(props.steps.items.properties).sort(), ["after", "id", "ids", "note", "op", "project", "ref", "status", "text", "under"]);
   assert.ok(agendaTools.find((t) => t.name === READ).inputSchema.properties.project, "the read filter project is missing in the schema");
   assert.deepEqual(props.steps.items.properties.status.enum, [...store.AGENDA_STATUS]);
   assert.deepEqual(props.steps.items.properties.op.enum, [...AGENDA_OPERATIONS]);

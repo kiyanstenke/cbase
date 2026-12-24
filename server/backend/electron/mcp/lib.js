@@ -81,6 +81,15 @@ function errorText(data, status) {
   return parts.join("\n");
 }
 
+// A refusal of a route humans use as well, said for the model: `texts` holds the sentence per `code` of the response, naming the tool
+// that helps. Without a sentence for the code the error passes unchanged.
+async function refusalAs(texts, call) {
+  try { return await call(); } catch (e) {
+    const text = texts[e?.response?.code];
+    throw text ? Object.assign(new Error(text), { status: e.status, response: e.response }) : e;
+  }
+}
+
 // The report of a subagent (POST /agent, /agent/send, /agent/output) as a tool result. The routes answer 2xx REGARDLESS of the
 // subagent's status — a report with `status:"failed"` (the subagent's CLI died at the usage limit, which agent-runtime reports
 // this way) would arrive as an ORDINARY result, and only the parent run (server.js) takes a subagent report as evidence of a limit
@@ -332,4 +341,4 @@ async function inJobChat(chatId) {
 }
 export { JOB_SENTENCE, inJobChat };
 export { NO_PROJECT, PROJECT_ID_FIELD };
-export { WORKFLOW_AGENT, OUTER_LOOP, STRUCTURE_REFERENCE, STRUCTURE_SCHEMA, CAPTURE_HINT, EFFORT_LEVELS, CONTEXT_FORM, SERVER_INFO, TIME_ZONE, agentReport, api, assertInScope, assertServiceInScope, captureProfileKey, enc, int, needChat, needWorkspace, obj, parseSince, pidFor, qs, resolve, scopeWorkspace, scopedProjects, serviceInScope, str, varsBase, timeText };
+export { WORKFLOW_AGENT, OUTER_LOOP, STRUCTURE_REFERENCE, STRUCTURE_SCHEMA, CAPTURE_HINT, EFFORT_LEVELS, CONTEXT_FORM, SERVER_INFO, TIME_ZONE, agentReport, api, assertInScope, assertServiceInScope, captureProfileKey, enc, int, needChat, needWorkspace, obj, parseSince, pidFor, qs, refusalAs, resolve, scopeWorkspace, scopedProjects, serviceInScope, str, varsBase, timeText };

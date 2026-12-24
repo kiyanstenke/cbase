@@ -7,6 +7,17 @@
 import process from "node:process";
 import { JOB_SENTENCE, CONTEXT_FORM, PROJECT_ID_FIELD, api, assertInScope, enc, inJobChat, int, obj, pidFor, qs, scopedProjects, str } from "../lib.js";
 
+// Project and id of an entry to be changed, by id or slug like cbase_context_get. An entry adopted from the workspace is only read here.
+async function ownEntry(a) {
+  const pid = await pidFor(a);
+  const key = String(a.id).trim();
+  if (/^\d+$/.test(key)) return { pid, id: key };
+  const entry = await contextEntry(pid, key);
+  if (entry.origin !== "workspace") return { pid, id: entry.id };
+  throw new Error(`"${entry.title}" is an entry of the workspace that this project has adopted — change it with cbase_workspace_context_update (id ${Math.abs(entry.id)}).`);
+}
+const contextEntry = (pid, key) => api("GET", /^-?\d+$/.test(key) ? `/api/projects/${pid}/context/${enc(key)}` : `/api/projects/${pid}/context/by-slug/${enc(key)}`);
+
 const projectTools = [
   {
     name: "cbase_projects_list",
@@ -57,11 +68,7 @@ const projectTools = [
     name: "cbase_context_get",
     description: "Load one project context entry in full, by numeric id OR slug. The answer contains `freshness` (stale/neverVerified + commits since verification on the codePaths) and `linksResolved` (linked entries as {slug,title,status} for traversal: related, depends_on, supersedes, conflicts_with). If freshness.stale, CHECK the content against the current code before relying on it, then cbase_context_verify (if still correct) or cbase_context_update (if not).",
     inputSchema: obj({ id: str("Entry ID or slug"), projectId: str(PROJECT_ID_FIELD) }, ["id"]),
-    handler: async (a) => {
-      const pid = await pidFor(a);
-      const key = String(a.id);
-      return api("GET", /^-?\d+$/.test(key) ? `/api/projects/${pid}/context/${enc(key)}` : `/api/projects/${pid}/context/by-slug/${enc(key)}`);
-    },
+    handler: async (a) => contextEntry(await pidFor(a), String(a.id)),
   },
   {
     name: "cbase_context_categories",
@@ -128,7 +135,7 @@ const projectTools = [
       + " If you change body or codePaths, the server renews the verification anchor (you have the code in front of you right now). Also maintain `links` to related entries while at it."
       + " Invalid status, confidence, links or codePaths details it rejects as `problems` and changes nothing; violations of the FORM it names under `formHints`, and it rejects a body over 6,000 characters that grows compared to the stored one.",
     inputSchema: obj({
-      id: int("Entry ID (from cbase_context_list)"), category: str("Category slug from the fixed set (cbase_context_categories)"),
+      id: str("Entry ID or slug (from cbase_context_list)"), category: str("Category slug from the fixed set (cbase_context_categories)"),
       title: str("The statement itself; without an issue/MR number"),
       body: str("Markdown: insight, reasoning, consequence; usually under 1,500 characters, no session log"),
       summary: str("1–2 sentences. Only it is loaded when browsing; it must stand on its own"), tags: { type: "array", items: { type: "string" } }, validAsOf: str("domain state"),
@@ -141,24 +148,33 @@ const projectTools = [
       confidence: str("high | medium | low"),
       pinned: { type: "boolean" }, projectId: str(PROJECT_ID_FIELD),
     }, ["id"]),
-    handler: async (a) => api("PUT", `/api/projects/${await pidFor(a)}/context/${enc(a.id)}`, {
-      category: a.category, title: a.title, body: a.body, summary: a.summary, tags: a.tags, validAsOf: a.validAsOf, pinned: a.pinned,
-      slug: a.slug, owners: a.owners, codePaths: a.codePaths, symbols: a.symbols, links: a.links,
-      status: a.status, supersededBy: a.supersededBy, confidence: a.confidence,
-      ofAgent: true, // as in cbase_context_create
-    }),
+    handler: async (a) => {
+      const { pid, id } = await ownEntry(a);
+      return api("PUT", `/api/projects/${pid}/context/${enc(id)}`, {
+        category: a.category, title: a.title, body: a.body, summary: a.summary, tags: a.tags, validAsOf: a.validAsOf, pinned: a.pinned,
+        slug: a.slug, owners: a.owners, codePaths: a.codePaths, symbols: a.symbols, links: a.links,
+        status: a.status, supersededBy: a.supersededBy, confidence: a.confidence,
+        ofAgent: true, // as in cbase_context_create
+      });
+    },
   },
   {
     name: "cbase_context_verify",
     description: "Mark an entry as CHECKED: sets the verification anchor to the current repo commits of its codePaths. Call ONLY after you have actually checked the content against the current code and it still holds; if it no longer does, use cbase_context_update instead (correct the content) or status:'deprecated'. Typical flow: freshness.stale in list/get → read the code → verify OR update. The answer names the new anchors and how many commits were cleared as 'unverified' with it.",
-    inputSchema: obj({ id: int("Entry ID"), projectId: str(PROJECT_ID_FIELD) }, ["id"]),
-    handler: async (a) => api("POST", `/api/projects/${await pidFor(a)}/context/${enc(a.id)}/verify`),
+    inputSchema: obj({ id: str("Entry ID or slug"), projectId: str(PROJECT_ID_FIELD) }, ["id"]),
+    handler: async (a) => {
+      const { pid, id } = await ownEntry(a);
+      return api("POST", `/api/projects/${pid}/context/${enc(id)}/verify`);
+    },
   },
   {
     name: "cbase_context_delete",
     description: "Delete a project context entry PERMANENTLY: only for wrong entries or duplicates. Outdated knowledge is NOT deleted but set to status:'deprecated' via cbase_context_update (with supersededBy if there is a successor), so that the insight 'this used to hold, no longer true' is kept.",
-    inputSchema: obj({ id: int("Entry ID"), projectId: str(PROJECT_ID_FIELD) }, ["id"]),
-    handler: async (a) => api("DELETE", `/api/projects/${await pidFor(a)}/context/${enc(a.id)}`),
+    inputSchema: obj({ id: str("Entry ID or slug"), projectId: str(PROJECT_ID_FIELD) }, ["id"]),
+    handler: async (a) => {
+      const { pid, id } = await ownEntry(a);
+      return api("DELETE", `/api/projects/${pid}/context/${enc(id)}`);
+    },
   },
 ];
 

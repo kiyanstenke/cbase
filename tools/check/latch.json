@@ -101,6 +101,7 @@
     "project-switches.test.js",
     "mcp-remote-catalog.test.js",
     "schema-names-language.test.js",
+    "tool-ways.test.js",
     "context-search.test.js",
     "cron.test.js",
     "file-search-fields.test.js",
