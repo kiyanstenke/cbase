@@ -13,12 +13,14 @@
 //                  the last human input), `noticed_at_wakes` (the `wakes` of the last notice).
 //
 // THE END OF A DEBT LIVES IN THE DATABASE, like the archive rule: archiving cascades through a trigger, so whoever archives a chat
-// need not know its descendants. `chat_family_archived`: a chat in the archive owes nothing. `chat_family_detached`: neither does one
+// need not know its descendants. `chat_family_archived`: a chat in the archive owes nothing, and what its own children had not
+// delivered to it yet is only shown — brought back weeks later it reads that in its digest, it does not wake for it. `chat_family_detached`: neither does one
 // that left its family, and what it had not delivered yet is only shown. A child that merely moves UP (its parent was deleted,
 // childChatsMoveUp) keeps both: its new parent waits for it now. `chat_family_gone`: the rows go with the chat, on every path.
 //
 // Reached via the facade `store.js` (`export *`); the names here are a wrapper (`export { … };`).
 
+import { NOT_GRAPH_CHILD } from "./child-chats.js";
 import { db } from "./db.js";
 
 const WAKE_MODES = Object.freeze(["each", "all", "never"]);
@@ -26,6 +28,7 @@ const WAKE_MODES = Object.freeze(["each", "all", "never"]);
 const REPORTS_KEPT = 50;
 
 function initChatFamilySchema() {
+  const first = !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chat_family'").get();
   db.exec(`
     CREATE TABLE IF NOT EXISTS chat_family (
       chat_id TEXT PRIMARY KEY,
@@ -58,6 +61,8 @@ function initChatFamilySchema() {
     WHEN NEW.archived_at IS NOT NULL AND OLD.archived_at IS NULL
     BEGIN
       UPDATE chat_family SET owes = 0 WHERE chat_id = NEW.id AND owes = 1;
+      UPDATE chat_reports SET due = 0 WHERE delivered_at IS NULL AND due IS NOT 0
+        AND chat_id IN (SELECT id FROM chats WHERE parent_chat_id = NEW.id);
     END;
     CREATE TRIGGER IF NOT EXISTS chat_family_detached AFTER UPDATE OF parent_chat_id ON chats
     WHEN NEW.parent_chat_id IS NULL AND OLD.parent_chat_id IS NOT NULL
@@ -72,6 +77,14 @@ function initChatFamilySchema() {
       DELETE FROM chat_trees WHERE root_id = OLD.id;
     END;
   `);
+  // The children that were at work when these tables came: until then every turn end told the parent, so it counts on hearing from
+  // them. At work = interrupted, parked at a limit, or with something in the queue.
+  if (first) {
+    db.exec(`INSERT INTO chat_family (chat_id, owes) SELECT id, 1 FROM chats
+      WHERE parent_chat_id IS NOT NULL AND archived_at IS NULL AND ${NOT_GRAPH_CHILD} AND (
+        id IN (SELECT chat_id FROM active_runs) OR id IN (SELECT chat_id FROM run_inputs)
+        OR id IN (SELECT chat_id FROM pending_resumes WHERE kind IN ('run', 'judge')))`);
+  }
 }
 
 const key = (id) => String(id ?? "");

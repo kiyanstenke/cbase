@@ -147,4 +147,4 @@ function deleteChatWorktree(chatId) {
   db.prepare("DELETE FROM chat_worktrees WHERE chat_id = ?").run(String(chatId ?? ""));
 }
 
-export { initChildChatSchema, chatDescendantIds, childChatIds, childChatsMoveUp, descendantsArchivedWith, fetchDescendantsBack, archivedAncestorIds, setChatWorktree, chatWorktree, deleteChatWorktree };
+export { NOT_GRAPH_CHILD, initChildChatSchema, chatDescendantIds, childChatIds, childChatsMoveUp, descendantsArchivedWith, fetchDescendantsBack, archivedAncestorIds, setChatWorktree, chatWorktree, deleteChatWorktree };
