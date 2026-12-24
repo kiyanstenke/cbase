@@ -1482,8 +1482,8 @@ final class ShellUITests: CbaseUITestBase {
         XCTAssertTrue(set.waitForExistence(timeout: 10), "The delete prompt does not name the context files")
         attach(app, "Folder delete prompt with context files")
         // Tap away instead of "Cancel": since iOS 26 the action sheet on the iPhone shows no cancel button
-        // any more (measured: the button with the role `.cancel` is not in the tree).
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        // any more (measured: the button with the role `.cancel` is not in the tree). Far down: the prompt reaches up to the header.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
         XCTAssertTrue(waitUntilGone(set, timeout: 6), "The delete prompt did not go away")
         XCTAssertTrue(folder.waitForExistence(timeout: 6), "Tapping away deleted the folder")
     }
