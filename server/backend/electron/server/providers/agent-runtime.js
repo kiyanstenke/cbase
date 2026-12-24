@@ -27,6 +27,7 @@ import { worktreeWorkSync } from "../runtime/worktree-work.js";
 
 import { PROJECT_REPO_SECTION, PROJECT_REPO_KEY, isProjectRepo } from "../git.js";
 import { formatModelRef, mcpOfTheType, parseModelRef, withParent } from "./contract.js";
+import { chooseModel, hostsHint } from "./model-choice.js";
 import { buildTranscript } from "./transcript.js";
 import { createUsageTally } from "../usage-tally.js";
 import { tokenSum, consumptionPlus } from "./connectors/consumption.js";
@@ -458,14 +459,7 @@ export function createAgentRuntime({
     return out;
   }
 
-  const hostHint = () => {
-    const list = hosts() || [];
-    if (!list.length) return `Only this chat's provider ("${parentProvider}") is possible — leave model out.`;
-    // A provider with a catalog (OpenRouter, `catalog: true`) names its short list and adds that every catalog model works.
-    const catalog = list.filter((h) => h.catalog).map((h) => ` — at ${h.label} every catalog model with tools via ${h.id}::<id>`).join("");
-    return `Possible: ${list.map((h) => (h.models || []).map((m) => `${h.id}::${m.id}`).join(", ")).filter(Boolean).join(", ")}`
-      + `${catalog} — or a bare model id/tier for this chat's provider.`;
-  };
+  const hostHint = () => hostsHint(hosts(), parentProvider);
 
   // ── Worktree isolation ────────────────────────────────────────────────────────
   // The counterpart of `isolation:"worktree"` of the Claude agent tool: the subagent works on a checkout of its own of
@@ -710,20 +704,8 @@ export function createAgentRuntime({
   // the chat's. The ONE resolution: gate, record (`rec.model`), spawn (buildSpec), level clamp, consumption and report
   // (`resolvedModel`) all read this result, nobody resolves again.
   //
-  // `inherit` is the caller — the chat or (depth ≥ 2) the calling subagent: `{ provider, model }`. A reference without
-  // a prefix applies to ITS provider; if the reference names no model (neither argument nor agent type nor the part
-  // behind "provider::"), the subagent inherits the caller's model if it runs at the caller's provider, otherwise its
-  // provider's default model. (Leaving the gap to the connector spawned models the chat never chose.)
-  function resolveModel(ref, inherit = { provider: parentProvider, model: parentModel }) {
-    const r = resolveRef(String(ref || ""), inherit.provider);
-    if (!r || !r.connector) throw new Error(`Model "${ref}" cannot be resolved. ${hostHint()}`);
-    if (r.unknownProvider) throw new Error(`Unknown provider in model "${ref}". ${hostHint()}`);
-    if (parseModelRef(ref).model) return { provider: r.providerId, model: r.model || "" };
-    const inherited = (r.providerId === inherit.provider && String(inherit.model || "")) || String(defaultModel(r.providerId) || "");
-    if (!inherited) return { provider: r.providerId, model: r.model || "" };
-    // Through the connector like every named model (tiers, aliases, modelMap) — idempotent for a finished id.
-    return { provider: r.providerId, model: resolveRef(formatModelRef(r.providerId, inherited), inherit.provider)?.model || inherited };
-  }
+  // `inherit` is the caller — the chat or (depth ≥ 2) the calling subagent. The rule: model-choice.js (a child chat's too).
+  const resolveModel = (ref, inherit = { provider: parentProvider, model: parentModel }) => chooseModel(ref, inherit, { resolveRef, defaultModel, hint: hostHint });
 
   // Load skills IN FULL: argument ∪ definition, in order of mention, without duplicates. A name the caller's catalog
   // does not know is an ERROR — not silently dropped: the main agent would otherwise have a subagent without the guide
