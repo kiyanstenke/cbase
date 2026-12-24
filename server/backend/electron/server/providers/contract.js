@@ -63,6 +63,9 @@
  *                                           crash, network) leaves it out, and the session stays.
  * @property {boolean}     [turnOpen]        the process ended in the middle of a turn although it sent a `result` event
  *                                           (Codex closes every turn process with one). Without the field the event decides.
+ * @property {boolean}     [providerError]   the turn failed because a request got no answer from the provider: network, HTTP
+ *                                           error, overload, usage limit. Not set for an end of the run's own (step cap, a crash
+ *                                           of the CLI) nor on an abort. Read where the difference matters (outerloop/track.js).
  */
 
 /**

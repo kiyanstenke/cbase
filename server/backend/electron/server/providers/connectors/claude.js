@@ -547,6 +547,12 @@ export function claudeSessionMissing(sid, said) {
   return text.includes(`No conversation found with session ID: ${sid}`);
 }
 
+// Did the turn fail on a request to the provider (contract.js RunResult `providerError`)? The CLI reports a failed request in its
+// SUCCESS variant with `is_error:true`; its error variants (error_max_turns, error_during_execution, …) are ends of the run itself.
+// `terminal_reason` (measured at 2.1.335) names the failed requests that lie in what the run sent, not at the provider.
+const OWN_REQUEST = new Set(["prompt_too_long", "image_error", "malformed_tool_use_exhausted"]);
+export const claudeProviderError = (ev) => ev?.is_error === true && ev.subtype === "success" && !OWN_REQUEST.has(String(ev.terminal_reason || ""));
+
 // Chat run with streaming. onEvent gets every stream-json event (Claude shape).
 // Resolves with {code, sessionId, resultText, errorText, stderr, sessionMissing?} (contract.js RunResult).
 export function runChatClaude({ spec, onEvent, onSpawn }) {
@@ -622,6 +628,7 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
     let errorText = "";
     let stderr = "";
     let missing = false; // the CLI does not know the session to resume (claudeSessionMissing)
+    let providerError = false; // the last turn failed on a request to the provider (claudeProviderError)
     child.stdout.on("data", (d) => {
       buf += d.toString();
       let idx;
@@ -647,6 +654,7 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
           resultText = typeof evt.result === "string" ? evt.result : null;
           const error = resultError(evt);
           errorText = error ? error.message : "";
+          providerError = claudeProviderError(evt);
           missing ||= claudeSessionMissing(spec.sessionId, evt);
         }
         onEvent(evt);
@@ -654,6 +662,6 @@ export function runChatClaude({ spec, onEvent, onSpawn }) {
     });
     child.stderr.on("data", (d) => { stderr += d.toString(); });
     child.on("error", (e) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code: -1, sessionId, resultText, errorText, stderr: String(e) }); });
-    child.on("close", (code) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code, sessionId, resultText, errorText, stderr, ...(code !== 0 && (missing || claudeSessionMissing(spec.sessionId, stderr)) ? { sessionMissing: true } : {}) }); });
+    child.on("close", (code) => { if (stopDeadline) clearTimeout(stopDeadline); resolve({ code, sessionId, resultText, errorText, stderr, ...(providerError ? { providerError: true } : {}), ...(code !== 0 && (missing || claudeSessionMissing(spec.sessionId, stderr)) ? { sessionMissing: true } : {}) }); });
   });
 }

@@ -1341,6 +1341,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   let nextInput = spec.input || "";
   let firstTurn = true;
   let hadFatalError = false;
+  let providerError = false; // was it a request the provider did not answer? (contract.js RunResult)
   let turnErrorText = ""; // wording of the limit (or of the step cap) that aborted this turn — for the result event
   try {
     // SessionStart: may put context in front of the run once (ticket, environment, warnings).
@@ -1364,6 +1365,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
       // counted, a run whose model had said a word before the limit would end with exit 0 and count as answered —
       // and runs/do-run.js would not park.
       hadFatalError ||= turn.errored && (turn.text === null || turn.limitAbort);
+      providerError = hadFatalError; // the step cap below and a throw are the run's own
       turnErrorText = turn.limitAbort ? turn.errorText : "";
       // At the step cap of a SUBAGENT: the turn is not finished — failed as with the Claude CLI at `--max-turns`
       // (error_max_turns): exit 1, result as an error with the wording. It thus ends "failed" instead of "completed"
@@ -1409,7 +1411,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // evaluators (and the case "only one model") keep working.
   // `errorText`: the text the server's limit detection may read besides stderr. `resultText` is always MODEL TEXT
   // here — its errors (provider, limit, step cap) are on stderr. Empty means: nothing besides stderr.
-  return { code, sessionId, resultText, errorText: "", stderr, usage: { ...runUsage, parts: partsWithWaiting() } };
+  return { code, sessionId, resultText, errorText: "", stderr, ...(providerError && !aborted ? { providerError: true } : {}), usage: { ...runUsage, parts: partsWithWaiting() } };
 }
 
 // What the engine does NOT provide: doubles of the cbase tools cbase_agent (Task), cbase_monitor/_monitor_stop

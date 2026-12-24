@@ -11,8 +11,14 @@
 //       skips nothing
 //   (5) A real stop by the brake on a metered provider: the run is stopped mid-turn, its exact consumption comes only after its end —
 //       the failure counts for the track all the same, the late sum stands in the row, and usage_events carries it once
+//   (6) Who ended the run decides, over real runs of all three providers that each called a tool before: an end from OUTSIDE (the
+//       stall watchdog, a request the provider did not answer) leaves the stage as it is, an end through the run's own work (step
+//       cap, a crash of the CLI, a track the CLI names as too long) halves the track
 // Counter-test: without `stage` on the row and `nextStage`, (1) to (4) turn red. store outerLoopLastTrackRun with `input > 0` instead of
 // output or calls => (1) red; outerloop/run.js without `atLateConsumption` => (5) red (input 0 in the row).
+// outerLoopLastTrackRun without `outside_cause = ''` => (1) and (6) red; agent-runtime.js stallAbort without `outsideCause` => (6 stall) red;
+// engine.js, codex.js or claude.js without `providerError` => their case of (6) red; engine.js with `providerError` also at the step
+// cap => (6 step cap) red; claude.js claudeProviderError without OWN_REQUEST => (6 too long) red.
 //
 // Run (alone): CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_SWEEP_MS=2000 CBASE_AGENT_STALL_MS=3600000
 // CBASE_MAIN_AGENT_WAIT_MS=3600000 CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/outerloop-track.test.js
@@ -30,7 +36,9 @@ import { STAGE_MAX, capOnStage, nextStage } from "../electron/server/outerloop/t
 import { TIMELINE_SAME_FAIL } from "../electron/server/outerloop/calls.js";
 import { db } from "../electron/server/store/db.js"; // a live binding — read only after the server has started
 import { outerLoopCoreCount, startOuterLoopRun } from "../electron/server/outerloop/run.js";
-import { fakeClaude, withAgentsServer } from "./agent-harness.mjs";
+import { advanceStallClock } from "../electron/server/runs/agents.js";
+import { agentStallDeadline } from "../electron/server/providers/agent-runtime.js";
+import { LOCATION, fakeClaude, withAgentsServer } from "./agent-harness.mjs";
 
 const MODEL = "claude-haiku-4-5-20251001";
 const OL_BODY = `
@@ -60,10 +68,10 @@ function longTrack(chatId, n = 40, t0 = 10_000) {
 }
 const seenIn = (text) => [...text.matchAll(/ · row (\d+)\] /g)].map((m) => Number(m[1]));
 // A finished run row without a process: as run.js writes it at the end.
-function row(agentId, chatId, { state, stage, input = 0, output = 0, calls = [], until = 0, from: start = 0 }) {
+function row(agentId, chatId, { state, stage, input = 0, output = 0, calls = [], until = 0, from: start = 0, outsideCause }) {
   const id = crypto.randomUUID();
   store.createOuterLoopRun({ id, agentId, chatId, trigger: "quiet", fromMessageId: start, stage });
-  assert.ok(store.outerLoopRunEnd(id, { state, input, output, calls, ...(state === "finished" ? { untilMessageId: until } : {}), error: state === "error" ? "Step cap of the loop engine reached" : "" }));
+  assert.ok(store.outerLoopRunEnd(id, { state, input, output, calls, outsideCause, ...(state === "finished" ? { untilMessageId: until } : {}), error: state === "error" ? "Step cap of the loop engine reached" : "" }));
   return store.outerLoopRun(id);
 }
 function effective(ws, chat) {
@@ -89,6 +97,8 @@ test("(1) the rule from the rows: error with work +1, finished -1, error without
     assert.equal(nextStage(tla, c), 1, "an aborted run likewise");
     row(tla.id, c.id, { state: "error", stage: 1, calls: [{ tool: "cbase_timeline_write", ok: false, error: "400 KIND" }] });
     assert.equal(nextStage(tla, c), 2, "a logged call is work, even without a known consumption");
+    for (const outsideCause of ["stall", "provider"]) row(tla.id, c.id, { state: "error", stage: 2, output: 700, outsideCause });
+    assert.equal(nextStage(tla, c), 2, "ended from outside in the middle of the work: neither halved nor grown");
     row(tla.id, c.id, { state: "finished", stage: 2, until: 1 });
     assert.equal(nextStage(tla, c), 1, "after a finished one a stage larger — not straight back to full");
     row(tla.id, c.id, { state: "finished", stage: 0, until: 1 });
@@ -227,4 +237,68 @@ test("(5) stopped by the brake on a metered provider: the failure counts for the
     assert.ok(Math.abs(run.cost - 0.00042 * TIMELINE_SAME_FAIL) < 1e-9, `the reported amount: ${run.cost}`);
     assert.deepEqual(db.prepare("SELECT billing, input, output FROM usage_events WHERE agent_id = ?").all(a.id).map((z) => ({ ...z })), [sum], "booked once");
   }, { engine: REPEATS });
+});
+
+// ── (6) ────────────────────────────────────────────────────────────────────────
+// Every run calls a tool first (its work), then ends the way the case says. The CLIs read the case from <LOCATION>/end.
+const CLAUDE_ENDS = {
+  "request failed": { subtype: "success", is_error: true, result: "API Error: 503 upstream unavailable", terminal_reason: "api_error" },
+  "too long": { subtype: "success", is_error: true, result: "Prompt is too long", terminal_reason: "prompt_too_long" },
+  "own error": { subtype: "error_during_execution", is_error: true, errors: ["something broke"] },
+};
+const ENDING_CLAUDE = `
+  say({ type: "system", subtype: "init", session_id: "ol" });
+  say({ type: "assistant", message: { id: "w1", usage: { input_tokens: 30, output_tokens: 7 }, content: [{ type: "text", text: "Reading." }] } });
+  finished(); say({ type: "result", session_id: "ol", ...(${JSON.stringify(CLAUDE_ENDS)})[fs.readFileSync(path.join(LOCATION, "end"), "utf8")] });`;
+const ENDING_CODEX = `#!/usr/bin/env node
+const fs = require("node:fs"), path = require("node:path");
+const say = (o) => console.log(JSON.stringify(o));
+say({ type: "thread.started", thread_id: "ol-codex" }); say({ type: "turn.started" });
+const call = { id: "c1", type: "mcp_tool_call", server: "cbase", tool: "cbase_timeline", arguments: {} };
+say({ type: "item.started", item: { ...call, status: "in_progress" } });
+say({ type: "item.completed", item: { ...call, status: "completed", result: { content: [{ type: "text", text: "{}" }] } } });
+if (fs.readFileSync(path.join(${JSON.stringify(LOCATION)}, "end"), "utf8") === "request failed") say({ type: "turn.failed", error: { message: "stream disconnected before completion" } });
+process.exitCode = 1;`;
+let engineRound = null;
+const READ = (n) => ({ toolCalls: [{ id: `call_read_${n}`, name: "mcp__cbase__cbase_chat_analysis", arguments: { action: "history" } }] });
+
+test("(6) ended from outside in the middle of the work: the stage stays; through the run's own work: half the track", async (t) => {
+  await withAgentsServer(async (ctx) => {
+    const proj = await newProject(ctx, "Ends");
+    const id = timelineAgentId(ctx.ws.id);
+    const MODELS = { openrouter: "m1", codex: "gpt-5.6-sol", claude: MODEL };
+    const failed = async (provider, how, expected, { during } = {}) => {
+      const c = newChat(ctx.ws.id, { projectId: proj.id });
+      longTrack(c.id, 4);
+      fs.writeFileSync(path.join(ctx.root, "end"), how);
+      const a = store.changeOuterLoopAgent(id, { provider, model: MODELS[provider] });
+      store.setOuterLoopActive(id, c.id, true, 0);
+      const r = await startOuterLoopRun({ agent: a, chat: store.getChat(c.id), trigger: "quiet" });
+      assert.equal(r.started, true, JSON.stringify(r));
+      if (during) await during();
+      await ctx.waitForTruthy(() => store.outerLoopRun(r.runId)?.state !== "running", `run ended (${provider}, ${how})`);
+      const run = store.outerLoopRun(r.runId);
+      t.diagnostic(`${provider}, ${how}: ${run.calls.length} calls, output ${run.output}, ${run.error.split("\n")[0].slice(0, 80)}`);
+      assert.equal(run.state, "error", `${provider}, ${how}`);
+      assert.ok(run.calls.length > 0 || run.output > 0, `${provider}, ${how}: it worked before it ended`);
+      assert.equal(nextStage(a, c), expected, `${provider}, ${how}: ${run.error}`);
+    };
+
+    let n = 0;
+    engineRound = () => (++n === 1 ? READ(n) : { status: 400, body: { error: { message: "upstream provider unavailable" } } });
+    await failed("openrouter", "request failed", 0);
+    let stands;
+    const reached = new Promise((r) => { stands = r; });
+    n = 0;
+    engineRound = () => { if (++n === 1) return READ(n); stands(); return new Promise(() => {}); };
+    await failed("openrouter", "stall", 0, { during: async () => { await reached; advanceStallClock(agentStallDeadline() + 1); } });
+    n = 0;
+    engineRound = () => READ(++n);
+    await failed("openrouter", "step cap", 1);
+    await failed("codex", "request failed", 0);
+    await failed("codex", "crash", 1);
+    await failed("claude", "request failed", 0);
+    await failed("claude", "too long", 1);
+    await failed("claude", "own error", 1);
+  }, { claude: fakeClaude({ main: ENDING_CLAUDE }), codex: ENDING_CODEX, engine: { round: () => engineRound() } });
 });

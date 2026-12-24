@@ -6,7 +6,7 @@
 // progress, forever.
 //
 // THE RULE — computed from the row of the last run of this pair that says something about its track (store
-// outerLoopLastTrackRun: `finished`, or `error` after the core has worked), without own state (survives restarts):
+// outerLoopLastTrackRun: `finished`, or `error` through the run's own work), without own state (survives restarts):
 //   · none               ⇒ stage 0 (full track)
 //   · `error`            ⇒ its stage + 1 — half the track
 //   · `finished`         ⇒ its stage − 1 (not below 0) — the track grows back step by step instead of failing again at
@@ -15,8 +15,15 @@
 // If even the smallest track fails (stage STAGE_MAX), the next stage is STAGE_MAX + 1: then this smallest track is
 // SKIPPED — a row `finished` with the reason in the error field (like "no note") and the watermark behind the track,
 // visible in the run log and in the log. The gap is thereby reported, not silent; without it the agent would be stuck on
-// this chat forever. A failure without work (no `output`, no logged call: gate, spawn, provider unreachable) does not
-// count — it says nothing about the track, and a provider outage must not skip a track.
+// this chat forever.
+//
+// WHICH `error` COUNTS: one the run brought about itself after it had worked — the step cap, the brake (calls.js), a crash of its
+// CLI. Two kinds say nothing about the track and do not count, so that an outage never halves or skips one: a failure without
+// work (no `output`, no logged call: gate, spawn, provider unreachable), and an end from OUTSIDE in the middle of the work — the
+// stall watchdog or a request the provider did not answer (network, HTTP error, overload, limit). That is not read from the
+// error text but from the row's `outside_cause`, which comes from the reason of the end (agent-runtime.js `outsideCause`,
+// contract.js `providerError`). The next run then has the same stage. Not told apart: a track the model refuses as too long is an
+// HTTP error like any other on OpenRouter and Codex (only the Claude CLI names it) — it counts there as from outside.
 import * as store from "../store.js";
 
 export const STAGE_MAX = 4;

@@ -423,7 +423,7 @@ function runEnd(runId, info) {
     state = end(runId, { state: "finished", error: T("no note"), untilMessageId: k.untilId, ...consumption }) ? "finished" : "";
   } else {
     const reason = String(r.error || r.status || T("failed")).slice(0, 2000);
-    state = end(runId, { state: "error", error: reason, ...consumption }) ? "error" : "";
+    state = end(runId, { state: "error", error: reason, outsideCause: info?.outsideCause || "", ...consumption }) ? "error" : "";
   }
   // Only `gapless`: the input was truncated — unread rows lie above the new watermark. A finished run fetches them at once
   // in the follow-up run until the track is empty (startOuterLoopRun: "nothing new" ends the chain).

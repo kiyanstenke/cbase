@@ -16,7 +16,8 @@
 //                         unique per ms). `stage` (only a gapless agent): the track of the run was 2^-stage of the
 //                         full one (outerloop/track.js) — the stage of the next is computed from the last.
 //                         `calls`: the run's tool calls in order, compact (outerloop/calls.js) — what it did, readable
-//                         after an `error`; written with the end.
+//                         after an `error`; written with the end. `outside_cause` (state `error`): what ended the run
+//                         from outside, `stall` or `provider` — empty: its own work did (outerloop/track.js).
 //   outer_loop_notes     the output: one note per finished run, immutable, unbounded.
 //   outer_loop_notes_fts full text ONLY over notes of a summarizer — contentless FTS5, insert trigger with WHEN on
 //                         the agent row; without FTS5 or `contentless_delete` it is logged and the note search is
@@ -55,6 +56,7 @@ const COLUMN_UPKEEP_MARK = "upkeep_mark INTEGER NOT NULL DEFAULT 1 CHECK (upkeep
 const COLUMN_ABORTING_TURN = "aborting_turn INTEGER NOT NULL DEFAULT 0 CHECK (aborting_turn IN (0, 1))";
 const COLUMN_STAGE = "stage INTEGER NOT NULL DEFAULT 0 CHECK (stage >= 0)";
 const COLUMN_CALLS = "calls TEXT NOT NULL DEFAULT '[]'";
+const COLUMN_OUTSIDE_CAUSE = "outside_cause TEXT NOT NULL DEFAULT ''";
 
 function initOuterLoopSchema() {
   db.exec(`
@@ -164,6 +166,7 @@ function initOuterLoopSchema() {
   const runColumns = new Set(db.prepare("PRAGMA table_info(outer_loop_runs)").all().map((c) => c.name));
   if (!runColumns.has("stage")) db.exec(`ALTER TABLE outer_loop_runs ADD COLUMN ${COLUMN_STAGE}`);
   if (!runColumns.has("calls")) db.exec(`ALTER TABLE outer_loop_runs ADD COLUMN ${COLUMN_CALLS}`);
+  if (!runColumns.has("outside_cause")) db.exec(`ALTER TABLE outer_loop_runs ADD COLUMN ${COLUMN_OUTSIDE_CAUSE}`);
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS outer_loop_agenda_keeper_je_ws ON outer_loop_agents(workspace_id) WHERE agenda_keeper = 1");
   // The FTS in ONE transaction with its triggers: no index, no triggers — a trigger on a missing table would
   // otherwise fail every note insert ("no such table"), even without search.
@@ -428,10 +431,10 @@ function outerLoopRunState(id, state, { parkedUntil = null, error = "", increase
  * The end of an OPEN run: state, watermark, consumption, session. Fields that are missing (undefined) stay as
  * they are. → bool (false: row gone or already ended).
  */
-function outerLoopRunEnd(id, { state, error = "", untilMessageId, provider, model, billing, input, output, cached, cost, sessionId, calls, endedAt = Date.now() } = {}) {
+function outerLoopRunEnd(id, { state, error = "", untilMessageId, provider, model, billing, input, output, cached, cost, sessionId, calls, outsideCause, endedAt = Date.now() } = {}) {
   const set = ["state = ?", "error = ?", "ended_at = ?", "parked_until = NULL"];
   const values = [String(state), String(error ?? ""), Number(endedAt)];
-  const opt = { until_message_id: untilMessageId, provider, model, billing, input, output, cached, session_id: sessionId };
+  const opt = { until_message_id: untilMessageId, provider, model, billing, input, output, cached, session_id: sessionId, outside_cause: outsideCause };
   for (const [column, v] of Object.entries(opt)) {
     if (v === undefined) continue;
     set.push(`${column} = ?`);
@@ -559,8 +562,9 @@ const outerLoopLastFinishedRun = (agentId, chatId) =>
 // The last run of this pair that says something about its track (outerloop/track.js): `finished`, or `error` after
 // the core has worked — it wrote something (`output` > 0) or called a tool (`calls`). Not `input`: a run stopped mid-turn may
 // know its input only later or never, and a start that failed at the gate, spawn or provider says nothing about the track.
+// Nor does a run that worked and was then ended from OUTSIDE (`outside_cause`: stall watchdog, provider or network error).
 const outerLoopLastTrackRun = (agentId, chatId) =>
-  runFrom(db.prepare(`SELECT * FROM outer_loop_runs WHERE agent_id = ? AND chat_id = ? AND (state = 'finished' OR (state = 'error' AND (output > 0 OR calls <> '[]')))
+  runFrom(db.prepare(`SELECT * FROM outer_loop_runs WHERE agent_id = ? AND chat_id = ? AND (state = 'finished' OR (state = 'error' AND outside_cause = '' AND (output > 0 OR calls <> '[]')))
     ORDER BY started_at DESC, rowid DESC LIMIT 1`).get(String(agentId ?? ""), String(chatId ?? "")));
 
 const outerLoopRunningOn = (agentId, chatId) =>

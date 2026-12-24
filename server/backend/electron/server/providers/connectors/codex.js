@@ -1176,6 +1176,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
     let withoutBlockResumed = null; // the thread the first process was meant to resume WITHOUT the block (see startTurn)
     let missing = false; // the CLI does not know the thread the first process was to resume (codexThreadMissing)
     let turnCompleted = false; // did the last turn process report turn.completed?
+    let turnFailed = false; // … or turn.failed/error — what the CLI reports when the stream from the provider failed for good
     let rolloutPrior = { thread: null, size: 0 }; // the rollout before this turn process (codexCompactedFrom)
 
     const finish = (code = finalCode) => {
@@ -1186,7 +1187,8 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
       // field instead of `resultText`: a turn in which the model wrote about "429" and "rate" and then died would
       // otherwise park as "limit, reset unknown" and be repeated up to twelve times.
       // `turnOpen`: every turn process ends with a `result` event below, also one that was killed.
-      resolve({ code, sessionId, resultText: lastResultText, errorText: "", stderr, ...(missing ? { sessionMissing: true } : {}), ...(code !== 0 && !turnCompleted ? { turnOpen: true } : {}) });
+      resolve({ code, sessionId, resultText: lastResultText, errorText: "", stderr, ...(missing ? { sessionMissing: true } : {}), ...(code !== 0 && !turnCompleted ? { turnOpen: true } : {}),
+        ...(code !== 0 && turnFailed && !turnCompleted && !aborted ? { providerError: true } : {}) });
     };
 
     // `codex exec` is one process per prompt. The handle still keeps the logical cbase run open: an injection starts
@@ -1258,6 +1260,7 @@ export function runChatCodex({ spec, onEvent, onSpawn }) {
         turnCompleted = true;
         return;
       }
+      if (evt.type === "turn.failed" || evt.type === "error") turnFailed = true;
       if (evt.type === "turn.failed") {
         const msg = evt.error?.message || (typeof evt.error === "string" ? evt.error : JSON.stringify(evt.error || evt));
         stderr += String(msg) + "\n";
