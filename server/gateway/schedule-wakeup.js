@@ -12,8 +12,10 @@ export const TRIES = 7;
 export function scheduleWakeup({ occurrences, drop, start, mayStart, now = Date.now, log = console }) {
   const tried = new Map(); // userId → { nextAt, tries, pause (ticks), starting }
   return function tick(running) {
-    const due = occurrences().filter((t) => !running.has(t.userId) && t.nextAt - now() <= WAKEUP_LEAD_TIME_MS);
-    for (const userId of tried.keys()) if (!due.some((t) => t.userId === userId)) tried.delete(userId);
+    const known = occurrences();
+    const due = known.filter((t) => !running.has(t.userId) && t.nextAt - now() <= WAKEUP_LEAD_TIME_MS);
+    // A container that runs for a moment and then falls has not started: the count ends with the occurrence, not with a glimpse of it.
+    for (const userId of tried.keys()) if (!known.some((t) => t.userId === userId)) tried.delete(userId);
     for (const { userId, nextAt } of due) {
       if (!mayStart(userId)) continue;
       let t = tried.get(userId);

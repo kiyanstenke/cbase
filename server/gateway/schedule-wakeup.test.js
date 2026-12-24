@@ -3,7 +3,8 @@
 //   (2) a start that succeeded drops it, but not one the container reported meanwhile; a running container, a locked user and an
 //       occurrence far ahead start nothing
 //   (3) the REAL gateway (gateway-harness.mjs): docker cannot start the container, later it can — the job's container runs then
-// COUNTER-TESTS (each red): drop the occurrence before the start, as it was ⇒ (1), (3) · `t.pause = 0` ⇒ (1) · no `starting` ⇒ (1) ·
+// COUNTER-TESTS (each red): drop the occurrence before the start, as it was ⇒ (1), (3) · `t.pause = 0` ⇒ (1) · no `starting` ⇒ (1) · the count
+// forgotten while the container is seen running ⇒ (1) · the count kept for another `nextAt` ⇒ (1) ·
 // `last` never ⇒ (1) · drop without comparing `nextAt` ⇒ (2).
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -36,6 +37,31 @@ test("(1) a failed start keeps the occurrence and is tried again, ever more rare
   assert.deepEqual(at, [0, 1, 3, 7, 15, 31, 63]);
   assert.ok(!s.at.has("u"), "given up");
   assert.match(s.errors.at(-1), /no space left on device.*given up/);
+
+  // A container that comes up, runs for two ticks without answering and falls again: counted like any other failed start.
+  const falling = setup({ u: 999_000 }), begun = [];
+  let up = false, fall;
+  falling.answer = () => { up = true; return new Promise((_, reject) => { fall = () => { up = false; reject(new Error("not ready")); }; }); };
+  for (let i = 0; i < 400; i++) {
+    const before = falling.starts.length;
+    falling.tick(new Set(up ? ["u"] : []));
+    if (falling.starts.length > before) begun.push(i);
+    await turn();
+    if (up && i > begun.at(-1)) fall();
+    await turn();
+  }
+  assert.equal(begun.length, TRIES);
+  assert.ok(begun.every((at, i) => i < 2 || at - begun[i - 1] > begun[i - 1] - begun[i - 2]), `ever more rarely: ${begun}`);
+  assert.ok(!falling.at.has("u"), "given up");
+
+  // Another occurrence is counted anew.
+  const other = setup({ u: 999_000 });
+  other.answer = () => Promise.reject(new Error("no"));
+  for (let i = 0; i < 2; i++) { other.tick(new Set()); await turn(); }
+  assert.equal(other.starts.length, 2, "the next tick would be a pause");
+  other.at.set("u", 999_500);
+  other.tick(new Set());
+  assert.equal(other.starts.length, 3);
 
   // One start at a time, however long it takes.
   const slow = setup({ u: 999_000 });
