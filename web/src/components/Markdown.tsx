@@ -78,9 +78,10 @@ export type MarkdownReferences = {
   image: (src: string) => string | null;
   /** Dimensions of an image (VS Code's size hint after `|`, hover only). */
   dimensions?: (src: string) => { width?: number; height?: number };
-  link: (href: string) => { href: string; onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void } | null;
+  /** A `MarkdownPathPart` instead of an address: a button in cbase, or without `open` just the label (the target leads nowhere). */
+  link: (href: string) => { href: string; onClick?: (e: React.MouseEvent<HTMLAnchorElement>) => void } | MarkdownPathPart | null;
   /** Outputs visible: split free text and inline code into parts; a part with `open` becomes a
-   *  button in cbase (a path into the chat's output location). `null` => the text stays as it was.
+   *  button in cbase (a path into the chat's output location, a file of the project at its line). `null` => the text stays as it was.
    *  No link to the outside: `href` stays `#`, LINK_TARGET is not touched. */
   path?: (text: string) => MarkdownPathPart[] | null;
 };
@@ -94,7 +95,7 @@ export const MarkdownReferenceContext = createContext<MarkdownReferences | null>
 export const HEADING_MARKER = "data-md-heading";
 type BlockKind = { preview?: boolean; top?: boolean };
 
-// A path into the output location (MarkdownReferences.path): a link button without an outside target; `href="#"`, the click opens in cbase.
+// A path into the output location or the project (MarkdownReferences.path): a link button without an outside target; `href="#"`, the click opens in cbase.
 function PathButton({ part, children }: { part: MarkdownPathPart; children: ReactNode }) {
   return (
     <a href="#" role="button" data-output-reference title={part.title} className={linkClass}
@@ -145,7 +146,11 @@ function Inline({ text }: { text: string }): ReactNode {
         const link = part.match(/^\[([^\]\n]*)\]\(([^)\s]+)\)$/);
         if (link) {
           const own = references?.link(link[2]) ?? null;
-          if (own) return <a key={i} href={own.href} onClick={own.onClick} target="_blank" rel="noreferrer noopener" className={linkClass} data-md-reference>{link[1] || link[2]}</a>;
+          if (own) {
+            const label = link[1] || link[2];
+            if (!("text" in own)) return <a key={i} href={own.href} onClick={own.onClick} target="_blank" rel="noreferrer noopener" className={linkClass} data-md-reference>{label}</a>;
+            return own.open ? <PathButton key={i} part={own}>{label}</PathButton> : <span key={i} title={own.title}>{label}</span>;
+          }
           const href = LINK_TARGET.test(link[2]) ? link[2] : "";
           if (!href) return <Fragment key={i}>{link[1]}</Fragment>;
           return (

@@ -313,7 +313,7 @@ export function ChatStage(props: ChatStageProps) {
   }, [codeFront, chatTabs.mapVisible, chatTabs.tabView.kind]);
   // The file name of an Edit/Write row in the history opens a file tab (AssistantBlocks.tsx `FileTabContext`).
   const fileRoot = targetRoot(workspace, chatTabs.chatTarget);
-  const fileTab = useMemo(() => ({ chatKey: chatTabs.chatKey, root: fileRoot, cwd: workspace.path }), [chatTabs.chatKey, fileRoot, workspace.path]);
+  const fileTab = useMemo(() => ({ chatKey: chatTabs.chatKey, root: fileRoot, cwd: workspace.path, target: chatTabs.chatTarget }), [chatTabs.chatKey, fileRoot, workspace.path, chatTabs.chatTarget]);
   // The code map's agent marks: the files this chat's write tools wrote (lib/chat-tabs.ts `writtenFiles`, relative to the target like
   // the file buttons above) with the bubble that holds each call. Only while the map is mounted; the same list keeps its identity, so
   // a streaming answer does not redraw the map. "Show it in the chat" brings the chat to the front and scrolls to that bubble.

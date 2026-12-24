@@ -130,7 +130,7 @@ function checkButton(q) {
   assert.match(q.blocks, /onClick=\{\(e\) => \{ e\.stopPropagation\(\); if \(k\) openFileTab\(k\.chatKey, rel\); \}\}/, "the button does not open the relative path in the context's chat");
   assert.match(q.summary, /export const FILE_TOOLS: readonly string\[\] = \["Edit", "MultiEdit", "Write"\];/, "the tools with a file name button are not Edit/MultiEdit/Write");
   assert.match(q.stage, /const fileRoot = targetRoot\(workspace, chatTabs\.chatTarget\);/, "the stage does not take the root from the chat's target");
-  assert.match(q.stage, /\{ chatKey: chatTabs\.chatKey, root: fileRoot, cwd: workspace\.path \}/, "the context does not carry chat, root and cwd of the workspace");
+  assert.match(q.stage, /\{ chatKey: chatTabs\.chatKey, root: fileRoot, cwd: workspace\.path, target: chatTabs\.chatTarget \}/, "the context does not carry chat, root, cwd of the workspace and target");
   assert.match(q.stage, /<FileTabContext\.Provider value=\{fileTab\}>/, "the stage does not set the context around the history");
 }
 

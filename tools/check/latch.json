@@ -498,6 +498,7 @@
     "refresh-ios.test.mjs",
     "accent.test.mjs",
     "about.test.mjs",
+    "answer-paths.test.mjs",
     "app-agents-catalog.test.mjs",
     "appearance.test.mjs",
     "apps-conflicts.test.mjs",

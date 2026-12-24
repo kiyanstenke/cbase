@@ -600,7 +600,14 @@ export function useChatTabs(e: {
     return () => window.removeEventListener("keydown", on, true);
   }, []);
 
-  // ── Jump from outside (git bar, edit lines) ──
+  // A file at a position (0-based): the tab here, the place through the target's CodePane.
+  const [jump, setJump] = useState<TabJump | null>(null);
+  const jumpTo = useCallback((target: TabTarget, path: string, line: number, character: number) => {
+    setJump((j) => ({ seq: (j?.seq ?? 0) + 1, target, path, line, character, at: Date.now() }));
+    setStatus((x) => open(x, { kind: "file", target, path }, { fixed: true, unsaved: carriesUnsaved(x) }));
+  }, [setStatus, carriesUnsaved]);
+
+  // ── Jump from outside (git bar, edit lines, a file with its line in an answer) ──
   // Listening is on the chat's key, not its id: the draft of a new chat (`draft@<ws>`) has tabs too, and the bar sends there. A jump
   // without a target takes the chat's at THIS moment (`tabFromJump`).
   const chatTargetRef = useRef(chatTarget);
@@ -612,7 +619,8 @@ export function useChatTabs(e: {
       if (!visible()) return; // only the visible area of the same chat opens (and writes) the tab
       const tab = tabFromJump(s, chatTargetRef.current);
       if (s.kind === "view") { takeWaitingView(chatKey); putViewAnchor(keyName(tab), s.anchor); }
-      setStatus((x) => open(x, tab, { fixed: s.fixed, unsaved: carriesUnsaved(x) }));
+      if (s.kind === "file" && s.row && tab.kind === "file") jumpTo(tab.target, tab.path, s.row - 1, 0);
+      else setStatus((x) => open(x, tab, { fixed: s.fixed, unsaved: carriesUnsaved(x) }));
     };
     window.addEventListener(CHAT_TAB_EVENT, enabled);
     // A view asked for before this bar stood (a deep link opens the chat, then this hook mounts).
@@ -623,15 +631,10 @@ export function useChatTabs(e: {
       setStatus((x) => open(x, tab, { fixed: true, unsaved: carriesUnsaved(x) }));
     }
     return () => window.removeEventListener(CHAT_TAB_EVENT, enabled);
-  }, [chatKey, setStatus, carriesUnsaved]);
+  }, [chatKey, setStatus, carriesUnsaved, jumpTo]);
 
   // ── The code map's links ──
-  const [jump, setJump] = useState<TabJump | null>(null);
-  const openAt = useCallback((path: string, line: number, character: number) => {
-    const target = chatTargetRef.current;
-    setJump((j) => ({ seq: (j?.seq ?? 0) + 1, target, path, line, character, at: Date.now() }));
-    setStatus((x) => open(x, { kind: "file", target, path }, { fixed: true, unsaved: carriesUnsaved(x) }));
-  }, [setStatus, carriesUnsaved]);
+  const openAt = useCallback((path: string, line: number, character: number) => jumpTo(chatTargetRef.current, path, line, character), [jumpTo]);
   const [mapFocus, setMapFocus] = useState<MapFocusRequest | null>(null);
   useEffect(() => {
     const on = (ev: Event) => {

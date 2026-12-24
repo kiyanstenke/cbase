@@ -896,7 +896,7 @@ export const CHAT_TAB_EVENT = "cbase-chat-tab";
  * ways, and the tab would carry “· Main” for its own instance).
  */
 export type ChatTabJump =
-  | { chatId: string; kind: "file"; path: string; target: TabTarget | null; fixed: boolean }
+  | { chatId: string; kind: "file"; path: string; target: TabTarget | null; row?: number; fixed: boolean }
   | { chatId: string; kind: "diff"; source: DiffSource; target: TabTarget | null; title?: string; short?: string; fixed: boolean }
   | { chatId: string; kind: "view"; source: ViewSource; anchor: string | null; target: null; fixed: boolean };
 
@@ -911,10 +911,10 @@ export function openDiffTab(chatId: string, source: DiffSource, target: TabTarge
   window.dispatchEvent(new CustomEvent<ChatTabJump>(CHAT_TAB_EVENT, { detail }));
 }
 
-/** Opens a file tab in chat `chatId`: `path` relative to the target (without `target`: the chat's). */
-export function openFileTab(chatId: string, path: string, o: { target?: TabTarget; fixed?: boolean } = {}): void {
+/** Opens a file tab in chat `chatId`: `path` relative to the target (without `target`: the chat's), at the line `row` (1-based). */
+export function openFileTab(chatId: string, path: string, o: { target?: TabTarget; row?: number | null; fixed?: boolean } = {}): void {
   if (!chatId) return;
-  window.dispatchEvent(new CustomEvent<ChatTabJump>(CHAT_TAB_EVENT, { detail: { chatId, kind: "file", path, target: o.target ?? null, fixed: Boolean(o.fixed) } }));
+  window.dispatchEvent(new CustomEvent<ChatTabJump>(CHAT_TAB_EVENT, { detail: { chatId, kind: "file", path, target: o.target ?? null, ...(o.row ? { row: o.row } : {}), fixed: Boolean(o.fixed) } }));
 }
 
 /** A file in the viewer as a tab of chat `chatId` ("Open as tab" in the file window, a deep link), at the heading `anchor`. Fixed.
@@ -957,7 +957,8 @@ export function chatTabJumpFrom(detail: unknown): ChatTabJump | null {
   if (!withoutTarget && !target) return null;
   if (detail.kind === "file") {
     if (!pathValid(detail.path)) return null;
-    return { chatId, kind: "file", path: detail.path, target, fixed };
+    const row = Number.isSafeInteger(detail.row) && (detail.row as number) > 0 ? { row: detail.row as number } : {};
+    return { chatId, kind: "file", path: detail.path, target, ...row, fixed };
   }
   if (detail.kind === "diff") {
     const source = checkSource(detail.source);

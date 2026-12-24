@@ -14,7 +14,7 @@ import { Markdown } from "@/components/Markdown";
 import { Contained } from "@/lib/contain";
 import { useT, tr } from "@/lib/i18n";
 import { buildDiff, toolSummary, toolFile, type DiffLine } from "@/lib/tool-summary";
-import { openFileTab, relativeToRoot } from "@/lib/chat-tabs";
+import { openFileTab, relativeToRoot, type TabTarget } from "@/lib/chat-tabs";
 // A subagent's task and report status come from the SAME source as in the agent bar (lib/agents.ts). A second parser here
 // would mean the mark in the history and the row in the bar could name different tasks.
 import { agentsList, type AgentBlock } from "@/lib/agents";
@@ -275,8 +275,9 @@ function AgentWord({ z, className = "" }: { z: AgentState; className?: string })
 // (project folder, the workspace without a project — chat/chatTabs.ts `targetRoot`) and the runs' cwd (the workspace: a tool's
 // relative path resolves there). Without context (agent bar, dock) and for a path OUTSIDE the root there is no button — never
 // one that would look for a foreign file under the chat's target. A copy overlays the project at its original path, so a tool's
-// path is relative to the same root in every instance; the tab takes the chat's target.
-export type FileTabContextValue = { chatKey: string; root: string | null; cwd: string };
+// path is relative to the same root in every instance; the tab takes the chat's target (`target`: whose files answers may name,
+// chat/answerPaths.ts).
+export type FileTabContextValue = { chatKey: string; root: string | null; cwd: string; target: TabTarget };
 export const FileTabContext = createContext<FileTabContextValue | null>(null);
 
 /** The path of an Edit/MultiEdit/Write call RELATIVE to the chat's target — null without context, without a file or outside the target. */
