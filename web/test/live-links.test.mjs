@@ -73,7 +73,7 @@ function same(b, doc, hidden) {
   try { assert.deepEqual(live(view, hidden), reading(b, doc), doc); } finally { view.destroy(); }
 }
 
-const DEFS = /^(> )?\[(\^?[a-z ]+)\]: /i;
+const DEFS = /^(> )?\[(?!j\])(\^?[a-z ]+)\]: /i; // `[j]` has an address that is none: both views show its line
 const SAMPLES = [
   "Take arr[0] and [TODO] and see [1].",
   "Nested [[wiki]] and [ ] and [] and [x][y] and [a](b c d).",
@@ -103,9 +103,9 @@ function randomly(b, rounds = 250) {
   const pick = (list) => list[Math.floor(random() * list.length)];
   const pieces = ["word", "a[0]", "[TODO]", "[d]", "[E]", "[d][]", "[text][d]", "[text][e]", "[text][none]", "[in](one.md)", "[in](https://example.org/i)", "![i][p]", "![i][none]", "![i](img/b.png)",
     "note[^a]", "[^a][^b]", "[^c]", "`[d]`", "`[^a]`", "**[d]**", "*[TODO]*", "\\[d\\]", "[[d]]", "https://example.org/z", "[x https://example.org/z y]", "(see [1])", "[ ]", "[]",
-    // Over a line break.
-    "[in](one.md\n\"t\")", "[text][long\nlabel]", "![i][long\nlabel]", "[long\nlabel]", "![i\nj](img/b.png)"];
-  const defs = ["[d]: https://example.org/d", "[e]: other.md", "[p]: img/a.png", "[^a]: The source.", "[^b]: word", "[long label]: long.md"];
+    // Over a line break, and addresses the reading view does not take.
+    "[in](one.md\n\"t\")", "[text][long\nlabel]", "![i][long\nlabel]", "[long\nlabel]", "![i\nj](img/b.png)", "[bad](javascript:x)", "[bad][j]", "[j]"];
+  const defs = ["[d]: https://example.org/d", "[e]: other.md", "[p]: img/a.png", "[^a]: The source.", "[^b]: word", "[long label]: long.md", "[j]: javascript:x"];
   const blocks = [() => `${pick(["", "", "# ", "- ", "> "])}${Array.from({ length: 1 + Math.floor(random() * 6) }, () => pick(pieces)).join(" ").replace(/^\[ \]/, "[x")}`,
     () => pick(defs), () => pick(defs), () => `\`\`\`\n${pick(defs)}\n\`\`\``, () => `> [!NOTE]\n> ${pick(pieces)} and ${pick(pieces)}`];
   for (let i = 0; i < rounds; i++) same(b, `Start.\n\n${Array.from({ length: 2 + Math.floor(random() * 7) }, () => pick(blocks)()).join("\n\n")}\n\nEnd.`, DEFS);
@@ -201,6 +201,8 @@ const SABOTAGES = {
   "a table keeps the old address": ["follows", EDITOR, " && usedKey(other.used) === usedKey(this.used)", ""],
   "a drawn block keeps the old address": ["follows", LIVE, " && usedKey(o.used) === usedKey(this.used)", ""],
   "every bracket walks through all definitions": ["lookups", LINKS, "all.get(name) ?? []", "[...all.values()].flat().filter((x) => nameOf(x.key, x.note) === name)"],
+  "an address the reading view refuses": ["randomly", LINKS, "return mayLink(href) ? { href, textTo: close.from, to: node.to } : null;", "return { href, textTo: close.from, to: node.to };"],
+  "a definition with one": ["randomly", LINKS, "href !== null && mayLink(href)", "href !== null"],
   "a footnote leads nowhere": ["clicks", LIVE, "if (note) { toNote(view, ctx, note); return true; }", ""],
 };
 async function run(check, replace) {

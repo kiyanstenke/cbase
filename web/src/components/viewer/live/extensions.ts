@@ -27,7 +27,7 @@ import { sanitizeHtml } from "@/lib/viewer/sanitize";
 import { resolveReference } from "@/lib/md-preview";
 import { enhance, type EnhanceTexts } from "@/components/viewer/enhance";
 import { LiveDrawn, ReadingMode, blockNew, focusField, hide } from "@/lib/md-editor-state";
-import { type Used, definitionsField, linkOf, noteText, notesIn, referencesOf, targetText, usedIn, usedKey } from "@/lib/md-links";
+import { type Used, definitionsField, linkOf, mayLink, noteText, notesIn, referencesOf, targetText, usedIn, usedKey } from "@/lib/md-links";
 export { targetText };
 // The reading view's styles for the drawn blocks (`.md-doc`), and KaTeX's — wherever the live set is loaded.
 import "katex/dist/katex.min.css";
@@ -438,6 +438,7 @@ function inlineDecorations(view: EditorView): DecorationSet {
         if (name === "LinkReference" && /^\[\^[^\s\]]+\]:/.test(doc.sliceString(n.from, Math.min(n.to, n.from + 300)))) { ranges.push(plainText.range(n.from, n.to)); return false; }
         if (name === "Autolink" || (name === "URL" && ((n.node.parent?.name !== "Link" && n.node.parent?.name !== "Image") || plain.has(n.node.parent.from)))) {
           const href = doc.sliceString(n.from, n.to).replace(/^<|>$/g, "");
+          if (!mayLink(href)) return false;
           ranges.push(Decoration.mark({ class: "cm-live-link", attributes: { "data-live-href": href } }).range(n.from, n.to));
           return false;
         }

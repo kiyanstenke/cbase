@@ -14,6 +14,13 @@ export type SyntaxNode = ReturnType<typeof syntaxTree>["topNode"];
 /** The target a link or image names in the source: without the `<…>` around one with blanks, a backslash before punctuation dropped. */
 export const targetText = (source: string): string => source.replace(/^<(.*)>$/, "$1").replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
+/** Whether an address may be one: the rule of the reading view's renderer (markdown-it `validateLink`); with any other the brackets are
+ *  text, and a definition that gives one is none. */
+export const mayLink = (href: string): boolean => {
+  const h = href.trim().toLowerCase();
+  return !/^(?:vbscript|javascript|file|data):/.test(h) || /^data:image\/(?:gif|png|jpeg|webp);/.test(h);
+};
+
 /** Labels match without regard to case and to how their blanks are written (as in the reading view's renderer). */
 const labelKey = (label: string): string => label.trim().replace(/\s+/g, " ").toLowerCase().toUpperCase();
 
@@ -100,7 +107,7 @@ export function referencesOf(state: EditorState): References {
     const name = nameOf(key, note), before = found.get(name);
     if (before !== undefined) return before;
     let hit: { href: string; from: number } | null = null;
-    for (const d of all.get(name) ?? []) { const href = valid(state, d); if (href !== null) { hit = { href, from: d.from }; break; } }
+    for (const d of all.get(name) ?? []) { const href = valid(state, d); if (href !== null && mayLink(href)) { hit = { href, from: d.from }; break; } }
     found.set(name, hit);
     return hit;
   };
@@ -134,7 +141,8 @@ export function linkOf(doc: Text, node: SyntaxNode, refs: References): { href: s
   const after = close.nextSibling;
   if (after?.name === "LinkMark") { // `(…)`
     const url = after.nextSibling?.name === "URL" ? after.nextSibling : null;
-    return { href: url ? targetText(doc.sliceString(url.from, url.to)) : "", textTo: close.from, to: node.to };
+    const href = url ? targetText(doc.sliceString(url.from, url.to)) : "";
+    return mayLink(href) ? { href, textTo: close.from, to: node.to } : null;
   }
   // `[text][label]` — with an empty pair or without one the text is the label.
   const label = after?.name === "LinkLabel" ? doc.sliceString(after.from + 1, after.to - 1) : "";
