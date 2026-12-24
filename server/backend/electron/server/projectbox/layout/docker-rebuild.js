@@ -17,6 +17,8 @@
 //   composeNew(container, stack, projection)            step 18: create the stack with the new paths (`up --no-start`), dry run before
 //                                                       and after; a renamed stack under the name Compose picks without `-p` in the
 //                                                       new folder (built images tagged for it beforehand)
+//   namesBack(container, stack, { warn })                step 18: the renamed stack could not be created — its old containers get their
+//                                                       fixed name back (repeatable like supersede)
 //   recheckDocker(pid, container, ctx)                  step 20: no foreign containers with `working_dir` under an old path, no
 //                                                       missing file from the labels of the new stacks
 //
@@ -194,14 +196,11 @@ export async function supersede(pid, instance, container, stacks, { warn = () =>
   for (const s of stacks) {
     if (!s.p48) continue;
     for (const c of s.container) {
-      const afterwards = c.fixed ? `${c.name}-old-${c.id.slice(0, 12)}` : c.name;
+      const afterwards = supersededName(c);
       const already = store.supersededOf(pid, instance).find((z) => z.containerId === c.id);
       if (!already) store.rememberSuperseded({ projectId: pid, instance, containerId: c.id, namePrior: c.name, nameNow: afterwards, stackPrior: s.project, stackNow: s.p48.newName });
       if (c.fixed) {
-        let now = null;
-        try {
-          now = String((await dockerIn(container, ["inspect", "--type", "container", "-f", "{{.Name}}", c.id], WITHOUT_CAP)).stdout || "").trim().replace(/^\//, "");
-        } catch (e) { if (!isMissing(e)) throw e; } // gone — done
+        const now = await nameOfNow(container, c.id);
         if (now !== null && now !== afterwards) {
           try { await dockerIn(container, ["rename", c.id, afterwards], WITHOUT_CAP); } catch (e) {
             const t = `${e?.stderr || ""}\n${e?.message || ""}`;
@@ -216,6 +215,31 @@ export async function supersede(pid, instance, container, stacks, { warn = () =>
     }
   }
   return out;
+}
+
+const supersededName = (c) => (c.fixed ? `${c.name}-old-${c.id.slice(0, 12)}` : c.name);
+/** The current name of a container; null: it is gone. */
+async function nameOfNow(container, id) {
+  try {
+    return String((await dockerIn(container, ["inspect", "--type", "container", "-f", "{{.Name}}", id], WITHOUT_CAP)).stdout || "").trim().replace(/^\//, "");
+  } catch (e) { if (!isMissing(e)) throw e; return null; }
+}
+
+/**
+ * Step 18, for a renamed stack that could not be created: what supersede() renamed gets its fixed name back — the stack stays under its
+ * old name, and whoever starts it by that name has to find it. Only a container that still carries the name supersede() gave it (a second
+ * run, or a name someone gave it since, is left alone). If the name is taken meanwhile, the container keeps its own and `warn` says which.
+ */
+export async function namesBack(container, s, { warn = () => {} } = {}) {
+  for (const c of s.container.filter((x) => x.fixed)) {
+    const now = await nameOfNow(container, c.id);
+    if (now !== supersededName(c)) continue;
+    try { await dockerIn(container, ["rename", c.id, c.name], WITHOUT_CAP); } catch (e) {
+      if (isMissing(e)) continue;
+      if (!(e instanceof DockerError) || !/already in use|Conflict/i.test(`${e?.stderr || ""}\n${e?.message || ""}`)) throw e;
+      warn(T`The old container “${c.name}” is called “${now}” now — its name is taken by another container.`);
+    }
+  }
 }
 
 /**

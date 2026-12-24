@@ -138,7 +138,7 @@ import {
 } from "../electron/server/projectbox/layout/job.js";
 import { PARK, forgetProcedures, layoutLooksAgain, layoutProcedureAlive, setLayoutServices } from "../electron/server/projectbox/layout/procedure.js";
 import { rebuildCore } from "../electron/server/projectbox/layout/rebuild-program.js";
-import { supersede } from "../electron/server/projectbox/layout/docker-rebuild.js";
+import { namesBack, supersede } from "../electron/server/projectbox/layout/docker-rebuild.js";
 import { dockerInventory, deleteSet } from "../electron/server/projectbox/layout/docker-read.js";
 import { CODE_REPO_MESSAGE, CODE_REPO_MESSAGE_BEFORE } from "../electron/server/projectbox/setup/code-repos.js";
 import { removeGraphWorktree, createGraphWorktree } from "../electron/server/workflows/worktree.js";
@@ -731,6 +731,36 @@ test("(D) Docker: a renamed stack with a built image is created under the new na
     assert.deepEqual(rows.map((z) => z.afterwards), [old.name]);
     assert.ok(!insideCalls(fd, cname, mark).some((x) => x[0] === "rename"), "no second rename");
   }, { fdOpts: { compose: { ...COMPOSE, frontend: { app: { image: "frontend-app" } }, ui: { app: { image: "fehlt:1" } } } } });
+});
+
+test("(D2) a renamed stack with a fixed container_name that cannot be created: the old container carries its own name again — or, if that is taken, the report says how it is called", async () => {
+  // COUNTER-TEST: procedure.js compose without namesBack ⇒ red (the container stays `ui-fixed-old-<id>`).
+  await withLayout(async (a) => {
+    const { ctx, fd } = a;
+    const { pid, w, cname, d, name_ } = await inventory(a, { name: "Fixed name" });
+    write(path.join(w, "stacks", "ui", "compose.yaml"), "services:\n  app:\n    image: alpine:3\n    container_name: ui-fixed\n");
+    d("run", "-d", "--name", "ui-fixed", ...composeLabels("ui", "app", path.join(w, "stacks", "ui")), "alpine:3");
+    const id = name_("ui-fixed").id;
+    const steps = [{ kind: "move", from: "stacks/ui", to: "stacks/surface" }];
+    await takeOver(ctx, pid, steps, await check(ctx, pid, steps));
+    const job = await quiet(pid);
+    assert.equal(job.state, "finished", shortJob(job));
+    assert.deepEqual(job.report.compose.filter((x) => x.project === "ui").map((x) => x.outcome), ["stopped"]);
+    assert.deepEqual([name_("ui-fixed")?.id, name_("ui-fixed")?.status], [id, "exited"], "the old container has its name back");
+    assert.ok(!store.supersededOf(pid, "main").some((r) => r.containerId === id));
+
+    const s = { project: "ui", p48: { newName: "surface" }, container: [{ id, name: "ui-fixed", service: "app", fixed: true }] };
+    const mark = fd.calls().length;
+    await namesBack(cname, s);
+    assert.ok(!insideCalls(fd, cname, mark).some((x) => x[0] === "rename"), "a second run renames nothing");
+    d("rename", id, `ui-fixed-old-${id.slice(0, 12)}`);
+    d("run", "-d", "--name", "ui-fixed", "alpine:3");
+    const warnings = [];
+    await namesBack(cname, s, { warn: (t) => warnings.push(t) });
+    assert.equal(warnings.length, 1);
+    assert.ok(warnings[0].includes(`ui-fixed-old-${id.slice(0, 12)}`), warnings[0]);
+    assert.notEqual(name_("ui-fixed").id, id);
+  }, { fdOpts: { compose: { ...COMPOSE, ui: { app: { image: "fehlt:1" } }, surface: { app: { image: "fehlt:1" } } } } });
 });
 
 test("(Db) a stack that only binds a left-out folder is stopped, not deleted — its volume stays, the check and the report say so", async () => {

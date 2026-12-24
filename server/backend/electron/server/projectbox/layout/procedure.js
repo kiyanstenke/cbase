@@ -115,7 +115,7 @@ import { rulesResponse } from "../setup/rules.js";
 import { CODE_REPO_MESSAGE, CODE_REPO_MESSAGE_BEFORE, createCodeRepo } from "../setup/code-repos.js";
 import { JournalTurned, JournalReturnPathFailed, createJournal, run, journalPlan } from "../journal.js";
 import { affectedPaths, report, releaseLock, setLock, backToWaiting } from "./job.js";
-import { awayPlan, supersede, composeNew, removeAway, recheckDocker, rulesBack, stopContainer, priorDocker } from "./docker-rebuild.js";
+import { awayPlan, supersede, composeNew, namesBack, removeAway, recheckDocker, rulesBack, stopContainer, priorDocker } from "./docker-rebuild.js";
 import { dockerInventory, underAbs } from "./docker-read.js";
 import { borrowersIn, repoOfGitDir, treeCap, program } from "./read.js";
 import {
@@ -742,6 +742,7 @@ function effects(ctx) {
       for (const e of results.filter((x) => x.outcome !== "created")) {
         const s = v.docker.stacks.find((x) => x.project === e.project && x.p48);
         if (!s) continue;
+        await namesBack(container, s, { warn: ctx.warn }); // before the rows drop
         let dropped = false;
         for (const c of s.container) dropped = store.removeSuperseded(pid, MAIN, c.id) || dropped;
         const prior = ctx.report.superseded.length;
