@@ -108,9 +108,6 @@ async function saveWorkflow(req, { id }, workspaceId, projectId) {
       return { status: 409, error: T`A workflow "${name}" already exists here.` };
     }
     fields.name = name;
-    // Adoption in the project hangs on the NAME — carry it along on rename, otherwise every
-    // project would silently lose its assignment.
-    if (!projectId) store.renameWorkflowAdoptions(workspaceId, flow.name, name);
   }
   if (typeof b.description === "string") fields.description = b.description.slice(0, 400);
   // What is SILENTLY dropped on save (discarded steps, capped fields, edges into nowhere) can ONLY

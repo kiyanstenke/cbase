@@ -3,7 +3,7 @@
 // Answers: which run holds which lock, and where is the step log.
 
 import { T } from "../i18n.js";
-import { db, nowMs } from "./db.js";
+import { db, inOneTransaction, nowMs } from "./db.js";
 import { safeJson, withAllProjectItems } from "./_util.js";
 import { listProjects } from "./projects.js";
 
@@ -50,8 +50,14 @@ export function updateWorkflow(id, fields) {
   if (fields.updatedAt) { sets.push("updated_at = ?"); vals.push(fields.updatedAt); }
   if (!sets.length) return getWorkflow(id);
   vals.push(id);
-  db.prepare(`UPDATE workflows SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
-  return getWorkflow(id);
+  // Adoption in the projects hangs on the NAME — a rename carries it along, both or neither: a save refused before this
+  // point changes nothing, and no project silently loses its assignment.
+  return inOneTransaction(() => {
+    const old = typeof fields.name === "string" ? getWorkflow(id) : null;
+    db.prepare(`UPDATE workflows SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
+    if (old && !old.projectId && old.name !== fields.name) renameWorkflowAdoptions(old.workspaceId, old.name, fields.name);
+    return getWorkflow(id);
+  });
 }
 export function deleteWorkflow(id) {
   const w = getWorkflow(id);

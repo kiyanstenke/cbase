@@ -417,6 +417,25 @@ test("Saving: partial patch with explicit null, 400 for changed nonsense, limits
 
 // ── Rule 1 in a run ─────────────────────────────────────────────────────────────────────────────
 
+// Counter-tests: renaming the adoption before the last check => the refused save is red; updateWorkflow without the rename => the
+// saved one is red.
+test("Saving: a rename carries the adoption in the projects along — a refused one changes nothing", async () => {
+  await withServer(async ({ base, ws }) => {
+    const F = `${base}/api/workspaces/${ws.id}/workflows`;
+    const flow = await json(F, { method: "POST", body: JSON.stringify({ name: "Review" }) });
+    await json(`${F}/${flow.id}`, { method: "PUT", body: JSON.stringify({ graph: { nodes: [{ id: "t", type: "trigger", title: "T" }, { id: "a", type: "instruction", title: "A", text: "x" }], edges: [{ from: "t", to: "a" }] } }) });
+    const project = await json(`${base}/api/workspaces/${ws.id}/projects`, { method: "POST", body: JSON.stringify({ name: "Shop", path: path.join(ws.path, "shop") }) });
+    store.setWorkflowEnabled(project.id, "Review", true);
+    const adopted = () => store.effectiveWorkflows(ws.id, project.id).map((w) => w.name);
+    // The trigger is not configured: arming is refused after the name has been checked.
+    assert.equal(await status(`${F}/${flow.id}`, { method: "PUT", body: JSON.stringify({ name: "Code review", active: true }) }), 400);
+    assert.equal(store.getWorkflow(flow.id).name, "Review");
+    assert.deepEqual(adopted(), ["Review"]);
+    assert.equal(await status(`${F}/${flow.id}`, { method: "PUT", body: JSON.stringify({ name: "Code review" }) }), 200);
+    assert.deepEqual(adopted(), ["Code review"]);
+  });
+});
+
 test("Default: a workflow with run_settings = {} checks every work step", async () => {
   await withServer(async ({ base, ws }) => {
     const flow = await makeFlow(base, ws, "Default", chain(), undefined);
