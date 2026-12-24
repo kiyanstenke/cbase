@@ -41,6 +41,8 @@ final class BrowserSessionModel: ObservableObject {
     private var socket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var pingTask: Task<Void, Never>?
+    /// Pings since the last message of the current socket.
+    private var unanswered = 0
     private var searchTask: Task<Void, Never>?
     private var sizeTask: Task<Void, Never>?
     private var recoverTask: Task<Void, Never>?
@@ -51,6 +53,8 @@ final class BrowserSessionModel: ObservableObject {
     /// The own browser's socket dropped and `/browser/ensure` was already called for it; reset by the next `hello`. At most one
     /// ensure per incident — a browser that keeps failing shows "closed" instead of looping.
     private var ensuredForIncident = false
+    /// How long the next try to start waits after one that did not get through (`tryAgain`).
+    private var pause: UInt64 = 0
     /// The pane is on screen (`show`/`hide`). Only then is there a stream: the server counts every one as a viewer.
     private var shown = false
     /// Which browser is meant: counts every choice (an agent's, the own one, a restart). An answer to an older one is dropped.
@@ -80,16 +84,22 @@ final class BrowserSessionModel: ObservableObject {
         if browserId.isEmpty { Task { await ensure() } } else { connect() }
     }
 
-    func ensure() async {
+    /// `again`: a repeated try; the reason of the last one stays until this one has gone through.
+    func ensure(again: Bool = false) async {
         guard !starting else { return }
         starting = true
-        error = ""
+        if !again {
+            error = ""
+            pause = 0
+        }
         let mine = choice
         defer { if mine == choice { starting = false } }
         do {
             let response: BrowserEnsureResponse = try await client.post("\(apiBase)/browser/ensure")
             guard mine == choice else { return }
             if let id = response.id, !id.isEmpty {
+                error = ""
+                pause = 0
                 gone = false
                 watchingAgent = false
                 watchedProfile = ""
@@ -106,12 +116,26 @@ final class BrowserSessionModel: ObservableObject {
         } catch {
             guard mine == choice else { return }
             self.error = error.localizedDescription
+            // Not reached (no network, the server still starting): the next try may get through. A refusal would only be repeated.
+            if error is URLError || (error as? APIError).map({ $0.status >= 500 }) == true { tryAgain() }
+        }
+    }
+
+    /// Tries to start again as long as the pane is on screen, ever more rarely: after 2, 4, 8 … 30 seconds.
+    private func tryAgain() {
+        guard shown else { return }
+        pause = min(max(pause * 2, 2_000_000_000), 30_000_000_000)
+        recoverTask = Task { [weak self, pause] in
+            try? await Task.sleep(nanoseconds: pause)
+            guard !Task.isCancelled, let self, self.shown, !self.watchingAgent else { return }
+            await self.ensure(again: true)
         }
     }
 
     /// Another browser is meant from now on: a start still under way no longer counts.
     private func choose() {
         choice += 1
+        told.say("")
         starting = false
         error = ""
         gone = false
@@ -147,6 +171,7 @@ final class BrowserSessionModel: ObservableObject {
     /// The pane left the screen: no stream, and nothing under way opens one.
     func hide() {
         shown = false
+        told.say("")
         closeSocket()
         searchTask?.cancel()
         searchTask = nil
@@ -255,6 +280,7 @@ final class BrowserSessionModel: ObservableObject {
                     break
                 }
                 guard let self, self.socket === task else { return }
+                self.unanswered = 0
                 switch message {
                 case .data(let data):
                     self.handleVideo(data)
@@ -268,10 +294,14 @@ final class BrowserSessionModel: ObservableObject {
             self.socketEnded(id: id)
         }
 
+        // A dead line says nothing, and the last picture stays as if it were live: three pings without any message end it here.
+        unanswered = 0
         pingTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard !Task.isCancelled, let self, self.socket === task else { return }
+                guard self.unanswered < 3 else { self.socketEnded(id: id); return }
+                self.unanswered += 1
                 self.send(["t": .string("ping"), "c": .number((Date().timeIntervalSince1970 * 1000).rounded())])
             }
         }
@@ -344,7 +374,7 @@ final class BrowserSessionModel: ObservableObject {
             gone = true
             forgetPicture()
         default:
-            // `pong` carries only the round trip; nothing shows it yet.
+            // `pong` carries only the round trip; that it came at all is counted at the socket.
             break
         }
     }

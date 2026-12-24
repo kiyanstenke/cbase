@@ -2,7 +2,8 @@
 // client whose answers come when the case says so; what a view has to do with them is held by source.
 //   (1) Code/BrowserPane.swift, the model: a pane left during the start opens no stream; a chosen agent browser stays chosen when the own
 //       one answers after it; a start under way does not block the next choice; an agent's browser is never "started anew"; one that is
-//       gone is fetched again when the pane comes back, and a restart shows the spinner, or says why it was refused
+//       gone is fetched again when the pane comes back, and a restart shows the spinner, or says why it was refused; a line that no longer
+//       answers a ping is over, and a server that is not there is asked again
 //   (2) Chat/ChatViewModel+DynTree.swift `loadDynTranscript`: an overtaken fetch is no error, a failed repeat leaves the rows
 //   (3) Settings/WorkflowCapSection.swift: every tap counts from the one before, the last one arrives last, a failure goes back
 //   (4) the views and AppState: one browser pane per model, the sign-in poll ends with the page, a failed change stays readable after the
@@ -12,59 +13,9 @@
 // macOS only (xcrun; latch.json `onlyMacOS`).
 //
 // Run:  node --test web/test/ios-late-answers.test.mjs
-import { after, test } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const ios = path.resolve(here, "..", "..", "mobile", "CbaseMobile");
-const read = (...p) => fs.readFileSync(path.join(ios, ...p), "utf8");
-
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-late-answers-"));
-after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-let n = 0;
-function runSwift(sources, driver) {
-  const dir = path.join(tmp, String(++n));
-  fs.mkdirSync(dir);
-  const files = [...Object.entries(sources), ["main.swift", driver]].map(([name, text]) => { const f = path.join(dir, name); fs.writeFileSync(f, text); return f; });
-  try { execFileSync("xcrun", ["swiftc", "-Onone", ...files, "-o", path.join(dir, "run")], { stdio: "pipe" }); }
-  catch (e) { throw new Error(`does not compile: ${String(e.stderr).split("\n").filter((l) => l.includes("error:")).slice(0, 5).join("\n")}`); }
-  return JSON.parse(execFileSync(path.join(dir, "run"), [], { timeout: 60_000, encoding: "utf8" }));
-}
-function cut(text, from, to) {
-  const a = text.indexOf(from), b = text.indexOf(to, a + 1);
-  assert.ok(a >= 0 && b > a, `not found: ${from} … ${to}`);
-  return text.slice(a, b);
-}
-function replaced(text, [old, fresh]) {
-  assert.equal(text.split(old).length, 2, `anchor not exactly once: ${old}`);
-  return text.replace(old, () => fresh);
-}
-/** Every sabotage has to change what the run says. */
-function caught(source, expected, run, edits) {
-  for (const edit of edits) {
-    let got;
-    try { got = run(replaced(source, edit)); } catch (e) { if (/anchor not|does not compile/.test(e.message)) throw e; got = "did not finish"; }
-    assert.notDeepEqual(got, expected, `stayed green: ${edit[1] || `without ${edit[0]}`}`);
-  }
-}
-const SHIMS = `import Foundation
-func L(_ s: String, _ p: [String: Any] = [:]) -> String { s }
-struct Refused: LocalizedError { let text: String; var errorDescription: String? { text } }
-/// Everything that is ready to run on the main actor has run.
-@MainActor func settle() async { for _ in 0..<200 { await Task.yield() } }
-/// Calls that wait until the case answers them, in the order they came.
-@MainActor final class Calls<Answer> {
-    private var waiting: [CheckedContinuation<Answer, Error>] = []
-    private(set) var count = 0
-    func next() async throws -> Answer { count += 1; return try await withCheckedThrowingContinuation { waiting.append($0) } }
-    func answer(_ r: Result<Answer, Error>, at index: Int = 0) async { waiting.remove(at: index).resume(with: r); await settle() }
-}
-`;
+import { caught, cut, read, replaced, runSwift, SHIMS, toldSource } from "./lib/swift-run.mjs";
 
 // ── (1) The browser's model ──
 const PANE = read("Code", "BrowserPane.swift");
@@ -78,7 +29,10 @@ final class FakeSocket {
     private var waiting: CheckedContinuation<Message, Error>?
     func resume() { open = true }
     func cancel(with: URLSessionWebSocketTask.CloseCode, reason: Data?) { open = false; drop() }
-    func send(_ m: Message, completionHandler: @escaping (Error?) -> Void) {}
+    private(set) var pings = 0
+    func send(_ m: Message, completionHandler: @escaping (Error?) -> Void) { pings += 1 }
+    /// The server says something.
+    func say() { waiting?.resume(returning: .string("{\\"type\\":\\"pong\\"}")); waiting = nil }
     func receive() async throws -> Message { try await withCheckedThrowingContinuation { waiting = $0 } }
     /// The line breaks, or the server no longer knows the browser.
     func drop() { waiting?.resume(throwing: CancellationError()); waiting = nil }
@@ -94,6 +48,7 @@ struct BrowserInput { var message: [String: JSONValue] = [:] }
     func render(_ f: BrowserVideoFrame) {}
 }
 enum Method { case delete }
+struct APIError: LocalizedError { let status: Int; var errorDescription: String? { "status \(status)" } }
 @MainActor final class APIClient {
     let ensures = Calls<BrowserEnsureResponse>()
     var sockets: [(path: String, query: String, socket: FakeSocket)] = []
@@ -202,6 +157,16 @@ var out: [String: String] = [:]
     out["restarting"] = "\(m.gone)|\(m.starting)|\(m.told.reason)"
     await c.ensures.answer(own("last"))
     await last.value
+
+    // A reason belongs to the pane that was left, and to the browser that was meant.
+    c.refuse = "busy"
+    await m.restart()
+    m.hide()
+    out["reasonLeft"] = m.told.reason
+    m.show(); await settle()
+    await m.restart()
+    m.watch(agent: agent)
+    out["reasonOther"] = m.told.reason
 }
 await run()
 print(String(data: try JSONEncoder().encode(out), encoding: .utf8)!)
@@ -210,24 +175,86 @@ const BROWSER_EXPECTED = {
   started: "own?w=390&h=700|false", left: "|0", back: "own?w=390&h=700|1", backDuring: "1", backDuringThen: "own?w=390&h=700",
   agent: "agent-7|true|agent-7?w=390&h=700", agentLateError: "agent-7|", ownAgain: "2", ownAgainThen: "second|false|false|second?w=390&h=700",
   restart: "/api/browsers/second|third?w=390&h=700", restartAgent: "1|agent-7",
-  backToADeadOne: "false", backToADeadOneThen: "new?w=390&h=700", refused: "true|new|busy", restarting: "false|true|",
+  backToADeadOne: "false", backToADeadOneThen: "new?w=390&h=700", refused: "true|new|busy", reasonLeft: "", reasonOther: "", restarting: "false|true|",
 };
-const browserRun = (model) => runSwift({
-  "Shims.swift": SHIMS + BROWSER_SHIMS, "Told.swift": `import Foundation\nimport Combine\n${cut(read("Kit", "Told.swift"), "@MainActor\nfinal class Told", "\n/// The reason, where")}`,
+const browserRun = (model, driver = BROWSER_DRIVER) => runSwift({
+  "Shims.swift": SHIMS + BROWSER_SHIMS, "Told.swift": toldSource(),
   "JSONValue.swift": read("Models", "JSONValue.swift"), "BrowserVideoFrame.swift": read("Code", "BrowserVideoFrame.swift"),
   "Model.swift": `import Foundation\nimport Combine\n${model.replaceAll("URLSessionWebSocketTask", "FakeSocket")}`,
-}, BROWSER_DRIVER);
+}, driver);
 
 test("(1) the browser's model: late answers and a pane that went", () => assert.deepEqual(browserRun(MODEL), BROWSER_EXPECTED));
 test("(1) counter-tests: each sabotage is caught", () => caught(MODEL, BROWSER_EXPECTED, browserRun, [
   ["guard shown, !browserId.isEmpty", "guard !browserId.isEmpty"],
   ["post(\"\\(apiBase)/browser/ensure\")\n            guard mine == choice else { return }", "post(\"\\(apiBase)/browser/ensure\")"],
   ["        } catch {\n            guard mine == choice else { return }\n", "        } catch {\n"],
-  ["        choice += 1\n        starting = false\n", "        choice += 1\n"],
+  ["        starting = false\n        ", "        "],
+  ["        shown = false\n        told.say(\"\")\n", "        shown = false\n"],
+  ["        choice += 1\n        told.say(\"\")\n", "        choice += 1\n"],
   ["!browserId.isEmpty, !watchingAgent else", "!browserId.isEmpty else"],
   ["stays \"closed\".\n        ensuredForIncident = false\n", "stays \"closed\".\n"],
   ["        error = \"\"\n        gone = false\n", "        error = \"\"\n"],
   ["guard await told.send({ _ = try await client.send(\"/api/browsers/\\(id)\", method: .delete) }), mine == choice", "_ = try? await client.send(\"/api/browsers/\\(id)\", method: .delete)\n        guard mine == choice"],
+]));
+
+// A line that is dead without saying so, and a server that is not there: the same model on a clock a thousand times as fast; the case waits
+// for what is counted (pings, sockets, starts), never for a time.
+const LINE_DRIVER = String.raw`
+import Foundation
+var out: [String: String] = [:]
+/// Gives up after some millions of turns, so a sabotage ends as well.
+@MainActor func until(_ done: () -> Bool) async { var n = 0; while !done(), n < 3_000_000 { n += 1; await Task.yield() } }
+@MainActor func run() async {
+    let client = APIClient(), m = BrowserSessionModel(client: client, apiBase: "/p")
+    let own: Result<BrowserEnsureResponse, Error> = .success(BrowserEnsureResponse(id: "own", error: nil))
+    m.layout(box: CGSize(width: 390, height: 700))
+
+    // The server is not there: asked again by itself, the reason stays until a start has gone through.
+    m.show(); await settle()
+    await client.ensures.answer(.failure(URLError(.cannotConnectToHost)))
+    out["down"] = "\(m.error.isEmpty)"
+    await until { client.ensures.count == 2 }
+    out["asksAgain"] = "\(m.error.isEmpty)|\(m.starting)"
+    await client.ensures.answer(.failure(APIError(status: 502)))
+    await until { client.ensures.count == 3 }
+    await client.ensures.answer(own)
+    out["up"] = "\(m.error)|\(client.sockets.count)"
+
+    // Every ping answered: the line stays, however long.
+    let first = client.sockets[0].socket
+    while first.pings < 8 { let n = first.pings; await until { first.pings > n }; first.say(); await settle() }
+    out["alive"] = "\(client.sockets.count)|\(first.open)"
+    // No answer any more: after three pings the line is over and the browser is fetched again.
+    await until { client.ensures.count == 4 }
+    out["dead"] = "\(first.open)|\(first.pings)"
+    await client.ensures.answer(own)
+    out["new"] = "\(client.sockets.count)|\(client.sockets[1].socket.open)"
+
+    // A refusal is not repeated, and a pane that went asks no more.
+    let refused = APIClient(), r = BrowserSessionModel(client: refused, apiBase: "/p")
+    r.show(); await settle()
+    await refused.ensures.answer(.failure(APIError(status: 403)))
+    let gone = APIClient(), g = BrowserSessionModel(client: gone, apiBase: "/p")
+    g.show(); await settle()
+    await gone.ensures.answer(.failure(URLError(.timedOut)))
+    g.hide()
+    let before = gone.ensures.count
+    let clock = client.sockets[1].socket, from = clock.pings
+    await until { clock.pings >= from + 2 }
+    out["quiet"] = "\(refused.ensures.count)|\(gone.ensures.count - before)"
+}
+await run()
+print(String(data: try JSONEncoder().encode(out), encoding: .utf8)!)
+`;
+const LINE_EXPECTED = { down: "false", asksAgain: "false|true", up: "|1", alive: "1|true", dead: "false|11", new: "2|true", quiet: "1|0" };
+const lineRun = (model) => browserRun(model.replaceAll("_000_000_000", "_000_000"), LINE_DRIVER);
+test("(1) the browser's model: a dead line is noticed, an unreachable server is asked again", () => assert.deepEqual(lineRun(MODEL), LINE_EXPECTED));
+test("(1) counter-tests: each sabotage of the line is caught", () => caught(MODEL, LINE_EXPECTED, lineRun, [
+  ["                guard self.unanswered < 3 else { self.socketEnded(id: id); return }\n", ""],
+  ["                self.unanswered = 0\n", ""],
+  ["{ tryAgain() }", "{ }"],
+  ["        if !again {\n            error = \"\"\n            pause = 0\n        }\n", "        error = \"\"\n"],
+  ["if error is URLError || (error as? APIError).map({ $0.status >= 500 }) == true { tryAgain() }", "tryAgain()"],
 ]));
 
 // ── (2) The transcript of a workflow agent ──
