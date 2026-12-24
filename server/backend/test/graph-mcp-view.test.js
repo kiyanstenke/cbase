@@ -146,8 +146,11 @@ test("handlers on the wire: paths, bodies, call id, from: agent — and without 
     assert.equal(r.result.isError, undefined, JSON.stringify(r.result));
     r = await call("cbase_workflow_start", { workflow: "review", background: true, worktree: true }, { "cbase/toolUseId": "call_2" });
     assert.equal(r.result.isError, undefined);
-    // Only an explicit true counts — a string is no statement.
+    // Only an explicit true counts: "true" is one, "yes" and 1 are refused before the route (mcp/arguments.js).
     r = await call("cbase_workflow_start", { workflow: "review", background: "yes", worktree: 1 });
+    assert.equal(r.result.isError, true);
+    assert.match(r.result.content[0].text, /background must be true or false.*\n- worktree must be true or false/);
+    r = await call("cbase_workflow_start", { workflow: "review", background: "true" });
     assert.equal(r.result.isError, undefined);
     r = await call("cbase_workflow_status", {});
     r = await call("cbase_workflow_status", { startId: "gs 1" });
@@ -166,7 +169,7 @@ test("handlers on the wire: paths, bodies, call id, from: agent — and without 
     assert.deepEqual(requests, [
       { method: "POST", url: "/api/chats/c%2F1/graph-workflows/start", body: { workflow: "review", input: "please check", background: false, worktree: false, callId: "toolu_1" } },
       { method: "POST", url: "/api/chats/c%2F1/graph-workflows/start", body: { workflow: "review", input: "", background: true, worktree: true, callId: "call_2" } },
-      { method: "POST", url: "/api/chats/c%2F1/graph-workflows/start", body: { workflow: "review", input: "", background: false, worktree: false, callId: "" } },
+      { method: "POST", url: "/api/chats/c%2F1/graph-workflows/start", body: { workflow: "review", input: "", background: true, worktree: false, callId: "" } },
       { method: "GET", url: "/api/chats/c%2F1/graph-workflows", body: null },
       { method: "GET", url: "/api/chats/c%2F1/graph-workflows?startId=gs%201", body: null },
       { method: "POST", url: "/api/chats/c%2F1/graph-workflows/gs_1/stop", body: { from: "agent" } },

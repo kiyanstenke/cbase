@@ -330,11 +330,17 @@ test("(2) Create from the main: the response names build and the hint; the route
         assert.equal(r.isError, false, r.text);
         assert.deepEqual([r.data.copy.name, r.data.copy.baseInstance, r.data.copy.chatId, r.data.copy.inset], ["k5", "copy-k1", cH.id, true], JSON.stringify(r.data.copy));
         assert.equal(store.liveStackCopy(pid, "k5")?.baseInstance, "copy-k1", "the row does not carry the template");
-        for (const [name, args] of [["k6", { baseInstance: "" }], ["k7", { baseInstance: "   " }], ["k8", { baseInstance: null }], ["k9", { template: "copy-k1" }]]) {
+        for (const [name, args] of [["k6", { baseInstance: "" }], ["k7", { baseInstance: "   " }], ["k8", { baseInstance: null }]]) {
           r = await call(CREATE, { name, ...args });
           assert.equal(r.isError, false, `${name}: ${r.text}`);
           assert.equal(r.data.copy.baseInstance, "main", `${name} (${JSON.stringify(args)}): without a non-empty text the default applies`);
         }
+        // A name the schema does not know is refused: dropped, the copy would silently come from main.
+        const beforeUnknown = rows();
+        r = await call(CREATE, { name: "k9", template: "copy-k1" });
+        assert.equal(r.isError, true, r.text);
+        assert.match(r.text, /unknown field template\n.*baseInstance/);
+        assert.equal(rows(), beforeUnknown, "a refused call created a row");
       });
       // A second request WAITS behind the build (one at a time per project): state and reason stand in the response.
       const cH2 = await chatInProject(ctx, pid, "Second main chat");

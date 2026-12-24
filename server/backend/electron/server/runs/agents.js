@@ -987,7 +987,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
         }
         const deadline = Date.now() + BLOCK_WAIT_MS;
         for (;;) {
-          const r = blocks.assign(args, stream);
+          const r = blocks.assign(meta.sent ?? args, stream);
           if (r.block) { block = r.block; provisional = r.provisional; break; }
           if (r.error) {
             console.warn(`[agent] ${chatId}: Codex start cannot be assigned — ${r.error}`);

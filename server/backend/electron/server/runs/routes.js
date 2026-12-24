@@ -871,13 +871,14 @@ export async function runChatRoutes(ctx) {
         // workflow agent, graph run, chat).
         const { onlyInstanceOfTheFence, agentsCore, withTarget, onlyOwnChildren, agentInForeignInstance, startInForeignInstance } = subagentHelper(id, ctx.fence || null);
         if (sub === "/agent" && m === "POST") {
-          // `callId` is set by the cbase MCP server from the request's `_meta` — not an argument of the model.
-          const { callId, ofProfile, ...b } = await readBody(req);
+          // `callId` is set by the cbase MCP server from the request's `_meta` — not an argument of the model. Without one it sends the
+          // arguments as the model wrote them (`sent`): by them the stream's block is found.
+          const { callId, sent, ofProfile, ...b } = await readBody(req);
           const { ctl, parent } = agentsCore({ ofProfile });
           if (!ctl) return send(res, 409, { error: NO_RUN });
           if (startInForeignInstance(ctl, parent)) return send(res, 403, { error: FOREIGN_INSTANCE });
           try {
-            return send(res, 201, await ctl.start(b, { parentToolUseId: typeof callId === "string" && callId ? callId : null, parentAgent: parent || null }));
+            return send(res, 201, await ctl.start(b, { parentToolUseId: typeof callId === "string" && callId ? callId : null, parentAgent: parent || null, sent }));
           } catch (e) {
             return send(res, 400, { error: String(e?.message || e) });
           }

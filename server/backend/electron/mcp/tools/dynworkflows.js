@@ -87,6 +87,7 @@ const dynWorkflowTools = [
   // the prefix before it stays the same (the graph-workflow group follows in the catalog, which a workflow agent never sees).
   {
     name: STRUCTURE_TOOL,
+    uncheckedArguments: true,
     description: "Deliver your result as a structured object. Call this tool EXACTLY ONCE with the complete result, as your last action: the object is the return value of your task. If it is invalid, you get the reason as an error: correct the object and call the tool again.",
     inputSchema: STRUCTURE_SCHEMA || obj({}),
     handler: async (a) => {

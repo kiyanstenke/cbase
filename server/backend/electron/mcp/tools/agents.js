@@ -90,16 +90,25 @@ const agentTools = [
       repo: str("Only with isolation 'worktree': which repo is branched if it is not unambiguous — name or path from the list the error names."),
       name: str("Short name under which you address it later (optional; otherwise cbase assigns one)"),
     }, ["prompt"]),
-    handler: async (a, meta = {}) => {
+    // Read by the runtime (providers/agent-runtime.js start), not offered: `run_in_background` at depth 0, where every start runs in the
+    // background; `inherit_context`; and `tools` as a comma-separated text, the form of an agent definition. `wait_ms` was a field once:
+    // it has no effect (providers/agent-wait.js), but a resumed session that still sends it is not refused.
+    alsoReads: {
+      wait_ms: { type: "integer" },
+      run_in_background: { type: "boolean" }, inherit_context: { type: "boolean" },
+      tools: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "string" }] },
+    },
+    handler: async (a, meta = {}, sent = a) => {
       const chatId = process.env.CBASE_CHAT_ID;
       if (!chatId) throw new Error("No chat context (CBASE_CHAT_ID is missing) — a subagent cannot be assigned to a run.");
       // The id of the call block: Claude Code carries it as `claudecode/toolUseId`, the loop engine as `cbase/toolUseId`. Codex carries
       // none the stream knows — there the server assigns via the open blocks. A `callId` from the model's arguments never counts.
+      // It finds the block by the arguments the model SENT (runs/call-blocks.js), so they go along unchanged.
       const { callId: _model, ofProfile: _alsoModel, ...args } = a;
       const callId = String(meta["claudecode/toolUseId"] || meta["cbase/toolUseId"] || "");
       // Who is calling: the server of a subagent carries its profile — the route reads the parent agent (depth, toolset, stream)
       // from it. Stands AFTER the arguments: the model cannot give itself another parent.
-      return agentReport(await api("POST", `/api/chats/${enc(chatId)}/agent`, { ...args, ...(callId ? { callId } : {}), ...ofProfile() }));
+      return agentReport(await api("POST", `/api/chats/${enc(chatId)}/agent`, { ...args, ...(callId ? { callId } : { sent }), ...ofProfile() }));
     },
   },
   {
@@ -117,6 +126,8 @@ const agentTools = [
         timeout: { ...int("Maximum wait time in ms (default and maximum 240000)"), minimum: 0, maximum: 240000 },
       }),
     }, ["agentId"]),
+    // Read by the route: the aliases of agentId, and block/timeout at depth 0, where they change nothing.
+    alsoReads: { task_id: { type: "string", insteadOf: "agentId" }, name: { type: "string", insteadOf: "agentId" }, block: { type: "boolean" }, timeout: { type: "integer" } },
     handler: async (a) => {
       const chatId = process.env.CBASE_CHAT_ID;
       if (!chatId) throw new Error("No chat context (CBASE_CHAT_ID is missing).");
@@ -162,13 +173,19 @@ const agentTools = [
       agentId: str("Alias for to (agentId or short name of the subagent)"),
       message: str("The message or follow-up task (required)"),
     }, ["message"])),
+    // Read by the route (communication/send.js): the aliases of to and message. Without effect: the continuation always runs in the
+    // background, whatever a session says that knew `run_in_background` and `wait_ms` here.
+    alsoReads: {
+      agentId: { type: "string", insteadOf: "to" }, name: { type: "string", insteadOf: "to" }, text: { type: "string", insteadOf: "message" },
+      run_in_background: { type: "boolean" }, wait_ms: { type: "integer" },
+    },
     handler: async (a) => {
       const chatId = process.env.CBASE_CHAT_ID;
       if (!chatId) throw new Error("No chat context (CBASE_CHAT_ID is missing).");
       // `from`, `ofProfile` and the workflow marker stand AFTER the model's arguments: it can pass itself off neither as the human
       // nor as another agent.
       const { from: _of, ofProfile: _profile, workflowAgent: _wf, outerLoop: _ol, ...args } = a;
-      const to = String(args.to || args.agentId || "").trim();
+      const to = String(args.to || args.agentId || args.name || "").trim();
       if (!to) throw new Error("to is missing — agentId or short name of a subagent (or a target that the description names).");
       return agentReport(await api("POST", `/api/chats/${enc(chatId)}/agent/send`, { ...args, to, from: "agent", ...ofProfile(), ...workflowMarker(), ...outerLoopMarker() }));
     },
@@ -177,6 +194,7 @@ const agentTools = [
     name: "cbase_agent_stop",
     description: "Aborts a running subagent (the process is ended, its state so far stays retrievable). Use it when its task has become obsolete — a subagent that keeps running costs tokens and later reports with a report nobody needs any more.",
     inputSchema: obj({ agentId: str("agentId (or short name) of the subagent") }, ["agentId"]),
+    alsoReads: { task_id: { type: "string", insteadOf: "agentId" }, name: { type: "string", insteadOf: "agentId" } }, // read by the route
     handler: async (a) => {
       const chatId = process.env.CBASE_CHAT_ID;
       if (!chatId) throw new Error("No chat context (CBASE_CHAT_ID is missing).");

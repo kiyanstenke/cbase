@@ -99,6 +99,7 @@
     "airlock-session.test.js",
     "context-entries.test.js",
     "project-switches.test.js",
+    "mcp-arguments.test.js",
     "mcp-remote-catalog.test.js",
     "schema-names-language.test.js",
     "tool-ways.test.js",

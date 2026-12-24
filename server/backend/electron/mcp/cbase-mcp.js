@@ -14,6 +14,7 @@ import { TOOLS } from "./catalog.js";
 // server runs the same function for the name list in the prefix of a Codex run
 // (server/providers/connectors/codex-prefix.js), so the description side is the execution side.
 import { offeringNames } from "./offering.js";
+import { checkArguments } from "./arguments.js";
 
 const OFFERING = new Set(offeringNames(process.env));
 const VISIBLE_TOOLS = TOOLS.filter((t) => OFFERING.has(t.name));
@@ -49,15 +50,18 @@ async function handle(msg) {
     // is stopped here instead of getting through.
     const tool = TOOL_MAP.get(params?.name);
     if (!tool) return reply(id, { content: [{ type: "text", text: `Unknown tool: ${params?.name}` }], isError: true });
+    // Checked against the same evaluation of the schema tools/list shows; the handler gets only what the schema knows.
+    const { args, error } = checkArguments(tool, evaluate(tool.inputSchema), params.arguments ?? {});
+    if (error) return reply(id, { content: [{ type: "text", text: `Error: ${error}` }], isError: true });
     // The fence marker: if a backend response in THIS call carried the header `x-cbase-fenced: 1` (lib.js api), a second text
     // block is appended after the result; the body itself stays as it is. Without a token (every run outside a project
     // container) no backend sets the header.
     const fence = (response, fenced) => (fenced ? { ...response, content: [...response.content, { type: "text", text: FENCE_HINT }] } : response);
     let fenced = false;
     try {
-      // `_meta` of the request as second argument: the call id of a cbase_agent start is in it.
+      // `_meta` of the request as second argument: the call id of a cbase_agent start is in it. Third, the arguments as they were sent.
       const run = await withFenceMarker(async () => {
-        try { return { result: await tool.handler(params.arguments || {}, params._meta && typeof params._meta === "object" ? params._meta : {}) }; }
+        try { return { result: await tool.handler(args, params._meta && typeof params._meta === "object" ? params._meta : {}, params.arguments ?? {}) }; }
         catch (error) { return { error }; }
       });
       fenced = run.fenced;

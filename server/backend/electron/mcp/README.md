@@ -7,6 +7,7 @@ talks to the local API on `127.0.0.1:7718`.
 | File | Role |
 |---|---|
 | `cbase-mcp.js` | The entry point: filters the catalog to what the run is offered (`VISIBLE_TOOLS`, `TOOL_MAP`) and speaks JSON-RPC over stdio (`initialize`, `tools/list`, `tools/call`, markers `__content`/`__isError`). Started by PATH (`MCP_SCRIPT` in `server/app-state.js`), never imported |
+| `arguments.js` | The check of a call's arguments against the evaluated `inputSchema` before the handler runs (`checkArguments`): converts what is unambiguous, drops empty placeholders, refuses unknown fields and wrong types with every problem and the field names of the schema. A field a handler still reads without offering it (an alias) is declared as `alsoReads` on the tool. Guard over all tools: `server/backend/test/mcp-arguments.test.js` |
 | `offering.js` | WHAT a run is offered: `offeringNames(env)`, a pure function of the run environment. The server runs the same computation for the name list in the Codex prefix (`server/providers/connectors/codex-prefix.js`) and for a subagent's project focus: description side = execution side |
 | `catalog.js` | The catalog: `TOOLS = [...projectTools, …]` by spread, and `CATALOG_NAMES`; a leaf without environment so the SERVER can read the names in catalog order too (`server/runs/agent-set.js`) |
 | `tools/` | The tool groups, one file per area (see `tools/README.md`) |
@@ -37,7 +38,7 @@ this folder.
 **Descriptions may be functions:** a tool may carry `description`/`inputSchema` as a FUNCTION of the run environment
 (`lib.js:runEnvironment`: depth, workflow marker, write permission, whether `cbase_agent` is in the set); `tools/list` evaluates it.
 
-**The three most frequent questions:**
+**The most frequent questions:**
 - Which tools does a run see? → `offering.js:offeringNames`, stages of which the first applying one counts: `TOOL_LIST` (explicit
   list from `CBASE_TOOLS`, plus `ALWAYS`; unreadable = EMPTY list, never a silent full catalog) > `TOOLSET` (named set from
   `CBASE_TOOLSET`; unknown name = no set) > full catalog. Then always the skill gate (`cbase_skill` only with non-empty
@@ -51,6 +52,8 @@ this folder.
   only what is visible: a resumed run that remembers a foreign name hits "Unknown tool".
 - How does a new tool get in? → into the matching group under `tools/` at EXACTLY the spot intended in the catalog; update the
   snapshot; if no subagent may have it, add it to `visibility.js:VIEW_BY_DEPTH.alwaysLocked` (or `onlyAtTheLimit`).
+- Why does a call end with "was not run — its arguments do not match its schema"? → `arguments.js:checkArguments`; a new field a
+  handler reads must stand in its schema.
 - Why does a tool answer as an error although the handler did not throw? → `cbase-mcp.js:handle`: the marker `__isError` on the
   result (`lib.js:agentReport` sets it for a failed subagent whose report the route returns with 201); `__content` passes finished
   MCP blocks such as images through 1:1.

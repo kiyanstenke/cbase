@@ -111,8 +111,9 @@ const remember = (r) => { results.push(r); fs.writeFileSync(path.join(LOCATION, 
       // Two calls in ONE turn - the way 0.153.1 executes them: one after another, one open block each.
       for (const [id, w] of [["item_1", "ONE"], ["item_2", "TWO"]]) { const a = job(w); on(id, a); zu(id, a, remember(await call(a))); }
     } else if (joined.includes("PROCEDURE-STAGE1")) {
-      // Two blocks open, different tasks, the requests arrive in REVERSED order.
-      const a1 = job("ONE"), a2 = job("TWO");
+      // Two blocks open, different tasks, the requests arrive in REVERSED order. The MCP server converts and drops some of the
+      // arguments (mcp/arguments.js); the block carries what the model sent.
+      const a1 = job("ONE", { run_in_background: "false", effort: null }), a2 = job("TWO", { run_in_background: "false", repo: null });
       on("item_1", a1); on("item_2", a2);
       const r2 = remember(await call(a2)); const r1 = remember(await call(a1));
       zu("item_2", a2, r2); zu("item_1", a1, r1);
@@ -286,6 +287,7 @@ test("Codex: two MCP calls in one turn (one after another, like 0.153.1) land un
   }, { claude: fakeClaude({ sub: SUB }), codex: fakeCodexProcedure() });
 });
 
+// Counter-test (shown red): runs/agents.js assigning by `args` instead of `meta.sent` => both starts are refused.
 test("Codex stage 1: two open blocks, different tasks, requests reversed - the arguments decide", async () => {
   await withAgentsServer(async ({ base, ws, waitForLog }) => {
     const chat = await newChat(base, ws, "codex", "gpt-5.6-sol");

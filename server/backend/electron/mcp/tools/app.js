@@ -16,6 +16,7 @@ const appTools = [
     // The handler reports the request to the app and waits (long poll) until the user picks allow/deny in the UI; then it returns
     // the Claude Code decision {behavior:"allow",updatedInput} or {behavior:"deny",message}.
     name: "cbase_permission_prompt",
+    uncheckedArguments: true, // the CLI writes them; a field it adds must not turn into a refused permission
     description: "Internal (permission prompt of the cbase app). Do NOT call directly: it is requested automatically by Claude Code.",
     inputSchema: obj({
       tool_name: str("requested tool"),

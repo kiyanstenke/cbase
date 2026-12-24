@@ -450,11 +450,13 @@ test("(5) tool: cbase_agenda supplies the version, cbase_agenda_maintain writes 
       const read = await call("cbase_agenda");
       assert.equal(read.isError, false, read.text);
       assert.equal(read.data.agenda?.version, v, `cbase_agenda delivers the version: ${read.text}`);
-      // Writing with exactly this number. The model sends foreign markers along - they are dropped before the MCP server's markers
-      // (a workflow marker of the model would otherwise give 403 NO_RUN).
-      const ok = await call("cbase_agenda_maintain", {
-        base: read.data.agenda.version, steps: [{ op: "status", id: "s1", status: "in_work" }], workflowAgent: "wf-x", outerLoop: "foreign:run", ofProfile: "main",
-      });
+      // Writing with exactly this number. A model that sends foreign markers along is refused before anything is written: the schema
+      // knows none (mcp/arguments.js).
+      const input = { base: read.data.agenda.version, steps: [{ op: "status", id: "s1", status: "in_work" }] };
+      const posing = await call("cbase_agenda_maintain", { ...input, workflowAgent: "wf-x", outerLoop: "foreign:run", ofProfile: "main" });
+      assert.equal(posing.isError, true, posing.text);
+      assert.match(posing.text, /unknown field outerLoop/);
+      const ok = await call("cbase_agenda_maintain", input);
       assert.equal(ok.isError, false, ok.text);
       assert.deepEqual([ok.data.ok, ok.data.version, ok.data.changed], [true, v + 1, [{ pointId: "s1", kind: "status", prior: "open", after: "in_work" }]],
         "the answer: compact view plus version");
