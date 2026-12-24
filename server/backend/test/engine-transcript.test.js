@@ -142,6 +142,48 @@ test("trimming never leaves a result without its call", () => {
   assert.equal(out[0].role, "user");
 });
 
+// Counter-tests: without the shortening every case is red (nothing left); without `Math.min(cut, lastEntry)` the round of
+// many small calls is red; shortening to the whole budget => "from before" red; without the note => red there.
+test("the last entry stays even if it alone exceeds the budget: shortened, with a note, and something from before", () => {
+  const past = Array.from({ length: 20 }, (_, i) => [{ role: "user", text: `Question ${i}` }, { role: "assistant", text: `Decision ${i} stands` }]).flat();
+  const size = (m) => (typeof m.content === "string" ? m.content.length : JSON.stringify(m.content).length);
+  const NOTE = /shortened for lack of space: \d+ characters left out here/;
+  const cases = [
+    ["ten reads of one round", 128_000, [{ role: "user", text: "Read these" }, ...Array.from({ length: 10 }, (_, i) => tool(`t${i}`, "Read", { file_path: `/f${i}` })), ...Array.from({ length: 10 }, (_, i) => result(`t${i}`, `begin${i} ${"x".repeat(24_000)} end${i}`))]],
+    ["one of them short", 32_000, [{ role: "user", text: "Read these" }, tool("a", "Read"), tool("b", "Read"), tool("c", "Read"), result("a", "short"), result("b", "y".repeat(40_000)), result("c", "z".repeat(40_000))]],
+    ["a pasted log", 128_000, [{ role: "user", text: "log" }, { role: "input", text: JSON.stringify({ text: `Look: ${"l".repeat(230_000)} what is wrong?` }) }]],
+    ["a file to write, without a result", 32_000, [{ role: "user", text: "Write" }, tool("w", "Write", { file_path: "/f", content: "c".repeat(200_000) })]],
+  ];
+  for (const [name, contextWindow, rows] of cases) {
+    const out = buildTranscript([...past, ...rows], { contextWindow, dropTrailingUser: false });
+    assert.ok(out.length, `${name}: nothing left`);
+    assert.ok(out.reduce((n, m) => n + size(m), 0) <= transcriptBudgetChars(contextWindow) * 1.05, `${name}: within the budget`);
+    assert.match(JSON.stringify(out.slice(-2)), NOTE, `${name}: says that it was shortened`);
+    assert.ok(out.some((m) => m.content === "Decision 19 stands"), `${name}: something from before is still there`);
+    const calls = out.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === "tool_use").map((b) => b.id);
+    const results = out.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === "tool_result").map((b) => b.tool_use_id);
+    assert.deepEqual(results, calls, `${name}: calls and results stay paired`);
+  }
+  const build = (i) => buildTranscript([...past, ...cases[i][2]], { contextWindow: cases[i][1], dropTrailingUser: false });
+  for (const [i, b] of build(0).at(-1).content.entries()) assert.ok(b.content.startsWith(`begin${i} `) && b.content.endsWith(` end${i}`), "beginning and end of every result");
+  assert.equal(build(1).at(-1).content[0].content, "short", "only the long ones are cut");
+  assert.match(build(2).at(-1).content, /^Look: l[^]* what is wrong\?$/);
+  assert.equal(build(3).at(-2).content[0].input.file_path, "/f");
+
+  // Calls plus results hardly above the budget: the results alone would still fit, their calls not.
+  const edge = [tool("e", "Write", { content: "c".repeat(20_000) }), result("e", "r".repeat(59_000))];
+  assert.equal(buildTranscript(edge, { contextWindow: 1000 }).at(-1).content[0].type, "tool_result");
+  // Nothing in it to shorten (a round of very many small calls): it stays all the same.
+  const many = Array.from({ length: 700 }, (_, i) => `m${i}`);
+  assert.equal(buildTranscript([...past, ...many.map((id) => tool(id, "Read", { file_path: "/f" })), ...many.map((id) => result(id, "ok"))], { contextWindow: 1000 }).at(-1).content.length, 700);
+  // The input with the preambles, shortened: they no longer count as there, the run sends them again.
+  const opening = (n) => buildTranscript([{ role: "input", text: JSON.stringify({ text: "p".repeat(n), beginning: true }) }], { contextWindow: 1000, dropTrailingUser: false });
+  assert.deepEqual([opening(50_000).beginningPreserved, opening(70_000).beginningPreserved], [true, false]);
+  // Below the budget nothing is touched.
+  const fits = buildTranscript([tool("f", "Read"), result("f", "r".repeat(59_000))], { contextWindow: 1000 });
+  assert.equal(fits.at(-1).content[0].content.length, 59_000);
+});
+
 test("attachments of earlier messages stay findable as a PATH", () => {
   const out = buildTranscript([
     { role: "user", text: "What is in the picture?", attachments: [{ file: "abc.png", mime: "image/png" }] },

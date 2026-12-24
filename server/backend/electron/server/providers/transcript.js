@@ -24,6 +24,44 @@ export function transcriptBudgetChars(contextWindow) {
   return Math.max(TRANSCRIPT_MIN_CHARS, Math.floor(win * 0.5 * CHARS_PER_TOKEN));
 }
 
+const SHORTENED_MIN = 200; // characters a shortened text keeps in any case
+const shortenedNote = (n) => `\n… [shortened for lack of space: ${n} characters left out here] …\n`;
+function shortenText(text, cap) {
+  if (text.length <= cap) return text;
+  const keep = Math.max(SHORTENED_MIN, cap - shortenedNote(text.length).length);
+  if (keep >= text.length) return text;
+  const tail = Math.floor(keep / 3);
+  // Not in the middle of a surrogate pair.
+  const head = text.slice(0, keep - tail).replace(/[\uD800-\uDBFF]$/, "");
+  const end = text.slice(text.length - tail).replace(/^[\uDC00-\uDFFF]/, "");
+  return `${head}${shortenedNote(text.length - head.length - end.length)}${end}`;
+}
+// Shortens the entries to about `max` characters together: only the longest texts (messages, results, texts in the input of a call)
+// are cut, all to the same length, and each says so in its place. Calls and results stay paired.
+function shorten(entries, max) {
+  const lengths = [];
+  const mapTexts = (v, fn) => (typeof v === "string" ? fn(v)
+    : Array.isArray(v) ? v.map((x) => mapTexts(x, fn))
+    : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapTexts(x, fn)])) : v);
+  const mapBlock = (b, fn) => (b.type === "text" ? { ...b, text: fn(b.text) } : b.type === "tool_result" ? { ...b, content: fn(b.content) }
+    : b.type === "tool_use" ? { ...b, input: mapTexts(b.input, fn) } : b);
+  for (const it of entries) for (const b of it.blocks) mapBlock(b, (t) => { lengths.push(t.length); return t; });
+  // The common length: what the short ones do not use goes to the long ones.
+  lengths.sort((a, b) => a - b);
+  let left = max;
+  let cap = max;
+  for (let i = 0; i < lengths.length; i++) {
+    cap = Math.floor(left / (lengths.length - i));
+    if (lengths[i] > cap) break;
+    left -= lengths[i];
+  }
+  for (const it of entries) {
+    it.blocks = it.blocks.map((b) => mapBlock(b, (t) => shortenText(t, cap)));
+    it.chars = it.blocks.reduce((n, b) => n + (b.type === "text" ? b.text.length : b.type === "tool_result" ? b.content.length + 64 : JSON.stringify(b).length), 0);
+    it.beginning = false; // what stood at its beginning may be cut: the run sends it again
+  }
+}
+
 /**
  * @param {Array<{role:string,text:string}>} rows  rows from store.listMessages (chronological)
  * @param {{contextWindow?:number, dropTrailingUser?:boolean, attachmentDir?:string}} opts
@@ -195,7 +233,13 @@ export function buildTranscript(rows, { contextWindow = 0, dropTrailingUser = tr
   handIn(); // a card from a round whose result never came — behind the supplied results
 
   // ── Pass 2: trim to the budget from the end ──────────────────────────────────
+  // The last entry always stays. Alone too long for the budget (many results of one round, a pasted log of a stopped turn), it is
+  // shortened to half of it, so that something from before still fits — dropped, the model would get nothing at all.
   const budget = transcriptBudgetChars(contextWindow);
+  const isResult = (it) => it.role === "user" && it.blocks.some((b) => b.type === "tool_result");
+  let lastEntry = items.length - 1;
+  if (lastEntry > 0 && isResult(items[lastEntry])) lastEntry--; // results only together with their calls
+  if (lastEntry >= 0 && items.slice(lastEntry).reduce((n, it) => n + it.chars, 0) > budget) shorten(items.slice(lastEntry), Math.floor(budget / 2));
   let used = 0;
   let cut = 0;
   for (let i = items.length - 1; i >= 0; i--) {
@@ -203,7 +247,8 @@ export function buildTranscript(rows, { contextWindow = 0, dropTrailingUser = tr
     if (used > budget) { cut = i + 1; break; }
   }
   // The cut must not land on a result message — its tool_use would lie before it.
-  while (cut < items.length && items[cut].role === "user" && items[cut].blocks.some((b) => b.type === "tool_result")) cut++;
+  while (cut < items.length && isResult(items[cut])) cut++;
+  cut = Math.min(cut, Math.max(0, lastEntry));
   const kept = items.slice(cut);
   const beginningPreserved = kept.some((it) => it.beginning === true);
   const withBeginning = (arr) => Object.defineProperty(arr, "beginningPreserved", { value: beginningPreserved, enumerable: false });
