@@ -459,6 +459,7 @@
     "workflow-loop-cap.test.js",
     "workflow-open.test.js",
     "workflow-repairs.test.js",
+    "workflow-driver.test.js",
     "workflow-review-e2e.test.js",
     "workflow-review.test.js",
     "workflow-run-settings.test.js",

@@ -354,16 +354,21 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
     let cursor = run.cursor && "at" in run.cursor ? run.cursor : wf.initialCursor(graph, run.input);
     const node = wf.currentNode(graph, cursor);
     if (!node) { finishWorkflow(chatId, "done"); return; }
-    if (run.step >= WORKFLOW_MAX_STEPS) {
-      finishWorkflow(chatId, "failed", T`Reached the limit of ${WORKFLOW_MAX_STEPS} steps.`);
-      return;
-    }
     const vars = cursor.vars || {};
     const loop = wf.loopContext(graph, cursor);
     const counts = wf.countSteps(graph);
     // The title is rendered EVERYWHERE, not just in the prompt: run strip, step history and bell
     // would otherwise keep showing "{{element}}" while the prompt next to it named the element.
     const title = wf.renderText(node.title, { ...vars, item: loop?.item, answer: vars.answer }) || node.title || "";
+    const command = wf.renderText(node.command, { ...vars, item: loop?.item, answer: vars.answer }).trim();
+    const commandDue = Boolean(command) && node.type !== "end" && !wf.commandDone(cursor, node.id);
+
+    // The step limit stops a node that would COST a step (its turn or its start message) — not the end behind the last allowed
+    // step, nor a condition or a loop head on the way there.
+    if (run.step >= WORKFLOW_MAX_STEPS && (wf.countsAsStep(node) || (commandDue && !wf.isHarnessCommand(node.command)))) {
+      finishWorkflow(chatId, "failed", T`Reached the limit of ${WORKFLOW_MAX_STEPS} steps.`);
+      return;
+    }
 
     // Entries send no notification: the trigger already reports with the event, and a manual
     // start is visible in the open chat anyway.
@@ -509,8 +514,7 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
     // ordinary chat message and sent to the agent. Only when this prelude is done does the
     // actual node visit count — otherwise the return from the command turn would count the same
     // visit as a second round and repeat the command endlessly.
-    const command = wf.renderText(node.command, { ...vars, item: loop?.item, answer: vars.answer }).trim();
-    if (command && !wf.commandDone(cursor, node.id)) {
+    if (commandDue) {
       const commandCursor = wf.beginCommand(cursor, node.id);
       emitWorkflowRun(chatId, store.updateWorkflowRun(chatId, { cursor: commandCursor, nodeId: node.id, nodeTitle: title, note: "" }));
       // Whether the harness knows the command itself is decided by the RAW version — and only
