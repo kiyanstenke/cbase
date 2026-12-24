@@ -162,6 +162,8 @@ export function fromWallClock({ y, m, d, H = 0, M = 0 }, tz) {
   const first = desired - before, second = desired - after;
   return before === after || offsetAt(first, tz) === before || offsetAt(second, tz) !== after ? first : second;
 }
+// The day of a wall time that is written as if it were UTC.
+const wallDayMatches = (f, d) => f.month.has(d.getUTCMonth() + 1) && dayMatches(f, { getDate: () => d.getUTCDate(), getDay: () => d.getUTCDay() });
 /**
  * Next fire time STRICTLY after `from`, computed in the zone `tz`. Without a zone (or "local") like nextCronAt. 0 for an
  * invalid expression, an unknown zone, or if the expression no longer matches within the next year.
@@ -176,13 +178,12 @@ export function nextCronAtZone(expr, from = Date.now(), tz = "") {
   if (!f || !zoneValid(tz)) return 0;
   const limit = from + 366 * DAY;
   const minuteAfter = (ms) => Math.floor(ms / 60_000) * 60_000 + 60_000; // the running minute is over
-  const dayHit = (d) => f.month.has(d.getUTCMonth() + 1) && dayMatches(f, { getDate: () => d.getUTCDate(), getDay: () => d.getUTCDay() });
   const midnightAfter = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
   if (f.hour.size === 24) {
     for (let t = minuteAfter(from); t <= limit;) {
       steps++;
       const w = new Date(t + offsetAt(t, tz));
-      if (!dayHit(w)) {
+      if (!wallDayMatches(f, w)) {
         const n = new Date(midnightAfter(w));
         t = Math.max(t + 60_000, fromWallClock({ y: n.getUTCFullYear(), m: n.getUTCMonth() + 1, d: n.getUTCDate() }, tz));
       } else if (!f.minute.has(w.getUTCMinutes())) t += 60_000;
@@ -196,7 +197,7 @@ export function nextCronAtZone(expr, from = Date.now(), tz = "") {
   for (let x = Math.floor((from + back) / 60_000) * 60_000; x <= limit + DAY;) {
     steps++;
     const w = new Date(x);
-    if (!dayHit(w)) { x = midnightAfter(w); continue; }
+    if (!wallDayMatches(f, w)) { x = midnightAfter(w); continue; }
     if (!f.hour.has(w.getUTCHours())) { x = Math.floor(x / HOUR) * HOUR + HOUR; continue; }
     if (f.minute.has(w.getUTCMinutes())) {
       const t = fromWallClock({ y: w.getUTCFullYear(), m: w.getUTCMonth() + 1, d: w.getUTCDate(), H: w.getUTCHours(), M: w.getUTCMinutes() }, tz);
@@ -205,6 +206,22 @@ export function nextCronAtZone(expr, from = Date.now(), tz = "") {
     x += 60_000;
   }
   return 0;
+}
+/**
+ * How many fire times lie after `from`, up to and including `to` — counted by day, because there can be thousands. An expression for
+ * every hour is off by one hour's worth when the clocks change in between.
+ */
+export function cronCountZone(expr, from, to, tz) {
+  const f = parseCron(expr);
+  if (!f || !zoneValid(tz)) return 0;
+  const a = from + offsetAt(from, tz), b = to + offsetAt(to, tz);
+  let n = 0;
+  for (let day = Math.floor(a / DAY) * DAY; day <= b; day += DAY) {
+    if (!wallDayMatches(f, new Date(day))) continue;
+    if (day > a && day + DAY <= b) { n += f.hour.size * f.minute.size; continue; }
+    for (const h of f.hour) for (const m of f.minute) { const x = day + h * HOUR + m * 60_000; if (x > a && x <= b) n++; }
+  }
+  return n;
 }
 /** Distance between two fire times in the zone (ms), 0 if there is no second. */
 export function cronPeriodMsZone(expr, from = Date.now(), tz = "") {

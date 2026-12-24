@@ -549,6 +549,7 @@ export const DE = {
   "Managing skills no longer exist — a skill is always a coding skill (area: coding or omit it).": "Managing-Skills gibt es nicht mehr — ein Skill ist immer ein Coding-Skill (area: coding oder weglassen).",
   "May {} run?": "Darf {0} laufen?",
   "Merging": "Zusammenführen",
+  "Missed {} runs from {} to {} — the machine was not reachable": "{0} Termine von {1} bis {2} verpasst — der Rechner war nicht erreichbar",
   "Missed {} — the machine was not reachable": "Termin {0} verpasst — der Rechner war nicht erreichbar",
   "Model now {} (before: {} — retired on {})": "Modell jetzt {0} (vorher: {1} — wird am {2} abgeschaltet)",
   "Mon##weekday": "Mo",

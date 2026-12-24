@@ -374,7 +374,7 @@ test("tick: due, caught up, missed, retry; paused stays, one-time missed is done
 // The clock is injected and lies in the future, so that the server's own tick sees nothing due. Counter-tests: the oldest instead of
 // the latest due occurrence (`due[0]`) => (a) red; `inTime(retry)` without its limit => (c) red; the repetition before the
 // occurrence => (b) red.
-test("after a break at most one run: the latest due occurrence if it is in time, older ones and an old repetition are missed", async () => {
+test("after a break at most one run: the latest due occurrence if it is in time; the older ones are one missed row, an old repetition is missed", async () => {
   await withAgentsServer(async (ctx) => withOpenGates(ctx, async () => {
     const { chat, waitForIdle } = ctx;
     const at = (day, time) => Date.parse(`2031-10-${day}T${time}:00+02:00`);
@@ -392,12 +392,14 @@ test("after a break at most one run: the latest due occurrence if it is in time,
 
     // (a) Off for three days, today's occurrence 20 minutes ago.
     let x = await tick({ nextAt: at("06", "08:00") }, at("09", "08:20"));
-    assert.deepEqual(x.booked, [["tick", "missed", at("06", "08:00")], ["tick", "missed", at("07", "08:00")], ["tick", "missed", at("08", "08:00")], ["caughtUp", "run", at("09", "08:00")]]);
+    assert.deepEqual(x.booked, [["tick", "missed", at("08", "08:00")], ["caughtUp", "run", at("09", "08:00")]]);
     assert.equal(x.job.nextAt, at("10", "08:00"));
+    assert.match(runs(a).at(-2).error, /^3 Termine von Mo 06\.10\.2031 08:00 bis Mi 08\.10\.2031 08:00 verpasst/);
 
     // Too late for today's as well: all missed, no run.
     x = await tick({ nextAt: at("08", "08:00") }, at("09", "20:30"));
-    assert.deepEqual(x.booked, [["tick", "missed", at("08", "08:00")], ["tick", "missed", at("09", "08:00")]]);
+    assert.deepEqual(x.booked, [["tick", "missed", at("09", "08:00")]]);
+    assert.match(runs(a).at(-1).error, /^2 Termine von Mi 08\.10\.2031 08:00 bis Do 09\.10\.2031 08:00 verpasst/);
     assert.deepEqual([x.job.nextAt, x.job.lastStatus], [at("10", "08:00"), "missed"]);
 
     // (b) A repetition and a newer occurrence: only the occurrence runs.

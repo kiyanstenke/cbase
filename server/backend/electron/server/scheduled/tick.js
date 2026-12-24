@@ -1,6 +1,6 @@
 // The tick of the scheduled jobs: who is due — catch up, book as missed, repeat or start, and move the occurrence on. After a
 // break (machine off, container asleep) a job catches up with ONE run at most: the latest due occurrence, if it is not too late;
-// every older one is booked as missed, and a repetition only runs if no newer occurrence does and it is not too late either.
+// the older ones are booked as missed, in one row with their number, and a repetition only runs if no newer occurrence does and it is not too late either.
 // An occurrence whose predecessor is still working is queued (FIFO in THE SAME chat), and if one is already waiting,
 // scheduled/run.js startRun books the new one as `failed`. Every due occurrence goes to startRun. The names of the
 // environment variables are fixed (golden runs and tests set them).
@@ -17,7 +17,7 @@ import { broadcast } from "../runtime/sse.js";
 import { pendingRunInputs } from "../runs/state.js";
 import { graphNoticeOwed } from "../workflows/graph-background.js";
 import { closeWithWorkflow, endRun, occurrenceFailed, settleOneTimeJob, startRun, waitForWork, waitingInTheQueue, workflowGoesOn } from "./run.js";
-import { nextOccurrence, periodMs } from "./cadence.js";
+import { lastOccurrence, nextOccurrence, occurrenceCount, periodMs } from "./cadence.js";
 import { runEndNotification } from "./notification.js";
 
 // The knobs: tick 30 s, catch-up threshold 5 min.
@@ -28,22 +28,18 @@ const CATCH_UP_THRESHOLD_MS = () => Math.max(0, Number(process.env.CBASE_SCHEDUL
 let ticks = 0;
 export const scheduledTicks = () => ticks;
 
-/** An occurrence that is not made up for: book as `missed` — the machine was not reachable. Its error costs no run. */
-function missed(a, cause, occurrence, now) {
+/** What is not made up for, from `first` to `occurrence`: ONE row `missed` — the machine was not reachable. Its error costs no run. */
+function missed(a, cause, occurrence, now, first = occurrence) {
   try {
-    const text = T`Missed ${wallTimeText(occurrence, a.timeZone)} — the machine was not reachable`;
+    const count = occurrenceCount(a, first, occurrence);
+    const text = count > 1
+      ? T`Missed ${count} runs from ${wallTimeText(first, a.timeZone)} to ${wallTimeText(occurrence, a.timeZone)} — the machine was not reachable`
+      : T`Missed ${wallTimeText(occurrence, a.timeZone)} — the machine was not reachable`;
     const run = store.createScheduledRun({ jobId: a.id, workspaceId: a.workspaceId, chatId: a.chatId || "", cause, scheduledAt: occurrence, startedAt: now, status: "missed", error: text });
     store.updateScheduledRun(run.id, { endedAt: now });
     broadcast({ type: "scheduled", workspaceId: a.workspaceId, jobId: a.id, runId: run.id, chatId: a.chatId || null, status: "missed" });
-    console.log(`[scheduled] ${a.id}: occurrence ${new Date(occurrence).toISOString()} missed (${Math.round((now - occurrence) / 60_000)} min)`);
+    console.log(`[scheduled] ${a.id}: ${count} missed, the last ${new Date(occurrence).toISOString()} (${Math.round((now - occurrence) / 60_000)} min)`);
   } catch (e) { console.error("[scheduled] booking a missed occurrence:", e?.message || e); }
-}
-
-/** The due occurrences of a job, oldest first — more than one only after a break of at least a period. */
-function dueOccurrences(a, now) {
-  const due = [];
-  for (let t = a.nextAt; t > 0 && t <= now; t = nextOccurrence(a, t)) due.push(t);
-  return due;
 }
 
 /** Deliver what is due. The job has already moved on, so a throw is booked here (unless startRun did) — otherwise the occurrence is gone. */
@@ -59,18 +55,19 @@ function start(a, cause, scheduledAt) {
 export function scheduledTick(now = Date.now()) {
   for (const a of store.dueScheduledJobs(now)) {
     try {
-      const due = dueOccurrences(a, now);
-      const latest = due.at(-1) || 0;
+      const oldest = a.nextAt > 0 && a.nextAt <= now ? a.nextAt : 0;
+      const latest = oldest && lastOccurrence(a, oldest, now);
       const retry = a.retryAt <= now ? a.retryAt : 0;
       // Limit for catching up: half the period, six hours for one-time occurrences.
       const period = periodMs(a, now);
       const inTime = (t) => t > 0 && now - t <= (period ? period / 2 : 6 * 3600_000);
       // Move the occurrence on and clear the repetition first — a throw at start must not make the tick try the same attempt
       // every half minute.
-      const fresh = { ...(due.length ? { nextAt: nextOccurrence(a, now) } : {}), ...(retry ? { retryAt: 0 } : {}) };
+      const fresh = { ...(oldest ? { nextAt: nextOccurrence(a, now) } : {}), ...(retry ? { retryAt: 0 } : {}) };
       store.updateScheduledJob(a.id, { ...fresh, updatedAt: now });
       const job = { ...a, ...fresh };
-      for (const t of due) if (t !== latest || !inTime(t)) missed(a, "tick", t, now);
+      const lost = !inTime(latest) ? latest : latest > oldest ? lastOccurrence(a, oldest, latest - 1) : 0;
+      if (lost) missed(a, "tick", lost, now, oldest);
       if (inTime(latest)) { start(job, now - latest > CATCH_UP_THRESHOLD_MS() ? "caughtUp" : "tick", latest); continue; }
       if (inTime(retry)) { start(job, "repetition", retry); continue; }
       if (retry) {

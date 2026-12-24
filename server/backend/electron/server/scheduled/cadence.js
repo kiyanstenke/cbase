@@ -15,7 +15,7 @@
 // the UPCOMING distance — for Mon+Tue 1 or 6 days depending on position; daylight saving time is handled by computing
 // the wall time via Intl (a clock time in the gap when clocks go forward fires an hour later at the same minute —
 // 02:30 becomes 03:30 —, a doubled clock time when clocks go back fires at one of the two).
-import { cronPeriodMsZone, fromWallClock, nextCronAtZone, wallTimeText, zoneValid } from "../cron.js";
+import { cronCountZone, cronPeriodMsZone, fromWallClock, nextCronAtZone, wallTimeText, zoneValid } from "../cron.js";
 import { T } from "../i18n.js";
 
 // Read at the moment of display: T("Sun##weekly") … (German: the adverb, "sonntags").
@@ -95,6 +95,20 @@ export function nextOccurrence(a, from = Date.now()) {
   if (a.cadence === "oneTime") return a.oneTimeAt > from ? a.oneTimeAt : 0;
   return nextCronAtZone(a.cron, from, a.timeZone);
 }
+
+/** The last occurrence up to and including `to`, from the known one `first` on. Halves the span: a long break holds thousands. */
+export function lastOccurrence(a, first, to) {
+  let last = first;
+  for (let end = to; end - last >= 60_000;) {
+    const middle = last + Math.floor((end - last) / 2);
+    const t = nextOccurrence(a, middle);
+    if (t > 0 && t <= to) last = t; else end = middle;
+  }
+  return last;
+}
+
+/** How many occurrences there are from `first` to `last`, both of them included. */
+export const occurrenceCount = (a, first, last) => (last > first ? Math.max(2, 1 + cronCountZone(a.cron, first, last, a.timeZone)) : 1);
 
 /** The upcoming distance between two occurrences from `from` (ms), 0 for one-time — the basis of catching up (half the period). */
 export function periodMs(a, from = Date.now()) {

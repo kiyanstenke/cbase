@@ -16,9 +16,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { nextOccurrence, periodMs, cadenceOff, cadenceText } from "../electron/server/scheduled/cadence.js";
+import { lastOccurrence, nextOccurrence, occurrenceCount, periodMs, cadenceOff, cadenceText } from "../electron/server/scheduled/cadence.js";
 import { DAY_OF_MONTH, CADENCES, WEEKDAY } from "../electron/server/scheduled/contract.js";
-import { wallClock } from "../electron/server/cron.js";
+import { cronSteps, wallClock } from "../electron/server/cron.js";
 import { setUiLang } from "../electron/server/i18n.js";
 
 /** The plain text in both UI languages: [German, English] — cadenceText picks the language at call time. */
@@ -121,6 +121,32 @@ test("clock changes by half an hour, and jobs of every hour", () => {
   assert.equal(at("30 * * * *", "2026-03-29T00:30:00Z", TZ), "2026-03-29T01:30:00.000Z");
   assert.equal(at("30 * * * *", "2026-10-25T00:30:00Z", TZ), "2026-10-25T01:30:00.000Z", "02:30 for the second time");
   assert.equal(at("*/5 * * * *", "2026-10-25T00:55:00Z", TZ), "2026-10-25T01:00:00.000Z");
+});
+
+// What a break left behind is counted, not walked through (the tick blocks the server meanwhile). Counter-tests: lastOccurrence that
+// steps from one to the next => the step count red; cronCountZone without the part days (`continue` for them) => the numbers red.
+test("the last occurrence and the number of a long break, without going through them", (t) => {
+  const walked = (a, first, to) => { let n = 1, last = first; for (let x; (x = nextOccurrence(a, last)) && x <= to; last = x) n++; return [last, n]; };
+  for (const [cron, from, to] of [
+    ["*/5 * * * *", "2026-05-01T10:00:00Z", "2026-05-08T10:03:00Z"], ["0 22 * * *", "2026-03-20T00:00:00Z", "2026-11-05T12:00:00Z"],
+    ["30 2 * * *", "2026-03-20T00:00:00Z", "2026-11-05T12:00:00Z"], ["15,45 8-17 * * 1-5", "2026-05-01T10:00:00Z", "2026-06-20T10:20:00Z"],
+    ["0 9 1 * 1", "2026-01-01T00:00:00Z", "2026-12-24T00:00:00Z"],
+  ]) {
+    const a = { cadence: "daily", cron, timeZone: TZ };
+    const first = nextOccurrence(a, T(from));
+    const [last, n] = walked(a, first, T(to));
+    assert.equal(lastOccurrence(a, first, T(to)), last, cron);
+    assert.equal(occurrenceCount(a, first, last), n, cron);
+  }
+  const a = { cadence: "daily", cron: "*/5 * * * *", timeZone: TZ };
+  const first = T("2026-05-01T10:00:00Z"), now = first + 42 * DAY;
+  const prior = cronSteps();
+  const last = lastOccurrence(a, first, now);
+  assert.deepEqual([last, occurrenceCount(a, first, last)], [now, 12_097]);
+  const counted = cronSteps() - prior;
+  t.diagnostic(`steps: ${counted}`);
+  assert.ok(counted < 300, `${counted} steps`);
+  assert.deepEqual([lastOccurrence(a, first, first), occurrenceCount(a, first, first)], [first, 1]);
 });
 
 test("workdays: Friday evening after the occurrence => Monday, across the fall-back into winter time", () => {
