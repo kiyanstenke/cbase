@@ -133,20 +133,27 @@ async function sendOne(device, notification) {
   if (first.status) return first;
   // Without an answer (deadline, connection gone) it is sent once more, over a new connection: the cursor already stands behind
   // this note, no catch-up brings it again. If Apple had taken the first one after all, `apns-collapse-id` replaces it.
+  // One that failed at once (refused, no network) would only fail again a moment later: it waits before the second attempt.
+  if (first.quick) await new Promise((resolve) => { deadline(PUSH_AGAIN_MS, resolve); });
   const second = await attempt(device, notification, config, payload);
-  return second.status ? second : { ...second, reason: `${second.reason} (sent twice)` };
+  return second.status ? second : { status: 0, reason: `${second.reason} (sent twice)` };
 }
 
 // How long Apple may take to answer one request. The connection is shared and lives for hours: if it dies without a word
 // (network gone, NAT entry expired), every request on it would wait until the operating system gives up, for minutes.
 export const PUSH_ANSWER_MS = 10_000;
+// How long after a failure that came at once the second attempt is made: a line that is just coming back needs a moment.
+export const PUSH_AGAIN_MS = 5_000;
+// Connections that were given up here because Apple had stayed silent on them.
+const silent = new WeakSet();
 // Runs `fn` after `ms`, returns the way to call it off. Tests put their own in and decide when the deadline is over.
 const realDeadline = (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); };
 let deadline = realDeadline;
 export function setPushDeadline(fn) { deadline = fn || realDeadline; }
 
-// One request → { status, reason }; status 0 = no answer. The connection it hung on is dropped then: whatever else waits on
-// it is told at once and tries again itself.
+// One request → { status, reason }; status 0 = no answer, `quick` when that was clear before the deadline. The connection it
+// hung on is dropped then: whatever else waits on it is told at once and tries again itself, without a pause — its connection
+// had been silent, not refused.
 async function attempt(device, notification, config, payload) {
   const authorization = `bearer ${providerToken(device.environment, config)}`;
   const session = connection(device.environment);
@@ -157,13 +164,10 @@ async function attempt(device, notification, config, payload) {
       if (settled) return;
       settled = true;
       callOff();
-      if (!value.status) {
-        if (connections.get(device.environment) === session) connections.delete(device.environment);
-        session.destroy();
-      }
-      resolve(value);
+      if (!value.status) session.destroy(); // `connection` opens a new one then
+      resolve(value.status || silent.has(session) ? value : { ...value, quick: true });
     };
-    callOff = deadline(PUSH_ANSWER_MS, () => finish({ status: 0, reason: `no answer within ${PUSH_ANSWER_MS / 1000} s` }));
+    callOff = deadline(PUSH_ANSWER_MS, () => { silent.add(session); finish({ status: 0, reason: `no answer within ${PUSH_ANSWER_MS / 1000} s` }); });
     let request;
     try {
       request = session.request({
