@@ -320,3 +320,18 @@ struct CbProgressBar: View {
         .accessibilityHidden(true)
     }
 }
+
+/// Instead of a control whose stored value was not read (yet): a toggle or a picker has no third state, and the default would claim a setting.
+struct CbUnknownValue: View {
+    let title: String
+    let identifier: String
+
+    var body: some View {
+        Text(verbatim: "—")
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(title)
+            .accessibilityValue(L("Not known yet"))
+            .accessibilityIdentifier(identifier)
+    }
+}

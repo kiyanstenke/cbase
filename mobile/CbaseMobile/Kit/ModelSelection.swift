@@ -45,6 +45,13 @@ enum ModelSelection {
         groups.contains { $0.id == UsageContract.openrouterId }
     }
 
+    /// A set model that the read list no longer carries, as an entry of its own: without one the menu shows an empty row, or the first
+    /// model as if it were chosen. Empty while there is no list.
+    static func gone(_ selection: String, name: String, in groups: [ModelGroup], value: (ModelGroup, ProviderModel) -> String = { _, m in m.id }) -> [ModelExtra] {
+        guard !selection.isEmpty, !groups.isEmpty, !groups.contains(where: { g in g.models.contains { value(g, $0) == selection } }) else { return [] }
+        return [ModelExtra(title: "\(name) · \(L("unavailable"))", value: selection)]
+    }
+
     /// Does the search hit this model? Every word must be in the name or id (case-insensitive) — "glm flash" finds
     /// "z-ai/glm-5.3-flash".
     static func matches(_ model: ProviderModel, _ search: String) -> Bool {

@@ -99,15 +99,13 @@ struct AutoContinueSection: View {
     @EnvironmentObject private var session: SessionStore
     @EnvironmentObject private var state: AppState
 
-    /// `nil` means "not loaded yet" — NOT "off". The server default is ON, and a briefly flashing "off" would be a lie
-    /// about a setting that costs money and waiting time. `on != false` is therefore rendered: `nil` looks like ON but is
-    /// locked.
+    /// `nil` = not read (yet), for both switches, and it shows that way: "—" instead of a switch. One of them holds work back, the other
+    /// discards waiting runs: a state that could not be read is unknown, not the default.
     @State private var on: Bool?
-    /// The credit gate. Again `nil` = not loaded yet — and it shows that way: instead of a locked switch at OFF the row
-    /// shows "—". A gate whose query failed is not off, it is unknown; a switch at OFF would claim the account ran
-    /// unchecked while the server has long been holding it. For the same reason a failure does NOT fall back to `false`
-    /// but leaves `nil`.
     @State private var gate: Bool?
+    /// Why a state could not be read, for each by itself.
+    @State private var onError = ""
+    @State private var gateError = ""
     /// The gate's percentage mark — comes from the server so the label does not maintain a second 99 of its own. 99 as
     /// the initial value because a label without a number would be none.
     @State private var threshold = 99
@@ -126,23 +124,27 @@ struct AutoContinueSection: View {
                     title: L("Continue automatically when the limit resets"),
                     info: L("Waits for the 5-hour or weekly reset, even across a restart, and gives up after 12 tries. Credits and spend caps are not waited for. Switching this off discards waiting runs, except those held by the switch below.")
                 ) {
-                    Toggle("", isOn: Binding(
-                        get: { on != false },
-                        set: { value in
-                            // The optimistic value belongs SYNCHRONOUSLY in the setter, not in the task: SwiftUI reads the
-                            // binding back in the same pass, the task runs only afterwards. Whoever flips it only there sees
-                            // the switch snap back and a blink later jump again by itself. A switch that wobbles twice looks
-                            // broken.
-                            on = value
-                            Task { await toggle(value) }
-                        }
-                    ))
-                    .labelsHidden()
-                    // The label stays on the switch although it no longer sits on it: without it a screen reader would say
-                    // only "switch", and the test rig reads the mark from exactly this label.
-                    .accessibilityLabel(L("Continue automatically when the limit resets"))
-                    .disabled(on == nil || toggles)
-                    .accessibilityIdentifier("usage-auto-continue-toggle")
+                    if let isOn = on {
+                        Toggle("", isOn: Binding(
+                            get: { isOn },
+                            set: { value in
+                                // The optimistic value belongs SYNCHRONOUSLY in the setter, not in the task: SwiftUI reads the
+                                // binding back in the same pass, the task runs only afterwards. Whoever flips it only there sees
+                                // the switch snap back and a blink later jump again by itself. A switch that wobbles twice looks
+                                // broken.
+                                on = value
+                                Task { await toggle(value) }
+                            }
+                        ))
+                        .labelsHidden()
+                        // The label stays on the switch although it no longer sits on it: without it a screen reader would say
+                        // only "switch", and the test rig reads the mark from exactly this label.
+                        .accessibilityLabel(L("Continue automatically when the limit resets"))
+                        .disabled(toggles)
+                        .accessibilityIdentifier("usage-auto-continue-toggle")
+                    } else {
+                        CbUnknownValue(title: L("Continue automatically when the limit resets"), identifier: "usage-auto-continue-unknown")
+                    }
                 }
                 // Loading hangs on this ROW, not on the section: a modifier on a section is delicate in a List, a row is
                 // unquestionably a row. And this row always stands.
@@ -150,6 +152,7 @@ struct AutoContinueSection: View {
                     guard !loaded else { return }
                     await load()
                 }
+                blockStateRows(identifier: "usage-auto-continue-read", loading: false, error: onError) { Task { await load() } }
 
                 // The credit gate stands NEXT TO the switch above, in the same group: it is the second half of the same
                 // question ("and what happens when it is used up?"), only with the opposite sign — one waits for the reset,
@@ -175,16 +178,10 @@ struct AutoContinueSection: View {
                         .disabled(toggles)
                         .accessibilityIdentifier("usage-credit-gate-toggle")
                     } else {
-                        // Unknown is not OFF: while the query is pending or failed, "—" is shown instead of a locked switch at
-                        // OFF. A toggle has no third state; the dash is the honest answer, and the `.task` on the row above
-                        // retries at the next appearance because `loaded` is not set without this response.
-                        Text("—")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel(gateTitle)
-                            .accessibilityIdentifier("usage-credit-gate-unknown")
+                        CbUnknownValue(title: gateTitle, identifier: "usage-credit-gate-unknown")
                     }
                 }
+                blockStateRows(identifier: "usage-credit-gate-read", loading: false, error: gateError) { Task { await load() } }
 
                 if !error.isEmpty {
                     Label(error, systemImage: "exclamationmark.circle")
@@ -285,41 +282,34 @@ struct AutoContinueSection: View {
 
     // MARK: - Calls
 
-    /// A failure assumes the server default (ON) and leaves the list empty instead of showing a red row: this section is
-    /// the side stage of the usage page, and an unreachable side stage must not look like a quota outage. An error becomes
-    /// visible only when SWITCHING — there someone wanted something.
+    /// Two routes, two settings: if one fails, the other stays operable. A failure leaves the last confirmed state (after a toggle the truth
+    /// comes from the PUT response, and a lame GET afterwards must not turn it back to unknown); without one the reason stands under the
+    /// row with another try. `loaded` locks the retry on the row's next appearance, so it needs both.
     private func load() async {
-        // Without a connection the gate is UNKNOWN too — `gate` stays `nil` and shows "—" instead of falling to OFF.
-        guard let client = session.client else { on = true; return }
-        var bothPresent = true
-        if let doc: AutoContinueDoc = try? await client.get("/api/auto-continue") {
+        guard let client = session.client else {
+            if on == nil { onError = L("No connection to the server.") }
+            if gate == nil { gateError = L("No connection to the server.") }
+            return
+        }
+        onError = ""
+        gateError = ""
+        do {
+            let doc: AutoContinueDoc = try await client.get("/api/auto-continue")
             on = doc.enabled
             waiting = doc.waiting
-        } else {
-            on = true
-            waiting = []
-            bothPresent = false
-        }
-        // Two routes, two settings: if one fails, the other stays operable (a switch locked by a foreign failure would be
-        // indistinguishable from a broken one). `loaded` is ONE mark for both, though, and it locks the retry — so it is set
-        // only when BOTH have answered (it used to come from the branch above alone, and a failed gate query stayed as "OFF"
-        // for the lifetime of the page). A failure leaves `gate` untouched: `nil` on the first query (row shows "—"),
-        // otherwise the last confirmed state — after a toggle the truth comes from the PUT response, and a lame GET
-        // afterwards must not turn it back to unknown.
-        if let doc: CreditGateDoc = try? await client.get("/api/credit-gate") {
+        } catch { if on == nil { onError = error.localizedDescription } }
+        do {
+            let doc: CreditGateDoc = try await client.get("/api/credit-gate")
             gate = doc.enabled
             threshold = doc.threshold
-        } else {
-            bothPresent = false
-        }
-        loaded = bothPresent
+        } catch { if gate == nil { gateError = error.localizedDescription } }
+        loaded = on != nil && gate != nil
     }
 
     /// The optimistic value has already been set by the binding setter; here it is only about confirming or revoking it.
     ///
     /// It is always revoked to `!value`, never to a remembered previous state: the switch is two-valued, and the VISIBLE
-    /// state before the tap was by definition the opposite of what was just chosen — from `nil` too, which looks like ON,
-    /// one can only switch to OFF. A remembered value would be the new one anyway since the setter.
+    /// state before the tap was by definition the opposite of what was just chosen. A remembered value would be the new one anyway since the setter.
     private func toggle(_ value: Bool) async {
         error = ""
         guard let client = session.client else {

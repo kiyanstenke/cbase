@@ -157,7 +157,7 @@ private func secretPlaceholder() -> String {
 /// unfolds into single rows. A struct would be ONE child for the list — the four rows would then lie on top of each other
 /// in a single row. On success it returns nothing and therefore occupies no row.
 @ViewBuilder
-private func blockStateRows(
+func blockStateRows(
     identifier: String,
     loading: Bool,
     error: String,

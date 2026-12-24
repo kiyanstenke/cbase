@@ -22,8 +22,10 @@ struct AgentModelSettingsView: View {
     @State private var error = ""
     // Auto compact: the global level sits next to the model that writes the summary ("Compact context" in the first
     // group) — as on the web.
-    @State private var autocompact = AutocompactDoc()
-    @State private var autocompactLoaded = false
+    /// nil = not read (yet): "Off" would be a setting nobody chose, and saving starts from what is shown.
+    @State private var autocompact: AutocompactDoc?
+    @State private var autocompactLoading = true
+    @State private var autocompactError = ""
 
     private static let entries: [(key: String, label: String, desc: String)] = [
         ("title", "Auto title", "Names new chats."),
@@ -70,7 +72,13 @@ struct AgentModelSettingsView: View {
     var body: some View {
         CbList {
             if !error.isEmpty {
-                Section { Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
+                Section {
+                    Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.red)
+                    if !loaded {
+                        Button(L("Try again")) { Task { await load() } }
+                            .accessibilityIdentifier("agent-models-retry")
+                    }
+                }
             }
 
             ForEach(Array(Self.groups.enumerated()), id: \.element.title) { index, group in
@@ -111,7 +119,9 @@ struct AgentModelSettingsView: View {
     ///
     /// Model above effort: side by side the two squeezed the title to one word per line. The width is clamped because the
     /// label of a menu picker grows as wide as its longest value.
+    @ViewBuilder
     private func row(_ entry: (key: String, label: String, desc: String)) -> some View {
+        let gone = goneModel(entry.key)
         CbSettingRow(title: L(entry.label), hint: L(entry.desc)) { VStack(alignment: .trailing, spacing: 0) {
             let choiceBinding = Binding(
                 get: { value(for: entry.key) },
@@ -119,12 +129,13 @@ struct AgentModelSettingsView: View {
             )
             // With OpenRouter: the same choice as a searchable sheet (Kit/ModelSelection.swift), value "provider|model".
             ModelChoice(title: L(entry.label), groups: providers.map { ModelGroup($0) }, selection: choiceBinding,
-                       value: { g, m in g.id + "|" + m.id }, front: [ModelExtra(title: autoLabel(entry.key), value: "")]) {
+                       value: { g, m in g.id + "|" + m.id }, front: [ModelExtra(title: autoLabel(entry.key), value: "")], rear: gone) {
                 Picker(L(entry.label), selection: choiceBinding) {
                     Text(autoLabel(entry.key)).tag("")
                     ForEach(modelOptions, id: \.tag) { option in
                         Text(option.label).tag(option.tag)
                     }
+                    ForEach(gone) { Text($0.title).tag($0.value) }
                 }
                 .pickerStyle(.menu)
             }
@@ -153,6 +164,19 @@ struct AgentModelSettingsView: View {
                 .frame(maxWidth: 220, alignment: .trailing)
             }
         } }
+        if !gone.isEmpty {
+            Text(L("No longer available — please choose again."))
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .accessibilityIdentifier("agent-model-gone-\(entry.key)")
+        }
+    }
+
+    /// The chosen model if no connected provider offers it any more: the task does not run with it.
+    private func goneModel(_ key: String) -> [ModelExtra] {
+        guard loaded, let choice = agents[key] ?? nil else { return [] }
+        let provider = effortCatalog.first { $0.id == choice.provider }?.label ?? choice.provider
+        return ModelSelection.gone(value(for: key), name: "\(provider) · \(choice.model)", in: providers.map { ModelGroup($0) }, value: { g, m in g.id + "|" + m.id })
     }
 
     /// "Auto compact": the global level and the absolute cap.
@@ -162,17 +186,18 @@ struct AgentModelSettingsView: View {
                 title: L("Auto-compact"),
                 hint: L("Summarizes long chats on its own. Each chat can override this.")
             ) {
-                Picker(L("Auto-compact"), selection: Binding(
-                    get: { autocompact.percent },
-                    set: { fresh in Task { await setAutocompact(fresh) } }
-                )) {
-                    Text(L("Off")).tag(0)
-                    ForEach(autocompact.stages, id: \.self) { s in Text("\(s) %").tag(s) }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .disabled(!autocompactLoaded)
-                .accessibilityIdentifier("autocompact-global")
+                if let doc = autocompact {
+                    Picker(L("Auto-compact"), selection: Binding(
+                        get: { doc.percent },
+                        set: { fresh in Task { await setAutocompact(fresh) } }
+                    )) {
+                        Text(L("Off")).tag(0)
+                        ForEach(doc.stages, id: \.self) { s in Text("\(s) %").tag(s) }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .accessibilityIdentifier("autocompact-global")
+                } else { CbUnknownValue(title: L("Auto-compact"), identifier: "autocompact-global-unknown") }
             }
             // The absolute cap — a share alone hangs on the context window, which is 1,000,000 for almost all Claude
             // models: 60 % would mean 600,000 tokens per request there. Compaction happens at the earlier of the two
@@ -181,42 +206,47 @@ struct AgentModelSettingsView: View {
                 title: L("No later than"),
                 hint: L("Whichever comes first.")
             ) {
-                Picker(L("No later than"), selection: Binding(
-                    get: { autocompact.maxTokens },
-                    set: { fresh in Task { await setAutocompactMax(fresh) } }
-                )) {
-                    Text(L("Off")).tag(0)
-                    ForEach(autocompact.maxStages, id: \.self) { s in Text(ChatViewModel.formatTokens(s)).tag(s) }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .disabled(!autocompactLoaded)
-                .accessibilityIdentifier("autocompact-max")
+                if let doc = autocompact {
+                    Picker(L("No later than"), selection: Binding(
+                        get: { doc.maxTokens },
+                        set: { fresh in Task { await setAutocompactMax(fresh) } }
+                    )) {
+                        Text(L("Off")).tag(0)
+                        ForEach(doc.maxStages, id: \.self) { s in Text(ChatViewModel.formatTokens(s)).tag(s) }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .accessibilityIdentifier("autocompact-max")
+                } else { CbUnknownValue(title: L("No later than"), identifier: "autocompact-max-unknown") }
             }
+            blockStateRows(identifier: "autocompact", loading: autocompactLoading, error: autocompactError) { Task { await loadAutocompact() } }
         }
     }
 
     private func loadAutocompact() async {
         guard let client = session.client else { return }
-        if let doc: AutocompactDoc = try? await client.get("/api/autocompact") { autocompact = doc }
-        autocompactLoaded = true
+        autocompactLoading = true
+        autocompactError = ""
+        do { autocompact = try await client.get("/api/autocompact") } catch { autocompactError = error.localizedDescription }
+        autocompactLoading = false
     }
 
     private func setAutocompact(_ percent: Int) async {
-        await saveAutocompact(percent: percent, maxTokens: autocompact.maxTokens)
+        guard let doc = autocompact else { return }
+        await saveAutocompact(percent: percent, maxTokens: doc.maxTokens)
     }
 
     private func setAutocompactMax(_ maxTokens: Int) async {
-        await saveAutocompact(percent: autocompact.percent, maxTokens: maxTokens)
+        guard let doc = autocompact else { return }
+        await saveAutocompact(percent: doc.percent, maxTokens: maxTokens)
     }
 
     /// ONE save path for both controls. The server takes the fields individually; still only the changed one is sent — the
     /// other value is already there, and repeating it would overwrite a change made elsewhere in the meantime.
     private func saveAutocompact(percent: Int, maxTokens: Int) async {
-        guard let client = session.client else { return }
-        let prior = autocompact
-        autocompact = AutocompactDoc(percent: percent, stages: autocompact.stages,
-                                     maxTokens: maxTokens, maxStages: autocompact.maxStages) // immediately visible
+        guard let client = session.client, let prior = autocompact else { return }
+        autocompact = AutocompactDoc(percent: percent, stages: prior.stages,
+                                     maxTokens: maxTokens, maxStages: prior.maxStages) // immediately visible
         // A synthesized Encodable OMITS a nil key — exactly right here.
         struct Body: Encodable { let percent: Int?; let maxTokens: Int? }
         let body = Body(percent: percent == prior.percent ? nil : percent,
@@ -268,10 +298,11 @@ struct AgentModelSettingsView: View {
             efforts = models.efforts
             effective = models.effective
             error = failure
+            loaded = true
         } catch {
+            // Not read: the pickers stay locked, "Auto" would be a choice nobody made.
             self.error = error.localizedDescription
         }
-        loaded = true
     }
 
     private func pick(_ key: String, _ value: String) async {

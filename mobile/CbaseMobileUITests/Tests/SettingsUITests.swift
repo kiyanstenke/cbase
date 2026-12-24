@@ -1605,6 +1605,7 @@ final class SettingsUITests: CbaseUITestBase {
         XCTAssertEqual(accountDeleteBodies(server).count, 1)
         attach(app, "Delete account: wrong password")
     }
+
     /// The console of a sign-in stands in a row of a list; scrolled out of sight, the sign-in goes on. With the page it ends.
     /// Counter-test: with the terminal held by the row (`.onDisappear` in `AuthLoginConsoleView`) scrolling ends it (red).
     func testASignInOutlivesScrollingItsConsoleAway() throws {
@@ -1640,6 +1641,63 @@ final class SettingsUITests: CbaseUITestBase {
         XCTAssertEqual(fixtureSeen(server, "POST /api/account/connect"), 1, "The sign-in began anew")
         app.navigationBars["Providers"].buttons.element(boundBy: 0).tap()
         XCTAssertTrue(waitForFixture(timeout: 10) { ended() == 1 }, "The page is closed and the sign-in goes on")
+    }
+
+    /// A switch whose state could not be read shows "—" and why, not its default; "Try again" reads it.
+    /// Counter-test: with `on = true` in the catch of `AutoContinueSection.load` it shows "on" (red).
+    func testLimitSwitchesThatCouldNotBeReadAreUnknown() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/settings", body: [:])
+            for path in ["/api/auto-continue", "/api/credit-gate"] {
+                _ = self.fixturePost(server + "/fixture/answer", body: ["path": path, "status": 503, "json": ["error": "The server is starting"]])
+            }
+        })
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openSettings(app, page: "Usage")
+        openUsage(app, "limit", title: "At the limit")
+        XCTAssertTrue(app.staticTexts["usage-auto-continue-unknown"].waitForExistence(timeout: 10), "The unread state is shown as a setting")
+        XCTAssertTrue(roleInSheet(app, app.staticTexts["usage-credit-gate-unknown"]))
+        XCTAssertFalse(app.switches["usage-auto-continue-toggle"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'The server is starting'")).firstMatch.exists, "The reason is missing")
+        attach(app, "Limit switches that could not be read")
+        _ = fixturePost(server + "/fixture/answer", body: ["path": "/api/auto-continue", "json": ["enabled": false, "waiting": []]])
+        _ = fixturePost(server + "/fixture/answer", body: ["path": "/api/credit-gate", "json": ["enabled": true, "threshold": 98]])
+        app.buttons["Try again"].firstMatch.tap()
+        let toggle = app.switches["usage-auto-continue-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "\"Try again\" does not read it")
+        XCTAssertEqual(toggle.value as? String, "0")
+        XCTAssertTrue(app.switches["usage-credit-gate-toggle"].waitForExistence(timeout: 10))
+    }
+
+    /// Models: auto-compact that could not be read is unknown, not "Off"; a model the account no longer has is named and asked for anew.
+    /// Counter-tests: `try?` in `loadAutocompact` (red); without `rear: gone` the picker names nothing (red).
+    func testModelsPageNamesWhatIsUnknownOrGone() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/autocompact", "status": 503, "times": 1, "json": ["error": "The server is starting"]])
+            if var models = self.fixtureJSON(server + "/api/agent-models"), var agents = models["agents"] as? [String: Any], let key = agents.keys.sorted().first(where: { $0 == "commit" }) ?? agents.keys.sorted().first {
+                agents[key] = ["provider": "claude", "model": "claude-gone-1"]
+                models["agents"] = agents
+                _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/agent-models", "json": models])
+            }
+        })
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openSettings(app, page: "Models")
+        let gone = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-model-gone-'")).firstMatch
+        XCTAssertTrue(roleInSheet(app, gone, attempts: 20), "Nothing says that the model is gone")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'claude-gone-1' OR value CONTAINS 'claude-gone-1'")).firstMatch.exists,
+                      "The picker does not name the model that is set")
+        attach(app, "A model that is gone")
+        let unknown = app.staticTexts["autocompact-global-unknown"]
+        XCTAssertTrue(roleInSheet(app, unknown), "The unread level is shown as a setting")
+        XCTAssertFalse(app.buttons["autocompact-global"].exists)
+        attach(app, "Auto-compact that could not be read")
+        let again = app.buttons["Try again"].firstMatch
+        XCTAssertTrue(roleInSheet(app, again))
+        app.swipeUp(velocity: .slow)  // away from the edge, where a tap belongs to the system
+        again.tap()
+        XCTAssertTrue(app.buttons["autocompact-global"].waitForExistence(timeout: 10), "\"Try again\" does not read it")
     }
 
 }

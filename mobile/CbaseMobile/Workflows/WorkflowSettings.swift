@@ -233,13 +233,16 @@ private struct WfeExecution: View {
                 }
                 .onChange(of: run.provider) { _, _ in run.model = "" }
                 // With OpenRouter: the same choice as a searchable sheet (Kit/ModelSelection.swift).
-                ModelChoice(title: L("Model"), groups: connected.filter { $0.id == run.provider }.map { ModelGroup($0) },
-                           selection: $run.model, front: [ModelExtra(title: L("Provider's default"), value: "")]) {
+                let groups = connected.filter { $0.id == run.provider }.map { ModelGroup($0) }
+                let gone = ModelSelection.gone(run.model, name: run.model, in: groups)
+                ModelChoice(title: L("Model"), groups: groups,
+                           selection: $run.model, front: [ModelExtra(title: L("Provider's default"), value: "")], rear: gone) {
                     Picker(L("Model"), selection: $run.model) {
                         Text(L("Provider's default")).tag("")
                         ForEach(connected.first { $0.id == run.provider }?.models ?? []) { m in
                             Text(m.label).tag(m.id)
                         }
+                        ForEach(gone) { Text($0.title).tag($0.value) }
                     }
                 }
                 .disabled(run.provider.isEmpty)
@@ -334,8 +337,10 @@ private struct WfeCheck: View {
                     .accessibilityIdentifier("workflow-done-all")
                 // The judge model of the completion gate: its own oneshot with its own model. ONE picker
                 // across all providers; the model determines its provider (as on the web).
-                ModelChoice(title: L("Completion judged by"), groups: connected.map { ModelGroup($0) }, selection: $run.doneModel,
-                           front: [ModelExtra(title: L("Internal task “Workflow verdicts”"), value: "")]) {
+                let groups = connected.map { ModelGroup($0) }
+                let gone = ModelSelection.gone(run.doneModel, name: run.doneModel, in: groups)
+                ModelChoice(title: L("Completion judged by"), groups: groups, selection: $run.doneModel,
+                           front: [ModelExtra(title: L("Internal task “Workflow verdicts”"), value: "")], rear: gone) {
                     Picker(L("Completion judged by"), selection: $run.doneModel) {
                         Text(L("Internal task “Workflow verdicts”")).tag("")
                         ForEach(connected) { p in
@@ -343,6 +348,7 @@ private struct WfeCheck: View {
                                 ForEach(p.models) { m in Text(m.label).tag(m.id) }
                             }
                         }
+                        ForEach(gone) { Text($0.title).tag($0.value) }
                     }
                 }
                 .accessibilityIdentifier("workflow-run-done-model")

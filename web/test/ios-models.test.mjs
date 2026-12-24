@@ -7,6 +7,7 @@
 //       remembers nothing
 //   (5) Models/AppState.swift: a draft left while it was being created opens nothing
 //   (6) Settings/ProviderSettings.swift `LoginConsole`: a sign-in ends with its page, also one the server was still starting
+//   (8) Kit/ModelSelection.swift `gone`: a set model that is not in the list is named
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
 // Run:  node --test web/test/ios-models.test.mjs
@@ -243,3 +244,31 @@ test("(6) counter-tests: each sabotage is caught", () => caught(LOGIN, LOGIN_EXP
   ["        if let terminal { leave(terminal) }\n", ""],
 ]));
 
+// ── (8) A model that is gone ──
+const GONE = cut(read("Kit", "ModelSelection.swift"), "    static func gone(", "\n    /// Does the search hit");
+const GONE_EXPECTED = { gone: "Codex · old · unavailable=codex|old", there: "", none: "", unread: "" };
+const goneRun = (rule) => runSwift({ "Shims.swift": SHIMS, "Model.swift": `import Foundation
+struct ProviderModel { let id: String }
+struct ModelGroup { let id: String; let models: [ProviderModel] }
+struct ModelExtra { let title: String; let value: String }
+enum ModelSelection {
+${rule}
+}
+` }, main(`
+    let groups = [ModelGroup(id: "codex", models: [ProviderModel(id: "new")])]
+    func show(_ s: String, _ g: [ModelGroup]) -> String { ModelSelection.gone(s, name: "Codex · old", in: g, value: { $0.id + "|" + $1.id }).map { $0.title + "=" + $0.value }.joined() }
+    out["gone"] = show("codex|old", groups)
+    out["there"] = show("codex|new", groups)
+    out["none"] = show("", groups)
+    out["unread"] = show("codex|old", [])`));
+test("(8) a set model that the list no longer carries is named", () => {
+  assert.deepEqual(goneRun(GONE), GONE_EXPECTED);
+  // Every model picker offers it: the menu shows only entries it has.
+  const pickers = { "Settings/AgentModelSettings.swift": 1, "Workflows/WorkflowSettings.swift": 2 };
+  for (const [file, n] of Object.entries(pickers)) {
+    const t = read(...file.split("/"));
+    assert.equal(t.split("rear: gone)").length - 1, n, file);
+    assert.equal(t.split("ForEach(gone) { Text($0.title).tag($0.value) }").length - 1, n, file);
+  }
+});
+test("(8) counter-tests: each sabotage is caught", () => caught(GONE, GONE_EXPECTED, goneRun, [["!groups.isEmpty, ", ""], ["value(g, $0) == selection", "$0.id == selection"]]));
