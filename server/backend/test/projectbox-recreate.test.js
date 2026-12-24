@@ -924,6 +924,18 @@ test("(11) a copy is recreated per instance — if its container is missing, the
           assert.equal(store.projectInstance(pid, inst).state, "ready");
           assert.equal(dx(fd, "inspect", "--format", "{{.Id}}", `cbase-p-${pid}`), mainId, "the main was touched");
           assert.deepEqual(recreateStatus(pid), { earmarked: null, active: false, last: null }, "the main was earmarked");
+
+          // The precheck before the removal asks for the sources of the COPY: without its root its old container stays untouched.
+          const kept = dx(fd, "inspect", "--format", "{{.Id}}", kname);
+          fs.renameSync(copyData, `${copyData}-away`);
+          const marker3 = fd.calls().length;
+          assert.equal(earmarkRecreate(pid, { instance: inst, reason: "Test" }), true);
+          await recreateThrough(pid, inst);
+          await ctx.waitForQuiet();
+          assert.deepEqual(fd.calls().slice(marker3).filter((a) => a.daemon === "host" && ["stop", "rm", "run"].includes(a.args[0])), []);
+          assert.equal(store.projectInstance(pid, inst).state, "error");
+          assert.ok(store.projectInstance(pid, inst).error.includes(copyData), store.projectInstance(pid, inst).error);
+          assert.equal(dx(fd, "inspect", "--format", "{{.Id}} {{.State.Status}}", kname), `${kept} running`);
         });
       } finally {
         cleanUpRows();
