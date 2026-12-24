@@ -291,6 +291,9 @@ const STRUCTURE_REFERENCE = String(process.env.CBASE_SCHEMA_REFERENCE || "");
 const str = (description) => ({ type: "string", description });
 const int = (description) => ({ type: "integer", description });
 const obj = (properties, required = []) => ({ type: "object", properties, required, additionalProperties: false });
+// For `alsoReads` (arguments.js): a list the server also reads as one text ("a, b") — the form in which it hands some of them out itself.
+// An empty text stays and clears the field.
+const listOrText = { anyOf: [{ type: "array", items: { type: "string" } }, { type: "string" }] };
 
 // The FORM of a context entry as ONE line right after the purpose sentence of cbase_context_create/_update. It sits there, not
 // at the end of the descriptions, because the Claude CLI truncates long descriptions — at the end the model never saw it. The
@@ -341,4 +344,4 @@ async function inJobChat(chatId) {
 }
 export { JOB_SENTENCE, inJobChat };
 export { NO_PROJECT, PROJECT_ID_FIELD };
-export { WORKFLOW_AGENT, OUTER_LOOP, STRUCTURE_REFERENCE, STRUCTURE_SCHEMA, CAPTURE_HINT, EFFORT_LEVELS, CONTEXT_FORM, SERVER_INFO, TIME_ZONE, agentReport, api, assertInScope, assertServiceInScope, captureProfileKey, enc, int, needChat, needWorkspace, obj, parseSince, pidFor, qs, refusalAs, resolve, scopeWorkspace, scopedProjects, serviceInScope, str, varsBase, timeText };
+export { WORKFLOW_AGENT, OUTER_LOOP, STRUCTURE_REFERENCE, STRUCTURE_SCHEMA, CAPTURE_HINT, EFFORT_LEVELS, CONTEXT_FORM, SERVER_INFO, TIME_ZONE, agentReport, api, assertInScope, assertServiceInScope, captureProfileKey, enc, int, listOrText, needChat, needWorkspace, obj, parseSince, pidFor, qs, refusalAs, resolve, scopeWorkspace, scopedProjects, serviceInScope, str, varsBase, timeText };

@@ -5,7 +5,7 @@
 // created a project WITHOUT a container in B). Stored tool lists lose the name once at start (toolchain/agent-tools.js dropRemovedTools).
 
 import process from "node:process";
-import { JOB_SENTENCE, CONTEXT_FORM, PROJECT_ID_FIELD, api, assertInScope, enc, inJobChat, int, obj, pidFor, qs, scopedProjects, str } from "../lib.js";
+import { JOB_SENTENCE, CONTEXT_FORM, PROJECT_ID_FIELD, api, assertInScope, enc, inJobChat, int, listOrText, obj, pidFor, qs, scopedProjects, str } from "../lib.js";
 
 // Project and id of an entry to be changed, by id or slug like cbase_context_get. An entry adopted from the workspace is only read here.
 async function ownEntry(a) {
@@ -109,6 +109,7 @@ const projectTools = [
       force: { type: "boolean", description: "true = skip the dedup check and create anyway (only if really new, despite reported candidates)" },
       projectId: str(PROJECT_ID_FIELD),
     }, ["category"]),
+    alsoReads: { tags: listOrText, owners: listOrText, symbols: listOrText }, // cbase_context_get hands them out as one text
     // `ofAgent`: the marker at which the route applies the length limit (projects/context-form.js). Web and iOS write through the
     // same route and never set it; a human only gets hints. Guard: context-form.test.js ("lock only for agents").
     handler: async (a) => api("POST", `/api/projects/${await pidFor(a)}/context`, {
@@ -148,6 +149,7 @@ const projectTools = [
       confidence: str("high | medium | low"),
       pinned: { type: "boolean" }, projectId: str(PROJECT_ID_FIELD),
     }, ["id"]),
+    alsoReads: { tags: listOrText, owners: listOrText, symbols: listOrText }, // as in cbase_context_create; "" clears the field
     handler: async (a) => {
       const { pid, id } = await ownEntry(a);
       return api("PUT", `/api/projects/${pid}/context/${enc(id)}`, {

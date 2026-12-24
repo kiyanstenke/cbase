@@ -3,7 +3,7 @@
 // is part of the prompt prefix (cache), guard: server/backend/test/mcp-catalog.test.js.
 
 import process from "node:process";
-import { EFFORT_LEVELS, OUTER_LOOP, WORKFLOW_AGENT, agentReport, api, enc, int, runEnvironment, obj, parseSince, str, timeText } from "../lib.js";
+import { EFFORT_LEVELS, OUTER_LOOP, WORKFLOW_AGENT, agentReport, api, enc, int, listOrText, runEnvironment, obj, parseSince, str, timeText } from "../lib.js";
 
 // The calling agent: only the server of a SUBAGENT carries a profile (CBASE_PROFILE_KEY, set by writeMcpConfig) — the route reads
 // depth, toolset and stream of the parent agent from it. The main agent sends none. Always inserted AFTER the model's arguments.
@@ -91,12 +91,12 @@ const agentTools = [
       name: str("Short name under which you address it later (optional; otherwise cbase assigns one)"),
     }, ["prompt"]),
     // Read by the runtime (providers/agent-runtime.js start), not offered: `run_in_background` at depth 0, where every start runs in the
-    // background; `inherit_context`; and `tools` as a comma-separated text, the form of an agent definition. `wait_ms` was a field once:
+    // background; `inherit_context`; and `tools`, `skills` as a comma-separated text, the form of an agent definition. `wait_ms` was a field once:
     // it has no effect (providers/agent-wait.js), but a resumed session that still sends it is not refused.
     alsoReads: {
       wait_ms: { type: "integer" },
       run_in_background: { type: "boolean" }, inherit_context: { type: "boolean" },
-      tools: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "string" }] },
+      tools: listOrText, skills: listOrText,
     },
     handler: async (a, meta = {}, sent = a) => {
       const chatId = process.env.CBASE_CHAT_ID;

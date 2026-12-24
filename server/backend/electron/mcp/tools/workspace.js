@@ -2,7 +2,7 @@
 // One contiguous slice of the tool array, in source order: cbase-mcp.js spreads the groups back together into TOOLS; the order
 // is part of the prompt prefix (cache), guard: server/backend/test/mcp-catalog.test.js.
 
-import { PROJECT_ID_FIELD, api, enc, int, needWorkspace, obj, pidFor, qs, scopeWorkspace, str, varsBase } from "../lib.js";
+import { PROJECT_ID_FIELD, api, enc, int, listOrText, needWorkspace, obj, pidFor, qs, scopeWorkspace, str, varsBase } from "../lib.js";
 import { CREDENTIALS_AREA } from "../credentials-set.js";
 
 // The actions of the agents' language service: the second copy of `AGENT_READ`/`AGENT_CHANGE` from server/lsp/contract.js (this
@@ -50,6 +50,7 @@ const workspaceTools = [
       links: { type: "object", additionalProperties: true, description: "{related|depends_on|supersedes|conflicts_with: [slug,…]}; slugs of other workspace entries" },
       confidence: str("high | medium | low"),
     }, ["id"]),
+    alsoReads: { tags: listOrText, owners: listOrText }, // cbase_workspace_context_search hands them out as one text; "" clears the field
     // `ofAgent` as with cbase_context_update (projects/context-form.js): the length limit applies to the agent, not to the human.
     handler: async (a) => api("PUT", `/api/workspaces/${await needWorkspace()}/context/${enc(Math.abs(a.id))}`, {
       title: a.title, body: a.body, summary: a.summary, category: a.category, tags: a.tags,

@@ -5,7 +5,7 @@
 import process from "node:process";
 import { MONITOR_LIFETIME, MONITOR_RULE } from "../monitor-rule.js";
 import { WAKEUP_LIFETIME } from "../wakeup-rule.js";
-import { api, assertInScope, assertServiceInScope, enc, int, obj, qs, refusalAs, scopeWorkspace, serviceInScope, str } from "../lib.js";
+import { api, assertInScope, assertServiceInScope, enc, int, listOrText, obj, qs, refusalAs, scopeWorkspace, serviceInScope, str } from "../lib.js";
 
 // The instance of the chat: if this MCP server runs for a run in a project container, its environment carries that container's
 // identifier "<projectId>/<instance>" (`CBASE_INSTANCE`, toolchain/mcp-config.js writeMcpConfig) — port list and port choice then ask
@@ -89,6 +89,7 @@ const serviceTools = [
     // answer carries, not 1,300 characters in the description whether there was a finding or not.
     description: "Checks via a live TCP check which ports are actually occupied and by whom — for conflicts, ports occupied by others and unregistered ports. Checked are 3000–9999 and all claimed ports, or a custom range in `ports`. The answer names findings as a statement (`findings`) and explains under `interpretation` every field it carries — an empty findings list is an acquittal only if `findingsComplete` is true.",
     inputSchema: obj({ ports: str("e.g. '3000-4000,5173,8080'") }),
+    alsoReads: { ports: listOrText }, // [3000, 3001] goes out as "3000,3001" (qs)
     handler: async (a) => portsInterpretation(await api("GET", `/api/ports/running${qs({ ports: a.ports, instance: chatInstance() })}`)),
   },
   {

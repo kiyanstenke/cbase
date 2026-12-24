@@ -8,10 +8,13 @@
 //       the source of the handler, and a run of it with an object that records what is asked for. A handler that passes its whole
 //       input on is bound to the functions behind it (BEHIND), whose reads count the same.
 //   (4) Every field of every schema still arrives: for each tool a call with all fields filled by type passes the check.
+//   (5) What the server reads beyond the schema still arrives: tags, owners, symbols as the one text in which cbase_context_get hands them
+//       out (an empty one clears the field), skills and tools as a comma list, ports as a list.
 //
 // COUNTER-TESTS (each shown red, then restored): the check taken out of cbase-mcp.js => (2); a field taken from a schema (timeout_ms of
 // cbase_monitor, expectedSha256 of cbase_artifacts_write, task_id in alsoReads of cbase_agent_output) => (3); a new pass-through handler
-// without a row in BEHIND => (3); `sent` missing => (2); the empty placeholder not dropped => (1); the conversion of "true" => (1).
+// without a row in BEHIND => (3); `sent` missing => (2); the empty placeholder not dropped => (1); the conversion of "true" => (1);
+// `in` instead of Object.hasOwn in fitObject => (1); one listOrText taken out of an alsoReads => (5).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -21,7 +24,8 @@ import { checkArguments } from "../electron/mcp/arguments.js";
 import { TOOLS } from "../electron/mcp/catalog.js";
 import { runEnvironment } from "../electron/mcp/lib.js";
 import { AGENT_FIELDS } from "../electron/server/timeline/agent.js";
-import { withMcp } from "./server-harness.mjs";
+import * as store from "../electron/server/store.js";
+import { makeProject, makeWorkspace, withMcp, withServer } from "./server-harness.mjs";
 
 const read = (rel) => fs.readFileSync(new URL(`../electron/${rel}`, import.meta.url), "utf8");
 // The run environments that change a schema: main agent, subagent, outer loop.
@@ -47,6 +51,8 @@ test("(1) converted, dropped, refused", () => {
   passes({ command: "", timeout_ms: null, persistent: "", report: "", tags: "", place: { row: null, kind: "" }, unknown: "", other: {} }, { command: "" });
   passes({ command: "x", free: null }, { command: "x", free: null });
   passes({ cmd: "x" });
+  // A name every object inherits is not a field of the schema.
+  assert.match(check({ command: "x", constructor: 1, toString: "y" }).error, /unknown field constructor\n- unknown field toString/);
   // Refused, everything at once, in the names of the schema.
   const { args, error } = check({ timeoutMs: 5, timeout_ms: "15 min", persistent: 1, report: "all", tags: "a, b", place: { row: 1.5, kind: "a", col: 2 }, base: ["x"], foo: 1 });
   assert.equal(args, undefined);
@@ -212,4 +218,44 @@ test("(4) a call with every field of its schema passes unchanged, for every tool
       assert.equal(checkArguments(tool, schema, text).error, undefined, `${tool.name} with numbers and switches as text`);
     }
   }
+});
+
+// ── (5) What the tools hand out goes back in ─────────────────────────────────
+// Lists the server also reads as one text. Every other list field was compared with its reader: codePaths, links, `ids` of the agenda and
+// the tags of the timeline are refused as text by the server itself; protocols, retrieve and kinds were dropped by their readers.
+const AS_TEXT = {
+  cbase_context_create: ["tags", "owners", "symbols"], cbase_context_update: ["tags", "owners", "symbols"], cbase_workspace_context_update: ["tags", "owners"],
+  cbase_agent: ["tools", "skills"], cbase_ports_running: ["ports"],
+};
+test("(5) a list field the server also reads as text passes as text, as list and empty; a port range also as a list", () => {
+  for (const [name, fields] of Object.entries(AS_TEXT)) {
+    const tool = TOOLS.find((t) => t.name === name);
+    const schema = schemasOf(tool)[0];
+    const required = Object.fromEntries((schema.required || []).map((k) => [k, "1"]));
+    const pass = (input) => { const r = checkArguments(tool, schema, { ...required, ...input }); assert.equal(r.error, undefined, name); return r.args; };
+    for (const f of fields) for (const value of ["a, b", ["a", "b"], ""]) assert.deepEqual(pass({ [f]: value })[f], value, `${name}.${f}`);
+  }
+  const ports = TOOLS.find((t) => t.name === "cbase_ports_running");
+  assert.deepEqual(checkArguments(ports, ports.inputSchema, { ports: [3000, 3001] }), { args: { ports: ["3000", "3001"] } });
+});
+
+test("(5) on the real server: an entry read with cbase_context_get goes back unchanged, and an empty text clears a field", async () => {
+  await withServer(async ({ base, wsPath, projPath }) => {
+    const ws = await makeWorkspace(base, "Shop", wsPath);
+    const project = await makeProject(base, ws.id, projPath);
+    const item = store.insertContext(ws.id, { category: "Rules", title: "Ports", body: "Use ports from 4000.", tags: ["net", "ports"], owners: ["ops"] });
+    await withMcp({ CBASE_BASE_URL: base, CBASE_WORKSPACE_ID: ws.id, CBASE_PROJECT_ID: project.id }, async ({ call }) => {
+      const good = async (name, args) => { const r = await call(name, args); assert.equal(r.isError, false, `${name}: ${r.text}`); return r.data; };
+      const made = await good("cbase_context_create", { category: "setup", title: "Start with make", body: "Run make.", tags: "build, start", owners: ["ops"], symbols: "main, run" });
+      const pick = ({ tags, owners, symbols }) => ({ tags, owners, symbols });
+      const read = await good("cbase_context_get", { id: made.id });
+      assert.deepEqual(pick(read), { tags: "build, start", owners: "ops", symbols: "main, run" });
+      await good("cbase_context_update", { id: made.id, ...pick(read) });
+      assert.deepEqual(pick(await good("cbase_context_get", { id: made.id })), pick(read), "the round trip changed the entry");
+      await good("cbase_context_update", { id: made.id, tags: "", owners: "" });
+      assert.deepEqual(pick(await good("cbase_context_get", { id: made.id })), { tags: "", owners: "", symbols: "main, run" });
+      await good("cbase_workspace_context_update", { id: item.id, tags: "net, free ports", owners: "" });
+      assert.deepEqual([store.getContextItem(ws.id, item.id).tags, store.getContextItem(ws.id, item.id).owners], ["net, free ports", ""]);
+    });
+  });
 });
