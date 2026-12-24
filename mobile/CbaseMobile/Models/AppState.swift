@@ -752,6 +752,8 @@ final class AppState: ObservableObject {
     private func place(workspaceId: String, restore: Bool = false) {
         let changed = workspaceId != activeWorkspaceId
         activeWorkspaceId = workspaceId
+        // The numbers of the one before are not this one's, however long its own take or if they fail.
+        if changed { overview = nil }
         if changed || restore {
             var restoredProject: EnteredProject?
             if restore, let saved = defaults.stringArray(forKey: "cbase.mobile.proj:\(workspaceId)"),

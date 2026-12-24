@@ -85,6 +85,33 @@ final class UnreadListsUITests: CbaseUITestBase {
               then: app.buttons["mcp-catalog-files"], "MCP catalog")
     }
 
+    /// The numbers of a workspace are not those of the one before, and that they were not read is said.
+    /// Counter-tests: without `overview = nil` in `AppState.place` the numbers of the first stand there (red); without `overviewLoad.failed`
+    /// it loads for ever (red).
+    func testCategoriesOfAnotherWorkspace() throws {
+        let server = try requireFixture(), path = "/api/workspaces/\(Self.fixtureWorkspaceId2)/overview"
+        let numbers = { (name: String) -> [String: Any] in ["contextCount": 7, "categories": [["slug": "c", "category": name, "n": 7]]] }
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/second-workspace", body: ["on": true])
+            self.fails(server, path)
+            self.answer(server, "/api/workspaces/\(Self.fixtureWorkspaceId)/overview", numbers("First category"))
+        })
+        normalizeToChatsOverview(app)
+        openCategory(app, "context")
+        swipeRightAcrossScreen(app)
+        XCTAssertTrue(app.staticTexts["First category"].waitForExistence(timeout: 12), "The first workspace shows no category: this proves nothing")
+        swipeLeftAcrossScreen(app)
+        app.buttons["scope-picker"].tap()
+        let second = app.buttons["scope-workspace-\(Self.fixtureWorkspaceId2)"]
+        XCTAssertTrue(second.waitForExistence(timeout: 8))
+        second.tap()
+        XCTAssertTrue(waitForFixture(timeout: 12) { self.fixtureSeen(server, "GET " + path) > 0 })
+        openCategory(app, "context")
+        swipeRightAcrossScreen(app)
+        XCTAssertFalse(app.staticTexts["First category"].exists, "The category of the workspace before")
+        check(app, server, path: path, json: numbers("Second category"), then: app.staticTexts["Second category"].firstMatch, "categories")
+    }
+
     /// "0 projects" is a statement, too.
     func testProjectsAndStacks() throws {
         let server = try requireFixture(), path = "/api/projects"
