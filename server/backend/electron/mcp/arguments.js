@@ -14,6 +14,10 @@
 // of another depth, a wider type, a former field without effect that a resumed session still sends. They stand neither in tools/list nor in the text of a refusal. `uncheckedArguments: true` exempts a tool whose input is not written by a
 // model against a schema of cbase (the CLI's permission prompt, the object of a workflow agent's own schema).
 //
+// `readAsSent: [field, …]` names fields whose value a reader takes from the call AS SENT (the block in the history: the task bar of web and
+// iOS, the attachments after a compaction), not from the handler. Inside them nothing is converted: the answer said "ok", and the reader
+// found a text where it looks for a list. They must come in the type of the schema.
+//
 // A leaf without imports. Guard: server/backend/test/mcp-arguments.test.js — also that every field a handler reads is declared.
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -37,25 +41,26 @@ function inType(value, type) {
 // "timeoutMs" → timeout_ms: the same name written differently.
 const loose = (name) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-function fit(value, schema, path, problems) {
+function fit(value, schema, path, problems, asSent = false) {
   const forms = schema?.anyOf || schema?.oneOf;
   if (forms) {
-    const tries = forms.map((form) => { const found = []; return { value: fit(value, form, path, found), found }; });
+    const tries = forms.map((form) => { const found = []; return { value: fit(value, form, path, found, asSent), found }; });
     const hit = tries.find((t) => !t.found.length);
     if (hit) return hit.value;
     problems.push(`${path} must be ${forms.map((f) => EXPECTED[f.type] || "another value").join(" or ")}, not ${typeOf(value)}`);
     return undefined;
   }
   if (!schema?.type) return value; // free: whatever the model sends
-  const v = inType(value, schema.type);
+  const converted = inType(value, schema.type);
+  const v = asSent && converted !== value ? undefined : converted;
   if (v === undefined) { problems.push(`${path} must be ${EXPECTED[schema.type]}, not ${typeOf(value)}`); return undefined; }
   if (schema.enum && !schema.enum.includes(v)) problems.push(`${path} must be one of ${schema.enum.join(", ")}, not ${JSON.stringify(v)}`);
-  if (schema.type === "array") return schema.items ? v.map((x, i) => fit(x, schema.items, `${path}[${i}]`, problems)) : v;
-  if (schema.type === "object") return fitObject(v, schema, path, problems);
+  if (schema.type === "array") return schema.items ? v.map((x, i) => fit(x, schema.items, `${path}[${i}]`, problems, asSent)) : v;
+  if (schema.type === "object") return fitObject(v, schema, path, problems, { asSent });
   return v;
 }
 
-function fitObject(object, schema, path, problems, alsoReads = {}) {
+function fitObject(object, schema, path, problems, { alsoReads = {}, readAsSent = [], asSent = false } = {}) {
   const fields = { ...schema.properties, ...alsoReads };
   const at = (name) => (path ? `${path}.${name}` : name);
   const required = schema.required || [];
@@ -65,7 +70,7 @@ function fitObject(object, schema, path, problems, alsoReads = {}) {
       const free = !fields[name].type && !fields[name].anyOf;
       if (value === undefined || (value === null && !free)) continue; // not given
       const found = [];
-      const v = fit(value, fields[name], at(name), found);
+      const v = fit(value, fields[name], at(name), found, asSent || readAsSent.includes(name));
       if (found.length && !required.includes(name) && empty(value)) continue; // an empty placeholder
       problems.push(...found);
       out[name] = v;
@@ -74,7 +79,7 @@ function fitObject(object, schema, path, problems, alsoReads = {}) {
       const near = Object.keys(schema.properties || {}).find((k) => loose(k) === loose(name));
       problems.push(`unknown field ${at(name)}${near ? ` — did you mean ${near}?` : path ? ` — allowed are ${Object.keys(schema.properties || {}).join(", ")}` : ""}`);
     } else {
-      out[name] = isObject(schema.additionalProperties) ? fit(value, schema.additionalProperties, at(name), problems) : value;
+      out[name] = isObject(schema.additionalProperties) ? fit(value, schema.additionalProperties, at(name), problems, asSent) : value;
     }
   }
   const given = new Set(Object.keys(out).flatMap((name) => [name, fields[name]?.insteadOf]));
@@ -86,7 +91,7 @@ function fitObject(object, schema, path, problems, alsoReads = {}) {
 export function checkArguments(tool, schema, input) {
   if (tool.uncheckedArguments) return { args: input };
   const problems = [];
-  const args = fitObject(isObject(input) ? input : {}, schema || {}, "", problems, tool.alsoReads);
+  const args = fitObject(isObject(input) ? input : {}, schema || {}, "", problems, tool);
   if (!isObject(input)) problems.unshift(`the arguments must be an object, not ${typeOf(input)}`);
   if (!problems.length) return { args };
   const names = Object.keys(schema?.properties || {});

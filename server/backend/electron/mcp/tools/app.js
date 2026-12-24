@@ -55,6 +55,7 @@ const appTools = [
     // CBASE_SKILLS did not know it. Checked in the server against the chat's set (chats/routes.js, chatSkills). The answer
     // carries id, version and level.
     inputSchema: (u = runEnvironment()) => obj({ name: str(u.withSkillCatalog ? `Name of the skill from the catalog “${SKILL_CATALOG_TITLE}” in your system prompt (or of one just created)` : "Name of a skill you created with cbase_skill_write") }, ["name"]),
+    readAsSent: ["name"], // server/runs/compaction-attachments.js: which guides come back after a compaction
     handler: async (a) => {
       const chatId = process.env.CBASE_CHAT_ID;
       if (!chatId) throw new Error("Without a chat there are no skills.");

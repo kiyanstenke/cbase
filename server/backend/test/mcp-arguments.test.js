@@ -10,11 +10,14 @@
 //   (4) Every field of every schema still arrives: for each tool a call with all fields filled by type passes the check.
 //   (5) What the server reads beyond the schema still arrives: tags, owners, symbols as the one text in which cbase_context_get hands them
 //       out (an empty one clears the field), skills and tools as a comma list, ports as a list.
+//   (6) A field a client or the server reads from the call AS SENT (`readAsSent`: the task list of web, iOS and the compaction; the name of
+//       a loaded skill) is refused in another type instead of converted: the answer said "ok" and the bar showed nothing.
 //
 // COUNTER-TESTS (each shown red, then restored): the check taken out of cbase-mcp.js => (2); a field taken from a schema (timeout_ms of
 // cbase_monitor, expectedSha256 of cbase_artifacts_write, task_id in alsoReads of cbase_agent_output) => (3); a new pass-through handler
 // without a row in BEHIND => (3); `sent` missing => (2); the empty placeholder not dropped => (1); the conversion of "true" => (1);
-// `in` instead of Object.hasOwn in fitObject => (1); one listOrText taken out of an alsoReads => (5).
+// `in` instead of Object.hasOwn in fitObject => (1); one listOrText taken out of an alsoReads => (5);
+// `readAsSent` taken from cbase_task_list, or not handed on into the entries of the list => (6).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
@@ -258,4 +261,34 @@ test("(5) on the real server: an entry read with cbase_context_get goes back unc
       assert.deepEqual([store.getContextItem(ws.id, item.id).tags, store.getContextItem(ws.id, item.id).owners], ["net, free ports", ""]);
     });
   });
+});
+
+// ── (6) What a reader takes from the call as sent ────────────────────────────
+// The history keeps the call as the model wrote it. Who reads a field THERE does not see what the check made of it.
+const READERS = [
+  ["cbase_task_list", "tasks", "../../web/src/lib/task-list.ts", "Array.isArray(bl.input?.tasks)"],
+  ["cbase_task_list", "tasks", "../../mobile/CbaseMobile/Chat/ChatToolRows.swift", '$0.input?["tasks"]?.arrayValue'],
+  ["cbase_task_list", "tasks", "electron/server/runs/compaction-attachments.js", "Array.isArray(b.input?.tasks)"],
+  ["cbase_skill", "name", "electron/server/runs/compaction-attachments.js", 'typeof b.input?.name === "string"'],
+];
+test("(6) a field a reader takes from the call as sent is refused instead of converted", () => {
+  const byName = Object.fromEntries(TOOLS.map((t) => [t.name, t]));
+  for (const [tool, field, file, anchor] of READERS) {
+    assert.ok(fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8").includes(anchor), `anchor: ${file} no longer reads ${tool}.${field} this way`);
+    assert.ok(byName[tool].readAsSent?.includes(field), `${tool}: ${file} reads ${field} from the call as sent`);
+  }
+  const named = TOOLS.flatMap((t) => (t.readAsSent || []).map((f) => `${t.name}.${f}`));
+  assert.deepEqual(named.filter((n) => !READERS.some(([t, f]) => n === `${t}.${f}`)), [], "without a reader");
+
+  const list = byName.cbase_task_list;
+  const run = (tasks) => checkArguments(list, list.inputSchema, { tasks });
+  const good = [{ content: "Build", status: "in_progress", activeForm: "Building" }];
+  assert.deepEqual(run(good), { args: { tasks: good } });
+  assert.deepEqual(run([]), { args: { tasks: [] } }, "an empty list clears it");
+  assert.match(run(JSON.stringify(good)).error, /- tasks must be a list, not the text /);
+  assert.match(run([{ content: 5, status: "pending" }]).error, /- tasks\[0\]\.content must be a text, not the number 5/);
+  assert.match(run([JSON.stringify(good[0])]).error, /- tasks\[0\] must be an object, not the text /);
+  assert.match(run([{ ...good[0], activeForm: 5 }]).error, /- tasks\[0\]\.activeForm must be a text/);
+  const skill = byName.cbase_skill;
+  assert.match(checkArguments(skill, schemasOf(skill)[0], { name: 5 }).error, /- name must be a text, not the number 5/);
 });

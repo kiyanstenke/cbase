@@ -66,6 +66,7 @@ const taskTools = [
       },
       required: ["tasks"],
     },
+    readAsSent: ["tasks"], // web/src/lib/task-list.ts, iOS ChatToolRows.swift, server/runs/compaction-attachments.js lastTaskList
     handler: async (a) => {
       const tasks = readTaskList(a);
       const count = (s) => tasks.filter((t) => t.status === s).length;
