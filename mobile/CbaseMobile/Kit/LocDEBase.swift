@@ -892,7 +892,7 @@ let LocDEBase: [String: String] = [
     "New terminal": "Neues Terminal",
     "Open terminal": "Terminal öffnen",
     "No terminal open yet.": "Noch kein Terminal geöffnet.",
-    "Split": "Teilen",
+    "Share": "Teilen",
     "Split (terminal alongside)": "Teilen (Terminal daneben)",
     "Close pane": "Pane schließen",
     "Close terminal": "Terminal schließen",

@@ -345,7 +345,7 @@ private struct OutputsLevelView: View {
             if let zipPath, !entries.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     if let zip {
-                        ShareLink(item: zip) { Label(L("Split"), systemImage: "square.and.arrow.up") }
+                        ShareLink(item: zip) { Label(L("Share"), systemImage: "square.and.arrow.up") }
                             .accessibilityIdentifier("outputs-zip-share")
                     } else if zipLoading {
                         ProgressView()
@@ -391,7 +391,7 @@ struct OutputFileView: View {
     @State private var image: UIImage?
     @State private var text: String?
     @State private var pdf: PDFDocument?
-    @State private var file: URL?
+    @State private var fetched: FetchedFile<OutputEntry>?
     @State private var loading = true
     @State private var error = ""
 
@@ -426,23 +426,19 @@ struct OutputFileView: View {
                     }
                 }
             } else {
-                ContentUnavailableView(
-                    L("No preview"),
-                    systemImage: "doc",
-                    description: Text(error.isEmpty ? L("This file can be downloaded and shared.") : error)
-                )
+                NoPreview(symbol: "doc", error: error) { Task { await load(kind) } }
             }
         }
         .navigationTitle(entry.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if let file {
-                    ShareLink(item: file) { Label(L("Split"), systemImage: "square.and.arrow.up") }
+                if let url = fetched?.url(for: entry) {
+                    ShareLink(item: url) { Label(L("Share"), systemImage: "square.and.arrow.up") }
                 } else {
                     Button {
                         Task {
-                            do { file = try await model.loadOutputDown(entry) } catch { self.error = error.localizedDescription }
+                            do { fetched = FetchedFile(state: entry, url: try await model.loadOutputDown(entry)) } catch { self.error = error.localizedDescription }
                         }
                     } label: { Label(L("Download"), systemImage: "arrow.down.circle") }
                 }
@@ -453,6 +449,7 @@ struct OutputFileView: View {
 
     private func load(_ kind: OutputKind) async {
         loading = true
+        error = ""
         defer { loading = false }
         if kind.pdf || kind.office {
             do {

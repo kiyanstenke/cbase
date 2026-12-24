@@ -487,7 +487,7 @@ struct PreviewLinkRow: View {
                 buttonSymbol("square.and.arrow.up")
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(L("Split"))
+            .accessibilityLabel(L("Share"))
             .accessibilityIdentifier("preview-share-share-\(link.id)")
             Button { model.copy(link) } label: { buttonSymbol("doc.on.doc") }
                 .buttonStyle(.borderless)

@@ -314,7 +314,7 @@ struct FolderFileDetailView: View {
     let file: FolderFile
     @State private var content: ChatArtifactContent?
     @State private var image: UIImage?
-    @State private var downloadedFile: URL?
+    @State private var fetched: FetchedFile<String>?
     @State private var loading = true
     @State private var error = ""
     /// The edit state lives here and not in the text body because the button, back and sheet lock
@@ -366,11 +366,9 @@ struct FolderFileDetailView: View {
                     }
                 }
             } else {
-                ContentUnavailableView(
-                    L("No preview"),
-                    systemImage: file.artifact.mime == "application/pdf" ? "doc.richtext" : "doc",
-                    description: Text(error.isEmpty ? L("This file can be downloaded and shared.") : error)
-                )
+                NoPreview(symbol: file.artifact.mime == "application/pdf" ? "doc.richtext" : "doc", error: error) {
+                    Task { await loadPreview() }
+                }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -380,14 +378,15 @@ struct FolderFileDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if let downloadedFile {
-                    ShareLink(item: downloadedFile) {
-                        Label(L("Split"), systemImage: "square.and.arrow.up")
+                if let url = fetched?.url(for: currentFile.sha256) {
+                    ShareLink(item: url) {
+                        Label(L("Share"), systemImage: "square.and.arrow.up")
                     }
                 } else {
                     Button {
                         Task {
-                            do { downloadedFile = try await model.download(file) }
+                            let state = currentFile.sha256
+                            do { fetched = FetchedFile(state: state, url: try await model.download(file)) }
                             catch { self.error = error.localizedDescription }
                         }
                     } label: {
@@ -404,23 +403,25 @@ struct FolderFileDetailView: View {
         .modifier(ArtifactEditing(draft: draft, active: draft.loaded, name: file.artifact.name, save: save))
         // Opens with a spinner, afterwards in place: `loading` made the editor vanish and
         // re-form. Content that is already current (one's own save) is not fetched again.
-        .task(id: currentFile.sha256) {
-            if let content, content.sha256 == currentFile.sha256 { return }
-            if content == nil && image == nil { loading = true }
-            error = ""
-            do {
-                if file.artifact.mime.hasPrefix("image/") {
-                    image = UIImage(data: try await model.imageData(file))
-                } else if file.artifact.isText {
-                    let fresh = try await model.content(file)
-                    content = fresh
-                    draft.takeOver(fresh)
-                }
-            } catch {
-                if Task.isCancelled { return }
-                self.error = error.localizedDescription
+        .task(id: currentFile.sha256) { await loadPreview() }
+    }
+
+    private func loadPreview() async {
+        if let content, content.sha256 == currentFile.sha256 { return }
+        if content == nil && image == nil { loading = true }
+        error = ""
+        do {
+            if file.artifact.mime.hasPrefix("image/") {
+                image = UIImage(data: try await model.imageData(file))
+            } else if file.artifact.isText {
+                let fresh = try await model.content(file)
+                content = fresh
+                draft.takeOver(fresh)
             }
-            loading = false
+        } catch {
+            if Task.isCancelled { return }
+            self.error = error.localizedDescription
         }
+        loading = false
     }
 }

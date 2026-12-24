@@ -220,7 +220,7 @@ struct ArtifactDetailView: View {
     private var artifact: ChatArtifact { model.artifacts.first { $0.id == fileId } ?? fallback }
     @State private var content: ChatArtifactContent?
     @State private var image: UIImage?
-    @State private var downloadedFile: URL?
+    @State private var fetched: FetchedFile<String>?
     @State private var loading = true
     @State private var error = ""
     /// The editing state — here and not in the text body, because the button, back and sheet lock
@@ -278,11 +278,9 @@ struct ArtifactDetailView: View {
                     }
                 }
             } else {
-                ContentUnavailableView(
-                    L("No preview"),
-                    systemImage: artifact.mime == "application/pdf" ? "doc.richtext" : "doc",
-                    description: Text(error.isEmpty ? L("This file can be downloaded and shared.") : error)
-                )
+                NoPreview(symbol: artifact.mime == "application/pdf" ? "doc.richtext" : "doc", error: error) {
+                    Task { await loadPreview() }
+                }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -294,9 +292,9 @@ struct ArtifactDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if let downloadedFile {
-                    ShareLink(item: downloadedFile) {
-                        Label(L("Split"), systemImage: "square.and.arrow.up")
+                if let file = fetched?.url(for: artifact.sha256) {
+                    ShareLink(item: file) {
+                        Label(L("Share"), systemImage: "square.and.arrow.up")
                     }
                 } else {
                     Button {
@@ -341,8 +339,9 @@ struct ArtifactDetailView: View {
     }
 
     private func prepareDownload() async {
+        let file = artifact
         do {
-            downloadedFile = try await model.downloadArtifact(artifact)
+            fetched = FetchedFile(state: file.sha256, url: try await model.downloadArtifact(file))
         } catch {
             self.error = error.localizedDescription
         }

@@ -124,6 +124,62 @@ final class FileViewerUITests: CbaseUITestBase {
         XCTAssertFalse(again.staticTexts["Abschnitt 1"].isHittable, "The file opened again at the top")
     }
 
+    /// An artifact that could not be read says why and offers another try, which then shows it.
+    /// Counter-test: without the button in `NoPreview` only closing and opening the file again helps (red).
+    func testArtifactThatCouldNotBeReadOffersAnotherTry() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/chats/\(Self.fixtureChatId)/artifacts/file", "status": 503, "times": 1, "json": ["error": "The server is starting"]])
+        })
+        try openFirstChat(app)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-composer"].waitForExistence(timeout: 25))
+        app.buttons["chat-menu"].tap()
+        XCTAssertTrue(app.buttons["Artifacts"].waitForExistence(timeout: 8))
+        app.buttons["Artifacts"].tap()
+        XCTAssertTrue(app.buttons["artifact-dir-issues"].waitForExistence(timeout: 20))
+        app.buttons["artifact-dir-issues"].tap()
+        XCTAssertTrue(app.buttons["artifact-file-01-login.md"].waitForExistence(timeout: 10))
+        app.buttons["artifact-file-01-login.md"].tap()
+        XCTAssertTrue(app.staticTexts["The server is starting"].waitForExistence(timeout: 15), "The read error is not shown")
+        attach(app, "Artifact with a read error")
+        app.buttons["file-retry"].tap()
+        // "Save" stands there once the text is loaded, with and without the web viewer in the build.
+        XCTAssertTrue(app.buttons["artifact-save"].waitForExistence(timeout: 20), "The second try does not show the file")
+        XCTAssertFalse(app.buttons["file-retry"].exists)
+    }
+
+    /// A file fetched for sharing counts for the state it was fetched in: when the agent writes the file, "Download" stands there again
+    /// instead of "Share" with the old text.
+    /// Counter-test: a `FetchedFile` that ignores the state keeps "Share" (red).
+    func testShareNeverOffersTheTextBeforeAChange() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        try openFirstChat(app)
+        XCTAssertTrue(app.descendants(matching: .any)["chat-composer"].waitForExistence(timeout: 25))
+        app.buttons["chat-menu"].tap()
+        XCTAssertTrue(app.buttons["Artifacts"].waitForExistence(timeout: 8))
+        app.buttons["Artifacts"].tap()
+        XCTAssertTrue(app.buttons["artifact-dir-issues"].waitForExistence(timeout: 20))
+        app.buttons["artifact-dir-issues"].tap()
+        XCTAssertTrue(app.buttons["artifact-file-01-login.md"].waitForExistence(timeout: 10))
+        app.buttons["artifact-file-01-login.md"].tap()
+        XCTAssertTrue(app.buttons["artifact-save"].waitForExistence(timeout: 20))
+
+        let list = "/api/chats/\(Self.fixtureChatId)/artifacts"
+        _ = fixturePost(server + "/fixture/answer", body: ["path": list + "/download", "json": ["text": "before"]])
+        app.buttons["Download"].tap()
+        XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 10), "The fetched file cannot be shared")
+        attach(app, "Artifact fetched for sharing")
+
+        var changed = try XCTUnwrap(fixtureJSON(server + list + "/file?path=issues/01-login.md"))
+        changed["sha256"] = String(repeating: "c", count: 64)
+        _ = fixturePost(server + "/fixture/answer", body: ["path": list, "json": [changed]])
+        _ = fixturePost(server + "/fixture/event", body: ["subtype": "artifact_changed"])
+        XCTAssertTrue(app.buttons["Download"].waitForExistence(timeout: 15), "After a change the old file is still offered for sharing")
+        XCTAssertFalse(app.buttons["Share"].exists)
+        _ = fixturePost(server + "/fixture/reset-run", body: [:])
+    }
+
     /// A path into the chat's outputs in an answer is a link: a tap opens the artifacts sheet at the file, "Back" leads to the
     /// artifacts. The path stands in inline code and wraps over several lines, as agents write it.
     func testOutputPathInTheChatOpensTheFile() throws {

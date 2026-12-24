@@ -13,7 +13,7 @@ app folders). Test identifiers are `CbaseMobileUITests/<Class>/<test>`.
 | `ChatReconcileUITests` | Chat: reconciling with the server on opening, after a stream gap and after returning from the background |
 | `ChatRowsUITests` | Chat: history rows — tool call / thinking / collected rows and their sheets, task list, waiting row, subagent marker and agent sheet, text edge, compaction divider, artefact |
 | `ChatCardsUITests` | Chat: cards in the history (approval card and its "Adapt" marker) and the workflow card in the "Running tasks" sheet; a class of its own because `ChatRowsUITests` sits at the 2,000-line guard |
-| `FileViewerUITests` | The file viewer the app carries (spec "Datei-Viewer"): an own Markdown artifact opens in the editor, "Preview" shows the rendered draft in the web viewer, "Source" brings the editor back |
+| `FileViewerUITests` | The file viewer the app carries (spec "Datei-Viewer"): an own Markdown artifact opens in the editor, "Preview" shows the rendered draft in the web viewer, "Source" brings the editor back; an artifact after a read error ("Try again") and after a change while fetched for sharing |
 | `ShellUITests` | Shell: start, chat overview, drawers and swiping, chat list / search / folders / filters, Coding overview, the three places in the right drawer, apps, usage rings, the services button of the header |
 | `CodingUITests` | Coding categories other than chat: code tree and viewer, terminal, browser, git sheet, workflows (step sheet, workflow settings as a category list, dynamic library), credentials, skills, MCP airlock, git overview |
 | `ScheduledUITests` | Coding → Scheduled: the clock of a job chat in the chat list, list / run now / pause, creating a job |
