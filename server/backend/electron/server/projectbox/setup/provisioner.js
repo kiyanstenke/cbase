@@ -49,7 +49,8 @@
 //              unpacking — an agent can drop something into the staging), also inside a folder that moves as a whole; once all
 //              are set, every placed link whose real place (realpath) is not inside the root is removed (`referenceOutside`, hint).
 //              BEFORE that the rule of the `.git` FILE: it stays only if its `gitdir` is relative and points, inside the same
-//              staging, at an existing `.git/modules/…` or `.git/worktrees/…` — otherwise it is removed (`omitted`, with a hint).
+//              staging or — a pass that died has already moved the repo — the root, at an existing `.git/modules/…` or
+//              `.git/worktrees/…` — otherwise it is removed (`omitted`, with a hint).
 //              With `references: true` (only there — folder and file sources are written by the client), BEFORE any move every
 //              file whose name is a part name of the unpacking (`.cbase-part-` + 32 hex characters, see "abort") is removed too:
 //              the half file of an unpacking hit by a SIGKILL — `omitted`, ONE hint; if it could not be removed, item error
@@ -368,9 +369,9 @@ def size(a):
             pass
     return {"bytes": total, "files": num}
 
-def git_file_applies(b, rel):
-    # The rule of the .git FILE: relative gitdir, inside the same staging, pointing at an existing .git/modules/… or
-    # .git/worktrees/…
+def git_file_applies(b, rel, base=None):
+    # The rule of the .git FILE rel in the staging b: relative gitdir, inside base (the staging itself, or the root — then computed from
+    # the target place), pointing at an existing .git/modules/… or .git/worktrees/…
     p = os.path.join(b, rel)
     try:
         with open(p, "rb") as f:
@@ -384,8 +385,8 @@ def git_file_applies(b, rel):
             break
     if not target or os.path.isabs(target):
         return False
-    full_path = os.path.normpath(os.path.join(os.path.dirname(p), target))
-    bn = os.path.normpath(b)
+    bn = os.path.normpath(base or b)
+    full_path = os.path.normpath(os.path.join(bn, os.path.dirname(rel), target))
     if not full_path.startswith(bn + os.sep):
         return False
     segs = os.path.relpath(full_path, bn).split(os.sep)
@@ -507,9 +508,10 @@ def mode_place(a):
         if parts_gone:
             hint(str(parts_gone) + " part file(s) of an aborted unpacking discarded")
             listing = walk_tree(b)
-    # Pre-check: the .git FILES (before any move — the rule sees the staging as it was uploaded).
+    # Pre-check: the .git FILES (before any move — the rule sees the staging as it was uploaded). A pass after a KILL finds the ".git" of
+    # the repo already at the target: the file of its submodule, still in the staging, counts there too.
     for rel, kind in listing:
-        if kind == "file" and os.path.basename(rel) == ".git" and not git_file_applies(b, rel):
+        if kind == "file" and os.path.basename(rel) == ".git" and not (git_file_applies(b, rel) or git_file_applies(b, rel, root_dir)):
             os.unlink(os.path.join(b, rel))
             out["omitted"] += 1
             hint(short(rel) + ": .git file without a valid target left out")

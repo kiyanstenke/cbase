@@ -49,6 +49,8 @@
 //   (E20) every move (part name -> target name in `unpack`, file and folder in `place`) goes through `os.replace` with
 //         src_dir_fd/dst_dir_fd — recorded at a wrapper around `os.replace`. The switch asks `os.rename in os.supports_dir_fd`:
 //         CPython never lists "replace" there, `os.replace in …` was false everywhere.
+//   (E21) `place` after a KILL: the `.git` of the repo already lies at the target, its submodule still in the staging — the `.git` file of the
+//         submodule is judged against the target too and stays; one that points at nothing there, or out of the root, falls.
 //   Routes (withCreation: real server in server mode, fake docker that runs exec locally):
 //   (R0)  without server mode `…/archive` 404; validation of the POST for `zip` (MAPPING mandatory, `from`/`to` checked, TARGET_DUPLICATE).
 //   (R1)  `archiveId` idempotent per source — a second `begin` names the same id and `size` at the descriptor (resuming never starts
@@ -134,6 +136,7 @@
 //   operation.js archiveDifferent always null => (R11) red (200 instead of 409 ARCHIVE_DIFFERENT); beginArchive without `name` => (R11) red
 //        (the old name instead of the new one in the view).
 //   sources.js `ofError(from)` also for `""` (the old state) => (R12) red: POST 400 MAPPING "`from` empty".
+//   provisioner.js the `.git` file judged in the staging alone => (E21) red (the submodule loses its `.git`).
 //   provisioner.js `DIR_FD = os.replace in os.supports_dir_fd` (the old state) => (E20) red: ["path", "path"].
 //
 // Wait only on events: row states through waitUntil (a state without a living procedure that is not the expected one THROWS),
@@ -830,6 +833,25 @@ test("(E20) every move through pinned folders (renameat): `os.replace` with src_
     assert.deepEqual([s.r.errorCount, s.r.rest], [0, false], JSON.stringify(s.r));
     assert.deepEqual(s.calls, ["fd", "fd"], JSON.stringify(s.calls));
     assert.deepEqual(tree(path.join(dir, "w")), ["proj/", "proj/a.txt", "proj/here.txt", "proj/sub/", "proj/sub/b.txt"]);
+  });
+});
+
+test("(E21) `place` after a KILL: the repo's `.git` lies at the target, the submodule still in the staging — its `.git` file stays; one that points nowhere falls", () => {
+  // First pass with `repo/` already at the target: `.git` moved as a whole, then the process died.
+  withFolder((dir) => {
+    const w = path.join(dir, "w");
+    const b = path.join(w, ".cbase-source-1");
+    write(path.join(w, "repo", "notes.md"), "already there");
+    write(path.join(w, "repo", ".git", "modules", "lib", "HEAD"), "ref: refs/heads/main\n");
+    write(path.join(b, "repo", "lib", ".git"), "gitdir: ../.git/modules/lib\n");
+    write(path.join(b, "repo", "lib", "s.txt"), "s");
+    write(path.join(b, "repo", "gone", ".git"), "gitdir: ../.git/modules/gone\n");
+    write(path.join(b, "repo", "out", ".git"), "gitdir: ../../../w2/.git/modules/lib\n");
+    write(path.join(dir, "w2", ".git", "modules", "lib", "HEAD"), "x");
+    const r = provisioner("place", { root: w, staging: b, mode: "overwrite" });
+    assert.deepEqual([r.errorCount, r.omitted, r.rest], [0, 2, false], JSON.stringify(r));
+    assert.equal(fs.readFileSync(path.join(w, "repo", "lib", ".git"), "utf8"), "gitdir: ../.git/modules/lib\n");
+    assert.deepEqual([fs.existsSync(path.join(w, "repo", "gone", ".git")), fs.existsSync(path.join(w, "repo", "out", ".git"))], [false, false]);
   });
 });
 
