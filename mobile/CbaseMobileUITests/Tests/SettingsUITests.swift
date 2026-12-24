@@ -1700,4 +1700,26 @@ final class SettingsUITests: CbaseUITestBase {
         XCTAssertTrue(app.buttons["autocompact-global"].waitForExistence(timeout: 10), "\"Try again\" does not read it")
     }
 
+    /// Each search provider has its own key: "stored" beside the one it was entered for, not beside the next.
+    /// Counter-test: with one `hasKey` for the page the second provider claims a key as well (red).
+    func testASearchKeyCountsForItsProvider() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/settings", body: [:])
+            _ = self.fixturePut(server + "/api/web-search", body: ["provider": "brave", "apiKey": "fixture-key"])
+        })
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openSettings(app, page: "Hooks")
+        let provider = app.buttons["websearch-provider"]
+        XCTAssertTrue(roleInSheet(app, provider))
+        let key = app.secureTextFields["websearch-key"]
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        XCTAssertNotEqual(key.placeholderValue, "API key", "Brave's stored key is not named")
+        provider.tap()
+        let other = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Tavily'")).firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 8))
+        other.tap()
+        XCTAssertTrue(waitUntil(timeout: 8) { key.exists && key.placeholderValue == "API key" }, "Tavily claims Brave's key: \(key.placeholderValue ?? "-")")
+        _ = fixturePost(server + "/fixture/settings", body: [:])
+    }
 }

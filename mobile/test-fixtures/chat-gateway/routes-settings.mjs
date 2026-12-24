@@ -1,5 +1,5 @@
 // Settings routes of the fixture gateway: gw/info (with the server-api variants and the recorded client header), account self-deletion, push, autocompact, TTS, web search, permission rules, auto-continue, credit gate, hooks, GitLab accounts, notify, env, logout, health.
-import { S, json, body, defaultLevelOf, AGENT_MODEL_KEYS, agentEffective, autocompactDoc, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, TTS_VOICES, WEB_SEARCH_PROVIDERS, autoContinueList, limitEvent, CREDIT_GATE_THRESHOLD, HOOK_EVENTS, gitlabCheck, NOTIFY_KINDS, NOTIFY_CHAT_KINDS, NOTIFY_SCHEDULE_KINDS, SERVICES_HOST_GATEWAY, NEXT } from "./state.mjs";
+import { S, json, body, defaultLevelOf, AGENT_MODEL_KEYS, agentEffective, autocompactDoc, AUTOCOMPACT_STAGES, AUTOCOMPACT_MAX_STAGES, TTS_VOICES, WEB_SEARCH_PROVIDERS, webSearchAnswer, autoContinueList, limitEvent, CREDIT_GATE_THRESHOLD, HOOK_EVENTS, gitlabCheck, NOTIFY_KINDS, NOTIFY_CHAT_KINDS, NOTIFY_SCHEDULE_KINDS, SERVICES_HOST_GATEWAY, NEXT } from "./state.mjs";
 
 // The stages of the size guideline, as the real server delivers them (dynworkflows/size.js SIZES).
 const DYNWF_SIZES = ["small", "medium", "large", "unrestricted"];
@@ -317,25 +317,25 @@ export async function routesSettings(ctx) {
     }
 
     // ── Web search of the own harness (WebSearch tool of the loop engine) ─────
-    if (path === "/api/web-search" && method === "GET") {
-      return json(res, 200, {
-        provider: S.webSearch.provider,
-        baseUrl: S.webSearch.baseUrl,
-        hasKey: Boolean(S.webSearch.apiKey),
-        providers: WEB_SEARCH_PROVIDERS,
-      });
-    }
+    if (path === "/api/web-search" && method === "GET") return json(res, 200, { ...webSearchAnswer(), providers: WEB_SEARCH_PROVIDERS });
     if (path === "/api/web-search" && method === "PUT") {
       const b = await body(req);
-      // An unknown provider silently falls back to duckduckgo — no 400. Inventing something stricter here would test
-      // against behavior that does not exist.
-      S.webSearch.provider = WEB_SEARCH_PROVIDERS.includes(b.provider) ? b.provider : "duckduckgo";
-      if (b.apiKey === null) S.webSearch.apiKey = "";
-      else if (typeof b.apiKey === "string" && b.apiKey) S.webSearch.apiKey = b.apiKey;
+      if (!WEB_SEARCH_PROVIDERS.includes(b.provider)) return json(res, 400, { error: `“provider” must be one of ${WEB_SEARCH_PROVIDERS.join(", ")}` });
+      S.webSearch.provider = b.provider;
+      // Every provider has its own key; one without a key takes none.
+      if (b.provider in S.webSearch.keys) {
+        if (b.apiKey === null) S.webSearch.keys[b.provider] = "";
+        else if (typeof b.apiKey === "string" && b.apiKey) S.webSearch.keys[b.provider] = b.apiKey;
+      }
       if (b.baseUrl !== undefined) S.webSearch.baseUrl = String(b.baseUrl || "");
-      return json(res, 200, {
-        ok: true, provider: S.webSearch.provider, baseUrl: S.webSearch.baseUrl, hasKey: Boolean(S.webSearch.apiKey),
-      });
+      return json(res, 200, { ok: true, ...webSearchAnswer() });
+    }
+
+    // ── Language and time zone of the client ──────────────────────────────────
+    if (path === "/api/ui-lang" && method === "PUT") {
+      const b = await body(req);
+      S.uiLang = { lang: b.lang, zone: b.zone, reports: (S.uiLang?.reports || 0) + 1 };
+      return json(res, 200, { ok: true, lang: b.lang });
     }
 
     // ── Permanent tool approvals ("do not ask again") ─────────────────────────

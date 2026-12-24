@@ -1,7 +1,7 @@
 // Fixture routes: /fixture/settings, /fixture/gitlab, browser (endsWith(/browser/ensure)), terminal (endsWith(/terminal)).
 import { readFileSync } from "node:fs";
 import { dataRow, catchUpTerminal } from "../../../server/backend/electron/server/terminal-stream.js";
-import { S, json, autoContinueList, CREDIT_GATE_THRESHOLD, resetSettings, body, terminalState, terminalId, terminalWrite, browserId, browserState, SERVICES_AGENT_BROWSER, NEXT } from "./state.mjs";
+import { S, json, webSearchAnswer, autoContinueList, CREDIT_GATE_THRESHOLD, resetSettings, body, terminalState, terminalId, terminalWrite, browserId, browserState, SERVICES_AGENT_BROWSER, NEXT } from "./state.mjs";
 
 /** A new subscription: the first row like the server (`catchUpTerminal` from the resume point, otherwise the whole buffer).
  *  The greeting is written ONCE, at the first subscription of an empty buffer (like a prompt) — appending a new one per
@@ -28,7 +28,8 @@ export async function routesDevtools(ctx) {
     if (path === "/fixture/settings" && method === "GET") {
       return json(res, 200, {
         tts: { hasKey: Boolean(S.ttsConfig.apiKey), voiceId: S.ttsConfig.voiceId, modelId: S.ttsConfig.modelId, baseUrl: S.ttsConfig.baseUrl },
-        webSearch: { provider: S.webSearch.provider, baseUrl: S.webSearch.baseUrl, hasKey: Boolean(S.webSearch.apiKey) },
+        webSearch: webSearchAnswer(),
+        uiLang: S.uiLang,
         permissionRules: S.permissionRules.slice(),
         autoContinue: { enabled: S.autoContinueEnabled, waiting: autoContinueList().length },
         // The gate switch is set optimistically like any other — only here is what really arrived

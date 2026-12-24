@@ -31,21 +31,22 @@ struct PermissionRulesDoc: Decodable, Sendable {
     }
 }
 
-/// `hasKey` is all there is to know about the key — the value itself never leaves the server. `providers` is missing in
+/// Whether a key is stored is all there is to know about it — the value itself never leaves the server. Every provider has its own
+/// (`hasKeys`); an older server holds a single one for whichever is chosen (`hasKey`). `providers` is missing in
 /// the PUT response; the last read list then stays (otherwise an empty choice would appear after the first save).
 struct WebSearchDoc: Decodable, Sendable {
     var provider: String
     var baseUrl: String
-    var hasKey: Bool
+    var hasKeys: [String: Bool]
     var providers: [String]
 
-    enum CodingKeys: String, CodingKey { case provider, baseUrl, hasKey, providers }
+    enum CodingKeys: String, CodingKey { case provider, baseUrl, hasKey, hasKeys, providers }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         provider = c.str(.provider, "duckduckgo")
         baseUrl = c.str(.baseUrl)
-        hasKey = c.bool(.hasKey)
+        hasKeys = c.contains(.hasKeys) ? c.boolMap(.hasKeys) : [provider: c.bool(.hasKey)]
         providers = c.strings(.providers)
     }
 }
@@ -356,7 +357,8 @@ struct HooksWebSearchSection: View {
     @State private var providerList = ["duckduckgo", "brave", "tavily", "searxng"]
     @State private var base = ""
     @State private var key = ""
-    @State private var hasKey = false
+    /// Per provider: a key belongs to the one it was entered for.
+    @State private var hasKeys: [String: Bool] = [:]
     @State private var loaded = false
     @State private var loading = true
     @State private var loadError = ""
@@ -380,6 +382,8 @@ struct HooksWebSearchSection: View {
             // locked is the more honest statement than a choice that claims a setting.
             .disabled(!loaded)
             .accessibilityIdentifier("websearch-provider")
+            // What was typed was meant for the provider before.
+            .onChange(of: provider) { key = "" }
             // See the comment in the approvals block: loading hangs on a row that stands in every state; `.disabled` does
             // not stop the task.
             .task {
@@ -399,7 +403,7 @@ struct HooksWebSearchSection: View {
             }
 
             if provider != "duckduckgo" && provider != "searxng" {
-                SecureField(hasKey ? secretPlaceholder() : L("API key"),
+                SecureField(hasKeys[provider] == true ? secretPlaceholder() : L("API key"),
                             text: $key)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -448,7 +452,7 @@ struct HooksWebSearchSection: View {
             provider = doc.provider
             base = doc.baseUrl
             saved = (doc.provider, doc.baseUrl)
-            hasKey = doc.hasKey
+            hasKeys = doc.hasKeys
             if !doc.providers.isEmpty { providerList = doc.providers }
             loaded = true
             status = ""
@@ -472,7 +476,7 @@ struct HooksWebSearchSection: View {
             provider = doc.provider
             base = doc.baseUrl
             saved = (doc.provider, doc.baseUrl)
-            hasKey = doc.hasKey
+            hasKeys = doc.hasKeys
             // The PUT response carries NO `providers` — the choice list therefore stays.
             key = ""
             status = L("Saved.")

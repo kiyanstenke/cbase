@@ -1414,12 +1414,16 @@ class CbaseUITestBase: XCTestCase {
         (fixtureJSON(server + "/fixture/answer")?["seen"] as? [String: Any])?[route] as? Int ?? 0
     }
 
+    /// A change made elsewhere, on the app's own routes.
+    @discardableResult
+    func fixturePut(_ url: String, body: [String: Any]) -> [String: Any]? { fixturePost(url, body: body, method: "PUT") }
+
     /// Like `fixtureJSON`, only with a JSON body — for the fixture's control endpoints.
-    func fixturePost(_ url: String, body: [String: Any]) -> [String: Any]? {
+    func fixturePost(_ url: String, body: [String: Any], method: String = "POST") -> [String: Any]? {
         guard let target = URL(string: url),
               let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
         var request = URLRequest(url: target)
-        request.httpMethod = "POST"
+        request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
         let finished = DispatchSemaphore(value: 0)
