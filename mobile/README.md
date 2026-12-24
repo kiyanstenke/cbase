@@ -210,8 +210,8 @@ The seven folders follow the place where the user OPENS a view; each has a `READ
   `xcrun devicectl list devices`; the script aborts without the UDID) — Xcode signs, installs over the existing app and starts it without erasing
   local app data (the stored API base stays).
 - **TestFlight:** create an app with bundle ID `dev.cbase.mobile` in App Store Connect once, then `./deploy-testflight.command`
-  (release archive, App Store Connect manages the build number, upload). Needs the paid team visible in Xcode and the agreements
-  accepted.
+  (release archive, App Store Connect manages the build number, upload). Needs the agreements accepted and either the paid
+  team visible in Xcode or an App Store Connect API key (`DEPLOY.md`).
 - **Physical iPhone from Xcode:** connect, unlock, trust the Mac, enable Developer Mode, select the team under Signing &
   Capabilities, run. Without a signed-in Apple account a device build cannot be signed or get APNs.
 - **Signing team:** the project file carries no team (it names your Apple account). The scripts take it from

@@ -10,6 +10,7 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 - Project files named in an answer, such as `src/app.ts:42`, open at their line (web and iOS).
 - iOS: a scheduled job can work in a copy of the project.
+- Deploy tool: the TestFlight upload can use an App Store Connect API key (`mobile.apiKey`) instead of an Apple account in Xcode.
 
 ### Changed
 

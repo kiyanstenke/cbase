@@ -401,7 +401,11 @@ node tools/deploy/deploy.mjs mobile --ipa          # build an .ipa only
 The modes call `mobile/refresh-on-iphone.command`, `mobile/deploy-testflight.command` and `mobile/make-ipa.command`. The tool
 enforces the right user context: Xcode accounts, keychain certificates and provisioning data are per user, and `xcodebuild` as
 `root` reports "No Accounts" although everything looks right in Xcode. It runs as the desktop user from the configuration. Only
-`--testflight` needs an Apple account in Xcode; `--device` and `--ipa` sign with the local identity. Never put a server address or
+`--testflight` needs an Apple account in Xcode or an App Store Connect API key; `--device` and `--ipa` sign with the local identity.
+Apple ends the session in Xcode every now and then; the key does not expire. Create it once in App Store Connect (Users and Access →
+Integrations → App Store Connect API → Team Keys, role Admin: a lesser one may not sign for distribution), keep the `.p8` file outside the
+repository, readable only for you, and name it in `deploy.local.json`: `"apiKey": { "id": "…", "issuer": "…", "path": "~/…/AuthKey_….p8" }` under
+`mobile`. Never put a server address or
 credentials into the app, the scheme or the repository.
 
 **Store builds are releases.** `--testflight` and `--ipa` refuse unless the working tree is clean and `HEAD` is exactly at the tag

@@ -65,7 +65,9 @@ export async function deployMobile({ mode = "device", force }) {
     throw new Error(`The mobile deploy needs the desktop user ${user}; without a terminal sudo cannot ask.`);
   }
 
-  await preflight({ user, needSudo, mode, force });
+  const key = apiKeyOf(config.mobile.apiKey);
+  if (key.error) throw new Error(key.error);
+  await preflight({ user, needSudo, mode, force, hasKey: Boolean(key.vars.length) });
 
   if (mode === "testflight") {
     await confirm("Archive and upload to App Store Connect?", {
@@ -82,6 +84,7 @@ export async function deployMobile({ mode = "device", force }) {
   if (config.mobile.team) vars.push(`CBASE_DEVELOPMENT_TEAM=${config.mobile.team}`);
   // Universal Links: the server's host name the app opens file links of (mobile/tools/prepare-build.sh adds the associated domain).
   if (config.mobile.linkDomain) vars.push(`CBASE_LINK_DOMAIN=${config.mobile.linkDomain}`);
+  if (mode === "testflight") vars.push(...key.vars);
   vars.push(...storeVars);
   if (needSudo) await act("sudo", ["-u", user, "-H", "env", ...vars, cmd], { cwd: MOBILE, timeout: 3600000 });
   else {
@@ -118,6 +121,20 @@ export function hatAppleAccount(output) {
 }
 
 /**
+ * The App Store Connect API key of the configuration as variables for the script → { vars, error }. With it xcodebuild signs and
+ * uploads without an Apple account in Xcode (whose session Apple ends every now and then). Nothing configured ⇒ no variables; a part
+ * of it missing, or no file at `path`, is an error: the upload would otherwise break off only after the archive.
+ */
+export function apiKeyOf({ id = "", issuer = "", path: file = "" } = {}, { exists = fs.existsSync, home = os.homedir() } = {}) {
+  if (!id && !issuer && !file) return { vars: [], error: null };
+  const missing = Object.entries({ id, issuer, path: file }).filter(([, v]) => !v).map(([k]) => `mobile.apiKey.${k}`);
+  if (missing.length) return { vars: [], error: `App Store Connect API key incomplete: ${missing.join(", ")} missing in deploy.local.json.` };
+  const full = file.replace(/^~(?=\/)/, home);
+  if (!exists(full)) return { vars: [], error: `App Store Connect API key not found: ${full}` };
+  return { vars: [`CBASE_ASC_KEY_ID=${id}`, `CBASE_ASC_KEY_ISSUER=${issuer}`, `CBASE_ASC_KEY_PATH=${full}`], error: null };
+}
+
+/**
  * The store gate with its git state read (or injected, for the test) → { refused, state }; `refused` is null when free. The verdict is
  * lib/build-stamp.mjs storeGateVerdict; this function exists so the wiring of deployMobile is testable without git.
  */
@@ -129,7 +146,7 @@ export async function storeGate({ mode, state = null, read = storeGitState }) {
   return { refused, state: s };
 }
 
-async function preflight({ user, needSudo, mode, force }) {
+async function preflight({ user, needSudo, mode, force, hasKey }) {
   // .plist with plutil, .json with a JSON parser. Not plutil for both: the plutil of the
   // command-line tools rejects JSON input at -lint ("Unexpected character { at line 1")
   // although the file is fine — the check would then ALWAYS fail.
@@ -167,7 +184,7 @@ async function preflight({ user, needSudo, mode, force }) {
   const hasIdentity = /Apple Development|Apple Distribution/.test(ident.stdout);
   const hasAccount = hatAppleAccount(accounts.stdout);
   // Only for the table: WHY the account counts or not is in `preflightVerdict`.
-  const needsAccount = mode === "testflight";
+  const needsAccount = mode === "testflight" && !hasKey;
 
   let device = null;
   let devices = [];
@@ -185,14 +202,15 @@ async function preflight({ user, needSudo, mode, force }) {
     ["no credentials in the source tree", leaks.length ? `${leaks.length} hit(s)` : "yes", leaks.length ? "bad" : "ok"],
     // The account is needed ONLY for the upload (see `needsAccount`) — for building and
     // installing it is a hint here, not a verdict.
-    ["Xcode account", hasAccount ? "present" : (needsAccount ? "NONE" : "none (not needed for this mode)"),
+    ["App Store Connect API key", hasKey ? "present" : "none", null],
+    ["Xcode account", hasAccount ? "present" : (needsAccount ? "NONE" : "none (not needed here)"),
       hasAccount ? "ok" : (needsAccount ? "bad" : "warn")],
     ["Signing identity", hasIdentity ? "present" : "NONE", hasIdentity ? "ok" : "bad"],
     ...(mode === "device" ? [["iPhone connected", device ? devices.map((g) => g.text).join(", ") : "no", device ? "ok" : "bad"]] : []),
   ]);
   for (const l of leaks.slice(0, 5)) log.detail(l);
 
-  const hold = preflightVerdict({ mode, hasAccount, hasIdentity, device, bad, leaks, force, user });
+  const hold = preflightVerdict({ mode, hasAccount, hasKey, hasIdentity, device, bad, leaks, force, user });
   if (hold) throw new Error(hold);
 }
 
@@ -211,7 +229,7 @@ async function preflight({ user, needSudo, mode, force }) {
  *
  * @returns the error message, or null if nothing is in the way.
  */
-export function preflightVerdict({ mode, hasAccount, hasIdentity, device, bad = [], leaks = [], force, user = "the desktop user" }) {
+export function preflightVerdict({ mode, hasAccount, hasKey = false, hasIdentity, device, bad = [], leaks = [], force, user = "the desktop user" }) {
   // Broken files ALWAYS stop, even with --force: an invalid Info.plist is no discretion
   // but a build that fails anyway.
   if (bad.length) return "plutil reports faulty files.";
@@ -220,12 +238,12 @@ export function preflightVerdict({ mode, hasAccount, hasIdentity, device, bad = 
   if (!hasIdentity) {
     return `No signing identity for ${user}. Check Xcode → Settings → Accounts (as ${user}, not as root).`;
   }
-  // ONLY the upload needs the account. `--device` and `--ipa` sign with the identity and
+  // ONLY the upload needs the account, or the API key in its place. `--device` and `--ipa` sign with the identity and
   // an already existing provisioning profile.
-  if (mode === "testflight" && !hasAccount) {
+  if (mode === "testflight" && !hasAccount && !hasKey) {
     return `No Xcode account for ${user} — the upload needs a logged-in `
       + `App Store Connect session (Apple ID with two-factor), and only a human can `
-      + `establish that: Xcode → Settings → Accounts. Building and installing on the device works without `
+      + `establish that: Xcode → Settings → Accounts, or once and for good an API key (\`mobile.apiKey\`, DEPLOY.md). Building and installing on the device works without `
       + `(\`deploy mobile --device\`) as long as identity and provisioning profile are valid.`;
   }
   if (mode === "device" && !device) {

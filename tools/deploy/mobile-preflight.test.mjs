@@ -7,9 +7,14 @@
 // That is why the EMPTY output comes first here: it is the case the old version did not see, and the only one that justifies
 // this test.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 
-import { hatAppleAccount, preflightVerdict } from "./targets/mobile.mjs";
+import { REPO } from "./config.mjs";
+import { apiKeyOf, hatAppleAccount, preflightVerdict } from "./targets/mobile.mjs";
 
 // The verbatim output on a Mac with nobody logged in.
 const EMPTY = '{\n    "IDE.Identifiers.Prod" =     (\n    );\n}\n';
@@ -50,6 +55,42 @@ test("without an account: the direct way to the iPhone stays open, the upload do
   assert.match(String(hold), /App Store Connect/, "the message must say WHAT is missing");
   assert.match(String(hold), /--device/, "and where the way leads anyway");
 });
+
+test("an API key takes the place of the account for the upload", () => {
+  assert.equal(preflightVerdict({ ...OK, hasAccount: false, hasKey: true, mode: "testflight" }), null);
+});
+
+test("the API key reaches the script whole or not at all", () => {
+  const key = { id: "KEY1", issuer: "issuer-1", path: "~/keys/a b.p8" };
+  const there = { exists: (p) => p === "/home/x/keys/a b.p8", home: "/home/x" };
+  assert.deepEqual(apiKeyOf(undefined), { vars: [], error: null }, "nothing configured is no error");
+  assert.deepEqual(apiKeyOf(key, there).vars, ["CBASE_ASC_KEY_ID=KEY1", "CBASE_ASC_KEY_ISSUER=issuer-1", "CBASE_ASC_KEY_PATH=/home/x/keys/a b.p8"]);
+  assert.match(apiKeyOf({ ...key, issuer: "" }, there).error, /mobile\.apiKey\.issuer/);
+  assert.match(apiKeyOf(key, { ...there, exists: () => false }).error, /not found/);
+});
+
+// The script itself, with a fake xcodebuild that writes down its arguments: both calls carry the key, or none does.
+for (const withKey of [true, false]) {
+  test(`deploy-testflight.command ${withKey ? "hands the key to both xcodebuild calls" : "without a key adds nothing"}`, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-testflight-"));
+    try {
+      const log = path.join(dir, "calls");
+      fs.writeFileSync(path.join(dir, "xcodebuild"), `#!/bin/sh\nfor a in "$@"; do printf '%s|' "$a"; done >> "${log}"\necho >> "${log}"\n`, { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, "node"), "#!/bin/sh\nexit 0\n", { mode: 0o755 }); // no file viewer is built into the tree
+      const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, CBASE_XCODE_APP: dir, CBASE_VERSION: "1.2.3", CBASE_BUILD_NUMBER: "7", CBASE_ARCHIVE_PATH: path.join(dir, "a.xcarchive") };
+      for (const k of ["CBASE_ASC_KEY_ID", "CBASE_ASC_KEY_ISSUER", "CBASE_ASC_KEY_PATH", "CBASE_LINK_DOMAIN"]) delete env[k];
+      if (withKey) Object.assign(env, { CBASE_ASC_KEY_ID: "KEY1", CBASE_ASC_KEY_ISSUER: "issuer-1", CBASE_ASC_KEY_PATH: "/keys/a b.p8" });
+      const r = spawnSync(path.join(REPO, "mobile/deploy-testflight.command"), [], { env, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      const calls = fs.readFileSync(log, "utf8").trim().split("\n");
+      assert.equal(calls.length, 2);
+      const key = "-authenticationKeyID|KEY1|-authenticationKeyIssuerID|issuer-1|-authenticationKeyPath|/keys/a b.p8|";
+      for (const c of calls) assert.equal(withKey ? c.includes(key) : !c.includes("-authenticationKey"), true, c);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 test("with an account every mode is free", () => {
   for (const mode of ["device", "ipa", "testflight"]) {

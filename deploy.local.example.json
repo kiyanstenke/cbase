@@ -12,6 +12,7 @@
     "desktopUser": "the-macos-user-with-xcode-account",
     "xcodeApp": "/Applications/Xcode.app",
     "udid": "UDID-of-the-test-device",
+    "apiKey": { "id": "", "issuer": "", "path": "" },
     "simulator": "iPhone 17"
   }
 }

@@ -58,6 +58,9 @@ const DEFAULTS = {
     // The host name of the server whose file links open the app (Universal Links, spec "Datei-Viewer" E14) — set mobile.linkDomain in
     // deploy.local.json; empty: the app is built without associated domains.
     linkDomain: "",
+    // App Store Connect API key (Users and Access → Integrations): the TestFlight upload then needs no Apple account in Xcode.
+    // `path` is the downloaded AuthKey_<id>.p8, kept outside the repo.
+    apiKey: { id: "", issuer: "", path: "" },
     scheme: "CbaseMobile",
     // Simulator for `mobile --tests`: device name (exact — "iPhone 17 Pro" is another device) or UDID.
     // With several of the same name the booted one wins.
@@ -109,6 +112,7 @@ function fromEnv() {
       xcodeApp: e.CBASE_XCODE_APP,
       udid: e.CBASE_DEVICE_UDID,
       team: e.CBASE_DEVELOPMENT_TEAM,
+      apiKey: { id: e.CBASE_ASC_KEY_ID, issuer: e.CBASE_ASC_KEY_ISSUER, path: e.CBASE_ASC_KEY_PATH },
       simulator: e.CBASE_SIMULATOR,
       testDerivedData: e.CBASE_TEST_DERIVED_DATA,
     },
