@@ -149,7 +149,9 @@ test("(1) Parity: on the same tree Read, Glob and Grep in the copy supply the sa
     await equal("Glob", { pattern: "**/*.nichts" }, "Glob without a hit");
     await equal("Glob", { pattern: "*", path: p("src/exists-not") }, "Glob of a missing folder");
     const glob = await tool("Glob", { pattern: "**/*.ts" }, K);
-    assert.ok(glob.content.split("\n").every((z) => path.isAbsolute(z) && z.startsWith(b.s.path + path.sep)), `Glob names paths of the copy like B: ${glob.content}`);
+    // The last line names the folders the walk skipped — in the copy as in B (`equal` above compares it too).
+    assert.match(glob.content, /\n… \(folders not searched: [^\n]*\.hidden[^\n]*node_modules[^\n]*\)$/);
+    assert.ok(glob.content.split("\n").slice(0, -1).every((z) => path.isAbsolute(z) && z.startsWith(b.s.path + path.sep)), `Glob names paths of the copy like B: ${glob.content}`);
 
     // Grep: all modes; the order of the files follows the directory walk, hence sorted - a single file exactly.
     await equal("Grep", { pattern: "TODO" }, "Grep content", true);

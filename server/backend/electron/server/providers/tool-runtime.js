@@ -129,8 +129,10 @@ const clip = (s, n = MAX_OUTPUT) => (s.length > n ? s.slice(0, n) + `\n… [${s.
 // (runtime/fileAccess.js globToRegExp), so that the backend and the copy read the same patterns the same way ──────
 // `area` (with an instance): every folder is listed through a checked descriptor — a folder that became a link to the
 // outside after its parent was listed silently drops out.
+// → `{ capped, omitted }`: did the walk stop at `maxFiles`, and the names of the folders it did not enter (walkNote says both).
 function walkFiles(root, { onFile, maxFiles = MAX_WALK_FILES, area = null } = {}) {
   let count = 0;
+  const omitted = new Set();
   const stack = [root];
   while (stack.length) {
     const dir = stack.pop();
@@ -138,10 +140,19 @@ function walkFiles(root, { onFile, maxFiles = MAX_WALK_FILES, area = null } = {}
     try { entries = area ? entriesInArea(dir, area) : fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
     for (const e of entries) {
       const p = path.join(dir, e.name);
-      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name) && !e.name.startsWith(".")) stack.push(p); }
-      else if (e.isFile()) { if (++count > maxFiles) return; onFile(p); }
+      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name) && !e.name.startsWith(".")) stack.push(p); else omitted.add(e.name); }
+      else if (e.isFile()) { if (++count > maxFiles) return { capped: true, omitted: [...omitted] }; onFile(p); }
     }
   }
+  return { capped: false, omitted: [...omitted] };
+}
+// What a walk left out, as the last line of the answer — also with zero hits: "No matches." alone would read as "it is nowhere".
+const OMITTED_SHOWN = 10;
+function walkNote({ capped = false, omitted = [] } = {}) {
+  const names = [...omitted].sort();
+  const more = names.length - OMITTED_SHOWN;
+  return (capped ? `\n… (stopped after ${MAX_WALK_FILES} files, the rest was not searched — narrow it with path)` : "")
+    + (names.length ? `\n… (folders not searched: ${names.slice(0, OMITTED_SHOWN).join(", ")}${more > 0 ? ` and ${more} more` : ""} — to search one, name it in path)` : "");
 }
 
 // ── Tool definitions (schemas as with Claude) ───────────────────────────────────
@@ -438,29 +449,29 @@ function targetInArea(p, area) {
   try { return statInArea(p, area); } catch (e) { if (e?.code === "EOUTSIDE") throw e; return null; }
 }
 // The output of Glob: the paths (already capped to MAX_GLOB_HITS), `total` = all hits.
-function globOutput(list, total) {
-  if (!list.length) return "No matches.";
-  return clip(list.join("\n") + (total > MAX_GLOB_HITS ? `\n… (${total - MAX_GLOB_HITS} more)` : ""));
+function globOutput(list, total, walk) {
+  if (!list.length) return `No matches.${walkNote(walk)}`;
+  return clip(list.join("\n") + (total > MAX_GLOB_HITS ? `\n… (${total - MAX_GLOB_HITS} more)` : "")) + walkNote(walk);
 }
 async function globTool(a, ctx) {
   const area = areaOf(ctx);
   const root = a.path ? resolveInSandbox(a.path, ctx, area) : path.resolve(ctx.cwd);
   if (overCopy(root, ctx)) { // the tree walk in the copy's container — only the hits come back
     const r = await access.glob(ctx.instance, root, { pattern: a.pattern, skip: [...SKIP_DIRS], maxFiles: MAX_WALK_FILES, maxHits: MAX_GLOB_HITS });
-    return globOutput(r.hits.map((h) => h.p), r.total);
+    return globOutput(r.hits.map((h) => h.p), r.total, r);
   }
   // With an area the start folder is opened checked — also the cwd (a root that became a link does not count).
   if (area && !targetInArea(root, area)?.isDirectory()) return "No matches.";
   const re = globToRegExp(a.pattern);
   const hits = [];
-  walkFiles(root, { area, onFile: (p) => {
+  const walk = walkFiles(root, { area, onFile: (p) => {
     const rel = path.relative(root, p);
     if (re.test(rel) || re.test(p) || re.test(path.basename(p))) {
       try { hits.push({ p, m: (area ? fs.lstatSync(p) : fs.statSync(p)).mtimeMs }); } catch { hits.push({ p, m: 0 }); }
     }
   } });
   hits.sort((x, y) => y.m - x.m);
-  return globOutput(hits.slice(0, MAX_GLOB_HITS).map((h) => h.p), hits.length);
+  return globOutput(hits.slice(0, MAX_GLOB_HITS).map((h) => h.p), hits.length, walk);
 }
 // ── Regular expressions of the model ─────────────────────────────────────────────────────────────────────────────────────
 // Grep and the BashOutput filter execute a RegExp the MODEL writes. A pattern with catastrophic backtracking (`(a+)+$`
@@ -510,6 +521,15 @@ const GREP_TYPES = {
   md: ["md", "markdown"], json: ["json"], yaml: ["yaml", "yml"], toml: ["toml"], sql: ["sql"],
   html: ["html", "htm"], css: ["css", "scss", "less"], xml: ["xml"], vue: ["vue"], svelte: ["svelte"],
 };
+// The extensions of a `type`: a known type, or one of the extensions those types hold ("tsx", "jsx") alone. Anything else is an
+// error — searching without the filter would answer a question nobody asked.
+function grepExtensions(type) {
+  if (!type) return null;
+  const t = String(type).toLowerCase().replace(/^\./, "");
+  if (Object.hasOwn(GREP_TYPES, t)) return GREP_TYPES[t];
+  if (Object.values(GREP_TYPES).some((l) => l.includes(t))) return [t];
+  throw new Error(`Unknown type "${type}" — known: ${Object.keys(GREP_TYPES).join(", ")}. For any other extension use glob, e.g. "*.txt".`);
+}
 
 async function grepTool(a, ctx) {
   const area = areaOf(ctx);
@@ -534,7 +554,7 @@ async function grepTool(a, ctx) {
   try { re = new RegExp(a.pattern, `${ci ? "i" : ""}${multiline ? "sm" : ""}g`); }
   catch (e) { throw new Error(`Invalid RegExp: ${e.message}`); }
   const includeRe = a.glob ? globToRegExp(a.glob) : null;
-  const typeExts = a.type ? GREP_TYPES[String(a.type).toLowerCase()] : null;
+  const typeExts = grepExtensions(a.type);
   const mode = ["content", "files_with_matches", "count"].includes(a.output_mode) ? a.output_mode : "content";
   const showLineNo = (a.line_numbers ?? a["-n"]) !== false;
   const ctxAfter = Math.max(0, Number(a.after_context ?? a["-A"] ?? a.context ?? a["-C"]) || 0);
@@ -543,6 +563,7 @@ async function grepTool(a, ctx) {
   const perFile = [];      // { file, count, lines: [] }
   let total = 0;
   let truncated = false;
+  let walk = null; // what the tree walk left out (null: a single file)
   const deadline = ctx.regexDeadline || newRegexDeadline(); // ONE budget for all files — and all calls of the tool round
 
   const scan = async (p) => {
@@ -582,10 +603,11 @@ async function grepTool(a, ctx) {
     if (r.error) throw new Error(r.error);
     perFile.push(...r.proFile);
     truncated = r.cutOff;
+    walk = r;
   } else if (singleFile) await scan(target);
   else {
     const files = [];
-    walkFiles(root, { onFile: (p) => files.push(p), area });
+    walk = walkFiles(root, { onFile: (p) => files.push(p), area });
     for (const p of files) {
       if (signal?.aborted) throw abortedError();
       await scan(p);
@@ -594,14 +616,14 @@ async function grepTool(a, ctx) {
   }
 
   // The cap says that it is one: skipped files are in the output.
-  const skipped = tooBig ? `\n… (${tooBig} ${tooBig === 1 ? "file" : "files"} over ${access.READ_MAX} bytes not searched)` : "";
+  const skipped = (tooBig ? `\n… (${tooBig} ${tooBig === 1 ? "file" : "files"} over ${access.READ_MAX} bytes not searched)` : "") + walkNote(walk || {});
   if (!perFile.length) return `No matches.${skipped}`;
   let out;
   if (mode === "files_with_matches") out = perFile.map((f) => f.file);
   else if (mode === "count") out = perFile.map((f) => `${f.file}:${f.count}`);
   else out = perFile.flatMap((f) => f.lines);
   if (a.head_limit > 0) out = out.slice(0, a.head_limit);
-  return clip(out.join("\n") + (truncated ? `\n… (cut off at ${MAX_GREP_MATCHES} matches)` : "") + skipped);
+  return clip(out.join("\n") + (truncated ? `\n… (cut off at ${MAX_GREP_MATCHES} matches)` : "")) + skipped;
 }
 const shellBin = () => (process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : "/bin/bash");
 

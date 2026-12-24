@@ -382,8 +382,10 @@ export function searchLines(text, pattern, slot) {
 }
 
 // The walk of the loop engine (tool-runtime.js walkFiles): stack, files in directory order, heavy and hidden folders skipped.
+// → `{ capped, omitted }` like walkFiles: the output says what was left out.
 function stackWalk(fs, path, root, o, atFile) {
   let n = 0;
+  const omitted = new Set();
   const stack = [root];
   while (stack.length) {
     const dir = stack.pop();
@@ -391,10 +393,11 @@ function stackWalk(fs, path, root, o, atFile) {
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
     for (const e of entries) {
       const p = path.join(dir, e.name);
-      if (e.isDirectory()) { if (!o.skip.includes(e.name) && !e.name.startsWith(".")) stack.push(p); }
-      else if (e.isFile()) { if (++n > o.maxFiles) return; atFile(p); }
+      if (e.isDirectory()) { if (!o.skip.includes(e.name) && !e.name.startsWith(".")) stack.push(p); else omitted.add(e.name); }
+      else if (e.isFile()) { if (++n > o.maxFiles) return { capped: true, omitted: [...omitted] }; atFile(p); }
     }
   }
+  return { capped: false, omitted: [...omitted] };
 }
 
 // Glob (tool-runtime.js globTool): hits by modification time, newest first. The paths come back RELATIVE to the root (B puts
@@ -407,7 +410,7 @@ function globCore(fs, path, root, o) {
   const anchor = o.anchor || root;
   const suffixes = Array.isArray(o.suffixes) ? o.suffixes.map((e) => "." + String(e).toLowerCase()) : null;
   const hits = [];
-  stackWalk(fs, path, root, o, (p) => {
+  const walk = stackWalk(fs, path, root, o, (p) => {
     const rel = path.relative(root, p);
     if (suffixes ? suffixes.includes(path.extname(p).toLowerCase()) : re.test(rel) || re.test(path.join(anchor, rel)) || re.test(path.basename(p))) {
       let m = 0;
@@ -416,7 +419,7 @@ function globCore(fs, path, root, o) {
     }
   });
   hits.sort((x, y) => y.m - x.m);
-  return { total: hits.length, hits: hits.slice(0, o.maxHits) };
+  return { total: hits.length, hits: hits.slice(0, o.maxHits), ...walk };
 }
 
 // Grep (tool-runtime.js grepTool, without the rendering): per file the hit lines with context. `file` is relative to the
@@ -469,9 +472,8 @@ function grepCore(fs, path, target, o) {
     total += hits.size;
     if (total >= o.maxHits) cutOff = true;
   };
-  if (individual) scan(target);
-  else stackWalk(fs, path, root, o, scan);
-  return { proFile, total, cutOff };
+  const walk = individual ? (scan(target), {}) : stackWalk(fs, path, root, o, scan);
+  return { proFile, total, cutOff, ...walk };
 }
 
 // The editor's full-text search (files.js searchFiles): recursive, binary and large files skipped; what is entered is decided
@@ -860,14 +862,14 @@ export async function erase(inst, filePath, rest = {}) {
   await run(inst, "erase", {}, [filePath], rest);
 }
 
-/** Glob in the container: `{ total, hits: [{ p, m }] }` (p absolute under `root`), newest first. `o`: { pattern, skip, maxFiles, maxHits }. */
+/** Glob in the container: `{ total, hits: [{ p, m }], capped, omitted }` (p absolute under `root`), newest first. `o`: { pattern, skip, maxFiles, maxHits }. */
 export async function glob(inst, root, o, rest = {}) {
   const r = await run(inst, "glob", { ...o, anchor: root }, [root], { timeout: DEADLINE_TREE_MS, ...rest });
-  return { total: r.total, hits: r.hits.map((t) => ({ p: path.join(root, t.rel), m: t.m })) };
+  return { total: r.total, hits: r.hits.map((t) => ({ p: path.join(root, t.rel), m: t.m })), capped: r.capped, omitted: r.omitted };
 }
 
 /**
- * Grep in the container (file or tree): `{ proFile: [{ file, count, lines }], total, cutOff }` — `file` absolute, `lines`
+ * Grep in the container (file or tree): `{ proFile: [{ file, count, lines }], total, cutOff, capped, omitted }` — `file` absolute, `lines`
  * finished lines (`<file>:<seq>:<text>`, without the number if `o.numbers` is false; "--" between the groups), as grepTool
  * builds them in B — or `{ error }` for an invalid expression. `o`: see grepCore.
  */
@@ -877,6 +879,8 @@ export async function grep(inst, target, o, rest = {}) {
   return {
     total: r.total,
     cutOff: r.cutOff,
+    capped: r.capped,
+    omitted: r.omitted,
     proFile: r.proFile.map((e) => {
       const file = e.file ? path.join(target, e.file) : target;
       return { file, count: e.count, lines: e.lines.map((z) => (z === "--" ? z : o.numbers ? `${file}${z[1]}${z[0]}${z[1]}${z[2]}` : `${file}${z[1]}${z[2]}`)) };
