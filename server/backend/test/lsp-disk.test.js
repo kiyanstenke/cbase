@@ -9,9 +9,10 @@
 //   (6) cbase writes a file itself (PUT /files/write): the server knows without any further request to the language service
 //   (7) the look: node_modules, ignored files and virtual environments stay out, both walks in B and the one for a copy agree; a list cut by
 //       a cap is never read as "deleted"; an unreadable root throws
+//   (8) a folder named `..foo` lies inside
 // Counter-tests (one sabotage each, whole file run): compare() without the note => (1) (3) (4) (6) red; diskLook without diskReconcile => (2)
 // red; writeEdit without checkClosed => (3) red; editForEditor without checkClosed => (4) red; codeRoute without folderTouched => (6) red;
-// the deleted branch without `!now.clipped` => (7) red.
+// the deleted branch without `!now.clipped` => (7) red; relativeUnder with startsWith("..") => (8) red.
 //
 // Run (from server/backend/): node --test test/lsp-disk.test.js
 import assert from "node:assert/strict";
@@ -182,4 +183,12 @@ test("(7) the look: what stays out, all walks agree, a cut list never means dele
   assert.equal(await reportDisk(s), null, "a failed look is unknown, not \"everything deleted\"");
   s.root = dir; s.disk = null;
   assert.deepEqual((await reportDisk(s)).map((c) => c.type), [2, 2], "without a baseline every file touched since the start counts");
+});
+
+test("(8) a folder whose name begins with two dots lies inside", async () => {
+  const p = project();
+  scenario({});
+  fs.mkdirSync(p.at("..foo"));
+  fs.writeFileSync(p.at("..foo/a.ts"), "export const old = 1;\n");
+  assert.deepEqual(await p.agent("rename", "..foo/a.ts", { ...OLD, newName: "fresh" }), { changed: [p.at("..foo/a.ts")] });
 });

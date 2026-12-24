@@ -86,6 +86,7 @@ export const uriOfPath = (abs) => pathToFileURL(path.resolve(String(abs))).href;
 export function relativeUnder(root, abs) {
   if (!root || !abs) return null;
   const rel = path.relative(path.resolve(root), path.resolve(abs));
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  // `..foo` is a name, only `..` as a whole part leads out.
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
   return rel.split(path.sep).join("/");
 }
