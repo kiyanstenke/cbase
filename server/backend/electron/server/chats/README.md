@@ -34,14 +34,29 @@
   activity = max(last message, `created_at`, `restored_at`) older than `days` days. Guard
   `server/backend/test/chat-auto-archive.test.js`.
 - **Child chats an agent starts** (`child-chats.js`, routes `child-routes.js` → `childChatRoutes` in the sub-table): MCP
-  `cbase_child_chat` — `POST /api/chats/:id/child-chats` (start: same place and run values as the parent, the task as a
-  `<cbase-message>` from `chat:<parent>`, optional `fork`/`worktree`), `GET …/child-chats` (the direct children with state),
-  `POST …/child-chats/:child/stop`; only the role "coding" (`../communication/sender.js`). `reportToParent` (hooks "end" and
-  "turnEnd") sends every turn end's last answer to the DIRECT parent; `childWorktreeClosed` (hook "chatClosed") removes an
-  unchanged own worktree. The link is `chats.parent_chat_id` (`../store/child-chats.js`: archive triggers, descendants); a
+  `cbase_child_chat` — `POST /api/chats/:id/child-chats` (start: same place as the parent, and its run values unless `model`/`effort`
+  name others — `../providers/model-choice.js`, the rule of `cbase_agent`; the task as a `<cbase-message>` from
+  `chat:<parent>`, optional `fork`/`worktree`/`wake`/`role`), `GET …/child-chats` (the direct children with state, report,
+  model and `owes`), `POST …/child-chats/:child/stop`, `POST …/child-chats/report` (`:id` is the child); only the role "coding"
+  (`../communication/sender.js`). `childWorktreeClosed` (hook "chatClosed") removes an unchanged own worktree. The link is `chats.parent_chat_id` (`../store/child-chats.js`: archive triggers, descendants); a
   graph run's child chat shares the column but stays `isChildChat` and is never handled here. Archive (`archive.js`
   `archiveOpenWork`: a child's open work holds the parent), delete (`?children=delete|detach`, 409 `HAS_CHILDREN`) and folder
   moves in `routes.js`. Guard `server/backend/test/child-chats.test.js`.
+- **Reports of child chats and what wakes the parent** (`child-reports.js`, its header is the rule book; states in
+  `report-states.js`, rows in `../store/chat-family.js`): the end of a child's turn alone is NOT reported. A child reports with
+  `cbase_child_chat` action `report`; the last report of a turn is delivered when that turn is over (`turnEvents`, `runOver`),
+  as ONE `<cbase-message kind="report">`, by the child's `wake` mode (each · all · never). One child: `address="chat:<id>"` and
+  `state` (done · blocked · question · error; left out for a silent child) as attributes. Several: neither, one line each,
+  `- "<title>" (chat:<id>) — <state>: <text>`, where a silent child's word is `silent`; the clients read that form, never translate it. A child that OWES a result and rests
+  without one is caught by the net, once (`settleParent`). Every event that can change the answer calls `settleSoon()`; a new
+  one must do so too, otherwise only the sweep in `server.js` finds it. Guards `chat-tree-reports.test.js`,
+  `chat-tree-restart.test.js`.
+- **The tree of a chat** (`tree.js`): root, members and their state (`GET /api/chats/:id/tree`), the fields `report`, `role`,
+  `wakeMode` on every chat object (`withFamily`), and what a run gets of it through `../runs/tree.js`: the FIXED part in the
+  system prompt (`familyPrompt`: how a child reports, the role), the changes since the chat's last turn in front of the input
+  (`treeDigest`, at most 12 lines). Only a person changes a role (`PATCH /api/chats/:id`, 403 through the fence or with an
+  agent's marker). `tree-notice.js` counts the automatic deliveries in a tree and says something at every N-th (setting
+  `/api/tree-wake-notice`); it holds nothing back. Guard `chat-tree.test.js`.
 - **Fork** (`fork.js`): `forkChat(chat, { child })` — the ONE fork (copied history, inherited session, artifacts, agenda), for
   `POST /api/chats/:id/fork` (`../runs/routes.js`) and a child chat with `fork: true`.
 - **The ONE closing path** (`erase.js`): `closeChats(chats, deleteRows)` and `deleteChatPermanently(chat)` — rows gone,

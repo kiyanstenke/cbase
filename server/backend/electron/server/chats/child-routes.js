@@ -1,7 +1,9 @@
-// Routes of an agent's child chats (./child-chats.js) — the three actions of the MCP tool cbase_child_chat:
-//   POST /api/chats/:id/child-chats                 start   { task, title?, fork?, worktree? } → 201 { chat, delivery, branch, hint }
-//   GET  /api/chats/:id/child-chats                 list    → 200 { children: [{ chatId, title, address, state, children, branch?, worktree?, createdAt }] }
+// Routes of an agent's child chats (./child-chats.js) — the four actions of the MCP tool cbase_child_chat:
+//   POST /api/chats/:id/child-chats                 start   { task, title?, fork?, worktree?, wake?, role?, model?, effort? } → 201 { chat, delivery, branch, hint }
+//   GET  /api/chats/:id/child-chats                 list    → 200 { children: [{ chatId, title, address, state, report, wake, owes, role?, provider, model,
+//                                                                              children, branch?, worktree?, createdAt }] }
 //   POST /api/chats/:id/child-chats/:child/stop     stop    → 200 { ok, stopped }
+//   POST /api/chats/:id/child-chats/report          report  { state, text, refs? } → 200 { ok, state, note } — here `:id` is the CHILD
 // `:id` is the PARENT (the calling chat). The run's markers (`ofProfile`, `workflowAgent`, `outerLoop`) come in the body or the
 // query, as with cbase_agent_send — only the role "coding" passes (403 otherwise).
 // A sub-slice of chatRoutes (./routes.js): the archive lock stands before it (an archived chat answers 409 to every POST); the
@@ -10,7 +12,7 @@
 import { NEXT, readBody, send } from "../runtime/http.js";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
-import { childChatsView, startChildChat, stopChildChat } from "./child-chats.js";
+import { childChatsView, reportChildChat, startChildChat, stopChildChat } from "./child-chats.js";
 
 const markersOf = (url) => ({
   ofProfile: url.searchParams.get("ofProfile") || "",
@@ -30,6 +32,14 @@ export async function childChatRoutes(ctx) {
   }
   if (sub === "/child-chats" && m === "GET") {
     const r = childChatsView(chat, markersOf(url));
+    return send(res, r.status, r.body);
+  }
+  if (sub === "/child-chats/report" && m === "POST") {
+    const b = await readBody(req);
+    const now = store.getChat(id);
+    if (!now) return send(res, 404, { error: "chat not found" });
+    if (now.archivedAt) return send(res, 409, { error: T("The chat is archived — read only. Restore it first."), archived: true });
+    const r = reportChildChat(now, b);
     return send(res, r.status, r.body);
   }
   const stop = m === "POST" && /^\/child-chats\/([0-9a-f-]+)\/stop$/.exec(sub);

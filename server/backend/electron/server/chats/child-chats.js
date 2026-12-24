@@ -1,22 +1,22 @@
 // Child chats an AGENT starts (MCP cbase_child_chat, mcp/tools/childchats.js): a full coding chat of its own, linked to the
 // chat whose agent started it through `chats.parent_chat_id` (store/child-chats.js) and shown indented under it. Spec decisions
-// KC1–KC17 (14.12.2026). Here: start, list, stop, the report at every turn end, and the own worktree.
+// KC1–KC17 (14.12.2026). Here: start, list, stop, and the own worktree.
 //
 //   startChildChat(parent, body)   the main agent of a coding chat (communication/sender.js role "coding", the same write
-//                                  permission as `chat:<id>`) creates a child: SAME workspace, project, folder, instance;
-//                                  ALWAYS the parent's provider, model, effort level, ultracode, persona, permissions and
-//                                  browser (KC12). The task is its first message — a `<cbase-message>` from the parent
-//                                  (runs/message-marker.js, address `chat:<parentId>`), so the child knows who asks and can
-//                                  answer —, and it starts at once (KC3). `fork: true` = a fork of the parent with its
-//                                  history (./fork.js). `worktree: true` = an own git worktree (workflows/worktree.js, kind
-//                                  "child") in which it works for good (runs/system-prompt.js resolveCwd). No count or depth
-//                                  cap of its own (KC6): the limit and storage gates of every run apply.
-//   childChatsView(parent)         its DIRECT children with their run state (KC11).
+//                                  permission as `chat:<id>`) creates a child: SAME workspace, project, folder, instance, persona,
+//                                  permissions and browser as the parent; provider, model and effort level too unless `model`/`effort`
+//                                  name others (the rule of cbase_agent, providers/model-choice.js). The task is its first
+//                                  message — a `<cbase-message>` from the parent (runs/message-marker.js, address `chat:<parentId>`),
+//                                  so the child knows who asks and can answer —, and it starts at once (KC3). `wake` = when it wakes
+//                                  the parent, `role` = fixed instructions (./tree.js familyPrompt). `fork: true` = a fork of the
+//                                  parent with its history (./fork.js) — at the same provider, the session belongs to it.
+//                                  `worktree: true` = an own git worktree (workflows/worktree.js, kind "child") in which it works
+//                                  for good (runs/system-prompt.js resolveCwd). No count or depth cap of its own (KC6): the limit
+//                                  and storage gates of every run apply.
+//   childChatsView(parent)         its DIRECT children with state, newest report, role, model and whether they still owe a result.
 //   stopChildChat(parent, id)      stops the run of one of its descendants (KC11). Archiving and deleting stay the human's.
-//   reportToParent(payload)        hooks "end" and "turnEnd" (server.js): at every turn end of an agent's child chat its last
-//                                  answer goes to its DIRECT parent as a message (cause "message", address `chat:<childId>`,
-//                                  the delivery of communication/target-chat.js) — an idle parent wakes up (KC4). With an own
-//                                  worktree the note names the branch (KC13). An archived or deleted parent gets nothing.
+//   reportChildChat(child, body)   the other direction: a child reports to its parent. What becomes of it — and that the end of a
+//                                  turn alone tells the parent nothing — is in ./child-reports.js.
 //   childWorktreeClosed(payload)   hook "chatClosed": the child chat is deleted — its worktree goes if unchanged; with work in
 //                                  it, it stays (folder and branch, for the human).
 //
@@ -26,11 +26,14 @@
 import crypto from "node:crypto";
 import * as store from "../store.js";
 import { T } from "../i18n.js";
-import { providerForChat } from "../providers/index.js";
+import { providerForChat, resolveModelRef, agentHosts } from "../providers/index.js";
+import { chooseModel, hostsHint } from "../providers/model-choice.js";
+import { defaultModelFor } from "../account/providers.js";
+import { broadcast } from "../runtime/sse.js";
+import { effortSavable } from "../workflows.js";
 import { deliverUserPrompt } from "../runs/queue.js";
 import { buildMessage } from "../runs/message-marker.js";
 import { running, stopRun } from "../runs/state.js";
-import { openAskOf } from "../runs/ask.js";
 import { maybeAutoTitle } from "../runs/post-run.js";
 import { focusedProject } from "../runs/system-prompt.js";
 import { instanceOfChat } from "../runs/instance.js";
@@ -38,24 +41,30 @@ import { locationForProject, worktreeRoot } from "../runs/runtime-location.js";
 import { messageFrame } from "../workflows/graph-message.js";
 import { createGraphWorktree, removeGraphWorktree } from "../workflows/worktree.js";
 import { senderOf } from "../communication/sender.js";
-import { forkRefusal, isChildChat } from "./genus.js";
+import { forkRefusal } from "./genus.js";
 import { forkChat } from "./fork.js";
 import { forkTooEarly, runningSession } from "../runs/session-wait.js";
 import { deleteChatPermanently } from "./erase.js";
 import { ultracodeFollowUp } from "./ultracode.js";
+import { parentStopped, reportFromChild } from "./child-reports.js";
+import { memberStarted, memberState, publicReport, withFamily } from "./tree.js";
 
 // The task: the same cap as a workflow input (16,000 characters). The title: shorter than 60 (KC16).
 export const CHILD_TASK_MAX = 16000;
 export const CHILD_TITLE_MAX = 59;
-// How much of the child's last answer the report carries — the rest it reads with cbase_agents_list (view 'chat').
-export const CHILD_REPORT_MAX = 8000;
+// The role: fixed instructions in every turn of the chat.
+export const ROLE_MAX = 2000;
 // The body fields of the start; anything else is a 400 (a typo must not silently become a default).
-const START_FIELDS = ["task", "title", "fork", "worktree", "ofProfile", "workflowAgent", "outerLoop"];
+const START_FIELDS = ["task", "title", "fork", "worktree", "wake", "role", "model", "effort", "ofProfile", "workflowAgent", "outerLoop"];
 
 const refused = (status, error, reason = "") => ({ status, body: { error, ...(reason ? { reason } : {}) } });
 
-/** Is this an agent's child chat (not a graph run's)? */
-export const isAgentChild = (chat) => Boolean(chat?.parentChatId) && !isChildChat(chat);
+/** The checked text of a role: `{ role }` ("" = none) or `{ error }`. */
+export function roleSavable(value) {
+  if (typeof value !== "string") return { error: T("role must be text") };
+  const role = value.trim();
+  return role.length > ROLE_MAX ? { error: T`role is too long (at most ${ROLE_MAX} characters)` } : { role };
+}
 
 /** The role check of every action: only the main agent of a coding chat (the same as for `chat:<id>`, communication/sender.js). */
 function roleRefusal(parent, b) {
@@ -64,15 +73,15 @@ function roleRefusal(parent, b) {
 }
 
 /**
- * Start a child chat. `b` = `{ task, title?, fork?, worktree? }` plus the run's markers. → `{ status, body }`; 201 carries
+ * Start a child chat. `b` = `{ task, title?, fork?, worktree?, wake?, role?, model?, effort? }` plus the run's markers. → `{ status, body }`; 201 carries
  * `{ chat, delivery, branch, hint }`.
  */
 export async function startChildChat(parent, b) {
   if (!b || typeof b !== "object" || Array.isArray(b)) return refused(400, T("The body is not a JSON object"));
   const unknown = Object.keys(b).filter((k) => !START_FIELDS.includes(k));
   if (unknown.length) return refused(400, T`unknown fields: ${unknown.join(", ")}`);
-  const role = roleRefusal(parent, b);
-  if (role) return role;
+  const denied = roleRefusal(parent, b);
+  if (denied) return denied;
   const task = typeof b.task === "string" ? b.task.trim() : "";
   if (!task) return refused(400, T("task missing — the child chat's first message"), "task");
   if (task.length > CHILD_TASK_MAX) return refused(400, T`task is too long (at most ${CHILD_TASK_MAX} characters)`, "task");
@@ -82,10 +91,18 @@ export async function startChildChat(parent, b) {
   for (const f of ["fork", "worktree"]) {
     if (b[f] !== undefined && typeof b[f] !== "boolean") return refused(400, T`${f} must be true or false`, f);
   }
+  if (b.wake !== undefined && !store.WAKE_MODES.includes(b.wake)) return refused(400, T`wake must be one of ${store.WAKE_MODES.join(", ")}`, "wake");
+  const role = b.role === undefined ? { role: "" } : roleSavable(b.role);
+  if (role.error) return refused(400, role.error, "role");
+  const run = runValues(parent, b);
+  if (run.error) return refused(400, run.error, run.reason);
   // A graph run's child chat is not forked (chats/genus.js) — not by an agent either.
   if (b.fork === true) {
     const r = forkRefusal(parent);
     if (r) return refused(400, r, "fork");
+    if (run.provider !== providerForChat(parent)) {
+      return refused(400, T("A fork continues the parent's session, which belongs to its provider — name a model of the same provider, or start without fork."), "model");
+    }
     // The agent forks from inside its own turn: its session may not have been read yet (runs/session-wait.js).
     if (!(await runningSession(parent.id))) return refused(409, forkTooEarly(), "fork");
   }
@@ -96,9 +113,9 @@ export async function startChildChat(parent, b) {
   const interim = title || task.split("\n").map((l) => l.trim()).find(Boolean).slice(0, CHILD_TITLE_MAX);
   const child = b.fork === true
     ? forkChat(parent, { child: { title: interim, parentChatId: parent.id } })
-    : createFresh(parent, interim);
+    : createFresh(parent, interim, run);
   // `titled`: an agent's title stays (no title model renames it later); without one the title model names it (below).
-  store.updateChat(child.id, { titled: title ? 1 : 0 });
+  store.updateChat(child.id, ultracodeFollowUp(child, { titled: title ? 1 : 0, ...(b.fork === true ? { model: run.model, effort: run.effort } : {}) }));
 
   let branch = null;
   if (b.worktree === true) {
@@ -113,25 +130,62 @@ export async function startChildChat(parent, b) {
     }
   }
 
+  // Before its first turn: the turn's instructions name the wake mode and the role.
+  store.setWakeMode(child.id, b.wake || "each");
+  store.setChatRole(child.id, role.role);
+  store.setOwes(child.id);
+  memberStarted(parent.id, child.id);
   const block = buildMessage({ from: (parent.title || "Chat").trim(), kind: "agent", address: `chat:${parent.id}`, text: task });
   const delivery = deliverUserPrompt(store.getChat(child.id), { prompt: `${messageFrame()}\n${block}`, display: block, cause: "message" });
   if (!title) void maybeAutoTitle(store.getChat(child.id), task, "").catch(() => {});
   return {
     status: 201,
     body: {
-      chat: store.getChat(child.id), delivery: { ok: delivery?.ok !== false, queued: Boolean(delivery?.queued) }, branch,
-      hint: T`The child chat ${child.id} runs on its own. At the end of each of its turns its last answer arrives here as a message from chat:${child.id} — do not poll. Follow-up messages: cbase_agent_send to "chat:${child.id}". Its state: cbase_child_chat with action "list"; stop it with action "stop".`,
+      chat: withFamily(store.getChat(child.id)), delivery: { ok: delivery?.ok !== false, queued: Boolean(delivery?.queued) }, branch,
+      hint: startHint(child.id, b.wake || "each"),
     },
   };
 }
 
-// A fresh child: the parent's place and run values, through the ONE ultracode rule.
-function createFresh(parent, title) {
+function startHint(id, wake) {
+  const comes = wake === "never"
+    ? T("It does not wake you; its newest report is in front of your next turn's input.")
+    : wake === "all"
+      ? T("Its result arrives here by itself together with those of the other children started with wake 'all', once none is missing; blocked, a question or an error arrives at once.")
+      : T("It reports here by itself when it is done, blocked, has a question or fails.");
+  return T`The child chat ${id} runs on its own — do not poll. ${comes} The end of a turn alone is not reported. Follow-up messages: cbase_agent_send to "chat:${id}". Its state: cbase_child_chat with action "list"; stop it with action "stop".`;
+}
+
+/** Provider, model and level of the child: the named ones, otherwise the parent's. → also `{ error, reason }`. */
+function runValues(parent, b) {
+  const own = { provider: providerForChat(parent), model: parent.model || "", effort: parent.effort };
+  const out = { ...own };
+  if (b.model !== undefined) {
+    if (typeof b.model !== "string") return { error: T("model must be text"), reason: "model" };
+    if (b.model.trim()) {
+      try {
+        Object.assign(out, chooseModel(b.model.trim(), own, {
+          resolveRef: resolveModelRef, defaultModel: (p) => { try { return defaultModelFor(p) || ""; } catch { return ""; } },
+          hint: () => hostsHint(agentHosts(), own.provider),
+        }));
+      } catch (e) { return { error: String(e?.message || e), reason: "model" }; }
+    }
+  }
+  if (b.effort !== undefined && b.effort !== "") {
+    const u = effortSavable(b.effort);
+    if (u.kind !== "level") return { error: u.error || T("effort must be a level"), reason: "effort" };
+    out.effort = u.level;
+  }
+  return out;
+}
+
+// A fresh child: the parent's place, through the ONE ultracode rule.
+function createFresh(parent, title, run) {
   const now = Date.now();
   return store.createChat(ultracodeFollowUp(null, {
     id: crypto.randomUUID(), workspaceId: parent.workspaceId, projectId: parent.projectId || null, folderId: parent.folderId || null,
-    title, profile: parent.profile, kind: "normal", model: parent.model, permissionMode: parent.permissionMode,
-    effort: parent.effort, ultracode: parent.ultracode, provider: providerForChat(parent), browserMode: parent.browserMode,
+    title, profile: parent.profile, kind: "normal", model: run.model, permissionMode: parent.permissionMode,
+    effort: run.effort, ultracode: parent.ultracode, provider: run.provider, browserMode: parent.browserMode,
     instance: parent.instance || null, parentChatId: parent.id, createdAt: now, updatedAt: now,
   }));
 }
@@ -142,9 +196,12 @@ export function childChatsView(parent, markers = {}) {
   if (role) return role;
   const children = store.childChatIds(parent.id).map((id) => store.getChat(id)).filter(Boolean).map((c) => {
     const wt = store.chatWorktree(c.id);
+    const family = store.familyOf(c.id);
     return {
       chatId: c.id, title: c.title, address: `chat:${c.id}`,
-      state: c.archivedAt ? "archived" : running.has(c.id) ? "running" : openAskOf(c.id) ? "waiting_for_human" : "idle",
+      state: c.archivedAt ? "archived" : memberState(c),
+      report: publicReport(store.lastReport(c.id)), wake: family.wakeMode, owes: family.owes,
+      ...(family.role ? { role: family.role } : {}), provider: providerForChat(c), model: c.model || "",
       children: store.childChatIds(c.id).length,
       ...(wt ? { branch: wt.branch, worktree: wt.dir } : {}),
       createdAt: c.createdAt,
@@ -160,48 +217,28 @@ export function stopChildChat(parent, childId, markers = {}) {
   if (!store.chatDescendantIds(parent.id, { archive: "including" }).includes(String(childId || ""))) {
     return refused(404, T("rejected: not a child chat of this chat"), "unknown");
   }
+  if (!running.has(childId)) parentStopped(childId);
   if (!running.has(childId)) return { status: 200, body: { ok: true, stopped: false, note: T("no run is running") } };
   stopRun(childId, { by: "parent" });
   return { status: 200, body: { ok: true, stopped: true } };
 }
 
-// The id of the newest history row already reported per child — "end" after a "turnEnd" without a new turn (background
-// work ended on its own) must not send the same answer twice. In memory: after a restart at most one repetition.
-const reportedUntil = new Map();
+/** A child reports to its parent. `b` = `{ state, text, refs? }` plus the run's markers. */
+export function reportChildChat(child, b) {
+  if (!b || typeof b !== "object" || Array.isArray(b)) return refused(400, T("The body is not a JSON object"));
+  return roleRefusal(child, b) || reportFromChild(child, b);
+}
 
-/** Hooks "end"/"turnEnd": the child's last answer to its direct parent — only an answer of THIS turn (after its input). */
-export function reportToParent({ chat, error, parked } = {}) {
-  const child = chat?.id ? store.getChat(chat.id) : null;
-  if (!isAgentChild(child)) return;
-  const parent = store.getChat(child.parentChatId);
-  if (!parent || parent.archivedAt) return; // deleted or archived: nothing is delivered (no agent brings it back)
-  const last = store.messageStats(child.id).lastId;
-  if (!last || reportedUntil.get(child.id) === last) return;
-  reportedUntil.set(child.id, last);
-  // The newest assistant row counts only if it is newer than the newest user row (the turn's input): a turn that failed
-  // or parked before answering must not pass off the previous turn's answer — or, in a `fork: true` child, the parent's
-  // own copied one — as its result.
-  const answerRow = store.lastLimitUntil(child.id, Number.MAX_SAFE_INTEGER, ["assistant"]);
-  const answerId = answerRow > store.lastLimitUntil(child.id, Number.MAX_SAFE_INTEGER, ["user"]) ? answerRow : 0;
-  const answer = answerId ? String(store.getMessageRow(child.id, answerId)?.text || "").trim() : "";
-  const cut = answer.length > CHILD_REPORT_MAX;
-  const wt = store.chatWorktree(child.id);
-  const text = [
-    T("The child chat ended its turn."),
-    ...(parked ? [T("It stopped at a usage limit and continues on its own once the limit resets.")] : []),
-    ...(error && !parked ? [T`It ended with an error: ${String(error).slice(0, 500)}`] : []),
-    ...(wt ? [T`It works in its own worktree on the branch ${wt.branch} (${wt.dir}) — merge it if your task needs that.`] : []),
-    answer ? `${T("Its last answer")}:\n${cut ? `${answer.slice(0, CHILD_REPORT_MAX)}\n${T("[… cut — read the rest with cbase_agents_list, view 'chat']")}` : answer}` : T("It gave no final answer."),
-  ].join("\n");
-  const block = buildMessage({ from: (child.title || "Chat").trim(), kind: "agent", address: `chat:${child.id}`, text });
-  const r = deliverUserPrompt(parent, { prompt: `${messageFrame()}\n${block}`, display: block, cause: "message", toolLimit: true });
-  if (r?.ok === false) console.log(`[child-chats] ${child.id}: report to ${parent.id} not delivered — ${r.error || "refused"}`);
+/** A person sets the role of a chat ("" takes it away). It applies from the next turn. */
+export function chatRoleSet(chatId, role) {
+  if (store.familyOf(chatId).role === role) return;
+  store.setChatRole(chatId, role);
+  broadcast({ type: "chat_meta", chatId });
 }
 
 /** Hook "chatClosed": the own worktree of a deleted child chat goes if unchanged; with work in it, it stays. */
 export function childWorktreeClosed({ chatId } = {}) {
   const info = chatId ? store.chatWorktree(chatId) : null;
-  reportedUntil.delete(chatId);
   if (!info) return;
   store.deleteChatWorktree(chatId);
   void removeGraphWorktree(info).then((r) => {

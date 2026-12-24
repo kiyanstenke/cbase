@@ -33,6 +33,10 @@ import { effortSavable, ultracodeSavable } from "../workflows.js";
 import { ultracodeFollowUp } from "./ultracode.js";
 import { chatCreation } from "./creation.js";
 import { WINDOW_PARAM, truncateRows, logWindow, willWindow } from "./log-window.js";
+import { chatTreeView, withFamilies, withFamily } from "./tree.js";
+import { treeWakeNotice } from "./tree-notice.js";
+import { settleSoon } from "./child-reports.js";
+import { chatRoleSet, roleSavable } from "./child-chats.js";
 import { JOB_NOTIFICATIONS, chatJobField } from "../scheduled/chat-field.js";
 import { NEXT, attachmentMime, dispositionHeader, supplyFile, readBody, readRawBody, safeFileName, send, serveRanged } from "../runtime/http.js";
 import { servingHeader } from "../runtime/serving.js";
@@ -319,6 +323,7 @@ export async function chatListRoute(ctx) {
           // The chat's scheduled job (scheduled/chat-field.js) — the clock in the chat list; `null` without a job.
           c.job = chatJobField(c);
         }
+        withFamilies(rows); // `report`, `role`, `wakeMode` (./tree.js)
         return send(res, 200, rows);
       }
   return NEXT;
@@ -539,7 +544,9 @@ export async function coreChatRoutes(ctx) {
         // agent started this one — else null. Every chat JSON carries it (mapChat). `instancePinned`: only GET says it — true for
         // a graph run's child, which works fixed in the instance its run began in (runs/instance-switch.js, 409 INSTANCE_PINNED);
         // an agent's child switches like any chat. The lists never hold a graph child, so they leave the field out.
-        if (sub === "" && m === "GET") return send(res, 200, { ...chat, instancePinned: isChildChat(chat) });
+        if (sub === "" && m === "GET") return send(res, 200, { ...withFamily(chat), instancePinned: isChildChat(chat) });
+        // The whole tree this chat belongs to (./tree.js): the same answer for every member.
+        if (sub === "/tree" && m === "GET") return send(res, 200, chatTreeView(id, treeWakeNotice()));
         if (sub === "" && m === "PATCH") {
           const b = await readBody(req);
           if (archivedNow(id)) return send(res, 409, archiveLock());
@@ -606,6 +613,16 @@ export async function coreChatRoutes(ctx) {
           if (!chat.specialRole && (b.effortChoice === true
             || ("effort" in fields && fields.effort !== (chat.effort || ""))
             || ("ultracode" in fields && fields.ultracode !== (chat.ultracode ? 1 : 0)))) fields.effortOwn = 1;
+          // The role: fixed instructions of this chat, set by its parent at the start — changed only by a person. Whoever comes through
+          // the fence or names itself an agent is none.
+          let roleNew = null;
+          if (b.role !== undefined) {
+            if (ctx.fence || b.ofProfile || b.workflowAgent || b.outerLoop) return send(res, 403, { error: T("Only the person changes a chat's role.") });
+            const r = roleSavable(b.role);
+            if (r.error) return send(res, 400, { error: r.error });
+            if (!archivable(chat)) return send(res, 400, { error: T("Only a coding chat has a role.") });
+            roleNew = r.role;
+          }
           if (typeof b.goal === "string") fields.goal = b.goal.slice(0, TARGET_MAX);
           // Pause the goal: a boolean (else 400), and `true` only with a goal that is not empty AFTER this PATCH (the one
           // sent along counts, else the stored one) — a pause without a goal would halt nothing and silently survive until
@@ -758,7 +775,9 @@ export async function coreChatRoutes(ctx) {
           }
           // What waits for the old provider's limit — last: a parked run that starts now sees every field of this PATCH.
           if ("provider" in fields) await parkedAfterSwitch(updated);
-          return send(res, 200, updated);
+          if (roleNew !== null) chatRoleSet(id, roleNew);
+          if (fields.parentChatId === null) settleSoon(); // it left its family: what the parent waited for may be complete now
+          return send(res, 200, withFamily(updated));
         }
         if (sub === "" && m === "DELETE") {
           // Child chats (store/child-chats.js): a chat with agent-started descendants is not deleted without a choice —

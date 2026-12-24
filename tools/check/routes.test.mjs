@@ -211,6 +211,7 @@ const NEW_SINCE_SPLIT = [
   "/api/workspaces/{ws}/skill-catalog", // count and token cost of the catalog of a level (toolchain/routes.js) — 400 on an unknown `area`, never 404
   "/api/cpu-saver", // the switch "save compute" (settings/routes.js) — always 200 with { enabled }
   "/api/chat-auto-archive", // the setting of the auto-archive (settings/routes.js) — always 200 with { enabled, days }
+  "/api/tree-wake-notice", // the setting of the notice about chats that write to each other (settings/routes.js) — always 200 with { treeWakeNotice, preset, max }
   "/api/workspaces/{ws}/skill-history", // the history of the skill changes (toolchain/skill-routes.js)
   "/api/workspaces/{ws}/skill-deleted", // "recently deleted": the delete entries whose skill is missing
   "/api/workspaces/{ws}/skill-requests", // the delete requests of the agents

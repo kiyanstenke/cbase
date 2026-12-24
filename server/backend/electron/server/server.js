@@ -192,7 +192,11 @@ import { agentScanRoots, foreignProfileLock, setBrowserChatInstance } from "./pr
 import { setSupersededSource, setServicesSeam, startDesiredServices, stopService } from "./services.js";
 import { servicesSeam, nativeServicesStatus } from "./projectbox/services.js";
 import { setBackendAccess } from "./runs/backend-access.js";
-import { childWorktreeClosed, reportToParent } from "./chats/child-chats.js";
+import { childWorktreeClosed } from "./chats/child-chats.js";
+import { parkedOver, reportsAtServerStart, reportsRestartGrace, runEnded, runOver, settleSoon, turnEvents } from "./chats/child-reports.js";
+import { digestSeen, familyPrompt, treeDigest } from "./chats/tree.js";
+import { setTreeSource } from "./runs/tree.js";
+import { setTurnStepObserver } from "./runs/human-input.js";
 import { isQuestionChat, questionRunKind } from "./questions/run-kind.js";
 import { questionRoutes } from "./questions/routes.js";
 import { noteRoutes } from "./notes/routes.js";
@@ -434,7 +438,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   setLayoutReader(layoutReader);
   setLayoutRowsReader(layoutRow); // the project list's row (`layout`)
   setUploadObserver((pid) => checkBackLayout(pid));
-  setWorkEmptyObserver((chatId) => { layoutAfterChat(chatId); scheduledWorkEmpty(chatId); });
+  setWorkEmptyObserver((chatId) => { layoutAfterChat(chatId); scheduledWorkEmpty(chatId); settleSoon(); });
   // The editor's language service: its servers end at the lock of a project or instance and at its stop (projectbox/idle.js, where
   // the terminals end with a message), and while a project is locked or relocating none starts (the same situation as for a new
   // terminal, devtools/routes.js). A relocation's plan takes their groups in B out of the process search
@@ -476,7 +480,12 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
   // the archive (runs/archive.js); closing it here is the safety net if a path ever archives past that check.
   setArchiveObserver((chatIds) => {
     for (const id of chatIds) { closeMonitors(id); closeWakeup(id); }
+    settleSoon(); // an archived child chat owes its parent nothing any more
   });
+  // Trees of chats: what a run carries of its family (runs/tree.js), and the turns inside a run, whose end no hook reports
+  // (chats/child-reports.js).
+  setTreeSource({ prompt: familyPrompt, digest: treeDigest, seen: digestSeen });
+  setTurnStepObserver(turnEvents);
   // A chat's wakeup delivers its continuation through the ONE wake path — cause "wakeup", silent (no user row). runs/wakeup.js does
   // not import queue.js (cycle guard), hence this connector.
   setWakeupDelivery((chatId, text) => {
@@ -643,7 +652,9 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     // Captures at turn end: what the chat's agents recorded with cbase_screenshot or cbase_recording_* stands as a card behind the
     // turn's last answer (chats/captures-show.js). On this kind because it fires at EVERY outcome, also before a queued follow-up
     // turn (like "git-view"); registered behind the two.
-    registerHook("beforeRunBroadcast", capturesShowHook, { name: "captures-show" });
+    // In the same subscriber (the hook sequence is part of the golden) a child chat's turn is over: its report counts
+    // (chats/child-reports.js) — here for the same reason, a report does not wait for the turns queued behind it.
+    registerHook("beforeRunBroadcast", (e) => { runOver(e); return capturesShowHook(e); }, { name: "captures-show" });
     // The real beginning of a scheduled run (do-run.js behind turnBegins) — `startedAt`.
     registerHook("turnStart", scheduledTurnStart, { name: "scheduled" });
     // Outer-loop agents with the switch "Cancel on new message": a turn in the observed chat cancels their open runs on this cha
@@ -654,17 +665,16 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     registerHook("end", outerLoopEndHook, { name: "outer-loop" });
     registerHook("end", scheduledWorkEnd, { name: "scheduled" });                   // an occurrence that delegated closes at work end
     registerHook("turnEnd", outerLoopEndHook, { name: "outer-loop" });
-    // An agent's child chat reports to its direct parent at EVERY turn end — "end" and "turnEnd" alike (a child with background
-    // work still open has ended its turn too); the parent wakes if it is idle (chats/child-chats.js). After the outer loop and
-    // the scheduled end: their places stay.
-    registerHook("end", reportToParent, { name: "child-chats" });
+    // The work of a chat has ended: does a parent wait for this child chat and hear nothing more (chats/child-reports.js, the net)?
+    // Also the turn the restart gave up. After the outer loop and the scheduled end: their places stay.
+    registerHook("end", runEnded, { name: "child-chats" });
     // Before it, a scheduled run that only a standing watch would still hold (one subscriber: the hook sequence is part of the golden).
-    registerHook("turnEnd", (e) => { scheduledTurnEnd(e); reportToParent(e); }, { name: "child-chats" });
+    registerHook("turnEnd", (e) => { scheduledTurnEnd(e); runEnded(e); }, { name: "child-chats" });
     registerHook("afterLimitCancel", scheduledDismissedHook, { name: "scheduled-end" });    // the parked continuation of an occurrence
     registerHook("inputDismissed", scheduledInputDismissed, { name: "scheduled" });       // queue.js cancelRunInpu
     // The workflow that hung on the wait row, and the one its parked turn had only earmarked (one subscriber: the hook sequence is
     // part of the golden).
-    registerHook("afterLimitCancel", (e) => { workflowDismissedHook(e); graphLimitCancelHook(e); }, { name: "workflow-end" });
+    registerHook("afterLimitCancel", (e) => { workflowDismissedHook(e); graphLimitCancelHook(e); parkedOver(e); }, { name: "workflow-end" });
     registerHook("afterCompactResume", workflowContinueHook, { name: "workflow-continue" });
     // Switches:
     registerSwitch("followUpRun", followUpRunSwitch, { name: "workflow-response" });
@@ -727,7 +737,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     // notice.
     registerHook("chatClosed", graphChatClosed, { name: "graph-workflows" });
     // The own worktree of a deleted agent child chat: removed if unchanged, otherwise it stays (chats/child-chats.js).
-    registerHook("chatClosed", childWorktreeClosed, { name: "child-chats" });
+    // And a sibling that is gone holds nobody's results back.
+    registerHook("chatClosed", (e) => { childWorktreeClosed(e); settleSoon(); }, { name: "child-chats" });
     // The cores of outer-loop runs on this chat go silent, quiet clocks and follow-up marks are dropped — chats/delete.js cleanUp
     // deletes the rows afterwards; a returning run writes nothing.
     registerHook("chatClosed", outerLoopChatClosed, { name: "outer-loop" });
@@ -1028,6 +1039,7 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
     try { lateBookingRestartGrace(); } catch (e) { console.error("[consumption] late booking:", e?.message || e); }
     // Load the wakeups of the last server run into memory (runs/wakeup.js) — BEFORE `listen`: a wakeup set in the first seconds
     // would otherwise write the stock without the rows not yet loaded. The restart grace sets the clocks.
+    try { reportsAtServerStart(); } catch (e) { console.error("[child-reports] start:", e?.message || e); }
     try { const n = loadWakeup(); if (n) console.log(`[wakeup] ${n} wakeup(s) loaded from the last server run`); } catch (e) { console.error("[wakeup] loading:", e?.message || e); }
   }).then(() => new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -1058,6 +1070,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
         try { copiesWakeRestartGrace(); } catch (e) { console.error("[stacks] restart grace (wake-up call):", e?.message || e); }
         try { graphEndsRestartGrace(); } catch (e) { console.error("[graph-background] restart grace:", e?.message || e); }
         try { graphStartsRestartGrace(); } catch (e) { console.error("[graph-start] restart grace:", e?.message || e); }
+        // Last, when everything that goes on runs again: what the child chats still owe their parents (chats/child-reports.js).
+        try { reportsRestartGrace(); } catch (e) { console.error("[child-reports] restart grace:", e?.message || e); }
         restartGraces += 1;
       }, restartGraceMs());
       restartGrace.unref?.();
@@ -1071,6 +1085,8 @@ export function startServer({ port, dataRoot, webDir, pickDirectory, notify }) {
       // a usage limit that a newer measurement shows free (runs/park-early.js).
       const sweeper = setInterval(() => {
         try { sweepAutoContinues(); } catch (e) { console.error("[limit] Sweep:", e?.message || e); }
+        // A child chat that came to rest without an event (a goal check, a wakeup taken back).
+        settleSoon();
         try { wakeGateWaitingIfFree(); } catch (e) { console.error("[limit] gate wake-up (workflows):", e?.message || e); }
         try { wakeOuterLoopAtGate(); } catch (e) { console.error("[limit] gate wake-up (outer loop):", e?.message || e); }
         wakeParkedIfFree().catch((e) => console.error("[limit] early wake-up (parked agents):", e?.message || e));

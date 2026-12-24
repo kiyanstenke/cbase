@@ -11,6 +11,9 @@ import { T } from "../i18n.js";
 // follows its orchestrator — not archived on its own, in no folder, not forked.
 export const isChildChat = (chat) => Boolean(store.graphStartOfChild(chat.id));
 
+/** Is this the child chat an AGENT started (./child-chats.js) — not a graph run's? Only these and their parents form a tree. */
+export const isAgentChild = (chat) => Boolean(chat?.parentChatId) && !isChildChat(chat);
+
 // Archivable are coding chats — never an app agent or a manager conversation, and never a child chat of a background
 // run. The same set is that of the chats allowed in a folder and that can be forked.
 export const archivable = (chat) => chat.kind === "normal" && !chat.specialRole && !isChildChat(chat);

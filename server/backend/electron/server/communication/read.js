@@ -36,6 +36,7 @@ import { running } from "../runs/state.js";
 import { openAskOf } from "../runs/ask.js";
 import { CHAT_STATUS_ROLES, chatStatusRow } from "./chat-status.js";
 import { readableReason } from "./visibility.js";
+import { withFamily } from "../chats/tree.js";
 import { summaryOnDemand } from "./retrieval.js";
 import { workflowAgentsList } from "../dynworkflows/message.js";
 import { graphRunsSummary } from "../workflows/graph-message.js";
@@ -146,6 +147,11 @@ function readableChats(reader, { archive = "including" } = {}) {
 /** The note in the responses: text, time, source and the agent — foreign text like everything from chats (`note` of the view). */
 const noteEntry = (n) => (n ? { text: n.text, at: n.at, source: NOTE_SOURCE, agentId: n.agentId } : null);
 
+/** A chat of a tree: what it reported last and its role — only where there is something. */
+function familyEntry(c) {
+  const { report, role } = withFamily(c);
+  return { ...(report ? { report } : {}), ...(role ? { role } : {}) };
+}
 const chatEntry = (c) => ({
   id: c.id, title: c.title || "", projectId: c.projectId || null,
   ...(c.projectName ? { project: c.projectName } : {}),
@@ -153,6 +159,7 @@ const chatEntry = (c) => ({
   created: Number(c.createdAt) || 0, lastActivity: activity(c),
   messages: c.userTurns || 0, rows: c.lines || 0,
   ...runSituation(c.id),
+  ...familyEntry(c),
   // With a summarizer note, it stands instead of the first user message.
   ...(c.note ? { note: noteEntry(c.note) } : c.firstMessage ? { firstMessage: c.firstMessage } : {}),
   // ONLY for archived chats: active entries stay character-identical.

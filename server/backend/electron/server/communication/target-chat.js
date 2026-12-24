@@ -16,7 +16,8 @@
 //                              message never closes or answers one (runs/question-history.js closesCard). The one wait:
 //                              a workflow chat at its gate (queue.js — the message comes after the human's answer).
 //   sender's card              a `message_out` row in the SENDING chat (sent-card.js), live as harness/message_out.
-// No loop brake: turn and token limits bound a back and forth, as in Claude Code.
+// No loop brake: turn and token limits bound a back and forth, as in Claude Code. Within a tree of chats it is counted and noted
+// (chats/tree-notice.js), never held. A message of the direct parent makes a child chat owe a result (chats/child-reports.js).
 
 import * as store from "../store.js";
 import { T } from "../i18n.js";
@@ -24,6 +25,8 @@ import { sse } from "../runtime/sse.js";
 import { deliverUserPrompt } from "../runs/queue.js";
 import { buildMessage } from "../runs/message-marker.js";
 import { isChildChat } from "../chats/genus.js";
+import { messageSent } from "../chats/child-reports.js";
+import { nextWake, sameTree } from "../chats/tree-notice.js";
 import { graphChildRun, graphResponseText, messageFrame, messageToNode } from "../workflows/graph-message.js";
 import { writePermissionToChats } from "./sender.js";
 import { readableReason } from "./visibility.js";
@@ -78,11 +81,15 @@ export async function sendToChat({ from, role, chatId, text, files }) {
   if (reason) return denied(403, `rejected: ${reason}`);
   if (target.archivedAt) return denied(409, T("rejected: the chat is archived — no agent brings it back"));
 
-  const r = deliverUserPrompt(target, { prompt, display: block, cause: "message", toolLimit: true });
+  // Between two chats of one tree the delivery is counted, and a long back and forth carries a sentence (chats/tree-notice.js).
+  const wake = sameTree(from.id, target.id) ? nextWake(target.id) : null;
+  const r = deliverUserPrompt(target, { prompt: wake?.sentence ? `${prompt}\n${wake.sentence}` : prompt, display: block, cause: "message", toolLimit: true });
   if (!r?.ok) {
     if (r?.archived || r?.onlyReadable) return denied(409, String(r.error || T("rejected: the chat accepts nothing")));
     return denied(400, String(r?.error || T("rejected: not delivered")));
   }
+  wake?.count();
+  messageSent(from.id, target);
   writeSentCard(from, target, content);
   const { state, text: waits } = deliveryAnswer(target.id, r);
   if (waits) return sent(state, waits);

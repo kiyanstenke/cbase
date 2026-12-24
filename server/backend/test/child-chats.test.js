@@ -6,12 +6,13 @@
 //   (2) start through the REAL MCP server: the child inherits provider, model, effort, ultracode, project, folder and instance,
 //       carries `parentChatId` (GET and the list), its first message is a <cbase-message> from chat:<parent>, it ran a turn;
 //       it is no graph child (isChildChat false, archivable, in the list)
-//   (3) report: at the child's turn end its last answer goes to its DIRECT parent (address chat:<child>) and the idle parent
-//       runs a turn; a grandchild reports to the child, never to the grandparent; an archived parent gets nothing
+//   (3) report: what a child reports goes to its DIRECT parent (address chat:<child>) and the idle parent runs a turn; a grandchild
+//       reports to the child, never to the grandparent; an archived parent gets nothing. The end of a turn alone is not reported — when
+//       and how the parent wakes: chat-tree-reports.test.js, chat-tree-restart.test.js
 //   (4) refusals: role (subagent, workflow agent) 403, task missing/too long, title of 60 characters, unknown field, non-boolean
 //       fork 400; list and stop reach only descendants; an agent's title stays, without one the title model names the child
-//   (5) fork: true copies the parent's history before the task, but not the parent's goal; a turn that parks before answering
-//       reports "no final answer" and the limit — never the copied parent answer; a graph child is not forked (400)
+//   (5) fork: true copies the parent's history before the task, but not the parent's goal; a silent child's last
+//       answer is one of its own newest input — never the copied parent answer; a graph child is not forked (400)
 //   (6) archive: a running child is open work of the parent (409 reason "children"); the precheck names `children`; archiving
 //       takes every descendant along (same timestamp); the human's restore brings them back, an individually archived child
 //       stays; work in the parent (fetchBack) does not resurrect them; restoring a child brings its parent back; auto-archive
@@ -29,8 +30,8 @@
 //   store/child-chats.js: backfill statement emptied                             => (1) red (parent_chat_id stays NULL)
 //   chats/child-chats.js createFresh: model/effort not inherited                  => (2) red
 //   chats/child-chats.js: buildMessage address `chat:<parent>` dropped            => (2) red (no reply address)
-//   server.js: registerHook("end", reportToParent) removed (and turnEnd)          => (3) red (no report at the parent)
-//   chats/child-chats.js reportToParent: `child.parentChatId` → root of the family => (3) red (grandchild reports to the root)
+//   chats/child-reports.js reportFromChild: a report without a running turn not closed => (3) red (no report at the parent)
+//   chats/child-reports.js settleParent: the top of the tree instead of the direct parent => (3) red (the grandchild's report misses it)
 //   chats/child-chats.js roleRefusal: always null                                 => (4) red (subagent gets 201)
 //   chats/child-chats.js: maybeAutoTitle not called                               => (4) red (the untitled child keeps its line)
 //   chats/archive.js archiveOpenWork: descendants not asked                       => (6) red (archived despite the running child)
@@ -40,7 +41,7 @@
 //   store/chats.js deleteChat: childChatsMoveUp removed                           => (7) red (detached child names a missing parent)
 //   chats/routes.js PATCH: descendants not moved                                  => (8) red
 //   chats/fork.js: the goal copied into a child                                  => (5) red
-//   chats/child-chats.js reportToParent: newest assistant row of the history     => (5) red (stale answer in the report)
+//   chats/child-reports.js silentPart: newest assistant row of the history       => (5) red (stale answer in the message)
 //   store/child-chats.js descendantsSql: NOT_GRAPH_CHILD dropped                 => (6) red (the graph child is archived)
 //   chats/routes.js PATCH: projectMoved not detaching                            => (8) red
 //   chats/routes.js folderLocks: openWork instead of archiveOpenWork             => (8) red (folder archived over the child)
@@ -60,7 +61,7 @@ import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js";
 import { initChildChatSchema } from "../electron/server/store/child-chats.js";
 import { isChildChat, archivable } from "../electron/server/chats/genus.js";
-import { reportToParent } from "../electron/server/chats/child-chats.js";
+import { settleSoon } from "../electron/server/chats/child-reports.js";
 import { fetchBack } from "../electron/server/runs/archive.js";
 import { running } from "../electron/server/runs/state.js";
 import { resolveCwd } from "../electron/server/runs/system-prompt.js";
@@ -81,6 +82,8 @@ const erase = (base, chatId, q = "") => json(`${base}/api/chats/${chatId}${q}`, 
 // The messages a chat got from `chat:<from>` (agent communication form).
 const reportsFrom = async (base, chatId, from) => (await log(base, chatId))
   .filter((z) => z.role === "user" && isMessage(z.text) && readMessage(z.text).address === `chat:${from}`).map((z) => readMessage(z.text));
+// The child's report, as its MCP server sends it — the fake CLI here calls no tools.
+const report = (base, childId, body = {}) => ok(`${base}/api/chats/${childId}/child-chats/report`, { method: "POST", body: JSON.stringify({ state: "done", text: "REPORTED", ...body }) });
 // A child that the test sets up through the route with the parent's run as caller (role "coding").
 async function child(base, parentId, body = {}) {
   const r = await start(base, parentId, { task: "child task", title: "Kid", ...body });
@@ -108,7 +111,7 @@ test("(1) schema: parent_chat_id is backfilled from the background rows of graph
   });
 });
 
-test("(2)+(3) start through the MCP server: inherits run values and place, a <cbase-message> from the parent, a turn; reports at every turn end to the DIRECT parent", async () => {
+test("(2)+(3) start through the MCP server: inherits run values and place, a <cbase-message> from the parent, a turn; reports go to the DIRECT parent", async () => {
   await withServer(async ({ base, wsPath, projPath, waitForQuiet, turns }) => {
     const ws = await makeWorkspace(base, "Kids", wsPath);
     const proj = await makeProject(base, ws.id, projPath);
@@ -147,9 +150,13 @@ test("(2)+(3) start through the MCP server: inherits run values and place, a <cb
     assert.equal(listed.find((x) => x.id === c.id)?.parentChatId, parent.id, "the list carries parentChatId");
     assert.equal(listed.find((x) => x.id === parent.id)?.parentChatId, null);
 
-    // (3) the report: the child's last answer ("OK" from the fake CLI) at the parent, and the idle parent ran a turn with it.
-    const [report] = await waitFor(async () => { const r = await reportsFrom(base, parent.id, c.id); return r.length ? r : null; }, "report at the parent");
-    assert.match(report.text, /OK/);
+    // (3) the child reported nothing and rests: the net brings its last answer ("OK" from the fake CLI) once, and the idle parent ran a
+    // turn with it; a report of its own comes with its text.
+    const [silent] = await waitFor(async () => { const r = await reportsFrom(base, parent.id, c.id); return r.length ? r : null; }, "the net at the parent");
+    assert.match(silent.text, /OK/);
+    await report(base, c.id);
+    const second = await waitFor(async () => { const r = await reportsFrom(base, parent.id, c.id); return r.length > 1 ? r[1] : null; }, "report at the parent");
+    assert.match(second.text, /REPORTED/);
     assert.ok(turns().some((t) => String(t.text).includes(`address="chat:${c.id}"`)), "the parent was woken with the report");
 
     // A grandchild reports to its parent (the child), never to the grandparent.
@@ -158,10 +165,11 @@ test("(2)+(3) start through the MCP server: inherits run values and place, a <cb
     assert.equal((await reportsFrom(base, c.id, g.id)).length >= 1, true, "the grandchild reports to the child");
     assert.deepEqual(await reportsFrom(base, parent.id, g.id), [], "never to the grandparent");
 
-    // An archived parent gets nothing (the child goes into the archive with it — the report is asked anyway).
+    // An archived parent gets nothing (the child goes into the archive with it — what is still open is asked anyway).
     assert.equal((await archive(base, c.id)).status, 200);
     const before = (await log(base, c.id)).length;
-    reportToParent({ chat: store.getChat(g.id) });
+    store.addReport(g.id, { state: "done", text: "TOO-LATE", due: true });
+    settleSoon();
     await waitForQuiet();
     assert.equal((await log(base, c.id)).length, before, "nothing delivered into the archived parent");
   });
@@ -216,15 +224,14 @@ test("(5) fork: true begins with the parent's history; a graph child is not fork
     const rows = (await log(base, kid.id)).map((z) => z.text);
     assert.ok(rows.indexOf("PARENT-HISTORY") >= 0 && rows.indexOf("PARENT-HISTORY") < rows.findIndex((t) => t.includes("FORK-TASK")), "history first, then the task");
     assert.equal(store.getChat(kid.id).parentChatId, parent.id);
-    // A turn that parks before answering reports no answer — never the previous one, never the parent's copied one.
-    store.addMessage(kid.id, "user", "NEXT-INPUT");
+    // A child that rests without an answer to its newest input: the net says so — never the previous one, never the parent's copied one.
     const seen = (await reportsFrom(base, parent.id, kid.id)).length;
-    reportToParent({ chat: store.getChat(kid.id), parked: true });
-    const reports = await waitFor(async () => { const r = await reportsFrom(base, parent.id, kid.id); return r.length > seen ? r : null; }, "the parked turn's report");
-    const parkedReport = reports.at(-1).text;
-    assert.ok(parkedReport.includes(T("It gave no final answer.")), parkedReport);
-    assert.ok(parkedReport.includes(T("It stopped at a usage limit and continues on its own once the limit resets.")), parkedReport);
-    assert.doesNotMatch(parkedReport, /PARENT-ANSWER|\bOK\b/, "no stale answer");
+    store.addMessage(kid.id, "user", "NEXT-INPUT");
+    store.setOwes(kid.id);
+    settleSoon();
+    const silent = (await waitFor(async () => { const r = await reportsFrom(base, parent.id, kid.id); return r.length > seen ? r : null; }, "the net")).at(-1).text;
+    assert.ok(silent.includes(T("It gave no final answer.")), silent);
+    assert.doesNotMatch(silent, /PARENT-ANSWER|\bOK\b/, "no stale answer");
     await waitForQuiet();
     // A graph child (a background row names it) is refused.
     const g = await makeChat(base, ws.id);

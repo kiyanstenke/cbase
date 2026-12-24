@@ -101,9 +101,25 @@ function inputOf(entry) {
   return inputForm({ cause: entry?.causeSpecified, text: String(entry?.display ?? ""), announcement: entry?.announcement });
 }
 
+// THE OBSERVER of a chat's turns: a process carries several of them, and no hook kind fires between two (they are part of the golden
+// runs). The domain side (chats/child-reports.js) learns here when a turn is over although its run goes on. Registered in server.js
+// (setTurnStepObserver); one observer, synchronous, a throw is logged and never disturbs the run. `{ chatId, event, … }`:
+//   begins   a turn begins: `inputs`, and `follows` = the turn before it ended in the SAME run (a repetition after a crash or a
+//            restart does not follow anything: its turn never ended)
+//   rests    its result came and the process only waits for something (runWaiting) · works: it goes on by itself
+//   fails    its result was an error (`text`); "" takes it back (the same turn is tried once more)
+let turnObserver = null;
+function setTurnStepObserver(fn) { turnObserver = typeof fn === "function" ? fn : null; }
+function turnEvent(chatId, event, extra = {}) {
+  if (!turnObserver) return;
+  try { turnObserver({ chatId, event, ...extra }); } catch (e) { console.error("[run] turn observer:", chatId, event, e?.message || e); }
+}
+
 function turnBegins(chatId, inputs = []) {
+  const follows = turnInputs.has(chatId);
   turnInputs.set(chatId, (Array.isArray(inputs) ? inputs : []).map(inputForm));
   turnIdentifiers.set(chatId, `t${SERVER_RUN}-${nextTurn++}`);
+  turnEvent(chatId, "begins", { inputs: turnInputs.get(chatId), follows });
 }
 
 function pickedUpInTurn(chatId, inputs = []) {
@@ -171,4 +187,4 @@ function announcementsInTurn(chatId) {
   return announcementsFrom(list);
 }
 
-export { HUMAN_CAUSES, announcementForm, announcementsFrom, announcementsInTurn, inputOf, pickedUpInTurn, humanFrom, humanInput, turnBegins, turnIdentifier, turnWithoutHuman, turnPast };
+export { HUMAN_CAUSES, announcementForm, announcementsFrom, announcementsInTurn, inputOf, pickedUpInTurn, humanFrom, humanInput, setTurnStepObserver, turnBegins, turnEvent, turnIdentifier, turnWithoutHuman, turnPast };

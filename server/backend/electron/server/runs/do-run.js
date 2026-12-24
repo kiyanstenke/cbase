@@ -49,7 +49,8 @@ import { offeringNames } from "../../mcp/offering.js";
 import { STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHints, earmarkCompaction } from "./hints.js";
 import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js"; // the agenda: fixed sentence in the prompt, content once per new session
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
-import { announcementsFrom, turnBegins, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
+import { announcementsFrom, turnBegins, turnEvent, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
+import { digestSeen, familyPrompt, treeDigest } from "./tree.js"; // child chats: the fixed sentence and role, the digest of the tree
 import { runningTurn, turnTakesOver } from "./active-turn.js";
 import { sessionSettled } from "./session-wait.js";
 import { instanceFromIdentifier, instanceOfChat, pinTurn, turnInstanceDifferent, turnIdentifier, releaseTurn, turnCheckOpen } from "./instance.js";
@@ -88,6 +89,8 @@ function turnPreamble(chat, toolset, inputs, resumed = true) {
     return null;
   }
 }
+/** The toolset of the running run ("" = the full one), `undefined` without one. */
+export const toolsetOfRun = (chatId) => runToolset.get(chatId);
 /** The preamble of a turn that begins at the handover of the queue into the running process (queue.js). */
 export function injectionPreamble(chatId, inputs) {
   if (!runToolset.has(chatId)) return null;
@@ -219,6 +222,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
   // core; set from the preparation. Default yes.
   let holdAgents = true;
   let pushByKind = true; // the run kind's `push` (runs/hooks.js runKindDefault): false ⇒ no push notice at the turn's end
+  let stoppedBy = ""; // who stopped the turn (stopRun `by`)
   let runAborted = false; // `/stop`: the turn ends with its foreground agents, see finally
   let atServerEnd = false; // the turn died at the server's end: active_runs stays, the restart continues it
   let drainTimer = null; // deadline after which stdin is closed despite open wake reasons (see below)
@@ -312,6 +316,8 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     // The path rule of a graph workflow or a child chat in its own worktree.
     const worktreeRule = worktreeSection(chat, { project: focusProj });
     if (worktreeRule) systemPrompt += "\n\n" + worktreeRule;
+    const family = familyPrompt(chat, toolset);
+    if (family) systemPrompt += "\n\n" + family;
     // This chat's scheduled job: its instructions apply EVERY turn, without a time of day (prompt cache).
     const jobValue = chat.jobId ? store.jobOfTheChat(chat.id) : null;
     if (jobValue) systemPrompt += "\n\n" + scheduledPrompt(jobValue, { name: chat.title });
@@ -472,7 +478,9 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       v?.confirm();
       turnPreambleText = v?.text || "";
     }
-    const inputValue = withAgenda(agendaPreamble(chat, { toolset, resumed: preambleResumed }), withHints(hints.preamble, withTurnPreamble(text, turnPreambleText)));
+    const digest = treeDigest(chat, toolset);
+    digest?.carried();
+    const inputValue = withAgenda(agendaPreamble(chat, { toolset, resumed: preambleResumed }), withHints(hints.preamble, withHints(digest?.text, withTurnPreamble(text, turnPreambleText))));
     // After a compaction (modelled on Claude Code): the summary as a message (contextSummary, runs/post-run.js), then
     // the attachments — files, background work, skills (runs/after-compaction.js) —, then the input.
     const attachment = injectSummary && !preambleResumed
@@ -713,6 +721,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         if (w) runWaiting.set(chat.id, waitingState()); // keep the list current
         return;
       }
+      turnEvent(chat.id, w ? "rests" : "works");
       if (w) runWaiting.set(chat.id, waitingState());
       else { runWaiting.delete(chat.id); clearDrain(); } // the deadline only applies while idle
       sse(chat.id, { type: "harness", subtype: w ? "run_waiting" : "run_busy", ...waitingState() });
@@ -1294,6 +1303,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
         if (resultFailed) {
           const errors = Array.isArray(evt.errors) ? evt.errors.map((x) => (typeof x === "string" ? x.trim() : "")).filter(Boolean).join("\n") : "";
           const t = String(evt.error?.message || evt.error || errors || evt.result || "").trim();
+          turnEvent(chat.id, "fails", { text: t || String(evt.subtype || "error") });
           if (t) {
             limitEvidence.push(t.slice(0, 2000));
             if (limits.detectLimitHit({ events: [t] }).hit) limitStrikes();
@@ -1376,6 +1386,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // The failed attempt's input goes out once more — the lookback then has it once, not twice.
       if (inputIds.length) { try { store.deleteInputs(chat.id, inputIds); } catch { /* the lookback then shows it twice */ } }
       sse(chat.id, { type: "harness", subtype: "resume_failed_retrying" });
+      turnEvent(chat.id, "fails", { text: "" }); // the same turn once more
       // In the project container: the loss is visible, as a hint row in the history — the turn continues.
       if (inContainer) store.addMessage(chat.id, "hint", sessionLostText(chat.claudeSessionId));
       running.delete(chat.id);
@@ -1396,6 +1407,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       && !limits.detectLimitHit({ resultText: (typeof res.errorText === "string" ? res.errorText : res.resultText) || "", stderr: res.stderr || "", events: limitEvidence }).hit;
     const endAborted = () => {
       runAborted = true;
+      stoppedBy = abortedBy;
       // Aborted on purpose: save the session (as far as known) so a follow-up prompt can continue; not an error but a
       // clean "aborted" signal. Blocks already streamed stay persisted.
       // If the model has answered, the summary of the last compaction this turn carried stands in the saved session and
@@ -1577,6 +1589,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // Exactly those carried; on the retry the recursive call carries them, at the server's end the repetition does.
       if (!atServerEnd) {
         hintsConsumed(hintIds);
+        digestSeen(chat.id);
         try { store.clearActiveRun(chat.id); } catch {}
       }
       // Mirror the chat browser's logins back into the workspace stock (the browser ended with the run, so the cookie
@@ -1588,7 +1601,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // notification — BEFORE the broadcast, so the list already sees the final state on refresh. A parked run (limit)
       // has not ended; it is concluded on continuation — whether scheduled run and whether parked, the consumer checks.
       // Nor has a turn the server's end interrupted: no end of any kind is reported, the restart runs it again.
-      if (!atServerEnd) fireHooks("beforeRunBroadcast", { chat, error: scheduleError, resultText: scheduleResult, parked: scheduleParked, cause, aborted: runAborted, inputs });
+      if (!atServerEnd) fireHooks("beforeRunBroadcast", { chat, error: scheduleError, resultText: scheduleResult, parked: scheduleParked, cause, aborted: runAborted, stoppedBy, inputs });
       // Parked at the limit (waiting row written while the chat still stood in `running`): the row goes to the clients
       // ONLY NOW — for a running chat autoContinueView is silent, so maybeAutoContinue sent `null` above. Without this
       // repetition the strip would be invisible until the next reload. The same for a compact or judge row that

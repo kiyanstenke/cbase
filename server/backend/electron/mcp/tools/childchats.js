@@ -1,6 +1,7 @@
 // MCP tool: child chats — `cbase_child_chat`. The main agent of a coding chat starts a full chat of its own under its chat (shown
 // indented below it), lists its children with their state and stops one. Routes: server/chats/child-routes.js (the rules in
-// server/chats/child-chats.js). Follow-up messages to a child go through cbase_agent_send `chat:<id>` — no second messaging tool.
+// server/chats/child-chats.js and child-reports.js). A child chat reports to its parent with the same tool (action `report`).
+// Follow-up messages to a child go through cbase_agent_send `chat:<id>` — no second messaging tool.
 //
 // Who sees it: only the main agent of a coding chat — locked for every subagent (../visibility.js alwaysLocked), every workflow
 // agent (WORKFLOW_AGENT_INDIVIDUAL), the outer loop (OUTER_LOOP_LOCKED) and special runs (ONLY_CODING_MAIN_RUN); the server checks
@@ -8,9 +9,9 @@
 // it stays the same for every run. Description fixed (prompt cache).
 
 import process from "node:process";
-import { OUTER_LOOP, WORKFLOW_AGENT, api, enc, obj, qs, str } from "../lib.js";
+import { EFFORT_LEVELS, OUTER_LOOP, WORKFLOW_AGENT, api, enc, obj, qs, str } from "../lib.js";
 
-export const CHILD_CHAT_ACTIONS = Object.freeze(["start", "list", "stop"]);
+export const CHILD_CHAT_ACTIONS = Object.freeze(["start", "list", "stop", "report"]);
 
 function chatId() {
   const id = process.env.CBASE_CHAT_ID;
@@ -27,20 +28,28 @@ const markers = () => ({
 const childChatTools = [
   {
     name: "cbase_child_chat",
-    description: "Starts, lists or stops child chats: full chats of their own that run beside yours and appear indented under your chat. "
-      + "action 'start': `task` becomes the child's first message and it starts at once — write it completely, the child does not see your history unless `fork: true`. "
-      + "It runs with your provider, model and effort in your project and instance; `title` (under 60 characters) names it, otherwise it is titled automatically. "
-      + "`worktree: true` gives it its own git worktree and branch (needs a project with a repo): use it when children change code in parallel; it commits on its branch, and you merge the branch only if your task needs that. "
-      + "At the end of EVERY turn of a child its last answer arrives here by itself as a message from chat:<id> — do not poll. "
-      + "Follow-up messages: cbase_agent_send to \"chat:<id>\". action 'list': your children with their state. action 'stop': stop the run of child `chatId`. "
-      + "Use a subagent (cbase_agent) for a bounded side task; use a child chat for a separate line of work the human may open, read and continue.",
+    description: "Starts, lists or stops child chats (full chats of their own beside yours, shown indented under your chat) and reports to the chat that started yours. "
+      + "'start': `task` is the child's first message and it runs at once — write it completely, the child does not see your history unless `fork: true`. It works in your project and instance, with your provider, model and effort unless you name others. "
+      + "`worktree: true` = an own git worktree and branch: use it when children change code in parallel; you merge the branch only if your task needs that. "
+      + "A child reports by itself, the end of its turn alone is not reported. Its report arrives here as a message — do not poll. `wake` decides when: each (default) = done, blocked, a question or an error at once; "
+      + "all = the results of all children started with 'all' together, once none is missing, the rest at once; never = only in front of your next turn. If your children stop without a report, you hear it once (not for never). "
+      + "Follow-up messages: cbase_agent_send to \"chat:<id>\". 'list': your children with state, last report and whether a result is still due (`owes`). 'stop': stop the run of child `chatId`. "
+      + "'report' (only in a chat another chat started): `state`, `text`, `refs` go to that chat when your turn ends; the last report of a turn counts. "
+      + "Use a subagent (cbase_agent) for a bounded side task, a child chat for a separate line of work the human may open, read and continue.",
     inputSchema: obj({
-      action: { type: "string", enum: [...CHILD_CHAT_ACTIONS], description: "start | list | stop" },
+      action: { type: "string", enum: [...CHILD_CHAT_ACTIONS], description: "start | list | stop | report" },
       task: { type: "string", maxLength: 16000, description: "start: the child's first message, the complete task (at most 16,000 characters)" },
       title: { type: "string", maxLength: 59, description: "start, optional: a short title (under 60 characters); without it the chat is titled automatically" },
-      fork: { type: "boolean", description: "start, optional: true = the child begins with a copy of your chat's history. Default: false (only the task)" },
-      worktree: { type: "boolean", description: "start, optional: true = its own git worktree and branch. Default: false (your instance's folder)" },
+      fork: { type: "boolean", description: "start, optional: true = the child begins with a copy of your chat's history (same provider only). Default: false (only the task)" },
+      worktree: { type: "boolean", description: "start, optional: true = its own git worktree and branch; needs a project with a repo. Default: false (your instance's folder)" },
+      wake: { type: "string", enum: ["each", "all", "never"], description: "start, optional: when the child's reports wake you. Default: each" },
+      role: { type: "string", maxLength: 2000, description: "start, optional: a fixed role that applies in every turn of the child, also after its history was compacted (e.g. \"You only review, you change no code\"). Only the human can change it later" },
+      model: str("start, optional: the child's model — \"provider::model\" or a bare name of your provider. Default: yours"),
+      effort: { type: "string", enum: EFFORT_LEVELS, description: "start, optional: the child's effort level. Default: yours" },
       chatId: str("stop: the child chat's id (from start or list)"),
+      state: { type: "string", enum: ["working", "done", "blocked", "question"], description: "report: done = the result is there, blocked = you cannot go on, question = you need an answer from that chat, working = progress, wakes nobody" },
+      text: { type: "string", maxLength: 2000, description: "report: one to three sentences with the result (at most 2,000 characters)" },
+      refs: { type: "array", maxItems: 10, items: { type: "string" }, description: "report, optional: at most 10 paths or addresses of what you made" },
     }, ["action"]),
     handler: async (a) => {
       const action = typeof a.action === "string" ? a.action : "";
@@ -51,12 +60,19 @@ const childChatTools = [
         if (!id) throw new Error("chatId is missing; it is in the result of action 'start' and 'list'.");
         return api("POST", `/api/chats/${enc(chatId())}/child-chats/${enc(id)}/stop`, markers());
       }
+      if (action === "report") {
+        return api("POST", `/api/chats/${enc(chatId())}/child-chats/report`, {
+          state: a.state, text: typeof a.text === "string" ? a.text : "", ...(a.refs === undefined ? {} : { refs: a.refs }), ...markers(),
+        });
+      }
       return api("POST", `/api/chats/${enc(chatId())}/child-chats`, {
         task: typeof a.task === "string" ? a.task : "",
         ...(typeof a.title === "string" && a.title.trim() ? { title: a.title } : {}),
         // Only an explicit true counts.
         ...(a.fork === true ? { fork: true } : {}),
         ...(a.worktree === true ? { worktree: true } : {}),
+        // An empty text is no choice; anything else goes to the server, which refuses a wrong one.
+        ...Object.fromEntries(["wake", "role", "model", "effort"].filter((k) => a[k] !== undefined && a[k] !== "").map((k) => [k, a[k]])),
         ...markers(),
       });
     },

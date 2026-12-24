@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import { isProviderId, resolveModelRef } from "../providers/index.js";
 import { effortSavable } from "../workflows.js";
+import { WAKE_NOTICE_DEFAULT, WAKE_NOTICE_MAX, setTreeWakeNotice, treeWakeNotice } from "../chats/tree-notice.js";
 import * as limits from "../limits.js";
 import * as store from "../store.js";
 import { T, getUiLang, getUiZone, setUiLang, setUiZone, zoneValid } from "../i18n.js";
@@ -209,6 +210,18 @@ export async function settingsRoutes(ctx) {
             : { error: T`“size” must be one of ${SIZES.join(", ")}` });
         }
         return send(res, 200, { ok: true, size: r.size, preset: SIZE_DEFAULT });
+      }
+
+      // ── Trees of chats: after how many automatic deliveries between the chats of a tree the person gets a notice and the agents a
+      // word (chats/tree-notice.js). A whole number 0–500, 0 = never; missing or anything else ⇒ 400.
+      if (p === "/api/tree-wake-notice" && m === "GET") {
+        return send(res, 200, { treeWakeNotice: treeWakeNotice(), preset: WAKE_NOTICE_DEFAULT, max: WAKE_NOTICE_MAX });
+      }
+      if (p === "/api/tree-wake-notice" && m === "PUT") {
+        const b = await readBody(req);
+        if (b?.treeWakeNotice === undefined) return send(res, 400, { error: T("„treeWakeNotice“ is missing") });
+        if (!setTreeWakeNotice(b.treeWakeNotice)) return send(res, 400, { error: T`„treeWakeNotice“ must be a whole number from 0 to ${WAKE_NOTICE_MAX}` });
+        return send(res, 200, { ok: true, treeWakeNotice: treeWakeNotice(), preset: WAKE_NOTICE_DEFAULT, max: WAKE_NOTICE_MAX });
       }
 
       // ── CPU saver: ONE switch, off by default — background work (subagents, workflow agents, outer-loop agents,

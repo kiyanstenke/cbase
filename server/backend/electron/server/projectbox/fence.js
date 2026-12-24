@@ -181,7 +181,10 @@ const HUMAN_NEVER = "from: \"human\" never comes from a project network — a hu
 export const BODY = Object.freeze({
   // From a project network the assignment of a chat cannot be changed — whether another project, empty or null
   // (`cbase_chat_set_project` sends `projectId: null` for an empty argument). The same question as the route: `"projectId" in b`.
-  withoutProjectSwitch: (s, b) => (b && typeof b === "object" && "projectId" in b ? "only the human changes a chat's project assignment from a project container" : null),
+  // Likewise its role (chats/tree.js): fixed instructions no agent rewrites for itself or another chat.
+  withoutProjectSwitch: (s, b) => (!b || typeof b !== "object" ? null
+    : "projectId" in b ? "only the human changes a chat's project assignment from a project container"
+      : "role" in b ? "only the human changes a chat's role" : null),
   serviceOfTheProject: (s, b) => (b?.projectId === s.P ? null : "a service is created only in the project of this container"),
   // The drop into the workspace context: explicitly onto the workspace level or into the own project — the automatic
   // assignment would choose among ALL projects of the workspace.

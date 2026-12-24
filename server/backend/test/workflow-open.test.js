@@ -119,6 +119,11 @@ const EXCEPTIONS = [
     followUpJob: "none (stays: another question, not the same)",
   },
   {
+    file: "chats/child-reports.js", a: 1, b: 0,
+    reason: "`chatRests` asks: DOES THIS CHAT GO ON BY ITSELF? Only a `running` run does. A WAITING one waits for a person, and a child chat that waits for a person rests — otherwise its parent would never hear that it stands still.",
+    followUpJob: "none (stays: another question, not the same)",
+  },
+  {
     file: "projectbox/idle.js", a: 1, b: 0,
     reason: "On the transition to `ready`, `wakeProject` asks the same question as `runInputsRestartGrace`, with the same conditions: DOES THE CHAT BELONG TO ITS DRIVER? Only a `running` run drives itself on (then a turn of its own would be a second run); a WAITING one gets the queued entry as its answer (startFollowUpRun). The idle check of the same file asks \"open\" instead, via `openWork` and `workflowOpenFor`.",
     followUpJob: "none (stays: another question, not the same)",
