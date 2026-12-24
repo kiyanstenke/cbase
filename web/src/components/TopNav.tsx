@@ -239,7 +239,8 @@ export function TopNav() {
   // Gateway mode (client/server): user chip + sign out; without gateway → null, no chrome.
   const gw = useGateway();
   // Report the UI language to the backend once (server-side messages then speak the same language).
-  useEffect(() => syncLangToBackend(), []);
+  // Unheard: nobody chose anything here, and the next start sends it again.
+  useEffect(() => { void syncLangToBackend().catch(() => {}); }, []);
 
   // Connection status of the providers (rarely changing) — controls which rings appear.
   // AbortSignal timeout: a hanging request must not block the poll chain for minutes.

@@ -233,9 +233,13 @@ export function ProviderSettings() {
   }
 
   async function logoutNative(id: string) {
-    setBusy(id);
-    try { await api(id === "claude" ? "/api/account/logout" : "/api/account/codex/logout", { method: "POST", body: JSON.stringify({}) }); await load(); }
-    catch (e) { setError(String((e as Error).message)); }
+    setBusy(id); setError("");
+    try {
+      // The command of the provider may fail although the request went through: 200 with `ok: false` and its output.
+      const r = await api<{ ok?: boolean; output?: string }>(id === "claude" ? "/api/account/logout" : "/api/account/codex/logout", { method: "POST", body: JSON.stringify({}) });
+      await load();
+      if (r.ok === false) setError(r.output || t("Signing out failed."));
+    } catch (e) { setError(String((e as Error).message)); }
     finally { setBusy(null); }
   }
 

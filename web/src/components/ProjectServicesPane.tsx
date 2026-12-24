@@ -7,6 +7,7 @@ import { withResponse, transitionStep, type ServiceTransition } from "@/lib/serv
 import { AgentStartDialog } from "@/components/AgentStartDialog";
 import { ServiceTransitionIndicator } from "@/components/ServiceTransitionIndicator";
 import { useT } from "@/lib/i18n";
+import { told } from "@/lib/told";
 import { readActiveScope } from "@/lib/active-scope";
 import { openCodingChat } from "@/lib/chat-jump";
 import { BackButton, Hint, Menu, MenuEntry, ghost, ghostSm, quietDangerSm } from "@/components/CbKit";
@@ -188,8 +189,8 @@ export function ProjectServicesPane({
   }
 
   async function rescan() {
-    await api(`/api/projects/${projectId}/services/scan`, { method: "POST" });
-    await load();
+    setActionError(null);
+    if (await told(() => api(`/api/projects/${projectId}/services/scan`, { method: "POST" }), setActionError)()) await load();
   }
 
   // Save the start command: manual corrections survive rescans (service_start_commands);

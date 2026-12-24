@@ -684,8 +684,9 @@ export function separateInvalid(files: UploadFile[], rules: Rules): { files: Upl
   return { files: good, invalid };
 }
 
+/** Discards the operation; one the server no longer knows is gone already. */
 const dismiss = (projectId: string, operation: string) =>
-  api(`/api/projects/${projectId}/upload/${operation}`, { method: "DELETE" }).catch(() => {});
+  api(`/api/projects/${projectId}/upload/${operation}`, { method: "DELETE" }).catch((e) => { if ((e as { httpStatus?: number }).httpStatus !== 404) throw e; });
 
 /**
  * Upload files or a folder later. `operation` resumes an interrupted one: what is already staged does not go up again. `onOperation`

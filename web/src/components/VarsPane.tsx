@@ -11,6 +11,7 @@ import {
   field, ghost, primary,
 } from "@/components/CbKit";
 import { useT } from "@/lib/i18n";
+import { told } from "@/lib/told";
 
 // Credentials & variables: secrets (masked), variables, links and FREE TEXT. Serves workspace (/api/workspaces/:id) or
 // project credentials (/api/projects/:id), depending on `basePath`.
@@ -67,14 +68,12 @@ export function VarsPane({
     load().catch(console.error);
   }, [load]);
 
+  // The error line above belongs to the dialog.
+  const failed = (msg: string) => alert(t("Error: {msg}", { msg }));
   async function toggleAdopt(v: WorkspaceVar) {
-    setWsVars((prev) => prev.map((x) => (x.id === v.id ? { ...x, enabled: !x.enabled } : x)));
-    try {
-      await api(`${basePath}/workspace-vars/${v.id}/enabled`, { method: "PATCH", body: JSON.stringify({ enabled: !v.enabled }) });
-      onChanged?.();
-    } catch {
-      load().catch(() => {});
-    }
+    const show = (enabled: boolean) => setWsVars((prev) => prev.map((x) => (x.id === v.id ? { ...x, enabled } : x)));
+    show(!v.enabled);
+    if (await told(() => api(`${basePath}/workspace-vars/${v.id}/enabled`, { method: "PATCH", body: JSON.stringify({ enabled: !v.enabled }) }), (msg) => { show(!!v.enabled); failed(msg); })()) onChanged?.();
   }
 
   const shown = filter === "all" ? vars : vars.filter((v) => v.kind === filter);
@@ -105,13 +104,12 @@ export function VarsPane({
   }
 
   async function toggleMcp(v: WorkspaceVar) {
-    await api(`${basePath}/vars/${v.id}`, { method: "PUT", body: JSON.stringify({ mcpAccess: !v.mcpAccess }) });
-    await load();
+    if (await told(() => api(`${basePath}/vars/${v.id}`, { method: "PUT", body: JSON.stringify({ mcpAccess: !v.mcpAccess }) }), failed)()) await load();
   }
 
   async function remove(v: WorkspaceVar) {
     if (!(await question(t("Delete \"{key}\"?", { key: v.key }), { ok: t("Delete"), danger: true }))) return;
-    await api(`${basePath}/vars/${v.id}`, { method: "DELETE" });
+    if (!(await told(() => api(`${basePath}/vars/${v.id}`, { method: "DELETE" }), failed)())) return;
     await load();
     onChanged?.();
   }

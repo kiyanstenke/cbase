@@ -11,6 +11,7 @@ import { getAccent, useAccent, xtermWithAccent } from "@/lib/accent";
 import { useT, tr } from "@/lib/i18n";
 import { listenTextSize, textCount } from "@/lib/appearance";
 import { writeTerminalChunk } from "@/lib/terminal-stream";
+import { endTerminalBehind, TerminalInputLost, useTerminalInput } from "@/components/terminal-input";
 
 // Integrated terminal (VS Code-like) on xterm.js. Starts a real PTY session in the project folder (backend node-pty),
 // output via SSE, input/resize via POST.
@@ -68,6 +69,7 @@ export function TerminalPanel({ apiBase, instance = null, cwd = "", onClose, onE
   const termRef = useRef<Terminal | null>(null);
   const [status, setStatus] = useState<"init" | "ready" | "unavailable" | "exited">("init");
   const [err, setErr] = useState("");
+  const { lost, send } = useTerminalInput();
   const resolved = useResolvedTheme();
   const accent = useAccent();
 
@@ -89,7 +91,7 @@ export function TerminalPanel({ apiBase, instance = null, cwd = "", onClose, onE
       try {
         sess = await api(instancePath(`${apiBase}/terminal`, instance), { method: "POST", body: JSON.stringify(cwd ? { cols: 80, rows: 24, cwd } : { cols: 80, rows: 24 }) });
       } catch (e) { if (!disposed) { setErr(String((e as Error).message)); setStatus("unavailable"); } return; }
-      if (disposed) { if (sess.id) fetch(`${API_BASE}/api/terminal/${sess.id}`, { method: "DELETE" }); return; }
+      if (disposed) { if (sess.id) endTerminalBehind(sess.id); return; }
       if (!sess.available) { setErr(sess.error || tr("node-pty not available")); setStatus("unavailable"); return; }
       tid = sess.id;
       if (typeof sess.shell === "string" && sess.shell) panelCall.current.onShell?.(sess.shell);
@@ -109,7 +111,7 @@ export function TerminalPanel({ apiBase, instance = null, cwd = "", onClose, onE
       setStatus("ready");
 
       const post = (op: string, body: Record<string, unknown>) =>
-        fetch(`${API_BASE}/api/terminal/${tid}/${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+        send(tid, op, body);
 
       es = new EventSource(`${API_BASE}/api/terminal/${tid}/stream`);
       // A reconnect resumes at Last-Event-ID, `replaced` resets the xterm (lib/terminal-stream.ts).
@@ -143,9 +145,9 @@ export function TerminalPanel({ apiBase, instance = null, cwd = "", onClose, onE
       try { ro?.disconnect(); } catch { /* ignore */ }
       try { term?.dispose(); } catch { /* ignore */ }
       termRef.current = null;
-      if (tid) fetch(`${API_BASE}/api/terminal/${tid}`, { method: "DELETE" }).catch(() => {});
+      if (tid) endTerminalBehind(tid);
     };
-  }, [apiBase, instance, cwd]);
+  }, [apiBase, instance, cwd, send]);
 
   // Under the editor: hairline on top, label in the box. No recessed, rounded tub in the theme's own background: the
   // terminal sits borderless on the page background and takes its colour (`xtermOnBackground`).
@@ -160,6 +162,7 @@ export function TerminalPanel({ apiBase, instance = null, cwd = "", onClose, onE
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6L6 18" /><path d="M6 6l12 12" /></svg>
         </button>
       </div>}
+      <TerminalInputLost reason={lost} />
       {status === "unavailable" ? (
         <div className="flex flex-1 items-center justify-center p-4 text-center text-[12px] text-dim">{t("Terminal not available")}{err ? `: ${err}` : ""}.</div>
       ) : (

@@ -10,6 +10,7 @@ import { getAccent, useAccent, xtermWithAccent } from "@/lib/accent";
 import { useT, tr } from "@/lib/i18n";
 import { listenTextSize, textCount } from "@/lib/appearance";
 import { writeTerminalChunk } from "@/lib/terminal-stream";
+import { endTerminalBehind, TerminalInputLost, useTerminalInput } from "@/components/terminal-input";
 
 // Compact terminal for `claude auth login` (via /api/account/connect). Output arrives over SSE, input by POST — the same
 // generic /api/terminal/:id endpoints as the project terminal. When the login process ends, onExit tells the parent, which
@@ -32,6 +33,7 @@ export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect",
   const holder = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"init" | "ready" | "unavailable">("init");
   const [err, setErr] = useState("");
+  const { lost, send } = useTerminalInput();
   const resolved = useResolvedTheme();
   const termRef = useRef<Terminal | null>(null);
   const postRef = useRef<((op: string, body: Record<string, unknown>) => void) | null>(null);
@@ -64,7 +66,7 @@ export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect",
       try {
         sess = await api(connectPath, { method: "POST", body: JSON.stringify({}) });
       } catch (e) { if (!disposed) { setErr(String((e as Error).message)); setStatus("unavailable"); } return; }
-      if (disposed) { if (sess.id) fetch(`${API_BASE}/api/terminal/${sess.id}`, { method: "DELETE" }); return; }
+      if (disposed) { if (sess.id) endTerminalBehind(sess.id); return; }
       if (!sess.available) { setErr(sess.error || tr("node-pty not available")); setStatus("unavailable"); return; }
       tid = sess.id;
       if (!holder.current) return;
@@ -79,7 +81,7 @@ export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect",
       setStatus("ready");
 
       const post = (op: string, body: Record<string, unknown>) =>
-        fetch(`${API_BASE}/api/terminal/${tid}/${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+        send(tid, op, body);
       postRef.current = post;
 
       es = new EventSource(`${API_BASE}/api/terminal/${tid}/stream`);
@@ -103,7 +105,7 @@ export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect",
       try { ro?.disconnect(); } catch { /* ignore */ }
       try { term?.dispose(); } catch { /* ignore */ }
       termRef.current = null;
-      if (tid) fetch(`${API_BASE}/api/terminal/${tid}`, { method: "DELETE" }).catch(() => {});
+      if (tid) endTerminalBehind(tid);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -130,6 +132,7 @@ export function AuthLoginConsole({ onExit, connectPath = "/api/account/connect",
           {t("Paste")}
         </button>
       </div>
+      <TerminalInputLost reason={lost} />
       <div ref={holder} className="h-[240px] px-2 py-1.5" />
     </div>
   );

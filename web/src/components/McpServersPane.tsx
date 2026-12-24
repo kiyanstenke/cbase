@@ -12,6 +12,7 @@ import {
 import { useConfirm } from "@/components/Prompts";
 import { McpToolsSheet } from "@/components/McpTools";
 import { useT } from "@/lib/i18n";
+import { told } from "@/lib/told";
 import { counter } from "@/lib/mcp-tools";
 
 // MCP servers. Workspace level: own servers (CRUD) + catalog. Project level: the project's OWN servers
@@ -144,30 +145,23 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
 
   // Enable/disable an own server (workspace-wide or, in a project, active for this project).
   async function toggleServer(s: McpServer) {
-    setServers((prev) => prev.map((x) => (x.id === s.id ? { ...x, enabled: !x.enabled } : x)));
-    try {
-      await api(`/api/mcp-servers/${s.id}`, { method: "PATCH", body: JSON.stringify({ enabled: !s.enabled }) });
-      onChanged?.();
-    } catch {
-      load().catch(() => {});
-    }
+    const show = (enabled: boolean) => setServers((prev) => prev.map((x) => (x.id === s.id ? { ...x, enabled } : x)));
+    show(!s.enabled); setError("");
+    if (await told(() => api(`/api/mcp-servers/${s.id}`, { method: "PATCH", body: JSON.stringify({ enabled: !s.enabled }) }), (msg) => { show(s.enabled); setError(msg); })()) onChanged?.();
   }
 
   // Hide/unhide a workspace server in the project (opt-out).
   async function toggleAdopt(s: McpServer) {
     if (!projectId) return;
-    setWsAdopt((prev) => prev.map((x) => (x.id === s.id ? { ...x, enabled: !x.enabled } : x)));
-    try {
-      await api(`/api/projects/${projectId}/mcp-servers/${s.id}/enabled`, { method: "PATCH", body: JSON.stringify({ enabled: !s.enabled }) });
-      onChanged?.();
-    } catch {
-      load().catch(() => {});
-    }
+    const show = (enabled: boolean) => setWsAdopt((prev) => prev.map((x) => (x.id === s.id ? { ...x, enabled } : x)));
+    show(!s.enabled); setError("");
+    if (await told(() => api(`/api/projects/${projectId}/mcp-servers/${s.id}/enabled`, { method: "PATCH", body: JSON.stringify({ enabled: !s.enabled }) }), (msg) => { show(s.enabled); setError(msg); })()) onChanged?.();
   }
 
   async function removeServer(s: McpServer) {
     if (!(await question(t("Remove MCP server \"{name}\"?", { name: s.name }), { ok: t("Remove"), danger: true }))) return;
-    await api(`/api/mcp-servers/${s.id}`, { method: "DELETE" });
+    setError("");
+    if (!(await told(() => api(`/api/mcp-servers/${s.id}`, { method: "DELETE" }), setError)())) return;
     load().catch(() => {});
     onChanged?.();
   }

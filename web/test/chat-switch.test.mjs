@@ -18,7 +18,7 @@
 // Run:  node --test web/test/chat-switch.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AROUND, BUBBLES, FILES, PANE, PATCH, PLACES, cases, down, held, request, run, workflow } from "./fixtures/chat-bench.mjs";
+import { AROUND, BUBBLES, FILES, PANE, PLACES, TOLD, cases, down, held, request, run, workflow } from "./fixtures/chat-bench.mjs";
 
 const meta = (name) => ({ name, file: `1-${name}`, size: 1, mime: "text/plain" });
 const LS = "cbase-draft:";
@@ -395,6 +395,6 @@ cases(test, assert, {
   "(10) … and its attachments": [drafts, { [PANE]: [["chatDeleted(id); dropFiles(id);", "chatDeleted(id);"]] }],
   "(10) for a deleted chat nothing is kept": [deleted, { [PLACES]: [["    gone.current.add(key);\n", ""]] }],
   "(11) a goal that could not be removed comes back, and \"Steer\" says why it did not": [pickers, { [PANE]: [["setGoal(target, paused); // it still applies", "void paused; // it still applies"]] }],
-  "(11) … a picker at the open chat too": [pickers, { [PATCH]: [["say(String((e as Error).message || e));", "void say;"]] }],
-  "(11) a change from the list that failed is said": [fromTheList, { [PATCH]: [["say(String((e as Error).message || e));", "void say;"]] }],
+  "(11) … a picker at the open chat too": [pickers, { [TOLD]: [["say(String((e as Error).message || e));", "void say;"]] }],
+  "(11) a change from the list that failed is said": [fromTheList, { [TOLD]: [["say(String((e as Error).message || e));", "void say;"]] }],
 });

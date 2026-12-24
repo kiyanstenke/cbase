@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API_BASE } from "@/lib/api";
+import { api, API_BASE } from "@/lib/api";
+import { told } from "@/lib/told";
 import { useT, tr, dateLocale } from "@/lib/i18n";
 import { useEdgeClamp } from "@/lib/viewport";
 
@@ -28,6 +29,7 @@ export function NotificationBell() {
   const t = useT();
   const [events, setEvents] = useState<ServiceEvent[]>([]);
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
   // In narrow windows the trigger sits far left after the header wraps; without this
   // correction the right-anchored popover would extend past the left edge.
   const popRef = useEdgeClamp<HTMLDivElement>(open);
@@ -77,12 +79,8 @@ export function NotificationBell() {
   }
 
   async function clearAll() {
-    try {
-      await fetch(`${API_BASE}/api/services/events`, { method: "DELETE" });
-    } catch {
-      /* ignore */
-    }
-    setEvents([]);
+    setError("");
+    if (await told(() => api("/api/services/events", { method: "DELETE" }), setError)()) setEvents([]);
   }
 
   return (
@@ -111,6 +109,7 @@ export function NotificationBell() {
                 </button>
               )}
             </div>
+            {error && <div role="status" className="border-b border-edge px-4 py-2 text-[12px] text-danger">{error}</div>}
             <div className="max-h-[60vh] overflow-y-auto">
               {events.length === 0 ? (
                 <div className="px-4 py-10 text-center text-[13px] text-dim">

@@ -5,7 +5,9 @@
 // endpoint → the app behaves exactly as before. In gateway mode the gate sits in front of
 // the app: login (or first-time setup) → start environment → app.
 import { createContext, useContext, useEffect, useState } from "react";
-import { useT } from "@/lib/i18n";
+import { tr, useT } from "@/lib/i18n";
+import { api } from "@/lib/api";
+import { told } from "@/lib/told";
 import { CbaseLens } from "@/components/CbaseLens";
 import { pickVersionInfo, type VersionInfo } from "@/lib/about";
 
@@ -19,6 +21,9 @@ const Ctx = createContext<GatewayCtx | null>(null);
 export const useGateway = () => useContext(Ctx);
 
 type Phase = "checking" | "local" | "login" | "starting" | "ready";
+
+/** A failure shows in the app itself: every request of it goes to that environment. */
+const startEnvironment = () => fetch("/gw/env/ensure", { method: "POST" }).catch(() => {});
 
 export function GatewayGate({ children }: { children: React.ReactNode }) {
   const [phase, setPhase] = useState<Phase>("checking");
@@ -38,7 +43,7 @@ export function GatewayGate({ children }: { children: React.ReactNode }) {
         if (!j.authenticated) return setPhase("login");
         setUser(j.user);
         setPhase("starting");
-        await fetch("/gw/env/ensure", { method: "POST" }).catch(() => {});
+        await startEnvironment();
         setPhase("ready");
       } catch {
         setPhase("local");
@@ -49,13 +54,16 @@ export function GatewayGate({ children }: { children: React.ReactNode }) {
   async function handleLogin(u: GatewayUser) {
     setUser(u);
     setPhase("starting");
-    await fetch("/gw/env/ensure", { method: "POST" }).catch(() => {});
+    await startEnvironment();
     setPhase("ready");
   }
 
-  function logout() {
-    fetch("/gw/logout", { method: "POST" }).finally(() => window.location.reload());
-  }
+  // The session's cookie is the server's alone to end: after a refusal the reload would show the app signed in as before.
+  // 401: it is over already.
+  const logout = told(async () => {
+    await api("/gw/logout", { method: "POST" }).catch((e) => { if ((e as { httpStatus?: number }).httpStatus !== 401) throw e; });
+    window.location.reload();
+  }, (msg) => alert(tr("You are still signed in, the server did not take the sign-out: {msg}", { msg })));
 
   if (phase === "checking") return null; // milliseconds — the BootSplash covers it anyway
   if (phase === "login") return <GatewayLogin setup={setup} onDone={handleLogin} />;

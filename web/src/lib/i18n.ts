@@ -28,9 +28,10 @@ export function getLang(): Lang {
   return document.documentElement.lang === "de" ? "de" : "en";
 }
 
-// Switch language: localStorage + <html lang> + re-render all useLang/useT users
-// + inform the backend (fire-and-forget, best effort).
-export function setLang(l: Lang) {
+// Switch language: the backend first, it writes notifications and messages in this language — refused, this throws and everything stays in
+// the old one instead of the page and the server speaking two. Then localStorage + <html lang> + re-render all useLang/useT users.
+export async function setLang(l: Lang) {
+  await syncLangToBackend(l);
   try {
     localStorage.setItem(KEY, l);
   } catch {
@@ -38,25 +39,21 @@ export function setLang(l: Lang) {
   }
   document.documentElement.lang = l;
   listeners.forEach((fn) => fn());
-  syncLangToBackend(l);
 }
 
 // Backend sync (server-side error messages/auto titles). Also called at app
 // start (TopNav) so DB setting and localStorage never drift. Carries the device's time zone:
 // the server writes clock times in history and notifications (clockText in server/backend/electron/server/i18n.js) — in the
 // container otherwise in UTC.
-export function syncLangToBackend(l?: Lang) {
-  try {
-    let zone = "";
-    try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { /* without Intl: omit the field */ }
-    fetch("/api/ui-lang", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(zone ? { lang: l ?? getLang(), zone } : { lang: l ?? getLang() }),
-    }).catch(() => {});
-  } catch {
-    /* ignore */
-  }
+export async function syncLangToBackend(l?: Lang) {
+  let zone = "";
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { /* without Intl: omit the field */ }
+  const r = await fetch("/api/ui-lang", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(zone ? { lang: l ?? getLang(), zone } : { lang: l ?? getLang() }),
+  });
+  if (!r.ok) throw new Error(((await r.json().catch(() => null)) as { error?: string } | null)?.error || `HTTP ${r.status}`);
 }
 
 function subscribe(fn: () => void) {

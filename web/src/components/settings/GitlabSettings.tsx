@@ -5,6 +5,7 @@ import { api, type GitlabAccount } from "@/lib/api";
 import { Hint, accent, field, ghostSm, quietDangerSm } from "@/components/CbKit";
 import { Group, Row } from "@/components/settings/SettingsKit";
 import { useT } from "@/lib/i18n";
+import { told } from "@/lib/told";
 
 // Settings → Integrations. The page is named as the navigation calls it — the title is carried by the modal's header, the content
 // begins here. GitLab is therefore a SECTION (a `Group`) and not the page: a second service fits below it without anyone having to
@@ -72,10 +73,9 @@ export function GitlabSettings({ onAccounts }: { onAccounts?: (accounts: GitlabA
   async function remove(a: GitlabAccount) {
     if (!confirm(t("Remove account “{name}”? Triggers using it will stop firing.", { name: a.label || a.host }))) return;
     setBusy(a.id);
-    try {
-      await api(`/api/gitlab/accounts/${a.id}`, { method: "DELETE" });
-      await load();
-    } finally { setBusy(""); }
+    setError("");
+    await told(async () => { await api(`/api/gitlab/accounts/${a.id}`, { method: "DELETE" }); await load(); }, setError)();
+    setBusy("");
   }
   // Replace the token (e.g. after expiry) — as a field on the row, not via a dialog: a token belongs in a password field, and
   // `window.prompt` throws in Electron anyway.

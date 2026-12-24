@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type AdoptableContextCategory, type ContextLinks, type ContextSuggestion, type ProjectCategory, type ProjectContextItem } from "@/lib/api";
 import { dateLocale, useT } from "@/lib/i18n";
+import { told } from "@/lib/told";
 import { textPx } from "@/lib/appearance";
 import { Markdown } from "@/components/Markdown";
 import { MarkdownEditor } from "@/components/MarkdownEditor";
@@ -197,7 +198,7 @@ export function ProjectContextPane({
   }
 
   async function dismissSugg(id: number) {
-    await api(`/api/projects/${projectId}/context-suggestions/${id}/dismiss`, { method: "POST" });
+    await told(() => api(`/api/projects/${projectId}/context-suggestions/${id}/dismiss`, { method: "POST" }), (msg) => alert(t("Error: {msg}", { msg })))();
     await loadSuggestions();
   }
 
@@ -265,7 +266,7 @@ export function ProjectContextPane({
 
   async function del(it: ProjectContextItem) {
     if (!(await question(t('Delete entry “{title}”?', { title: it.title || t("(untitled)") }), { ok: t("Delete"), danger: true }))) return;
-    await api(`/api/projects/${projectId}/context/${it.id}`, { method: "DELETE" });
+    await told(() => api(`/api/projects/${projectId}/context/${it.id}`, { method: "DELETE" }), (msg) => alert(t("Error: {msg}", { msg })))();
     await refresh();
   }
 

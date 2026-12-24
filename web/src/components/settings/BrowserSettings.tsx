@@ -6,6 +6,7 @@ import { instanceTitle, type ProjectWithInstance } from "@/lib/services-status";
 import { Group, Row } from "@/components/settings/SettingsKit";
 import { Segments } from "@/components/CbKit";
 import { useT } from "@/lib/i18n";
+import { told } from "@/lib/told";
 
 // Settings page "Browser": what can be set about the browser tab and the browser section of the chat bar — when an unwatched
 // browser is paused (`GET/PUT /api/browser-background`), and in the cbase client the forwarded ports. What decides itself is not
@@ -35,11 +36,11 @@ export function BrowserSettings() {
   // no view. Fetched only once a forward carries an instance; without an answer the raw id stays in the tooltip — never a guessed name.
   const [projects, setProjects] = useState<ProjectWithInstance[] | null>(null);
   const [background, setBackground] = useState<BackgroundSetting | null>(null);
-  const [backgroundErr, setBackgroundErr] = useState(false);
+  const [backgroundErr, setBackgroundErr] = useState("");
 
   useEffect(() => {
     let alive = true;
-    api<BackgroundSetting>("/api/browser-background").then((r) => { if (alive) setBackground(r); }).catch(() => { if (alive) setBackgroundErr(true); });
+    api<BackgroundSetting>("/api/browser-background").then((r) => { if (alive) setBackground(r); }).catch((e) => { if (alive) setBackgroundErr(String((e as Error).message || e)); });
     return () => { alive = false; };
   }, []);
   const chooseBackground = (key: string) => {
@@ -48,10 +49,11 @@ export function BrowserSettings() {
     if (minutes === background.minutes || (minutes !== null && !background.choices.includes(minutes))) return;
     const before = background;
     setBackground({ ...background, minutes }); // at once; a refusal puts the old value back
-    setBackgroundErr(false);
-    api<{ ok: boolean; minutes: number | null }>("/api/browser-background", { method: "PUT", body: JSON.stringify({ minutes }) })
-      .then((r) => setBackground((b) => (b ? { ...b, minutes: r.minutes } : b)))
-      .catch(() => { setBackground(before); setBackgroundErr(true); });
+    setBackgroundErr("");
+    void told(async () => {
+      const r = await api<{ ok: boolean; minutes: number | null }>("/api/browser-background", { method: "PUT", body: JSON.stringify({ minutes }) });
+      setBackground((b) => (b ? { ...b, minutes: r.minutes } : b));
+    }, (msg) => { setBackground(before); setBackgroundErr(msg); })();
   };
 
   useEffect(() => {
@@ -77,7 +79,7 @@ export function BrowserSettings() {
       <Group>
         <Row
           title={t("Into the background when unwatched")}
-          hint={backgroundErr ? t("The setting could not be loaded or saved.") : undefined}
+          hint={backgroundErr ? t("The setting could not be loaded or saved: {msg}", { msg: backgroundErr }) : undefined}
           info={t("Pages nobody looks at are paused after this time and continue as soon as you or an agent look again.")}
         >
           {background && (

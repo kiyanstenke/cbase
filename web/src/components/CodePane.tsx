@@ -9,7 +9,8 @@ import { useResolvedTheme } from "@/lib/theme";
 import { instancePath } from "@/lib/code-instance";
 import { tabLocation } from "@/lib/tab-foreign";
 import { textSizeMeasurement } from "@/lib/text-size-cm";
-import { useT } from "@/lib/i18n";
+import { tr, useT } from "@/lib/i18n";
+import { told } from "@/lib/told";
 import { useAutoCollapse } from "@/lib/viewport";
 import { codeTheme, darkSyntax, fontSize } from "@/components/code/codeTheme";
 import { EDITOR_FONT_SIZE } from "@/lib/editor-defaults";
@@ -1205,24 +1206,31 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
   }
   // ── Debugger ──
   const allBreakpoints = useCallback(() => Object.entries(breakpoints).flatMap(([file, lines]) => lines.map((line) => ({ file, line }))), [breakpoints]);
+  // What the debugger does not take is said in its console.
+  const debugFailed = useCallback((msg: string) => setDebugOutput((prev) => [...prev.slice(-500), tr("Error: {msg}", { msg })]), []);
   // `file`: the margin belongs to the editor of ITS group (a click in the other group comes before the active one changes).
   function toggleBreakpoint(line: number, file: string | null = activePath) {
     if (!file) return;
-    setBreakpoints((prev) => {
-      const cur = prev[file] || [];
-      const next = cur.includes(line) ? cur.filter((l) => l !== line) : [...cur, line].sort((a, b) => a - b);
-      const map = { ...prev, [file]: next };
-      if (debugIdRef.current) api(`/api/debug/${debugIdRef.current}/breakpoints`, { method: "POST", body: JSON.stringify({ file: file, lines: next }) }).catch(() => {});
-      return map;
-    });
+    const cur = breakpoints[file] || [];
+    const next = cur.includes(line) ? cur.filter((l) => l !== line) : [...cur, line].sort((a, b) => a - b);
+    setBreakpoints((prev) => ({ ...prev, [file]: next }));
+    const id = debugIdRef.current;
+    // The program does not know a refused one: the margin goes back, unless it was changed again meanwhile.
+    if (id) void told(() => api(`/api/debug/${id}/breakpoints`, { method: "POST", body: JSON.stringify({ file, lines: next }) }), (msg) => {
+      setBreakpoints((prev) => (prev[file] === next ? { ...prev, [file]: cur } : prev));
+      debugFailed(msg);
+    })();
   }
-  const stopDebug = useCallback(() => {
-    if (debugIdRef.current) api(`/api/debug/${debugIdRef.current}`, { method: "DELETE" }).catch(() => {});
+  // → false if the server did not take it: the program goes on running, and the pane stays with it.
+  const stopDebug = useCallback(async () => {
+    const id = debugIdRef.current;
+    if (id && !(await told(() => api(`/api/debug/${id}`, { method: "DELETE" }), debugFailed)())) return false;
     debugIdRef.current = null; setDebugId(null); setDebugStatus("terminated"); setPaused(null);
-  }, []);
+    return true;
+  }, [debugFailed]);
   const startDebug = useCallback(async (file: string | null = activePath) => { // the file of the group whose button was pressed
     if (!file) return;
-    if (debugIdRef.current) stopDebug();
+    if (debugIdRef.current && !(await stopDebug())) return;
     setDebugOutput([]); setPaused(null); setDebugStatus("starting"); layConn.panelStep({ kind: "show", tab: "debug" }); // show the console without taking focus
     try {
       const r = await calls<{ id: string; available: boolean; error?: string }>(`/debug/launch`, { method: "POST", body: JSON.stringify({ file: file, breakpoints: allBreakpoints() }) });
@@ -1231,7 +1239,7 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
     } catch (e) { setDebugOutput([t("Start failed: {msg}", { msg: (e as Error).message })]); setDebugStatus("terminated"); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePath, calls, allBreakpoints, stopDebug, layConn]);
-  const debugCmd = useCallback((cmd: string) => { if (debugIdRef.current) api(`/api/debug/${debugIdRef.current}/command`, { method: "POST", body: JSON.stringify({ cmd }) }).catch(() => {}); }, []);
+  const debugCmd = useCallback((cmd: string) => { if (debugIdRef.current) void told(() => api(`/api/debug/${debugIdRef.current}/command`, { method: "POST", body: JSON.stringify({ cmd }) }), debugFailed)(); }, [debugFailed]);
 
   // SSE of the debug session
   useEffect(() => {
@@ -1263,7 +1271,7 @@ export function CodePane({ apiBase, projectName, instance = null, copy = null, o
   }, [paused, debugStatus]);
   function addWatch(expr: string) {
     setWatches((prev) => (prev.some((w) => w.expr === expr) ? prev : [...prev, { expr }]));
-    if (debugStatus === "paused" && debugIdRef.current) api<{ value?: string; error?: string }>(`/api/debug/${debugIdRef.current}/evaluate`, { method: "POST", body: JSON.stringify({ expr }) }).then((r) => setWatches((prev) => prev.map((w) => (w.expr === expr ? { expr, ...r } : w)))).catch(() => {});
+    if (debugStatus === "paused" && debugIdRef.current) api<{ value?: string; error?: string }>(`/api/debug/${debugIdRef.current}/evaluate`, { method: "POST", body: JSON.stringify({ expr }) }).catch((e) => ({ error: String((e as Error).message || e) })).then((r) => setWatches((prev) => prev.map((w) => (w.expr === expr ? { expr, ...r } : w))));
   }
   const removeWatch = (expr: string) => setWatches((prev) => prev.filter((w) => w.expr !== expr));
   // The REPL of the debug console (like VS Code): input and result stand in the output; evaluated in the top frame of the pause.

@@ -1,8 +1,10 @@
 "use client";
 
-import { Overline } from "@/components/CbKit";
+import { useState } from "react";
+import { Hint, Overline } from "@/components/CbKit";
 import { ChoiceCard } from "@/components/settings/SettingsKit";
 import { setLang, useLang, useT, type Lang } from "@/lib/i18n";
+import { told } from "@/lib/told";
 
 // Settings page "Language": switch German/English. Takes effect at once on the whole interface (useT re-render) and reports the
 // choice to the backend.
@@ -15,6 +17,8 @@ const OPTIONS: { value: Lang; native: string }[] = [
 export function LanguageSettings() {
   const t = useT();
   const lang = useLang();
+  const [error, setError] = useState("");
+  const choose = told(async (l: Lang) => { await setLang(l); setError(""); }, setError);
 
   return (
     <div>
@@ -26,10 +30,11 @@ export function LanguageSettings() {
               key={o.value}
               title={o.native}
               active={lang === o.value}
-              onClick={() => setLang(o.value)}
+              onClick={() => void choose(o.value)}
             />
           ))}
         </div>
+        {error && <div className="mt-3"><Hint tone="danger">{error}</Hint></div>}
       </section>
     </div>
   );

@@ -40,6 +40,9 @@ the tab strip because Electron computes regions in DOM order; if it does not fit
 - `CbaseLens.tsx`: the cbase mark inside the app (header, boot splash, gateway login): two images from
   `tools/icon/build-icons.mjs` (`cbase-lens-ink.png` for a light ground, `cbase-lens.png` for a dark one), CSS shows the one that
   fits `data-theme`. Never an `<img src="/cbase-lens.png">` of its own (guard `web/test/lens-theme.test.mjs`).
+- A change from a click goes through `told(work, say)` (`lib/told.ts`): what the server refuses is said where it was offered (the
+  place's error line, otherwise a message), and what was shown before the answer goes back. `web/test/silent-writes.test.mjs` finds one
+  whose failure nobody hears. Keys and size of a terminal: one line in the pane (`terminal-input.tsx`), not a message per key.
 - `Origin.tsx`: `OriginMarker` and `OriginSection` (a whole kit `Section` with a tinted tile): project versus workspace
   entries in Agents, MCP, Credentials and Workflows; names via the `OriginNames` context of the Coding page.
 - `CategoryBar.tsx` (the context categories; also exports `CategorySymbol` for the tile of each context row), `TopNav.tsx`,
@@ -153,7 +156,7 @@ chats.find(…) ?? archiveChat`, `?chat=`, preselection and `cbase-open-chat` go
 | `chat/ProviderSwitchModal.tsx` | the provider-switch warning modal (7 props, all required, no state); `pickModel`/`doProviderSwitch` stay in ChatPane |
 | `chat/chatCache.ts` | `useHistoryCache(deps)`: cache ref, `putChatCache`/`dropChatCache`, `syncChatCache`/`reloadOpenChatLog`/`revalidateChat`/`inOrder`/`loadChat`; the deps as getters because `loadArtifacts` in ChatPane sits behind the hook position; `open()` stays in ChatPane |
 | `chat/chatAround.ts`, `chat/chatAttachments.ts` | hooks: open approvals, workflow strip and wait at the limit of the open chat with their buttons; waiting attachments and uploads per chat |
-| `chat/chatPlaces.ts`, `chat/chatPatch.ts` | where the text, quotes and errors of a late answer belong (a chat without a message is still its draft); the one way to change a chat's row, and to say what failed |
+| `chat/chatPlaces.ts`, `chat/chatPatch.ts` | where the text, quotes and errors of a late answer belong (a chat without a message is still its draft); the one way to change a chat's row (what fails is said through `lib/told.ts`) |
 | `chat/chatModelChoice.ts`, `chat/chatBackground.ts`, `chat/chatArchive.ts`, `chat/chatDynTree.ts` | hooks: provider lists, preselection of the next chat, effective model, level and `pickEffort`, `ultracode`, `effortForCreation`; wait phase, the five wait states, their setters from the stream and the agents derived from it; metadata of an archived open chat, archive/restore, `openTarget` for every path by id, recheck every 15 s; the state of the progress tree of ONE Coding chat |
 | `chat/ChatCatalog.tsx` | slash commands (`SLASH_COMMANDS`, `SLASH_RE`, `slashCommandLen`, `withSlashGlow`), aliases (`MODEL_ALIAS`, `MODE_ALIAS`), the model fallback (`CLAUDE_MODELS`, `CODEX_MODELS`, `modelsFor`, `contextWindowFor`), `PERM_MODES`, `STATUS_WORDS`/`verbFor`, `fmtTokens` (the ONLY version for the chat; the agent bar has its own format in `lib/agents.ts`), `fmtRunTime`, `artifactUrl`, `artifactNameFromTitle`, sidebar keys, `SORTINGS`, `greeting`, `IDEAS` |
 | `chat/ChatBubbleRow.tsx` | pasted text as an attachment (`PASTE_*`, `isLargePaste`, `pastedFileName`, `pastedPreviews`, `PastedTextCard`), `ChatSkeleton`, `BubbleRow` (the metrics row via `MetricRow` BEFORE the actions, event rows without padding of their own and with `data-event`, `memo` with its own comparison `sameRow`: the map `agentStates` is compared via `bubblesKey`, so only rows whose subagents change state repaint) |

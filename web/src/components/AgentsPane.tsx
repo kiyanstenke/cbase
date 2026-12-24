@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, type Agent, type AgentMeta, type ProjectAgents, type SkillMeta } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { told } from "@/lib/told";
 import { useConfirm } from "@/components/Prompts";
 import { AgentDialog, type AgentDraft, type SkillChoice } from "@/components/AgentDialog";
 import { OriginSection, OriginMarker } from "@/components/Origin";
@@ -103,16 +104,16 @@ export function AgentsPane({ workspaceId, projectId }: { workspaceId: string; pr
   async function delAgent(scope: "ws" | "proj", id: string, name: string) {
     if (!(await question(t("Delete subagent \"{name}\"?", { name }), { ok: t("Delete"), danger: true }))) return;
     const base = scope === "proj" ? projBase! : wsBase;
-    await api(`${base}/${id}`, { method: "DELETE" });
-    await load();
+    if (await told(() => api(`${base}/${id}`, { method: "DELETE" }), (msg) => alert(t("Error: {msg}", { msg })))()) await load();
   }
   async function toggleWs(id: string, on: boolean) {
     if (!projectId) return;
     setToggling(id);
-    try {
+    await told(async () => {
       await api(`/api/projects/${projectId}/agents/${id}/enabled`, { method: "PATCH", body: JSON.stringify({ enabled: on }) });
       await load();
-    } finally { setToggling(null); }
+    }, (msg) => alert(t("Error: {msg}", { msg })))();
+    setToggling(null);
   }
 
   const newDraft = (scope: "ws" | "proj"): AgentDraft => ({ editing: null, scope, name: "", description: "", tools: "", model: "", body: "You are a specialized subagent.\n\n", skills: [], mcp: {} });

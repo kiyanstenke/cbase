@@ -74,15 +74,15 @@ export type ChatComposerProps = {
   // ── Picker group: permission and effort pickers. ChatPane passes all of them; the defaults say "nothing chosen". ──
   currentPerm?: string;
   currentPermLabel?: string;
-  pickPerm?: (id: string) => Promise<void>;
+  pickPerm?: (id: string) => Promise<unknown>;
   permPickerOpen?: boolean;
   setPermPickerOpen?: React.Dispatch<React.SetStateAction<boolean>>;
   currentEffort?: string;
   currentEffortLabel?: string;
   ultracode?: boolean; // ultracode: a toggle next to the level (independent of it), in the effort sheet below the slider
-  setUltracode?: (on: boolean) => Promise<void>;
+  setUltracode?: (on: boolean) => Promise<unknown>;
   effortCatalog?: EffortCatalog; // ALL providers (connected or not) with their `efforts`; the type lives in lib/effort.ts so the value is not lost silently
-  pickEffort?: (id: string) => Promise<void>;
+  pickEffort?: (id: string) => Promise<unknown>;
   effortPickerOpen?: boolean;
   setEffortPickerOpen?: React.Dispatch<React.SetStateAction<boolean>>;
 };

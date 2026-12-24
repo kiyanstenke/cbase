@@ -17,7 +17,8 @@ import { ArchiveIcon } from "@/components/ArchiveEntry";
 import { folderArchivePrecheck, type ActiveRun } from "@/lib/api";
 import { RailChats } from "@/components/chat/ChatRail";
 import { ChatTooltipCard, useRowsTooltip, type TooltipContent } from "@/components/chat/ChatTooltip";
-import { patchChat, told } from "@/components/chat/chatPatch";
+import { patchChat } from "@/components/chat/chatPatch";
+import { told } from "@/lib/told";
 import type { ModelRow } from "@/components/chat/chatModelChoice";
 import { copyText, lastActivity, stateSet } from "@/lib/chat-tooltip";
 import { chatCopyLocation } from "@/lib/chat-location";
@@ -296,7 +297,7 @@ export function ChatListPane(props: ChatListPaneProps) {
     const set = contextFilesSentence(n, t);
     const files = set ? ` ${set}` : "";
     if (!(await question(t("Delete folder \"{name}\"? The chats inside are kept and simply move out of the folder.", { name: folder.name }) + files, { ok: t("Delete"), danger: true }))) return;
-    await api(`/api/chat-folders/${folder.id}`, { method: "DELETE" });
+    if (!(await told(() => api(`/api/chat-folders/${folder.id}`, { method: "DELETE" }), (text) => alert(text))())) return;
     forgetArtifactDrafts(`folder/${folder.id}`);
     setFolderView((cur) => (cur?.id === folder.id ? null : cur));
     await loadList();

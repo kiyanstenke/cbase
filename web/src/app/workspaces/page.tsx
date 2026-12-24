@@ -18,6 +18,7 @@ import { FolderDialog } from "@/components/FolderDialog";
 import { VarsPane } from "@/components/VarsPane";
 import { SkillsPane } from "@/components/SkillsPane";
 import { useT, dateLocale } from "@/lib/i18n";
+import { told } from "@/lib/told";
 import { useEdgeClamp } from "@/lib/viewport";
 import { textPx } from "@/lib/appearance";
 import { useGateway } from "@/lib/gateway";
@@ -490,8 +491,7 @@ export default function WorkspacesPage() {
   }
 
   async function delContext(id: number) {
-    await api(`/api/workspaces/${activeId}/context/${id}`, { method: "DELETE" });
-    await refreshDetail();
+    if (await told(() => api(`/api/workspaces/${activeId}/context/${id}`, { method: "DELETE" }), (msg) => alert(t("Error: {msg}", { msg })))()) await refreshDetail();
   }
 
   const o = overview;

@@ -9,6 +9,7 @@ import {
 import { OriginSection, OriginMarker } from "@/components/Origin";
 import { useConfirm, usePrompt } from "@/components/Prompts";
 import { useT } from "@/lib/i18n";
+import { told } from "@/lib/told";
 
 // Workflow management. Workspace level: CRUD of the workspace workflows. Project level: own project
 // workflows (CRUD) PLUS the workspace workflows as an adoptable list (opt-in) — the same pattern as
@@ -103,8 +104,8 @@ export function WorkflowsPane({ workspaceId, projectId, onEditingChange }: {
   }
   async function remove(id: string, name: string) {
     if (!(await question(t("Delete workflow \"{name}\"?", { name }), { ok: t("Delete"), danger: true }))) return;
-    await api(`${base}/${id}`, { method: "DELETE" });
-    await load();
+    setError("");
+    await told(async () => { await api(`${base}/${id}`, { method: "DELETE" }); await load(); }, setError)();
   }
   // Arm/disarm a trigger. The server checks that the trigger is complete and sets the watermark to
   // NOW — the error message ("no event chosen yet") belongs visibly in the list, otherwise the
@@ -123,10 +124,12 @@ export function WorkflowsPane({ workspaceId, projectId, onEditingChange }: {
   async function toggleAdopt(name: string, on: boolean) {
     if (!projectId) return;
     setToggling(name);
-    try {
+    setError("");
+    await told(async () => {
       await api(`/api/projects/${projectId}/workspace-workflows/${encodeURIComponent(name)}/enabled`, { method: "PATCH", body: JSON.stringify({ enabled: on }) });
       await load();
-    } finally { setToggling(null); }
+    }, setError)();
+    setToggling(null);
   }
 
   if (editing) {

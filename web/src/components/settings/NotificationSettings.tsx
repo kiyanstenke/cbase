@@ -67,9 +67,9 @@ export function NotificationSettings() {
 
   const sendProbe = async () => {
     setRunning(true); setProbe("");
-    const r = await testPush();
-    setRunning(false);
-    if (!r) { setProbe(t("The gateway did not accept the test.")); return; }
+    let r: Awaited<ReturnType<typeof testPush>>;
+    try { r = await testPush(); } catch (e) { setProbe(t("The gateway did not accept the test: {msg}", { msg: (e as Error).message })); return; }
+    finally { setRunning(false); }
     if (r.reason === "no-devices" || !r.devices.length) { setProbe(t("No device registered — sign in from the iPhone app.")); return; }
     setProbe(r.devices.map((d) => `${d.environment}: ${d.ok ? t("delivered") : (d.reason || `HTTP ${d.status}`)}`).join(" · "));
     void load();

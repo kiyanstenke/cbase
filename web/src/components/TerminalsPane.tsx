@@ -7,12 +7,14 @@ import "@xterm/xterm/css/xterm.css";
 import { api, API_BASE } from "@/lib/api";
 import { useResolvedTheme } from "@/lib/theme";
 import { useT, tr } from "@/lib/i18n";
+import { told } from "@/lib/told";
 import { listenTextSize, textCount } from "@/lib/appearance";
 import { XTERM_THEMES, xtermOnBackground } from "@/components/TerminalPanel";
 import { getAccent, useAccent, xtermWithAccent } from "@/lib/accent";
 import { Placeholder, ghostSm, pillSm } from "@/components/CbKit";
 import { BAR_ACTION_CLASS, BAR_HEADER_CLASS, BAR_TITLE_CLASS } from "@/lib/chat-bar";
 import { writeTerminalChunk } from "@/lib/terminal-stream";
+import { endTerminalBehind, TerminalInputLost, useTerminalInput } from "@/components/terminal-input";
 
 // Several PTY terminals per scope (workspace OR project), with tabs + split (several panes side by side in one tab).
 // The layout state (tabs, splits, running PTY ids) is kept per scope in localStorage. On a tab switch this component
@@ -77,6 +79,8 @@ function loadLayout(scopeKey: string): Layout {
 export function TerminalsPane({ apiBase, scopeKey, variant = "page" }: { apiBase: string; scopeKey: string; variant?: "page" | "bar" }) {
   const t = useT();
   const [layout, setLayout] = useState<Layout>(() => loadLayout(scopeKey));
+  const shown = useRef({ layout, scopeKey });
+  shown.current = { layout, scopeKey };
 
   // On scope change (new scopeKey) load the saved layout of that scope.
   useEffect(() => { setLayout(loadLayout(scopeKey)); }, [scopeKey]);
@@ -113,12 +117,20 @@ export function TerminalsPane({ apiBase, scopeKey, variant = "page" }: { apiBase
     });
   }, []);
 
-  const killTerm = (termId?: string) => { if (termId) fetch(`${API_BASE}/api/terminal/${termId}`, { method: "DELETE" }).catch(() => {}); };
+  // Ends the shells of closed panes. One the server did not end comes back as a tab of its own: what runs in it goes on running.
+  const killTerms = useCallback((panes: Pane[]) => {
+    const scope = shown.current.scopeKey;
+    for (const p of panes) {
+      if (p.termId) void told(() => api(`/api/terminal/${p.termId}`, { method: "DELETE" }), (text) => {
+        if (shown.current.scopeKey === scope) setLayout((l) => ({ groups: [...l.groups, { gid: p.pid, panes: [p] }], active: p.pid }));
+        alert(tr("Error: {msg}", { msg: text }));
+      })();
+    }
+  }, []);
 
   const closeGroup = useCallback((gid: string) => {
+    killTerms(shown.current.layout.groups.find((x) => x.gid === gid)?.panes ?? []);
     setLayout((l) => {
-      const g = l.groups.find((x) => x.gid === gid);
-      g?.panes.forEach((p) => killTerm(p.termId));
       const groups = l.groups.filter((x) => x.gid !== gid);
       const active = l.active === gid ? (groups[groups.length - 1]?.gid || "") : l.active;
       return { ...l, groups, active };
@@ -126,10 +138,8 @@ export function TerminalsPane({ apiBase, scopeKey, variant = "page" }: { apiBase
   }, []);
 
   const closePane = useCallback((gid: string, pid: string) => {
+    killTerms(shown.current.layout.groups.find((x) => x.gid === gid)?.panes.filter((p) => p.pid === pid) ?? []);
     setLayout((l) => {
-      const g = l.groups.find((x) => x.gid === gid);
-      const pane = g?.panes.find((p) => p.pid === pid);
-      killTerm(pane?.termId);
       let groups = l.groups.map((x) => x.gid === gid ? { ...x, panes: x.panes.filter((p) => p.pid !== pid) } : x);
       let active = l.active;
       const stillThere = groups.find((x) => x.gid === gid);
@@ -311,6 +321,7 @@ function TermInstance({ apiBase, tag, pane, onTermId, focus, onBackground = fals
   const termRef = useRef<Terminal | null>(null);
   const [status, setStatus] = useState<"init" | "ready" | "unavailable" | "exited">("init");
   const [err, setErr] = useState("");
+  const { lost, send } = useTerminalInput();
   const resolved = useResolvedTheme();
   // The mount path is asynchronous (first /exists or POST /terminal, then xterm) and reads the request from the ref
   // once the terminal stands; the effect covers one that already stands.
@@ -338,7 +349,7 @@ function TermInstance({ apiBase, tag, pane, onTermId, focus, onBackground = fals
       if (!tid) {
         try {
           const sess = await api<{ id: string; available: boolean; error?: string }>(`${apiBase}/terminal`, { method: "POST", body: JSON.stringify({ cols: 80, rows: 24, tag }) });
-          if (disposed) { if (sess.id) fetch(`${API_BASE}/api/terminal/${sess.id}`, { method: "DELETE" }); return; }
+          if (disposed) { if (sess.id) endTerminalBehind(sess.id); return; }
           if (!sess.available) { setErr(sess.error || tr("node-pty not available")); setStatus("unavailable"); return; }
           tid = sess.id;
           onTermId(pane.pid, tid);
@@ -355,7 +366,7 @@ function TermInstance({ apiBase, tag, pane, onTermId, focus, onBackground = fals
       setStatus("ready");
 
       const post = (op: string, body: Record<string, unknown>) =>
-        fetch(`${API_BASE}/api/terminal/${tid}/${op}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => {});
+        send(tid, op, body);
 
       es = new EventSource(`${API_BASE}/api/terminal/${tid}/stream`);
       // A reconnect resumes at Last-Event-ID, `replaced` resets the xterm (lib/terminal-stream.ts) — otherwise every
@@ -402,6 +413,7 @@ function TermInstance({ apiBase, tag, pane, onTermId, focus, onBackground = fals
       ) : (
         <div ref={holder} className={`h-full w-full ${onBackground ? "px-3 py-2" : "px-2 py-1"}`} />
       )}
+      {lost && <div className="absolute inset-x-0 bottom-0 bg-bg"><TerminalInputLost reason={lost} /></div>}
       {status === "exited" && <span className="pointer-events-none absolute right-2 top-1 rounded-full bg-bg px-1.5 py-0.5 text-[10px] text-dim">{t("Session ended")}</span>}
     </div>
   );

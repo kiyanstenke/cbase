@@ -54,17 +54,8 @@ export async function loadPushDevices(): Promise<PushInfo | null> {
   } catch { return null; }
 }
 
-export async function testPush(): Promise<{ devices: { environment: string; status: number; reason: string; ok: boolean }[]; reason?: string } | null> {
-  try {
-    const r = await fetch("/gw/push/test", {
-      method: "POST", credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "cbase", subtitle: "Test" }),
-    });
-    if (!r.ok) return null;
-    return await r.json();
-  } catch { return null; }
-}
+export const testPush = () => api<{ devices: { environment: string; status: number; reason: string; ok: boolean }[]; reason?: string }>(
+  "/gw/push/test", { method: "POST", body: JSON.stringify({ title: "cbase", subtitle: "Test" }) });
 
 // "standard" is NOT stored; it is the absence of an entry. The UI still works with three positions, so exactly this function
 // translates back and forth.
