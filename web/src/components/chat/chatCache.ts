@@ -40,7 +40,7 @@ export type HistoryCacheDeps = {
   openSeqRef: { readonly current: number }; // read only: the running open() sequence; only the youngest switch may apply
   busyRef: { readonly current: boolean }; // read only: a running turn's stream leads the context state
   setChatLoading: React.Dispatch<React.SetStateAction<boolean>>;
-  loadArtifacts: (chatId: string, request?: Promise<ChatArtifact[]>) => Promise<unknown>; // refreshes list AND cache (stands in ChatPane behind the hook)
+  loadArtifacts: (chatId: string, after?: Promise<boolean>) => Promise<unknown>; // refreshes list AND cache (stands in ChatPane behind the hook)
   // read only, at the end instead of after first access: counts every `setGoal`; if anyone set the goal since the request left
   // (pause, trash, /goal, `harness/goal`), its goal is stale
   targetStatusRef: { readonly current: number };
@@ -228,13 +228,11 @@ export function useHistoryCache(deps: () => HistoryCacheDeps) {
     const { openSeqRef, activeIdRef, loadArtifacts } = deps();
     const seq = openSeqRef.current;
     const applies = () => openSeqRef.current === seq && activeIdRef.current === id; // otherwise a newer switch took over, the display is its
-    const artifactsRequest = api<ChatArtifact[]>(`/api/chats/${id}/artifacts`); // on the way with the history, taken over after it
-    artifactsRequest.catch(() => {});
     const done = loadRows(id, applies);
+    const artifacts = loadArtifacts(id, done.then((loaded) => loaded && applies(), () => false)); // asked with the history, taken over after it
     const loading = { id, done: done.then(() => {}, () => {}) }; // a "connected" waits for it (`rowsOf`)
     loadingRef.current = loading;
-    const loaded = await done.finally(() => { if (loadingRef.current === loading) loadingRef.current = null; });
-    if (loaded && applies()) await loadArtifacts(id, artifactsRequest).catch(console.error);
+    await Promise.all([artifacts.catch(console.error), done.finally(() => { if (loadingRef.current === loading) loadingRef.current = null; })]);
   }
   async function loadRows(id: string, applies: () => boolean): Promise<boolean> {
     const { targetStatusRef, setCtxTokens, setGoal, setChatLoading } = deps();

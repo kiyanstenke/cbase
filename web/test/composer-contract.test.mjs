@@ -214,7 +214,7 @@ test("ChatRightSidebar: the bar lives only in ChatRightSidebar.tsx — no identi
   // window gate (useAutoCollapse reads the raw setter).
   assert.ok(pane.includes("<ArtifactModal") && !sidebar.includes("<ArtifactModal"), "the ArtifactModal is in ChatPane, not in the bar");
   assert.ok(pane.includes("useAutoCollapse(1250, rightSidebarOpen, setRightSidebarOpenState)"), "the open state stays in ChatPane with its window gate");
-  assert.ok(pane.includes("const loadArtifacts = useCallback(async (chatId: string, request?: Promise<ChatArtifact[]>) => {"), "loadArtifacts stays in ChatPane (event stream, chat switch)");
+  assert.ok(pane.includes("const loadArtifacts = useCallback(async (chatId: string, after?: Promise<boolean>) => {"), "loadArtifacts stays in ChatPane (event stream, chat switch)");
   assert.ok(!sidebar.includes("import") || !/from "@\/components\/chat\/ChatPane"/.test(sidebar), "the bar imports nothing from ChatPane");
 });
 

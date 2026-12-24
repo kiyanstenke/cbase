@@ -14,7 +14,7 @@ import { ARTIFACTS, openViewTab } from "@/lib/chat-tabs";
 import { AT_PARAMETER, VIEW_PARAMETER, viewFromAddress, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { type AskAnswer } from "@/components/AskCard";
 import { draftKeyNew, readDraft, deleteDraft, useDraft } from "@/lib/draft";
-import { newest } from "@/lib/newest";
+import { changesSince, newest } from "@/lib/newest";
 import { useT } from "@/lib/i18n";
 import { useAutoCollapse } from "@/lib/viewport";
 import { isSection } from "@/lib/chat-bar";
@@ -84,7 +84,14 @@ export function ChatPane({
   const chatKey = `cbase-chat:${wsId}:${focusProjectId ?? "ws"}`;
   const focusProject = workspace.projects.find((p) => p.id === focusProjectId) ?? null;
   const [projectSel, setProjectSel] = useState("");
-  const [chats, setChats] = useState<Chat[]>([]);
+  const [chats, setChatRows] = useState<Chat[]>([]);
+  // A change to a row on the spot (title, goal, instance …) is also made to the list that is just on its way (`loadList`).
+  const [rowChanges] = useState(changesSince<Chat[]>);
+  const setChats = useCallback<React.Dispatch<React.SetStateAction<Chat[]>>>((a) => {
+    const change = typeof a === "function" ? a : () => a;
+    rowChanges.made(change);
+    setChatRows(change);
+  }, [rowChanges]);
   // Sidebar hexagon: running chats (spins) and chats with a finished, unread reply (glows).
   const [runningChats, setRunningChats] = useState<Set<string>>(() => new Set());
   // Chats with an open dynamic workflow (runs outside the turn, `runningChats` does not know it); the list's hexagon spins then
@@ -311,14 +318,17 @@ export function ChatPane({
   // Chats and folders belong together: a half-updated list would briefly show chats outside their folder. An error loading the
   // folders must not drag the chat list down with it.
   const loadList = useCallback(async () => {
-    const applies = newestChats();
-    const [list] = await Promise.all([
-      api<Chat[]>(`/api/chats?workspaceId=${encodeURIComponent(wsId)}`),
-      loadFolders().catch(console.error),
-    ]);
-    if (applies()) setChats(list);
+    const applies = newestChats(), changed = rowChanges.asked();
+    let list: Chat[] = [];
+    try {
+      [list] = await Promise.all([
+        api<Chat[]>(`/api/chats?workspaceId=${encodeURIComponent(wsId)}`),
+        loadFolders().catch(console.error),
+      ]);
+    } finally { list = changed(list); }
+    if (applies()) setChatRows(list);
     return list;
-  }, [wsId, loadFolders, newestChats]);
+  }, [wsId, loadFolders, newestChats, rowChanges]);
   // Archive: metadata of the open archived chat, switching, opening by id; also those of the open EMPTY chat, which the list
   // only carries after the first message.
   const { archived, archivedAt, archiveChat, archive, restore, openTarget, holdOpen } = useArchive({ wsId, focusProjectId, activeId, chats, loadList, open, draft, chatAway });
@@ -331,13 +341,22 @@ export function ChatPane({
   // Refetch a chat's artifact list. Runs from three directions: "artifact_changed" from the event stream, re-entry after a
   // stream gap, and end of run. It therefore ALSO updates the chat cache (otherwise switching away and back would show the state
   // from before the write) and refreshes the open preview when the displayed file was overwritten.
-  const loadArtifacts = useCallback(async (chatId: string, request?: Promise<ChatArtifact[]>) => {
+  // `after`: asked now, taken over once this is there and true (the history of a chat being opened). An older answer that arrives last
+  // changes nothing, per chat.
+  const newestArtifacts = useRef(new Map<string, ReturnType<typeof newest>>());
+  const loadArtifacts = useCallback(async (chatId: string, after?: Promise<boolean>) => {
+    const ask = newestArtifacts.current.get(chatId) ?? newest(), applies = ask();
+    newestArtifacts.current.set(chatId, ask);
+    const request = api<ChatArtifact[]>(`/api/chats/${chatId}/artifacts`);
+    request.catch(() => {}); // read below, perhaps later
+    if (after && !(await after)) return [];
     let list: ChatArtifact[];
-    try { list = await (request ?? api<ChatArtifact[]>(`/api/chats/${chatId}/artifacts`)); }
+    try { list = await request; }
     catch (e) { // a list read before stays; one never read says so
       if (activeIdRef.current === chatId && !chatCacheRef.current.get(chatId)?.artifacts) setArtifactsUnread(String((e as Error)?.message || e));
       throw e;
     }
+    if (!applies()) return list;
     const cached = chatCacheRef.current.get(chatId);
     if (cached) cached.artifacts = list;
     if (activeIdRef.current !== chatId) return list;

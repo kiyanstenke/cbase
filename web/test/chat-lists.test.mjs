@@ -3,6 +3,7 @@
 //       nothing is claimed; leaving and coming back asks again; a list read once stays when a later read fails
 //   (2) chats and folders: of two answers under way the newer question's counts, in whichever order they arrive; an answer that
 //       comes first is shown even though a newer question is open (and may fail)
+//   (3) a change made on the spot while the list is on its way (a title from the event stream) is not undone by its answer
 // Counter-tests: each sabotage (in memory) is caught by its check.
 //
 // Run:  node --test web/test/chat-lists.test.mjs
@@ -76,6 +77,45 @@ const overtaken = run(async (s, b) => {
   await b.settle();
   assert.match(s.text(), /Later name/);
 });
+// A change made on the spot while the list is on its way: the answer does not know it yet.
+const changedMeanwhile = run(async (s, b) => {
+  let answer = null;
+  b.on("GET", /^\/api\/chats\?/, () => { answer = held(); return answer.promise; });
+  await s.go("A");
+  for (const change of [
+    () => b.stream("/api/events").emit({ type: "chat_title", chatId: "B", title: "Fresh title" }),
+    () => s.harness("A", "title", { title: "Fresh title" }),
+  ]) {
+    answer = null;
+    b.w.dispatchEvent(new b.w.Event("focus"));
+    await b.until(() => answer, "the question");
+    change();
+    await b.until(() => /Fresh title/.test(s.text()), "the title at once");
+    answer.give([row("A", "Chat A"), row("B", "Chat B"), row("C", "Third chat")]);
+    await b.until(() => /Third chat/.test(s.text()), "the answer");
+    assert.match(s.text(), /Fresh title/, "the older list does not bring the old title back");
+    // The next question is asked after the change: its answer counts as it is.
+    answer = null;
+    b.w.dispatchEvent(new b.w.Event("focus"));
+    await b.until(() => answer, "the next question");
+    answer.give([row("A", "Chat A"), row("B", "Chat B")]);
+    await b.until(() => !/Third chat/.test(s.text()), "the next answer");
+    assert.ok(!/Fresh title/.test(s.text()));
+  }
+});
+const artifactsOvertaken = run(async (s, b) => {
+  const answers = [];
+  await s.go("A");
+  await showArtifacts(b);
+  await b.settle();
+  b.on("GET", /^\/api\/chats\/A\/artifacts$/, () => { const h = held(); answers.push(h); return h.promise; });
+  for (let i = 1; i <= 2; i++) { s.harness("A", "artifact_changed", { op: "write", artifact: {} }); await b.until(() => answers.length === i, "the question"); }
+  answers[1].give([file, { ...file, path: "two.md", name: "two.md" }]);
+  await b.until(() => /two\.md/.test(s.text()), "the newer answer");
+  answers[0].give([file]);
+  await b.settle();
+  assert.match(s.text(), /two\.md/, "the older answer came last and changes nothing");
+});
 const foldersOvertaken = run(async (s, b) => {
   const answers = [];
   b.on("GET", /^\/api\/chat-folders\?/, () => { const h = held(); answers.push(h); return h.promise; });
@@ -94,5 +134,8 @@ cases(test, assert, {
   "(1) … nor after coming back to the chat": [cameBack, { [CACHE]: [["bubbles: bs, chat, artifacts: null });", "bubbles: bs, chat, artifacts: [] });"]] }],
   "(2) the newer question's answer counts for the chats": [overtaken, { [NEWEST]: [["if (own < shown) return false;", ""]] }],
   "(2) … also when only the older one arrives": [overtaken, { [NEWEST]: [["own < shown", "own < asked"]] }],
+  "(2) … and for a chat's artifacts": [artifactsOvertaken, { [PANE]: [["if (!applies()) return list;", ""]] }],
+  "(3) a title that arrives while the list is on its way stays": [changedMeanwhile, { [PANE]: [["finally { list = changed(list); }", "finally { changed(list); }"]] }],
+  "(3) … and is made once, not to every later list": [changedMeanwhile, { [NEWEST]: [["open.delete(changes); return", "return"], ["      const changes: ((value: T) => T)[] = [];\n", "      const changes: ((value: T) => T)[] = [...open].flat();\n"]] }],
   "(2) … and for the folders": [foldersOvertaken, { [PANE]: [["if (applies()) setFolders(list);", "applies(); setFolders(list);"]] }],
 });
