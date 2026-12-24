@@ -57,7 +57,7 @@ enum JSONValue: Codable, Hashable, Sendable {
     var stringValue: String? {
         switch self {
         case .string(let value): return value
-        case .number(let value): return value.rounded() == value ? String(Int(value)) : String(value)
+        case .number(let value): return Int(exactly: value).map { String($0) } ?? String(value)
         case .bool(let value): return String(value)
         default: return nil
         }
@@ -74,7 +74,7 @@ enum JSONValue: Codable, Hashable, Sendable {
     }
 
     var intValue: Int? {
-        doubleValue.map(Int.init)
+        doubleValue.flatMap(Int.init(truncated:))
     }
 
     var prettyPrinted: String {
@@ -84,6 +84,11 @@ enum JSONValue: Codable, Hashable, Sendable {
         }
         return text
     }
+}
+
+extension Int {
+    /// Without the fraction; nil outside the range of `Int`, where `Int(_:)` would crash (a tool may have written any number).
+    init?(truncated value: Double) { self.init(exactly: value.rounded(.towardZero)) }
 }
 
 private extension JSONEncoder {

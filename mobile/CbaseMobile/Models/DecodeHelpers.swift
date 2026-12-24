@@ -14,13 +14,13 @@ extension KeyedDecodingContainer {
 
     func int(_ key: Key, _ fallback: Int = 0) -> Int {
         if let value = (try? decodeIfPresent(Int.self, forKey: key)) ?? nil { return value }
-        if let value = (try? decodeIfPresent(Double.self, forKey: key)) ?? nil { return Int(value) }
+        if let value = (try? decodeIfPresent(Double.self, forKey: key)) ?? nil { return Int(truncated: value) ?? fallback }
         return fallback
     }
 
     func intOpt(_ key: Key) -> Int? {
         if let value = (try? decodeIfPresent(Int.self, forKey: key)) ?? nil { return value }
-        if let value = (try? decodeIfPresent(Double.self, forKey: key)) ?? nil { return Int(value) }
+        if let value = (try? decodeIfPresent(Double.self, forKey: key)) ?? nil { return Int(truncated: value) }
         return nil
     }
 

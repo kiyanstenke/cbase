@@ -1,4 +1,5 @@
 // iOS: small rules COMPILED out of the app's sources and driven with cases (lib/swift-run.mjs).
+//   (1) Models/JSONValue.swift, Models/DecodeHelpers.swift: a number no `Int` can hold does not end the app
 //   (2) Kit/Told.swift: a change that went through takes back only a reason said before it was sent
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
@@ -14,6 +15,24 @@ import { caught, cut, read, replaced, runSwift, SHIMS, toldSource } from "./lib/
 const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PRINT = "print(String(data: try JSONEncoder().encode(out), encoding: .utf8)!)";
 const main = (body, before = "") => `import Foundation\nvar out: [String: String] = [:]\n${before}\n@MainActor func run() async throws {\n${body}\n}\ntry await run()\n${PRINT}\n`;
+
+// ── (1) Numbers ──
+const JSONV = read("Models", "JSONValue.swift"), HELPERS = read("Models", "DecodeHelpers.swift");
+const NUMBERS_EXPECTED = { "7": "7|7|7|7", "-2.9": "-2.9|-2|-2|-2", "1e300": "1e+300|nil|0|nil", "-1e19": "-1e+19|nil|0|nil", "18446744073709551615": "1.8446744073709552e+19|nil|0|nil" };
+const numbersRun = (json) => runSwift({ "JSONValue.swift": json, "DecodeHelpers.swift": HELPERS, "Row.swift": `import Foundation
+struct Row: Decodable { let i: Int; let o: Int?; enum Keys: String, CodingKey { case n }
+  init(from d: Decoder) throws { let c = try d.container(keyedBy: Keys.self); i = c.int(.n); o = c.intOpt(.n) } }
+` }, main(`
+    for n in ${JSON.stringify(Object.keys(NUMBERS_EXPECTED))} {
+        let data = Data("{\\"n\\":\\(n)}".utf8)
+        let v = try JSONDecoder().decode(JSONValue.self, from: data)["n"]!, r = try JSONDecoder().decode(Row.self, from: data)
+        out[n] = "\\(v.stringValue ?? "nil")|\\(v.intValue.map(String.init) ?? "nil")|\\(r.i)|\\(r.o.map(String.init) ?? "nil")"
+    }`));
+test("(1) a number outside Int is a number without an Int, not a crash", () => assert.deepEqual(numbersRun(JSONV), NUMBERS_EXPECTED));
+test("(1) counter-tests: each sabotage is caught", () => caught(JSONV, NUMBERS_EXPECTED, numbersRun, [
+  ["return Int(exactly: value).map { String($0) } ?? String(value)", "return value.rounded() == value ? String(Int(value)) : String(value)"],
+  ["init?(truncated value: Double) { self.init(exactly: value.rounded(.towardZero)) }", "init?(truncated value: Double) { self.init(value) }"],
+]));
 
 // ── (2) Told ──
 const TOLD = toldSource();
