@@ -608,7 +608,8 @@ export function Loading() {
 }
 
 /** In place of a list or a value that was never read (`useRead`, lib/useRead.ts): nothing while the answer is on its way, after a failure
- *  the reason and another try – never the empty sentence, never a 0. Several reads of one area share one message. */
+ *  the reason and another try – never the empty sentence, never a 0. Several reads of one area share one message. Where something was
+ *  read before, only the failure of a try by hand (`again`) is said, above it. */
 export function Unread({ of, name, className = "" }: {
   of: UnreadRead | UnreadRead[];
   /** `data-unread`: which list, for the test rigs. */
@@ -616,7 +617,7 @@ export function Unread({ of, name, className = "" }: {
   className?: string;
 }) {
   const t = useT();
-  const failed = [of].flat().filter((r) => r.value === null && r.reason);
+  const failed = [of].flat().filter((r) => r.reason && (r.value === null || r.byHand));
   if (!failed.length) return null;
   return (
     <div role="alert" data-unread={name ?? ""} className={`flex flex-wrap items-center gap-2 px-2.5 py-2 text-[12.5px] leading-normal text-danger ${className}`}>
@@ -625,7 +626,7 @@ export function Unread({ of, name, className = "" }: {
     </div>
   );
 }
-export type UnreadRead = { value: unknown; reason: string; again: () => void };
+export type UnreadRead = { value: unknown; reason: string; byHand?: boolean; again: () => void };
 
 /** Empty state: dashed card, 32 px padding, centered pencil text. */
 export function Empty({ title, children }: { title?: string; children?: React.ReactNode }) {

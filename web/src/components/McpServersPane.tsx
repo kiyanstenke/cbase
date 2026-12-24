@@ -115,7 +115,6 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
     const r = await api<ProjectMcpServers>(`/api/projects/${projectId}/mcp-servers`);
     return { servers: r.projectServers || [], wsAdopt: r.workspaceServers || [] };
   });
-  const { load } = read;
   const { servers, wsAdopt } = read.value ?? { servers: [], wsAdopt: [] };
   const catalogRead = useRead("catalog", () => api<McpCatalogEntry[]>("/api/mcp-catalog"));
   const catalog = catalogRead.value ?? [];
@@ -145,7 +144,7 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
     if (!(await question(t("Remove MCP server \"{name}\"?", { name: s.name }), { ok: t("Remove"), danger: true }))) return;
     setError("");
     if (!(await told(() => api(`/api/mcp-servers/${s.id}`, { method: "DELETE" }), setError)())) return;
-    void load();
+    void read.again();
     onChanged?.();
   }
 
@@ -162,7 +161,7 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
       else if (projectId) await api(`/api/projects/${projectId}/mcp-servers`, { method: "POST", body: JSON.stringify(body) });
       else await api(`/api/workspaces/${workspaceId}/mcp-servers`, { method: "POST", body: JSON.stringify(body) });
       setDraft(null);
-      await load();
+      await read.again();
       onChanged?.();
     } catch (e) {
       setError(String((e as Error).message));
@@ -238,7 +237,7 @@ export function McpServersPane({ workspaceId, projectId = null, onChanged }: { w
         <McpToolsSheet
           server={toolsOf.server}
           onlyRead={toolsOf.onlyRead}
-          onClose={() => { setToolsOf(null); void load(); }}
+          onClose={() => { setToolsOf(null); void read.load(); }}
           onChanged={() => onChanged?.()}
         />
       )}

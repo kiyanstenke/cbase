@@ -141,7 +141,7 @@ export function ProjectContextPane({
   }, [adoptOpen]);
 
   async function refresh() {
-    await Promise.all([counts.load(), items.load(), suggestions.load()]);
+    await Promise.all([counts.again(), items.again(), suggestions.again()]); // after a change of one's own
   }
 
   // Adopt/remove a workspace category, then reload the adoption list + entries

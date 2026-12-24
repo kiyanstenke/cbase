@@ -61,6 +61,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
   useEffect(() => () => { aliveRef.current = false; }, []);
 
   const load = () => Promise.all([contextRead.load(), artifactsRead.load()]);
+  const loadAgain = () => Promise.all([contextRead.again(), artifactsRead.again()]); // after a change of one's own
   const seen = useRef(reloadToken);
   useEffect(() => {
     if (seen.current === reloadToken) return;
@@ -127,7 +128,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
       setOpenContent(content);
       setReading("idle");
     }
-    await load();
+    await loadAgain();
     return saved.sha256;
   }
 
@@ -161,7 +162,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
     } finally {
       setUploading(false);
     }
-    await load();
+    await loadAgain();
   }
 
   async function deleteContext(file: ChatArtifact) {
@@ -169,7 +170,7 @@ export function ChatFolderView({ folder, chats, locale, reloadToken = 0, onOpenC
     try {
       await api(`/api/chat-folders/${folder.id}/context/file?path=${encodeURIComponent(file.path)}&expectedSha256=${encodeURIComponent(file.sha256)}`, { method: "DELETE" });
       if (open?.kind === "context" && open.file.path === file.path) show(null);
-      await load();
+      await loadAgain();
     } catch (e) {
       setError(t("Delete failed: {msg}", { msg: String((e as Error).message) }));
     }

@@ -59,7 +59,7 @@ export function VarsPane({
   } | null>(null);
   const [error, setError] = useState("");
 
-  const load = () => Promise.all([ownRead.load(), wsRead.load()]);
+  const load = () => Promise.all([ownRead.again(), wsRead.again()]); // after a change of one's own
 
   useEffect(() => { setRevealed(new Set()); }, [basePath, scope]);
 
@@ -151,7 +151,7 @@ export function VarsPane({
   // Empty: on the workspace level the empty-page sentence, in the project section a quiet row.
   const none = vars?.length === 0;
   const emptyText = none ? t("No entries yet.") : t("Nothing in this filter.");
-  const own = vars === null ? <Unread of={ownRead} name="vars" /> : shown.length === 0 ? (
+  const own = vars === null ? null : shown.length === 0 ? (
     scope === "project" ? (
       <EmptyRow>{emptyText}{none ? ` ${t("Create the first one — a GitLab token, for example.")}` : ""}</EmptyRow>
     ) : (
@@ -298,7 +298,7 @@ export function VarsPane({
       <div className="flex flex-col gap-8">
       {/* In a project: the origin section above the own entries (Origin.tsx) — own first, the workspace credentials
           below as their own section. On the workspace level the list stands without a section under the header. */}
-      {scope === "project" ? <OriginSection kind="project">{own}</OriginSection> : own}
+      {scope === "project" ? <OriginSection kind="project"><Unread of={ownRead} name="vars" />{own}</OriginSection> : <><Unread of={ownRead} name="vars" />{own}</>}
 
       {/* Project: workspace credentials are available everywhere; here a project hides specific ones (opt-out). Its own
           origin section, the rows with the workspace marker and one step quieter. */}
@@ -308,7 +308,8 @@ export function VarsPane({
           hint={t("Available everywhere by default — including a newly created workspace entry. Hide entries for this project here. In project focus the agent sees the available ones in addition to its own (on key collision the project wins).")}
         >
           <div className="flex shrink-0 flex-col gap-0.5">
-          {wsVars === null ? <Unread of={wsRead} name="workspace-vars" /> : wsVars.length === 0 ? (
+          <Unread of={wsRead} name="workspace-vars" />
+          {wsVars === null ? null : wsVars.length === 0 ? (
             <EmptyRow>{t("No workspace credentials available.")}</EmptyRow>
           ) : (
             wsVars.map((v) => (

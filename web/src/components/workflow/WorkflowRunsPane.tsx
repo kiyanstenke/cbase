@@ -126,7 +126,7 @@ export function WorkflowRunsPane({ workspaceId, projectId }: { workspaceId: stri
     if (!(await question(t("Delete this run from the history? Its step log goes with it.", {}), { ok: t("Delete"), danger: true }))) return;
     try {
       await api(`/api/workflow-runs/${r.id}`, { method: "DELETE" });
-      await load();
+      await read.again();
     } catch (e) { setError(String((e as Error)?.message || e)); }
   }
 
