@@ -42,7 +42,7 @@ const SUB = `
 // `result-<turn>-<i>`); `previous: true` inserts the agentId of the previous result. With "HOLD" in the input it then
 // waits at gate "main" (the turn runs). It writes a completion notice to `notice-<turn>`.
 const MAIN = `
-  if (text.startsWith("<task-notification>")) {
+  if (/^<task-notification>/m.test(text)) { // after a stop a silent hint stands in front of it
     fs.writeFileSync(path.join(LOCATION, "notice-" + turn), text);
     say({ type: "assistant", message: { id: "main-m" + turn, content: [{ type: "text", text: "Notice read" }] } });
     finished();

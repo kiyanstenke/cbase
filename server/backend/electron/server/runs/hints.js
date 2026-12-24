@@ -85,6 +85,19 @@ export function earmarkCompaction(chatId) {
   return depositHint(chatId, COMPACTION_TEXT, { source: COMPACTION_SOURCE });
 }
 
+// ── A turn that was stopped ────────────────────────────────────────────────────────────────────────────────────────────
+// In the provider's session a stopped turn simply breaks off: without a word the agent takes the next message for the
+// moment to finish it. `human` = the stop button, `steer` = "send now" (stopped FOR the waiting message, runs/queue.js
+// controlNow), `parent` = the chat that started this child chat. Deposited in do-run.js endAborted. None of them asks to go on
+// with the stopped work.
+const CUT_OFF = " Its work may be incomplete: a command or a file change can have been cut off halfway.";
+export const STOPPED_TURN_SOURCE = "turn-stopped";
+export const STOPPED_TURN = Object.freeze({
+  human: `The human stopped your last turn before it was finished.${CUT_OFF} Do not take the stopped work up again by yourself — only if the human asks for it.`,
+  steer: `The human interrupted your last turn to send you the next message at once.${CUT_OFF} That message comes first and decides what becomes of the interrupted work.`,
+  parent: `The chat that started this one stopped your last turn before it was finished.${CUT_OFF} Do not take the stopped work up again by yourself — only if a message asks for it.`,
+});
+
 /** A turn's input with its preamble — kept apart from the typed text. */
 export const withHints = (preamble, text) => (preamble ? `${preamble}\n\n---\n\n${text}` : text);
 

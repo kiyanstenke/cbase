@@ -19,7 +19,7 @@ const running = new Set();
 const compacting = new Set();
 // Running Claude processes per chat (for aborting) + chats whose run was aborted on purpose.
 const runChildren = new Map(); // chatId -> ChildProcess
-const abortedRuns = new Set(); // chatId (marks a deliberate abort)
+const abortedRuns = new Map(); // chatId -> who stopped its turn (stopRun `by`; marks a deliberate abort)
 // Runs in the monitor wait phase: the agent is idle but keeps monitors open (the process lives). In this phase
 // /message accepts messages and injects them into the running process.
 const runWaiting = new Map(); // chatId -> { monitors: [{taskId, description}] }
@@ -187,8 +187,11 @@ function inputFitsIntoTheRun(chatId, cause) {
 
 // Abort a chat's running generation. Sets the abort marker (also if the process is still spawning) and ends the
 // process gently (SIGTERM), hard if necessary (SIGKILL).
-function stopRun(id) {
-  abortedRuns.add(id);
+// `by` (keys of hints.js STOPPED_TURN) says who cut the turn off: the agent then learns it in its next turn (do-run.js
+// endAborted). Empty for a stop that concerns no next turn (deleting, a workflow's own steps) — and in the wait phase:
+// there the turn is through, the stop only ends what it was waiting for.
+function stopRun(id, { by = "" } = {}) {
+  abortedRuns.set(id, runWaiting.has(id) ? "" : by);
   const child = runChildren.get(id);
   if (child) {
     try { child.kill("SIGTERM"); } catch {}

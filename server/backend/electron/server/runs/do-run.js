@@ -45,7 +45,7 @@ import { coresElsewhereWithAgents, liveRows, reportAgentsElsewhere, reportBackgr
 import { observeBackground, backgroundWork } from "./background.js";
 import { afterCompactionAttachment } from "./after-compaction.js";
 import { staysInArchive, fetchBack } from "./archive.js";
-import { depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHints, earmarkCompaction } from "./hints.js";
+import { STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHints, earmarkCompaction } from "./hints.js";
 import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js"; // the agenda: fixed sentence in the prompt, content once per new session
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
 import { announcementsFrom, turnBegins, turnIdentifier as currentTurn, turnPast } from "./human-input.js";
@@ -1338,6 +1338,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
 
     const res = await runChat({ providerId, spec, onSpawn: handleRunSpawn, onEvent: handleRunEvent });
     const ctxTokens = ctxIn + lastOut;
+    let abortedBy = abortedRuns.get(chat.id) || ""; // who stopped it (stopRun `by`)
     const aborted = abortedRuns.delete(chat.id); // aborted on purpose?
     runAborted = aborted;
 
@@ -1406,6 +1407,11 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       const runMeta = { secs: Math.max(1, Math.round((Date.now() - runStart) / 1000)), inTok: ctxIn, outTok: runOut, aborted: true };
       store.addMessage(chat.id, "meta", JSON.stringify(runMeta));
       sse(chat.id, { type: "harness", subtype: "run_aborted", meta: runMeta });
+      // The next turn learns that this one was cut off (hints.js STOPPED_TURN) — not in a chat whose graph workflow goes on by its
+      // own steps, and not in a chat deleted meanwhile.
+      if (STOPPED_TURN[abortedBy] && store.getChat(chat.id) && !store.workflowOpenFor(chat.id)) {
+        depositHint(chat.id, STOPPED_TURN[abortedBy], { source: STOPPED_TURN_SOURCE });
+      }
       // A deliberate abort ends the turn — the parked continuation is moot: fireAutoContinueInner pushed the row six
       // hours back at the start, and without this line it would fire the stopped job again after six hours. Only the
       // run row — a compaction or a verdict keep waiting.
@@ -1418,7 +1424,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     };
     // Stopped while the limit check below was reading the windows: the CLI had already ended, there was nothing left to kill.
     // The stop counts all the same — nothing is parked (maybeAutoContinue steps back on the marker), the turn ends as aborted.
-    const stoppedInCheck = () => abortedRuns.delete(chat.id);
+    const stoppedInCheck = () => { abortedBy = abortedRuns.get(chat.id) || ""; return abortedRuns.delete(chat.id); };
     if (aborted) {
       endAborted();
     } else if (res.code === 0 || (killedAtServerEnd && !resultFailed)) {

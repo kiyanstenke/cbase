@@ -161,7 +161,7 @@ export function stopChildChat(parent, childId, markers = {}) {
     return refused(404, T("rejected: not a child chat of this chat"), "unknown");
   }
   if (!running.has(childId)) return { status: 200, body: { ok: true, stopped: false, note: T("no run is running") } };
-  stopRun(childId);
+  stopRun(childId, { by: "parent" });
   return { status: 200, body: { ok: true, stopped: true } };
 }
 

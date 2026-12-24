@@ -55,6 +55,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { STOPPED_TURN } from "../electron/server/runs/hints.js";
 import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js";
 import { initChildChatSchema } from "../electron/server/store/child-chats.js";
@@ -248,6 +249,7 @@ test("(6) archive: a running child holds it, archiving takes the family, the hum
     assert.equal(store.getChat(busy.id).archivedAt, null);
     assert.equal((await stop(base, parent.id, busy.id)).body.stopped, true);
     await waitForQuiet();
+    assert.deepEqual(store.openHints(busy.id).map((h) => h.text), [STOPPED_TURN.parent], "the child's next turn learns who cut it off");
 
     const solo = await child(base, parent.id, { title: "Solo" });
     const grand = await child(base, busy.id, { title: "Grand" });

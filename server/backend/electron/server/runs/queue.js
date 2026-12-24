@@ -478,7 +478,7 @@ async function controlNow(chat) {
   controlActive.add(id);
   try {
     if (running.has(id)) {
-      stopRun(id);
+      stopRun(id, { by: "steer" });
       await waitForRunEnd(id);
       // waitForRunEnd returns SILENTLY after its deadline — a run whose end takes longer (a grandchild keeps stdout
       // open, an MCP call of the loop engine cannot be aborted) is then still in `running`. Starting the collective

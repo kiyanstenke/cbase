@@ -235,7 +235,7 @@ export function stopThread(chat) {
   if (!running.has(chat.id)) return { status: 200, body: { ok: false, note: T("no run is running") } };
   const ask = store.openQuestionAsk(chat.id);
   if (ask) stoppedByHuman.add(ask.id);
-  return { status: 200, body: { ok: stopRun(chat.id) !== false } };
+  return { status: 200, body: { ok: stopRun(chat.id, { by: "human" }) !== false } };
 }
 
 /** `GET /api/questions/:id/turns` — the plain question/answer pairs; a running turn shows what has arrived so far. */

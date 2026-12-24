@@ -8,6 +8,8 @@
 // Counter-tests (each sabotage reverted):
 //   - `disarm` in runs/hints.js as identity (no fence) => "fence" red (unit and run);
 //   - `hintsConsumed(hintIds)` removed from the finally of doRun => "exactly once" red;
+//   - the deposit in do-run.js endAborted removed => all "stopped turn" tests red; without the question about the open graph
+//     workflow => "workflow" red; stopRun without the question about the wait phase => "wait phase" red;
 //   - the prefix on `text` instead of on the input => "no human input" red (user row/active_runs).
 //
 // Run (alone): CBASE_LIMIT_GRACE_MS=2000 CBASE_LIMIT_MIN_WAIT_MS=2000 CBASE_EMBED_OFFLINE=1 \
@@ -20,9 +22,9 @@ import test from "node:test";
 import { fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
 import { readJsonl } from "./jsonl.mjs";
 import * as store from "../electron/server/store.js";
-import { depositHint, hintFence } from "../electron/server/runs/hints.js";
+import { STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintFence } from "../electron/server/runs/hints.js";
 import { startRun } from "../electron/server/runs/do-run.js";
-import { pendingRunInputs, running } from "../electron/server/runs/state.js";
+import { abortedRuns, pendingRunInputs, runWaiting, running, stopRun } from "../electron/server/runs/state.js";
 
 const LOCATION = "__CBASE_AGENT_HARNESS_LOCATION__";
 const MARKER_CLOSE = "</cbase-hint>";
@@ -225,4 +227,75 @@ test("a hint survives the restart on the same database and goes along in the fir
     assert.equal(occurrences(t.text, "Deposited before the restart"), 1);
     assert.deepEqual(store.openHints(chat.id), []);
   }, { claude: logClaude });
+});
+
+const stop = (base, chatId) => json(`${base}/api/chats/${chatId}/stop`, { method: "POST", body: "{}" });
+
+test("a stopped turn: the next one learns it once, in the words of the stop button; no row in the history", async () => {
+  await withAgentsServer(async ({ base, chat, root, gate, waitForTruthy, waitForIdle }) => {
+    await send(base, chat.id, "First typed message");
+    await gate.reached("t1");
+    assert.deepEqual(store.openHints(chat.id), [], "nothing while the turn runs");
+    await stop(base, chat.id);
+    await waitForIdle();
+    assert.deepEqual(store.openHints(chat.id).map((h) => [h.source, h.text]), [[STOPPED_TURN_SOURCE, STOPPED_TURN.human]]);
+
+    await send(base, chat.id, "What did you find?");
+    await waitForTruthy(() => read(root, "prompts.jsonl").length === 2, "turn after the stop");
+    await waitForIdle();
+    const t = read(root, "prompts.jsonl")[1];
+    assert.equal(occurrences(t.text, STOPPED_TURN.human), 1, "exactly once, in front of the input");
+    assert.ok(t.text.endsWith("---\n\nWhat did you find?"));
+    assert.deepEqual(store.openHints(chat.id), [], "consumed; a turn that ends by itself deposits none");
+    const log = await json(`${base}/api/chats/${chat.id}/log`);
+    assert.equal(JSON.stringify(log).includes(STOPPED_TURN.human), false, "not in the history");
+  }, { claude: logClaude });
+});
+
+test("a stopped turn, stopped for a waiting message: that message carries the words of the steering, not of the stop", async () => {
+  await withAgentsServer(async ({ base, chat, root, gate, waitForTruthy, waitForIdle }) => {
+    await send(base, chat.id, "First typed message");
+    await gate.reached("t1");
+    await send(base, chat.id, "Rather do this");
+    assert.equal(pendingRunInputs.get(chat.id)?.length, 1, "queued");
+    await json(`${base}/api/chats/${chat.id}/control`, { method: "POST", body: "{}" });
+    await waitForTruthy(() => read(root, "prompts.jsonl").length === 2, "the steered turn");
+    await waitForIdle();
+    const t = read(root, "prompts.jsonl")[1];
+    assert.equal(occurrences(t.text, STOPPED_TURN.steer), 1);
+    assert.equal(t.text.includes(STOPPED_TURN.human), false);
+    assert.ok(t.text.endsWith("---\n\nRather do this"));
+    assert.deepEqual(store.openHints(chat.id), []);
+  }, { claude: logClaude });
+});
+
+test("a stopped turn of a graph workflow deposits nothing: its steps go on by themselves", async () => {
+  await withAgentsServer(async ({ base, ws, chat, gate, waitForIdle }) => {
+    await send(base, chat.id, "First typed message");
+    await gate.reached("t1");
+    store.startWorkflowRun({ id: "wf-stopped-turn", chatId: chat.id, workflowId: "wf", workflowName: "Review", workspaceId: ws.id });
+    await stop(base, chat.id);
+    await waitForIdle();
+    assert.deepEqual(store.openHints(chat.id), []);
+  }, { claude: logClaude });
+});
+
+test("a stopped turn: no words in the wait phase (the turn is through) or without a cause, and none that asks to go on", () => {
+  const id = "stop-unit";
+  try {
+    stopRun(id, { by: "human" });
+    assert.equal(abortedRuns.get(id), "human");
+    runWaiting.set(id, { monitors: [] });
+    stopRun(id, { by: "human" });
+    assert.equal(abortedRuns.get(id), "", "wait phase: stopped, but nothing was cut off");
+    assert.equal(abortedRuns.has(id), true, "the stop itself counts");
+    runWaiting.delete(id);
+    stopRun(id);
+    assert.equal(abortedRuns.get(id), "", "deleting, a workflow's own stop");
+  } finally {
+    runWaiting.delete(id);
+    abortedRuns.delete(id);
+  }
+  for (const by of ["human", "parent"]) assert.match(STOPPED_TURN[by], /Do not take the stopped work up again by yourself/);
+  assert.doesNotMatch(Object.values(STOPPED_TURN).join(" "), /\b(continue|resume|finish it|carry on)\b/i);
 });

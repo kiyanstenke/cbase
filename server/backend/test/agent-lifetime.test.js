@@ -441,7 +441,7 @@ const fakeStop = fakeClaude({
   finished();
   say({ type: "result", result: "Foreground done", session_id: "sub-session" });`,
   main: `
-  if (text.startsWith("<task-notification>")) {
+  if (/^<task-notification>/m.test(text)) { // the silent hint about the stop stands in front of it
     fs.writeFileSync(path.join(LOCATION, "notice-stop"), text);
     say({ type: "assistant", message: { id: "main-m", content: [{ type: "text", text: "Notice read" }] } });
     finished();

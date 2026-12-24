@@ -573,7 +573,7 @@ export async function stopHolder(pid, proj, body) {
   if (!h.stoppable) return response(409, "NOT_STOPPABLE", T("This holder cannot be stopped — it ends by itself."));
   const notice = T("Ended: the project structure is being applied.");
   let ok = false;
-  if (kind === "turn") ok = Boolean(stopRun(h.chatId));
+  if (kind === "turn") ok = Boolean(stopRun(h.chatId, { by: "human" }));
   else if (kind === "agent") ok = Boolean(stopAgent(h.chatId, id, { ofHuman: true })?.ok);
   else if (kind === "dynworkflow") ok = Boolean(dyn.stop && dyn.stop(h.chatId, id));
   else if (kind === "outerloop") ok = abortOuterLoop({ runIds: [id], reason: "layout" }).runs > 0;

@@ -703,7 +703,7 @@ export async function runChatRoutes(ctx) {
             }
             return send(res, 200, { ok: false, note: T("no run is running") });
           }
-          return send(res, 200, { ok: stopRun(id) });
+          return send(res, 200, { ok: stopRun(id, { by: "human" }) });
         }
         // "Steer": abort AND send the queued messages at once as one run.
         // 409 instead of 200 if nothing steerable waits — "sent: 0" would read like a success.
