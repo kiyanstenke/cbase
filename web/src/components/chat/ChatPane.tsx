@@ -14,6 +14,7 @@ import { ARTIFACTS, openViewTab } from "@/lib/chat-tabs";
 import { AT_PARAMETER, VIEW_PARAMETER, viewFromAddress, viewLink, type ViewSource } from "@/lib/viewer/source";
 import { type AskAnswer } from "@/components/AskCard";
 import { draftKeyNew, readDraft, deleteDraft, useDraft } from "@/lib/draft";
+import { newest } from "@/lib/newest";
 import { useT } from "@/lib/i18n";
 import { useAutoCollapse } from "@/lib/viewport";
 import { isSection } from "@/lib/chat-bar";
@@ -299,21 +300,25 @@ export function ChatPane({
     return byFolder;
   }, [scopedChats, visibleFolders]);
 
+  // Focus, event stream and every change ask anew; an older answer that arrives last would bring back the old names (lib/newest.ts).
+  const [newestFolders] = useState(newest), [newestChats] = useState(newest);
   const loadFolders = useCallback(async () => {
+    const applies = newestFolders();
     const list = await api<ChatFolder[]>(`/api/chat-folders?workspaceId=${encodeURIComponent(wsId)}`);
-    setFolders(list);
+    if (applies()) setFolders(list);
     return list;
-  }, [wsId]);
+  }, [wsId, newestFolders]);
   // Chats and folders belong together: a half-updated list would briefly show chats outside their folder. An error loading the
   // folders must not drag the chat list down with it.
   const loadList = useCallback(async () => {
+    const applies = newestChats();
     const [list] = await Promise.all([
       api<Chat[]>(`/api/chats?workspaceId=${encodeURIComponent(wsId)}`),
       loadFolders().catch(console.error),
     ]);
-    setChats(list);
+    if (applies()) setChats(list);
     return list;
-  }, [wsId, loadFolders]);
+  }, [wsId, loadFolders, newestChats]);
   // Archive: metadata of the open archived chat, switching, opening by id; also those of the open EMPTY chat, which the list
   // only carries after the first message.
   const { archived, archivedAt, archiveChat, archive, restore, openTarget, holdOpen } = useArchive({ wsId, focusProjectId, activeId, chats, loadList, open, draft, chatAway });

@@ -1,6 +1,8 @@
 // The lists beside an open chat say what was read, not more (fixtures/chat-bench.mjs, the real ChatPane):
 //   (1) artifacts: a list that could not be read is not an empty one — the reason stands there with "Try again"; while it is on the way
 //       nothing is claimed; leaving and coming back asks again; a list read once stays when a later read fails
+//   (2) chats and folders: of two answers under way the newer question's counts, in whichever order they arrive; an answer that
+//       comes first is shown even though a newer question is open (and may fail)
 // Counter-tests: each sabotage (in memory) is caught by its check.
 //
 // Run:  node --test web/test/chat-lists.test.mjs
@@ -8,6 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CACHE, PANE, cases, down, held, run } from "./fixtures/chat-bench.mjs";
 
+const NEWEST = "lib/newest.ts";
 const NONE = /No artifacts yet/;
 const file = { path: "plan.md", name: "plan.md", mime: "text/markdown", size: 5, createdAt: 1, modifiedAt: 1, sha256: "s1", chatId: "A", chatTitle: "Chat A", own: true };
 const showArtifacts = async (b) => { const open = await b.until(() => b.button("Artifacts"), "the bar"); if (open.getAttribute("aria-pressed") !== "true") b.click(open); };
@@ -52,8 +55,44 @@ const cameBack = run(async (s, b) => {
   await b.until(() => /plan\.md/.test(s.text()), "asked again");
 });
 
+const row = (id, title) => ({ id, workspaceId: "w1", projectId: null, folderId: null, title, model: "claude-opus-5-6", permissionMode: "default", effort: "medium", provider: "claude", contextTokens: 0, goal: "",
+  contextSummary: "", claudeSessionId: null, pinned: false, createdAt: 1, updatedAt: 1 });
+const overtaken = run(async (s, b) => {
+  const answers = [];
+  const hold = (path) => b.on("GET", path, () => { const h = held(); answers.push(h); return h.promise; });
+  hold(/^\/api\/chats\?/);
+  const focus = async () => { const n = answers.length; b.w.dispatchEvent(new b.w.Event("focus")); await b.until(() => answers.length === n + 1, "the question"); };
+  await focus(); await focus();
+  answers[1].give([row("A", "New name"), row("C", "Third chat")]);
+  await b.until(() => /New name/.test(s.text()), "the newer answer");
+  answers[0].give([row("A", "Old name")]);
+  await b.settle();
+  assert.ok(/New name/.test(s.text()) && /Third chat/.test(s.text()) && !/Old name/.test(s.text()), "the older answer came last and changes nothing");
+  // The other way round, and the newer one fails: what arrived is shown.
+  await focus(); await focus();
+  answers[2].give([row("A", "Later name")]);
+  await b.until(() => /Later name/.test(s.text()), "an answer is shown while a newer question is open");
+  answers[3].give(down);
+  await b.settle();
+  assert.match(s.text(), /Later name/);
+});
+const foldersOvertaken = run(async (s, b) => {
+  const answers = [];
+  b.on("GET", /^\/api\/chat-folders\?/, () => { const h = held(); answers.push(h); return h.promise; });
+  const folder = (name) => ({ id: "f1", workspaceId: "w1", projectId: null, name, position: 0, createdAt: 1 });
+  for (let i = 1; i <= 2; i++) { b.w.dispatchEvent(new b.w.Event("focus")); await b.until(() => answers.length === i, "the question"); }
+  answers[1].give([folder("New folder")]);
+  await b.until(() => /New folder/.test(s.text()), "the newer answer");
+  answers[0].give([folder("Old folder")]);
+  await b.settle();
+  assert.ok(/New folder/.test(s.text()) && !/Old folder/.test(s.text()));
+});
+
 cases(test, assert, {
   "(1) an artifact list that could not be read is not an empty one": [artifacts, { [PANE]: [["?.artifacts) setArtifactsUnread(String(", "?.artifacts) setArtifactsUnread(null); if (false) setArtifactsUnread(String("]] }],
   "(1) … and claims nothing while it is on the way": [artifacts, { [PANE]: [["setArtifacts([]); setArtifactsUnread(\"\");", "setArtifacts([]); setArtifactsUnread(null);"]] }],
   "(1) … nor after coming back to the chat": [cameBack, { [CACHE]: [["bubbles: bs, chat, artifacts: null });", "bubbles: bs, chat, artifacts: [] });"]] }],
+  "(2) the newer question's answer counts for the chats": [overtaken, { [NEWEST]: [["if (own < shown) return false;", ""]] }],
+  "(2) … also when only the older one arrives": [overtaken, { [NEWEST]: [["own < shown", "own < asked"]] }],
+  "(2) … and for the folders": [foldersOvertaken, { [PANE]: [["if (applies()) setFolders(list);", "applies(); setFolders(list);"]] }],
 });
