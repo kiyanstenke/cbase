@@ -406,7 +406,9 @@ test("iOS: a partly discarded list keeps only what is still open; an answer that
   const swift = (rel) => withoutComments(read(`../mobile/CbaseMobile/${rel}`));
   const branch = swift("Code/BranchSwitch.swift");
   const dismiss = branch.slice(branch.indexOf("private func discard() async"), branch.indexOf("private func stackRestart() async"));
-  assert.match(dismiss, /e\.code == "STILL_OPEN" \{ open = Self\.openFrom\(e, o\.branch\) \}/);
+  assert.match(dismiss, /e\.code == "STILL_OPEN" \{ open = Self\.openFrom\(e, o\.branch, beside: o\.count - o\.files\.count\) \}/);
+  // An outdated list is refused as a whole, every time: the switch brings the current one.
+  assert.match(dismiss, /e\.code == "UNKNOWN_FILES" \{\s*await changeOver\(o\.branch, in: r\)/);
   const page = swift("Code/ProjectInstances.swift");
   const load = page.slice(page.indexOf("func load(fresh"), page.indexOf("func running("));
   assert.match(load, /let mine = order\.ask\(\)[\s\S]*await client\.data\([^\n]*\n\s*guard order\.take\(mine\) else \{ return \}[\s\S]*if order\.take\(mine\) \{ self\.error/);

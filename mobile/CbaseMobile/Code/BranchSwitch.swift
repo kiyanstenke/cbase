@@ -324,10 +324,10 @@ struct BranchSwitchSheet: View {
         await load()
     }
 
-    /// The files an answer names as open (409 OPEN_CHANGES, STILL_OPEN).
-    private static func openFrom(_ e: APIError, _ branch: String) -> (files: [String], count: Int, branch: String) {
+    /// The files an answer names as open (409 OPEN_CHANGES, STILL_OPEN). `beside`: files known to be open that it does not speak of.
+    private static func openFrom(_ e: APIError, _ branch: String, beside: Int = 0) -> (files: [String], count: Int, branch: String) {
         let files = (e.body?["files"]?.arrayValue ?? []).compactMap { CopyDeleteModel.text($0) }
-        return (files, max(e.body?["count"]?.intValue ?? files.count, files.count), branch)
+        return (files, max(e.body?["count"]?.intValue ?? files.count, files.count) + beside, branch)
     }
 
     /// Discard exactly the reported files, then the same switch once more, in the SAME repo (`r`), not the meanwhile chosen one.
@@ -340,9 +340,17 @@ struct BranchSwitchSheet: View {
             _ = try await client.send("\(path)/dismiss", body: Body(repo: r.rel, files: o.files))
         } catch {
             running = false
+            if let e = error as? APIError, e.code == "UNKNOWN_FILES" {
+                // A listed file is no longer open (committed meanwhile): nothing was discarded, and this list would be refused for ever. The
+                // switch brings the current one, or goes through because nothing is open any more.
+                await changeOver(o.branch, in: r)
+                if open != nil { self.error = L("The list was out of date, so nothing was discarded. It is up to date now.") }
+                return
+            }
             self.error = InstancesPageModel.errorText(error)
-            // Part of it is gone: only what the server still names may be asked for again (a discarded file is unknown to it).
-            if let e = error as? APIError, e.code == "STILL_OPEN" { open = Self.openFrom(e, o.branch) }
+            // Part of it is gone: only what the server still names may be asked for again (a discarded file is unknown to it). The answer
+            // speaks of the files sent; those that were not listed are still open beside them.
+            if let e = error as? APIError, e.code == "STILL_OPEN" { open = Self.openFrom(e, o.branch, beside: o.count - o.files.count) }
             await load()
             return
         }

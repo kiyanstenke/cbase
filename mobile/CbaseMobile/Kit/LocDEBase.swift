@@ -1103,6 +1103,7 @@ let LocDEBase: [String: String] = [
     "Download": "Herunterladen",
     "Download as ZIP": "Als ZIP herunterladen",
     "Download failed: {msg}": "Herunterladen fehlgeschlagen: {msg}",
+    "The list was out of date, so nothing was discarded. It is up to date now.": "Die Liste war veraltet, deshalb wurde nichts verworfen. Jetzt ist sie aktuell.",
     "Could not load image.": "Bild konnte nicht geladen werden.",
     // Answered questions, credentials, remembered rule
     "Answered": "Beantwortet",
