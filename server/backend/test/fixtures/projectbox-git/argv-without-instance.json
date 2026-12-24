@@ -779,6 +779,26 @@
   "prompt": "0",
   "access": "",
   "argv": [
+   "-c",
+   "core.hooksPath=/dev/null",
+   "-c",
+   "core.fsmonitor=false",
+   "-c",
+   "log.showSignature=false",
+   "-c",
+   "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab",
+   "diff",
+   "--no-ext-diff",
+   "--no-textconv",
+   "--check"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
    "add",
    "-A"
   ]
@@ -870,6 +890,26 @@
   "argv": [
    "rev-parse",
    "--show-toplevel"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
+   "-c",
+   "core.hooksPath=/dev/null",
+   "-c",
+   "core.fsmonitor=false",
+   "-c",
+   "log.showSignature=false",
+   "-c",
+   "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab",
+   "diff",
+   "--no-ext-diff",
+   "--no-textconv",
+   "--check"
   ]
  },
  {
@@ -1217,6 +1257,26 @@
   "argv": [
    "rev-parse",
    "--show-toplevel"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
+   "-c",
+   "core.hooksPath=/dev/null",
+   "-c",
+   "core.fsmonitor=false",
+   "-c",
+   "log.showSignature=false",
+   "-c",
+   "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab",
+   "diff",
+   "--no-ext-diff",
+   "--no-textconv",
+   "--check"
   ]
  },
  {
@@ -1626,6 +1686,26 @@
   "argv": [
    "rev-parse",
    "--show-toplevel"
+  ]
+ },
+ {
+  "where": "B",
+  "cwd": "<T>/proj/app",
+  "prompt": "0",
+  "access": "",
+  "argv": [
+   "-c",
+   "core.hooksPath=/dev/null",
+   "-c",
+   "core.fsmonitor=false",
+   "-c",
+   "log.showSignature=false",
+   "-c",
+   "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab",
+   "diff",
+   "--no-ext-diff",
+   "--no-textconv",
+   "--check"
   ]
  },
  {

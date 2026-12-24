@@ -18,6 +18,8 @@
 //  (12) What only the index holds is named; staged and then changed again is refused before the question, for merge, cherry-pick and revert.
 //  (13) Files git does not track, where it is about to write: ignored ones are asked about, untracked ones refused.
 //  (14) A submodule in conflict: untouched it is no resolved file.
+//  (15) Conflict markers left in a file: "Commit" that stages everything, a commit in the middle and "Continue" refuse and name the file; a
+//       file resolved but not staged is committed, and so are a heading of seven "=" and markers one of the sides brings itself.
 // COUNTER-TESTS (each shown red once):
 //   runOperation without the comparison of `state`                       => (6) red (the second skip drops another commit)
 //   `alone` without the lock                                             => (6) red
@@ -34,6 +36,8 @@
 //   changedFiles without --cached · refuseHalfStaged empty               => (12) red
 //   inTheWay always [] · without the folders · without the refusal       => (13) red
 //   the sides of a submodule not asked                                   => (14) red
+//   refuseMarkersInCommit empty · refuseMarkers empty before "continue"  => (15) red
+//   leftoverMarkers without the comparison with the sides                => (15) red
 //   READ_OPERATION missing in the read bundle                            => (1) red in the container and the copy
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/git-operation.test.js
 import assert from "node:assert/strict";
@@ -471,6 +475,51 @@ atHome("(14) a submodule in conflict: untouched it is not named, at another comm
   assert.throws(() => w.g("merge", "main"));
   change(inside, "a new one");
   assert.deepEqual((await w.refused(w.act("abort"), "OPERATION_LOSES")).loses.files, ["sub"]);
+});
+
+everywhere("(15) conflict markers left in a file are not committed", async (w) => {
+  twoBranches(w);
+  const before = w.g("rev-parse", "feat");
+  const commit = (all) => git.gitCommit(w.root, "", "by hand", { ...w.opts, all });
+  await git.gitRebase(w.root, "", "main", w.opts);
+  assert.deepEqual((await w.refused(commit(true), "OPERATION_MARKERS")).files, ["f.txt"]);
+  assert.equal((await w.op()).conflicts, 1, "nothing was staged");
+  await git.gitStage(w.root, "", "all", w.opts);
+  assert.deepEqual((await w.refused(w.act("continue"), "OPERATION_MARKERS")).files, ["f.txt"]);
+  await w.refused(commit(false), "OPERATION_MARKERS");
+  await w.act("abort"); // untouched: no question
+  assert.equal(w.g("rev-parse", "HEAD"), before);
+  // Resolved in the editor, not staged: "Commit" takes it.
+  await git.gitRebase(w.root, "", "main", w.opts);
+  w.put("f.txt", text({ 2: "both" }));
+  await commit(true);
+  assert.match(w.g("show", "HEAD:f.txt"), /both/);
+  w.g("rebase", "--abort");
+}, ["backend", "container"]);
+
+atHome("(15) lines that only look like markers, or belong to the text", async (w) => {
+  const marks = "<<<<<<< ours\none\n=======\ntwo\n>>>>>>> theirs\n";
+  const doc = (top, end) => `${top}\n${text()}${end}`;
+  w.commit("doc", { "doc.md": doc("start", "") });
+  w.g("checkout", "-q", "-b", "feat"); w.commit("c1", { "doc.md": doc("feat", ""), "f.txt": text({ 2: "two-f" }) });
+  w.g("checkout", "-q", "main"); w.commit("m", { "doc.md": doc("main", `Heading\n=======\n${marks}`), "f.txt": text({ 2: "two-m" }) });
+  w.g("checkout", "-q", "feat");
+  assert.throws(() => w.g("merge", "main"));
+  await stage(w, "f.txt", text({ 2: "both" }));
+  await stage(w, "doc.md", doc("both", `Heading\n=======\n${marks}`));
+  await w.act("continue");
+  assert.equal(await w.op(), null);
+  // No operation: a changed file with markers of its own is refused by "Commit" for everything, staged by hand it is meant.
+  w.put("g.txt", `g\n${marks}`);
+  assert.match((await w.refused(git.gitCommit(w.root, "", "all", { ...w.opts, all: true }), "OPERATION_MARKERS")).error, /stage/);
+  await git.gitStage(w.root, "", ["g.txt"], w.opts);
+  await git.gitCommit(w.root, "", "meant", w.opts);
+  w.put("f.txt", `Title\n=======\n${text()}`);
+  await git.gitCommit(w.root, "", "a heading", { ...w.opts, all: true });
+  // What a failed `stash pop` leaves is no operation, but the markers are there.
+  w.put("f.txt", "stashed\n"); w.g("stash", "-q"); w.commit("other", { "f.txt": "other\n" });
+  assert.throws(() => w.g("stash", "pop"));
+  assert.deepEqual((await w.refused(git.gitCommit(w.root, "", "all", { ...w.opts, all: true }), "OPERATION_MARKERS")).files, ["f.txt"]);
 });
 
 everywhere("(6) the state of the repo decides: another operation, a step further, none, two clicks at once", async (w) => {

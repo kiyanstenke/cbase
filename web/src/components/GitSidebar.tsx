@@ -1217,7 +1217,7 @@ function CommitArea({ repo, act, stagedCount }: { repo: GitRepo; act: Act; stage
           <MenuEntry label="Amend" hint={amendHint} disabled={!!busy || amendEmpty} onClick={() => void commit("amend")} />
         </Menu>
       </div>
-      {error && <div className="cb-scroll max-h-[64px] overflow-y-auto text-[10.5px] text-danger" role="alert">{error}</div>}
+      {error && <div className="cb-scroll max-h-[96px] overflow-y-auto whitespace-pre-line break-words text-[10.5px] text-danger" role="alert">{error}</div>}
     </div>
   );
 }

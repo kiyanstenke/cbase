@@ -33,7 +33,7 @@
 //   conflicts the number of files with open conflicts (git.js readRepoInfo, null = unknown)
 //
 // REFUSALS carry `refusal: { status, body }`, body `{ code, error, … }`: OPERATION_NONE, OPERATION_CHANGED, OPERATION_CONFLICTS (`files`),
-// OPERATION_UNSTAGED (`files`), OPERATION_IN_THE_WAY (`files`), OPERATION_EMPTY, OPERATION_ACTION, OPERATION_BUSY, OPERATION_OPEN (branch
+// OPERATION_UNSTAGED (`files`), OPERATION_IN_THE_WAY (`files`), OPERATION_MARKERS (`files`), OPERATION_EMPTY, OPERATION_ACTION, OPERATION_BUSY, OPERATION_OPEN (branch
 // switch), and the question OPERATION_LOSES (`loses`, `confirm`): what the action would throw away that exists nowhere else. The client
 // shows `error` as the question and sends the action again with `confirm`; if something else would be lost by then, it is asked again.
 //
@@ -51,6 +51,7 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { GIT_RUN_CAP_MS, READ_DEADLINE_MS } from "./runtime/git-run.js";
+import { leftoverMarkers } from "./git-conflict-markers.js";
 import { T } from "./i18n.js";
 
 const pexec = promisify(execFile);
@@ -123,7 +124,9 @@ export function parseOperation(out) {
   op.state = crypto.createHash("sha256").update(JSON.stringify([...print, op.pending])).digest("hex").slice(0, 20);
   op.actions = op.away ? ["quit"] : kind !== "merge" && op.pending ? ["continue", "skip", "abort"] : ["continue", "abort"];
   // For the actions only — not part of the answer.
+  const stopped = kind === "rebase" ? v.get(`${dir}/${dir === "rebase-merge" ? "stopped-sha" : "original-commit"}`) : kind === "merge" ? merge : kind === "cherry-pick" ? pick : revert && `${revert}^`;
   Object.defineProperty(op, "at", { enumerable: false, value: {
+    sides: stopped ? stopped.split("\n") : [],
     origHead: v.get(`${dir}/orig-head`), onto: v.get(`${dir}/onto`), start: v.get("sequencer/head"), safety: v.get("sequencer/abort-safety"),
   } });
   return op;
@@ -326,6 +329,7 @@ export function runOperation(repo, { action, kind, state, confirm } = {}) {
     if (action === "continue") {
       const open = await unmerged(repo);
       if (open.length) throw refusal(409, "OPERATION_CONFLICTS", `${T("These files still have conflicts — resolve and stage them first:")}\n${listed(open)}`, { files: open.slice(0, 200) });
+      await refuseMarkers(repo, op);
       if (op.kind === "rebase") {
         // git refuses this too, but with a text about conflicts that are not there.
         const beside = await names(repo, "--ignore-submodules");
@@ -349,6 +353,19 @@ export const abortOperation = (repo) => alone(repo, async () => {
   await call(repo, op, "abort");
   return { ok: true };
 });
+
+const withMarkers = (files, rest = "") => refusal(409, "OPERATION_MARKERS", `${T("These files still contain conflict markers (<<<<<<<, >>>>>>>) — take them out first, nothing was done:")}\n${listed(files)}${rest && `\n${rest}`}`, { files: files.slice(0, 200) });
+async function refuseMarkers(repo, op) {
+  const files = await leftoverMarkers(repo, { cached: true, sides: op.at.sides });
+  if (files.length) throw withMarkers(files);
+}
+/** Before a commit: `all` = it is about to stage everything itself. A file somebody staged is asked only in the middle of an operation. */
+export async function refuseMarkersInCommit(repo, all) {
+  const op = await readOperation(repo);
+  const files = all ? await leftoverMarkers(repo, { sides: op?.at.sides }) : [];
+  if (files.length) throw withMarkers(files, op ? "" : T("If they belong there, stage these files yourself and commit then."));
+  if (op) await refuseMarkers(repo, op);
+}
 
 export async function refuseWhileOpen(repo) {
   const op = await readOperation(repo);
