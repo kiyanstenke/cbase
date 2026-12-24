@@ -24,7 +24,7 @@
 // Counter-tests (each red): sessionSlug without the shortening => (1e); agent-runtime.js without `confirmSession` => (3) "`.jsonl`
 // and <sid>/ in B fall"; the agent input without `input: agentInput` => (3) "the hint to the subagent"; do-run.js without the hint
 // row => (2); sessionForStart => `return null` => (2) (3) (4) red (resume_failed_retrying resp. no resume); copyLocal with `cp -RL`
-// => (7) red (the link becomes a file); copyLocal with the whole ~/.local => (7) red (the second project carries
+// => (7) red (the link becomes a file); a stall that is not noticed => (7f) hangs, one counted over progress => (7f) red; copyLocal with the whole ~/.local => (7) red (the second project carries
 // state/orbit-mcp); the old codexSessionRoots => (5) red.
 
 import assert from "node:assert/strict";
@@ -39,7 +39,7 @@ import { DIRS, setDirs } from "../electron/server/app-state.js";
 import { removeCopies, sessionSlug, pullClaudeSession, pullCodexRollout } from "../electron/server/runs/session-transfer.js";
 import { projectClaudeDir, projectCodexDir, sessionConfirmed, sessionForStart, pullSessionsOfTheProject } from "../electron/server/runs/session-location.js";
 import { codexRateLimitSnapshot, codexUsage, readCodexTokenSnapshot, setCodexHomeSource } from "../electron/server/providers/connectors/codex.js";
-import { CLAUDE_JSON_FIELDS, codexTrustText, copyLocal, createCliHome, localReferences, enterCodexTrust } from "../electron/server/projectbox/cli-home.js";
+import { CLAUDE_JSON_FIELDS, COPY_LOOKS, codexTrustText, copyLocal, createCliHome, localReferences, enterCodexTrust } from "../electron/server/projectbox/cli-home.js";
 import { fakeClaude, fakeCodex, json, withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
 import { fakeDocker } from "./fake-docker.mjs";
 import { readJsonl } from "./jsonl.mjs";
@@ -541,6 +541,44 @@ test("(7e) copyLocal does not block the process — while `cp` runs, the rest go
       await waitForTruthy(() => fs.existsSync(begun), "cp has begun");
       fs.writeFileSync(go, "");
       assert.deepEqual((await copying).copied, ["bin"]);
+    });
+  });
+});
+
+test("(7f) copyLocal ends a `cp` that no longer writes, and never one that does", async () => {
+  await withData(async (data) => {
+    const home = path.join(data, "user");
+    write(path.join(home, ".local", "bin", "uv"), "uv\n");
+    const go = path.join(data, "go");
+    const cp = path.join(data, "cp-hangs");
+    const pidFile = path.join(data, "pid");
+    fs.writeFileSync(cp, `#!/bin/sh\nmkdir -p "$3"; echo half > "$3/uv"\necho $$ > "${pidFile}.new"; mv "${pidFile}.new" "${pidFile}"\nwhile [ ! -e "${go}" ]; do sleep 0.02; done\nrm -rf "$3"\nexec cp "$@"\n`, { mode: 0o755 });
+    await withEnvironment(OPS, async () => {
+      const part = path.join(data, "projects", "p1", "home", ".local", ".bin.cbase-part", "uv");
+      const begun = () => waitForTruthy(() => fs.existsSync(pidFile), "cp has begun");
+      // It writes on at every look, three times as long as a standstill may last: it stays.
+      let looks = 0;
+      const growing = async (_ms, signal) => {
+        if (looks === 0) await begun();
+        if (++looks <= 3 * COPY_LOOKS) { fs.appendFileSync(part, "more\n"); return; }
+        fs.writeFileSync(go, "");
+        await new Promise((r) => { if (signal.aborted) r(); else signal.addEventListener("abort", r, { once: true }); });
+      };
+      assert.deepEqual((await copyLocal("p1", {}, { home, cp, pause: growing })).copied, ["bin"]);
+      assert.equal(looks, 3 * COPY_LOOKS + 1);
+
+      fs.rmSync(go);
+      fs.rmSync(pidFile);
+      looks = 0;
+      const still = async () => { looks += 1; await begun(); };
+      await assert.rejects(copyLocal("p2", {}, { home, cp, pause: still }), { code: "COPY_STALLED" });
+      assert.equal(looks, COPY_LOOKS + 1);
+      const pid = Number(fs.readFileSync(pidFile, "utf8"));
+      await waitForTruthy(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, "the hanging cp is ended");
+      const target = path.join(data, "projects", "p2", "home", ".local", "bin");
+      assert.equal(fs.existsSync(target), false, "half a folder counts as copied");
+      assert.deepEqual((await copyLocal("p2", {}, { home })).copied, ["bin"]);
+      assert.equal(fs.readFileSync(path.join(target, "uv"), "utf8"), "uv\n");
     });
   });
 });

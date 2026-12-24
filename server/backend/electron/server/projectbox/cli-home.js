@@ -25,6 +25,8 @@
 //                                        nothing) — and it is always a WHOLE one: `cp` fills `.<name>.cbase-part` next to it, which
 //                                        takes its name only after `cp` succeeded; the rest of an aborted copy goes before the next.
 //                                        Asynchronous: `~/.local` can carry gigabytes, and every chat of the user hangs on this process.
+//                                        No deadline by total time for the same reason, but one by progress: what grows may take as
+//                                        long as it takes, a `cp` that writes nothing for COPY_LOOKS looks is ended (`COPY_STALLED`).
 //                                        The creation (setup/procedure.js) also calls it without an assignment — a new project would
 //                                        otherwise get an empty `~/.local`.
 //   localReferences(projectPath, { home }) the assignment of a project from its files (relocation step 1): a `.env*` value, a venv link
@@ -45,9 +47,11 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { locationFor } from "../runs/runtime-location.js";
 import { createFolderInRuntimeFolder, removeInRuntimeFolder, renameInRuntimeFolder, writeInRuntimeFolder } from "../runs/runtime-write.js";
+import { T } from "../i18n.js";
 import { ONLY_IN_OPS, projectboxOps } from "./ops.js";
 
 const execFileAsync = promisify(execFile);
@@ -177,14 +181,51 @@ const assigned = (assignment, rel, projectId) => {
 };
 const entriesOf = (dir) => { try { return fs.readdirSync(dir).sort(); } catch { return []; } };
 
+// The deadline by progress (header of the file): every COPY_LOOK_MS a look at the target, over after COPY_LOOKS without a change.
+export const COPY_LOOK_MS = 60_000;
+export const COPY_LOOKS = 5;
+const [lstat, readdir] = [promisify(fs.lstat), promisify(fs.readdir)];
+async function amountIn(p) {
+  let n = 0, bytes = 0;
+  const go = async (q) => {
+    let st;
+    try { st = await lstat(q); } catch { return; }
+    n += 1;
+    bytes += st.size;
+    if (st.isDirectory()) for (const name of await readdir(q).catch(() => [])) await go(path.join(q, name));
+  };
+  await go(p);
+  return `${n}:${bytes}`;
+}
+async function copyWatched(cp, from, to, pause) {
+  const over = new AbortController();
+  const running = execFileAsync(cp, ["-a", from, to], { maxBuffer: 16 * 1024 * 1024 });
+  const watched = (async () => {
+    for (let last = "", still = 0; ;) {
+      await pause(COPY_LOOK_MS, over.signal);
+      if (over.signal.aborted) return;
+      const now = await amountIn(to);
+      still = now === last ? still + 1 : 0;
+      last = now;
+      if (still < COPY_LOOKS || over.signal.aborted) continue;
+      running.child.kill("SIGKILL");
+      throw new CliHomeError(T`Copying ${from} has not moved on for ${Math.round(COPY_LOOKS * COPY_LOOK_MS / 60_000)} minutes — ended. Try again.`, { code: "COPY_STALLED", status: 500 });
+    }
+  })();
+  watched.catch(() => {});
+  try { await Promise.race([running, watched.then(() => running)]); } finally { over.abort(); running.catch(() => {}); }
+}
+const pauseMs = (ms, signal) => sleep(ms, undefined, { signal, ref: false }).catch(() => {});
+
 /**
  * Copy B's `~/.local` into the project's home (header of the file).
  * @param {string} projectId
  * @param {Map<string, string|string[]|Set<string>>|Object} assignment  `"state/<x>"`/`"share/<x>"` → project id(s)
- * @param {{ home?: string, cp?: string }} o  `home`: the user's home in B; `cp`: the program (test seam)
+ * @param {{ home?: string, cp?: string, pause?: Function }} o  `home`: the user's home in B; `cp`: the program, `pause(ms, signal)`: the
+ *   time between two looks (test seams)
  * @returns {Promise<{ target: string, copied: string[], existing: string[], withoutAssignment: string[], otherProject: string[] }>}
  */
-export async function copyLocal(projectId, assignment = {}, { home = os.homedir(), cp = "cp" } = {}) {
+export async function copyLocal(projectId, assignment = {}, { home = os.homedir(), cp = "cp", pause = pauseMs } = {}) {
   opsNeeded();
   const source = path.join(home, ".local");
   const target = cliHomeFolder(projectId).local;
@@ -198,7 +239,7 @@ export async function copyLocal(projectId, assignment = {}, { home = os.homedir(
     // Never directly to `to`: what an aborted `cp` left there would count as existing on every later run.
     const part = path.join(path.dirname(to), `.${path.basename(to)}.cbase-part`);
     if (!removeInRuntimeFolder(part)) fs.rmSync(part, { recursive: true, force: true });
-    await execFileAsync(cp, ["-a", path.join(source, rel), part], { maxBuffer: 16 * 1024 * 1024 });
+    await copyWatched(cp, path.join(source, rel), part, pause);
     if (!renameInRuntimeFolder(part, to)) fs.renameSync(part, to);
     report.copied.push(rel);
   };
