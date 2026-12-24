@@ -12,11 +12,15 @@
 // Run:  node --test server/gateway/public-links.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import * as real from "./public-links.js";
 import { sameOriginRequest } from "./outerShell.js";
 import { newPassword } from "./users.js";
 import { fetchFromBackend, fetchJsonFromBackend } from "./proxy.js";
+import { supplyFile } from "../backend/electron/server/runtime/http.js";
 import { MAX_IMAGES, MAX_TARGET, drawnImages } from "./markdown-images.js";
 const { checkSource, fileAllowed, shownImages, resolveRef, expiryFrom } = real;
 
@@ -324,6 +328,55 @@ test("(14) what is text is decided by the content — of an artifact and of an o
   }
 });
 
+// Against the backend's own way of serving a file (runtime/http.js supplyFile).
+// Counter-tests: pipeFromBackend without `if-range` or without the headers in `parts` => red; `partAsked` that asks for the part without a
+// condition it does not understand => red; the limit only for a whole file, or for media too => red.
+test("(15) parts of a file: of one state only, with their place — and the limit of size holds for them, but not for audio and video", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-public-parts-"));
+  const types = { mp4: "video/mp4", mp3: "audio/mpeg", zip: "application/zip" };
+  const backend = http.createServer((req, res) => {
+    const name = new URL(req.url, "http://x").searchParams.get("path");
+    supplyFile(res, { path: path.join(dir, name) }, { "Content-Type": types[name.split(".").pop()] });
+  });
+  await new Promise((r) => backend.listen(0, "127.0.0.1", r));
+  const visit = async (name, headers = {}, more = "") => {
+    const s = await slice({ files: {}, rows: [row({ source: JSON.stringify({ type: "output", chatId: "c1", path: name }) })], reach: async () => ({ port: backend.address().port }) });
+    try {
+      const r = await fetch(`${s.base}/gw/public/${TOKEN}/file?path=${name}${more}`, { headers });
+      const body = Buffer.from(await r.arrayBuffer());
+      return { status: r.status, body: body.length < 100 ? body.toString() : body.length, ...Object.fromEntries(["etag", "content-range", "accept-ranges", "content-length"].map((h) => [h, r.headers.get(h)])) };
+    } finally { s.close(); }
+  };
+  const write = (name, text) => { fs.writeFileSync(path.join(dir, "next"), text); fs.renameSync(path.join(dir, "next"), path.join(dir, name)); };
+  try {
+    write("a.mp3", "AAAAAAAAAA");
+    const first = await visit("a.mp3", { range: "bytes=0-4" });
+    assert.deepEqual([first.status, first.body, first["content-range"], first["accept-ranges"]], [206, "AAAAA", "bytes 0-4/10", "bytes"]);
+    assert.match(first.etag ?? "", /^"[^"]+"$/, "the state the part is of");
+    assert.equal((await visit("a.mp3", { range: "bytes=5-9", "if-range": first.etag })).status, 206, "the same state");
+    write("a.mp3", "BBBBBBBBBB");
+    for (const only of [first.etag, "Thu, 24 Dec 2026 05:00:00 GMT", `W/${first.etag}`]) {
+      const next = await visit("a.mp3", { range: "bytes=5-9", "if-range": only });
+      assert.deepEqual([next.status, next.body], [200, "BBBBBBBBBB"], `another state is never half of a file (${only})`);
+      assert.notEqual(next.etag, first.etag);
+    }
+    const outside = await visit("a.mp3", { range: "bytes=10-" });
+    assert.deepEqual([outside.status, outside["content-range"]], [416, "bytes */10"], "a part it does not have names the size");
+
+    const large = real.FILE_LIMIT + 1;
+    for (const name of ["large.mp4", "large.mp3", "large.zip"]) { write(name, ""); fs.truncateSync(path.join(dir, name), large); }
+    for (const headers of [{}, { range: "bytes=0-" }, { range: "bytes=0-1" }, { range: "bytes=-2" }]) {
+      const r = await visit("large.zip", headers);
+      assert.deepEqual([r.status, r["content-range"]], [413, null], `another kind of file: ${JSON.stringify(headers)}`);
+    }
+    for (const name of ["large.mp4", "large.mp3"]) {
+      assert.deepEqual([(await visit(name, { range: "bytes=0-1" })).status, (await visit(name, { range: "bytes=0-" })).body], [206, large], name);
+      const down = await visit(name, {}, "&download=1");
+      assert.deepEqual([down.status, down.body, down["content-length"]], [200, large, String(large)], `${name}: the page's download`);
+    }
+  } finally { backend.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 // ── A password on a link (8)–(11), an open page asking for news (12) ──
 // Written as checks over a module, so the same lines judge the sabotaged copies at the end.
 const PW = "open sesame";
@@ -351,7 +404,7 @@ async function lockCheck(mod) {
       // A player's question for a part is no way around it: the same refusal, no byte and no size.
       for (const range of ["bytes=0-", "bytes=2-4", "bytes=-3"]) {
         const part = await s.call(path, { headers: { range } });
-        assert.deepEqual([part.status, part.body, part.headers.get("content-range"), part.headers.get("accept-ranges")], [401, r.body, null, null], `${path} ${range}`);
+        assert.deepEqual([part.status, part.body, ...["content-range", "accept-ranges", "etag"].map((h) => part.headers.get(h))], [401, r.body, null, null, null], `${path} ${range}`);
       }
     }
     assert.deepEqual(s.backend.seen, [], "asked the owner's container for a visitor without the password");
@@ -594,7 +647,7 @@ test("counter-tests: each sabotage is caught", () => sabotaged(stillGreen, {
     "links without a file": ["if (status !== 200) { json(res, 404, { error: \"file not found\" }); return true; }", ""],
     "raw file names in the header": ["\"content-disposition\": disposition(filename, how),", "\"content-disposition\": `inline; filename=\"${filename}\"`,"],
     "the share page on the app's origin": ["export const PAGE_CSP = \"sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; ", "export const PAGE_CSP = \""],
-    "no ranges": ["headers: range ? { range } : {}", "headers: {}"],
+    "no ranges": ["headers: partAsked(req.headers)", "headers: {}"],
     "the document breaks out of the data block": ['JSON.stringify(body).replace(/</g, "\\\\u003c")', "JSON.stringify(body)"],
 }));
 

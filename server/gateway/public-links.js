@@ -5,7 +5,7 @@
 //   GET /gw/public/<token>               { name, path, text, truncated, expiresAt, version } — text null for media (image, audio, video, pdf…);
 //                                        with ?have=<version> (an open page asking for news) { unchanged: true } while nothing is new
 //   GET /gw/public/<token>/file?path=…   the bytes of the file itself, or of an IMAGE its Markdown draws (markdown-images.js), nothing else;
-//                                        &download=1 as an attachment
+//                                        &download=1 as an attachment. Whole or in parts (Range, If-Range over the ETag)
 // What a link can never reach: another file of the chat (no listing, no linked documents), the chat, the container's API. A locked or
 // deleted owner takes every link with them (`isActive`). Every answer is `no-store` (Cloudflare caches what it may: the memory
 // "cloudflare-cache-auth-leak"), file answers carry a `sandbox` CSP and `nosniff` — an SVG opened directly runs no script on this
@@ -37,6 +37,8 @@ import { newPassword, passwordMatches, PASSWORD_MIN } from "./users.js";
 
 export const EXPIRY = Object.freeze({ "1d": 86_400_000, "7d": 7 * 86_400_000, "30d": 30 * 86_400_000, never: null });
 export const TEXT_LIMIT = 1024 * 1024;
+/** The largest file a link gives out — for the sake of the server's line: nothing is held here, every file is streamed. Audio and video
+ *  have no limit, neither played in parts nor downloaded: what the page plays it must be able to give. */
 export const FILE_LIMIT = 20 * 1024 * 1024;
 /** How long the right password opens a link before it is asked again (never beyond the link's own end). */
 export const UNLOCK_MS = 12 * 3600_000;
@@ -188,8 +190,8 @@ export const PAGE_CSP = "sandbox allow-scripts allow-popups allow-popups-to-esca
 export const LOCK_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; "
   + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-const json = (res, code, body) => {
-  res.writeHead(code, { "content-type": "application/json; charset=utf-8", ...PUBLIC_HEADERS, ...CORS });
+const json = (res, code, body, more = {}) => {
+  res.writeHead(code, { "content-type": "application/json; charset=utf-8", ...PUBLIC_HEADERS, ...CORS, ...more });
   res.end(JSON.stringify(body));
 };
 
@@ -201,30 +203,43 @@ export function disposition(name, how = "inline") {
   return `${how}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(n)}`;
 }
 
-/** Streams `path` from the backend, at most `limit` bytes for a whole file; a `Range` request passes through (media players need 206). */
-function pipeFromBackend(port, path, req, res, { limit = FILE_LIMIT, filename, how } = {}) {
+/** The question for a part, as the backend gets it. `If-Range` goes along: the backend answers with the whole file when it is another state
+ *  than the visitor's first part. One it would not understand (a date, a weak tag) means the whole file as well — never a part of
+ *  a state nobody compared. */
+function partAsked({ range, "if-range": only }) {
+  if (typeof range !== "string" || !/^bytes=\d*-\d*$/.test(range)) return {};
+  if (only === undefined) return { range };
+  return /^"[\x21\x23-\x7e]{1,200}"$/.test(only) ? { range, "if-range": only } : {};
+}
+
+/** Streams `path` from the backend, whole or the part asked for (media players need 206). A file over FILE_LIMIT is refused, a part of it
+ *  too. */
+function pipeFromBackend(port, path, req, res, { filename, how } = {}) {
   return new Promise((resolve) => {
     if (res.destroyed) return resolve(); // the visitor left while the container was started or the text read
-    const range = typeof req.headers.range === "string" && /^bytes=\d*-\d*$/.test(req.headers.range) ? req.headers.range : null;
-    const up = http.get({ host: "127.0.0.1", port, path, agent: false, headers: range ? { range } : {} }, (ur) => {
+    const up = http.get({ host: "127.0.0.1", port, path, agent: false, headers: partAsked(req.headers) }, (ur) => {
       const status = ur.statusCode || 502;
       const length = Number(ur.headers["content-length"] || 0);
-      if (status !== 200 && status !== 206) { ur.resume(); json(res, status === 404 ? 404 : status === 416 ? 416 : 502, { error: status === 404 ? "not found" : "unavailable" }); return resolve(); }
-      if (status === 200 && length > limit) { ur.destroy(); json(res, 413, { error: "too large" }); return resolve(); }
+      const parts = {};
+      for (const h of ["accept-ranges", "etag", "content-range"]) if (/^[\x20-\x7e]{1,300}$/.test(ur.headers[h] ?? "") && !(status === 200 && h === "content-range")) parts[h] = ur.headers[h];
+      if (status === 416) { ur.resume(); json(res, 416, { error: "no such part" }, parts); return resolve(); }
+      if (status !== 200 && status !== 206) { ur.resume(); json(res, status === 404 ? 404 : 502, { error: status === 404 ? "not found" : "unavailable" }); return resolve(); }
       const type = String(ur.headers["content-type"] || "application/octet-stream");
+      const limit = /^(?:audio|video)\//.test(type) ? Infinity : FILE_LIMIT;
+      const whole = status === 200 ? length : Number(/\/(\d+)$/.exec(parts["content-range"] ?? "")?.[1] ?? Infinity);
+      if (whole > limit) { ur.destroy(); json(res, 413, { error: "too large" }); return resolve(); }
       try {
         res.writeHead(status, {
           ...PUBLIC_HEADERS, ...CORS, "content-type": type, "content-security-policy": FILE_CSP,
           "content-disposition": disposition(filename, how),
-          ...(ur.headers["accept-ranges"] ? { "accept-ranges": ur.headers["accept-ranges"] } : {}),
-          ...(status === 206 && ur.headers["content-range"] ? { "content-range": ur.headers["content-range"] } : {}),
+          ...parts,
           ...(length ? { "content-length": length } : {}),
         });
       } catch {
         ur.destroy(); res.destroy(); return resolve();
       }
       let size = 0;
-      ur.on("data", (c) => { size += c.length; if (status === 200 && size > limit) { ur.destroy(); res.destroy(); } });
+      ur.on("data", (c) => { size += c.length; if (size > limit) { ur.destroy(); res.destroy(); } });
       ur.pipe(res);
       ur.on("end", resolve); ur.on("close", resolve); ur.on("error", () => { res.destroy(); resolve(); });
     });
