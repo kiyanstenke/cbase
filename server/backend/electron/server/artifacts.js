@@ -171,7 +171,7 @@ function uniqueIn(base, artifactPath) {
 }
 
 /** Where a piece of text [start, end) ends without cutting a character: at the border before `end` — after it when not even one
- *  character fits (a reading always gets on). Bytes that are no UTF-8 have no borders: `end`. */
+ *  character (at most four bytes) fits: a reading always gets on. Bytes that are no UTF-8 have no borders: `end`. */
 function characterEnd(bytes, start, end) {
   if (end >= bytes.length) return bytes.length;
   const inside = (i) => (bytes[i] & 0xc0) === 0x80;
@@ -180,7 +180,7 @@ function characterEnd(bytes, start, end) {
   if (inside(back)) return end;
   if (back > start) return back;
   let on = end;
-  while (on < bytes.length && inside(on)) on += 1;
+  while (on < bytes.length && on < start + 4 && inside(on)) on += 1;
   return on;
 }
 

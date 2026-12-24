@@ -135,7 +135,8 @@ test("mixed line endings: an editor keeps the untouched lines, everyone else wri
 }));
 
 // Counter-tests: readsAsText by the name alone (runtime/file-kinds.js) => red at .py/LICENSE and at the binary .txt; the piece cut at the
-// byte limit instead of a character's border (artifacts.js characterEnd) => red at the pieces; MAX_READ_BYTES back to 1 MiB => red.
+// byte limit instead of a character's border (artifacts.js characterEnd) => red at the pieces, without its
+// bound of four bytes => red at the old encoding; MAX_READ_BYTES back to 1 MiB => red.
 test("the content decides between text and bytes, the name only the type", () => withArtifacts(() => {
   const read = (name, bytes) => { writeArtifact("chat-a", name, Buffer.from(bytes)); const r = readArtifact("chat-a", name); return [r.encoding, r.mime]; };
   for (const name of ["a.py", "b.toml", "c.tsv", "d.sh", "e.sql", "f.log", "g.jsonc", "h.diff", "i.ipynb", "LICENSE", "notes.unheard"]) {
@@ -161,6 +162,15 @@ test("a piece of a text ends at a character's border, and the pieces give the wh
       offset = r.nextOffset;
     }
     assert.equal(all, text, `maxBytes ${maxBytes}`);
+  }
+  // A text in an old encoding has no borders to go by: a run of bytes that look like the middle of a character is no character.
+  for (const head of [[], [0x61], [0xc3]]) {
+    const name = `old-${head}.txt`;
+    writeArtifact("chat-a", name, Buffer.from([...head, ...new Array(5000).fill(0xa4)]));
+    for (const maxBytes of [1, 2, 3, 4]) {
+      const { nextOffset } = readArtifact("chat-a", name, { maxBytes });
+      assert.ok(nextOffset >= 1 && nextOffset <= 4, `${nextOffset} bytes for ${maxBytes}`);
+    }
   }
 }));
 
