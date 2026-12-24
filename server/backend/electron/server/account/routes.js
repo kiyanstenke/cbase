@@ -295,6 +295,15 @@ export async function accountRoutes(ctx) {
   return NEXT;
 }
 
+/** Where a redirect of `codex login` leads, as text for an HTML attribute — null for anything but a web address. */
+export function redirectTarget(location, from) {
+  try {
+    const url = new URL(String(location ?? ""), new URL(from, "http://localhost:1455"));
+    if (!location || !/^https?:$/.test(url.protocol)) return null;
+    return url.href.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/'/g, "&#39;").replace(/</g, "&lt;");
+  } catch { return null; }
+}
+
 export async function codexRoutes(ctx) {
   const { req, res, url, p, m } = ctx;
       // Live connection check of OpenRouter (a real fetch of /key with the key) — on demand, not while polling.
@@ -321,7 +330,18 @@ export async function codexRoutes(ctx) {
         if (process.env.CBASE_CONTAINER !== "1") return send(res, 404, { error: T("only in server mode") });
         const rest = req.url.slice("/api/codex-oauth".length) || "/";
         const relay = http.request({ host: "127.0.0.1", port: 1455, path: rest, method: "GET", headers: { host: "localhost:1455" } }, (rr) => {
-          res.writeHead(rr.statusCode || 502, rr.headers);
+          // `codex login` ends its callback with a redirect to its own success page. The gateway lets no redirect of a container
+          // through, so the step becomes a page that takes it: the browser on the user's device stands on localhost:1455 as before.
+          if (rr.statusCode >= 300 && rr.statusCode < 400) {
+            rr.resume();
+            const next = redirectTarget(rr.headers.location, rest);
+            if (!next) return send(res, 502, { error: T("No codex login in progress") });
+            res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+            res.end(`<!doctype html><title>cbase</title><meta http-equiv="refresh" content="0;url=${next}">`);
+            return;
+          }
+          const type = rr.headers["content-type"];
+          res.writeHead(rr.statusCode || 502, { ...(type ? { "Content-Type": type } : {}), "Cache-Control": "no-store" });
           rr.pipe(res);
         });
         relay.on("error", () => { if (!res.headersSent) send(res, 502, { error: T("No codex login in progress") }); else try { res.end(); } catch {} });

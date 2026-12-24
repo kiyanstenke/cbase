@@ -9,9 +9,12 @@
 //   - a call site struck (server start, codexAuthStatus, runOnceCodex, runChatCodex, the logout route) => "every place a login may
 //     have changed heals" red;
 //   - the ENV line in the Dockerfile struck => "the image sets the marker" red;
-//   - CODEX_LOGIN_FOLDER of creation.js renamed alone => "one name" red.
+//   - CODEX_LOGIN_FOLDER of creation.js renamed alone => "one name" red;
+//   - account/routes.js handing the redirect of `codex login` on as it is => "the sign-in relay" red (the gateway answers a container's
+//     redirect with 502, and the login would never reach its success page).
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -19,6 +22,8 @@ import { fileURLToPath } from "node:url";
 
 import { CODEX_LOGIN_FOLDER, CODEX_LOGIN_MARKER, codexLoginPaths, healCodexLogin, healOwnCodexLogin } from "../electron/server/providers/connectors/codex-login.js";
 import { CODEX_LOGIN_FOLDER as CREATION_FOLDER, codexAuthLink } from "../electron/server/projectbox/creation.js";
+
+import { codexRoutes, redirectTarget } from "../electron/server/account/routes.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SERVER = path.join(HERE, "..", "electron", "server");
@@ -145,4 +150,41 @@ test("the image sets the marker, and the folder has one name", () => {
   const dockerfile = fs.readFileSync(path.join(HERE, "..", "Dockerfile"), "utf8");
   assert.match(dockerfile, new RegExp(`^\\s*${CODEX_LOGIN_MARKER}=shared \\\\$`, "m"), "the image does not set CBASE_CODEX_LOGIN=shared");
   assert.equal(CREATION_FOLDER, CODEX_LOGIN_FOLDER);
+});
+
+test("the sign-in relay: the redirect of `codex login` becomes a page that takes the step, everything else keeps status, type and body", async () => {
+  const listen = (srv) => new Promise((r) => srv.listen(0, "127.0.0.1", () => r(srv.address().port)));
+  const success = "http://localhost:1455/success?id_token=a.b&needs_setup=false";
+  const codex = http.createServer((req, res) => {
+    if (req.url.startsWith("/auth/callback")) { res.writeHead(302, { Location: success, "Set-Cookie": "a=1" }); return res.end(); }
+    if (req.url === "/odd") { res.writeHead(302, { Location: "javascript:alert(1)" }); return res.end(); }
+    res.writeHead(req.url.startsWith("/success") ? 200 : 404, { "Content-Type": "text/html", "Set-Cookie": "a=1" });
+    res.end(`<h1>${req.headers.host}${req.url}</h1>`);
+  });
+  const codexPort = await listen(codex);
+  const real = http.request;
+  const before = process.env.CBASE_CONTAINER;
+  process.env.CBASE_CONTAINER = "1";
+  http.request = (o, cb) => real({ ...o, port: o.port === 1455 ? codexPort : o.port }, cb);
+  const backend = http.createServer((req, res) => {
+    const url = new URL(req.url, "http://b");
+    codexRoutes({ req, res, url, p: url.pathname, m: req.method });
+  });
+  const port = await listen(backend);
+  const ask = async (p) => { const r = await fetch(`http://127.0.0.1:${port}/api/codex-oauth${p}`, { redirect: "manual" }); return [r.status, r.headers.get("content-type"), r.headers.get("set-cookie") ?? r.headers.get("location"), await r.text()]; };
+  try {
+    const [status, type, more, page] = await ask("/auth/callback?code=x");
+    assert.deepEqual([status, type, more], [200, "text/html; charset=utf-8", null]);
+    assert.equal(/<meta http-equiv="refresh" content="0;url=([^"]*)">/.exec(page)[1], success.replace("&", "&amp;"));
+    assert.deepEqual(await ask("/success?a=1"), [200, "text/html", null, "<h1>localhost:1455/success?a=1</h1>"]);
+    assert.equal((await ask("/other"))[0], 404);
+    assert.equal((await ask("/odd"))[0], 502);
+    assert.equal(redirectTarget("/success", "/auth/callback"), "http://localhost:1455/success");
+    assert.equal(redirectTarget("https://x.example/\"><script>", "/"), "https://x.example/%22%3E%3Cscript%3E");
+    for (const no of [undefined, "", "data:text/html,x", "http://["]) assert.equal(redirectTarget(no, "/"), null, String(no));
+  } finally {
+    http.request = real;
+    if (before === undefined) delete process.env.CBASE_CONTAINER; else process.env.CBASE_CONTAINER = before;
+    for (const s of [backend, codex]) { s.closeAllConnections(); s.close(); }
+  }
 });
