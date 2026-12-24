@@ -357,7 +357,7 @@ test("(4) writeMcpConfig: `scratch/c1.mcp.json -> outside` (dangling) — no fil
   await withLocation(({ home, location }) => {
     reference(path.join(home, "fresh.json"), path.join(location.scratch, "c1.mcp.json"));
     const prior = image(home);
-    const v = attempts(() => writeMcpConfig(path.join(location.scratch, "c1.mcp.json"), { toolset: "manager", chatId: "c1", workspaceId: "w1", agentDepth: 1 }));
+    const v = attempts(() => writeMcpConfig(path.join(location.scratch, "c1.mcp.json"), { toolset: "manager", chatId: "c1", workspaceId: "w1", agentDepth: 1, timeZone: "UTC" })); // a zone of its own: no database here
     assert.deepEqual(image(home), prior, "the MCP configuration was created outside");
     assert.equal(v.code, "EOUTSIDE");
   });

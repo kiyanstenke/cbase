@@ -219,7 +219,7 @@ const agentTools = [
       view: { type: "string", enum: u.outerLoop ? ["summary", "chats", "chat"] : ["summary", ...(u.withAgent ? ["start"] : []), "chats", "chat"], description: listViews(u) },
       search: str("chats: title or first user message contain this text (substring, case-insensitive) OR the full text of the user and answer texts and of the summarizer's notes matches — without tool outputs, thinking blocks, completion notices and messages of other agents; every word of two or more characters as a word start, at most 12, all in the SAME message. Full-text hits come per chat as up to three hits with excerpt and role (hitsTotal when there are more); indexIncomplete: true means hits from older, not yet indexed messages may be missing."),
       projectId: str("chats: only chats of this project"),
-      since: str("chats: activity since (today | yesterday | 24h | 7d | YYYY-MM-DD | YYYY-MM-DDTHH:MM); chat with summarize: from this point in time (ISO or epoch ms)"),
+      since: str("chats: activity since (today | yesterday | 24h | 7d | YYYY-MM-DD | YYYY-MM-DDTHH:MM); chat with summarize: from this point in time (the same forms). In the time zone the answer names (timeZone)"),
       limit: int("chats: maximum count (default 50, max 200); chat: lines (default 40, max 200)"),
       archived: { type: "boolean", description: "chats: true = only archived, false = without archived; without it both, archived ones marked" },
       chatId: str("chat: which chat (id from summary or chats)"),
@@ -241,8 +241,8 @@ const agentTools = [
       }
       // The outer-loop marker AFTER the model's arguments: the server cuts the views with it.
       if (OUTER_LOOP) q.set("outerLoop", OUTER_LOOP);
-      // `since` of the chat list in the wall time of THIS run, otherwise raw to the server.
-      if (a.since !== undefined && a.since !== null && String(a.since).trim()) q.set("since", view === "chats" ? String(parseSince(a.since)) : String(a.since).trim());
+      // `since` in the wall time of THIS run, for every view.
+      if (a.since !== undefined && a.since !== null && String(a.since).trim()) q.set("since", String(parseSince(a.since)));
       const r = await api("GET", `/api/chats/${enc(chatId)}/communication?${q}`);
       if (!r || typeof r !== "object" || Array.isArray(r)) return r;
       const out = { ...r };

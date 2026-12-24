@@ -11,6 +11,7 @@ import { sizeForMcp } from "../dynworkflows/size.js";
 import { writeInRuntimeFolder } from "../runs/runtime-write.js";
 import { senderOf, sendPermissionsOfTheRun } from "../communication/sender.js";
 import { skillAgentsWrite } from "../store.js";
+import { timeZoneDefault } from "../workspaces/timeZone.js";
 import { lockedForDepth } from "../../mcp/visibility.js";
 import { LFS_STDIO_LOCK } from "../runs/lfs-environment.js";
 import { hasFree } from "./mcp-tools.js";
@@ -93,9 +94,9 @@ function writeMcpConfig(filePath, { projectId, workspaceId, chatId, extraServers
   // The instance identifier: the port tools ask the namespace of the project container (mcp/tools/services.js).
   // Not a secret — like the other values it is in the file or in Codex's argv. Without an instance it is absent.
   if (instance) env.CBASE_INSTANCE = String(instance);
-  // Time zone of the run: timestamps in tool responses (chat list, agenda) come as wall-clock time — the container runs UTC,
-  // the user does not.
-  if (timeZone) env.CBASE_TIME_ZONE = timeZone;
+  // Time zone of the run: timestamps in tool responses (chat list, agenda) come as wall-clock time, and a `since` is read as one —
+  // the container runs UTC, the user does not. Without a zone of its own (a job chat has one) that of the workspace.
+  if (timeZone || workspaceId) env.CBASE_TIME_ZONE = timeZone || timeZoneDefault(workspaceId);
   // An EXPLICIT tool list instead of a named set: the tools of this run — of a subagent with a list, of an outer-loop run.
   if (Array.isArray(tools)) env.CBASE_TOOLS = JSON.stringify(tools);
   // The skills of THIS run. They are both the enumeration in the schema of `cbase_skill` and its existence: an empty set

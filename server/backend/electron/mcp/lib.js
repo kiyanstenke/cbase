@@ -254,13 +254,15 @@ const wandParts = (ms) => {
   const s = new Date(ms).toLocaleString("sv-SE", { timeZone: TIME_ZONE, hour12: false }); // 2026-09-03 21:15:00
   return { y: +s.slice(0, 4), mo: +s.slice(5, 7), d: +s.slice(8, 10), h: +s.slice(11, 13), mi: +s.slice(14, 16) };
 };
-// Epoch of a wall time of the zone — the offset is measured at exactly that moment (daylight saving).
+// Epoch of a wall time of the zone — the offset is measured at exactly that moment (daylight saving): the first reading measures
+// it hours beside, so it is measured once more where that reading lands.
 const wallTimeEpoch = (y, mo, d, h = 0, mi = 0) => {
-  const guess = Date.UTC(y, mo - 1, d, h, mi);
-  const t = wandParts(guess);
-  return guess - (Date.UTC(t.y, t.mo - 1, t.d, t.h, t.mi) - guess);
+  const wall = Date.UTC(y, mo - 1, d, h, mi);
+  const offset = (ms) => { const t = wandParts(ms); return Date.UTC(t.y, t.mo - 1, t.d, t.h, t.mi) - ms; };
+  return wall - offset(wall - offset(wall));
 };
-// "since" values: today | yesterday | 24h | 7d | YYYY-MM-DD | YYYY-MM-DDTHH:MM — as wall time of the zone.
+// "since" values: today | yesterday | 24h | 7d | YYYY-MM-DD | YYYY-MM-DDTHH:MM as wall time of the zone; ISO with a zone and epoch ms
+// as the point in time they are. Nothing else: Date.parse would read it in the zone of this process.
 function parseSince(s) {
   const v = String(s || "").trim().toLowerCase();
   if (!v) return 0;
@@ -271,10 +273,13 @@ function parseSince(s) {
   }
   let m = v.match(/^(\d+)\s*([hd])$/);
   if (m) return now - Number(m[1]) * (m[2] === "h" ? 3600_000 : 86_400_000);
-  m = v.match(/^(\d{4})-(\d{2})-(\d{2})(?:[t ](\d{2}):(\d{2}))?$/);
+  m = v.match(/^(\d{4})-(\d{2})-(\d{2})(?:[t ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?)?$/);
   if (m) return wallTimeEpoch(+m[1], +m[2], +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0);
-  const p = Date.parse(String(s));
-  if (Number.isFinite(p)) return p;
+  if (/^\d{12,}$/.test(v)) return Number(v);
+  if (/^\d{4}-\d{2}-\d{2}[t ].*(?:z|[+-]\d{2}:?\d{2})$/.test(v)) {
+    const p = Date.parse(v.toUpperCase());
+    if (Number.isFinite(p)) return p;
+  }
   throw new Error(`since "${s}" not understood — allowed: today, yesterday, 24h, 7d, YYYY-MM-DD, YYYY-MM-DDTHH:MM`);
 }
 // Whether `cbase_skill` exists is decided by offering.js alone (catalog not empty OR CBASE_SKILL_WRITE); the skill name is a free string.

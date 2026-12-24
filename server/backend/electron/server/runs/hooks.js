@@ -183,7 +183,7 @@ function log(kind, name, e) {
 //   promptBeforeFocus     prompt addition BEFORE the project focus
 //   builtinTools          builtin tools: null = full set, [] = none, list = exactly these
 //   permissionMode        the run's permission mode
-//   timeZone              time zone of the MCP server ("" = none); a job chat takes the zone of its job (do-run.js)
+//   timeZone              time zone of the MCP server ("" = the workspace's); a job chat takes the zone of its job (do-run.js)
 //   hold                  true ⇒ a living background agent holds the turn open until it is finished and its report
 //                         is delivered. A question to the run kind, not a special query in the core. false (THE
 //                         DEFAULT, the coding chat) ⇒ the turn ends without its agents, they keep running at their

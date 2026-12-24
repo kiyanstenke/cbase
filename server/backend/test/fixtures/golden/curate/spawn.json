@@ -69,6 +69,7 @@
           ],
           "env": {
             "CBASE_BASE_URL": "<basis>",
+            "CBASE_TIME_ZONE": "UTC",
             "CBASE_PROJECT_ID": "<project-1>",
             "CBASE_WORKSPACE_ID": "<ws-1>",
             "CBASE_CHAT_ID": "<chat-1>",
@@ -178,6 +179,7 @@
           ],
           "env": {
             "CBASE_BASE_URL": "<basis>",
+            "CBASE_TIME_ZONE": "UTC",
             "CBASE_PROJECT_ID": "<project-1>",
             "CBASE_WORKSPACE_ID": "<ws-1>",
             "CBASE_CHAT_ID": "<chat-1>",

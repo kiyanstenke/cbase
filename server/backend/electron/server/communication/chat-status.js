@@ -54,8 +54,10 @@ export function lastExchange(fromChat, toChatId) {
 }
 function chatStatusSince(reader, chat, sinceRaw) {
   if (sinceRaw !== undefined && sinceRaw !== null && sinceRaw !== "") {
-    const ms = typeof sinceRaw === "number" ? sinceRaw : (/^\d+$/.test(String(sinceRaw)) ? Number(sinceRaw) : Date.parse(String(sinceRaw)));
-    if (!Number.isFinite(ms)) throw new Error(T("since: not a point in time (ISO or epoch ms)"));
+    // A wall time without a zone would be read in the zone of this process; the tool resolves it (mcp/lib.js parseSince).
+    const text = String(sinceRaw).trim();
+    const ms = /^\d+$/.test(text) ? Number(text) : /\d(?:z|[+-]\d{2}:?\d{2})$/i.test(text) && text.includes(":") ? Date.parse(text) : NaN;
+    if (!Number.isFinite(ms)) throw new Error(T("since: not a point in time (epoch ms, or ISO with a time zone)"));
     return { since: ms, source: "detail" };
   }
   const last = Math.max(lastExchange(reader, chat.id), lastExchange(chat, reader.id));

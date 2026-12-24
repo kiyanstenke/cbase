@@ -41,6 +41,7 @@
           ],
           "env": {
             "CBASE_BASE_URL": "<basis>",
+            "CBASE_TIME_ZONE": "UTC",
             "CBASE_WORKSPACE_ID": "<ws-1>",
             "CBASE_CHAT_ID": "<chat-1>",
             "CBASE_WRITE_PERMISSION": "free",
@@ -144,6 +145,7 @@
           ],
           "env": {
             "CBASE_BASE_URL": "<basis>",
+            "CBASE_TIME_ZONE": "UTC",
             "CBASE_WORKSPACE_ID": "<ws-1>",
             "CBASE_CHAT_ID": "<chat-1>",
             "CBASE_WRITE_PERMISSION": "free",
@@ -250,6 +252,7 @@
           ],
           "env": {
             "CBASE_BASE_URL": "<basis>",
+            "CBASE_TIME_ZONE": "UTC",
             "CBASE_WORKSPACE_ID": "<ws-1>",
             "CBASE_CHAT_ID": "<chat-1>",
             "CBASE_WRITE_PERMISSION": "free",

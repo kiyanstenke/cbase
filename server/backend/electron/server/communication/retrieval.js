@@ -57,7 +57,7 @@ export function bookRetrieval(readerId, v = {}) {
 export async function summaryOnDemand(reader, target, { since } = {}) {
   const tz = timeZoneDefault(reader.workspaceId);
   const sinceInfo = chatStatusSince(reader, target, since);
-  const situation = { ...chatStatusSituation(target, sinceInfo.since, tz), sinceSource: sinceInfo.source };
+  const situation = { ...chatStatusSituation(target, sinceInfo.since, tz), sinceSource: sinceInfo.source, timeZone: tz };
   const { rows, truncated } = chatStatusHistory(target, sinceInfo.since, "messages");
   if (truncated) situation.truncated = truncated;
   if (!rows.length) return { ...situation, summary: T("No lines since that point.") };

@@ -1946,7 +1946,7 @@ export const DE = {
   "scriptPath must be an absolute path: \"{}\".": "scriptPath muss ein absoluter Pfad sein: „{0}“.",
   "searching containers: {}": "Container suchen: {0}",
   "searching networks: {}": "Netz suchen: {0}",
-  "since: not a point in time (ISO or epoch ms)": "since: kein Zeitpunkt (ISO oder Epoch-ms)",
+  "since: not a point in time (epoch ms, or ISO with a time zone)": "since: kein Zeitpunkt (Epoche in ms oder ISO mit Zeitzone)",
   "server restart mid-build (phase \"{}\") — rolled back, queued again (same place)": "Neustart des Servers mitten im Aufbau (Phase „{0}“) — zurückgebaut, wieder in der Reihe (alter Platz)",
   "server restarted — the next trigger catches up": "Server neu gestartet — der nächste Auslöser holt nach",
   "setting up the repo": "das Einrichten des Repos",
