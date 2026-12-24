@@ -282,14 +282,15 @@ struct MobileChatView: View {
             // A draft that is created on the first send stays open in THIS view and counts from then on as the open chat;
             // after the first message the list leads it — it reloads.
             let appState = state
-            model.atCreation = { chat in appState.draftCreated(chat) }
+            let draft = state.chatDraftIdentifier
+            model.atCreation = { chat in appState.draftCreated(chat, from: draft) }
             model.afterFirstMessage = { _ in Task { await appState.chatList?.load() } }
             await model.start()
         }
         // The jump "agent in chat" from outside (`AppState.openChat(_:agent:)`) — on appearing and on arrival.
         .task(id: state.agentJump?.id) { await agentJumpLead() }
         // Write the draft at once, otherwise only the model's 300 ms throttle carries it.
-        .onDisappear { model.flushDraft(); model.leaveField(); model.stopListening() }
+        .onDisappear { model.flushDraft(); model.leaveField(); model.leaveScreen() }
         // Run ended → the git state may have changed (the agent writes files). The task list is not
         // reloaded here: the coding agent reads it only.
         .onChange(of: model.busy) {

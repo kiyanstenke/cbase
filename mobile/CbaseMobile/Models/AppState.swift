@@ -772,6 +772,7 @@ final class AppState: ObservableObject {
                 category = .chats
             }
             selectedChatId = nil
+            leaveDraft()
             showingChatOverview = true
             appsSelectedProject = nil
         }
@@ -784,6 +785,7 @@ final class AppState: ObservableObject {
         enteredProject = EnteredProject(id: project.id, name: project.name)
         category = .chats
         selectedChatId = nil
+        leaveDraft()
         showingChatOverview = true
         rebuildScopeModels()
         persistScope()
@@ -850,6 +852,7 @@ final class AppState: ObservableObject {
         opening += 1
         enteredProject = nil
         selectedChatId = nil
+        leaveDraft()
         showingChatOverview = true
         rebuildScopeModels()
         persistScope()
@@ -992,10 +995,16 @@ final class AppState: ObservableObject {
         closeDrawersAfterChoice()
         category = .chats
         // Another chat (or the same one from the list after the view left it) opens through the list.
-        if id != createdDraft?.id { createdDraft = nil }
+        if id != createdDraft?.id { leaveDraft() }
         // The last entry's choice applies only to ITS draft; the next one without an entry starts at the default again.
         chatDraft = nil
         persistScope()
+    }
+
+    /// Something else is open from now on: a draft still being created on the server only appears in the list (`draftCreated`).
+    private func leaveDraft() {
+        createdDraft = nil
+        chatDraftIdentifier = UUID()
     }
 
     /// Open the chat and an agent in it (twin of `openAgent` in web/src/lib/agent-jump.ts): like `openChat(_:)`, plus the request
@@ -1039,8 +1048,10 @@ final class AppState: ObservableObject {
     }
 
     /// The open draft was just created. The view stays (it holds history, stream and sending), the chat counts as the open one from
-    /// now on; the list reloads after the first message (`ChatViewModel.afterFirstMessage`).
-    func draftCreated(_ chat: Chat) {
+    /// now on; the list reloads after the first message (`ChatViewModel.afterFirstMessage`). `draft`: the one it was; left meanwhile
+    /// (`leaveDraft`), it opens nothing.
+    func draftCreated(_ chat: Chat, from draft: UUID) {
+        guard draft == chatDraftIdentifier else { return }
         createdDraft = chat
         selectedChatId = chat.id
     }

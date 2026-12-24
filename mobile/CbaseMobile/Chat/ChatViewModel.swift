@@ -155,6 +155,8 @@ final class ChatViewModel: ObservableObject {
     var creationJob: Task<Void, Error>? // internal, for extensions
     // The Coding draft sends every value in the `POST`.
 
+    /// Between `start` and `leaveScreen`; only then is there a stream.
+    var onScreen = false // internal, for extensions
     var streamTask: Task<Void, Never>? // internal, for extensions
     var mentionTask: Task<Void, Never>? // internal, for extensions
     /// Draft of the composer in UserDefaults — only the text, not the attachments.

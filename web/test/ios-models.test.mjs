@@ -1,6 +1,7 @@
 // iOS: small rules COMPILED out of the app's sources and driven with cases (lib/swift-run.mjs).
 //   (1) Models/JSONValue.swift, Models/DecodeHelpers.swift: a number no `Int` can hold does not end the app
 //   (2) Kit/Told.swift: a change that went through takes back only a reason said before it was sent
+//   (5) Models/AppState.swift: a draft left while it was being created opens nothing
 // Counter-tests: each sabotage (on a copy) is caught by its check. macOS only (xcrun; latch.json `onlyMacOS`).
 //
 // Run:  node --test web/test/ios-models.test.mjs
@@ -55,4 +56,39 @@ test("(2) counter-tests: each sabotage is caught", () => caught(TOLD, TOLD_EXPEC
   ["if said == before { say(\"\") }", "say(\"\")"],
   ["            if said == before { say(\"\") }\n", ""],
 ]));
+
+// ── (5) A draft that was left while it was being created ──
+const STATE = read("Models", "AppState.swift");
+const DRAFT = cut(STATE, "    /// Something else is open from now on: a draft still being created", "    /// Open the chat and an agent in it") + cut(STATE, "    func draftCreated(", "    func showChatOverview()");
+const DRAFT_EXPECTED = { stays: "c1|c1", left: "other|-", leftForNothing: "-|-" };
+const draftRun = (body) => runSwift({ "State.swift": `import Foundation
+struct Chat { let id: String }
+@MainActor final class State { var createdDraft: Chat?, selectedChatId: String?, chatDraftIdentifier = UUID()
+${body.replace("private func leaveDraft", "func leaveDraft")}
+}
+` }, main(`
+    func show(_ s: State) -> String { "\\(s.selectedChatId ?? "-")|\\(s.createdDraft?.id ?? "-")" }
+    var s = State(), draft = s.chatDraftIdentifier
+    s.draftCreated(Chat(id: "c1"), from: draft); out["stays"] = show(s)
+    s = State(); draft = s.chatDraftIdentifier
+    s.leaveDraft(); s.selectedChatId = "other"
+    s.draftCreated(Chat(id: "c1"), from: draft); out["left"] = show(s)
+    // Into another workspace: nothing is selected there, and the chat of the one before must not open in it.
+    s = State(); draft = s.chatDraftIdentifier
+    s.leaveDraft()
+    s.draftCreated(Chat(id: "c1"), from: draft); out["leftForNothing"] = show(s)`));
+const leaves = (state) => ["    func openChat(_ id: String) {", "    func enterProject(", "    func leaveProject()", "    private func place(workspaceId"]
+  .filter((from) => !/\bleaveDraft\(\)/.test(cut(state, from, "\n    }\n")));
+test("(5) a draft left while the server creates it opens nothing", () => {
+  assert.deepEqual(draftRun(DRAFT), DRAFT_EXPECTED);
+  assert.deepEqual(leaves(STATE), [], "each of these opens something else");
+  assert.match(read("Chat", "ChatView.swift"), /let draft = state\.chatDraftIdentifier[\s\S]{0,400}atCreation = \{[^}\n]*appState\.draftCreated\([^\n]*from: draft\)/);
+  // The view's going ends the stream, also one that would only start with the creation.
+  assert.match(read("Chat", "ChatViewModel+Lifecycle.swift"), /func startListening\(\)[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*guard onScreen,/);
+  assert.match(read("Chat", "ChatView.swift"), /\.onDisappear \{[^\n]*model\.leaveScreen\(\) \}/);
+});
+test("(5) counter-tests: each sabotage is caught", () => {
+  caught(DRAFT, DRAFT_EXPECTED, draftRun, [["guard draft == chatDraftIdentifier else { return }", ""], ["        chatDraftIdentifier = UUID()\n", ""]]);
+  assert.deepEqual(leaves(replaced(STATE, ["        enteredProject = nil\n        selectedChatId = nil\n        leaveDraft()\n", "        enteredProject = nil\n        selectedChatId = nil\n"])), ["    func leaveProject()"]);
+});
 

@@ -35,6 +35,7 @@ extension ChatViewModel {
     /// next open, because the first `connected` never reconciled. Now EVERY `connected` reconciles against the own state
     /// (`ChatViewModel+Reconcile.swift`); for that it waits for the fetch started here.
     func start() async {
+        onScreen = true
         takeField()
         guard !isDraft else {
             await loadInitial()
@@ -47,11 +48,17 @@ extension ChatViewModel {
     }
 
     func startListening() { // internal, for extensions
-        guard !isDraft, streamTask == nil else { return }
+        guard onScreen, !isDraft, streamTask == nil else { return }
         eventStreamConnected = false
         streamTask = Task { [weak self] in
             await self?.listen()
         }
+    }
+
+    /// The view is gone. A draft whose creation is still under way then opens no stream nobody would end.
+    func leaveScreen() {
+        onScreen = false
+        stopListening()
     }
 
     func stopListening() {
