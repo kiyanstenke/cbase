@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 
 import { nextOccurrence, periodMs, cadenceOff, cadenceText } from "../electron/server/scheduled/cadence.js";
 import { DAY_OF_MONTH, CADENCES, WEEKDAY } from "../electron/server/scheduled/contract.js";
+import { wallClock } from "../electron/server/cron.js";
 import { setUiLang } from "../electron/server/i18n.js";
 
 /** The plain text in both UI languages: [German, English] — cadenceText picks the language at call time. */
@@ -64,15 +65,14 @@ test("daily: 22:00 Berlin across both clock changes — occurrence in wall time,
   assert.deepEqual(bothLanguages(a), ["Täglich um 22:00", "Daily at 22:00"]);
 });
 
-test("daily: a time in the gap fires an hour later, a duplicated one at one of the two; the time is zero-padded", () => {
+test("daily: a time in the gap fires an hour later, a duplicated one at the first of the two; the time is zero-padded", () => {
   const a = job("daily", { clockTime: "2:30" });
   assert.deepEqual(a.plan, { clockTime: "02:30" });
   assert.equal(nextOccurrence(a, T("2026-03-28T12:00:00Z")), T("2026-03-29T01:30:00Z"), "29.03. 02:30 does not exist => 03:30 CEST");
-  const duplicate = nextOccurrence(a, T("2026-10-24T12:00:00Z"));
-  assert.ok([T("2026-10-25T00:30:00Z"), T("2026-10-25T01:30:00Z")].includes(duplicate), `25.10. 02:30 exists twice: ${new Date(duplicate).toISOString()}`);
+  assert.equal(nextOccurrence(a, T("2026-10-24T12:00:00Z")), T("2026-10-25T00:30:00Z"), "25.10. 02:30 exists twice");
 });
 
-// Counter-test: without firedInTheGap (cron.js) every zone skips the day, and so does Berlin at 02:30.
+// Counter-test: nextCronAtZone that begins at the wall time of `from` (cron.js `back`) => "also from inside the hour behind the gap" red.
 test("daily: where clocks go forward at midnight, a time in that gap fires an hour later too — no day is left out", () => {
   // The day of the switch, at 00:00 -> 01:00.
   for (const [zone, expected, next] of [
@@ -84,11 +84,43 @@ test("daily: where clocks go forward at midnight, a time in that gap fires an ho
     const switchDay = T(expected);
     assert.equal(nextOccurrence(a, switchDay - 20 * HOUR), switchDay, `${zone}: 01:30 instead of 00:30`);
     assert.equal(nextOccurrence(a, switchDay - 31 * 60_000), switchDay, `${zone}: also from the last minute before the gap`);
+    assert.equal(nextOccurrence(a, switchDay - 10 * 60_000), switchDay, `${zone}: also from inside the hour behind the gap`);
     assert.equal(nextOccurrence(a, switchDay), T(next), `${zone}: the day after at 00:30 again`);
   }
   // Only the days of the cadence: the gap on a Friday (Cairo, 24.04.2026) is nothing to a job on Mondays.
   const monday = job("weekly", { clockTime: "00:30", days: [1] }, T("2026-01-01T00:00:00Z"), "Africa/Cairo");
   assert.equal(nextOccurrence(monday, T("2026-04-22T12:00:00Z")), T("2026-04-26T21:30:00Z"));
+});
+
+// Two years, every kind of clock change: at 02:00, at midnight, back into the day before, by half an hour (Lord Howe), by two (Troll),
+// around Ramadan (Casablanca). Counter-tests in cron.js fromWallClock: `second` instead of `first` for a time that does not exist =>
+// red (a day is left out); nextCronAtZone in real time for every expression (`f.hour.size > 0`) => red (left out and twice).
+test("daily: exactly once on every day of two years, in every zone and at every time, also when the clocks change", () => {
+  const zones = ["Europe/Berlin", "America/New_York", "Africa/Cairo", "America/Santiago", "Asia/Beirut", "Australia/Lord_Howe", "America/Havana", "Africa/Casablanca", "Europe/Dublin", "Antarctica/Troll"];
+  const days = 730;
+  const dayOf = (ms, tz) => { const w = wallClock(ms, tz); return Date.UTC(w.y, w.m - 1, w.d) / DAY; };
+  for (const zone of zones) for (const time of ["00:00", "00:30", "01:30", "02:00", "02:15", "02:30", "03:00", "23:30"]) {
+    const a = { cadence: "daily", cron: `${+time.slice(3)} ${+time.slice(0, 2)} * * *`, timeZone: zone };
+    let t = T("2026-01-01T12:00:00Z");
+    const first = dayOf(t, zone) + 1;
+    const seen = [];
+    for (let i = 0; i <= days; i++) seen.push(dayOf(t = nextOccurrence(a, t), zone));
+    const from = seen[0];
+    assert.ok(from === first || from === first - 1, `${zone} ${time}`); // a late time is still to come on the day it begins
+    const wrong = seen.findIndex((d, i) => d !== from + i);
+    assert.equal(wrong, -1, `${zone} ${time}: day ${wrong >= 0 ? new Date((from + wrong) * DAY).toISOString().slice(0, 10) : ""} left out or twice`);
+  }
+});
+
+test("clock changes by half an hour, and jobs of every hour", () => {
+  const at = (cron, from, timeZone) => new Date(nextOccurrence({ cadence: "daily", cron, timeZone }, T(from))).toISOString();
+  // Lord Howe, 04.10.2026: 02:00 -> 02:30 (UTC+10:30 -> +11).
+  assert.equal(at("15 2 * * *", "2026-10-03T12:00:00Z", "Australia/Lord_Howe"), "2026-10-03T15:45:00.000Z", "02:15 => 02:45");
+  assert.equal(at("30 2 * * *", "2026-10-03T12:00:00Z", "Australia/Lord_Howe"), "2026-10-03T15:30:00.000Z", "02:30 exists");
+  // Every hour goes by real time: nothing extra in the gap, no pause in the repeated hour (Berlin, 29.03. and 25.10.2026).
+  assert.equal(at("30 * * * *", "2026-03-29T00:30:00Z", TZ), "2026-03-29T01:30:00.000Z");
+  assert.equal(at("30 * * * *", "2026-10-25T00:30:00Z", TZ), "2026-10-25T01:30:00.000Z", "02:30 for the second time");
+  assert.equal(at("*/5 * * * *", "2026-10-25T00:55:00Z", TZ), "2026-10-25T01:00:00.000Z");
 });
 
 test("workdays: Friday evening after the occurrence => Monday, across the fall-back into winter time", () => {

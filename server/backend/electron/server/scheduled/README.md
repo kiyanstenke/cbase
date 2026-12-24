@@ -45,7 +45,7 @@ the UI on a PATCH (`../runs/instance-switch.js` JOB_ONLY_HUMAN).
 
 **The most common questions:**
 - Where are provider, model, effort level, permission mode, project and name of a job? → on the CHAT that carries it: `../store/chats.js` (`jobId`), written via `PATCH /api/chats/:id` with its rules. The job does not copy them.
-- Why does "daily 02:30" fire at 03:30 on the day clocks go forward? → `cadence.js` computes via `../cron.js:nextCronAtZone` in the job's zone; a clock time in the daylight-saving gap fires an hour later at the same minute. Guard `server/backend/test/scheduled-cadence.test.js`.
+- Why does "daily 02:30" fire at 03:30 on the day clocks go forward? → `cadence.js` computes via `../cron.js:nextCronAtZone` in the job's zone; a clock time the clocks skip moves on by the length of the gap, one they repeat fires at the first of the two. Guard `server/backend/test/scheduled-cadence.test.js`.
 - Why no day 29–31 for "monthly"? → Vixie cron would skip whole months; `contract.js:DAY_OF_MONTH`, checked in `cadence.js`, bound in the same guard.
 
 **What does NOT live here:** the time zone per workspace (`../workspaces/timeZone.js`).

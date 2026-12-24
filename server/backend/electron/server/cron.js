@@ -119,7 +119,7 @@ export function cronPeriodMs(expr, from = Date.now()) {
 // The functions above compute in the process's LOCAL time — right for the CLI jobs, which live in the same process
 // context. A schedule, by contrast, carries its OWN IANA zone (default: the client's), and the user container runs in UTC.
 // "Weekdays at 8" would mean 8 UTC there, i.e. 10 o'clock in Berlin — and 9 in winter. So the wall time is computed via
-// Intl in the desired zone; daylight-saving jumps are accounted for (see fromWallClock).
+// Intl in the desired zone; clock changes are accounted for (see fromWallClock).
 
 const dtfCache = new Map();
 function dtf(tz) {
@@ -146,68 +146,63 @@ export function wallClock(ms, tz) {
   const H = Number(parts.hour) === 24 ? 0 : Number(parts.hour);
   return { y: Number(parts.year), m: Number(parts.month), d: Number(parts.day), H, M: Number(parts.minute), S: Number(parts.second), dow: DOW[parts.weekday] ?? new Date(ms).getUTCDay() };
 }
+const HOUR = 3600_000, DAY = 24 * HOUR;
+/** How far the zone's wall time is ahead of UTC at this moment (ms). */
+function offsetAt(ms, tz) {
+  const w = wallClock(ms, tz);
+  return Date.UTC(w.y, w.m - 1, w.d, w.H, w.M, w.S) - Math.floor(ms / 1000) * 1000;
+}
 /**
- * Timestamp of a wall time in the zone. Iterative: the deviation between desired and actual wall time is added to the
- * candidate; three rounds suffice for any real offset. Daylight-saving special cases: a wall time that does NOT exist (02:30
- * when clocks go forward) yields the moment after; one that exists TWICE (when clocks go back) yields one of the two —
- * for a schedule either is right enough.
+ * Timestamp of a wall time in the zone. Where the clocks change: one that exists TWICE yields the first of the two; one that does
+ * NOT exist moves on by the length of the gap (02:30 → 03:30, where only half an hour is missing 02:15 → 02:45).
  */
 export function fromWallClock({ y, m, d, H = 0, M = 0 }, tz) {
   const desired = Date.UTC(y, m - 1, d, H, M, 0, 0);
-  let guess = desired;
-  for (let i = 0; i < 3; i++) {
-    const w = wallClock(guess, tz);
-    const actual = Date.UTC(w.y, w.m - 1, w.d, w.H, w.M, 0, 0);
-    if (actual === desired) return guess;
-    guess += desired - actual;
-  }
-  return guess;
-}
-/**
- * Clocks went forward right before `t` (wall time `w`): the hours in between do not exist. If one of THEM was meant, the schedule
- * fires at the same minute behind the gap — otherwise "30 2 * * *" would be skipped entirely on that day, and "30 0 * * *" where
- * clocks go forward at midnight. 0 without a gap or without a hit.
- */
-function firedInTheGap(f, t, w, tz) {
-  const v = wallClock(t - 60_000, tz);
-  const behind = Date.UTC(w.y, w.m - 1, w.d, w.H);
-  for (let x = Date.UTC(v.y, v.m - 1, v.d, v.H + 1); x < behind; x += 3600_000) {
-    const d = new Date(x);
-    const day = { getDate: () => d.getUTCDate(), getDay: () => d.getUTCDay() };
-    if (f.hour.has(d.getUTCHours()) && f.month.has(d.getUTCMonth() + 1) && dayMatches(f, day)) return t + Math.min(...f.minute) * 60_000;
-  }
-  return 0;
+  const before = offsetAt(desired - DAY, tz), after = offsetAt(desired + DAY, tz);
+  const first = desired - before, second = desired - after;
+  return before === after || offsetAt(first, tz) === before || offsetAt(second, tz) !== after ? first : second;
 }
 /**
  * Next fire time STRICTLY after `from`, computed in the zone `tz`. Without a zone (or "local") like nextCronAt. 0 for an
  * invalid expression, an unknown zone, or if the expression no longer matches within the next year.
+ *
+ * A fire time is a wall time, searched as one and only then converted: it happens once on every day it names, also when the clocks
+ * skip or repeat it (fromWallClock). Only an expression for EVERY hour goes by real time — it leaves out the missing hour and
+ * runs through the repeated one.
  */
 export function nextCronAtZone(expr, from = Date.now(), tz = "") {
   if (!tz || tz === "local") return nextCronAt(expr, from);
   const f = parseCron(expr);
   if (!f || !zoneValid(tz)) return 0;
-  let t = Math.floor(from / 60_000) * 60_000 + 60_000; // the running minute is over
-  const limit = from + 366 * 24 * 3600_000;
-  let guard = 0;
-  while (t <= limit && guard++ < 1_000_000) {
+  const limit = from + 366 * DAY;
+  const minuteAfter = (ms) => Math.floor(ms / 60_000) * 60_000 + 60_000; // the running minute is over
+  const dayHit = (d) => f.month.has(d.getUTCMonth() + 1) && dayMatches(f, { getDate: () => d.getUTCDate(), getDay: () => d.getUTCDay() });
+  const midnightAfter = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+  if (f.hour.size === 24) {
+    for (let t = minuteAfter(from); t <= limit;) {
+      steps++;
+      const w = new Date(t + offsetAt(t, tz));
+      if (!dayHit(w)) {
+        const n = new Date(midnightAfter(w));
+        t = Math.max(t + 60_000, fromWallClock({ y: n.getUTCFullYear(), m: n.getUTCMonth() + 1, d: n.getUTCDate() }, tz));
+      } else if (!f.minute.has(w.getUTCMinutes())) t += 60_000;
+      else return t;
+    }
+    return 0;
+  }
+  // `x` is a wall time, written as if it were UTC. It begins with the smaller offset of today and yesterday: a time moved out of a
+  // gap can still lie ahead although the clock has already passed it.
+  const back = Math.min(offsetAt(from, tz), offsetAt(from - DAY, tz));
+  for (let x = Math.floor((from + back) / 60_000) * 60_000; x <= limit + DAY;) {
     steps++;
-    const w = wallClock(t, tz);
-    // Every jump of the search lands at the start of an hour — also behind a gap in the wall time.
-    if (w.M === 0) { const caught = firedInTheGap(f, t, w, tz); if (caught) return caught; }
-    if (!f.month.has(w.m) || !dayMatches(f, { getDate: () => w.d, getDay: () => w.dow })) {
-      // Next day, 00:00 wall time. Normalized via Date.UTC (month change, year change).
-      const n = new Date(Date.UTC(w.y, w.m - 1, w.d + 1));
-      const next = fromWallClock({ y: n.getUTCFullYear(), m: n.getUTCMonth() + 1, d: n.getUTCDate(), H: 0, M: 0 }, tz);
-      t = next > t ? next : t + 3600_000;
-      continue;
+    const w = new Date(x);
+    if (!dayHit(w)) { x = midnightAfter(w); continue; }
+    if (!f.hour.has(w.getUTCHours())) { x = Math.floor(x / HOUR) * HOUR + HOUR; continue; }
+    if (f.minute.has(w.getUTCMinutes())) {
+      const t = fromWallClock({ y: w.getUTCFullYear(), m: w.getUTCMonth() + 1, d: w.getUTCDate(), H: w.getUTCHours(), M: w.getUTCMinutes() }, tz);
+      if (t > from) return t <= limit ? t : 0;
     }
-    if (!f.hour.has(w.H)) {
-      const next = fromWallClock({ y: w.y, m: w.m, d: w.d, H: w.H + 1, M: 0 }, tz);
-      t = next > t ? next : t + 3600_000;
-      continue;
-    }
-    if (!f.minute.has(w.M)) { t += 60_000; continue; }
-    return t;
+    x += 60_000;
   }
   return 0;
 }
