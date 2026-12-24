@@ -130,6 +130,9 @@ function initDynWorkflowRunSchema() {
   // The text of the script, fixed at the start: the file at `script_path` is the agent's to change for its next start, a run that
   // still works goes on with THIS text after a restart (dynWorkflowScript). NULL = a run from before the column.
   if (!runColumns.includes("script")) db.exec("ALTER TABLE dyn_workflow_runs ADD COLUMN script TEXT");
+  // Likewise the scripts of its workflow() calls, each as it was at its first call: JSON { <reference>: { script, name? } }
+  // (keepDynChildScript). NULL = none called yet.
+  if (!runColumns.includes("child_scripts")) db.exec("ALTER TABLE dyn_workflow_runs ADD COLUMN child_scripts TEXT");
   // Git overview: the workflow agents for agent ids (dynWorkflowAgentsWithIds) are asked by the tick of the clients
   // for EVERY branch `cbase/agent-*` without a `subagents` row — without an index a full scan with json_extract over
   // the whole journal. ONE index instead of a memo: a memo would have to expire on every `started` write and at the
@@ -181,6 +184,19 @@ const readDynRun = (runId) => mapRun(db.prepare("SELECT * FROM dyn_workflow_runs
 /** The script text a run was started with — `null` for a run from before the column. A query of its own: it is long, and no list
  *  of runs needs it. */
 const dynWorkflowScript = (runId) => db.prepare("SELECT script FROM dyn_workflow_runs WHERE id = ?").get(runId)?.script ?? null;
+/** The script a workflow() of this run got at its first call under this reference — `null` before it. */
+function dynChildScript(runId, reference) {
+  const raw = db.prepare("SELECT child_scripts FROM dyn_workflow_runs WHERE id = ?").get(runId)?.child_scripts;
+  const all = read(raw, null);
+  return all && Object.hasOwn(all, reference) ? all[reference] : null;
+}
+/** Keeps it for the rest of the run. The first one stays: two parallel calls get the same → the one kept. */
+function keepDynChildScript(runId, reference, child) {
+  const all = read(db.prepare("SELECT child_scripts FROM dyn_workflow_runs WHERE id = ?").get(runId)?.child_scripts, null) || {};
+  if (Object.hasOwn(all, reference)) return all[reference];
+  db.prepare("UPDATE dyn_workflow_runs SET child_scripts = ? WHERE id = ?").run(JSON.stringify({ ...all, [reference]: child }), runId);
+  return child;
+}
 /** A run via run id OR task id, only in this chat. */
 const dynRunInChat = (chatId, id) => mapRun(db.prepare("SELECT * FROM dyn_workflow_runs WHERE chat_id = ? AND (id = ? OR task_id = ?)").get(chatId, id, id));
 /** The running ones (status "running") — with `chatId` only those of this chat. */
@@ -310,7 +326,7 @@ const readDynEvents = (runId) => db.prepare("SELECT * FROM dyn_workflow_events W
   .map((r) => ({ kind: r.kind, text: r.text, phase: r.phase ?? null, at: r.at }));
 
 export {
-  initDynWorkflowRunSchema, createDynRun, dynWorkflowScript, dynRunBudgetStatus, endDynRun, readDynRun, dynRunInChat, dynRunsOpen, dynRunsInChat, interruptDynRuns,
+  initDynWorkflowRunSchema, createDynRun, dynWorkflowScript, dynChildScript, keepDynChildScript, dynRunBudgetStatus, endDynRun, readDynRun, dynRunInChat, dynRunsOpen, dynRunsInChat, interruptDynRuns,
   dynRunsInterrupted, pickUpDynRun, abandonDynRun, dynNoticeSent, dynNoticesOwed, deleteDynRuns, writeDynJournal, dynJournalBooked, readDynJournal, dynWorkflowAgentsWithIds, dynWorkflowAgentsPlan, writeDynAgentRow, markDynAgentMessage, readDynAgentHistory, writeDynEvent,
   readDynEvents,
 };

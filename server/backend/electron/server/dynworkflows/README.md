@@ -70,7 +70,7 @@ from `store/dynworkflow-runs.js`, never through this folder).
   instance (`runs/runtime-limit.js:readInTheInstance`).
 - **Tables**: `store/dynworkflows.js` — `dyn_workflows`, `project_dyn_workflow_enabled`;
   `store/dynworkflow-runs.js` — `dyn_workflow_runs` (status running · finished · failed · stopped · interrupted,
-  `stopped_of`, `args`, `script` — the text the run was started with, the only one a restart continues —, `attempts`, `resume_of`, `budget_total`/`budget_consumed`, `attempt_from_journal`/
+  `stopped_of`, `args`, `script` — the text the run was started with, the only one a restart continues —, `child_scripts` — likewise those of its `workflow()` calls —, `attempts`, `resume_of`, `budget_total`/`budget_consumed`, `attempt_from_journal`/
   `attempt_from_event` — the boundary of the running attempt, set by `pickUpDynRun` — and `end_ordered` — the latest
   interruption was an ordered server end and does not count as an attempt), `dyn_workflow_journal` (with `phase`),
   `dyn_workflow_agent_history` (transcript per agent), `dyn_workflow_events` (phase/log/failures/warning),
@@ -108,8 +108,8 @@ from `store/dynworkflow-runs.js`, never through this folder).
   list; the spelling `subagent_type` counts too; without `model` the definition's model applies), `isolation`/`repo`
   (worktree; ambiguous ⇒ throw before any process), `label`, `phase`. Model, effort, schema and type throw BEFORE
   journal or process exist.
-- **`workflow(name | {scriptPath}, args)`**: a saved workflow (the chat's effective view, looked up fresh) or a script
-  file as a sub-step, in the same context with cap, counter, budget and abort of the parent run; ONE level
+- **`workflow(name | {scriptPath}, args)`**: a saved workflow (the chat's effective view) or a script
+  file as a sub-step — its text as it was at the first call of this name or path belongs to the run (`child_scripts`) —, in the same context with cap, counter, budget and abort of the parent run; ONE level
   (`workflow()` in the child throws `NESTED_TEXT`). An `agent()` from the child is in the parent run's journal with the
   field `workflow`.
 - **Caps and prohibitions** (wordings from the binary of the pinned version): 1000 `agent()` per run, 4096 entries per

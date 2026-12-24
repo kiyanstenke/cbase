@@ -228,13 +228,22 @@ function instanceOfTheHost(chatId, run2) {
 }
 
 /**
- * The `workflow()` host of a run: `({ name } | { scriptPath })` → `{ script, name? }`, looked up at every call, fresh
- * from the database in the chat's view; `{scriptPath}` like the tool input (absolute, readable). A throw is the error
- * of the call in the script. Async — the path of a chat in its COPY lies in the copy's project folder, and only its
+ * The `workflow()` host of a run: `({ name } | { scriptPath })` → `{ script, name? }`, looked up at the FIRST call of a name or a
+ * path, from the database in the chat's view; `{scriptPath}` like the tool input (absolute, readable). That text belongs to the
+ * run like its own script: every later call and a restart get the same one, whatever became of the entry or the file. A throw
+ * is the error of the call in the script and keeps nothing. Async — the path of a chat in its COPY lies in the copy's project folder, and only its
  * container reads that (runs/runtime-limit.js readInTheInstance); the server would see the main instance. The sandbox
  * core accepts a promise.
  */
 export function hostWorkflow(chatId, run2) {
+  const lookUp = lookUpWorkflow(chatId, run2);
+  return async (who) => {
+    if (!run2?.runId) return lookUp(who);
+    const reference = who.scriptPath !== undefined ? `path:${who.scriptPath}` : `name:${String(who.name).toLowerCase()}`;
+    return store.dynChildScript(run2.runId, reference) ?? store.keepDynChildScript(run2.runId, reference, await lookUp(who));
+  };
+}
+function lookUpWorkflow(chatId, run2) {
   return async ({ name, scriptPath }) => {
     if (scriptPath !== undefined) {
       if (!path.isAbsolute(scriptPath)) throw new Error(`workflow({scriptPath: '${scriptPath}'}): scriptPath must be an absolute path.`);
@@ -1002,7 +1011,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
       // The forks of parallel()/pipeline() (journal.js "branches"). In the linear chain (a run that continues an old
       // linear journal) there are no lanes — then the sandbox tracks none either.
       ...(chain.kind === "branches" ? { fork: (b, variety) => chain.fork(b, variety) } : {}),
-      // workflow() in the script: hostWorkflow — looked up at every call, a throw is the error of the call.
+      // workflow() in the script: hostWorkflow — looked up at its first call, a throw is the error of the call.
       workflow: hostWorkflow(chatId, run2),
       event,
     },

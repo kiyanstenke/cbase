@@ -247,6 +247,44 @@ test("the script belongs to the run from its start: a file changed meanwhile is 
   }
 });
 
+// Counter-tests: hostWorkflow without the kept text (always lookUp) => both red ("EDITED"); keepDynChildScript that overwrites =>
+// the unit lines at the end red; a name kept per spelling (without toLowerCase) => the last call red.
+test("the scripts of workflow() belong to the run too: as they were at their first call, by path and by name", async () => {
+  const child = (word) => script("kid", `await agent('x {TAG:${word}}{GATE:kid}');\nreturn '${word}';`);
+  for (const kind of ["path", "name"]) {
+    await withAgentsServer(async (ctx) => {
+      const { base, ws, chat, root, gate, waitForIdle } = ctx;
+      await ultracodeOn(base, chat.id);
+      const file = path.join(root, "kid.js");
+      const saved = kind === "name";
+      const save = (word) => {
+        if (!saved) return fs.writeFileSync(file, child(word));
+        const old = store.getDynWorkflowByName(ws.id, "kid");
+        if (old) store.deleteDynWorkflow(old.id);
+        store.createDynWorkflow({ id: `kid-${word}`, workspaceId: ws.id, name: "kid", meta: { name: "kid" }, script: child(word) });
+      };
+      save("original");
+      const refs = saved ? ["'kid'", "'KID'"] : [JSON.stringify({ scriptPath: file }), JSON.stringify({ scriptPath: file })];
+      const r = await startAt(ctx, chat.id, "a", { script: script("outer", `const first = await workflow(${refs[0]});\nreturn [first, await workflow(${refs[1]})];`) });
+      assert.equal(r.status, "started", JSON.stringify(r));
+      await gate.reached("kid-1");
+      save("edited");
+      await ctx.restart({ withBackground: true });
+      await fireHooks("restartGrace", {});
+      for (const n of [1, 2, 3]) gate.open(`kid-${n}`); // 1: the first spawn of an edited child, were one to start
+      const end = await notMoreRunning(r.runId);
+      assert.deepEqual([end.status, end.returnValue], ["finished", ["original", "original"]], `${kind}: ${end.error}`);
+      assert.equal(spawns(root, "edited"), 0);
+      // A new run looks again.
+      const again = await startAt(ctx, chat.id, "b", { script: script("outer", `return await workflow(${refs[0]});`) });
+      assert.equal((await notMoreRunning(again.runId)).returnValue, "edited", kind);
+      assert.deepEqual(store.keepDynChildScript(again.runId, "path:x", { script: "1" }), { script: "1" });
+      assert.deepEqual(store.keepDynChildScript(again.runId, "path:x", { script: "2" }), { script: "1" }, "the first one stays");
+      await waitForIdle();
+    }, { claude });
+  }
+});
+
 test("attempt cap: a continuation that throws at every start becomes an error row and an attempt — given up after the cap and reported to the chat; the server process lives", async () => {
   await withAgentsServer(async (ctx) => {
     const { base, chat, root } = ctx;
