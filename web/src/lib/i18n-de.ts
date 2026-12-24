@@ -1255,7 +1255,7 @@ export const DE: Record<string, string> = {
   "Environment stopped": "Umgebung gestoppt",
   "since {time}": "seit {time}",
   "Upload": "Hochladen",
-  "Remove project? The folder and its contents will be permanently deleted.": "Projekt entfernen? Ordner und Inhalt werden endgültig gelöscht.",
+  "Remove project? The folder and its contents will be permanently deleted. The chats stay, with their attachments and outputs.": "Projekt entfernen? Ordner und Inhalt werden endgültig gelöscht. Die Chats bleiben, samt Anhängen und Ausgaben.",
   "Git access for {host}": "Git-Zugang für {host}",
   "Remote": "Remote",
   "SSH remote detected. Add an SSH key (Terminal tab, ~/.ssh) or switch the remote to HTTPS — then token access works.": "SSH-Remote erkannt. Hinterlege einen SSH-Key (Terminal-Reiter, ~/.ssh) oder stelle das Remote auf HTTPS um — dann funktioniert der Zugang per Token.",

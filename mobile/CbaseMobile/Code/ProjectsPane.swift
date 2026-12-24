@@ -206,7 +206,7 @@ struct ProjectsPane: View {
         }
         .sheet(isPresented: $infoOpen) { infoSheet.cbSheet(.half) }
         .confirmationDialog(
-            L("Remove project? The folder and its contents will be permanently deleted."),
+            L("Remove project? The folder and its contents will be permanently deleted. The chats stay, with their attachments and outputs."),
             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
             titleVisibility: .visible
         ) {

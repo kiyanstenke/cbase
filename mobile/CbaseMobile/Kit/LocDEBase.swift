@@ -1041,7 +1041,7 @@ let LocDEBase: [String: String] = [
     "{done} / {total} files · {sent} / {size} MB": "{done} / {total} Dateien · {sent} / {size} MB",
     "Upload failed": "Upload fehlgeschlagen",
     "Scanning \"{name}\"…": "Lese „{name}\" ein…",
-    "Remove project? The folder and its contents will be permanently deleted.": "Projekt entfernen? Ordner und Inhalt werden endgültig gelöscht.",
+    "Remove project? The folder and its contents will be permanently deleted. The chats stay, with their attachments and outputs.": "Projekt entfernen? Ordner und Inhalt werden endgültig gelöscht. Die Chats bleiben, samt Anhängen und Ausgaben.",
     "{n} files found…": "{n} Dateien gefunden…",
     "Canceled": "Abgebrochen",
     "Git access for {host}": "Git-Zugang für {host}",

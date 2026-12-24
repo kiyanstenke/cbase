@@ -280,7 +280,7 @@ export function ProjectsPane({
   async function deleteProject(pid: string) {
     // Gateway mode: the server created the folder — removing deletes it with its contents.
     // Local: conservative, the folder on the own disk stays.
-    const msg = gw ? t("Remove project? The folder and its contents will be permanently deleted.") : t("Remove project? (folder is kept)");
+    const msg = gw ? t("Remove project? The folder and its contents will be permanently deleted. The chats stay, with their attachments and outputs.") : t("Remove project? (folder is kept)");
     if (!(await question(msg, { ok: t("Remove"), danger: true }))) return;
     abortRun(runs[pid]);
     retro.abortAll(pid);
