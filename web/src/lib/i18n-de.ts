@@ -130,6 +130,7 @@ export const DE: Record<string, string> = {
   "{name} could not be safely stopped — something may still be running on the port.": "{name} ließ sich nicht sicher stoppen — evtl. läuft noch etwas auf dem Port.",
   "{running} of {total} services running": "{running} von {total} Diensten laufen",
   "{verb} for {dur}": "{verb} für {dur}",
+  "{voice} (no longer available)": "{voice} (nicht mehr verfügbar)",
   "/path/to/project (created if new)": "/Pfad/zum/Projekt (wird angelegt, falls neu)",
   "/path/to/workspace": "/Pfad/zum/Workspace",
   "← Projects": "← Projekte",

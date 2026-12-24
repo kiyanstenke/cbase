@@ -124,12 +124,12 @@ function TtsSettings() {
   async function save() {
     setStatus(t("Saving…"));
     try {
-      const r = await api<{ hasKey: boolean }>("/api/tts/config", {
+      const r = await api<{ hasKey: boolean; voiceId: string }>("/api/tts/config", {
         method: "PUT",
         body: JSON.stringify({ apiKey: apiKey || undefined, voiceId }),
       });
       setHasKey(r.hasKey);
-      setApiKey(""); setSavedVoice(voiceId);
+      setApiKey(""); setVoiceId(r.voiceId); setSavedVoice(r.voiceId); // an emptied field is stored as the default voice
       setStatus(t("Saved."));
     } catch (e) { setStatus(String((e as Error).message)); }
   }
@@ -154,6 +154,8 @@ function TtsSettings() {
   }
 
   const changed = !!apiKey || voiceId !== savedVoice;
+  // A voice the account no longer has keeps a row of its own: without one the select showed the first voice as if it were the stored one.
+  const missing = [...new Set([savedVoice, voiceId])].filter((id) => id && !voices.some((v) => v.id === id));
   return (
     <Group
       title={t("Read aloud (ElevenLabs)")}
@@ -168,6 +170,7 @@ function TtsSettings() {
         />
         {voices.length > 0 ? (
           <select value={voiceId} onChange={(e) => setVoiceId(e.target.value)} aria-label={t("Voice")} className={`${select} w-fit`}>
+            {missing.map((id) => <option key={id} value={id}>{t("{voice} (no longer available)", { voice: id })}</option>)}
             {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
           </select>
         ) : (

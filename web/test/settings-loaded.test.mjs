@@ -8,6 +8,7 @@
 //   (5) web search: whether a key is stored is said per provider, and a key typed for one is not saved for another
 //   (6) usage, at the limit: a switch whose state could not be read is unknown — no switch to press, the reason, "Try again"; it used
 //       to stand on "on" and "off" and could be operated. The two are read independently
+//   (7) voice: one the account no longer has stands in the list as such, not as the first one there; choosing another can be saved
 // Counter-tests (in memory, each red): the lock without `!loaded` => (1) · `base` not sent => (2) · the 409's list ignored => (2) · the
 // fieldsets without `disabled` => (3).
 //
@@ -185,12 +186,35 @@ async function unknownSwitches(replace) {
   } finally { await b.close(); }
 }
 
+async function missingVoice(replace) {
+  const b = await page(replace);
+  try {
+    b.on("GET", /^\/api\/tts\/config$/, () => ({ hasKey: true, voiceId: "gone" }));
+    b.on("GET", /^\/api\/tts\/voices$/, () => ({ voices: [{ id: "v1", name: "Anna" }, { id: "v2", name: "Ben" }] }));
+    b.on("PUT", /^\/api\/tts\/config$/, (_m, body) => ({ ok: true, hasKey: true, voiceId: body.voiceId }));
+    b.render(b.h(b.M.AgentHooksSettings));
+    b.click(await b.until(() => b.button("Load voices"), "the button"));
+    const select = await b.until(() => b.doc.querySelector('select[aria-label="Voice"]'), "the list");
+    const shown = () => select.selectedOptions[0]?.textContent;
+    assert.equal(shown(), "gone (no longer available)");
+    const tts = () => [...select.closest("fieldset").querySelectorAll("button")].map((x) => x.textContent.trim());
+    assert.ok(!tts().includes("Save"), "nothing was changed");
+    select.value = "v1";
+    select.dispatchEvent(new b.w.Event("change", { bubbles: true }));
+    await b.until(() => tts().includes("Save"), "another one can be saved");
+    b.click([...select.closest("fieldset").querySelectorAll("button")].find((x) => x.textContent.trim() === "Save"));
+    await b.until(() => !/no longer available/.test(select.textContent), "the row goes with the voice");
+    assert.deepEqual([shown(), puts(b, "/api/tts/config")[0].body.voiceId], ["Anna", "v1"]);
+  } finally { await b.close(); }
+}
+
 test("(1) a rule is not saved before the list was read", () => unread());
 test("(2) a rule added meanwhile is not dropped", () => meanwhile());
 test("(3) voice, web search and hooks are locked until read", () => others());
 test("(4) hooks saved elsewhere are not dropped, nor the changes made here", () => hooksMeanwhile());
 test("(5) a search key belongs to its provider", () => searchKeys());
 test("(6) a switch at the limit that could not be read is unknown", () => unknownSwitches());
+test("(7) a voice that is gone is named as such", () => missingVoice());
 
 test("counter-tests: each sabotage is caught", async () => {
   const green = [];
@@ -203,6 +227,7 @@ test("counter-tests: each sabotage is caught", async () => {
     ["one hasKey for all providers", searchKeys, [["placeholder={hasKeys[provider] ?", "placeholder={hasKeys.brave ?"]]],
     ["the typed key follows the choice", searchKeys, [['setProvider(e.target.value); setApiKey("");', "setProvider(e.target.value);"]]],
     ["a failed read counts as read", others, { [STORED]: [['.catch((e) => setError(String((e as Error).message)));', '.catch((e) => { setError(String((e as Error).message)); setLoaded(true); });']] }],
+    ["the first voice stands for the missing one", missingVoice, [["{missing.map(", "{[].map("]]],
     ["an unread switch stands on its default", unknownSwitches, { [LIMIT]: [["useState<boolean | null>(null);\n  const [waiting", "useState<boolean | null>(true);\n  const [waiting"]] }],
     ["an answer without a state counts as off", unknownSwitches, { [LIMIT]: [["if (!g) throw new Error(t(\"The response does not state the state of the gate.\"));\n    return g;", "return g ?? { on: false, threshold: 99 };"]] }],
   ]) {
