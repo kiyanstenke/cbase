@@ -1385,6 +1385,100 @@ final class SettingsUITests: CbaseUITestBase {
 
     /// The size guideline — a menu picker in the group "Dynamic workflows", on the page of its own "Workflows" (group "Behaviour").
     /// Default medium; the chosen level is checked at the SERVER (fixture route), not at the view.
+    /// Three quick taps on the stepper while the first save is under way: the display counts each one, and the last value is the one
+    /// that arrives. Then a save fails: the display goes back to what the server holds, with the reason.
+    /// Counter-test: a stepper that reads the server's value until the answer comes shows 8 and sends 9 three times (red).
+    func testDynamicWorkflowsCapCountsEveryTap() throws {
+        let server = try requireFixture()
+        XCTAssertNotNil(fixturePost(server + "/fixture/settings", body: [:]))
+        let cap = { self.fixtureJSON(server + "/api/dyn-workflow-cap")?["cap"] as? Int }
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/answer", body: ["method": "PUT", "path": "/api/dyn-workflow-cap", "hold": true])
+        })
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openSettings(app, page: "Workflows")
+        let stepper = app.steppers["usage-dynwf-cap"]
+        XCTAssertTrue(roleInSheet(app, stepper, attempts: 16), "The stepper is missing")
+        let plus = stepper.buttons.element(boundBy: 1)
+        for _ in 0..<3 { plus.tap() }
+        XCTAssertTrue(app.staticTexts["11"].waitForExistence(timeout: 5), "The display does not count the taps")
+        XCTAssertEqual(cap(), 8, "The save is held, the server must not have a new value yet")
+        _ = fixturePost(server + "/fixture/answer", body: ["release": true])
+        XCTAssertTrue(waitForFixture(timeout: 10) { cap() == 11 }, "The last tap does not arrive at the server")
+
+        _ = fixturePost(server + "/fixture/answer", body: ["method": "PUT", "path": "/api/dyn-workflow-cap", "status": 503, "json": ["error": "The server is starting"]])
+        plus.tap()
+        XCTAssertTrue(app.staticTexts["The server is starting"].waitForExistence(timeout: 8), "The failed save says nothing")
+        XCTAssertTrue(app.staticTexts["11"].exists, "The display does not go back to the server's value")
+        attach(app, "Workflows: a save of the cap failed")
+    }
+
+    /// A change the server refuses: the page shows the server's state again AND the reason, on every page that reloads after it.
+    /// Counter-test: `await load()` instead of `await load(after:)` clears the reason with the reload (red).
+    func testRefusedChangesSayWhy() throws {
+        let server = try requireFixture()
+        let refuse = { (method: String, path: String, json: [String: Any], status: Int) in
+            _ = self.fixturePost(server + "/fixture/answer", body: ["method": method, "path": path, "status": status, "json": json])
+        }
+        let app = launchApp(server: server, preparation: {
+            refuse("PUT", "/api/default-effort", ["error": "This level is refused."], 400)
+            refuse("POST", "/api/account/logout", ["ok": false, "output": ""], 200)
+            refuse("PUT", "/api/notify", ["error": "The rules cannot be written."], 500)
+        })
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openSettings(app, page: "Providers")
+        let level = app.buttons["default-level-codex"]
+        XCTAssertTrue(roleInSheet(app, level), "The default effort is missing")
+        level.tap()
+        app.buttons["High"].firstMatch.tap()
+        let reason = app.staticTexts["This level is refused."]
+        XCTAssertTrue(roleInSheet(app, reason, attempts: 12), "The refused default effort says nothing")
+        attach(app, "Providers: a refused change")
+
+        // The first card is Claude; from the very top its button does not lie behind the header bar.
+        for _ in 0..<4 { app.swipeDown(velocity: .slow) }
+        let disconnect = app.buttons["Disconnect"].firstMatch
+        XCTAssertTrue(disconnect.isHittable, "\"Disconnect\" cannot be reached")
+        disconnect.tap()
+        XCTAssertTrue(roleInSheet(app, app.staticTexts["Signing out failed."], attempts: 12), "The failed sign-out says nothing")
+        XCTAssertFalse(reason.exists, "The reason of the change before is still there")
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let row = settingsRow(app, "Notifications")
+        XCTAssertTrue(row.isHittable)
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Notifications"].waitForExistence(timeout: 10))
+        let toggle = app.switches["notify-kind-question"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        XCTAssertTrue(app.staticTexts["The rules cannot be written."].waitForExistence(timeout: 8), "The refused notification rule says nothing")
+        attach(app, "Notifications: a refused change")
+    }
+
+    /// The page asks every few seconds whether the sign-in is through, and each round starts a process on the server: with the page
+    /// closed it stops. The clock is the services' own poll, which goes on.
+    /// Counter-test: a free-standing `Task` in `ProviderSettings` instead of `.task(id: connecting)` keeps asking (red).
+    func testSignInPollEndsWithThePage() throws {
+        let server = try requireFixture()
+        let provider = { (id: String, connected: Bool) -> [String: Any] in ["id": id, "label": id, "connected": connected, "models": []] }
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/providers", "json": ["active": "codex", "providers": [provider("codex", true), provider("claude", false)]]])
+        })
+        XCTAssertTrue(app.buttons["overview-new-chat"].waitForExistence(timeout: 25))
+        openSettings(app, page: "Providers")
+        let asked = { self.fixtureSeen(server, "GET /api/account") }
+        let connect = app.buttons["provider-connect-claude"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 10))
+        let before = asked()
+        connect.tap()
+        XCTAssertTrue(waitForFixture(timeout: 20) { asked() >= before + 2 }, "The page does not ask whether the sign-in is through")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10))
+        let left = asked(), tick = fixtureSeen(server, "GET /api/project-services")
+        XCTAssertTrue(waitForFixture(timeout: 60) { self.fixtureSeen(server, "GET /api/project-services") >= tick + 2 }, "The clock of this test stands still")
+        XCTAssertEqual(asked(), left, "The page is closed and still asks")
+    }
+
     func testDynamicWorkflowsSizeGuideline() throws {
         let server = try requireFixture()
         XCTAssertNotNil(fixturePost(server + "/fixture/settings", body: [:]),

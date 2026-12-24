@@ -230,12 +230,13 @@ struct NotificationSettingsView: View {
         }
     }
 
-    private func load() async {
+    /// `failure`: why the change before this reload did not succeed; it stays next to the server's state.
+    private func load(after failure: String = "") async {
         guard let client = session.client else { loading = false; return }
         do {
             let doc: NotifyDoc = try await client.get("/api/notify")
             kinds = doc.kinds
-            error = ""
+            error = failure
         } catch { self.error = error.localizedDescription }
         push = try? await client.get("/gw/push")
         loading = false
@@ -247,7 +248,7 @@ struct NotificationSettingsView: View {
         kinds = kinds.map { $0.key == key ? NotifyKind(copy: $0, value: value) : $0 }
         struct Response: Decodable { let ok: Bool? }
         do { let _: Response = try await client.put("/api/notify", body: [key: value]) }
-        catch { self.error = error.localizedDescription; await load() }
+        catch { await load(after: error.localizedDescription) }
     }
 
     private func sendProbe() async {

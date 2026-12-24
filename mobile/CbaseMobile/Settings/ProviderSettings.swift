@@ -97,17 +97,14 @@ struct ProviderSettingsView: View {
         .navigationTitle(L("Providers"))
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .onChange(of: connecting) { _, value in
-            guard value != nil else { return }
-            Task {
-                // While logging in, check regularly whether the connection is up.
-                while connecting != nil {
-                    try? await Task.sleep(nanoseconds: 2_500_000_000)
-                    await load()
-                    if data?.providers.first(where: { $0.id == connecting })?.connected == true {
-                        connecting = nil
-                    }
-                }
+        // While logging in, check regularly whether the connection is up. The task ends with the sign-in, with "Cancel" and with the
+        // page: every round starts a process on the server.
+        .task(id: connecting) {
+            while let id = connecting {
+                do { try await Task.sleep(nanoseconds: 2_500_000_000) } catch { return }
+                await load()
+                if Task.isCancelled { return }
+                if data?.providers.first(where: { $0.id == id })?.connected == true { connecting = nil }
             }
         }
     }
@@ -366,14 +363,17 @@ struct ProviderSettingsView: View {
 
     // ── Loading and saving ──
 
-    private func load() async {
+    /// `failure`: why the change before this reload did not succeed. The page then shows the server's state again, and the reason stays.
+    private func load(after failure: String = "") async {
         guard let client = session.client else { return }
         loading = true
         defer { loading = false }
         do {
             data = try await client.get("/api/providers")
             account = try? await client.get("/api/account")
-            error = ""
+            error = failure
+        } catch is CancellationError {
+            return
         } catch {
             self.error = error.localizedDescription
         }
@@ -381,12 +381,14 @@ struct ProviderSettingsView: View {
         await loadQuotas()
     }
 
-    /// Access to OpenRouter. A failure leaves the last state in place (or `nil`, then no toggles) and announces itself.
-    private func loadOpenRouter() async {
+    /// Access to OpenRouter. A failure leaves the last state in place (or `nil`, then no toggles) and announces itself. `failure` as in `load`.
+    private func loadOpenRouter(after failure: String = "") async {
         guard let client = session.client else { return }
         do {
             openrouter = try await client.loadOpenRouterAccess()
-            openrouterError = ""
+            openrouterError = failure
+        } catch is CancellationError {
+            return
         } catch {
             openrouterError = error.localizedDescription
         }
@@ -406,6 +408,8 @@ struct ProviderSettingsView: View {
         } else {
             credit = nil
         }
+        // Cut short (the sign-in ended meanwhile): not measured, the next load asks again.
+        if Task.isCancelled { measuredFor = nil }
     }
 
     /// Saves the access: BOTH toggles always (required by the contract), the key only on "Save". Afterwards the route re-reads
@@ -426,8 +430,7 @@ struct ProviderSettingsView: View {
             measuredFor = nil
             await load()
         } catch {
-            openrouterError = error.localizedDescription
-            await loadOpenRouter()
+            await loadOpenRouter(after: error.localizedDescription)
         }
     }
 
@@ -450,30 +453,40 @@ struct ProviderSettingsView: View {
         struct Body: Encodable { let provider: String }
         switching = id
         defer { switching = nil }
-        _ = try? await client.send("/api/provider", body: Body(provider: id))
-        await load()
+        await change { _ = try await client.send("/api/provider", body: Body(provider: id)) }
     }
 
     private func setDefaultModel(_ provider: String, _ model: String) async {
         guard let client = session.client else { return }
         struct Body: Encodable { let provider: String; let model: String }
-        _ = try? await client.send("/api/default-model", method: .put, body: Body(provider: provider, model: model))
-        await load()
+        await change { _ = try await client.send("/api/default-model", method: .put, body: Body(provider: provider, model: model)) }
     }
 
     private func setDefaultEffort(_ provider: String, _ effort: String) async {
         guard let client = session.client else { return }
         struct Body: Encodable { let provider: String; let effort: String }
-        _ = try? await client.send("/api/default-effort", method: .put, body: Body(provider: provider, effort: effort))
-        await load()
+        await change { _ = try await client.send("/api/default-effort", method: .put, body: Body(provider: provider, effort: effort)) }
     }
 
     private func logout(_ id: String) async {
         guard let client = session.client else { return }
         busy = id
         defer { busy = nil }
-        _ = try? await client.send(id == "claude" ? "/api/account/logout" : "/api/account/codex/logout")
-        await load()
+        await change {
+            // 200 also when the CLI failed: then `ok` is false and `output` carries its text.
+            struct Outcome: Decodable { let ok: Bool?; let output: String? }
+            let r: Outcome = try await client.post(id == "claude" ? "/api/account/logout" : "/api/account/codex/logout")
+            if r.ok == false {
+                throw APIError(status: 200, message: r.output.flatMap { $0.isEmpty ? nil : $0 } ?? L("Signing out failed."))
+            }
+        }
+    }
+
+    /// Send a change, then show what the server holds, and why the change did not succeed.
+    private func change(_ request: () async throws -> Void) async {
+        var failure = ""
+        do { try await request() } catch { failure = error.localizedDescription }
+        await load(after: failure)
     }
 }
 

@@ -611,6 +611,7 @@ let LocDEBase: [String: String] = [
     "More": "Mehr",
     "Multiple projects claim this port": "Mehrere Projekte beanspruchen diesen Port",
     "Signing out…": "Melde ab…",
+    "Signing out failed.": "Die Abmeldung ist fehlgeschlagen.",
     "Alternatively, sign in from the terminal with": "Melde dich alternativ im Terminal mit",
     "Abort merge/rebase": "Merge/Rebase abbrechen",
     "Method": "Methode",

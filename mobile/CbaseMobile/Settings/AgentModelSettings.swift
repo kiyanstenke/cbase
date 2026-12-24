@@ -254,7 +254,8 @@ struct AgentModelSettingsView: View {
         return "\(L("Auto")) (\(fallback))"
     }
 
-    private func load() async {
+    /// `failure`: why the change before this reload did not succeed; it stays next to the server's state.
+    private func load(after failure: String = "") async {
         guard let client = session.client else { return }
         do {
             let response: ProviderInfoResponse = try await client.get("/api/providers")
@@ -266,7 +267,7 @@ struct AgentModelSettingsView: View {
             defaults = models.defaults
             efforts = models.efforts
             effective = models.effective
-            error = ""
+            error = failure
         } catch {
             self.error = error.localizedDescription
         }
@@ -284,8 +285,7 @@ struct AgentModelSettingsView: View {
             let r: AgentModelPutResponse = try await client.put("/api/agent-models", body: Body(key: key, provider: provider, model: model))
             if let w = r.effective { effective[key] = w }
         } catch {
-            self.error = error.localizedDescription
-            await load()
+            await load(after: error.localizedDescription)
         }
     }
 

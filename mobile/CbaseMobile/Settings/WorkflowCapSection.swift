@@ -31,9 +31,13 @@ struct WorkflowCapSection: View {
 
     /// `nil` means "not loaded yet", not "8": a number the server does not keep would be a claim.
     @State private var snapshot: WorkflowCapDoc?
+    /// What the server last confirmed; the display falls back to it when a save fails.
+    @State private var saved: WorkflowCapDoc?
     @State private var error = ""
-    /// Number of the latest save: a later answer overtakes an earlier one, never the reverse.
+    /// Number of the latest tap: only its answer counts.
     @State private var round = 0
+    /// The save under way. The next one waits for it, so the last tap is also the last to arrive.
+    @State private var inFlight: Task<Void, Never>?
 
     private var hint: String {
         L("Default {n}, at most {run} per run.",
@@ -44,7 +48,7 @@ struct WorkflowCapSection: View {
         CbSettingGroup(title: L("Dynamic workflows")) {
             CbSettingRow(title: L("Concurrent workflow agents"), hint: hint) {
                 if let s = snapshot {
-                    Stepper(value: Binding(get: { s.cap }, set: { fresh in Task { await save(fresh) } }), in: 1...s.max) {
+                    Stepper(value: Binding(get: { s.cap }, set: { fresh in change(fresh) }), in: 1...s.max) {
                         Text("\(s.cap)").monospacedDigit()
                     }
                     .fixedSize()
@@ -70,30 +74,47 @@ struct WorkflowCapSection: View {
     private func load() async {
         guard let client = session.client else { return }
         do {
-            snapshot = try await client.get("/api/dyn-workflow-cap")
+            let loaded: WorkflowCapDoc = try await client.get("/api/dyn-workflow-cap")
+            snapshot = loaded
+            saved = loaded
             error = ""
         } catch {
             self.error = error.localizedDescription
         }
     }
 
-    private func save(_ fresh: Int) async {
-        guard let client = session.client, let old = snapshot else {
+    /// Shown at once, so the next tap counts on from here. Of several taps during a save only the last one is sent.
+    private func change(_ fresh: Int) {
+        guard let now = snapshot else { return }
+        snapshot = WorkflowCapDoc(cap: fresh, preset: now.preset, max: now.max, runCap: now.runCap)
+        round += 1
+        let my = round, prior = inFlight
+        inFlight = Task {
+            await prior?.value
+            guard my == round else { return }
+            await save(fresh, round: my)
+        }
+    }
+
+    private func save(_ fresh: Int, round my: Int) async {
+        guard let client = session.client, let old = saved else {
+            snapshot = saved
             error = L("No connection to the server — the setting was not saved.")
             return
         }
         // The server requires the field (without `cap` ⇒ 400): the body always carries it as a real number.
         struct Body: Encodable { let cap: Int }
-        round += 1
-        let my = round
         do {
             let response: WorkflowCapDoc = try await client.put("/api/dyn-workflow-cap", body: Body(cap: fresh))
-            guard my == round else { return }
             // `max` is not part of the PUT response; the loaded one stays.
-            snapshot = WorkflowCapDoc(cap: response.cap, preset: response.preset, max: old.max, runCap: response.runCap)
+            let held = WorkflowCapDoc(cap: response.cap, preset: response.preset, max: old.max, runCap: response.runCap)
+            saved = held
+            guard my == round else { return }
+            snapshot = held
             error = ""
         } catch {
             guard my == round else { return }
+            snapshot = saved
             self.error = error.localizedDescription
         }
     }
