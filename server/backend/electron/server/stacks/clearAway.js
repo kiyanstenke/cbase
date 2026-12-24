@@ -482,7 +482,7 @@ function withHalted(old, fresh) {
 const hasHalted = (fresh) => Boolean(fresh.services.length || fresh.container.length || fresh.open.length);
 
 // Step 5 (header). No longer needs the copy — only its location and its instance.
-async function removeStep({ copy, pid, instance, location, data, journal, anyway = false }) {
+async function removeStep({ copy, pid, instance, location, data, journal, anyway = false, onStopped }) {
   const missing = backedUpRepos({ copy, location }).filter((g) => !g.present && !g.without);
   if (missing.length && !anyway) throw pending(`Bundle missing: ${missing.map((g) => `${g.rel} (${g.bundle})`).join(", ")} — nothing removed`);
   const report = { services: [], stopped: null };
@@ -495,6 +495,7 @@ async function removeStep({ copy, pid, instance, location, data, journal, anyway
         try { await docker(["stop", "-t", "30", id], { capMs: 90_000 }); report.stopped = id.slice(0, 12); }
         catch (e) { if (!isMissing(e)) throw e; }
       }
+      await onStopped(String(inst.containerId));
     }
   }
   // The worktrees of the copy in the runtime folder (step 2 backed up their open work) — before the dismantling, which
@@ -624,12 +625,14 @@ function stepNull(copy, pid, instance) {
 //   - its container was started AFTER step 4 was done (journal step of the layer done; `State.StartedAt` — even if it fell
 //     back to `error` afterwards). A restart that brings the container up by itself is a harmless false alarm; or
 //   - its container still runs: step 5 failed before or at its `docker stop`. Nothing of cbase works in it, but whatever reaches the
-//     copy past cbase (VS Code, a shell inside) can have written since the post-check.
+//     copy past cbase (VS Code, a shell inside) can have written since the post-check; or
+//   - its container is stopped, but not by step 5: the journal does not carry its stop (`clearAway.stopped`, the container id). Step 5
+//     failed at the `docker stop`, the copy ran on, and somebody else stopped it later (the server's own stop chain, for one).
 // Then the clear-away begins at step 0 again (lock and idle — a turn can run in a revived copy) and fetches, backs up and
 // checks once more — idempotent through the same date; changed open work lands on a fallback ref (`onlyNew`). If its
 // container cannot be read (unlike “missing”): “Backup pending” (COPY_STANDS) — nothing removed.
 // Returns the reason (text for report and log) or null.
-async function wasAliveAgain(copy, pid, instance) {
+async function wasAliveAgain(copy, pid, instance, stopped) {
   const inst = store.projectInstance(pid, instance);
   if (!inst) return null; // the dismantling ran to the end (the instance row goes last) — nothing runs in it any more
   if (inst.phase === REVIVED) return T`instance row with the marker ${REVIVED}`;
@@ -644,7 +647,8 @@ async function wasAliveAgain(copy, pid, instance) {
   }
   const start = Date.parse(String(c?.State?.StartedAt || ""));
   if (Number.isFinite(start) && start > backedUpAt) return T`container ${String(c.Id).slice(0, 12)} started after the backup`;
-  return c?.State?.Running ? T`container ${String(c.Id).slice(0, 12)} still running after the backup` : null;
+  if (c?.State?.Running) return T`container ${String(c.Id).slice(0, 12)} still running after the backup`;
+  return c && stopped !== String(inst.containerId) ? T`container ${String(c.Id).slice(0, 12)} ran on after the backup and was stopped by something else` : null;
 }
 
 // Set the phase if the row can carry it: in `clearAway` always, from `error` only with an instance row (otherwise `error`
@@ -667,6 +671,8 @@ async function run(copy, opts) {
     retrieve: [...new Set([...(old?.retrieve || []), ...opts.retrieve])], report: old?.report || {},
     // What steps 1–3 backed up (header “The backed-up state”) — never in the report, only for the post-check.
     backedUp: old?.backedUp && typeof old.backedUp === "object" ? old.backedUp : {},
+    // The container step 5 has stopped after this backup (wasAliveAgain).
+    stopped: old?.stopped || null,
   };
   const remember = () => journal.note({ clearAway: run2 });
   const state = journal.snapshot();
@@ -676,7 +682,7 @@ async function run(copy, opts) {
   if (from !== STEP(REMOVE) && !run2.backedUp.held) from = CLEAR_AWAY_STEPS[0];
   if (from === STEP(REMOVE)) {
     // If the copy ran again after the backup (wasAliveAgain): fetch and back up first, then remove.
-    const why = opts.anyway ? null : await wasAliveAgain(copy, pid, instance);
+    const why = opts.anyway ? null : await wasAliveAgain(copy, pid, instance, run2.stopped);
     if (why) {
       console.warn(`[stacks] copy ${pid}/${instance}: ran again after the backup (${why}) — steps 0–4 run once more before step 5`);
       run2.report.revived = why;
@@ -712,6 +718,7 @@ async function run(copy, opts) {
       const n = stepNull(now, pid, instance);
       if (n) return { state: "earmarked", report: { open: n.open } };
     }
+    run2.stopped = null;
     await remember();
     // Not even the copy is reachable: then nothing of it is secured in this round.
     try { await backUp(); } catch (e) { await goOn(e, [T("everything in the copy that an earlier attempt did not back up")]); }
@@ -796,7 +803,7 @@ async function run(copy, opts) {
   // Step 5.
   phase(copy.id, REMOVE);
   await journal.step(STEP(REMOVE), async () => {
-    run2.report.remove = await removeStep({ copy, pid, instance, location, data, journal, anyway: opts.anyway });
+    run2.report.remove = await removeStep({ copy, pid, instance, location, data, journal, anyway: opts.anyway, onStopped: (id) => { run2.stopped = id; return remember(); } });
     await remember();
   });
   // The backup folder only if it still exists after step 5 (bundles of new repos, the tar of the ignored files) —

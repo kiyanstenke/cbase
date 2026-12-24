@@ -94,6 +94,8 @@
 //   restore.js earmarkRestore / restoreRestartGrace without the check or the mark        ⇒ (15c) red
 //   clearAway.js stepNull with the branch "from error" off                               ⇒ (15e) red
 //   clearAway.js wasAliveAgain without criterion 2                                       ⇒ (15f) red (the commit is missing in the main)
+//   clearAway.js wasAliveAgain without the note of its own stop                            ⇒ (15h) red (the commit is missing in the main);
+//   without writing the note                                                              ⇒ (15h) red (the third attempt backs up again)
 //   clearAway.js wasAliveAgain without the running container                             ⇒ (15g) red (the commit is missing in the main)
 //   clearAway.js copyRunning without copyNewCreate (the old throw)                       ⇒ (15d) red (`error` instead of `removed`)
 //   clearAway.js copyNewCreate with state "recreate"                                     ⇒ (15d) red (the instance row left clearAway)
@@ -1049,5 +1051,34 @@ test("(15g) wasAliveAgain, the running container alone: step 5 failed at `docker
     commitInMain(b, c, "past-cbase.txt");
     assert.match(two.report.revived, /^Container [0-9a-f]{12} lief nach dem Sichern noch$/);
     nothingLeftOver(b, "(15g)");
+  });
+});
+
+test("(15h) wasAliveAgain, a stop that was not step 5's: the copy ran on after the failed `docker stop`, something past cbase commits in it, then the container is stopped — the commit stands in the main; after step 5's own stop nothing is backed up twice", async () => {
+  await withCopy(situationDefault, async ({ b }) => {
+    const k = await buildCopy(b);
+    try {
+      b.fd.errorAt([{ daemon: "host", pattern: "^stop -t 30 " }]);
+      assert.equal((await clearAwayCopy(k.id, { reason: "test", ...b.opts })).state, "error");
+    } finally { b.fd.errorAt([]); }
+    const c = commitInCopy(b, "past-cbase.txt");
+    execFileSync(b.fd.bin, ["stop", copyContainer(b).id]);
+    assert.equal(copyContainer(b)?.status, "exited", "precondition: the container is stopped, like after the server's stop chain");
+    // The second attempt backs up once more, stops the container itself and fails at its removal.
+    try {
+      b.fd.errorAt([{ daemon: "host", pattern: `^rm .*${copyContainer(b).id}` }]);
+      assert.equal((await clearAwayCopy(k.id, { reason: "test", ...b.opts })).state, "error");
+    } finally { b.fd.errorAt([]); }
+    commitInMain(b, c, "past-cbase.txt");
+    const revived = () => store.stackCopy(k.id).journal.data.clearAway.report.revived;
+    assert.match(revived(), /^Container [0-9a-f]{12} lief nach dem Sichern weiter und wurde von etwas anderem gestoppt$/);
+    assert.equal(copyContainer(b)?.status, "exited", "precondition: stopped, not removed");
+    const steps = () => store.stackCopy(k.id).journal.log.length;
+    const before = steps();
+    const three = await clearAwayCopy(k.id, { reason: "test", ...b.opts });
+    assert.equal(three.state, "removed", JSON.stringify(three.report).slice(0, 1500));
+    const later = store.stackCopy(k.id).journal.log.slice(before).map((p) => p.step).filter(Boolean);
+    assert.ok(later.length && later.every((s) => /remove/i.test(s)), `backed up again without a reason: ${later.join(", ")}`);
+    nothingLeftOver(b, "(15h)");
   });
 });
