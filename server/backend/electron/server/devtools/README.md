@@ -19,12 +19,12 @@ the middle of (`operation`, null = none, missing = not read, `operationError` sa
 action, kind, state, confirm? }` continues, skips, aborts or quits it (`quit` only when a branch was checked out in the middle
 of a rebase, `away`: it forgets the rebase and touches nothing). `kind` and `state` are what the client showed; the route reads
 the repo anew and refuses with 409 and a `code`: `OPERATION_NONE`, `OPERATION_CHANGED`,
-`OPERATION_CONFLICTS`/`OPERATION_UNSTAGED`/`OPERATION_IN_THE_WAY`/`OPERATION_MARKERS` (with `files`), `OPERATION_EMPTY`,
-`OPERATION_ACTION`, `OPERATION_BUSY`; `/git/commit` refuses leftover conflict markers with the same `OPERATION_MARKERS`
-(`../git-conflict-markers.js`). `OPERATION_LOSES` is a question (`error` is its text) that is answered by sending its `confirm`
-along. A branch switch in the middle is `OPERATION_OPEN`. `/git/merge-abort` stays for older apps: it aborts whatever is open,
-and where the abort would lose something it refuses with the text of the question, which these apps cannot answer. Guards
-`server/backend/test/git-operation.test.js`, `web/test/git-operation.test.mjs`.
+`OPERATION_CONFLICTS`/`OPERATION_UNSTAGED`/`OPERATION_IN_THE_WAY` (with `files`), `OPERATION_EMPTY`, `OPERATION_ACTION`,
+`OPERATION_BUSY`; two are questions (`error` is the text), answered by sending their `confirm` along: `OPERATION_LOSES` (work
+would be lost) and `OPERATION_MARKERS` (conflict markers would be committed, `../git-conflict-markers.js`; `/git/commit` asks it
+too and takes `confirm`). A branch switch in the middle is `OPERATION_OPEN`. `/git/merge-abort` stays for older apps: it aborts
+whatever is open, and where the abort would lose something it refuses with the text of the question, which these apps cannot
+answer. Guards `server/backend/test/git-operation.test.js`, `web/test/git-operation.test.mjs`.
 
 **`browser-names.js`:** `describeProfile(dirName)` — name and workspace of an agent browser for the scanner in `../browsers.js`
 (`startAgentScan`, wired in `server.js`): "chat-<chatId>" is named like the chat, "chat-<chatId>-agent-<agentId>" like the

@@ -18,8 +18,9 @@
 //  (12) What only the index holds is named; staged and then changed again is refused before the question, for merge, cherry-pick and revert.
 //  (13) Files git does not track, where it is about to write: ignored ones are asked about, untracked ones refused.
 //  (14) A submodule in conflict: untouched it is no resolved file.
-//  (15) Conflict markers left in a file: "Commit" that stages everything, a commit in the middle and "Continue" refuse and name the file; a
-//       file resolved but not staged is committed, and so are a heading of seven "=" and markers one of the sides brings itself.
+//  (15) Conflict markers left in a file: "Commit" that stages everything, a commit in the middle and "Continue" ask and name the file, and
+//       the yes goes through; a file resolved but not staged is not asked about, nor are a heading of seven "=" and markers one of the
+//       sides brings itself. The markers of both sides together are asked about. One `git grep` per side, whatever the repo holds.
 //  (16) A conflict in a fixup or squash is a stop like that of a pick (skip is there, untouched it names no file); a merge step of a rebase
 //       with merges carries the subject of the merge.
 //  (17) The old way of the apps refuses where the new one asks; a state that cannot be read says why, and nothing acts on it.
@@ -39,7 +40,8 @@
 //   changedFiles without --cached · refuseHalfStaged empty               => (12) red
 //   inTheWay always [] · without the folders · without the refusal       => (13) red
 //   the sides of a submodule not asked                                   => (14) red
-//   refuseMarkersInCommit empty · refuseMarkers empty before "continue"  => (15) red
+//   askAboutMarkers empty · markers: [] before "continue"                => (15) red
+//   the yes to the markers ignored · the sides added up · names cut at the line break · a count per file  => (15) red
 //   leftoverMarkers without the comparison with the sides                => (15) red
 //   "continue" without the question for a commit nothing is left of      => (2) red
 //   a fixup read like "edit" · the subject of a merge cut like a pick's  => (16) red
@@ -53,6 +55,7 @@ import path from "node:path";
 import test from "node:test";
 
 import * as git from "../electron/server/git.js";
+import { leftoverMarkers } from "../electron/server/git-conflict-markers.js";
 import { OPERATION_FIELDS, OPERATION_KINDS, parseOperation } from "../electron/server/git-operation.js";
 import { openEscalations, setInProjectSeam } from "../electron/server/runtime/inProject.js";
 import { dockerKind, dockerProgram } from "../electron/server/projectbox/docker.js";
@@ -280,7 +283,7 @@ everywhere("(5) abort and skip ask before resolved work is lost, and only then",
   const op = await start();
   w.put("f.txt", text({ 2: "both" }));
   const q = await w.refused(w.ask("abort", op), "OPERATION_LOSES");
-  assert.deepEqual(q.loses, { files: ["f.txt"], ignored: [], commits: [], moved: [], dropped: null });
+  assert.deepEqual(q.loses, { markers: [], files: ["f.txt"], ignored: [], commits: [], moved: [], dropped: null });
   assert.match(q.error, /f\.txt/);
   assert.deepEqual([w.read("f.txt"), (await w.op()).state], [text({ 2: "both" }), op.state]);
   // The answer to another question does not count: by now a second file is changed.
@@ -433,6 +436,63 @@ atHome("(12) work that stands only in the index, and files staged and changed ag
   assert.equal(await w.op(), null);
 });
 
+everywhere("(15) files that hold markers on purpose: asked once, and the yes goes through", async (w) => {
+  const example = "<<<<<<< ours\none\n=======\ntwo\n>>>>>>> theirs\n";
+  w.commit("guide", { "guide.md": `top\n${text()}end\n` });
+  w.g("checkout", "-q", "-b", "feat"); w.commit("c1", { "guide.md": `top\n${text()}end\n${example}`, "f.txt": text({ 2: "two-f" }) });
+  w.g("checkout", "-q", "main"); w.commit("m", { "guide.md": `${example}top\n${text()}end\n`, "f.txt": text({ 2: "two-m" }) });
+  w.g("checkout", "-q", "feat");
+  assert.throws(() => w.g("merge", "main"));
+  await stage(w, "f.txt", text({ 2: "both" }));
+  const q = await w.refused(w.act("continue"), "OPERATION_MARKERS");
+  assert.deepEqual([q.loses.markers, q.action], [["guide.md"], "continue"]);
+  await w.refused(w.act("continue", { confirm: "no" }), "OPERATION_MARKERS");
+  await w.act("continue", { confirm: q.confirm });
+  assert.equal(await w.op(), null);
+  assert.equal(w.g("show", "HEAD:guide.md").split("<<<<<<<").length, 3);
+  w.commit("later", { "g.txt": "later\n" });
+  // Written at an "edit" stop: staged by hand and committed, and staging everything.
+  await withEnvironment({ GIT_SEQUENCE_EDITOR: "sed -i.bak '1s/^pick/edit/'" }, async () => { w.g("rebase", "-q", "-i", "HEAD~1"); });
+  for (const [all, name] of [[false, "one.md"], [true, "f.txt"]]) {
+    w.put(name, `${text()}${example}`);
+    if (!all) await git.gitStage(w.root, "", [name], w.opts);
+    const commit = (confirm) => git.gitCommit(w.root, "", `with ${name}`, { ...w.opts, all, confirm });
+    const c = await w.refused(commit(), "OPERATION_MARKERS");
+    assert.deepEqual([c.files, c.action], [[name], "commit"]);
+    await commit(c.confirm);
+    assert.equal(w.g("log", "-1", "--format=%s"), `with ${name}`);
+  }
+  await w.act("continue");
+  assert.equal(await w.op(), null);
+}, ["backend", "container"]);
+
+atHome("(15) markers and a loss are one question; a name with a line break; the cost does not grow with the repo", async (w) => {
+  const example = "<<<<<<< ours\none\n=======\ntwo\n>>>>>>> theirs\n";
+  w.commit("old", { ".env": "old\n", "f.txt": text() });
+  w.g("checkout", "-q", "-b", "feat"); w.commit("c1", { "f.txt": text({ 2: "two-f" }) }); w.commit("c2", { ".env": "newer\n" });
+  w.g("checkout", "-q", "main"); w.g("rm", "-q", ".env"); w.commit("m", { ".gitignore": ".env\n", "f.txt": text({ 2: "two-m" }) });
+  w.g("checkout", "-q", "feat");
+  assert.throws(() => w.g("rebase", "main"));
+  w.put(".env", "secret\n");
+  await git.gitStage(w.root, "", "all", w.opts);
+  const both = await w.refused(w.act("continue"), "OPERATION_MARKERS");
+  assert.deepEqual([both.loses.markers, both.loses.ignored], [["f.txt"], [".env"]]);
+  await w.act("continue", { confirm: both.confirm });
+  w.g("rebase", "--abort");
+  // A guide with a line break in its name is not taken for a file named like its end; many of them cost no call each.
+  w.commit("many", { "two\nlines.md": example, "lines.md": "a\n", ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`d${i}.md`, example])) });
+  w.put("lines.md", "Title\n=======\n");
+  await git.gitCommit(w.root, "", "a heading", { ...w.opts, all: true });
+  for (let i = 0; i < 30; i++) w.put(`d${i}.md`, example + example);
+  w.put("two\nlines.md", example + example);
+  const calls = [];
+  const raw = async (root, args) => { calls.push(args); return realGit(root, args, w.o.env); };
+  const found = await leftoverMarkers({ root: w.root, raw: (root, args) => raw(root, args).catch((e) => String(e.stdout ?? "")) });
+  assert.equal(found.length, 31);
+  assert.ok(found.includes("two\nlines.md"));
+  assert.equal(calls.filter((a) => a.includes("grep")).length, 2, "the files now, and HEAD");
+});
+
 everywhere("(13) an ignored file one of the sides still tracks is asked about before git overwrites it", async (w) => {
   w.commit("tracked", { ".env": "old\n", "f.txt": text() });
   w.g("checkout", "-q", "-b", "feat"); w.commit("c1", { "f.txt": text({ 2: "two-f" }) });
@@ -490,12 +550,12 @@ atHome("(14) a submodule in conflict: untouched it is not named, at another comm
 everywhere("(15) conflict markers left in a file are not committed", async (w) => {
   twoBranches(w);
   const before = w.g("rev-parse", "feat");
-  const commit = (all) => git.gitCommit(w.root, "", "by hand", { ...w.opts, all });
+  const commit = (all, confirm) => git.gitCommit(w.root, "", "by hand", { ...w.opts, all, confirm });
   await git.gitRebase(w.root, "", "main", w.opts);
   assert.deepEqual((await w.refused(commit(true), "OPERATION_MARKERS")).files, ["f.txt"]);
   assert.equal((await w.op()).conflicts, 1, "nothing was staged");
   await git.gitStage(w.root, "", "all", w.opts);
-  assert.deepEqual((await w.refused(w.act("continue"), "OPERATION_MARKERS")).files, ["f.txt"]);
+  assert.deepEqual((await w.refused(w.act("continue"), "OPERATION_MARKERS")).loses.markers, ["f.txt"]);
   await w.refused(commit(false), "OPERATION_MARKERS");
   await w.act("abort"); // untouched: no question
   assert.equal(w.g("rev-parse", "HEAD"), before);
@@ -519,9 +579,9 @@ atHome("(15) lines that only look like markers, or belong to the text", async (w
   await stage(w, "doc.md", doc("both", `Heading\n=======\n${marks}`));
   await w.act("continue");
   assert.equal(await w.op(), null);
-  // No operation: a changed file with markers of its own is refused by "Commit" for everything, staged by hand it is meant.
+  // No operation: a changed file with markers of its own is asked about by "Commit" for everything, staged by hand it is meant.
   w.put("g.txt", `g\n${marks}`);
-  assert.match((await w.refused(git.gitCommit(w.root, "", "all", { ...w.opts, all: true }), "OPERATION_MARKERS")).error, /stage/);
+  await w.refused(git.gitCommit(w.root, "", "all", { ...w.opts, all: true }), "OPERATION_MARKERS");
   await git.gitStage(w.root, "", ["g.txt"], w.opts);
   await git.gitCommit(w.root, "", "meant", w.opts);
   w.put("f.txt", `Title\n=======\n${text()}`);

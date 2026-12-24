@@ -4,7 +4,7 @@
 // binds the iOS app to it (mobile/CbaseMobile/Models/GitOperation.swift).
 //
 // The clients decide nothing about git: `actions` says which buttons there are, `state` goes back with the click, and what would be lost is
-// the server's question (409 `OPERATION_LOSES`, `lossQuestion`). A field missing or a kind nobody knows here: no operation is shown.
+// the server's question (409 `OPERATION_LOSES` or `OPERATION_MARKERS`, `lossQuestion`). A field missing or a kind nobody knows here: no operation is shown.
 
 export const GIT_OPERATION_KINDS = ["merge", "rebase", "cherry-pick", "revert"] as const;
 export const GIT_OPERATION_ACTIONS = ["continue", "skip", "abort", "quit"] as const;
@@ -53,7 +53,7 @@ export function normGitOperation(raw: unknown): GitOperation | null {
 
 /** The name of the operation in a sentence — a key of the translation table. */
 export const operationName = (op: GitOperation): string => ({ merge: "merge##git", rebase: "rebase##git", "cherry-pick": "cherry-pick##git", revert: "revert##git" })[op.kind];
-/** The word on the button of an action, and on the button that confirms its question — a key of the translation table. */
+/** The word on the button of an action — a key of the translation table. */
 export const actionLabel = (a: GitOperationAction): string => ({ continue: "Continue##git", skip: "Skip", abort: "Abort##git", quit: "End rebase" })[a];
 /** A text of the translation table: the English key and its values. */
 export type Words = { key: string; vars?: Record<string, string | number> };
@@ -79,12 +79,18 @@ export function operationHint(op: GitOperation): Words {
 /** "Continue" waits until every conflict is resolved; an unknown number does not hold it (the server checks). */
 export const canContinue = (op: GitOperation): boolean => op.actions.includes("continue") && !op.conflicts;
 
-/** The server's question before work is lost (409 `OPERATION_LOSES`): title, text and what confirms it — null for any other error. */
-export function lossQuestion(e: unknown): { title: string; text: string; confirm: string } | null {
+/** The server's question before work is lost (409 `OPERATION_LOSES`) or conflict markers are committed (`OPERATION_MARKERS`): title, text and
+ *  what confirms it — null for any other error. */
+export interface OperationQuestion { title: string; text: string; confirm: string; markers: boolean }
+export function lossQuestion(e: unknown): OperationQuestion | null {
   const o = e && typeof e === "object" ? (e as Record<string, unknown>) : {};
   const confirm = word(o.confirm);
   const all = word(o.error);
-  if (o.code !== "OPERATION_LOSES" || !confirm || !all) return null;
+  const markers = o.code === "OPERATION_MARKERS";
+  if ((o.code !== "OPERATION_LOSES" && !markers) || !confirm || !all) return null;
   const [title, ...rest] = all.split("\n");
-  return { title, text: rest.join("\n"), confirm };
+  return { title, text: rest.join("\n"), confirm, markers };
 }
+/** The word on the button that says yes to a question — a key of the translation table. "commit" is no action of an operation, but asks too. */
+export const yesLabel = (action: GitOperationAction | "commit", q: Pick<OperationQuestion, "markers">): string =>
+  (action === "commit" ? "Commit anyway" : action === "continue" && q.markers ? "Continue anyway" : actionLabel(action));

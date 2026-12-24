@@ -34,7 +34,7 @@ import { realRoots, openFileWithoutReference } from "./runtime/real-path.js";
 import {
   CONTENT_MAX, WITHOUT_REPO_PROGRAMS, blockError, blockInIndex, indexChanged, needsFilter, normalizedToLf, parseAttribute, set, stageAttributeArgs, stageBlockBody, withoutPoint,
 } from "./git-stage-block.js";
-import { OPERATION_SCRIPT, abortOperation, operationInB, parseOperation, refuseMarkersInCommit, refuseWhileOpen, runOperation, stoppedOr } from "./git-operation.js";
+import { OPERATION_SCRIPT, abortOperation, askAboutMarkers, operationInB, parseOperation, refuseWhileOpen, runOperation, stoppedOr } from "./git-operation.js";
 import { T } from "./i18n.js";
 export { CONTENT_MAX, WITHOUT_REPO_PROGRAMS, blockInIndex, indexChecksum, needsFilter, normalizedToLf, parseAttribute, stageAttributeArgs, stageBlockBody } from "./git-stage-block.js";
 
@@ -796,13 +796,13 @@ export async function listBranches(projectPath, relPath, opts = {}) {
 // Commit. opts.all → stage EVERYTHING first (add -A); otherwise the already staged changes are committed (VS Code behavior).
 // opts.push → push afterwards. opts.amend → the last commit is amended: with a message it gets the new one, without it keeps
 // its own (`--no-edit`, otherwise git would wait for an editor the server does not have). Only without amend is a missing
-// message an error — the route's answer shape stays the same in both cases.
+// message an error — the route's answer shape stays the same in both cases. opts.confirm → the yes to the question about conflict markers.
 export async function gitCommit(projectPath, relPath, message, opts = {}) {
   const repo = await repoAt(projectPath, relPath, opts);
   const { root, git, pushRepo, access } = repo;
   const msg = String(message || "").trim();
   if (!msg && !opts.amend) throw new Error(T("Commit message missing"));
-  await refuseMarkersInCommit(repo, opts.all);
+  await askAboutMarkers(repo, opts);
   if (opts.all) await git(root, ["add", "-A"]);
   await git(root, opts.amend ? ["commit", "--amend", ...(msg ? ["-m", msg] : ["--no-edit"])] : ["commit", "-m", msg]);
   if (opts.push) await pushRepo(root, access(opts.auth));

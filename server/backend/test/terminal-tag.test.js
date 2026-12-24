@@ -8,13 +8,13 @@
 // a tag, one without a body, plus the side shells `ws:<id>` and `proj:<id>` => DELETE /api/chats/A kills only A; DELETE
 // /api/workspaces/:id afterwards B, ws and proj - the second delete path of a chat. (2) Units on a throwaway repo for `gitCommit` (amend
 // with and without a message stays ONE commit; without amend the empty message is the error) and `gitDiscard` with `all` (staged stays,
-// unstaged goes back, untracked gone, ignored stays). (3) The route for it: `/git/commit {amend}` and `/git/discard {all}` reach the units.
+// unstaged goes back, untracked gone, ignored stays). (3) The route for it: `/git/commit {amend, confirm}` and `/git/discard {all}` reach the units.
 //
 // COUNTER-TESTS: kill line in chats/routes.js commented out => "a1 dead" red; the chat kill line in workspaces/routes.js commented out
 // => "b1 dead after the workspace DELETE" red, the ws row => "ws shell dead" red; `--no-edit` struck in git.js => unit AND route red with
 // "there was a problem with the editor 'false'" (GIT_EDITOR=false makes git fail at once instead of waiting six seconds for an editor -
 // in the product `--no-edit` takes effect BEFORE the editor, the variable changes nothing on the green path); `clean -fd` struck => unit and
-// route red at the status line (u.txt and fresh/ are still there).
+// route red at the status line (u.txt and fresh/ are still there); `confirm` not passed on by the route => route red (409 again).
 //
 // Two rules from the build: every PTY the test creates it ends in `finally` - a living login shell keeps the test process's event loop
 // open, and a red would turn into a hang; and the git identity is in process.env because `gitCommit` takes no environment of its own.
@@ -186,7 +186,7 @@ test("gitDiscard all: staged stays, unstaged goes back, untracked gone, ignored 
   }
 });
 
-test("Route: /git/commit {amend} and /git/discard {all} reach the units - without amend the empty message stays a 400", async () => {
+test("Route: /git/commit {amend, confirm} and /git/discard {all} reach the units - without amend the empty message stays a 400", async () => {
   await withGitEnvironment(() => withServer(async ({ base, wsPath, projPath }) => {
     const repo = seedRepo(projPath);
     const ws = await makeWorkspace(base, "T", wsPath);
@@ -209,5 +209,12 @@ test("Route: /git/commit {amend} and /git/discard {all} reach the units - withou
     const r3 = await json(`${api}/git/discard`, { method: "POST", body: JSON.stringify({ all: true }) });
     assert.equal(r3.status, 200, JSON.stringify(r3.body));
     assert.deepEqual(repo.status(), [], "discard all through the route cleans the working tree");
+
+    fs.writeFileSync(path.join(projPath, "a.txt"), "<<<<<<< x\n=======\n>>>>>>> y\n");
+    const marked = (confirm) => json(`${api}/git/commit`, { method: "POST", body: JSON.stringify({ message: "marks", all: true, confirm }) });
+    const asked = await marked();
+    assert.deepEqual([asked.status, asked.body.code], [409, "OPERATION_MARKERS"], JSON.stringify(asked.body));
+    const yes = await marked(asked.body.confirm);
+    assert.equal(yes.status, 200, JSON.stringify(yes.body));
   }));
 });

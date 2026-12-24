@@ -5,7 +5,7 @@ import Foundation
 /// the same cases — hence ONLY Foundation and `JSONValue`, and the texts as keys (the card translates them, Code/GitOperationCard.swift).
 ///
 /// The app decides nothing about git: `actions` says which buttons there are, `state` goes back with the tap, and what would be lost is
-/// the server's question (409 `OPERATION_LOSES`, `loss`). A field missing or a kind nobody knows here: no operation is shown.
+/// the server's question (409 `OPERATION_LOSES` or `OPERATION_MARKERS`, `loss`). A field missing or a kind nobody knows here: no operation is shown.
 struct GitOperation: Hashable, Sendable {
     static let kinds = ["merge", "rebase", "cherry-pick", "revert"]
     static let knownActions = ["continue", "skip", "abort", "quit"]
@@ -13,8 +13,19 @@ struct GitOperation: Hashable, Sendable {
     struct Commit: Hashable, Sendable { let hash: String; let subject: String }
     /// A text of the translation table: the English key and its values.
     struct Words: Hashable, Sendable { let key: String; var vars: [String: String] = [:] }
-    /// The server's question before work is lost, and what confirms it.
-    struct Loss: Hashable, Sendable { let title: String; let text: String; let confirm: String }
+    /// The server's question before work is lost or conflict markers (`markers`) are committed, and what confirms it.
+    struct Loss: Hashable, Sendable {
+        let title: String
+        let text: String
+        let confirm: String
+        let markers: Bool
+
+        /// The word on the button that says yes — a key of the translation table. "commit" is no action of an operation, but asks too.
+        func yes(_ action: String) -> String {
+            if action == "commit" { return "Commit anyway" }
+            return action == "continue" && markers ? "Continue anyway" : GitOperation.label(action)
+        }
+    }
 
     let kind: String
     /// The fingerprint of this stop — sent back with the action.
@@ -62,7 +73,7 @@ struct GitOperation: Hashable, Sendable {
     /// The name of the operation in a sentence — a key of the translation table.
     var name: String { "\(kind)##git" }
 
-    /// The word on the button of an action, and on the button that confirms its question — a key of the translation table.
+    /// The word on the button of an action — a key of the translation table.
     static func label(_ action: String) -> String {
         switch action {
         case "continue": return "Continue##git"
@@ -102,10 +113,11 @@ struct GitOperation: Hashable, Sendable {
     /// "Continue" waits until every conflict is resolved; an unknown number does not hold it (the server checks).
     var canContinue: Bool { actions.contains("continue") && (conflicts ?? 0) == 0 }
 
-    /// The question in the body of a 409 `OPERATION_LOSES` — nil for any other error.
+    /// The question in the body of a 409 `OPERATION_LOSES` or `OPERATION_MARKERS` — nil for any other error.
     static func loss(_ body: JSONValue?) -> Loss? {
-        guard word(body?["code"]) == "OPERATION_LOSES", let confirm = word(body?["confirm"]), let all = word(body?["error"]) else { return nil }
+        let markers = word(body?["code"]) == "OPERATION_MARKERS"
+        guard markers || word(body?["code"]) == "OPERATION_LOSES", let confirm = word(body?["confirm"]), let all = word(body?["error"]) else { return nil }
         let lines = all.components(separatedBy: "\n")
-        return Loss(title: lines[0], text: lines.dropFirst().joined(separator: "\n"), confirm: confirm)
+        return Loss(title: lines[0], text: lines.dropFirst().joined(separator: "\n"), confirm: confirm, markers: markers)
     }
 }

@@ -18,7 +18,7 @@ import { instancePath } from "@/lib/code-instance";
 import { isMac } from "@/lib/chat-bar";
 import { GitGraph, GraphExtentChoice, useGraphExtent } from "@/components/git-bar/GitGraph";
 import { GitOperationCard } from "@/components/git-bar/GitOperationCard";
-import { actionLabel, lossQuestion, normGitOperation, operationName, operationProgress, operationTitle, type GitOperationAction } from "@/lib/git-operation";
+import { actionLabel, lossQuestion, normGitOperation, operationName, operationProgress, operationTitle, yesLabel, type GitOperationAction } from "@/lib/git-operation";
 import { KIND_COLOR, KIND_LETTER } from "@/lib/git-files";
 import { diffPath } from "@/lib/git-files";
 import { hunkPatch, parseDiff } from "@/lib/diff-tab";
@@ -127,6 +127,7 @@ type GitContext = {
   act: Act;
   performAction: (fn: () => Promise<unknown>) => Promise<void>;
   synchronize: (r: GitRepo) => Promise<void>;
+  actAsked: (endpoint: string, action: GitOperationAction | "commit", body: Record<string, unknown>) => Promise<boolean>;
   operate: (r: GitRepo, action: GitOperationAction) => Promise<void>;
   refresh: () => Promise<void>;
   openBranch: (r: GitRepo, anchor: Element | null) => void;
@@ -259,23 +260,29 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
       if (authAsked.current) return;
     }
   }, [act]);
-  // Continue, skip, abort or quit the open operation AS THIS VIEW SHOWS IT (kind and state go along; the server refuses if it moved on). If work
-  // would be lost the server asks first: its question stands here, and only the yes to exactly that question goes back.
+  // Work would be lost, or conflict markers committed: the server asks first. Its question stands here, and only the yes to exactly that
+  // question goes back. → false = the answer was no, nothing was done.
   const question = useConfirm();
-  const operate = useCallback(async (r: GitRepo, action: GitOperationAction) => {
-    const op = operationOf(r);
-    if (!op) return;
+  const actAsked = useCallback(async (endpoint: string, action: GitOperationAction | "commit", body: Record<string, unknown>): Promise<boolean> => {
     for (let confirm: string | undefined; ;) {
-      try { await act("operation", { repo: r.relPath, action, kind: op.kind, state: op.state, confirm }); return; } catch (e) {
+      try { await act(endpoint, { ...body, confirm }); return true; } catch (e) {
         const q = lossQuestion(e);
-        // Nothing is open any more: the card goes with the fresh tree, so the reason stands at the top of the bar.
-        if ((e as { code?: string }).code === "OPERATION_NONE") { setError(String((e as Error).message)); return; }
         if (!q) throw e;
-        if (!(await question(q.text, { title: q.title, ok: t(actionLabel(action)), danger: true }))) return;
+        if (!(await question(q.text, { title: q.title, ok: t(yesLabel(action, q)), danger: true }))) return false;
         confirm = q.confirm;
       }
     }
   }, [act, question, t]);
+  // Continue, skip, abort or quit the open operation AS THIS VIEW SHOWS IT (kind and state go along; the server refuses if it moved on).
+  const operate = useCallback(async (r: GitRepo, action: GitOperationAction) => {
+    const op = operationOf(r);
+    if (!op) return;
+    try { await actAsked("operation", action, { repo: r.relPath, action, kind: op.kind, state: op.state }); } catch (e) {
+      // Nothing is open any more: the card goes with the fresh tree, so the reason stands at the top of the bar.
+      if ((e as { code?: string }).code !== "OPERATION_NONE") throw e;
+      setError(String((e as Error).message));
+    }
+  }, [actAsked]);
   const refreshNow = useCallback(async () => { await refresh(); }, [refresh]);
   const openBranch = useCallback((r: GitRepo, anchor: Element | null) => {
     if (!anchor) return;
@@ -286,8 +293,8 @@ export const GitSidebar = memo(function GitSidebar({ apiBase, chatId = null, ins
   const showHistory = useCallback((r: GitRepo) => setModal({ kind: "history", repo: r }), []);
   const draft = useCallback((r: GitRepo) => `${path("")}\u0000${repoKey(r)}`, [path]);
   const context = useMemo<GitContext>(
-    () => ({ path, act, performAction, synchronize, operate, refresh: refreshNow, openBranch, showHistory, draft, control }),
-    [path, act, performAction, synchronize, operate, refreshNow, openBranch, showHistory, draft, control],
+    () => ({ path, act, actAsked, performAction, synchronize, operate, refresh: refreshNow, openBranch, showHistory, draft, control }),
+    [path, act, actAsked, performAction, synchronize, operate, refreshNow, openBranch, showHistory, draft, control],
   );
 
   const openFileDiff = useCallback((repoRel: string, file: string, staged: boolean) => {
@@ -1009,7 +1016,7 @@ function RepoBody({ repo, indented, onDiff }: {
       : "pb-1 pl-1 pt-1"}`}>
       {repo.operationError && <div className="mb-1 mr-1 break-words rounded-lg border border-edge bg-panel px-2 py-1.5 text-[11px] leading-snug text-warn" role="status" data-git-operation-unknown>{t("Whether a merge, rebase, cherry-pick or revert is open could not be read: {reason}", { reason: repo.operationError })}</div>}
       {op && <GitOperationCard op={op} run={(action) => operate(repo, action)} />}
-      <CommitArea repo={repo} act={act} stagedCount={staged.length} />
+      <CommitArea repo={repo} stagedCount={staged.length} />
 
       {/* Conflicts are a group like the others (VS Code: "Merge Changes"), not a red field: the files carry their "!". The way out of the
       merge or rebase they belong to is the card above — a conflict of `stash pop` has none. */}
@@ -1099,10 +1106,10 @@ type CommitKind = "commit" | "push" | "all" | "amend";
 // staged, all: smart commit, the tooltip says so), with nothing to commit "Publish branch" (without upstream) or
 // "Sync down m up n", otherwise greyed out. Separated on the right the menu: commit & push, commit all, amend; it stays reachable in
 // every kind (amend changes the message even without changes).
-function CommitArea({ repo, act, stagedCount }: { repo: GitRepo; act: Act; stagedCount: number }) {
+function CommitArea({ repo, stagedCount }: { repo: GitRepo; stagedCount: number }) {
   const t = useT();
   const mac = useMac();
-  const { draft, control, synchronize } = useGit();
+  const { draft, control, synchronize, actAsked } = useGit();
   const ek = draft(repo);
   const [msg, setMsgRaw] = useState(() => DRAFTS.get(ek) ?? "");
   const setMsg = (v: string) => { setMsgRaw(v); if (v) DRAFTS.set(ek, v); else DRAFTS.delete(ek); };
@@ -1133,7 +1140,7 @@ function CommitArea({ repo, act, stagedCount }: { repo: GitRepo; act: Act; stage
       // whole tree into HEAD although the user only wanted to change the message (back only via the reflog). Without a message the last
       // commit keeps its own (server: --no-edit); without staged changes it is a pure message change.
       const all = kind === "all" || (kind !== "amend" && smartAll);
-      await act("commit", { repo: repo.relPath, message: text, push: kind === "push", all, amend: kind === "amend" });
+      if (!(await actAsked("commit", "commit", { repo: repo.relPath, message: text, push: kind === "push", all, amend: kind === "amend" }))) return;
       setMsg("");
       if (field.current) field.current.style.height = "auto";
     } catch (e) { setError(String((e as Error).message)); } finally { setBusy(""); }

@@ -71,6 +71,37 @@ const refusalGoes = run(async (s, b) => {
   assert.doesNotMatch(s.text(), /Markers in:/, "and goes with the stop");
 });
 
+const markers = (confirm, action) => ({ status: 409, json: { code: "OPERATION_MARKERS", confirm, action, error: `${action} with conflict markers?\nIn:\nguide.md` } });
+const markersAreAsked = run(async (s, b) => {
+  await s.show(tree(rebase(), [change("guide.md", "staged")]));
+  const press = (name) => b.click([...s.dialog().querySelectorAll("button")].find((x) => x.textContent === name) ?? assert.fail(`no button "${name}": ${s.dialog().textContent}`));
+  const commits = () => b.calls.filter((c) => c.method === "POST" && c.path.startsWith("/api/projects/p1/git/commit")).map((c) => c.body);
+  const answers = [markers("m1", "Commit"), markers("m2", "Commit"), tree(rebase({ state: "s2" }))];
+  b.on("POST", /^\/api\/projects\/p1\/git\/commit/, () => answers.shift());
+  const field = b.doc.querySelector("textarea");
+  Object.getOwnPropertyDescriptor(b.w.HTMLTextAreaElement.prototype, "value").set.call(field, "a guide");
+  field.dispatchEvent(new b.w.Event("input", { bubbles: true }));
+  await b.settle();
+  const commit = () => [...b.doc.querySelectorAll("button")].find((x) => x.textContent.trim() === "Commit" && !x.disabled);
+  b.click(commit());
+  await b.until(s.dialog, "the question");
+  assert.match(s.dialog().textContent, /Commit with conflict markers\?.*guide\.md/s);
+  press("Cancel");
+  await b.until(() => !s.dialog() && commit(), "closed");
+  assert.deepEqual([commits().length, field.value, !!b.doc.querySelector('[role="alert"]')], [1, "a guide", false], "no: nothing sent, the message stays, no error");
+  b.click(commit());
+  await b.until(s.dialog, "the question again");
+  press("Commit anyway");
+  await b.until(() => field.value === "", "committed");
+  assert.deepEqual(commits().map((c) => c.confirm), [undefined, undefined, "m2"]);
+  s.answers.push(markers("m3", "Continue"), tree(null));
+  b.click(s.action("continue"));
+  await b.until(s.dialog, "the question of continue");
+  press("Continue anyway");
+  await b.until(() => !s.card(), "continued");
+  assert.deepEqual(s.sent().map((x) => x.confirm), [undefined, "m3"]);
+});
+
 const oneList = run(async (_s, b) => {
   const { leaf, DE } = b.M;
   assert.deepEqual([...leaf.GIT_OPERATION_KINDS], [...OPERATION_KINDS]);
@@ -81,6 +112,7 @@ const oneList = run(async (_s, b) => {
   assert.deepEqual([...new Set([...swift.matchAll(/raw\?\["(\w+)"\]/g)].map((m) => m[1]))].sort(), [...OPERATION_FIELDS].sort(), "the app too");
   const server = read("server/backend/electron/server/git-operation.js");
   assert.ok(server.includes('"OPERATION_LOSES"') && swift.includes('"OPERATION_LOSES"') && read("web/src/lib/git-operation.ts").includes('"OPERATION_LOSES"'), "the code of the question");
+  for (const p of ["server/backend/electron/server/git-operation.js", "mobile/CbaseMobile/Models/GitOperation.swift", "web/src/lib/git-operation.ts"]) assert.ok(read(p).includes('"OPERATION_MARKERS"'), `${p}: the code of the question about conflict markers`);
   // Every text the computation can give, translated the same way on both sides.
   const keys = new Set();
   for (const kind of OPERATION_KINDS) for (const conflicts of [0, 1, 2, null]) for (const pending of [true, false]) for (const step of [2, null]) for (const onto of ["main", null]) for (const away of [null, "main"]) {
@@ -90,7 +122,7 @@ const oneList = run(async (_s, b) => {
   }
   assert.ok(keys.size >= 15, `${keys.size} texts`);
   const tables = fs.readdirSync(path.join(repoDir, "mobile/CbaseMobile/Kit")).filter((f) => /^LocDE\w+\.swift$/.test(f)).map((f) => read(`mobile/CbaseMobile/Kit/${f}`)).join("\n");
-  for (const k of [...keys, ...leaf.GIT_OPERATION_ACTIONS.map(leaf.actionLabel), "Abort {operation}", "Whether a merge, rebase, cherry-pick or revert is open could not be read: {reason}"]) {
+  for (const k of [...keys, ...leaf.GIT_OPERATION_ACTIONS.map(leaf.actionLabel), ...["commit", "continue"].map((a) => leaf.yesLabel(a, { markers: true })), "Abort {operation}", "Whether a merge, rebase, cherry-pick or revert is open could not be read: {reason}"]) {
     assert.ok(DE[k], `no German text on the web: ${k}`);
     assert.ok(tables.includes(`${JSON.stringify(k)}: ${JSON.stringify(DE[k])}`), `no or another German text in the app: ${k}`);
   }
@@ -189,19 +221,25 @@ test("(4) before work is lost the question stands, and only its yes goes back", 
 test("(5) the text of a failure stays, and a reason without a card too", () => errorsStay());
 test("(6) a refused commit is forgotten when the operation has moved on, not before", () => refusalGoes());
 
+test("(7) conflict markers: commit and continue ask, with their own words on the button", () => markersAreAsked());
+
 const SABOTAGES = [
+  ["commit does not know the question", /the question/, markersAreAsked, { [LEAF]: [['const markers = o.code === "OPERATION_MARKERS";', "const markers = false;"]] }],
+  ["the yes of commit is not sent", /deep-equal|never happened/, markersAreAsked, { [BAR]: [["await act(endpoint, { ...body, confirm });", 'await act(endpoint, endpoint === "commit" ? body : { ...body, confirm });']] }],
+  ["a no counts as committed", /the message stays/, markersAreAsked, { [BAR]: [["danger: true }))) return false;", "danger: true }))) return true;"]] }],
+  ["the button says the plain word", /no button/, markersAreAsked, { [LEAF]: [['action === "commit" ? "Commit anyway"', 'action === "commit" ? "Skip"']] }],
   ["a refused commit stays for good", /goes with the stop/, refusalGoes, { [BAR]: [["useEffect(() => setError(\"\"), [stop]);", ""]] }],
   ["a field is dropped", /exactly what is sent/, oneList, { [LEAF]: [["pending: o.pending === true,", ""]] }],
   ["the card hangs on conflicts", /never happened: continue is free/, hangsOnOperation, { [BAR]: [["{op && <GitOperationCard op={op}", "{op && conflicts.length > 0 && <GitOperationCard op={op}"]] }],
   ["not readable is not said", /could not be read/, hangsOnOperation, { [BAR]: [["{repo.operationError && <div", "{false && <div"]] }],
   ["unknown conflicts count as none", /could not be counted/, hangsOnOperation, { [LEAF]: [["if (op.conflicts === null)", "if (false)"]] }],
   ["continue does not wait", /waits for the conflict/, hangsOnOperation, { [CARD]: [[" || (a === \"continue\" && !canContinue(op))", ""]] }],
-  ["the state is not sent", /deep-equal/, sendsWhatIsShown, { [BAR]: [["state: op.state, confirm }", "confirm }"]] }],
+  ["the state is not sent", /deep-equal/, sendsWhatIsShown, { [BAR]: [["kind: op.kind, state: op.state });", "kind: op.kind });"]] }],
   ["every action has a button", /skip is not offered/, sendsWhatIsShown, { [LEAF]: [["GIT_OPERATION_ACTIONS.filter((a) => sent.includes(a))", "[...GIT_OPERATION_ACTIONS]"]] }],
   ["the head names the rebased branch", /side/, sendsWhatIsShown, { [BAR]: [["(op && !op.away && op.branch)", "(op && op.branch)"]] }],
   ["no question", /the question/, asksFirst, { [BAR]: [["if (!(await question(q.text", "if (false && !(await question(q.text"]] }],
   ["the yes to the first question holds for all", /deep-equal/, asksFirst, { [BAR]: [["confirm = q.confirm;", "confirm ??= q.confirm;"]] }],
   ["the error goes with the next state", /still there/, errorsStay, { [BAR]: [["<GitOperationCard op={op}", "<GitOperationCard key={op.state} op={op}"]] }],
-  ["a reason without a card is lost", /the reason stays/, errorsStay, { [BAR]: [["{ setError(String((e as Error).message)); return; }\n        if (!q)", "return;\n        if (!q)"]] }],
+  ["a reason without a card is lost", /the reason stays/, errorsStay, { [BAR]: [["!== \"OPERATION_NONE\") throw e;\n      setError(String((e as Error).message));", "!== \"OPERATION_NONE\") throw e;"]] }],
 ];
 for (const [name, red, check, replace] of SABOTAGES) test(`counter-test: ${name}`, async () => { await assert.rejects(() => check(replace), red); });

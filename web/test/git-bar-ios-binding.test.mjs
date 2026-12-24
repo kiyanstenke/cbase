@@ -50,7 +50,8 @@ const SABOTAGES = [
   ["operation", "an unknown kind is shown", "kinds.contains(kind), ", ""],
   ["operation", "the order and the unknown actions as sent", "knownActions.filter(sent.contains)", "sent"],
   ["operation", "continue with open conflicts", " && (conflicts ?? 0) == 0", ""],
-  ["operation", "any refusal is a question", "word(body?[\"code\"]) == \"OPERATION_LOSES\", ", ""],
+  ["operation", "any refusal is a question", "markers || word(body?[\"code\"]) == \"OPERATION_LOSES\", ", ""],
+  ["operation", "the button of a marker question says the plain word", " && markers ? \"Continue anyway\"", " && !markers ? \"Continue anyway\""],
   ["graph", "FNV-Factor", "h = h &* 0x01000193", "h = h &* 0x01000197"],
   ["graph", "merge always into a new lane", "if let present = outgoing.firstIndex(where: { $0.id == p }) {", "if let present = Optional<Int>.none {"],
   ["graph", "accent forgotten at a merge", "if c.head || accentIncluded {", "if c.head {"],
@@ -277,6 +278,7 @@ const OPERATIONS = [
 ];
 const REFUSALS = [
   null, {}, { code: "OPERATION_LOSES", confirm: "c1", error: "Abort the rebase?\nLost:\n- a.txt\n" }, { code: "OPERATION_LOSES", confirm: "c1", error: "One line" }, { code: "OPERATION_LOSES", error: "no confirm" },
+  { code: "OPERATION_MARKERS", confirm: "m1", error: "Commit with conflict markers?\nIn:\n- a.md" }, { code: "OPERATION_MARKERS", error: "no confirm" },
   { code: "OPERATION_LOSES", confirm: "c1" }, { code: "OPERATION_LOSES", confirm: "", error: "x" }, { code: "OPERATION_CHANGED", confirm: "c1", error: "changed" }, { confirm: "c1", error: "without code" },
 ];
 
@@ -375,7 +377,7 @@ async function webRows() {
       op.commit ? `${e(op.commit.hash)} ${e(op.commit.subject)}` : "-", flag(op.pending), list(op.actions), optText(op.away), o.GIT_OPERATION_ACTIONS.map(o.actionLabel).join(","), o.operationName(op), words(o.operationTitle(op)), words(o.operationProgress(op)),
       words(o.operationHint(op)), flag(o.canContinue(op))].join("|"));
   });
-  INPUT.refusals.forEach((x, i) => { const q = o.lossQuestion(x); emit("OL", String(i), q === null ? "-" : `${e(q.title)}|${e(q.text)}|${e(q.confirm)}`); });
+  INPUT.refusals.forEach((x, i) => { const q = o.lossQuestion(x); emit("OL", String(i), q === null ? "-" : `${e(q.title)}|${e(q.text)}|${e(q.confirm)}|${["commit", ...o.GIT_OPERATION_ACTIONS].map((x2) => o.yesLabel(x2, q)).join(",")}`); });
   return { rows: z, bar: l };
 }
 
@@ -541,7 +543,7 @@ func runOperation_NS_O(_ P: String) {
         emitRow(P + "OP", String(i), (head + tail).joined(separator: "|"))
     }
     for (i, x) in a(input["refusals"]).enumerated() {
-        emitRow(P + "OL", String(i), NS_O.loss(x).map { "\(e($0.title))|\(e($0.text))|\(e($0.confirm))" } ?? "-")
+        emitRow(P + "OL", String(i), NS_O.loss(x).map { "\(e($0.title))|\(e($0.text))|\(e($0.confirm))|\((["commit"] + NS_O.knownActions).map($0.yes).joined(separator: ","))" } ?? "-")
     }
 }
 `;

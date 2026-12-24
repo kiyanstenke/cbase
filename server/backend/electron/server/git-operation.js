@@ -34,10 +34,11 @@
 //   conflicts the number of files with open conflicts (git.js readRepoInfo, null = unknown)
 //
 // REFUSALS carry `refusal: { status, body }`, body `{ code, error, … }`: OPERATION_NONE, OPERATION_CHANGED, OPERATION_CONFLICTS (`files`),
-// OPERATION_UNSTAGED (`files`), OPERATION_IN_THE_WAY (`files`), OPERATION_MARKERS (`files`), OPERATION_EMPTY, OPERATION_ACTION,
-// OPERATION_BUSY, OPERATION_OPEN (branch switch), and the question OPERATION_LOSES (`loses`, `confirm`): what the action would throw away
-// that exists nowhere else. The client shows `error` as the question and sends the action again with `confirm`; if something else would be
-// lost by then, it is asked again.
+// OPERATION_UNSTAGED (`files`), OPERATION_IN_THE_WAY (`files`), OPERATION_EMPTY, OPERATION_ACTION, OPERATION_BUSY, OPERATION_OPEN (branch
+// switch), and two QUESTIONS, which carry `confirm`: OPERATION_LOSES (`loses`: what the action would throw away that exists nowhere else)
+// and OPERATION_MARKERS (conflict markers "Continue" or `POST …/git/commit` would commit; whatever else would be lost stands in the same
+// question). The client shows `error` as the question and sends the action again with `confirm`; if something else is to be asked by then,
+// it is asked again. A client that does not know a question shows its text as the reason why nothing was done.
 //
 // WHAT WOULD BE LOST. The rule: if it is not certain that something exists elsewhere, it is named — a question too many is cheap. These
 // checks belong to the action; the view that reads every six seconds asks none of them. Files: what differs from the tree git left at the
@@ -268,9 +269,9 @@ async function inTheWay(repo, op, action) {
   return there("-i");
 }
 
-// What `action` would throw away (see the header) → { files, ignored, commits, moved, dropped }.
+// What `action` would throw away (see the header) → { files, ignored, commits, moved, dropped }, and `markers`: what "continue" would commit.
 async function lost(repo, op, action) {
-  const nothing = { files: [], ignored: [], commits: [], moved: [], dropped: null };
+  const nothing = { markers: [], files: [], ignored: [], commits: [], moved: [], dropped: null };
   // Quitting touches no branch and no file; only what a rebase with merges has finished aside goes.
   if (action === "quit") return { ...nothing, commits: await onlyInRebase(repo, op, action) };
   const { git, root } = repo;
@@ -284,7 +285,7 @@ async function lost(repo, op, action) {
     // a merge resolved to the own side, and with it the commits it was to bring in.
     const gone = op.kind === "rebase" && op.pending && !inIndex.length;
     if (gone && op.at.patches) throw emptyStop(op);
-    return { ...nothing, ignored, dropped: gone ? op.commit : null };
+    return { ...nothing, markers: await leftoverMarkers(repo, { of: "index", sides: op.at.sides }), ignored, dropped: gone ? op.commit : null };
   }
   if (op.kind !== "rebase") await refuseHalfStaged(repo, inIndex);
   let files = await changedFiles(repo, op);
@@ -295,21 +296,24 @@ async function lost(repo, op, action) {
   // A skipped commit of a rebase is gone from its branch; a cherry-picked or reverted one stays where it is.
   const dropped = action === "skip" && op.kind === "rebase" ? op.commit : null;
   const moved = action === "abort" && op.kind === "rebase" && op.at.origHead ? await cameSince(repo, op) : [];
-  return { files, ignored, commits, moved, dropped };
+  return { ...nothing, files, ignored, commits, moved, dropped };
 }
 
-const losesAnything = (l) => Boolean(l.files.length || l.ignored.length || l.commits.length || l.moved.length || l.dropped);
+const answerTo = (asked) => crypto.createHash("sha256").update(JSON.stringify(asked)).digest("hex").slice(0, 20);
+const aboutMarkers = (files) => `${T("These files contain conflict markers (<<<<<<<, >>>>>>>):")}\n${listed(files)}\n${T("If they are left over from a conflict, take them out first — nothing has been done yet.")}`;
+const losesAnything = (l) => Boolean(l.markers.length || l.files.length || l.ignored.length || l.commits.length || l.moved.length || l.dropped);
 function question(op, action, loses) {
   const parts = [];
+  if (loses.markers.length) parts.push(aboutMarkers(loses.markers));
   if (loses.dropped && action === "continue") parts.push(T("Nothing of its changes is staged."));
   if (loses.dropped) parts.push(op.at.mergeStep ? T`The merge ${commitText(loses.dropped)} is left out of the branch, with the commits it brings in.` : T`The commit ${commitText(loses.dropped)} is left out of the branch.`);
   if (loses.files.length) parts.push(`${T("These files were resolved or changed since git stopped — that work is lost:")}\n${listed(loses.files)}`);
   if (loses.ignored.length) parts.push(`${T("These files are ignored by git and would be overwritten:")}\n${listed(loses.ignored)}`);
   if (loses.commits.length) parts.push(`${op.kind === "rebase" ? T("These commits exist only in this rebase and would be on no branch afterwards:") : T("These commits were made by this run and are taken back:")}\n${listed(loses.commits.map(commitText))}`);
   if (loses.moved.length) parts.push(`${T`The branch "${op.branch}" goes back to where the rebase began — these commits came onto it since:`}\n${listed(loses.moved.map(commitText))}`);
-  const confirm = crypto.createHash("sha256").update(JSON.stringify([action, op.state, loses])).digest("hex").slice(0, 20);
-  const front = action === "skip" ? T("Skip this commit?") : action === "quit" ? T("End the rebase?") : action === "continue" ? (loses.dropped ? T("Go on without this commit?") : T`Continue the ${nameOf(op.kind)}?`) : T`Abort the ${nameOf(op.kind)}?`;
-  return refusal(409, "OPERATION_LOSES", `${front}\n${parts.join("\n")}`, { confirm, action, loses: { ...loses, files: loses.files.slice(0, 200), ignored: loses.ignored.slice(0, 200), commits: loses.commits.slice(0, 200), moved: loses.moved.slice(0, 200) } });
+  const confirm = answerTo([action, op.state, loses]);
+  const front = action === "skip" ? T("Skip this commit?") : action === "quit" ? T("End the rebase?") : action === "continue" ? (loses.markers.length ? T("Continue with conflict markers?") : loses.dropped ? T("Go on without this commit?") : T`Continue the ${nameOf(op.kind)}?`) : T`Abort the ${nameOf(op.kind)}?`;
+  return refusal(409, loses.markers.length ? "OPERATION_MARKERS" : "OPERATION_LOSES", `${front}\n${parts.join("\n")}`, { confirm, action, loses: { ...loses, markers: loses.markers.slice(0, 200), files: loses.files.slice(0, 200), ignored: loses.ignored.slice(0, 200), commits: loses.commits.slice(0, 200), moved: loses.moved.slice(0, 200) } });
 }
 
 // ── The actions ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -346,7 +350,6 @@ export function runOperation(repo, { action, kind, state, confirm } = {}) {
     if (action === "continue") {
       const open = await unmerged(repo);
       if (open.length) throw refusal(409, "OPERATION_CONFLICTS", `${T("These files still have conflicts — resolve and stage them first:")}\n${listed(open)}`, { files: open.slice(0, 200) });
-      await refuseMarkers(repo, op);
       if (op.kind === "rebase") {
         // git refuses this too, but with a text about conflicts that are not there.
         const beside = await names(repo, "--ignore-submodules");
@@ -373,17 +376,14 @@ export const abortOperation = (repo) => alone(repo, async () => {
   return { ok: true };
 });
 
-const withMarkers = (files, rest = "") => refusal(409, "OPERATION_MARKERS", `${T("These files still contain conflict markers (<<<<<<<, >>>>>>>) — take them out first, nothing was done:")}\n${listed(files)}${rest && `\n${rest}`}`, { files: files.slice(0, 200) });
-async function refuseMarkers(repo, op) {
-  const files = await leftoverMarkers(repo, { cached: true, sides: op.at.sides });
-  if (files.length) throw withMarkers(files);
-}
-/** Before a commit: `all` = it is about to stage everything itself. A file somebody staged is asked only in the middle of an operation. */
-export async function refuseMarkersInCommit(repo, all) {
+/** Before a commit: `all` = it is about to stage everything itself. A file somebody staged is asked about only in the middle of an operation. */
+export async function askAboutMarkers(repo, { all, confirm } = {}) {
   const op = await readOperation(repo);
-  const files = all ? await leftoverMarkers(repo, { sides: op?.at.sides }) : [];
-  if (files.length) throw withMarkers(files, op ? "" : T("If they belong there, stage these files yourself and commit then."));
-  if (op) await refuseMarkers(repo, op);
+  if (!all && !op) return;
+  const markers = await leftoverMarkers(repo, { of: !all ? "index" : op ? "all" : "tree", sides: op?.at.sides });
+  if (!markers.length) return;
+  const yes = answerTo(["commit", op?.state ?? "", markers]);
+  if (confirm !== yes) throw refusal(409, "OPERATION_MARKERS", `${T("Commit with conflict markers?")}\n${aboutMarkers(markers)}`, { confirm: yes, action: "commit", files: markers.slice(0, 200) });
 }
 
 export async function refuseWhileOpen(repo) {

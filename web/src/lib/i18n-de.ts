@@ -289,6 +289,8 @@ export const DE: Record<string, string> = {
   "Abort##git": "Abbrechen",
   "Abort {operation}": "{operation} abbrechen",
   "End rebase": "Rebase beenden",
+  "Commit anyway": "Trotzdem committen",
+  "Continue anyway": "Trotzdem fortsetzen",
   "The open conflicts could not be counted — “Continue” checks them first.": "Die offenen Konflikte ließen sich nicht zählen — „Fortsetzen“ prüft sie zuerst.",
   "Whether a merge, rebase, cherry-pick or revert is open could not be read: {reason}": "Ob ein Merge, Rebase, Cherry-Pick oder Revert offen ist, ließ sich nicht lesen: {reason}",
   "The branch {branch} was checked out while the rebase was open. Ending the rebase changes no branch and no file.": "Während der Rebase offen war, wurde der Branch {branch} ausgecheckt. Den Rebase zu beenden ändert keinen Branch und keine Datei.",

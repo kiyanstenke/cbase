@@ -65,7 +65,7 @@ struct GitOperationCard: View {
     }
 }
 
-/// The server's question before resolved work is lost: its text names what goes, the yes goes back with exactly this question.
+/// The server's question before resolved work is lost or conflict markers are committed: its text names what goes, the yes goes back with exactly this question.
 struct GitOperationQuestion: ViewModifier {
     @ObservedObject var model: GitModel
 
@@ -76,7 +76,7 @@ struct GitOperationQuestion: ViewModifier {
             presenting: model.operationQuestion
         ) { q in
             Button(L("Cancel"), role: .cancel) {}
-            Button(L(GitOperation.label(q.action)), role: .destructive) { Task { await model.operate(q.repo, q.action, confirm: q.loss.confirm) } }
+            Button(L(q.loss.yes(q.action)), role: .destructive) { Task { await model.operate(q.repo, q.action, confirm: q.loss.confirm) } }
         } message: { q in
             Text(q.loss.text)
         }
