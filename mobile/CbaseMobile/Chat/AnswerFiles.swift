@@ -48,7 +48,7 @@ final class AnswerFiles {
             waiting = []
             tell()
         }
-        for path in AnswerPaths.filesNamed(message, root: place.root, cwd: place.cwd) {
+        for path in AnswerPaths.named(in: message, root: place.root, cwd: place.cwd) {
             let folder = path.lastIndex(of: "/").map { String(path[..<$0]) } ?? ""
             var listing = folders[folder] ?? Listing()
             guard !listing.files.contains(path) else { continue }

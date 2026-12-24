@@ -342,6 +342,8 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
         private(set) var agentStates: [String: String] = [:]
         /// The chat's output location and project files as `apply` last read them — not in the row value either: loaded beside the history.
         private var outputPaths: ChatPaths?
+        /// Rows that were drawn at all: only they can show links that are out of date.
+        private var drawn: Set<String> = []
         /// An animated ride to the chat end is still running. Its target was computed at the start — it has to be corrected at
         /// the end (see `scrollToLatest`).
         private var pendingLatest = false
@@ -557,6 +559,7 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
         private func rowView(_ row: ChatTimelineRowKind) -> some View {
             let parent = self.parent
             if case .item(let item) = row { let _ = parent?.model.lookForFiles(in: item) }
+            let _ = drawn.insert(row.id)
             Group {
                 switch row {
                 case .permission(let request):
@@ -680,7 +683,7 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
             let changed = ids.filter {
                 previous[$0] != nil && (previous[$0] != byId[$0] || liveSwitch.contains($0)
                     || Self.carriesAgents(byId[$0], stateSwitch)
-                    || (paths != pathsBefore && Self.outputPaths(paths, for: byId[$0]) != Self.outputPaths(pathsBefore, for: byId[$0])))
+                    || (paths != pathsBefore && drawn.contains($0) && Self.outputPaths(paths, for: byId[$0]) != Self.outputPaths(pathsBefore, for: byId[$0])))
             }
             // Without a list or data source there is nothing to apply.
             guard let collection, let dataSource else { return }

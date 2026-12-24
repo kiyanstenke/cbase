@@ -11,7 +11,7 @@
 // Run:  node --test web/test/answer-paths-ios.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { caught, cut, read, runSwift, SHIMS } from "./lib/swift-run.mjs";
+import { caught, cut, read, replaced, runSwift, SHIMS } from "./lib/swift-run.mjs";
 
 const PATHS = read("Chat", "AnswerPaths.swift"), OUTPUTS = read("Chat", "OutputPaths.swift"), FILES = read("Chat", "AnswerFiles.swift");
 const PRINT = "print(String(data: try JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)";
@@ -90,6 +90,27 @@ test("(2) counter-tests: each sabotage is caught", () => caught(PATHS, LINKED_EX
   [" else if f.path.hasPrefix(\"/\") { piece.link = nil }", ""],
   ["return files?.linked(out) ?? out", "return files?.linked(source) ?? out"],
   ["files: files.intersection(named)", "files: files"],
+]));
+
+// Every listing that arrives asks for the links of each row, before and after it, on the main thread.
+const READ_EXPECTED = { read: 40, right: "a7.ts" };
+const readRun = (paths) => runSwift({ "AnswerPaths.swift": replaced(paths, ["        let links = message.contains(\"](\")\n", "        Count.read += 1\n        let links = message.contains(\"](\")\n"]) + "\nenum Count { nonisolated(unsafe) static var read = 0 }\n", "OutputPaths.swift": OUTPUTS }, `import Foundation
+var out: [String: Any] = [:]
+let messages = (0..<40).map { "Row \\($0): a\\($0).ts:1" }
+for listing in 0..<25 { for m in messages {
+    _ = AnswerPaths(root: "/w/p", cwd: "/w", files: ["a\\(listing).ts"]).narrowed(to: m); _ = AnswerPaths(root: "/w/p", cwd: "/w", files: ["a\\(listing + 1).ts"]).narrowed(to: m)
+} }
+out["read"] = Count.read
+out["right"] = AnswerPaths(root: "/w/p", cwd: "/w", files: ["a7.ts", "a8.ts"]).narrowed(to: messages[7])!.files.joined()
+${PRINT}
+`);
+test("(2) a message is read once, however many listings arrive", () => {
+  assert.deepEqual(readRun(PATHS), READ_EXPECTED);
+  assert.match(read("Chat", "ChatTimelineStage.swift"), /paths != pathsBefore && drawn\.contains\(\$0\) && /, "rows nobody has drawn yet are not read at all");
+});
+test("(2) counter-tests: without the memory, or with one for all messages", () => caught(PATHS, READ_EXPECTED, readRun, [
+  ["let named = Self.named(in: message, root:", "let named = Self.filesNamed(message, root:"],
+  ['"\\(root)\\n\\(cwd)\\n\\(message)" as NSString', '"\\(root)\\n\\(cwd)" as NSString'],
 ]));
 
 // ── (3) Which are there ──

@@ -135,9 +135,28 @@ struct AnswerPaths: Equatable {
         return out
     }
 
+    private final class Names {
+        let files: [String]
+        init(_ files: [String]) { self.files = files }
+    }
+    private static let remembered: NSCache<NSString, Names> = {
+        let cache = NSCache<NSString, Names>()
+        cache.countLimit = 1_000
+        return cache
+    }()
+
+    /// `filesNamed`, read once per message: every listing that arrives and every drawing asks again for each answer of the chat.
+    static func named(in message: String, root: String, cwd: String) -> [String] {
+        let key = "\(root)\n\(cwd)\n\(message)" as NSString
+        if let known = remembered.object(forKey: key) { return known.files }
+        let files = filesNamed(message, root: root, cwd: cwd)
+        remembered.setObject(Names(files), forKey: key)
+        return files
+    }
+
     /// Only what this message can link; `nil` if it names no file. So another message's file does not draw this one again.
     func narrowed(to message: String) -> AnswerPaths? {
-        let named = Self.filesNamed(message, root: root, cwd: cwd)
+        let named = Self.named(in: message, root: root, cwd: cwd)
         guard !named.isEmpty || message.contains("](/") else { return nil }
         return AnswerPaths(root: root, cwd: cwd, files: files.intersection(named))
     }
