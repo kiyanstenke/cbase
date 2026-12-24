@@ -10,7 +10,7 @@
 //             the level lost · every chat marked as the open one · the rows gone while the same tree is read · the click opens nothing ·
 //             "Show more" opens the chat · no reading after the list, after a run, after a gap · a foreign run read as well
 //   the role  a refusal closes the field · an archived chat offers it · the change not sent
-//   the card  an address in a title taken for the child's · the lines not taken apart · another kind taken apart · a line without an address lost
+//   the card  no state · the word of a line left as it came · an unknown word lost · an address in a title taken for the child's · the lines not taken apart · another kind taken apart · a line without an address lost
 //   setting   an invalid number sent · a refused number kept · an older server shows the row
 //
 // Run:  node --test web/test/chat-children.test.mjs
@@ -279,16 +279,19 @@ const card = on(MESSAGES, async (b, M) => {
   const show = async (text) => { b.render(b.h(M.AgentMessageCard, { key: Math.random(), message: M.messageCard(text) })); await b.settle(); return b.doc.querySelector("[data-agent-message]"); };
   const lines = (el) => [...el.querySelectorAll("[data-agent-message-line]")];
 
-  let el = await show(wrap('from="Page" kind="report" address="chat:c-1"', "blocked: The **key** is missing, see (chat:c-9)."));
-  assert.match(el.textContent, /Message from Page.*blocked: The key is missing, see \(chat:c-9\)\./s, "one child: the card as today, the state is the first word");
+  let el = await show(wrap('from="Page" kind="report" address="chat:c-1" state="blocked"', "The **key** is missing, see (chat:c-9)."));
+  assert.equal(el.querySelector("[data-agent-message-state]")?.textContent, "Blocked");
+  assert.match(el.textContent, /Message from Page.*The key is missing, see \(chat:c-9\)\./s, "one child: otherwise the card as today");
   assert.equal(el.querySelector("strong")?.textContent, "key");
   b.click(el.querySelector("[data-agent-message-open]"));
   assert.deepEqual(opened.splice(0), ["c-1"]);
 
-  // The form in which the server builds it.
-  el = await show(wrap('from="2 child chats" kind="report" address=""', "Two of your chats are done.\n- &quot;Page of chat:c-9&quot; (chat:c-1) — done: On (chat:c-8) · Branch: page\n- &quot;Mail&quot; (chat:c-2) — blocked: no key\nThat was all."));
-  assert.deepEqual(lines(el).map((l) => [l.dataset.agentMessageLine, l.querySelector("span").textContent]),
-    [["", "Two of your chats are done."], ["c-1", '"Page of chat:c-9" — done: On (chat:c-8) · Branch: page'], ["c-2", '"Mail" — blocked: no key'], ["", "That was all."]]);
+  // The form in which the server builds it: - "<title>" (chat:<id>) — <state>: <text>
+  el = await show(wrap('from="2 child chats" kind="report" address=""', ["Two of your chats are done.", "- &quot;Page of chat:c-9&quot; (chat:c-1) — done: On (chat:c-8) · Branch: page",
+    "- &quot;Mail&quot; (chat:c-2) — blocked: no key", "- &quot;Old&quot; (chat:c-4) — No report: it has stopped working.", "- &quot;New&quot; (chat:c-5) — constructor: soon", "That was all."].join("\n")));
+  assert.deepEqual(lines(el).map((l) => [l.dataset.agentMessageLine, l.querySelector("span").textContent, l.querySelector("[data-agent-message-state]")?.dataset.agentMessageState]),
+    [["", "Two of your chats are done.", undefined], ["c-1", '"Page of chat:c-9" — Done: On (chat:c-8) · Branch: page', "done"], ["c-2", '"Mail" — Blocked: no key', "blocked"],
+      ["c-4", '"Old" — No report: it has stopped working.', undefined], ["c-5", '"New" — constructor: soon', undefined], ["", "That was all.", undefined]]);
   assert.match(el.textContent, /Message from 2 child chats/);
   b.click(lines(el)[2].querySelector("button"));
   assert.deepEqual(opened.splice(0), ["c-2"], "every line leads to its own chat");
@@ -298,12 +301,15 @@ const card = on(MESSAGES, async (b, M) => {
   // Everything else stays the plain card, with its whole text.
   for (const [what, text, part] of [
     ["no address anywhere", wrap('from="X" kind="report"', "Something."), "Something."],
-    ["another kind", wrap('from="X" kind="agent"', "Ask chat:c-1 about it."), "Ask chat:c-1 about it."],
+    ["a state of tomorrow", wrap('from="X" kind="report" address="chat:c-1" state="constructor"', "Something."), "Something."],
+    ["no state", wrap('from="X" kind="report" address="chat:c-1"', "Something else."), "Something else."],
+    ["another kind", wrap('from="X" kind="agent" state="done"', "Ask chat:c-1 about it."), "Ask chat:c-1 about it."],
     ["without an end", '<cbase-message from="X" kind="report" address="">\nchat:c-1 done', "chat:c-1 done"],
   ]) {
     el = await show(text);
     assert.ok(el, `${what}: a card`);
     assert.equal(lines(el).length, 0, what);
+    none(el.querySelector("[data-agent-message-state]"), what);
     assert.ok(el.textContent.includes(part), `${what}: ${el.textContent}`);
   }
 });
@@ -368,9 +374,13 @@ cases(test, assert, {
   "the role: the change is sent": [role, { [PANEL]: [["patchChat(chatId, { role: text })", "patchChat(chatId, {})"]] }],
   "the role: an archived chat is read-only": [locked, { [PANEL]: [["{!locked && <button", "{<button"]] }],
   "the card: the address in brackets counts, not one in a title": [card, { [MESSAGE]: [["/\\s*\\(chat:([A-Za-z0-9_-]+)\\)/.exec(line) ??", ""]] }],
+  "the card: the state of one child": [card, { [CARD]: [["<StateWord state={message.state} />", ""]] }],
+  "the card: only a report has a state": [card, { [MESSAGE]: [["...(kind === REPORT_KIND && state ?", "...(state ?"]] }],
+  "the card: the state of each line": [card, { [CARD]: [["<StateWord state={l.state} raw={l.state} />", "{l.state}"]] }],
+  "the card: an unknown word stays": [card, { [CARD]: [[" raw={l.state} />", " />"]] }],
   "the card: one line per child": [card, { [CARD]: [["const lines = reportLines(message);", "const lines = null;"]] }],
   "the card: only a report is taken apart": [card, { [MESSAGE]: [["if (n.kind !== REPORT_KIND || chatOfAddress(n.address)) return null;", "if (chatOfAddress(n.address)) return null;"]] }],
-  "the card: a line without an address is not lost": [card, { [MESSAGE]: [["else if (line.trim()) lines.push({ chatId: null, text: line });", ""]] }],
+  "the card: a line without an address is not lost": [card, { [MESSAGE]: [["else if (line.trim()) lines.push({ chatId: null, before: \"\", state: \"\", text: line });", ""]] }],
   "the setting: only a whole number from 0 to 500": [setting, { [SETTINGS]: [["|| n > TREE_WAKE_NOTICE.max", ""]] }],
   "the setting: a refused number goes back": [setting, { [SETTINGS]: [["setError)())) show(stored);", "setError)())) void 0;"]] }],
   "the setting: an older server has no row": [settingOlder, { [SETTINGS]: [["if (loaded && stored === null) return null;", ""]] }],

@@ -1,5 +1,5 @@
-// What a child chat reported, in words and tones: the ONE place for the sign in the chat list and the section "Child chats" of the
-// right bar. The English word is the key (German in i18n-de.ts).
+// What a child chat reported, in words and tones: the ONE place for the sign in the chat list, the section "Child chats" of the right
+// bar and the card of a delivered report. The English word is the key (German in i18n-de.ts).
 import { normReport, type ChatReport, type ChatTreeMember, type ReportState } from "@/lib/api";
 
 export type StateWord = { word: string; tone: string };
@@ -12,6 +12,10 @@ export const REPORT_WORD: Record<ReportState, StateWord> = {
   error: { word: "Error", tone: "text-danger" },
   stopped: { word: "Stopped", tone: "text-dim" },
 };
+
+/** The word for a state that came as text (the card of a report); `null` for none and for one this client does not know. */
+export const reportWord = (state: unknown): StateWord | null =>
+  typeof state === "string" && Object.hasOwn(REPORT_WORD, state) ? REPORT_WORD[state as ReportState] : null;
 
 export type SignState = Exclude<ReportState, "working" | "stopped">;
 export type SignReport = ChatReport & { state: SignState };

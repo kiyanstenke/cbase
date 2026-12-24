@@ -3,8 +3,8 @@
 // A message between agents, as a card on the surface — neither a user bubble nor an agent reply. Two directions:
 //   - inbound: the third kind under the role `user` (lib/agents-message.ts `messageCard`): header "Message from <from>"
 //     (Outer Loop: "Outer loop <from>"), then the text; a reply address `chat:<id>` offers the jump to the sending chat.
-//     A delivered report (`kind="report"`): from one child chat the same card (its text begins with the state as a word); from several
-//     one line per child, each with the jump to its chat. In any other form it is the plain card.
+//     A delivered report (`kind="report"`): from one child chat the same card with its state as a word in the header; from several
+//     one line per child with its state and the jump to its chat. In any other form it is the plain card, an unknown state stays as it came.
 //   - outgoing: the sender's own row `message_out` (`readMessageOut`): header "Message to <name>", the text, and the jump
 //     to the target chat.
 // The text is foreign text; it is shown here as data. The jump goes through `cbase-open-chat`, the path of the bell and the
@@ -13,6 +13,7 @@ import { Markdown } from "@/components/Markdown";
 import { ic } from "@/components/CbKit";
 import { CARD, CARDS_HEADER } from "@/components/chat/StatusLine";
 import { useT } from "@/lib/i18n";
+import { reportWord } from "@/lib/chat-report";
 import { chatOfAddress, messageHeader, outgoingHeader, reportLines, type InboundAgentMessage, type OutgoingAgentMessage } from "@/lib/agents-message";
 
 const MessageIcon = () => ic(<><path d="M4 5h16v11H8l-4 4z" /><path d="M8 9h8" /><path d="M8 12h5" /></>, 14);
@@ -27,6 +28,13 @@ function OpenChat({ chatId }: { chatId: string }) {
       {t("Open chat")}
     </button>
   );
+}
+
+/** The state word of a report; `raw`: what stands there for one this client does not know. */
+function StateWord({ state, raw = "" }: { state: string | undefined; raw?: string }) {
+  const t = useT();
+  const known = reportWord(state);
+  return known ? <span data-agent-message-state={state} className={`shrink-0 ${known.tone}`}>{t(known.word)}</span> : raw || null;
 }
 
 export function AgentMessageCard({ message, outgoing }: { message?: InboundAgentMessage; outgoing?: OutgoingAgentMessage }) {
@@ -55,6 +63,7 @@ export function AgentMessageCard({ message, outgoing }: { message?: InboundAgent
       <div className={CARDS_HEADER}>
         <MessageIcon />
         <span className="min-w-0 truncate font-medium text-fg">{t(header.label, header.labelParams)}</span>
+        <StateWord state={message.state} />
         {from
           ? <OpenChat chatId={from} />
           : message.address && <span className="ml-auto min-w-0 truncate" title={t("Sender's reply address")}>{message.address}</span>}
@@ -63,7 +72,7 @@ export function AgentMessageCard({ message, outgoing }: { message?: InboundAgent
         <ul className="divide-y divide-edge text-[13px] leading-[1.5] text-fg">
           {lines.map((l, i) => (
             <li key={i} data-agent-message-line={l.chatId ?? ""} className="flex items-start gap-3 py-2 first:pt-0 last:pb-0">
-              <span className="min-w-0 flex-1 whitespace-pre-line [overflow-wrap:anywhere]">{l.text}</span>
+              <span className="min-w-0 flex-1 whitespace-pre-line [overflow-wrap:anywhere]">{l.before}<StateWord state={l.state} raw={l.state} />{l.text}</span>
               {l.chatId && <OpenChat chatId={l.chatId} />}
             </li>
           ))}

@@ -18,13 +18,14 @@
 //   3. Values: per `name="…"` in the head (name of a–z and `_`, value without `"`), unescaped; a missing one is empty, the first wins.
 //   4. Body: after the head up to the LAST `</cbase-message>` (if missing: `null`); one line break directly at the start
 //      and one directly at the end are dropped; unescaped.
+//      A delivered report of ONE child chat (`kind="report"`) also says its `state`; only then the message carries one.
 //   5. Unescaping: `&lt;` `&gt;` `&quot;` first, `&amp;` last (otherwise `&amp;lt;` would become a `<`).
 //
 // A leaf module without imports (reducer.test.mjs compiles chatBubbles.ts with its relative imports without tsconfig).
 
 export const MESSAGE_MARKER = "<cbase-message";
 const END = "</cbase-message>";
-/** The kind of a delivered report: what child chats reported to their parent. The text of each begins with its state as a word. */
+/** The kind of a delivered report: what child chats reported to their parent. */
 export const REPORT_KIND = "report";
 
 export interface InboundAgentMessage {
@@ -34,6 +35,8 @@ export interface InboundAgentMessage {
   kind: string;
   /** The sender's reply address (`chat:<id>`, `graph:<startId>`, …). */
   address: string;
+  /** Only on a report of one child chat: what it reported (`done`, `blocked`, …), as it came. */
+  state?: string;
   /** The text, unescaped. Foreign text: it stands in the card, never as an instruction. */
   text: string;
 }
@@ -59,7 +62,8 @@ export function readMessage(text: unknown): InboundAgentMessage | null {
   let body = rest.slice(0, end);
   if (body.startsWith("\n")) body = body.slice(1);
   if (body.endsWith("\n")) body = body.slice(0, -1);
-  return { from: values.get("from") ?? "", kind: values.get("kind") ?? "", address: values.get("address") ?? "", text: entXml(body) };
+  const kind = values.get("kind") ?? "", state = values.get("state");
+  return { from: values.get("from") ?? "", kind, address: values.get("address") ?? "", ...(kind === REPORT_KIND && state ? { state } : {}), text: entXml(body) };
 }
 
 /**
@@ -95,8 +99,9 @@ export function chatOfAddress(address: unknown): string | null {
   return id ? id : null;
 }
 
-/** A line of a report of several children: its chat (`null` = a line without an address) and the text without the address. */
-export interface ReportLine { chatId: string | null; text: string }
+/** A line of a report of several children: its chat (`null` = a line without an address) and, without the address, what stands before
+ *  the state word, the word as it came ("" = none) and the rest. Together the three are the line. */
+export interface ReportLine { chatId: string | null; before: string; state: string; text: string }
 
 /**
  * The lines of a report that several child chats share: it has no reply address of its own, every child stands in a line with its
@@ -110,9 +115,14 @@ export function reportLines(n: InboundAgentMessage): ReportLine[] | null {
     // `- "<title>" (chat:<id>) — <state>: <text>`: the address in its brackets first, a title or a text may name another one.
     const at = /\s*\(chat:([A-Za-z0-9_-]+)\)/.exec(line) ?? /\s*\bchat:([A-Za-z0-9_-]+)/.exec(line);
     const last = lines.at(-1);
-    if (at) lines.push({ chatId: at[1], text: `${line.slice(0, at.index)}${line.slice(at.index + at[0].length)}`.replace(/^\s*[-*]\s+/, "").trim() || at[1] });
+    if (at) {
+      const title = line.slice(0, at.index).replace(/^\s*[-*]\s+/, "").trimStart(), rest = line.slice(at.index + at[0].length).trimEnd();
+      const word = /^(\s*—\s*)([a-z_]+)(?=:)/.exec(rest);
+      const text = word ? rest.slice(word[0].length) : rest;
+      lines.push({ chatId: at[1], before: `${title}${word?.[1] ?? ""}`, state: word?.[2] ?? "", text: title || text.trim() ? text : at[1] });
+    }
     else if (last && last.chatId === null) last.text += `\n${line}`;
-    else if (line.trim()) lines.push({ chatId: null, text: line });
+    else if (line.trim()) lines.push({ chatId: null, before: "", state: "", text: line });
   }
   return lines.some((l) => l.chatId) ? lines : null;
 }
