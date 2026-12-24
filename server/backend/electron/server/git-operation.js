@@ -33,15 +33,17 @@
 //   conflicts the number of files with open conflicts (git.js readRepoInfo, null = unknown)
 //
 // REFUSALS carry `refusal: { status, body }`, body `{ code, error, … }`: OPERATION_NONE, OPERATION_CHANGED, OPERATION_CONFLICTS (`files`),
-// OPERATION_UNSTAGED (`files`), OPERATION_EMPTY, OPERATION_ACTION, OPERATION_BUSY, OPERATION_OPEN (branch switch), and the question
-// OPERATION_LOSES (`loses`, `confirm`): what the action would throw away that exists nowhere else. The client shows `error` as the question
-// and sends the action again with `confirm`; if something else would be lost by then, it is asked again.
+// OPERATION_UNSTAGED (`files`), OPERATION_IN_THE_WAY (`files`), OPERATION_EMPTY, OPERATION_ACTION, OPERATION_BUSY, OPERATION_OPEN (branch
+// switch), and the question OPERATION_LOSES (`loses`, `confirm`): what the action would throw away that exists nowhere else. The client
+// shows `error` as the question and sends the action again with `confirm`; if something else would be lost by then, it is asked again.
 //
-// WHAT WOULD BE LOST. Files: what differs from the tree git left at the stop (AUTO_MERGE, written with every conflict; at an "edit" stop
-// HEAD) — so an untouched conflict asks nothing, a resolved one does, staged or not. Except for a rebase (`reset --hard`), git keeps files
-// that are changed but neither staged nor part of the operation. Commits: of a rebase those the old branch does not have in the same
-// form (resolved, amended, reworded, made by hand, every merge) and no other branch carries (the branch being rebased does not count, the
-// abort puts it back), and what came onto that branch since the rebase began; of a cherry-pick or revert those this run has made.
+// WHAT WOULD BE LOST. The rule: if it is not certain that something exists elsewhere, it is named — a question too many is cheap. These
+// checks belong to the action; the view that reads every six seconds asks none of them. Files: what differs from the tree git left at the
+// stop (AUTO_MERGE, written with every conflict; at an "edit" stop HEAD) — so an untouched conflict asks nothing, a resolved one does,
+// staged or not; and ignored files where git is about to write. Except for a rebase (`reset --hard`), git keeps files that are changed but
+// neither staged nor part of the operation. Commits: of a rebase those the old branch does not have in the same form (resolved, amended,
+// reworded, made by hand, every merge) and no other branch carries (the branch being rebased does not count, the abort puts it back), and
+// what came onto that branch since the rebase began; of a cherry-pick or revert those this run has made.
 //
 // NO EDITOR: GIT_EDITOR and GIT_SEQUENCE_EDITOR are ":", which git treats as "keep the message as it is".
 // Guards: server/backend/test/git-operation.test.js (real repos), web/test/git-operation.test.mjs (the web and the app read what is sent here).
@@ -201,20 +203,72 @@ async function changes({ git, root }, hashes) {
   return new Map(out.split(mark).slice(1).map((part) => { const n = part.indexOf("\n"); return [part.slice(0, n).trim(), plain(part.slice(n + 1).trimEnd())]; }));
 }
 
-// What `action` would throw away (see the header) → { files, commits, moved, dropped }.
+// Files that differ from what git left at the stop, in the work tree or only in the index (staged, then the file put back).
+async function changedFiles(repo, op) {
+  const { git, raw, root } = repo;
+  const left = (op.pending && await revision(repo, "AUTO_MERGE^{tree}")) || "HEAD";
+  const files = [...new Set([...await names(repo, "--ignore-submodules=dirty", left), ...await names(repo, "--cached", "--diff-filter=u", left)])];
+  if (!files.length) return files;
+  // A submodule in conflict: git leaves it at the commit it had, so it always differs from the merged tree. Untouched = still at one of the sides.
+  const sides = new Map();
+  for (const z of (await git(root, ["ls-files", "-u", "-z"], { timeout: GIT_RUN_CAP_MS })).split("\0")) {
+    const m = /^160000 ([0-9a-f]+) \d\t([^]*)$/.exec(z);
+    if (m) sides.set(m[2], [...(sides.get(m[2]) ?? []), m[1]]);
+  }
+  const untouched = new Set();
+  for (const [p, hashes] of sides) if (hashes.includes((await raw(root, ["-C", p, "rev-parse", "-q", "--verify", "HEAD"])).trim())) untouched.add(p);
+  return files.filter((f) => !untouched.has(f));
+}
+// `git merge --abort` and its relatives refuse a file that was staged and then changed once more — said before the question, not after its yes.
+// (A file whose time stamp alone has changed it would refuse too; this `git diff` brings the index up to date.)
+async function refuseHalfStaged(repo, inIndex) {
+  const changed = new Set(await names(repo, "--diff-filter=d", "--ignore-submodules"));
+  const conflicts = new Set(changed.size ? await unmerged(repo) : []); // these it simply overwrites
+  const both = inIndex.filter((f) => changed.has(f) && !conflicts.has(f));
+  if (both.length) throw refusal(409, "OPERATION_UNSTAGED", `${T("These files were staged and then changed again, git cannot take that back — nothing was done. Stage them once more, or unstage them to keep them as they are:")}\n${listed(both)}`, { files: both.slice(0, 200) });
+}
+// Files git does not track in the place of ones it is about to write. It refuses those it would show as untracked, and overwrites ignored ones
+// (a `.env` that one of the sides still tracks) without a word → the ignored ones.
+async function inTheWay(repo, op, action) {
+  if (op.kind !== "rebase" && action === "continue") return [];
+  const target = op.kind === "rebase" ? op.at.origHead : (action === "abort" && op.at.start) || "HEAD";
+  const comes = target ? await names(repo, "--cached", "--diff-filter=D", target) : [];
+  if (!comes.length) return [];
+  // A file can also stand where a folder comes; whole folders stay folded, or `node_modules` beside it would be listed.
+  const folders = [...new Set(comes.flatMap((p) => p.split("/").slice(0, -1).map((_, i, all) => all.slice(0, i + 1).join("/"))))];
+  const there = async (...options) => {
+    const found = new Set();
+    for (const [paths, folded] of [[comes, []], [folders, ["--directory"]]]) {
+      for (let i = 0; i < paths.length; i += 400) {
+        const part = paths.slice(i, i + 400);
+        const rows = (await repo.git(repo.root, ["--literal-pathspecs", "ls-files", "-o", "-z", "--exclude-standard", ...options, ...folded, "--", ...part], { timeout: GIT_RUN_CAP_MS })).split("\0").filter(Boolean);
+        for (const r of rows) if (!folded.length || part.includes(r)) found.add(r);
+      }
+    }
+    return [...found];
+  };
+  // Going on with a rebase git looks itself, commit by commit.
+  const open = action === "continue" || (op.kind === "rebase" && action === "skip") ? [] : await there();
+  if (open.length) throw refusal(409, "OPERATION_IN_THE_WAY", `${T("These files are not tracked and stand where git has to write — nothing was done. Move them away first:")}\n${listed(open)}`, { files: open.slice(0, 200) });
+  return there("-i");
+}
+
+// What `action` would throw away (see the header) → { files, ignored, commits, moved, dropped }.
 async function lost(repo, op, action) {
-  const nothing = { files: [], commits: [], moved: [], dropped: null };
+  const nothing = { files: [], ignored: [], commits: [], moved: [], dropped: null };
   // Quitting touches no branch and no file; only what a rebase with merges has finished aside goes.
   if (action === "quit") return { ...nothing, commits: await onlyInRebase(repo, op, action) };
   const { git, root } = repo;
   const head = await revision(repo, "HEAD");
   // HEAD moved since the last pick: `--abort` then takes nothing back, it only forgets the sequence.
   if (action === "abort" && op.at.start && op.at.safety !== head) return nothing;
+  const ignored = await inTheWay(repo, op, action);
+  if (action === "continue") return { ...nothing, ignored };
   const inIndex = await staged(repo);
+  if (op.kind !== "rebase") await refuseHalfStaged(repo, inIndex);
   // The stopped commit is empty: skipping drops nothing of it — only a rebase throws away what else was changed.
-  if (action === "skip" && !inIndex.length) return op.kind === "rebase" ? { ...nothing, files: await names(repo, "--ignore-submodules=dirty", "HEAD") } : nothing;
-  const left = op.pending ? await revision(repo, "AUTO_MERGE^{tree}") : "";
-  let files = [...new Set(await names(repo, "--ignore-submodules=dirty", left || "HEAD"))];
+  if (action === "skip" && !inIndex.length) return op.kind === "rebase" ? { ...nothing, ignored, files: await names(repo, "--ignore-submodules=dirty", "HEAD") } : { ...nothing, ignored };
+  let files = await changedFiles(repo, op);
   if (op.kind !== "rebase") { const touched = new Set(inIndex); files = files.filter((f) => touched.has(f)); }
   let commits = [];
   if (action === "abort" && op.kind === "rebase") commits = await onlyInRebase(repo, op, action);
@@ -222,18 +276,20 @@ async function lost(repo, op, action) {
   // A skipped commit of a rebase is gone from its branch; a cherry-picked or reverted one stays where it is.
   const dropped = action === "skip" && op.kind === "rebase" ? op.commit : null;
   const moved = action === "abort" && op.kind === "rebase" && op.at.origHead ? await cameSince(repo, op) : [];
-  return { files, commits, moved, dropped };
+  return { files, ignored, commits, moved, dropped };
 }
 
+const losesAnything = (l) => Boolean(l.files.length || l.ignored.length || l.commits.length || l.moved.length || l.dropped);
 function question(op, action, loses) {
   const parts = [];
   if (loses.dropped) parts.push(T`The commit ${commitText(loses.dropped)} is left out of the branch.`);
   if (loses.files.length) parts.push(`${T("These files were resolved or changed since git stopped — that work is lost:")}\n${listed(loses.files)}`);
+  if (loses.ignored.length) parts.push(`${T("These files are ignored by git and would be overwritten:")}\n${listed(loses.ignored)}`);
   if (loses.commits.length) parts.push(`${op.kind === "rebase" ? T("These commits exist only in this rebase and would be on no branch afterwards:") : T("These commits were made by this run and are taken back:")}\n${listed(loses.commits.map(commitText))}`);
   if (loses.moved.length) parts.push(`${T`The branch "${op.branch}" goes back to where the rebase began — these commits came onto it since:`}\n${listed(loses.moved.map(commitText))}`);
   const confirm = crypto.createHash("sha256").update(JSON.stringify([action, op.state, loses])).digest("hex").slice(0, 20);
-  const front = action === "skip" ? T("Skip this commit?") : action === "quit" ? T("End the rebase?") : T`Abort the ${nameOf(op.kind)}?`;
-  return refusal(409, "OPERATION_LOSES", `${front}\n${parts.join("\n")}`, { confirm, action, loses: { ...loses, files: loses.files.slice(0, 200), commits: loses.commits.slice(0, 200), moved: loses.moved.slice(0, 200) } });
+  const front = action === "skip" ? T("Skip this commit?") : action === "quit" ? T("End the rebase?") : action === "continue" ? T`Continue the ${nameOf(op.kind)}?` : T`Abort the ${nameOf(op.kind)}?`;
+  return refusal(409, "OPERATION_LOSES", `${front}\n${parts.join("\n")}`, { confirm, action, loses: { ...loses, files: loses.files.slice(0, 200), ignored: loses.ignored.slice(0, 200), commits: loses.commits.slice(0, 200), moved: loses.moved.slice(0, 200) } });
 }
 
 // ── The actions ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -275,12 +331,11 @@ export function runOperation(repo, { action, kind, state, confirm } = {}) {
         const beside = await names(repo, "--ignore-submodules");
         if (beside.length) throw refusal(409, "OPERATION_UNSTAGED", `${T("These files have changes that are not staged — stage or discard them first:")}\n${listed(beside)}`, { files: beside.slice(0, 200) });
       }
-    } else {
-      const loses = await lost(repo, op, action);
-      if (loses.files.length || loses.commits.length || loses.moved.length || loses.dropped) {
-        const q = question(op, action, loses);
-        if (confirm !== q.refusal.body.confirm) throw q;
-      }
+    }
+    const loses = await lost(repo, op, action);
+    if (losesAnything(loses)) {
+      const q = question(op, action, loses);
+      if (confirm !== q.refusal.body.confirm) throw q;
     }
     try { await call(repo, op, action); return { ok: true }; }
     catch (e) { if (action === "abort") throw e; return stoppedOr(e, repo); }

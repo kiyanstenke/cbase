@@ -15,6 +15,9 @@
 //  (10) A rebase whose HEAD went to a branch: only "quit", which touches no branch; what came onto the rebased branch meanwhile is named.
 //  (11) The commits of a rebase that nothing else holds: a merge, a changed message, a change in white space, a finished side line — named
 //       before the abort; one the old branch has in the same form is not.
+//  (12) What only the index holds is named; staged and then changed again is refused before the question, for merge, cherry-pick and revert.
+//  (13) Files git does not track, where it is about to write: ignored ones are asked about, untracked ones refused.
+//  (14) A submodule in conflict: untouched it is no resolved file.
 // COUNTER-TESTS (each shown red once):
 //   runOperation without the comparison of `state`                       => (6) red (the second skip drops another commit)
 //   `alone` without the lock                                             => (6) red
@@ -28,6 +31,9 @@
 //   the filter onNoBranch dropped                                        => (10) red
 //   a commit safe with the same patch alone (message, author ignored)    => (11) red · white space ignored => (11) red
 //   merges left out · without refs/rewritten                             => (11) red
+//   changedFiles without --cached · refuseHalfStaged empty               => (12) red
+//   inTheWay always [] · without the folders · without the refusal       => (13) red
+//   the sides of a submodule not asked                                   => (14) red
 //   READ_OPERATION missing in the read bundle                            => (1) red in the container and the copy
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/git-operation.test.js
 import assert from "node:assert/strict";
@@ -260,7 +266,7 @@ everywhere("(5) abort and skip ask before resolved work is lost, and only then",
   const op = await start();
   w.put("f.txt", text({ 2: "both" }));
   const q = await w.refused(w.ask("abort", op), "OPERATION_LOSES");
-  assert.deepEqual(q.loses, { files: ["f.txt"], commits: [], moved: [], dropped: null });
+  assert.deepEqual(q.loses, { files: ["f.txt"], ignored: [], commits: [], moved: [], dropped: null });
   assert.match(q.error, /f\.txt/);
   assert.deepEqual([w.read("f.txt"), (await w.op()).state], [text({ 2: "both" }), op.state]);
   // The answer to another question does not count: by now a second file is changed.
@@ -374,6 +380,97 @@ atHome("(11) a rebase with merges: the resolved merge and the resolved commit of
   assert.deepEqual(q.loses.commits.map((c) => c.subject), ["s1"]);
   await w.act("quit", { confirm: q.confirm });
   assert.equal(await w.op(), null);
+});
+
+atHome("(12) work that stands only in the index, and files staged and changed again", async (w) => {
+  twoBranches(w);
+  await git.gitRebase(w.root, "", "main", w.opts);
+  const conflict = w.read("f.txt");
+  await stage(w, "f.txt", text({ 2: "resolved" }));
+  w.put("f.txt", conflict); // the file is back, the resolution stands in the index
+  const q = await w.refused(w.act("abort"), "OPERATION_LOSES");
+  assert.deepEqual(q.loses.files, ["f.txt"]);
+  await w.act("abort", { confirm: q.confirm });
+
+  for (const [kind, ...args] of [["merge", "main"], ["cherry-pick", "main"]]) {
+    assert.throws(() => w.g(kind, ...args));
+    await stage(w, "f.txt", text({ 2: "resolved" }));
+    w.put("f.txt", text({ 2: "resolved, then better" }));
+    for (const action of kind === "merge" ? ["abort"] : ["abort", "skip"]) assert.deepEqual((await w.refused(w.act(action), "OPERATION_UNSTAGED")).files, ["f.txt"]);
+    // One way out: unstaged, git keeps the file.
+    await git.gitUnstage(w.root, "", ["f.txt"], w.opts);
+    await w.act("abort");
+    assert.deepEqual([await w.op(), w.read("f.txt")], [null, text({ 2: "resolved, then better" })], kind);
+    w.g("checkout", "--", "f.txt");
+    // The other: staged again, asked about, gone.
+    assert.throws(() => w.g(kind, ...args));
+    await stage(w, "f.txt", text({ 2: "resolved" }));
+    const { confirm, loses } = await w.refused(w.act("abort"), "OPERATION_LOSES");
+    assert.deepEqual(loses.files, ["f.txt"]);
+    await w.act("abort", { confirm });
+    assert.deepEqual([await w.op(), w.g("status", "--porcelain")], [null, ""]);
+  }
+  // Only the time stamp of a merged file has changed: git alone would refuse (`git diff` before it brings the index up to date).
+  w.g("checkout", "-q", "main"); w.commit("n", { "n.txt": "n\n" }); w.g("checkout", "-q", "feat");
+  await git.gitMerge(w.root, "", "main", w.opts);
+  const op = await w.op();
+  fs.utimesSync(path.join(w.root, "n.txt"), new Date(1e12), new Date(1e12));
+  await w.ask("abort", op);
+  assert.equal(await w.op(), null);
+});
+
+everywhere("(13) an ignored file one of the sides still tracks is asked about before git overwrites it", async (w) => {
+  w.commit("tracked", { ".env": "old\n", "f.txt": text() });
+  w.g("checkout", "-q", "-b", "feat"); w.commit("c1", { "f.txt": text({ 2: "two-f" }) });
+  w.g("checkout", "-q", "main"); w.g("rm", "-q", ".env"); w.commit("m", { ".gitignore": ".env\n", "f.txt": text({ 2: "two-m" }) });
+  w.g("checkout", "-q", "feat");
+  for (const kind of ["merge", "rebase", "cherry-pick"]) {
+    assert.throws(() => w.g(kind, "main"));
+    w.put(".env", "secret\n");
+    const q = await w.refused(w.act("abort"), "OPERATION_LOSES");
+    assert.deepEqual([q.loses.ignored, q.loses.files], [[".env"], []], kind);
+    assert.equal(w.read(".env"), "secret\n");
+    await w.act("abort", { confirm: q.confirm });
+    assert.deepEqual([await w.op(), w.read(".env")], [null, "old\n"]);
+  }
+}, ["backend", "container"]);
+
+atHome("(13) untracked files in the way are refused by name; an ignored file where a folder comes; going on with a rebase", async (w) => {
+  twoBranches(w); // c3 brings h.txt
+  w.g("checkout", "-q", "main"); w.g("rm", "-q", "g.txt"); w.commit("m2", { ".gitignore": "h.txt\nfolder\n" }); w.g("checkout", "-q", "feat");
+  fs.mkdirSync(path.join(w.root, "folder")); w.commit("c4", { "folder/x.txt": "x\n" });
+  assert.throws(() => w.g("merge", "main"));
+  w.put("g.txt", "mine\n");
+  assert.deepEqual((await w.refused(w.act("abort"), "OPERATION_IN_THE_WAY")).files, ["g.txt"]);
+  fs.rmSync(path.join(w.root, "g.txt"));
+  await w.act("abort");
+  await git.gitRebase(w.root, "", "main", w.opts);
+  w.put("folder", "a file of mine\n"); w.put("h.txt", "mine\n");
+  assert.deepEqual((await w.refused(w.act("abort"), "OPERATION_LOSES")).loses.ignored.sort(), ["folder", "h.txt"]);
+  await stage(w, "f.txt", text({ 2: "both" }));
+  const q = await w.refused(w.act("continue"), "OPERATION_LOSES");
+  assert.deepEqual([q.loses.ignored.sort(), q.loses.files, w.read("h.txt")], [["folder", "h.txt"], [], "mine\n"]);
+  await w.act("continue", { confirm: q.confirm });
+  assert.equal(await w.op(), null);
+});
+
+atHome("(14) a submodule in conflict: untouched it is not named, at another commit it is", async (w) => {
+  const sub = path.join(w.o.location, "sub"), inside = path.join(w.root, "sub");
+  fs.mkdirSync(sub);
+  const s = (dir, ...args) => realGit(dir, args, w.o.env).trim();
+  const change = (dir, t) => { fs.writeFileSync(path.join(dir, "s.txt"), t); s(dir, "add", "-A"); s(dir, "commit", "-q", "-m", t); };
+  s(sub, "init", "-q", "-b", "main"); change(sub, "one");
+  w.g("-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub"); w.g("commit", "-q", "-m", "sub");
+  const start = s(inside, "rev-parse", "HEAD");
+  w.g("checkout", "-q", "-b", "feat"); change(inside, "feat"); w.commit("c1", {});
+  s(inside, "checkout", "-q", start); w.g("checkout", "-q", "main"); change(inside, "main"); w.commit("m", {});
+  w.g("checkout", "-q", "feat"); w.g("submodule", "update", "-q");
+  assert.throws(() => w.g("merge", "main"));
+  assert.equal((await w.op()).conflicts, 1);
+  await w.act("abort");
+  assert.throws(() => w.g("merge", "main"));
+  change(inside, "a new one");
+  assert.deepEqual((await w.refused(w.act("abort"), "OPERATION_LOSES")).loses.files, ["sub"]);
 });
 
 everywhere("(6) the state of the repo decides: another operation, a step further, none, two clicks at once", async (w) => {
