@@ -6,6 +6,8 @@
 //   (2) The step the run stands on is replaced in the editor: whether it runs, waits for an answer, holds at the completion gate,
 //       was stopped or asks a question card, and whether the human answers or skips — the run ends "failed" and names the step,
 //       never "done" with the rest left out (counter-tests: driver, gate, answer and skip without wf.stepGone => red each).
+//   (3) The bell "step reached" rings once per visit, also when the driver compacts before the step, continues after the round cap
+//       or judges a condition anew after the usage limit (counter-tests: without wf.reachedNoted, and with the mark not stored => red).
 
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -15,6 +17,7 @@ import test from "node:test";
 
 import { fakeClaude, json, waitForTruthy, withAgentsServer } from "./agent-harness.mjs";
 import * as store from "../electron/server/store.js";
+import { fireAutoContinue } from "../electron/server/runs/auto-continue.js";
 import { getMonitorEvents } from "../electron/server/services.js";
 import { beginWorkflow } from "../electron/server/workflows/driver.js";
 import { WORKFLOW_MAX_STEPS } from "../electron/server/workflows/run-state.js";
@@ -25,8 +28,16 @@ const claude = fakeClaude({
   const g = (String(text).match(/HALT:(\\w+)/) || [])[1];
   if (g) await gate(g);
   finished();
+  // "FULL": the turn reports a context that makes the driver compact before the next step.
+  if (/FULL/.test(text)) say({ type: "assistant", message: { usage: { input_tokens: 190000 }, content: [{ type: "text", text: "Done" }] } });
   say({ type: "result", result: "Done", session_id: "s-main" });`,
-  oneshot: `respond(/condition/i.test(prompt) ? '{"yes": true, "note": "yes"}' : "Title");`,
+  // "limit-on" in the location: a verdict meets the usage limit (CLI wording, reset in an hour — only the test wakes it).
+  oneshot: `
+  if (fs.existsSync(path.join(LOCATION, "limit-on"))) {
+    process.stderr.write("Claude usage limit reached · resets at " + new Date(Date.now() + 3600000).toISOString() + "\\n");
+    process.exit(1);
+  }
+  respond(/condition/i.test(prompt) ? '{"yes": true, "note": "yes"}' : "Summary of the history");`,
 });
 const turns = (root) => { try { return fs.readFileSync(path.join(root, "turns.log"), "utf8"); } catch { return ""; } };
 
@@ -129,6 +140,41 @@ test("(2) a step replaced while the run stands on it: the run fails and names th
     gate.open("loop");
     const end = await ended(chat);
     assert.deepEqual([end.status, /nächste Schritt steht nicht mehr im Graphen/.test(end.note)], ["failed", true], end.note);
+    await waitForIdle();
+  }, { claude });
+});
+
+test("(3) the bell of a step rings once per visit: compaction before it, \"continue\" at the round cap, a parked verdict", async () => {
+  await withAgentsServer(async ({ base, ws, chat, root, waitForIdle }) => {
+    const bells = (title) => getMonitorEvents(0).filter((k) => k.chatId === chat.id && k.kind === "workflow" && k.title.endsWith(title)).length;
+    for (const n of [1, 2, 3]) { store.addMessage(chat.id, "user", `question ${n}`); store.addMessage(chat.id, "assistant", `answer ${n}`); }
+    start(chat, workflow(ws, "Full", [START, step("a", "FULL"), step("b", "second", { notify: true }), END], chain("s", "a", "b", "e"), { autocompact: 30 }));
+    let run = await ended(chat);
+    await waitForIdle();
+    assert.equal(run.status, "done", run.note);
+    assert.ok(store.listRunSteps(run.id).some((z) => z.kind === "command" && z.detail?.auto && z.nodeId === "b"), "the driver compacted before the step");
+    assert.equal(bells(": B"), 1);
+
+    // A round of two steps, one visit each allowed: "continue" enters the same visit of C again.
+    start(chat, workflow(ws, "Round", [START, step("c", "third", { notify: true, maxVisits: 1 }), step("d", "fourth"), END], chain("s", "c", "d", "c")));
+    await waitForTruthy(() => runOf(chat)?.status === "waiting", "the round cap asks");
+    assert.equal(bells(": C"), 2, "two visits, the second one at the cap");
+    await json(`${base}/api/chats/${chat.id}/message`, { method: "POST", body: JSON.stringify({ text: "continue" }) });
+    run = await waitForTruthy(() => { const r = runOf(chat); return r.status === "waiting" && r.step === 4 ? r : null; }, "the cap asks again");
+    assert.equal(bells(": C"), 3, "the third visit, the second one did not ring again");
+    await json(`${base}/api/chats/${chat.id}/workflow/cancel`, { method: "POST", body: "{}" });
+    await waitForIdle();
+
+    fs.writeFileSync(path.join(root, "limit-on"), "1");
+    start(chat, workflow(ws, "Limit", [START, { id: "k", type: "condition", title: "Clean?", text: "Is it clean?", notify: true }, END],
+      [...chain("s", "k"), { from: "k", to: "e", branch: "true" }, { from: "k", to: "s", branch: "false" }]));
+    await waitForTruthy(() => store.getPendingResume(chat.id), "the verdict is parked");
+    await waitForIdle();
+    assert.equal(bells(": Clean?"), 1);
+    fs.rmSync(path.join(root, "limit-on"));
+    await fireAutoContinue(chat.id);
+    assert.equal((await ended(chat)).status, "done");
+    assert.equal(bells(": Clean?"), 1, "the same visit");
     await waitForIdle();
   }, { claude });
 });

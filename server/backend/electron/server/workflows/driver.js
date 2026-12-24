@@ -384,9 +384,11 @@ async function driveWorkflowIntern(chatId, given = null, { overruled = false, ch
 
     // Entries send no notification: the trigger already reports with the event, and a manual
     // start is visible in the open chat anyway.
-    // Exactly ONCE per visit: after a start command the loop head runs a second time on the same
-    // node, and the bell would ring twice (without bundling, so visible twice and pushed twice).
-    if (node.type !== "start" && node.type !== "trigger" && !wf.commandDone(cursor, node.id)) {
+    // Exactly ONCE per visit (wf.reachedNoted): the driver enters the same visit several times, and the bell would ring each
+    // time (without bundling, so visible twice and pushed twice).
+    if (node.notify && node.type !== "start" && node.type !== "trigger" && !wf.reachedNoted(cursor, node.id)) {
+      cursor = wf.markReached(cursor, node.id);
+      store.updateWorkflowRun(chatId, { cursor });
       notifyNodeReached(chat, run, node);
     }
     if (node.type === "end") { finishWorkflow(chatId, "done"); return; }

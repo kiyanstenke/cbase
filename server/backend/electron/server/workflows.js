@@ -896,6 +896,13 @@ export const compactionChecked = (cursor, nodeId) =>
 export function markCompaction(cursor, nodeId) {
   return { ...cursor, compacted: { ...(cursor?.compacted || {}), [visitKey(cursor, nodeId)]: visitCount(cursor, nodeId) + 1 } };
 }
+// The bell "step reached": once per visit, built like the compaction mark — the driver enters the same visit again after a
+// start command, after that compaction, after "continue" at the round cap and after a restart.
+export const reachedNoted = (cursor, nodeId) =>
+  Number(cursor?.reached?.[visitKey(cursor, nodeId)] || 0) >= visitCount(cursor, nodeId) + 1;
+export function markReached(cursor, nodeId) {
+  return { ...cursor, reached: { ...(cursor?.reached || {}), [visitKey(cursor, nodeId)]: visitCount(cursor, nodeId) + 1 } };
+}
 export function cancelCommand(cursor) {
   const next = { ...cursor };
   delete next.commandPending;
