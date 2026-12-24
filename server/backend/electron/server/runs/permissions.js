@@ -50,7 +50,8 @@ function loadWebSearch() {
   return { provider: WEB_SEARCH_PROVIDERS.includes(c.provider) ? c.provider : "duckduckgo", baseUrl: String(c.baseUrl || ""), keys };
 }
 function saveWebSearch({ provider, baseUrl, keys }) {
-  store.setSetting("web_search", JSON.stringify({ provider, baseUrl, keys }));
+  // `apiKey`, the chosen provider's, is for an older version after a downgrade: it knows no `keys`. Here only `keys` counts.
+  store.setSetting("web_search", JSON.stringify({ provider, baseUrl, keys, ...(keys[provider] ? { apiKey: keys[provider] } : {}) }));
 }
 // For a run: the chosen provider with its key — the other one's does not travel along.
 function loadWebSearchConfig() {

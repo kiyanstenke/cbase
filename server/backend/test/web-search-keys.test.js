@@ -3,7 +3,7 @@
 //       there on the way back; `null` deletes only the key of the provider named; no answer ever carries a key
 //   (2) the one key of before is moved to the provider it belongs to — also when the choice has been switched since
 // Counter-tests, each red: `apiKey` of loadWebSearchConfig from any provider => (1) · the PUT writes every key => (1) · the old key
-// assigned to the chosen provider => (2).
+// assigned to the chosen provider => (2) · no `apiKey` beside the keys, or another provider's => (1).
 //
 // Run:  node --test server/backend/test/web-search-keys.test.js
 import assert from "node:assert/strict";
@@ -56,9 +56,13 @@ test("(1) a key is used for its own provider only and survives a switch", async 
   await call("PUT", { provider: "tavily", apiKey: TAVILY });
   out = await sent();
   assert.ok(out[0].host === "api.tavily.com" && out[0].all.includes(TAVILY) && !out[0].all.includes(BRAVE));
+  // An older version reads `apiKey` and sends it to the chosen provider: it finds that one's.
+  const older = () => { const c = JSON.parse(store.getSetting("web_search")); return [c.provider, c.apiKey]; };
+  assert.deepEqual(older(), ["tavily", TAVILY]);
 
   assert.equal((await call("PUT", { provider: "brave", apiKey: "" })).body.hasKey, true, "back again: still there");
   assert.ok((await sent())[0].all.includes(BRAVE));
+  assert.deepEqual(older(), ["brave", BRAVE]);
   assert.deepEqual((await call("PUT", { provider: "brave", apiKey: null })).body.hasKeys, { brave: false, tavily: true });
   // A provider without a key takes none, and nobody's is reported for it.
   assert.deepEqual((await call("PUT", { provider: "duckduckgo", apiKey: "placeholder-typed-before" })).body.hasKeys, { brave: false, tavily: true });
