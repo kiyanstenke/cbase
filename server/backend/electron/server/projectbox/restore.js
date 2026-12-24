@@ -69,7 +69,7 @@
 //   (serverEnd.js withServicesOfNow, synchronously before the write), and afterwards, asynchronously, the `atReady`
 //   callbacks. Only the setter (instances.js setInstanceState) changes the state of the row.
 //
-// STOPPED: a row in `stopped` was halted by a human (instance-stop.js). earmarkRestore does not take it, neither does the
+// STOPPED: a row in `stopped` — or in `stop` without a living procedure, after a restart — was halted by a human (instance-stop.js). earmarkRestore does not take it, neither does the
 //   restartGrace hook, and restoreInstance rejects it (`STOPPED`, 409, row untouched) — except with `fromStopped: true`:
 //   only "Start" and the turn that starts it say that (instance-stop.js). Then the row goes synchronously
 //   `stopped → start` and the way of every restore. Without this guard the git wakeup (server.js setGitWakeup) would
@@ -778,8 +778,9 @@ export function restoreInstance(projectId, instance = MAIN, { reason = "", state
   if (!projectboxOps()) return Promise.reject(new RestoreError(ONLY_IN_OPS, { code: "NO_OPS", status: 404 }));
   const inst = store.projectInstance(pid, inst0);
   if (!inst?.convertedAt) return Promise.reject(new RestoreError(`project ${pid} has no converted instance "${inst0}"`, { code: "NO_INSTANCE", status: 404 }));
-  // A stopped instance only starts for whoever explicitly wants it (header "STOPPED").
-  if (inst.state === "stopped" && !fromStopped) {
+  // A stopped instance only starts for whoever explicitly wants it (header "STOPPED"). A `stop` without a procedure is one too: the
+  // server ended in the middle of it, and the restart grace has not yet written `stopped`.
+  if ((inst.state === "stopped" || (inst.state === "stop" && !procedureAlive(pid, inst0))) && !fromStopped) {
     return Promise.reject(new RestoreError(`the instance ${inst.identifier} is stopped — it only starts through "Start" or a turn, the row stays as it is`, { code: "STOPPED", status: 409 }));
   }
   // A copy whose removal runs or failed is brought up by no path — the row stays as it is. Not readable ⇒ rejected as

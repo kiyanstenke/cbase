@@ -234,6 +234,11 @@ test("(1) stop: work lock, then stop → stopped with `stop -t 30 <id>`; stopped
         assert.equal(earmarkRestore(), 0);
         assert.equal(row(pid).state, "stopped");
         await assert.rejects(restoreInstance(pid, "main", { reason: "git view: container stands" }), { code: "STOPPED" });
+        // Nor in the window after a restart in the middle of the stop, before the restart grace has written `stopped`.
+        store.changeProjectInstance(pid, "main", { state: "stop", phase: "container" });
+        await assert.rejects(restoreInstance(pid, "main", { reason: "git view: container stands" }), { code: "STOPPED" });
+        assert.equal(store.projectInstance(pid, "main").state, "stop");
+        store.changeProjectInstance(pid, "main", { state: "stopped", phase: "" });
         assert.equal(row(pid).state, "stopped");
         assert.deepEqual(hostStarts(fd, mark), []);
 
