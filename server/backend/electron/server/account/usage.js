@@ -110,7 +110,7 @@ async function claudeUsageCredential() {
 
 // ── Whose usage is it? ───────────────────────────────────────────────────────────────
 const short = (text) => crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
-// The account the CLI is signed in with: `oauthAccount` of its `.claude.json` (written at sign-in, removed at sign-out).
+// The account the CLI names: `oauthAccount` of its `.claude.json` (written at sign-in, removed at sign-out).
 // Read again only when the file changed — it also holds the CLI's project history and can be large.
 let accountFile = { state: "", mark: "" };
 function cliAccount() {
@@ -125,21 +125,28 @@ function cliAccount() {
   } catch (e) { if (e?.code === "ENOENT") return ""; /* being written: what it said last */ }
   return accountFile.mark;
 }
-// The account a credential belongs to, "" without one (signed out). The token alone does not tell: it is renewed every few
-// hours for the same account. Only where the CLI names no account does the token count — and then a new one after the old
-// had run out (the CLI renews up to five minutes ahead) is a renewal, any other a new sign-in.
-let unnamed = { token: "", expiresAt: 0, mark: "" };
+// The account a credential belongs to, "" without one (signed out). Neither the token nor the CLI's name for the account tells
+// alone: the token is renewed every few hours for the same account, and a sign-in in a project container changes the token (the
+// login is shared) but not the name (each container has its own `.claude.json`). So the same name with a new token is the same
+// account only when the old token had run out (the CLI renews up to five minutes ahead); replaced long before, it is a new
+// sign-in — if it was the same account after all, that costs one more question. Kept in the settings: usage measured before a
+// restart must find its account again.
+let signedIn = null; // { name, token, expiresAt, mark }
 function accountOf(cred) {
-  // The keychain can refuse to answer: as long as the CLI still names its account, nothing found is not signed out.
-  if (!cred) return process.platform === "darwin" ? cliAccount() : "";
-  if (cred.fixed) return short(`token:${cred.token}`);
-  const named = cliAccount();
-  if (named) return named;
-  if (unnamed.token !== cred.token) {
-    const renewed = unnamed.expiresAt && unnamed.expiresAt <= Date.now() + 5 * 60_000;
-    unnamed = { token: cred.token, expiresAt: cred.expiresAt, mark: renewed ? unnamed.mark : short(`token:${cred.token}`) };
+  if (cred?.fixed) return short(`token:${cred.token}`);
+  if (!signedIn) {
+    try { signedIn = JSON.parse(store.getSetting("claude_account_v1", "") || "null"); } catch { /* none kept */ }
+    signedIn ??= { name: "", token: "", expiresAt: 0, mark: "" };
   }
-  return unnamed.mark;
+  const name = cliAccount();
+  // The keychain can refuse to answer: as long as the CLI still names its account, nothing found is not signed out.
+  if (!cred) return process.platform === "darwin" && name === signedIn.name ? signedIn.mark : "";
+  const token = short(`token:${cred.token}`);
+  if (signedIn.name === name && signedIn.token === token) return signedIn.mark;
+  const renewed = signedIn.name === name && signedIn.expiresAt > 0 && signedIn.expiresAt <= Date.now() + 5 * 60_000;
+  signedIn = { name, token, expiresAt: cred.expiresAt, mark: renewed ? signedIn.mark : short(`${name}/${token}`) };
+  try { store.setSetting("claude_account_v1", JSON.stringify(signedIn)); } catch { /* applies in this process */ }
+  return signedIn.mark;
 }
 // The same without starting a process. null = unknown: on the Mac the login may lie in the keychain nobody has asked yet.
 function accountNow() {
@@ -153,7 +160,8 @@ function forgetUsage() {
   usageCache = { at: 0, data: null, account: "" };
   usageBackoff = { until: 0, account: "" };
   usagePersisted = null;
-  try { store.setSetting("usage_cache_v1", ""); } catch {}
+  signedIn = null;
+  try { store.setSetting("usage_cache_v1", ""); store.setSetting("claude_account_v1", ""); } catch {}
 }
 // Have an expired OAuth token renewed. IMPORTANT: the CLI does the refresh, not this server. A refresh of our
 // own would rotate the refresh token behind the CLI's back and log the user out of Claude Code. `claude doctor`
@@ -239,6 +247,7 @@ async function fetchUsageLimits({ force = false } = {}) {
     if (cred.expiresAt && cred.expiresAt <= Date.now() + 60_000) {
       await refreshClaudeCredentials();
       cred = (await claudeUsageCredential()) || cred;
+      account = accountOf(cred);
     }
     let r = await requestClaudeUsage(cred.token);
     if (r.status === 401) {
@@ -246,7 +255,7 @@ async function fetchUsageLimits({ force = false } = {}) {
       // have it renewed once and retry exactly once — never in a loop.
       await refreshClaudeCredentials();
       const fresh = await claudeUsageCredential();
-      if (fresh && fresh.token !== cred.token) r = await requestClaudeUsage(fresh.token);
+      if (fresh && fresh.token !== cred.token) { account = accountOf(fresh); r = await requestClaudeUsage(fresh.token); }
     }
     if (r.status === 429) usageBackoff = { until: Date.now() + usageBackoffMs(r.headers.get("retry-after")), account };
     if (!r.ok) throw new Error(T`Usage endpoint: HTTP ${r.status}`);

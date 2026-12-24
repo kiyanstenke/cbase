@@ -1,10 +1,12 @@
 // Guard: usage, quota block and the pause after a 429 belong to the ACCOUNT they were measured with. Whoever signs in with
 // another account because the first one is at its limit must not see — or be held by — the first one's 100 %; a renewed
-// token of the same account is no change.
+// token of the same account is no change, a token replaced long before it ran out is a new sign-in, whatever name the CLI gives.
 //
 // Counter-tests: usage.js usageOf always returns `usageCache.data` => "another account" and "signed out" red; the condition
-// `usageBackoff.account === account` removed => "the pause after a 429" red; accountOf without `cliAccount()` => "a renewed
-// token" red; codex-limits.js codexLiveCached returns `cache` / codex.js without the `since` filter => the Codex tests red.
+// `usageBackoff.account === account` removed => "the pause after a 429" red; accountOf: `renewed` always false => "a renewed
+// token" red, always true => "in a project container" red; `account` not stored along, or `claude_account_v1` not written => "after a
+// restart" red; the organisation left out of the mark => "another organisation" red; the mark of a fixed token empty => "from the
+// environment" red; codex-limits.js codexLiveCached returns `cache` / codex.js without the `since` filter => the Codex tests red.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,7 +28,7 @@ const store = await import("../electron/server/store.js");
 const { fetchUsageLimits, usageInMemory } = await import("../electron/server/account/usage.js");
 const { accountRoutes } = await import("../electron/server/account/routes.js");
 const { CREDIT_GATE_SETTING, gateVerdictHook } = await import("../electron/server/runs/limit-gate.js");
-const { codexLiveCached, codexLiveLimits, codexUsage } = await import("../electron/server/providers/index.js");
+const { codexLiveCached, codexLiveLimits, codexRateLimitSnapshot, codexUsage } = await import("../electron/server/providers/index.js");
 const { setCodexLimitsReader } = await import("../electron/server/providers/connectors/codex-limits.js");
 const { codexAccountNow } = await import("../electron/server/providers/connectors/codex-account.js");
 setDirs({ ...DIRS, data: path.join(root, "data") });
@@ -35,9 +37,9 @@ store.initStore(path.join(root, "data"));
 
 const HOUR = 3_600_000;
 const credentials = path.join(login, ".credentials.json");
-function signIn(token, account = "", { expiresAt = Date.now() + 8 * HOUR } = {}) {
+function signIn(token, account = "", { expiresAt = Date.now() + 8 * HOUR, organization = `org-${account}` } = {}) {
   fs.writeFileSync(credentials, JSON.stringify({ claudeAiOauth: { accessToken: token, expiresAt } }));
-  if (account) fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ numStartups: account.length, oauthAccount: { accountUuid: account, organizationUuid: `org-${account}` } }));
+  if (account) fs.writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ numStartups: account.length, oauthAccount: { accountUuid: account, organizationUuid: organization } }));
   else fs.rmSync(path.join(home, ".claude.json"), { force: true });
 }
 function signOut() { fs.rmSync(credentials, { force: true }); fs.rmSync(path.join(home, ".claude.json"), { force: true }); }
@@ -78,13 +80,71 @@ test("another account: its own usage at once, for the display, the credit gate a
 
 test("a renewed token of the same account keeps the value: no question, no gap", async () => {
   percentOf.set("placeholder-a", 41).set("placeholder-a2", 42);
-  signIn("placeholder-a", "account-a");
+  signIn("placeholder-a", "account-a", { expiresAt: Date.now() + 4 * 60_000 }); // the CLI renews up to five minutes ahead
   assert.equal(await shown({ force: true }), 41);
   const before = asked.length;
   signIn("placeholder-a2", "account-a");
   assert.equal(await shown(), 41);
   assert.equal(usageInMemory().sevenDay.utilization, 41);
   assert.equal(asked.length, before);
+});
+
+test("a sign-in in a project container: the token changes long before it ran out, the CLI's name for the account does not", async () => {
+  percentOf.set("placeholder-a", 100).set("placeholder-b", 3);
+  signIn("placeholder-a", "account-a");
+  assert.equal(await shown({ force: true }), 100);
+  signIn("placeholder-b", "account-a");
+  assert.equal(usageInMemory(), null, "not the other account's 100 %");
+  assert.equal((await gateVerdictHook({ provider: "claude" })).ok, true);
+  assert.equal(await shown(), 3);
+});
+
+test("another organisation of the same person is another account", async () => {
+  percentOf.set("placeholder-a", 100).set("placeholder-a2", 6);
+  signIn("placeholder-a", "account-a", { expiresAt: Date.now() + 2 * 60_000 });
+  assert.equal(await shown({ force: true }), 100);
+  signIn("placeholder-a2", "account-a", { organization: "another-org" });
+  assert.equal(await shown(), 6);
+});
+
+let restarts = 0;
+/** The module as a new process loads it: nothing in memory, the settings as they are. */
+const restarted = () => import(`../electron/server/account/usage.js?restart=${++restarts}`);
+test("after a restart: the same account finds its usage again, another one does not get it", async () => {
+  percentOf.set("placeholder-a", 100).set("placeholder-a3", 100);
+  signIn("placeholder-a", "account-a");
+  assert.equal(await shown({ force: true }), 100);
+  assert.equal((await restarted()).usageInMemory()?.sevenDay.utilization, 100);
+  signIn("placeholder-b", "account-b-longer");
+  assert.equal((await restarted()).usageInMemory(), null);
+  signIn("placeholder-b", "account-a");
+  assert.equal((await restarted()).usageInMemory(), null, "also when only the token tells");
+  signIn("placeholder-a3", "account-a", { expiresAt: Date.now() + 4 * 60_000 });
+  assert.equal(await shown({ force: true }), 100);
+  signIn("placeholder-a2", "account-a"); // renewed while the server was down
+  assert.equal((await restarted()).usageInMemory()?.sevenDay.utilization, 100);
+});
+
+test("usage stored before there was a mark keeps serving until a measurement replaces it", async () => {
+  signIn("placeholder-a", "account-a");
+  store.setSetting("usage_cache_v1", JSON.stringify({ sevenDay: { utilization: 77, resetsAt: null }, at: Date.now() }));
+  const anew = await restarted();
+  assert.equal(anew.usageInMemory()?.sevenDay.utilization, 77);
+  percentOf.set("placeholder-a", 12);
+  assert.equal((await anew.fetchUsageLimits({ force: true })).sevenDay.utilization, 12);
+  assert.ok(JSON.parse(store.getSetting("usage_cache_v1")).account);
+});
+
+test("a token from the environment is an account of its own", async () => {
+  percentOf.set("placeholder-env", 100).set("placeholder-env2", 8);
+  signOut();
+  try {
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "placeholder-env";
+    assert.equal(await shown({ force: true }), 100);
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "placeholder-env2";
+    assert.equal(usageInMemory(), null);
+    assert.equal(await shown(), 8);
+  } finally { delete process.env.CLAUDE_CODE_OAUTH_TOKEN; }
 });
 
 test("without a named account the token decides: replaced after it ran out is a renewal, before that another sign-in", async () => {
@@ -147,6 +207,13 @@ test("Codex, live answer: another person of the same workspace is another accoun
     codexSignIn("workspace", "person-b");
     assert.equal(codexLiveCached(), null);
     assert.equal((await codexLiveLimits()).usage.primary.usedPercent, 5);
+    fs.writeFileSync(path.join(codexHome, "auth.json"), "{ half a fi"); // being written
+    assert.equal(codexLiveCached()?.usage.primary.usedPercent, 5, "a file that cannot be read says nothing");
+    // Another account signs in while the question runs: the answer is nobody's.
+    codexSignIn("workspace", "person-b");
+    setCodexLimitsReader(async () => { codexSignIn("workspace", "person-c"); return answer(100); });
+    assert.equal(await codexLiveLimits(), null);
+    assert.equal(codexLiveCached(), null);
     fs.rmSync(path.join(codexHome, "auth.json"));
     assert.equal(codexLiveCached(), null, "signed out");
   } finally { setCodexLimitsReader(null); }
@@ -169,7 +236,9 @@ test("Codex, rollouts: what was written before the change of account does not co
   const change = codexAccountNow(since + 60_000).since;
   assert.equal(change, since + 60_000);
   assert.equal(codexUsage().primary, undefined, "the other account's rollout");
+  assert.equal(codexRateLimitSnapshot(), null, "nor for the wait after a limit");
   assert.deepEqual(JSON.parse(store.getSetting("codex_account_v1")).since, change, "kept for the next start");
   rollout("b", 12, change + 1);
   assert.equal(codexUsage().primary.usedPercent, 12);
+  assert.equal(codexRateLimitSnapshot()?.primary.used_percent, 12);
 });
