@@ -4,6 +4,8 @@
 //      (`--kit-glass*`, `--kit-veil`, `--kit-shadow`, `--cb-sheet*`, `--cb-pop`, `--cb-pop-edge`, `--cb-overlay`).
 //  (2) No component under web/src carries a blur of its own: no `backdrop-blur*` utility, no inline `backdropFilter`, and no use
 //      of a removed glass variable.
+//  (3) Writing on a filled `bg-fg` has a role of its own (`--color-on-fg`), set only at the root of both designs. It used to take the ground
+//      (`text-bg`), which cards and sheets lift to a translucent white in the dark: "Allow" and "Approve" were blank buttons.
 // Counter-tests built in: the old veil rule and the old WorkflowEditor shadow must break (1) and (2).
 //
 // Run:  node --test --test-reporter=tap web/test/flat-css.test.mjs
@@ -54,6 +56,28 @@ test("(2) no component under web/src carries a blur or a glass variable", () => 
   const scanned = path.join(web, "src", "components", "workflow", "WorkflowEditor.tsx");
   assert.ok(fs.existsSync(scanned), "anchor: WorkflowEditor.tsx missing — the scan would walk an empty tree");
   assert.deepEqual(hits, []);
+});
+
+test("(3) writing on a filled button never takes the ground, and its own role is overridden nowhere", () => {
+  const css = fs.readFileSync(globals, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const set = [...css.matchAll(/([^{}]+)\{[^{}]*--color-on-fg\s*:\s*([^;]+);/g)].map((m) => [m[1].trim().split("\n").pop().trim(), m[2].trim()]);
+  assert.deepEqual(set, [["@theme", "#eeece6"], [':root[data-theme="dark"]', "#121212"]]);
+  const hits = [];
+  let uses = 0;
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (/\.tsx?$/.test(e.name)) {
+        const text = fs.readFileSync(full, "utf8");
+        uses += text.split("text-on-fg").length - 1;
+        for (const m of text.matchAll(/(?<![\w-])(?:text|fill|stroke)-bg(?![\w-])|color: ?["`']var\(--color-bg\)/g)) hits.push(`${path.relative(web, full)}: ${m[0]}`);
+      }
+    }
+  };
+  walk(path.join(web, "src"));
+  assert.deepEqual(hits, []);
+  assert.ok(uses >= 3, "anchor: nobody uses the role");
 });
 
 test("counter-test: the old veil, the old sheet and the old node shadow break the checks", () => {

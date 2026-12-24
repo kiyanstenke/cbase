@@ -33,5 +33,5 @@ export function StatusLine({ icon, header, rest, wrap = false, ...identifier }: 
 
 export const CARD = "cb-kit-pane rounded-2xl p-3";
 export const CARDS_HEADER = "mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-dim";
-export const BUTTON_MAIN = "rounded-full bg-fg px-4 py-1.5 text-[12.5px] font-medium text-bg transition-opacity hover:opacity-85 disabled:opacity-40";
+export const BUTTON_MAIN = "rounded-full bg-fg px-4 py-1.5 text-[12.5px] font-medium text-on-fg transition-opacity hover:opacity-85 disabled:opacity-40";
 export const BUTTON_BESIDE = "rounded-full border border-edge px-4 py-1.5 text-[12.5px] font-medium text-fg transition-colors hover:bg-hover disabled:opacity-40 disabled:hover:bg-transparent";

@@ -10,6 +10,9 @@
   --color-hover: #f4f2ec;
   --color-edge: #e6e3db;
   --color-fg: #1c1e22;
+  /* Writing ON a filled `bg-fg`. A role of its own, because `--color-bg` is NOT the ground everywhere: cards and sheets lift it to a
+     translucent white in the dark, and writing in it is invisible. Never overridden below the root. */
+  --color-on-fg: #eeece6;
   --color-dim: #8d919b;
   --color-accent: #1f57f7;
   --color-accent-soft: #e4ebfe;
@@ -46,6 +49,7 @@
   --color-hover: #262626;
   --color-edge: #2f2f2f;
   --color-fg: #f3f3f3;
+  --color-on-fg: #121212;
   --color-dim: #9b9b9b;
   --color-accent: #4d89ff;
   --color-accent-soft: #1f2d45;

@@ -161,6 +161,15 @@ const shortened = run(async (s, b) => {
   assert.equal(s.posts(/permission-decision/)[0].body.updatedInput, undefined, "the shortened text does not become the command");
 });
 
+const wholeDiff = run(async (s, b) => {
+  const lines = Array.from({ length: 90 }, (_, i) => `line ${i + 1} of the file`);
+  const write = { ...request("w1", ""), toolName: "Write", input: { file_path: "docs/a.md", content: lines.join("\n") } };
+  await s.go("A", { ...RUNNING, approvals: [write] });
+  await b.until(() => b.button("Allow"), "the card");
+  assert.match(s.column(), /line 90 of the file/, "whoever allows a change can see its last line");
+  assert.doesNotMatch(s.column(), /more lines/);
+});
+
 const unread = run(async (s, b) => {
   const good = (m) => ({ total: 1, lastId: 1, older: false, rows: s.rows[m[1]] });
   b.on("GET", /^\/api\/chats\/(A)\/log\?/, () => down);
@@ -249,6 +258,7 @@ const CASES = {
   "(7) an error only this client knows survives the reconcile": [errorStays, { "lib/history-reconcile.ts": [["const next = own.length ? [...fresh, ...own] : fresh;", "const next = fresh;"]] }],
   "(8) the goal comes with the \"connected\"": [target, { [PANE]: [["if (typeof evt.goal === \"string\" && activeIdRef.current) takeOverTarget(", "if (evt === null) takeOverTarget("]] }],
   "(9) a shortened approval is allowed only after a look at all of it": [shortened, { "components/PermissionPrompt.tsx": [["const shortened = !!req.inputTruncated;", "const shortened = false;"]] }],
+  "(9) … and a long change is shown to its last line": [wholeDiff, { "components/PermissionPrompt.tsx": [["<DiffView lines={diff} whole />", "<DiffView lines={diff} />"]] }],
   "(9) … and stays whole over a reconnect": [shortened, { [AROUND]: [["(r.inputTruncated && prev.find((x) => x.requestId === r.requestId && !x.inputTruncated)) || r", "r"]] }],
 };
 cases(test, assert, CASES);

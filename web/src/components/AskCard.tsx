@@ -132,7 +132,7 @@ export function AskCard({
                 <span
                   className={`mt-[3px] grid h-3.5 w-3.5 shrink-0 place-items-center border ${
                     q.multiSelect ? "rounded-[4px]" : "rounded-full"
-                  } ${on ? "border-fg bg-fg text-bg" : "border-dim/50"}`}
+                  } ${on ? "border-fg bg-fg text-on-fg" : "border-dim/50"}`}
                 >
                   {on ? <CheckIcon /> : null}
                 </span>

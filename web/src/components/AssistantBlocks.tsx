@@ -110,12 +110,13 @@ export const Chevron = ({ open }: { open: boolean }) => (
 const CheckSm = () => ic(<path d="M20 6L9 17l-5-5" />, 12);
 
 // ── Diff view from the tool input (Edit/MultiEdit/Write) ──────────────────────
-export function DiffView({ lines }: { lines: DiffLine[] }) {
+// `whole`: every line, scrolling in a box — where a human decides about the change (PermissionPrompt.tsx), nothing may be left out.
+export function DiffView({ lines, whole = false }: { lines: DiffLine[]; whole?: boolean }) {
   const t = useT();
-  const shown = lines.slice(0, MAX_DIFF_LINES);
+  const shown = whole ? lines : lines.slice(0, MAX_DIFF_LINES);
   const rest = lines.length - shown.length;
   return (
-    <div className="overflow-x-auto rounded-lg border border-edge bg-code">
+    <div className={`rounded-lg border border-edge bg-code ${whole ? "cb-scroll max-h-[46vh] overflow-auto" : "overflow-x-auto"}`}>
       <pre className="min-w-full cb-cs-12 leading-[1.5]">
         {shown.map((l, i) => (
           <div

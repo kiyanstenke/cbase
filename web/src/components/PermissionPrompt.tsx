@@ -50,7 +50,7 @@ function InputPreview({
     return (
       <div className="flex flex-col gap-1">
         {file && <div className="truncate font-mono text-[11.5px] text-dim">{file}</div>}
-        <DiffView lines={diff} />
+        <DiffView lines={diff} whole />
       </div>
     );
   }

@@ -6,8 +6,56 @@ versions follow [Semantic Versioning](https://semver.org/) as [VERSIONING.md](VE
 
 ## [Unreleased]
 
+### Changed
+
+- Breaking: removing a service that still runs is refused (409 `SERVICE_RUNNING`, or `SERVICE_UNKNOWN` when that cannot be determined)
+  instead of dropping its entry; stop it first.
+- Discarding files answers 409 `STILL_OPEN` when git left something open, instead of reporting success.
+- A long tool approval arrives shortened after a reconnect; the card says so, and "Show all" comes before "Allow".
+
 ### Fixed
 
+- After a connection gap a chat shows its whole state again, on the web and in the iOS app: open approvals, the running workflow, the
+  wait at a usage limit, the goal, run time and tokens, and the text written in between. Replies no longer appear twice, and approvals
+  that were already decided no longer come back.
+- Results stay with the chat they were started in: quotes, attachments, failed messages, command answers and errors no longer land in
+  the chat opened meanwhile.
+- A message that could not be sent returns to the field with its text, quotes, files and the reason, without overwriting what was typed
+  since; the first message of a new chat is back under "New chat". Sending it again no longer delivers it twice, unless the server
+  restarted in between.
+- Failures are visible: an approval that did not arrive asks again, a queued message that could not be removed stays in the queue, a
+  failed slash command says why, a history that could not be read offers "Try again", and renaming, pinning, moving, changing the mode,
+  "Steer" and removing a goal say when they fail.
+- "Skip" and "Cancel" on an outdated workflow strip are refused instead of acting on a step nobody saw.
+- An error or notice in the middle of a reply no longer swallows the text after it or leaves the reply running.
+- The main button of a card ("Allow", "Approve", "Send") shows its label in the dark design; it was blank there. The
+  approval of a long file change shows all of its lines, not only the first 44.
+- A chat in a narrow column no longer slides sideways.
+- iOS app: moving a chat to the workspace takes it out of its project.
+- Only a person can answer a question or review of a workflow; scheduled jobs, events and notices wait until then and run afterwards in
+  the order they arrived.
+- The end or dismissal of a background workflow, and the end of a dynamic workflow, is reported exactly once, also across a server
+  restart.
+- A scheduled run lasts until the workflow it started has ended and shows its outcome; a persistent monitor no longer keeps it open, and
+  a background workflow that never began or was stopped shows as error or aborted.
+- A chat with an accepted workflow that has not begun is no longer archived; discarding its parked turn dismisses the workflow.
+- Workflow conditions right after an answer, approval or skip judge the last step's result instead of nothing.
+- A message to a finished workflow agent is refused, and undelivered ones are named in the completion notice; a message to a chat
+  waiting at the usage limit says until when.
+- Resuming a stopped or failed workflow no longer repeats finished agents, also over the token budget; agents keep their numbers.
+- Workflows in worktrees start one at a time while storage is short, and leftovers of an interrupted creation are cleared, also in
+  projects with their own container.
+- A message whose turn had not begun when the server ended is no longer lost.
+- A rebuild of the project structure that a server update interrupts goes on by itself afterwards instead of ending in an error, and can
+  be withdrawn at any moment while it waits. One that waits for a stopped main container says so and leads to the instances.
+- A main container whose start failed can be started again from its menu.
+- Leaving out a folder removes all Docker objects of its stack, even after an interruption; what another container uses by then stays.
+- Leaving out a repository no longer damages clones that borrow from it inside other repositories, submodules or bare repositories.
+- When the server ends during a stack restart, everything that ran before or came up since runs again. Restarting the stacks no longer
+  brings back the old containers of a renamed stack.
+- Discarding says when a file stayed open and names the reason where it is known: a repository inside, a submodule, or line endings.
+- The instances view and the iOS branch sheet no longer show outdated entries, for example the old branch right after a switch.
+- `serverName` in a connection string is named among the real targets of a stack.
 - An upload the server refuses, for example because it is too large, names that reason also for clients that close their connection
   after each request, instead of "backend unreachable".
 

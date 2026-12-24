@@ -30,9 +30,9 @@ export function DaySeparator({ marker }: { marker: DayMarker }) {
   const t = useT();
   return (
     <div className="flex items-center gap-3 text-[12.5px] leading-5 text-dim" data-day-separator={marker.day} role="separator">
-      <span className="flex flex-1 opacity-60"><Wave /></span>
+      <span className="flex min-w-0 flex-1 overflow-hidden opacity-60"><Wave /></span>
       <span className="shrink-0 whitespace-nowrap tabular-nums">{dayText(marker, t)}</span>
-      <span className="flex flex-1 opacity-60"><Wave /></span>
+      <span className="flex min-w-0 flex-1 overflow-hidden opacity-60"><Wave /></span>
     </div>
   );
 }

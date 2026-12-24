@@ -959,7 +959,7 @@ export function ChatRightSidebar(props: ChatRightSidebarProps) {
                   data-bar-badge={key}
                   {...(a.foreign ? { "data-bar-badge-foreign": "1" } : {})}
                   aria-hidden
-                  className={`absolute right-0.5 top-0.5 grid min-w-3.5 place-items-center rounded-full px-0.5 text-[9px] font-semibold leading-[14px] ${a.foreign ? "bg-warn text-bg" : "bg-accent text-white"}`}
+                  className={`absolute right-0.5 top-0.5 grid min-w-3.5 place-items-center rounded-full px-0.5 text-[9px] font-semibold leading-[14px] ${a.foreign ? "bg-warn text-on-fg" : "bg-accent text-white"}`}
                 >
                   {badge}
                 </span>
