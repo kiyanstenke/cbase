@@ -1007,6 +1007,7 @@ function RepoBody({ repo, indented, onDiff }: {
     <div className={`flex flex-col gap-0.5 ${indented
       ? "ml-[7px] border-l border-edge pb-2 pl-2 pt-0.5 transition-colors group-focus-within/repo:border-dim/50 group-hover/repo:border-dim/50"
       : "pb-1 pl-1 pt-1"}`}>
+      {repo.operationError && <div className="mb-1 mr-1 break-words rounded-lg border border-edge bg-panel px-2 py-1.5 text-[11px] leading-snug text-warn" role="status" data-git-operation-unknown>{t("Whether a merge, rebase, cherry-pick or revert is open could not be read: {reason}", { reason: repo.operationError })}</div>}
       {op && <GitOperationCard op={op} run={(action) => operate(repo, action)} />}
       <CommitArea repo={repo} act={act} stagedCount={staged.length} />
 

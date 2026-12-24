@@ -94,6 +94,7 @@ struct GitOperation: Hashable, Sendable {
         if let away { return Words(key: "The branch {branch} was checked out while the rebase was open. Ending the rebase changes no branch and no file.", vars: ["branch": away]) }
         if conflicts == 1 { return Words(key: "One file has conflicts — resolve and stage it, then continue.") }
         if let conflicts, conflicts > 0 { return Words(key: "{n} files have conflicts — resolve and stage them, then continue.", vars: ["n": String(conflicts)]) }
+        if conflicts == nil { return Words(key: "The open conflicts could not be counted — “Continue” checks them first.") }
         if !pending { return Words(key: "Git stopped here — change what you need to, then continue.") }
         return Words(key: "No open conflicts — continue to finish this step.")
     }

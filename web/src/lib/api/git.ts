@@ -33,6 +33,8 @@ export interface GitRepo {
   // The merge, rebase, cherry-pick or revert git stopped in the middle of; null = none, missing = not read. RAW as sent; read only via
   // `normGitOperation` (lib/git-operation.ts).
   operation?: unknown;
+  // Why `operation` is missing: it could not be read. Then nothing is offered — neither view guesses.
+  operationError?: string;
   truncated?: boolean;
   lastCommit?: { hash: string; subject: string; author: string; relative: string };
   remote?: GitRemote | null;

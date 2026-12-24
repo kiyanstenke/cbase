@@ -18,7 +18,8 @@
 // for the view in B, the read bundle of a project container (git.js BUNDLE_SCRIPT) and the actions. NESTED: during a stopped rebase one can
 // cherry-pick, revert or merge by hand; then THAT is the open operation (the same rule as git's sequencer_determine_whence).
 //
-// The answer (`operation` of a repo in the git tree; null = nothing open; the field is missing if it could not be read):
+// The answer (`operation` of a repo in the git tree; null = nothing open; the field is missing if it could not be read, and
+// `operationError` says why):
 //   kind      "merge" | "rebase" | "cherry-pick" | "revert"
 //   state     the fingerprint of THIS stop. An action names kind and state; if they no longer fit, nothing happens (409 OPERATION_CHANGED):
 //             a second click on "skip" would otherwise skip the next commit too.
@@ -33,9 +34,10 @@
 //   conflicts the number of files with open conflicts (git.js readRepoInfo, null = unknown)
 //
 // REFUSALS carry `refusal: { status, body }`, body `{ code, error, … }`: OPERATION_NONE, OPERATION_CHANGED, OPERATION_CONFLICTS (`files`),
-// OPERATION_UNSTAGED (`files`), OPERATION_IN_THE_WAY (`files`), OPERATION_MARKERS (`files`), OPERATION_EMPTY, OPERATION_ACTION, OPERATION_BUSY, OPERATION_OPEN (branch
-// switch), and the question OPERATION_LOSES (`loses`, `confirm`): what the action would throw away that exists nowhere else. The client
-// shows `error` as the question and sends the action again with `confirm`; if something else would be lost by then, it is asked again.
+// OPERATION_UNSTAGED (`files`), OPERATION_IN_THE_WAY (`files`), OPERATION_MARKERS (`files`), OPERATION_EMPTY, OPERATION_ACTION,
+// OPERATION_BUSY, OPERATION_OPEN (branch switch), and the question OPERATION_LOSES (`loses`, `confirm`): what the action would throw away
+// that exists nowhere else. The client shows `error` as the question and sends the action again with `confirm`; if something else would be
+// lost by then, it is asked again.
 //
 // WHAT WOULD BE LOST. The rule: if it is not certain that something exists elsewhere, it is named — a question too many is cheap. These
 // checks belong to the action; the view that reads every six seconds asks none of them. Files: what differs from the tree git left at the
@@ -65,8 +67,10 @@ export const OPERATION_FIELDS = Object.freeze(["kind", "state", "step", "total",
 export const OPERATION_SCRIPT = [
   "d=.git; if [ -f .git ]; then d=$(sed -n '1s/^gitdir: //p' .git); fi",
   "p() { printf '%s\\000' \"$1\"; tr -d '\\000'; printf '\\000'; }",
-  "f() { if [ -f \"$d/$1\" ]; then head -c 4096 \"$d/$1\" | p \"$1\"; fi; }",
-  "l() { if [ -f \"$d/$1\" ]; then \"$2\" -n 1 \"$d/$1\" | head -c 4096 | p \"$1\"; fi; }",
+  // A file that is there and cannot be read is not "none" (parseOperation throws).
+  "u() { if [ -f \"$d/$1\" ]; then printf '%s' \"$1\" | p unreadable; fi; }",
+  "f() { if [ -r \"$d/$1\" ]; then head -c 4096 \"$d/$1\" | p \"$1\"; else u \"$1\"; fi; }",
+  "l() { if [ -r \"$d/$1\" ]; then \"$2\" -n 1 \"$d/$1\" | head -c 4096 | p \"$1\"; else u \"$1\"; fi; }",
   "r() { if [ -f \"$d/$1\" ]; then f \"$1\"; elif [ -d \"$d/reftable\" ] && v=$(git rev-parse -q --verify \"$1\"); then printf '%s' \"$v\" | p \"$1\"; fi; }",
   "f MERGE_HEAD; r CHERRY_PICK_HEAD; r REVERT_HEAD; r REBASE_HEAD",
   "if [ -d \"$d/rebase-merge\" ]; then for x in head-name onto orig-head msgnum end stopped-sha amend; do f \"rebase-merge/$x\"; done; l rebase-merge/done tail; fi",
@@ -84,11 +88,12 @@ const oneLine = (s) => String(s ?? "").split("\n")[0].trim().slice(0, 300);
 const short = (hash) => String(hash).slice(0, 8);
 const count = (s) => (/^\d+$/.test(String(s ?? "").trim()) ? Number(s) : null);
 
-/** The output of OPERATION_SCRIPT → the open operation (see the header) or null. Pure. */
+/** The output of OPERATION_SCRIPT → the open operation (see the header) or null; throws if a file of the state is not readable. Pure. */
 export function parseOperation(out) {
   const parts = String(out ?? "").split("\0");
   const v = new Map();
   for (let i = 0; i + 1 < parts.length; i += 2) v.set(parts[i], parts[i + 1].trim());
+  if (v.has("unreadable")) throw new Error(T`${v.get("unreadable")} in the git directory is not readable.`);
   const pick = v.get("CHERRY_PICK_HEAD"), revert = v.get("REVERT_HEAD"), merge = v.get("MERGE_HEAD");
   const sequence = v.has("sequencer/todo") ? (/^revert\b/.test(v.get("sequencer/todo")) ? "revert" : "cherry-pick") : null;
   const dir = v.has("rebase-merge/orig-head") ? "rebase-merge" : v.has("rebase-apply/orig-head") ? "rebase-apply" : null;
@@ -139,7 +144,9 @@ export function parseOperation(out) {
 
 /** Where the script runs without an instance: as a plain child in B, in the root of the repo. → its output. */
 export async function operationInB(root) {
-  return (await pexec("sh", ["-c", OPERATION_SCRIPT], { cwd: root, timeout: READ_DEADLINE_MS, maxBuffer: 1024 * 1024, windowsHide: true })).stdout;
+  try { return (await pexec("sh", ["-c", OPERATION_SCRIPT], { cwd: root, timeout: READ_DEADLINE_MS, maxBuffer: 1024 * 1024, windowsHide: true })).stdout; }
+  // Its own message would be the whole script.
+  catch (e) { throw new Error(String(e?.stderr || "").trim() || `sh: ${e?.killed ? "timeout" : e?.code ?? e?.signal ?? "failed"}`); }
 }
 export const readOperation = async (repo) => parseOperation(await repo.operation(repo.root));
 
@@ -360,6 +367,8 @@ export const abortOperation = (repo) => alone(repo, async () => {
   const op = await readOperation(repo);
   if (!op) throw none();
   if (!op.actions.includes("abort")) throw notNow(op, "abort");
+  const loses = await lost(repo, op, "abort");
+  if (losesAnything(loses)) throw question(op, "abort", loses);
   await call(repo, op, "abort");
   return { ok: true };
 });

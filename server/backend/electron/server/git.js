@@ -488,8 +488,9 @@ async function readRepoInfo(root, run = (args) => (args === READ_OPERATION ? ope
       : T`Status not readable: ${String(e?.message || e).split("\n")[0].slice(0, 300)}`;
   }
 
-  // The operation git stopped in the middle of; null = none, no field = not readable (never "none").
-  try { const op = parseOperation(await run(READ_OPERATION)); info.operation = op && { ...op, conflicts }; } catch { /* unknown */ }
+  // The operation git stopped in the middle of; null = none, no field = not readable (never "none"), then `operationError` says why.
+  try { const op = parseOperation(await run(READ_OPERATION)); info.operation = op && { ...op, conflicts }; }
+  catch (e) { info.operationError = String(e?.message || e).split("\n")[0].slice(0, 300); }
 
   // Last commit
   try {

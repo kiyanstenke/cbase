@@ -93,8 +93,11 @@ struct GitRepo: Codable, Identifiable, Hashable, Sendable {
     var branchesRunning: [GitViewRow]?
     var counter: [String: Int]?
     /// The merge, rebase, cherry-pick or revert git stopped in the middle of, as sent: `.null` = none is open, `nil` = the field is missing
-    /// (older server, or not readable). Read via `openOperation`.
+    /// (not readable: then `operationError` says why; or an older server, which knows neither field). Read via `openOperation`.
     var operation: JSONValue?
+    var operationError: String?
+    /// A server that knows only `/git/merge-abort`. Unreadable is not that: then the sheet offers nothing.
+    var knowsNoOperation: Bool { operation == nil && operationError == nil }
     var openOperation: GitOperation? { GitOperation.norm(operation) }
 
     init(from decoder: Decoder) throws {
@@ -116,6 +119,7 @@ struct GitRepo: Codable, Identifiable, Hashable, Sendable {
         counter = (try? c.decodeIfPresent([String: Int].self, forKey: .counter)) ?? nil
         // `decode`, not `decodeIfPresent`: null is a statement here ("none"), a missing field is not.
         operation = try? c.decode(JSONValue.self, forKey: .operation)
+        operationError = c.strOpt(.operationError)
     }
 }
 

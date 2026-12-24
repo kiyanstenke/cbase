@@ -14,13 +14,16 @@ found" — a parameter, not a common denominator.
 after a restart). While it runs it counts as work on its project (`../runtime/git-work.js`). Web (`lib/api/core.ts`) and app (`Code/GitPane.swift`) wait on it instead of showing a failure. Guards
 `server/backend/test/git-long-action.test.js`, `web/test/git-long-action.test.mjs`.
 
-**An open operation** (`../git-operation.js`): the tree names per repo the merge, rebase, cherry-pick or revert git stopped in the middle of
-(`operation`, null = none, missing = not read), and `POST …/git/operation { repo, action, kind, state, confirm? }` continues, skips,
-aborts or quits it (`quit` only when a branch was checked out in the middle of a rebase, `away`: it forgets the rebase and touches nothing). `kind` and `state` are what the client showed; the route reads the repo anew and refuses with 409 and a `code`:
-`OPERATION_NONE`, `OPERATION_CHANGED`, `OPERATION_CONFLICTS`/`OPERATION_UNSTAGED`/`OPERATION_IN_THE_WAY`/`OPERATION_MARKERS` (with
-`files`), `OPERATION_EMPTY`, `OPERATION_ACTION`, `OPERATION_BUSY`; `/git/commit` refuses leftover conflict markers with the same
-`OPERATION_MARKERS` (`../git-conflict-markers.js`). `OPERATION_LOSES` is a question (`error` is its text) that is answered by sending its `confirm` along. A branch switch
-in the middle is `OPERATION_OPEN`. `/git/merge-abort` stays for older apps: it aborts whatever is open and does not ask. Guards
+**An open operation** (`../git-operation.js`): the tree names per repo the merge, rebase, cherry-pick or revert git stopped in
+the middle of (`operation`, null = none, missing = not read, `operationError` says why), and `POST …/git/operation { repo,
+action, kind, state, confirm? }` continues, skips, aborts or quits it (`quit` only when a branch was checked out in the middle
+of a rebase, `away`: it forgets the rebase and touches nothing). `kind` and `state` are what the client showed; the route reads
+the repo anew and refuses with 409 and a `code`: `OPERATION_NONE`, `OPERATION_CHANGED`,
+`OPERATION_CONFLICTS`/`OPERATION_UNSTAGED`/`OPERATION_IN_THE_WAY`/`OPERATION_MARKERS` (with `files`), `OPERATION_EMPTY`,
+`OPERATION_ACTION`, `OPERATION_BUSY`; `/git/commit` refuses leftover conflict markers with the same `OPERATION_MARKERS`
+(`../git-conflict-markers.js`). `OPERATION_LOSES` is a question (`error` is its text) that is answered by sending its `confirm`
+along. A branch switch in the middle is `OPERATION_OPEN`. `/git/merge-abort` stays for older apps: it aborts whatever is open,
+and where the abort would lose something it refuses with the text of the question, which these apps cannot answer. Guards
 `server/backend/test/git-operation.test.js`, `web/test/git-operation.test.mjs`.
 
 **`browser-names.js`:** `describeProfile(dirName)` — name and workspace of an agent browser for the scanner in `../browsers.js`

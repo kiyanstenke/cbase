@@ -940,7 +940,7 @@ struct GitRepoMenu: View {
                 } else if operation.actions.contains("quit") {
                     Button { Task { await m.operate(repo, "quit") } } label: { Label(L(GitOperation.label("quit")), systemImage: "xmark.circle") }
                 }
-            } else if repo.operation == nil && !repo.conflicts.isEmpty {
+            } else if repo.knowsNoOperation && !repo.conflicts.isEmpty {
                 Button(role: .destructive) { Task { await m.mergeAbort(repo) } } label: {
                     Label(L("Abort merge"), systemImage: "xmark.circle")
                 }
@@ -1037,6 +1037,14 @@ struct GitRepoBody: View {
                 GitOperationCard(model: m, repo: repo, operation: operation)
                     .padding(.bottom, 6)
             }
+            if let reason = repo.operationError {
+                Text(L("Whether a merge, rebase, cherry-pick or revert is open could not be read: {reason}", ["reason": reason]))
+                    .cbFont(12.5)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 6)
+                    .accessibilityIdentifier("git-operation-unknown")
+            }
             GitCommitField(model: m, repo: repo, sole: m.repos.count == 1)
                 .padding(.bottom, 6)
 
@@ -1054,7 +1062,7 @@ struct GitRepoBody: View {
                     }
                 }
                 // Otherwise the way out is the card above — a conflict of `stash pop` has none.
-                if repo.operation == nil {
+                if repo.knowsNoOperation {
                     Button(role: .destructive) { Task { await m.mergeAbort(repo) } } label: {
                         Text(L("Abort merge")).cbFont(14, weight: .medium).frame(maxWidth: .infinity, minHeight: 36)
                     }

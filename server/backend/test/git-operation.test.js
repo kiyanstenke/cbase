@@ -22,6 +22,7 @@
 //       file resolved but not staged is committed, and so are a heading of seven "=" and markers one of the sides brings itself.
 //  (16) A conflict in a fixup or squash is a stop like that of a pick (skip is there, untouched it names no file); a merge step of a rebase
 //       with merges carries the subject of the merge.
+//  (17) The old way of the apps refuses where the new one asks; a state that cannot be read says why, and nothing acts on it.
 // COUNTER-TESTS (each shown red once):
 //   runOperation without the comparison of `state`                       => (6) red (the second skip drops another commit)
 //   `alone` without the lock                                             => (6) red
@@ -42,6 +43,7 @@
 //   leftoverMarkers without the comparison with the sides                => (15) red
 //   "continue" without the question for a commit nothing is left of      => (2) red
 //   a fixup read like "edit" · the subject of a merge cut like a pick's  => (16) red
+//   abortOperation without lost() · the script silent about an unreadable file · git.js without operationError  => (17) red
 //   READ_OPERATION missing in the read bundle                            => (1) red in the container and the copy
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/git-operation.test.js
 import assert from "node:assert/strict";
@@ -728,6 +730,36 @@ everywhere("(9) the old way of the apps ends each of the four, and says so when 
   assert.equal(await w.op(), null);
   await w.refused(git.gitMergeAbort(w.root, "", w.opts), "OPERATION_NONE");
 });
+
+everywhere("(17) the old way cannot ask: where work would be lost it refuses with the text of the question", async (w) => {
+  twoBranches(w);
+  for (const kind of ["merge", "rebase", "cherry-pick"]) {
+    assert.throws(() => w.g(kind, "main"));
+    await stage(w, "f.txt", text({ 2: "resolved" }));
+    const asked = await w.refused(w.act("abort"), "OPERATION_LOSES");
+    const old = await w.refused(git.gitMergeAbort(w.root, "", w.opts), "OPERATION_LOSES");
+    assert.equal(old.error, asked.error);
+    assert.deepEqual([(await w.op()).kind, w.read("f.txt")], [kind, text({ 2: "resolved" })]);
+    await w.act("abort", { confirm: asked.confirm });
+  }
+}, ["backend", "container"]);
+
+everywhere("(17) a state that cannot be read is not \"none\": no operation, the reason, and no action", async (w) => {
+  twoBranches(w);
+  assert.throws(() => w.g("merge", "main"));
+  const op = await w.op();
+  const file = path.resolve(w.root, w.g("rev-parse", "--git-path", "MERGE_HEAD"));
+  fs.chmodSync(file, 0);
+  try {
+    if (process.getuid?.() === 0) return; // root reads everything
+    const [repo] = (await git.readGitTree(w.root, w.opts)).repos;
+    assert.ok(!("operation" in repo), "unreadable is told as none");
+    assert.match(repo.operationError, /MERGE_HEAD/);
+    for (const does of [() => w.ask("abort", op), () => git.gitMergeAbort(w.root, "", w.opts), () => git.gitCommit(w.root, "", "x", { ...w.opts, all: true })]) await assert.rejects(does(), /MERGE_HEAD/);
+  } finally { fs.chmodSync(file, 0o644); }
+  await w.ask("abort", op);
+  assert.equal(await w.op(), null);
+}, ["backend", "worktree", "container"]);
 
 test("the older rebase over patches (`--apply`) and the reftable format are read the same way", async () => {
   await inPlace("backend", async (w) => {

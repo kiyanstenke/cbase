@@ -62,14 +62,14 @@ const oneList = run(async (_s, b) => {
   assert.ok(server.includes('"OPERATION_LOSES"') && swift.includes('"OPERATION_LOSES"') && read("web/src/lib/git-operation.ts").includes('"OPERATION_LOSES"'), "the code of the question");
   // Every text the computation can give, translated the same way on both sides.
   const keys = new Set();
-  for (const kind of OPERATION_KINDS) for (const conflicts of [0, 1, 2]) for (const pending of [true, false]) for (const step of [2, null]) for (const onto of ["main", null]) for (const away of [null, "main"]) {
+  for (const kind of OPERATION_KINDS) for (const conflicts of [0, 1, 2, null]) for (const pending of [true, false]) for (const step of [2, null]) for (const onto of ["main", null]) for (const away of [null, "main"]) {
     const op = leaf.normGitOperation(rebase({ kind, conflicts, pending, step, onto, away }));
     for (const w of [leaf.operationTitle(op), leaf.operationProgress(op), leaf.operationHint(op)]) if (w) keys.add(w.key);
     keys.add(leaf.operationName(op));
   }
   assert.ok(keys.size >= 15, `${keys.size} texts`);
   const tables = fs.readdirSync(path.join(repoDir, "mobile/CbaseMobile/Kit")).filter((f) => /^LocDE\w+\.swift$/.test(f)).map((f) => read(`mobile/CbaseMobile/Kit/${f}`)).join("\n");
-  for (const k of [...keys, ...leaf.GIT_OPERATION_ACTIONS.map(leaf.actionLabel), "Abort {operation}"]) {
+  for (const k of [...keys, ...leaf.GIT_OPERATION_ACTIONS.map(leaf.actionLabel), "Abort {operation}", "Whether a merge, rebase, cherry-pick or revert is open could not be read: {reason}"]) {
     assert.ok(DE[k], `no German text on the web: ${k}`);
     assert.ok(tables.includes(`${JSON.stringify(k)}: ${JSON.stringify(DE[k])}`), `no or another German text in the app: ${k}`);
   }
@@ -90,6 +90,19 @@ const hangsOnOperation = run(async (s, b) => {
   await b.until(() => !s.card(), "the card is gone");
   assert.match(s.text(), /Merge Changes/);
   assert.doesNotMatch(s.text(), /Abort/);
+  // Not readable: said so, and nothing is offered. A number of conflicts nobody knows is not "none".
+  s.tree = tree(undefined, [change("a.txt", "conflict")]);
+  s.tree.repos[0].operationError = "sh: no such file";
+  s.reread();
+  const unknown = await b.until(() => b.doc.querySelector("[data-git-operation-unknown]"), "the state could not be read");
+  assert.match(unknown.textContent, /could not be read: sh: no such file/);
+  assert.ok(!s.card());
+  assert.doesNotMatch(s.text(), /Abort/);
+  s.tree = tree(rebase({ conflicts: null }));
+  s.reread();
+  await b.until(() => s.card(), "the card");
+  assert.match(s.card().textContent, /could not be counted/);
+  assert.doesNotMatch(s.card().textContent, /No open conflicts/);
 });
 
 const sendsWhatIsShown = run(async (s, b) => {
@@ -157,6 +170,8 @@ test("(5) the text of a failure stays, and a reason without a card too", () => e
 const SABOTAGES = [
   ["a field is dropped", /exactly what is sent/, oneList, { [LEAF]: [["pending: o.pending === true,", ""]] }],
   ["the card hangs on conflicts", /never happened: continue is free/, hangsOnOperation, { [BAR]: [["{op && <GitOperationCard op={op}", "{op && conflicts.length > 0 && <GitOperationCard op={op}"]] }],
+  ["not readable is not said", /could not be read/, hangsOnOperation, { [BAR]: [["{repo.operationError && <div", "{false && <div"]] }],
+  ["unknown conflicts count as none", /could not be counted/, hangsOnOperation, { [LEAF]: [["if (op.conflicts === null)", "if (false)"]] }],
   ["continue does not wait", /waits for the conflict/, hangsOnOperation, { [CARD]: [[" || (a === \"continue\" && !canContinue(op))", ""]] }],
   ["the state is not sent", /deep-equal/, sendsWhatIsShown, { [BAR]: [["state: op.state, confirm }", "confirm }"]] }],
   ["every action has a button", /skip is not offered/, sendsWhatIsShown, { [LEAF]: [["GIT_OPERATION_ACTIONS.filter((a) => sent.includes(a))", "[...GIT_OPERATION_ACTIONS]"]] }],

@@ -72,6 +72,7 @@ export function operationHint(op: GitOperation): Words {
   if (op.away) return { key: "The branch {branch} was checked out while the rebase was open. Ending the rebase changes no branch and no file.", vars: { branch: op.away } };
   if (op.conflicts === 1) return { key: "One file has conflicts — resolve and stage it, then continue." };
   if (op.conflicts) return { key: "{n} files have conflicts — resolve and stage them, then continue.", vars: { n: op.conflicts } };
+  if (op.conflicts === null) return { key: "The open conflicts could not be counted — “Continue” checks them first." };
   if (!op.pending) return { key: "Git stopped here — change what you need to, then continue." };
   return { key: "No open conflicts — continue to finish this step." };
 }
