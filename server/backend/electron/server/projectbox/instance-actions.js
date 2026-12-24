@@ -32,10 +32,14 @@
 //                                                             both alone; CRLF in the commit where .gitattributes asks for LF) is
 //                                                             409 STILL_OPEN `{ files (cap 50), count }`, never a silent 200, with
 //                                                             a reason only where it was found (`whyStillOpen`). → 200 `{ repo: <repo row after> }`.
-//   POST …/instances/:instance/stack-restart                  work lock; per compose project of the instance (detected like the
-//                                                             restore: the labels of the inner containers, compose-config.js) ONE
+//   POST …/instances/:instance/stack-restart                  work lock; per compose project of the instance of which a container
+//                                                             RUNS (detected like the restore: the labels of the inner containers,
+//                                                             compose-config.js; a stopped stack stays stopped, none running is the
+//                                                             error NO_STACK_RUNS) ONE
 //                                                             `docker compose … up -d --build` IN the instance (docker.js dockerIn,
-//                                                             argument arrays, cap), one after the other. ASYNCHRONOUS: → 202
+//                                                             argument arrays, cap), one after the other; if a service behind a
+//                                                             Compose profile runs, the call names the services (servicesToName).
+//                                                             ASYNCHRONOUS: → 202
 //                                                             `{ instance, action }` at once, the run goes on; progress and result
 //                                                             `{ stacks: [{ project, ok, error }] }` (a failed stack does not drag
 //                                                             the others down) are carried by the event `project/instance` (field
@@ -94,7 +98,7 @@ import { withInstanceOccupancy } from "./instance.js";
 import { actionBegins, actionEnds, actionStatus, actionBetween } from "./instance-action-status.js";
 import { broadcast } from "../runtime/sse.js";
 import { dockerIn } from "./docker.js";
-import { ComposeConfigError, LABEL, composeConfig, configKey, labelsOf } from "./compose-config.js";
+import { ComposeConfigError, LABEL, composeConfig, configKey, configModelArgs, labelsOf } from "./compose-config.js";
 import { insideInspect } from "./restore.js";
 import { withoutSuperseded } from "./serverEnd.js";
 
@@ -474,23 +478,28 @@ async function dismissRun(proj, inst, { repo, files }) {
   return { repo: await rowOf(inst, r) };
 }
 
-/** The compose projects of the instance from the labels of its inner containers → `[{ project, config | error }]`. */
+/** The compose projects of the instance from the labels of its inner containers → `[{ project, config | error, running }]` — `running`: the
+ *  services of which a container runs (empty: the stack is stopped). */
 export function stacksFrom(inspect) {
   const groups = new Map();
+  const into = (key, c, service, entry) => {
+    if (!groups.has(key)) groups.set(key, { ...entry, running: [] });
+    const { running } = groups.get(key);
+    if (c.State?.Running && !running.includes(service)) running.push(service);
+  };
   for (const c of inspect || []) {
     const l = labelsOf(c);
     if (!l[LABEL.project]) continue; // not a compose container
     if (String(l[LABEL.oneoff] || "").toLowerCase() === "true") continue; // `compose run` — no part of the stack
+    const service = String(l[LABEL.service] || "");
     let k;
     try { k = composeConfig(c); }
     catch (e) {
       if (!(e instanceof ComposeConfigError)) throw e;
-      const key = `error:${l[LABEL.project]}`;
-      if (!groups.has(key)) groups.set(key, { project: String(l[LABEL.project]), error: e.message });
+      into(`error:${l[LABEL.project]}`, c, service, { project: String(l[LABEL.project]), error: e.message });
       continue;
     }
-    const key = configKey(k);
-    if (!groups.has(key)) groups.set(key, { project: k.project, config: k });
+    into(configKey(k), c, service, { project: k.project, config: k });
   }
   return [...groups.values()].sort((a, b) => a.project.localeCompare(b.project));
 }
@@ -514,7 +523,18 @@ export function stackRestartNudge(inst) {
   return { action: state, finished: silent };
 }
 
-// The run: per compose project ONE `up -d --build`, one after the other; after each stack an interim status with an event.
+// The services an `up` has to name so that what runs behind a Compose profile is rebuilt too (no label carries the profile; a named service
+// activates its own): all without a profile and the running ones with one. None of those runs ⇒ [] — an `up` without names.
+async function servicesToName(container, s) {
+  const { stdout } = await dockerIn(container, configModelArgs(s.config), { capMs: stackCapMs() });
+  const services = Object.entries(JSON.parse(stdout).services || {});
+  const optional = (d) => Boolean(d?.profiles?.length);
+  if (!services.some(([name, d]) => optional(d) && s.running.includes(name))) return [];
+  return services.filter(([name, d]) => !optional(d) || s.running.includes(name)).map(([name]) => name);
+}
+
+// The run: per RUNNING compose project ONE `up -d --build`, one after the other; after each stack an interim status with an event. A stack
+// that is stopped stays stopped.
 async function stackRestartRun(inst) {
   const pid = String(inst.projectId);
   const name = inst.instance || MAIN;
@@ -525,10 +545,13 @@ async function stackRestartRun(inst) {
   const stacks = [];
   const between = () => { actionBetween(pid, name, { stacks }); reportAction(pid, name); };
   // Without the old containers of a renamed stack: they stand stopped until "Remove old containers", their folder has moved away.
-  for (const s of stacksFrom(withoutSuperseded(pid, inspect))) {
+  const all = stacksFrom(withoutSuperseded(pid, inspect));
+  const active = all.filter((s) => s.running.length);
+  if (all.length && !active.length) throw error(409, "NO_STACK_RUNS", T`No stack is running (${all.map((s) => s.project).join(", ")}) — a stopped one is started in the terminal with "docker compose up -d".`);
+  for (const s of active) {
     if (!s.config) { stacks.push({ project: s.project, ok: false, error: s.error }); between(); continue; }
     try {
-      await dockerIn(container, ["compose", ...s.config.args, "up", "-d", "--build"], { capMs: stackCapMs() });
+      await dockerIn(container, ["compose", ...s.config.args, "up", "-d", "--build", ...await servicesToName(container, s)], { capMs: stackCapMs() });
       stacks.push({ project: s.project, ok: true, error: null });
     } catch (e) {
       stacks.push({ project: s.project, ok: false, error: shorter([e?.message, e?.stderr].filter(Boolean).join("\n")) });

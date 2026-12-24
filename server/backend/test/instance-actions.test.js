@@ -21,6 +21,8 @@
 //       (field `action`, the same `since` — that is how the web dialog recognizes ITS restart). It holds the instance occupancy
 //       "stack-restart": a second restart, branch, dismiss and stop are 409 OCCUPIED, and /api/runs/active counts it as project work
 //       (`state: "action"`, busy) until it ends.
+//   (9) Stack restart touches only what runs: a stopped stack stays stopped, a service behind a Compose profile that runs is rebuilt too
+//       (named in the `up`), one that does not stays off; if no stack runs, the action ends with that sentence and starts nothing.
 //   (4) Without the operating mark 404, a not converted project 409 NOT_CONVERTED, an unknown instance 404 UNKNOWN_INSTANCE, a copy
 //       without snapshot returns `loaded: false` with reason — never an empty list.
 //   (6) Commits of a detached HEAD on no branch: 409 DETACHED_COMMITS, nothing switched; `keep` puts a branch on them first.
@@ -36,6 +38,7 @@
 // restart again (200 `{ stacks }`) => (3) and (2b) red; `checkAction` with `instanceWork(inst.projectId)` without the instance name
 // => (2b) red; `reportAction` without the field `action` in the event => (3) red ("no event `project/instance` carries the action
 // of the restart", over the stream barrier — no hang).
+// `stackRestartRun` over all stacks => (9) red (the stopped one runs); `servicesToName` always [] => (9) red (the profile service not rebuilt).
 // NOT distinguishable (measured): `checkout <x>` instead of `checkout --track -b <x> refs/remotes/<r>/<x>` — git's DWIM creates the
 // branch with upstream just the same; `--track` is the explicit form, the guard holds the result (upstream origin/feat). No time
 // limit: answers are awaited, never a duration.
@@ -348,10 +351,10 @@ test("(3) stack restart: 202 with running action, one `compose … up -d --build
           assert.equal(end.ok, false);
           assert.match(end.error, /^db: .*failed to solve/);
           // On the wire: exactly two `compose up` in the daemon OF the project container, each with the arguments from the labels.
-          const ups = fd.calls({ daemon: c }).filter((a) => a.args[0] === "compose");
+          const ups = fd.calls({ daemon: c }).filter((a) => a.args[0] === "compose" && a.args.includes("up"));
           assert.deepEqual(ups.map((a) => a.args), ["db", "web"].map((pr) => ["compose", "-p", pr, "--project-directory", P, "-f", file, "up", "-d", "--build"]));
           // … and on the host as `exec -u agent <container> docker …`.
-          const execs = fd.calls({ daemon: "host" }).slice(prior).filter((a) => a.args[0] === "exec" && a.args.includes("compose"));
+          const execs = fd.calls({ daemon: "host" }).slice(prior).filter((a) => a.args[0] === "exec" && a.args.includes("compose") && a.args.includes("up"));
           assert.equal(execs.length, 2);
           for (const a of execs) assert.deepEqual(a.args.slice(0, 5), ["exec", "-u", "agent", c, "docker"]);
           // The `up` of the successful stack has its service running.
@@ -644,6 +647,52 @@ test("(8) stack restart: a compose project whose containers are superseded is no
         const end = await waitForTruthy(async () => { const a = (await json(`${ctx.base}/api/projects/${p.id}/instances`)).instances[0].action; return a && !a.running ? a : null; }, "the stack restart is through");
         assert.deepEqual(end.stacks.map((s) => [s.project, s.ok]), [["frontend", true]], JSON.stringify(end));
         assert.equal(Object.values(fd.state(c).container).find((x) => x.id === old)?.status, "exited");
+      });
+    });
+  } finally {
+    fd.cleanUp();
+    fs.rmSync(o.location, { recursive: true, force: true });
+  }
+});
+
+// ── (9) Only what runs, with its profiles ──────────────────────────────────────────────────────────────────────────────────────────
+test("(9) stack restart: a stopped stack stays stopped, a running service behind a profile is rebuilt too; nothing running => the reason", async () => {
+  const img = { image: "web-img", build: { context: "." } };
+  const fd = await fakeDocker({ compose: { web: { app: img, debug: { ...img, profiles: ["debug"] }, tools: { ...img, profiles: ["tools"] } }, off: { app: img } } });
+  const o = gitLocation("cbase-git-in7s9-");
+  try {
+    await withAgentsServer(async (ctx) => {
+      await withEnvironment({ ...o.env, ...ops(fd, o) }, async () => {
+        const P = path.join(ctx.root, "workspace", "stack-in7s9");
+        fs.mkdirSync(P, { recursive: true });
+        const file = path.join(P, "compose.yml");
+        fs.writeFileSync(file, "services: {}\n");
+        const p = await convertedProject(ctx, fd, o, "Only what runs", P);
+        const c = `cbase-p-${p.id}`;
+        const inner = (...a) => dx(fd, "exec", c, "docker", ...a);
+        for (const [stack, service] of [["web", "app"], ["web", "debug"], ["web", "tools"], ["off", "app"]]) {
+          inner("run", "-d", "--name", `${stack}-${service}-1`, "--label", `com.docker.compose.project=${stack}`, "--label", `com.docker.compose.project.working_dir=${P}`,
+            "--label", `com.docker.compose.project.config_files=${file}`, "--label", `com.docker.compose.service=${service}`, "web-img");
+        }
+        inner("stop", "web-tools-1", "off-app-1");
+        const state = () => Object.fromEntries(Object.values(fd.state(c).container).map((x) => [x.name, x.status]));
+        const restart = async () => {
+          const r = await post(`${ctx.base}/api/projects/${p.id}/instances/main/stack-restart`, {});
+          assert.equal(r.status, 202, JSON.stringify(r.body));
+          return waitForTruthy(async () => { const a = (await json(`${ctx.base}/api/projects/${p.id}/instances`)).instances[0].action; return a && !a.running && a.since === r.body.action.since ? a : null; }, "the stack restart is through");
+        };
+        const ups = () => fd.calls({ daemon: c }).filter((a) => a.args[0] === "compose" && a.args.includes("up")).map((a) => a.args.slice(a.args.indexOf("up")));
+        const one = await restart();
+        assert.deepEqual([one.ok, one.stacks.map((s) => [s.project, s.ok])], [true, [["web", true]]], JSON.stringify(one));
+        assert.deepEqual(ups(), [["up", "-d", "--build", "app", "debug"]]);
+        assert.deepEqual(state(), { "web-app-1": "running", "web-debug-1": "running", "web-tools-1": "exited", "off-app-1": "exited" });
+
+        inner("stop", "web-app-1", "web-debug-1");
+        const two = await restart();
+        assert.equal(two.ok, false);
+        assert.match(two.error, /Kein Stack läuft \(off, web\)/);
+        assert.equal(ups().length, 1);
+        assert.ok(Object.values(state()).every((s) => s === "exited"), JSON.stringify(state()));
       });
     });
   } finally {

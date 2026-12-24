@@ -272,6 +272,7 @@ export const DE = {
   "Go on without this commit?": "Ohne diesen Commit fortsetzen?",
   "If they are left over from a conflict, take them out first — nothing has been done yet.": "Sind sie von einem Konflikt übrig, nimm sie erst heraus — es ist noch nichts passiert.",
   "Its commits would otherwise be on no branch.": "Seine Commits lägen sonst auf keinem Branch.",
+  "No stack is running ({}) — a stopped one is started in the terminal with \"docker compose up -d\".": "Kein Stack läuft ({0}) — ein gestoppter wird im Terminal mit „docker compose up -d“ gestartet.",
   "Not kept, because they are links or no regular files: {}{}": "Nicht behalten, weil es Links oder keine gewöhnlichen Dateien sind: {0}{1}",
   "Nothing of its changes is staged.": "Von seinen Änderungen ist nichts gestagt.",
   "The branch \"{}\" goes back to where the rebase began — these commits came onto it since:": "Der Branch „{0}“ wird auf den Stand vor dem Rebase zurückgesetzt — diese Commits kamen seither dazu:",
