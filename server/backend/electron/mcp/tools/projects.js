@@ -60,7 +60,7 @@ const projectTools = [
     handler: async (a) => {
       const pid = await pidFor(a);
       const key = String(a.id);
-      return api("GET", /^\d+$/.test(key) ? `/api/projects/${pid}/context/${enc(key)}` : `/api/projects/${pid}/context/by-slug/${enc(key)}`);
+      return api("GET", /^-?\d+$/.test(key) ? `/api/projects/${pid}/context/${enc(key)}` : `/api/projects/${pid}/context/by-slug/${enc(key)}`);
     },
   },
   {

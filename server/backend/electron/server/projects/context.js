@@ -67,9 +67,8 @@ function validateOkf(b, { slugs, projPath = null, selfSlug = "" }) {
 }
 
 // Resolve linked entries as metadata (traversal without full text); mark dead links.
-function resolveContextLinks(pid, it) {
+function resolveContextLinks(pid, it, slugs = store.projectContextSlugs(pid)) {
   if (!it.links) return undefined;
-  const slugs = store.projectContextSlugs(pid);
   const out = {};
   for (const [kind, targets] of Object.entries(it.links)) {
     out[kind] = targets.map((slug) => {
@@ -78,6 +77,18 @@ function resolveContextLinks(pid, it) {
     });
   }
   return out;
+}
+/**
+ * ONE entry of the workspace knowledge this project has adopted, by its negative id or its slug, in full and read-only (`origin:
+ * "workspace"`) — or null. Only what the list shows (store adoptedWorkspaceContext): a category that is not adopted stays closed.
+ * Its links name slugs of the workspace, so they resolve among the adopted entries.
+ */
+function adoptedContextEntry(proj, idOrSlug) {
+  const adopted = store.adoptedWorkspaceContext(proj.id, proj.workspaceId);
+  const it = adopted.find((e) => (typeof idOrSlug === "number" ? e.id === idOrSlug : Boolean(e.slug) && e.slug === idOrSlug));
+  if (!it) return null;
+  const slugs = new Map(adopted.map((e) => [e.slug, { id: e.id, title: e.title, status: e.status }]));
+  return { ...it, freshness: null, linksResolved: resolveContextLinks(proj.id, it, slugs) };
 }
 // Old file name (without .md, lowercase) → category slug, for the folder migration.
 const FILE_CATEGORY_MAP = {
@@ -166,4 +177,4 @@ async function dumpIntoProject(pid, text, source = "dumpster") {
   return withFormHints({ status: "created", item }, formHints);
 }
 
-export { FILE_CATEGORY_MAP, PROJECT_CATEGORIES, PROJECT_CATEGORY_SLUGS, curateAfterRun, dumpIntoProject, curateHook, firstHeading, markContextWrite, resolveContextLinks, validateOkf };
+export { FILE_CATEGORY_MAP, PROJECT_CATEGORIES, PROJECT_CATEGORY_SLUGS, adoptedContextEntry, curateAfterRun, dumpIntoProject, curateHook, firstHeading, markContextWrite, resolveContextLinks, validateOkf };

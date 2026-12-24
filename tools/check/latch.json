@@ -97,6 +97,7 @@
     "bounded-work.test.js",
     "engine-search-scope.test.js",
     "airlock-session.test.js",
+    "context-entries.test.js",
     "project-switches.test.js",
     "context-search.test.js",
     "cron.test.js",

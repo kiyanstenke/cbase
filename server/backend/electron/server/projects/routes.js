@@ -23,7 +23,7 @@ import * as store from "../store.js";
 import { T } from "../i18n.js";
 import { checkCommandSyntax, checkNow, clearMonitorEvents, currentEventSeq, ServiceInstanceError, ServiceRunningError, serviceRunning, getMonitorEvents, portOccupied, projectResources, checkStartFree, recordAgentRun, serviceStatus, startHeld, startSimple, stopService, serviceNeedsRow, forgetServiceRuns, tailLogAny } from "../services.js";
 import { DIRS } from "../app-state.js";
-import { FILE_CATEGORY_MAP, PROJECT_CATEGORIES, PROJECT_CATEGORY_SLUGS, dumpIntoProject, firstHeading, markContextWrite, resolveContextLinks, validateOkf } from "./context.js";
+import { FILE_CATEGORY_MAP, PROJECT_CATEGORIES, PROJECT_CATEGORY_SLUGS, adoptedContextEntry, dumpIntoProject, firstHeading, markContextWrite, resolveContextLinks, validateOkf } from "./context.js";
 import { formRejectionText, withFormHints, checkContextForm } from "./context-form.js";
 import { NEXT, readBody, readBodyOrEmpty, send } from "../runtime/http.js";
 import { foreignProviderIn } from "../providers/index.js";
@@ -927,7 +927,10 @@ export async function contextProjectRoutes(ctx) {
         const cxs = sub.match(/^\/context\/by-slug\/([a-z0-9-]+)$/);
         if (cxs && m === "GET") {
           const it = store.getProjectContext(pid, cxs[1]);
-          if (!it) return send(res, 404, { error: T`No entry with slug "${cxs[1]}"` });
+          if (!it) {
+            const adopted = adoptedContextEntry(proj, cxs[1]);
+            return adopted ? send(res, 200, adopted) : send(res, 404, { error: T`No entry with slug "${cxs[1]}"` });
+          }
           const out = { ...it, origin: "project" };
           try { out.freshness = fs.existsSync(proj.path) ? await staleInfo(proj.path, it, { instance: instanceForProject(pid) }) : null; } catch { out.freshness = null; }
           out.linksResolved = resolveContextLinks(pid, it);
@@ -964,6 +967,13 @@ export async function contextProjectRoutes(ctx) {
             clearedCommits: before?.commits?.length || 0,
             ...(a.missing.length ? { missingPaths: a.missing } : {}),
           });
+        }
+        // A negative id is an entry adopted from the workspace (store adoptedWorkspaceContext) — readable like any entry of the list,
+        // never writable from here.
+        const cxa = sub.match(/^\/context\/(-\d+)$/);
+        if (cxa && m === "GET") {
+          const adopted = adoptedContextEntry(proj, Number(cxa[1]));
+          return adopted ? send(res, 200, adopted) : send(res, 404, { error: "not found" });
         }
         const cxm = sub.match(/^\/context\/(\d+)$/);
         if (cxm) {

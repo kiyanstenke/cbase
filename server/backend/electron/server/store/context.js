@@ -7,6 +7,9 @@ import { jsonOr, slugifyTitle } from "./_util.js";
 
 
 // ── Context (workspace, OKF light — no repo, hence no git fields) ────────────
+// What a row of the workspace knowledge carries outside this file: everything but its search vector (`embedding*`), which makes up
+// nine tenths of a row and is read by the search alone (getContextEmbeddings below). Every route and tool passes the row on as it is.
+const CONTEXT_COLUMNS = "id, workspace_id, category, title, summary, tags, body, source, created_at, slug, status, owners, links, confidence, updated_at";
 export function insertContext(workspaceId, { category, title, summary, tags, body, source, createdAt,
   slug, status, owners, links, confidence }) {
   const now = createdAt || nowMs();
@@ -23,7 +26,7 @@ export function insertContext(workspaceId, { category, title, summary, tags, bod
   return getContextItem(workspaceId, Number(info.lastInsertRowid));
 }
 export const getContextItem = (workspaceId, id) =>
-  db.prepare("SELECT * FROM context_items WHERE workspace_id = ? AND id = ?").get(workspaceId, id) || null;
+  db.prepare(`SELECT ${CONTEXT_COLUMNS} FROM context_items WHERE workspace_id = ? AND id = ?`).get(workspaceId, id) || null;
 
 export function updateContext(workspaceId, id, fields) {
   const sets = ["updated_at = ?"], vals = [nowMs()];
@@ -46,7 +49,7 @@ export function updateContext(workspaceId, id, fields) {
 }
 
 export function listContext(workspaceId, { category, q, status } = {}) {
-  let sql = "SELECT * FROM context_items WHERE workspace_id = ?";
+  let sql = `SELECT ${CONTEXT_COLUMNS} FROM context_items WHERE workspace_id = ?`;
   const params = [workspaceId];
   if (category) { sql += " AND category = ?"; params.push(category); }
   if (status && status !== "all") { sql += " AND status = ?"; params.push(status); }
