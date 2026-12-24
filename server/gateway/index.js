@@ -14,7 +14,7 @@ import { startupWarnings } from "./startup-warnings.js";
 import { scheduleWakeup } from "./schedule-wakeup.js";
 import { buildStampReader, infoVersionFields } from "./build-info.js";
 import * as containers from "./containers.js";
-import { fetchFromBackend, fetchJsonFromBackend, proxyRequest, activeStreams, trackStream, passThroughUpgradeResponse, closeStreams, destroyWhenLeft } from "./proxy.js";
+import { fetchFromBackend, fetchJsonFromBackend, proxyRequest, activeStreams, trackStream, closeStreams, destroyWhenLeft, bridgeUpgrade, isDevtoolsPath, refuseUpgrade, upgradeRequest } from "./proxy.js";
 import { pushConfiguration, sendTestPush, unwatchBackend, watchBackend } from "./push.js";
 import {
   deviating, lastAdmin, userView, checkAccountDelete, checkCreate, checkPassword, checkPatch, checkResources, ramUnderConsumption, resourcesFields,
@@ -723,6 +723,7 @@ async function handle(req, res) {
     if (p.startsWith("/api/")) {
       // Liveness of the gateway itself — without login (and without waking a container).
       if (p === "/api/health" && m === "GET") return send(res, 200, { ok: true, gateway: true });
+      if (isDevtoolsPath(p)) return send(res, 404, { error: "unknown gateway endpoint" });
       // /api/ingest/* is a path like any other: there is no delivery token any more, 401 without a session — and no B is woken.
       const sess = sessionOf(req);
       if (!sess) return send(res, 401, { error: "not signed in", gateway: true });
@@ -752,8 +753,9 @@ server.requestTimeout = 0;
 server.headersTimeout = 60_000;
 
 // ── Port tunnel: pass the WebSocket upgrade on /api/tunnel through to the container ──
-// The gateway speaks NO WebSocket protocol — it only checks the ticket (or cookie), writes the upgrade request raw to the
-// container and then splices both TCP sockets. Framing is settled between client (undici WebSocket) and backend (ws).
+// The gateway speaks NO WebSocket protocol — it only checks the ticket (or cookie), writes the upgrade request to the container and,
+// once that has answered 101, connects both TCP sockets (proxy.js bridgeUpgrade). Framing is settled between client (undici
+// WebSocket) and backend (ws).
 const tickets = tunnelTickets();
 setInterval(() => tickets.sweep(), 30_000).unref();
 
@@ -769,17 +771,15 @@ async function upgrade(req, socket, head) {
   try {
     const url = requestUrl(req.url);
     if (!url) { socket.destroy(); return; }
-    if (overHttp(req) || fromElsewhere(req)) { socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", () => socket.destroy()); return; }
-    // Two WebSocket paths: port tunnel and Chrome DevTools of the streamed browser. Both are treated identically — spliced raw to
-    // the container; the ends settle framing.
-    const isDevtools = /^\/api\/browsers\/[0-9a-f-]+\/devtools\//.test(url.pathname);
-    // Plus the WebSocket wire of the streamed browser: frames binary, input on the same socket.
-    const isStream = /^\/api\/browsers\/[0-9a-f-]+\/stream$/.test(url.pathname);
-    if (url.pathname !== "/api/tunnel" && !isDevtools && !isStream) { socket.destroy(); return; }
-    // Auth: one-time ticket from the query or (browser clients/DevTools iframe) the session cookie.
+    if (overHttp(req) || fromElsewhere(req)) { refuseUpgrade(socket, 403); return; }
+    // Two WebSocket paths: the port tunnel and the wire of the streamed browser (frames binary, input on the same socket). Both are
+    // treated identically — the ends settle framing.
+    if (url.pathname !== "/api/tunnel" && !/^\/api\/browsers\/[0-9a-f-]+\/stream$/.test(url.pathname)) { refuseUpgrade(socket, 404); return; }
+    if (req.method !== "GET" || String(req.headers.upgrade).toLowerCase() !== "websocket") { refuseUpgrade(socket, 400); return; }
+    // Auth: one-time ticket from the query or (browser clients) the session cookie.
     const session = tickets.take(url.searchParams.get("ticket")) ?? sessionTokenOf(req);
     const userId = users.getSession(session)?.user.id;
-    if (!userId) { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); socket.destroy(); return; }
+    if (!userId) { refuseUpgrade(socket, 401); return; }
 
     const signedIn = () => users.getSession(session)?.user.id === userId;
     const lookEnds = destroyWhenLeft(socket);
@@ -787,37 +787,20 @@ async function upgrade(req, socket, head) {
     if (socket.destroyed) return; // the client left during the wait
     // Signed out, locked, deleted or given a new password during the wait — then no tunnel. closeStreams saw only the sockets
     // already carried in that time; this one would otherwise have stayed open after the lock.
-    if (!signedIn()) {
-      try { socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n"); } catch {}
-      socket.destroy();
-      return;
-    }
+    if (!signedIn()) { refuseUpgrade(socket, 401); return; }
     touch(userId);
     connections.add(session, socket);
     const done = trackStream(userId, socket); // open tunnel = active (idle reaper); closable via closeStreams
 
-    const up = net.connect({ host: "127.0.0.1", port: ready.port }, () => {
-      // Reconstruct the original upgrade request; do not leak the cookie into the container.
-      const h = { ...req.headers, host: `127.0.0.1:${ready.port}` };
-      delete h.cookie;
-      const lines = [`GET ${req.url} HTTP/1.1`];
-      for (const [k, v] of Object.entries(h)) for (const vv of (Array.isArray(v) ? v : [v])) lines.push(`${k}: ${vv}`);
-      up.write(lines.join("\r\n") + "\r\n\r\n");
-      if (head && head.length) up.write(head);
-      socket.pipe(up);
-      // The response without the headers that set something on the user's side (proxy.js): a browser takes cookies from a handshake too.
-      passThroughUpgradeResponse(up, socket);
-    });
+    socket.on("close", () => { done(); touch(userId); });
+
+    const up = net.connect({ host: "127.0.0.1", port: ready.port });
     up.setNoDelay(true);
     socket.setNoDelay?.(true);
     socket.setTimeout?.(0);
     socket.setKeepAlive?.(true, 30_000);
-    const teardown = () => { try { up.destroy(); } catch {} try { socket.destroy(); } catch {} done(); touch(userId); };
-    // A 502 only as the answer to the upgrade — once the backend has spoken, it would land in the middle of the client's frames.
-    up.on("error", () => { if (!up.bytesRead) try { socket.write("HTTP/1.1 502 Bad Gateway\r\n\r\n"); } catch {} teardown(); });
-    up.on("close", teardown);
-    socket.on("error", teardown);
-    socket.on("close", teardown);
+    bridgeUpgrade(up, socket, { head });
+    up.write(upgradeRequest(req, url, ready.port));
   } catch {
     try { socket.destroy(); } catch {}
   }

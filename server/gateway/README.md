@@ -9,7 +9,7 @@ The gateway is the only process that listens on the network. It logs users in, s
 | `index.js` | the process: routes, login and sessions, administration, container lifecycle, serving `web/out` |
 | `schedule-wakeup.js` | which sleeping containers the tick starts for their next scheduled job; a start that failed is tried again, ever more rarely |
 | `outerShell.js` | what `index.js` reads from every request before it decides, as pure functions |
-| `proxy.js` | the streaming reverse proxy to the user container (no buffering, so SSE and uploads pass through); no cookie goes into the container, and its answers neither set anything at the user nor run as a page on the gateway's origin (the DevTools interface excepted, see its header) |
+| `proxy.js` | the streaming reverse proxy to the user container (no buffering, so SSE and uploads pass through); no cookie and no Authorization goes into the container; of its answers only the headers on a list come back, no redirect, and no document that could run a script on the gateway's origin; an upgrade is connected through only after the container's 101 |
 | `containers.js` | one container and named volumes per user over the docker CLI; `docker inspect` is the source of truth |
 | `users.js` | users and sessions in the gateway's own SQLite database (scrypt passwords, only token hashes stored) |
 | `resources.js`, `cbase-share.js` | RAM and CPU per user container as a computation; the server share of all user containers |

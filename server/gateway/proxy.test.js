@@ -5,8 +5,8 @@
 // carries a cookie, whatever its path, spelling or method — formerly only those below /api/browsers/<id>/devtools/ did without. The
 // login at the gateway happens BEFORE proxyRequest (index.js sessionOf), the backend reads no cookie. The upgrades: index.test.js.
 //
-// Sabotage: `delete headers.cookie;` only for isDevtoolsPath(req.url) (the former rule) => the first test red ("/api/projects: the
-// session cookie reached the container").
+// Sabotage: requestHeaders without `k !== "cookie"` => the first test red ("the session cookie reached the container"); without
+// `k !== "authorization"` => red there too; `path: req.url` instead of backendPath => "the path the gateway has read" red.
 //
 // No clock: waits on the response; every connection is closed in the finally (closeAllConnections before close).
 import assert from "node:assert/strict";
@@ -16,7 +16,7 @@ import net from "node:net";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
-  DEVTOOLS_RESPONSE_FORBIDDEN, answerHeaders, isDevtoolsPath, isDocumentType, withoutForbiddenHeaders, proxyRequest, rawHeaderWithoutForbidden, passThroughUpgradeResponse, destroyWhenLeft,
+  ANSWER_HEADERS, answerHeaders, answerStatus, isDevtoolsPath, isDocumentType, openConnections, proxyRequest, switchingHead, bridgeUpgrade, destroyWhenLeft,
 } from "./proxy.js";
 import * as inBackend from "../../server/backend/electron/server/runtime/response-header.js";
 import { SANDBOX_CSP, servingHeader } from "../../server/backend/electron/server/runtime/serving.js";
@@ -36,10 +36,10 @@ function retrieval(port, path, header, method = "GET") {
   });
 }
 
-test("no /api/* request carries a cookie into the container — whatever the path, its spelling, the header's spelling or the method; the other headers pass on", async () => {
+test("no /api/* request carries a cookie or an Authorization into the container — whatever the path, its spelling, the header's spelling or the method; the other headers pass on", async () => {
   const seen = [];
   const backend = http.createServer((req, res) => {
-    seen.push({ raw: req.rawHeaders.join("\n"), accept: req.headers.accept ?? null });
+    seen.push({ raw: req.rawHeaders.join("\n"), accept: req.headers.accept ?? null, url: req.url });
     res.writeHead(200, { "Content-Type": "text/plain" });
     res.end("ok");
   });
@@ -53,10 +53,10 @@ test("no /api/* request carries a cookie into the container — whatever the pat
       "/api/%70rojects", "/api//projects", "//x/api/projects",
     ]) {
       for (const [name, method] of [["Cookie", "GET"], ["cookie", "POST"], ["COOKIE", "HEAD"]]) {
-        const r = await retrieval(gPort, path, { [name]: ["cbase_gw=SECRET", "other=1"], Accept: "text/html" }, method);
+        const r = await retrieval(gPort, path, { [name]: ["cbase_gw=SECRET", "other=1"], Authorization: "Basic SECRET", Accept: "text/html" }, method);
         assert.equal(r.status, 200, path);
         const g = seen.at(-1);
-        assert.doesNotMatch(g.raw, /cookie|SECRET|other=1/i, `${method} ${path}: the session cookie reached the container`);
+        assert.doesNotMatch(g.raw, /cookie|authorization|SECRET|other=1/i, `${method} ${path}: the session cookie reached the container`);
         assert.equal(g.accept, "text/html", `${path}: the rest of the header passes on`);
       }
     }
@@ -66,19 +66,36 @@ test("no /api/* request carries a cookie into the container — whatever the pat
   }
 });
 
+test("the path the gateway has read is the path the backend gets — no spelling is one thing here and another there; a query stays as it is", async () => {
+  const seen = [];
+  const backend = http.createServer((req, res) => { seen.push(req.url); res.end(); });
+  const bPort = await listen(backend);
+  const gateway = http.createServer((req, res) => proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} }));
+  const gPort = await listen(gateway);
+  try {
+    for (const path of ["/api/browsers/0-0/devtools/../stream", "/api/a/%2e%2e/b", "//x/api/c?q=a/../b&n=%2F"]) assert.equal((await retrieval(gPort, path, {})).status, 200);
+    assert.deepEqual(seen, ["/api/browsers/0-0/stream", "/api/b", "/api/c?q=a/../b&n=%2F"]);
+  } finally {
+    await to(gateway);
+    await to(backend);
+  }
+});
+
 // ── the ANSWER ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// An answer of the container arrives on the gateway's origin, next to /gw/*. The gateway drops the lines with which it would SET
-// something at the user, forbids sniffing, and gives everything a browser would open as a document an opaque origin without scripts —
-// in addition to the policy the backend sends. The backend strips the same list from what it passes on from a project container
-// (runtime/response-header.js) — bound here.
-// Sabotage (proxy.js): withoutForbiddenHeaders only for the DevTools path (the former rule) => "comes without Set-Cookie …" red; the
-// sandbox only when the backend sent no policy of its own => "a policy of the backend" red; isDocumentType without `!m ||` => "missing"
-// red; without the 304 branch => the 304 test red; the exception for every path => the document test red.
+// An answer of the container arrives on the gateway's origin, next to /gw/*. The gateway passes on the headers the clients need and no
+// other, no redirect, forbids sniffing, and gives everything a browser would open as a document an opaque origin without scripts — in
+// addition to the policy the backend sends.
+// Sabotage (proxy.js): answerHeaders over all of `headers` instead of ANSWER_HEADERS => "carries only the headers" red; answerStatus
+// letting a 3xx through => "a redirect" red; a header struck from ANSWER_HEADERS => "every header the backend sets" red; the sandbox
+// only when the backend sent no policy of its own => "a policy of the backend" red; isDocumentType without `!m ||` => "missing" red;
+// without the 304 branch => the 304 test red.
 const MALICIOUS = {
   "Set-Cookie": "cbase_session=FROM-CONTAINER; Path=/; HttpOnly", "Set-Cookie2": "x=1", "Clear-Site-Data": "\"cookies\"",
   Refresh: "0; url=https://foreign.example/", Link: "</b.js>; rel=preload", "Service-Worker-Allowed": "/",
+  Location: "/gw/logout", "Content-Location": "/gw/me", "WWW-Authenticate": "Basic realm=\"your password\"", "Proxy-Authenticate": "Basic realm=\"x\"",
+  "Strict-Transport-Security": "max-age=0", NEL: "{\"report_to\":\"g\",\"max_age\":31536000}", "Report-To": "{\"group\":\"g\"}", "Reporting-Endpoints": "g=\"https://foreign.example\"",
+  "Alt-Svc": "h3=\":9\"", "Accept-CH": "Sec-CH-UA-Full-Version", "Critical-CH": "Sec-CH-UA", "Access-Control-Allow-Origin": "*", "X-Unknown-Tomorrow": "1",
 };
-const ROWS = ["set-cookie", "set-cookie2", "clear-site-data", "refresh", "link", "service-worker-allowed"];
 // One turn of the event loop — an ordering, no deadline (PassThrough forwards within the same turn).
 const round = () => new Promise((r) => setImmediate(r));
 
@@ -94,26 +111,106 @@ function retrievalWithHeader(port, path) {
   });
 }
 
-test("every /api/* answer comes without Set-Cookie, Set-Cookie2, Clear-Site-Data, Refresh, Link, Service-Worker-Allowed and with nosniff; the rest of the header passes on", async () => {
+test("an /api/* answer carries only the headers the clients need, and nosniff; what the gateway has set itself stays", async () => {
+  const useful = { "content-disposition": "attachment; filename=x", "cache-control": "no-store", etag: "\"e\"", "accept-ranges": "bytes", vary: "Accept-Encoding", allow: "GET" };
   const backend = http.createServer((req, res) => {
-    res.writeHead(200, { "Content-Type": "text/plain", "X-Stays": "yes", "X-Content-Type-Options": "sniff-it", ...MALICIOUS });
+    res.writeHead(200, { "Content-Type": "text/plain", "Content-Length": 2, "X-Content-Type-Options": "sniff-it", ...useful, ...MALICIOUS });
     res.end("ok");
   });
   const bPort = await listen(backend);
-  const gateway = http.createServer((req, res) => proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} }));
+  const gateway = http.createServer((req, res) => {
+    res.setHeader("strict-transport-security", "max-age=31536000"); // index.js handle, behind TLS
+    proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} });
+  });
   const gPort = await listen(gateway);
   try {
-    for (const path of ["/api/projects", "/api/events", "/api/browsers/0f0f-1/devtools/inspector.html?ws=x", "/api/projects/../browsers/0f0f-1/devtools/a.js"]) {
-      const r = await retrievalWithHeader(gPort, path);
-      assert.equal(r.status, 200);
-      for (const k of ROWS) assert.equal(r.header[k], undefined, `${path}: ${k} reached the user`);
-      assert.equal(r.header["x-content-type-options"], "nosniff", path);
-      assert.equal(r.header["x-stays"], "yes", "the rest of the header passes on");
+    for (const path of ["/api/projects", "/api/events", "/api/browsers/0f0f-1/x"]) {
+      const { status, header } = await retrievalWithHeader(gPort, path);
+      assert.equal(status, 200);
+      const { date, connection, ...rest } = header; // Node's own
+      assert.ok(date && connection);
+      assert.deepEqual(rest, { "strict-transport-security": "max-age=31536000", "x-content-type-options": "nosniff", "content-type": "text/plain", "content-length": "2", ...useful }, path);
     }
   } finally {
     await to(gateway);
     await to(backend);
   }
+});
+
+test("a redirect of the container is a 502 without its target, whatever the method; 304 and every other answer keep their status", async () => {
+  let status = 200;
+  const backend = http.createServer((req, res) => { req.resume(); res.writeHead(status, { Location: "/gw/logout", "Content-Type": "text/plain" }); res.end(); });
+  const bPort = await listen(backend);
+  const gateway = http.createServer((req, res) => proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} }));
+  const gPort = await listen(gateway);
+  try {
+    for (const method of ["GET", "POST", "DELETE"]) {
+      for (status of [300, 301, 302, 303, 305, 307, 308, 399, 600, 999]) assert.equal((await retrieval(gPort, "/api/x", {}, method)).status, 502, `${method} ${status}`);
+      for (status of [200, 201, 204, 206, 304, 400, 401, 404, 409, 413, 416, 500, 503]) assert.equal((await retrieval(gPort, "/api/x", {}, method)).status, status, method);
+    }
+    status = 307;
+    assert.equal((await retrievalWithHeader(gPort, "/api/x")).header.location, undefined);
+    assert.deepEqual([0, 99, 101, 199].map(answerStatus), [0, 0, 0, 0]);
+  } finally {
+    await to(gateway);
+    await to(backend);
+  }
+});
+
+// The list is an allowlist, so a header a new route sets would vanish without a word. This reads the backend's sources: every header
+// name in a writeHead or setHeader, in the object literals named there, in the calls that hand one on (supplyFile, supplyBytes) and in
+// the functions that build one (servingHeader …). A writeHead with something else is red as well: teach this test to read it.
+test("every header the backend sets on an answer is one the gateway passes on, or is named here with its reason", () => {
+  const NOT_PASSED = {
+    connection: "how one connection is run ends at the gateway",
+    "x-content-type-options": "the gateway sets it itself",
+    "x-cbase-fenced": "only on answers to a project's network, which do not come through the gateway (projectbox/fence.js)",
+  };
+  // Answers that do not come through proxyRequest, or are built from another answer's headers — each looked at by hand.
+  const NOT_READ = {
+    "preview/rewrite-proxy.js": "a listener of its own for previews and public addresses, on another origin",
+    "projectbox/fence.js": "hands on what a route has set (`filteredHeader`)",
+  };
+  const root = new URL("../../server/backend/electron/server/", import.meta.url);
+  const passed = new Set(ANSWER_HEADERS);
+  const seen = new Set();
+  const foreign = [];
+  // The text from an opening bracket to its closing one (strings and template literals with brackets do not occur in header literals).
+  const bracketed = (text, from) => {
+    let depth = 0;
+    for (let i = from; i < text.length; i++) {
+      if ("([{".includes(text[i])) depth++;
+      else if (")]}".includes(text[i]) && --depth === 0) return text.slice(from, i + 1);
+    }
+    return "";
+  };
+  for (const file of fs.readdirSync(root, { recursive: true }).filter((f) => f.endsWith(".js") && !NOT_READ[f])) {
+    const text = fs.readFileSync(new URL(file, root), "utf8").replace(/^\s*\/\/.*$/gm, "");
+    const parts = [];
+    for (const m of text.matchAll(/\.setHeader\(\s*["'`]([^"'`]+)/g)) parts.push(`{"${m[1]}":`);
+    for (const m of text.matchAll(/\.writeHead\(|\bsupply(?:File|Bytes)\((?=res, )/g)) {
+      const call = bracketed(text, m.index + m[0].length - 1);
+      parts.push(call);
+      if (m[0] !== ".writeHead(") continue;
+      for (const [, name] of call.matchAll(/(?:,\s*|\.\.\.\(?)((?!false\b)[a-z]\w*)\s*[,)}]/g)) {
+        if (!new RegExp(`(?:const|let) ${name} = \\{`).test(text)) foreign.push(`${file}: writeHead takes \`${name}\`, which this test cannot read`);
+        for (const d of text.matchAll(new RegExp(`(?:const|let) ${name} = (?=\\{)`, "g"))) parts.push(bracketed(text, d.index + d[0].length));
+        for (const d of text.matchAll(new RegExp(`\\b${name}\\[("[^"]+")\\] =`, "g"))) parts.push(`{${d[1]}:`);
+      }
+    }
+    for (const m of text.matchAll(/function (?:serving|download|disposition)Header\b[^{]*(?=\{)/g)) parts.push(bracketed(text, m.index + m[0].length));
+    for (const part of parts) {
+      // A quoted key, or a bare one spelled like a header (`ETag:`, `Vary:`).
+      for (const m of part.matchAll(/(?<=[{,]\s*)(?:["']([A-Za-z][\w-]*)["']|([A-Z][A-Za-z]*))\s*:/g)) {
+        const name = (m[1] ?? m[2]).toLowerCase();
+        seen.add(name);
+        if (!passed.has(name) && !NOT_PASSED[name]) foreign.push(`${file}: ${name}`);
+      }
+    }
+  }
+  assert.deepEqual(foreign, []);
+  // The reading itself: it has found everything on the list — a list entry nobody sets any more goes, too.
+  assert.deepEqual([...passed, ...Object.keys(NOT_PASSED)].filter((k) => !seen.has(k)), []);
 });
 
 test("a document from the container gets an opaque origin without scripts, in addition to the backend's own policy; what the clients show and load stays as the backend sent it", async () => {
@@ -156,32 +253,31 @@ test("a document from the container gets an opaque origin without scripts, in ad
     }
     const part = await ask({ "Content-Type": "video/mp4", "Content-Range": "bytes 0-3/9", "Content-Length": 4 }, { status: 206 });
     assert.deepEqual([part["content-range"], part["content-length"]], ["bytes 0-3/9", "4"]);
-    // The one exception: the DevTools interface, whatever spells the path — and nothing that only looks like it.
-    const html = { "Content-Type": "text/html" };
-    for (const path of ["/api/browsers/0f0f-1/devtools/inspector.html?ws=x", "/api/projects/../browsers/0f0f-1/devtools/inspector.html"]) {
-      assert.deepEqual(policies(await ask(html, { path })), [], path);
-    }
-    for (const path of ["/api/browsers/0f0f-1/devtools/../../../chats", "/api/browsersx/devtools/a", "/api/browsers/a/devtoolsx", "/api/x?/api/browsers/a/devtools/", "//[/api/browsers/a/devtools/"]) {
-      assert.deepEqual(policies(await ask(html, { path })), ["sandbox"], path);
-    }
   } finally {
     await to(gateway);
     await to(backend);
   }
 });
 
-// Sabotage: `ur.statusCode || 502` (the former rule) => red ("Invalid status code: 99" as an uncaught exception).
-test("a status that is none is a 502 — it does not end the gateway", async () => {
-  const backend = net.createServer((s) => { s.on("error", () => {}); s.once("data", () => s.end("HTTP/1.1 099 x\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok")); });
-  const bPort = await listen(backend);
-  const gateway = http.createServer((req, res) => proxyRequest(req, res, { port: bPort, userId: "u1", onActivity: () => {} }));
+// Sabotage: the request built outside the try (proxy.js proxyRequest) => red (an uncaught ERR_INVALID_CHAR); the catch without `refuse`
+// => red (no answer, and the connection stays counted).
+test("a request Node refuses to pass on is a 400, and nothing of it stays counted", async () => {
+  const gateway = http.createServer((req, res) => {
+    req.headers["x-bad"] = "a\nb"; // Node's parser lets no such value in today
+    proxyRequest(req, res, { port: 1, userId: "u-bad", onActivity: () => {} });
+  });
   const gPort = await listen(gateway);
   try {
-    assert.equal((await retrieval(gPort, "/api/x", {})).status, 502);
-  } finally {
-    await to(gateway);
-    await to(backend);
-  }
+    for (const method of ["GET", "POST"]) assert.equal((await retrieval(gPort, "/api/x", {}, method)).status, 400);
+    assert.equal(openConnections("u-bad"), 0);
+  } finally { await to(gateway); }
+});
+
+test("the DevTools path, by its normalised name (index.js answers 404)", () => {
+  for (const [path, is] of [
+    ["/api/browsers/0f0f-1/devtools", true], ["/api/browsers/0f0f-1/devtools/inspector.html", true], ["/api/browsers/x/devtools/page/1", true],
+    ["/api/browsersx/devtools/a", false], ["/api/browsers/a/devtoolsx", false], ["/api/browsers/a/stream", false], ["/x/api/browsers/a/devtools", false],
+  ]) assert.equal(isDevtoolsPath(path), is, path);
 });
 
 test("a 304 changes neither type nor policy of the answer the browser has stored", () => {
@@ -190,49 +286,95 @@ test("a 304 changes neither type nor policy of the answer the browser has stored
   assert.equal(isDocumentType(undefined), true);
 });
 
-test("passThroughUpgradeResponse — the 101 without the forbidden lines, also across chunk boundaries; the frames after it unchanged; a header over the cap ends both", async () => {
-  const up = new PassThrough();
-  const client = new PassThrough();
-  let out = "";
-  client.on("data", (d) => { out += d; });
-  passThroughUpgradeResponse(up, client);
-  up.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSet-Coo");
-  await round();
-  assert.equal(out, "", "something went out before the header ended");
-  up.write("kie: cbase_session=FROM-CONTAINER\r\nConnection: Upgrade\r\nClear-Site-Data: \"*\"\r\n  \"storage\"\r\n");
-  up.write("Link: <x>\r\nSec-WebSocket-Accept: abc\r\n\r\nFRAME-1");
-  await round();
-  assert.equal(out, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: abc\r\n\r\nFRAME-1");
-  up.write("FRAME-2 Set-Cookie: stays, this is a frame\r\n\r\n");
-  await round();
-  assert.ok(out.endsWith("FRAME-1FRAME-2 Set-Cookie: stays, this is a frame\r\n\r\n"), "the data stream after the header passes through raw");
-
-  // The cap: a header without an end beyond `cap` bytes => both sides closed, nothing written.
-  const up2 = new PassThrough();
-  const client2 = new PassThrough();
-  let aus2 = "";
-  client2.on("data", (d) => { aus2 += d; });
-  passThroughUpgradeResponse(up2, client2, { cap: 16 });
-  up2.write("HTTP/1.1 101 x\r\nSet-Cookie: aaaaaaaaaaaaaaaa");
-  await round();
-  assert.equal(up2.destroyed && client2.destroyed, true, "over the cap the sockets stayed open");
-  assert.equal(aus2, "");
+// ── an UPGRADE ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Sabotage (proxy.js): switchingHead that also splits at a bare LF or drops a line it cannot read instead of refusing => "strictly" red;
+// without the check of `upgrade` => red; bridgeUpgrade with `socket.pipe(up)` from the start => "nothing of the client" red; without
+// the cap => "over the cap" red; without the clock => "in time" red; the switchingHead of one side changed alone => "the same" red.
+const HEAD = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade";
+const NO_SWITCH = {
+  "another status": "HTTP/1.1 200 OK\r\nUpgrade: websocket", "a refusal": "HTTP/1.1 404 Not Found", "HTTP/1.0": "HTTP/1.0 101 x\r\nUpgrade: websocket",
+  "an early hint first": "HTTP/1.1 103 Early Hints\r\nLink: <x>", "a blank line first": `\r\n${HEAD}`, "no upgrade": "HTTP/1.1 101 x\r\nConnection: Upgrade",
+  "another protocol": "HTTP/1.1 101 x\r\nUpgrade: h2c", "a bare LF": `${HEAD}\r\nX-A: 1\nSet-Cookie: cbase_gw=a`, "a bare CR": `${HEAD}\r\nX-A: 1\rSet-Cookie: cbase_gw=a`,
+  "a bare LF in an allowed line": `${HEAD}\r\nSec-WebSocket-Accept: a\nSet-Cookie: b`, "a NUL": `${HEAD}\r\nX-A: \0`, "a folded line": `${HEAD}\r\nX-A: 1\r\n Set-Cookie: b`,
+  "a blank before the colon": `${HEAD}\r\nX-A : 1`, "no colon": `${HEAD}\r\nX-A`, "an empty name": `${HEAD}\r\n: 1`, "a line twice": `${HEAD}\r\nSec-WebSocket-Accept: a\r\nSec-WebSocket-Accept: b`,
+  "a LF in the status line": `HTTP/1.1 101 x\nSet-Cookie: a\r\nUpgrade: websocket`, "nothing": "",
+};
+test("an upgrade's head is read strictly and written anew: only a WebSocket's 101, only its own lines — gateway and backend the same", () => {
+  assert.equal(switchingHead.toString(), inBackend.switchingHead.toString(), "the two copies differ");
+  for (const [name, head] of Object.entries(NO_SWITCH)) assert.equal(switchingHead(head), null, name);
+  const malicious = Object.entries(MALICIOUS).map(([k, v]) => `${k}: ${v}`).join("\r\n");
+  assert.equal(switchingHead(`HTTP/1.1 101 Any\r\nUPGRADE:WebSocket\r\nconnection: keep-alive, upgrade\r\n${malicious}\r\nsec-websocket-accept: abc= \r\nSec-WebSocket-Protocol: p\r\nSec-WebSocket-Extensions: e; x=1`),
+    `${HEAD}\r\nSec-WebSocket-Accept: abc=\r\nSec-WebSocket-Protocol: p\r\nSec-WebSocket-Extensions: e; x=1\r\n\r\n`);
 });
 
-test("gateway and backend strip the SAME lines the same way (bound); index.js filters every upgrade", () => {
-  assert.deepEqual([...DEVTOOLS_RESPONSE_FORBIDDEN], ROWS);
-  assert.deepEqual([...DEVTOOLS_RESPONSE_FORBIDDEN], [...inBackend.FORBIDDEN_RESPONSE_HEADERS]);
-  const header = { "Set-Cookie": ["a=1"], "CLEAR-SITE-DATA": "*", link: "<x>", refresh: "0", "service-worker-allowed": "/", "set-cookie2": "c", "content-type": "text/html", etag: "e" };
-  assert.deepEqual(withoutForbiddenHeaders(header), inBackend.withoutForbiddenHeaders(header));
-  assert.deepEqual(withoutForbiddenHeaders(header), { "content-type": "text/html", etag: "e" });
-  const raw = "HTTP/1.1 101 x\r\nUpgrade: websocket\r\nset-cookie : a\r\n\tcontinued\r\nLink: <x>\r\nX-Stays: 1\r\n follows";
-  assert.equal(rawHeaderWithoutForbidden(raw), inBackend.rawHeaderWithoutForbidden(raw));
-  assert.equal(rawHeaderWithoutForbidden(raw), "HTTP/1.1 101 x\r\nUpgrade: websocket\r\nX-Stays: 1\r\n follows");
-  // No unfiltered path of an upgrade response in index.js (the filtered one is walked in index.test.js).
-  const index = fs.readFileSync(new URL("./index.js", import.meta.url), "utf8");
-  assert.equal((index.match(/passThroughUpgradeResponse\(up, socket\)/g) || []).length, 1);
-  assert.doesNotMatch(index, /up\.pipe\(socket\)/);
-});
+// Two connected sockets: `[ours, theirs]`, with what arrives at the far end as `theirs.text` and its close as `theirs.whenClosed`. Ours is
+// the accepted one towards the client and the connecting one towards the container, as in the gateway.
+async function socketPair(server, port, { toContainer = false } = {}) {
+  const accepting = new Promise((r) => server.once("connection", r));
+  const connecting = net.connect(port, "127.0.0.1");
+  const [ours, theirs] = toContainer ? [connecting, await accepting] : [await accepting, connecting];
+  ours.on("error", () => ours.destroy());
+  for (const one of [ours, theirs]) server.on("done", () => one.destroy());
+  theirs.on("error", () => {});
+  theirs.on("end", () => theirs.end());
+  theirs.text = "";
+  const waiting = [];
+  theirs.on("data", (d) => { theirs.text += d.toString("latin1"); for (const w of [...waiting]) if (theirs.text.includes(w.part)) { waiting.splice(waiting.indexOf(w), 1); w.r(); } });
+  theirs.gets = (part) => (theirs.text.includes(part) ? Promise.resolve() : new Promise((r) => waiting.push({ part, r })));
+  theirs.whenClosed = new Promise((r) => theirs.on("close", r));
+  return [ours, theirs];
+}
+
+for (const [where, bridge] of [["gateway", bridgeUpgrade], ["backend", inBackend.bridgeUpgrade]]) {
+  test(`${where}: nothing of the client reaches the container before its 101; then both ways are open; anything but a 101 ends both with an answer of our own`, async () => {
+    const server = net.createServer({ allowHalfOpen: true }).setMaxListeners(0); // as an http server's sockets
+    const port = await listen(server);
+    try {
+      const [socket, client] = await socketPair(server, port);
+      const [up, container] = await socketPair(server, port, { toContainer: true });
+      client.write("EARLY-1 ");
+      bridge(up, socket, { head: Buffer.from("HEAD ") });
+      container.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSet-Coo");
+      container.write("kie: cbase_gw=FROM-CONTAINER\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: abc\r\n");
+      while (up.bytesRead < 130) await round();
+      assert.equal(client.text + container.text, "", "something went through before the head ended");
+      container.write("\r\nFRAME-1");
+      await client.gets("FRAME-1");
+      assert.equal(client.text, `${HEAD}\r\nSec-WebSocket-Accept: abc\r\n\r\nFRAME-1`);
+      client.write("LATE");
+      await container.gets("LATE");
+      assert.equal(container.text, "HEAD EARLY-1 LATE", "in the order the client sent it");
+      container.write("FRAME-2 Set-Cookie: stays, this is a frame\r\n\r\n");
+      await client.gets("this is a frame\r\n\r\n");
+      container.destroy();
+      await client.whenClosed;
+      assert.ok(client.text.endsWith("this is a frame\r\n\r\n"), "an HTTP answer in the middle of the frames");
+
+      for (const [name, head] of [...Object.entries(NO_SWITCH), ["over the cap", `${HEAD}\r\nX-A: ${"a".repeat(20_000)}`]]) {
+        const [s, c] = await socketPair(server, port);
+        const [u, k] = await socketPair(server, port, { toContainer: true });
+        c.write("GET /gw/me HTTP/1.1\r\nCookie: cbase_gw=OTHER\r\n\r\n"); // what a proxy in front would send next on this connection
+        bridge(u, s);
+        k.write(Buffer.from(`${head}\r\n\r\nBODY`, "latin1"));
+        await Promise.all([c.whenClosed, k.whenClosed]);
+        assert.match(c.text, /^HTTP\/1\.1 (502 Bad Gateway|404 Not Found)\r\nConnection: close\r\nContent-Length: 0\r\n\r\n$/, name);
+        assert.equal(k.text, "", `${name}: the container got what came after the upgrade`);
+      }
+      // A container that never says anything, one that hangs up, and a client that leaves.
+      const [s1, c1] = await socketPair(server, port);
+      const [u1, k1] = await socketPair(server, port, { toContainer: true });
+      bridge(u1, s1, { deadlineMs: 1 });
+      await Promise.all([c1.whenClosed, k1.whenClosed]);
+      assert.match(c1.text, /^HTTP\/1\.1 50[24] /, "in time");
+      const [s2, c2] = await socketPair(server, port);
+      const [u2, k2] = await socketPair(server, port, { toContainer: true });
+      bridge(u2, s2);
+      k2.destroy();
+      await c2.whenClosed;
+      assert.match(c2.text, /^HTTP\/1\.1 502 /);
+    } finally { server.emit("done"); await to(server); }
+  });
+}
 
 // ── a response the backend breaks off ─────────────────────────────────────────────────────────────────────────────────────────
 // `ur.pipe(res)` ends the client only at a complete end: a backend that broke off midway (crash, container swap, failed archive)

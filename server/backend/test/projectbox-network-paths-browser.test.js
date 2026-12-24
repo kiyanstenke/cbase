@@ -87,7 +87,7 @@ import {
   listBrowsers, PROFILES_PER_ROOT, proxyDevtools, startAgentScan,
 } from "../electron/server/browsers.js";
 import { revision as revisionValue, revisionFromVersion } from "../electron/server/projectbox/devtools-ui.js";
-import { rawHeaderWithoutForbidden, FORBIDDEN_RESPONSE_HEADERS } from "../electron/server/runtime/response-header.js";
+import { switchingHead, FORBIDDEN_RESPONSE_HEADERS } from "../electron/server/runtime/response-header.js";
 import { debugLaunch, debugStop, debugSubscribe } from "../electron/server/debug.js";
 import { openEscalations, openCatchUpKills, setInProjectSeam } from "../electron/server/runtime/inProject.js";
 import { dockerKind, dockerProgram } from "../electron/server/projectbox/docker.js";
@@ -947,7 +947,7 @@ test("(T12) if no UI fits in B, B shows a notice - version differs, version unre
 });
 
 // ── (T13) the version and the answer head - pure ──────────────────────────────────────────────────────────────────────
-test("(T13) revisionValue/revisionFromVersion read only what looks like a Chromium version; rawHeaderWithoutForbidden strips every spelling with its continuation", () => {
+test("(T13) revisionValue/revisionFromVersion read only what looks like a Chromium version; switchingHead writes the instance's 101 anew and takes no head it cannot read", () => {
   assert.deepEqual(revisionValue("Chrome/154.0.8037.92", "@334b65d254ccc35df4fca82706d1753227b01039"),
     { number: "154.0.8037.92", revision: "334b65d254ccc35df4fca82706d1753227b01039", key: "154.0.8037.92@334b65d254ccc35df4fca82706d1753227b01039" });
   // Measured on Chrome 154: /json/version carries the same revision in the bracket of WebKit-Version.
@@ -958,9 +958,10 @@ test("(T13) revisionValue/revisionFromVersion read only what looks like a Chromi
     assert.equal(revisionValue(p, r), null, `${p} ${r}`);
   }
   assert.deepEqual([...FORBIDDEN_RESPONSE_HEADERS].sort(), [...MALICIOUS_ROWS].sort());
-  const raw = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "SET-COOKIE: a=1", "set-cookie : b=2", "  ; Path=/", "Clear-Site-Data: \"*\"",
-    "Connection: Upgrade", "Link: <x>", "Refresh: 0", "Service-Worker-Allowed: /", "Set-Cookie2: c", "Sec-WebSocket-Accept: abc"].join("\r\n");
-  assert.equal(rawHeaderWithoutForbidden(raw), ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Accept: abc"].join("\r\n"));
+  // Every spelling: server/gateway/proxy.test.js, which holds this function and the gateway's equal.
+  const rows = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "SET-COOKIE: a=1", "Clear-Site-Data: \"*\"", "Connection: Upgrade", "Link: <x>", "Sec-WebSocket-Accept: abc"];
+  assert.equal(switchingHead(rows.join("\r\n")), "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: abc\r\n\r\n");
+  assert.equal(switchingHead([...rows, "X-A: 1\nSet-Cookie: b"].join("\r\n")), null);
 });
 
 // ── (T14) one pass reads an instance root only up to the cap ──

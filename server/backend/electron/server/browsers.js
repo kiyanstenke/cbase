@@ -25,7 +25,7 @@ import { leaveProfileSafely, profileLockAlive, profileLockVerdict, profileLockTa
 import { hostPort, instanceIp, urlWithHost } from "./projectbox/address.js";
 import { devtoolsSource, devtoolsSourceEndImmediately, stopDevtoolsSource, revision, revisionsMatch } from "./projectbox/devtools-ui.js";
 import { T } from "./i18n.js";
-import { withoutForbiddenHeaders, passThroughUpgradeResponse } from "./runtime/response-header.js";
+import { withoutForbiddenHeaders, bridgeUpgrade } from "./runtime/response-header.js";
 import { readDescriptor } from "./runtime/real-path.js";
 import { DEVTOOLS_UPGRADE, STREAM_UPGRADE, upgradeWay } from "./runtime/upgrade-way.js";
 import { insertAtFocus } from "./browser-text.js";
@@ -1494,13 +1494,21 @@ export function attachBrowserDevtools(server, { fence = null } = {}) {
       const lines = [`GET /devtools${m[2]} HTTP/1.1`];
       for (const [k, v] of Object.entries(h)) for (const vv of (Array.isArray(v) ? v : [v])) lines.push(`${k}: ${vv}`);
       up.write(lines.join("\r\n") + "\r\n\r\n");
+      if (instance) return;
       if (head && head.length) up.write(head);
       socket.pipe(up);
-      // The response of an instance (101 or an error) without the header lines that set something at the user — a browser accepts
-      // cookies from the handshake too (runtime/response-header.js). In B as before.
-      if (instance) passThroughUpgradeResponse(up, socket);
-      else up.pipe(socket);
+      up.pipe(socket);
     });
+    // An instance is connected through only after its 101, and the user gets a head written here (runtime/response-header.js) — a
+    // browser accepts cookies from the handshake too. In B as before.
+    if (instance) {
+      up.setNoDelay(true);
+      socket.setNoDelay?.(true);
+      socket.setTimeout?.(0);
+      socket.on("error", () => socket.destroy());
+      bridgeUpgrade(up, socket, { head });
+      return;
+    }
     up.setNoDelay(true);
     socket.setNoDelay?.(true);
     socket.setTimeout?.(0);

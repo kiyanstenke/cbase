@@ -143,33 +143,33 @@ test("the administration stops or locks a user whose request still waits: the re
 });
 
 // An agent can take the backend's port: with the cookie it would be the user at /gw/*, and a cookie it sets is the user's next session.
-// Sabotage: proxyRequest without `delete headers.cookie` => red (HTTP); index.js upgrade() without `delete h.cookie` => red (the tunnel);
-// `up.pipe(socket)` instead of passThroughUpgradeResponse for anything but DevTools (the former rule) => red ("FROM-CONTAINER").
-test("the session cookie stays at the gateway and the container sets none — on requests and on all three upgrades", async () => {
+// Sabotage: proxy.js requestHeaders without `k !== "cookie"` => red; bridgeUpgrade writing the container's head as it is => red
+// ("FROM-CONTAINER"). Hostile heads: hostile-container.test.js.
+test("the session cookie stays at the gateway and the container sets none — on requests and on both upgrades", async () => {
   const gw = await prepareSetup();
   const clients = [];
   try {
     const u = gw.users.createUser({ username: "maintainer", password: "correct-123" });
     const cookie = `cbase_gw=${gw.users.createSession(u.id)}`;
     await gw.start();
-    for (const path of ["/api/chats", "/api/browsers/0f0f-1/devtools/inspector.html"]) {
+    for (const path of ["/api/chats", "/api/browsers"]) {
       const r = await fetch(gw.base + path, { headers: { cookie } });
       assert.equal(r.status, 200, path);
       assert.equal(r.headers.get("set-cookie"), null, path);
     }
-    for (const path of ["/api/tunnel?port=5432", "/api/browsers/0f0f-1/stream?w=1", "/api/browsers/0f0f-1/devtools/page/T"]) {
+    for (const path of ["/api/tunnel?port=5432", "/api/browsers/0f0f-1/stream?w=1"]) {
       const v = await gw.connect();
       clients.push(v);
       v.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nCookie: ${cookie}\r\n\r\n`);
       assert.ok(await v.waitForTruthy(/101 Switching Protocols[\s\S]*\r\n\r\n/), gw.log());
       assert.doesNotMatch(v.text(), /set-cookie|FROM-CONTAINER/i, path);
     }
-    assert.equal(gw.echo.seen.filter((e) => e.upgrade).length, 3);
+    assert.equal(gw.echo.seen.filter((e) => e.upgrade).length, 2);
     assert.deepEqual(gw.echo.seen.filter((e) => e.cookie), [], "the container saw the session");
   } finally { for (const v of clients) v.end(); await gw.end(); }
 });
 
-// Sabotage: the 502 in `up.on("error")` without the look at bytesRead => red ("HTTP/1.1 502" behind the 101).
+// Sabotage: proxy.js bridgeUpgrade refusing without the look at `state` => red ("HTTP/1.1 502" behind the 101).
 test("a backend that dies in the middle of a tunnel closes the client's side without writing an HTTP answer into the frames", async () => {
   const gw = await prepareSetup();
   let v = null;

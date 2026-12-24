@@ -1,12 +1,13 @@
 // Streaming reverse proxy to the per-user container. Pure pass-through (request body and response are piped), so SSE streams,
 // uploads and large responses work without buffering. Terminals/chats of the app run over SSE+POST (no WebSocket).
 import http from "node:http";
+import { requestUrl } from "./outerShell.js";
 
 // Active connections per user (for the idle reaper: open SSE streams = active).
 const active = new Map();
 export const activeStreams = (userId) => active.get(userId) || 0;
 
-// The open connections per user that can be CLOSED — upgrade sockets (port tunnel, DevTools WebSocket) and running proxy
+// The open connections per user that can be CLOSED — upgrade sockets (port tunnel, browser stream) and running proxy
 // responses (SSE, long downloads). Locking, deleting and a new password end the sessions (users.js); what a session had already
 // opened would otherwise keep running until the client closed it — a locked user would keep their tunnel into the container and
 // their event stream. `closeStreams` destroys them; the cleanups at the sockets (index.js teardown, proxyRequest
@@ -52,33 +53,26 @@ export function trackStream(userId, plinth = null) {
 
 // WHAT THE CONTAINER GETS AND WHAT ITS ANSWER MAY DO. An agent runs as the same user as the backend and can take its port, so the
 // container is not trusted with the user's session, neither way:
-//   - no request and no upgrade carries a cookie into it (proxyRequest, index.js upgrade): with the session cookie it would be the user
-//     at /gw/*. The backend reads no cookie, and what it proxies itself (previews, tunnels, DevTools) reaches the browser on another
-//     origin or needs none.
+//   - no request and no upgrade carries a cookie or an Authorization into it (requestHeaders): with the session cookie it would be the
+//     user at /gw/*, and what a proxy in front asks for (Basic) is none of its business. The backend reads neither.
 //   - its answers arrive on the gateway's origin, next to /gw/*. So the gateway, not the backend, says what they may do there
-//     (answerHeaders): none SETS anything at the user, none is sniffed, and none is a document with a script on this origin.
+//     (answerStatus, answerHeaders): they carry the headers the clients need and no other, redirect nowhere, are not sniffed, and none
+//     is a document with a script on this origin.
+//   - an upgrade is connected through only once the container has really switched (bridgeUpgrade).
+//   - nothing it sends may throw where nobody catches: the gateway is ONE process for all users.
 
-// The headers with which a response SETS something on the user's side (overwrite or delete the session, redirect, widen a service
-// worker): dropped from every /api/* answer, on HTTP and in the upgrade (index.js, passThroughUpgradeResponse). The backend strips the
-// SAME list from what it passes on from a project container (server/backend/electron/server/runtime/response-header.js
-// FORBIDDEN_RESPONSE_HEADERS); proxy.test.js keeps both equal.
-export const DEVTOOLS_RESPONSE_FORBIDDEN = Object.freeze(["set-cookie", "set-cookie2", "clear-site-data", "refresh", "link", "service-worker-allowed"]);
-const FORBIDDEN = new Set(DEVTOOLS_RESPONSE_FORBIDDEN);
-export function withoutForbiddenHeaders(header) {
-  const h = {};
-  for (const [k, v] of Object.entries(header || {})) if (!FORBIDDEN.has(String(k).toLowerCase())) h[k] = v;
-  return h;
-}
+// The headers of a container's answer the gateway passes on — everything the backend sets for a client, and nothing else: a cookie,
+// a redirect, a password prompt (WWW-Authenticate), a policy that outlives the answer (HSTS, NEL, Alt-Svc) or the next such header a
+// browser learns is dropped without being named here. A route that needs another one adds it; proxy.test.js reads the backend's
+// sources and turns red for a header that would vanish here.
+export const ANSWER_HEADERS = Object.freeze([
+  "content-type", "content-length", "content-encoding", "content-disposition", "content-range", "accept-ranges", "etag", "cache-control", "vary", "allow",
+  "content-security-policy",
+]);
 
-// THE ONE EXCEPTION: the DevTools interface of a streamed browser (/api/browsers/<id>/devtools/*). It is made of module scripts and
-// keeps its settings in localStorage; measured with `sandbox allow-scripts` it stays empty (a module loaded from an opaque origin is a
-// cross-origin request nobody allows, and localStorage throws). So a document under this path still runs on the gateway's origin, and
-// whoever controls the container can put one there: this path is NOT closed.
-const DEVTOOLS_PATH = /^\/api\/browsers\/[^/]+\/devtools(\/|$)/;
-/** By the normalised pathname; a URL that is none is no DevTools path (the exception is only for what surely is one). */
-export function isDevtoolsPath(rawUrl) {
-  try { return DEVTOOLS_PATH.test(new URL(String(rawUrl || "/"), "http://gateway").pathname); } catch { return false; }
-}
+/** The status the user gets for the container's, or 0 for one the gateway does not pass on. A redirect is none: the client would repeat
+ *  its request, method and session included, at whatever address the container names — /gw/* too. No route of the backend sends one. */
+export const answerStatus = (status) => ((status >= 200 && status < 300) || status === 304 || (status >= 400 && status < 600) ? status : 0);
 
 // Would a browser open this type as a document that can carry a script? HTML, XHTML, SVG and every other XML; a container of parts
 // (multipart, message), each with a type of its own; and whatever is not exactly one readable type (missing, a wildcard, a list — a
@@ -91,11 +85,11 @@ export function isDocumentType(contentType) {
 
 /** The headers of a container's /api/* answer as the gateway gives them to the user. The sandbox comes IN ADDITION to the policy the
  *  backend sends — a browser applies all of them, so neither loosens the other: an opaque origin without scripts, which is what the
- *  backend asks for its foreign files too (runtime/serving.js; nothing under /api/* but DevTools shows a document with scripts). */
-export function answerHeaders(headers, { status = 200, devtools = false } = {}) {
-  const h = withoutForbiddenHeaders(headers);
+ *  backend asks for its foreign files too (runtime/serving.js; nothing under /api/* shows a document with scripts). */
+export function answerHeaders(headers, { status = 200 } = {}) {
+  const h = {};
+  for (const k of ANSWER_HEADERS) if (headers[k] !== undefined) h[k] = headers[k];
   h["x-content-type-options"] = "nosniff";
-  if (devtools) return h;
   if (status === 304) {
     // A 304 renews the headers of the answer the browser has stored: type and policy stay the ones checked back then.
     delete h["content-type"];
@@ -106,46 +100,96 @@ export function answerHeaders(headers, { status = 200, devtools = false } = {}) 
   return h;
 }
 
-// A raw response head (status line + headers, no blank line) without the forbidden lines; a continuation line (obs-fold) drops
-// with its line.
-export function rawHeaderWithoutForbidden(text) {
-  const rows = String(text).split("\r\n");
-  const out = [rows[0]];
-  let dropping = false;
-  for (const z of rows.slice(1)) {
-    if (/^[ \t]/.test(z)) { if (!dropping) out.push(z); continue; }
-    const i = z.indexOf(":");
-    dropping = FORBIDDEN.has((i < 0 ? z : z.slice(0, i)).trim().toLowerCase());
-    if (!dropping) out.push(z);
+// The DevTools interface of a streamed browser needs scripts on the gateway's origin, which nothing from a container gets. No client
+// has opened it since 0.8.0; the gateway answers 404, on HTTP and for an upgrade (index.js).
+const DEVTOOLS_PATH = /^\/api\/browsers\/[^/]+\/devtools(\/|$)/;
+/** By the normalised pathname — the one that goes to the backend as well (backendPath). */
+export const isDevtoolsPath = (pathname) => DEVTOOLS_PATH.test(pathname);
+
+// The path as the gateway has read it goes to the backend, not as the client spelled it: the backend decides some upgrades by the raw
+// path, and `/api/browsers/1/devtools/../stream` must not be one thing here and another there.
+const backendPath = (url) => url.pathname + url.search;
+
+// ── An upgrade ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Until the container has switched protocols, this is an ordinary HTTP exchange. With both sockets connected from the start, a
+// container that answered 200 kept a connection on which a reverse proxy in front then sent the NEXT request, of any user, with its
+// cookie. And whatever it writes as a head reaches a browser, which takes a bare CR or LF for a line end. So nothing of the client goes
+// to the container before its complete head has been read strictly and says 101, and the client gets a head the gateway wrote.
+export const UPGRADE_HEADER_CAP = 16 * 1024;
+export const UPGRADE_DEADLINE_MS = 30_000;
+
+/** The head for the client from the container's (status line and header lines, without the blank line), or null if that is not exactly
+ *  a WebSocket's 101. The same function is in the backend (runtime/response-header.js); proxy.test.js keeps the two equal. */
+export function switchingHead(text) {
+  const [status, ...lines] = String(text).split("\r\n");
+  if (!/^HTTP\/1\.1 101(?: [\t\x20-\x7e\x80-\xff]*)?$/.test(status)) return null;
+  const header = new Map();
+  for (const line of lines) {
+    // A name, a colon, a value: no folded line, no bare CR or LF, no control character.
+    const m = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+):([\t\x20-\x7e\x80-\xff]*)$/.exec(line);
+    if (!m) return null;
+    const name = m[1].toLowerCase();
+    if (!/^(?:upgrade|sec-websocket-(?:accept|protocol|extensions))$/.test(name)) continue;
+    if (header.has(name)) return null;
+    header.set(name, m[2].trim());
   }
-  return out.join("\r\n");
+  if (header.get("upgrade")?.toLowerCase() !== "websocket") return null;
+  const out = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade"];
+  for (const [name, label] of [["sec-websocket-accept", "Accept"], ["sec-websocket-protocol", "Protocol"], ["sec-websocket-extensions", "Extensions"]]) {
+    if (header.has(name)) out.push(`Sec-WebSocket-${label}: ${header.get(name)}`);
+  }
+  return `${out.join("\r\n")}\r\n\r\n`;
 }
-// An upgrade's response: collect the head up to the blank line (at most 64 KiB, otherwise the socket is dropped), write it
-// without the forbidden lines, then pass the rest through raw. Replaces `up.pipe(socket)`.
-export const UPGRADE_HEADER_CAP = 64 * 1024;
-export function passThroughUpgradeResponse(up, socket, { cap = UPGRADE_HEADER_CAP } = {}) {
+
+/** The gateway's own answer to an upgrade that does not come about; the connection ends with it. */
+export function refuseUpgrade(socket, status) {
+  if (socket.destroyed) return;
+  socket.resume(); // what the client has already sent is of no use to anyone
+  socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => socket.destroy());
+}
+
+/** The upgrade request for the container — from what the gateway has read, not from what it says about its own connection. */
+export function upgradeRequest(req, url, port) {
+  const h = { ...requestHeaders(req, port), connection: "Upgrade", upgrade: "websocket" };
+  const lines = Object.entries(h).flatMap(([k, v]) => [v].flat().map((one) => `${k}: ${one}`));
+  return Buffer.from(`GET ${backendPath(url)} HTTP/1.1\r\n${lines.join("\r\n")}\r\n\r\n`, "latin1");
+}
+
+/** Connects `socket` (the client) with `up` (the container, the upgrade request already written) once the container's head is a 101,
+ *  or refuses. From here on the two end together. `head`: what the client sent right behind its request. */
+export function bridgeUpgrade(up, socket, { head = null, cap = UPGRADE_HEADER_CAP, deadlineMs = UPGRADE_DEADLINE_MS } = {}) {
   let buffer = Buffer.alloc(0);
+  let state = "waiting"; // → "connected" | "refused"
+  const lookEnds = destroyWhenLeft(socket);
+  const leaveWaiting = (next) => { state = next; clearTimeout(clock); lookEnds(); up.off("data", read); };
+  const refuse = (status) => {
+    if (state !== "waiting") return;
+    leaveWaiting("refused");
+    up.destroy();
+    refuseUpgrade(socket, status);
+  };
   const read = (d) => {
     buffer = Buffer.concat([buffer, d]);
     const end = buffer.indexOf("\r\n\r\n");
-    if (end < 0) {
-      if (buffer.length > cap) {
-        up.off("data", read);
-        try { up.destroy(); } catch {}
-        try { socket.destroy(); } catch {}
-      }
-      return;
-    }
-    up.off("data", read);
+    if ((end < 0 ? buffer.length : end) > cap) return refuse(502);
+    if (end < 0) return;
+    const text = buffer.subarray(0, end).toString("latin1");
+    const answer = switchingHead(text);
+    // Of a refusal only the number is kept, if it is one.
+    if (!answer) return refuse(http.STATUS_CODES[/^HTTP\/1\.1 ([45]\d\d) /.exec(text)?.[1]] ? Number(text.slice(9, 12)) : 502);
+    leaveWaiting("connected");
     up.pause();
-    try {
-      socket.write(Buffer.from(`${rawHeaderWithoutForbidden(buffer.subarray(0, end).toString("latin1"))}\r\n\r\n`, "latin1"));
-      const rest = buffer.subarray(end + 4);
-      if (rest.length) socket.write(rest);
-    } catch { /* client gone — teardown comes via close/error */ }
+    socket.write(answer, "latin1");
+    if (buffer.length > end + 4) socket.write(buffer.subarray(end + 4));
+    if (head?.length) up.write(head);
     up.pipe(socket);
+    socket.pipe(up);
   };
+  const clock = setTimeout(() => refuse(504), deadlineMs);
   up.on("data", read);
+  up.on("error", () => refuse(502));
+  up.on("close", () => { if (state === "connected") socket.destroy(); else refuse(502); });
+  socket.on("close", () => { clearTimeout(clock); up.destroy(); });
 }
 
 // Nobody reads an upgrade's socket until it is connected through, so a client that leaves while we wait for the container would go
@@ -221,9 +265,18 @@ function endAsBackend(ur, res) {
 
 // What only says how ONE connection is run ends at the gateway, both ways: it has a connection to the client and another to the
 // backend. A client's `connection: close` passed on made the backend close in the middle of an upload it had refused — on Linux with a
-// reset that took the answer along, and the client read "backend unreachable" instead of "too large".
-const PER_CONNECTION = new Set(["connection", "keep-alive", "proxy-connection"]);
-const withoutConnection = (headers) => Object.fromEntries(Object.entries(headers).filter(([k]) => !PER_CONNECTION.has(k)));
+// reset that took the answer along, and the client read "backend unreachable" instead of "too large". A `trailer` made Node throw, and
+// nobody catches that. (`transfer-encoding` stays: it says that the request has a body, and Node frames it anew.)
+const PER_CONNECTION = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authorization", "proxy-authenticate", "te", "trailer", "upgrade"]);
+
+/** The headers of a request as the container gets them. The session is the gateway's (already checked, sessionOf in index.js) — see
+ *  "WHAT THE CONTAINER GETS". */
+function requestHeaders(req, port) {
+  const h = {};
+  for (const [k, v] of Object.entries(req.headers)) if (!PER_CONNECTION.has(k) && k !== "cookie" && k !== "authorization") h[k] = v;
+  h.host = `127.0.0.1:${port}`;
+  return h;
+}
 
 export function proxyRequest(req, res, { port, userId, onActivity }) {
   // The client left while its request waited for the backend: `close` is already past, nobody would ever end what is opened or
@@ -235,41 +288,55 @@ export function proxyRequest(req, res, { port, userId, onActivity }) {
   let finished = false;
   const finish = () => { if (!finished) { finished = true; done(); onActivity?.(); } };
 
-  const headers = { ...withoutConnection(req.headers), host: `127.0.0.1:${port}` };
-  // The session is the gateway's (already checked, sessionOf in index.js) — see "WHAT THE CONTAINER GETS".
-  delete headers.cookie;
+  let up = null;
+  // The gateway's own answer, and the end of the way to the backend. Once the container's has begun, only the connection can end.
+  const refuse = (status, error) => {
+    if (up) { req.unpipe(up); up.destroy(); }
+    req.resume();
+    if (res.headersSent) { res.destroy(); return; }
+    try {
+      for (const k of ANSWER_HEADERS) res.removeHeader(k); // a writeHead that threw may have left some behind
+      res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      res.end(JSON.stringify({ error }));
+    } catch { res.destroy(); }
+  };
+  // If the client aborts, take upstream down with it (otherwise the SSE stream leaks in the container).
+  res.on("close", () => { up?.destroy(); finish(); });
+
+  const url = requestUrl(req.url);
+  if (!url) { refuse(400, "invalid request URL"); return; }
+  const headers = requestHeaders(req, port);
   const fwd = req.socket.remoteAddress || "";
   headers["x-forwarded-for"] = headers["x-forwarded-for"] ? `${headers["x-forwarded-for"]}, ${fwd}` : fwd;
 
-  const up = http.request(
-    { host: "127.0.0.1", port, path: req.url, method: req.method, headers },
-    (ur) => {
-      // Three digits are all the parser asks for; writeHead throws below 100, and a throw here would end the gateway for every user.
-      const status = ur.statusCode >= 200 ? ur.statusCode : 502;
-      res.writeHead(status, answerHeaders(withoutConnection(ur.headers), { status, devtools: isDevtoolsPath(req.url) }));
-      ur.pipe(res);
-      ur.on("data", () => onActivity?.());
-      ur.on("end", finish);
-      ur.on("close", () => { endAsBackend(ur, res); finish(); });
-    }
-  );
+  const answer = (ur) => {
+    const status = answerStatus(ur.statusCode);
+    if (!status) { refuse(502, "unusable answer of the backend"); return; }
+    // This runs in a callback of the parser: what writeHead throws at would end the gateway for every user.
+    try { res.writeHead(status, answerHeaders(ur.headers, { status })); } catch { refuse(502, "unusable answer of the backend"); return; }
+    ur.pipe(res);
+    ur.on("data", () => onActivity?.());
+    ur.on("end", finish);
+    ur.on("close", () => { endAsBackend(ur, res); finish(); });
+  };
+  try {
+    up = http.request({ host: "127.0.0.1", port, path: backendPath(url), method: req.method, headers });
+    up.on("response", answer);
+    // After the response has begun, `ur` closes too and endAsBackend decides — an error of the request alone (the backend answered
+    // and stopped reading the upload) says nothing about the response.
+    up.on("error", () => { if (!res.headersSent) refuse(502, "backend unreachable"); finish(); });
+    // Without an answer and without an error: the container switched protocols although nobody had asked.
+    up.on("close", () => { if (!res.headersSent && !res.destroyed) refuse(502, "unusable answer of the backend"); });
+    // The head goes out HERE, inside the try. Left to the end of the pipe, a header Node refuses would throw where nobody catches it.
+    if (headers["content-length"] === undefined && headers["transfer-encoding"] === undefined) up.end(); // no body
+    else { up.flushHeaders(); req.pipe(up); }
+  } catch {
+    refuse(400, "invalid request");
+    return;
+  }
   // No timeouts: SSE connections live arbitrarily long.
   up.setTimeout(0);
   req.socket.setTimeout?.(0);
   req.socket.setKeepAlive?.(true, 30_000);
-
-  up.on("error", () => {
-    if (!res.headersSent) {
-      res.writeHead(502, { "content-type": "application/json" });
-      res.end(JSON.stringify({ error: "backend unreachable" }));
-    }
-    // After the response has begun, `ur` closes too and endAsBackend decides — an error of the request alone (the backend answered
-    // and stopped reading the upload) says nothing about the response.
-    finish();
-  });
-  // If the client aborts, take upstream down with it (otherwise the SSE stream leaks in the container).
-  res.on("close", () => { try { up.destroy(); } catch {} finish(); });
-
-  req.pipe(up);
   onActivity?.();
 }

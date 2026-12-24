@@ -10,8 +10,7 @@
 //   refresh                      a redirect the page itself does not contain
 //   link                         preloading foreign addresses, `rel=serviceworker`
 //   service-worker-allowed       widen a service worker's scope beyond its folder
-// The same list lives in the gateway (server/gateway/proxy.js DEVTOOLS_RESPONSE_FORBIDDEN); server/gateway/proxy.test.js keeps
-// the two equal.
+// The gateway in front passes only an allowlist on (server/gateway/proxy.js ANSWER_HEADERS); this list also holds without it.
 
 export const FORBIDDEN_RESPONSE_HEADERS = Object.freeze(["set-cookie", "set-cookie2", "clear-site-data", "refresh", "link", "service-worker-allowed"]);
 const FORBIDDEN = new Set(FORBIDDEN_RESPONSE_HEADERS);
@@ -23,47 +22,70 @@ export function withoutForbiddenHeaders(header) {
   return h;
 }
 
-/** A raw response header (status line and header lines, without the blank line) without the forbidden lines. A continuation
- *  line (obs-fold, starts with whitespace) belongs to the line before it and is dropped with it. */
-export function rawHeaderWithoutForbidden(text) {
-  const rows = String(text).split("\r\n");
-  const out = [rows[0]];
-  let dropping = false;
-  for (const z of rows.slice(1)) {
-    if (/^[ \t]/.test(z)) { if (!dropping) out.push(z); continue; }
-    const i = z.indexOf(":");
-    dropping = FORBIDDEN.has((i < 0 ? z : z.slice(0, i)).trim().toLowerCase());
-    if (!dropping) out.push(z);
+/** The head for the user from an instance's (status line and header lines, without the blank line), or null if that is not exactly a
+ *  WebSocket's 101. Written anew instead of filtered: a browser takes a bare CR or LF for a line end, so a line that looked harmless
+ *  here carried a cookie there. The same function is in the gateway (server/gateway/proxy.js); proxy.test.js keeps the two equal. */
+export function switchingHead(text) {
+  const [status, ...lines] = String(text).split("\r\n");
+  if (!/^HTTP\/1\.1 101(?: [\t\x20-\x7e\x80-\xff]*)?$/.test(status)) return null;
+  const header = new Map();
+  for (const line of lines) {
+    // A name, a colon, a value: no folded line, no bare CR or LF, no control character.
+    const m = /^([!#$%&'*+.^_`|~0-9A-Za-z-]+):([\t\x20-\x7e\x80-\xff]*)$/.exec(line);
+    if (!m) return null;
+    const name = m[1].toLowerCase();
+    if (!/^(?:upgrade|sec-websocket-(?:accept|protocol|extensions))$/.test(name)) continue;
+    if (header.has(name)) return null;
+    header.set(name, m[2].trim());
   }
-  return out.join("\r\n");
+  if (header.get("upgrade")?.toLowerCase() !== "websocket") return null;
+  const out = ["HTTP/1.1 101 Switching Protocols", "Upgrade: websocket", "Connection: Upgrade"];
+  for (const [name, label] of [["sec-websocket-accept", "Accept"], ["sec-websocket-protocol", "Protocol"], ["sec-websocket-extensions", "Extensions"]]) {
+    if (header.has(name)) out.push(`Sec-WebSocket-${label}: ${header.get(name)}`);
+  }
+  return `${out.join("\r\n")}\r\n\r\n`;
 }
 
-// A header that has not ended after 64 KiB is not a header — the socket is dropped (no response rather than a truncated one).
-export const UPGRADE_HEADER_CAP = 64 * 1024;
+// A header that has not ended after 16 KiB, or not in time, is not a header.
+export const UPGRADE_HEADER_CAP = 16 * 1024;
+export const UPGRADE_DEADLINE_MS = 15_000;
 
-/** The response of an upgrade from `up` to `socket`: first collect the header up to the blank line and write it without the
- *  forbidden lines, then pass everything through raw (the WebSocket frames). Replaces `up.pipe(socket)`. */
-export function passThroughUpgradeResponse(up, socket, { cap = UPGRADE_HEADER_CAP } = {}) {
+/** Connects `socket` (the user) with `up` (the instance, the upgrade request already written) once its head is a 101; anything else
+ *  is a 502 of our own, and both end. Until then nothing of the user goes to the instance. `head`: what the user sent right behind
+ *  the request. */
+export function bridgeUpgrade(up, socket, { head = null, cap = UPGRADE_HEADER_CAP, deadlineMs = UPGRADE_DEADLINE_MS } = {}) {
   let buffer = Buffer.alloc(0);
+  let state = "waiting"; // → "connected" | "refused"
+  const refuse = () => {
+    if (state !== "waiting") return;
+    state = "refused";
+    clearTimeout(clock);
+    up.off("data", read);
+    up.destroy();
+    if (socket.destroyed) return;
+    socket.resume();
+    socket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", () => socket.destroy());
+  };
   const read = (d) => {
     buffer = Buffer.concat([buffer, d]);
     const end = buffer.indexOf("\r\n\r\n");
-    if (end < 0) {
-      if (buffer.length > cap) {
-        up.off("data", read);
-        try { up.destroy(); } catch {}
-        try { socket.destroy(); } catch {}
-      }
-      return;
-    }
+    if ((end < 0 ? buffer.length : end) > cap) return refuse();
+    if (end < 0) return;
+    const answer = switchingHead(buffer.subarray(0, end).toString("latin1"));
+    if (!answer) return refuse();
+    state = "connected";
+    clearTimeout(clock);
     up.off("data", read);
     up.pause();
-    try {
-      socket.write(Buffer.from(`${rawHeaderWithoutForbidden(buffer.subarray(0, end).toString("latin1"))}\r\n\r\n`, "latin1"));
-      const rest = buffer.subarray(end + 4);
-      if (rest.length) socket.write(rest);
-    } catch { /* client gone — cleanup comes via close/error */ }
+    socket.write(answer, "latin1");
+    if (buffer.length > end + 4) socket.write(buffer.subarray(end + 4));
+    if (head?.length) up.write(head);
     up.pipe(socket);
+    socket.pipe(up);
   };
+  const clock = setTimeout(refuse, deadlineMs);
   up.on("data", read);
+  up.on("error", refuse);
+  up.on("close", () => { if (state === "connected") socket.destroy(); else refuse(); });
+  socket.on("close", () => { clearTimeout(clock); up.destroy(); });
 }
