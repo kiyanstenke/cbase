@@ -137,6 +137,7 @@
 //   operation.js archiveDifferent always null => (R11) red (200 instead of 409 ARCHIVE_DIFFERENT); beginArchive without `name` => (R11) red
 //        (the old name instead of the new one in the view).
 //   sources.js `ofError(from)` also for `""` (the old state) => (R12) red: POST 400 MAPPING "`from` empty".
+//   provisioner.js below_one_of asking only for the direct parent => (E22b) red.
 //   provisioner.js `any(rel.startswith(x + "/") for x in done)` => (E22) red.
 //   provisioner.js the `.git` file judged in the staging alone => (E21) red (the submodule loses its `.git`).
 //   provisioner.js `DIR_FD = os.replace in os.supports_dir_fd` (the old state) => (E20) red: ["path", "path"].
@@ -159,6 +160,8 @@ import * as store from "../electron/server/store.js";
 import { PROVISIONER } from "../electron/server/projectbox/setup/provisioner.js";
 import { OMIT_FILES, OMIT_FOLDER } from "../electron/server/projectbox/setup/rules.js";
 import { archivePath, cleanArchive } from "../electron/server/projectbox/setup/archive.js";
+import { runInstance } from "../electron/server/projectbox/run-instance.js";
+import { commandRun } from "../electron/server/runtime/git-run.js";
 import { leaveOutRunning } from "../electron/server/projectbox/setup/status.js";
 import { isArchiveId, locationFor } from "../electron/server/runs/runtime-location.js";
 import { withAgentsServer, waitForTruthy } from "./agent-harness.mjs";
@@ -866,6 +869,13 @@ sys.setprofile(_count)
 atexit.register(lambda: (sys.setprofile(None), open(os.environ["CBASE_TEST_CALLS"], "w").write(str(_calls[0]))))
 `;
 
+test("(E22b) below_one_of: a path lies below a folder at any depth, never beside it", () => {
+  const [definition] = /^def below_one_of\(.*?(?=^def )/ms.exec(PROVISIONER);
+  const ask = (rel) => execFileSync("python3", ["-c", `${definition}\nimport sys\nprint(below_one_of(sys.argv[1], {"a", "b/c"}))`, rel], { encoding: "utf8" }).trim() === "True";
+  assert.deepEqual(["a/x", "a/x/y/z", "b/c/d", "b/c/d/e"].map(ask), [true, true, true, true]);
+  assert.deepEqual(["a", "ab/x", "b/x", "b/cd/e", "x/a/y"].map(ask), [false, false, false, false, false]);
+});
+
 test("(E22) `place` with many new folders under a folder that exists: twice the folders cost about twice the work, not four times", () => {
   withFolder((dir) => {
     const calls = (n) => {
@@ -1177,6 +1187,53 @@ test("(R4) abort while unpacking => aborted, staging and archive stay; holds bus
     assert.equal(read(path.join(proj.path, "proj", "a.txt")), "a");
     assert.equal(read(path.join(proj.path, "c.txt")), "cc");
     assert.equal(fs.existsSync(path.join(proj.path, "marker.txt")), false, "the rest of the aborted run fell at the new unpacking");
+  });
+});
+
+// COUNTER-TEST: procedure.js without commandsOver at the abort of the unpacking ⇒ red (the docker CLI ends at once, the program in the
+// container does not).
+test("(R4b) abort in the middle of unpacking and at once \"continue without this source\": the staging is only deleted once the program in the container has ended", async () => {
+  await withCreation(async ({ ctx, fd }) => {
+    const data = fs.readFileSync(buildZip(path.join(ctx.root, "zips", "a.zip"), [{ name: "proj/a.txt", text: "a" }]));
+    const proj = await create(ctx, { name: "Abort late", sources: [zipSource(data, [{ from: "proj", to: "proj" }])] });
+    const pid = proj.id;
+    await inSources(pid);
+    // An `unpack` that takes the TERM and only ends once `go` is there: it notes whether its folder still stands and writes once more.
+    const bin = path.join(ctx.root, "fake-bin");
+    const at = (name) => path.join(ctx.root, `slow-${name}`);
+    fs.renameSync(path.join(bin, "python3"), path.join(bin, "python3-before"));
+    fs.writeFileSync(path.join(bin, "python3"), `#!${process.execPath}
+const fs = require("node:fs"), path = require("node:path"), { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+if (args[2] !== "unpack") { const r = spawnSync(${JSON.stringify(path.join(bin, "python3-before"))}, args, { stdio: "inherit" }); process.exit(r.status ?? 1); }
+const dir = ${JSON.stringify(staging(proj, 1))};
+process.on("SIGTERM", () => fs.writeFileSync(${JSON.stringify(at("term"))}, ""));
+fs.writeFileSync(${JSON.stringify(at("begun"))}, "");
+setInterval(() => {
+  if (!fs.existsSync(${JSON.stringify(at("go"))})) return;
+  fs.writeFileSync(${JSON.stringify(at("end"))}, String(fs.existsSync(dir)));
+  fs.mkdirSync(path.join(dir, "late"), { recursive: true });
+  process.exit(1);
+}, 5);
+`, { mode: 0o755 });
+    await performUpload(ctx, pid, 1, data);
+    await waitForTruthy(() => fs.existsSync(at("begun")), "the unpacking runs");
+    assert.equal((await source(ctx, pid, 1, "abort")).status, 202);
+    await waitForTruthy(() => fs.existsSync(at("term")), "the TERM arrived");
+    const mark = fd.calls().length;
+    let answered = false;
+    const way = source(ctx, pid, 1, "leaveOut").finally(() => { answered = true; });
+    await waitForTruthy(() => leaveOutRunning(pid, 1), "leaveOut runs");
+    // Two whole calls into the same container: a deletion that did not wait would have been sent before them.
+    for (let i = 0; i < 2; i++) await commandRun(runInstance(pid), "/", "true", []);
+    assert.equal(answered, false);
+    assert.deepEqual(fd.calls().slice(mark).filter((x) => x.args[0] === "exec" && x.args.some((a) => String(a).includes(".cbase-source"))), [], "the staging was touched under the running program");
+    fs.writeFileSync(at("go"), "");
+    const r = await way;
+    assert.equal(r.status, 202, JSON.stringify(r.body));
+    assert.equal(read(at("end")), "true", "the folder was deleted under the running program");
+    await setupFinished(pid);
+    assert.equal(fs.existsSync(staging(proj, 1)), false, "a rest of the unpacking stayed");
   });
 });
 

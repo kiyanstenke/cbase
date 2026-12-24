@@ -24,6 +24,7 @@
 //         which passed the lock BEFORE the step and waits at `git remote get-url`: its location asks the lock again =>
 //         409 SETUP_RUNNING.
 //   (B17) ENOSPC mid-chunk (seam setChunkWriter) => 409 SLOT with the specified wording; the source stays `wait-upload`.
+//   (Bcp) The project falls while `~/.local` is copied into it: nothing is created for it afterwards, and it is no failed creation.
 //   (B18) All sources left out => finished WITHOUT services detection (P9).
 // Finding 22 (`error` without prefix) is covered by project-setup.test.js (4)/(5) and (8); finding 9 (detection during a server
 // step) and 16 (paths in the secret filter) by project-detection.test.js.
@@ -41,6 +42,7 @@
 //   B14 the 409 WORKSPACE_GETS_DELETED removed, or the fresh read of the project list in the DELETE removed -- each => (B14) red.
 //   B15 the old lock block (before the body), or the location of /git not wrapped -- each => (B15) red.
 //   B17 ENOSPC not translated => (B17) red.
+//   Bcp the look at the project after copyLocal removed => (Bcp) red (reported as a failed container).
 //   B18 `empty` computed from the number of sources => (B18) red.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -54,6 +56,7 @@ import { prepareSetup } from "../../../server/gateway/gateway-harness.mjs";
 import { BOOT_ID } from "../electron/server/app-state.js";
 import * as store from "../electron/server/store.js";
 import { setChunkWriter } from "../electron/server/projectbox/setup/operation.js";
+import { setupProcedureAlive } from "../electron/server/projectbox/setup/procedure.js";
 import { waitForTruthy } from "./agent-harness.mjs";
 import {
   request as requestData, create, b64, staging, setupRoute, finished, git, gitHold, gitWaiting, gitContinue, uploadedRepo, upload,
@@ -364,6 +367,32 @@ test("(B17) ENOSPC mid-chunk => 409 SLOT with the specified wording (not 400 ENO
     assert.equal((await source(ctx, pid, 1, "finished")).status, 202);
     await finished(pid);
     assert.equal(read(path.join(proj.path, "a.txt")), "abc");
+  });
+});
+
+// ── (Bcp) ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test("(Bcp) the project is gone when the copy of the CLI tools ends => no container, no network, no row for it, and no failure in the log", async () => {
+  await withCreation(async ({ ctx, fd, s }) => {
+    write(path.join(s.home, ".local", "bin", "uv"), "uv");
+    const [begun, go] = [path.join(ctx.root, "cp-begun"), path.join(ctx.root, "cp-go")];
+    fs.writeFileSync(path.join(ctx.root, "fake-bin", "cp"), `#!/bin/sh\n: > '${begun}'\nwhile [ ! -e '${go}' ]; do sleep 0.02; done\nexec /bin/cp "$@"\n`, { mode: 0o755 });
+    const proj = await create(ctx, { name: "Gone meanwhile", sources: [] });
+    const pid = proj.id;
+    try {
+      await waitForTruthy(() => fs.existsSync(begun), "the copy has begun");
+      // The routes refuse a deletion now (occupied); whatever else takes the row away must not leave a container behind.
+      store.deleteProject(ctx.ws.id, pid);
+      store.deleteProjectInstance(pid);
+      store.deleteSetup(pid);
+    } finally { fs.writeFileSync(go, ""); }
+    const said = [];
+    const error = console.error;
+    console.error = (...a) => { said.push(a.join(" ")); error(...a); };
+    try { await waitForTruthy(() => !setupProcedureAlive(pid), "the setup has ended"); } finally { console.error = error; }
+    assert.deepEqual(said.filter((t) => t.includes(pid)), []);
+    assert.deepEqual(fd.calls().filter((x) => ["run", "create"].includes(x.args[0]) || (x.args[0] === "network" && x.args[1] === "create")).map((x) => x.args.slice(0, 2)), []);
+    assert.deepEqual(store.projectInstancesOf(pid), []);
   });
 });
 
