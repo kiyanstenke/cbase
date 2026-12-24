@@ -138,6 +138,8 @@ import {
 } from "../electron/server/projectbox/layout/job.js";
 import { PARK, forgetProcedures, layoutLooksAgain, layoutProcedureAlive, setLayoutServices } from "../electron/server/projectbox/layout/procedure.js";
 import { rebuildCore } from "../electron/server/projectbox/layout/rebuild-program.js";
+import { bringAlongPostWork, projections } from "../electron/server/projectbox/layout/bringAlong.js";
+import { postWorkFile } from "../electron/server/runs/git-post-work.js";
 import { namesBack, supersede } from "../electron/server/projectbox/layout/docker-rebuild.js";
 import { dockerInventory, deleteSet } from "../electron/server/projectbox/layout/docker-read.js";
 import { CODE_REPO_MESSAGE, CODE_REPO_MESSAGE_BEFORE } from "../electron/server/projectbox/setup/code-repos.js";
@@ -910,6 +912,26 @@ test("(Wd) repeatable: an occupied parking place holds BEFORE the turnaround; â€
     } finally {
       try { fs.chmodSync(shielded, 0o755); } catch { /* already gone */ }
     }
+  });
+});
+
+test("(Pw) post-work over a swap of two folders: a second pass of the same layout leaves the rows, the next layout maps them again", async () => {
+  // COUNTER-TEST: bringAlong.js without `a.layout === job` â‡’ red (the second pass turns the path back).
+  await withLayout(async (a) => {
+    const { pid, w } = await inventory(a, { name: "Swap" });
+    const file = postWorkFile(pid);
+    const at = (name) => path.join(w, name);
+    write(file, `${JSON.stringify({ v: 1, id: "x", worktrees: [{ dir: "/r/wt", repo: at("a") }, { dir: "/r/wt2", repo: at("b/deep") }] })}\n`);
+    const swap = projections({ finalMapping: { ways: [{ old: "a", fresh: "b" }, { old: "b", fresh: "a" }], gone: [] } }, w);
+    const repos = () => JSON.parse(fs.readFileSync(file, "utf8")).worktrees.map((x) => path.relative(w, x.repo));
+    try {
+      assert.equal(bringAlongPostWork(pid, swap, 1), 1);
+      assert.deepEqual(repos(), ["b", "a/deep"]);
+      assert.equal(bringAlongPostWork(pid, swap, 1), 0, "a second pass of the same layout");
+      assert.deepEqual(repos(), ["b", "a/deep"]);
+      assert.equal(bringAlongPostWork(pid, swap, 2), 1, "CT: a later layout does map them");
+      assert.deepEqual(repos(), ["a", "b/deep"]);
+    } finally { fs.rmSync(file, { force: true }); }
   });
 });
 

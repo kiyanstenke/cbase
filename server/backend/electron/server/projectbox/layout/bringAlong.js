@@ -18,8 +18,9 @@
 //                                        with ONE repo). `links`: the linked dependencies (`kind: "link"`) whose `source` changed — the
 //                                        procedure sets them again in the project container (rebuild-program.js `links`)
 //   subagentsPlan(pid, ab)               [{ chatId, agentId, fields }] — `cwd`, `worktree.repo`, `worktreeRepo`
-//   bringAlongPostWork(pid, ab)          `<data>/git-post-work/<pid>.jsonl`: `repo` per worktree (the file belongs to B — never mounted, see
-//                                        runs/git-post-work.js)
+//   bringAlongPostWork(pid, ab, job)     `<data>/git-post-work/<pid>.jsonl`: `repo` per worktree (the file belongs to B — never mounted, see
+//                                        runs/git-post-work.js). A row it rewrote carries `layout: job` — written with the same rename, so a
+//                                        second pass of this job leaves it alone (a swap would turn the path back otherwise)
 // The writers: writeServices, writeKnowledge, writeGraph, writeSubagents.
 import fs from "node:fs";
 import path from "node:path";
@@ -224,8 +225,9 @@ export function writeSubagents(plan) {
 }
 
 /** The post-work file: `repo` per worktree to the new place; a worktree of a left-out repo drops out of the row, an empty row entirely.
+ *  `job`: the stamp of this layout (its creation time) — a row that carries it was already rewritten by an earlier pass.
  *  → number of changed rows. */
-export function bringAlongPostWork(pid, proj) {
+export function bringAlongPostWork(pid, proj, job) {
   let file;
   try { file = postWorkFile(pid); } catch { return 0; }
   let text;
@@ -236,7 +238,7 @@ export function bringAlongPostWork(pid, proj) {
     if (!z.trim()) continue;
     let a;
     try { a = JSON.parse(z); } catch { rows.push(z); continue; }
-    if (!a || !Array.isArray(a.worktrees)) { rows.push(z); continue; }
+    if (!a || !Array.isArray(a.worktrees) || a.layout === job) { rows.push(z); continue; }
     let different = false;
     const wt = [];
     for (const w of a.worktrees) {
@@ -247,7 +249,7 @@ export function bringAlongPostWork(pid, proj) {
     }
     if (!different) { rows.push(z); continue; }
     n++;
-    if (wt.length) rows.push(JSON.stringify({ ...a, worktrees: wt }));
+    if (wt.length) rows.push(JSON.stringify({ ...a, worktrees: wt, layout: job }));
   }
   if (!n) return 0;
   const tmp = `${file}.layout-${process.pid}`;

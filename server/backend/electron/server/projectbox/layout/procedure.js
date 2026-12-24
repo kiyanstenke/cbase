@@ -669,7 +669,7 @@ function effects(ctx) {
       }
       writeSubagents(plans.subagents);
       if (!ctx.data().postWorkBroughtAlong) {
-        bringAlongPostWork(pid, projector);
+        bringAlongPostWork(pid, projector, store.layoutJob(pid)?.createdAt ?? null);
         await ctx.journal.note({ postWorkBroughtAlong: true });
       }
       ctx.reports();
