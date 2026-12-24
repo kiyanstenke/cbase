@@ -21,7 +21,7 @@
 //       (field `action`, the same `since` — that is how the web dialog recognizes ITS restart). It holds the instance occupancy
 //       "stack-restart": a second restart, branch, dismiss and stop are 409 OCCUPIED, and /api/runs/active counts it as project work
 //       (`state: "action"`, busy) until it ends.
-//   (9) Stack restart touches only what runs: a stopped stack stays stopped, a service behind a Compose profile that runs is rebuilt too
+//   (9) Stack restart touches only what runs or has crashed: a stopped stack stays stopped, a service behind a Compose profile that runs is rebuilt too
 //       (named in the `up`), one that does not stays off; if no stack runs, the action ends with that sentence and starts nothing.
 //   (4) Without the operating mark 404, a not converted project 409 NOT_CONVERTED, an unknown instance 404 UNKNOWN_INSTANCE, a copy
 //       without snapshot returns `loaded: false` with reason — never an empty list.
@@ -38,7 +38,8 @@
 // restart again (200 `{ stacks }`) => (3) and (2b) red; `checkAction` with `instanceWork(inst.projectId)` without the instance name
 // => (2b) red; `reportAction` without the field `action` in the event => (3) red ("no event `project/instance` carries the action
 // of the restart", over the stream barrier — no hang).
-// `stackRestartRun` over all stacks => (9) red (the stopped one runs); `servicesToName` always [] => (9) red (the profile service not rebuilt).
+// `stacksFrom` without `crashed` => (9) red (the crashed stack gets the refusal); 137 and 143 not among the orderly ones => (9) red (the
+// stopped stack comes up). `stackRestartRun` over all stacks => (9) red (the stopped one runs); `servicesToName` always [] => (9) red (the profile service not rebuilt).
 // NOT distinguishable (measured): `checkout <x>` instead of `checkout --track -b <x> refs/remotes/<r>/<x>` — git's DWIM creates the
 // branch with upstream just the same; `--track` is the explicit form, the guard holds the result (upstream origin/feat). No time
 // limit: answers are awaited, never a duration.
@@ -656,7 +657,7 @@ test("(8) stack restart: a compose project whose containers are superseded is no
 });
 
 // ── (9) Only what runs, with its profiles ──────────────────────────────────────────────────────────────────────────────────────────
-test("(9) stack restart: a stopped stack stays stopped, a running service behind a profile is rebuilt too; nothing running => the reason", async () => {
+test("(9) stack restart: a stopped stack stays stopped, a running service behind a profile is rebuilt too; nothing running => the reason; a crashed stack comes up again", async () => {
   const img = { image: "web-img", build: { context: "." } };
   const fd = await fakeDocker({ compose: { web: { app: img, debug: { ...img, profiles: ["debug"] }, tools: { ...img, profiles: ["tools"] } }, off: { app: img } } });
   const o = gitLocation("cbase-git-in7s9-");
@@ -693,6 +694,13 @@ test("(9) stack restart: a stopped stack stays stopped, a running service behind
         assert.match(two.error, /Kein Stack läuft \(off, web\)/);
         assert.equal(ups().length, 1);
         assert.ok(Object.values(state()).every((s) => s === "exited"), JSON.stringify(state()));
+
+        // A crash is no stop: the service behind the profile ended with an error, `off` finished with 0.
+        fd.setExit("web-debug-1", 1, c);
+        const three = await restart();
+        assert.deepEqual([three.ok, three.stacks.map((s) => s.project)], [true, ["web"]], JSON.stringify(three));
+        assert.deepEqual(ups().at(-1), ["up", "-d", "--build", "app", "debug"]);
+        assert.deepEqual(state(), { "web-app-1": "running", "web-debug-1": "running", "web-tools-1": "exited", "off-app-1": "exited" });
       });
     });
   } finally {

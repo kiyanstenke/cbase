@@ -34,8 +34,9 @@
 //                                                             a reason only where it was found (`whyStillOpen`). → 200 `{ repo: <repo row after> }`.
 //   POST …/instances/:instance/stack-restart                  work lock; per compose project of the instance of which a container
 //                                                             RUNS (detected like the restore: the labels of the inner containers,
-//                                                             compose-config.js; a stopped stack stays stopped, none running is the
-//                                                             error NO_STACK_RUNS) ONE
+//                                                             compose-config.js), or which has crashed (nothing runs, and a
+//                                                             container ended with a code of its own — not 0, 137, 143); a stopped or
+//                                                             finished stack stays as it is, none left is the error NO_STACK_RUNS: ONE
 //                                                             `docker compose … up -d --build` IN the instance (docker.js dockerIn,
 //                                                             argument arrays, cap), one after the other; if a service behind a
 //                                                             Compose profile runs, the call names the services (servicesToName).
@@ -478,14 +479,16 @@ async function dismissRun(proj, inst, { repo, files }) {
   return { repo: await rowOf(inst, r) };
 }
 
-/** The compose projects of the instance from the labels of its inner containers → `[{ project, config | error, running }]` — `running`: the
- *  services of which a container runs (empty: the stack is stopped). */
+/** The compose projects of the instance from the labels of its inner containers → `[{ project, config | error, running, crashed }]` — `running`:
+ *  the services of which a container runs, `crashed`: those of which one ended by itself with an error (both empty: the stack is stopped
+ *  or finished). */
+const ORDERLY = new Set([0, 137, 143]); // finished, or ended by `docker stop` (TERM, KILL)
 export function stacksFrom(inspect) {
   const groups = new Map();
   const into = (key, c, service, entry) => {
-    if (!groups.has(key)) groups.set(key, { ...entry, running: [] });
-    const { running } = groups.get(key);
-    if (c.State?.Running && !running.includes(service)) running.push(service);
+    if (!groups.has(key)) groups.set(key, { ...entry, running: [], crashed: [] });
+    const list = c.State?.Running ? "running" : c.State?.Status === "exited" && !ORDERLY.has(Number(c.State.ExitCode)) ? "crashed" : null;
+    if (list && !groups.get(key)[list].includes(service)) groups.get(key)[list].push(service);
   };
   for (const c of inspect || []) {
     const l = labelsOf(c);
@@ -524,17 +527,18 @@ export function stackRestartNudge(inst) {
 }
 
 // The services an `up` has to name so that what runs behind a Compose profile is rebuilt too (no label carries the profile; a named service
-// activates its own): all without a profile and the running ones with one. None of those runs ⇒ [] — an `up` without names.
+// activates its own): all without a profile and the running ones with one (in a crashed stack the crashed ones). None of those ⇒ [] — an `up` without names.
 async function servicesToName(container, s) {
   const { stdout } = await dockerIn(container, configModelArgs(s.config), { capMs: stackCapMs() });
   const services = Object.entries(JSON.parse(stdout).services || {});
   const optional = (d) => Boolean(d?.profiles?.length);
-  if (!services.some(([name, d]) => optional(d) && s.running.includes(name))) return [];
-  return services.filter(([name, d]) => !optional(d) || s.running.includes(name)).map(([name]) => name);
+  const active = s.running.length ? s.running : s.crashed;
+  if (!services.some(([name, d]) => optional(d) && active.includes(name))) return [];
+  return services.filter(([name, d]) => !optional(d) || active.includes(name)).map(([name]) => name);
 }
 
-// The run: per RUNNING compose project ONE `up -d --build`, one after the other; after each stack an interim status with an event. A stack
-// that is stopped stays stopped.
+// The run: per running or crashed compose project ONE `up -d --build`, one after the other; after each stack an interim status with an
+// event. A stack that is stopped or finished stays as it is.
 async function stackRestartRun(inst) {
   const pid = String(inst.projectId);
   const name = inst.instance || MAIN;
@@ -546,7 +550,7 @@ async function stackRestartRun(inst) {
   const between = () => { actionBetween(pid, name, { stacks }); reportAction(pid, name); };
   // Without the old containers of a renamed stack: they stand stopped until "Remove old containers", their folder has moved away.
   const all = stacksFrom(withoutSuperseded(pid, inspect));
-  const active = all.filter((s) => s.running.length);
+  const active = all.filter((s) => s.running.length || s.crashed.length);
   if (all.length && !active.length) throw error(409, "NO_STACK_RUNS", T`No stack is running (${all.map((s) => s.project).join(", ")}) — a stopped one is started in the terminal with "docker compose up -d".`);
   for (const s of active) {
     if (!s.config) { stacks.push({ project: s.project, ok: false, error: s.error }); between(); continue; }
