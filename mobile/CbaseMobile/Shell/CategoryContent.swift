@@ -30,6 +30,8 @@ struct CategoryContent: View {
 
                 if let browserModel = state.browserModel, state.hasVisited(.browser) {
                     BrowserPane(model: browserModel, active: visible(.browser))
+                        // Another scope, another model: the pane starts and measures anew, otherwise the new model never hears of either.
+                        .id(ObjectIdentifier(browserModel))
                         .opacity(visible(.browser) ? 1 : 0)
                         .allowsHitTesting(visible(.browser))
                         .accessibilityHidden(!visible(.browser))

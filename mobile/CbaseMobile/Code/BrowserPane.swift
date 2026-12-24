@@ -49,6 +49,10 @@ final class BrowserSessionModel: ObservableObject {
     /// The own browser's socket dropped and `/browser/ensure` was already called for it; reset by the next `hello`. At most one
     /// ensure per incident — a browser that keeps failing shows "closed" instead of looping.
     private var ensuredForIncident = false
+    /// The pane is on screen (`show`/`hide`). Only then is there a stream: the server counts every one as a viewer.
+    private var shown = false
+    /// Which browser is meant: counts every choice (an agent's, the own one, a restart). An answer to an older one is dropped.
+    private var choice = 0
 
     init(client: APIClient, apiBase: String) {
         self.client = client
@@ -67,13 +71,22 @@ final class BrowserSessionModel: ObservableObject {
         socket?.cancel(with: .goingAway, reason: nil)
     }
 
+    /// The pane came on screen: start the own browser, or connect to the one it showed. The start does not hang on the view: a pane
+    /// that goes and comes back meanwhile finds it still under way.
+    func show() {
+        shown = true
+        if browserId.isEmpty { Task { await ensure() } } else { connect() }
+    }
+
     func ensure() async {
         guard !starting else { return }
         starting = true
         error = ""
-        defer { starting = false }
+        let mine = choice
+        defer { if mine == choice { starting = false } }
         do {
             let response: BrowserEnsureResponse = try await client.post("\(apiBase)/browser/ensure")
+            guard mine == choice else { return }
             if let id = response.id, !id.isEmpty {
                 gone = false
                 watchingAgent = false
@@ -86,16 +99,29 @@ final class BrowserSessionModel: ObservableObject {
             } else {
                 error = response.error ?? L("Error")
             }
+        } catch is CancellationError {
+            // The pane went while the browser was being fetched again; `show` connects when it returns.
         } catch {
+            guard mine == choice else { return }
             self.error = error.localizedDescription
         }
     }
 
-    /// Switch to an agent browser — its profile is remembered (see `watchedProfile`).
-    func watch(agent browser: AgentBrowserInfo) {
+    /// Another browser is meant from now on: a start still under way no longer counts.
+    private func choose() {
+        choice += 1
+        starting = false
+        error = ""
         closeSocket()
         searchTask?.cancel()
+        searchTask = nil
         recoverTask?.cancel()
+        recoverTask = nil
+    }
+
+    /// Switch to an agent browser — its profile is remembered (see `watchedProfile`).
+    func watch(agent browser: AgentBrowserInfo) {
+        choose()
         watchingAgent = true
         watchedProfile = browser.profile
         agentClosed = false
@@ -106,8 +132,7 @@ final class BrowserSessionModel: ObservableObject {
     }
 
     func stopWatching() {
-        closeSocket()
-        searchTask?.cancel()
+        choose()
         watchingAgent = false
         watchedProfile = ""
         agentClosed = false
@@ -116,7 +141,9 @@ final class BrowserSessionModel: ObservableObject {
         Task { await ensure() }
     }
 
-    func disconnect() {
+    /// The pane left the screen: no stream, and nothing under way opens one.
+    func hide() {
+        shown = false
         closeSocket()
         searchTask?.cancel()
         searchTask = nil
@@ -124,10 +151,13 @@ final class BrowserSessionModel: ObservableObject {
         recoverTask = nil
     }
 
+    /// The own browser only: the server refuses to end an agent's.
     func restart() async {
-        guard !browserId.isEmpty else { return }
+        guard !browserId.isEmpty, !watchingAgent else { return }
+        let mine = choice
         _ = try? await client.send("/api/browsers/\(browserId)", method: .delete)
-        disconnect()
+        guard mine == choice else { return }
+        choose()
         browserId = ""
         forgetPicture()
         await ensure()
@@ -187,7 +217,7 @@ final class BrowserSessionModel: ObservableObject {
     // ── The socket ──
 
     func connect() {
-        guard !browserId.isEmpty else { return }
+        guard shown, !browserId.isEmpty else { return }
         if agentClosed {
             searchAgentsSession(except: nil)
             return
@@ -427,20 +457,17 @@ struct BrowserPane: View {
         }
         .background(CbColor.ground)
         .task {
-            if active && model.browserId.isEmpty { await model.ensure() }
+            if active { model.show() }
         }
         .onChange(of: active) { _, isActive in
             if isActive {
-                if model.browserId.isEmpty {
-                    Task { await model.ensure() }
-                } else {
-                    model.connect()
-                }
+                model.show()
             } else {
                 keyboard = false
-                model.disconnect()
+                model.hide()
             }
         }
+        .onDisappear { model.hide() }
     }
 
     private var agentRow: some View {
@@ -542,8 +569,12 @@ struct BrowserSidebar: View {
                     .accessibilityIdentifier("browser-agent-row")
                 }
 
-                Divider().padding(.vertical, 6)
-                PillButton(title: L("Restart browser")) { Task { await model.restart() } }
+                // An agent's browser belongs to its run: only the own one can be started anew.
+                if !model.watchingAgent {
+                    Divider().padding(.vertical, 6)
+                    PillButton(title: L("Restart browser")) { Task { await model.restart() } }
+                        .accessibilityIdentifier("browser-restart")
+                }
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 14)

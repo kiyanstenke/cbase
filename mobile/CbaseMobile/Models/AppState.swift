@@ -410,7 +410,10 @@ final class AppState: ObservableObject {
     /// Per project a counter of the `project/superseded` events and the last end (for display in the sheet).
     @Published var supersededEvents: [String: Int] = [:]
     @Published var supersededEnd: [String: JSONValue] = [:]
-    @Published private(set) var browserModel: BrowserSessionModel?
+    /// One model per scope. The one that goes lets its stream go: an unfinished start would otherwise still connect it.
+    @Published private(set) var browserModel: BrowserSessionModel? {
+        didSet { if oldValue !== browserModel { oldValue?.hide() } }
+    }
     @Published private(set) var gitModel: GitModel?
     @Published private(set) var debugModel: DebugModel?
     /// The instance choice of the Code tab in the entered project (Code/CodeInstanceChoice.swift); nil in the workspace.

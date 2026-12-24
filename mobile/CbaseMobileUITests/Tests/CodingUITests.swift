@@ -1065,6 +1065,62 @@ final class CodingUITests: CbaseUITestBase {
         XCTAssertNotNil(fixturePost(server + "/fixture/workflows", body: [:]), "Clean-up failed")
     }
 
+    /// The browser stands open in a project, and the scope changes to the whole workspace: the pane starts THAT browser, in the size
+    /// of the phone, and lets the stream of the project go. Leaving the pane leaves no stream behind either.
+    /// Counter-test: without `.id(ObjectIdentifier(browserModel))` in `CategoryContent` nothing asks for the workspace's browser (red).
+    func testBrowserFollowsTheScope() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server)
+        let viewers = { self.fixtureJSON(server + "/fixture/browser")?["viewers"] as? Int }
+        XCTAssertTrue(app.buttons["scope-picker"].waitForExistence(timeout: 25))
+        app.buttons["scope-picker"].tap()
+        let project = app.buttons["scope-project-\(Self.fixtureProjectId)"]
+        XCTAssertTrue(project.waitForExistence(timeout: 8))
+        project.tap()
+        openCategory(app, "browser")
+        XCTAssertTrue(waitForFixture(timeout: 15) { self.fixtureSeen(server, "POST /api/projects/\(Self.fixtureProjectId)/browser/ensure") == 1 && viewers() == 1 },
+                      "The project's browser does not start")
+        _ = resetFixtureBrowser(server)
+
+        app.buttons["scope-picker"].tap()
+        XCTAssertTrue(app.buttons["scope-whole-workspace"].waitForExistence(timeout: 8))
+        app.buttons["scope-whole-workspace"].tap()
+        XCTAssertTrue(waitForFixture(timeout: 15) { self.fixtureSeen(server, "POST /api/workspaces/\(Self.fixtureWorkspaceId)/browser/ensure") == 1 },
+                      "Nothing starts the workspace's browser")
+        XCTAssertTrue(waitForFixtureViewport(server, timeout: 15) { $0.width > 100 && $0.width < 600 }, "The new browser is not told the phone's size")
+        XCTAssertTrue(waitForFixture(timeout: 10) { viewers() == 1 }, "The project's stream is still open")
+        XCTAssertTrue(waitUntilGone(app.staticTexts["Browser starting …"], timeout: 10), "The browser stays at starting")
+        attach(app, "Browser of the workspace after leaving the project")
+
+        selectLocation(app, "profile")
+        XCTAssertTrue(waitForFixture(timeout: 10) { viewers() == 0 }, "Outside the browser its stream goes on")
+    }
+
+    /// The drawer offers "Restart browser" for the own browser only: an agent's belongs to its run, and the server refuses to end it.
+    /// Counter-test: without the condition in `BrowserSidebar` the button stands beside the agent's browser too (red).
+    func testAgentBrowserIsNotRestarted() throws {
+        let server = try requireFixture()
+        let app = launchApp(server: server, preparation: {
+            _ = self.fixturePost(server + "/fixture/answer", body: ["path": "/api/browsers", "json": ["browsers": [
+                ["id": "50000000-0000-4000-8000-000000000001", "kind": "agent", "label": "Research agent", "tabs": 2, "profile": "chat-research"],
+            ]]])
+        })
+        normalizeToChatsOverview(app)
+        openCategory(app, "browser")
+        XCTAssertTrue(waitForFixture(timeout: 15) { (self.fixtureJSON(server + "/fixture/browser")?["viewers"] as? Int) == 1 })
+        ensureCodeDrawerOpen(app, row: "browser-agent-row")
+        let agent = app.buttons["browser-agent-row"].firstMatch
+        XCTAssertTrue(waitUntilHittable(agent, timeout: 10), "The agent's browser is missing in the drawer")
+        XCTAssertTrue(app.buttons["browser-restart"].exists, "The own browser can no longer be started anew")
+        attach(app, "Browser drawer: own browser")
+        agent.tap()
+        XCTAssertTrue(app.buttons["Own browser"].waitForExistence(timeout: 10), "The agent's browser is not shown")
+        ensureCodeDrawerOpen(app, row: "browser-agent-row")
+        XCTAssertTrue(waitUntilHittable(agent, timeout: 10))
+        XCTAssertFalse(app.buttons["browser-restart"].exists, "An agent's browser must not offer a restart")
+        attach(app, "Browser drawer: an agent's browser")
+    }
+
     // ── Browser: video, window size, touch ───────────────────────────────────
     /// The fixture streams one real H.264 key frame (Annex B, SPS + PPS + SEI + IDR): white with a GREEN corner at the top left.
     /// The app asks for a window the size of its canvas, so the picture lies 1:1 on the canvas and the green corner must show at
