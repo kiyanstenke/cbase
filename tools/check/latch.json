@@ -476,6 +476,7 @@
     "cbase-share.test.js",
     "index.test.js",
     "proxy.test.js",
+    "push-delivery.test.js",
     "push.test.js",
     "resources.test.js",
     "administration-proofread.test.js",

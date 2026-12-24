@@ -15,7 +15,7 @@ The gateway is the only process that listens on the network. It logs users in, s
 | `administration-contract.js` | the administration page's contract between gateway, web and iOS |
 | `public-links.js` | public file links: one file of a chat for anyone with the address, optionally behind a password |
 | `markdown-images.js` | which images a shared Markdown document draws — the only files next to it a link gives out; reads hostile text in one pass |
-| `push.js` | iPhone notifications over APNs (the APNs key stays in the gateway, never in a user container) |
+| `push.js` | iPhone notifications over APNs (the APNs key stays in the gateway, never in a user container). A request without an answer after 10 s drops the connection and is sent once more; what finally failed stands in the log and next to the device (`push-delivery.test.js`) |
 | `build-info.js` | what `/gw/info` reports about the running build (`<root>/current/build.json`), and the copy of the API level |
 | `gateway-harness.mjs`, `*.test.js` | the tests: the real gateway as a child process against a fake docker |
 

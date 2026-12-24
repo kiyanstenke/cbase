@@ -129,20 +129,54 @@ async function sendOne(device, notification) {
     },
     ...notification.data,
   });
+  const first = await attempt(device, notification, config, payload);
+  if (first.status) return first;
+  // Without an answer (deadline, connection gone) it is sent once more, over a new connection: the cursor already stands behind
+  // this note, no catch-up brings it again. If Apple had taken the first one after all, `apns-collapse-id` replaces it.
+  const second = await attempt(device, notification, config, payload);
+  return second.status ? second : { ...second, reason: `${second.reason} (sent twice)` };
+}
+
+// How long Apple may take to answer one request. The connection is shared and lives for hours: if it dies without a word
+// (network gone, NAT entry expired), every request on it would wait until the operating system gives up, for minutes.
+export const PUSH_ANSWER_MS = 10_000;
+// Runs `fn` after `ms`, returns the way to call it off. Tests put their own in and decide when the deadline is over.
+const realDeadline = (ms, fn) => { const t = setTimeout(fn, ms); return () => clearTimeout(t); };
+let deadline = realDeadline;
+export function setPushDeadline(fn) { deadline = fn || realDeadline; }
+
+// One request → { status, reason }; status 0 = no answer. The connection it hung on is dropped then: whatever else waits on
+// it is told at once and tries again itself.
+async function attempt(device, notification, config, payload) {
+  const authorization = `bearer ${providerToken(device.environment, config)}`;
   const session = connection(device.environment);
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (value) => { if (!settled) { settled = true; resolve(value); } };
-    const request = session.request({
-      ":method": "POST",
-      ":path": `/3/device/${device.token}`,
-      authorization: `bearer ${providerToken(device.environment, config)}`,
-      "apns-topic": TOPIC,
-      "apns-push-type": "alert",
-      "apns-priority": "10",
-      "apns-expiration": "0",
-      "apns-collapse-id": notification.collapseId.slice(0, 64),
-    });
+    let callOff = () => {};
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      callOff();
+      if (!value.status) {
+        if (connections.get(device.environment) === session) connections.delete(device.environment);
+        session.destroy();
+      }
+      resolve(value);
+    };
+    callOff = deadline(PUSH_ANSWER_MS, () => finish({ status: 0, reason: `no answer within ${PUSH_ANSWER_MS / 1000} s` }));
+    let request;
+    try {
+      request = session.request({
+        ":method": "POST",
+        ":path": `/3/device/${device.token}`,
+        authorization,
+        "apns-topic": TOPIC,
+        "apns-push-type": "alert",
+        "apns-priority": "10",
+        "apns-expiration": "0",
+        "apns-collapse-id": notification.collapseId.slice(0, 64),
+      });
+    } catch (error) { finish({ status: 0, reason: error?.message || String(error) }); return; } // the connection is just closing
     let status = 0;
     let body = "";
     request.setEncoding("utf8");
@@ -151,9 +185,11 @@ async function sendOne(device, notification) {
     request.on("end", () => {
       let reason = "";
       try { reason = JSON.parse(body).reason || ""; } catch {}
-      finish({ status, reason });
+      finish({ status, reason: reason || (status ? "" : "connection closed without an answer") });
     });
     request.on("error", (error) => finish({ status: 0, reason: error?.message || String(error) }));
+    // A connection that is dropped ends its requests without "end" and not always with an error.
+    request.on("close", () => finish({ status: 0, reason: "connection closed without an answer" }));
     request.end(payload);
   });
 }
@@ -180,6 +216,7 @@ export async function dispatchPush(userId, event) {
     if (result.status === 410 || ["BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered"].includes(result.reason)) {
       users.removePushToken(userId, device.token, device.environment);
     } else if (!result.skipped && result.status !== 200) {
+      // Not lost without a word: here, and next to the device in the settings (notePushResult above).
       console.error(`[push] APNs ${result.status || "Error"} (${device.environment}): ${result.reason || "unknown"}`);
     }
   }
@@ -201,11 +238,12 @@ export async function sendTestPush(userId, { title = "cbase", subtitle = "Test",
     collapseId: "cbase-test",
     data: { kind: "test", category: "test", chatId: "", agentChatId: "", workspaceId: "", projectId: "" },
   };
+  // All at once: a device whose line is dead must not hold up the others.
+  const results = await Promise.all(devices.map((device) => sendOne(device, notification)
+    .catch((error) => ({ status: 0, reason: error?.message || String(error) }))));
   const out = [];
-  for (const device of devices) {
-    let result;
-    try { result = await sendOne(device, notification); }
-    catch (error) { result = { status: 0, reason: error?.message || String(error) }; }
+  for (const [i, device] of devices.entries()) {
+    const result = results[i];
     try { users.notePushResult(userId, device.token, device.environment, result.skipped ? { status: 0, reason: "No APNs key in the gateway" } : result); } catch {}
     out.push({
       installationId: device.installationId, environment: device.environment,
