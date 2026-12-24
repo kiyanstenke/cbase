@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { api, type Attachment } from "@/lib/api";
 import { Markdown, MarkdownReferenceContext } from "@/components/Markdown";
 import { useAnswerReferences } from "@/components/chat/answerPaths";
@@ -176,7 +176,8 @@ const BubbleRow = memo(function BubbleRow({
   const text = b.blocks.map((bl) => (bl.kind === "text" ? bl.text : "")).filter(Boolean).join("\n\n");
   // Outputs visible: paths into this chat's output location become clickable in the text (components/chat/outputsStore.ts).
   // So do project files with their line, in what is drawn as Markdown (components/chat/answerPaths.ts).
-  const references = useAnswerReferences(useOutputsReferences(chatId, text, t("Open in Outputs")), b.role === "user" ? "" : text);
+  const row = useRef<HTMLDivElement>(null);
+  const { references, again } = useAnswerReferences(useOutputsReferences(chatId, text, t("Open in Outputs")), b.role === "user" ? "" : text, row, liveRun);
   // Action bar under the message: copy + read aloud, permanently visible (not a copy button hidden in the corner that appears on hover).
   const actions = (dark: boolean) => (
     <MessageActions
@@ -189,7 +190,7 @@ const BubbleRow = memo(function BubbleRow({
   );
 
   return (
-            <div className={`transition-opacity duration-200 ${b.dimmed ? "opacity-45" : ""}`}>
+            <div ref={row} onClick={again} className={`transition-opacity duration-200 ${b.dimmed ? "opacity-45" : ""}`}>
             {b.role === "clear" ? (
               // A boundary in the history like the compaction — the same building block.
               <SeparatorRow b={{ label: b.label ?? "Chat cleared up to here" }} icon={SYM.eraser} />
