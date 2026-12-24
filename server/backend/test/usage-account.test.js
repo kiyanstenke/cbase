@@ -136,12 +136,12 @@ test("usage stored before there was a mark keeps serving until a measurement rep
 });
 
 test("a token from the environment is an account of its own", async () => {
-  percentOf.set("placeholder-env", 100).set("placeholder-env2", 8);
+  percentOf.set("placeholder-env", 100).set("placeholder-other", 8);
   signOut();
   try {
     process.env.CLAUDE_CODE_OAUTH_TOKEN = "placeholder-env";
     assert.equal(await shown({ force: true }), 100);
-    process.env.CLAUDE_CODE_OAUTH_TOKEN = "placeholder-env2";
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = "placeholder-other";
     assert.equal(usageInMemory(), null);
     assert.equal(await shown(), 8);
   } finally { delete process.env.CLAUDE_CODE_OAUTH_TOKEN; }
