@@ -170,10 +170,10 @@ const workspaces = (replace) => {
       assert.doesNotMatch(s.text(), /No workspace yet/);
       list = () => [WS];
       s.again("workspaces");
-      b.click(await b.until(() => b.doc.querySelector('nav button[title="/w"]'), "the list after another try"));
+      b.click(await b.until(() => b.doc.querySelector('nav button[title="/w"]'), "the list after another try") && await b.until(() => /No workspace open/.test(s.text()) && b.doc.querySelector('nav button[title="/w"]'), "there is one, only none is open"));
       assert.ok(!s.unread("workspaces"));
       await b.until(() => s.unread("overview"), "the workspace itself could not be read");
-      assert.doesNotMatch(s.text(), /No workspace yet/);
+      assert.doesNotMatch(s.text(), /No workspace yet|No workspace open/);
     });
 };
 

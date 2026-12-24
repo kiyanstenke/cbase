@@ -1382,6 +1382,7 @@ export const DE: Record<string, string> = {
   "Chat": "Chat",
   "Chats": "Chats",
   "(deleted chat)": "(gelöschter Chat)",
+  "No workspace open": "Kein Workspace geöffnet",
   "No workspace yet": "Noch kein Workspace",
   "Overwrite": "Überschreiben",
   "Your answer decides: “looks good” moves on, findings go back into the fix.": "Deine Antwort entscheidet: „passt“ führt weiter, Befunde gehen zurück in die Behebung.",

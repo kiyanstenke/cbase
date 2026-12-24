@@ -550,7 +550,7 @@ export default function WorkspacesPage() {
       {!o && activeWs && <Unread of={overviewRead} name="overview" className="m-auto max-w-[520px]" />}
       {!o && loaded && !activeWs && (
         <div className="m-auto max-w-[420px] p-8 text-center">
-          <div className="text-[14px] font-semibold">{t("No workspace yet")}</div>
+          <div className="text-[14px] font-semibold">{list.length ? t("No workspace open") : t("No workspace yet")}</div>
           <p className="mt-1 text-[12.5px] text-dim">{t("Create a workspace or select one on the left.")}</p>
         </div>
       )}
