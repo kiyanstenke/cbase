@@ -404,7 +404,9 @@ async function keepTheRest(p) {
   if (leftOut.length) p.report.notices.push(T`Not kept, because they are links or no regular files: ${some(leftOut)}`);
   if (behind.length) p.report.notices.push(T`Not kept from the scratch folders and browser profiles: ${some(behind)}`);
 }
-const notKept = (pid, e, back) => new DeleteError(T`The files of the chats of ${pid} could not be kept: ${e?.message || e} — nothing removed${back}; the project stays`, { projectId: pid });
+// The message names the file; this is what a human can do about it (an unreadable one never gets better by itself).
+const wayOut = () => T("Delete the chat or remove the file in the terminal, then delete the project again.");
+const notKept = (pid, e, back) => new DeleteError(`${T`The files of the chats of ${pid} could not be kept: ${e?.message || e} — nothing removed${back}; the project stays`}. ${wayOut()}`, { projectId: pid });
 
 // The next turn of a kept chat reads where the files its history names now lie. The deletion never hangs on it.
 function hintsForTheChats(p) {
@@ -497,7 +499,7 @@ async function removeStopped(p, { purge, removed }) {
   // 6. The runtime folder — first what has come into it since step 2 (if that fails, nothing of the data is gone yet).
   if (purge && p.runtimeExists) {
     try { await keepTheRest(p); } catch (e) {
-      throw new DeleteError(T`The files of the chats of ${p.pid} could not be kept: ${e?.message || e} — ${alreadyRemoved()}`, { projectId: p.pid, removed: reports() });
+      throw new DeleteError(`${T`The files of the chats of ${p.pid} could not be kept: ${e?.message || e} — ${alreadyRemoved()}`}. ${wayOut()}`, { projectId: p.pid, removed: reports() });
     }
     await runtimeGone(p.pid, p.location.root, p.report, { helper: true });
   }

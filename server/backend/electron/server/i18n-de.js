@@ -267,6 +267,7 @@ export const DE = {
   "Continue the {}?": "Den {0} fortsetzen?",
   "Continue with conflict markers?": "Mit Konfliktmarken fortsetzen?",
   "Copying {} has not moved on for {} minutes — ended. Try again.": "Das Kopieren von {0} kommt seit {1} Minuten nicht voran — beendet. Versuche es noch einmal.",
+  "Delete the chat or remove the file in the terminal, then delete the project again.": "Lösche den Chat oder entferne die Datei im Terminal, dann lösche das Projekt noch einmal.",
   "End the rebase?": "Den Rebase beenden?",
   "Git would otherwise forget that this is a merge, and the resolved files would be plain changes.": "Git vergäße sonst, dass es ein Merge ist, und die aufgelösten Dateien wären gewöhnliche Änderungen.",
   "Git would otherwise forget which commit it was at and what still follows.": "Git vergäße sonst, bei welchem Commit es war und was noch folgt.",

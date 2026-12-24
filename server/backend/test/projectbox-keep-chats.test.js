@@ -13,17 +13,19 @@
 //       into the runtime folder after the first pass (a file, a session) is kept too.
 //   (6) A full disk does not keep the project from being deleted: hard links, no copy.
 //   (7) Where no link is possible (another volume) copies, with the time of the original — a younger file still wins.
+//   (8) What cannot be read below scratch or a browser profile stays behind and is named; the rest is kept, the project goes.
 //   (9) The deletion breaks off after the first pass and the project works on: what lies at the flat place is no second name of its
 //       files, and the second attempt brings along what was written since — also the new files in the folder of a session.
 //   (10) A file somebody still holds open when the folder goes: what is written into it afterwards arrives in the kept one.
-//   (8) What cannot be read below scratch or a browser profile stays behind and is named; the rest is kept, the project goes.
+//   (12) The refusal names the way out, and the way out works: without the chat its file no longer holds up the deletion.
 //
 // COUNTER-TESTS (each red, taken back): keepForTheChats without keepChatFiles ⇒ (1)(3); the runtime folder emptied before the stop ⇒ (2);
 // the error of keepForTheChats swallowed ⇒ (3); undo without effect ⇒ (3); afterRelocation without the former location ⇒ (1);
 // session-transfer.js or runtime-write.js silent about a folder that cannot be read ⇒ (3); removeAll without closeRuntimeFolder ⇒ (5);
 // keepTheRest without catchUp ⇒ (5), without the sessions ⇒ (5); keepFile or the sessions without the link ⇒ (6); without the copy or
 // without its utimes ⇒ (7); the first pass or the sessions with links without need ⇒ (9), the folder of a session only together with a
-// younger `.jsonl` ⇒ (9); the last pass without links ⇒ (10); STRICT with "scratch" ⇒ (8); playwrightProfiles missing in FIELDS ⇒ (1).
+// younger `.jsonl` ⇒ (9); the last pass without links ⇒ (10); a
+// refusal without `wayOut` ⇒ (12); STRICT with "scratch" ⇒ (8); playwrightProfiles missing in FIELDS ⇒ (1).
 //
 // Run:  CBASE_EMBED_OFFLINE=1 node --test --test-reporter=tap server/backend/test/projectbox-keep-chats.test.js
 import assert from "node:assert/strict";
@@ -34,6 +36,7 @@ import path from "node:path";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
+import { T } from "../electron/server/i18n.js";
 import { createInstance } from "../electron/server/projectbox/instance.js";
 import { afterRelocation, locationFor } from "../electron/server/runs/runtime-location.js";
 import { projectClaudeDir } from "../electron/server/runs/session-location.js";
@@ -330,5 +333,21 @@ test("(10) what is written into a file still open when the folder goes arrives i
       fs.writeSync(log, " and the end");
     } finally { fs.closeSync(log); }
     assert.equal(read(path.join(flat.outputs, left.id, "report.pptx")), "report and the end");
+  });
+});
+
+const WAY_OUT = T("Delete the chat or remove the file in the terminal, then delete the project again.");
+
+test("(12) the refusal names the way out: once the chat is deleted, its unreadable file does not hold up the project", async () => {
+  await withProject(async ({ ctx, files, chat, at, erase }) => {
+    fs.chmodSync(files.attachment, 0o000);
+    const r = await erase(true);
+    assert.equal(r.status, 500, JSON.stringify(r.body));
+    assert.ok(r.body.error.includes(files.attachment) && r.body.error.endsWith(WAY_OUT), r.body.error);
+    const gone = await fetch(`${ctx.base}/api/chats/${chat.id}`, { method: "DELETE" });
+    assert.equal(gone.status, 200, await gone.text());
+    const again = await erase(true);
+    assert.equal(again.status, 200, JSON.stringify(again.body));
+    assert.equal(fs.existsSync(at.root), false);
   });
 });
