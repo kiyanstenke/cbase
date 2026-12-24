@@ -12,8 +12,10 @@
 //      server; `close` triggers the server-end subscribers that server.js registered on the server run
 //      (agentsAtServerEnd, dynWorkflowsAtServerEnd, the tickers). That too with a cap (CLOSE_CAP_MS) — only a net
 //      for a path this leaf does not know;
-//   3. waits for what `close` only set in motion (`holdServerEnd`): an agent of a metered provider ended there reports its exact
-//      sum — tokens and amount — a moment later, and nothing else carries it over the end of the process. Cap LATE_CAP_MS;
+//   3. waits for what `close` only set in motion (`holdServerEnd`): an agent ended there in the middle of its turn reports the
+//      rest of its consumption a moment later — a metered one its exact sum, Codex the turn from its rollout. For a metered agent,
+//      a workflow agent and an outer-loop run nothing else carries it over the end of the process (runs/lateBooking.js reads
+//      only the session files of chat subagents). Cap LATE_CAP_MS;
 //   4. `process.exit(0)`.
 //   Once per process: a second signal (SIGINT after SIGTERM) gets the same promise.
 //
@@ -167,7 +169,7 @@ export function endServer(server) {
     closeUpgradeSocket(server);
     const closed = await withCap(new Promise((resolve) => (server ? server.close(() => resolve()) : resolve())), CLOSE_CAP_MS);
     if (!closed) console.error(`[server-end] cap of ${CLOSE_CAP_MS} ms hit — server.close is still waiting for open connections, the process ends anyway`);
-    if (held.size && !(await withCap(Promise.all(held), LATE_CAP_MS))) console.error(`[server-end] cap of ${LATE_CAP_MS} ms hit — ${held.size} agent(s) without their exact consumption, the process ends anyway`);
+    if (held.size && !(await withCap(Promise.all(held), LATE_CAP_MS))) console.error(`[server-end] cap of ${LATE_CAP_MS} ms hit — ${held.size} agent(s) without the rest of their consumption, the process ends anyway`);
     process.exit(0);
   })();
   return end;

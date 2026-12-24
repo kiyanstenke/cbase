@@ -1098,8 +1098,9 @@ export function createAgentRuntime({
     try {
       onFinish(publicRec(rec), {
         // `usage`: the sum over all turns (budget, outer loop); `increase`: what is to be BOOKED (runs/agents.js); `late`
-        // (a promise): the exact sum of a metered agent is still to come through atLateConsumption.
-        usage: usageNow(rec), increase, ...(rec.inTurn && rec.billing === "metered" ? { late: rec.done } : {}), billing: rec.billing, provider: rec.provider, model: rec.model,
+        // (a promise): it ended MID-turn, what its process still reports comes through atLateConsumption — metered the exact
+        // sum, Codex the turn from its rollout, Claude the rest of its stream.
+        usage: usageNow(rec), increase, ...(rec.inTurn ? { late: rec.done } : {}), billing: rec.billing, provider: rec.provider, model: rec.model,
         delivered: waiters.length > 0, report: rep,
         // Supplied later without delivery (see above): `{ text, kind: "report"|"message", report?, reason? }`.
         undelivered,

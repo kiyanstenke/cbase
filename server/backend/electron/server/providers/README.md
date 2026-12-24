@@ -184,8 +184,9 @@ contract (`contract.js`), not a byte proof.
   MID-turn books exactly once: on a subscription `settle` folds its counter (`counterFold`), and what the process only
   reports AFTER settle is booked via `atLateConsumption`. For a provider billed per token (option `metered`, known from
   the start) `settle` books nothing of the running turn: the exact sum comes whole via `atLateConsumption`, until then
-  the numbers are a lower bound (`only_output`), and `onFinish` carries the promise `late`, for which the orderly end of
-  the server waits (`../runs/server-end.js` `holdServerEnd`). The turn is folded even if it throws (`turnFold`).
+  the numbers are a lower bound (`only_output`). For EVERY agent ended mid-turn `onFinish` carries the promise `late`, for
+  which the orderly end of the server waits (`../runs/server-end.js` `holdServerEnd`) — Codex too reports its turn only then.
+  The turn is folded even if it throws (`turnFold`).
   A PARKED agent carries its open amount in its stored image (`open`), so that a crash does not lose it; whoever books it takes
   it out of the image in the same write (`../runs/agents.js` bookConsumption: `subagentBooked`, for a dynamic workflow
   `dynJournalBooked`) — after an orderly server end the restart picks the agent up without an amount already booked.

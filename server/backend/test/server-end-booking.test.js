@@ -6,6 +6,10 @@
 //   (3) A workflow agent that had already CONTINUED after its limit and stands in that turn at the server end: the journal still
 //       holds the image from parking — the restart takes up its session, but not its amount.
 //   (4) Booking and emptying the image are ONE write: if the second fails, the first is not there either.
+//   (5) Codex ended MID-turn by the end of the server process: a workflow agent and an outer-loop run (their core is closed with
+//       the server, nothing reads their session file later) — the process waits for the turn from the rollout, one row each.
+//   (6) The same for a subagent of the chat, whose session file the next start does read: one row, before and after the restart.
+//   (7) A metered outer-loop run mid-turn at the end of the process: its core is silenced, the process waits all the same.
 //   (8) An outer-loop run PARKED at the server end: the restart starts it anew and takes no image up — the end books.
 //   (9) A hard crash while parked books nothing: the image brings its amount into the continuation, with the cache split.
 //
@@ -13,7 +17,9 @@
 //   - store/subagents.js subagentBooked without the json_remove => (1) and (4) red (18/8 instead of 7/3).
 //   - dynworkflows/run.js deposit without `booked` => (2) and (3) red.
 //   - store/account.js addUsageEventWith without the transaction => (4) red.
-//   - runs/agents.js bookConsumption without subagentBooked => (1) red (two rows).
+//   - providers/agent-runtime.js settle with `late` only for metered => (5) red (no row), (6) stays green (the next start books).
+//   - runs/agents.js onFinish `if (info.late && !silenced)` => (5, outer loop) and (7) red (no row).
+//   - runs/agents.js bookConsumption without subagentBooked => (1) and (6) red (two rows).
 //   - providers/agent-consumption.js openFromImage with `consumptionPlus` for both billings => (9) red (cache not split).
 //   - runs/agents.js bookConsumption not booking a parked agent of an own core => (8) red.
 //
@@ -21,10 +27,11 @@
 // node --test --test-reporter=tap server/backend/test/server-end-booking.test.js
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
+import { LOCATION, fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
 import { fireHooks, registerRunKind, runKindDefault } from "../electron/server/runs/hooks.js";
 import { liveAgents, reportOrphaned, wakeParkedNow } from "../electron/server/runs/agents.js";
 import { FRAME_IDENTIFIER_LINE } from "../electron/server/outerloop/input.js";
@@ -32,6 +39,14 @@ import * as store from "../electron/server/store.js";
 import { db } from "../electron/server/store/db.js"; // a live binding — read only after the server has started
 
 process.env.CBASE_DYNWF_STAGGER_MS = "0";
+// The Codex home of this test (the rollouts lie there) — before the server.
+const CODEX_SAVED = process.env.CODEX_HOME;
+const CODEX_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-server-end-codex-"));
+process.env.CODEX_HOME = CODEX_HOME;
+process.on("exit", () => {
+  if (CODEX_SAVED === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = CODEX_SAVED;
+  try { fs.rmSync(CODEX_HOME, { recursive: true, force: true }); } catch {}
+});
 
 const LIMIT_TEXT = () => `Claude usage limit reached · resets at ${new Date(Date.now() + 3_600_000).toISOString()}`;
 
@@ -65,15 +80,34 @@ const SIDE = `
   finished(); say({ type: "result", result: "Done", session_id: "side-session" });`;
 const claude = fakeClaude({ sub: SIDE, main: `if (joined.includes(${JSON.stringify(FRAME_IDENTIFIER_LINE)})) { ${SIDE} return; }\n${MAIN}` });
 
-// OpenRouter: every round is reported with 13/6 and 0.00042. `limitIn`: this round answers 429 with a reset;
-function metered({ limitIn = 0 } = {}) {
+// Codex: one model call in the rollout (300 input, of which 200 from cache, 40 output), then it stands — without turn.completed.
+const CODEX = `#!/usr/bin/env node
+const fs = require("node:fs"), path = require("node:path");
+const LOCATION = ${JSON.stringify(LOCATION)};
+try { fs.writeFileSync(path.join(LOCATION, "pids", String(process.pid)), "codex"); } catch {}
+const thread = "server-end-" + path.basename(LOCATION);
+const say = (o) => console.log(JSON.stringify(o));
+say({ type: "thread.started", thread_id: thread }); say({ type: "turn.started" });
+const dir = path.join(${JSON.stringify(CODEX_HOME)}, "sessions", "2026", "10", "16");
+fs.mkdirSync(dir, { recursive: true });
+const usage = { input_tokens: 300, cached_input_tokens: 200, output_tokens: 40 };
+fs.appendFileSync(path.join(dir, "rollout-2026-10-16T00-00-00-" + thread + ".jsonl"),
+  JSON.stringify({ timestamp: new Date().toISOString(), type: "event_msg", payload: { type: "token_count", info: { total_token_usage: usage, last_token_usage: usage } } }) + "\\n");
+fs.writeFileSync(path.join(LOCATION, "gates", "codex.waiting"), String(process.pid));
+setInterval(() => {}, 1 << 30);`;
+
+// OpenRouter: every round is reported with 13/6 and 0.00042. `limitIn`: this round answers 429 with a reset; `standsIn`: it stands.
+function metered({ limitIn = 0, standsIn = 0 } = {}) {
   let n = 0;
+  let reached;
+  const stands = new Promise((r) => { reached = r; });
   const round = () => {
     n += 1;
     if (n === limitIn) return { status: 429, body: { error: { message: LIMIT_TEXT(), type: "rate_limit_error" } } };
+    if (n === standsIn) { reached(); return new Promise(() => {}); }
     return n === 1 ? { toolCalls: [{ id: "g1", name: "Glob", arguments: { pattern: "*.nothing" } }] } : { text: "Done" };
   };
-  return { engine: { round } };
+  return { engine: { round }, stands };
 }
 
 const post = (url, body) => json(url, { method: "POST", body: JSON.stringify(body) });
@@ -90,9 +124,11 @@ async function startWorkflow(ctx, model = "") {
   return r.runId;
 }
 const SIDE_ROWS = "SELECT billing, input, output, cache_read AS read, cache_write AS write, cost_usd AS cost FROM usage_events WHERE kind = 'sub' ORDER BY id";
-const rows = () => db.prepare(SIDE_ROWS).all().map((z) => ({ ...z }));
+const rows = (from = db) => from.prepare(SIDE_ROWS).all().map((z) => ({ ...z }));
+const fromFile = (ctx, fn) => { const d = ctx.db(); try { return fn(d); } finally { d.close(); } };
 const sub = (input, output, cacheRead = 0, cacheWrite = 0) => ({ billing: "subscription", input, output, read: cacheRead, write: cacheWrite, cost: null });
 const METERED = { billing: "metered", input: 13, output: 6, read: 0, write: 0, cost: 0.00042 };
+const CODEX_ROW = sub(100, 40, 200);
 
 const KINDS = [
   { name: "subscription", model: "", engine: false, before: [sub(11, 5, 100, 20)], after: [sub(7, 3)] },
@@ -195,6 +231,44 @@ async function outerLoopOnChat(ctx, provider, model) {
   await json(`${base}/api/chats/${chat.id}/outer-loop/${id}/active`, { method: "PUT", body: JSON.stringify({ enabled: true }) });
   await say(ctx, []);
 }
+
+test("(5) Codex workflow agent mid-turn at the end of the server process => the turn from the rollout, one row", async () => {
+  await withAgentsServer(async (ctx) => {
+    await startWorkflow(ctx, "codex::gpt-5.6-sol");
+    await ctx.gate.reached("codex");
+    assert.deepEqual(await ctx.signal("SIGTERM").ended, { code: 0, signal: null });
+    assert.deepEqual(fromFile(ctx, rows), [CODEX_ROW]);
+  }, { claude, codex: CODEX, childProcess: true });
+});
+
+test("(5) Codex outer-loop run mid-turn at the end of the server process => the turn from the rollout, one row", async () => {
+  await withAgentsServer(async (ctx) => {
+    await outerLoopOnChat(ctx, "codex", "gpt-5.6-sol");
+    await ctx.gate.reached("codex");
+    assert.deepEqual(await ctx.signal("SIGTERM").ended, { code: 0, signal: null });
+    assert.deepEqual(fromFile(ctx, rows), [CODEX_ROW]);
+    assert.equal(fromFile(ctx, (d) => d.prepare("SELECT source FROM usage_events WHERE kind = 'sub'").get().source), "outer_loop");
+  }, { claude, codex: CODEX, childProcess: true });
+});
+
+test("(6) Codex subagent of the chat mid-turn at the end of the server process => one row, the next start adds none", async () => {
+  await withAgentsServer(async (ctx) => {
+    await say(ctx, [AGENT({ model: "codex::gpt-5.6-sol" })]);
+    await ctx.gate.reached("codex");
+    await ctx.restart({ withBackground: true }); // the late booking runs before the new process listens
+    assert.deepEqual(fromFile(ctx, rows), [CODEX_ROW]);
+  }, { claude, codex: CODEX, childProcess: true });
+});
+
+test("(7) metered outer-loop run mid-turn at the end of the server process => its exact sum, one row", async () => {
+  const { engine, stands } = metered({ standsIn: 2 });
+  await withAgentsServer(async (ctx) => {
+    await outerLoopOnChat(ctx, "openrouter", "m1");
+    await stands;
+    assert.deepEqual(await ctx.signal("SIGTERM").ended, { code: 0, signal: null });
+    assert.deepEqual(fromFile(ctx, rows), [METERED]);
+  }, { claude, engine, childProcess: true });
+});
 
 test("(8) outer-loop run parked at the server end => booked there, the row stays parked", async () => {
   await withAgentsServer(async (ctx) => {

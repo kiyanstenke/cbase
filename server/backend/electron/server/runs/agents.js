@@ -818,7 +818,7 @@ export function openAgents(context, turn, { frame, own = false, sink: ownSink = 
     // What an agent ended mid-turn reports only AFTER onFinish (agent-runtime.js) — booked also when silenced (see `silenced`).
     atLateConsumption: (rec, info) => { bookConsumption(info, rec.agentId); if (!silenced) turn.atLateConsumption?.(rec, info); },
     onFinish: (rec, info) => {
-      if (info.late) holdServerEnd(info.late); // its exact sum is still to come: the process waits for the booking
+      if (info.late) holdServerEnd(info.late); // ended mid-turn, its rest is still to come: the end of the process waits for the booking
       // Profile and MCP file go with it — BEFORE everything else, so an agent vanishing from the bar leaves no traces.
       // The output file stays (until the chat is deleted); a continuation via cbase_agent_send recreates both through
       // buildSpec.
