@@ -13,6 +13,8 @@
 //   (8) A branch switch while an operation is open is refused, with the reason that fits the operation.
 //   (9) The way of the old apps (`merge-abort`) ends any of the four.
 //  (10) A rebase whose HEAD went to a branch: only "quit", which touches no branch; what came onto the rebased branch meanwhile is named.
+//  (11) The commits of a rebase that nothing else holds: a merge, a changed message, a change in white space, a finished side line — named
+//       before the abort; one the old branch has in the same form is not.
 // COUNTER-TESTS (each shown red once):
 //   runOperation without the comparison of `state`                       => (6) red (the second skip drops another commit)
 //   `alone` without the lock                                             => (6) red
@@ -24,6 +26,8 @@
 //   actions without "quit" when away                                     => (10) red (the abort throws the branch back)
 //   cameSince() always []                                                => (10) red · --exclude of the own branch dropped => (10) red
 //   the filter onNoBranch dropped                                        => (10) red
+//   a commit safe with the same patch alone (message, author ignored)    => (11) red · white space ignored => (11) red
+//   merges left out · without refs/rewritten                             => (11) red
 //   READ_OPERATION missing in the read bundle                            => (1) red in the container and the copy
 // Run alone (from server/backend): CBASE_EMBED_OFFLINE=1 node --test test/git-operation.test.js
 import assert from "node:assert/strict";
@@ -310,6 +314,66 @@ atHome("(5) a cherry-picked range: the commits already made are named; one by ha
   assert.deepEqual([(await w.op()).kind, (await w.op()).pending], ["cherry-pick", false]);
   await w.act("abort");
   assert.deepEqual(w.subjects(`${m}..`), ["later", "by hand"]);
+});
+
+atHome("(11) commits only the rebase has: a new message, white space, a merge by hand", async (w) => {
+  twoBranches(w);
+  const names = async () => (await w.refused(w.act("abort"), "OPERATION_LOSES")).loses.commits.map((c) => c.subject);
+  const edit = (n) => withEnvironment({ GIT_SEQUENCE_EDITOR: `sed -i.bak '${n}s/^pick/edit/'` }, async () => { w.g("rebase", "-q", "-i", "main~1"); });
+  await edit(1);
+  await w.act("abort"); // the commit stands as it was: nothing to name
+  await edit(1);
+  w.g("commit", "-q", "--amend", "-m", "c1 with a long explanation");
+  assert.deepEqual(await names(), ["c1 with a long explanation"]);
+  w.g("rebase", "--abort");
+  // The same message, the file differs in white space only.
+  await edit(1);
+  await stage(w, "f.txt", text({ 2: "  two-f" }));
+  w.g("commit", "-q", "--amend", "--no-edit");
+  assert.deepEqual(await names(), ["c1"]);
+  w.g("rebase", "--abort");
+  // A merge by hand at the stop: how it was resolved stands nowhere else.
+  await edit(1);
+  assert.throws(() => w.g("merge", "main"));
+  await stage(w, "f.txt", text({ 2: "both" }));
+  w.g("commit", "-q", "-m", "merged by hand");
+  assert.deepEqual(await names(), ["merged by hand"]);
+  w.g("rebase", "--abort");
+  // Onto another base, untouched: the old branch has every commit in the same form, only further up in the file.
+  w.g("checkout", "-q", "-b", "far", "main~1"); w.commit("d1", { "f.txt": text({ 9: "nine-d" }) }); w.commit("d2", { "d.txt": "d\n" });
+  w.g("checkout", "-q", "-b", "longer", "main~1"); w.commit("lines above", { "f.txt": `a\nb\nc\n${text()}` });
+  w.g("checkout", "-q", "far");
+  await withEnvironment({ GIT_SEQUENCE_EDITOR: "sed -i.bak '2s/^pick/edit/'" }, async () => { w.g("rebase", "-q", "-i", "longer"); });
+  assert.deepEqual(w.subjects(), ["base", "lines above", "d1", "d2"]);
+  await w.act("abort");
+  assert.equal(await w.op(), null);
+});
+
+atHome("(11) a rebase with merges: the resolved merge and the resolved commit of a side line", async (w) => {
+  w.g("checkout", "-q", "-b", "side"); w.commit("s1", { "g.txt": "side\n", "f.txt": text({ 2: "two-s" }) });
+  w.g("checkout", "-q", "main"); w.g("checkout", "-q", "-b", "feat"); w.commit("a1", { "f.txt": text({ 2: "two-a" }) });
+  assert.throws(() => w.g("merge", "side"));
+  w.commit("merged side", { "f.txt": text({ 2: "two-s-a" }) });
+  w.commit("last", { "k.txt": "k\n" });
+  w.g("checkout", "-q", "main"); w.commit("m", { "g.txt": "main\n", "k.txt": "main\n" });
+  w.g("checkout", "-q", "feat"); w.g("branch", "-q", "-D", "side");
+  assert.throws(() => w.g("rebase", "--rebase-merges", "main"));
+  assert.equal((await w.op()).commit.subject, "s1");
+  await stage(w, "g.txt", "both\n");
+  await w.act("continue"); // stops at the merge: s1 is resolved and stands only under refs/rewritten until it is merged
+  const names = async () => (await w.refused(w.act("abort"), "OPERATION_LOSES")).loses.commits.map((c) => c.subject);
+  assert.match(w.g("log", "-1", "--format=%s"), /a1/);
+  assert.deepEqual(await names(), ["s1"]);
+  await stage(w, "f.txt", text({ 2: "resolved again" }));
+  await w.act("continue");
+  assert.equal((await w.op()).commit.subject, "last");
+  assert.deepEqual((await names()).sort(), ["merged side", "s1"]);
+  // Quitting deletes the side lines as well.
+  w.g("checkout", "-q", "-f", "main");
+  const q = await w.refused(w.act("quit"), "OPERATION_LOSES");
+  assert.deepEqual(q.loses.commits.map((c) => c.subject), ["s1"]);
+  await w.act("quit", { confirm: q.confirm });
+  assert.equal(await w.op(), null);
 });
 
 everywhere("(6) the state of the repo decides: another operation, a step further, none, two clicks at once", async (w) => {
