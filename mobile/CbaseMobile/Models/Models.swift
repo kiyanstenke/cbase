@@ -936,6 +936,9 @@ struct PermissionRequest: Identifiable, Hashable, Sendable {
     let toolUseId: String?
     /// The server's suggestion for "do not ask again" (e.g. `Bash(git status:*)`).
     var suggestedRule: String = ""
+    /// Length of the whole input if `input` is shortened (server runs/permissions.js, in `connected`), otherwise 0: then nothing can be
+    /// allowed yet.
+    var inputTruncated = 0
 }
 
 extension PermissionRequest {
@@ -947,7 +950,8 @@ extension PermissionRequest {
             toolName: json["toolName"]?.stringValue ?? "Tool",
             input: json["input"] ?? .object([:]),
             toolUseId: json["toolUseId"]?.stringValue,
-            suggestedRule: json["suggestedRule"]?.stringValue ?? ""
+            suggestedRule: json["suggestedRule"]?.stringValue ?? "",
+            inputTruncated: json["inputTruncated"]?.intValue ?? 0
         )
     }
 }

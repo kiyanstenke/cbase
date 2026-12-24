@@ -367,6 +367,24 @@ final class ChatReconcileUITests: CbaseUITestBase {
         }, "The second tap did not decide")
     }
 
+    /// A long call comes shortened with the `connected`: the card says so and offers no "Allow" before all of it was fetched.
+    func testShortenedApprovalIsAllowedOnlyAfterALook() throws {
+        let server = try requireFixture()
+        let app = try openChatWithHistory(server)
+        streamGap(server, until: "a long call asks for approval") {
+            self.fixturePost(server + "/fixture/permission", body: [
+                "open": [["requestId": "r1", "tool": "Bash", "command": String(repeating: "echo a; ", count: 80) + "TheLastPart"]],
+            ]) != nil
+        }
+        XCTAssertTrue(textsWith(app, "the whole call has").firstMatch.waitForExistence(timeout: 15), "The card does not say that it is shortened")
+        XCTAssertFalse(app.buttons["Allow"].exists, "Allowed without a look at all of it")
+        attach(app, "Shortened approval")
+        app.buttons["Show all"].tap()
+        XCTAssertTrue(app.buttons["Allow"].waitForExistence(timeout: 10), "The whole call did not arrive")
+        XCTAssertTrue(textsWith(app, "TheLastPart").firstMatch.exists, "The end of the call is not visible")
+        attach(app, "The whole call")
+    }
+
     /// The strip still shows step 2, the server stands at step 3 (its event fell into a dead stream): "Skip" is refused instead of
     /// skipping a step nobody saw, and the strip follows.
     func testSkipOnAnOutdatedStripChangesNothing() throws {

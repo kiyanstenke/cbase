@@ -506,7 +506,7 @@ test("ChatStage: drop target, approval cards and limit strip are wired to the ha
   // Approval cards: every open request renders PermissionPrompt with decidePermission from ChatPane (the server call and the
   // removal from permReqs live in its hook chatAround.ts); the history row gets the same function via the stable ref.
   assert.ok(stage.includes("{permReqs.map((r) => ("), "one card per open approval");
-  assert.ok(stage.includes("<PermissionPrompt key={r.requestId} req={r} onDecide={(behavior, extras) => decidePermission(r.requestId, behavior, extras)} />"), "PermissionPrompt decides via decidePermission");
+  assert.ok(stage.includes("<PermissionPrompt key={r.requestId} req={r} onDecide={(behavior, extras) => decidePermission(r.requestId, behavior, extras)} onShowAll={() => void showRequest(r.requestId)} />"), "PermissionPrompt decides via decidePermission");
   assert.equal(inPaneStage.get("decidePermission"), "decidePermission");
   assert.ok(stage.includes("decidePermissionRef.current = decidePermission;") && stage.includes("onDecideApproval={onDecideApproval}"), "the history row decides via the same function (stable ref)");
   assert.ok(around.includes("async function decidePermission(") && !stage.includes("async function decidePermission("), "decidePermission lives in the hook");

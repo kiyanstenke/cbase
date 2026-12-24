@@ -290,6 +290,28 @@ const quotes = run(async (s, b) => {
   assert.equal(s.field().value, "about this");
 });
 
+const drafts = run(async (s, b) => {
+  const gone = (id) => b.w.dispatchEvent(new b.w.CustomEvent("cbase-chats-deleted", { detail: [id] }));
+  b.on("POST", /^\/api\/chats\/B\/attachments\?name=(.*)$/, (m) => meta(m[1]));
+  await s.go("B");
+  b.type(s.field(), "left in B");
+  s.attach("b.txt");
+  await b.until(() => s.waiting().length === 1, "the attachment");
+  await s.go("A");
+  b.type(s.field(), "left in A");
+  await b.settle();
+  gone("B");
+  assert.equal(b.w.localStorage.getItem(`${LS}B`), null, "the draft of a chat that is not open");
+  assert.equal(s.field().value, "left in A", "the open one keeps its own");
+  gone("A");
+  await b.until(() => s.field().value === "", "the open chat's field");
+  await b.settle();
+  assert.equal(b.w.localStorage.getItem(`${LS}A`), null, "the draft of the open chat");
+  await s.go("B"); // the list of this server still has it
+  assert.equal(s.field().value, "");
+  assert.deepEqual(s.waiting(), [], "its attachments");
+});
+
 const deleted = run(async (s, b) => {
   const answer = held();
   b.on("POST", /^\/api\/chats\/A\/message$/, async () => { await answer.promise; return down; });
@@ -347,6 +369,9 @@ cases(test, assert, {
   "(9) … also if the draft was left while the chat was being created": [leftWhileCreating, { [PLACES]: [["(where.id ? keyOf(where.id) : where.key)", "draftKey(where.id ?? \"\")"]] }],
   "(9) … and a file attached before the first message": [firstFile, { [PLACES]: [["filesChat: activeId ?? waitingFor(heroKey)?.id ?? null,", "filesChat: activeId,"]] }],
   "(10) quotes stay with their chat": [quotes, { [PLACES]: [["quotes: quotesOf[keyOf(activeId)] ?? NONE,", "quotes: Object.values(quotesOf)[0] ?? NONE,"]] }],
+  "(10) deleting a chat clears what was left in it": [drafts, { [PLACES]: [["    deleteDraft(key);\n", ""]] }],
+  "(10) … the open one's field too": [drafts, { [PANE]: [["draft.erase(); // via the handle", "// via the handle"]] }],
+  "(10) … and its attachments": [drafts, { [PANE]: [["chatDeleted(id); dropFiles(id);", "chatDeleted(id);"]] }],
   "(10) for a deleted chat nothing is kept": [deleted, { [PLACES]: [["    gone.current.add(key);\n", ""]] }],
   "(11) a goal that could not be removed comes back, and \"Steer\" says why it did not": [pickers, { [PANE]: [["setGoal(target, paused); // it still applies", "void paused; // it still applies"]] }],
   "(11) … a picker at the open chat too": [pickers, { [PATCH]: [["say(String((e as Error).message || e));", "void say;"]] }],

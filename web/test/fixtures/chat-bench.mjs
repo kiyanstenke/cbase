@@ -42,7 +42,7 @@ async function start(replace) {
     b, rows, add, stream, text, column, field,
     harness: (id, subtype, more = {}) => stream(id).emit({ type: "harness", subtype, ...more }),
     connected: (id, more = {}) => stream(id).emit({ type: "harness", subtype: "connected", ...state(id), running: false, compacting: false, waiting: false, monitors: [], agents: [], tasks: [],
-      wakeupAt: 0, contextTokens: 0, streamText: "", streamTextTruncated: false, queued: [], approvals: [], workflow: null, limitWait: null, runStartedAt: 0, goal: "", goalPaused: false, ...more }),
+      wakeupAt: 0, contextTokens: 0, streamText: "", streamTextTruncated: false, queued: [], approvals: [], workflow: null, limitWait: null, runStartedAt: 0, now: Date.now(), runTokens: null, goal: "", goalPaused: false, ...more }),
     delta: (id, chunk) => stream(id).emit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: chunk } } }),
     /** Click a chat in the list, wait for its stream; `more`: its "connected" (false: it does not come yet). */
     go: async (id, more = {}) => {

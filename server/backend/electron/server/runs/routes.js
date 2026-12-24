@@ -26,7 +26,7 @@ import { cancelRunInput, deliverUserPrompt, freeEntries, startableEntries, publi
 import { compactChatContext, maybeAutoTitle, switchChatProvider } from "./post-run.js";
 import { emitWorkflowRun, logRunStep, withoutControlCharacters, countCalculator } from "../workflows/run-state.js";
 import { runningVerdicts } from "../workflows/driver.js";
-import { loadPermissionRules, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission } from "./permissions.js";
+import { loadPermissionRules, openRequest, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission } from "./permissions.js";
 import { resolveSkillSlash } from "../toolchain/skill-catalog.js";
 import { dynSlashRefusal } from "../dynworkflows/slash.js";
 import { treeProgress } from "../dynworkflows/tree.js"; // pure: phase and n/m of a run, the same calculation as its card
@@ -807,6 +807,11 @@ export async function runChatRoutes(ctx) {
           if (!(await runningSession(id))) return send(res, 409, { error: forkTooEarly() });
           const child = forkChat(chat);
           return send(res, 201, store.getChat(child.id));
+        }
+        // An open approval with its whole input: `connected` shortens a long one (permissions.js `openRequests`).
+        if (sub.startsWith("/permission-request/") && m === "GET") {
+          const request = openRequest(id, decodeURIComponent(sub.slice("/permission-request/".length)));
+          return request ? send(res, 200, request) : send(res, 404, { error: T("This approval is no longer open.") });
         }
         // The user's decision on a permission request (from the frontend).
         if (sub === "/permission-decision" && m === "POST") {

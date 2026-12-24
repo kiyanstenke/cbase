@@ -337,6 +337,7 @@ let LocDEBase: [String: String] = [
     // Approval card: reason and standing rule (as on the desktop).
     "Why not? (sent to the model)": "Warum nicht? (geht an das Modell)",
     "Always": "Immer",
+    "Shortened: the whole call has {n} characters. Allowing it needs a look at all of it.": "Gekürzt: Der ganze Aufruf hat {n} Zeichen. Erlauben geht erst, wenn er ganz zu sehen ist.",
     "Tap Deny again to send the reason.": "Nochmals „Ablehnen\" schickt die Begründung.",
     "Monitor started": "Monitor gestartet",
     "Monitor fired": "Monitor ausgelöst",

@@ -517,10 +517,11 @@ export async function routesChat(ctx) {
         contextTokens: S.chat.contextTokens ?? 0,
         queued: publicQueue(),
         // What stands around the history: the app replaces its own state with it (events from a gap never come).
-        approvals: S.permissions.open,
+        // A long input comes shortened, with the length of the whole; its route (below) has all of it.
+        approvals: S.permissions.open.map((r) => (r.input.command?.length > 400 ? { ...r, input: { command: r.input.command.slice(0, 400) }, inputTruncated: r.input.command.length } : r)),
         workflow: S.workflowRun,
         limitWait: limitWaitFor(chatId),
-        runStartedAt: S.runStartedAt,
+        runStartedAt: S.runStartedAt, now: Date.now(), runTokens: null,
         goal: S.chat.goal || "",
         goalPaused: !!S.chat.goalPaused,
       })}\n\n`);
@@ -799,7 +800,7 @@ export async function routesChat(ctx) {
       if (extraMatch[2] === "/stream") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         // The extra chats' history is empty — `lastId` 0, `total` 0.
-        res.write(`data: ${JSON.stringify({ type: "harness", subtype: "connected", lastId: 0, total: 0, running: false, waiting: false, monitors: [], queued: [], approvals: [], workflow: null, limitWait: limitWaitFor(entry.id), runStartedAt: 0, goal: entry.goal || "", goalPaused: !!entry.goalPaused })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: "harness", subtype: "connected", lastId: 0, total: 0, running: false, waiting: false, monitors: [], queued: [], approvals: [], workflow: null, limitWait: limitWaitFor(entry.id), runStartedAt: 0, now: Date.now(), runTokens: null, goal: entry.goal || "", goalPaused: !!entry.goalPaused })}\n\n`);
         return;
       }
       if (S.archive.deleted.has(entry.id)) return json(res, 404, { error: "chat not found" });

@@ -1,5 +1,5 @@
 // State of the runs (a run = one turn of a chat) — the maps and sets that every domain imports by name: running,
-// compacting, runChildren, abortedRuns, runWaiting, runBackground, runContext, runStreamText, pendingRunInputs
+// compacting, runChildren, abortedRuns, runWaiting, runBackground, runContext, runTokens, runStreamText, pendingRunInputs
 // (persisted in run_inputs), the controller maps, SUBAGENT_TOOLS — and stopRun; also the set of run causes CAUSES,
 // the second re-entry lock `workflowDecides` and `runCause`.
 // Pure state: maps and sets are changed via their methods, never rebound.
@@ -31,6 +31,9 @@ const runBackground = new Map(); // chatId -> { monitors, agents, tasks, wakeupA
 // Context size of the running run (input of the last API call + its output). Also written to the DB continuously
 // so that a reload IN THE MIDDLE of the run does not show "0".
 const runContext = new Map(); // chatId -> tokens
+// chatId -> () => { in, out, base }: what the running turn has used so far, counted like in the clients (`in` of the last API call, `out` of
+// the whole turn, `base` = `out` without the running call). `connected` names it, so a client that was away does not count on from an old turn.
+const runTokens = new Map();
 // The STREAMED text of the running answer block. Deltas are only passed to open streams, text reaches the DB only
 // at the end of the block — whoever joins IN THE MIDDLE of the run (reload, second window, phone) would otherwise
 // see the answer only from their entry on. The buffer is extended on each delta, emptied when the block is
@@ -204,4 +207,4 @@ async function waitForRunEnd(chatId, ms = 8000) {
   while (running.has(chatId) && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
 }
 
-export { CAUSES, NATIVE_WAKEUP_MAX_S, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, causeFromRunKind, compacting, inputFitsIntoTheRun, runCause, pendingRunInputs, persistRunInputs, runBackground, runChildren, runContext, loadRunInputs, runMonitorControllers, runStreamText, runWaiting, runWaitPhaseYield, running, stopRun, waitForRunEnd, workflowDecides, workflowDecidesOn, workflowDecidesOff, targetCheck, targetCheckOn, targetCheckOff };
+export { CAUSES, NATIVE_WAKEUP_MAX_S, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, causeFromRunKind, compacting, inputFitsIntoTheRun, runCause, pendingRunInputs, persistRunInputs, runBackground, runChildren, runContext, runTokens, loadRunInputs, runMonitorControllers, runStreamText, runWaiting, runWaitPhaseYield, running, stopRun, waitForRunEnd, workflowDecides, workflowDecidesOn, workflowDecidesOff, targetCheck, targetCheckOn, targetCheckOff };

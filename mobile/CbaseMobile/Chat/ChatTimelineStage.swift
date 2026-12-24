@@ -196,6 +196,7 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
     let loadAttachment: (Attachment) async throws -> Data
     let onAnswerAsk: (String, [AskAnswer]) -> Void
     let onDecidePermission: (PermissionRequest, Bool, String, String) -> Void
+    let onShowPermission: (PermissionRequest) -> Void
     /// Approval card of a tool with an approval marker: requestId, approve, reason, parameters.
     let onDecideApproval: (String, Bool, String, JSONValue?) -> Void
     let onMessageAction: (String) -> Void
@@ -561,6 +562,8 @@ struct ChatTimelineStage: UIViewControllerRepresentable {
                 case .permission(let request):
                     PermissionCard(request: request) { allow, reason, remember in
                         parent?.onDecidePermission(request, allow, reason, remember)
+                    } showAll: {
+                        parent?.onShowPermission(request)
                     }
                 case .run(let run):
                     RunIndicator(

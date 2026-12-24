@@ -34,8 +34,8 @@ const read = (p) => fs.readFileSync(path.join(repo, p), "utf8");
 /** The names of the seam: ONE list for all four sides. */
 const SEAM = {
   connected: ["lastId", "total", "streamText", "streamTextTruncated"],
-  around: ["approvals", "workflow", "limitWait", "runStartedAt", "goal", "goalPaused"],
-  approval: ["requestId", "toolName", "input", "toolUseId", "suggestedRule"],
+  around: ["approvals", "workflow", "limitWait", "runStartedAt", "now", "runTokens", "goal", "goalPaused"],
+  approval: ["requestId", "toolName", "input", "toolUseId", "suggestedRule", "inputTruncated"],
   seen: ["id", "step", "status", "pending", "nodeId"],
   state: ["lastId", "total"],
   delta: ["total", "lastId", "rows"],
@@ -101,7 +101,7 @@ function serverDeviations(t) {
   for (const z of connected) if (!z.includes("...around")) deviations.push("Server connected: what stands around the history is missing");
   const around = t.routes.slice(t.routes.indexOf("const around = {"), t.routes.indexOf("};", t.routes.indexOf("const around = {")));
   for (const f of SEAM.around) if (!key(around, f)) deviations.push(`Server connected: '${f}' missing around the history`);
-  const view = t.permissions.slice(t.permissions.indexOf("const requestView ="), t.permissions.indexOf("});", t.permissions.indexOf("const requestView =")));
+  const view = t.permissions.slice(t.permissions.indexOf("const requestView ="), t.permissions.indexOf("const INPUT_MAX ="));
   for (const f of SEAM.approval) if (!key(view, f)) deviations.push(`Server permissions.js: an open approval without '${f}'`);
   if (!t.workflows.includes(`skip ? ${JSON.stringify(SEAM.seen).replaceAll(",", ", ")} : ["id"]`)) deviations.push("Server workflows/routes.js: 'seen' is not compared by the fields of the seam");
   const delta = rowsWith(t.routes, "stats.lastId").filter((z) => z.includes("send(res, 200"));
@@ -250,6 +250,15 @@ test("iOS: a failed send, decision or removal gives back what it took", () => {
   assert.ok(decide.includes("defer { decidingRequests.remove(request.requestId) }") && decide.includes("response.ok == false"), "a failed decision loses the card, or one nobody waited for counts");
   const cancel = branch("ChatViewModel+Assignments.swift", "func cancelQueued(", "\n    }\n\n");
   assert.ok(cancel.includes("status == 404") && cancel.includes("queued.insert(item") && cancel.includes("addError("), "a failed removal from the queue is silent");
+});
+
+// `connected` shortens a long approval (server runs/permissions.js): nobody allows it without a look at all of it (the picture:
+// ChatReconcileUITests; web: chat-gap.test.mjs (9)).
+test("iOS: a shortened approval offers no \"Allow\", and one known whole stays whole", () => {
+  const card = block(read("mobile/CbaseMobile/Chat/ChatCards.swift"), "struct PermissionCard: View {");
+  assert.match(card, /if shortened \{\s+Button\(L\("Show all"\)\)[\s\S]+?\} else \{\s+Button\("Allow"\)/);
+  assert.match(card, /!request\.suggestedRule\.isEmpty, !shortened/);
+  assert.match(read(SOURCES.ios.stream), /request\.inputTruncated == 0 \? request : known\.first/);
 });
 
 // Changing the provider is ONE server operation (runs/routes.js …/provider-switch). A client that compacts and then PATCHes the

@@ -23,6 +23,8 @@ export interface PermReq {
   toolUseId?: string | null;
   /** Server suggestion for "don't ask again", e.g. `Bash(git status:*)`. */
   suggestedRule?: string;
+  /** Length of the whole input if `input` is shortened (server runs/permissions.js), otherwise 0: then nothing can be allowed yet. */
+  inputTruncated?: number;
 }
 
 export interface PermExtras {
@@ -36,10 +38,10 @@ const ShieldQ = () => ic(<><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"
 // Compact, honest display of what the tool would do. Shell commands are editable: exactly the
 // case where an "almost right" call would otherwise have to be denied and guessed anew.
 function InputPreview({
-  toolName, input, command, onCommand,
+  toolName, input, command, onCommand, shortened,
 }: {
   toolName: string; input: Record<string, unknown>;
-  command: string | null; onCommand: (v: string) => void;
+  command: string | null; onCommand: (v: string) => void; shortened: boolean;
 }) {
   const t = useT();
   const diff = buildDiff(toolName, input);
@@ -59,10 +61,11 @@ function InputPreview({
           value={command}
           onChange={(e) => onCommand(e.target.value)}
           rows={Math.min(8, command.split("\n").length + 1)}
+          readOnly={shortened}
           spellCheck={false}
           className="w-full resize-y overflow-x-auto rounded-xl bg-code px-2.5 py-1.5 font-mono text-[12px] leading-[1.5] text-fg outline-none transition-colors focus:ring-1 focus:ring-accent/50"
         />
-        <span className="text-[11px] text-dim">{t("You can edit the command before allowing it.")}</span>
+        {!shortened && <span className="text-[11px] text-dim">{t("You can edit the command before allowing it.")}</span>}
       </div>
     );
   }
@@ -71,24 +74,30 @@ function InputPreview({
   let json = "";
   try { json = JSON.stringify(input, null, 2); } catch { json = String(input); }
   return (
-    <div className="overflow-x-auto rounded-xl bg-code px-2.5 py-1.5">
-      <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.5] text-fg/80">{json.slice(0, 1200)}</pre>
+    <div className="cb-scroll max-h-[46vh] overflow-auto rounded-xl bg-code px-2.5 py-1.5">
+      <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.5] text-fg/80">{json}</pre>
     </div>
   );
 }
 
-export function PermissionPrompt({ req, onDecide }: { req: PermReq; onDecide: (behavior: "allow" | "deny", extras?: PermExtras) => void }) {
+export function PermissionPrompt({ req, onDecide, onShowAll }: {
+  req: PermReq; onDecide: (behavior: "allow" | "deny", extras?: PermExtras) => void;
+  /** Fetches the whole input of a shortened request; it then comes as a new `req`. */
+  onShowAll: () => void;
+}) {
   const t = useT();
   // Plan approval (ExitPlanMode): show the proposed plan as Markdown, with Implement/Keep planning.
   const isPlan = req.toolName === "ExitPlanMode";
   const plan = isPlan && typeof req.input.plan === "string" ? (req.input.plan as string) : "";
   const originalCommand = typeof req.input.command === "string" ? (req.input.command as string) : null;
-  const [command, setCommand] = useState(originalCommand ?? "");
+  const [edited, setCommand] = useState<string | null>(null);
+  const command = edited ?? originalCommand;
+  const shortened = !!req.inputTruncated;
   const [reason, setReason] = useState("");
   const [showReason, setShowReason] = useState(false);
   const rule = String(req.suggestedRule || "").trim();
 
-  const changedInput = originalCommand !== null && command !== originalCommand ? { command } : undefined;
+  const changedInput = originalCommand !== null && edited !== null && edited !== originalCommand ? { command: edited } : undefined;
   const allow = (remember?: string) => onDecide("allow", { updatedInput: changedInput, remember });
   const deny = () => onDecide("deny", { message: reason.trim() || undefined });
 
@@ -107,8 +116,9 @@ export function PermissionPrompt({ req, onDecide }: { req: PermReq; onDecide: (b
             <Markdown src={plan || t("_(no plan content)_")} />
           </div>
         ) : (
-          <InputPreview toolName={req.toolName} input={req.input} command={originalCommand === null ? null : command} onCommand={setCommand} />
+          <InputPreview toolName={req.toolName} input={req.input} command={originalCommand === null ? null : command} onCommand={setCommand} shortened={shortened} />
         )}
+        {shortened && <div className="mt-1 text-[11.5px] text-dim">{t("Shortened: the whole call has {n} characters. Allowing it needs a look at all of it.", { n: req.inputTruncated ?? 0 })}</div>}
       </div>
 
       {/* Denial with a reason: the text goes to the model as the tool result. */}
@@ -144,7 +154,7 @@ export function PermissionPrompt({ req, onDecide }: { req: PermReq; onDecide: (b
         </button>
         {/* "Don't ask again" exists only without a changed input: a rule for a command that was just
             rewritten would be a rule for something the agent never requested. */}
-        {!isPlan && rule && !changedInput && (
+        {!isPlan && rule && !changedInput && !shortened && (
           <button
             type="button"
             onClick={() => allow(rule)}
@@ -156,10 +166,10 @@ export function PermissionPrompt({ req, onDecide }: { req: PermReq; onDecide: (b
         )}
         <button
           type="button"
-          onClick={() => allow()}
+          onClick={() => (shortened ? onShowAll() : allow())}
           className={BUTTON_MAIN}
         >
-          {isPlan ? t("Implement") : t("Allow")}
+          {shortened ? t("Show all") : isPlan ? t("Implement") : t("Allow")}
         </button>
       </div>
     </div>

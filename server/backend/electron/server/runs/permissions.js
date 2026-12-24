@@ -60,8 +60,30 @@ const requestView = (p) => ({
   ...(p.airlock ? {} : { suggestedRule: suggestRule(p.toolName || "", p.input ?? {}) }),
 });
 // The open requests of a chat, each as in its event: `connected` carries them (chats/routes.js), because a request made or
-// answered while a client's stream was down never reaches it as an event.
-const openRequests = (chatId) => [...pendingPermissions.values()].filter((p) => p.chatId === chatId).map(requestView);
+// answered while a client's stream was down never reaches it as an event. Every reconnect brings ALL of them, so a long input is
+// shortened here (ten open Writes were megabytes): `inputTruncated` = length of the whole input. The card says it is shortened and
+// fetches the rest with `openRequest`; nobody approves a shortened call without seeing that it is one.
+const openRequests = (chatId) => [...pendingPermissions.values()].filter((p) => p.chatId === chatId).map((p) => {
+  const view = requestView(p), length = JSON.stringify(view.input).length;
+  return length <= INPUT_MAX ? view : { ...view, input: shortened(view.input), inputTruncated: length };
+});
+/** ONE open request of a chat with its whole input, or null. */
+const openRequest = (chatId, requestId) => {
+  const p = pendingPermissions.get(requestId);
+  return p?.chatId === chatId ? requestView(p) : null;
+};
+// From this many characters on an input is shortened in `connected`: together its texts keep that many, in their order. The shape stays,
+// a card reads the same fields.
+const INPUT_MAX = 4000;
+function shortened(input) {
+  let left = INPUT_MAX;
+  const cut = (v) => {
+    if (typeof v === "string") { const s = v.slice(0, left); left -= s.length; return s; }
+    if (Array.isArray(v)) { const items = []; for (const x of v) { if (left <= 0) break; items.push(cut(x)); } return items; }
+    return v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cut(x)])) : v;
+  };
+  return cut(input);
+}
 
 // In-process permission request: reports an approval to the frontend (permission_request SSE) and stays open until
 // the user decides. Used by (a) the /permission-request route (cbase MCP server for native CLIs) and (b) the loop
@@ -115,4 +137,4 @@ function requestPermission(chatId, { toolName, input, toolUseId, agent = null, a
   });
 }
 
-export { WEB_SEARCH_PROVIDERS, clearChatPermissions, loadPermissionRules, loadWebSearchConfig, openRequests, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission, savePermissionRules, toolsearchThreshold };
+export { WEB_SEARCH_PROVIDERS, clearChatPermissions, loadPermissionRules, loadWebSearchConfig, openRequest, openRequests, pendingPermissions, rememberPermissionRule, requestPermission, resolvePermission, savePermissionRules, toolsearchThreshold };

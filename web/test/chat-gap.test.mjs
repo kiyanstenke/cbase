@@ -5,9 +5,11 @@
 //       what stands there
 //   (3) the running reply: what was written in the gap is filled in, exactly once, and the rows stored in the gap appear mid-run
 //   (4) an abort that went through in the gap leaves no "Stopping…"
-//   (5) the run clock counts from the server's start of the turn
+//   (5) the run clock counts from the server's start of the turn, by the server's clock, and its tokens are the running turn's
 //   (6) a history that cannot be read is a state of its own with "Try again", never the greeting of an empty chat
 //   (7) an error of a send stays when the rows are reconciled behind it
+//   (8) a goal set, changed or reached in the gap
+//   (9) a long approval comes shortened: the card says so and allows nothing before the whole call is there
 // Counter-tests: each sabotage (in memory) is caught by its check. Never hand a DOM element to `assert.equal`: its diff walks the page.
 //
 // Run:  node --test web/test/chat-gap.test.mjs
@@ -105,6 +107,60 @@ const clock = run(async (s, b) => {
   assert.ok(minutes() >= 60 && minutes() < 300, "B's own clock, not A's");
 });
 
+// The device's clock may be off: the server says what it is now.
+const serverClock = run(async (s, b) => {
+  const minutes = () => Number(b.doc.querySelector('[data-run-part="time"]')?.textContent.match(/^(\d+)m/)?.[1] ?? 0);
+  const now = Date.now() + 9 * HOUR; // the server is nine hours ahead of this device
+  await s.go("A", { running: true, runStartedAt: now - HOUR, now });
+  assert.ok(minutes() >= 60 && minutes() < 300, `one hour, on a device whose clock is off: ${minutes()}`);
+});
+
+const tokens = run(async (s, b) => {
+  const shown = () => b.doc.querySelector('[data-run-part="time"]').title;
+  const usage = (type, more) => s.stream("A").emit({ type: "stream_event", event: { type, ...more } });
+  await s.go("A", RUNNING);
+  usage("message_start", { message: { usage: { input_tokens: 700 } } });
+  usage("message_delta", { usage: { output_tokens: 500 } });
+  await b.until(() => /500/.test(shown()), "the first turn's tokens");
+  // The first turn ended in the gap; the server is in the second call of the next one.
+  s.connected("A", { ...RUNNING, runTokens: { in: 300, out: 45, base: 40 } });
+  await b.until(() => /↑ 300 · ↓ 45 /.test(shown()), "the running turn's own");
+  usage("message_delta", { usage: { output_tokens: 9 } });
+  await b.until(() => /↓ 49 /.test(shown()), "counted on from the server's base");
+});
+
+const target = run(async (s, b) => {
+  await s.go("A", { goal: "ship it" });
+  assert.match(s.text(), /ship it/);
+  s.connected("A", { goal: "write the docs" });
+  await b.settle();
+  assert.match(s.text(), /write the docs/, "changed in the gap");
+  s.connected("A", { goal: "" });
+  await b.settle();
+  assert.doesNotMatch(s.text(), /ship it|write the docs/, "reached in the gap");
+});
+
+const shortened = run(async (s, b) => {
+  const whole = request("r1", "echo start; rm -rf build");
+  b.on("GET", /^\/api\/chats\/A\/permission-request\/r1$/, () => whole);
+  const brief = { ...whole, input: { command: "echo start" }, inputTruncated: 5000 };
+  await s.go("A", { ...RUNNING, approvals: [brief] });
+  assert.match(s.column(), /the whole call has 5000 characters/, "the card says that it is shortened");
+  assert.ok(!b.button("Allow") && !b.button("Always allow"), "nothing to allow yet");
+  assert.ok(b.button("Deny"), "refusing needs no look at the rest");
+  b.click(b.button("Show all"));
+  await b.until(() => b.button("Allow"), "the whole call");
+  const command = () => b.doc.querySelector("[data-history-column] textarea").value;
+  assert.equal(command(), "echo start; rm -rf build");
+  s.connected("A", { ...RUNNING, approvals: [brief] });
+  await b.settle();
+  assert.equal(command(), "echo start; rm -rf build", "known whole: a reconnect does not shorten it again");
+  b.on("POST", /^\/api\/chats\/A\/permission-decision$/, () => ({ ok: true }));
+  b.click(b.button("Allow"));
+  await b.until(() => s.posts(/permission-decision/).length === 1, "the decision");
+  assert.equal(s.posts(/permission-decision/)[0].body.updatedInput, undefined, "the shortened text does not become the command");
+});
+
 const unread = run(async (s, b) => {
   const good = (m) => ({ total: 1, lastId: 1, older: false, rows: s.rows[m[1]] });
   b.on("GET", /^\/api\/chats\/(A)\/log\?/, () => down);
@@ -176,9 +232,9 @@ const agentsApproval = run(async (s, b) => {
 });
 
 const CASES = {
-  "(1) open approvals come and go with the \"connected\"": [approvals, { [AROUND]: [["if (Array.isArray(evt.approvals)) setOpenReqs(evt.approvals.map(requestOf));", ""]] }],
+  "(1) open approvals come and go with the \"connected\"": [approvals, { [AROUND]: [["if (Array.isArray(evt.approvals)) {", "if (evt === null) {"]] }],
   "(1) a decision whose answer was lost does not bring the card back": [answerLost(false), { [AROUND]: [["prev.some((b) => b.approval?.ruling === mine)", "true"]] }],
-  "(1) … nor after a gap, in which the ruling came": [answerLost(true), { [AROUND]: [["if (Array.isArray(evt.approvals)) setOpenReqs(evt.approvals.map(requestOf));", ""]] }],
+  "(1) … nor after a gap, in which the ruling came": [answerLost(true), { [AROUND]: [["if (Array.isArray(evt.approvals)) {", "if (evt === null) {"]] }],
   "(1) an approval a background agent asked for lives as long as the agent": [agentsApproval, { [AROUND]: [[" || evt.subtype === \"approval_ruling\") {", " || evt.subtype === \"run_done\") {"]] }],
   "(2) workflow strip and wait at the limit come and go with the \"connected\", and stay with their chat": [strips, { [PANE]: [["leaveAround(); // approvals, workflow and wait belong to the previous chat", ""]] }],
   "(2) an older server is asked over the routes; a failed fetch keeps what stands there": [olderServer, { [AROUND]: [["].map((p) => p.catch(console.error)));", "].map((p) => p.catch(() => { setWfRun(null); })));"]] }],
@@ -186,8 +242,13 @@ const CASES = {
   "(3) the running reply is whole after a gap, and the rows of the gap appear mid-run": [runningReply, { [CACHE]: [["for (const f of waiting.todo) f();", ""]] }],
   "(3) … not only at the end of the run": [runningReply, { [CACHE]: [["if (e) show(id, e.bubbles, e.lastId);", "if (e && !evt.running) show(id, e.bubbles, e.lastId);"]] }],
   "(4) an abort that went through in the gap does not lock the stop button": [stopping, { [PANE]: [["        setStopping(false);\n        if (!evt.running)", "        if (!evt.running)"]] }],
-  "(5) the run clock counts from the server's start": [clock, { [PANE]: [["else if (Number(evt.runStartedAt) > 0) startClock(Math.min(Date.now(), Number(evt.runStartedAt)));", ""]] }],
+  "(5) the run clock counts from the server's start": [clock, { [PANE]: [["else if (Number(evt.runStartedAt) > 0) startClock(", "else if (evt === null) startClock("]] }],
+  "(5) … by the server's clock": [serverClock, { [PANE]: [["(Number(evt.now) || Date.now())", "Date.now()"]] }],
+  "(5) … and the tokens are the running turn's": [tokens, { [PANE]: [["if (evt.running && evt.runTokens !== undefined) takeTokens(evt.runTokens);", ""]] }],
   "(6) a history that could not be read says so and offers \"Try again\"": [unread, { [CACHE]: [["loadWindow(id).catch((e) => ({ error: String((e as Error)?.message || e) }))", "loadWindow(id).catch(() => ({ total: 0, lastId: 0, older: false, rows: [] as LogEntry[] }) as never)"]] }],
   "(7) an error only this client knows survives the reconcile": [errorStays, { "lib/history-reconcile.ts": [["const next = own.length ? [...fresh, ...own] : fresh;", "const next = fresh;"]] }],
+  "(8) the goal comes with the \"connected\"": [target, { [PANE]: [["if (typeof evt.goal === \"string\" && activeIdRef.current) takeOverTarget(", "if (evt === null) takeOverTarget("]] }],
+  "(9) a shortened approval is allowed only after a look at all of it": [shortened, { "components/PermissionPrompt.tsx": [["const shortened = !!req.inputTruncated;", "const shortened = false;"]] }],
+  "(9) … and stays whole over a reconnect": [shortened, { [AROUND]: [["(r.inputTruncated && prev.find((x) => x.requestId === r.requestId && !x.inputTruncated)) || r", "r"]] }],
 };
 cases(test, assert, CASES);

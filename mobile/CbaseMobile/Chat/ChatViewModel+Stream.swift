@@ -96,8 +96,12 @@ extension ChatViewModel {
             runStartedAt = nil
             streamingText = false
         } else if let started = event["runStartedAt"]?.doubleValue, started > 0 {
-            runStartedAt = min(Date(), Date(timeIntervalSince1970: started / 1000))
+            // By the server's clock (`now`): this device's may be off.
+            let age = (event["now"]?.doubleValue).map { ($0 - started) / 1000 } ?? Date().timeIntervalSince1970 - started / 1000
+            runStartedAt = Date(timeIntervalSinceNow: -max(0, age))
         }
+        // Its tokens too: those counted here may belong to a turn that ended in the gap (an older server does not name them).
+        if running, let tokens = event["runTokens"] { takeTokens(tokens) }
         takeOverAround(event)
         // The reconciliation — and afterwards what the running turn has written so far, as an open bubble (`streamText`): before
         // the bubble the first delta would open anyway — which can be minutes away if a tool runs in between.
@@ -135,7 +139,11 @@ extension ChatViewModel {
     /// workflow and wait are asked from their routes.
     private func takeOverAround(_ event: JSONValue) {
         if let open = event["approvals"]?.arrayValue {
-            permissionRequests = open.compactMap(PermissionRequest.init(json:))
+            // A long input comes shortened here; what is already known whole stays whole.
+            let known = permissionRequests.filter { $0.inputTruncated == 0 }
+            permissionRequests = open.compactMap(PermissionRequest.init(json:)).map { request in
+                request.inputTruncated == 0 ? request : known.first { $0.requestId == request.requestId } ?? request
+            }
         }
         if let run = event["workflow"], let wait = event["limitWait"] {
             workflowRun = decode(run, as: WorkflowRunState.self)
@@ -145,6 +153,13 @@ extension ChatViewModel {
             Task { await loadWorkflows() }
         }
         takeOverGoal(event)
+    }
+
+    /// The counters of the running turn as the server names them (runs/state.js `runTokens`); nothing: a new turn.
+    private func takeTokens(_ run: JSONValue?) {
+        inputTokens = run?["in"]?.intValue ?? 0
+        outputTokens = run?["out"]?.intValue ?? 0
+        messageOutputBaseline = run?["base"]?.intValue ?? 0
     }
 
     /// Goal and pause as the server names them. Without `goal` the event says nothing; an empty goal is never paused.
@@ -174,9 +189,7 @@ extension ChatViewModel {
             startAssistant()
             joinedMidRun = false
             runStartedAt = Date()
-            inputTokens = 0
-            outputTokens = 0
-            messageOutputBaseline = 0
+            takeTokens(nil)
             streamingText = false
         case "run_done", "run_aborted":
             let aborted = subtype == "run_aborted"

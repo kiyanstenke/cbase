@@ -226,7 +226,7 @@ test("Wiring B2/B3: images with a frame, key by content, the memory serves only 
 
 test("Wiring C1–C4 (coding chat): open() resets the run state, the stream comes first, the events follow the rows of the \"connected\", run_error loads like run_done", () => {
   const pane = read("src/components/chat/ChatPane.tsx");
-  assert.match(pane, /if \(!afterCreation\) \{ setBusy\(false\); busyRef\.current = false; joinedMidRunRef\.current = false; setCompacting\(false\); stopClock\(\); clearTokens\(\); \}/, "C1: busy belonged to the abandoned chat");
+  assert.match(pane, /if \(!afterCreation\) \{ setBusy\(false\); busyRef\.current = false; joinedMidRunRef\.current = false; setCompacting\(false\); stopClock\(\); takeTokens\(\); \}/, "C1: busy belonged to the abandoned chat");
   const withoutCache = pane.slice(pane.indexOf("// ── Without cache: switch at once ANYWAY ──"));
   assert.ok(withoutCache.indexOf("attachChatStream(id);") >= 0 && withoutCache.indexOf("attachChatStream(id);") < withoutCache.indexOf("loadChat(id)"), "C4: the stream before /log (the window since then)");
   assert.ok(!/attachChatStream\(id\);\s*\n\s*\}\n\n  \/\/ The hero draft/.test(pane), "no attaching AFTER the loading any more");

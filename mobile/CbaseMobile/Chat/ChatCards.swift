@@ -444,10 +444,14 @@ struct PermissionCard: View {
     let request: PermissionRequest
     /// (allow, reason on denial, rule to remember)
     let decide: (Bool, String, String) -> Void
+    /// Fetches the whole input of a shortened request; it then comes as a new `request`.
+    let showAll: () -> Void
     @State private var details = false
     @State private var reason = ""
     @State private var showReason = false
     @Environment(\.chatRowExpansionWillChange) private var rowWillExpand
+
+    private var shortened: Bool { request.inputTruncated > 0 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -471,6 +475,11 @@ struct PermissionCard: View {
                     .chatSelectable()
                     .padding(.top, 5)
             }
+            if shortened {
+                Text(L("Shortened: the whole call has {n} characters. Allowing it needs a look at all of it.", ["n": request.inputTruncated]))
+                    .chatFont(.caption2)
+                    .foregroundStyle(.secondary)
+            }
             if showReason {
                 TextField(L("Why not? (sent to the model)"), text: $reason)
                     .textFieldStyle(.roundedBorder)
@@ -483,12 +492,21 @@ struct PermissionCard: View {
                 }
                 .buttonStyle(CardsButtonStyle())
                 Spacer()
-                if !request.suggestedRule.isEmpty {
+                if !request.suggestedRule.isEmpty, !shortened {
                     Button(L("Always")) { decide(true, "", request.suggestedRule) }
                         .buttonStyle(CardsButtonStyle())
                 }
-                Button("Allow") { decide(true, "", "") }
+                if shortened {
+                    Button(L("Show all")) {
+                        rowWillExpand?()
+                        details = true
+                        showAll()
+                    }
                     .buttonStyle(CardsButtonStyle(main: true))
+                } else {
+                    Button("Allow") { decide(true, "", "") }
+                        .buttonStyle(CardsButtonStyle(main: true))
+                }
             }
             if showReason {
                 Text(L("Tap Deny again to send the reason."))

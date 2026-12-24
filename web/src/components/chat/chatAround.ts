@@ -23,7 +23,7 @@ export type AroundDeps = {
 
 const requestOf = (r: ChatEvent): PermReq => ({
   requestId: String(r.requestId), toolName: String(r.toolName || ""), input: (r.input ?? {}) as Record<string, unknown>,
-  toolUseId: r.toolUseId ?? null, suggestedRule: String(r.suggestedRule || ""),
+  toolUseId: r.toolUseId ?? null, suggestedRule: String(r.suggestedRule || ""), inputTruncated: Number(r.inputTruncated) || 0,
 });
 const text = (e: unknown) => String((e as Error)?.message || e);
 
@@ -85,7 +85,11 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
   function aroundEvent(evt: ChatEvent) {
     if (evt.type !== "harness") return;
     if (evt.subtype === "connected") {
-      if (Array.isArray(evt.approvals)) setOpenReqs(evt.approvals.map(requestOf));
+      // A long input comes shortened here; what is already known whole stays whole.
+      if (Array.isArray(evt.approvals)) {
+        const open: PermReq[] = evt.approvals.map(requestOf);
+        setOpenReqs((prev) => open.map((r) => (r.inputTruncated && prev.find((x) => x.requestId === r.requestId && !x.inputTruncated)) || r));
+      }
       if (evt.workflow !== undefined && evt.limitWait !== undefined) { setWfRun(evt.workflow); setLimitWait(evt.limitWait); }
       else if (activeIdRef.current) void askRoutes(activeIdRef.current);
     } else if (evt.subtype === "permission_request") {
@@ -142,6 +146,16 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
   const skipWorkflowStep = () => workflowAction("skip");
   const cancelWorkflow = () => workflowAction("cancel");
 
+  // The whole input of an approval the "connected" brought shortened: its card allows nothing before that.
+  async function showRequest(requestId: string) {
+    const id = activeIdRef.current;
+    if (!id) return;
+    try {
+      const whole = requestOf(await api<ChatEvent>(`/api/chats/${id}/permission-request/${encodeURIComponent(requestId)}`));
+      setOpenReqs((prev) => prev.map((r) => (r.requestId === requestId ? whole : r)));
+    } catch (e) { addErrorTo(id, text(e)); }
+  }
+
   // Report the decision on an interactive tool approval to the server (remove the card at once). `extras` carries what the card
   // additionally offers: changed input, a refusal reason for the model and the rule to remember for "do not ask again".
   async function decidePermission(
@@ -177,6 +191,6 @@ export function useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catch
 
   return {
     permReqs, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround,
-    retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission,
+    retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission, showRequest,
   };
 }

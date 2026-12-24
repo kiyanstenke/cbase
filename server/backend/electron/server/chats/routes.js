@@ -36,7 +36,7 @@ import { WINDOW_PARAM, truncateRows, logWindow, willWindow } from "./log-window.
 import { JOB_NOTIFICATIONS, chatJobField } from "../scheduled/chat-field.js";
 import { NEXT, attachmentMime, dispositionHeader, supplyFile, readBody, readRawBody, safeFileName, send, serveRanged } from "../runtime/http.js";
 import { servingHeader } from "../runtime/serving.js";
-import { RUN_STREAM_MAX, compacting, runBackground, runContext, runStreamText, runWaiting, running } from "../runs/state.js";
+import { RUN_STREAM_MAX, compacting, runBackground, runContext, runStreamText, runTokens, runWaiting, running } from "../runs/state.js";
 import { liveRows } from "../runs/agents.js";
 import { copyProjectSwitched, turnProjectSwitched } from "../runs/instance.js";
 import { InstanceChoiceError, chatInstanceSet, instanceAfterProjectSwitch, instanceChoice, instanceSwitchWakeText } from "../runs/instance-switch.js";
@@ -1189,12 +1189,14 @@ export async function fileChatRoutes(ctx) {
           // …/log/delta (`messageStats`). A client compares them with its own state and fetches a gap as a delta.
           const state = store.messageStats(id);
           // What stands around the history: open approvals, the workflow, the wait at the limit, the start of the running turn
-          // and the goal. A client REPLACES its own state with it — events from the time its stream was down never come.
+          // (`now` = the server's clock, a device's may be off) with its tokens, and the goal. A client REPLACES its own state
+          // with it — events from the time its stream was down never come.
           const around = {
             approvals: openRequests(id),
             workflow: workflowRunView(store.getWorkflowRun(id)),
             limitWait: autoContinueView(store.getPendingResume(id)),
             runStartedAt: running.has(id) ? store.listActiveRuns().find((r) => r.chatId === id)?.startedAt || 0 : 0,
+            now: Date.now(), runTokens: runTokens.get(id)?.() ?? null,
             goal: chat.goal || "", goalPaused: chat.goalPaused === true,
           };
           res.write(`data: ${JSON.stringify({ type: "harness", subtype: "connected", lastId: state.lastId, total: state.total, running: running.has(id), compacting: compacting.has(id), waiting: runWaiting.has(id), monitors: bg.monitors || runWaiting.get(id)?.monitors || liveMonitors(id), agents: bg.agents || runWaiting.get(id)?.agents || liveRows(id), tasks: bg.tasks || runWaiting.get(id)?.tasks || [], wakeupAt: bg.wakeupAt || runWaiting.get(id)?.wakeupAt || wakeup?.at || 0, wakeupReason: bg.wakeupReason || runWaiting.get(id)?.wakeupReason || wakeup?.reason || "", wakeupPrompt: bg.wakeupPrompt || runWaiting.get(id)?.wakeupPrompt || wakeup?.prompt?.slice(0, 600) || "", contextTokens: runContext.get(id) ?? chat.contextTokens ?? 0, streamText: runStreamText.get(id) || "", streamTextTruncated: (runStreamText.get(id) || "").length >= RUN_STREAM_MAX, queued: publicPendingInputs(id), ...around })}\n\n`);

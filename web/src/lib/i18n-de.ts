@@ -747,6 +747,7 @@ export const DE: Record<string, string> = {
   "Brave Search API": "Brave Search API",
   "Tavily": "Tavily",
   "SearxNG (self-hosted)": "SearxNG (eigene Instanz)",
+  "Shortened: the whole call has {n} characters. Allowing it needs a look at all of it.": "Gekürzt: Der ganze Aufruf hat {n} Zeichen. Erlauben geht erst, wenn er ganz zu sehen ist.",
   "You can edit the command before allowing it.": "Der Befehl lässt sich vor dem Erlauben ändern.",
   "Deny with a reason": "Mit Begründung ablehnen",
   "Why not? (sent to the model)": "Warum nicht? (geht an das Modell)",

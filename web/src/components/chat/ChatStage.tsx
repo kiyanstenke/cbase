@@ -177,6 +177,7 @@ export type ChatStageProps = {
   control: () => Promise<void>;
   dismissQueued: (q: { id: string; text: string }) => Promise<void>;
   decidePermission: (requestId: string, behavior: "allow" | "deny", extras?: { updatedInput?: Record<string, unknown>; message?: string; remember?: string }) => Promise<void>; // approval cards
+  showRequest: (requestId: string) => Promise<void>; // the whole input of a shortened one
   answerAsk: (requestId: string, answers: AskAnswer[]) => Promise<void>; // question card (via a stable ref)
   renameChat: (chat: Chat) => Promise<void>; // ... menu of the header (also the list's menu)
   togglePin: (chat: Chat) => Promise<void>;
@@ -223,7 +224,7 @@ export function ChatStage(props: ChatStageProps) {
     runStartRef, msgsRef, stickRef, headerMenu, setHeaderMenu, activeIdRef, folderChats,
     open, addFiles, pushInfo, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow,
     copyBubble, selectionInMessages, onMessagesMouseUp, askAboutSelection, toComposer, copySelection, clearGoal, pauseGoal, compact,
-    control, dismissQueued, decidePermission, answerAsk, renameChat, togglePin, deleteChat, activeChat,
+    control, dismissQueued, decidePermission, showRequest, answerAsk, renameChat, togglePin, deleteChat, activeChat,
     pickHeroProject, instanceOptions, activeInstance, pickInstance, copyCreate, currentProvider, providerDefault, currentModel, onAgentOpen, agentStates, empty,
     archived, archive, restore, draftFolder, chatTabs, children,
   } = props;
@@ -774,7 +775,7 @@ export function ChatStage(props: ChatStageProps) {
           />
           {/* Interactive tool approvals (permission mode "Ask"/"Auto-Edit"): the run waits here. */}
           {permReqs.map((r) => (
-            <PermissionPrompt key={r.requestId} req={r} onDecide={(behavior, extras) => decidePermission(r.requestId, behavior, extras)} />
+            <PermissionPrompt key={r.requestId} req={r} onDecide={(behavior, extras) => decidePermission(r.requestId, behavior, extras)} onShowAll={() => void showRequest(r.requestId)} />
           ))}
           </>)}
           </div>

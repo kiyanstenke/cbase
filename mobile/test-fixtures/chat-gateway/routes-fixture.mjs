@@ -30,6 +30,12 @@ export async function routesFixture(ctx) {
     if (path === "/fixture/approval" && method === "GET") {
       return json(res, 200, { seed: S.approvalSeed, requestId: S.approvalSeed ? APPROVAL_REQUEST_ID : null, decision: S.approvalDecision });
     }
+    // The whole input of an open approval (`connected` shortens it).
+    const askedFor = method === "GET" && path.match(/^\/api\/chats\/[0-9a-f-]+\/permission-request\/([^/]+)$/);
+    if (askedFor) {
+      const request = S.permissions.open.find((r) => r.requestId === askedFor[1]);
+      return request ? json(res, 200, request) : json(res, 404, { error: "This approval is no longer open." });
+    }
     // Decision on an approval card — on the real server the same route as the ordinary approval;
     // the fixture only remembers what arrived.
     const fgMatch = path.match(/^\/api\/chats\/([0-9a-f-]+)\/permission-decision$/);
@@ -61,7 +67,7 @@ export async function routesFixture(ctx) {
       if (method === "POST") {
         const request = (await body(req)) || {};
         const open = (Array.isArray(request.open) ? request.open : []).map((r) => ({
-          requestId: String(r.requestId), toolName: String(r.tool), input: {}, toolUseId: null, suggestedRule: "",
+          requestId: String(r.requestId), toolName: String(r.tool), input: r.command ? { command: String(r.command) } : {}, toolUseId: null, suggestedRule: "",
         }));
         const before = S.permissions.open;
         S.permissions = { open, failures: Number(request.failures) || 0, decisions: [] };

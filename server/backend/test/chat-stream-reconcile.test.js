@@ -13,10 +13,14 @@
 //
 //   N4  The "connected" carries what stands around the history: `approvals` (each like its event `permission_request`),
 //       `workflow` (like GET .../workflow, in workflow-review-e2e.test.js), `limitWait` (like GET .../auto-continue),
-//       `runStartedAt` (in chat-stream-join.test.js), `goal` and `goalPaused`. A client replaces its own state with it.
+//       `runStartedAt` and `runTokens` (in chat-stream-join.test.js) with the server's `now`, `goal` and `goalPaused`. A client replaces its own state with it.
+//
+//   N5  A long input of an open approval comes shortened in `approvals`, with `inputTruncated` = length of the whole;
+//       GET .../permission-request/:requestId has all of it, and what runs is the whole.
 //
 // Counter-tests (ONE per guard):
-//   (N4) drop `...around` from the "connected" in chats/routes.js => "N1/N2/N3/N4 ..." red (`approvals` undefined).
+//   (N5) `INPUT_MAX = 4e9` in runs/permissions.js => red (3 MB in one event).
+//   (N4) drop `...around` from the "connected" in chats/routes.js => "N1–N5 ..." red (`approvals` undefined).
 //   (N1) drop `lastId: state.lastId, total: state.total, ` from the "connected" in chats/routes.js => "N1 ..." red
 //        (`undefined` instead of 0 or the counter-check number).
 //   (N2) comment out the `store.setRowsObserver(...)` line in server.js => "N2 ..." hangs waiting for the event -
@@ -167,7 +171,7 @@ test("N3 imageDimensionsFromFile: only image extensions, only regular files - a 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test("N1/N2/N3/N4 on the real server: connected carries the state, a hint row reaches the open stream, attachments carry dimensions", async () => {
+test("N1–N5 on the real server: connected carries the state, a hint row reaches the open stream, attachments carry dimensions", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-stream-reconcile-"));
   const bin = path.join(root, "fake-claude");
   const previousBin = process.env.CLAUDE_BIN;
@@ -233,9 +237,12 @@ if (!args.includes("stream-json")) {
 
     // ── N4: what happened while no stream was open stands in the next "connected" ──
     const around = async () => {
+      const began = Date.now();
       const s = await openStream(`${base}/api/chats/${chat.id}/stream`);
-      const { approvals, workflow, limitWait, runStartedAt, goal, goalPaused } = await s.waitFor(isConnected);
+      const { approvals, workflow, limitWait, runStartedAt, goal, goalPaused, now, runTokens } = await s.waitFor(isConnected);
       await s.close();
+      assert.ok(now >= began && now <= Date.now(), "the server's clock, for the age of a turn");
+      assert.equal(runTokens, null, "no turn, no tokens");
       return { approvals, workflow, limitWait, runStartedAt, goal, goalPaused };
     };
     const nothing = { approvals: [], workflow: null, limitWait: null, runStartedAt: 0, goal: "", goalPaused: false };
@@ -253,6 +260,26 @@ if (!args.includes("stream-json")) {
     await json(`${base}/api/chats/${chat.id}/auto-continue`, { method: "DELETE" });
     await json(`${base}/api/chats/${chat.id}`, { method: "PATCH", body: JSON.stringify({ goal: "" }) });
     assert.deepEqual(await around(), nothing, "decided and cancelled: gone from the next one");
+
+    // ── N5: every reconnect brings the open approvals again, so a long input comes shortened and says so; its route has all of it ──
+    const input = { file_path: "/w/big.txt", edits: [{ old_string: "", new_string: "x".repeat(300_000) }, { old_string: "last", new_string: "line" }], replace_all: true };
+    const open = Array.from({ length: 10 }, () => requestPermission(chat.id, { toolName: "MultiEdit", input, agent: { id: "a1", background: true } }));
+    const { approvals } = await around();
+    assert.equal(approvals.length, 10);
+    assert.ok(JSON.stringify(approvals).length < 60_000, `ten of 300 KB: ${JSON.stringify(approvals).length}`);
+    for (const a of approvals) {
+      assert.equal(a.inputTruncated, JSON.stringify(input).length, "the length of the whole");
+      assert.deepEqual([a.input.file_path, a.input.replace_all, a.input.edits[0].new_string.slice(0, 5)], ["/w/big.txt", true, "xxxxx"], "the same fields");
+    }
+    const one = `${base}/api/chats/${chat.id}/permission-request/${approvals[0].requestId}`;
+    const wholeRequest = await json(one);
+    assert.deepEqual(wholeRequest.input, input);
+    assert.equal(wholeRequest.inputTruncated, undefined);
+    const other = await json(`${base}/api/chats`, { method: "POST", body: JSON.stringify({ workspaceId: ws.id }) });
+    assert.equal((await fetch(one.replace(chat.id, other.id))).status, 404, "not through another chat");
+    for (const a of approvals) await json(`${base}/api/chats/${chat.id}/permission-decision`, { method: "POST", body: JSON.stringify({ requestId: a.requestId, behavior: "allow" }) });
+    assert.deepEqual((await Promise.all(open)).map((d) => d.updatedInput ?? input), open.map(() => input), "what runs is the whole input");
+    assert.equal((await fetch(one)).status, 404, "decided: no longer open");
 
     // ── N3: the upload carries w/h, the message too (the server re-describes the meta); text without ──
     const up = async (name, body) => (await fetch(`${base}/api/chats/${chat.id}/attachments?name=${encodeURIComponent(name)}&artifact=0`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body })).json();

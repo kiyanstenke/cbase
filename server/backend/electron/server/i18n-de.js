@@ -1343,6 +1343,7 @@ export const DE = {
   "This project has no project container — the structure view exists only there.": "Dieses Projekt hat keinen Projekt-Container — die Gliederung gibt es nur dort.",
   "This project is itself a code repository — the structure is view-only here.": "Dieses Projekt ist selbst ein Code-Repo — die Gliederung ist hier nur zum Ansehen.",
   "This project's timeline is switched off — nothing written.": "Die Timeline dieses Projekts ist ausgeschaltet — nichts geschrieben.",
+  "This approval is no longer open.": "Diese Freigabe ist nicht mehr offen.",
   "This question is no longer open.": "Diese Rückfrage ist nicht mehr offen.",
   "This request has already been decided.": "Über diesen Antrag ist schon entschieden.",
   "This skill's project no longer exists.": "Das Projekt dieses Skills gibt es nicht mehr.",

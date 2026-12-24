@@ -27,7 +27,7 @@ import { loadAgentHooks } from "../toolchain/profiles.js";
 import { instructionsFor } from "../toolchain/instructions.js";
 import { outputLocation, outputsSentence, createOutputLocation } from "./outputs.js";
 import { clearChatPermissions, loadPermissionRules, loadWebSearchConfig, rememberPermissionRule, requestPermission, toolsearchThreshold } from "./permissions.js";
-import { CAUSES, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, compacting, runCause, pendingRunInputs, runBackground, runChildren, runContext, runMonitorControllers, runStreamText, runWaiting, runWaitPhaseYield, running, workflowDecides } from "./state.js";
+import { CAUSES, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, compacting, runCause, pendingRunInputs, runBackground, runChildren, runContext, runTokens, runMonitorControllers, runStreamText, runWaiting, runWaitPhaseYield, running, workflowDecides } from "./state.js";
 import { chatSkills, definitionsSkills, skillCatalog } from "../toolchain/skill-catalog.js";
 import { teaser, autoCompactionDue, autocompactMax, autocompactPercent, compactChatContext, goalGateAfterRun, contextWindowForChat, targetResumptionDropped, targetNow } from "./post-run.js";
 import { upstreamReporter } from "./upstream-display.js";
@@ -548,6 +548,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     let lastOut = 0;     // output of the last API call (for the context display)
     let runOutBase = 0;  // output of this run's previous API calls
     let runOut = 0;      // cumulative output over the whole run (for the summary)
+    runTokens.set(chat.id, () => ({ in: ctxIn, out: runOut, base: runOutBase }));
     let persistedText = false;
     // Save the context size CONTINUOUSLY, not only at the run end: a reload mid-run would read the still empty column
     // and show "0 / 1M" although the context was long six-digit (especially in the waiting phase, where no usage
@@ -1557,6 +1558,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       runWaiting.delete(chat.id);
       runBackground.delete(chat.id);
       runContext.delete(chat.id);
+      runTokens.delete(chat.id);
       runStreamText.delete(chat.id);
     }
     clearChatPermissions(chat.id, "Run ended"); // release open permission requests (decline)

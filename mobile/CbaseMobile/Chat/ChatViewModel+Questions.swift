@@ -173,4 +173,15 @@ extension ChatViewModel {
             addError(error.localizedDescription)
         }
     }
+
+    /// The whole input of an approval that `connected` brought shortened: its card allows nothing before that.
+    func showPermission(_ request: PermissionRequest) async {
+        do {
+            let json: JSONValue = try await client.get("/api/chats/\(chat.id)/permission-request/\(request.requestId)")
+            guard let whole = PermissionRequest(json: json) else { return }
+            permissionRequests = permissionRequests.map { $0.requestId == whole.requestId ? whole : $0 }
+        } catch {
+            addError(error.localizedDescription)
+        }
+    }
 }

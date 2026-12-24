@@ -245,6 +245,10 @@ if (!args.includes("stream-json")) {
     try { msg = JSON.parse(line); } catch { return; }
     if (msg.type !== "user") return;
     const text = ${JSON.stringify(PART)};
+    for (const [input, output] of [[300, 40], [320, 5]]) {
+      say({ type: "stream_event", event: { type: "message_start", message: { usage: { input_tokens: input } } } });
+      say({ type: "stream_event", event: { type: "message_delta", usage: { output_tokens: output } } });
+    }
     say({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
     // The turn stays open until the test releases it - stream B joins in exactly this gap.
     while (!fs.existsSync(${JSON.stringify(gate)})) await sleep(50);
@@ -301,6 +305,8 @@ if (!args.includes("stream-json")) {
     const row = (await json(`${base}/api/active-runs`)).items.find((r) => r.chatId === chat.id);
     assert.ok(hallo.runStartedAt > 0, `no start of the running turn: ${hallo.runStartedAt}`);
     assert.equal(hallo.runStartedAt, row.startedAt);
+    assert.ok(hallo.now >= hallo.runStartedAt, "with the clock it was taken from");
+    assert.deepEqual(hallo.runTokens, { in: 320, out: 45, base: 40 }, "what the turn has used so far, in its second call");
     // What is checked is THAT the text comes along, not under which field name: the name belongs to the client
     // contract; this is about the promise "nothing is lost".
     const carrier = Object.keys(hallo).find((k) => JSON.stringify(hallo[k] ?? null).includes(PART));
@@ -317,6 +323,9 @@ if (!args.includes("stream-json")) {
     // Release: the block ends, the text is written.
     fs.writeFileSync(gate, "los");
     await waitForQuiet(base);
+    const c = await openStream(`${base}/api/chats/${chat.id}/stream`);
+    assert.equal((await c.waitFor(isConnected)).runTokens, null, "the turn is over");
+    await c.close();
     const afterwards = await json(`${base}/api/chats/${chat.id}/log`);
     const hits = afterwards.filter((row) => String(row.text || "").includes(PART));
     assert.equal(

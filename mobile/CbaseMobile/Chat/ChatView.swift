@@ -690,6 +690,9 @@ struct MobileChatView: View {
                 onDecideApproval: { requestId, allow, reason, input in
                     Task { await model.decideApproval(requestId: requestId, allow: allow, reason: reason, updatedInput: input) }
                 },
+                onShowPermission: { request in
+                    Task { await model.showPermission(request) }
+                },
                 onMessageAction: { text in
                     messageActionText = text
                     showingMessageActions = true

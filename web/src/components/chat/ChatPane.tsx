@@ -253,7 +253,7 @@ export function ChatPane({
   // reconcile functions read goes in as a GETTER (`loadArtifacts` is declared further down, an object would hit the TDZ).
   const { chatCacheRef, putChatCache, dropChatCache, syncChatCache, reloadOpenChatLog, revalidateChat, inOrder, shownUpTo, loadChat, unreadOf, loadOlder, windowOf } = useHistoryCache(() => ({ activeIdRef, setBubbles, setCtxTokens, setGoal, openSeqRef, busyRef, setArtifacts, setChatLoading, loadArtifacts, targetStatusRef, streamRef }));
   // Open approvals, workflow strip and wait at the limit (chat/chatAround.ts): one place takes them from the stream.
-  const { permReqs, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission } = useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp: openChatStream });
+  const { permReqs, wfRun, wfRunRef, limitWait, wfBusy, wfNow, wfTicking, aroundEvent, leaveAround, retryLimitNow, cancelLimitWait, skipWorkflowStep, cancelWorkflow, decidePermission, showRequest } = useAround({ activeId, activeIdRef, setBubbles, addErrorTo, catchUp: openChatStream });
   // Waiting attachments, kept per chat (chat/chatAttachments.ts).
   const { files, uploading, setFiles, setFilesOf, dropFiles, addFiles, addPastedText } = useAttachments({ filesChat, place, ensureChat, addErrorTo });
   const timeWindow = windowOf(activeId); // the open chat's window (older rows before it? chat/chatOlder.ts, chatRowsJump.ts)
@@ -630,7 +630,9 @@ export function ChatPane({
         // indicator, the clock. The clock counts from the server's start of the turn; an older server does not name it.
         setStopping(false);
         if (!evt.running) { setStreamingText(false); stopClock(); }
-        else if (Number(evt.runStartedAt) > 0) startClock(Math.min(Date.now(), Number(evt.runStartedAt)));
+        else if (Number(evt.runStartedAt) > 0) startClock(Date.now() - Math.max(0, (Number(evt.now) || Date.now()) - Number(evt.runStartedAt)));
+        // Its tokens too: those counted here may belong to a turn that ended in the gap (an older server does not name them).
+        if (evt.running && evt.runTokens !== undefined) takeTokens(evt.runTokens);
         if (typeof evt.goal === "string" && activeIdRef.current) takeOverTarget(activeIdRef.current, evt.goal, evt.goalPaused === true);
         // A SECOND (and every further) "connected" message means: the stream was interrupted (EventSource reconnects silently). The
         // server keeps no backlog; everything from the gap was missing forever, typically the rows BETWEEN two turns ("/compact
@@ -648,7 +650,7 @@ export function ChatPane({
         startPendingRef.current = false;
         // startAssistant → reducer.
         joinedMidRunRef.current = false;
-        clearTokens();
+        takeTokens();
         startClock(Date.now());
         setStatusPair(STATUS_WORDS[Math.floor(Math.random() * STATUS_WORDS.length)]);
         setStreamingText(false);
@@ -852,10 +854,11 @@ export function ChatPane({
     runStartRef.current = null;
     clearInterval(tickerRef.current);
   }
-  function clearTokens() {
-    outTokensRef.current = inTokensRef.current = msgOutBaseRef.current = 0;
-    setOutTokens(0);
-    setInTokens(0);
+  /** The counters of the running turn as the server names them (runs/state.js `runTokens`); nothing: a new turn. */
+  function takeTokens(run?: { in: number; out: number; base: number } | null) {
+    inTokensRef.current = run?.in ?? 0; outTokensRef.current = run?.out ?? 0; msgOutBaseRef.current = run?.base ?? 0;
+    setOutTokens(outTokensRef.current);
+    setInTokens(inTokensRef.current);
   }
 
   // ── Actions ──
@@ -888,7 +891,7 @@ export function ChatPane({
     // the reconciliation behind it discarded its result, and the new message was missing until the chat was reopened. Not after
     // creation: `send()` just set `busy` for the first message, and a new chat is not running.
     // The same for its clock, its token counters and its compaction.
-    if (!afterCreation) { setBusy(false); busyRef.current = false; joinedMidRunRef.current = false; setCompacting(false); stopClock(); clearTokens(); }
+    if (!afterCreation) { setBusy(false); busyRef.current = false; joinedMidRunRef.current = false; setCompacting(false); stopClock(); takeTokens(); }
 
     // An open chat ALWAYS sits at the end: applies to the instant switch as to reloading.
     stickRef.current = true;
@@ -1004,7 +1007,7 @@ export function ChatPane({
     setBubbles([]); setArtifacts([]); setCtxTokens(0); setGoal(""); setChatLoading(false); setFolderView(null);
     setBusy(false); setCompacting(false); setStreamingText(false); setStopping(false); leaveAround(); setQueued([]);
     setArtifactSelected(null); setArtifactContent(null);
-    startPendingRef.current = false; joinedMidRunRef.current = false; stopClock(); clearTokens();
+    startPendingRef.current = false; joinedMidRunRef.current = false; stopClock(); takeTokens();
     streamRef.current = { open: false, gotText: false };
     backgroundEvent({ type: "harness", subtype: "run_aborted" }); // waiting phase and agents belong to the chat being left
     if (!onlyChat) try { localStorage.removeItem(chatKey); } catch { /* local preference is optional */ }
@@ -1731,6 +1734,7 @@ export function ChatPane({
         answerAsk={answerAsk}
         renameChat={renameChat}
         togglePin={togglePin}
+        showRequest={showRequest}
         deleteChat={deleteChat}
         activeChat={activeChat}
         pickHeroProject={pickHeroProject}
