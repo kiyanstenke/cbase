@@ -994,6 +994,7 @@ export const DE: Record<string, string> = {
   "saved": "gespeichert",
   "The file has changed elsewhere in the meantime.": "Die Datei wurde inzwischen woanders geändert.",
   "The file was deleted elsewhere. Your text is still here — saving creates the file again.": "Die Datei wurde woanders gelöscht. Dein Text steht noch hier — Speichern legt sie neu an.",
+  "The workflow needs a name.": "Der Workflow braucht einen Namen.",
   "The workflow was saved elsewhere in the meantime.": "Der Workflow wurde inzwischen anderswo gespeichert.",
   "It is now called “{name}”.": "Er heißt jetzt „{name}“.",
   "Changed steps: {list}": "Geänderte Schritte: {list}",

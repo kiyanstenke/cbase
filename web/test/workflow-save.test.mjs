@@ -4,6 +4,7 @@
 //       saves the own one with the switch that was meant
 //   (2) what is changed while a save is on its way stays and stays unsaved
 //   (3) before the workflow is read there is nothing to save; leaving with unsaved changes asks
+//   (4) without a name nothing is sent, neither by "Save" nor by arming, and the reason is said; with one again it is saved
 // Counter-tests: each sabotage (in memory) is caught by its check.
 //
 // Run:  node --test web/test/workflow-save.test.mjs
@@ -109,9 +110,35 @@ const first = run(async (s, b) => {
   await b.until(() => s.closed === 1, "left");
 });
 
+const blankName = run(async (s, b) => {
+  const openSettings = async (name) => {
+    b.click(b.doc.querySelector('[title^="Workflow settings"]'));
+    const field = await b.until(() => b.doc.querySelector('input[placeholder="Workflow name"]'), "the name's field");
+    b.type(field, name);
+    await b.until(() => field.value === name, "the name is typed");
+  };
+  s.mount();
+  await b.until(() => /Step a/.test(s.text()), "the workflow");
+  await openSettings("   ");
+  await b.until(s.unsaved, "unsaved");
+  s.escape();
+  b.click(b.button("Save"));
+  s.arm();
+  await b.until(() => /The workflow needs a name\./.test(s.text()), "the reason");
+  await b.settle();
+  assert.deepEqual(s.puts, []);
+  assert.ok(s.unsaved(), "it does not count as saved");
+  await openSettings("Release two");
+  s.escape();
+  b.click(b.button("Save"));
+  await b.until(() => s.stored.name === "Release two" && !s.unsaved(), "saved with a name");
+  assert.ok(!/The workflow needs a name/.test(s.text()));
+});
+
 test("(1) a workflow saved elsewhere is not overwritten", () => elsewhere());
 test("(2) a change made while saving stays", () => onTheWay());
 test("(3) nothing is saved before it was read, leaving asks", () => first());
+test("(4) a workflow without a name is not saved", () => blankName());
 
 test("counter-tests: each sabotage is caught", async () => {
   const green = [];
@@ -121,6 +148,7 @@ test("counter-tests: each sabotage is caught", async () => {
     ["the answer replaces everything", onTheWay, [["setGraph(afterSaving(sent.graph, now.graph, saved.graph));", "setGraph(saved.graph);"]]],
     ["everything counts as saved", onTheWay, [["setDirty((Object.keys(sent) as (keyof typeof sent)[]).some((k) => now[k] !== sent[k]));", "setDirty(false);"]]],
     ["saving without having read", first, [["if (!startedFrom.current) return;\n", ""], ["if (!from) return null;", "if (!from) { void api(`${base}/${id}`, { method: \"PUT\", body: JSON.stringify(nowRef.current) }); return null; }"], ["disabled={saving || !dirty || !flow}", "disabled={saving || !dirty}"]]],
+    ["a blank name is sent", blankName, [["if (!sent.name.trim()) {", "if (false) {"]]],
     ["leaving without a question", first, [["onClick={() => { void leave(); }}", "onClick={onClose}"]]],
   ]) {
     try { await check(replace); green.push(name); } catch (e) { if (/anchor not exactly once|Build failed/.test(String(e))) throw e; }

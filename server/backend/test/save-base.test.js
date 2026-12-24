@@ -59,6 +59,15 @@ async function twoEditors(list) {
   assert.equal((await call("PUT", url, { description: "older client" })).status, 200, "without base as before");
   assert.equal((await call("PUT", url, { base: "yesterday" })).status, 400);
 
+  // A blank name is refused as a whole; a save that names none keeps the stored one.
+  const before = (await call("GET", url)).body;
+  for (const name of ["", "   "]) {
+    const blank = await call("PUT", url, { base: before.updatedAt, name, description: "with a blank name" });
+    assert.equal(blank.status, 400);
+    assert.match(blank.body.error, /Name/, "with the reason");
+  }
+  assert.deepEqual((await call("GET", url)).body, before, "nothing of it was written");
+
   // Quick saves in a row: every one names a state of its own.
   let at = (await call("GET", url)).body.updatedAt;
   for (let i = 0; i < 20; i++) {

@@ -441,6 +441,7 @@ export function WorkflowEditor({ base, id, workspaceId, projectId, onClose, onSa
     const from = startedFrom.current;
     if (!from) return null;
     const sent = nowRef.current;
+    if (!sent.name.trim()) { setError(errorRef.current = t("The workflow needs a name.")); return null; }
     setSaving(true);
     setError("");
     try {

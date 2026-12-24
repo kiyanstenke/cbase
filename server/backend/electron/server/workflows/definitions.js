@@ -91,6 +91,8 @@ async function saveWorkflow(req, { id }, workspaceId, projectId) {
   const b = await readBody(req);
   const flow = store.getWorkflow(id);
   if (!flow) return { status: 404, error: "workflow not found" };
+  // Said instead of keeping the old name silently: the editor would show the blank one as saved.
+  if (typeof b.name === "string" && !b.name.trim()) return { status: 400, error: T("Name required") };
   if (b.base !== undefined && b.base !== null) {
     if (!Number.isFinite(b.base)) return { status: 400, error: T("base must be the updatedAt of the workflow or absent") };
     if (b.base !== flow.updatedAt) {
@@ -99,7 +101,7 @@ async function saveWorkflow(req, { id }, workspaceId, projectId) {
   }
   // Two saves within one millisecond must still differ, `updatedAt` is the state's name.
   const fields = { updatedAt: Math.max(Date.now(), flow.updatedAt + 1) };
-  if (typeof b.name === "string" && b.name.trim() && b.name.trim() !== flow.name) {
+  if (typeof b.name === "string" && b.name.trim() !== flow.name) {
     const name = b.name.trim().slice(0, 64);
     const other = store.getWorkflowByName(workspaceId, projectId, name);
     if (other && other.id !== flow.id) {
