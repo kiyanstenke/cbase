@@ -337,6 +337,15 @@ def mode_conflicts(a):
             "blocked": len(blocked), "blockedExamples": blocked[:5], "gitCollision": [short(r) for r in collision[:5]],
             "gitCollisionCount": len(collision), "newOccupied": sorted(set(new_occupied))}
 
+def below_one_of(rel, folders):
+    # Does rel lie below one of the folders (a set)? Asks for its parents, not folder by folder: an upload carries thousands of both.
+    i = rel.find("/")
+    while i >= 0:
+        if rel[:i] in folders:
+            return True
+        i = rel.find("/", i + 1)
+    return False
+
 def is_outermost(e, repos):
     # Is there no other folder from repos above e (relative, "/" as separator, "" = the staging itself)?
     if e == "":
@@ -533,7 +542,7 @@ def mode_place(a):
     done = set()  # folders whose subtree is no longer handled individually (moved as a whole, or their target is barred)
     git_situation = {}  # per ".git" place: what lies at the target (asked once — a ".git" carries thousands of entries)
     for rel, kind in walk_tree(b):
-        if any(rel.startswith(x + "/") for x in done):
+        if below_one_of(rel, done):
             continue
         if with_refs and kind == "file" and PART_NAME.match(os.path.basename(rel)):
             continue  # a part name that was not removed above (item error "part") — never into the project

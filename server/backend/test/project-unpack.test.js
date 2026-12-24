@@ -51,6 +51,7 @@
 //         CPython never lists "replace" there, `os.replace in …` was false everywhere.
 //   (E21) `place` after a KILL: the `.git` of the repo already lies at the target, its submodule still in the staging — the `.git` file of the
 //         submodule is judged against the target too and stays; one that points at nothing there, or out of the root, falls.
+//   (E22) `place` asks for the parents of a path, not for every folder already done: the work grows with the upload, not with its square.
 //   Routes (withCreation: real server in server mode, fake docker that runs exec locally):
 //   (R0)  without server mode `…/archive` 404; validation of the POST for `zip` (MAPPING mandatory, `from`/`to` checked, TARGET_DUPLICATE).
 //   (R1)  `archiveId` idempotent per source — a second `begin` names the same id and `size` at the descriptor (resuming never starts
@@ -136,6 +137,7 @@
 //   operation.js archiveDifferent always null => (R11) red (200 instead of 409 ARCHIVE_DIFFERENT); beginArchive without `name` => (R11) red
 //        (the old name instead of the new one in the view).
 //   sources.js `ofError(from)` also for `""` (the old state) => (R12) red: POST 400 MAPPING "`from` empty".
+//   provisioner.js `any(rel.startswith(x + "/") for x in done)` => (E22) red.
 //   provisioner.js the `.git` file judged in the staging alone => (E21) red (the submodule loses its `.git`).
 //   provisioner.js `DIR_FD = os.replace in os.supports_dir_fd` (the old state) => (E20) red: ["path", "path"].
 //
@@ -852,6 +854,34 @@ test("(E21) `place` after a KILL: the repo's `.git` lies at the target, the subm
     assert.deepEqual([r.errorCount, r.omitted, r.rest], [0, 2, false], JSON.stringify(r));
     assert.equal(fs.readFileSync(path.join(w, "repo", "lib", ".git"), "utf8"), "gitdir: ../.git/modules/lib\n");
     assert.deepEqual([fs.existsSync(path.join(w, "repo", "gone", ".git")), fs.existsSync(path.join(w, "repo", "out", ".git"))], [false, false]);
+  });
+});
+
+// Every call into C the program makes, counted — a clock would measure the machine.
+const CALL_COUNTER = String.raw`import atexit, os, sys
+_calls = [0]
+def _count(frame, event, arg):
+    if event == "c_call": _calls[0] += 1
+sys.setprofile(_count)
+atexit.register(lambda: (sys.setprofile(None), open(os.environ["CBASE_TEST_CALLS"], "w").write(str(_calls[0]))))
+`;
+
+test("(E22) `place` with many new folders under a folder that exists: twice the folders cost about twice the work, not four times", () => {
+  withFolder((dir) => {
+    const calls = (n) => {
+      const w = path.join(dir, `w${n}`);
+      const b = path.join(w, ".cbase-source-1");
+      fs.mkdirSync(path.join(w, "lib"), { recursive: true });
+      for (let i = 0; i < n; i++) write(path.join(b, "lib", `p${i}`, "f"), "x");
+      const file = path.join(dir, `calls-${n}`);
+      const out = execFileSync("python3", ["-c", CALL_COUNTER + PROVISIONER, "place"], {
+        input: JSON.stringify({ omit: OUT, root: w, staging: b, mode: "overwrite" }), encoding: "utf8", env: { ...process.env, CBASE_TEST_CALLS: file },
+      });
+      assert.equal(JSON.parse(out.trim().split("\n").pop()).written, n);
+      return Number(fs.readFileSync(file, "utf8"));
+    };
+    const [one, two] = [calls(200), calls(400)];
+    assert.ok(one > 200 && two < 2.5 * one, `${one} calls for 200 folders, ${two} for 400`);
   });
 });
 
