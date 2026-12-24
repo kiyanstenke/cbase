@@ -49,8 +49,10 @@ export const SKIP_WHEN_CLONING = new Set([
 // What makes a login. The cookies' encryption does NOT hang on the profile (Playwright starts Chromium with --use-mock-keychain or
 // --password-store=basic, both profile-independent keys), so these stores are transferable between profiles.
 //
-// Single SQLite files, with sidecars, see copyDatabase.
-const LOGIN_DBS = ["Default/Cookies", "Default/Login Data", "Default/Web Data", "Default/Trust Tokens"];
+// Single SQLite files, with sidecars, see copyDatabase. Deliberately NOT here: `Login Data` and `Web Data`, the stores of Chrome's own
+// password manager and form autofill. That profile-independent key is a public one, so a password saved in one chat would lie
+// readable in every profile it travelled to. The manager is off besides (prepareStreamedProfile); files from before stay where they are.
+const LOGIN_DBS = ["Default/Cookies", "Default/Trust Tokens"];
 // A LevelDB is consistent only as a WHOLE: CURRENT and MANIFEST refer to specific file numbers. Mixing files of two different
 // instances destroys it, so the unit of comparison is the database, not the file in it.
 const LOGIN_DB_DIRS = ["Default/Local Storage/leveldb"];
@@ -59,18 +61,35 @@ const LOGIN_DB_DIRS = ["Default/Local Storage/leveldb"];
 const LOGIN_DIR_GROUPS = ["Default/IndexedDB"];
 // Session Storage is deliberately left out: it only lasts for the life of a tab.
 
-// A streamed browser shows its whole window (browser-display.js), so two things of Chrome's own UI are wrong there:
+// A streamed browser shows its whole window (browser-display.js), so three things of Chrome's own UI are wrong there:
 // - its own frame draws minimize, maximize and close into the tab strip — and close would end the session under the viewer. With
 //   the system title bar (browser.custom_chrome_frame false) the window manager draws the frame, and on our display it draws none
 //   (openbox, decor no);
 // - after a hard end (a deploy swaps the container, the idle stop, a crash) it offers "Restore pages?" — cbase restores the tabs
 //   itself (cbase-tabs.json), and --disable-session-crashed-bubble no longer suppresses the bubble. Chromium decides it from
-//   profile.exit_type / profile.exited_cleanly, which it sets to "Crashed" at every start and to "Normal" only at a clean end.
+//   profile.exit_type / profile.exited_cleanly, which it sets to "Crashed" at every start and to "Normal" only at a clean end;
+// - it offers to save passwords, addresses and cards. The profile is encrypted with a public key (see LOGIN_DBS) and every agent of the
+//   chat drives this browser: nothing typed here may end up in it.
 // Set in the profile before every start (a profile Chromium already wrote keeps all its other preferences); a Preferences file
 // that is no JSON stays Chromium's. In a project's runtime folder through the descriptor (runs/runtime-write.js), as every other
 // write into a profile there.
 const PREFERENCES_MAX = 16 * 1024 * 1024;
 const objectOr = (x) => (x && typeof x === "object" && !Array.isArray(x) ? x : {});
+const STREAMED = Object.freeze({
+  credentials_enable_service: false,
+  browser: { custom_chrome_frame: false },
+  profile: { exit_type: "Normal", exited_cleanly: true, password_manager_enabled: false },
+  autofill: { profile_enabled: false, credit_card_enabled: false },
+});
+// `wanted` over `prefs`, every other preference kept; the same object back if nothing differs.
+function withPreferences(prefs, wanted) {
+  let out = prefs;
+  for (const [k, v] of Object.entries(wanted)) {
+    const next = typeof v === "object" ? withPreferences(objectOr(prefs[k]), v) : v;
+    if (next !== prefs[k]) out = { ...out, [k]: next };
+  }
+  return out;
+}
 export function prepareStreamedProfile(profileDir) {
   const folder = path.join(profileDir, "Default");
   const file = path.join(folder, "Preferences");
@@ -78,14 +97,11 @@ export function prepareStreamedProfile(profileDir) {
   let text = null;
   // null outside a runtime folder: then B's own file.
   try { text = readFromRuntimeFolder(file, "utf8", { maxBytes: PREFERENCES_MAX }) ?? fs.readFileSync(file, "utf8"); } catch { /* none yet */ }
-  let prefs = {};
-  try { prefs = text ? JSON.parse(text) : {}; } catch { return false; }
-  if (!prefs || typeof prefs !== "object" || Array.isArray(prefs)) return false;
-  const browser = objectOr(prefs.browser);
-  const profile = objectOr(prefs.profile);
-  if (browser.custom_chrome_frame === false && profile.exit_type === "Normal" && profile.exited_cleanly === true) return true;
-  prefs.browser = { ...browser, custom_chrome_frame: false };
-  prefs.profile = { ...profile, exit_type: "Normal", exited_cleanly: true };
+  let prior = {};
+  try { prior = text ? JSON.parse(text) : {}; } catch { return false; }
+  if (!prior || typeof prior !== "object" || Array.isArray(prior)) return false;
+  const prefs = withPreferences(prior, STREAMED);
+  if (prefs === prior) return true;
   const out = JSON.stringify(prefs);
   if (!writeInRuntimeFolder(file, out)) fs.writeFileSync(file, out);
   return true;

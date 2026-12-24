@@ -130,19 +130,38 @@ test("(d1) the capture leaves the mouse pointer out (the viewer sees its own, wi
   assert.equal(args[args.indexOf("-i") + 1], ":7.0+0,0");
 });
 
+// Sabotage: the early return for a profile whose frame and end are right already (the former rule) => red ("credentials_enable_service"
+// stays); no early return at all => red ("nothing is written").
 test("(d2) the streamed window has no buttons of its own and offers no \"Restore pages?\": the profile asks for the system title bar and a clean end, and keeps the rest", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cbase-titlebar-"));
   try {
     const prefs = (dir) => JSON.parse(fs.readFileSync(path.join(dir, "Default", "Preferences"), "utf8"));
     const fresh = path.join(root, "fresh");
     assert.equal(prepareStreamedProfile(fresh), true);
-    const clean = { exit_type: "Normal", exited_cleanly: true };
-    assert.deepEqual(prefs(fresh), { browser: { custom_chrome_frame: false }, profile: clean }, "a new profile gets the system title bar and a clean end");
+    const clean = { exit_type: "Normal", exited_cleanly: true, password_manager_enabled: false };
+    const nothingSaved = { credentials_enable_service: false, autofill: { profile_enabled: false, credit_card_enabled: false } };
+    assert.deepEqual(prefs(fresh), { browser: { custom_chrome_frame: false }, profile: clean, ...nothingSaved }, "a new profile gets the system title bar, a clean end and saves nothing typed");
     const used = path.join(root, "used");
     fs.mkdirSync(path.join(used, "Default"), { recursive: true });
     fs.writeFileSync(path.join(used, "Default", "Preferences"), JSON.stringify({ browser: { custom_chrome_frame: true, window_placement: { x: 1 } }, profile: { name: "p", exit_type: "Crashed", exited_cleanly: false } }));
     assert.equal(prepareStreamedProfile(used), true);
-    assert.deepEqual(prefs(used), { browser: { custom_chrome_frame: false, window_placement: { x: 1 } }, profile: { name: "p", ...clean } }, "only the frame and the end change — a crashed end reads as clean");
+    assert.deepEqual(prefs(used), { browser: { custom_chrome_frame: false, window_placement: { x: 1 } }, profile: { name: "p", ...clean }, ...nothingSaved }, "only the frame, the end and what Chrome saves change — a crashed end reads as clean");
+    // Each preference alone: a profile in which everything else is already right (one from before this rule, or switched on in Chrome's
+    // own settings) is written too.
+    for (const wrong of [
+      (p) => { delete p.credentials_enable_service; }, (p) => { p.credentials_enable_service = true; }, (p) => { delete p.profile.password_manager_enabled; },
+      (p) => { p.autofill.profile_enabled = true; }, (p) => { delete p.autofill; }, (p) => { p.browser.custom_chrome_frame = true; }, (p) => { p.profile.exit_type = "Crashed"; },
+    ]) {
+      const right = prefs(used), before = structuredClone(right);
+      wrong(before);
+      fs.writeFileSync(path.join(used, "Default", "Preferences"), JSON.stringify(before));
+      assert.equal(prepareStreamedProfile(used), true);
+      assert.deepEqual(prefs(used), right, String(wrong));
+    }
+    const file = path.join(used, "Default", "Preferences");
+    const untouched = fs.statSync(file, { bigint: true });
+    assert.equal(prepareStreamedProfile(used), true);
+    assert.equal(fs.statSync(file, { bigint: true }).mtimeNs, untouched.mtimeNs, "all right already: nothing is written");
     const broken = path.join(root, "broken");
     fs.mkdirSync(path.join(broken, "Default"), { recursive: true });
     fs.writeFileSync(path.join(broken, "Default", "Preferences"), "{not json");

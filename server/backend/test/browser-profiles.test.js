@@ -52,6 +52,27 @@ test("a chat profile inherits ONLY the stock's login stores — not the whole pr
   catch (e) { console.warn(`Cleanup of ${root} failed (${e.code || e.message}) — test unaffected.`); }
 });
 
+// Sabotage: `Default/Login Data` or `Default/Web Data` back in LOGIN_DBS => red (into the chat and into the stock).
+test("the stores of Chrome's own password manager and autofill never travel — and what lies in a profile from before stays there", async () => {
+  const root = mkroot();
+  const jar = seedJar(root, "ws1");
+  const stores = ["Login Data", "Login Data-journal", "Web Data"];
+  for (const name of stores) write(path.join(jar, "Default", name), "stock");
+  const dir = prepareChatProfile({ root, chatId: "c1", workspaceId: "ws1" });
+  assert.equal(read(path.join(dir, "Default", "Cookies")), "cookie-stock", "the reconciliation ran");
+  for (const name of stores) assert.equal(read(path.join(dir, "Default", name)), null, `${name} travelled into the chat`);
+  for (const name of stores) { write(path.join(dir, "Default", name), "chat"); touch(path.join(dir, "Default", name), 60_000); }
+  write(path.join(dir, "Default", "Cookies"), "cookie-chat");
+  touch(path.join(dir, "Default", "Cookies"), 60_000);
+  await saveChatLogins({ root, chatId: "c1", workspaceId: "ws1" });
+  assert.equal(read(path.join(jar, "Default", "Cookies")), "cookie-chat", "the reconciliation back ran");
+  for (const name of stores) {
+    assert.equal(read(path.join(jar, "Default", name)), "stock", `${name} travelled into the stock`);
+    assert.equal(read(path.join(dir, "Default", name)), "chat", `${name} of the chat is gone`);
+  }
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test("two chats get different profiles (otherwise the profile lock collides)", () => {
   const root = mkroot();
   seedJar(root, "ws1");
