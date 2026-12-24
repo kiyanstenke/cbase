@@ -116,7 +116,52 @@ final class LateAnswersUITests: CbaseUITestBase {
         XCTAssertEqual(cookie(server, "POST /gw/login"), "", "The old session's cookie is still there")
     }
 
+    /// The app's cookie store on disk once it holds the session; the system writes it some seconds after a change. (Simulator: the
+    /// containers of the apps lie side by side.)
+    private func sessionIsOnDisk() -> Bool {
+        let apps = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
+        return ((try? FileManager.default.contentsOfDirectory(at: apps, includingPropertiesForKeys: nil)) ?? []).contains {
+            (try? Data(contentsOf: $0.appendingPathComponent("Library/Cookies/dev.cbase.mobile.binarycookies")))?.range(of: Data("fixture-session".utf8)) != nil
+        }
+    }
+
     // ── Refused changes ────────────────────────────────────────────────────
+
+    /// The change is made far down in a long list: its reason stands above the list, in sight.
+    /// Counter-test: with the line inside the list instead of `toldAbove` it is out of sight (red).
+    func testAReasonIsInSightInALongList() throws {
+        let server = try requireFixture()
+        let base = "/api/projects/\(Self.fixtureProjectId)/services"
+        let app = launchApp(server: server, preparation: {
+            let services = (1...16).map { n -> [String: Any] in
+                ["id": n, "name": "Service \(n)", "kind": "frontend", "port": 3000 + n, "tech": "Next.js", "dir": "shop", "startCommand": "npm run dev",
+                 "description": "", "status": ["running": true]]
+            }
+            self.answer(server, ["path": base, "json": ["services": services]])
+            self.answer(server, ["method": "POST", "path": base + "/16/stop", "json": ["stopped": false, "error": "Port 3016 belongs to another process."]])
+        })
+        openServices(app)
+        let stop = app.buttons["service-stop-16"]
+        XCTAssertTrue(scrollUntilHittable(app, stop, attempts: 12), "The last service is out of reach")
+        stop.tap()
+        let reason = failure(app, "Port 3016 belongs to another process.")
+        XCTAssertTrue(reason.waitForExistence(timeout: 10), "The reason of the failed stop is missing")
+        XCTAssertTrue(reason.isHittable, "The reason stands out of sight: \(reason.frame)")
+        attach(app, "A reason above a long list")
+    }
+    private func openServices(_ app: XCUIApplication) {
+        normalizeToChatsOverview(app)
+        openCategory(app, "projects")
+        let project = app.buttons["project-\(Self.fixtureProjectId)"]
+        XCTAssertTrue(project.waitForExistence(timeout: 15))
+        project.tap()
+        let segment = app.buttons["project-services"]
+        if segment.waitForExistence(timeout: 10) { segment.tap() }
+        let manage = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Manage services'")).firstMatch
+        XCTAssertTrue(manage.waitForExistence(timeout: 10))
+        XCTAssertTrue(scrollUntilHittable(app, manage))
+        manage.tap()
+    }
 
     /// A service that could not be stopped names the reason, and the list read again right after it and every few seconds leaves it there.
     /// A refused start command stays in its field. Counter-tests: with `error` instead of `told` in `stop` the reason is gone with the next
@@ -130,17 +175,7 @@ final class LateAnswersUITests: CbaseUITestBase {
             self.answer(server, ["method": "POST", "path": base + "/7/stop", "json": ["stopped": false, "error": "Port 3000 belongs to another process."]])
             self.answer(server, ["method": "PATCH", "path": "/api/project-services/7", "status": 500, "json": ["error": "The file is read-only."]])
         })
-        normalizeToChatsOverview(app)
-        openCategory(app, "projects")
-        let project = app.buttons["project-\(Self.fixtureProjectId)"]
-        XCTAssertTrue(project.waitForExistence(timeout: 15))
-        project.tap()
-        let segment = app.buttons["project-services"]
-        if segment.waitForExistence(timeout: 10) { segment.tap() }
-        let manage = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Manage services'")).firstMatch
-        XCTAssertTrue(manage.waitForExistence(timeout: 10))
-        XCTAssertTrue(scrollUntilHittable(app, manage))
-        manage.tap()
+        openServices(app)
         let stop = app.buttons["service-stop-7"]
         XCTAssertTrue(stop.waitForExistence(timeout: 15))
         stop.tap()

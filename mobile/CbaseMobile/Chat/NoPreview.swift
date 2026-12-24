@@ -44,9 +44,7 @@ struct FileDownload<Version: Equatable>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .safeAreaInset(edge: .top, spacing: 0) {
-                ToldLine(told: told).padding(.horizontal, 16)
-            }
+            .toldAbove(told)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if let url = fetched?.url(for: state) {

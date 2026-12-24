@@ -126,7 +126,7 @@ const CHECKS = {
   fetchedState: (v) => /func url\(for current: Version\) -> URL\? \{ state == current \? url : nil \}/.test(v.rule),
   // ONE download for all of them (`FileDownload`): the state from before the fetch, "Share" only for the shown one, a failure in its own line.
   sharesState: (v) => /if let url = fetched\?\.url\(for: state\) \{\n\s*ShareLink/.test(v.rule) && /let mine = state\n[\s\S]*fetched = FetchedFile\(state: mine, url: try await fetch\(\)\)/.test(v.rule),
-  downloadSays: (v) => /ToldLine\(told: told\)/.test(v.rule) && /await told\.send\(words: \{ L\("Download failed: \{msg\}"/.test(v.rule),
+  downloadSays: (v) => /\.toldAbove\(told\)/.test(v.rule) && /await told\.send\(words: \{ L\("Download failed: \{msg\}"/.test(v.rule),
   artifactShares: (v) => v.artifact.includes("FileDownload(state: artifact.sha256) { try await model.downloadArtifact(artifact) }"),
   folderShares: (v) => v.folder.includes("FileDownload(state: currentFile.sha256) { try await model.download(file) }"),
   // An output's state comes from the list as it is now: every page of the outputs follows it while it is open.
@@ -148,7 +148,7 @@ test("(4) (5) counter-tests: each sabotage is caught", () => {
     ["fetchedState", "rule", ["state == current ? url : nil", "url"]],
     ["sharesState", "rule", ["fetched?.url(for: state)", "fetched?.url"]],
     ["sharesState", "rule", ["let mine = state\n", "let mine = state, unused = 0\n"]],
-    ["downloadSays", "rule", ["                ToldLine(told: told).padding(.horizontal, 16)\n", ""]],
+    ["downloadSays", "rule", ["            .toldAbove(told)\n", ""]],
     ["artifactShares", "artifact", ["FileDownload(state: artifact.sha256)", "FileDownload(state: fallback.sha256)"]],
     ["folderShares", "folder", ["FileDownload(state: currentFile.sha256)", "FileDownload(state: file.artifact.sha256)"]],
     ["outputShares", "output", ["FileDownload(state: state)", "FileDownload(state: path)"]],

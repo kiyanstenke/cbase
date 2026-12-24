@@ -1054,8 +1054,6 @@ struct ProjectDetailPane: View {
                     InlineError(message: error)
                         .padding(.horizontal, 8)
                         .padding(.bottom, error.isEmpty ? 0 : 8)
-                    ToldLine(told: told)
-                        .padding(.horizontal, 8)
                     if let scan, scan.status == "error", let message = scan.error {
                         InlineError(message: L("Scan failed:") + " " + message)
                             .padding(.horizontal, 8)
@@ -1086,6 +1084,7 @@ struct ProjectDetailPane: View {
                 .padding(.horizontal, 8)
                 .padding(.bottom, 24)
             }
+            .toldAbove(told)
             .cbRefreshable { await load() }
         }
         .task {

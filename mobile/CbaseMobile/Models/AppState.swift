@@ -897,6 +897,8 @@ final class AppState: ObservableObject {
     /// shell's spring (`AppShell.settleDrawer`). With both drawers closed the call does nothing; the same paths (`openChat`, …) also
     /// serve pages and pushes. `fadeIn: false` if no new content comes.
     func closeDrawersAfterChoice(fadeIn: Bool = true) {
+        // Whatever could not be changed in the chat list was said there; the list stays mounted, so its line does not go by itself.
+        chatList?.changes.say("")
         if drawers.closeWithoutTravel(), fadeIn { fadeInContent() }
     }
 

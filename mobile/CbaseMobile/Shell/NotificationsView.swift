@@ -14,7 +14,6 @@ struct NotificationsView: View {
     var body: some View {
         NavigationStack {
             CbList {
-                ToldLine(told: told)
                 InlineError(message: error)
                 if loading && events.isEmpty {
                     Section { CbLoading(compact: true) }
@@ -71,6 +70,7 @@ struct NotificationsView: View {
                     .accessibilityIdentifier("notification-\(event.id)")
                 }
             }
+            .toldAbove(told)
             .navigationTitle(L("Notifications"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

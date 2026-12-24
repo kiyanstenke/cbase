@@ -187,7 +187,6 @@ struct FolderContentSheet: View {
     var body: some View {
         NavigationStack {
             CbList {
-                ToldLine(told: model.told)
                 InlineError(message: model.error)
                 Section {
                     if model.loading && model.context.isEmpty {
@@ -240,6 +239,7 @@ struct FolderContentSheet: View {
                     }
                 }
             }
+            .toldAbove(model.told)
             .navigationTitle(model.folder.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

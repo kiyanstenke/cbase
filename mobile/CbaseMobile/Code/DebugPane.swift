@@ -222,10 +222,12 @@ struct DebugPane: View {
             .padding(.vertical, 8)
             .background(CbColor.surface)
 
+            ToldLine(told: model.told)
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     InlineError(message: model.error)
-                    ToldLine(told: model.told)
 
                     PaneCard {
                         HStack {

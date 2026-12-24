@@ -159,8 +159,6 @@ struct WorkspaceContextPane: View {
                     InlineError(message: error)
                         .padding(.horizontal, 8)
                         .padding(.bottom, error.isEmpty ? 0 : 8)
-                    ToldLine(told: told)
-                        .padding(.horizontal, 8)
                     if loading && items.isEmpty {
                         CbRowSkeleton(tile: true)
                     } else if items.isEmpty {
@@ -177,6 +175,7 @@ struct WorkspaceContextPane: View {
                 .padding(.horizontal, 8)
                 .padding(.bottom, 24)
             }
+            .toldAbove(told)
             .cbRefreshable { await load() }
             .scrollDismissesKeyboard(.immediately)
         }
@@ -485,8 +484,6 @@ struct ProjectContextPane: View {
                     InlineError(message: error)
                         .padding(.horizontal, 8)
                         .padding(.bottom, error.isEmpty ? 0 : 8)
-                    ToldLine(told: told)
-                        .padding(.horizontal, 8)
                     if importState != .empty {
                         ContextStatusRow(snapshot: importState, identifier: "context-import-status")
                             .padding(.horizontal, 8)
@@ -542,6 +539,7 @@ struct ProjectContextPane: View {
                 .padding(.horizontal, 8)
                 .padding(.bottom, 24)
             }
+            .toldAbove(told)
             .cbRefreshable { await initialLoad() }
             .scrollDismissesKeyboard(.immediately)
         }
@@ -1438,7 +1436,6 @@ private struct AdoptContextSheet: View {
         NavigationStack {
             CbList {
                 Section {
-                    ToldLine(told: told)
                     InlineError(message: unread)
                     if categories.isEmpty && unread.isEmpty {
                         Text(L("No workspace context available.")).font(.caption).foregroundStyle(.secondary)
@@ -1465,6 +1462,7 @@ private struct AdoptContextSheet: View {
                     Text(L("Adopted entries are read-only here — maintenance stays at workspace level."))
                 }
             }
+            .toldAbove(told)
             .navigationTitle(L("Workspace context"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

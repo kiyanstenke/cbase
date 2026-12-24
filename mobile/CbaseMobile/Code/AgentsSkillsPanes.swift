@@ -64,8 +64,6 @@ struct AgentsPane: View {
                 AgentKindBar()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
-                        ToldLine(told: told)
-                            .padding(.horizontal, 8)
                         InlineError(message: error)
                             .padding(.horizontal, 8)
                             .padding(.bottom, error.isEmpty ? 0 : 8)
@@ -87,6 +85,7 @@ struct AgentsPane: View {
                     .padding(.horizontal, 8)
                     .padding(.bottom, 24)
                 }
+                .toldAbove(told)
                 .cbRefreshable { await load() }
                 // The kind switches the WHOLE page (own `.id` in `CategoryContent`): its content fades in on appearing,
                 // the bar stays (`CbFadeIn`; `AgentKindBar`).
