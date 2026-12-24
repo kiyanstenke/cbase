@@ -3,9 +3,13 @@
 // For the recipient it is the input of a turn and is stored as role `user` — but it is a KIND OF ITS OWN, recognised by its start,
 // like a subagent's completion notice (runs/completionNotice.js):
 //
-//   <cbase-message from="<display name of the sender>" kind="agent|outer_loop" address="<chat:<id>|graph:<startId>|…>">
+//   <cbase-message from="<display name of the sender>" kind="agent|outer_loop|report" address="<chat:<id>|graph:<startId>|…>"[ state="…"]>
 //   <text, XML-defused>
 //   </cbase-message>
+//
+// `report`: what child chats tell the chat that started them (chats/child-reports.js); of several children the address is empty, theirs
+// stand in the lines. `state` is the report of the ONE child behind the address, as a raw word (done, blocked, question, error); without
+// a value the attribute is left out, so every other message keeps its form. The clients show an unknown kind as a message, so an older one shows it too.
 //
 // The content is FOREIGN TEXT: in the prompt it stands fenced like this (a `</cbase-message>` in the text arrives as `&lt;/…&gt;` and
 // does not close the fence), in the history the UIs show it as a card "Message from <from>" instead of a user bubble — read with THE
@@ -15,7 +19,7 @@
 // A leaf without imports — domain-free like the hub (import-direction.test.js).
 
 export const MESSAGE_MARKER = "<cbase-message";
-export const MESSAGE_KINDS = Object.freeze(["agent", "outer_loop"]);
+export const MESSAGE_KINDS = Object.freeze(["agent", "outer_loop", "report"]);
 
 const END = "</cbase-message>";
 
@@ -25,9 +29,9 @@ export const disarm = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g
 const back = (s) => String(s).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&amp;/g, "&");
 
 /** The message in its form. A `kind` outside MESSAGE_KINDS is a programming error (throws). */
-export function buildMessage({ from, kind = "agent", address = "", text }) {
+export function buildMessage({ from, kind = "agent", address = "", state = "", text }) {
   if (!MESSAGE_KINDS.includes(kind)) throw new Error(`buildMessage: kind ${JSON.stringify(kind)} — allowed: ${MESSAGE_KINDS.join(", ")}`);
-  return `${MESSAGE_MARKER} from="${disarm(from)}" kind="${kind}" address="${disarm(address)}">\n${disarm(text)}\n${END}`;
+  return `${MESSAGE_MARKER} from="${disarm(from)}" kind="${kind}" address="${disarm(address)}"${state ? ` state="${disarm(state)}"` : ""}>\n${disarm(text)}\n${END}`;
 }
 
 // Reading follows THE SAME five rules as web/src/lib/agents-message.ts and mobile/CbaseMobile/Chat/InboundAgentMessage.swift
@@ -49,7 +53,8 @@ export function readMessage(text) {
   let body = rest.slice(0, end);
   if (body.startsWith("\n")) body = body.slice(1);
   if (body.endsWith("\n")) body = body.slice(0, -1);
-  return { from: values.get("from") ?? "", kind: values.get("kind") ?? "", address: values.get("address") ?? "", text: back(body) };
+  const state = values.get("state");
+  return { from: values.get("from") ?? "", kind: values.get("kind") ?? "", address: values.get("address") ?? "", ...(state ? { state } : {}), text: back(body) };
 }
 
 /** Is this a message of this kind? Rule 1: the start decides — a text that begins like this is never a user input. */

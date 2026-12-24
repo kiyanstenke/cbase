@@ -2,7 +2,7 @@
 //
 // The third kind under the role `user` (beside user message and completion notice): a message with cause "message"
 // is stored by the server as the input of a turn in the form
-//   <cbase-message from="…" kind="agent|outer_loop" address="…">\n<text, defused>\n</cbase-message>
+//   <cbase-message from="…" kind="agent|outer_loop|report" address="…"[ state="…"]>\n<text, defused>\n</cbase-message>
 // built in ONE place (server/backend/electron/server/runs/message-marker.js: MESSAGE_MARKER, buildMessage,
 // readMessage). It is read three times: `readMessage` in the server, web/src/lib/agents-message.ts and
 // mobile/CbaseMobile/Chat/InboundAgentMessage.swift. If one reading drifts, one surface shows "Message from X" with a
@@ -68,6 +68,14 @@ const INPUTS = [
   { title: "umlauts and emoji", n: { from: "Grüße-Chat", kind: "agent", address: "chat:ü", text: "Grüße 👋 — „Zitat“" } },
   { title: "Markdown", n: { from: "A", kind: "agent", address: "chat:1", text: "# Title\n\n- one\n- two\n\n```js\nif (a < b && c > d) {}\n```" } },
 ];
+// A report of a child chat carries one value more, `state`. It must not disturb the reading of the others; the server reads it, and a
+// side that does not know it yet reads the four others as ever (`plain`).
+const REPORTS = [
+  { title: "report of one child chat", n: { from: "Child", kind: "report", address: "chat:c1", state: "blocked", text: "No access to the registry." } },
+  { title: "report of several child chats", n: { from: "2 child chats", kind: "report", address: "", text: '- "A" (chat:a) — done: x\n- "B" (chat:b) — error: y' } },
+];
+if (server) INPUTS.push(...REPORTS);
+const plain = (m) => { if (!m) return m; const { state: _state, ...rest } = m; return rest; };
 const BUILT = INPUTS.map((e) => ({ title: `built: ${e.title}`, text: build(e.n), read: e.n }));
 
 // (2) By hand: edge cases with the expectation written out (`read`: result of readMessage; `card`: what the card
@@ -222,8 +230,8 @@ test("server <-> web <-> iOS: kind, sender, type, address and text; case by case
   if (server) assert.equal(server.MESSAGE_MARKER, web.MESSAGE_MARKER, "server and web recognize the kind by different beginnings");
   CASES.forEach((f, i) => {
     const w = { isMessage: web.isMessage(f.text), read: web.readMessage(f.text), card: web.messageCard(f.text) };
-    assert.deepEqual(w.read, f.read, `${f.title}: web reads wrongly`);
-    assert.deepEqual(w.card, f.card, `${f.title}: web shows a wrong card`);
+    assert.deepEqual(plain(w.read), plain(f.read), `${f.title}: web reads wrongly`);
+    assert.deepEqual(plain(w.card), plain(f.card), `${f.title}: web shows a wrong card`);
     assert.equal(w.isMessage, f.card !== null, `${f.title}: web recognizes the kind wrongly`);
     assert.deepEqual({ isMessage: ios.cases[i].isMessage, read: ios.cases[i].read, card: ios.cases[i].card }, w, `${f.title}: iOS deviates from the web`);
     if (server) assert.deepEqual(server.readMessage(f.text), f.read, `${f.title}: the server reads differently from web and iOS`);
