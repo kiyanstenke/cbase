@@ -350,9 +350,9 @@ struct WorkflowsPane: View {
         do {
             // The name UNENCODED: `APIClient.makeURL` sets `components.path` and encodes itself. Pre-encoding with
             // `addingPercentEncoding` would turn "Prepare release" into `Prepare%2520…` and adoption would miss every
-            // name with spaces or special characters.
+            // name with spaces or special characters. `segment` keeps a slash in the name ("CI/CD") from splitting the path.
             let _: OKResponse = try await client.patch(
-                "/api/projects/\(projectId)/workspace-workflows/\(flow.name)/enabled",
+                "/api/projects/\(projectId)/workspace-workflows/\(APIClient.segment(flow.name))/enabled",
                 body: Body(enabled: !(flow.enabled == true))
             )
             await load()

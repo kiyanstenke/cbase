@@ -384,11 +384,19 @@ final class APIClient: @unchecked Sendable {
         return request
     }
 
+    /// Stands for a slash INSIDE a path segment until the path is encoded: no text carries this noncharacter.
+    private static let innerSlash = "\u{FFFF}"
+
+    /// One segment of a path out of free text (a workflow's name), otherwise unencoded: `makeURL` encodes. Only a slash needs this — in
+    /// a path it separates, so "CI/CD" would be two segments.
+    static func segment(_ text: String) -> String { text.replacingOccurrences(of: "/", with: innerSlash) }
+
     private func makeURL(_ path: String, query: [URLQueryItem] = []) throws -> URL {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw APIError(status: 0, message: L("Invalid server address"))
         }
         components.path = path.hasPrefix("/") ? path : "/\(path)"
+        components.percentEncodedPath = components.percentEncodedPath.replacingOccurrences(of: "%EF%BF%BF", with: "%2F")
         if !query.isEmpty {
             components.queryItems = query
             // `URLComponents` leaves "+" in the query; the server (URLSearchParams) reads it as a space — a folder "a+b" never opened. A

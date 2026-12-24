@@ -190,6 +190,9 @@ struct WorkflowEdge: Codable, Identifiable, Hashable, Sendable {
     /// or frozen on the desktop.
     var fromSide: String?
     var toSide: String?
+    /// The name of the branch (the agents read it in their prompt) and the edge's id on the server, passed through for the same reason.
+    var label: String?
+    var serverId: String?
 
     var id: String { "\(from)>\(to):\(branch?.rawValue ?? "")" }
 
@@ -208,6 +211,8 @@ struct WorkflowEdge: Codable, Identifiable, Hashable, Sendable {
         branch = c.strOpt(.branch).flatMap { WorkflowBranch(rawValue: $0) }
         fromSide = c.strOpt(.fromSide)
         toSide = c.strOpt(.toSide)
+        label = c.strOpt(.label)
+        serverId = c.strOpt(.serverId)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -217,9 +222,11 @@ struct WorkflowEdge: Codable, Identifiable, Hashable, Sendable {
         try c.encodeIfPresent(branch?.rawValue, forKey: .branch)
         try c.encodeIfPresent(fromSide, forKey: .fromSide)
         try c.encodeIfPresent(toSide, forKey: .toSide)
+        try c.encodeIfPresent(label, forKey: .label)
+        try c.encodeIfPresent(serverId, forKey: .serverId)
     }
 
-    enum CodingKeys: String, CodingKey { case from, to, branch, fromSide, toSide }
+    enum CodingKeys: String, CodingKey { case from, to, branch, fromSide, toSide, label, serverId = "id" }
 }
 
 struct WorkflowGraph: Codable, Hashable, Sendable {
