@@ -88,6 +88,10 @@ const checks = {
       assert.equal(s.pending(), 1, "a connection that never opens is given up");
       s.pause();
       assert.equal(s.sockets.length, 2);
+      s.beat(3);
+      assert.equal(s.pending(), 0, "the next connection has its own time to open");
+      s.beat();
+      assert.equal(s.pending(), 1);
     } finally { await s.b.close(); }
   },
   async viewerGivesUp(replace) {
@@ -137,6 +141,7 @@ const SABOTAGE = [
   ["the late close counts too", "dead", { [PANE]: [["ws.onopen = ws.onmessage = ws.onclose = null;", ""]] }],
   ["always the same pause", "dead", { [DISPLAY]: [["250 * 2 ** Math.max(0, attempt)", "250"]] }],
   ["a hanging connection waits for ever", "hanging", { [PANE]: [["if (!wsRef.current) return; // between two connections", "if (wsRef.current?.readyState !== WebSocket.OPEN) return;"]] }],
+  ["the new connection starts with the silence of the old one", "hanging", { [PANE]: [["      silent = 0;\n      sizeSent", "      sizeSent"]] }],
   ["a viewer gives up without a word", "viewerGivesUp", { [PANE]: [["gone && fixedId ? (", "false ? ("]] }],
 ];
 for (const [name, check, replace] of SABOTAGE) test(`counter-test: ${name}`, () => assert.rejects(checks[check](replace), (e) => !/anchor not/.test(e.message)));
