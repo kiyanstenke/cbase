@@ -8,6 +8,7 @@
 //     => "channel, schedule, event, completion notice" starts a run;
 //   - removing the keyword-in-turn check in run.js (only the mode counts) turns "keyword" and "bundle" red;
 //   - readJob without the comparison of the digest => "changed after the card" red (the other script runs);
+//   - readJob that refuses a card without a digest => "from before the digest" red (410 instead of a start);
 //   - removing the decide-once check (`k.ruling`) in decideApproval makes "accept" start a second run on the second click.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -173,6 +174,22 @@ test("card: a request changed after the card was shown does not start — what r
     assert.equal((await decide(base, chat.id, { requestId, decision: "accept" })).status, 200, "the card is still open for the request it shows");
     await waitForIdle();
     assert.equal(fs.existsSync(path.join(root, "sub-start-other")), false);
+  }, { claude });
+});
+
+test("card: one from before the digest is still accepted, with the request as the file has it", async () => {
+  await withAgentsServer(async ({ base, chat, root, waitForIdle }) => {
+    await send(base, chat.id, wf("o", { script: script("older", "return await agent('x {TAG:o}');") }));
+    const { requestId } = await result(root, "o");
+    await waitForIdle();
+    const row = store.listMessages(chat.id).find((m) => m.role === "workflow_approval");
+    const { digest, ...older } = JSON.parse(row.text);
+    assert.ok(digest);
+    db.prepare("UPDATE messages SET text = ? WHERE id = ?").run(JSON.stringify(older), row.id);
+    const accepted = await decide(base, chat.id, { requestId, decision: "accept" });
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    await waitForIdle();
+    assert.equal(runCount(), 1);
   }, { claude });
 });
 
