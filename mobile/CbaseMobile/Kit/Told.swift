@@ -46,19 +46,64 @@ extension View {
     }
 }
 
+/// As high as its content, up to a limit. Known in the first layout: nothing has to be measured first.
+private struct AtMost: Layout {
+    let height: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let whole = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: whole.width, height: min(whole.height, height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 /// The reason, where the change is offered; nothing without one. It goes with the place: coming back, nobody finds an old one there.
+/// A long one (or large type) scrolls inside a third of the screen instead of covering the page, and it can be put away.
 struct ToldLine: View {
     @ObservedObject var told: Told
 
+    private static var limit: CGFloat {
+        (UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.bounds.height }.first ?? 600) / 3
+    }
+
     var body: some View {
         if !told.reason.isEmpty {
-            InlineError(message: told.reason)
-                // Under the fixed line the page scrolls through.
-                .background(CbColor.ground, in: RoundedRectangle(cornerRadius: 11))
-                .padding(.bottom, 8)
-                .onDisappear { told.say("") }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("change-failed")
+            HStack(alignment: .top, spacing: 0) {
+                AtMost(height: Self.limit) {
+                    ViewThatFits(in: .vertical) {
+                        words
+                        ScrollView { words }
+                    }
+                }
+                Button { told.say("") } label: {
+                    Image(systemName: "xmark")
+                        .font(.symbol(11, weight: .semibold))
+                        .foregroundStyle(.red)
+                        .frame(width: 40, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("Close"))
+                .accessibilityIdentifier("change-failed-close")
+            }
+            .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 11))
+            // Under the fixed line the page scrolls through.
+            .background(CbColor.ground, in: RoundedRectangle(cornerRadius: 11))
+            .padding(.bottom, 8)
+            .onDisappear { told.say("") }
         }
+    }
+
+    private var words: some View {
+        Label(told.reason, systemImage: "exclamationmark.triangle")
+            .font(.caption)
+            .foregroundStyle(.red)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding([.vertical, .leading], 10)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("change-failed")
     }
 }

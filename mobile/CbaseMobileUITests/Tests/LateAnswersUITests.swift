@@ -202,8 +202,43 @@ final class LateAnswersUITests: CbaseUITestBase {
         stop.tap()
         let reason = failure(app, "Port 3016 belongs to another process.")
         XCTAssertTrue(reason.waitForExistence(timeout: 10), "The reason of the failed stop is missing")
-        XCTAssertTrue(reason.isHittable, "The reason stands out of sight: \(reason.frame)")
+        // By its place, not by `isHittable`: that asks for the element at its middle, and names the row that has scrolled under the line.
+        XCTAssertTrue(app.frame.contains(reason.frame) && reason.frame.maxY < stop.frame.minY, "The reason stands out of sight: \(reason.frame)")
         attach(app, "A reason above a long list")
+    }
+
+    /// A long reason in the largest type leaves the page usable, can be read to its end and put away for good.
+    /// Counter-tests: without the limit it covers two thirds of the page (red); without the button it stays (red).
+    func testALongReasonLeavesThePageUsable() throws {
+        let server = try requireFixture()
+        let base = "/api/projects/\(Self.fixtureProjectId)/services"
+        let words = "driver failed programming external connectivity on endpoint shop (5f2b9c): Bind for 0.0.0.0:3007 failed: port is already allocated. "
+        let app = launchApp(server: server, launchArguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"], preparation: {
+            self.answer(server, ["path": base, "json": ["services": [["id": 7, "name": "Shop", "kind": "frontend", "port": 3007, "tech": "Next.js",
+                "dir": "shop", "startCommand": "npm run dev", "description": "", "status": ["running": true]]]]])
+            self.answer(server, ["method": "POST", "path": base + "/7/stop", "json": ["stopped": false, "error": words + words + words + "The end."]])
+        })
+        openServices(app)
+        let stop = app.buttons["service-stop-7"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 15))
+        XCTAssertTrue(scrollUntilHittable(app, stop))
+        stop.tap()
+        let reason = failure(app, "The end.")
+        XCTAssertTrue(reason.waitForExistence(timeout: 10), "The reason of the failed stop is missing")
+        attach(app, "A long reason in large type")
+        let page = app.frame.height, close = app.buttons["change-failed-close"]
+        XCTAssertGreaterThan(reason.frame.height, page / 3, "The reason fits: this proves nothing")
+        let box = app.scrollViews.containing(NSPredicate(format: "identifier == 'change-failed'")).allElementsBoundByIndex.map(\.frame.height).min() ?? page
+        XCTAssertLessThanOrEqual(box, page / 3 + 1, "The reason covers the page")
+        let top = reason.frame.minY, middle = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 150, dy: top + box / 2))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: -box)))
+        XCTAssertTrue(waitUntil(timeout: 5) { reason.frame.minY < top - 40 }, "The rest of the reason cannot be read")
+        XCTAssertTrue(waitUntilHittable(close, timeout: 5))
+        close.tap()
+        XCTAssertTrue(waitUntilGone(reason, timeout: 5), "The reason cannot be put away")
+        let readings = fixtureSeen(server, "GET " + base)
+        XCTAssertTrue(waitForFixture(timeout: 30) { self.fixtureSeen(server, "GET " + base) >= readings + 2 })
+        XCTAssertFalse(reason.exists, "The next reading of the list brings it back")
     }
     private func openServices(_ app: XCUIApplication) {
         normalizeToChatsOverview(app)
