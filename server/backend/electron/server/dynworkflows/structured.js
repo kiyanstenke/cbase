@@ -31,7 +31,7 @@ const Ajv = AjvModule.default || AjvModule;
 export const TOOL = STRUCTURE_TOOL;
 export const FAILED_ATTEMPTS_MAX = 5;
 
-/** The addition to the system prompt of an agent with a schema (behind its frame). */
+/** The part of the frame that says what goes back to the script, for an agent with a schema (frame.js workflowAgentFrame). */
 export const STRUCTURE_FRAME = [
   "",
   "",

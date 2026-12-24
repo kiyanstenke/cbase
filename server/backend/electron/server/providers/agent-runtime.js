@@ -925,6 +925,7 @@ export function createAgentRuntime({
       model: rec.model,
       effort: rec.effort,
       cwd: rec.cwd,
+      worktree: rec.worktree || null, // its own checkout (isolation:"worktree") — the prompt names it
       tools: rec.tools,
       skills: rec.skills,
       sessionId: rec.sessionId,

@@ -57,7 +57,7 @@ import { RUN_ID_PATTERN, createChain, createNumbers, createPlayback, newRunId, n
 import { budgetExceededText, startScript, unknownWorkflowText } from "./sandbox.js";
 import { MetaError, ScriptError, checkScript } from "./script.js";
 import { resolveAgentModel } from "./model.js";
-import { WORKFLOW_AGENT_FRAME, framedJob, sanitizeResult } from "./frame.js";
+import { WORKFLOW_AGENT_FRAME, framedJob, workflowAgentFrame, sanitizeResult } from "./frame.js";
 import { capCountsNow, createStagger, runSlots } from "./cap.js";
 import { FAILED_ATTEMPTS_MAX, FOLLOW_UP, STRUCTURE_FRAME, openOutput, withoutResultText, checkSchema } from "./structured.js";
 import { budgetOfTheTurn, potFor } from "./budget.js";
@@ -896,7 +896,7 @@ async function run(run2, script, args, { old = [], journalNew = true } = {}) {
           start = await coreOf(run2, atEnd).start(
             { description: label || `workflow-agent ${n}`, prompt: jobNow, run_in_background: true, model: target.ref, ...(effort ? { effort } : {}),
               ...(type ? { subagent_type: type } : {}), ...coreIsolation(opts) },
-            { parentToolUseId: `dynwf:${runId}:${n}`, ...(output ? { structure: { schema, reference: output.reference, frame: STRUCTURE_FRAME } } : {}) },
+            { parentToolUseId: `dynwf:${runId}:${n}`, ...(output ? { structure: { schema, reference: output.reference, frame: workflowAgentFrame(STRUCTURE_FRAME) } } : {}) },
           );
         } catch (x) {
           e.starting = false;

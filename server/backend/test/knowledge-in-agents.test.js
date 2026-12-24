@@ -38,7 +38,7 @@ test("(1) frame sentences: read with the tool, learnings only from a subagent, n
   const src = fs.readFileSync(AGENTS, "utf8");
   assert.match(src, /const canReadKnowledge = !ol && \(set\.cbase === null \|\| set\.cbase\.includes\("cbase_context_list"\)\);/);
   assert.match(src, /knowledgeFrame\(\{ canRead: canReadKnowledge, workflowAgent \}\)/);
-  assert.match(src, /\$\{frame \?\? subagentFrame\(\{ depth, delegated \}\)\}\$\{knowledge\}/, "the sentences stand right behind the frame");
+  assert.match(src, /\$\{structure\?\.frame \?\? frame \?\? subagentFrame\(\{ depth, delegated \}\)\}\$\{knowledge\}/, "the sentences stand right behind the frame");
 });
 
 test("(2) the main run's WRITE rule takes the learnings over — the same word on both sides", () => {

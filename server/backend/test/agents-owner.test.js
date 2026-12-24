@@ -9,6 +9,7 @@ import test from "node:test";
 import { fakeClaude, json, withAgentsServer } from "./agent-harness.mjs";
 import { agentSpecFactory, agentsOf } from "../electron/server/runs/agents.js";
 import { outputLocation } from "../electron/server/runs/outputs.js";
+import { detachRuleWithoutMonitor } from "../electron/mcp/detach-rule.js";
 import { SUBAGENT_FRAME, knowledgeFrame } from "../electron/server/providers/agent-runtime.js";
 import { buildClaudeChatArgs } from "../electron/server/providers/connectors/claude.js";
 import { chatSkills } from "../electron/server/toolchain/skill-catalog.js";
@@ -72,10 +73,11 @@ test("the spec factory delivers, WITHOUT a turn and from explicit context, the s
     assert.equal(fs.readFileSync(spec.mcpConfigPath, "utf8"), fs.readFileSync(path.join(root, "sub-mcp.json"), "utf8"),
       "the same MCP config (depth, profile, tools)");
     // Behind the frame the project-knowledge sentences (providers/agent-runtime.js knowledgeFrame): the full set has
-    // cbase_context_list, and a subagent hands its learnings over.
-    const knowledge = knowledgeFrame({ canRead: true, workflowAgent: false });
+    // cbase_context_list, and a subagent hands its learnings over. Then the rule against background shells: it has a shell.
+    const shellRule = `\n\n${detachRuleWithoutMonitor({ service: true })}`;
+    const knowledge = knowledgeFrame({ canRead: true, workflowAgent: false }) + shellRule;
     assert.ok(knowledge.includes("`Learnings:`"));
-    assert.equal(spec.systemPrompt, SUBAGENT_FRAME + knowledge, "without a value: today's frame plus the knowledge sentences, byte-equal");
+    assert.equal(spec.systemPrompt, SUBAGENT_FRAME + knowledge, "without a value: today's frame plus the knowledge sentences and the shell rule, byte-equal");
 
     // With a value the frame replaces today's — otherwise nothing changes in the specification.
     const own = await agentSpecFactory(context, { frame: "\n\nYour last text is literally the return value." })({ ...o, systemPrompt: "Role" });

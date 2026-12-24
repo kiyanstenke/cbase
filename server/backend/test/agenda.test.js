@@ -241,7 +241,10 @@ test("(2) the sentence in the system prompt: fixed, only with `agenda`, and it n
   const without = buildSystemPrompt(profile, { agenda: false });
   assert.match(including, /^- AGENDA \(cbase_agenda \/ cbase_agenda_write\): /m);
   assert.equal(without.includes("AGENDA ("), false);
-  assert.equal(including.replace(/^- AGENDA \(.*\n/m, ""), without, "the sentence is ONE line and nothing else changes");
+  // The other tool only the main run of a Coding chat has: the child chat, half a sentence at the end of "HANDING OFF work".
+  const childChat = / A separate line of work [^.\n]*\(cbase_child_chat\)\./;
+  assert.match(including, childChat);
+  assert.equal(including.replace(/^- AGENDA \(.*\n/m, "").replace(childChat, ""), without, "the sentence is ONE line and nothing else changes");
   assert.equal(buildSystemPrompt(profile, { full: false, agenda: true }), "", "a trimmed set never gets the block");
   const named = [...new Set(including.match(/^- AGENDA .*$/m)[0].match(/cbase_[a-z_]+/g))];
   const offering = offeringNames({});

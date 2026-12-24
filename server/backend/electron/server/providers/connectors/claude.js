@@ -20,6 +20,7 @@ import { EFFORT_LEVELS, effortFallback } from "../../workflows.js";
 import { claudeCatalogModels } from "../native-catalog.js";
 // CPU saver: nice in front of the CLI and the deadline of the wait hook — a leaf (mcp/cpu-saver.js).
 import { HOOK_DEADLINE_S, withNice } from "../../../mcp/cpu-saver.js";
+import { runOffers } from "../../../mcp/offering.js";
 
 export const claudeBin = () => process.env.CLAUDE_BIN || "claude";
 
@@ -35,10 +36,12 @@ const BASH_GUARD = path.join(path.dirname(fileURLToPath(import.meta.url)), "..",
 // the hook and sets its deadline explicitly to HOOK_DEADLINE_S (above the cap of the waiting; measured at 2.1.296: the
 // CLI honors `timeout`, an expired hook still lets the command run). Without `cpuWait` the line is byte-identical to
 // the plain one (guard cpu-saver.test.js).
-export function bashGuardSettings({ cpuWait = false } = {}) {
+// `monitor: false`: the run has no cbase_monitor (a subagent, a workflow agent) — the refusal must not send it there.
+export function bashGuardSettings({ cpuWait = false, monitor = true } = {}) {
+  const guard = `"${process.execPath}" "${BASH_GUARD}"${monitor ? "" : " --no-monitor"}`;
   const hook = cpuWait
-    ? { type: "command", command: `"${process.execPath}" "${BASH_GUARD}" --cpu-wait`, timeout: HOOK_DEADLINE_S }
-    : { type: "command", command: `"${process.execPath}" "${BASH_GUARD}"` };
+    ? { type: "command", command: `${guard} --cpu-wait`, timeout: HOOK_DEADLINE_S }
+    : { type: "command", command: guard };
   return JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [hook] }] } });
 }
 
@@ -476,7 +479,7 @@ export function buildClaudeChatArgs(spec) {
   // "default"/"acceptEdits"). If it is missing after all, it is `default` — never an empty flag and never the CLI
   // default: since 2.1.285 that is `auto` without the flag (see buildClaudeOnceArgs).
   args.push("--permission-mode", spec.permissionMode || "default");
-  args.push("--settings", bashGuardSettings({ cpuWait: spec.saver === true }));
+  args.push("--settings", bashGuardSettings({ cpuWait: spec.saver === true, monitor: runOffers(spec, "cbase_monitor") }));
   // CPU saver: the hook events in the stream — agent-runtime.js reads "waiting for CPU" from them (system/hook_progress with the mark).
   if (spec.saver === true) args.push("--include-hook-events");
   args.push("--mcp-config", spec.mcpConfigPath, "--strict-mcp-config");

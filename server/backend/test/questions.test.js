@@ -31,7 +31,7 @@ import http from "node:http";
 import test from "node:test";
 
 import * as store from "../electron/server/store.js";
-import { offeringNames } from "../electron/mcp/offering.js";
+import { offeringNames, offeringOfTheEntry } from "../electron/mcp/offering.js";
 import { ONLY_QUESTION } from "../electron/mcp/visibility.js";
 import { TOOLSETS } from "../electron/mcp/toolsets.js";
 import { CATALOG_NAMES } from "../electron/mcp/catalog.js";
@@ -95,6 +95,12 @@ test("(2) a thread: kind question, defaults, a cut run, chips as a hint, settled
       const mcp = JSON.parse(fs.readFileSync(sent.argv[sent.argv.indexOf("--mcp-config") + 1], "utf8"));
       assert.deepEqual(Object.keys(mcp.mcpServers), ["cbase"], "only the cbase server");
       assert.equal(mcp.mcpServers.cbase.env.CBASE_TOOLSET, "question");
+      // The project focus names what this set offers — neither project knowledge nor chat artifacts.
+      const focus = sent.argv[sent.argv.indexOf("--append-system-prompt") + 1].split("# Project focus\n")[1].split("\n\n# ")[0];
+      assert.ok(!offeringOfTheEntry(mcp.mcpServers.cbase).some((n) => /^cbase_(context|artifacts)_/.test(n)));
+      assert.match(focus, /The project-related cbase_\* tools \(ports\) are already preconfigured/);
+      assert.match(focus, /cbase_vars_list\/get return/);
+      assert.doesNotMatch(focus, /context|artifact/i, focus);
       assert.match(sent.text, /<cbase-hint seq="1" source="code-map-context">[\s\S]*function handle \(id src\/app\.js#handle\) at src\/app\.js:3[\s\S]*called by: main/, "the chips as a fenced hint");
       const log = await ok(`${base}/api/chats/${t.id}/log`);
       assert.deepEqual(log.filter((z) => z.role === "user").map((z) => z.text), ["What does handle do?"], "the user row is the bare question");

@@ -53,8 +53,9 @@ import { loadPermissionRules, loadWebSearchConfig, rememberPermissionRule, reque
 import { agentCardsIntoTheBackground, clearAgentPermissions } from "./approvals.js";
 import { managerLocked } from "./manager-lock.js";
 import { T } from "../i18n.js";
-import { boundResult, boundToolInput, buildEngineTranscript, focusedProject, projectFocus, projectMemory, resolveCwd, toolDetail } from "./system-prompt.js";
+import { boundResult, boundToolInput, buildEngineTranscript, focusedProject, projectFocus, projectMemory, resolveCwd, toolDetail, worktreeAsCwd, worktreeSection } from "./system-prompt.js";
 import { offeringOfTheEntry } from "../../mcp/offering.js";
+import { detachRuleWithoutMonitor } from "../../mcp/detach-rule.js";
 import { projectRepos } from "../git.js";
 import { sse } from "../runtime/sse.js";
 import { createCallBlocks } from "./call-blocks.js";
@@ -246,7 +247,7 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
   // Deliberately the same shape as the main run's spec (same permissions, same directories, same MCP set) — with three
   // differences: own system prompt, own MCP config (depth → no further delegation, no question, own browser profile)
   // and no builtin agent tool.
-  return async function buildAgentSpec({ agentId, systemPrompt: sysPrompt, input: agentInput, provider: prov, model: mdl, effort: agentLevel = "", cwd: agentCwd, tools, skills, sessionId: sid, transcript: hist, inheritContext, depth: ownDepth, parentSet, structure = null, instance: agentIdentifier = coreIdentifier, mcp: typeChoice = null }) {
+  return async function buildAgentSpec({ agentId, systemPrompt: sysPrompt, input: agentInput, provider: prov, model: mdl, effort: agentLevel = "", cwd: agentCwd, worktree = null, tools, skills, sessionId: sid, transcript: hist, inheritContext, depth: ownDepth, parentSet, structure = null, instance: agentIdentifier = coreIdentifier, mcp: typeChoice = null }) {
     const agentInstance = (agentIdentifier || null) === coreIdentifier ? instance : instanceFromIdentifier(agentIdentifier);
     const agentLocation = locationOfTheAgents(runLocation, coreIdentifier, agentIdentifier);
     if (agentLocation !== runLocation) createLocation(agentLocation);
@@ -340,7 +341,6 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     // The frame (depth, remaining levels, "report briefly at the end") stands BEHIND the role and BEFORE the catalog.
     // It names the subagent tool only if the set contains it.
     const delegated = depth < AGENT_DEPTH_MAX && (set.cbase === null || set.cbase.includes("cbase_agent"));
-    // With a schema, the caller's addition follows — runs/ does not know it, it arrives with the start.
     // Coding MCP airlock: Coding servers this agent does not inherit are named by one sentence in BOTH frames — without
     // them byte-identical. Whether "main" is open to this agent is computed by writeMcpConfig (marker
     // CBASE_MAIN_ADDRESS: a subagent of a Coding chat that is offered cbase_agent_send — not a workflow agent, it does
@@ -353,11 +353,17 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     // its own (no report to a main agent) and gets neither.
     const canReadKnowledge = !ol && (set.cbase === null || set.cbase.includes("cbase_context_list"));
     const knowledge = knowledgeFrame({ canRead: canReadKnowledge, workflowAgent });
-    const withFrame = `${sysPrompt}${frame ?? subagentFrame({ depth, delegated })}${knowledge}${mainSentence}${structure?.frame ? String(structure.frame) : ""}`;
     // Individually allowed tools of a foreign server: Codex cuts them via `enabled_tools` (codex.js), the Claude CLI via
     // allowedTools, the engine via agentTools.
     // An airlock wrapper stands whole (the airlock decides choice and card) — no enabledTools from the list.
     const mcpServers = withSingleApprovals(servers, externFree && Object.fromEntries(Object.entries(externFree).filter(([k]) => !airlockNames.includes(k))));
+    const offered = new Set(offeringOfTheEntry(mcpServers.cbase));
+    // The rule against detached shells, for every agent with a shell: without it, it learned the rule only from the refusal. The
+    // loop engine says it in the description of its Bash (providers/tool-runtime.js).
+    const hasShell = !ol && ownsAgentLoop && (set.builtin === null || set.builtin.includes("Bash"));
+    const shellRule = hasShell ? `\n\n${detachRuleWithoutMonitor({ service: offered.has("cbase_service_start") })}` : "";
+    // `structure.frame` REPLACES the frame: with a schema the object is the return value, not the last text (dynworkflows/frame.js).
+    const withFrame = `${sysPrompt}${structure?.frame ?? frame ?? subagentFrame({ depth, delegated })}${knowledge}${shellRule}${mainSentence}`;
     // Project focus and project memory — THE SAME computation as in the main run (system-prompt.js
     // projectFocus/projectMemory), for every provider; without them a subagent would not know which project it works in
     // and what its CLAUDE.md/AGENTS.md prescribe. Without the main run's base block.
@@ -374,9 +380,12 @@ export function agentSpecFactory({ chat, provider, profile, tools: toolsValue, d
     //     the instance NOW (projectMemory `identifier`) — the backend never reads a converted project via the path.
     const agentProject = agentInstance?.projectId ?? projectFromIdentifier(agentIdentifier);
     const projectChat = agentProject && String(agentProject) !== String(chat.projectId ?? "") ? { ...chat, projectId: agentProject } : chat;
+    //   - Its working folder is a worktree of its own (`worktree`, isolation) or the chat's: focus, path rule and memory follow it.
+    const place = worktree ? { dir: worktree.dir, repos: [{ root: worktree.repo, target: worktree.dir }] } : worktreeAsCwd(chat, agentCwd);
     const projectParts = ol ? [] : [
-      projectFocus(projectChat, { instance: agentInstance, tools: new Set(offeringOfTheEntry(mcpServers.cbase)) }),
-      await projectMemory(projectChat, { cwd: resolveCwd(projectChat, { instance: agentInstance }), instance: agentInstance, identifier: agentIdentifier, agentCwd }),
+      projectFocus(projectChat, { instance: agentInstance, tools: offered, worktree: place?.dir || "" }),
+      worktreeSection(chat, { project: focusedProject(projectChat), agent: true, own: worktree }),
+      await projectMemory(projectChat, { cwd: resolveCwd(projectChat, { instance: agentInstance }), instance: agentInstance, identifier: agentIdentifier, agentCwd, twins: place?.repos }),
     ].filter(Boolean);
     // The user's instructions: every subagent and workflow agent of every provider carries the sections of scope `all`
     // and `sub` — of the workspace and of the project it RUNS in (like the focus). Behind role and frame, before focus

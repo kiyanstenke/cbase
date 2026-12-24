@@ -52,7 +52,7 @@ export const workflowFileToRead = (chatId, rel) => outputFile(chatId, path.join(
  */
 export const outputsSentence = (filePath) => "# Outputs\n"
   + `Reports, screenshots and other files the human should see go into this chat's output location: \`${filePath}\` (subfolders such as \`screens/\` are fine). `
-  + "The human sees this folder in cbase under Artifacts → Outputs — images and Markdown directly, everything else for download —, "
+  + "The human sees this folder in cbase under Artifacts → Outputs — what cbase can show opens right there (images, text, code, tables, PDF, Office files), the rest as a download —, "
   + "and he can click an absolute path to it in your reply. When you give a subagent a task that produces reports or "
   + `screenshots, you name this location in the assignment. cbase manages the subfolders \`agents/\`, \`${WORKFLOWS}/\` and \`monitors/\` itself — you put nothing there. `
   + "You show the human a screenshot or a video from your browser with cbase_screenshot or cbase_recording_start/_stop: "

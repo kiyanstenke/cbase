@@ -24,7 +24,7 @@ import { globToRegExp } from "../runtime/fileAccess.js";
 import { boundedWork } from "../runtime/bounded-work.js";
 import crypto from "node:crypto";
 // The ONE rule against detached shells — the same as the PreToolUse hook of the Claude CLI.
-import { DETACH_RULE, detachReason } from "../../mcp/detach-rule.js";
+import { DETACH_RULE, detachReason, detachRuleWithoutMonitor } from "../../mcp/detach-rule.js";
 // "Save computing power": the same rule as the hook of the Claude CLI (mcp/bash-guard.js --cpu-wait).
 import { endText, withNice, waitForCpu, waitText } from "../../mcp/cpu-saver.js";
 import fs from "node:fs";
@@ -252,8 +252,11 @@ export const BUILTIN_TOOL_NAMES = Object.keys(S);
 export const isBuiltinTool = (name) => Object.prototype.hasOwnProperty.call(S, name);
 
 // Tool definitions (for the tool schema passed to the model).
-export function builtinToolDefs() {
-  return BUILTIN_TOOL_NAMES.map((name) => ({ name, description: S[name].description, inputSchema: S[name].inputSchema }));
+// `monitor`/`service`: the run has cbase_monitor/cbase_service_start — Bash names only the way it has.
+export function builtinToolDefs({ monitor = true, service = true } = {}) {
+  const description = (name) => (name === "Bash" && !monitor
+    ? S.Bash.description.replace(DETACH_RULE, detachRuleWithoutMonitor({ service })) : S[name].description);
+  return BUILTIN_TOOL_NAMES.map((name) => ({ name, description: description(name), inputSchema: S[name].inputSchema }));
 }
 
 // ── Execution ───────────────────────────────────────────────────────────────────
@@ -627,7 +630,7 @@ function bashTool(a, ctx) {
   // Detaching is rejected at the call (mcp/detach-rule.js) — the branch `run_in_background` below is thus no longer
   // reachable from a model call. `ctx.detachAllowed` is the test seam of this branch (tool-runtime.test.js) — the
   // engine never sets it.
-  const refusal = ctx.detachAllowed === true ? null : detachReason(a);
+  const refusal = ctx.detachAllowed === true ? null : detachReason(a, { monitor: ctx.monitor !== false });
   if (refusal) return Promise.resolve({ content: refusal.text, isError: true });
   const command = String(a.command || "");
   const shell = shellBin();

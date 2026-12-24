@@ -67,7 +67,7 @@ between turns. No domain is imported here (only `routes.js` may): the domain sid
 | `active-turn.js` | What a restart runs again and the limit parks: the `active_runs` row follows the turn that is running now (queue bundle, agent report, wakeup, mid-turn input). |
 | `post-run.js` | After the run: automatic title, target verdict and target gate, clearing and compacting the context, autocompact. |
 | `compaction-baseline.js`, `compaction-attachments.js`, `after-compaction.js` | cbase's own compaction: wordings and numbers, the attachments after a compaction, the first turn after it. |
-| `system-prompt.js` | `buildSystemPrompt` and its blocks (project memory, project focus, copy paragraph, subagent choice, target, scheduled job, folder context), `resolveCwd`, caps for stored tool inputs/outputs, engine transcript. |
+| `system-prompt.js` | `buildSystemPrompt` and its blocks (project memory, project focus, worktree section — `worktreeSection`, `worktreeAsCwd` —, copy paragraph, subagent choice, target, scheduled job, folder context), `resolveCwd`, caps for stored tool inputs/outputs, engine transcript. |
 | `hooks.js` | Hook registry: run kinds, event hooks (`HOOK_KINDS`), switches (`SWITCHES_KINDS`), `observeHooks` for the golden harness. |
 | `permissions.js`, `approvals.js`, `approval-ruling.js` | Remembered rules and `requestPermission`; the waiting room of open approvals with ownership per agent; the ruling line of a card. |
 | `ask.js`, `question-history.js` | Question cards (cbase_ask); when a card closes in the history and what the agent reads about it. |

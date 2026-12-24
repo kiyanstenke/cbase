@@ -119,7 +119,7 @@ const SUB = `
     fs.appendFileSync(path.join(LOCATION, "so-texts-" + tag), JSON.stringify(text) + "\\n");
     if (round === 0) {
       fs.writeFileSync(path.join(LOCATION, "so-tools-" + tag), JSON.stringify(await mcpTools()));
-      fs.writeFileSync(path.join(LOCATION, "so-frame-" + tag), String(joined.includes("# Your result is an object")));
+      fs.writeFileSync(path.join(LOCATION, "so-frame-" + tag), ["# Your result is an object", "your last text goes back VERBATIM"].map((x) => joined.includes(x)).join(" "));
       fs.writeFileSync(path.join(LOCATION, "so-env-" + tag), JSON.stringify(JSON.parse(fs.readFileSync(cfgPath, "utf8")).mcpServers.cbase.env || {}));
     }
     for (const object of plan[round] || []) {
@@ -276,8 +276,8 @@ test("Claude: an invalid call comes back as an error with ajv wording, a valid o
     assert.equal(turns(root, "a"), 1, "valid in the same turn — no nudge");
     assert.ok(JSON.parse(fs.readFileSync(path.join(root, "so-tools-a"), "utf8")).includes(BOTE), "the agent with a schema sees the messenger");
     assert.equal(JSON.parse(fs.readFileSync(path.join(root, "so-tools-b"), "utf8")).includes(BOTE), false, "the one without a schema does not");
-    assert.equal(fs.readFileSync(path.join(root, "so-frame-a"), "utf8"), "true", "its system prompt tells it");
-    assert.equal(fs.readFileSync(path.join(root, "so-frame-b"), "utf8"), "false");
+    assert.equal(fs.readFileSync(path.join(root, "so-frame-a"), "utf8"), "true false", "its system prompt tells it, and only this");
+    assert.equal(fs.readFileSync(path.join(root, "so-frame-b"), "utf8"), "false true");
     const envA = JSON.parse(fs.readFileSync(path.join(root, "so-env-a"), "utf8"));
     assert.deepEqual(JSON.parse(envA.CBASE_SCHEMA), SCHEMA, "the schema arrives by environment");
     assert.match(envA.CBASE_SCHEMA_REFERENCE, /^so_/);

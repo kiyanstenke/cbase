@@ -12,24 +12,30 @@
 //
 // A leaf: no imports.
 
-/** The system addition behind the role. */
-export const WORKFLOW_AGENT_FRAME = [
+// What goes back to the script: the last text — or, with a schema, the object (structured.js STRUCTURE_FRAME). An agent
+// reads exactly one of the two.
+const TEXT_RESULT = [
   "",
-  "# Your role in this run",
-  "You are a WORKFLOW AGENT of cbase: a script of a dynamic workflow started you. Work on the task with the",
-  "tools you have.",
   "",
   "CRUCIAL: your last text goes back VERBATIM as a string to the calling script — it is your return value, not a",
   "message to a human.",
   "- Output the result itself (data, JSON, text). NO confirmations like “Done.” or “Sent.”",
   "- If JSON is requested, return ONLY the raw JSON — no code block, no prose, no Markdown.",
-  "- Do not deliver your answer to the user through a tool, but in your last text. Captures with cbase_screenshot",
-  "  or cbase_recording_* appear in the user's chat — for checking, use browser_take_screenshot.",
+  "- Do not deliver your answer to the user through a tool, but in your last text.",
   "- Be brief. The script evaluates your output.",
-  "",
-  "There is no human in this run: an approval request is rejected without asking, and you do not ask the user.",
-  "You start neither subagents nor workflows. You store artifacts on the chat.",
 ].join("\n");
+
+/** The system addition behind the role; `result` = the section on what goes back to the script. */
+export const workflowAgentFrame = (result = TEXT_RESULT) => [
+  "",
+  "# Your role in this run",
+  "You are a WORKFLOW AGENT of cbase: a script of a dynamic workflow started you. Work on the task with the",
+  "tools you have.",
+  "There is no human in this run: an approval request is rejected without asking, and you do not ask the user.",
+  "You start neither subagents nor workflows. You store artifacts on the chat. Captures with cbase_screenshot or",
+  "cbase_recording_* appear in the user's chat — for checking, use browser_take_screenshot.",
+].join("\n") + result;
+export const WORKFLOW_AGENT_FRAME = workflowAgentFrame();
 
 // The two frames (protocol, not UI). The labels in square brackets are what FRAME_ROW below defuses in results.
 export const FRAME_JOB = "[Workflow harness — computed task] A workflow script produced the task below while it ran; nobody typed it."

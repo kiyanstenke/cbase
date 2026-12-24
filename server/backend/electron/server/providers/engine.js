@@ -22,6 +22,7 @@ import { readInRuntimeFolder } from "../runs/runtime-limit.js";
 // The structured-output tool name — the same as in the MCP server.
 import { STRUCTURE_TOOL } from "../../mcp/visibility.js";
 import { catalogRow } from "../../mcp/first-set.js";
+import { runOffers } from "../../mcp/offering.js";
 import { cpuWaitEvent } from "../../mcp/cpu-saver.js"; // "save computing power"
 
 const MAX_STEPS = 60;        // safety net against endless tool loops (per conversation)
@@ -445,6 +446,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
     // The run's instance: fixed at the turn start; Bash starts in its container, the environment then goes along as an
     // allowlist (runtime/inProject.js). `null` = no instance.
     instance: spec.instance || null,
+    monitor: runOffers(spec, "cbase_monitor"), // a refused background command names only a way this run has
     webSearch: narrow.webSearch || null, // real search API instead of DuckDuckGo scraping, if configured
     // "Save computing power": only with `spec.saver` (background agent, switch on) — Bash waits under full load and
     // runs under nice; the waiting goes into the stream as the same event as the Claude CLI's hook
@@ -664,7 +666,7 @@ export async function runChatViaEngine(connector, { spec, onEvent, onSpawn }) {
   // cbase_monitor/_monitor_stop, cbase_wakeup and cbase_agent — the same runtime or the same core —, and the base rule
   // (runs/system-prompt.js) names exactly these cbase tools, as for Claude (where the native ones are blocked) and
   // Codex (which has none). One tool per purpose, the same for every provider.
-  let coreDefs = [...builtinToolDefs()];
+  let coreDefs = [...builtinToolDefs({ monitor: toolCtx.monitor, service: runOffers(spec, "cbase_service_start") })];
   if (mode === "plan") coreDefs.push(EXITPLAN_DEF); // plan mode: implementation only after the ExitPlanMode approval
   if (pool.resources.length) coreDefs.push(...mcpResourceDef(pool.resources));
   if (pool.prompts.length) coreDefs.push(mcpPromptDef(pool.prompts));

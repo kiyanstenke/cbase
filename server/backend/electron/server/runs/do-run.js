@@ -31,7 +31,7 @@ import { CAUSES, RUN_STREAM_MAX, SUBAGENT_TOOLS, abortedRuns, compacting, runCau
 import { chatSkills, definitionsSkills, skillCatalog } from "../toolchain/skill-catalog.js";
 import { teaser, autoCompactionDue, autocompactMax, autocompactPercent, compactChatContext, goalGateAfterRun, contextWindowForChat, targetResumptionDropped, targetNow } from "./post-run.js";
 import { upstreamReporter } from "./upstream-display.js";
-import { boundResult, boundToolInput, buildEngineTranscript, buildSystemPrompt, focusedProject, scheduledPrompt, folderContextPrompt, goalPrompt, pathInside, projectFocus, projectMemory, projectInContainer, resolveCwd, subagentChoicePrompt, toolDetail, wakeupFor, worktreePrompt } from "./system-prompt.js";
+import { boundResult, boundToolInput, buildEngineTranscript, buildSystemPrompt, focusedProject, scheduledPrompt, folderContextPrompt, goalPrompt, pathInside, projectFocus, projectMemory, projectInContainer, resolveCwd, subagentChoicePrompt, toolDetail, wakeupFor, activeGraphWorktree, worktreeAsCwd, worktreeSection } from "./system-prompt.js";
 import { broadcast, sse } from "../runtime/sse.js";
 import { defaultModelFor } from "../account/providers.js";
 import { emitAutoContinue, startFollowUpRun, limitLine, maybeAutoContinue, clearAwayOnlyReadable, clearAwayRunRow } from "./auto-continue.js";
@@ -45,6 +45,7 @@ import { coresElsewhereWithAgents, liveRows, reportAgentsElsewhere, reportBackgr
 import { observeBackground, backgroundWork } from "./background.js";
 import { afterCompactionAttachment } from "./after-compaction.js";
 import { staysInArchive, fetchBack } from "./archive.js";
+import { offeringNames } from "../../mcp/offering.js";
 import { STOPPED_TURN, STOPPED_TURN_SOURCE, depositHint, hintPreamble, hintsConsumed, isProviderCompaction, withHints, earmarkCompaction } from "./hints.js";
 import { runWritesAgenda, agendaPreamble, withAgenda } from "./agenda-block.js"; // the agenda: fixed sentence in the prompt, content once per new session
 import { attachmentLocation, attachmentPath, deferralHint, foreignChatFolder, copyAttachmentsTo, createLocation, mcpFile, locationForChat, playwrightProfileRoot, relocationHint, bringAlongChat } from "./runtime-location.js";
@@ -302,17 +303,15 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
     const focusProj = focusedProject(chat);
     // If the turn runs in the chat's copy, the copy paragraph hangs on the focus (name, branch space, fetching/clearing
     // away, state, real targets); a copy made from a copy names its template.
-    // Its subagents and workflow agents get the same computation (system-prompt.js projectFocus, runs/agents.js) — the
-    // main run without a tool cut.
-    const focus = projectFocus(chat, { instance });
+    // Its subagents and workflow agents get the same computation (system-prompt.js projectFocus, runs/agents.js). With a
+    // named toolset the focus names only what that set offers (the same computation as `tools/list`, mcp/offering.js).
+    const place = worktreeAsCwd(chat, cwd);
+    const focus = projectFocus(chat, { instance, worktree: place?.dir || "",
+      tools: toolset ? new Set(offeringNames({ CBASE_TOOLSET: toolset, CBASE_INSTANCE: instance?.identifier || "" })) : null });
     if (focus) systemPrompt += "\n\n" + focus;
-    // A graph workflow in its own worktree: the path rule, as long as its run is open and the folder exists — in the
-    // foreground (this chat drives it, the worktree comes via runAddDirs) as in the child chat (cwd, resolveCwd).
-    const runWorktree = activeGraphWorktree(chat.id);
-    if (runWorktree) systemPrompt += "\n\n" + worktreePrompt(runWorktree.info, { foreground: !runWorktree.background, project: focusProj });
-    // An agent's child chat in its own worktree (chats/child-chats.js): the path rule for good, while the folder exists.
-    const ownWorktree = runWorktree ? null : store.chatWorktree(chat.id);
-    if (ownWorktree && fs.existsSync(ownWorktree.dir)) systemPrompt += "\n\n" + worktreePrompt(ownWorktree, { project: focusProj, childChat: true });
+    // The path rule of a graph workflow or a child chat in its own worktree.
+    const worktreeRule = worktreeSection(chat, { project: focusProj });
+    if (worktreeRule) systemPrompt += "\n\n" + worktreeRule;
     // This chat's scheduled job: its instructions apply EVERY turn, without a time of day (prompt cache).
     const jobValue = chat.jobId ? store.jobOfTheChat(chat.id) : null;
     if (jobValue) systemPrompt += "\n\n" + scheduledPrompt(jobValue, { name: chat.title });
@@ -341,7 +340,7 @@ async function doRun(chat, text, { noResume = false, goalDepth = 0, attachments 
       // In the project container the workspace is no longer above the cwd — its file comes along explicitly.
       // In a copy its container reads the files under the project folder (projectMemoryPromptIn).
       // The same computation as for subagents and workflow agents (system-prompt.js projectMemory).
-      const mem = await projectMemory(chat, { cwd, instance });
+      const mem = await projectMemory(chat, { cwd, instance, twins: place?.repos });
       if (mem) systemPrompt += "\n\n" + mem;
     }
     // Additionally accessible directories (provider-neutral, translated to --add-dir per CLI) — ONE computation with
@@ -1716,13 +1715,6 @@ function catchUpVerdict(chatId) {
   console.log(`[work-end] ${chatId}: background work ended without a turn — deferred verdict caught up`);
   startFollowUpRun(chatId, workEnd(chat, chat, u));
   return true;
-}
-
-// The worktree of a graph workflow this chat is driving — only while the run is open and the folder exists; otherwise
-// null. The row is known to store/graph-starts.js (runs/ stays domain-free).
-function activeGraphWorktree(chatId) {
-  const wt = store.graphWorktreeFor(chatId);
-  return wt?.active && fs.existsSync(wt.path) ? wt : null;
 }
 
 // A run's additionally accessible directories (provider-neutral, translated to --add-dir per CLI) — ONE computation

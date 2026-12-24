@@ -18,6 +18,7 @@
     "agent-work-end.test.js",
     "agent-cap.test.js",
     "agent-parent-chain.test.js",
+    "agent-prompt-truth.test.js",
     "agent-resumption-gate.test.js",
     "agent-level-repo.test.js",
     "agent-credit-gate.test.js",

@@ -12,11 +12,13 @@
 // `bashGuardSettings({ cpuWait: true })`). Then an allowed command waits before starting as long as the CPU is overloaded, at most
 // 120 s (rule mcp/cpu-saver.js), and reports the wait with the marker on stderr — the CLI passes it into the stream as
 // `system/hook_progress` (measured on 2.1.296). Afterwards exit 0 without output: the command starts. A refused command never waits.
-// Without the argument the hook is exactly the plain one.
+// `--no-monitor`: a run without cbase_monitor (subagent, workflow agent, outer loop) — the refusal names the way it has.
+// Without an argument the hook is exactly the plain one.
 import { detachReason } from "./detach-rule.js";
 import { endText, waitForCpu, waitText } from "./cpu-saver.js";
 
 const CPU_WAIT = process.argv.includes("--cpu-wait");
+const MONITOR = !process.argv.includes("--no-monitor");
 
 let raw = "";
 process.stdin.setEncoding("utf8");
@@ -25,7 +27,7 @@ process.stdin.on("end", () => {
   let e = null;
   try { e = JSON.parse(raw); } catch { process.exit(0); }
   if (!e || e.tool_name !== "Bash") process.exit(0);
-  const reason = detachReason(e.tool_input);
+  const reason = detachReason(e.tool_input, { monitor: MONITOR });
   if (!reason) {
     if (!CPU_WAIT) process.exit(0);
     waitForCpu({ atBegin: (state) => process.stderr.write(waitText(state) + "\n") })

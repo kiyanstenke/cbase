@@ -26,16 +26,24 @@
 // A leaf (it imports only the leaf here-docs.js): the hook process, the MCP server and the server read it.
 import { runParts } from "./here-docs.js";
 
-/** The refusal — short, with the way out. */
-export const DETACH_REFUSAL = "Refused: In cbase, background shells (run_in_background, nohup, setsid, disown, a trailing &, screen/tmux -d) die with the end of your answer, or keep running invisibly — nobody tells you when they end. Start the command as cbase_monitor instead, with report: \"end\" (reports once with the exit code when it is done) or report: \"rows\" (every matching line wakes you). Run short commands normally in the foreground.";
+const REFUSED = "Refused: In cbase, background shells (run_in_background, nohup, setsid, disown, a trailing &, screen/tmux -d) die with the end of your answer, or keep running invisibly — nobody tells you when they end. ";
+/** The refusal — short, with the way out. Only the main run has cbase_monitor (mcp/visibility.js); every agent below it waits itself. */
+export const DETACH_REFUSAL = `${REFUSED}Start the command as cbase_monitor instead, with report: "end" (reports once with the exit code when it is done) or report: "rows" (every matching line wakes you). Run short commands normally in the foreground.`;
+const IN_FOREGROUND = "in the foreground and wait for it, with a timeout long enough for it; what takes longer than your shell allows you name in your result.";
+export const DETACH_REFUSAL_WITHOUT_MONITOR = `${REFUSED}Run the command ${IN_FOREGROUND}`;
 
+const BAN = "A shell command in the background (such as run_in_background) and any detaching (nohup, setsid, disown, a trailing &, screen/tmux -d) are forbidden in cbase: such processes die with the end of your answer or keep running invisibly — where cbase sees the command before execution, it refuses it.";
 /**
  * The sentence for prompt and tool description. Provider-neutral and with separate ways: "Bash with run_in_background … where cbase
  * runs the shell" was wrong for Codex (exec_command/write_stdin, cbase sees the command only afterwards — see above), and
  * "you start as cbase_monitor (a service via cbase_service_start)" left open what belongs where. It is the ONLY place of the
- * prohibition in the system prompt — MONITOR_RULE (mcp/monitor-rule.js) does not repeat it.
+ * prohibition in the system prompt — MONITOR_RULE (mcp/monitor-rule.js) does not repeat it. A run without cbase_monitor (subagent,
+ * workflow agent) gets detachRuleWithoutMonitor behind its frame (runs/agents.js).
  */
-export const DETACH_RULE = "A shell command in the background (such as run_in_background) and any detaching (nohup, setsid, disown, a trailing &, screen/tmux -d) are forbidden in cbase: such processes die with the end of your answer or keep running invisibly — where cbase sees the command before execution, it refuses it. A service that should keep running you start with cbase_service_start; a command with an end (build, test suite, deploy) whose result you wait for, as cbase_monitor.";
+export const DETACH_RULE = `${BAN} A service that should keep running you start with cbase_service_start; a command with an end (build, test suite, deploy) whose result you wait for, as cbase_monitor.`;
+/** The same rule for a run without cbase_monitor. `service`: the run has cbase_service_start. */
+export const detachRuleWithoutMonitor = ({ service = true } = {}) =>
+  `${BAN}${service ? " A service that should keep running you start with cbase_service_start." : ""} A command with an end (build, test suite) you run ${IN_FOREGROUND}`;
 
 const WORDS = new Set(["nohup", "setsid", "disown", "daemonize", "start-stop-daemon"]);
 
@@ -80,14 +88,15 @@ function individualAnd(s, i) {
 
 /**
  * Why this Bash call is refused — `null` if it is allowed. `input`: the tool's input
- * (`{ command, run_in_background }`). Pure.
+ * (`{ command, run_in_background }`), `monitor`: the run has cbase_monitor (otherwise the refusal does not send there). Pure.
  */
-export function detachReason(input) {
+export function detachReason(input, { monitor = true } = {}) {
   const e = input && typeof input === "object" ? input : {};
-  if (e.run_in_background === true || e.run_in_background === "true") return { form: "run_in_background", text: DETACH_REFUSAL };
+  const text = monitor ? DETACH_REFUSAL : DETACH_REFUSAL_WITHOUT_MONITOR;
+  if (e.run_in_background === true || e.run_in_background === "true") return { form: "run_in_background", text };
   for (const part of runParts(typeof e.command === "string" ? e.command : "")) {
     const form = detachedForm(part);
-    if (form) return { form, text: DETACH_REFUSAL };
+    if (form) return { form, text };
   }
   return null;
 }

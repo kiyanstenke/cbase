@@ -110,3 +110,6 @@ export function offeringOfTheEntry(entry) {
   const only = Array.isArray(entry?.enabledTools) ? new Set(entry.enabledTools.map(String)) : null;
   return offeringNames(entry?.env || {}).filter((n) => !only || only.has(n));
 }
+
+/** Does the run of this spec have the cbase tool `name`? Without a cbase entry (a spec that names none): yes, the wording of a chat. */
+export const runOffers = (spec, name) => !spec?.mcpServers?.cbase || offeringOfTheEntry(spec.mcpServers.cbase).includes(name);
